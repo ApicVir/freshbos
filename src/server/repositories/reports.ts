@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { and, desc, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { allocateBillCash, billsOutstandingAsOf } from "./bill-tax";
 import { transactionMatch } from "../services/reconciliation-service";
@@ -49,7 +49,7 @@ import {
 import type { CategorySetting } from "./account-mapping";
 import { invoiceLineBasesMinor, isSalesCreditNote, loadTaxLines } from "./tax-lines";
 import type { TaxLine } from "./tax-lines";
-import type { LedgerLine, LedgerScope } from "./ledger";
+import type { LedgerLine, LedgerScope, ScopedLedgerLines } from "./ledger";
 import {
   allocateInvoiceCash,
   loadSalesCreditCash,
@@ -91,7 +91,8 @@ import { spreadDiscountMinor } from "../../shared/document-math";
 import { comparisonPeriod, mergeComparisonRows, parseCompareMode } from "./report-compare";
 import { taxPaymentReportDate } from "./tax-payments";
 import { daysOverdue, isReceivableInvoice } from "../../shared/receivables";
-import { memoOn, requestCached } from "./request-cache";
+import { booksCached, memoOn, requestCached } from "./request-cache";
+import { IMPORT_ADJUSTMENT_KEY } from "../../shared/late-payments";
 
 export type ReportColumn = {
   key: string;
@@ -669,7 +670,41 @@ function loadEnrichedInvoicesAndLinesUncached(
     })
     .from(invoices)
     .all();
-  const dbLines = db.select().from(invoiceLines).all();
+  // Only the columns used, and of each line's raw JSON only what marks a late fee or an import
+  // adjustment (src/shared/late-payments.ts): every line's whole JSON is tens of megabytes in
+  // large books.
+  const dbLines = db
+    .select({
+      id: invoiceLines.id,
+      invoiceSourceId: invoiceLines.invoiceSourceId,
+      sourceId: invoiceLines.sourceId,
+      name: invoiceLines.name,
+      description: invoiceLines.description,
+      quantity: invoiceLines.quantity,
+      unitCostAmount: invoiceLines.unitCostAmount,
+      amount: invoiceLines.amount,
+      currencyCode: invoiceLines.currencyCode,
+      taxName1: invoiceLines.taxName1,
+      taxRate1: invoiceLines.taxRate1,
+      taxAmount1: invoiceLines.taxAmount1,
+      taxName2: invoiceLines.taxName2,
+      taxRate2: invoiceLines.taxRate2,
+      taxAmount2: invoiceLines.taxAmount2,
+      lateFee: sql<number>`case when json_valid(${invoiceLines.rawJson}) and json_type(${invoiceLines.rawJson}, '$.late_fee') = 'true' then 1 else 0 end`,
+      importAdjustment: sql<number>`case when json_valid(${invoiceLines.rawJson}) and json_type(${invoiceLines.rawJson}, ${`$.${IMPORT_ADJUSTMENT_KEY}`}) = 'true' then 1 else 0 end`,
+    })
+    .from(invoiceLines)
+    .all()
+    .map(({ lateFee, importAdjustment, ...l }) => ({
+      ...l,
+      rawJson:
+        lateFee || importAdjustment
+          ? {
+              ...(lateFee ? { late_fee: true } : {}),
+              ...(importAdjustment ? { [IMPORT_ADJUSTMENT_KEY]: true } : {}),
+            }
+          : null,
+    }));
 
   const linesByInv = new Map<string, EnrichedInvoiceLine[]>();
   const allLines: EnrichedInvoiceLine[] = [];
@@ -817,7 +852,7 @@ export const LEDGER_SCOPING = { enabled: true };
 /** Ledger lines built from the same invoice, line and payment arrays (they are only reused in one request). */
 const ledgerByInputs = new WeakMap<
   EnrichedInvoice[],
-  WeakMap<EnrichedPayment[], WeakMap<EnrichedInvoiceLine[], Map<string, EnrichedJournalDetail[]>>>
+  WeakMap<EnrichedPayment[], WeakMap<EnrichedInvoiceLine[], Map<string, ScopedLedgerLines>>>
 >();
 
 /**
@@ -833,11 +868,11 @@ function loadEnrichedJournalDetails(
   invoiceLinesForLedger: EnrichedInvoiceLine[],
   baseCurrency: string,
   scope?: LedgerScope,
-): EnrichedJournalDetail[] {
+): ScopedLedgerLines {
   const byPayments = memoOn(ledgerByInputs, enrichedInvoices, () => new WeakMap());
   const byLines = memoOn(byPayments, enrichedPayments, () => new WeakMap());
   const byScope = memoOn(byLines, invoiceLinesForLedger, () => new Map());
-  const key = scope ? `${scope.currency}|${scope.end}|${scope.foldBefore}` : "";
+  const key = scope ? ledgerScopeKey(scope) : "";
   const hit = byScope.get(key);
   if (hit) return hit;
   const lines = loadLedgerLines(db, {
@@ -852,6 +887,22 @@ function loadEnrichedJournalDetails(
   return lines;
 }
 
+/** A name for a ledger view (everything but the `keep` function, which `keepKey` names). */
+function ledgerScopeKey(scope: LedgerScope): string {
+  return [
+    scope.currency,
+    scope.end,
+    scope.foldBefore,
+    (scope.breaks ?? []).join(","),
+    scope.keepKey ?? "",
+    scope.fold ?? "",
+    scope.maxLines ?? "",
+    scope.newest ?? "",
+    scope.statsFrom ?? "",
+    scope.byAccountOnly ? "a" : "",
+  ].join("|");
+}
+
 /**
  * The closed period's books: every ledger line dated on or before `date`, in every currency, as one
  * comparable string (date, account, sub-account, currency, amounts and the documents each line
@@ -863,10 +914,20 @@ export function lockedPostingsFingerprint(db: DatabaseClient, date: string): str
   const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
   const data = loadEnrichedInvoicesAndLines(db, baseCurrency);
   const pays = loadEnrichedPayments(db, data.invoices, baseCurrency);
-  return loadEnrichedJournalDetails(db, data.invoices, pays, data.lines, baseCurrency)
-    .filter((d) => (d.userEnteredDate ?? "").slice(0, 10) <= date)
-    .map((d) =>
-      [
+  // An order-free sum of each line's hashes, read as the ledger is posted: years of lines are never
+  // all held in memory (a Durable Object has 128 MB).
+  let count = 0;
+  let sumA = 0;
+  let sumB = 0;
+  loadLedgerLines(db, {
+    baseCurrency,
+    expenseTaxRecoverable: loadReportBusinessInfo(db).expenseTaxRecoverable,
+    invoices: data.invoices,
+    invoiceLines: data.lines,
+    payments: pays,
+    onLine: (d) => {
+      if ((d.userEnteredDate ?? "").slice(0, 10) > date) return;
+      const text = [
         (d.userEnteredDate ?? "").slice(0, 10),
         d.accountNumber || d.accountName,
         d.accountType,
@@ -877,10 +938,23 @@ export function lockedPostingsFingerprint(db: DatabaseClient, date: string): str
         d.invoiceSourceId ?? "",
         d.paymentSourceId ?? "",
         d.expenseSourceId ?? "",
-      ].join("|"),
-    )
-    .sort()
-    .join("\n");
+      ].join("|");
+      count += 1;
+      sumA = (sumA + hash32(text, 0x811c9dc5)) % 4_294_967_296;
+      sumB = (sumB + hash32(text, 0x01000193)) % 4_294_967_296;
+    },
+  });
+  return `${count}:${sumA}:${sumB}`;
+}
+
+/** FNV-1a over a string's UTF-16 code units, from `seed`. */
+function hash32(text: string, seed: number): number {
+  let h = seed >>> 0;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
 }
 
 /** Sales tax payments in a currency that count in a report period (see taxPaymentReportDate). */
@@ -1148,15 +1222,57 @@ export function runReport(
           endYearStart,
         ].sort()[0],
   };
-  const getLedger = () =>
-    loadEnrichedJournalDetails(
-      db,
-      getInvoiceData().invoices,
-      getPayments(),
-      getInvoiceData().lines,
-      baseCurrency,
-      LEDGER_SCOPING.enabled ? ledgerScope : undefined,
+  /**
+   * The ledger as this report reads it (see LedgerScope): a `keep` filter and summing options per
+   * report keep memory bounded however many years of books there are. `key` names the options, so
+   * the same view is built once per request.
+   */
+  const getLedger = (
+    view: Omit<Partial<LedgerScope>, "currency" | "end"> & { key?: string } = {},
+  ): ScopedLedgerLines => {
+    const scope = LEDGER_SCOPING.enabled
+      ? { ...ledgerScope, ...view, keepKey: view.key ?? view.keepKey }
+      : undefined;
+    const load = () =>
+      loadEnrichedJournalDetails(
+        db,
+        getInvoiceData().invoices,
+        getPayments(),
+        getInvoiceData().lines,
+        baseCurrency,
+        scope,
+      );
+    // Summed views are small: kept between requests while the books are unchanged (they don't
+    // even read the invoices then). Not for a member who sees only some clients.
+    if (!scope || !scope.fold || allowClient) return load();
+    return booksCached(
+      `ledger|${baseCurrency}|${ledgerScopeKey(scope)}`,
+      load,
+      (lines) => lines.length <= 5_000,
     );
+  };
+  const docLine = (d: EnrichedJournalDetail) =>
+    Boolean(d.invoiceSourceId || d.paymentSourceId || d.expenseSourceId);
+  const inPeriod = (d: EnrichedJournalDetail) =>
+    inRange(d.userEnteredDate, period.start, period.end);
+  const startYearStart = fiscalYearStart(
+    period.start,
+    business.fiscalYearStartMonth,
+    business.fiscalYearStartDay,
+  );
+  /** Revenue by Client reads the period's income lines: credit notes, and those on no document. */
+  const revenueView = {
+    key: "revenue",
+    keep: (d: EnrichedJournalDetail) =>
+      d.accountType === "income" && inPeriod(d) && (d.detailType === "credit-note" || !docLine(d)),
+  };
+  /** Reports as of a date only total each account (this fiscal year's income and expense apart). */
+  const pointInTimeView = {
+    key: "point-in-time",
+    fold: "period" as const,
+    breaks: [],
+    byAccountOnly: true,
+  };
   const getCreditRows = lazy(() =>
     db
       .select()
@@ -1405,7 +1521,16 @@ export function runReport(
         amount: number;
       };
       const extraLines: ExtraLine[] = [];
-      const ledgerLines = getLedger();
+      // Only what the P&L reads from the ledger: income and expense lines not on an invoice, payment
+      // or expense in the period, and the lines of every bill (a cash-basis payment shares over them).
+      const ledgerLines = getLedger({
+        key: "profit-loss",
+        keep: (d) =>
+          (d.detailType === "bill" && d.accountType === "expense") ||
+          ((d.accountType === "income" || d.accountType === "expense") &&
+            !docLine(d) &&
+            inPeriod(d)),
+      });
       /** Where a bill's cost goes, per line (P&L kind, group and category). */
       const billLineOf = (d: (typeof ledgerLines)[number]) => ({
         kind: (isCogsLine(d) ? "cogs" : "expense") as ExtraLine["kind"],
@@ -2318,7 +2443,7 @@ export function runReport(
       const subById = new Map(subAccounts.map((s) => [s.sourceId, s]));
 
       const details = pointInTimeLines(
-        getLedger(),
+        getLedger(pointInTimeView),
         period.end,
         fiscalYearStart(period.end, business.fiscalYearStartMonth, business.fiscalYearStartDay),
         currency,
@@ -2433,7 +2558,7 @@ export function runReport(
       // Per-account balances as of period.end, used by the Chart of Accounts page.
       // cells: [accountSourceId, subAccountSourceId, accountNumber, accountType, balance]
       const lines = pointInTimeLines(
-        getLedger(),
+        getLedger(pointInTimeView),
         period.end,
         fiscalYearStart(period.end, business.fiscalYearStartMonth, business.fiscalYearStartDay),
         currency,
@@ -2509,7 +2634,6 @@ export function runReport(
     }
 
     case "general-ledger": {
-      const allDetails = getLedger();
       // Drill-down from the Chart of Accounts: one account (with its sub-accounts), or one
       // sub-account as "sub:<id>" (account and sub-account ids are separate sequences).
       const accountFilter = params.account?.trim() || "";
@@ -2517,6 +2641,14 @@ export function runReport(
       const inAccount = (d: EnrichedJournalDetail) =>
         !accountFilter ||
         (subFilter ? d.subAccountSourceId === subFilter : d.accountSourceId === accountFilter);
+      // The account's lines; past the line limit, summed by account (the balances stay exact).
+      const allDetails = getLedger({
+        key: `general-ledger:${accountFilter}`,
+        keep: inAccount,
+        breaks: [startYearStart, period.start],
+        maxLines: REPORT_LIMITS.maxLines,
+        statsFrom: period.start,
+      });
       const details = allDetails.filter(
         (d) =>
           d.currencyCode === currency &&
@@ -2576,7 +2708,10 @@ export function runReport(
       // Too many lines to show (years of a busy business's books): each account's starting and
       // ending balance and totals; one account (from the Chart of Accounts) or a shorter period
       // shows every line.
-      const summaryOnly = !accountFilter && details.length > REPORT_LIMITS.maxLines;
+      const summaryOnly = allDetails.stats
+        ? allDetails.stats.overflowed
+        : !accountFilter && details.length > REPORT_LIMITS.maxLines;
+      const lineCount = allDetails.stats?.count ?? details.length;
 
       const rows: ReportRow[] = [];
       let grandDebit = 0;
@@ -2666,7 +2801,7 @@ export function runReport(
                   : sortedGroups[0].accountName
               } (${currency})`
             : summaryOnly
-              ? `Balances by account (${currency}): ${details.length.toLocaleString("en-US")} lines, more than ${REPORT_LIMITS.maxLines.toLocaleString("en-US")}; pick a shorter period or one account to see each line`
+              ? `Balances by account (${currency}): ${lineCount.toLocaleString("en-US")} lines, more than ${REPORT_LIMITS.maxLines.toLocaleString("en-US")}; pick a shorter period or one account to see each line`
               : `Complete Double-Entry Transaction Record (${currency})`,
         columns: [
           { key: "date", label: "Date" },
@@ -2679,14 +2814,14 @@ export function runReport(
         summaryCards: [
           { label: "Total Debits", value: grandDebit, isMoney: true },
           { label: "Total Credits", value: grandCredit, isMoney: true },
-          { label: "Journal Lines", value: details.length },
+          { label: "Journal Lines", value: lineCount },
         ],
       };
     }
 
     case "balance-sheet": {
       const details = pointInTimeLines(
-        getLedger(),
+        getLedger(pointInTimeView),
         period.end,
         fiscalYearStart(period.end, business.fiscalYearStartMonth, business.fiscalYearStartDay),
         currency,
@@ -2840,17 +2975,24 @@ export function runReport(
           .map((m) => [m.sourceId, m]),
       );
 
-      const details = getLedger()
+      const isShown = (d: EnrichedJournalDetail) =>
+        type !== "manual-journal-entry" ||
+        d.detailType === "manual" ||
+        manualHeaders.has(d.entryId);
+      // The period's lines, only about the newest REPORT_LIMITS.maxLines of them held (whole days):
+      // the totals count every line.
+      const view = getLedger({
+        key: `journal-entry:${type}`,
+        keep: (d) => inPeriod(d) && isShown(d),
+        newest: REPORT_LIMITS.maxLines,
+        statsFrom: period.start,
+      });
+      const details = view
         .filter(
           (d) =>
             d.currencyCode === currency && inRange(d.userEnteredDate, period.start, period.end),
         )
-        .filter(
-          (d) =>
-            type !== "manual-journal-entry" ||
-            d.detailType === "manual" ||
-            manualHeaders.has(d.entryId),
-        )
+        .filter(isShown)
         .sort(
           (a, b) =>
             b.userEnteredDate.localeCompare(a.userEnteredDate) ||
@@ -2904,6 +3046,11 @@ export function runReport(
         });
       }
 
+      if (view.stats) {
+        totalDebitMinor = view.stats.debitMinor;
+        totalCreditMinor = view.stats.creditMinor;
+      }
+      const lineCount = view.stats?.count ?? details.length;
       rows.push({
         label: `Total (${currency})`,
         cells: ["", "", "", fromMinor(totalDebitMinor), fromMinor(totalCreditMinor)],
@@ -2915,8 +3062,8 @@ export function runReport(
         ...base,
         title: type === "manual-journal-entry" ? "Manual Journal Entries" : "Journal Entry",
         subtitle:
-          details.length > shownLines
-            ? `Journal Entries & Adjustments (${currency}): the latest ${shownLines.toLocaleString("en-US")} of ${details.length.toLocaleString("en-US")} lines; pick a shorter period to see the rest`
+          lineCount > shownLines
+            ? `Journal Entries & Adjustments (${currency}): the latest ${shownLines.toLocaleString("en-US")} of ${lineCount.toLocaleString("en-US")} lines; pick a shorter period to see the rest`
             : `Journal Entries & Adjustments (${currency})`,
         columns: [
           { key: "date", label: "Date" },
@@ -3079,7 +3226,7 @@ export function runReport(
           );
         }
       } else {
-        for (const d of getLedger()) {
+        for (const d of getLedger(revenueView)) {
           if (d.detailType !== "credit-note" || d.accountType !== "income") continue;
           if (d.currencyCode !== currency || !inRange(d.userEnteredDate, period.start, period.end))
             continue;
@@ -3150,7 +3297,7 @@ export function runReport(
       // Other income assigned to a client (FreshBooks' "Assign to Client") is that client's.
       const otherIncome = { monthly: makeSeries(), total: 0 };
       {
-        for (const d of getLedger()) {
+        for (const d of getLedger(revenueView)) {
           if (d.accountType !== "income" || d.detailType === "credit-note") continue;
           if (d.invoiceSourceId || d.paymentSourceId || d.expenseSourceId) continue;
           if (d.currencyCode !== currency || !inRange(d.userEnteredDate, period.start, period.end))
@@ -3696,9 +3843,14 @@ export function runReport(
     case "cash-flow": {
       // Built from the ledger's cash and bank accounts, so it includes manual journal
       // entries to cash and its closing balance matches Cash on the balance sheet.
-      const cashLines = getLedger().filter(
-        (d) => d.currencyCode === currency && Boolean(d.userEnteredDate) && isCashLine(d),
-      );
+      // Cash accounts only, summed per month (the report totals money in and out by month).
+      const cashLines = getLedger({
+        key: "cash",
+        keep: isCashLine,
+        fold: "month",
+        byAccountOnly: true,
+        breaks: [period.start],
+      }).filter((d) => d.currencyCode === currency && Boolean(d.userEnteredDate) && isCashLine(d));
       let openingMinor = 0;
       let inMinor = 0;
       let outMinor = 0;
@@ -3800,7 +3952,13 @@ export function runReport(
       const byClient = new Map<string, ClientCredit>();
       const start = period.start;
       const end = period.end;
-      for (const d of getLedger()) {
+      // Liability lines only, summed (the report totals by client and kind before and in the period).
+      for (const d of getLedger({
+        key: "liability",
+        keep: (l) => l.accountType === "liability",
+        fold: "period",
+        breaks: [period.start],
+      })) {
         if (d.currencyCode !== currency || d.accountType !== "liability") continue;
         const credit = toMinor(d.creditAmount);
         const debit = toMinor(d.debitAmount);
@@ -4907,14 +5065,43 @@ export function runReport(
     case "audit-log": {
       // Only the period's events (the audit trail is kept for years): a day either side for the
       // timezone, then each one is placed exactly below. "~" sorts after any time on the last day.
-      const events = db
-        .select()
-        .from(appEvents)
-        .where(
-          sql`${appEvents.receivedAt} >= ${shiftIsoDate(period.start, -1)} and ${appEvents.receivedAt} <= ${`${shiftIsoDate(period.end, 1)}~`}`,
-        )
-        .orderBy(appEvents.id)
-        .all();
+      // Read newest first, a page at a time: only the events shown are parsed (years of a busy
+      // business's audit trail is tens of thousands of events); the rest are only counted.
+      const recordFilterEarly = auditRecordFilter(params.record);
+      const eventsWhere = and(
+        sql`${appEvents.receivedAt} >= ${shiftIsoDate(period.start, -1)} and ${appEvents.receivedAt} <= ${`${shiftIsoDate(period.end, 1)}~`}`,
+        // One record: its own changes and actions on it (a superset; matched exactly below).
+        recordFilterEarly
+          ? sql`(cast(json_extract(${appEvents.payloadJson}, '$.audit.sourceId') as text) = ${recordFilterEarly.sourceId} or cast(json_extract(${appEvents.payloadJson}, '$.sourceId') as text) = ${recordFilterEarly.sourceId})`
+          : undefined,
+      );
+      /** Events from `offset` on in the period (by the business's calendar), without parsing them. */
+      const countAuditEventsFrom = (offset: number): number => {
+        const from = localMidnightUtc(period.start, auditTimeZone);
+        const to = localMidnightUtc(shiftIsoDate(period.end, 1), auditTimeZone);
+        let n = 0;
+        for (const r of db
+          .select({ receivedAt: appEvents.receivedAt })
+          .from(appEvents)
+          .where(eventsWhere)
+          .orderBy(desc(appEvents.receivedAt), desc(appEvents.id))
+          .limit(1_000_000_000)
+          .offset(offset)
+          .all()) {
+          const at = utcInstant(r.receivedAt ?? "");
+          if (at !== null && at >= from && at < to) n += 1;
+        }
+        return n;
+      };
+      const eventPage = (offset: number) =>
+        db
+          .select()
+          .from(appEvents)
+          .where(eventsWhere)
+          .orderBy(desc(appEvents.receivedAt), desc(appEvents.id))
+          .limit(AUDIT_EVENT_PAGE)
+          .offset(offset)
+          .all();
       const ests = db
         .select({
           sourceId: estimates.sourceId,
@@ -4940,47 +5127,63 @@ export function runReport(
       };
       const items: AuditItem[] = [];
       // In the business's timezone, like the record history (#171), and only the chosen period.
-      const push = (when: string, item: Omit<AuditItem, "at">) => {
+      const inAuditPeriod = (when: string) => {
         const at = utcInstant(when);
-        if (at === null) return;
+        if (at === null) return false;
         const day = localDateTimeISO(new Date(at), auditTimeZone).slice(0, 10);
-        if (day < period.start || day > period.end) return;
-        items.push({ at, ...item });
+        return day >= period.start && day <= period.end;
+      };
+      const push = (when: string, item: Omit<AuditItem, "at">) => {
+        if (!inAuditPeriod(when)) return;
+        items.push({ at: utcInstant(when)!, ...item });
       };
 
       // One record only (FreshBooks: an invoice's More Actions → View Audit Log).
-      const recordFilter = auditRecordFilter(params.record);
+      const recordFilter = recordFilterEarly;
       const forRecord = (resource: string, sourceId: unknown) =>
         !recordFilter ||
         (resource === recordFilter.resource && String(sourceId) === recordFilter.sourceId);
 
       // Newest first, so events in the same second keep their order after the (stable) sort below.
-      for (const ev of [...events].reverse()) {
-        const actor = eventActor(ev.payloadJson, names);
-        // A change to a financial record (#171): what kind, and each field's old and new value.
-        const audit = readAudit(ev.payloadJson);
-        if (recordFilter) {
-          // Its own changes, and actions on it (say a reminder sent: "invoices.send_reminder").
-          const p = isRecord(ev.payloadJson) ? ev.payloadJson : {};
-          const matches = audit
-            ? forRecord(audit.resource, audit.sourceId)
-            : ev.type.startsWith(`${recordFilter.resource}.`) &&
-              forRecord(recordFilter.resource, p.sourceId);
-          if (!matches) continue;
+      let eventItems = 0;
+      let uncounted = 0;
+      for (let offset = 0; ; offset += AUDIT_EVENT_PAGE) {
+        const page = eventPage(offset);
+        if (page.length === 0) break;
+        if (eventItems >= AUDIT_LOG_MAX_ROWS && !recordFilter) {
+          // The rest are older than every event shown: only counted, by their time.
+          uncounted += countAuditEventsFrom(offset);
+          break;
         }
-        if (audit) {
-          const label = AUDIT_RESOURCE_LABELS[audit.resource] ?? audit.resource;
-          push(ev.receivedAt ?? "", {
-            action: ev.type,
-            entity: `${label} #${audit.sourceId} (${AUDIT_ACTION_LABELS[audit.action]})`,
-            actor,
-            details: describeAudit(audit),
-          });
-          continue;
+        for (const ev of page) {
+          const actor = eventActor(ev.payloadJson, names);
+          // A change to a financial record (#171): what kind, and each field's old and new value.
+          const audit = readAudit(ev.payloadJson);
+          if (recordFilter) {
+            // Its own changes, and actions on it (say a reminder sent: "invoices.send_reminder").
+            const p = isRecord(ev.payloadJson) ? ev.payloadJson : {};
+            const matches = audit
+              ? forRecord(audit.resource, audit.sourceId)
+              : ev.type.startsWith(`${recordFilter.resource}.`) &&
+                forRecord(recordFilter.resource, p.sourceId);
+            if (!matches) continue;
+          }
+          if (audit) {
+            const label = AUDIT_RESOURCE_LABELS[audit.resource] ?? audit.resource;
+            push(ev.receivedAt ?? "", {
+              action: ev.type,
+              entity: `${label} #${audit.sourceId} (${AUDIT_ACTION_LABELS[audit.action]})`,
+              actor,
+              details: describeAudit(audit),
+            });
+            continue;
+          }
+          // Readable "Field: before → after" (or "Label: value") instead of the raw payload.
+          const details = describeEventPayload(ev.payloadJson);
+          push(ev.receivedAt ?? "", { action: ev.type, entity: ev.source, actor, details });
         }
-        // Readable "Field: before → after" (or "Label: value") instead of the raw payload.
-        const details = describeEventPayload(ev.payloadJson);
-        push(ev.receivedAt ?? "", { action: ev.type, entity: ev.source, actor, details });
+        eventItems = items.length;
+        if (page.length < AUDIT_EVENT_PAGE) break;
       }
 
       // An estimate's own history, as imported from FreshBooks. Entries Freshbos wrote itself (they
@@ -5014,10 +5217,11 @@ export function runReport(
         cells: [it.action, it.entity, it.actor, it.details],
         kind: "line",
       }));
+      const total = items.length + uncounted;
       const count =
-        shown.length < items.length
-          ? `latest ${shown.length.toLocaleString("en-US")} of ${items.length.toLocaleString("en-US")} events; pick a shorter period to see the rest`
-          : `${items.length.toLocaleString("en-US")} events recorded`;
+        shown.length < total
+          ? `latest ${shown.length.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} events; pick a shorter period to see the rest`
+          : `${total.toLocaleString("en-US")} events recorded`;
 
       return {
         ...base,
@@ -5047,6 +5251,8 @@ export function runReport(
 
 /** Most rows the audit log shows at once; the subtitle says when a period holds more. */
 export const AUDIT_LOG_MAX_ROWS = 1000;
+/** Audit Log events read per statement. */
+const AUDIT_EVENT_PAGE = 1000;
 
 /**
  * Ledger lines the General Ledger and Journal Entry reports list one by one (a response, and the
@@ -5059,6 +5265,18 @@ export const REPORT_LIMITS = { maxLines: 20_000 };
  * A stored time as an instant. App events use ISO strings; FreshBooks-style "YYYY-MM-DD HH:MM:SS"
  * values (imported estimate history, `updatedAt` columns) have no zone and are UTC.
  */
+/** The moment (ms) a calendar date starts in `timeZone`. */
+function localMidnightUtc(date: string, timeZone: string): number {
+  const guess = Date.parse(`${date}T00:00:00Z`);
+  const offsetAt = (t: number) => {
+    const local = localDateTimeISO(new Date(t), timeZone);
+    return Date.parse(`${local.slice(0, 19).replace(" ", "T")}Z`) - t;
+  };
+  let t = guess - offsetAt(guess);
+  t = guess - offsetAt(t);
+  return t;
+}
+
 /** `iso` (YYYY-MM-DD) moved by `days`. */
 function shiftIsoDate(iso: string, days: number): string {
   const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);

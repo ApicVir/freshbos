@@ -3,6 +3,7 @@
  * input, runs the op and turns the outcome (or any thrown error) into a plain `OpResult` that can be
  * returned over Workers RPC. Runtime-agnostic, so it is unit-tested against in-memory SQLite.
  */
+import { booksChanged } from "../repositories/request-cache";
 import { ZodError } from "zod";
 import type { AppServices, AuthInfo } from "../app-context";
 import { safeEqual } from "../security/passwords";
@@ -118,137 +119,148 @@ export async function executeOp(
     headers,
   });
 
-  const op = Object.hasOwn(ops, name) ? ops[name as OpName] : undefined;
-  if (!op) return fail(404, "Not found");
-
+  const found = Object.hasOwn(ops, name) ? ops[name as OpName] : undefined;
+  if (!found) return fail(404, "Not found");
+  const op = found;
+  // A change may be on its way: reports kept between requests are dropped before and after it.
+  const writes = meta.method !== "GET" && meta.method !== "HEAD";
+  if (writes) booksChanged();
   try {
-    const pathname = new URL(meta.url).pathname;
-    const cookieFor = (value: string, maxAgeSeconds: number) =>
-      `${SESSION_COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${isHttps(meta, services.env.appUrl) ? "; Secure" : ""}`;
-    // Better Auth's session cookie: the token signed with its secret.
-    const setSessionCookie = (token: string) =>
-      headers.push([
-        "Set-Cookie",
-        cookieFor(
-          encodeURIComponent(signSessionToken(token, authSecret(services))),
-          Math.floor(SESSION_TTL_MS / 1000),
-        ),
-      ]);
-    const viaBearer = (meta.authorization ?? "").toLowerCase().startsWith("bearer ");
+    return await runOp();
+  } finally {
+    if (writes) booksChanged();
+  }
 
-    // Admin ops authenticate with the seed token only; they never look at sessions.
-    let session: AuthInfo | null = null;
-    if (op.access === "admin") {
-      if (!deps.adminToken) return fail(404, "Not found");
-      if (!safeEqual(meta.authorization ?? "", `Bearer ${deps.adminToken}`))
-        return fail(401, "Unauthorized");
-    } else {
-      // A Better Auth session (cookie or bearer), a personal access token (`fbos_...`), or on
-      // /api/mcp an OAuth access token of a connected app, of an active member. Sliding expiry
-      // re-sends the cookie.
-      const raw = parseSessionTokenFromHeaders({
-        authorization: meta.authorization ?? undefined,
-        cookie: meta.cookie ?? undefined,
-      });
-      const isApiToken = Boolean(raw && raw.startsWith(API_TOKEN_PREFIX));
-      const isOAuthToken = Boolean(raw && viaBearer && looksLikeJwt(raw));
-      const token =
-        raw && !isApiToken && !isOAuthToken ? readSessionToken(raw, authSecret(services)) : raw;
-      const apiToken = isApiToken ? getApiToken(services.sqlite, token) : null;
-      // OAuth access tokens only work on the MCP endpoint of the host they were issued for
-      // (RFC 8707 audience): anywhere else they authenticate nobody.
-      const oauth =
-        isOAuthToken && raw && pathname === MCP_PATH
-          ? await verifyMcpAccessToken(services, originOf(meta.url, meta.forwardedProto), raw)
-          : null;
-      const found =
-        !isApiToken && !isOAuthToken && token ? getSession(services.sqlite, token) : null;
-      const userSourceId =
-        apiToken?.userSourceId ?? oauth?.userSourceId ?? found?.userSourceId ?? null;
-      const member = userSourceId ? getTeamMemberByUserId(services.db, userSourceId) : null;
-      const active = member && !INACTIVE_STATUSES.has(member.status) ? member : null;
-      session =
-        active && token
-          ? {
-              userSourceId: active.userSourceId,
-              member: active,
-              token,
-              ...(apiToken ? { readOnly: apiToken.readOnly, apiTokenId: apiToken.id } : {}),
-              ...(oauth ? { readOnly: oauth.readOnly, oauthGrantId: oauth.clientId } : {}),
-            }
-          : null;
-      if (found?.refreshed && session && !viaBearer) setSessionCookie(session.token);
+  async function runOp(): Promise<OpResult> {
+    try {
+      const pathname = new URL(meta.url).pathname;
+      const cookieFor = (value: string, maxAgeSeconds: number) =>
+        `${SESSION_COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${isHttps(meta, services.env.appUrl) ? "; Secure" : ""}`;
+      // Better Auth's session cookie: the token signed with its secret.
+      const setSessionCookie = (token: string) =>
+        headers.push([
+          "Set-Cookie",
+          cookieFor(
+            encodeURIComponent(signSessionToken(token, authSecret(services))),
+            Math.floor(SESSION_TTL_MS / 1000),
+          ),
+        ]);
+      const viaBearer = (meta.authorization ?? "").toLowerCase().startsWith("bearer ");
 
-      if (op.access === "session") {
-        if ((!found && !apiToken && !oauth) || !member) return fail(401, "unauthorized");
-        if (!active)
-          return fail(403, `This account is ${member.status.toLowerCase()}.`, {
-            status: member.status,
-          });
-        // Read-only API tokens cannot call mutating REST endpoints.
-        // (/api/mcp uses POST for JSON-RPC and enforces readOnly per tool inside the MCP handler.)
-        if (
-          apiToken?.readOnly &&
-          pathname !== "/api/mcp" &&
-          (meta.method === "POST" ||
-            meta.method === "PUT" ||
-            meta.method === "PATCH" ||
-            meta.method === "DELETE")
-        ) {
-          return fail(403, "This API token is read-only");
-        }
-        const perm = checkApiEndpointPermission(meta.method, pathname, active.permissions);
-        if (!perm.allowed) {
-          return fail(403, perm.reason || "Access denied for your role", {
-            role: active.role,
-            requiredModule: perm.requiredModule ?? null,
-            requiredCapability: perm.requiredCapability ?? null,
-          });
+      // Admin ops authenticate with the seed token only; they never look at sessions.
+      let session: AuthInfo | null = null;
+      if (op.access === "admin") {
+        if (!deps.adminToken) return fail(404, "Not found");
+        if (!safeEqual(meta.authorization ?? "", `Bearer ${deps.adminToken}`))
+          return fail(401, "Unauthorized");
+      } else {
+        // A Better Auth session (cookie or bearer), a personal access token (`fbos_...`), or on
+        // /api/mcp an OAuth access token of a connected app, of an active member. Sliding expiry
+        // re-sends the cookie.
+        const raw = parseSessionTokenFromHeaders({
+          authorization: meta.authorization ?? undefined,
+          cookie: meta.cookie ?? undefined,
+        });
+        const isApiToken = Boolean(raw && raw.startsWith(API_TOKEN_PREFIX));
+        const isOAuthToken = Boolean(raw && viaBearer && looksLikeJwt(raw));
+        const token =
+          raw && !isApiToken && !isOAuthToken ? readSessionToken(raw, authSecret(services)) : raw;
+        const apiToken = isApiToken ? getApiToken(services.sqlite, token) : null;
+        // OAuth access tokens only work on the MCP endpoint of the host they were issued for
+        // (RFC 8707 audience): anywhere else they authenticate nobody.
+        const oauth =
+          isOAuthToken && raw && pathname === MCP_PATH
+            ? await verifyMcpAccessToken(services, originOf(meta.url, meta.forwardedProto), raw)
+            : null;
+        const found =
+          !isApiToken && !isOAuthToken && token ? getSession(services.sqlite, token) : null;
+        const userSourceId =
+          apiToken?.userSourceId ?? oauth?.userSourceId ?? found?.userSourceId ?? null;
+        const member = userSourceId ? getTeamMemberByUserId(services.db, userSourceId) : null;
+        const active = member && !INACTIVE_STATUSES.has(member.status) ? member : null;
+        session =
+          active && token
+            ? {
+                userSourceId: active.userSourceId,
+                member: active,
+                token,
+                ...(apiToken ? { readOnly: apiToken.readOnly, apiTokenId: apiToken.id } : {}),
+                ...(oauth ? { readOnly: oauth.readOnly, oauthGrantId: oauth.clientId } : {}),
+              }
+            : null;
+        if (found?.refreshed && session && !viaBearer) setSessionCookie(session.token);
+
+        if (op.access === "session") {
+          if ((!found && !apiToken && !oauth) || !member) return fail(401, "unauthorized");
+          if (!active)
+            return fail(403, `This account is ${member.status.toLowerCase()}.`, {
+              status: member.status,
+            });
+          // Read-only API tokens cannot call mutating REST endpoints.
+          // (/api/mcp uses POST for JSON-RPC and enforces readOnly per tool inside the MCP handler.)
+          if (
+            apiToken?.readOnly &&
+            pathname !== "/api/mcp" &&
+            (meta.method === "POST" ||
+              meta.method === "PUT" ||
+              meta.method === "PATCH" ||
+              meta.method === "DELETE")
+          ) {
+            return fail(403, "This API token is read-only");
+          }
+          const perm = checkApiEndpointPermission(meta.method, pathname, active.permissions);
+          if (!perm.allowed) {
+            return fail(403, perm.reason || "Access denied for your role", {
+              role: active.role,
+              requiredModule: perm.requiredModule ?? null,
+              requiredCapability: perm.requiredCapability ?? null,
+            });
+          }
         }
       }
+
+      let status = 200;
+      // Portal links in document emails need a base URL when APP_URL isn't configured.
+      rememberRequestOrigin(meta.url);
+      // Changes made through an API token or an AI assistant (MCP) are marked as such in the audit
+      // log: "Jane Doe (via MCP: Claude)".
+      const via = viaLabel(services, session, pathname);
+      const opServices: AppServices = via
+        ? {
+            ...services,
+            recordEvent: (type, source, payload) =>
+              services.recordEvent(type, source, { ...payload, via }),
+          }
+        : services;
+      const ctx: OpContext = {
+        db: services.db,
+        sqlite: services.sqlite,
+        storage: services.storage,
+        env: services.env,
+        services: opServices,
+        session,
+        request: meta,
+        databaseSize: () => deps.databaseSize?.() ?? 0,
+        setStatus: (s) => {
+          status = s;
+        },
+        appendHeader: (n, v) => headers.push([n, v]),
+        startSession: (member) => {
+          const { token } = createSession(services.sqlite, member.userSourceId, meta.userAgent);
+          touchLastLogin(services.db, member.userSourceId);
+          setSessionCookie(token);
+          return token;
+        },
+        setSessionCookie,
+        clearSessionCookie: () => headers.push(["Set-Cookie", cookieFor("", 0)]),
+      };
+
+      const input = op.input ? op.input.parse(rawInput ?? {}) : undefined;
+      const data = await (op.run as (c: OpContext, i: unknown) => unknown)(ctx, input);
+      return { ok: true, status, data, headers };
+    } catch (err) {
+      const mapped = errorToResult(err, services.env.production);
+      return fail(mapped.status, mapped.error, mapped.details);
     }
-
-    let status = 200;
-    // Portal links in document emails need a base URL when APP_URL isn't configured.
-    rememberRequestOrigin(meta.url);
-    // Changes made through an API token or an AI assistant (MCP) are marked as such in the audit
-    // log: "Jane Doe (via MCP: Claude)".
-    const via = viaLabel(services, session, pathname);
-    const opServices: AppServices = via
-      ? {
-          ...services,
-          recordEvent: (type, source, payload) =>
-            services.recordEvent(type, source, { ...payload, via }),
-        }
-      : services;
-    const ctx: OpContext = {
-      db: services.db,
-      sqlite: services.sqlite,
-      storage: services.storage,
-      env: services.env,
-      services: opServices,
-      session,
-      request: meta,
-      databaseSize: () => deps.databaseSize?.() ?? 0,
-      setStatus: (s) => {
-        status = s;
-      },
-      appendHeader: (n, v) => headers.push([n, v]),
-      startSession: (member) => {
-        const { token } = createSession(services.sqlite, member.userSourceId, meta.userAgent);
-        touchLastLogin(services.db, member.userSourceId);
-        setSessionCookie(token);
-        return token;
-      },
-      setSessionCookie,
-      clearSessionCookie: () => headers.push(["Set-Cookie", cookieFor("", 0)]),
-    };
-
-    const input = op.input ? op.input.parse(rawInput ?? {}) : undefined;
-    const data = await (op.run as (c: OpContext, i: unknown) => unknown)(ctx, input);
-    return { ok: true, status, data, headers };
-  } catch (err) {
-    const mapped = errorToResult(err, services.env.production);
-    return fail(mapped.status, mapped.error, mapped.details);
   }
 }

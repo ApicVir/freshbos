@@ -42,3 +42,51 @@ export function memoOn<K extends object, T>(cache: WeakMap<K, T>, key: K, load: 
   cache.set(key, value);
   return value;
 }
+
+/**
+ * Report results kept between requests while the books are unchanged: a Balance Sheet, Trial
+ * Balance or cash summary as of a date is a few hundred summed lines, and rebuilding it means reading
+ * every invoice, payment and expense. Every change bumps the version (an op that isn't a GET, each
+ * alarm run, a restart or restore), which empties the cache, so a write in an open period or a
+ * period close is seen at once. Only the Durable Object turns it on: tests write to the database
+ * directly.
+ */
+let booksVersion = 0;
+let booksCacheOn = false;
+const booksCache = new Map<string, { version: number; value: unknown }>();
+/** Entries kept (each a small summary). */
+const BOOKS_CACHE_ENTRIES = 24;
+
+export function enableBooksCache(on = true): void {
+  booksCacheOn = on;
+  booksCache.clear();
+}
+
+/** The books may have changed: forget what was kept. */
+export function booksChanged(): void {
+  booksVersion += 1;
+  booksCache.clear();
+}
+
+/**
+ * `load()`, or its result from an earlier request if the books haven't changed since. `keepIf`
+ * decides whether a result is small enough to keep.
+ */
+export function booksCached<T>(key: string, load: () => T, keepIf: (value: T) => boolean): T {
+  if (!booksCacheOn) return load();
+  const hit = booksCache.get(key);
+  if (hit && hit.version === booksVersion) {
+    // Most recently used last.
+    booksCache.delete(key);
+    booksCache.set(key, hit);
+    return hit.value as T;
+  }
+  const version = booksVersion;
+  const value = load();
+  if (version === booksVersion && keepIf(value)) {
+    booksCache.set(key, { version, value });
+    while (booksCache.size > BOOKS_CACHE_ENTRIES)
+      booksCache.delete(booksCache.keys().next().value as string);
+  }
+  return value;
+}

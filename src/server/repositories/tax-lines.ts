@@ -309,7 +309,13 @@ export function loadExpenseTaxSplit(
       ),
   );
   const rows = db
-    .select()
+    .select({
+      expenseSourceId: expenseTaxes.expenseSourceId,
+      slot: expenseTaxes.slot,
+      taxName: expenseTaxes.taxName,
+      taxPercent: expenseTaxes.taxPercent,
+      taxAmount: expenseTaxes.taxAmount,
+    })
     .from(expenseTaxes)
     .all()
     .sort((a, b) => a.slot - b.slot);
@@ -373,7 +379,16 @@ export function expenseTaxLines(
     db.select({ name: taxes.name, compound: taxes.compound }).from(taxes).all(),
   );
   const out: TaxLine[] = [];
-  for (const e of db.select().from(expenses).all()) {
+  for (const e of db
+    .select({
+      sourceId: expenses.sourceId,
+      visibilityState: expenses.visibilityState,
+      date: expenses.date,
+      amount: expenses.amount,
+      currencyCode: expenses.currencyCode,
+    })
+    .from(expenses)
+    .all()) {
     if (e.visibilityState === 1 || !e.date) continue;
     const s = split.get(e.sourceId);
     if (!s) continue;
