@@ -94,16 +94,27 @@ export const listBusinesses = defineOp({
       data,
       current,
       activeBusiness: data.find((b) => b.current) ?? null,
-      /**
-       * Anyone signed in may start a business of their own, which they then own (FreshBooks: Create
-       * a New Business from the business menu, for any user, #755). Nothing here changes.
-       */
-      canCreate: true,
+      canCreate: ownsABusiness(auth, list),
     };
   },
 });
 
 export const CreateBusinessInput = SetupInput.shape.business;
+
+/**
+ * Who may create a business (Wes's decision on #290): an Owner of at least one business on the
+ * install, from any business they're in. Someone who is only an employee or contractor everywhere
+ * can't.
+ */
+function ownsABusiness(
+  auth: NonNullable<OpContext["session"]>,
+  memberships: Array<{ status: string; roleLabel: string | null }>,
+): boolean {
+  if (auth.member.role === "owner") return true;
+  return memberships.some(
+    (b) => b.status === "active" && b.roleLabel === ROLE_DEFINITIONS.owner.label,
+  );
+}
 
 /**
  * How a business sends email (Settings → Email): the provider, its server or key, and the From
@@ -153,6 +164,8 @@ export const createBusiness = defineOp({
     // A personal access token or a connected app acts in this business only: never makes another.
     if (auth.apiTokenId || auth.oauthGrantId)
       throw new OpError(403, "Create a business while signed in to Freshbos.");
+    if (!ownsABusiness(auth, await ctx.services.identity.listBusinessesOf(auth.userSourceId)))
+      throw new OpError(403, "Only an owner of a business can create another business.");
     const created = await ctx.services.identity.createBusiness(auth.userSourceId, input.name);
     ctx.services.recordEvent("business.created", "settings-api", {
       userSourceId: auth.userSourceId,

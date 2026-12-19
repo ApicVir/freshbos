@@ -144,9 +144,9 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
     );
   });
 
-  it("lets someone who is only a contractor start a business of their own (#755)", async () => {
+  it("lets an owner of one business create another from a business where they're a contractor", async () => {
     const { acme, globex, globexId } = await install();
-    // Jane joins Globex as a contractor; Sam (Globex's owner) owns nothing else.
+    // Jane owns Acme and joins Globex as a contractor.
     await globex.request("POST", "/api/team-members", {
       firstName: "Jane",
       email: TEST_OWNER.email,
@@ -185,6 +185,41 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
     expect((await acme.request("GET", "/api/auth/session", undefined, inGlobex)).json.role).toBe(
       "contractor",
     );
+  });
+
+  it("doesn't let someone who owns no business create one (#290)", async () => {
+    const { acme, globex, globexId } = await install();
+    const invited = await globex.request("POST", "/api/team-members", {
+      firstName: "Lee",
+      email: "lee@example.com",
+      role: "contractor",
+    });
+    const token = new URL(invited.json.inviteUrl as string).searchParams.get("reset")!;
+    acme.setCookie("");
+    const there = { ...ip(), "x-freshbos-business": globexId };
+    const set = await acme.request(
+      "POST",
+      "/api/auth/reset-password",
+      { token, password: "A-good-new-password-1" },
+      there,
+    );
+    expect(set.status, JSON.stringify(set.json)).toBe(200);
+    // Lee is signed in, a contractor in Globex only: no Create a business, and the server says no.
+    expect((await acme.request("GET", "/api/businesses", undefined, there)).json.canCreate).toBe(
+      false,
+    );
+    const refused = await acme.request(
+      "POST",
+      "/api/businesses",
+      { name: "Lee's Shop", country: "US", currency: "USD", timezone: "America/Chicago" },
+      there,
+    );
+    expect(refused.status).toBe(403);
+    expect(
+      (await acme.request("GET", "/api/businesses", undefined, there)).json.data.map(
+        (b: any) => b.name,
+      ),
+    ).toEqual(["Globex Ltd."]);
   });
 
   it("starts a new business with the creator's email setup, never sending it to the browser (#752)", async () => {
