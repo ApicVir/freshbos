@@ -127,9 +127,11 @@ export const DEFAULT_ROLE_ACCOUNTS: Record<Role, RoleAccount> = {
     accountNumber: "5000",
     accountType: "expense",
   },
+  // Named as in the starter chart (chart-of-accounts.ts), so a report reads the same before and
+  // after the chart is first opened and seeded (R5: "Expenses (6000)" became "Operating Expenses").
   expense: {
     accountSourceId: null,
-    accountName: "Expenses",
+    accountName: "Operating Expenses",
     accountNumber: "6000",
     accountType: "expense",
   },
