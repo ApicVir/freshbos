@@ -78,8 +78,20 @@ describe("acceptDecimalText", () => {
     expect(decimalChange("(50.00)", "", MONEY)).toEqual({
       text: "",
       refused: "This amount can't be negative.",
+      pastedNumber: "-50.00",
     });
     expect(decimalChange("2e10", "", RATE).refused).toMatch(/Paste a number/);
+    expect(decimalChange("2e10", "", RATE).pastedNumber).toBeUndefined();
+  });
+
+  it("hands back a pasted number refused for its decimals, for a field that keeps it (#701)", () => {
+    // Pasted over 75.55: one character longer, so only the browser's inputType says it's a paste.
+    expect(decimalChange("75.555", "75.55", MONEY, null, true)).toEqual({
+      text: "75.55",
+      refused: "Up to 2 decimals.",
+      pastedNumber: "75.555",
+    });
+    expect(decimalChange("$75.555", "", MONEY).pastedNumber).toBe("75.555");
   });
 });
 

@@ -550,8 +550,11 @@ export function checkoutLinkPricing(
     body.tipAmount !== ""
   ) {
     tip = Number(body.tipAmount);
-    if (!Number.isFinite(tip) || tip < 0 || tip > MAX_AMOUNT)
-      throw new OpError(400, "Invalid tip amount");
+    if (!Number.isFinite(tip) || tip < 0) throw new OpError(400, "Invalid tip amount");
+    if (tip > MAX_AMOUNT)
+      throw new OpError(400, `Enter a tip up to ${MAX_AMOUNT.toLocaleString("en-US")}.`, {
+        code: "tip_too_large",
+      });
   }
   const tax = taxFor(services, link.taxSourceId);
   // The same sums the checkout page shows (shared/checkout-link-pricing.ts).

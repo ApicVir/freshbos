@@ -1201,6 +1201,13 @@ describe("Stripe Checkout for an invoice", () => {
     });
     expect(await pay({ amount: 90 })).toMatchObject({ ok: false, status: 400 });
     expect(await pay({ tipAmount: -1 })).toMatchObject({ ok: false, status: 400 });
+    // Too large a tip says the most a client can add, not "0 or more" (#701).
+    expect(await pay({ tipAmount: "99999999" })).toMatchObject({
+      ok: false,
+      status: 400,
+      error: "Enter a tip up to 1,000,000.",
+      details: { code: "tip_too_large", max: "1000000" },
+    });
     // 30.00 of the invoice plus a 5.00 tip.
     expect(data(await pay({ amount: "30.00", tipAmount: "5.00" })).url).toContain("cs_2");
     expect(stripe.created).toEqual([8000, 3500]);

@@ -299,6 +299,10 @@ export function clientPayError(t: Translate, res: { status: number; data: object
   const currency = (res.data as { currency?: unknown }).currency;
   if (code === "currency_unsupported" && typeof currency === "string")
     return t("cardCurrencyUnavailable", { currency });
+  // A tip above the most a client can add says what that is (#701).
+  const max = (res.data as { max?: unknown }).max;
+  if (code === "tip_too_large" && typeof max === "string")
+    return t("enterTipUpTo", { max: Number(max).toLocaleString() });
   const key = typeof code === "string" ? CLIENT_ERROR_KEYS[code] : undefined;
   return t(key ?? "payError");
 }

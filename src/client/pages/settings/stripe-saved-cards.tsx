@@ -33,6 +33,8 @@ type LinkRow = {
     | "linked"
     | "linked_elsewhere";
   currentMethod: string | null;
+  /** The client this card is already saved on (any match), when it is (#702). */
+  savedOn?: LinkClient | null;
 };
 type PreviewPage = { data: LinkRow[]; nextCursor: string | null };
 type ApplyResult = {
@@ -90,6 +92,19 @@ export type HandPick = { clientSourceId: string; label?: string | null };
 export function replacedMethodOf(r: LinkRow, hand: HandPick | undefined): string | null {
   if (hand) return hand.label ?? null;
   return r.currentMethod;
+}
+
+/**
+ * The Status column before Link: the preview's status, except that a client picked by hand answers
+ * "choose one" (#702), and a card already saved on a client names that client.
+ */
+export function statusText(r: LinkRow, hand: HandPick | undefined): string {
+  if (r.status === "linked_elsewhere" && r.savedOn) return `Already saved for ${r.savedOn.name}`;
+  if (r.status === "linked" && r.savedOn && r.candidates.length > 1)
+    return `Already saved for ${r.savedOn.name}`;
+  if (hand && (r.status === "no_client" || r.status === "ambiguous"))
+    return r.method?.expired ? STATUS_TEXT.expired : STATUS_TEXT.ready;
+  return STATUS_TEXT[r.status];
 }
 
 export function linkable(r: LinkRow): boolean {
@@ -343,7 +358,7 @@ export function StripeSavedCardsLink() {
                       ) : null}
                     </td>
                     <td>
-                      {r.candidates.length > 1 ? (
+                      {r.candidates.length > 1 && linkable(r) ? (
                         <select
                           className="input"
                           aria-label={`Client for ${r.email || r.customerId}`}
@@ -365,7 +380,7 @@ export function StripeSavedCardsLink() {
                             {r.matchedBy === "metadata" ? "by client id" : "by email"}
                           </div>
                         </>
-                      ) : r.method ? (
+                      ) : r.method && linkable(r) ? (
                         <ClientPicker
                           value={client ?? ""}
                           ariaLabel={`Client for ${r.email || r.name || r.customerId}`}
@@ -386,7 +401,7 @@ export function StripeSavedCardsLink() {
                         )
                       ) : (
                         <>
-                          {STATUS_TEXT[r.status]}
+                          {statusText(r, handPick)}
                           {handPick && handPick.label === undefined ? (
                             <div style={{ color: "#556b82", fontSize: 12 }}>
                               Checking the client's saved card…

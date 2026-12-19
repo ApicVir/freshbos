@@ -225,6 +225,12 @@ export function refundAmountProblem(
   return `${gateway === "paypal" ? "PayPal" : "Stripe"} refunds ${code} in steps of ${stripeChargeStepText(code, gateway)}: enter an amount in those steps, or refund the full payment.`;
 }
 
+/**
+ * The largest tip a client can add to an online payment, in the currency's major units. The portal
+ * says so before paying, and the server refuses more (#701).
+ */
+export const MAX_TIP = 1_000_000;
+
 /** Who a refusal is shown to: the client paying online, or staff charging a card (#545). */
 export type CardStepAudience = "client" | "staff";
 

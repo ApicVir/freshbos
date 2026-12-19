@@ -443,6 +443,8 @@ export function MoneyInput({
   ariaLabel,
   id,
   disabled,
+  keepRefusedPaste,
+  onRefusedChange,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -453,6 +455,9 @@ export function MoneyInput({
   ariaLabel?: string;
   id?: string;
   disabled?: boolean;
+  /** See DecimalInput: a pasted 75.555 stays in the field, refused (#701). */
+  keepRefusedPaste?: boolean;
+  onRefusedChange?: (reason: string | null) => void;
 }) {
   const decimals = maxDecimals ?? moneyDecimals(currency || defaultCurrency());
   return (
@@ -466,6 +471,8 @@ export function MoneyInput({
         maxDecimals={decimals}
         value={value}
         placeholder={placeholder ?? (decimals === 0 ? "0" : "0.00")}
+        keepRefusedPaste={keepRefusedPaste}
+        onRefusedChange={onRefusedChange}
         onValueChange={(_, text) => onChange(text)}
       />
     </div>

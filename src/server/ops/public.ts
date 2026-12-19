@@ -51,6 +51,7 @@ import {
   stripeCardCharge,
   stripeChargeStepMinor,
   stripeChargeStepText,
+  MAX_TIP,
 } from "../../shared/gateway-amounts";
 import type { ChargeGateway } from "../../shared/gateway-amounts";
 import { paypalSupportsCurrency } from "../../shared/currencies";
@@ -740,8 +741,14 @@ export function resolveInvoicePayAmount(
     input.tipAmount !== ""
   ) {
     const tip = Number(input.tipAmount);
-    if (!Number.isFinite(tip) || tip < 0 || tip > 1_000_000)
+    if (!Number.isFinite(tip) || tip < 0)
       throw new OpError(400, "Invalid tip amount", { code: "invalid_tip" });
+    // Too large a tip is its own error, so the client is told the most it can add (#701).
+    if (tip > MAX_TIP)
+      throw new OpError(400, `Enter a tip up to ${MAX_TIP.toLocaleString("en-US")}.`, {
+        code: "tip_too_large",
+        max: String(MAX_TIP),
+      });
     // A tip in JPY or UGX is whole units too, so the charge is one Stripe can take exactly.
     const tipCurrency = inv.currencyCode || getBusinessProfile(ctx.db).currency;
     tipMinor = roundMinorToCurrency(currencyMinor(input.tipAmount, tipCurrency), tipCurrency);
