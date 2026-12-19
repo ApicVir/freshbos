@@ -85,6 +85,7 @@ import {
   timeEntryValue,
   valueUnbilledTime,
 } from "./time-rates";
+import { memberRateBook } from "./project-member-rates";
 import { listTeamMembers } from "../services/auth-service";
 import {
   fiscalStartOf,
@@ -4722,10 +4723,22 @@ function buildReport(
         }
       }
 
+      // Labour cost (#560, #578): each entry's hours at the member's cost rate on the project (the
+      // project's cost rate for them, else their profile Cost Rate). Cost rates are in the base
+      // currency, so labour is counted in the base-currency report only.
+      const costRates = memberRateBook(db);
+      const countLabour = currency === baseCurrency.toUpperCase();
+      const labourMinorOf = (t: (typeof allEntries)[number]) => {
+        if (!countLabour) return 0;
+        const rate = costRates.costRate(t.projectSourceId, t.identitySourceId);
+        return rate > 0 ? toMinor(timeEntryValue(Number(t.duration ?? 0), rate)) : 0;
+      };
+
       const rows: ReportRow[] = [];
       let totSecs = 0;
       let totBilledMinor = 0;
       let totExpMinor = 0;
+      let totLabourMinor = 0;
       const isDetails = type === "profitability-details";
 
       for (const p of allProjects) {
@@ -4735,6 +4748,7 @@ function buildReport(
             inRange(t.localStartedAt || t.startedAt, period.start, period.end),
         );
         const secs = pEntries.reduce((s, t) => s + (t.duration ?? 0), 0);
+        const labourMinor = pEntries.reduce((s, t) => s + labourMinorOf(t), 0);
         const pExps = periodExps.filter((e) => e.projectSourceId === p.sourceId);
         const expMinor = pExps.reduce((s, e) => s + toMinor(n(e.amount)), 0);
         const revenue = revenueByProject.get(p.sourceId) ?? [];
@@ -4750,18 +4764,19 @@ function buildReport(
         )
           continue;
         const title = `${p.title ?? p.sourceId}${deleted ? " (deleted)" : ""}`;
-        const profitMinor = billedMinor - expMinor;
+        const profitMinor = billedMinor - expMinor - labourMinor;
         const margin = billedMinor > 0 ? `${Math.round((profitMinor / billedMinor) * 100)}%` : "—";
 
         totSecs += secs;
         totBilledMinor += billedMinor;
         totExpMinor += expMinor;
+        totLabourMinor += labourMinor;
 
         const hours = `${round2(secs / 3600).toFixed(1)}h`;
         if (isDetails) {
           rows.push({
             label: title,
-            cells: [clientName(p.clientSourceId), "", "", "", "", ""],
+            cells: [clientName(p.clientSourceId), "", "", "", "", "", ""],
             kind: "section",
           });
           for (const r of revenue) {
@@ -4774,6 +4789,7 @@ function buildReport(
                 "",
                 "",
                 "",
+                "",
               ],
               kind: "line",
               indent: true,
@@ -4783,10 +4799,18 @@ function buildReport(
           for (const e of pExps) {
             rows.push({
               label: (e.date ?? "").slice(0, 10),
-              cells: [e.vendor || e.notes || "Expense", "", "", n(e.amount), "", ""],
+              cells: [e.vendor || e.notes || "Expense", "", "", n(e.amount), "", "", ""],
               kind: "line",
               indent: true,
               href: `/expenses/${e.sourceId}`,
+            });
+          }
+          if (labourMinor !== 0) {
+            rows.push({
+              label: "Labour",
+              cells: ["Logged time at cost rates", hours, "", "", fromMinor(labourMinor), "", ""],
+              kind: "line",
+              indent: true,
             });
           }
           rows.push({
@@ -4796,6 +4820,7 @@ function buildReport(
               hours,
               fromMinor(billedMinor),
               fromMinor(expMinor),
+              fromMinor(labourMinor),
               fromMinor(profitMinor),
               margin,
             ],
@@ -4809,6 +4834,7 @@ function buildReport(
               hours,
               fromMinor(billedMinor),
               fromMinor(expMinor),
+              fromMinor(labourMinor),
               fromMinor(profitMinor),
               margin,
             ],
@@ -4821,11 +4847,11 @@ function buildReport(
       if (rows.length === 0) {
         rows.push({
           label: "No project activity in this period",
-          cells: ["", "", "", "", "", ""],
+          cells: ["", "", "", "", "", "", ""],
           kind: "line",
         });
       }
-      const totProfitMinor = totBilledMinor - totExpMinor;
+      const totProfitMinor = totBilledMinor - totExpMinor - totLabourMinor;
       rows.push({
         label: `Total Project Profitability (${currency})`,
         cells: [
@@ -4833,6 +4859,7 @@ function buildReport(
           `${round2(totSecs / 3600).toFixed(1)}h`,
           fromMinor(totBilledMinor),
           fromMinor(totExpMinor),
+          fromMinor(totLabourMinor),
           fromMinor(totProfitMinor),
           totBilledMinor > 0 ? `${Math.round((totProfitMinor / totBilledMinor) * 100)}%` : "—",
         ],
@@ -4850,6 +4877,7 @@ function buildReport(
           { key: "hours", label: "Logged Hours" },
           { key: "billed", label: "Invoiced Revenue", num: true },
           { key: "expenses", label: "Expenses", num: true },
+          { key: "labour", label: "Labour Cost", num: true },
           { key: "profit", label: "Net Profit", num: true },
           { key: "margin", label: "Margin %" },
         ],
@@ -4857,6 +4885,7 @@ function buildReport(
         footnotes: [
           "Revenue is the pre-tax amount, after discounts, of the invoice lines billed for each project on invoices dated in the period. A line that lists time from several projects is split by hours; lines for no project (a late fee, a line added by hand) are not attributed.",
           "Expenses are expenses dated in the period that are assigned to the project.",
+          "Labour Cost is the time logged to the project in the period at each team member's cost rate: their cost rate on the project, else the Cost Rate on their team member profile. Net Profit is revenue less expenses and labour.",
         ],
       };
     }
@@ -4871,40 +4900,80 @@ function buildReport(
           `Team member ${id}`
         );
       };
+      // Capacity (#560): each member's weekly Capacity times the weeks in the period, as
+      // FreshBooks measures utilization against it.
+      let members: ReturnType<typeof listTeamMembers> = [];
+      try {
+        members = listTeamMembers(db);
+      } catch {
+        // No team tables yet.
+      }
+      const memberOf = new Map<string, (typeof members)[number]>();
+      for (const m of members) if (m.userSourceId) memberOf.set(m.userSourceId, m);
+      for (const m of members)
+        if (m.sourceId && !memberOf.has(m.sourceId)) memberOf.set(m.sourceId, m);
+      const periodDays =
+        Math.round(
+          (Date.parse(`${period.end}T00:00:00Z`) - Date.parse(`${period.start}T00:00:00Z`)) /
+            86400000,
+        ) + 1;
+      const weeks = Number.isFinite(periodDays) && periodDays > 0 ? periodDays / 7 : 0;
       const entries = db
         .select()
         .from(timeEntries)
         .all()
         .filter((t) => inRange(t.localStartedAt || t.startedAt, period.start, period.end));
-      const byMember = new Map<string, { total: number; billable: number; billed: number }>();
+      const byMember = new Map<
+        string,
+        { total: number; billable: number; billed: number; capacity: number }
+      >();
+      const blank = () => ({ total: 0, billable: 0, billed: 0, capacity: 0 });
       for (const t of entries) {
-        const key = t.identitySourceId ?? "";
-        const cur = byMember.get(key) ?? { total: 0, billable: 0, billed: 0 };
+        const id = t.identitySourceId ?? "";
+        const key = memberOf.get(id)?.userSourceId ?? id;
+        const cur = byMember.get(key) ?? blank();
         const secs = t.duration ?? 0;
         cur.total += secs;
         if (t.billable) cur.billable += secs;
         if (t.billed) cur.billed += secs;
         byMember.set(key, cur);
       }
+      for (const m of members) {
+        if (!(m.capacityHours > 0)) continue;
+        const logged = byMember.get(m.userSourceId);
+        // Active members are expected to work; a member who has left shows only for their time.
+        if (!logged && !m.active) continue;
+        const cur = logged ?? blank();
+        cur.capacity = Math.round(m.capacityHours * weeks * 3600);
+        byMember.set(m.userSourceId, cur);
+      }
       const h = (secs: number) => `${round2(secs / 3600).toFixed(2)}h`;
       const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}%` : "—");
+      const cellsOf = (m: {
+        total: number;
+        billable: number;
+        billed: number;
+        capacity: number;
+      }) => [
+        h(m.total),
+        h(m.billable),
+        h(m.total - m.billable),
+        h(m.billed),
+        pct(m.billable, m.total),
+        m.capacity > 0 ? h(m.capacity) : "—",
+        pct(m.total, m.capacity),
+      ];
       const rows: ReportRow[] = Array.from(byMember.entries())
-        .sort((a, b) => b[1].total - a[1].total)
+        .sort((a, b) => b[1].total - a[1].total || b[1].capacity - a[1].capacity)
         .map(([id, m]) => ({
-          label: nameFor(id || null),
-          cells: [
-            h(m.total),
-            h(m.billable),
-            h(m.total - m.billable),
-            h(m.billed),
-            pct(m.billable, m.total),
-          ],
+          label: memberOf.get(id)?.fullName || nameFor(id || null),
+          cells: cellsOf(m),
           kind: "line" as const,
         }));
       if (rows.length === 0) {
         rows.push({
           label: "No time logged in this period",
-          cells: ["", "", "", "", ""],
+          cells: ["", "", "", "", "", "", ""],
           kind: "line",
         });
       }
@@ -4913,20 +4982,11 @@ function buildReport(
           total: a.total + m.total,
           billable: a.billable + m.billable,
           billed: a.billed + m.billed,
+          capacity: a.capacity + m.capacity,
         }),
-        { total: 0, billable: 0, billed: 0 },
+        blank(),
       );
-      rows.push({
-        label: "Total",
-        cells: [
-          h(tot.total),
-          h(tot.billable),
-          h(tot.total - tot.billable),
-          h(tot.billed),
-          pct(tot.billable, tot.total),
-        ],
-        kind: "total",
-      });
+      rows.push({ label: "Total", cells: cellsOf(tot), kind: "total" });
       return {
         ...base,
         title: "Team Utilization",
@@ -4938,9 +4998,14 @@ function buildReport(
           { key: "nonbillable", label: "Non-Billable Hours" },
           { key: "billed", label: "Billed Hours" },
           { key: "util", label: "Billable %" },
+          { key: "capacity", label: "Capacity" },
+          { key: "capacityUse", label: "Logged / Capacity" },
         ],
         rows,
-        footnotes: ["Billable % is billable hours as a share of all hours logged in the period."],
+        footnotes: [
+          "Billable % is billable hours as a share of all hours logged in the period.",
+          "Capacity is each team member's weekly Capacity (Team Members → edit) times the weeks in the period; Logged / Capacity is the hours they logged as a share of it.",
+        ],
       };
     }
 

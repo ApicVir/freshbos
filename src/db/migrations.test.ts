@@ -261,6 +261,36 @@ describe("migrateDatabase", () => {
       { userSourceId: "u1" },
     ]);
   });
+  it("copies members' current rates onto the projects they're on (migration 50)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    sqlite.exec(`
+      DELETE FROM schema_migrations WHERE id = 50;
+      DROP TABLE project_member_rates;
+      INSERT INTO users (source_id, raw_json) VALUES
+        ('u1', '{"billableRate":90,"assignedProjectIds":["p-old"]}'),
+        ('u2', '{"billableRate":0,"assignedProjectIds":["p1"]}'),
+        ('u3', '{"billableRate":70,"assignedProjectIds":["p9"]}');
+      INSERT INTO memberships (user_source_id, business_source_id, raw_json) VALUES
+        ('u1', 'b1', '{"billableRate":120,"assignedProjectIds":["p1","p2"]}'),
+        ('u2', 'b1', '{"billableRate":0,"assignedProjectIds":["p1"]}');
+    `);
+    expect(migrateDatabase(sqlite)).toEqual(["50_project_member_rates"]);
+    expect(
+      sqlite
+        .prepare(
+          "SELECT project_source_id, user_source_id, billable_rate, cost_rate FROM project_member_rates ORDER BY user_source_id, project_source_id",
+        )
+        .all(),
+    ).toEqual([
+      // The membership's rate and projects win over the user's, as in the team member record.
+      { project_source_id: "p1", user_source_id: "u1", billable_rate: 120, cost_rate: null },
+      { project_source_id: "p2", user_source_id: "u1", billable_rate: 120, cost_rate: null },
+      // No membership: the user's own record.
+      { project_source_id: "p9", user_source_id: "u3", billable_rate: 70, cost_rate: null },
+    ]);
+  });
+
   it("links recurring expenses back to the template that created them (migration 34)", () => {
     sqlite = new Database(":memory:");
     migrateDatabase(sqlite);

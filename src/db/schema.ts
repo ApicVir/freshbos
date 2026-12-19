@@ -744,6 +744,31 @@ export const projectServices = sqliteTable(
   }),
 );
 
+/**
+ * A team member's rates on one project (migration 50, #559/#578). The billable rate is copied from
+ * the member's profile rate when they join the project, so a later profile change applies to new
+ * projects only (FreshBooks); the project's Team rates edit it for that project. The cost rate
+ * (what the member costs on this project) feeds Project Profitability before the profile cost rate.
+ * Null = use the member's profile rate.
+ */
+export const projectMemberRates = sqliteTable(
+  "project_member_rates",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectSourceId: text("project_source_id").notNull(),
+    userSourceId: text("user_source_id").notNull(),
+    billableRate: real("billable_rate"),
+    costRate: real("cost_rate"),
+    updatedAt: text("updated_at"),
+  },
+  (table) => ({
+    projectUserUnique: uniqueIndex("project_member_rates_project_user_unique").on(
+      table.projectSourceId,
+      table.userSourceId,
+    ),
+  }),
+);
+
 export const services = sqliteTable("services", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   sourceId: text("source_id").notNull().unique(),

@@ -22,6 +22,7 @@ import { freshbooksImportOps } from "./freshbooks-import";
 import * as mcp from "./mcp";
 import * as accessReview from "./access-review";
 import * as connectedApps from "./connected-apps";
+import { projectTeamRateOps } from "./project-team-rates";
 import { publicOps } from "./public-registry";
 import * as setup from "./setup";
 import * as system from "./system";
@@ -69,6 +70,7 @@ export const ops = {
   ...domainOps,
   ...freshbooksImportOps,
   ...webhookOps,
+  ...projectTeamRateOps,
 } satisfies Record<string, OpDefinition<any, any>>;
 
 export type Ops = typeof ops;

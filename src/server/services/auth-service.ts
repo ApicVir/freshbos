@@ -172,6 +172,13 @@ export interface TeamMemberRecord {
   roleLabel: string;
   level: number;
   billableRate: number;
+  /**
+   * What the member costs per hour (FreshBooks: Cost Rate, "how much you pay your team members"),
+   * subtracted as labour cost in Project Profitability (#560). Only owners and admins see it.
+   */
+  costRate: number;
+  /** Hours a week the member can work (FreshBooks: Capacity), for Team Utilization (#560). */
+  capacityHours: number;
   currencyCode: string;
   status: "Active" | "Invited" | "Suspended" | "Archived" | "Deleted";
   visibilityState: number;
@@ -284,6 +291,8 @@ function buildMemberRecord(
     roleLabel: resolvedPerms.roleLabel,
     level: resolvedPerms.level,
     billableRate: Number(mRaw.billableRate ?? mRaw.rate ?? uRaw.billableRate ?? 0) || 0,
+    costRate: Number(mRaw.costRate ?? uRaw.costRate ?? 0) || 0,
+    capacityHours: Number(mRaw.capacityHours ?? uRaw.capacityHours ?? 0) || 0,
     currencyCode: String(mRaw.currencyCode ?? ""),
     status,
     visibilityState: vis,
@@ -490,6 +499,8 @@ export function createTeamMemberRecord(
   );
   const resolved = resolveMemberPermissions(role, customPermissions);
   const billableRate = normalizeHourlyRate(body.billableRate ?? body.rate ?? 0);
+  const costRate = normalizeHourlyRate(body.costRate ?? 0);
+  const capacityHours = normalizeCapacityHours(body.capacityHours);
   const jobTitle = cleanString(body.jobTitle ?? body.job_title, 120) || resolved.roleLabel;
   const status = options.status ?? "Invited";
   const assignedProjectIds = Array.isArray(body.assignedProjectIds)
@@ -529,6 +540,8 @@ export function createTeamMemberRecord(
         role,
         jobTitle,
         billableRate,
+        costRate,
+        capacityHours,
         status,
         vis_state: 0,
         assignedProjectIds,
@@ -561,6 +574,8 @@ export function createTeamMemberRecord(
         jobTitle,
         role: resolved.roleLabel,
         billableRate,
+        costRate,
+        capacityHours,
         status,
         vis_state: 0,
         visibilityState: 0,
@@ -584,6 +599,14 @@ export function createTeamMemberRecord(
   }
 
   return getTeamMemberByUserId(db, userSourceId)!;
+}
+
+/** Weekly capacity in hours: 0 to 168, to two decimals (blank or invalid = 0, not set). */
+export function normalizeCapacityHours(value: unknown): number {
+  const n =
+    typeof value === "string" ? Number(value.trim()) : typeof value === "number" ? value : 0;
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(Math.min(n, 168) * 100) / 100;
 }
 
 export type TeamMemberEditor = { member: TeamMemberRecord };
@@ -713,6 +736,12 @@ export function updateTeamMemberRecord(
     body.billableRate !== undefined || body.rate !== undefined
       ? normalizeHourlyRate(body.billableRate ?? body.rate ?? 0)
       : member.billableRate;
+  const costRate =
+    body.costRate !== undefined ? normalizeHourlyRate(body.costRate ?? 0) : member.costRate;
+  const capacityHours =
+    body.capacityHours !== undefined
+      ? normalizeCapacityHours(body.capacityHours)
+      : member.capacityHours;
   const phone = body.phone !== undefined ? cleanString(body.phone, 40) : member.phone;
   const address = body.address !== undefined ? cleanString(body.address, 500) : member.address;
 
@@ -769,6 +798,8 @@ export function updateTeamMemberRecord(
     role,
     jobTitle,
     billableRate,
+    costRate,
+    capacityHours,
     status,
     vis_state: nextVis,
     visibilityState: nextVis,
@@ -819,6 +850,8 @@ export function updateTeamMemberRecord(
           jobTitle,
           role: resolved.roleLabel,
           billableRate,
+          costRate,
+          capacityHours,
           status,
           vis_state: nextVis,
           visibilityState: nextVis,

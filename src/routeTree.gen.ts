@@ -261,6 +261,7 @@ import { Route as ApiPortalAgreementsSourceIdRouteImport } from "./routes/api/po
 import { Route as ApiPortalTeamIdRouteImport } from "./routes/api/portal/team/$id"
 import { Route as ApiProjectsSourceIdCommentsRouteImport } from "./routes/api/projects/$sourceId/comments"
 import { Route as ApiProjectsSourceIdFilesRouteImport } from "./routes/api/projects/$sourceId/files"
+import { Route as ApiProjectsSourceIdTeamRatesRouteImport } from "./routes/api/projects/$sourceId/team-rates"
 import { Route as ApiPublicAgreementsTokenRouteImport } from "./routes/api/public/agreements/$token"
 import { Route as ApiPublicCheckoutLinksSlugRouteImport } from "./routes/api/public/checkout-links/$slug"
 import { Route as ApiPublicEstimatesTokenRouteImport } from "./routes/api/public/estimates/$token"
@@ -1664,6 +1665,12 @@ const ApiProjectsSourceIdFilesRoute =
     path: "/api/projects/$sourceId/files",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiProjectsSourceIdTeamRatesRoute =
+  ApiProjectsSourceIdTeamRatesRouteImport.update({
+    id: "/api/projects/$sourceId/team-rates",
+    path: "/api/projects/$sourceId/team-rates",
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicAgreementsTokenRoute =
   ApiPublicAgreementsTokenRouteImport.update({
     id: "/api/public/agreements/$token",
@@ -2300,6 +2307,7 @@ export interface FileRoutesByFullPath {
   "/api/portal/team/$id": typeof ApiPortalTeamIdRoute
   "/api/projects/$sourceId/comments": typeof ApiProjectsSourceIdCommentsRoute
   "/api/projects/$sourceId/files": typeof ApiProjectsSourceIdFilesRouteWithChildren
+  "/api/projects/$sourceId/team-rates": typeof ApiProjectsSourceIdTeamRatesRoute
   "/api/public/agreements/$token": typeof ApiPublicAgreementsTokenRouteWithChildren
   "/api/public/checkout-links/$slug": typeof ApiPublicCheckoutLinksSlugRouteWithChildren
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
@@ -2618,6 +2626,7 @@ export interface FileRoutesByTo {
   "/api/portal/team/$id": typeof ApiPortalTeamIdRoute
   "/api/projects/$sourceId/comments": typeof ApiProjectsSourceIdCommentsRoute
   "/api/projects/$sourceId/files": typeof ApiProjectsSourceIdFilesRouteWithChildren
+  "/api/projects/$sourceId/team-rates": typeof ApiProjectsSourceIdTeamRatesRoute
   "/api/public/agreements/$token": typeof ApiPublicAgreementsTokenRouteWithChildren
   "/api/public/checkout-links/$slug": typeof ApiPublicCheckoutLinksSlugRouteWithChildren
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
@@ -2937,6 +2946,7 @@ export interface FileRoutesById {
   "/api/portal/team/$id": typeof ApiPortalTeamIdRoute
   "/api/projects/$sourceId/comments": typeof ApiProjectsSourceIdCommentsRoute
   "/api/projects/$sourceId/files": typeof ApiProjectsSourceIdFilesRouteWithChildren
+  "/api/projects/$sourceId/team-rates": typeof ApiProjectsSourceIdTeamRatesRoute
   "/api/public/agreements/$token": typeof ApiPublicAgreementsTokenRouteWithChildren
   "/api/public/checkout-links/$slug": typeof ApiPublicCheckoutLinksSlugRouteWithChildren
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
@@ -3257,6 +3267,7 @@ export interface FileRouteTypes {
     | "/api/portal/team/$id"
     | "/api/projects/$sourceId/comments"
     | "/api/projects/$sourceId/files"
+    | "/api/projects/$sourceId/team-rates"
     | "/api/public/agreements/$token"
     | "/api/public/checkout-links/$slug"
     | "/api/public/estimates/$token"
@@ -3575,6 +3586,7 @@ export interface FileRouteTypes {
     | "/api/portal/team/$id"
     | "/api/projects/$sourceId/comments"
     | "/api/projects/$sourceId/files"
+    | "/api/projects/$sourceId/team-rates"
     | "/api/public/agreements/$token"
     | "/api/public/checkout-links/$slug"
     | "/api/public/estimates/$token"
@@ -3893,6 +3905,7 @@ export interface FileRouteTypes {
     | "/api/portal/team/$id"
     | "/api/projects/$sourceId/comments"
     | "/api/projects/$sourceId/files"
+    | "/api/projects/$sourceId/team-rates"
     | "/api/public/agreements/$token"
     | "/api/public/checkout-links/$slug"
     | "/api/public/estimates/$token"
@@ -4148,6 +4161,7 @@ export interface RootRouteChildren {
   ApiPaymentsSourceIdRefundRoute: typeof ApiPaymentsSourceIdRefundRoute
   ApiProjectsSourceIdCommentsRoute: typeof ApiProjectsSourceIdCommentsRoute
   ApiProjectsSourceIdFilesRoute: typeof ApiProjectsSourceIdFilesRouteWithChildren
+  ApiProjectsSourceIdTeamRatesRoute: typeof ApiProjectsSourceIdTeamRatesRoute
   ApiPublicAgreementsTokenRoute: typeof ApiPublicAgreementsTokenRouteWithChildren
   ApiPublicCheckoutLinksSlugRoute: typeof ApiPublicCheckoutLinksSlugRouteWithChildren
   ApiPublicEstimatesTokenRoute: typeof ApiPublicEstimatesTokenRouteWithChildren
@@ -5929,6 +5943,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiProjectsSourceIdFilesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/projects/$sourceId/team-rates": {
+      id: "/api/projects/$sourceId/team-rates"
+      path: "/api/projects/$sourceId/team-rates"
+      fullPath: "/api/projects/$sourceId/team-rates"
+      preLoaderRoute: typeof ApiProjectsSourceIdTeamRatesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/public/agreements/$token": {
       id: "/api/public/agreements/$token"
       path: "/api/public/agreements/$token"
@@ -7339,6 +7360,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPaymentsSourceIdRefundRoute: ApiPaymentsSourceIdRefundRoute,
   ApiProjectsSourceIdCommentsRoute: ApiProjectsSourceIdCommentsRoute,
   ApiProjectsSourceIdFilesRoute: ApiProjectsSourceIdFilesRouteWithChildren,
+  ApiProjectsSourceIdTeamRatesRoute: ApiProjectsSourceIdTeamRatesRoute,
   ApiPublicAgreementsTokenRoute: ApiPublicAgreementsTokenRouteWithChildren,
   ApiPublicCheckoutLinksSlugRoute: ApiPublicCheckoutLinksSlugRouteWithChildren,
   ApiPublicEstimatesTokenRoute: ApiPublicEstimatesTokenRouteWithChildren,

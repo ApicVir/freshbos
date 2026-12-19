@@ -15,7 +15,6 @@ import {
   tasks,
   timeEntries,
 } from "../../db/schema";
-import { listTeamMembers } from "../services/auth-service";
 import {
   entryHours,
   isFlatRateProject,
@@ -31,6 +30,7 @@ import type { TimeInvoiceFormat } from "../../shared/time-entry-times";
 import type { EntryRate } from "../../shared/time-rates";
 import { loadReportBusinessInfo } from "./business-info";
 import { toThousandths } from "../../shared/money";
+import { memberRateBook } from "./project-member-rates";
 
 export type RateEntry = {
   projectSourceId?: string | null;
@@ -59,20 +59,6 @@ function n(v: unknown): number {
   return Number.isFinite(x) ? x : 0;
 }
 
-export function loadTeamMemberRates(db: DatabaseClient): Map<string, number> {
-  const rates = new Map<string, number>();
-  try {
-    for (const m of listTeamMembers(db)) {
-      if (!(m.billableRate > 0)) continue;
-      if (m.userSourceId) rates.set(m.userSourceId, m.billableRate);
-      if (m.sourceId && !rates.has(m.sourceId)) rates.set(m.sourceId, m.billableRate);
-    }
-  } catch {
-    // No team tables yet (fresh install): no member rates.
-  }
-  return rates;
-}
-
 /** Loads every rate once; `rateFor` then values entries without more queries. */
 export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
   const businessRate = loadReportBusinessInfo(db).defaultHourlyRate ?? 0;
@@ -94,7 +80,8 @@ export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
       .all()
       .map((t) => [t.sourceId, n(t.rateAmount)]),
   );
-  const memberRate = loadTeamMemberRates(db);
+  // The member's rate on the entry's project (#559), else their profile rate.
+  const memberRates = memberRateBook(db);
   const project = (id: string | null | undefined) => (id ? projectById.get(id) : undefined);
   const roundTo = timeRoundingMinutes(db);
   return {
@@ -108,7 +95,9 @@ export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
           : null,
         serviceRate: te.serviceSourceId ? serviceRate.get(te.serviceSourceId) : null,
         taskRate: te.taskSourceId ? taskRate.get(te.taskSourceId) : null,
-        teamMemberRate: te.identitySourceId ? memberRate.get(te.identitySourceId) : null,
+        teamMemberRate: te.identitySourceId
+          ? memberRates.billableRate(te.projectSourceId, te.identitySourceId)
+          : null,
         businessRate,
         explicitRate,
       });
