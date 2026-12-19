@@ -151,6 +151,17 @@ need the database (e.g. `/api/admin/seed-r2/$`), use `env.FILES` from
 `cloudflare:workers` in the route handler, and serve stored files with
 `fileResponseHeaders()` from `src/server/file-storage.ts`.
 
+One RPC argument or result is capped at 32 MiB. Anything that can grow past
+that must not come back from one op call:
+
+- Long lists: stream them with `callDbList` (pages of `LIST_PAGE_ROWS`). An op
+  that drops rows after paging (permissions) answers `nextOffset`.
+- ZIP downloads: the op returns only the list of entries; the route reads each
+  file from `env.FILES` (or makes one small op call per file or PDF) and
+  streams the archive with `zipDownloadResponse()` from
+  `src/server/zip-download.ts` (Export Expense Receipts, the portal's bulk
+  download).
+
 ## Cross-cutting rules and where they live
 
 | Rule                                                                                                                                     | Where                                                                              |
@@ -175,7 +186,8 @@ session cookie between calls. Requests go through the real route files:
 (static segments, then `$param`, then the `$` splat, like the router), runs the
 route's `apiHandlers` handler, and mocks `cloudflare:workers` so that
 `callDb` runs `executeOp` in-process, with a structured clone on each side to
-match Workers RPC. Use it for anything that depends on the HTTP layer (CSRF,
+match Workers RPC, and the 32 MiB RPC size limit enforced (tests can lower it
+with `backend.rpcLimitBytes`). Use it for anything that depends on the HTTP layer (CSRF,
 status codes, headers, cookies); test pure op logic with `executeOp` directly
 (`src/server/ops/execute.test.ts`).
 

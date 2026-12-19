@@ -230,41 +230,62 @@ export function assertFileAllowed(ctx: OpContext, fileSourceId: string, access: 
   }
 }
 
+export const ListFilesInput = z.object({
+  /** Files per page; omit for every file. */
+  limit: z.number().int().min(1).max(5000).optional(),
+  /** Files to skip before the page starts. */
+  offset: z.number().int().min(0).max(100_000_000).optional(),
+});
+
+/**
+ * GET /api/files: the stored files the member may see, one row per file with its links (`links`;
+ * the first one is also in entity_type / entity_source_id / relation). Paged by file in SQL: the
+ * route streams the whole list a page at a time (callDbList), so tens of thousands of receipts are
+ * never one Durable Object result. Files the member can't see are dropped from a page, so a page
+ * can be short: `nextOffset` says where the next one starts (null on the last page).
+ */
 export const list = defineOp({
   access: "session",
-  run: (ctx) => {
+  input: ListFilesInput,
+  run: (ctx, { limit, offset = 0 }) => {
+    const paged = limit !== undefined;
     const rows = ctx.sqlite
       .prepare(
         `SELECT f.*, fl.entity_type, fl.entity_source_id, fl.relation
-         FROM files f
+         FROM (SELECT * FROM files ORDER BY storage_status, original_filename, source_id
+               ${paged ? "LIMIT ? OFFSET ?" : ""}) f
          LEFT JOIN file_links fl ON fl.file_source_id = f.source_id
-         ORDER BY f.storage_status, f.original_filename, f.source_id`,
+         ORDER BY f.storage_status, f.original_filename, f.source_id, fl.id`,
       )
-      .all() as Array<Record<string, unknown>>;
-    const linksByFile = new Map<string, LinkRef[]>();
+      .all(...(paged ? [limit, offset] : [])) as Array<Record<string, unknown>>;
+    const byFile = new Map<string, { row: Record<string, unknown>; links: FileListLink[] }>();
     for (const row of rows) {
       const id = String(row.source_id);
-      const links = linksByFile.get(id) ?? [];
+      let file = byFile.get(id);
+      if (!file) {
+        file = { row, links: [] };
+        byFile.set(id, file);
+      }
       if (row.entity_type)
-        links.push({
+        file.links.push({
           entityType: String(row.entity_type),
           entitySourceId: String(row.entity_source_id),
+          relation: stringOrNull(row.relation),
         });
-      linksByFile.set(id, links);
     }
-    const rawById = new Map(rows.map((row) => [String(row.source_id), row.raw_json]));
-    const allowed = new Set(
-      [...linksByFile]
-        .filter(([id, links]) =>
-          links.length === 0
-            ? unlinkedAllowed(ctx, rawJsonOf(rawById.get(id)), "read", true)
-            : linksAllowed(ctx, links, "read"),
-        )
-        .map(([id]) => id),
-    );
-    return { data: rows.filter((row) => allowed.has(String(row.source_id))) };
+    const data = [...byFile.values()]
+      .filter(({ row, links }) =>
+        links.length === 0
+          ? unlinkedAllowed(ctx, rawJsonOf(row.raw_json), "read", true)
+          : linksAllowed(ctx, links, "read"),
+      )
+      .map(({ row, links }) => ({ ...row, links }));
+    const nextOffset = paged && byFile.size >= limit ? offset + byFile.size : null;
+    return { data, nextOffset };
   },
 });
+
+type FileListLink = LinkRef & { relation: string | null };
 
 /** An upload, already read from the multipart form or the JSON (base64) body by the route. */
 export const UploadInput = z.object({

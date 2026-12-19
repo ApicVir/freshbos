@@ -118,7 +118,9 @@ const routes: RouteInfo[] = listRouteFiles(API_DIR).map((file) => {
   const methods = [
     ...new Set([...source.matchAll(/\b(GET|POST|PUT|PATCH|DELETE):/g)].map((m) => m[1]!)),
   ];
-  const opNames = [...source.matchAll(/call(?:Db|Op)\(\s*request,\s*"([^"]+)"/g)].map((m) => m[1]!);
+  const opNames = [...source.matchAll(/call(?:DbList|Db|Op)\(\s*request,\s*"([^"]+)"/g)].map(
+    (m) => m[1]!,
+  );
   return { id, path, methods, ops: opNames, source };
 });
 

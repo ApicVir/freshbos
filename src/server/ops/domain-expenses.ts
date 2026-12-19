@@ -544,6 +544,12 @@ export const bulkUpdate = defineOp({
 
 /** Most receipts in one Export Expense Receipts download (one ZIP, built in the Worker). */
 export const MAX_RECEIPT_EXPORT = 300;
+const MB = 1024 * 1024;
+/**
+ * Most bytes of receipts in one download. The ZIP is streamed, so this isn't the RPC limit: it
+ * keeps one download (and the Worker's CPU time spent on checksums) reasonable.
+ */
+export const MAX_RECEIPT_EXPORT_BYTES = 500 * MB;
 
 const DateParam = isoDateField().optional();
 
@@ -575,23 +581,58 @@ async function readBytes(body: Uint8Array | ReadableStream): Promise<Uint8Array>
   return new Uint8Array(await new Response(body).arrayBuffer());
 }
 
+/** One receipt of an Export Expense Receipts download: where it's stored and its name in the ZIP. */
+export type ReceiptExportEntry = {
+  name: string;
+  /** The storage key (R2), from the database. */
+  key: string;
+  fileSourceId: string;
+  size: number;
+};
+
+/**
+ * The receipts (file rows) of the expenses that match: not deleted, within the member's
+ * own-records scope, plus the given clauses.
+ */
+function receiptRows(ctx: OpContext, clauses: string[], params: unknown[]) {
+  const own = scopedExpensesSql(ctx, "e");
+  const where = [
+    "f.local_path IS NOT NULL",
+    "COALESCE(e.visibility_state, 0) != 1",
+    ...(own ? [own.clause] : []),
+    ...clauses,
+  ];
+  const all = [...(own?.params ?? []), ...params];
+  return ctx.sqlite
+    .prepare(
+      `SELECT e.source_id, e.date, e.vendor, e.amount, f.source_id AS file_source_id, f.local_path,
+              f.original_filename, f.byte_length
+       FROM expenses e
+       JOIN expense_attachments ea ON ea.expense_source_id = e.source_id
+       JOIN files f ON f.source_id = ea.file_source_id
+       WHERE ${where.join(" AND ")}
+       ORDER BY e.date, e.source_id`,
+    )
+    .all(...all) as Array<Record<string, unknown>>;
+}
+
 /**
  * POST /api/expenses/receipts-export: the receipts of the expenses in a date range (and currency),
  * active and archived, as one ZIP (FreshBooks: Expenses → More Actions → Export Expense Receipts).
  * Each file is named date_merchant_amount, so it can be matched to its expense. The member's
  * own-records scope applies, as on the list.
+ *
+ * The op returns only the list (names and storage keys). The route reads each file in the Worker,
+ * straight from R2 (or one `expenses.exportReceiptFile` call per file when it's kept in the
+ * database), and streams the ZIP, so the download is never one Durable Object result (capped at
+ * 32 MiB).
  */
 export const exportReceipts = defineOp({
   access: "session",
   input: ExportReceiptsInput,
-  run: async (ctx, { start, end, currency, includeArchived }) => {
-    const clauses = ["f.local_path IS NOT NULL", "COALESCE(e.visibility_state, 0) != 1"];
+  run: (ctx, { start, end, currency, includeArchived }) => {
+    const clauses: string[] = [];
     const params: unknown[] = [];
-    const own = scopedExpensesSql(ctx, "e");
-    if (own) {
-      clauses.push(own.clause);
-      params.push(...own.params);
-    }
     if (!includeArchived) clauses.push("COALESCE(e.visibility_state, 0) = 0");
     if (start) {
       clauses.push("e.date >= ?");
@@ -605,28 +646,21 @@ export const exportReceipts = defineOp({
       clauses.push("UPPER(e.currency_code) = ?");
       params.push(currency);
     }
-    const rows = ctx.sqlite
-      .prepare(
-        `SELECT e.source_id, e.date, e.vendor, e.amount, f.local_path, f.original_filename
-         FROM expenses e
-         JOIN expense_attachments ea ON ea.expense_source_id = e.source_id
-         JOIN files f ON f.source_id = ea.file_source_id
-         WHERE ${clauses.join(" AND ")}
-         ORDER BY e.date, e.source_id`,
-      )
-      .all(...params) as Array<Record<string, unknown>>;
+    const rows = receiptRows(ctx, clauses, params);
     if (rows.length === 0) throw new OpError(404, "No receipts in that range.");
     if (rows.length > MAX_RECEIPT_EXPORT)
       throw new OpError(
         400,
         `That range has ${rows.length} receipts. Choose a shorter range (up to ${MAX_RECEIPT_EXPORT} at a time).`,
       );
+    const totalBytes = rows.reduce((sum, r) => sum + (Number(r.byte_length) || 0), 0);
+    if (totalBytes > MAX_RECEIPT_EXPORT_BYTES)
+      throw new OpError(
+        400,
+        `That range has ${Math.ceil(totalBytes / MB)} MB of receipts. Choose a shorter range (up to ${MAX_RECEIPT_EXPORT_BYTES / MB} MB at a time).`,
+      );
     const used = new Set<string>();
-    const files: Array<{ name: string; bytes: Uint8Array }> = [];
-    for (const r of rows) {
-      // Only keys recorded in the database are read from storage.
-      const obj = await ctx.storage.get(String(r.local_path));
-      if (!obj) continue;
+    const entries: ReceiptExportEntry[] = rows.map((r) => {
       const ext = /\.([A-Za-z0-9]{1,5})$/.exec(String(r.original_filename ?? ""))?.[1] ?? "bin";
       const base =
         [safePart(String(r.date ?? "").slice(0, 10)), safePart(r.vendor), safePart(r.amount)]
@@ -635,9 +669,33 @@ export const exportReceipts = defineOp({
       let name = `${base}.${ext.toLowerCase()}`;
       for (let i = 2; used.has(name.toLowerCase()); i++) name = `${base}-${i}.${ext.toLowerCase()}`;
       used.add(name.toLowerCase());
-      files.push({ name, bytes: await readBytes(obj.body) });
-    }
-    if (files.length === 0) throw new OpError(404, "The receipt files are missing from storage.");
-    return { files, filenamePrefix: "Expense-Receipts" };
+      return {
+        name,
+        key: String(r.local_path),
+        fileSourceId: String(r.file_source_id),
+        size: Number(r.byte_length) || 0,
+      };
+    });
+    return { entries, filenamePrefix: "Expense-Receipts" };
+  },
+});
+
+export const ExportReceiptFileInput = z.object({ fileSourceId: z.string().min(1).max(300) });
+
+/**
+ * One receipt's bytes for Export Expense Receipts, when the Worker can't read it from R2 (an
+ * install without R2 keeps files in the database). Only a receipt of an expense the member can see
+ * (not deleted, own-records scope) is read; anything else answers 404. One file is at most the
+ * upload limit, far under the 32 MiB RPC cap.
+ */
+export const exportReceiptFile = defineOp({
+  access: "session",
+  input: ExportReceiptFileInput,
+  run: async (ctx, { fileSourceId }) => {
+    const row = receiptRows(ctx, ["f.source_id = ?"], [fileSourceId])[0];
+    // Only keys recorded in the database are read from storage.
+    const obj = row ? await ctx.storage.get(String(row.local_path)) : null;
+    if (!obj) throw new OpError(404, "Receipt not found");
+    return { bytes: await readBytes(obj.body) };
   },
 });

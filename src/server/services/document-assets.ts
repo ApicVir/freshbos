@@ -106,11 +106,19 @@ export async function loadDocumentLogo(
   if (!logoId) return null;
   const row = db.select().from(files).where(eq(files.sourceId, logoId)).get();
   if (!row?.localPath) return null;
+  // A stored file's key never gets new bytes (uploads/<id>), so the decoded logo is kept per key:
+  // a bulk download of 50 PDFs reads and decodes it once, not 50 times.
+  const key = row.localPath;
+  if (logoCache?.from === from && logoCache.key === key) return logoCache.image;
   try {
-    const obj = await from.get(row.localPath);
+    const obj = await from.get(key);
     if (!obj) return null;
-    return await pdfImageFrom(await readAll(obj.body));
+    const image = await pdfImageFrom(await readAll(obj.body));
+    logoCache = { from, key, image };
+    return image;
   } catch {
     return null;
   }
 }
+
+let logoCache: { from: FileStorage; key: string; image: PdfImage | null } | null = null;
