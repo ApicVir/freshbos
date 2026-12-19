@@ -268,14 +268,15 @@ export class DirectoryService {
     return { identityImportedAt: at };
   }
 
-  private addMembers(businessId: string, userIds: string[]): void {
+  private addMembers(businessId: string, userIds: string[], roleLabel: string | null = null): void {
     for (const userId of userIds)
       this.sqlite
         .prepare(
-          `INSERT INTO business_memberships (user_id, business_id, status, created_at) VALUES (?, ?, 'active', ?)
-           ON CONFLICT(user_id, business_id) DO UPDATE SET status = 'active'`,
+          `INSERT INTO business_memberships (user_id, business_id, status, role_label, created_at) VALUES (?, ?, 'active', ?, ?)
+           ON CONFLICT(user_id, business_id) DO UPDATE SET status = 'active',
+             role_label = COALESCE(excluded.role_label, business_memberships.role_label)`,
         )
-        .run(userId, businessId, nowIso());
+        .run(userId, businessId, roleLabel, nowIso());
   }
 
   /**
@@ -465,10 +466,13 @@ export class DirectoryService {
     return { ok: true, profile: this.profileOf(userId)! };
   }
 
-  /** The person's other active businesses (to bring their profile there). */
+  /**
+   * The person's other businesses, including the ones they're invited to (to bring their profile
+   * there, #753).
+   */
   otherBusinessesOf(userId: string, businessId: string): string[] {
     return this.listBusinessesOf(userId)
-      .filter((b) => b.status === "active" && b.businessId !== businessId)
+      .filter((b) => b.businessId !== businessId)
       .map((b) => b.businessId);
   }
 
@@ -600,7 +604,7 @@ export class DirectoryService {
       existing !== null && (own || established)
         ? existing
         : upsertAuthUser(this.sqlite, userId, profile);
-    this.addMembers(businessId, [userId]);
+    this.addMembers(businessId, [userId], profile.roleLabel ?? null);
     return email;
   }
 
