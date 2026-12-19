@@ -9,6 +9,7 @@ import { MoneyInput } from "../../components/inputs";
 import { useToast } from "../../components/toast";
 import { money } from "../../lib/format";
 import { projectServiceBudgets } from "../../../shared/project-settings";
+import { checkedHourlyRate } from "../../../shared/money";
 import type { GenericRow } from "../../lib/api";
 
 export type ProjectTeamRateRow = {
@@ -85,6 +86,18 @@ export function ProjectTeamRatesModal({
 
   const save = async () => {
     const rates = changedTeamRates(rows, edits);
+    for (const r of rates) {
+      for (const [value, label] of [
+        [r.billableRate, "the billable rate"],
+        [r.costRate, "the cost rate"],
+      ] as const) {
+        const checked = checkedHourlyRate(value, label, { allowZero: false });
+        if ("error" in checked) {
+          toast(checked.error, "error");
+          return;
+        }
+      }
+    }
     if (rates.length === 0) {
       onClose();
       return;
@@ -174,9 +187,11 @@ export function ProjectTeamRatesModal({
                         currency={currency}
                         ariaLabel={`Billable rate for ${r.name}`}
                         placeholder={
-                          r.profileBillableRate > 0
-                            ? `Profile: ${money(r.profileBillableRate, currency)}`
-                            : "No rate"
+                          r.billableRate === 0
+                            ? "No member rate"
+                            : r.profileBillableRate > 0
+                              ? `Profile: ${money(r.profileBillableRate, currency)}`
+                              : "No rate"
                         }
                       />
                     </td>
@@ -187,9 +202,11 @@ export function ProjectTeamRatesModal({
                         currency={currency}
                         ariaLabel={`Cost rate for ${r.name}`}
                         placeholder={
-                          r.profileCostRate > 0
-                            ? `Profile: ${money(r.profileCostRate, currency)}`
-                            : "No rate"
+                          r.costRate === 0
+                            ? "No cost rate"
+                            : r.profileCostRate > 0
+                              ? `Profile: ${money(r.profileCostRate, currency)}`
+                              : "No rate"
                         }
                       />
                     </td>

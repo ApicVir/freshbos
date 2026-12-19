@@ -293,11 +293,13 @@ describe("assigning team members to projects", () => {
 });
 
 describe("team-member billable rates", () => {
-  it("are kept to whole cents, like every hourly rate", async () => {
+  it("are whole cents, like every hourly rate: more decimals are refused, not rounded (#602)", async () => {
     const path = `/api/team-members/${encodeURIComponent(members.employee.teamId)}`;
     const res = await call(ownerCookie, "PUT", path, { billableRate: 75.555 });
-    expect(res.status, JSON.stringify(res.json)).toBe(200);
-    expect(res.json.data.billableRate).toBe(75.56);
+    expect(res.status, JSON.stringify(res.json)).toBe(400);
+    expect(res.json.error).toContain("decimals");
+    const ok = await call(ownerCookie, "PUT", path, { billableRate: 75.56 });
+    expect(ok.json.data.billableRate).toBe(75.56);
     await call(ownerCookie, "PUT", path, { billableRate: 80 });
   });
 });
