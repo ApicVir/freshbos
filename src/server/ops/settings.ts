@@ -10,7 +10,7 @@ import { runFeeExpensesStep } from "../payments/fee-expenses";
 import { diffValues } from "../../shared/audit-changes";
 import { normalizeClientAccess, restrictsClients } from "../../shared/client-access";
 import { z } from "zod";
-import { normalizeRemindersSettings } from "../../shared/late-payments";
+import { lateFeeProblem, normalizeRemindersSettings } from "../../shared/late-payments";
 import { isValidFiscalYearEnd, parseFiscalYearEndMonth } from "../../shared/fiscal-year";
 import {
   emailSetupProblem,
@@ -412,6 +412,14 @@ export const updateSection = defineOp({
     // The section before the change, for the audit log's before and after (secrets redacted).
     const beforeAll = readSettings(ctx.db) as Record<string, unknown>;
     const before = redactSettings(Object.hasOwn(beforeAll, section) ? beforeAll[section] : {});
+    // A default flat late fee with more decimals than the base currency keeps is refused (#804).
+    if (section === "reminders" && !Array.isArray(body)) {
+      const problem = lateFeeProblem(
+        body.lateFee ?? body.late_fee,
+        loadReportBusinessInfo(ctx.db).baseCurrency,
+      );
+      if (problem) throw new OpError(400, problem);
+    }
     // Reminders and late fees (src/server/reminders): stored validated, with defaults filled in.
     const data = writeSettingsSection(
       ctx.db,

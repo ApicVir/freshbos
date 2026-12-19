@@ -45,6 +45,7 @@ import {
   executeResourceAction,
   getResource,
   unbilledTimeLinesForClient,
+  withStoredAmounts,
 } from "../repositories/resources";
 import { fromThousandths, toThousandths } from "../../shared/money";
 import { unbilledExpenseLines } from "../../shared/project-expenses";
@@ -658,26 +659,28 @@ function createIssuedInvoice(
   fill: (v: string | null) => string | null,
   unbilled: Array<Record<string, unknown>>,
 ): Record<string, unknown> | undefined {
-  return createTypedResource(deps.db, "invoices", {
-    clientSourceId: profile.clientSourceId,
-    currencyCode: profile.currencyCode,
-    createDate: issueDate,
-    dueDate: addDays(issueDate, dueOffsetDays(deps.db, profile)),
-    status: "draft",
-    lines: [...templateLines(profile, issueDate, locale), ...unbilled],
-    ...discountCopied(profile),
-    notes: fill(profile.notes),
-    terms: fill(profile.terms),
-    // FreshBooks fills placeholders wherever they're typed, the PO number included.
-    poNumber: fill(profile.poNumber),
-    description: fill(profile.description),
-    presentation: profile.presentationJson ?? undefined,
-    recurringProfileSourceId: profile.sourceId,
-    // A template with online payments turned off makes invoices without them (and without AutoPay).
-    ...(isRecord(profile.rawJson) && profile.rawJson.onlinePaymentsEnabled === false
-      ? { onlinePaymentsEnabled: false }
-      : {}),
-  }) as Record<string, unknown> | undefined;
+  return withStoredAmounts(() =>
+    createTypedResource(deps.db, "invoices", {
+      clientSourceId: profile.clientSourceId,
+      currencyCode: profile.currencyCode,
+      createDate: issueDate,
+      dueDate: addDays(issueDate, dueOffsetDays(deps.db, profile)),
+      status: "draft",
+      lines: [...templateLines(profile, issueDate, locale), ...unbilled],
+      ...discountCopied(profile),
+      notes: fill(profile.notes),
+      terms: fill(profile.terms),
+      // FreshBooks fills placeholders wherever they're typed, the PO number included.
+      poNumber: fill(profile.poNumber),
+      description: fill(profile.description),
+      presentation: profile.presentationJson ?? undefined,
+      recurringProfileSourceId: profile.sourceId,
+      // A template with online payments turned off makes invoices without them (and without AutoPay).
+      ...(isRecord(profile.rawJson) && profile.rawJson.onlinePaymentsEnabled === false
+        ? { onlinePaymentsEnabled: false }
+        : {}),
+    }),
+  ) as Record<string, unknown> | undefined;
 }
 
 /** Who the audit trail names for what the schedule does. */

@@ -22,7 +22,12 @@ import { trackAutomaticChanges } from "../audit/record-changes";
 import { addDays } from "../recurring/recurring";
 import { loadReportBusinessInfo } from "../repositories/business-info";
 import { financialLockDate } from "../repositories/lock-date";
-import { createTypedResource, inTransaction, updateTypedResource } from "../repositories/resources";
+import {
+  createTypedResource,
+  inTransaction,
+  updateTypedResource,
+  withStoredAmounts,
+} from "../repositories/resources";
 import { readSettings } from "../settings-store";
 import { repairConvertedStripeFees, repairFractionalFeeSplits } from "./stripe-fees";
 
@@ -108,7 +113,7 @@ function recordFeeBatch(
           currencyMinor(was, expense.currencyCode)
       )
         return;
-      updateTypedResource(db, "expenses", expenseSourceId, { amount });
+      withStoredAmounts(() => updateTypedResource(db, "expenses", expenseSourceId, { amount }));
     });
     const lock = financialLockDate(db);
     // Stripe's fee can arrive after the period was locked: it goes on the first open day. When that
@@ -159,15 +164,17 @@ function recordFeeBatch(
       try {
         // Each on its own: one fee that can't be recorded doesn't hold back the others.
         const expenseSourceId = inTransaction(db, () => {
-          const expense = createTypedResource(db, "expenses", {
-            vendor: order.gateway,
-            categorySourceId,
-            date: firstOpenDay && paid < firstOpenDay ? firstOpenDay : paid,
-            amount: order.feeAmount,
-            currencyCode: order.currencyCode,
-            taxInclusive: true,
-            notes: `${order.gateway} processing fee${order.chargeId ? ` (${order.chargeId})` : ""}`,
-          }) as { sourceId: string };
+          const expense = withStoredAmounts(() =>
+            createTypedResource(db, "expenses", {
+              vendor: order.gateway,
+              categorySourceId,
+              date: firstOpenDay && paid < firstOpenDay ? firstOpenDay : paid,
+              amount: order.feeAmount,
+              currencyCode: order.currencyCode,
+              taxInclusive: true,
+              notes: `${order.gateway} processing fee${order.chargeId ? ` (${order.chargeId})` : ""}`,
+            }),
+          ) as { sourceId: string };
           db.update(onlinePaymentOrders)
             .set({
               rawJson: {

@@ -26,6 +26,7 @@ import {
   deleteTypedResource,
   getResource,
   inTransaction,
+  withStoredAmounts,
 } from "../repositories/resources";
 import { matchBankTransaction } from "../services/reconciliation-service";
 import { getBusinessProfile } from "../settings-store";
@@ -161,14 +162,16 @@ export const markAsBillPayment = defineOp({
       inTransaction(ctx.db, () =>
         rows.map((row) => {
           const expenseSourceId = String(row.source_id);
-          const payment = createTypedResource(ctx.db, "billPayments", {
-            billSourceId,
-            amount: String(row.amount),
-            currencyCode: billCurrency,
-            date: String(row.date ?? "").slice(0, 10) || undefined,
-            type: "Other",
-            note: `From expense: ${label(row)}`,
-          }) as Record<string, unknown>;
+          const payment = withStoredAmounts(() =>
+            createTypedResource(ctx.db, "billPayments", {
+              billSourceId,
+              amount: String(row.amount),
+              currencyCode: billCurrency,
+              date: String(row.date ?? "").slice(0, 10) || undefined,
+              type: "Other",
+              note: `From expense: ${label(row)}`,
+            }),
+          ) as Record<string, unknown>;
           const paymentSourceId = String(payment.sourceId);
           // A bank transaction matched to the expense now matches its payment.
           const tx = ctx.db
