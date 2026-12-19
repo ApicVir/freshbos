@@ -1,6 +1,6 @@
 // The signed-in person's businesses (#290): the business switcher and My Account.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, apiGet, apiSend } from "./api";
+import { apiGet, apiSend } from "./api";
 import { switchBusiness } from "./tab-business";
 
 export type MyBusiness = {
@@ -29,25 +29,9 @@ export function useBusinessActions() {
   return {
     open: (b: Pick<MyBusiness, "businessId">) => switchBusiness(b.businessId),
     accept: async (b: Pick<MyBusiness, "businessId">) => {
-      try {
-        await apiSend(`/api/businesses/${encodeURIComponent(b.businessId)}/accept`, "POST", {});
-      } catch (err) {
-        // Joining another business needs a confirmed sign-in email: send the link, then explain.
-        if (
-          err instanceof ApiError &&
-          (err.body as { code?: string } | null)?.code === "verify_email"
-        ) {
-          const sent = await apiSend<{ sentTo?: string }>(
-            "/api/auth/verify-email/send",
-            "POST",
-            {},
-          );
-          throw new Error(
-            `First confirm your email address: we sent a link to ${sent.sentTo ?? "your sign-in email"}. Open it, then accept again.`,
-          );
-        }
-        throw err;
-      }
+      // Joining another business needs a confirmed sign-in email. The server emails the link (or
+      // says this install can't send email yet) and its message says what to do next.
+      await apiSend(`/api/businesses/${encodeURIComponent(b.businessId)}/accept`, "POST", {});
       switchBusiness(b.businessId);
     },
     decline: async (b: Pick<MyBusiness, "businessId">) => {

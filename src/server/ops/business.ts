@@ -13,6 +13,7 @@ import {
   TeamMemberError,
 } from "../services/auth-service";
 import { markHasPassword } from "../services/auth-store";
+import { sendSignInEmailConfirmation } from "./auth";
 import { computeNeedsSetup } from "./session";
 import { establishBusiness, SetupInput } from "./setup";
 import type { OpContext } from "./types";
@@ -249,10 +250,20 @@ export const acceptInvitation = defineOp({
   run: async (ctx) => {
     const member = await invitedMember(ctx);
     const accepted = await ctx.services.identity.acceptInvitation(member.userSourceId);
-    if (accepted === "verify_email")
-      throw new OpError(403, "Confirm your email address first: we'll email you a link.", {
-        code: "verify_email",
-      });
+    if (accepted === "verify_email") {
+      // The link comes from this business's email settings (its owner is the one to ask when
+      // there are none: see CANT_CONFIRM_EMAIL).
+      const { sentTo } = await sendSignInEmailConfirmation(
+        ctx,
+        member.userSourceId,
+        member.firstName,
+      );
+      throw new OpError(
+        403,
+        `First confirm your email address: we sent a link to ${sentTo}. Open it, then accept again.`,
+        { code: "verify_email", sentTo },
+      );
+    }
     if (!accepted) throw new OpError(404, "No invitation to this business.");
     activateInvitedMember(ctx.db, member.userSourceId);
     ctx.services.recordEvent("auth.invite_accepted", "auth-api", {

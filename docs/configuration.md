@@ -62,6 +62,13 @@ Choose a provider in Settings → Email (or with `EMAIL_PROVIDER`).
 Without any email configuration, sending is disabled and the app says so;
 nothing is marked as sent.
 
+Several businesses: email is set up per business. Someone who already has a
+login and is invited to another business confirms their sign-in email before
+they can accept, with a link the inviting business emails them. Until that
+business has email set up, they can't accept: the invite says so to the owner
+(with a link to Settings → Email), and Accept tells the person to ask the owner
+to set up email. People whose email is already confirmed aren't affected.
+
 ### Email templates
 
 Settings → Email → Email templates has a template for every email sent to

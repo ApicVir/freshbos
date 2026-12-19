@@ -250,7 +250,8 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
       ).status,
     ).toBe(200);
     const leeCookie = acme.getCookie();
-    // Jane adds Lee (who now has a login) to Acme as a contractor; Lee accepts.
+    // Jane adds Lee (who now has a login) to Acme as a contractor; Lee (email confirmed) accepts.
+    acme.verifySignInEmail("lee@example.com");
     acme.setCookie(janeCookie);
     expect(
       (

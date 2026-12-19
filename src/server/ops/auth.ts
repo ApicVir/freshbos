@@ -504,29 +504,50 @@ async function afterPasswordReset(ctx: OpContext, member: TeamMemberRecord): Pro
 // ---------------------------------------------------------------------------
 
 /** POST /api/auth/verify-email/send: emails a link to the signed-in person's sign-in address. */
+/** Shown when the sign-in email needs confirming but this install has no email provider set up. */
+export const CANT_CONFIRM_EMAIL =
+  "This install can't send email yet, so your address can't be confirmed — ask the owner to set up email.";
+
+/**
+ * Emails a link that confirms someone's sign-in email (from this business's email settings).
+ * Without an email provider there's no way to prove the address: refuse with
+ * {code: "email_not_configured"} rather than skip the check.
+ */
+export async function sendSignInEmailConfirmation(
+  ctx: OpContext,
+  userId: string,
+  firstName: string,
+): Promise<{ sentTo: string }> {
+  if (!isEmailConfigured(ctx.db))
+    throw new OpError(503, CANT_CONFIRM_EMAIL, { code: "email_not_configured" });
+  if (!durableRateLimit(ctx.sqlite, `verify-email:${userId}`, 5, 60 * 60 * 1000).allowed)
+    throw new OpError(429, "Too many verification emails. Try again later.");
+  const base = emailLinkBase(ctx.env, ctx.request, true);
+  const started = await ctx.services.identity.startEmailVerification(userId);
+  if (!base || !started) throw new OpError(400, "There's no sign-in email to confirm.");
+  await sendEmail(ctx.db, {
+    entityType: "auth_email_verification",
+    entitySourceId: userId,
+    toEmail: started.email,
+    subject: `Confirm your ${APP_NAME} email address`,
+    body: `Hi ${firstName || "there"},\n\nConfirm that you sign in to ${APP_NAME} with this address:\n\n${base}/account?verify=${encodeURIComponent(started.token)}\n\nThe link works once and expires in an hour. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`,
+    attachPdf: false,
+  });
+  return { sentTo: maskEmail(started.email) };
+}
+
 export const sendEmailVerification = defineOp({
   access: "session",
   run: async (ctx) => {
     const auth = ctx.session!;
     if (await ctx.services.identity.isEmailVerified(auth.userSourceId))
       return { ok: true as const, verified: true };
-    if (
-      !durableRateLimit(ctx.sqlite, `verify-email:${auth.userSourceId}`, 5, 60 * 60 * 1000).allowed
-    )
-      throw new OpError(429, "Too many verification emails. Try again later.");
-    if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
-    const base = emailLinkBase(ctx.env, ctx.request, true);
-    const started = await ctx.services.identity.startEmailVerification(auth.userSourceId);
-    if (!base || !started) throw new OpError(400, "There's no sign-in email to confirm.");
-    await sendEmail(ctx.db, {
-      entityType: "auth_email_verification",
-      entitySourceId: auth.userSourceId,
-      toEmail: started.email,
-      subject: `Confirm your ${APP_NAME} email address`,
-      body: `Hi ${auth.member.firstName || "there"},\n\nConfirm that you sign in to ${APP_NAME} with this address:\n\n${base}/account?verify=${encodeURIComponent(started.token)}\n\nThe link works once and expires in an hour. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`,
-      attachPdf: false,
-    });
-    return { ok: true as const, verified: false, sentTo: maskEmail(started.email) };
+    const { sentTo } = await sendSignInEmailConfirmation(
+      ctx,
+      auth.userSourceId,
+      auth.member.firstName,
+    );
+    return { ok: true as const, verified: false, sentTo };
   },
 });
 
