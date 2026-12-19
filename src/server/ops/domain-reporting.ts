@@ -86,6 +86,8 @@ export const ReportInput = z.object({
   record: z.string().max(120).optional(),
   /** Payments Collected: "invoice" or "other-income" (FreshBooks' Payment For). */
   paymentFor: reportParam,
+  /** Audit Log: the previous page's `nextCursor`, for older events. */
+  cursor: z.string().max(300).optional(),
 });
 
 export const report = defineOp({

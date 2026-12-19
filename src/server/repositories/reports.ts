@@ -135,6 +135,8 @@ export type Report = {
   rows: ReportRow[];
   footnotes?: string[];
   summaryCards?: Array<{ label: string; value: string | number; isMoney?: boolean }>;
+  /** Audit Log: the next (older) page's cursor, when the period has more events than shown. */
+  nextCursor?: string;
   generatedAt: string;
 };
 
@@ -153,7 +155,35 @@ export type Params = {
   record?: string;
   /** Payments Collected: "invoice" or "other-income" only (FreshBooks' Payment For); both when unset. */
   paymentFor?: string;
+  /** Audit Log: a page's `nextCursor`, for the events older than that page. */
+  cursor?: string;
 };
+
+/**
+ * An Audit Log page cursor: where the previous page ended (the last event's time and key, in the
+ * log's newest-first order) and how many events came before it, so the next page carries on there
+ * and can say "events 1,001–2,000 of 2,376".
+ */
+type AuditCursor = { n: number; at: number; key: string };
+
+export function encodeAuditCursor(c: AuditCursor): string {
+  return btoa(JSON.stringify([c.n, c.at, c.key]))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+
+export function decodeAuditCursor(value: string | undefined): AuditCursor | null {
+  if (!value) return null;
+  try {
+    const [n, at, key] = JSON.parse(atob(value.replaceAll("-", "+").replaceAll("_", "/")));
+    if (!Number.isSafeInteger(n) || n < 0 || !Number.isFinite(at) || typeof key !== "string")
+      return null;
+    return { n, at, key };
+  } catch {
+    return null;
+  }
+}
 
 /** An Audit Log record filter ("invoices:12") split into its resource and id, or null. */
 export function auditRecordFilter(
@@ -5130,8 +5160,14 @@ function buildReport(
       // Read newest first, a page at a time: only the events shown are parsed (years of a busy
       // business's audit trail is tens of thousands of events); the rest are only counted.
       const recordFilterEarly = auditRecordFilter(params.record);
+      // A later page (cursor paging): only events older than where the last page ended.
+      const cursor = decodeAuditCursor(params.cursor);
+      const afterCursor = (at: number, key: string) =>
+        !cursor || at < cursor.at || (at === cursor.at && key < cursor.key);
+      const cursorDay = cursor ? new Date(cursor.at).toISOString().slice(0, 10) : "";
       const eventsWhere = and(
         sql`${appEvents.receivedAt} >= ${shiftIsoDate(period.start, -1)} and ${appEvents.receivedAt} <= ${`${shiftIsoDate(period.end, 1)}~`}`,
+        cursorDay ? sql`${appEvents.receivedAt} <= ${`${shiftIsoDate(cursorDay, 1)}~`}` : undefined,
         // One record: its own changes and actions on it (a superset; matched exactly below).
         recordFilterEarly
           ? sql`(cast(json_extract(${appEvents.payloadJson}, '$.audit.sourceId') as text) = ${recordFilterEarly.sourceId} or cast(json_extract(${appEvents.payloadJson}, '$.sourceId') as text) = ${recordFilterEarly.sourceId})`
@@ -5143,7 +5179,7 @@ function buildReport(
         const to = localMidnightUtc(shiftIsoDate(period.end, 1), auditTimeZone);
         let n = 0;
         for (const r of db
-          .select({ receivedAt: appEvents.receivedAt })
+          .select({ id: appEvents.id, receivedAt: appEvents.receivedAt })
           .from(appEvents)
           .where(eventsWhere)
           .orderBy(desc(appEvents.receivedAt), desc(appEvents.id))
@@ -5151,7 +5187,7 @@ function buildReport(
           .offset(offset)
           .all()) {
           const at = utcInstant(r.receivedAt ?? "");
-          if (at !== null && at >= from && at < to) n += 1;
+          if (at !== null && at >= from && at < to && afterCursor(at, eventKey(r.id))) n += 1;
         }
         return n;
       };
@@ -5182,6 +5218,8 @@ function buildReport(
       type AuditItem = {
         /** The moment it happened (ms), for sorting: every row's time is shown in one timezone. */
         at: number;
+        /** Orders items of the same moment (newest first), and marks where a page ends. */
+        key: string;
         action: string;
         entity: string;
         actor: string;
@@ -5195,9 +5233,11 @@ function buildReport(
         const day = localDateTimeISO(new Date(at), auditTimeZone).slice(0, 10);
         return day >= period.start && day <= period.end;
       };
-      const push = (when: string, item: Omit<AuditItem, "at">) => {
+      const push = (when: string, key: string, item: Omit<AuditItem, "at" | "key">) => {
         if (!inAuditPeriod(when)) return;
-        items.push({ at: utcInstant(when)!, ...item });
+        const at = utcInstant(when)!;
+        if (!afterCursor(at, key)) return;
+        items.push({ at, key, ...item });
       };
 
       // One record only (FreshBooks: an invoice's More Actions → View Audit Log).
@@ -5232,7 +5272,7 @@ function buildReport(
           }
           if (audit) {
             const label = AUDIT_RESOURCE_LABELS[audit.resource] ?? audit.resource;
-            push(ev.receivedAt ?? "", {
+            push(ev.receivedAt ?? "", eventKey(ev.id), {
               action: ev.type,
               entity: `${label} #${audit.sourceId} (${AUDIT_ACTION_LABELS[audit.action]})`,
               actor,
@@ -5242,7 +5282,12 @@ function buildReport(
           }
           // Readable "Field: before → after" (or "Label: value") instead of the raw payload.
           const details = describeEventPayload(ev.payloadJson);
-          push(ev.receivedAt ?? "", { action: ev.type, entity: ev.source, actor, details });
+          push(ev.receivedAt ?? "", eventKey(ev.id), {
+            action: ev.type,
+            entity: ev.source,
+            actor,
+            details,
+          });
         }
         eventItems = items.length;
         if (page.length < AUDIT_EVENT_PAGE) break;
@@ -5256,13 +5301,13 @@ function buildReport(
         const logs = Array.isArray(est.auditLogsJson)
           ? (est.auditLogsJson as Array<Record<string, unknown>>)
           : [];
-        for (const l of logs) {
+        for (const [index, l] of logs.entries()) {
           if (l.createdAt !== undefined || l.via !== undefined) continue;
           const amtObj = (l.amount ?? {}) as Record<string, unknown>;
           const code = String(amtObj.code ?? l.currency_code ?? est.currencyCode ?? baseCurrency);
           const amt = n(amtObj.amount);
           const fbUser = l.acting_userid != null ? String(l.acting_userid) : "";
-          push(String(l.created_at ?? est.updatedAt ?? ""), {
+          push(String(l.created_at ?? est.updatedAt ?? ""), `s:${est.sourceId}:${index}`, {
             action: `Estimate ${String(l.event ?? "Updated")}`,
             entity: `Estimate #${est.estimateNumber ?? est.sourceId} (${est.organization || "Client"})`,
             actor: fbUser ? (names.get(fbUser) ?? `FreshBooks user #${fbUser}`) : "System",
@@ -5271,7 +5316,7 @@ function buildReport(
         }
       }
 
-      items.sort((a, b) => b.at - a.at);
+      items.sort((a, b) => b.at - a.at || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
 
       const shown = items.slice(0, AUDIT_LOG_MAX_ROWS);
       const rows: ReportRow[] = shown.map((it) => ({
@@ -5279,16 +5324,25 @@ function buildReport(
         cells: [it.action, it.entity, it.actor, it.details],
         kind: "line",
       }));
-      const total = items.length + uncounted;
+      // Events before this page (earlier pages), on it, and after it.
+      const before = cursor?.n ?? 0;
+      const total = before + items.length + uncounted;
+      const fmt = (v: number) => v.toLocaleString("en-US");
+      const last = shown.at(-1);
+      const nextCursor =
+        last && before + shown.length < total
+          ? encodeAuditCursor({ n: before + shown.length, at: last.at, key: last.key })
+          : undefined;
       const count =
         shown.length < total
-          ? `latest ${shown.length.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} events; pick a shorter period to see the rest`
-          : `${total.toLocaleString("en-US")} events recorded`;
+          ? `events ${fmt(shown.length ? before + 1 : before)}–${fmt(before + shown.length)} of ${fmt(total)}, newest first`
+          : `${fmt(total)} events recorded`;
 
       return {
         ...base,
         title: "Audit Log",
         subtitle: `System & Accounting Activity Log (${count}) · Times in ${auditTimeZone}`,
+        ...(nextCursor ? { nextCursor } : {}),
         columns: [
           { key: "time", label: "Timestamp" },
           { key: "action", label: "Event / Action" },
@@ -5315,6 +5369,8 @@ function buildReport(
 export const AUDIT_LOG_MAX_ROWS = 1000;
 /** Audit Log events read per statement. */
 const AUDIT_EVENT_PAGE = 1000;
+/** An app event's key in the Audit Log's order (by id, newest first, among events of one moment). */
+const eventKey = (id: number): string => `e:${String(id).padStart(15, "0")}`;
 
 /**
  * Ledger lines the General Ledger and Journal Entry reports list one by one (a response, and the
