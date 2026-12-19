@@ -916,6 +916,8 @@ export type StripeRefund = {
   created: number | null;
   /** The refund form's request id, when Freshbos made the refund (kept in the refund's metadata). */
   requestId?: string | null;
+  /** The payment Freshbos made the refund for (metadata), which a shared charge's refund goes to. */
+  paymentSourceId?: string | null;
 };
 
 /** A Stripe Refund object (from the API or a webhook) in Freshbos' terms; null when it isn't one. */
@@ -935,6 +937,10 @@ export function parseStripeRefund(obj: unknown): StripeRefund | null {
     created: Number.isFinite(Number(r.created)) ? Number(r.created) : null,
     requestId:
       typeof r.metadata?.freshbos_request_id === "string" ? r.metadata.freshbos_request_id : null,
+    paymentSourceId:
+      typeof r.metadata?.freshbos_payment_source_id === "string"
+        ? r.metadata.freshbos_payment_source_id
+        : null,
   };
 }
 

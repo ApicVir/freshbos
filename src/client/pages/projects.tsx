@@ -67,7 +67,7 @@ import {
   entryProjectId,
   entrySeconds,
   entryServiceId,
-  projectBilledAmount,
+  projectBilledByCurrency,
   projectBudgetSeconds,
   projectClientId,
   projectDescription,
@@ -87,6 +87,7 @@ import { addMoney } from "../../shared/business";
 import { DatePicker } from "../components/date-input";
 import { projectServiceIds, servicesForProject, timeByService } from "./ops/project-services";
 import { HoursLoggedChart } from "./ops/project-hours-chart";
+import { invoiceBadgeLabel } from "./invoices";
 import { ProjectReports } from "./ops/project-reports";
 
 function projRaw(p: GenericRow): Raw {
@@ -173,6 +174,14 @@ function projectTableVisibility(p: GenericRow): number {
   return v === 2 ? 1 : v === 1 ? 2 : 0;
 }
 
+/** The project's billing status in words: "Partially Billed", not "partially_billed" (#684). */
+export function billedStatusLabel(status: unknown): string {
+  const s = String(status ?? "").toLowerCase();
+  if (s === "billed") return "Billed";
+  if (s === "partially_billed") return "Partially Billed";
+  return "Unbilled";
+}
+
 function HoursProgressBar({ stats }: { stats: ProjectStats }) {
   const { loggedHours, budgetHours } = stats;
   const hasBudget = budgetHours !== null && budgetHours > 0;
@@ -203,7 +212,9 @@ function HoursProgressBar({ stats }: { stats: ProjectStats }) {
         )}
       </div>
       <div style={{ fontSize: 12.5, color: "var(--text-muted)", lineHeight: 1.2 }}>
-        {hasBudget ? `${loggedHours} of ${budgetHours} hours` : `${loggedHours} hours`}
+        {hasBudget
+          ? `${loggedHours} of ${budgetHours} ${budgetHours === 1 ? "hour" : "hours"}`
+          : `${loggedHours} ${loggedHours === 1 ? "hour" : "hours"}`}
       </div>
     </div>
   );
@@ -696,55 +707,72 @@ export function ProjectsPage() {
             },
           },
         ]}
-        onEditRow={(p) =>
-          navigate({
-            to: "/projects/$projectId/edit",
-            params: (pp) => ({ ...pp, projectId: p.sourceId }),
-          })
+        // Employees and contractors view their projects and track time; editing, archiving and
+        // deleting are for roles that see every project (#681).
+        onEditRow={
+          canAddProject
+            ? (p) =>
+                navigate({
+                  to: "/projects/$projectId/edit",
+                  params: (pp) => ({ ...pp, projectId: p.sourceId }),
+                })
+            : undefined
         }
-        onDuplicateRow={duplicateProject}
-        onArchiveRow={archiveProject}
-        onDeleteRow={async (p) => {
-          if (
-            !window.confirm(
-              `Delete project "${p.title ?? "Untitled"}"? You can restore it later from the deleted view.`,
-            )
-          )
-            return;
-          try {
-            await delProject.mutateAsync(p.sourceId);
-            toast(`Deleted "${p.title}"`, "success");
-          } catch (err) {
-            toast(
-              `Could not delete project: ${err instanceof Error ? err.message : String(err)}`,
-              "error",
-            );
-          }
-        }}
-        onBulkDelete={async (rows) => {
-          if (
-            !window.confirm(
-              `Delete ${rows.length} project(s)? You can restore them later from the deleted view.`,
-            )
-          )
-            return;
-          const results = await Promise.allSettled(
-            rows.map((p) => delProject.mutateAsync(p.sourceId)),
-          );
-          const failed = results.filter((r) => r.status === "rejected").length;
-          if (failed)
-            toast(`Deleted ${rows.length - failed} project(s); ${failed} failed`, "error");
-          else toast(`Deleted ${rows.length} project(s)`, "success");
-        }}
+        onDuplicateRow={canAddProject ? duplicateProject : undefined}
+        onArchiveRow={canAddProject ? archiveProject : undefined}
+        onDeleteRow={
+          canAddProject
+            ? async (p) => {
+                if (
+                  !window.confirm(
+                    `Delete project "${p.title ?? "Untitled"}"? You can restore it later from the deleted view.`,
+                  )
+                )
+                  return;
+                try {
+                  await delProject.mutateAsync(p.sourceId);
+                  toast(`Deleted "${p.title}"`, "success");
+                } catch (err) {
+                  toast(
+                    `Could not delete project: ${err instanceof Error ? err.message : String(err)}`,
+                    "error",
+                  );
+                }
+              }
+            : undefined
+        }
+        onBulkDelete={
+          canAddProject
+            ? async (rows) => {
+                if (
+                  !window.confirm(
+                    `Delete ${rows.length} project(s)? You can restore them later from the deleted view.`,
+                  )
+                )
+                  return;
+                const results = await Promise.allSettled(
+                  rows.map((p) => delProject.mutateAsync(p.sourceId)),
+                );
+                const failed = results.filter((r) => r.status === "rejected").length;
+                if (failed)
+                  toast(`Deleted ${rows.length - failed} project(s); ${failed} failed`, "error");
+                else toast(`Deleted ${rows.length} project(s)`, "success");
+              }
+            : undefined
+        }
         getVisibilityState={projectTableVisibility}
-        onBulkRestore={async (rows) => {
-          for (const p of rows) await restoreProject(p);
-        }}
+        onBulkRestore={
+          canAddProject
+            ? async (rows) => {
+                for (const p of rows) await restoreProject(p);
+              }
+            : undefined
+        }
         moreRowActions={[
           {
             label: "Restore",
             icon: <RotateCcw size={14} />,
-            isVisible: (p) => projectTableVisibility(p) !== 0,
+            isVisible: (p) => canAddProject && projectTableVisibility(p) !== 0,
             onClick: restoreProject,
           },
           {
@@ -1081,10 +1109,13 @@ export function ProjectDetailPage() {
       : serviceFilter === ""
         ? "No service"
         : (serviceNameById.get(serviceFilter) ?? `Service ${serviceFilter}`);
-  const canEditServices = can(
-    "PUT",
-    `/api/resources/projects/${String(project.sourceId || projectId)}`,
-  );
+  // Members who see only their assigned projects (employees, contractors) view them and track
+  // time; their settings are for owners, admins, managers and the project's own manager (#681).
+  const changesSettings =
+    can("POST", "/api/resources/projects") || (!!currentUser.id && pmId === currentUser.id);
+  const canEditServices =
+    changesSettings &&
+    can("PUT", `/api/resources/projects/${String(project.sourceId || projectId)}`);
 
   // Only invoices billed from this project's time (or explicitly linked to the project).
   const projInvoiceIds = new Set(
@@ -1113,7 +1144,8 @@ export function ProjectDetailPage() {
     return Boolean(effectiveProjectId) && String(pid ?? "") === effectiveProjectId;
   });
 
-  const billedAmount = projectBilledAmount(project);
+  // Each invoice in its own currency (#682), the project's currency first.
+  const billedByCurrency = projectBilledByCurrency(project, currency);
   const isFlatRate = projectIsFlatRate(project);
   const rateOrPrice = isFlatRate ? projectFixedPrice(project) : projectHourlyRate(project);
   const billingMethod = String(
@@ -1125,8 +1157,10 @@ export function ProjectDetailPage() {
   const dueDate = projectDueDate(project);
   // Archived (2) and deleted (1) projects take no new time (#343): restore them first.
   const visibility = projectTableVisibility(project);
-  const canEditProject = can("PUT", `/api/resources/projects/${effectiveProjectId}`);
-  const canDeleteProject = can("DELETE", `/api/resources/projects/${effectiveProjectId}`);
+  const canEditProject =
+    changesSettings && can("PUT", `/api/resources/projects/${effectiveProjectId}`);
+  const canDeleteProject =
+    changesSettings && can("DELETE", `/api/resources/projects/${effectiveProjectId}`);
   const canDuplicateProject = can("POST", "/api/resources/projects");
 
   const openExpense = (exp: ExpenseRow) => {
@@ -1152,12 +1186,14 @@ export function ProjectDetailPage() {
         // The server copies the expense markup, service budgets, team and team rates (#615).
         duplicateOf: effectiveProjectId,
         serviceIds: projectServiceIds(project),
-      })) as { sourceId?: string } | undefined;
+      })) as { data?: { sourceId?: string } } | undefined;
       toast(`Duplicated "${project.title}"`, "success");
-      if (copy?.sourceId)
+      // Opens the copy, so it's clear the click worked (#684).
+      const copyId = copy?.data?.sourceId;
+      if (copyId)
         navigate({
           to: "/projects/$projectId",
-          params: (pp) => ({ ...pp, projectId: String(copy.sourceId) }),
+          params: (pp) => ({ ...pp, projectId: String(copyId) }),
         });
     } catch (err) {
       toast(
@@ -1409,10 +1445,12 @@ export function ProjectDetailPage() {
         <div className="card stat-card">
           <div className="label">Billed Amount</div>
           <div className="value" style={{ fontSize: 22, marginTop: 6 }}>
-            {money(billedAmount, currency)}
+            {billedByCurrency.length
+              ? billedByCurrency.map((b) => money(b.amount, b.currency)).join(" + ")
+              : money(0, currency)}
           </div>
           <div style={{ marginTop: 8 }}>
-            <StatusBadge status={String(r.billed_status ?? "Active")} />
+            <StatusBadge status={billedStatusLabel(r.billed_status)} />
           </div>
         </div>
 
@@ -1955,7 +1993,8 @@ export function ProjectDetailPage() {
                       <td className="cell-main">{inv.invoiceNumber ?? inv.sourceId}</td>
                       <td>{formatDate(inv.createDate)}</td>
                       <td>
-                        <StatusBadge status={inv.paymentStatus ?? inv.status ?? "Draft"} />
+                        {/* As on the Invoices list: Draft, Sent, Viewed, Overdue, Paid (#684). */}
+                        <StatusBadge status={invoiceBadgeLabel(inv, today)} />
                       </td>
                       <td className="num" style={{ fontWeight: 600 }}>
                         {money(inv.amount, inv.currencyCode || undefined)}
@@ -2036,7 +2075,7 @@ export function ProjectDetailPage() {
               : "No service"
           }
           currency={currency}
-          billedAmount={billedAmount}
+          billedByCurrency={billedByCurrency}
           expenseTotal={projExpenseTotal}
           expenseCount={projExpenseCount}
         />

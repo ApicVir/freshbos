@@ -219,7 +219,14 @@ export function ProjectTeamModal({
           >
             <span className="muted" style={{ fontSize: 12.5 }} aria-live="polite">
               {shown.length} of {members.length} team members shown ·{" "}
-              {members.filter((m) => current.has(String(m.userSourceId))).length} on the project
+              {/* The project manager is always on it, ticked or not (#684). */}
+              {
+                members.filter((m) => {
+                  const id = String(m.userSourceId);
+                  return locked.has(id) || current.has(id);
+                }).length
+              }{" "}
+              on the project
             </span>
             <span style={{ display: "flex", gap: 6 }}>
               <button

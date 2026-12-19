@@ -22,6 +22,13 @@
  * payment and 10.00 of Tips income. The same rule: a refund comes off the payment first, then the
  * rounding, then the tip, so a full refund drops the Tips income to 0.00 too. A partial refund stays
  * on the invoice part, as FreshBooks refunds a payment's amount, the invoice going back to unpaid.
+ *
+ * Shared charges (#698): one Stripe charge that paid several invoices in the client portal has one
+ * payment (and order) per invoice. A refund of it is shared out by applySharedChargeRefunds: a refund
+ * made from a payment in Freshbos goes to that payment (its metadata names it), and one made in the
+ * Stripe dashboard fills the invoices' payments in the order the client paid them (the order the
+ * charge lists them), each up to what is still refundable of it. A refund's split, once recorded, is
+ * kept: later refunds and repeated webhooks never move it.
  */
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { and, eq } from "drizzle-orm";
@@ -107,7 +114,8 @@ export function stripeOrderForPayment(
 
 /**
  * True when one Stripe charge paid several invoices (the client portal's "Pay outstanding
- * invoices"). Its refunds can't be matched to one invoice, so they're recorded by hand.
+ * invoices", or several invoices paid with the saved card). Its refunds are shared out across the
+ * invoices' payments by applySharedChargeRefunds.
  */
 export function isSharedCharge(order: OrderRow): boolean {
   return isRecord(order.rawJson) && order.rawJson.shared_charge === true;
@@ -198,7 +206,14 @@ function extraIncomeFor(db: DatabaseClient, order: OrderRow, kind: ExtraKind): I
     rows.find((r) => {
       if ((r.visibilityState ?? 0) === 1) return false;
       const meta = isRecord(r.rawJson) ? r.rawJson[kind.key] : null;
-      if (isRecord(meta)) return meta.transaction_id === tx;
+      // One charge can pay several invoices (the portal): the income is the invoice's own.
+      if (isRecord(meta))
+        return (
+          meta.transaction_id === tx &&
+          (!order.invoiceSourceId ||
+            !meta.invoice_source_id ||
+            meta.invoice_source_id === order.invoiceSourceId)
+        );
       return (r.note ?? "").endsWith(` ${tx})`);
     }) ?? null
   );
@@ -212,6 +227,27 @@ export function cardRoundingIncomeFor(db: DatabaseClient, order: OrderRow): Inco
 /** The Tips income booked with a payment's charge (#548); null if none. */
 export function tipIncomeFor(db: DatabaseClient, order: OrderRow): IncomeRow | null {
   return extraIncomeFor(db, order, EXTRA_KINDS[1]);
+}
+
+/**
+ * What a payment's charge booked beside it (#703): the tip and the Card Rounding, as charged (before
+ * any refund). The client was charged the payment plus these.
+ */
+export function chargeExtrasFor(
+  db: DatabaseClient,
+  paymentSourceId: string,
+): { tipMinor: number; roundingMinor: number } {
+  const order =
+    stripeOrderForPayment(db, paymentSourceId) ?? paypalOrderForPayment(db, paymentSourceId);
+  if (!order) return { tipMinor: 0, roundingMinor: 0 };
+  const booked = (kind: ExtraKind) => {
+    const income = extraIncomeFor(db, order, kind);
+    if (!income) return 0;
+    const meta = isRecord(income.rawJson) ? income.rawJson[kind.key] : null;
+    const original = isRecord(meta) ? (meta.original_amount as string | undefined) : undefined;
+    return toThousandths(original ?? income.amount);
+  };
+  return { roundingMinor: booked(EXTRA_KINDS[0]), tipMinor: booked(EXTRA_KINDS[1]) };
 }
 
 export type RefundState = {
@@ -471,5 +507,172 @@ export function applyStripeRefunds(
       newlyRefunded,
       state: refundState(updated ?? payment, { ...order, amount: order.amount }),
     };
+  });
+}
+
+const orderIndex = (order: OrderRow) => {
+  const m = /-(\d+)$/.exec(order.sourceId);
+  return m ? Number(m[1]) : 0;
+};
+
+/** Every invoice's order (and so payment) of a shared charge, in the order the charge lists them. */
+export function sharedChargeOrders(db: DatabaseClient, paymentIntentId: string): OrderRow[] {
+  return db
+    .select()
+    .from(onlinePaymentOrders)
+    .where(
+      and(
+        eq(onlinePaymentOrders.chargeId, paymentIntentId),
+        eq(onlinePaymentOrders.gateway, "Stripe"),
+      ),
+    )
+    .all()
+    .filter((o) => isSharedCharge(o) && o.paymentSourceId)
+    .sort((a, b) => orderIndex(a) - orderIndex(b) || a.sourceId.localeCompare(b.sourceId));
+}
+
+/**
+ * Records refunds of a charge that paid several invoices (#698), sharing each out across the
+ * invoices' payments (see the top of this file), then applies each payment's part with
+ * applyStripeRefunds (tips and Card Rounding come back as for any payment). All or nothing.
+ *
+ * Before #698 such refunds were recorded by lowering the payment by hand: a payment lowered that way
+ * (and with no refunds recorded) takes a dashboard refund first, up to what was taken off it, without
+ * lowering it again.
+ *
+ * Returns the refunds that succeeded in this call, by payment, and what couldn't be placed (a refund
+ * larger than what's left of the invoices' payments, e.g. an invoice's part became the client's
+ * credit).
+ */
+export function applySharedChargeRefunds(
+  db: DatabaseClient,
+  recordEvent: RecordEvent,
+  input: {
+    orders: OrderRow[];
+    incoming: StripeRefund[];
+    authoritative: boolean;
+    source: "freshbos" | "stripe";
+    actor: string;
+  },
+): { newlyRefunded: PaymentRefund[]; states: Map<string, RefundState>; unplacedMinor: number } {
+  return inTransaction(db, () => {
+    const slots = input.orders.flatMap((order) => {
+      const payment = db
+        .select()
+        .from(payments)
+        .where(eq(payments.sourceId, String(order.paymentSourceId)))
+        .get();
+      if (!payment) return [];
+      const recorded = paymentRefunds(payment.rawJson);
+      const raw = isRecord(payment.rawJson) ? payment.rawJson : {};
+      // Lowered by hand before #698: what was taken off the invoice part.
+      const extras = EXTRA_KINDS.reduce((sum, kind) => {
+        const income = extraIncomeFor(db, order, kind);
+        if (!income) return sum;
+        const meta = isRecord(income.rawJson) ? income.rawJson[kind.key] : null;
+        return (
+          sum +
+          toThousandths(
+            (isRecord(meta) ? (meta.original_amount as string | undefined) : undefined) ??
+              income.amount,
+          )
+        );
+      }, 0);
+      const manualMinor =
+        recorded.length === 0 && raw.refunded_amount === undefined
+          ? Math.max(0, toThousandths(order.amount) - extras - toThousandths(payment.amount))
+          : 0;
+      return [
+        {
+          order,
+          payment,
+          parts: new Map(recorded.map((r) => [r.id, toThousandths(r.amount)])),
+          heldMinor: recorded
+            .filter((r) => HELD.has(r.status))
+            .reduce((sum, r) => sum + toThousandths(r.amount), 0),
+          manualMinor,
+          manualLeft: manualMinor,
+          chargedMinor: toThousandths(order.amount),
+        },
+      ];
+    });
+    let unplacedMinor = 0;
+    const touched = new Map<string, StripeRefund[]>();
+    const sorted = [...input.incoming].sort(
+      (a, b) => (a.created ?? 0) - (b.created ?? 0) || a.id.localeCompare(b.id),
+    );
+    for (const refund of sorted) {
+      const placed = slots.filter((s) => s.parts.has(refund.id));
+      if (placed.length > 0) {
+        // Split before: kept as it is, with the refund's new status.
+        for (const s of placed)
+          touched.set(s.payment.sourceId, [
+            ...(touched.get(s.payment.sourceId) ?? []),
+            { ...refund, amount: Number(fromThousandths(s.parts.get(refund.id)!)) },
+          ]);
+        continue;
+      }
+      // A refund that never held money (failed before it was seen) has nothing to share out.
+      if (!HELD.has(refund.status)) continue;
+      let leftMinor = toThousandths(refund.amount);
+      const take = (s: (typeof slots)[number], upTo: number) => {
+        const room = Math.max(0, s.chargedMinor - s.heldMinor);
+        const part = Math.min(room, upTo, leftMinor);
+        if (part <= 0) return 0;
+        s.parts.set(refund.id, (s.parts.get(refund.id) ?? 0) + part);
+        s.heldMinor += part;
+        leftMinor -= part;
+        return part;
+      };
+      // The payment Freshbos refunded, then payments lowered by hand for a refund like this one,
+      // then each invoice in turn.
+      const own = slots.find((s) => s.payment.sourceId === refund.paymentSourceId);
+      if (own) take(own, Infinity);
+      for (const s of slots) if (s.manualLeft > 0) s.manualLeft -= take(s, s.manualLeft);
+      for (const s of slots) take(s, Infinity);
+      unplacedMinor += leftMinor;
+      for (const s of slots) {
+        const part = s.parts.get(refund.id);
+        if (part === undefined) continue;
+        touched.set(s.payment.sourceId, [
+          ...(touched.get(s.payment.sourceId) ?? []),
+          { ...refund, amount: Number(fromThousandths(part)) },
+        ]);
+      }
+    }
+    const newlyRefunded: PaymentRefund[] = [];
+    const states = new Map<string, RefundState>();
+    for (const s of slots) {
+      const incoming = touched.get(s.payment.sourceId);
+      if (!incoming) {
+        states.set(s.payment.sourceId, refundState(s.payment, s.order));
+        continue;
+      }
+      // A payment lowered by hand: that much of its refunds was already taken off it.
+      if (s.manualMinor > 0) {
+        const counted = incoming
+          .filter((r) => COUNTED.has(r.status))
+          .reduce((sum, r) => sum + toThousandths(r.amount), 0);
+        const baseline = Math.min(s.manualMinor, counted);
+        if (baseline > 0) {
+          const raw = isRecord(s.payment.rawJson) ? s.payment.rawJson : {};
+          db.update(payments)
+            .set({ rawJson: { ...raw, refunded_amount: fromThousandths(baseline) } })
+            .where(eq(payments.sourceId, s.payment.sourceId))
+            .run();
+        }
+      }
+      const applied = applyStripeRefunds(db, recordEvent, {
+        payment: s.payment,
+        order: s.order,
+        incoming,
+        authoritative: input.authoritative,
+        source: input.source,
+        actor: input.actor,
+      });
+      newlyRefunded.push(...applied.newlyRefunded);
+      states.set(s.payment.sourceId, applied.state);
+    }
+    return { newlyRefunded, states, unplacedMinor };
   });
 }

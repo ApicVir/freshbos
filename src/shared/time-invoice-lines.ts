@@ -91,13 +91,15 @@ export function timeInvoiceLines(
   entries: TimeInvoiceEntry[],
   /** The invoice currency: amounts round as its lines will (whole yen, fils for KWD, #616). */
   currency?: string | null,
+  /** Writes a YYYY-MM-DD date in the line text: the business's date format (#692). */
+  formatDay: (iso: string) => string = (iso) => iso,
 ): TimeInvoiceLine[] {
   const d = moneyDecimals(currency);
   const unit = 10 ** d;
   if (format === "detailed") {
     return entries.map((te) => ({
       name: [te.projectTitle, te.serviceName].filter(Boolean).join(" — ") || FALLBACK_NAME,
-      description: te.note || `Logged time on ${te.date}`,
+      description: te.note || `Logged time on ${te.date ? formatDay(te.date) : ""}`,
       qty: te.hours,
       unitCost: te.rate,
       amount: lineAmountMinor(te.hours, te.rate, d) / unit,
@@ -169,12 +171,18 @@ export function timeInvoiceLines(
       format === "grouped"
         ? [
             ...g.entries.map((te) =>
-              [te.date, `${fmtHours(te.hours)} h`, te.note].filter(Boolean).join(" · "),
+              [te.date ? formatDay(te.date) : "", `${fmtHours(te.hours)} h`, te.note]
+                .filter(Boolean)
+                .join(" · "),
             ),
             ...(rateBreakdown ? [`Rates: ${rateBreakdown}`] : []),
           ].join("\n")
         : `${n} time ${n === 1 ? "entry" : "entries"}${
-            from ? (from === to ? ` on ${from}` : ` from ${from} to ${to}`) : ""
+            from
+              ? from === to
+                ? ` on ${formatDay(from)}`
+                : ` from ${formatDay(from)} to ${formatDay(to)}`
+              : ""
           }${rateBreakdown ? ` (${rateBreakdown})` : ""}`;
 
     return {

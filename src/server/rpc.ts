@@ -20,6 +20,8 @@ import { routePattern } from "../shared/error-scrub";
 import { tagErrors } from "./observability/sentry";
 import { BodyTooLargeError, readLimitedText } from "./request-body";
 import { businessTarget } from "./business-routing";
+import type { BusinessTarget } from "./business-routing";
+import { CLEAR_BUSINESS_COOKIE } from "./business-id";
 import { PRIMARY_DO_NAME } from "./directory/identity";
 
 /** Default JSON body limit; uploads use `UPLOAD_BODY_LIMIT`. */
@@ -58,6 +60,30 @@ export async function requestStub(request: Request): Promise<{
     : null;
 }
 
+/** Ops that must answer whatever business a tab names (#693). */
+const ALWAYS_REACHABLE = new Set<string>(["auth.session", "auth.logout", "auth.login"]);
+
+const primaryTarget = (): BusinessTarget => ({ businessId: null, doName: PRIMARY_DO_NAME });
+
+async function callAt<K extends OpName>(
+  request: Request,
+  target: BusinessTarget,
+  op: K,
+  input?: OpInput<K>,
+): Promise<OpResult<OpOutput<K>>> {
+  const result = await databaseStub(target.doName).call(op, input, {
+    ...requestMeta(request),
+    businessId: target.businessId,
+    doName: target.doName,
+  });
+  return result as OpResult<OpOutput<K>>;
+}
+
+/** The result, with the stale remembered business (`freshbos_business` cookie) cleared. */
+function withClearedCookie<T>(result: OpResult<T>): OpResult<T> {
+  return { ...result, headers: [...result.headers, ["Set-Cookie", CLEAR_BUSINESS_COOKIE]] };
+}
+
 const UNKNOWN_BUSINESS: OpResult<never> = {
   ok: false,
   status: 404,
@@ -83,13 +109,19 @@ export async function callOp<K extends OpName>(
   op: K,
   input?: OpInput<K>,
 ): Promise<OpResult<OpOutput<K>>> {
-  const target = await requestStub(request);
-  if (!target) return UNKNOWN_BUSINESS;
-  const result = await target.stub.call(op, input, {
-    ...requestMeta(request),
-    businessId: target.businessId,
-    doName: target.doName,
-  });
+  const target = await businessTarget(request);
+  if (!target) {
+    // Signing in, checking the session and signing out always work (#693): a tab naming a business
+    // that's gone falls back to business #1 for these, so nobody is stuck.
+    if (!ALWAYS_REACHABLE.has(op)) return UNKNOWN_BUSINESS;
+    return withClearedCookie(await callAt(request, primaryTarget(), op, input));
+  }
+  const result = await callAt(request, target, op, input);
+  if (target.staleCookie) return withClearedCookie(result);
+  // The remembered business is one the person no longer belongs to: forget it and use business #1.
+  const denied = !result.ok && result.status === 403 && result.details?.business === "denied";
+  if (denied && (target.source === "cookie" || ALWAYS_REACHABLE.has(op)))
+    return withClearedCookie(await callAt(request, primaryTarget(), op, input));
   return result as OpResult<OpOutput<K>>;
 }
 

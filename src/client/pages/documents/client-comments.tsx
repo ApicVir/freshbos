@@ -7,6 +7,7 @@ import type { Translate } from "../../../shared/document-i18n";
 import { MAX_POST_FILES, PROJECT_FILE_ACCEPT } from "../../../shared/project-files";
 import { publicGet, publicPost } from "./portal-data";
 import { threadComments } from "./comment-thread";
+import { formatDateTime } from "../../lib/format";
 
 /** A file shared with a project discussion post. */
 export type ClientPostFile = { fileSourceId: string; filename: string; byteLength: number | null };
@@ -26,17 +27,9 @@ export type ClientComment = {
 /** Matches the server (src/server/ops/document-comments.ts). */
 export const MAX_COMMENT_LENGTH = 2000;
 
+/** In the business's date format (#692), in the client's language. */
 function formatWhen(iso: string, locale?: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  try {
-    return new Intl.DateTimeFormat(locale || undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-    }).format(d);
-  } catch {
-    return d.toISOString().slice(0, 16).replace("T", " ");
-  }
+  return formatDateTime(iso, locale);
 }
 
 export function ClientComments({

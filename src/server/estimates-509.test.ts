@@ -175,7 +175,7 @@ describe("accepted and converted estimates keep their status (#509)", () => {
     expect([after.invoiced, after.uiStatus, after.displayStatus]).toEqual([
       true,
       "invoiced",
-      "sent",
+      "invoiced",
     ]);
   });
 
@@ -267,5 +267,35 @@ describe("editing an accepted estimate (#509)", () => {
         })
       ).status,
     ).toBe(200);
+  });
+});
+
+describe("converted estimates (#690)", () => {
+  it("makes a net-30 invoice, stores one Invoiced status, and refuses Accept", async () => {
+    const { clientSourceId } = await setup();
+    const est = await newEstimate({ clientSourceId });
+    const res = await action(est.sourceId, "convert_to_invoice");
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    const invoiceId = String(res.json.invoiceSourceId);
+    const inv = (await t!.request("GET", `/api/resources/invoices/${invoiceId}`)).json.data;
+    const issued = String(inv.createDate).slice(0, 10);
+    const due = String(inv.dueDate).slice(0, 10);
+    const days = (Date.parse(due) - Date.parse(issued)) / 86_400_000;
+    expect(days).toBe(30);
+
+    const after = await getEstimate(est.sourceId);
+    expect(after.status).toBe("invoiced");
+    expect(after.uiStatus).toBe("invoiced");
+    expect(after.displayStatus).toBe("invoiced");
+    const drafts = await t!.request("GET", "/api/resources/estimates?status=draft");
+    expect(drafts.json.data.map((e: { sourceId: string }) => e.sourceId)).not.toContain(
+      est.sourceId,
+    );
+    const invoiced = await t!.request("GET", "/api/resources/estimates?status=invoiced");
+    expect(invoiced.json.data.map((e: { sourceId: string }) => e.sourceId)).toContain(est.sourceId);
+
+    const accept = await action(est.sourceId, "accept", { onBehalfOfClient: true });
+    expect(accept.status).toBe(409);
+    expect((await getEstimate(est.sourceId)).uiStatus).toBe("invoiced");
   });
 });

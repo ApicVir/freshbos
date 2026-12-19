@@ -821,9 +821,11 @@ export function TimeTrackingPage() {
   const canResume = (e: GenericRow) => !entryIsBilled(e) && rightsOf(e).canEdit;
   const timerFromEntry = (e: GenericRow, resume: boolean) => {
     setPlayMenuFor(null);
+    const projectId = entryProjectId(e);
     const preset = {
-      clientSourceId: entryClientId(e),
-      projectSourceId: entryProjectId(e),
+      // The project's client now, if it moved since this time was logged (#682).
+      clientSourceId: (projectId && projectClientId(projectId)) || entryClientId(e),
+      projectSourceId: projectId,
       serviceSourceId: entryServiceId(e),
       note: entryNote(e),
       billable: entryIsBillable(e),

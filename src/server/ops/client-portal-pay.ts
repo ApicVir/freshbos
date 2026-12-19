@@ -84,6 +84,9 @@ import type { CheckoutRecorder } from "./stripe";
 
 /** Stripe allows 50 metadata keys; a few are used for the client and the count. */
 export const MAX_PORTAL_INVOICES = 40;
+/** Several invoices paid with one charge in the portal: their one owner email and receipt (#721). */
+export const SHARED_CHARGE_PAID_EVENT = "invoices.paid_together";
+
 export const PORTAL_CHECKOUT_KIND = "portal_invoices";
 
 type InvoiceRow = typeof invoices.$inferSelect;
@@ -480,6 +483,9 @@ export function recordPortalInvoicesPayment(
     return { inv, amountMinor: a.amountMinor };
   });
   const clientSourceId = stringOrNull(meta.client_source_id) ?? rows[0].inv.clientSourceId ?? null;
+  // One charge for several invoices: one owner email and one client receipt for all of them (#721).
+  const shared = rows.length > 1;
+  const paid: Array<{ invoiceSourceId: string; paymentSourceId: string; amount: string }> = [];
   rows.forEach(({ inv, amountMinor }, i) => {
     const amountText = formatCurrencyMinor(amountMinor, currency);
     const audit = trackAutomaticChanges(db);
@@ -534,8 +540,25 @@ export function recordPortalInvoicesPayment(
       amount: amountText,
       currencyCode: currency,
       portal: true,
+      ...(shared ? { sharedCharge: chargeRef } : {}),
+    });
+    paid.push({
+      invoiceSourceId: inv.sourceId,
+      paymentSourceId: String(payment.sourceId),
+      amount: amountText,
     });
   });
+  if (shared && paid.length > 0)
+    services.recordEvent(SHARED_CHARGE_PAID_EVENT, "stripe-webhook", {
+      chargeRef,
+      clientSourceId,
+      currencyCode: currency,
+      amount: formatCurrencyMinor(
+        paid.reduce((sum, x) => sum + currencyMinor(x.amount, currency), 0),
+        currency,
+      ),
+      invoices: paid,
+    });
   if (args.savedCard && clientSourceId) {
     const previous = storeSavedCard(db, clientSourceId, args.savedCard);
     if (previous) args.onReplaced?.(clientSourceId, previous);

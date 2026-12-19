@@ -144,7 +144,10 @@ export function McpSettingsPage() {
 
   const tokensQuery = useQuery({
     queryKey: TOKENS_KEY,
-    queryFn: () => apiGet<{ data: ApiTokenRecord[]; mcpUrl?: string | null }>("/api/auth/tokens"),
+    queryFn: () =>
+      apiGet<{ data: ApiTokenRecord[]; mcpUrl?: string | null; mcpPath?: string }>(
+        "/api/auth/tokens",
+      ),
   });
 
   const appsQuery = useQuery({
@@ -168,7 +171,9 @@ export function McpSettingsPage() {
   };
 
   // APP_URL when the server has one, else the address this page was opened at.
-  const mcpUrl = tokensQuery.data?.mcpUrl || `${window.location.origin}/api/mcp`;
+  const mcpUrl =
+    tokensQuery.data?.mcpUrl ||
+    `${window.location.origin}${tokensQuery.data?.mcpPath ?? "/api/mcp"}`;
   const guides = mcpClientGuides(mcpUrl, newToken?.token ?? TOKEN_PLACEHOLDER);
 
   const handleCreate = async (e: FormEvent) => {
@@ -453,6 +458,7 @@ export function McpSettingsPage() {
                   className="btn btn-secondary"
                   onClick={() => handleRevoke(t)}
                   disabled={revokingId === t.id}
+                  aria-label={`Revoke ${t.name}`}
                   style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                 >
                   <Trash2 size={13} /> {revokingId === t.id ? "Revoking..." : "Revoke"}

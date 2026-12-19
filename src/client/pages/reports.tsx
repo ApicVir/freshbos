@@ -20,7 +20,7 @@ import { isAsOfReport, usesAccountingMethod } from "./reporting/report-modes";
 import { reportRangeError } from "../lib/report-search";
 import type { ReportCompare, ReportPaymentFor, ReportSearch } from "../lib/report-search";
 import { useToast } from "../components/toast";
-import { defaultLocale, money } from "../lib/format";
+import { defaultLocale, formatDate, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { usePageTitle } from "../lib/page-title";
 import { NotFoundScreen } from "../components/route-status";
@@ -1331,6 +1331,9 @@ function ReportDetailView() {
       return money(cell, cur);
     }
 
+    // A date column (Issue Date, Due Date, Date): the business's date format (#692).
+    if (typeof cell === "string" && /^\d{4}-\d{2}-\d{2}$/.test(cell)) return formatDate(cell);
+
     return String(cell);
   };
 
@@ -1523,12 +1526,13 @@ function ReportDetailView() {
           transition: "max-width 0.2s ease",
         }}
       >
-        {/* Paper Header */}
+        {/* Paper Header: the pills wrap under the title on phones (#686). */}
         <div
           style={{
             display: "flex",
             alignItems: "flex-start",
             justifyContent: "space-between",
+            flexWrap: "wrap",
             gap: 16,
             marginBottom: 28,
           }}
@@ -1593,7 +1597,10 @@ function ReportDetailView() {
             </div>
           </div>
 
-          <div className="no-print" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div
+            className="no-print"
+            style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}
+          >
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}

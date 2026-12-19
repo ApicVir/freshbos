@@ -181,10 +181,15 @@ import {
 import { monthlyProfitLoss, summarizeUnbilledTime } from "./reports";
 import { expenseCost, loadRecoverableExpenseTaxMinor } from "./income";
 import { transactionMatch } from "../services/reconciliation-service";
-import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
+import {
+  canonicalUncategorized,
+  isUncategorizedName,
+  UNCATEGORIZED_LABEL,
+} from "../../shared/uncategorized";
 import { entryHours, isFlatRateProject, normalizeBillingMethod } from "../../shared/time-rates";
 import { startEndToEntry, timeInvoiceFormat } from "../../shared/time-entry-times";
 import { timeInvoiceLines } from "../../shared/time-invoice-lines";
+import { formatBusinessDate } from "../../shared/field-date-format";
 
 /**
  * Sum money values in integer thousandths (no spread, safe for large arrays). Thousandths hold
@@ -700,6 +705,19 @@ function fmt2(value: unknown, currency?: string | null): string {
   if (currency && moneyScale(currency) === 3)
     return storedMoney(round2(num(value), currency), currency);
   return round2(num(value)).toFixed(2);
+}
+
+/**
+ * An item's rate as stored text: the line's precision (up to 4 decimals, like formatUnitCost), never
+ * fewer than the currency keeps ("25.50", KWD "1.500"), so an item saved from a line at 0.0055 or
+ * 1234.565 fills that exact rate on the next document (#688).
+ */
+function itemRate(value: unknown, currency?: string | null): string {
+  const raw = isRecord(value) ? value.amount : value;
+  const text = formatUnitCost(typeof raw === "number" || typeof raw === "string" ? raw : 0);
+  const scale = currency ? moneyScale(currency) : 2;
+  const [whole, frac = ""] = text.split(".");
+  return frac.length >= scale ? text : `${whole}.${frac.padEnd(scale, "0")}`;
 }
 
 /**
@@ -1444,6 +1462,9 @@ function formatEstimateRow(
     normalizedLines.flatMap((l) => [num(l.taxAmount1), num(l.taxAmount2)]),
   );
   const uiStatus = est.uiStatus || est.v3Status || est.status || "draft";
+  // Converted estimates saved before #690 kept FreshBooks' numeric status "6" and their old display
+  // status: they read as Invoiced everywhere, so a status filter finds them as invoiced only.
+  const invoicedRow = uiStatus === "invoiced";
   // The deposit it requests, in the same fields an invoice has (it's kept in the raw JSON).
   const deposit = requestedDepositMinor(raw, toMinor(est.amount ?? 0, moneyScale(cur)), {
     currencyCode: est.currencyCode,
@@ -1455,10 +1476,12 @@ function formatEstimateRow(
       deposit.amountMinor > 0 && deposit.percent > 0 ? String(deposit.percent) : null,
     depositAmount:
       deposit.amountMinor > 0 ? fmt2(fromMinor(deposit.amountMinor, moneyScale(cur)), cur) : null,
-    status: est.status || uiStatus,
+    status: invoicedRow ? "invoiced" : est.status || uiStatus,
     uiStatus,
-    v3Status: est.v3Status || uiStatus,
-    displayStatus: est.displayStatus || (uiStatus === "draft" ? "draft" : "sent"),
+    v3Status: invoicedRow ? "invoiced" : est.v3Status || uiStatus,
+    displayStatus: invoicedRow
+      ? "invoiced"
+      : est.displayStatus || (uiStatus === "draft" ? "draft" : "sent"),
     amount: fmt2(est.amount ?? 0, cur),
     discountTotal: fmt2(est.discountTotal ?? 0, cur),
     taxTotal: fmt2(taxTotalNum, cur),
@@ -3812,7 +3835,7 @@ function relinkConvertedEstimate(
   db.update(estimates)
     .set({
       invoiced: true,
-      status: "6",
+      status: "invoiced",
       uiStatus: "invoiced",
       v3Status: "invoiced",
       invoiceIdsJson: links,
@@ -6006,9 +6029,8 @@ export function onlinePaymentGateway(p: {
  * An online (Stripe or PayPal) payment is what the gateway took: its amount, currency, method, date,
  * invoice and client can't be edited, only its notes (FreshBooks: online payments can't be edited;
  * refund them instead). Raising the amount would turn money never received into client credit.
- * The one exception is lowering a payment that shared one Stripe charge with other
- * invoices: its refunds are made in the Stripe dashboard and recorded here by hand. Fields sent back
- * unchanged (an edit form sends them all) are fine.
+ * A payment that shared one Stripe charge with other invoices is refunded the same way (#698), so
+ * it isn't lowered by hand either. Fields sent back unchanged (an edit form sends them all) are fine.
  */
 function assertOnlinePaymentEdit(
   db: DatabaseClient,
@@ -6024,13 +6046,7 @@ function assertOnlinePaymentEdit(
     // In thousandths: a KWD payment's fils count too (#460).
     const next = parseMinor(raw as string | number, 3);
     const prev = parseMinor(existing.amount as string, 3);
-    const sharedCharge = db
-      .select({ rawJson: onlinePaymentOrders.rawJson })
-      .from(onlinePaymentOrders)
-      .where(eq(onlinePaymentOrders.paymentSourceId, sourceId))
-      .all()
-      .some((o) => isRecord(o.rawJson) && o.rawJson.shared_charge === true);
-    if (next !== prev && !(sharedCharge && next > 0 && next < prev)) changed.push("amount");
+    if (next !== prev) changed.push("amount");
   }
   const currency = str(body.currencyCode ?? body.currency_code);
   if (currency && currency.toUpperCase() !== String(existing.currencyCode ?? "").toUpperCase())
@@ -6414,6 +6430,25 @@ function checkedCategoryName(
     .all()
     .find((r) => r.sourceId !== selfSourceId);
   if (clash) throw httpError(409, `A category named "${name}" already exists`);
+  // One Uncategorized Expenses category (#430, #687): "Uncategorised", "uncategorized expense"…
+  // would be a second one that pickers fold away and reports merge into the first.
+  if (isUncategorizedName(name)) {
+    const other = db
+      .select({
+        sourceId: expenseCategories.sourceId,
+        category: expenseCategories.category,
+        visibilityState: expenseCategories.visibilityState,
+      })
+      .from(expenseCategories)
+      .all()
+      .filter((r) => r.sourceId !== selfSourceId);
+    const existing = canonicalUncategorized(other);
+    if (existing)
+      throw httpError(
+        409,
+        `"${existing.category}" already exists: choose it instead of adding another Uncategorized category`,
+      );
+  }
   return name;
 }
 
@@ -7775,7 +7810,7 @@ function createTypedResourceImpl(
       const qty = str(body.quantity ?? body.qty) ?? "1";
       const currency =
         str(body.unitCostCurrencyCode ?? body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const unitCostAmt = fmt2(
+      const unitCostAmt = itemRate(
         body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate ?? 0,
         currency,
       );
@@ -8053,9 +8088,10 @@ function createTypedResourceImpl(
       const numId = Number(sourceId) || 0;
       const projectSourceId = str(body.projectSourceId ?? body.project_id);
       assertProjectTakesTime(db, projectSourceId);
-      // Time on a project is for the project's client unless the entry names one.
+      // Time on a project is for the project's client. A client the entry names loses to it, so a
+      // timer started before the project moved to another client can't bill the old one (#682).
       const clientSourceId =
-        str(body.clientSourceId ?? body.client_id) ?? projectClientOf(db, projectSourceId);
+        projectClientOf(db, projectSourceId) ?? str(body.clientSourceId ?? body.client_id);
       const serviceSourceId = str(body.serviceSourceId ?? body.service_id);
       const taskSourceId = str(body.taskSourceId ?? body.task_id);
       const duration = Math.round(num(body.duration ?? (body.hours ? num(body.hours) * 3600 : 0)));
@@ -10134,7 +10170,7 @@ function updateTypedResourceImpl(
       const unitCostAmount =
         (body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate) !==
         undefined
-          ? fmt2(
+          ? itemRate(
               body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate,
               currency,
             )
@@ -12297,6 +12333,7 @@ function generateInvoiceFromTime(
   }
   // Detailed: a line per entry. Grouped: a line per project and service (or task). Simple: a line per
   // project (src/shared/time-invoice-lines.ts).
+  const dayFormat = getBusinessProfile(db);
   const genLines: GenLine[] = [
     ...lines,
     ...timeInvoiceLines(
@@ -12323,6 +12360,8 @@ function generateInvoiceFromTime(
         };
       }),
       currencyCode,
+      // Dates in the line text in the business's date format (#692).
+      (iso) => formatBusinessDate(iso, dayFormat.locale || "en-US", dayFormat.dateFormat),
     ).map(({ hours: _h, ...l }) => l),
   ];
 
@@ -13247,6 +13286,8 @@ function executeSyncResourceAction(
       // and a converted estimate's status follows its invoice.
       if (!isAccept && (est.accepted || est.invoiced))
         throw httpError(409, estimateStatusLockedMessage(Boolean(est.invoiced)));
+      // A converted estimate is Invoiced: accepting it now would hide that (#690).
+      if (isAccept && est.invoiced) throw httpError(409, estimateStatusLockedMessage(true));
       const nextUiStatus = isAccept ? "accepted" : "declined";
       const nextStatusInt = isAccept ? 5 : 4;
       const raw = isRecord(est.rawJson) ? { ...est.rawJson } : {};
@@ -13333,6 +13374,9 @@ function executeSyncResourceAction(
           ...discountCopied(est),
           ...depositCopied(est.rawJson),
           estimateSourceId: est.sourceId,
+          // The same default terms as "New invoice" (net 30), not due the day it's made (#690).
+          createDate: today,
+          dueDate: defaultInvoiceDueDate(today),
           presentation: est.presentationJson,
           ...documentStyleFields(isRecord(est.rawJson) ? est.rawJson : {}),
           lines: linesCopied(est.lines),
@@ -13373,7 +13417,9 @@ function executeSyncResourceAction(
           invoiced: true,
           uiStatus: "invoiced",
           v3Status: "invoiced",
-          status: "6",
+          // One readable status, like the other estimate statuses (#690). displayStatus stays as it
+          // was (a never-sent draft stays hidden from the client); the API shows it as invoiced.
+          status: "invoiced",
           invoiceIdsJson: existingInvLinks,
           auditLogsJson: logs,
           updatedAt: nowFb,

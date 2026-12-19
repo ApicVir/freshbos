@@ -16,7 +16,7 @@ import {
 import { SESSION_COOKIE_NAME, SESSION_TTL_MS, durableRateLimit } from "../services/auth-store";
 import { rememberRequestOrigin } from "../services/document-assets";
 import type { Principal } from "../directory/service";
-import { MCP_PATH } from "../auth/mcp-http";
+import { isMcpPath } from "../auth/mcp-http";
 import { ops } from "./index";
 import type { OpName } from "./index";
 import { OpError } from "./types";
@@ -83,7 +83,7 @@ export function errorToResult(
  */
 function viaLabel(principal: Principal | null, pathname: string): string | null {
   if (!principal) return null;
-  const mcp = pathname === MCP_PATH;
+  const mcp = isMcpPath(pathname);
   if (principal.oauthClientId) return `MCP: ${principal.oauthClientName || "connected app"}`;
   if (principal.apiTokenId) {
     const name = principal.apiTokenName ? ` "${principal.apiTokenName}"` : "";
@@ -194,7 +194,7 @@ export async function executeOp(
           if (authenticated?.notMember || (principal && !member))
             return fail(403, "You don't have access to this business.", { business: "denied" });
           if (!principal || !member) {
-            if (pathname === MCP_PATH) {
+            if (isMcpPath(pathname)) {
               const limit = durableRateLimit(
                 services.sqlite,
                 `mcp-unauthenticated-ip:${meta.clientIp}`,
@@ -221,7 +221,7 @@ export async function executeOp(
           if (
             principal.apiTokenId &&
             principal.readOnly &&
-            pathname !== "/api/mcp" &&
+            !isMcpPath(pathname) &&
             (meta.method === "POST" ||
               meta.method === "PUT" ||
               meta.method === "PATCH" ||
@@ -246,13 +246,22 @@ export async function executeOp(
       // Changes made through an API token or an AI assistant (MCP) are marked as such in the audit
       // log: "Jane Doe (via MCP: Claude)".
       const via = session ? viaLabel(principal, pathname) : null;
-      const opServices: AppServices = via
-        ? {
-            ...services,
-            recordEvent: (type, source, payload) =>
-              services.recordEvent(type, source, { ...payload, via }),
-          }
-        : services;
+      // Every event a signed-in member causes names them, so they aren't notified about their own
+      // action (an upload, a "Generate now"; #696). An event that names someone already keeps it.
+      // Public ops (webhooks, the client portal) are not the member's doing, even with their cookie.
+      const actor = op.access === "public" ? null : (session?.userSourceId ?? null);
+      const opServices: AppServices =
+        via || actor
+          ? {
+              ...services,
+              recordEvent: (type, source, payload) =>
+                services.recordEvent(type, source, {
+                  ...(actor && !("userSourceId" in payload) ? { userSourceId: actor } : {}),
+                  ...payload,
+                  ...(via ? { via } : {}),
+                }),
+            }
+          : services;
       const ctx: OpContext = {
         db: services.db,
         sqlite: services.sqlite,

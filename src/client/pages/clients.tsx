@@ -140,7 +140,8 @@ type ClientsPageData = {
   rows: ListedClient[];
   total: number;
   invoiceCounts: Record<string, number>;
-  kpis: { currency: string; overdue: number; outstanding: number; draft: number };
+  /** Null for members without Invoices: they don't see clients' balances (#681). */
+  kpis: { currency: string; overdue: number; outstanding: number; draft: number } | null;
   balanceCurrencies: string[];
   clientCurrencies: string[];
   recent: ListedClient[];
@@ -296,6 +297,8 @@ export function ClientsPage() {
   const deleteClient = useDeleteResource("clients");
   // Employees see the clients they work with, read-only.
   const canAddClient = useCanRequest()("POST", "/api/resources/clients");
+  // Balances come from invoices and credit notes: members without Invoices don't see them (#681).
+  const seesBalances = useCanRequest()("GET", "/api/resources/invoices");
   const canMerge = useCanMergeClients();
   const [mergePair, setMergePair] = useState<[string, string] | null>(null);
 
@@ -462,42 +465,46 @@ export function ClientsPage() {
         ) : null;
       },
     },
-    {
-      key: "credit",
-      header: "Credit",
-      num: true,
-      sortable: true,
-      sortValue: (c) => sumThousandths(bal(c)?.credit),
-      render: (c) => {
-        const credit = bal(c)?.credit;
-        if (!hasAny(credit)) return null;
-        return (
-          <span style={{ fontWeight: 500, color: "var(--ui-navy)" }}>
-            {formatCurrencyThousandths(credit, clientCurrency(c))}
-          </span>
-        );
-      },
-    },
-    {
-      key: "outstanding",
-      header: "Total Outstanding",
-      num: true,
-      sortable: true,
-      sortValue: (c) => sumThousandths(bal(c)?.outstanding),
-      render: (c) => {
-        const out = bal(c)?.outstanding;
-        return (
-          <span
-            style={{
-              fontWeight: hasAny(out) ? 600 : 400,
-              color: "var(--ui-navy)",
-            }}
-          >
-            {formatCurrencyThousandths(out, clientCurrency(c))}
-          </span>
-        );
-      },
-    },
+    ...(seesBalances
+      ? ([
+          {
+            key: "credit",
+            header: "Credit",
+            num: true,
+            sortable: true,
+            sortValue: (c) => sumThousandths(bal(c)?.credit),
+            render: (c) => {
+              const credit = bal(c)?.credit;
+              if (!hasAny(credit)) return null;
+              return (
+                <span style={{ fontWeight: 500, color: "var(--ui-navy)" }}>
+                  {formatCurrencyThousandths(credit, clientCurrency(c))}
+                </span>
+              );
+            },
+          },
+          {
+            key: "outstanding",
+            header: "Total Outstanding",
+            num: true,
+            sortable: true,
+            sortValue: (c) => sumThousandths(bal(c)?.outstanding),
+            render: (c) => {
+              const out = bal(c)?.outstanding;
+              return (
+                <span
+                  style={{
+                    fontWeight: hasAny(out) ? 600 : 400,
+                    color: "var(--ui-navy)",
+                  }}
+                >
+                  {formatCurrencyThousandths(out, clientCurrency(c))}
+                </span>
+              );
+            },
+          },
+        ] as ListColumn<ClientRow>[])
+      : []),
   ];
 
   const emailColumns: ListColumn<SentEmailItem>[] = [
@@ -597,12 +604,16 @@ export function ClientsPage() {
                     activeClients.map((c) => ({
                       ...clientCsvRow(withoutBalances(c) as unknown as Record<string, unknown>),
                       Currency: clientCurrency(c),
-                      Credit: thousandthsToAmount(
-                        sumThousandths(bal(c)?.credit, clientCurrency(c)),
-                      ),
-                      Outstanding: thousandthsToAmount(
-                        sumThousandths(bal(c)?.outstanding, clientCurrency(c)),
-                      ),
+                      ...(seesBalances
+                        ? {
+                            Credit: thousandthsToAmount(
+                              sumThousandths(bal(c)?.credit, clientCurrency(c)),
+                            ),
+                            Outstanding: thousandthsToAmount(
+                              sumThousandths(bal(c)?.outstanding, clientCurrency(c)),
+                            ),
+                          }
+                        : {}),
                     })),
                   );
                   toast("Exported clients to CSV", "success");
@@ -637,16 +648,20 @@ export function ClientsPage() {
                 },
               ]
             : []),
-          {
-            illustration: "client-revenue",
-            title: "Track Client Advances and Credits",
-            description:
-              "Outstanding Client Revenue — Know exactly where your client stands with any outstanding invoices.",
-            ctaLabel: "Show Outstanding",
-            onCtaClick: () => {
-              setAppliedAdv((prev) => ({ ...prev, balanceStatus: "outstanding" }));
-            },
-          },
+          ...(seesBalances
+            ? [
+                {
+                  illustration: "client-revenue" as const,
+                  title: "Track Client Advances and Credits",
+                  description:
+                    "Outstanding Client Revenue — Know exactly where your client stands with any outstanding invoices.",
+                  ctaLabel: "Show Outstanding",
+                  onCtaClick: () => {
+                    setAppliedAdv((prev) => ({ ...prev, balanceStatus: "outstanding" }));
+                  },
+                },
+              ]
+            : []),
           ...(canAddClient
             ? [
                 {
@@ -665,97 +680,99 @@ export function ClientsPage() {
       {tab === "clients" && (
         <>
           {/* 3-Column Clickable KPI Strip with Working Currency Selector */}
-          <div style={{ marginBottom: 22 }}>
-            <div className="summary-links" style={{ paddingBottom: 10 }}>
-              <button
-                type="button"
-                className="sl link"
-                style={{ border: 0, background: "transparent" }}
-                onClick={() =>
-                  setAppliedAdv((prev) => ({
-                    ...prev,
-                    currency: kpiCurrency,
-                    balanceStatus: prev.balanceStatus === "overdue" ? "" : "overdue",
-                  }))
-                }
-                title={`Filter overdue clients in ${kpiCurrency} (${money(kpiTotals.overdue, kpiCurrency)})`}
-              >
-                <span className="amt">
-                  {moneyWhole(kpiTotals.overdue, kpiCurrency)}
-                  <span className="cur-sub">{kpiCurrency}</span>
-                </span>
-                <span className="cap">overdue</span>
-              </button>
+          {pageData?.kpis === null || !seesBalances ? null : (
+            <div style={{ marginBottom: 22 }}>
+              <div className="summary-links" style={{ paddingBottom: 10 }}>
+                <button
+                  type="button"
+                  className="sl link"
+                  style={{ border: 0, background: "transparent" }}
+                  onClick={() =>
+                    setAppliedAdv((prev) => ({
+                      ...prev,
+                      currency: kpiCurrency,
+                      balanceStatus: prev.balanceStatus === "overdue" ? "" : "overdue",
+                    }))
+                  }
+                  title={`Filter overdue clients in ${kpiCurrency} (${money(kpiTotals.overdue, kpiCurrency)})`}
+                >
+                  <span className="amt">
+                    {moneyWhole(kpiTotals.overdue, kpiCurrency)}
+                    <span className="cur-sub">{kpiCurrency}</span>
+                  </span>
+                  <span className="cap">overdue</span>
+                </button>
 
-              <button
-                type="button"
-                className="sl link"
-                style={{ border: 0, background: "transparent" }}
-                onClick={() =>
-                  setAppliedAdv((prev) => ({
-                    ...prev,
-                    currency: kpiCurrency,
-                    balanceStatus: prev.balanceStatus === "outstanding" ? "" : "outstanding",
-                  }))
-                }
-                title={`Filter total outstanding clients in ${kpiCurrency} (${money(kpiTotals.outstanding, kpiCurrency)})`}
-              >
-                <span className="amt">
-                  {moneyWhole(kpiTotals.outstanding, kpiCurrency)}
-                  <span className="cur-sub">{kpiCurrency}</span>
-                </span>
-                <span className="cap">total outstanding</span>
-              </button>
+                <button
+                  type="button"
+                  className="sl link"
+                  style={{ border: 0, background: "transparent" }}
+                  onClick={() =>
+                    setAppliedAdv((prev) => ({
+                      ...prev,
+                      currency: kpiCurrency,
+                      balanceStatus: prev.balanceStatus === "outstanding" ? "" : "outstanding",
+                    }))
+                  }
+                  title={`Filter total outstanding clients in ${kpiCurrency} (${money(kpiTotals.outstanding, kpiCurrency)})`}
+                >
+                  <span className="amt">
+                    {moneyWhole(kpiTotals.outstanding, kpiCurrency)}
+                    <span className="cur-sub">{kpiCurrency}</span>
+                  </span>
+                  <span className="cap">total outstanding</span>
+                </button>
 
-              <button
-                type="button"
-                className="sl link"
-                style={{ border: 0, background: "transparent" }}
-                onClick={() =>
-                  setAppliedAdv((prev) => ({
-                    ...prev,
-                    currency: kpiCurrency,
-                    balanceStatus: prev.balanceStatus === "draft" ? "" : "draft",
-                  }))
-                }
-                title={`Filter draft balances in ${kpiCurrency}`}
+                <button
+                  type="button"
+                  className="sl link"
+                  style={{ border: 0, background: "transparent" }}
+                  onClick={() =>
+                    setAppliedAdv((prev) => ({
+                      ...prev,
+                      currency: kpiCurrency,
+                      balanceStatus: prev.balanceStatus === "draft" ? "" : "draft",
+                    }))
+                  }
+                  title={`Filter draft balances in ${kpiCurrency}`}
+                >
+                  <span className="amt">
+                    {moneyWhole(kpiTotals.draft, kpiCurrency)}
+                    <span className="cur-sub">{kpiCurrency}</span>
+                  </span>
+                  <span className="cap">in draft</span>
+                </button>
+              </div>
+
+              {/* Currency Selector Pill ("in USD ▾") */}
+              <div
+                style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 6 }}
               >
-                <span className="amt">
-                  {moneyWhole(kpiTotals.draft, kpiCurrency)}
-                  <span className="cur-sub">{kpiCurrency}</span>
-                </span>
-                <span className="cap">in draft</span>
-              </button>
+                <span style={{ fontSize: 12.5, color: "var(--text-muted)" }}>Totals shown</span>
+                <select
+                  aria-label="KPI Totals Currency"
+                  value={kpiCurrency}
+                  onChange={(e) => setKpiCurrency(e.target.value as CurrencyCode)}
+                  style={{
+                    border: "1px solid var(--border-strong)",
+                    borderRadius: 6,
+                    background: "#fff",
+                    color: "var(--accent)",
+                    fontWeight: 700,
+                    fontSize: 12.5,
+                    padding: "3px 8px",
+                    cursor: "pointer",
+                  }}
+                >
+                  {kpiCurrencies.map((cur) => (
+                    <option key={cur} value={cur}>
+                      in {cur}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-
-            {/* Currency Selector Pill ("in USD ▾") */}
-            <div
-              style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 6 }}
-            >
-              <span style={{ fontSize: 12.5, color: "var(--text-muted)" }}>Totals shown</span>
-              <select
-                aria-label="KPI Totals Currency"
-                value={kpiCurrency}
-                onChange={(e) => setKpiCurrency(e.target.value as CurrencyCode)}
-                style={{
-                  border: "1px solid var(--border-strong)",
-                  borderRadius: 6,
-                  background: "#fff",
-                  color: "var(--accent)",
-                  fontWeight: 700,
-                  fontSize: 12.5,
-                  padding: "3px 8px",
-                  cursor: "pointer",
-                }}
-              >
-                {kpiCurrencies.map((cur) => (
-                  <option key={cur} value={cur}>
-                    in {cur}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+          )}
 
           {/* 4 Recently Active Portrait Cards */}
           {recentClients.length > 0 && (
@@ -942,9 +959,11 @@ export function ClientsPage() {
             onDeleteRow={(c) => void deleteClients([c])}
             onBulkDelete={(rows) => void deleteClients(rows)}
             moreRowActions={[
+              // A deleted client only offers Restore, as in FreshBooks (#691).
               {
                 label: "Invoice",
                 icon: <FileText size={14} />,
+                isVisible: (c) => tableVisibility(c) !== 2,
                 onClick: (c) =>
                   navigate({
                     to: "/invoices/new",
@@ -954,6 +973,7 @@ export function ClientsPage() {
               {
                 label: "Generate Statement",
                 icon: <FileSpreadsheet size={14} />,
+                isVisible: (c) => tableVisibility(c) !== 2,
                 onClick: (c) => setStatementClient(c),
               },
               {
@@ -1075,22 +1095,24 @@ export function ClientsPage() {
                       )}
                     </select>
                   </div>
-                  <div className="field">
-                    <label htmlFor="client-adv-balance-status">Balance Status</label>
-                    <select
-                      id="client-adv-balance-status"
-                      className="select"
-                      value={advBalanceStatus}
-                      onChange={(e) => setAdvBalanceStatus(e.target.value)}
-                    >
-                      <option value="">All Balances</option>
-                      <option value="overdue">Overdue</option>
-                      <option value="outstanding">Total Outstanding</option>
-                      <option value="draft">In Draft</option>
-                      <option value="credit">Has Available Credit</option>
-                      <option value="zero">Zero Balance</option>
-                    </select>
-                  </div>
+                  {seesBalances ? (
+                    <div className="field">
+                      <label htmlFor="client-adv-balance-status">Balance Status</label>
+                      <select
+                        id="client-adv-balance-status"
+                        className="select"
+                        value={advBalanceStatus}
+                        onChange={(e) => setAdvBalanceStatus(e.target.value)}
+                      >
+                        <option value="">All Balances</option>
+                        <option value="overdue">Overdue</option>
+                        <option value="outstanding">Total Outstanding</option>
+                        <option value="draft">In Draft</option>
+                        <option value="credit">Has Available Credit</option>
+                        <option value="zero">Zero Balance</option>
+                      </select>
+                    </div>
+                  ) : null}
                 </div>
                 <div
                   style={{
@@ -1313,6 +1335,8 @@ export function ClientDetailPage() {
   const canEditContacts = can("PUT", "/api/resources/clientContacts/x");
   // Agreements sit with the Estimates module (#361).
   const canSeeAgreements = can("GET", "/api/agreements");
+  // Outstanding Revenue comes from invoices: members without Invoices don't see it (#681, #728).
+  const canSeeRevenue = can("GET", "/api/resources/invoices");
   const [invitingToPortal, setInvitingToPortal] = useState(false);
   const canMerge = useCanMergeClients();
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -1609,6 +1633,20 @@ export function ClientDetailPage() {
   const effectiveShipPostal = relShipPostal ?? String(raw.s_code ?? "");
   const effectiveShipCountry = relShipCountry ?? String(raw.s_country ?? "");
 
+  // FreshBooks vis_state: 0 active, 1 deleted, 2 archived. Archived and deleted clients offer Restore (#691).
+  const clientVisibility = mergedIntoId ? 0 : Number(client.visibilityState ?? 0);
+  const restoreClient = async () => {
+    try {
+      await updateClient.mutateAsync({ sourceId: effectiveClientId, body: { visibilityState: 0 } });
+      toast(`Restored ${name}`, "success");
+    } catch (err) {
+      toast(
+        `Could not restore ${name}: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+  };
+
   return (
     <>
       {/* Top Bar */}
@@ -1625,9 +1663,19 @@ export function ClientDetailPage() {
             </Link>{" "}
             and deleted. Its invoices, estimates, payments and other records are now on that client.
           </div>
-        ) : Number(client.visibilityState ?? 0) === 1 ? (
+        ) : clientVisibility === 1 ? (
           <div className="notice warn" role="status" style={{ margin: "8px 0" }}>
-            This client is deleted. Restore it from the Clients list to work with it again.
+            This client is deleted. Restore it to work with it again.{" "}
+            <button type="button" className="btn sm" onClick={() => void restoreClient()}>
+              <RotateCcw size={14} /> Restore
+            </button>
+          </div>
+        ) : clientVisibility === 2 ? (
+          <div className="notice" role="status" style={{ margin: "8px 0" }}>
+            This client is archived: it's hidden from the Clients list and pickers.{" "}
+            <button type="button" className="btn sm" onClick={() => void restoreClient()}>
+              <RotateCcw size={14} /> Restore
+            </button>
           </div>
         ) : null}
 
@@ -1700,26 +1748,32 @@ export function ClientDetailPage() {
                 </button>
               ) : null}
               <div className="sep" />
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await updateClient.mutateAsync({
-                      sourceId: effectiveClientId,
-                      body: { visibilityState: 2 },
-                    });
-                    toast(`Archived ${name}`, "success");
-                    navigate({ to: "/clients" });
-                  } catch (err) {
-                    toast(
-                      `Could not archive ${name}: ${err instanceof Error ? err.message : String(err)}`,
-                      "error",
-                    );
-                  }
-                }}
-              >
-                <Archive size={15} /> Archive
-              </button>
+              {clientVisibility !== 0 ? (
+                <button type="button" onClick={() => void restoreClient()}>
+                  <RotateCcw size={15} /> Restore
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await updateClient.mutateAsync({
+                        sourceId: effectiveClientId,
+                        body: { visibilityState: 2 },
+                      });
+                      toast(`Archived ${name}`, "success");
+                      navigate({ to: "/clients" });
+                    } catch (err) {
+                      toast(
+                        `Could not archive ${name}: ${err instanceof Error ? err.message : String(err)}`,
+                        "error",
+                      );
+                    }
+                  }}
+                >
+                  <Archive size={15} /> Archive
+                </button>
+              )}
               <button
                 type="button"
                 style={{ color: "var(--red)" }}
@@ -2003,9 +2057,12 @@ export function ClientDetailPage() {
       ) : (
         /* 2-Column Overview Header */
         <div
+          className="client-overview-grid"
           style={{
             display: "grid",
-            gridTemplateColumns: "330px minmax(0, 1fr)",
+            gridTemplateColumns: canSeeRevenue
+              ? "minmax(0, 330px) minmax(0, 1fr)"
+              : "minmax(0, 330px)",
             gap: 24,
             alignItems: "start",
             marginBottom: 28,
@@ -2086,180 +2143,186 @@ export function ClientDetailPage() {
           </div>
 
           {/* Right Card: Outstanding Revenue Card */}
-          <div className="card" style={{ overflow: "hidden" }}>
-            <div style={{ padding: "20px 24px" }}>
-              {/* Header row with currency selector & large total */}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  marginBottom: 14,
-                  gap: 12,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <h2 style={{ margin: 0, fontSize: 19, fontWeight: 700, color: "var(--ui-navy)" }}>
-                    Outstanding Revenue
-                  </h2>
-                  <select
-                    aria-label="Client Outstanding Revenue Currency"
-                    value={activeCurrency}
-                    onChange={(e) => setRevenueCurrency(e.target.value)}
-                    style={{
-                      border: "1px solid var(--border)",
-                      borderRadius: 5,
-                      background: "#fff",
-                      color: "var(--text-muted)",
-                      fontSize: 12.5,
-                      fontWeight: 600,
-                      padding: "2px 6px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    {currencyOptions(defaultCur, ...invoiceCurrencies)
-                      .filter((c) => c === defaultCur || invoiceCurrencies.includes(c))
-                      .map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                  </select>
+          {canSeeRevenue ? (
+            <div className="card" style={{ overflow: "hidden" }}>
+              <div style={{ padding: "20px 24px" }}>
+                {/* Header row with currency selector & large total */}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    marginBottom: 14,
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                    <h2
+                      style={{ margin: 0, fontSize: 19, fontWeight: 700, color: "var(--ui-navy)" }}
+                    >
+                      Outstanding Revenue
+                    </h2>
+                    <select
+                      aria-label="Client Outstanding Revenue Currency"
+                      value={activeCurrency}
+                      onChange={(e) => setRevenueCurrency(e.target.value)}
+                      style={{
+                        border: "1px solid var(--border)",
+                        borderRadius: 5,
+                        background: "#fff",
+                        color: "var(--text-muted)",
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        padding: "2px 6px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {currencyOptions(defaultCur, ...invoiceCurrencies)
+                        .filter((c) => c === defaultCur || invoiceCurrencies.includes(c))
+                        .map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div style={{ textAlign: "right" }}>
+                    <span
+                      style={{
+                        fontSize: 22,
+                        fontWeight: 700,
+                        color: outstandingAmount > 0 ? "var(--red)" : "var(--accent)",
+                      }}
+                      title={moneyCompact(outstandingAmount, activeCurrency)}
+                    >
+                      {money(outstandingAmount, activeCurrency)}{" "}
+                      <span style={{ fontSize: 13, color: "var(--accent)", fontWeight: 600 }}>
+                        ({moneyCompact(outstandingAmount, activeCurrency)})
+                      </span>
+                    </span>
+                  </div>
                 </div>
 
-                <div style={{ textAlign: "right" }}>
-                  <span
-                    style={{
-                      fontSize: 22,
-                      fontWeight: 700,
-                      color: outstandingAmount > 0 ? "var(--red)" : "var(--accent)",
-                    }}
-                    title={moneyCompact(outstandingAmount, activeCurrency)}
-                  >
-                    {money(outstandingAmount, activeCurrency)}{" "}
-                    <span style={{ fontSize: 13, color: "var(--accent)", fontWeight: 600 }}>
-                      ({moneyCompact(outstandingAmount, activeCurrency)})
-                    </span>
+                {/* Aging bar: overdue vs. not-yet-due share of the outstanding balance */}
+                <div
+                  style={{
+                    height: 26,
+                    background: "#edf1f7",
+                    borderRadius: 3,
+                    overflow: "hidden",
+                    marginBottom: 14,
+                    display: "flex",
+                  }}
+                >
+                  {outstandingAmount > 0 && (
+                    <>
+                      <div
+                        style={{
+                          width: `${(overdueAmount / outstandingAmount) * 100}%`,
+                          height: "100%",
+                          background: "#f28b94",
+                        }}
+                      />
+                      <div
+                        style={{
+                          width: `${((outstandingAmount - overdueAmount) / outstandingAmount) * 100}%`,
+                          height: "100%",
+                          background: "#9ec5fe",
+                        }}
+                      />
+                    </>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", alignItems: "flex-start", gap: 28 }}>
+                  {[
+                    { label: "Overdue", amount: overdueAmount, color: "#f28b94" },
+                    {
+                      label: "Not yet due",
+                      amount: outstandingAmount - overdueAmount,
+                      color: "#9ec5fe",
+                    },
+                  ].map((seg) => (
+                    <div
+                      key={seg.label}
+                      style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
+                    >
+                      <span
+                        style={{
+                          width: 11,
+                          height: 11,
+                          borderRadius: 3,
+                          background: seg.color,
+                          display: "inline-block",
+                          marginTop: 3,
+                        }}
+                      />
+                      <div>
+                        <div style={{ fontSize: 13.5, color: "var(--ui-navy)", fontWeight: 500 }}>
+                          {seg.label}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                          {money(seg.amount, activeCurrency)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3-Column Bottom Metric Strip with Icons ($0 in draft | 0h 00m unbilled time | $0 unbilled expenses) */}
+              <div
+                style={{
+                  borderTop: "1px solid var(--border)",
+                  display: "grid",
+                  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                  padding: "16px 12px",
+                  textAlign: "center",
+                  background: "#fff",
+                }}
+              >
+                <div
+                  style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
+                >
+                  <Feather size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
+                  <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
+                    {moneyWhole(draftAmount, activeCurrency)}
+                  </strong>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>in draft</span>
+                </div>
+
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: 3,
+                    borderLeft: "1px solid #eef2f6",
+                    borderRight: "1px solid #eef2f6",
+                  }}
+                >
+                  <Clock size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
+                  <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
+                    {formatDuration(unbilledTimeSeconds)}
+                  </strong>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>unbilled time</span>
+                </div>
+
+                <div
+                  style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
+                >
+                  <PieChart size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
+                  <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
+                    {moneyWhole(unbilledExpensesAmount, activeCurrency)}
+                  </strong>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                    unbilled expenses
                   </span>
                 </div>
               </div>
-
-              {/* Aging bar: overdue vs. not-yet-due share of the outstanding balance */}
-              <div
-                style={{
-                  height: 26,
-                  background: "#edf1f7",
-                  borderRadius: 3,
-                  overflow: "hidden",
-                  marginBottom: 14,
-                  display: "flex",
-                }}
-              >
-                {outstandingAmount > 0 && (
-                  <>
-                    <div
-                      style={{
-                        width: `${(overdueAmount / outstandingAmount) * 100}%`,
-                        height: "100%",
-                        background: "#f28b94",
-                      }}
-                    />
-                    <div
-                      style={{
-                        width: `${((outstandingAmount - overdueAmount) / outstandingAmount) * 100}%`,
-                        height: "100%",
-                        background: "#9ec5fe",
-                      }}
-                    />
-                  </>
-                )}
-              </div>
-
-              <div style={{ display: "flex", alignItems: "flex-start", gap: 28 }}>
-                {[
-                  { label: "Overdue", amount: overdueAmount, color: "#f28b94" },
-                  {
-                    label: "Not yet due",
-                    amount: outstandingAmount - overdueAmount,
-                    color: "#9ec5fe",
-                  },
-                ].map((seg) => (
-                  <div
-                    key={seg.label}
-                    style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
-                  >
-                    <span
-                      style={{
-                        width: 11,
-                        height: 11,
-                        borderRadius: 3,
-                        background: seg.color,
-                        display: "inline-block",
-                        marginTop: 3,
-                      }}
-                    />
-                    <div>
-                      <div style={{ fontSize: 13.5, color: "var(--ui-navy)", fontWeight: 500 }}>
-                        {seg.label}
-                      </div>
-                      <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                        {money(seg.amount, activeCurrency)}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
             </div>
-
-            {/* 3-Column Bottom Metric Strip with Icons ($0 in draft | 0h 00m unbilled time | $0 unbilled expenses) */}
-            <div
-              style={{
-                borderTop: "1px solid var(--border)",
-                display: "grid",
-                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-                padding: "16px 12px",
-                textAlign: "center",
-                background: "#fff",
-              }}
-            >
-              <div
-                style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
-              >
-                <Feather size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
-                <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
-                  {moneyWhole(draftAmount, activeCurrency)}
-                </strong>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>in draft</span>
-              </div>
-
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                  gap: 3,
-                  borderLeft: "1px solid #eef2f6",
-                  borderRight: "1px solid #eef2f6",
-                }}
-              >
-                <Clock size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
-                <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
-                  {formatDuration(unbilledTimeSeconds)}
-                </strong>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>unbilled time</span>
-              </div>
-
-              <div
-                style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
-              >
-                <PieChart size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
-                <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
-                  {moneyWhole(unbilledExpensesAmount, activeCurrency)}
-                </strong>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>unbilled expenses</span>
-              </div>
-            </div>
-          </div>
+          ) : null}
         </div>
       )}
 

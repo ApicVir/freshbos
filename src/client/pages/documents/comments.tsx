@@ -9,7 +9,8 @@ import { MessageSquare, Paperclip, X } from "lucide-react";
 import { useToast } from "../../components/toast";
 import { apiGet, apiSend, errorMessage } from "../../lib/api";
 import { useCanRequest } from "../../lib/can";
-import { formatFileSize } from "../../lib/format";
+import { formatDateTime, formatFileSize } from "../../lib/format";
+import { useEstimateWording } from "../../lib/estimate-wording";
 import {
   MAX_POST_FILES,
   MAX_PROJECT_FILE_BYTES,
@@ -40,11 +41,9 @@ type Comment = {
 
 const MAX_LENGTH = 2000;
 
+/** In the business's date format (#692). */
 function when(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return formatDateTime(iso);
 }
 
 export function DocumentComments({
@@ -60,6 +59,8 @@ export function DocumentComments({
   const qc = useQueryClient();
   const toast = useToast();
   const can = useCanRequest();
+  // "quote" in English (UK) and other quote locales (#692).
+  const w = useEstimateWording(kind === "estimate");
   const path = `/api/${kind}s/${encodeURIComponent(sourceId)}/comments`;
   const key = ["document-comments", kind, sourceId];
   const q = useQuery({
@@ -204,7 +205,9 @@ export function DocumentComments({
           ? clientAccess
             ? "Your team on this project and the client see these. The client reads them in their client account and gets an email for each post."
             : "Your team on this project sees these. Invite the client (Edit Project → Client Access) to share the discussion and files with them."
-          : `The client sees these on the ${kind}'s page and in their client account, and gets an email for each reply. Notes for your team go in History and Comments below.`}
+          : w(
+              `The client sees these on the ${kind}'s page and in their client account, and gets an email for each reply. Notes for your team go in History and Comments below.`,
+            )}
       </p>
       {comments.length === 0 ? (
         <p className="muted" style={{ fontSize: 13.5 }}>

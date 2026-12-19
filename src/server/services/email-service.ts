@@ -1133,7 +1133,9 @@ export function buildMimeMessage(opts: {
     textPart,
   ];
   for (const a of attachments) {
-    const safeFilename = safeAttachmentName(a.filename);
+    const plain = safeAttachmentName(a.filename);
+    // A file listed as "spec ünï.txt" (#684): encoded, as mail clients read non-ASCII names.
+    const safeFilename = encodeHeaderWord(plain);
     const mediaType = /^[a-z]+\/[a-z0-9.+-]+$/i.test(a.mediaType)
       ? a.mediaType
       : "application/octet-stream";

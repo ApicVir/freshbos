@@ -16,7 +16,8 @@
  *   `?business=`, then the `freshbos_business` cookie (the business switched to last).
  */
 import { exports } from "cloudflare:workers";
-import { requestedBusiness } from "./business-id";
+import { requestedBusinessWithSource } from "./business-id";
+import type { BusinessSource } from "./business-id";
 import { businessBucketKey } from "./file-storage";
 import { DIRECTORY_DO_NAME, PRIMARY_DO_NAME } from "./directory/identity";
 import { directoryClient } from "./directory/service";
@@ -36,14 +37,26 @@ function directory(): DirectoryClient {
 const doNames = new Map<string, { doName: string | null; at: number }>();
 const DO_NAME_TTL_MS = 60_000;
 
-export type BusinessTarget = { businessId: string | null; doName: string };
+export type BusinessTarget = {
+  businessId: string | null;
+  doName: string;
+  /** Where the business came from; "cookie" may be stale (see callOp). */
+  source?: BusinessSource;
+  /** The cookie named a business that doesn't exist (any more): ignored, and to be cleared. */
+  staleCookie?: boolean;
+};
 
 /** Where a request goes, or null when it names a business that doesn't exist. */
 export async function businessTarget(request: Request): Promise<BusinessTarget | null> {
-  const requested = requestedBusiness(request);
-  if (requested === "invalid") return null;
-  if (requested === null) return { businessId: null, doName: PRIMARY_DO_NAME };
-  return targetOf(requested);
+  const { id: requested, source } = requestedBusinessWithSource(request);
+  const primary: BusinessTarget = { businessId: null, doName: PRIMARY_DO_NAME, source: null };
+  // A remembered business that is gone never locks anyone out (#693): back to business #1.
+  if (requested === "invalid")
+    return source === "cookie" ? { ...primary, staleCookie: true } : null;
+  if (requested === null) return primary;
+  const target = await targetOf(requested);
+  if (!target) return source === "cookie" ? { ...primary, staleCookie: true } : null;
+  return { ...target, source };
 }
 
 /** The Durable Object of a business id, or null when there's no such (active) business. */

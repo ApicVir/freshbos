@@ -286,6 +286,7 @@ describe("client portal documents", () => {
         currencyCode: "USD",
         type: "Check",
         invoiceNumber: "A-002",
+        refunded: null,
       },
     ]);
     expect(data.credits.map((c: any) => [c.creditNumber, c.remaining])).toEqual([

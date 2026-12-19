@@ -185,6 +185,15 @@ class FieldProblem extends FormProblem {}
 /** Every ISO 4217 currency the runtime knows ("EUR — Euro"). */
 export const CURRENCIES: Option[] = currencyOptions();
 
+/** The currency an item's rate is stored in (its unit_cost code), when it has one (#688). */
+function itemCurrency(raw: Raw, item: GenericRow): string | undefined {
+  const unit = raw.unit_cost;
+  const code = unit && typeof unit === "object" ? (unit as { code?: unknown }).code : undefined;
+  const fromRow = (item as { unitCostCurrencyCode?: unknown }).unitCostCurrencyCode;
+  const value = typeof code === "string" && code ? code : fromRow;
+  return typeof value === "string" && value ? value : undefined;
+}
+
 export function amt(v: unknown): number {
   if (v == null) return 0;
   if (typeof v === "object") {
@@ -464,6 +473,7 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
         name,
         description: raw.description ? String(raw.description) : undefined,
         rate: amt(raw.unit_cost ?? item.amount ?? 0),
+        currencyCode: itemCurrency(raw, item),
         ...catalogItemTax(raw, taxRowsForCatalog),
       });
     }
@@ -4456,6 +4466,32 @@ export function VendorFormPage() {
   );
 }
 
+/** A project moving to a client in another currency: its rate isn't converted (#682). */
+function RateCurrencyNote({
+  amount,
+  from,
+  to,
+  keep,
+  onKeep,
+}: {
+  amount: string;
+  from: string;
+  to: string;
+  keep: boolean;
+  onKeep: (v: boolean) => void;
+}) {
+  return (
+    <div role="alert" className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+      This is {amount} {from} now. The new client is billed in {to}, and the amount isn&apos;t
+      converted: enter it in {to}.
+      <label style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 4 }}>
+        <input type="checkbox" checked={keep} onChange={(e) => onKeep(e.target.checked)} />
+        Keep {amount} as {to}
+      </label>
+    </div>
+  );
+}
+
 export function ProjectEditPage() {
   const { projectId } = useParams({ from: "/projects/$projectId/edit" });
   const navigate = useNavigate();
@@ -4490,6 +4526,17 @@ export function ProjectEditPage() {
   const [loadedBudget, setLoadedBudget] = useState("");
   // The client and project type as loaded: a change moves the project's time (#343).
   const [loaded, setLoaded] = useState({ client: "", type: "", clientAccess: false });
+  // The rate or price as loaded, and in which currency: a client in another currency doesn't
+  // silently relabel it (USD 80/hr is not KWD 80/hr, #682).
+  const [loadedRates, setLoadedRates] = useState({ rate: "", fixed_price: "" });
+  const [keepRate, setKeepRate] = useState(false);
+  const oldClientRow = useResource<GenericRow>("clients", loaded.client || undefined).data?.data;
+  const newClientRow = useResource<GenericRow>("clients", f.client_id || undefined).data?.data;
+  const clientCurrency = (row: GenericRow | undefined, id: string) =>
+    (id ? String((row as { currencyCode?: string | null } | undefined)?.currencyCode ?? "") : "") ||
+    defaultCurrency();
+  const oldCurrency = clientCurrency(oldClientRow, loaded.client);
+  const newCurrency = clientCurrency(newClientRow, f.client_id);
   if (data?.data && !ready) {
     const row = data.data as GenericRow & {
       projectType?: string | null;
@@ -4520,6 +4567,10 @@ export function ProjectEditPage() {
       due_date: String(r.due_date ?? data.data.dueDate ?? ""),
     });
     setLoadedBudget(budgetSec > 0 ? String(Math.round((budgetSec / 3600) * 100) / 100) : "");
+    setLoadedRates({
+      rate: row.rateAmount != null || r.rate != null ? String(amt(row.rateAmount ?? r.rate)) : "",
+      fixed_price: String(amt(row.fixedPriceAmount ?? row.flatRate ?? r.fixed_price)),
+    });
     setLoaded({
       client: String(row.clientSourceId ?? r.client_id ?? ""),
       type: String(row.projectType ?? r.project_type ?? "hourly_rate"),
@@ -4548,6 +4599,12 @@ export function ProjectEditPage() {
   // Client Access is being turned on (it was off, or the project moves to another client).
   const invitesNow =
     Boolean(f.client_id) && clientAccess && (!loaded.clientAccess || f.client_id !== loaded.client);
+  // Moving to a client in another currency with the same rate or price: say so, and ask (#682).
+  const priceField = f.project_type === "fixed_price" ? "fixed_price" : "rate";
+  const currencyMoves =
+    f.client_id !== loaded.client && oldCurrency.toUpperCase() !== newCurrency.toUpperCase();
+  const rateUnchanged = Number(f[priceField] || 0) > 0 && f[priceField] === loadedRates[priceField];
+  const rateNeedsCurrency = currencyMoves && rateUnchanged;
   return (
     <FormShell
       unsavedValues={[f, applyToRetainer, managerId, clientAccess]}
@@ -4555,6 +4612,10 @@ export function ProjectEditPage() {
       onCancel={back}
       onSave={guardSave(toast, async () => {
         checkName(Boolean(f.title.trim()), "Enter a project name.");
+        if (rateNeedsCurrency && !keepRate)
+          throw new Error(
+            `The new client is billed in ${newCurrency}. Enter the ${f.project_type === "fixed_price" ? "flat rate" : "project rate"} in ${newCurrency}, or tick "Keep ${f[priceField]} as ${newCurrency}".`,
+          );
         const flat = f.project_type === "fixed_price";
         const res = await update.mutateAsync({
           sourceId: projectId,
@@ -4639,10 +4700,19 @@ export function ProjectEditPage() {
         {f.project_type === "fixed_price" ? (
           <Field label="Flat Rate Amount">
             <MoneyInput
-              currency={defaultCurrency()}
+              currency={newCurrency}
               value={f.fixed_price}
               onChange={set("fixed_price")}
             />
+            {rateNeedsCurrency ? (
+              <RateCurrencyNote
+                amount={f.fixed_price}
+                from={oldCurrency}
+                to={newCurrency}
+                keep={keepRate}
+                onKeep={setKeepRate}
+              />
+            ) : null}
           </Field>
         ) : (
           <>
@@ -4654,7 +4724,16 @@ export function ProjectEditPage() {
               />
             </Field>
             <Field label="Project Rate (per hour)">
-              <MoneyInput currency={defaultCurrency()} value={f.rate} onChange={set("rate")} />
+              <MoneyInput currency={newCurrency} value={f.rate} onChange={set("rate")} />
+              {rateNeedsCurrency ? (
+                <RateCurrencyNote
+                  amount={f.rate}
+                  from={oldCurrency}
+                  to={newCurrency}
+                  keep={keepRate}
+                  onKeep={setKeepRate}
+                />
+              ) : null}
             </Field>
           </>
         )}

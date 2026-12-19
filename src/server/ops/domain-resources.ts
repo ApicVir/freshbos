@@ -3,9 +3,10 @@
  * Typed resources go through the repository (validation, totals, audit logs); bank connections and
  * transactions have small dedicated writers; anything else is a generic `business_resources` row.
  */
+import { scopeClientBalances } from "./client-balance-visibility";
 import { copyProjectTeam, takeDuplicateOf } from "./project-duplicate";
-import { invalidDateMessage, isRealIsoDay } from "../../shared/iso-date";
-import { storedMoney } from "../../shared/money";
+import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
+import { moneyAmountProblem, storedMoney } from "../../shared/money";
 import {
   CLIENT_REQUEST_ID_KEY,
   EXPECTED_VERSION_KEY,
@@ -20,6 +21,7 @@ import {
   bankTransactionMatches,
   bankTransactions,
   businessResources,
+  clients,
 } from "../../db/schema";
 import type { DatabaseClient } from "../../db/client";
 import {
@@ -57,6 +59,7 @@ import {
 import {
   BLOCKED_GENERIC_RESOURCES,
   checkApiEndpointPermission,
+  isValidEmail,
   updateTeamMemberRecord,
 } from "../services/auth-service";
 import { generateNow, resumeClientTemplates, resumeTemplateSchedule } from "../recurring/recurring";
@@ -74,6 +77,7 @@ import type { LockedSkip } from "../recurring/locked-skips";
 import { getBusinessProfile } from "../settings-store";
 import { loadDocumentAttachments } from "./document-attachments";
 import { assertFileAllowed } from "./domain-files";
+import { createDocumentNote } from "./document-notes";
 import { proposalSectionFileIds } from "../../shared/rich-text";
 import {
   assertClientRefsVisible,
@@ -200,10 +204,15 @@ export const list = defineOp({
         { ...filters, limit, offset },
         seesEveryRecord(ctx, name) ? undefined : listPageScope(ctx, name),
       );
-      if (page) return { data: page };
+      if (page) return { data: scopeClientBalances(ctx, name, page) };
     }
     // Otherwise scope before paging, so a page holds only rows the member may see.
-    const all = () => filterVisible(ctx, name, listResources(ctx.db, name, q, filters));
+    const all = () =>
+      scopeClientBalances(
+        ctx,
+        name,
+        filterVisible(ctx, name, listResources(ctx.db, name, q, filters)),
+      );
     if (limit === undefined && !offset) return { data: all() };
     const rows = pagedList(ctx, JSON.stringify([name, q ?? "", filters]), all);
     if (!Array.isArray(rows)) return { data: rows };
@@ -278,12 +287,15 @@ export const get = defineOp({
     const data = getResource(db, name, sourceId);
     if (!data) throw new OpError(404, "Not found");
     assertVisible(ctx, name, data);
+    // Members without Invoices don't see a client's balances (#681).
+    const shown = scopeClientBalances(ctx, name, data);
+    const raw =
+      (shown as Record<string, unknown>).rawJson ??
+      getRawSourceRecord(db, name, sourceId)?.rawJson ??
+      null;
     return {
-      data,
-      raw:
-        (data as Record<string, unknown>).rawJson ??
-        getRawSourceRecord(db, name, sourceId)?.rawJson ??
-        null,
+      data: shown,
+      raw: scopeClientBalances(ctx, name, { rawJson: raw }).rawJson,
       // Sent back as `expectedVersion` by edit forms (src/shared/record-version.ts).
       version: recordVersion(data),
     };
@@ -531,6 +543,42 @@ function addedItems(
   return addTypedLinesToItems(db, resource, sourceId);
 }
 
+/**
+ * A client's email, when one is sent, must be an address (#691): the main client form checks it,
+ * and the editor's Edit Client dialog, the API and MCP get the same rule here.
+ */
+function assertClientEmail(body: Record<string, unknown>): void {
+  const email = body.email;
+  if (email === undefined || email === null) return;
+  if (typeof email !== "string" || (email.trim() !== "" && !isValidEmail(email)))
+    throw new OpError(400, "Enter a valid email address, like jane@example.com.", {
+      code: "invalid_email",
+    });
+}
+
+/** The client a document body names, or null. */
+function clientIdOf(body: Record<string, unknown>): string | null {
+  return stringOrNull(body.clientSourceId ?? body.customerid ?? body.clientid);
+}
+
+/**
+ * A deleted client can't be given new invoices or estimates (#691): FreshBooks' Deleted clients view
+ * only offers Restore. Restore the client first. Archived clients still can, as in FreshBooks.
+ */
+function assertClientBillable(db: DatabaseClient, body: Record<string, unknown>): void {
+  const clientSourceId = clientIdOf(body);
+  if (!clientSourceId) return;
+  const row = db
+    .select({ visibilityState: clients.visibilityState })
+    .from(clients)
+    .where(eq(clients.sourceId, clientSourceId))
+    .get();
+  if (row && Number(row.visibilityState ?? 0) === 1)
+    throw new OpError(409, "This client was deleted. Restore the client to invoice them again.", {
+      code: "client_deleted",
+    });
+}
+
 function recordNewItems(ctx: OpContext, sourceIds: string[]) {
   for (const sourceId of sourceIds)
     ctx.services.recordEvent("items.create", "local-api", {
@@ -555,6 +603,8 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
     delete body.gatewayName;
   }
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
+  if (resource === "invoices" || resource === "estimates") assertClientBillable(ctx.db, body);
+  if (resource === "clients") assertClientEmail(body);
   if (resource === "projects") checkProjectManager(ctx, body);
   // A new project's services: the ones sent, else Settings → Time Tracking's defaults.
   const projectServiceList =
@@ -621,6 +671,10 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
       ctx.setStatus(201);
       return { ok: true as const, data, ...(clientInvite ? { clientInvite } : {}) };
     }
+  } else if (resource === "auditLogs") {
+    // History and Comments → Add Comment: an internal note on an invoice or estimate (#689).
+    assertNotBusinessWide(ctx, resource);
+    data = createDocumentNote(ctx, body);
   } else {
     throw new OpError(404, `Unknown resource '${resource}'`);
   }
@@ -682,6 +736,13 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     return { ok: true as const, data: getResource(db, resource, sourceId) };
   }
   const existingRecord = existing as Record<string, unknown>;
+  if (resource === "clients") assertClientEmail(body);
+  if (
+    (resource === "invoices" || resource === "estimates") &&
+    clientIdOf(body) !== null &&
+    clientIdOf(body) !== stringOrNull(existingRecord.clientSourceId)
+  )
+    assertClientBillable(db, body);
   if (resource === "invoices") assertInvoiceWritable(existingRecord, input.body);
   if (resource === "payments") assertPaymentNotDeleted(existingRecord, input.body);
   const currentRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};
@@ -699,6 +760,25 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         );
       status = manualAccountStatus(body.status, current ?? "manual");
     }
+    const currencyCode = stringOrNull(
+      body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode,
+    );
+    // Set on the Accounting page; it has no column of its own.
+    const openingBalance: Record<string, string> = {};
+    if (body.openingBalance !== undefined) {
+      const amount = body.openingBalance;
+      const problem =
+        typeof amount === "number" || (typeof amount === "string" && amount.trim())
+          ? moneyAmountProblem(amount, currencyCode)
+          : "Enter the opening balance as a number, like 125.50";
+      if (problem) throw new OpError(400, problem);
+      openingBalance.openingBalance = storedMoney(amount as string | number, currencyCode);
+    }
+    if (body.openingBalanceDate !== undefined) {
+      if (!isRealIsoDate(body.openingBalanceDate))
+        throw new OpError(400, "openingBalanceDate must be a date (YYYY-MM-DD)");
+      openingBalance.openingBalanceDate = body.openingBalanceDate;
+    }
     db.update(bankConnections)
       .set({
         institutionName: stringOrNull(
@@ -713,20 +793,13 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         accountType: stringOrNull(
           body.accountType ?? body.account_type ?? existingRecord.accountType,
         ),
-        currencyCode: stringOrNull(
-          body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode,
-        ),
+        currencyCode,
         balance:
           body.balance !== undefined
-            ? storedMoney(
-                Number(body.balance) || 0,
-                stringOrNull(
-                  body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode,
-                ),
-              )
+            ? storedMoney(Number(body.balance) || 0, currencyCode)
             : stringOrNull(existingRecord.balance),
         status,
-        rawJson: { ...currentRaw, locallyUpdated: true },
+        rawJson: { ...currentRaw, ...openingBalance, locallyUpdated: true },
       })
       .where(eq(bankConnections.sourceId, sourceId))
       .run();
@@ -1190,6 +1263,7 @@ export const action = defineOp({
           ctx.services.recordEvent,
         );
         ctx.services.recordEvent("recurringProfiles.generate_now", "local-action", {
+          userSourceId: ctx.session?.userSourceId ?? null,
           sourceId: input.sourceId,
           invoiceSourceId: issued.invoiceSourceId,
         });

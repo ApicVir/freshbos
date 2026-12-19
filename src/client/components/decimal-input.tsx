@@ -186,6 +186,11 @@ export type DecimalChange = {
   text: string;
   /** Why a paste or a key was refused, to tell the person. While set, further keys are refused. */
   refused?: string;
+  /**
+   * A pasted number refused only for its rules ("75.555" where 2 decimals are allowed), as plain
+   * text: a field with `keepRefusedPaste` shows it, so the person sees what is wrong (#701).
+   */
+  pastedNumber?: string;
 };
 
 /** What to type instead, in the field's own separators: "Type a number like 1,234.50." */
@@ -206,10 +211,12 @@ export function decimalChange(
   prev: string,
   rules: DecimalRules = {},
   blocked: string | null = null,
+  /** The browser said this change is a paste (a paste can add a single character: 75.55 → 75.555). */
+  pastedNow = false,
 ): DecimalChange {
   const sep = rules.decimalSeparator ?? ".";
   const whole = rules.maxDecimals === 0;
-  const pasted = next.length - prev.length >= 2;
+  const pasted = pastedNow || next.length - prev.length >= 2;
   if (!pasted) {
     const deleting = next.length < prev.length;
     // A key typed after a refused one (not a deletion, not a replacement of the text) is refused.
@@ -238,7 +245,7 @@ export function decimalChange(
   const r = readPasted(next, sep, whole);
   if (!r) return { text: prev, refused: "Paste a number, like 1234.50." };
   const problem = ruleProblem(r, rules);
-  return problem ? { text: prev, refused: problem } : { text: plain(r) };
+  return problem ? { text: prev, refused: problem, pastedNumber: plain(r) } : { text: plain(r) };
 }
 
 /** What the field shows after a change (decimalChange without the reason). */
@@ -297,6 +304,14 @@ export type DecimalInputProps = InputProps &
     onValueChange: (value: number, text: string) => void;
     /** Show an empty field for 0 (with a placeholder) instead of "0". */
     blankZero?: boolean;
+    /**
+     * Keep a pasted number the rules refuse ("75.555" in a 2-decimal field) in the field, refused,
+     * instead of the text before the paste, and report it: an amount to charge must never fall back
+     * to an earlier value without the person seeing it (#701).
+     */
+    keepRefusedPaste?: boolean;
+    /** Why the field's text is refused (a paste or key it can't take), or null once corrected. */
+    onRefusedChange?: (reason: string | null) => void;
   };
 
 export function DecimalInput({
@@ -306,6 +321,8 @@ export function DecimalInput({
   maxDecimals = 2,
   maxIntegerDigits,
   blankZero,
+  keepRefusedPaste,
+  onRefusedChange,
   onBlur,
   onKeyDown,
   onFocus,
@@ -320,6 +337,14 @@ export function DecimalInput({
   // Why the last key was refused: the field is red and takes no more keys until corrected.
   const [blocked, setBlocked] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  // Tells the parent when the refusal starts or ends (a Pay button stays off while it is set).
+  const reportRefused = useRef(onRefusedChange);
+  useEffect(() => {
+    reportRefused.current = onRefusedChange;
+  }, [onRefusedChange]);
+  useEffect(() => {
+    reportRefused.current?.(blocked);
+  }, [blocked]);
   // A new value from outside (an item picked, a mode switched) replaces the text; the value this
   // field just reported (the same number) doesn't, so "-", "0." and "030" stay as typed.
   useEffect(() => {
@@ -377,17 +402,20 @@ export function DecimalInput({
         }}
         onChange={(e) => {
           e.currentTarget.setCustomValidity("");
-          const change = decimalChange(e.target.value, text, rules, blocked);
+          const pastedNow = (e.nativeEvent as Partial<InputEvent>).inputType === "insertFromPaste";
+          const change = decimalChange(e.target.value, text, rules, blocked, pastedNow);
           // A refused key keeps the field invalid (a form won't submit) until it is corrected.
           setBlocked(change.refused ?? null);
           if (change.refused) tell(change.refused);
-          if (change.text === text) return;
-          setText(change.text);
-          const tidy = tidyDecimalText(change.text, decimalSeparator, whole);
-          onValueChange(
-            parseDecimalText(change.text, decimalSeparator, whole),
-            tidy || change.text,
-          );
+          // A refused paste that is a number stays in the field, still refused (#701).
+          const next =
+            keepRefusedPaste && change.pastedNumber !== undefined
+              ? shown(change.pastedNumber, decimalSeparator)
+              : change.text;
+          if (next === text) return;
+          setText(next);
+          const tidy = tidyDecimalText(next, decimalSeparator, whole);
+          onValueChange(parseDecimalText(next, decimalSeparator, whole), tidy || next);
         }}
         onBlur={(e) => {
           // Shows the number that is stored: "1,234.50" → "1234.50", "030" → "30".

@@ -39,7 +39,9 @@ import type { Option } from "../components/inputs";
 import { ListTable as RecordTable, OnboardingBanner, SegmentedPillSwitch } from "../components/kit";
 import type { BulkAction, ListColumn } from "../components/kit";
 import { useToast } from "../components/toast";
-import { exportCsv } from "../lib/csv";
+import { exportCsv, parseCsv, readFileText } from "../lib/csv";
+import { planItemImport, unknownItemCsvHeaders } from "../lib/item-csv";
+import type { ImportedItem } from "../lib/item-csv";
 import { defaultCurrency, defaultLocale, initials, money } from "../lib/format";
 import { useBusinessProfile } from "../lib/business";
 import { useSession } from "../lib/session";
@@ -59,6 +61,25 @@ export { AppsPage } from "./misc/apps";
 // ============================================================================
 // Helpers
 // ============================================================================
+
+/**
+ * The "apply the new rate to existing projects" choice on a member's profile (#559, #728). A member
+ * who had no rate is frozen at "no rate" on their projects (billed at the project rate), so it says so.
+ */
+export function applyRatesLabel({
+  projects,
+  hadNoRate,
+}: {
+  projects: number;
+  hadNoRate: boolean;
+}): string {
+  const where = projects === 1 ? "their 1 existing project" : `their ${projects} existing projects`;
+  const reprice =
+    "Their time there that isn't invoiced yet is re-priced; time already on an invoice keeps its rate.";
+  return hadNoRate
+    ? `Also use the new rate on ${where}. Without this they keep no rate there and are billed at the project's rate. ${reprice}`
+    : `Also apply the new rate to ${where}. ${reprice}`;
+}
 
 function parseNum(v: unknown): number {
   if (v == null) return 0;
@@ -326,6 +347,14 @@ export function ItemsPage() {
   };
 
   const allItems = itemsQuery.data ?? [];
+  // Names Import Items treats as already there (archived count too; deleted ones don't).
+  const importExistingNames = useMemo(
+    () =>
+      (itemsQuery.data ?? [])
+        .filter((r) => getVisState(r) !== VIS_DELETED)
+        .map((r) => String(r.name ?? r.title ?? "")),
+    [itemsQuery.data],
+  );
   const allServices = servicesQuery.data ?? [];
 
   const itemCounts = useMemo(() => {
@@ -1102,33 +1131,40 @@ export function ItemsPage() {
       {/* Import Items CSV Modal */}
       {showImportModal && (
         <ImportItemsCsvModal
+          existingNames={importExistingNames}
           onClose={() => setShowImportModal(false)}
-          onImport={async (rows) => {
+          onImport={async (items, duplicates, ignored) => {
+            // Every row was checked first (planItemImport); create them in order and say how far it got.
             let imported = 0;
-            const errors: string[] = [];
-            for (const row of rows) {
-              try {
+            try {
+              for (const row of items) {
                 await createItem.mutateAsync({
                   name: row.name,
                   title: row.name,
+                  type: "item",
                   description: row.description,
                   sku: row.sku,
-                  inventory: row.stock || null,
-                  qty: row.stock || "1",
-                  amount: moneyString(row.rate, row.currency),
-                  currencyCode: row.currency || defaultCurrency(),
+                  ...(row.stock === null
+                    ? { trackInventory: false }
+                    : { trackInventory: true, inventory: row.stock }),
+                  amount: row.rate,
+                  unit_cost: { amount: row.rate, code: row.currency },
+                  currencyCode: row.currency,
                   vis_state: VIS_ACTIVE,
                 });
                 imported++;
-              } catch (e) {
-                errors.push(`${row.name}: ${errMsg(e)}`);
               }
-            }
-            if (imported) toast(`Imported ${imported} item(s) from CSV`, "success");
-            if (errors.length) {
-              toast(`${errors.length} row(s) failed. First error: ${errors[0]}`, "error");
+            } catch (e) {
+              toast(
+                `Imported ${imported} of ${items.length} items, then stopped: ${errMsg(e)}. Importing the same file again skips the ones already created.`,
+                "error",
+              );
               return;
             }
+            toast(
+              `Imported ${imported} item${imported === 1 ? "" : "s"}${duplicates ? `; skipped ${duplicates} already in your list` : ""}${ignored.length ? `. Ignored column${ignored.length === 1 ? "" : "s"}: ${ignored.join(", ")}` : ""}`,
+              ignored.length ? "default" : "success",
+            );
             setShowImportModal(false);
           }}
         />
@@ -1312,54 +1348,48 @@ function ServiceFormModal({
 }
 
 function ImportItemsCsvModal({
+  existingNames,
   onClose,
   onImport,
 }: {
+  existingNames: string[];
   onClose: () => void;
-  onImport: (
-    rows: Array<{
-      name: string;
-      description: string;
-      sku: string;
-      stock: string;
-      rate: string;
-      currency: string;
-    }>,
-  ) => Promise<void>;
+  onImport: (items: ImportedItem[], duplicates: number, ignored: string[]) => Promise<void>;
 }) {
+  const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [csvText, setCsvText] = useState("");
   const [importing, setImporting] = useState(false);
 
-  const parsedRows = useMemo(() => {
-    const lines = csvText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length <= 1) return [];
-    return lines.slice(1).map((line) => {
-      const cols = line
-        .split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/)
-        .map((c) => c.replaceAll(/^"|"$/g, "").trim());
+  // Read by header names with the shared CSV parser, and check every row before anything is created (#685).
+  const parsed = useMemo(() => {
+    if (!csvText.trim()) return { items: [], problems: [], duplicates: 0, ignored: [] as string[] };
+    try {
+      const rows = parseCsv(csvText);
       return {
-        name: cols[0] || "Imported Item",
-        description: cols[1] || "",
-        sku: cols[2] || "",
-        stock: cols[3] || "",
-        rate: cols[4] || "0.00",
-        currency: cols[5] || defaultCurrency(),
+        ...planItemImport(rows, {
+          existingNames,
+          defaultCurrency: defaultCurrency(),
+          locale: defaultLocale(),
+        }),
+        ignored: unknownItemCsvHeaders(Object.keys(rows[0] ?? {})),
       };
-    });
-  }, [csvText]);
+    } catch (e) {
+      return { items: [], problems: [errMsg(e)], duplicates: 0, ignored: [] as string[] };
+    }
+  }, [csvText, existingNames]);
+  const parsedRows = parsed.items;
+  const blocked = parsed.problems.length > 0;
 
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") setCsvText(reader.result);
-    };
-    reader.readAsText(file);
+    try {
+      setCsvText(await readFileText(file));
+    } catch (err) {
+      toast(`Couldn't read "${file.name}": ${errMsg(err)}`, "error");
+    }
   };
 
   return (
@@ -1374,11 +1404,11 @@ function ImportItemsCsvModal({
           <button
             type="button"
             className="btn primary"
-            disabled={importing || parsedRows.length === 0}
+            disabled={importing || blocked || parsedRows.length === 0}
             onClick={async () => {
               setImporting(true);
               try {
-                await onImport(parsedRows);
+                await onImport(parsedRows, parsed.duplicates, parsed.ignored);
               } finally {
                 setImporting(false);
               }
@@ -1453,12 +1483,35 @@ function ImportItemsCsvModal({
           />
         </Field>
 
-        {parsedRows.length > 0 && (
+        {blocked && (
+          <div role="alert" style={{ fontSize: 12.5, color: "var(--danger, #b91c1c)" }}>
+            <strong>
+              Fix {parsed.problems.length} problem{parsed.problems.length === 1 ? "" : "s"} in the
+              CSV; nothing will be imported until every row is valid.
+            </strong>
+            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+              {parsed.problems.slice(0, 20).map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+              {parsed.problems.length > 20 && <li>…and {parsed.problems.length - 20} more</li>}
+            </ul>
+          </div>
+        )}
+        {!blocked && (parsed.duplicates > 0 || parsed.ignored.length > 0) && (
+          <div className="muted" style={{ fontSize: 12.5 }}>
+            {parsed.duplicates > 0 &&
+              `${parsed.duplicates} row${parsed.duplicates === 1 ? "" : "s"} skipped: an item with that name already exists. `}
+            {parsed.ignored.length > 0 &&
+              `Ignored column${parsed.ignored.length === 1 ? "" : "s"}: ${parsed.ignored.join(", ")}.`}
+          </div>
+        )}
+
+        {!blocked && parsedRows.length > 0 && (
           <div>
             <div
               style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)", marginBottom: 6 }}
             >
-              Preview ({parsedRows.length} items ready to import)
+              Preview ({parsedRows.length} item{parsedRows.length === 1 ? "" : "s"} ready to import)
             </div>
             <div style={{ border: "1px solid var(--border)", borderRadius: 6, overflow: "hidden" }}>
               <table className="tbl">
@@ -1538,6 +1591,11 @@ type TeamMemberRow = {
   clientAccess: ClientAccess;
   /** Projects they're on (Projects → Team). Employees and contractors see only these. */
   assignedProjectIds: string[];
+  /**
+   * The projects a profile rate change keeps the old rate on: assigned, or with time they logged
+   * (sent to team editors only, #728).
+   */
+  rateProjectIds: string[];
   rawJson?: Raw;
 };
 
@@ -1794,6 +1852,7 @@ export function TeamMembersPage() {
         assignedProjectIds: Array.isArray(m.assignedProjectIds)
           ? m.assignedProjectIds.map(String)
           : [],
+        rateProjectIds: Array.isArray(m.rateProjectIds) ? m.rateProjectIds.map(String) : [],
         rawJson: m.rawJson,
       };
     });
@@ -1856,7 +1915,11 @@ export function TeamMembersPage() {
         : {}),
       role: roleKey,
       jobTitle: values.jobTitle.trim(),
-      billableRate: parseNum(values.billableRate),
+      // Sent only when it changed on an edit: an unchanged rate from before v0.7.2 can have 3
+      // decimals (#680), and the server keeps the saved rate when none is sent.
+      ...(!existing || parseNum(values.billableRate) !== existing.billableRate
+        ? { billableRate: parseNum(values.billableRate) }
+        : {}),
       // Cost rates are for owners and admins: sent only when it changed (others never see it).
       ...(parseNum(values.costRate) !== (existing?.costRate ?? 0)
         ? { costRate: parseNum(values.costRate) }
@@ -2782,6 +2845,11 @@ function TeamMemberFormModal({
   // Cost rates are for owners and admins (members who edit the team), as in FreshBooks.
   const seesCostRates = session?.permissions?.capabilities?.canEditTeamRoles === true;
   const amountOf = (v: string) => Number(parseLocalizedAmount(v, defaultLocale()) ?? v) || 0;
+  // The projects a rate change keeps the old rate on: assigned, or with time they logged (#728).
+  const existingRateProjects = new Set([
+    ...(member?.assignedProjectIds ?? []),
+    ...(member?.rateProjectIds ?? []),
+  ]).size;
   const ratesChanged =
     mode === "edit" &&
     Boolean(member) &&
@@ -2874,14 +2942,21 @@ function TeamMemberFormModal({
       focusFirstInvalid();
       return;
     }
-    const rateIssue = hourlyRateProblem(
-      parseLocalizedAmount(billableRate, defaultLocale()) ?? billableRate,
-      "the billable rate",
-    );
-    const costIssue = hourlyRateProblem(
-      parseLocalizedAmount(costRate, defaultLocale()) ?? costRate,
-      "the cost rate",
-    );
+    // A rate left as saved isn't checked: one from before v0.7.2 can have 3 decimals (#680).
+    const rateIssue =
+      member && amountOf(billableRate) === member.billableRate
+        ? null
+        : hourlyRateProblem(
+            parseLocalizedAmount(billableRate, defaultLocale()) ?? billableRate,
+            "the billable rate",
+          );
+    const costIssue =
+      member && amountOf(costRate) === member.costRate
+        ? null
+        : hourlyRateProblem(
+            parseLocalizedAmount(costRate, defaultLocale()) ?? costRate,
+            "the cost rate",
+          );
     if (rateIssue || costIssue) {
       toast(rateIssue || costIssue || "", "error");
       return;
@@ -3142,7 +3217,7 @@ function TeamMemberFormModal({
               maxDecimals={2}
               maxIntegerDigits={3}
             />
-            {ratesChanged && (member?.assignedProjectIds.length ?? 0) > 0 ? (
+            {ratesChanged && existingRateProjects > 0 ? (
               <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13 }}>
                 <input
                   type="checkbox"
@@ -3150,8 +3225,12 @@ function TeamMemberFormModal({
                   onChange={(e) => setApplyRatesToExistingProjects(e.target.checked)}
                 />
                 <span>
-                  Also apply the new rate to their existing projects. Their time on those projects
-                  that isn't invoiced yet is re-priced; time already on an invoice keeps its rate.
+                  {applyRatesLabel({
+                    projects: existingRateProjects,
+                    hadNoRate:
+                      amountOf(billableRate) !== (member?.billableRate ?? 0) &&
+                      !(member?.billableRate ?? 0),
+                  })}
                 </span>
               </label>
             ) : null}

@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { onlinePaymentOrders } from "../../db/schema";
+import { expenses, onlinePaymentOrders } from "../../db/schema";
 import { getStripeCheckoutConfig } from "../ops/public-shared";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -157,6 +157,18 @@ describe("Stripe processing fees (#447)", () => {
     expect(s.order("stripe-jpy").netAmount).toBe("4820.00");
     expect(s.order("stripe-kwd").feeAmount).toBe("0.320"); // KWD keeps 3 decimals (#460)
     expect(s.order("stripe-kwd").netAmount).toBe("9.680");
+  });
+
+  it("keeps a UGX fee in whole shillings (#704)", async () => {
+    const s = await setup();
+    s.addOrder({ sourceId: "stripe-ugx", chargeId: "pi_ugx", amount: "10000", currency: "UGX" });
+    // Stripe counts UGX in hundredths: a 359.75 UGX fee is 35,975.
+    fakeStripe({
+      pi_ugx: { id: "txn_u", currency: "ugx", amount: 1_000_000, fee: 35_975, net: 964_025 },
+    });
+    await runStripeFeeStep({ db: s.t.db, stripe: s.stripe });
+    expect(s.order("stripe-ugx").feeAmount).toBe("360.00");
+    expect(s.order("stripe-ugx").netAmount).toBe("9640.00");
   });
 
   it("splits one charge's fee across the invoices it paid", async () => {
@@ -412,6 +424,18 @@ describe("Stripe processing fees (#447)", () => {
       data: { object: { id: "ch_x", payment_intent: "pi_other", balance_transaction: "txn_x" } },
     });
     expect(calls).toHaveLength(1);
+  });
+
+  it("adds the fee as an expense when the business records them", async () => {
+    const s = await setup();
+    writeSettingsSection(s.t.db, "payment-options", { feeExpensesFrom: "2000-01-01" });
+    s.addOrder({ sourceId: "stripe-cs_w", chargeId: "pi_w", amount: "20.00" });
+    fakeStripe({ pi_w: { id: "txn_w", currency: "usd", amount: 2000, fee: 88, net: 1912 } });
+    const object = { id: "ch_w", payment_intent: "pi_w", balance_transaction: "txn_w" };
+    for (const id of ["evt_1", "evt_2"])
+      expect((await s.webhook({ id, type: "charge.updated", data: { object } })).status).toBe(200);
+    const recorded = s.t.db.select().from(expenses).all();
+    expect(recorded.map((e) => [e.vendor, e.amount])).toEqual([["Stripe", "0.88"]]);
   });
 
   it("applyStripeBalanceTransaction keeps a fee set while it was being read", async () => {

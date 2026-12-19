@@ -56,6 +56,8 @@ import { billPaymentLabels } from "./record-labels";
 import type { BillLineCategory } from "./bill-tax";
 import { loadBusinessTaxRecoverable } from "./business-info";
 import { groupTaxLines, loadExpenseTaxSplit, loadTaxLines } from "./tax-lines";
+import { loadReportRefunds } from "./report-refunds";
+import type { ReportRefundLine } from "./report-refunds";
 import type { TaxLine } from "./tax-lines";
 
 /** Every Uncategorized category, and none, is one "Uncategorized Expenses" line (#315, #430). */
@@ -542,6 +544,10 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   };
 
   // ---- Invoices: Dr AR (gross) / Cr Sales (net) / Cr Sales Tax Payable (per tax) ----
+  // An invoice's description is its first line's name: only name it on a one-line invoice (#704).
+  const invoiceLineCount = new Map<string, number>();
+  for (const l of opts.invoiceLines)
+    invoiceLineCount.set(l.invoiceSourceId, (invoiceLineCount.get(l.invoiceSourceId) ?? 0) + 1);
   for (const inv of opts.invoices) {
     if (inv.visibilityState === 1) continue;
     const status = (inv.status ?? "").toLowerCase();
@@ -563,14 +569,30 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     post({
       ...common,
       role: "revenue",
-      description: inv.description ? `${label} — ${inv.description}` : label,
+      description:
+        inv.description && (invoiceLineCount.get(inv.sourceId) ?? 0) <= 1
+          ? `${label} — ${inv.description}`
+          : label,
       detailType: "sales",
       credit: sub(inv.amount, taxTotal),
     });
     postTaxes(taxes, label, common);
   }
 
-  // ---- Payments: Dr Cash (or Client Credits when paid from a credit) / Cr AR ----
+  // Refunds of online payments (#712): the payment (and the rounding or tip booked with its charge)
+  // stays at what was received on its own date, and each refund is its own entry on the refund's
+  // date, so a refund never changes a past (or locked) period. See ./report-refunds.ts.
+  const refunds = loadReportRefunds(db);
+  const refundLinesOf = new Map<string, ReportRefundLine[]>();
+  for (const l of refunds.lines) {
+    const key = `${l.table}:${l.sourceId}`;
+    refundLinesOf.set(key, [...(refundLinesOf.get(key) ?? []), l]);
+  }
+  const receivedOf = (table: ReportRefundLine["table"], sourceId: string, now: unknown): number =>
+    refunds.received.get(`${table}:${sourceId}`) ?? num(now);
+
+  // ---- Payments: Dr Cash (or Client Credits when paid from a credit) / Cr AR;
+  // a refund of an online payment: Dr AR / Cr Cash on the refund's date ----
   for (const pay of opts.payments) {
     if (pay.visibilityState === 1 || !pay.date || postedPayments.has(pay.sourceId)) continue;
     const entryId = `pay-${pay.sourceId}`;
@@ -583,20 +605,38 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       invoiceSourceId: pay.invoiceSourceId,
       paymentSourceId: pay.sourceId,
     };
+    const received = receivedOf("payments", pay.sourceId, pay.amount);
     post({
       ...common,
       role: pay.fromCredit ? "clientCredit" : "cash",
       description: `Payment${ref}`,
       detailType: "payment",
-      debit: pay.amount,
+      debit: received,
     });
     post({
       ...common,
       role: "ar",
       description: `Payment applied${ref}`,
       detailType: "payment",
-      credit: pay.amount,
+      credit: received,
     });
+    for (const r of refundLinesOf.get(`payments:${pay.sourceId}`) ?? []) {
+      const rc = { ...common, entryId: `pay-refund-${pay.sourceId}-${r.refundId}`, date: r.date };
+      post({
+        ...rc,
+        role: "ar",
+        description: `Refund of payment${ref}`,
+        detailType: "payment-refund",
+        debit: r.amount,
+      });
+      post({
+        ...rc,
+        role: "cash",
+        description: `Refund of payment${ref}`,
+        detailType: "payment-refund",
+        credit: r.amount,
+      });
+    }
   }
 
   // ---- Expenses: Dr Expense/COGS (net of recoverable tax) / Dr Sales Tax (recoverable tax) /
@@ -759,7 +799,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   // ---- Other income: Dr Cash / Cr Other Income (net) / Cr Sales Tax ----
   for (const oi of db.select().from(otherIncomes).all()) {
     if (oi.visibilityState === 1 || !oi.date) continue;
-    const amount = num(oi.amount);
+    const amount = receivedOf("otherIncomes", oi.sourceId, oi.amount);
     const taxes = taxesOf("other-income", oi.sourceId);
     const taxTotal = major(sumMinor(taxes), cur(oi.currencyCode));
     const entryId = `oinc-${oi.sourceId}`;
@@ -786,6 +826,25 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       credit: sub(amount, taxTotal),
     });
     postTaxes(taxes, label, common);
+    // A refund that gave back the tip or Card Rounding booked with a charge (#712).
+    for (const r of refundLinesOf.get(`otherIncomes:${oi.sourceId}`) ?? []) {
+      const rc = { ...common, entryId: `oinc-refund-${oi.sourceId}-${r.refundId}`, date: r.date };
+      post({
+        ...rc,
+        role: "otherIncome",
+        subAccountName: oi.categoryName || undefined,
+        description: `Refund of ${label.charAt(0).toLowerCase()}${label.slice(1)}`,
+        detailType: "other-income",
+        debit: r.amount,
+      });
+      post({
+        ...rc,
+        role: "cash",
+        description: `Refund of ${label.charAt(0).toLowerCase()}${label.slice(1)}`,
+        detailType: "other-income",
+        credit: r.amount,
+      });
+    }
   }
 
   // ---- Credit notes: Dr Sales (net) / Dr Sales Tax / Cr Client Credits (gross) ----

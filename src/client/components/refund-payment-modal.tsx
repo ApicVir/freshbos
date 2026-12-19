@@ -71,6 +71,17 @@ export function useCanRefundPayments(): boolean {
   return can("POST", "/api/payments/0/refund");
 }
 
+/**
+ * Whether anything of the payment's charge is left to refund (#699): after a refund of the invoice
+ * part, a tip or Card Rounding can still be (the payment shows 0.00 then). The server has the final say.
+ */
+export function hasRefundableLeft(p: PaymentLike & { amount?: unknown }): boolean {
+  const raw = p.rawJson ?? {};
+  if (raw.original_amount === undefined || raw.original_amount === null)
+    return Number(p.amount ?? 0) > 0;
+  return Number(raw.original_amount) - Number(raw.refunded_amount ?? 0) > 0.0005;
+}
+
 /** "Refunded 25.00 USD" for a payment Stripe refunded, else null. */
 export function refundedLabel(p: PaymentLike, currency: string): string | null {
   const refunded = Number(p.rawJson?.refunded_amount ?? 0);

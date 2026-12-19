@@ -323,7 +323,7 @@ describe("invoice formats", () => {
       ["Rebrand — Development", 0.3333, 40, 1],
     ]);
     expect(p.lines[0].description).toBe(
-      "2026-05-04 · 1.5 h · Logo sketches\n2026-05-06 · 0.75 h · Colour palette",
+      "05/04/2026 · 1.5 h · Logo sketches\n05/06/2026 · 0.75 h · Colour palette",
     );
   });
 
@@ -332,7 +332,7 @@ describe("invoice formats", () => {
     expect(p.lines).toHaveLength(1);
     // 1.5 + 0.3333 + 0.75 = 2.5833 h × 120 = 309.996 → 310.00
     expect([p.lines[0].name, p.lines[0].qty, p.lines[0].amount]).toEqual(["Rebrand", 2.5833, 310]);
-    expect(p.lines[0].description).toBe("3 time entries from 2026-05-04 to 2026-05-06");
+    expect(p.lines[0].description).toBe("3 time entries from 05/04/2026 to 05/06/2026");
   });
 
   it("rejects an unknown format", async () => {

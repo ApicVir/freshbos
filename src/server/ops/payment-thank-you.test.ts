@@ -2,6 +2,7 @@
  * "Send a thank you" for a payment (#629): its own template, translated, editable, sent without
  * a PDF and filed under the payment.
  */
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTeamMemberRecord } from "../services/auth-service";
@@ -170,5 +171,40 @@ describe("Send a thank you (#629)", () => {
       linkUrl: "/invoices/inv-1?email=thanks&payment=pay-1",
     });
     expect((await as(ownerCookie, "GET", "/api/payments/nope/thank-you")).status).toBe(404);
+  });
+
+  it("isn't offered for a payment refunded in full (#699)", async () => {
+    const { t, ownerCookie, as } = await setup();
+    t.db
+      .update(schema.payments)
+      .set({
+        amount: "0.00",
+        gateway: "Stripe",
+        rawJson: {
+          original_amount: "500.00",
+          refunded_amount: "500.00",
+          stripe_refunds: [
+            { id: "re_1", amount: "500.00", status: "succeeded", date: "2027-03-05" },
+          ],
+        },
+      })
+      .where(eq(schema.payments.sourceId, "pay-1"))
+      .run();
+    t.services.recordEvent("invoice.paid", "stripe-webhook", {
+      invoiceSourceId: "inv-1",
+      invoiceNumber: "0042",
+      paymentSourceId: "pay-1",
+      amount: "500.00",
+      currencyCode: "USD",
+    });
+    const bell = await as(ownerCookie, "GET", "/api/notifications");
+    const item = (bell.json.data as Array<{ type: string; action: unknown }>).find(
+      (i) => i.type === "invoice.paid",
+    );
+    expect(item).toBeTruthy();
+    expect(item?.action).toBeNull();
+    const res = await as(ownerCookie, "GET", URL);
+    expect(res.status).toBe(409);
+    expect(res.json.error).toMatch(/refunded in full/);
   });
 });

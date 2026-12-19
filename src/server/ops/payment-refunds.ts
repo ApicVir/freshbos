@@ -25,12 +25,14 @@ import {
 } from "../../shared/money";
 import { refundAmountProblem } from "../../shared/gateway-amounts";
 import {
+  applySharedChargeRefunds,
   applyStripeRefunds,
   isSharedCharge,
   orderPaymentIntentId,
   paypalOrderForPayment,
   refundState,
   refundStateDto,
+  sharedChargeOrders,
   stripeOrderForPayment,
 } from "../payments/refunds";
 import { refundPayPalCapture, refundStatusOf } from "../paypal";
@@ -129,7 +131,7 @@ function loadRefundable(ctx: OpContext, sourceId: string) {
         };
       },
     };
-    return { payment, order: paypalOrder, gateway };
+    return { payment, order: paypalOrder, gateway, shared: null };
   }
   const order = stripeOrderForPayment(ctx.db, sourceId);
   const paymentIntentId = order ? orderPaymentIntentId(order) : null;
@@ -138,11 +140,9 @@ function loadRefundable(ctx: OpContext, sourceId: string) {
       409,
       "Only payments made online through Stripe or PayPal can be refunded from Freshbos. Record other refunds by editing the payment.",
     );
-  if (isSharedCharge(order))
-    throw new OpError(
-      409,
-      "This payment was part of one Stripe charge that paid several invoices in the client portal. Refund it in the Stripe dashboard, then edit the payments here.",
-    );
+  // One charge paid several invoices (#698): this invoice's part is refunded against the charge, and
+  // its refunds are shared out across the invoices' payments (applySharedChargeRefunds).
+  const shared = isSharedCharge(order) ? sharedChargeOrders(ctx.db, paymentIntentId) : null;
   const stripe = getStripeConfig(ctx);
   if (!stripe)
     throw new OpError(409, "Stripe isn't set up. Add the secret key in Settings → Payments.");
@@ -173,15 +173,31 @@ function loadRefundable(ctx: OpContext, sourceId: string) {
         },
       }),
   };
-  return { payment, order, gateway };
+  return { payment, order, gateway, shared };
 }
 
 /** Records the refunds the gateway has now; a sync that can't be applied is reported, not fatal. */
 async function syncFromGateway(ctx: OpContext, sourceId: string) {
-  const { payment, order, gateway } = loadRefundable(ctx, sourceId);
+  const { payment, order, gateway, shared } = loadRefundable(ctx, sourceId);
   let warning: string | null = null;
   try {
     const incoming = await gateway.list();
+    if (shared)
+      return {
+        state:
+          applySharedChargeRefunds(ctx.db, ctx.services.recordEvent, {
+            orders: shared,
+            incoming,
+            authoritative: true,
+            source: "stripe",
+            actor: "domain-api",
+          }).states.get(payment.sourceId) ?? refundState(payment, order),
+        warning,
+        payment,
+        order,
+        gateway,
+        shared,
+      };
     return {
       state: applyStripeRefunds(ctx.db, ctx.services.recordEvent, {
         payment,
@@ -195,11 +211,12 @@ async function syncFromGateway(ctx: OpContext, sourceId: string) {
       payment,
       order,
       gateway,
+      shared,
     };
   } catch (err) {
     warning = err instanceof Error ? err.message : String(err);
   }
-  return { state: refundState(payment, order), warning, payment, order, gateway };
+  return { state: refundState(payment, order), warning, payment, order, gateway, shared };
 }
 
 /** The answer to a request whose refund was already made: the same refund, flagged as a replay. */
@@ -268,7 +285,7 @@ async function createRefund(
     throw new OpError(409, PAYMENT_RECONCILED_MESSAGE);
   // So is a payment dated in locked books (Settings → Accounting): its amount can't drop.
   assertTransactionUnlocked(ctx.db, "payments", sourceId);
-  const { state, payment, order, gateway } = await syncFromGateway(ctx, sourceId);
+  const { state, payment, order, gateway, shared } = await syncFromGateway(ctx, sourceId);
   // The gateway may have made it even though Freshbos never recorded it: the sync just did.
   if (requestId) {
     const replay = replayOf(state, requestId);
@@ -366,19 +383,28 @@ async function createRefund(
   const auth = sessionOf(ctx);
   let applied;
   try {
-    applied = applyStripeRefunds(
-      ctx.db,
-      (type, source, payload) =>
-        ctx.services.recordEvent(type, source, { ...payload, userSourceId: auth.userSourceId }),
-      {
-        payment,
-        order,
-        incoming: [refund],
-        authoritative: false,
-        source: "freshbos",
-        actor: "domain-api",
-      },
-    );
+    const recordEvent = (type: string, source: string, payload: Record<string, unknown>) =>
+      ctx.services.recordEvent(type, source, { ...payload, userSourceId: auth.userSourceId });
+    const made = { ...refund, paymentSourceId: payment.sourceId };
+    applied = shared
+      ? {
+          state:
+            applySharedChargeRefunds(ctx.db, recordEvent, {
+              orders: shared,
+              incoming: [made],
+              authoritative: false,
+              source: "freshbos",
+              actor: "domain-api",
+            }).states.get(payment.sourceId) ?? refundState(payment, order),
+        }
+      : applyStripeRefunds(ctx.db, recordEvent, {
+          payment,
+          order,
+          incoming: [made],
+          authoritative: false,
+          source: "freshbos",
+          actor: "domain-api",
+        });
   } catch (err) {
     // Stripe refunded the money, but the invoice can't take the change (its overpayment credit
     // was used). Say so: the next sync records it once the credit is freed.

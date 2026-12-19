@@ -357,6 +357,29 @@ describe("paying with the saved method in the client portal", () => {
     expect(s.paymentsOf("a1")).toHaveLength(1);
   });
 
+  it("emails the owner that the client paid, as for any online payment (#697)", async () => {
+    const s = await setup();
+    const sends: Array<{ to: string; subject: string; text: string }> = [];
+    configureEmailBinding({
+      send: vi.fn(async (m) => {
+        sends.push({ to: m.to.join(","), subject: m.subject, text: String(m.text ?? "") });
+        return { messageId: `<m${sends.length}@example.com>` };
+      }),
+    });
+    writeSettingsSection(s.t.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "billing@example.com",
+    });
+    fakeStripe();
+    storeSavedCard(s.t.db, "c-acme", visa);
+    expect((await s.pay(s.tokens.a1)).status).toBe(200);
+    await deliverNotificationEmails({ db: s.t.db, sqlite: s.t.sqlite });
+    const owner = sends.find((m) => m.to !== "ap@acme.example.com");
+    expect(owner?.subject).toBe("Acme Inc. has paid invoice A1");
+    expect(owner?.text).toContain("paid $100.00 online for invoice A1");
+    expect(sends.filter((m) => m.to === "ap@acme.example.com")).toHaveLength(1);
+  });
+
   it("two clicks at once are one charge", async () => {
     const s = await setup();
     let release!: () => void;
@@ -496,6 +519,37 @@ describe("paying with the saved method in the client portal", () => {
     expect(res.json.data.status).toBe("declined");
     expect(JSON.stringify(res.json)).not.toContain("insufficient");
     expect(isInvoicePayable(s.inv("a1"))).toBe(true);
+  });
+
+  it("tells the owner, and only the owner, what a declined portal charge was for (#696)", async () => {
+    const s = await setup();
+    const sends: Array<{ to: string; subject: string; text: string }> = [];
+    configureEmailBinding({
+      send: vi.fn(async (m) => {
+        sends.push({ to: m.to.join(","), subject: m.subject, text: String(m.text ?? "") });
+        return { messageId: `<m${sends.length}@example.com>` };
+      }),
+    });
+    writeSettingsSection(s.t.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "billing@example.com",
+    });
+    fakeStripe({ offSession: "decline" });
+    storeSavedCard(s.t.db, "c-acme", visa);
+    expect((await s.pay(s.tokens.a1)).json.data.status).toBe("declined");
+    expect(
+      (await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.a2 }])).json.data.status,
+    ).toBe("declined");
+    await deliverNotificationEmails({ db: s.t.db, sqlite: s.t.sqlite });
+    // The client saw it on the page: no email to them.
+    expect(sends.map((m) => m.to)).not.toContain("ap@acme.example.com");
+    expect(sends.map((m) => m.subject)).toEqual([
+      "Acme Inc. has had an unsuccessful payment on invoice A1",
+      "Acme Inc. has had an unsuccessful payment on invoices A1, A2",
+    ]);
+    expect(sends[1].text).toContain(
+      "charge from Visa ending 4242 for invoices A1, A2 didn't go through",
+    );
   });
 
   it("closes a Checkout the client left open for the invoice before charging (#344)", async () => {

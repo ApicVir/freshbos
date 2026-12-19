@@ -1,5 +1,6 @@
 /** Sent emails (/api/emails, /api/emails/send) and per-user notifications (/api/notifications*). */
 import { quoteWording, usesQuotes } from "../../shared/document-i18n";
+import { formatBusinessDate } from "../../shared/field-date-format";
 import { statementPeriodProblem } from "../../shared/client-statement";
 import { and, desc, eq, gte, lt, notLike } from "drizzle-orm";
 import { AUTOMATIC_AUDIT_PREFIX } from "../audit/record-changes";
@@ -11,6 +12,7 @@ import {
   documentComments,
   estimates,
   invoices,
+  payments,
   projects,
   retainers,
 } from "../../db/schema";
@@ -206,8 +208,35 @@ const MAX_EVENTS_SCANNED = 5000;
 /** How far back the bell looks. FreshBooks: "Notifications older than 5 months are automatically deleted". */
 const NOTIFICATION_MONTHS = 5;
 
-/** Events that are never notifications: sign-ins happen all day and are not news. */
-const QUIET_EVENTS = new Set(["auth.login", "auth.two_factor.failed"]);
+/**
+ * Events that are never notifications: sign-ins happen all day and are not news, and the rest are
+ * the audit trail of something whose outcome has its own notice (a charge started is followed by
+ * "Payment received" or "didn't go through"; #696).
+ */
+const QUIET_EVENTS = new Set([
+  "auth.login",
+  "auth.two_factor.failed",
+  "auth.profile.update",
+  "invoice.card_charge_started",
+  "invoice.card_charge_canceled",
+  "client_portal.checkout_started",
+  "client_portal.saved_method_charge_started",
+  "client_portal.saved_method_paid",
+  "client_portal.link_requested",
+  // Each invoice it paid has its own "Payment received" (the emails are one per charge, #721).
+  "invoices.paid_together",
+]);
+
+/** The app page of a record named by a generic event (`projects.update` with its `sourceId`). */
+const RECORD_PAGES: Record<string, { entityType: string; path: string }> = {
+  invoices: { entityType: "invoice", path: "/invoices" },
+  estimates: { entityType: "estimate", path: "/estimates" },
+  clients: { entityType: "client", path: "/clients" },
+  projects: { entityType: "project", path: "/projects" },
+  expenses: { entityType: "expense", path: "/expenses" },
+  agreements: { entityType: "agreement", path: "/agreements" },
+  recurringProfiles: { entityType: "recurring_template", path: "/recurring-templates" },
+};
 
 type AppEventRow = typeof appEvents.$inferSelect;
 
@@ -430,6 +459,9 @@ function buildNotification(
   const quotes = usesQuotes(profile.locale);
   const money = (amount: unknown, currency: unknown) =>
     formatMoney(Number(amount) || 0, String(currency || profile.currency), profile.locale);
+  // Dates in the business's date format (#692).
+  const day = (value: unknown) =>
+    formatBusinessDate(String(value), profile.locale || "en-US", profile.dateFormat);
 
   const invoiceOf = (id: string | null) =>
     id
@@ -455,6 +487,28 @@ function buildNotification(
     return (
       c.organization?.trim() || [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || null
     );
+  };
+  // "Website", "Invoice 0042", "Acme Inc.": what a generic record event is about.
+  const recordName = (resource: string, id: string): string | null => {
+    if (resource === "projects")
+      return (
+        db.select({ t: projects.title }).from(projects).where(eq(projects.sourceId, id)).get()?.t ??
+        null
+      );
+    if (resource === "clients") return clientNameOf(id);
+    if (resource === "invoices") {
+      const n = invoiceOf(id)?.number;
+      return n ? `Invoice ${n}` : null;
+    }
+    if (resource === "estimates") {
+      const n = db
+        .select({ n: estimates.estimateNumber })
+        .from(estimates)
+        .where(eq(estimates.sourceId, id))
+        .get()?.n;
+      return n ? `Estimate ${n}` : null;
+    }
+    return null;
   };
   const retainerTitle = (id: string | null) =>
     id
@@ -488,7 +542,15 @@ function buildNotification(
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
       // FreshBooks: "Send a thank you" emails the client a thank-you for this payment (#629).
       const paymentId = stringOrNull(p.paymentSourceId);
-      if (entitySourceId && paymentId)
+      // Not for a payment refunded in full since (#699): there's nothing left to thank them for.
+      const left = paymentId
+        ? db
+            .select({ amount: payments.amount, vis: payments.visibilityState })
+            .from(payments)
+            .where(eq(payments.sourceId, paymentId))
+            .get()
+        : undefined;
+      if (entitySourceId && paymentId && left && (left.vis ?? 0) !== 1 && Number(left.amount) > 0)
         action = {
           label: "Send a thank you",
           linkUrl: `/invoices/${entitySourceId}?email=thanks&payment=${encodeURIComponent(paymentId)}`,
@@ -514,7 +576,7 @@ function buildNotification(
         `${who} is now late to pay invoice ${p.invoiceNumber ?? ""}${p.outstanding ? ` (${money(p.outstanding, p.currencyCode)})` : ""}`
           .replaceAll(/\s+/g, " ")
           .trim();
-      message = p.dueDate ? `It was due ${String(p.dueDate)}.` : "";
+      message = p.dueDate ? `It was due ${day(p.dueDate)}.` : "";
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
       if (entitySourceId)
         action = { label: "Follow-up", linkUrl: `/invoices/${entitySourceId}?email=send` };
@@ -859,12 +921,78 @@ function buildNotification(
       title = `${who} added a file to ${proj?.title || "a project"}`;
       message = String(p.filename ?? "");
       linkUrl = entitySourceId ? `/projects/${entitySourceId}` : "/projects";
+    } else if (ev.type === "project.attachment_added") {
+      // "A file was added to Website" (#696).
+      entityType = "project";
+      entitySourceId = stringOrNull(p.projectSourceId);
+      const proj = entitySourceId
+        ? db
+            .select({ title: projects.title })
+            .from(projects)
+            .where(eq(projects.sourceId, entitySourceId))
+            .get()
+        : undefined;
+      title = `A file was added to ${proj?.title || "a project"}`;
+      message = String(p.filename ?? "");
+      linkUrl = entitySourceId ? `/projects/${entitySourceId}` : "/projects";
+    } else if (ev.type === "client_portal.saved_method_charge_failed") {
+      // "The $33.33 charge from Visa ending 0341 for invoices 0000280, 0000281 didn't go through." (#696)
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      const ids = Array.isArray(p.invoiceSourceIds) ? p.invoiceSourceIds : [];
+      const many = ids.length > 1;
+      const who = clientNameOf(clientSourceId) || "A client";
+      const numbers = stringOrNull(p.invoiceNumber);
+      const card = stringOrNull(p.card ?? p.savedMethod);
+      title = `${who}'s payment in the client portal didn't go through`;
+      message = `The ${p.amount ? `${money(p.amount, p.currencyCode)} ` : ""}${p.method === "bank" ? "debit" : "charge"}${card ? ` from ${card}` : ""}${numbers ? ` for invoice${many ? "s" : ""} ${numbers}` : ""} didn't go through.${p.message ? ` ${String(p.message)}` : ""}`;
+      linkUrl =
+        entitySourceId && !many
+          ? `/invoices/${entitySourceId}`
+          : clientSourceId
+            ? `/clients/${clientSourceId}`
+            : "/invoices";
+    } else if (ev.type === "recurringProfiles.generate_now") {
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      const number = invoiceOf(entitySourceId)?.number;
+      title = `Invoice ${number ?? ""} created from a recurring template`.replaceAll(/\s+/g, " ");
+      linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/recurring-templates";
     } else if (ev.type === "emails.send" || ev.type === "invoices.send_by_email") {
       entityType = stringOrNull(p.entityType) ?? "invoice";
       entitySourceId = stringOrNull(p.sourceId);
       title = "Email sent";
       message = String(p.subject ?? "");
       linkUrl = entitySourceId && entityType === "invoice" ? `/invoices/${entitySourceId}` : "/";
+    }
+
+    // Any other event about one record links to it, and names it (#696): never a bare "/".
+    if (linkUrl === "/") {
+      const resource = stringOrNull(p.resource) ?? ev.type.split(".")[0];
+      const page = RECORD_PAGES[resource];
+      const id = stringOrNull(p.sourceId);
+      if (page && id && !ev.type.endsWith(".delete")) {
+        entityType ??= page.entityType;
+        entitySourceId ??= id;
+        linkUrl =
+          resource === "recurringProfiles" ? `${page.path}/${id}/edit` : `${page.path}/${id}`;
+        if (!message) message = recordName(resource, id) ?? "";
+      } else {
+        const [kind, ref] = stringOrNull(p.invoiceSourceId)
+          ? ["invoice", stringOrNull(p.invoiceSourceId)]
+          : stringOrNull(p.estimateSourceId)
+            ? ["estimate", stringOrNull(p.estimateSourceId)]
+            : stringOrNull(p.projectSourceId)
+              ? ["project", stringOrNull(p.projectSourceId)]
+              : clientSourceId
+                ? ["client", clientSourceId]
+                : [null, null];
+        if (kind && ref) {
+          entityType ??= kind;
+          entitySourceId ??= ref;
+          linkUrl = `/${kind}s/${ref}`;
+        } else if (page) linkUrl = page.path;
+      }
     }
 
     // An English (UK) account says Quote for Estimate (#514, #583), in the app's own words only.

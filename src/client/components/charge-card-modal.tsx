@@ -214,6 +214,8 @@ export function ChargeCardModal({
   });
   const info = q.data?.data;
   const [amount, setAmount] = useState("");
+  // Why the amount field refuses what was typed or pasted: Charge stays off until it's fixed (#701).
+  const [amountRefused, setAmountRefused] = useState<string | null>(null);
   const [saveCard, setSaveCard] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -489,6 +491,7 @@ export function ChargeCardModal({
             onClick={charge}
             disabled={
               busy ||
+              Boolean(amountRefused) ||
               !info?.available ||
               (choice === "saved" ? !saved || saved.expired || !!info.pendingCharge : !ready)
             }
@@ -528,6 +531,8 @@ export function ChargeCardModal({
               onChange={setAmount}
               currency={currency}
               placeholder={info.outstanding}
+              keepRefusedPaste
+              onRefusedChange={setAmountRefused}
             />
           </Field>
           {saved ? (

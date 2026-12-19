@@ -1,4 +1,4 @@
-import { and, desc, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { formatBusinessDate } from "../../shared/field-date-format";
 import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import type { DatabaseClient } from "../../db/client";
@@ -75,6 +75,7 @@ import {
   readAudit,
 } from "../../shared/audit-changes";
 import { isRecord } from "../app-helpers";
+import { loadReportRefunds } from "./report-refunds";
 import {
   creditRefunds,
   isOverpaymentCreditType,
@@ -1446,6 +1447,33 @@ function buildReport(
     visible(loadEnrichedPayments(db, getInvoiceData().invoices, baseCurrency)),
   );
   /**
+   * Cash basis (#712): refunds of online payments, as ./report-refunds.ts works them out. A refunded
+   * payment counts at what was received on its own date (`receivedAmount`), and each refund of it
+   * is a negative receipt on the refund's date (`paymentRefundReceipts`), so a refund never changes
+   * a past (or locked) period.
+   */
+  const getReportRefunds = lazy(() => loadReportRefunds(db));
+  const receivedAmount = (p: EnrichedPayment): number =>
+    getReportRefunds().received.get(`payments:${p.sourceId}`) ?? p.amount;
+  const getPaymentRefundReceipts = lazy(() => {
+    const byId = new Map(getPayments().map((p) => [p.sourceId, p]));
+    return getReportRefunds().lines.flatMap((l) => {
+      const p = l.table === "payments" ? byId.get(l.sourceId) : undefined;
+      if (!p || p.visibilityState === 1) return [];
+      return [
+        {
+          id: `payment-refund:${p.sourceId}:${l.refundId}`,
+          invoiceSourceId: p.invoiceSourceId,
+          date: l.date,
+          amount: -l.amount,
+          currencyCode: p.currencyCode,
+          clientSourceId: p.clientSourceId,
+          clientFallbackName: p.clientFallbackName,
+        },
+      ];
+    });
+  });
+  /**
    * The ledger as this report sees it: its currency, up to its end date, with lines before the
    * fiscal year its period starts in summed into opening lines (memory, in large books).
    */
@@ -1582,9 +1610,10 @@ function buildReport(
           id: p.sourceId,
           invoiceSourceId: p.invoiceSourceId,
           date: p.date,
-          amount: p.amount,
+          amount: receivedAmount(p),
           currencyCode: p.currencyCode,
         })),
+        ...getPaymentRefundReceipts(),
         ...getCreditRefunds(),
       ],
       getSalesCreditCash().totals,
@@ -1736,9 +1765,22 @@ function buildReport(
       let totalSales = 0;
       if (isCash) {
         for (const p of periodPayments) {
-          const amt = receiptIncome(getInvoiceCash().byEntry, p.sourceId, p.amount, currency);
+          const amt = receiptIncome(
+            getInvoiceCash().byEntry,
+            p.sourceId,
+            receivedAmount(p),
+            currency,
+          );
           totalSales = addMoney(totalSales, amt);
           const idx = bucketIndex(p.date);
+          if (idx >= 0) salesMonthly[idx] = addMoney(salesMonthly[idx], amt);
+        }
+        // A refund of an online payment: income given back on the refund's date (#712).
+        for (const r of getPaymentRefundReceipts()) {
+          if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
+          const amt = receiptIncome(getInvoiceCash().byEntry, r.id, r.amount, currency);
+          totalSales = addMoney(totalSales, amt);
+          const idx = bucketIndex(r.date);
           if (idx >= 0) salesMonthly[idx] = addMoney(salesMonthly[idx], amt);
         }
       } else {
@@ -2266,6 +2308,7 @@ function buildReport(
       );
       const cashCurrencyById = new Map<string, string>([
         ...getPayments().map((p): [string, string] => [p.sourceId, p.currencyCode]),
+        ...getPaymentRefundReceipts().map((r): [string, string] => [r.id, r.currencyCode]),
         ...getCreditRefunds().map((r): [string, string] => [r.id, r.currencyCode]),
       ]);
       /** An invoice's cash receipts in the period, with their allocation. */
@@ -2511,7 +2554,7 @@ function buildReport(
         b.remittedMinor += tp.amountMinor;
         if (tp.periodEnd && tp.periodEnd < period.start)
           earlierPeriodPayments.push(
-            `${tp.taxName} ${formatMinor(tp.amountMinor, currencyDecimals(currency))} on ${tp.date} (for ${tp.periodStart ?? "…"} – ${tp.periodEnd})`,
+            `${tp.taxName} ${formatMinor(tp.amountMinor, currencyDecimals(currency))} on ${humanDate(tp.date, locale)} (for ${tp.periodStart ? humanDate(tp.periodStart, locale) : "…"} – ${humanDate(tp.periodEnd, locale)})`,
           );
       }
       const decimals = currencyDecimals(currency);
@@ -2768,7 +2811,7 @@ function buildReport(
 
       if (rows.length === 0) {
         rows.push({
-          label: `No ledger activity in ${currency} as of ${period.end}`,
+          label: `No ledger activity in ${currency} as of ${humanDate(period.end, locale)}`,
           cells: ["—", 0, 0],
           kind: "line",
         });
@@ -2784,7 +2827,7 @@ function buildReport(
       return {
         ...base,
         title: "Trial Balance",
-        subtitle: `As of ${period.end} (${currency})`,
+        subtitle: `As of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "account", label: "Account" },
           { key: "type", label: "Type" },
@@ -2866,7 +2909,7 @@ function buildReport(
       return {
         ...base,
         title: "Account Balances",
-        subtitle: `As of ${period.end} (${currency})`,
+        subtitle: `As of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "account", label: "Account" },
           { key: "accountSourceId", label: "Account ID" },
@@ -3179,7 +3222,7 @@ function buildReport(
       return {
         ...base,
         title: "Balance Sheet",
-        subtitle: `As of ${period.end} (${currency})`,
+        subtitle: `As of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "account", label: "Account" },
           { key: "balance", label: "Balance", num: true },
@@ -3497,9 +3540,24 @@ function buildReport(
             inRange(p.date, period.start, period.end),
         );
         const invoiceById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
+        // A refund of an online payment takes the client's income back on its date (#712).
+        for (const r of getPaymentRefundReceipts()) {
+          if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
+          if (allowClient && !allowClient(r.clientSourceId)) continue;
+          add(
+            clientName(r.clientSourceId, r.clientFallbackName),
+            receiptIncome(getInvoiceCash().byEntry, r.id, r.amount, currency),
+            r.date,
+          );
+        }
         for (const p of periodPays) {
           const name = clientName(p.clientSourceId, p.clientFallbackName);
-          const amt = receiptIncome(getInvoiceCash().byEntry, p.sourceId, p.amount, currency);
+          const amt = receiptIncome(
+            getInvoiceCash().byEntry,
+            p.sourceId,
+            receivedAmount(p),
+            currency,
+          );
           let entry = byClient.get(name);
           if (!entry) {
             entry = { name, monthly: makeSeries(), total: 0 };
@@ -3738,19 +3796,19 @@ function buildReport(
         params.paymentFor === "invoice" || params.paymentFor === "other-income"
           ? params.paymentFor
           : "all";
+      // Cash basis (#700): a refunded online payment (and the rounding or tip booked with it) shows
+      // what was received on its own date, and each refund is money out on the day it was made, so
+      // a refund never changes a past period's total. See ./report-refunds.ts.
+      const refunds = loadReportRefunds(db);
+      const received = (table: "payments" | "otherIncomes", sourceId: string, now: number) =>
+        refunds.received.get(`${table}:${sourceId}`) ?? now;
       // Credit-note applications are recorded as payments but no money was received.
-      const pays =
-        paymentFor === "other-income"
-          ? []
-          : getPayments().filter(
-              (p) =>
-                p.visibilityState !== 1 &&
-                !p.fromCredit &&
-                p.currencyCode === currency &&
-                inRange(p.date, period.start, period.end),
-            );
+      const paymentCounts = (p: EnrichedPayment) =>
+        p.visibilityState !== 1 && !p.fromCredit && p.currencyCode === currency;
+      const allPays = paymentFor === "other-income" ? [] : getPayments().filter(paymentCounts);
+      const pays = allPays.filter((p) => inRange(p.date, period.start, period.end));
       // Other income is money received too (#362): listed under its client, or its source.
-      const incomes =
+      const allIncomes =
         paymentFor === "invoice"
           ? []
           : db
@@ -3762,52 +3820,104 @@ function buildReport(
                   o.visibilityState !== 1 &&
                   Boolean(o.date) &&
                   (o.currencyCode || baseCurrency).toUpperCase() === currency &&
-                  inRange(o.date, period.start, period.end) &&
                   (!allowClient || (o.clientSourceId !== null && allowClient(o.clientSourceId))),
               );
+      const incomes = allIncomes.filter((o) => inRange(o.date, period.start, period.end));
+      const payById = new Map(allPays.map((p) => [p.sourceId, p]));
+      const incomeById = new Map(allIncomes.map((o) => [o.sourceId, o]));
 
-      const lines: Array<{ date: string; amount: number; row: ReportRow }> = [
-        ...pays.map((p) => ({
-          date: p.date,
-          amount: p.amount,
-          row: {
-            label: p.date,
-            cells: [
-              clientName(p.clientSourceId, p.clientFallbackName),
-              "Invoice",
-              p.invoiceNumber ? `#${p.invoiceNumber}` : "—",
-              p.type || "Payment",
-              p.note || "—",
-              p.amount,
-            ],
-            kind: "line" as const,
-            clickable: true,
-          },
-        })),
+      const paymentRow = (
+        p: EnrichedPayment,
+        date: string,
+        method: string,
+        note: string,
+        amount: number,
+      ) => ({
+        label: date,
+        cells: [
+          clientName(p.clientSourceId, p.clientFallbackName),
+          "Invoice",
+          p.invoiceNumber ? `#${p.invoiceNumber}` : "—",
+          method,
+          note,
+          amount,
+        ],
+        kind: "line" as const,
+        clickable: true,
+      });
+      const incomeRow = (
+        o: (typeof allIncomes)[number],
+        date: string,
+        method: string,
+        note: string,
+        amount: number,
+      ) => ({
+        label: date,
+        cells: [
+          o.clientSourceId ? clientName(o.clientSourceId) : o.sourceName || "Other Income",
+          "Other Income",
+          "—",
+          method,
+          note,
+          amount,
+        ],
+        kind: "line" as const,
+      });
+      const incomeNote = (o: (typeof allIncomes)[number]) =>
+        o.note || [o.sourceName, o.categoryName].filter(Boolean).join(" — ") || "—";
+
+      const lines: Array<{ date: string; amount: number; row: ReportRow; refund?: boolean }> = [
+        ...pays.map((p) => {
+          const amount = received("payments", p.sourceId, p.amount);
+          return {
+            date: p.date,
+            amount,
+            row: paymentRow(p, p.date, p.type || "Payment", p.note || "—", amount),
+          };
+        }),
         ...incomes.map((o) => {
           const date = (o.date ?? "").slice(0, 10);
-          const amount = n(o.amount);
+          const amount = received("otherIncomes", o.sourceId, n(o.amount));
           return {
             date,
             amount,
-            row: {
-              label: date,
-              cells: [
-                o.clientSourceId ? clientName(o.clientSourceId) : o.sourceName || "Other Income",
-                "Other Income",
-                "—",
-                o.paymentType || "Other",
-                o.note || [o.sourceName, o.categoryName].filter(Boolean).join(" — ") || "—",
-                amount,
-              ],
-              kind: "line" as const,
-            },
+            row: incomeRow(o, date, o.paymentType || "Other", incomeNote(o), amount),
           };
+        }),
+        // Each refund on its own day, as money going out.
+        ...refunds.lines.flatMap((r) => {
+          if (!inRange(r.date, period.start, period.end)) return [];
+          const amount = -r.amount;
+          if (r.table === "payments") {
+            const p = payById.get(r.sourceId);
+            if (!p) return [];
+            const note = `Refund of the ${p.date ? humanDate(p.date, locale) : ""} payment`;
+            return [
+              {
+                date: r.date,
+                amount,
+                refund: true,
+                row: paymentRow(p, r.date, "Refund", note, amount),
+              },
+            ];
+          }
+          const o = incomeById.get(r.sourceId);
+          if (!o) return [];
+          const note = `Refund of ${o.categoryName || "other income"} received ${(o.date ?? "").slice(0, 10)}`;
+          return [
+            {
+              date: r.date,
+              amount,
+              refund: true,
+              row: incomeRow(o, r.date, "Refund", note, amount),
+            },
+          ];
         }),
       ].sort((a, b) => b.date.localeCompare(a.date));
 
       const rows: ReportRow[] = lines.map((l) => l.row);
       const totalCollected = sumMoney(lines.map((l) => l.amount));
+      const refundLines = lines.filter((l) => l.refund);
 
       rows.push({
         label: `Total Collected (${currency})`,
@@ -3837,7 +3947,17 @@ function buildReport(
         rows,
         summaryCards: [
           { label: "Total Collected", value: totalCollected, isMoney: true },
-          { label: "Payment Count", value: lines.length },
+          // Payments received, not the refund lines.
+          { label: "Payment Count", value: lines.filter((l) => !l.refund).length },
+          ...(refundLines.length > 0
+            ? [
+                {
+                  label: "Refunded",
+                  value: sumMoney(refundLines.map((l) => -l.amount)),
+                  isMoney: true,
+                },
+              ]
+            : []),
         ],
       };
     }
@@ -3853,8 +3973,14 @@ function buildReport(
         if (p.visibilityState === 1 || !p.invoiceSourceId) continue;
         const m = paidMinor.get(p.invoiceSourceId) ?? { all: 0, byEnd: 0 };
         m.all += toMinor(p.amount);
-        if (!p.date || p.date.slice(0, 10) <= period.end) m.byEnd += toMinor(p.amount);
+        // What was received by then: a later refund doesn't change a past date (#712).
+        if (!p.date || p.date.slice(0, 10) <= period.end) m.byEnd += toMinor(receivedAmount(p));
         paidMinor.set(p.invoiceSourceId, m);
+      }
+      for (const r of getPaymentRefundReceipts()) {
+        if (!r.invoiceSourceId || r.date > period.end) continue;
+        const m = paidMinor.get(r.invoiceSourceId);
+        if (m) m.byEnd += toMinor(r.amount);
       }
       const outstandingAsOf = (i: EnrichedInvoice): number => {
         const totalMinor = toMinor(i.amount);
@@ -3918,7 +4044,7 @@ function buildReport(
       return {
         ...base,
         title: "Accounts Aging",
-        subtitle: `Unpaid Invoices Aging as of ${period.end} (${currency})`,
+        subtitle: `Unpaid Invoices Aging as of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "client", label: "Client" },
           { key: "cur", label: "Current", num: true },
@@ -3992,7 +4118,7 @@ function buildReport(
       return {
         ...base,
         title: "Accounts Payable Aging",
-        subtitle: `Unpaid Bills by Vendor as of ${period.end} (${currency})`,
+        subtitle: `Unpaid Bills by Vendor as of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "vendor", label: "Vendor" },
           { key: "cur", label: "Current", num: true },
@@ -5191,11 +5317,23 @@ function buildReport(
       const inCurrency = (code: string | null) => (code || baseCurrency).toUpperCase() === currency;
       const annualOf = (s: { amount: string | null; frequency: string | null }) =>
         Math.round(toMinor(n(s.amount)) * occurrencesPerYear(s.frequency));
+      // A deleted client's templates are stopped (#342): they leave MRR from the day the client was
+      // deleted until it's restored (#691).
+      const deletedClientSince = new Map(
+        db
+          .select({ sourceId: clients.sourceId, updatedAt: clients.updatedAt })
+          .from(clients)
+          .where(eq(clients.visibilityState, 1))
+          .all()
+          .map((c) => [c.sourceId, c.updatedAt ?? null] as const),
+      );
+      const activeNow = (p: typeof recurringProfiles.$inferSelect) =>
+        isRecurringActive(p) && !deletedClientSince.has(p.clientSourceId ?? "");
       // Every template the member may see, deleted ones too: they count in the months they billed.
       const all = visible(db.select().from(recurringProfiles).all());
       const profiles = all.filter(
         (p) =>
-          isRecurringActive(p) &&
+          activeNow(p) &&
           inCurrency(p.currencyCode) &&
           // A profile counts when it was created on or before the end of the period.
           (!p.createDate || p.createDate.slice(0, 10) <= period.end),
@@ -5205,8 +5343,16 @@ function buildReport(
       const events = months.length ? loadRecurringEvents(db) : new Map();
       const monthlyByProfile = new Map<string, number[]>();
       for (const p of all) {
+        const deletedAt = deletedClientSince.get(p.clientSourceId ?? "");
         const timeline = recurringTimeline(
-          { ...p, active: isRecurringActive(p) },
+          {
+            ...p,
+            active: activeNow(p),
+            // Stopped when its client was deleted, not at the template's own last edit.
+            ...(deletedAt && isRecurringActive(p)
+              ? { updatedAt: deletedAt > (p.updatedAt ?? "") ? deletedAt : p.updatedAt }
+              : {}),
+          },
           events.get(p.sourceId) ?? [],
           today,
         );
@@ -5318,7 +5464,7 @@ function buildReport(
       return {
         ...base,
         title: isDetails ? "Recurring Revenue Details" : "Recurring Revenue Annual",
-        subtitle: `Active recurring invoice profiles as of ${period.end} (${currency})`,
+        subtitle: `Active recurring invoice profiles as of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "client", label: "Client" },
           { key: "profile", label: isDetails ? "Profile" : "Profiles" },

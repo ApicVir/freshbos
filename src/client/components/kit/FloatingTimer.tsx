@@ -202,6 +202,15 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
     [projects, state.clientSourceId],
   );
 
+  // A project that moved to another client (#682): the timer shows, and logs, its client now.
+  const movedClient =
+    selectedProject && projectClientId(selectedProject) !== state.clientSourceId
+      ? projectClientId(selectedProject)
+      : null;
+  useEffect(() => {
+    if (movedClient) setState((prev) => ({ ...prev, clientSourceId: movedClient }));
+  }, [movedClient]);
+
   // Persist state changes
   useEffect(() => {
     writeStorage(STORAGE_KEY, JSON.stringify(state));
@@ -402,7 +411,8 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
       return;
     }
     const project = (projects ?? []).find((p) => p.sourceId === state.projectSourceId);
-    const clientSourceId = state.clientSourceId || (project ? projectClientId(project) : "");
+    // The project's client wins: it may have moved to another client since the timer started (#682).
+    const clientSourceId = (project ? projectClientId(project) : "") || state.clientSourceId;
     const clientName = clientSourceId ? cMap.get(clientSourceId) : undefined;
     const service = (services ?? []).find((s) => s.sourceId === state.serviceSourceId);
     const serviceName = service?.title ?? "";
@@ -679,8 +689,9 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
           style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 8 }}
         >
           <div className="field">
-            <label>Project</label>
+            <label htmlFor="timer-project">Project</label>
             <select
+              id="timer-project"
               className="select"
               value={state.projectSourceId}
               onChange={(e) => {
@@ -712,8 +723,9 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
           </div>
 
           <div className="field">
-            <label>Service</label>
+            <label htmlFor="timer-service">Service</label>
             <select
+              id="timer-service"
               className="select"
               value={state.serviceSourceId}
               onChange={(e) => {
@@ -738,8 +750,9 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
         </div>
 
         <div className="field">
-          <label>Note</label>
+          <label htmlFor="timer-note">Note</label>
           <input
+            id="timer-note"
             className="input"
             placeholder="What are you working on?"
             value={state.note}

@@ -4,8 +4,8 @@
 export const MAX_CSV_CHARS = 10 * 1024 * 1024;
 
 /**
- * Minimal CSV parser. Handles quoted fields, escaped quotes, \r\n / \n / \r line endings
- * and a leading UTF-8 byte-order mark (Excel adds one), which would otherwise end up in the first header name.
+ * Minimal CSV parser. Handles quoted fields, escaped quotes, \r\n / \n / \r line endings (a line
+ * break inside a quoted field comes back as \n) and a leading UTF-8 byte-order mark (Excel adds one), which would otherwise end up in the first header name.
  */
 export function parseCsv(
   input: string,
@@ -28,6 +28,10 @@ export function parseCsv(
           field += '"';
           i++;
         } else inQuotes = false;
+      } else if (ch === "\r") {
+        // A line break inside a quoted field is kept as \n, whatever the file's line endings (#704).
+        if (text[i + 1] === "\n") i++;
+        field += "\n";
       } else field += ch;
       continue;
     }

@@ -30,6 +30,14 @@ const serviceRateTime = [
 ];
 
 describe("timeInvoiceLines", () => {
+  it("writes dates in the line text with the business's date format (#692)", () => {
+    const dmy = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+    const simple = timeInvoiceLines("simple", [entry({})], "USD", dmy);
+    expect(simple[0].description).toBe("1 time entry on 02/11/2026");
+    const detailed = timeInvoiceLines("detailed", [entry({})], "USD", dmy);
+    expect(detailed[0].description).toBe("Logged time on 02/11/2026");
+  });
+
   it("detailed: one line per entry at its own rate", () => {
     const lines = timeInvoiceLines("detailed", serviceRateTime);
     expect(lines.map((l) => [l.name, l.qty, l.unitCost, l.amount])).toEqual([
