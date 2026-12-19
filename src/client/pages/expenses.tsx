@@ -57,7 +57,7 @@ import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
-import { useToday } from "../lib/business";
+import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import { splitExpenseTotal } from "../../shared/expense-tax";
 import { compoundTaxLookup } from "../../shared/document-math";
@@ -597,8 +597,13 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const [newAmount, setNewAmount] = useState("");
   const [newTaxAmount, setNewTaxAmount] = useState("");
   const [newTaxId, setNewTaxId] = useState("");
-  // Whether the entered amount is the total paid (tax included) or the pre-tax amount.
-  const [newTaxInclusive, setNewTaxInclusive] = useState(true);
+  // Whether the entered amount is the total paid (tax included) or the pre-tax amount. Starts from
+  // the business setting, like the full form, so both read a typed amount the same way (#315).
+  const { expenseAmountsIncludeTax, isLoading: profileLoading } = useBusinessProfile();
+  const [newTaxInclusive, setNewTaxInclusive] = useState(expenseAmountsIncludeTax);
+  useEffect(() => {
+    if (!profileLoading) setNewTaxInclusive(expenseAmountsIncludeTax);
+  }, [expenseAmountsIncludeTax, profileLoading]);
   const [newCurrency, setNewCurrency] = useState("");
   const [newBillable, setNewBillable] = useState(false);
   const [newReceiptFile, setNewReceiptFile] = useState<File | null>(null);
@@ -815,7 +820,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     setNewAmount("");
     setNewTaxAmount("");
     setNewTaxId("");
-    setNewTaxInclusive(true);
+    setNewTaxInclusive(expenseAmountsIncludeTax);
+    // The next expense isn't billable to this one's client unless it's picked again (#315).
+    setNewClientId("");
+    setNewBillable(false);
     setNewReceiptFile(null);
     setShowInlineNew(false);
   }

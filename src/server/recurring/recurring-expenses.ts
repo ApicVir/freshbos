@@ -13,10 +13,13 @@
  * - Each created expense is a normal expense (it counts in reports), owned by the member who set the
  *   template up, and keeps the template's id in profile_source_id, like FreshBooks' expense profileid.
  * - Editing a template changes only the expenses still to come. Pausing stops it; deleting removes it
- *   and keeps the expenses it already made.
+ *   and keeps the expenses it already made. Resuming a template the owner paused picks up at the
+ *   first date on or after today (resumeNextDate): the dates it was paused for aren't back-filled.
+ *   A template paused because a run failed resumes at the failed date, which is created then.
  *
- * - When the member who set one up is removed from the team or archived, their recurring expenses
- *   are deleted, as FreshBooks does; the expenses already created stay (stopRecurringExpensesOf).
+ * - When the member who set one up is deleted from the team, their recurring expenses are deleted,
+ *   as FreshBooks does; the expenses already created stay (stopRecurringExpensesOf). Archiving a
+ *   member can be undone, so it only pauses them (pauseRecurringExpensesOf).
  *
  * Runs in the Durable Object's alarm next to recurring invoices, sharing their schedule code
  * (./recurring.ts). Each date is recorded in recurring_expense_runs before the expense is created, so
@@ -39,6 +42,7 @@ import {
   claimRun,
   datesDue,
   nextIssueDate,
+  parseFrequency,
   RECURRING_ACTOR,
   scheduleAlarmAt,
   scheduleAnchorDay,
@@ -103,6 +107,22 @@ export function recurringExpensesPendingAt(db: DatabaseClient, now = Date.now())
     if (!earliest || r.nextDate! < earliest) earliest = r.nextDate!;
   }
   return scheduleAlarmAt(db, earliest, now);
+}
+
+/**
+ * Where a template the owner paused picks up when it's resumed: the first schedule date on or after
+ * `today`, so the dates that fell due while it was paused aren't back-filled (FreshBooks resumes from
+ * the next date). Null when the next date isn't in the past, or the schedule ends before today.
+ */
+export function resumeNextDate(r: Schedule, today: string): string | null {
+  if (!r.nextDate || r.nextDate >= today || !parseFrequency(r.frequency)) return null;
+  const anchorDay = scheduleAnchorDay(r);
+  let next: string | null = r.nextDate;
+  // Bounded: a daily schedule paused for decades is still a few thousand steps.
+  for (let i = 0; next && next < today && i < 40_000; i++) {
+    next = nextIssueDate(next, r.frequency, anchorDay);
+  }
+  return next;
 }
 
 /** The member each expense is logged as: the template's owner. */
@@ -280,4 +300,31 @@ export function stopRecurringExpensesOf(
     .where(inJsonArray(recurringExpenseRuns.profileSourceId, removed))
     .run();
   return removed;
+}
+
+/**
+ * Pauses the running recurring expenses set up by these members (an archived member). Nothing is
+ * deleted, so restoring the member and resuming a template picks up from that day. Returns the
+ * templates paused.
+ */
+export function pauseRecurringExpensesOf(
+  deps: Deps,
+  ownerIds: Array<string | null | undefined>,
+): string[] {
+  const ids = [...new Set(ownerIds.filter((v): v is string => Boolean(v)))];
+  if (!ids.length) return [];
+  const paused = deps.db
+    .select({ sourceId: recurringExpenses.sourceId, status: recurringExpenses.status })
+    .from(recurringExpenses)
+    .where(inJsonArray(recurringExpenses.staffSourceId, ids))
+    .all()
+    .filter((r) => r.status === "active")
+    .map((r) => r.sourceId);
+  if (!paused.length) return [];
+  deps.db
+    .update(recurringExpenses)
+    .set({ status: "paused", updatedAt: nowStamp() })
+    .where(inJsonArray(recurringExpenses.sourceId, paused))
+    .run();
+  return paused;
 }

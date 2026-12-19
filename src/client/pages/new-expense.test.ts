@@ -44,3 +44,21 @@ describe("expense form amount (#276)", () => {
     expect(expenseProblem(v, true)).toBeNull();
   });
 });
+
+describe("new expense amount entry (#315)", () => {
+  it("starts from the receipt's grand total, like the quick panel and FreshBooks", () => {
+    const v = {
+      ...newExpenseValues("2026-12-18", null),
+      vendor: "Paper Co.",
+      categorySourceId: "cat-1",
+      amount: "105.00",
+      taxes: [{ id: "t1", name: "GST", percent: "5", amount: "5.00" }],
+    };
+    expect(v.amountIncludesTax).toBe(true);
+    expect(expenseValuesToPayload(v).amount).toBe("105.00");
+  });
+
+  it("starts pre-tax when the business enters expenses before tax", () => {
+    expect(newExpenseValues("2026-12-18", null, false).amountIncludesTax).toBe(false);
+  });
+});

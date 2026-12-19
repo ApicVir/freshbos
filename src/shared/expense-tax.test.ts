@@ -97,6 +97,20 @@ describe("splitExpenseTotal (the quick-edit drawer)", () => {
     expect([r.subtotal, ...r.taxes.map((t) => t.amount)]).toEqual(["100.00", "5.00", "10.50"]);
   });
 
+  // #315: the form and POST /api/resources/expenses split 115.49 the same way (100.01 / 5.00 / 10.48).
+  it("splits a tax-included compound total the way the API does", () => {
+    const isCompound = (n: string) => n === "QST";
+    const r = splitExpenseTotal(
+      "115.49",
+      [
+        { name: "GST", percent: 5 },
+        { name: "QST", percent: 9.975 },
+      ],
+      isCompound,
+    );
+    expect([r.subtotal, ...r.taxes.map((t) => t.amount)]).toEqual(["100.01", "5.00", "10.48"]);
+  });
+
   it("with no taxes the subtotal is the total", () => {
     expect(splitExpenseTotal("42", [])).toMatchObject({ subtotal: "42.00", tax: "0.00" });
   });
