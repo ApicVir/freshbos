@@ -48,6 +48,7 @@ import {
   projects,
   projectServices,
   recurringProfiles,
+  recurringRuns,
   retainers,
   sentEmails,
   serviceRates,
@@ -504,6 +505,49 @@ function partialPaymentsRaw(body: Record<string, unknown>): Record<string, unkno
   if (!("allowPartialPayments" in body)) return {};
   const v = body.allowPartialPayments;
   return { allowPartialPayments: typeof v === "boolean" ? v : undefined };
+}
+
+/**
+ * A recurring template's own options, kept in its raw JSON when the body sets them (else {} so an
+ * update keeps them): `unbilled` (pull the client's unbilled time and/or expenses onto each invoice;
+ * null removes it) and `email` (its own To, Cc, subject and message; empty fields use the defaults).
+ * See src/server/recurring/recurring.ts.
+ */
+function templateOptionsRaw(body: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if ("unbilled" in body) {
+    const u = isRecord(body.unbilled) ? body.unbilled : null;
+    out.unbilled =
+      u && (u.time || u.expenses)
+        ? {
+            time: Boolean(u.time),
+            expenses: Boolean(u.expenses),
+            format: u.format === "grouped" || u.format === "simple" ? u.format : "detailed",
+          }
+        : null;
+  }
+  if ("email" in body) {
+    const e = isRecord(body.email) ? body.email : {};
+    const text = (v: unknown, max: number) =>
+      typeof v === "string" && v.trim() ? v.trim().slice(0, max) : "";
+    const addresses = (v: unknown) => {
+      const list = text(v, 2000)
+        .split(/[,;]/)
+        .map((a) => a.trim())
+        .filter(Boolean);
+      const bad = list.find((a) => !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(a));
+      if (bad) throw httpError(400, `"${bad}" isn't an email address`);
+      return list.join(", ");
+    };
+    const next = {
+      to: addresses(e.to),
+      cc: addresses(e.cc),
+      subject: text(e.subject, 300),
+      message: text(e.message, 10000),
+    };
+    out.email = Object.values(next).some(Boolean) ? next : null;
+  }
+  return out;
 }
 
 /** This invoice's own "accept online payments" (FreshBooks: per-invoice online payment options). Raw JSON fields
@@ -1095,9 +1139,27 @@ function listResourcesUnpaged(
         arr.push(line);
         linesByInv.set(line.invoiceSourceId, arr);
       }
-      const formatted = rows.map((inv) =>
-        formatInvoiceRow(inv, linesByInv.get(inv.sourceId) ?? [], undefined, baseCurrency),
+      // The recurring template each invoice came from ("View invoices from this template"): the
+      // runs table links every invoice a template made, older ones included.
+      const fromTemplate = new Map(
+        db
+          .select({
+            profile: recurringRuns.profileSourceId,
+            invoice: recurringRuns.invoiceSourceId,
+          })
+          .from(recurringRuns)
+          .all()
+          .filter((r) => r.invoice)
+          .map((r) => [r.invoice as string, r.profile]),
       );
+      const formatted = rows.map((inv) => {
+        const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+        return {
+          ...formatInvoiceRow(inv, linesByInv.get(inv.sourceId) ?? [], undefined, baseCurrency),
+          recurringProfileSourceId:
+            fromTemplate.get(inv.sourceId) ?? str(raw.recurring_profile_source_id) ?? null,
+        };
+      });
       return applyCommonFilters(formatted, query, opts);
     }
 
@@ -6437,6 +6499,7 @@ function createTypedResourceImpl(
           : {}),
         // Invoices from this template take online payments unless this is false (recurring.ts).
         ...onlinePaymentsRaw(body),
+        ...templateOptionsRaw(body),
       };
       db.insert(recurringProfiles)
         .values({
@@ -8696,6 +8759,7 @@ function updateTypedResourceImpl(
         vis_state: visibilityState ?? 0,
         due_offset_days: dueOffsetDays,
         ...onlinePaymentsRaw(body),
+        ...templateOptionsRaw(body),
         // A new next issue date is the new day-of-month anchor for monthly schedules.
         anchor_day: nextDate !== existing.nextDate ? undefined : prevRaw.anchor_day,
         updated: nowFb,
@@ -9668,6 +9732,37 @@ function generateInvoiceFromTime(
   }) as Record<string, unknown>;
 
   return { ok: true, data: newInvoice, invoiceSourceId: String(newInvoice.sourceId) };
+}
+
+/**
+ * A client's unbilled billable time through `through` (YYYY-MM-DD), as invoice lines: what
+ * generate_invoice would bill (the shared rate rule, flat-rate projects once, the chosen format).
+ * Time without a rate is left out. For a recurring template's "unbilled time and expenses" line
+ * (src/server/recurring/recurring.ts), which pulls them onto each invoice it makes.
+ */
+export function unbilledTimeLinesForClient(
+  db: DatabaseClient,
+  opts: { clientSourceId: string; currencyCode: string; format: string; through: string },
+): Array<Record<string, unknown>> {
+  const res = generateInvoiceFromTime(
+    db,
+    "timeEntries",
+    "all",
+    {
+      clientSourceId: opts.clientSourceId,
+      currencyCode: opts.currencyCode,
+      format: opts.format,
+      dateTo: opts.through,
+      preview: true,
+      skipUnrated: true,
+    },
+    opts.through,
+  );
+  const preview = isRecord(res.preview) ? res.preview : null;
+  if (!res.ok || !preview || !Array.isArray(preview.lines)) return [];
+  return (preview.lines as Array<Record<string, unknown>>).map(
+    ({ amount: _a, rateSource: _r, ...line }) => line,
+  );
 }
 
 /**

@@ -21,6 +21,8 @@ describe("validateInvoiceListSearch", () => {
       to: "2026-03-31",
     });
     expect(validateInvoiceListSearch({ aging: "91+" })).toEqual({ aging: "91+" });
+    // "View invoices from this template".
+    expect(validateInvoiceListSearch({ template: 7 })).toEqual({ template: "7" });
   });
 
   it("drops unknown or malformed values", () => {

@@ -41,7 +41,10 @@ import {
   discountCopied,
   executeResourceAction,
   getResource,
+  unbilledTimeLinesForClient,
 } from "../repositories/resources";
+import { unbilledExpenseLines } from "../../shared/project-expenses";
+import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { readSettings } from "../settings-store";
 import { sendEmail } from "../services/email-service";
 import type { StripeConfig } from "../stripe";
@@ -402,6 +405,86 @@ function templateLines(profile: Profile, issueDate: string, locale: string) {
   });
 }
 
+/**
+ * A template's "unbilled time and expenses" line (FreshBooks: Add a Line → Import Unbilled Time and
+ * Expenses on a recurring template): what to pull onto each invoice it makes. Kept in rawJson.unbilled.
+ */
+export type TemplateUnbilled = {
+  time: boolean;
+  expenses: boolean;
+  /** How time is listed: a line per entry, per project and service, or per project. */
+  format: "detailed" | "grouped" | "simple";
+};
+
+export function templateUnbilled(raw: unknown): TemplateUnbilled | null {
+  const u = isRecord(raw) && isRecord(raw.unbilled) ? raw.unbilled : null;
+  if (!u || (!u.time && !u.expenses)) return null;
+  const format = u.format === "grouped" || u.format === "simple" ? u.format : "detailed";
+  return { time: Boolean(u.time), expenses: Boolean(u.expenses), format };
+}
+
+/**
+ * The client's unbilled billable time and expenses through the issue date, as invoice lines, for a
+ * template with an unbilled line. Each invoice pulls whatever is unbilled when it's made, so nothing
+ * is billed twice (the invoice marks them billed). Expenses in another currency are left off.
+ */
+function unbilledLines(deps: Deps, profile: Profile, issueDate: string) {
+  const u = templateUnbilled(profile.rawJson);
+  const clientSourceId = profile.clientSourceId;
+  if (!u || !clientSourceId) return [];
+  const currencyCode = profile.currencyCode ?? loadReportBusinessInfo(deps.db).baseCurrency;
+  const lines: Array<Record<string, unknown>> = [];
+  if (u.time)
+    lines.push(
+      ...unbilledTimeLinesForClient(deps.db, {
+        clientSourceId,
+        currencyCode,
+        format: u.format,
+        through: issueDate,
+      }),
+    );
+  if (u.expenses) {
+    // An expense is the client's when it is assigned to the client or to one of the client's
+    // projects (the same rule as the invoice editor's Add Unbilled Time & Expenses).
+    const rows = deps.sqlite
+      .prepare(
+        `SELECT e.*, c.category AS category_name
+         FROM expenses e
+         LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
+         LEFT JOIN projects p ON p.source_id = e.project_source_id
+         WHERE COALESCE(e.client_source_id, p.client_source_id) = ? AND (e.date IS NULL OR e.date <= ?)
+         ORDER BY e.date, e.id`,
+      )
+      .all(clientSourceId, issueDate) as ProjectExpenseRow[];
+    lines.push(...unbilledExpenseLines(rows, currencyCode).lines);
+  }
+  return lines;
+}
+
+/**
+ * Who a template's invoices are emailed to and with what message (FreshBooks: the recurring
+ * template's recipients and email). Empty fields fall back to the client's email and the invoice
+ * email template (Settings → Email). Kept in rawJson.email.
+ */
+export function templateEmail(
+  raw: unknown,
+  issueDate: string,
+  locale: string,
+): { toEmail?: string; ccEmail?: string; subject?: string; body?: string } {
+  const e = isRecord(raw) && isRecord(raw.email) ? raw.email : {};
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  const fill = (v: unknown) => {
+    const t = text(v);
+    return t ? fillDatePlaceholders(t, issueDate, locale) : undefined;
+  };
+  return {
+    toEmail: text(e.to),
+    ccEmail: text(e.cc),
+    subject: fill(e.subject),
+    body: fill(e.message),
+  };
+}
+
 /** Creates the invoice for one issue date of a template. Idempotent per (template, date). */
 async function issueOne(
   deps: Deps,
@@ -425,7 +508,10 @@ async function issueOne(
     createDate: issueDate,
     dueDate: addDays(issueDate, dueOffsetDays(profile)),
     status: "draft",
-    lines: templateLines(profile, issueDate, opts.locale),
+    lines: [
+      ...templateLines(profile, issueDate, opts.locale),
+      ...unbilledLines(deps, profile, issueDate),
+    ],
     ...discountCopied(profile),
     notes: fill(profile.notes),
     terms: fill(profile.terms),
@@ -444,6 +530,13 @@ async function issueOne(
       "UPDATE recurring_runs SET invoice_source_id = ? WHERE profile_source_id = ? AND issue_date = ?",
     )
     .run(invoiceSourceId, profile.sourceId, issueDate);
+  // The template the invoice came from, on the invoice itself (also known from recurring_runs).
+  if (invoiceSourceId)
+    deps.sqlite
+      .prepare(
+        "UPDATE invoices SET raw_json = json_set(COALESCE(raw_json, '{}'), '$.recurring_profile_source_id', ?) WHERE source_id = ?",
+      )
+      .run(profile.sourceId, invoiceSourceId);
   const result: IssueResult = { ...base, invoiceSourceId };
   if (!invoiceSourceId) return result;
   // The audit trail: the invoice as the template made it, then what delivery changed (sent, credit).
@@ -457,6 +550,7 @@ async function issueOne(
     clientSourceId: profile.clientSourceId,
     includePdf: profile.includePdf !== false,
     recurringProfileSourceId: profile.sourceId,
+    email: templateEmail(profile.rawJson, issueDate, opts.locale),
     recordEvent: opts.recordEvent,
   });
   audit.record(opts.recordEvent, RECURRING_ACTOR, "recurring");
@@ -484,6 +578,8 @@ export async function deliverIssuedInvoice(
     includePdf: boolean;
     recurringProfileSourceId?: string;
     retainerSourceId?: string;
+    /** The template's own recipients and message (templateEmail). */
+    email?: { toEmail?: string; ccEmail?: string; subject?: string; body?: string };
     recordEvent?: RecordEvent;
   },
 ): Promise<Delivered> {
@@ -525,6 +621,7 @@ export async function deliverIssuedInvoice(
       entitySourceId: invoiceSourceId,
       clientSourceId: opts.clientSourceId,
       attachPdf: opts.includePdf,
+      ...opts.email,
     });
     await executeResourceAction(deps.db, "invoices", invoiceSourceId, "mark_sent", {});
     result.sent = true;

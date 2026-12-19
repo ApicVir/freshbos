@@ -631,6 +631,7 @@ export function InvoiceFormPage() {
     templateSettingsFrom(null, today),
   );
   const saveRecurring = useSaveRecurringTemplate();
+  const [recurringClientId, setRecurringClientId] = useState<string | undefined>();
 
   const handleSaveDraft = async (doc: PaperDocumentData) => {
     if (!doc.client?.id) {
@@ -710,12 +711,14 @@ export function InvoiceFormPage() {
         attachmentsSlot={<DocumentAttachments kind="invoice" sourceId={undefined} compact />}
         renderUnbilledImport={renderUnbilledImport}
         saveLabel={makeRecurring ? "Save Recurring Template" : undefined}
+        onClientChange={setRecurringClientId}
         settingsSlot={
           <RecurringTemplateSettings
             value={recurring}
             onChange={setRecurring}
             enabled={makeRecurring}
             onToggle={setMakeRecurring}
+            clientSourceId={recurringClientId}
           />
         }
       />
@@ -1068,6 +1071,7 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
   const [saving, setSaving] = useState(false);
   const tpl = template.data?.data;
   const loadedVersion = useLoadedVersion(template.data?.version);
+  const [clientId, setClientId] = useState<string | undefined>();
   const [settings, setSettings] = useState<TemplateSettingsValues | null>(null);
   const effectiveSettings = settings ?? templateSettingsFrom(tpl, today);
 
@@ -1167,11 +1171,14 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
       onSaveDraft={onSave}
       onSend={onSave}
       onCreateInlineClient={createInlineClient}
+      onClientChange={setClientId}
       settingsSlot={
         <RecurringTemplateSettings
           value={effectiveSettings}
           onChange={setSettings}
           showStatus={Boolean(tpl)}
+          clientSourceId={clientId}
+          templateSourceId={tpl?.sourceId}
         />
       }
     />

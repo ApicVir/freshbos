@@ -116,3 +116,41 @@ describe("recurring template settings (#244)", () => {
     expect(edited).toMatchObject({ status: "Paused", totalOccurrences: 5 });
   });
 });
+
+describe("recurring template unbilled line and email (#244)", () => {
+  it("reads and writes the unbilled line and the template's email", () => {
+    const s = templateSettingsFrom(
+      {
+        rawJson: {
+          unbilled: { time: true, expenses: false, format: "grouped" },
+          email: { to: "jane@example.com", cc: "", subject: "Hosting ::month::", message: "Hi" },
+        },
+      },
+      "2027-01-01",
+    );
+    expect(s.unbilled).toEqual({ time: true, expenses: false, format: "grouped" });
+    expect(s.email).toEqual({
+      to: "jane@example.com",
+      cc: "",
+      subject: "Hosting ::month::",
+      message: "Hi",
+    });
+    const body = templateBody({ email: "client@example.com" }, s, {
+      createDate: "2027-01-01",
+      isNew: false,
+    });
+    // The editor's client email field never reaches the template's email settings.
+    expect(body.email).toEqual({
+      to: "jane@example.com",
+      cc: "",
+      subject: "Hosting ::month::",
+      message: "Hi",
+    });
+    expect(body.unbilled).toEqual({ time: true, expenses: false, format: "grouped" });
+    const off = templateBody({}, templateSettingsFrom(null, "2027-01-01"), {
+      createDate: "2027-01-01",
+      isNew: true,
+    });
+    expect(off.unbilled).toBeNull();
+  });
+});
