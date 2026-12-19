@@ -32,6 +32,7 @@ import {
 } from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
 import { formatMinor } from "../../shared/money";
+import { agreementTranslator } from "../../shared/agreement-i18n";
 import {
   computeClientStatements,
   statementLabelsFor,
@@ -2128,6 +2129,15 @@ function drawRichTextSection(
     color: ACCENT_RGB,
   });
   pdf.y -= 14;
+  drawRichTextBody(pdf, content, images);
+}
+
+/** Rich text (src/shared/rich-text.ts) as headings, paragraphs, list items and images. */
+function drawRichTextBody(
+  pdf: PdfDocumentBuilder,
+  content: string,
+  images: Map<string, PdfImage> | null,
+) {
   for (const block of richTextBlocks(content)) {
     if (block.kind === "image") {
       const img = images?.get(block.fileId);
@@ -3114,3 +3124,184 @@ export const generateInvoicePdfBuffer = withPdfFonts(renderInvoicePdfBuffer);
 export const generateEstimatePdfBuffer = withPdfFonts(renderEstimatePdfBuffer);
 /** The client's statement of account as a binary PDF, or null when there is no such client. */
 export const generateClientStatementPdfBuffer = withPdfFonts(renderClientStatementPdfBuffer);
+
+// ---------------------------------------------------------------------------
+// Agreements (#361): the agreement, its signatures and an audit trail page
+// ---------------------------------------------------------------------------
+
+export type AgreementPdfSignature = {
+  name: string;
+  email?: string | null;
+  /** When they signed (ISO), or null when they haven't. */
+  signedAt: string | null;
+  type: "typed" | "drawn" | null;
+  text: string | null;
+  /** The drawn signature, decoded (parsePng). */
+  image: PdfImage | null;
+};
+
+export type AgreementPdfInput = {
+  sourceId: string;
+  number: string;
+  title: string;
+  /** The frozen, sanitised HTML every signer saw. */
+  contentHtml: string;
+  /** SHA-256 of the content (agreementHashInput), hex. */
+  contentHash: string | null;
+  /** The document language (the client's). */
+  language: string | null;
+  clientName: string | null;
+  effectiveDate: string | null;
+  signers: AgreementPdfSignature[];
+  countersign: AgreementPdfSignature | null;
+  /** The audit trail, oldest first. Times are ISO (UTC). */
+  events: Array<{ at: string; text: string; details: string }>;
+};
+
+/** An ISO time as "YYYY-MM-DD HH:MM:SS" in UTC, for the audit trail. */
+function utcStamp(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toISOString().slice(0, 19).replace("T", " ");
+}
+
+function renderAgreementPdfBuffer(
+  db: DatabaseClient,
+  input: AgreementPdfInput,
+  options: PdfOptions = {},
+): Buffer | null {
+  const sender = withLogo(getSenderInfo(db), options);
+  applyClientLanguage(sender, { language: input.language });
+  const at = agreementTranslator(input.language);
+  const pdf = startPdf(sender);
+  drawSenderHeader(pdf, sender, at("agreement"));
+  pdf.runningTitle = at("agreementNo", { number: input.number });
+
+  for (const line of wrapPdfText(input.title, 516, 16)) {
+    pdf.ensureSpace(20);
+    pdf.drawText(line, 48, pdf.y, { fontSize: 16, bold: true, color: INK_RGB });
+    pdf.y -= 20;
+  }
+  const facts = [
+    at("agreementNo", { number: input.number }),
+    input.clientName ? `${at("preparedFor")}: ${input.clientName}` : "",
+    input.effectiveDate ? `${at("effectiveDate")}: ${fmtDate(input.effectiveDate)}` : "",
+  ].filter(Boolean);
+  for (const fact of facts) {
+    pdf.drawText(fact, 48, pdf.y, { fontSize: 9.5, color: MUTED_RGB });
+    pdf.y -= 13;
+  }
+  pdf.y -= 4;
+  pdf.drawLine(48, pdf.y, 564, pdf.y, 0.75, BORDER_RGB);
+  pdf.y -= 18;
+
+  drawRichTextBody(pdf, input.contentHtml, null);
+
+  // Signatures: each signer, then the business's countersignature.
+  pdf.y -= 8;
+  pdf.ensureSpace(110);
+  pdf.drawText(at("signatures").toLocaleUpperCase(DOC_LOCALE), 48, pdf.y, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+  });
+  pdf.y -= 18;
+  const blocks = [
+    ...input.signers.map((s) => ({ s, label: "" })),
+    ...(input.countersign
+      ? [{ s: input.countersign, label: at("countersignedBy", { business: sender.companyName }) }]
+      : []),
+  ];
+  for (const { s, label } of blocks) {
+    pdf.ensureSpace(96);
+    const top = pdf.y;
+    if (label) {
+      pdf.drawText(label, 48, top, { fontSize: 8.5, color: MUTED_RGB });
+      pdf.y -= 12;
+    }
+    const lineY = pdf.y - 46;
+    if (s.signedAt && s.type === "drawn" && s.image) {
+      const scale = Math.min(220 / s.image.width, 44 / s.image.height);
+      pdf.drawImage(s.image, 48, lineY + 2, s.image.width * scale, s.image.height * scale);
+    } else if (s.signedAt && s.text) {
+      pdf.drawText(s.text, 52, lineY + 8, { fontSize: 18, color: INK_RGB, maxWidth: 260 });
+    }
+    pdf.drawLine(48, lineY, 300, lineY, 0.75, INK_RGB);
+    pdf.y = lineY - 13;
+    pdf.drawText(s.name, 48, pdf.y, { fontSize: 10, bold: true, color: INK_RGB });
+    pdf.y -= 12;
+    const meta = [
+      s.email ?? "",
+      s.signedAt ? at("signedOn", { date: `${utcStamp(s.signedAt)} UTC` }) : at("notSigned"),
+    ].filter(Boolean);
+    pdf.drawText(meta.join("  ·  "), 48, pdf.y, { fontSize: 8.5, color: MUTED_RGB });
+    pdf.y -= 26;
+  }
+
+  // The audit trail, on its own page.
+  pdf.newPage();
+  pdf.drawText(at("auditTrail").toLocaleUpperCase(DOC_LOCALE), 48, pdf.y, {
+    fontSize: 11,
+    bold: true,
+    color: ACCENT_RGB,
+  });
+  pdf.y -= 20;
+  const kv = (k: string, v: string) => {
+    pdf.drawText(k, 48, pdf.y, { fontSize: 9, bold: true, color: INK_RGB });
+    for (const line of wrapPdfText(v, 400, 9)) {
+      pdf.drawText(line, 164, pdf.y, { fontSize: 9, color: INK_RGB });
+      pdf.y -= 12;
+    }
+  };
+  kv(at("agreement"), `${input.number} · ${input.title}`);
+  kv(at("agreementId"), input.sourceId);
+  kv(at("documentHash"), input.contentHash ?? "—");
+  pdf.y -= 2;
+  pdf.drawParagraph(wrapPdfText(`${at("hashNote")} ${at("timesUtc")}`, 516, 8.5), 48, {
+    fontSize: 8.5,
+    color: MUTED_RGB,
+    lineHeight: 11,
+  });
+  pdf.y -= 10;
+  const header = () => {
+    pdf.drawText(at("colTime").toLocaleUpperCase(DOC_LOCALE), 48, pdf.y, {
+      fontSize: 8,
+      bold: true,
+      color: ACCENT_RGB,
+    });
+    pdf.drawText(at("colEvent").toLocaleUpperCase(DOC_LOCALE), 150, pdf.y, {
+      fontSize: 8,
+      bold: true,
+      color: ACCENT_RGB,
+    });
+    pdf.drawText(at("colDetails").toLocaleUpperCase(DOC_LOCALE), 340, pdf.y, {
+      fontSize: 8,
+      bold: true,
+      color: ACCENT_RGB,
+    });
+    pdf.y -= 7;
+    pdf.drawLine(48, pdf.y, 564, pdf.y, 0.75, BORDER_RGB);
+    pdf.y -= 12;
+  };
+  header();
+  pdf.tableHeader = header;
+  for (const ev of input.events) {
+    const what = wrapPdfText(ev.text, 180, 8.5);
+    const details = wrapPdfText(ev.details, 224, 8);
+    const rows = Math.max(what.length, details.length, 1);
+    pdf.ensureSpace(rows * 11 + 4);
+    const y = pdf.y;
+    pdf.drawText(utcStamp(ev.at), 48, y, { fontSize: 8.5, color: INK_RGB });
+    what.forEach((line, i) =>
+      pdf.drawText(line, 150, y - i * 11, { fontSize: 8.5, color: INK_RGB }),
+    );
+    details.forEach((line, i) =>
+      pdf.drawText(line, 340, y - i * 11, { fontSize: 8, color: MUTED_RGB }),
+    );
+    pdf.y = y - rows * 11 - 5;
+  }
+  pdf.tableHeader = null;
+  return pdf.toBuffer();
+}
+
+/** The agreement as a PDF: its text, the signatures and an audit trail page. */
+export const generateAgreementPdfBuffer = withPdfFonts(renderAgreementPdfBuffer);

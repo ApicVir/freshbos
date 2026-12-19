@@ -501,6 +501,29 @@ export function checkApiEndpointPermission(
     };
   }
 
+  // Agreements (#361) sit with Estimates: reading needs the Estimates module, creating, sending and
+  // voiding need Create Invoices (FreshBooks' "create and send estimates"), and countersigning for
+  // the business is for owners and admins.
+  if (pathname === "/api/agreements" || pathname.startsWith("/api/agreements/")) {
+    if (!perms.modules.estimates) return denyModule(perms, "estimates", "Agreements");
+    if (isMutation && /^\/api\/agreements\/[^/]+\/countersign$/.test(pathname)) {
+      if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true };
+      return {
+        allowed: false,
+        requiredModule: "estimates",
+        reason: "Only owners and admins can countersign agreements",
+      };
+    }
+    if (isMutation && !perms.capabilities.canCreateInvoices) {
+      return {
+        allowed: false,
+        requiredCapability: "canCreateInvoices",
+        reason: `Role '${perms.role}' has read-only access to Agreements`,
+      };
+    }
+    return { allowed: true };
+  }
+
   for (const rule of RESOURCE_MODULES) {
     if (
       rule.prefixes.some(

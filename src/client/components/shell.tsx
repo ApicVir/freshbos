@@ -66,7 +66,13 @@ type NavEntry = {
 const PRIMARY_NAV: NavEntry[] = [
   { label: "Dashboard", to: "/", moduleKey: "dashboard", icon: LayoutDashboard },
   { label: "Clients", to: "/clients", moduleKey: "clients", icon: Users },
-  { label: "Estimates", to: "/estimates", moduleKey: "estimates", icon: FileText },
+  {
+    label: "Estimates",
+    to: "/estimates",
+    moduleKey: "estimates",
+    icon: FileText,
+    children: [{ label: "Agreements", to: "/agreements", moduleKey: "estimates" }],
+  },
   {
     label: "Invoices",
     to: "/invoices",
@@ -180,7 +186,8 @@ function isPublicPath(pathname: string): boolean {
     pathname.startsWith("/checkout/") ||
     pathname.startsWith("/c/") ||
     pathname.startsWith("/view/invoice/") ||
-    pathname.startsWith("/view/estimate/")
+    pathname.startsWith("/view/estimate/") ||
+    pathname.startsWith("/sign/")
   );
 }
 

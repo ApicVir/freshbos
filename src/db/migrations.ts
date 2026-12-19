@@ -1423,6 +1423,101 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: 39,
+    name: "agreements",
+    // Agreements clients e-sign (#361, src/server/agreements): reusable templates, the agreements,
+    // their signers (each signs through their own link, a public_tokens row of type
+    // "agreement_signer") and an append-only trail of what happened, for the signed PDF's audit page.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS agreement_templates (
+          source_id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          title TEXT NOT NULL,
+          body_html TEXT NOT NULL,
+          created_by TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS agreements (
+          source_id TEXT PRIMARY KEY,
+          agreement_number TEXT NOT NULL,
+          title TEXT NOT NULL,
+          body_html TEXT NOT NULL,
+          content_html TEXT,
+          content_hash TEXT,
+          status TEXT NOT NULL,
+          language TEXT,
+          template_source_id TEXT,
+          client_source_id TEXT,
+          project_source_id TEXT,
+          estimate_source_id TEXT,
+          recurring_profile_source_id TEXT,
+          invoice_source_id TEXT,
+          on_signed_send_invoice INTEGER NOT NULL DEFAULT 0,
+          on_signed_activate_recurring INTEGER NOT NULL DEFAULT 0,
+          amount TEXT,
+          currency_code TEXT,
+          effective_date TEXT,
+          expires_on TEXT,
+          signing_order INTEGER NOT NULL DEFAULT 0,
+          requires_countersign INTEGER NOT NULL DEFAULT 0,
+          reminder_days INTEGER,
+          countersign_json TEXT,
+          sent_at TEXT,
+          completed_at TEXT,
+          declined_at TEXT,
+          voided_at TEXT,
+          void_reason TEXT,
+          expired_at TEXT,
+          signed_pdf_key TEXT,
+          signed_pdf_hash TEXT,
+          on_signed_result TEXT,
+          created_by TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          deleted_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS agreements_client_idx ON agreements (client_source_id);
+        CREATE INDEX IF NOT EXISTS agreements_status_idx ON agreements (status);
+        CREATE TABLE IF NOT EXISTS agreement_signers (
+          source_id TEXT PRIMARY KEY,
+          agreement_source_id TEXT NOT NULL,
+          position INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          email TEXT NOT NULL,
+          client_contact_source_id TEXT,
+          status TEXT NOT NULL,
+          signature_json TEXT,
+          signed_at TEXT,
+          ip TEXT,
+          user_agent TEXT,
+          decline_reason TEXT,
+          sent_at TEXT,
+          viewed_at TEXT,
+          reminded_at TEXT,
+          reminder_count INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS agreement_signers_agreement_idx ON agreement_signers (agreement_source_id);
+        CREATE TABLE IF NOT EXISTS agreement_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          agreement_source_id TEXT NOT NULL,
+          signer_source_id TEXT,
+          action TEXT NOT NULL,
+          actor TEXT,
+          email TEXT,
+          ip TEXT,
+          user_agent TEXT,
+          detail TEXT,
+          content_hash TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS agreement_events_agreement_idx ON agreement_events (agreement_source_id, id);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

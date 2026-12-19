@@ -327,3 +327,4 @@ FreshBooks help: [multi-currency](https://support.freshbooks.com/hc/en-us/articl
 - **Restore points** before every update, and backup files you can download and restore ([Updating](updating.md#restore-points), [Backups](deploy-cloudflare.md#backups)).
 - **Bank feeds through SimpleFIN** as well as Plaid, or from a statement file.
 - **Choose your own email provider.**
+- **Agreements clients e-sign**: standalone contracts with templates and merge fields, several signers with an optional signing order, typed or drawn signatures, your countersignature, reminders and expiry, and a signed PDF with an audit trail and a SHA-256 fingerprint of the signed text. FreshBooks only e-signs proposals ([Agreements](agreements.md)).

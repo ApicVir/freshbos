@@ -39,6 +39,7 @@ All screenshots use fictional demo data from `pnpm run seed:demo`.
 ## Features
 
 - **Invoices and estimates:** taxes, discounts, deposits, partial payments, attachments, and a client portal where clients view, accept, comment and pay
+- **Agreements** your clients e-sign, with templates, several signers, a countersignature and a signed PDF with an audit trail ([docs](docs/agreements.md))
 - **Recurring invoices** issued and emailed on schedule, with automatic card charging ([docs](docs/recurring-invoices.md))
 - **Reminders and late fees**, payment receipts and owner notifications
 - **Payments** recorded by hand or through Stripe or PayPal, with refunds, AutoPay (cards and bank accounts) and Charge card
@@ -124,7 +125,7 @@ Owners see a banner when a new release is out, and your copy gets a weekly **Upd
 - [Updating](docs/updating.md)
 - [Importing from FreshBooks](docs/importing-from-freshbooks.md) and [FreshBooks feature parity](docs/freshbooks-parity.md)
 - [Connecting AI assistants (MCP)](docs/mcp.md)
-- [Recurring invoices](docs/recurring-invoices.md) · [Recurring expenses](docs/recurring-expenses.md) · [Receipts](docs/receipts.md) · [AI categorization](docs/ai-categorization.md)
+- [Agreements](docs/agreements.md) · [Recurring invoices](docs/recurring-invoices.md) · [Recurring expenses](docs/recurring-expenses.md) · [Receipts](docs/receipts.md) · [AI categorization](docs/ai-categorization.md)
 - [API architecture](docs/api-architecture.md) and [Contributing](CONTRIBUTING.md)
 
 Built with TanStack Start, Vite, Drizzle and SQLite on Cloudflare Workers.
