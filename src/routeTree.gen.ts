@@ -131,6 +131,7 @@ import { Route as ApiDashboardWidgetsRouteImport } from "./routes/api/dashboard/
 import { Route as ApiEmailsSendRouteImport } from "./routes/api/emails/send"
 import { Route as ApiEmailsTemplatesRouteImport } from "./routes/api/emails/templates"
 import { Route as ApiEstimatesListRouteImport } from "./routes/api/estimates/list"
+import { Route as ApiEstimatesRecentRouteImport } from "./routes/api/estimates/recent"
 import { Route as ApiExpensesSourceIdRouteImport } from "./routes/api/expenses/$sourceId"
 import { Route as ApiExpensesBulkUpdateRouteImport } from "./routes/api/expenses/bulk-update"
 import { Route as ApiExpensesDraftsRouteImport } from "./routes/api/expenses/drafts"
@@ -941,6 +942,11 @@ const ApiEmailsTemplatesRoute = ApiEmailsTemplatesRouteImport.update({
 const ApiEstimatesListRoute = ApiEstimatesListRouteImport.update({
   id: "/api/estimates/list",
   path: "/api/estimates/list",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiEstimatesRecentRoute = ApiEstimatesRecentRouteImport.update({
+  id: "/api/estimates/recent",
+  path: "/api/estimates/recent",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiExpensesSourceIdRoute = ApiExpensesSourceIdRouteImport.update({
@@ -2158,6 +2164,7 @@ export interface FileRoutesByFullPath {
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/estimates/list": typeof ApiEstimatesListRoute
+  "/api/estimates/recent": typeof ApiEstimatesRecentRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
@@ -2474,6 +2481,7 @@ export interface FileRoutesByTo {
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/estimates/list": typeof ApiEstimatesListRoute
+  "/api/estimates/recent": typeof ApiEstimatesRecentRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
@@ -2791,6 +2799,7 @@ export interface FileRoutesById {
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/estimates/list": typeof ApiEstimatesListRoute
+  "/api/estimates/recent": typeof ApiEstimatesRecentRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
@@ -3109,6 +3118,7 @@ export interface FileRouteTypes {
     | "/api/emails/send"
     | "/api/emails/templates"
     | "/api/estimates/list"
+    | "/api/estimates/recent"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
     | "/api/expenses/drafts"
@@ -3425,6 +3435,7 @@ export interface FileRouteTypes {
     | "/api/emails/send"
     | "/api/emails/templates"
     | "/api/estimates/list"
+    | "/api/estimates/recent"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
     | "/api/expenses/drafts"
@@ -3741,6 +3752,7 @@ export interface FileRouteTypes {
     | "/api/emails/send"
     | "/api/emails/templates"
     | "/api/estimates/list"
+    | "/api/estimates/recent"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
     | "/api/expenses/drafts"
@@ -4048,6 +4060,7 @@ export interface RootRouteChildren {
   ApiClientsPickRoute: typeof ApiClientsPickRoute
   ApiCreditNotesListRoute: typeof ApiCreditNotesListRoute
   ApiEstimatesListRoute: typeof ApiEstimatesListRoute
+  ApiEstimatesRecentRoute: typeof ApiEstimatesRecentRoute
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
   ApiIntegrationsWebhooksRoute: typeof ApiIntegrationsWebhooksRouteWithChildren
   ApiInvoicesBulkRoute: typeof ApiInvoicesBulkRoute
@@ -4991,6 +5004,13 @@ declare module "@tanstack/react-router" {
       path: "/api/estimates/list"
       fullPath: "/api/estimates/list"
       preLoaderRoute: typeof ApiEstimatesListRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/estimates/recent": {
+      id: "/api/estimates/recent"
+      path: "/api/estimates/recent"
+      fullPath: "/api/estimates/recent"
+      preLoaderRoute: typeof ApiEstimatesRecentRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/expenses/$sourceId": {
@@ -7214,6 +7234,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiClientsPickRoute: ApiClientsPickRoute,
   ApiCreditNotesListRoute: ApiCreditNotesListRoute,
   ApiEstimatesListRoute: ApiEstimatesListRoute,
+  ApiEstimatesRecentRoute: ApiEstimatesRecentRoute,
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
   ApiIntegrationsWebhooksRoute: ApiIntegrationsWebhooksRouteWithChildren,
   ApiInvoicesBulkRoute: ApiInvoicesBulkRoute,

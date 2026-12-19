@@ -15,6 +15,7 @@ import {
   FilePlus,
   FolderOpen,
   FolderPlus,
+  History,
   Link2,
   MessageSquare,
   Printer,
@@ -53,6 +54,7 @@ import { useToast } from "../components/toast";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { DocumentComments } from "./documents/comments";
 import { ConvertToProjectModal } from "./documents/convert-to-project";
+import { CreateFromRecentModal, downloadEstimatePdf } from "./documents/recent-estimates";
 import { fetchShareLink } from "./documents/share-link";
 import { useDocumentLifecycle } from "./documents/lifecycle";
 import type { HiddenView } from "./documents/lifecycle";
@@ -196,6 +198,7 @@ export function EstimatesPage() {
   // Modals
   const [emailModalEst, setEmailModalEst] = useState<EstimateRow | null>(null);
   const [projectModalEst, setProjectModalEst] = useState<EstimateRow | null>(null);
+  const [fromRecentOpen, setFromRecentOpen] = useState(false);
 
   // The list is filtered, sorted and paged on the server (src/server/ops/domain-list-pages-documents.ts),
   // with the same rules (src/shared/estimate-list.ts): never every estimate of large books.
@@ -469,6 +472,9 @@ export function EstimatesPage() {
             >
               <FileCheck size={15} /> Proposal
             </button>
+            <button onClick={() => setFromRecentOpen(true)}>
+              <History size={15} /> Create from Recent…
+            </button>
           </Dropdown>
         </div>
       </div>
@@ -705,6 +711,11 @@ export function EstimatesPage() {
                       icon: <CheckCircle size={14} />,
                       onClick: (e) => markAsAccepted(e),
                     },
+                    {
+                      label: "Download PDF",
+                      icon: <FileDown size={14} />,
+                      onClick: (e) => downloadEstimatePdf(e),
+                    },
                   ]
             }
             resourceLabel="Estimates"
@@ -733,6 +744,12 @@ export function EstimatesPage() {
         </>
       }
 
+      {fromRecentOpen ? (
+        <CreateFromRecentModal
+          onClose={() => setFromRecentOpen(false)}
+          onPick={(e) => navigate({ to: "/estimates/new", search: { from: e.sourceId } as never })}
+        />
+      ) : null}
       {projectModalEst ? (
         <ConvertToProjectModal
           estimate={projectModalEst}
@@ -917,14 +934,7 @@ export function EstimateDetailPage() {
     }
   };
 
-  const downloadPdf = () => {
-    const a = document.createElement("a");
-    a.href = `/api/estimates/${encodeURIComponent(est.sourceId)}/pdf?download=1`;
-    a.download = `Estimate-${est.estimateNumber ?? est.sourceId}.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
+  const downloadPdf = () => downloadEstimatePdf(est);
 
   const convertToInvoice = () =>
     run(async () => {
