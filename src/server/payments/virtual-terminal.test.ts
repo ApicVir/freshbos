@@ -1,8 +1,10 @@
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
+import { deliverNotificationEmails } from "../notifications/notification-emails";
 import { isInvoicePayable } from "../ops/public-shared";
 import { createTypedResource } from "../repositories/resources";
+import { configureEmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { getSavedCard, storeSavedCard } from "./saved-cards";
@@ -12,6 +14,7 @@ let apps: Array<ReturnType<typeof createTestApp>> = [];
 afterEach(() => {
   for (const a of apps) a.close();
   apps = [];
+  configureEmailBinding(null);
   vi.unstubAllGlobals();
 });
 
@@ -489,6 +492,87 @@ describe("Charge card with the client's saved method", () => {
       card: "Bank account ending 6789 (Acme Bank)",
       message: "The account has insufficient funds.",
     });
+  });
+
+  it("emails the owner and the client once when a bank debit fails later", async () => {
+    const s = await setup();
+    const sends: Array<{ to: string; subject: string; text: string }> = [];
+    configureEmailBinding({
+      send: vi.fn(async (m) => {
+        sends.push({ to: m.to.join(","), subject: m.subject, text: String(m.text ?? "") });
+        return { messageId: `<m${sends.length}@example.com>` };
+      }),
+    });
+    writeSettingsSection(s.t.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "billing@example.com",
+    });
+    storeSavedCard(s.t.db, s.client.sourceId, bank);
+    const stripe = fakeStripe({ offSession: "processing" });
+    await s.t.request("POST", s.path, { useSavedMethod: true, requestId: "req-bank0004" });
+    const deliver = () => deliverNotificationEmails({ db: s.t.db, sqlite: s.t.sqlite });
+    await deliver();
+    expect(sends).toHaveLength(0);
+    const event = {
+      id: "evt_bankfail2",
+      type: "payment_intent.payment_failed",
+      data: {
+        object: {
+          ...stripe.intents.get("pi_vt1"),
+          status: "requires_payment_method",
+          last_payment_error: { message: "The account has insufficient funds." },
+        },
+      },
+    };
+    expect((await s.webhook(event)).status).toBe(200);
+    // Stripe sends it again, and again under a new event id: nothing more is emailed.
+    expect((await s.webhook(event)).status).toBe(200);
+    expect((await s.webhook({ ...event, id: "evt_bankfail3" })).status).toBe(200);
+    await deliver();
+    expect(sends).toHaveLength(2);
+    const number = invoiceRow(s).invoiceNumber;
+    const owner = sends.find((m) => m.to !== "ap@example.com")!;
+    expect(owner.subject).toBe(`Globex has had an unsuccessful payment on invoice ${number}`);
+    expect(owner.text).toContain("Bank account ending 6789 (Acme Bank)");
+    expect(owner.text).toContain("The account has insufficient funds.");
+    expect(owner.text).toContain("$100.00");
+    const client = sends.find((m) => m.to === "ap@example.com")!;
+    expect(client.subject).toBe("Failed Payment to Acme Inc.");
+    expect(client.text).toContain("Reason: The account has insufficient funds.");
+    expect(client.text).toContain("Bank account ending 6789");
+    expect(client.text).toContain(
+      "View and pay the invoice: https://books.example.com/view/invoice/",
+    );
+
+    const notes = (await s.t.request("GET", "/api/notifications")).json.data as Array<{
+      title: string;
+      linkUrl: string;
+    }>;
+    expect(notes).toContainEqual(
+      expect.objectContaining({
+        title: `Bank debit didn't go through for invoice ${number}`,
+        linkUrl: `/invoices/${s.inv}`,
+      }),
+    );
+  });
+
+  it("doesn't email anyone about a decline staff saw in the modal", async () => {
+    const s = await setup();
+    const send = vi.fn(async () => ({ messageId: "<m@example.com>" }));
+    configureEmailBinding({ send });
+    writeSettingsSection(s.t.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "billing@example.com",
+    });
+    storeSavedCard(s.t.db, s.client.sourceId, visa);
+    fakeStripe({ offSession: "decline" });
+    const res = await s.t.request("POST", s.path, {
+      useSavedMethod: true,
+      requestId: "req-decl0009",
+    });
+    expect(res.json.data.status).toBe("declined");
+    await deliverNotificationEmails({ db: s.t.db, sqlite: s.t.sqlite });
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("tells staff when the client's bank wants them to confirm (SCA)", async () => {

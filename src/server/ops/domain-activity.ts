@@ -384,6 +384,12 @@ export const listNotifications = defineOp({
         title = `Automatic charge didn't go through${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
         message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The saved card wasn't charged."}`;
         linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
+      } else if (ev.type === "invoice.card_charge_failed") {
+        entityType = "invoice";
+        entitySourceId = stringOrNull(p.invoiceSourceId);
+        title = `${p.method === "bank" ? "Bank debit" : "Card charge"} didn't go through${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
+        message = `${p.organization ? `${p.organization}: ` : ""}${p.card ? `${p.card}: ` : ""}${p.message ?? "The payment failed."}`;
+        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
       } else if (ev.type === "clients.card_saved" || ev.type === "clients.card_removed") {
         entityType = "client";
         entitySourceId = stringOrNull(p.clientSourceId);
