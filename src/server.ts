@@ -29,7 +29,7 @@ export default withErrorTracking(workerEnv, {
     const response = await (
       handler.fetch as (req: Request, ...args: unknown[]) => Promise<Response>
     )(request, ...rest);
-    return withErrorTrackingMeta(withDocumentHeaders(response), workerEnv);
+    return withErrorTrackingMeta(withDocumentHeaders(response, request), workerEnv);
   },
 
   /** Cloudflare Email Routing: a receipt sent to the inbox address becomes a draft expense. */
