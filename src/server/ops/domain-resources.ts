@@ -767,9 +767,17 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     assertTransactionUnlocked(db, resource, sourceId);
     const before = auditSnapshot(db, resource, sourceId);
     let newItems: string[] = [];
+    // A project moved to a client in another currency: the unbilled expenses that stayed with the
+    // old client (#660), said next to the record rather than in it (so not in its audit diff).
+    let movedNote: { expensesKeptWithPreviousClient: unknown } | null = null;
     const updated = await asClientError(() =>
       inTransaction(db, () => {
-        const row = updateTypedResource(db, resource, sourceId, body);
+        let row = updateTypedResource(db, resource, sourceId, body);
+        if (isRecord(row) && "expensesKeptWithPreviousClient" in row) {
+          const { expensesKeptWithPreviousClient, ...rest } = row as Record<string, unknown>;
+          movedNote = { expensesKeptWithPreviousClient };
+          row = rest as typeof row;
+        }
         assertTransactionUnlocked(db, resource, sourceId);
         newItems = addedItems(db, resource, sourceId, body);
         if (projectServiceList) {
@@ -817,9 +825,18 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     // Client Access turned on: "Email the client an invitation" (#554).
     if (sendClientInvite && clientAccessTurnedOn(existingRecord, updated)) {
       const clientInvite = await sendProjectInvite(ctx, updated as Record<string, unknown>);
-      return { ok: true as const, data: updated, ...(clientInvite ? { clientInvite } : {}) };
+      return {
+        ok: true as const,
+        data: updated,
+        ...(clientInvite ? { clientInvite } : {}),
+        ...(movedNote as { expensesKeptWithPreviousClient: unknown } | null),
+      };
     }
-    return { ok: true as const, data: updated };
+    return {
+      ok: true as const,
+      data: updated,
+      ...(movedNote as { expensesKeptWithPreviousClient: unknown } | null),
+    };
   }
 
   db.update(businessResources)

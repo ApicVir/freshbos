@@ -273,10 +273,11 @@ export function valueUnbilledTime(
   }
   for (const [pid, key] of flat) {
     const p = rates.project(pid);
-    const balance = p ? flatProjectBalance(p) : 0;
+    const code = currencyOf(p?.clientSourceId);
+    const balance = p ? flatProjectBalance(p, code) : 0;
     if (!(balance > 0)) continue;
     // As Generate Invoice bills it: in the currency's decimals (a KWD 1,000.125 price stays).
-    const m = toThousandths(lineAmountIn(1, balance, currencyOf(p?.clientSourceId)));
+    const m = toThousandths(lineAmountIn(1, balance, code));
     mills.set(key, (mills.get(key) ?? 0) + m);
     totalMills += m;
   }
@@ -285,24 +286,93 @@ export function valueUnbilledTime(
   return { total, byProject };
 }
 
-/**
- * What a flat-rate project still bills: its price less what its invoices already bill (0 once that
- * reaches the price). A project switched to Flat Rate after some hourly billing, or whose price was
- * raised after it was invoiced, bills the difference, so the project bills its price in all (#343).
- */
-export function flatProjectBalance(p: {
+type FlatProject = {
   fixedPriceAmount?: string | null;
   flatRate?: string | null;
   billedAmount?: string | null;
-}): number {
+  rawJson?: unknown;
+};
+
+/**
+ * What a project's invoices billed, per invoice currency (thousandths), as recomputeProjectTotals
+ * records it (`billed_by_currency` in its raw JSON). Null when it isn't recorded (an imported
+ * project, or one not recomputed since): all of `billedAmount` is then taken as the project's
+ * currency, as before.
+ */
+export function projectBilledByCurrency(p: FlatProject): Map<string, number> | null {
+  const raw =
+    p.rawJson && typeof p.rawJson === "object" ? (p.rawJson as Record<string, unknown>) : {};
+  const by = raw.billed_by_currency;
+  if (!by || typeof by !== "object" || Array.isArray(by)) return null;
+  const out = new Map<string, number>();
+  for (const [code, amount] of Object.entries(by as Record<string, unknown>)) {
+    const m = toThousandths(n(amount));
+    if (m !== 0) out.set(code.toUpperCase(), m);
+  }
+  return out;
+}
+
+export type FlatProjectBilling = {
+  /** The flat price. */
+  price: number;
+  /** What its invoices in `currency` billed: what the rest of the price is worked out from. */
+  billed: number;
+  /** What it billed in other currencies, which isn't taken off the price (#660). */
+  billedElsewhere: Array<{ currency: string; amount: number }>;
+  /** What it still bills in `currency`: the price less `billed`, never below 0. */
+  balance: number;
+};
+
+/**
+ * A flat-rate project's price and what is left of it to bill, in `currency` (its client's): the
+ * price less what its invoices in that currency already billed (0 once that reaches the price). A
+ * project switched to Flat Rate after some hourly billing, or whose price was raised after it was
+ * invoiced, bills the difference, so the project bills its price in all (#343). Billing in another
+ * currency (the project moved to a client in another currency) isn't subtracted: 200.00 USD can't
+ * be taken off a EUR price, so the full price is offered and the earlier billing is noted (#660).
+ */
+export function flatProjectBilling(p: FlatProject, currency: string): FlatProjectBilling {
   const price = toThousandths(p.fixedPriceAmount ?? p.flatRate ?? 0);
-  const billed = toThousandths(p.billedAmount ?? 0);
-  return Math.max(0, price - Math.max(0, billed)) / 1000;
+  const code = currency.toUpperCase();
+  const by = projectBilledByCurrency(p);
+  const billed = by ? (by.get(code) ?? 0) : toThousandths(p.billedAmount ?? 0);
+  const billedElsewhere = by
+    ? Array.from(by)
+        .filter(([c, m]) => c !== code && m > 0)
+        .map(([c, m]) => ({ currency: c, amount: m / 1000 }))
+        .sort((a, b) => a.currency.localeCompare(b.currency))
+    : [];
+  return {
+    price: price / 1000,
+    billed: Math.max(0, billed) / 1000,
+    billedElsewhere,
+    balance: Math.max(0, price - Math.max(0, billed)) / 1000,
+  };
+}
+
+/** What a flat-rate project still bills in `currency` (its client's): see flatProjectBilling. */
+export function flatProjectBalance(p: FlatProject, currency: string): number {
+  return flatProjectBilling(p, currency).balance;
+}
+
+/** The currency a project bills in: its client's, else the business's base currency. */
+export function projectCurrencyResolver(
+  db: DatabaseClient,
+): (p: { clientSourceId?: string | null }) => string {
+  const base = loadReportBusinessInfo(db).baseCurrency.toUpperCase();
+  const clientCurrency = new Map(
+    db
+      .select({ sourceId: clients.sourceId, currencyCode: clients.currencyCode })
+      .from(clients)
+      .all()
+      .map((c) => [c.sourceId, (c.currencyCode || "").toUpperCase()]),
+  );
+  return (p) => (p.clientSourceId && clientCurrency.get(p.clientSourceId)) || base;
 }
 
 /**
- * Flat-rate projects ready to bill that have no unbilled time: a price not yet billed in full, not
- * deleted.
+ * Flat-rate projects ready to bill that have no unbilled time: a price not yet billed in full (in
+ * the project's client's currency), not deleted.
  * The price is what the project bills, so it can be invoiced before (or without) any time logged
  * (FreshBooks: a flat-rate project bills its fixed price once). Not dated, so no date range drops it.
  */
@@ -312,6 +382,7 @@ export function flatProjectsWithoutTime(db: DatabaseClient): ProjectRow[] {
     if (te.billed || te.billable === false || te.activeTimer || !te.projectSourceId) continue;
     if (Number(te.duration ?? 0) > 0) withTime.add(te.projectSourceId);
   }
+  const currencyOf = projectCurrencyResolver(db);
   return db
     .select()
     .from(projects)
@@ -321,7 +392,7 @@ export function flatProjectsWithoutTime(db: DatabaseClient): ProjectRow[] {
         isFlatRateProject(p) &&
         p.active !== false &&
         !withTime.has(p.sourceId) &&
-        flatProjectBalance(p) > 0,
+        flatProjectBalance(p, currencyOf(p)) > 0,
     );
 }
 

@@ -81,6 +81,8 @@ import {
   overpaymentInvoiceSourceId,
 } from "../../shared/credits";
 import {
+  flatProjectBalance,
+  flatProjectsWithoutTime,
   invoicedValueByEntry,
   timeRateResolver,
   timeEntryValue,
@@ -98,7 +100,14 @@ import {
   periodMonths,
 } from "../../shared/fiscal-year";
 import type { FiscalStart, MonthBucket as SharedMonthBucket } from "../../shared/fiscal-year";
-import { currencyDecimals, formatMinor, moneyScale, storedMoney } from "../../shared/money";
+import {
+  currencyDecimals,
+  formatMinor,
+  lineAmountIn,
+  moneyScale,
+  storedMoney,
+  toThousandths,
+} from "../../shared/money";
 import { stripeConvertedFeeNote } from "../../shared/gateway-amounts";
 import { spreadDiscountMinor } from "../../shared/document-math";
 import { comparisonPeriod, mergeComparisonRows, parseCompareMode } from "./report-compare";
@@ -1080,8 +1089,8 @@ export function timeEntryCurrencyResolver(
 /**
  * Unbilled, billable time (optionally in one fiscal year), valued with the shared rate rule
  * (src/shared/time-rates.ts), exactly as generate_invoice would bill it: hourly entries at
- * hours x rate, and each flat-rate project that has unbilled time and was never billed at its
- * fixed price, once. Amounts are kept per currency (the client's), never added across currencies.
+ * hours x rate, and each flat-rate project with the rest of its price still to bill, once (with or
+ * without unbilled time). Amounts are kept per currency (the client's), never added across currencies.
  */
 export function summarizeUnbilledTime(
   db: DatabaseClient,
@@ -1155,6 +1164,21 @@ export function summarizeUnbilledTime(
       return [currencyOf(client), client ?? "", te.projectSourceId ?? ""].join(SEP);
     },
   );
+  // A flat-rate project with nothing unbilled logged still has the rest of its price to bill (all
+  // of it, or what earlier hourly billing left), as Generate Invoice and unbilled_summary offer it
+  // (#660). Not dated, so no date range drops it; a project with no client isn't invoiced.
+  for (const p of flatProjectsWithoutTime(db)) {
+    const client = p.clientSourceId ?? null;
+    if (!client || (allow && !allow(client))) continue;
+    const code = currencyOf(client);
+    const balance = flatProjectBalance(p, code);
+    if (!(balance > 0)) continue;
+    const key = [code, client, p.sourceId].join(SEP);
+    const v = byKey.get(key) ?? { seconds: 0, amount: 0, unratedSeconds: 0, entries: 0 };
+    // As Generate Invoice bills it: in the currency's decimals.
+    v.amount = (Math.round(v.amount * 1000) + toThousandths(lineAmountIn(1, balance, code))) / 1000;
+    byKey.set(key, v);
+  }
   // In thousandths, as valueUnbilledTime values it (exact for fils and whole yen, #616).
   type Sum = { seconds: number; mills: number; unratedSeconds: number; entries: number };
   const add = (into: Sum, v: UnbilledValue) => {

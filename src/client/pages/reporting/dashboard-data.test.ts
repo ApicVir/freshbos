@@ -20,13 +20,14 @@ describe("topWithOther", () => {
 });
 
 describe("revenueStreamsOf", () => {
-  it("takes percentages of the report's Total Revenue, negative clients included", () => {
-    const line = (label: string, amount: number) => ({
-      label,
-      cells: [amount],
-      kind: "line",
-      clickable: true,
-    });
+  const line = (label: string, amount: number) => ({
+    label,
+    cells: [amount],
+    kind: "line",
+    clickable: true,
+  });
+
+  it("puts a client below zero on its own row, and the percentages add up to 100", () => {
     const report = {
       currency: "CAD",
       rows: [
@@ -37,9 +38,30 @@ describe("revenueStreamsOf", () => {
     };
     const { list, total } = revenueStreamsOf(report);
     expect(total).toBe(2650);
-    expect(list).toHaveLength(6);
+    expect(list).toHaveLength(7);
     expect(list[0].pct).toBeCloseTo((700 / 2650) * 100, 6);
-    expect(list[5]).toMatchObject({ name: "Other", amount: 150, other: true });
+    expect(list[5]).toMatchObject({ name: "Other", amount: 200, other: true });
+    expect(list[6]).toMatchObject({ name: "Client minus", amount: -50 });
+    expect(list[6].pct).toBeCloseTo((-50 / 2650) * 100, 6);
     expect(list.reduce((s, r) => s + r.amount, 0)).toBe(2650);
+    expect(list.reduce((s, r) => s + r.pct, 0)).toBeCloseTo(100, 6);
+  });
+
+  // #660: 100 and 50 above zero and one client at -30 showed 83% and 42% (125%).
+  it("adds up to 100% with five clients or fewer and one below zero", () => {
+    const report = {
+      currency: "USD",
+      rows: [
+        line("Acme Inc.", 100),
+        line("Globex", 50),
+        line("Initech", -30),
+        { label: "Total Revenue (USD)", cells: [120], kind: "total" },
+      ],
+    };
+    const { list, total } = revenueStreamsOf(report);
+    expect(total).toBe(120);
+    expect(list.map((r) => r.name)).toEqual(["Acme Inc.", "Globex", "Initech"]);
+    expect(list.map((r) => Math.round(r.pct * 10) / 10)).toEqual([83.3, 41.7, -25]);
+    expect(list.reduce((s, r) => s + r.pct, 0)).toBeCloseTo(100, 6);
   });
 });

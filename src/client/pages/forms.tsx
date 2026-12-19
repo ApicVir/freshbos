@@ -4144,13 +4144,26 @@ function ProjectTeamFields({
 }
 
 /** The save toast, with whether the client was emailed an invitation (#554). */
-function projectSavedMessage(saved: string, res: unknown): [string, "success" | "error"] {
-  const invite = (res as { clientInvite?: { sent: boolean; email?: string; message?: string } })
-    ?.clientInvite;
-  if (!invite) return [saved, "success"];
+export function projectSavedMessage(saved: string, res: unknown): [string, "success" | "error"] {
+  const r = res as {
+    clientInvite?: { sent: boolean; email?: string; message?: string };
+    expensesKeptWithPreviousClient?: Array<{ amount: string; currencyCode: string }>;
+  } | null;
+  // Unbilled expenses in another currency than the new client's stay with the old client (#660).
+  const kept = r?.expensesKeptWithPreviousClient ?? [];
+  const keptNote =
+    kept.length > 0
+      ? ` ${kept.length === 1 ? "An unbilled expense" : `${kept.length} unbilled expenses`} (${kept
+          .map((e) => moneyWithCode(Number(e.amount) || 0, e.currencyCode))
+          .join(
+            ", ",
+          )}) stayed with the previous client: ${kept.length === 1 ? "it's" : "they're"} in another currency than the new client's.`
+      : "";
+  const invite = r?.clientInvite;
+  if (!invite) return [keptNote ? `${saved}.${keptNote}` : saved, "success"];
   return invite.sent
-    ? [`${saved}. Invitation emailed to ${invite.email}.`, "success"]
-    : [`${saved}, but the invitation wasn't sent: ${invite.message}`, "error"];
+    ? [`${saved}. Invitation emailed to ${invite.email}.${keptNote}`, "success"]
+    : [`${saved}, but the invitation wasn't sent: ${invite.message}${keptNote}`, "error"];
 }
 
 export function ProjectFormPage() {
@@ -4562,7 +4575,9 @@ export function ProjectEditPage() {
           {loaded.client && f.client_id !== loaded.client ? (
             <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
               The project&apos;s time that isn&apos;t on an invoice, and its unbilled expenses, move
-              to the new client. Invoices already made stay with the old client.
+              to the new client. Invoices already made stay with the old client, and so do unbilled
+              expenses in another currency than the new client&apos;s, so the old client can still
+              invoice them.
             </div>
           ) : null}
         </Field>
