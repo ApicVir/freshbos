@@ -169,7 +169,7 @@ export function lineTaxesMinor(
  */
 export const UNIT_COST_DECIMALS = 4;
 /** Precision used for quantities when computing a line amount. */
-const QTY_DECIMALS = 6;
+export const QTY_DECIMALS = 6;
 
 /**
  * Hourly billable rates (team members, projects, services and the Generate Invoice override) are

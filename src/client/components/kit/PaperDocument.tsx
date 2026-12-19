@@ -52,10 +52,25 @@ import {
   statementRowLabel,
 } from "../../../shared/client-statement";
 import type { ClientStatement } from "../../../shared/client-statement";
-import { formatMinor } from "../../../shared/money";
+import {
+  formatMinor,
+  MAX_MONEY_MINOR,
+  MAX_MONEY_TEXT,
+  QTY_DECIMALS,
+  UNIT_COST_DECIMALS,
+} from "../../../shared/money";
+import { DecimalInput } from "../decimal-input";
 import { splitInvoicePayments } from "../../../shared/overpayment";
 import "../../pages/documents/documents.css";
 import { RichTextEditor, RichTextView } from "./RichText";
+
+/**
+ * The big Amount Due figure shrinks to fit its box (#269): styles.css sizes it from the box's width
+ * and the number of characters, up to its usual 36px.
+ */
+function amountFit(text: string): React.CSSProperties {
+  return { "--amount-chars": Math.max(8, text.length) } as React.CSSProperties;
+}
 
 export type PaperDocumentType = "invoice" | "estimate" | "proposal" | "credit_note" | "statement";
 
@@ -650,7 +665,12 @@ export function PaperDocumentSheet({
 
           <div className="ui-paper-amount-due-box">
             <div className="ui-paper-label">{labels.amountHeaderLabel}</div>
-            <div className="ui-paper-amount-due-value">{fmtMoney(amountDue, currency)}</div>
+            <div
+              className="ui-paper-amount-due-value"
+              style={amountFit(fmtMoney(amountDue, currency))}
+            >
+              {fmtMoney(amountDue, currency)}
+            </div>
           </div>
         </div>
 
@@ -1324,6 +1344,21 @@ export function PaperDocumentEditor({
   const scheduleError =
     docType === "invoice" && schedule ? validatePaymentSchedule(schedule, scheduleBaseMinor) : null;
   const scheduleAmounts = schedule ? installmentAmountsMinor(schedule, scheduleBaseMinor) : [];
+  // What the server refuses (#269), said here before saving: an invoice due before it's issued, and
+  // a total below zero (it would be stored as 0.00) or above 999,999,999.99.
+  const dueProblem =
+    docType === "invoice" && !recurringTemplate && issueDate && dueDate && dueDate < issueDate
+      ? "The due date can't be before the date of issue"
+      : null;
+  const signedTotal = Math.round((subtotal - discountAmount + taxTotal) * 100) / 100;
+  const totalProblem =
+    signedTotal < 0
+      ? `The total can't be less than zero (the lines come to ${formatMoney(signedTotal, currencyCode)}). To give a client money back, add a credit instead.`
+      : Math.max(Math.abs(subtotal), Math.abs(signedTotal)) * 100 > MAX_MONEY_MINOR ||
+          totals.lineTotals.some((t) => Math.abs(t) * 100 > MAX_MONEY_MINOR)
+        ? `This total is too large: amounts can be at most ${MAX_MONEY_TEXT}`
+        : null;
+  const saveProblem = scheduleError ?? dueProblem ?? totalProblem;
   const lastInstallmentDate = schedule?.installments.at(-1)?.dueDate ?? "";
   function updateInstallment(index: number, patch: Partial<{ dueDate: string; value: string }>) {
     setSchedule((prev) =>
@@ -1500,8 +1535,8 @@ export function PaperDocumentEditor({
           <button
             type="button"
             className="btn btn-secondary"
-            disabled={saving || submittingNow || loading || Boolean(scheduleError)}
-            title={loading ? "Loading clients, items and taxes…" : (scheduleError ?? undefined)}
+            disabled={saving || submittingNow || loading || Boolean(saveProblem)}
+            title={loading ? "Loading clients, items and taxes…" : (saveProblem ?? undefined)}
             onClick={() => void submitOnce(() => onSaveDraft(buildPayload()))}
           >
             {saving || submittingNow ? "Saving..." : (saveLabel ?? "Save")}
@@ -1510,8 +1545,8 @@ export function PaperDocumentEditor({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={saving || submittingNow || loading || Boolean(scheduleError)}
-              title={loading ? "Loading clients, items and taxes…" : (scheduleError ?? undefined)}
+              disabled={saving || submittingNow || loading || Boolean(saveProblem)}
+              title={loading ? "Loading clients, items and taxes…" : (saveProblem ?? undefined)}
               onClick={() => void submitOnce(() => onSend(buildPayload()))}
             >
               Send To...
@@ -1823,8 +1858,15 @@ export function PaperDocumentEditor({
                     boxSizing: "border-box",
                   }}
                   value={dueDate}
+                  min={docType === "invoice" && !recurringTemplate ? issueDate : undefined}
+                  aria-invalid={dueProblem ? true : undefined}
                   onChange={(e) => setDueDate(e.target.value)}
                 />
+                {dueProblem ? (
+                  <div role="alert" style={{ color: "#b91c1c", fontSize: 12, marginTop: 4 }}>
+                    {dueProblem}
+                  </div>
+                ) : null}
               </div>
             </div>
 
@@ -1872,7 +1914,10 @@ export function PaperDocumentEditor({
             {/* Big Amount Due */}
             <div className="ui-paper-amount-due-box" style={{ minWidth: 0, textAlign: "right" }}>
               <div className="ui-paper-label">{labels.amountHeaderLabel}</div>
-              <div className="ui-paper-amount-due-value">
+              <div
+                className="ui-paper-amount-due-value"
+                style={amountFit(formatMoney(amountDue, currencyCode))}
+              >
                 {formatMoney(amountDue, currencyCode)}
               </div>
             </div>
@@ -2118,9 +2163,9 @@ export function PaperDocumentEditor({
                       boxSizing: "border-box",
                     }}
                   >
-                    <input
-                      type="number"
-                      step="any"
+                    <DecimalInput
+                      allowNegative
+                      maxDecimals={UNIT_COST_DECIMALS}
                       aria-label="Rate"
                       className="input"
                       style={{
@@ -2132,7 +2177,7 @@ export function PaperDocumentEditor({
                         boxSizing: "border-box",
                       }}
                       value={line.rate}
-                      onChange={(e) => updateLine(idx, { rate: Number(e.target.value) })}
+                      onValueChange={(rate) => updateLine(idx, { rate })}
                     />
                   </div>
                   <div
@@ -2143,9 +2188,8 @@ export function PaperDocumentEditor({
                       boxSizing: "border-box",
                     }}
                   >
-                    <input
-                      type="number"
-                      step="any"
+                    <DecimalInput
+                      maxDecimals={QTY_DECIMALS}
                       aria-label="Qty"
                       className="input"
                       style={{
@@ -2157,7 +2201,7 @@ export function PaperDocumentEditor({
                         boxSizing: "border-box",
                       }}
                       value={line.qty}
-                      onChange={(e) => updateLine(idx, { qty: Number(e.target.value) })}
+                      onValueChange={(qty) => updateLine(idx, { qty })}
                     />
                     {(() => {
                       const short = stockShortfall(line);
@@ -2193,53 +2237,67 @@ export function PaperDocumentEditor({
                       const choices = other
                         ? availableTaxes.filter((t) => t.name.trim().toLowerCase() !== other)
                         : availableTaxes;
+                      // A long tax name is cut short, never its rate (#269): the select's own
+                      // text is hidden and this label shows the name (with an ellipsis) and rate.
                       return (
-                        <select
+                        <div
                           key={slot}
-                          className="select"
-                          aria-label={slot === 1 ? "Tax" : "Second tax"}
-                          style={{
-                            fontSize: 12,
-                            padding: "4px 6px",
-                            minWidth: 0,
-                            width: "100%",
-                            maxWidth: "100%",
-                            boxSizing: "border-box",
-                            marginTop: slot === 2 ? 4 : 0,
-                          }}
-                          value={name ? `${name}:${pct ?? 0}` : ""}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            const idxColon = val.lastIndexOf(":");
-                            const tName = val ? val.slice(0, idxColon) : undefined;
-                            const tPct = val ? Number(val.slice(idxColon + 1)) : undefined;
-                            updateLine(
-                              idx,
-                              slot === 1
-                                ? { taxName1: tName, taxPercent1: tPct }
-                                : { taxName2: tName, taxPercent2: tPct },
-                            );
-                          }}
+                          className="ui-paper-tax-select"
+                          style={{ marginTop: slot === 2 ? 4 : 0 }}
                         >
-                          <option value="">
-                            {slot === 1
-                              ? availableTaxes.length
-                                ? "No Tax"
-                                : "No taxes set up"
-                              : "No 2nd Tax"}
-                          </option>
-                          {name &&
-                          !availableTaxes.some((t) => t.name === name && t.percent === pct) ? (
-                            <option value={`${name}:${pct ?? 0}`}>
-                              {name} ({pct ?? 0}%)
+                          <select
+                            className="select"
+                            aria-label={slot === 1 ? "Tax" : "Second tax"}
+                            title={name ? `${name} (${pct ?? 0}%)` : undefined}
+                            data-labelled={name ? "" : undefined}
+                            style={{
+                              fontSize: 12,
+                              padding: "4px 6px",
+                              minWidth: 0,
+                              width: "100%",
+                              maxWidth: "100%",
+                              boxSizing: "border-box",
+                            }}
+                            value={name ? `${name}:${pct ?? 0}` : ""}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const idxColon = val.lastIndexOf(":");
+                              const tName = val ? val.slice(0, idxColon) : undefined;
+                              const tPct = val ? Number(val.slice(idxColon + 1)) : undefined;
+                              updateLine(
+                                idx,
+                                slot === 1
+                                  ? { taxName1: tName, taxPercent1: tPct }
+                                  : { taxName2: tName, taxPercent2: tPct },
+                              );
+                            }}
+                          >
+                            <option value="">
+                              {slot === 1
+                                ? availableTaxes.length
+                                  ? "No Tax"
+                                  : "No taxes set up"
+                                : "No 2nd Tax"}
                             </option>
+                            {name &&
+                            !availableTaxes.some((t) => t.name === name && t.percent === pct) ? (
+                              <option value={`${name}:${pct ?? 0}`}>
+                                {name} ({pct ?? 0}%)
+                              </option>
+                            ) : null}
+                            {choices.map((t) => (
+                              <option key={t.id} value={`${t.name}:${t.percent}`}>
+                                {t.name} ({t.percent}%)
+                              </option>
+                            ))}
+                          </select>
+                          {name ? (
+                            <span className="ui-paper-tax-label" aria-hidden="true">
+                              <span className="ui-paper-tax-name">{name}</span>
+                              <span>({pct ?? 0}%)</span>
+                            </span>
                           ) : null}
-                          {choices.map((t) => (
-                            <option key={t.id} value={`${t.name}:${t.percent}`}>
-                              {t.name} ({t.percent}%)
-                            </option>
-                          ))}
-                        </select>
+                        </div>
                       );
                     })}
                   </div>
@@ -2348,26 +2406,22 @@ export function PaperDocumentEditor({
                         <option value="amount">{currencyCode}</option>
                       </select>
                       {discountMode === "percent" ? (
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
+                        <DecimalInput
+                          maxDecimals={4}
+                          maxIntegerDigits={3}
                           className="input"
                           aria-label="Discount percent"
                           style={{ width: 64, height: 26, padding: "2px 6px", fontSize: 12 }}
                           value={discountPercentInput}
-                          onChange={(e) => setDiscountPercent(Number(e.target.value))}
+                          onValueChange={(v) => setDiscountPercent(Math.min(100, v))}
                         />
                       ) : (
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
+                        <DecimalInput
                           className="input"
                           aria-label="Discount amount"
                           style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
                           value={discountFlat}
-                          onChange={(e) => setDiscountFlat(Number(e.target.value))}
+                          onValueChange={setDiscountFlat}
                         />
                       )}
                     </span>
@@ -2413,8 +2467,19 @@ export function PaperDocumentEditor({
                 >
                   Total
                 </span>
-                <span className="ui-paper-totals-val">{formatMoney(total, currencyCode)}</span>
+                {/* What the lines add up to, even below zero: the save is refused, not clamped. */}
+                <span
+                  className="ui-paper-totals-val"
+                  style={signedTotal < 0 ? { color: "#b91c1c" } : undefined}
+                >
+                  {formatMoney(signedTotal < 0 ? signedTotal : total, currencyCode)}
+                </span>
               </div>
+              {totalProblem ? (
+                <div role="alert" style={{ color: "#b91c1c", fontSize: 12, margin: "4px 0 8px" }}>
+                  {totalProblem}
+                </div>
+              ) : null}
 
               <div className="ui-paper-totals-row">
                 <span className="ui-paper-totals-label">Amount Paid</span>
@@ -2472,26 +2537,22 @@ export function PaperDocumentEditor({
                           <option value="amount">{currencyCode}</option>
                         </select>
                         {depositMode === "percent" ? (
-                          <input
-                            type="number"
-                            min="0"
-                            max="100"
+                          <DecimalInput
+                            maxDecimals={4}
+                            maxIntegerDigits={3}
                             className="input"
                             aria-label="Deposit percent"
                             style={{ width: 64, height: 26, padding: "2px 6px", fontSize: 12 }}
                             value={depositPercent}
-                            onChange={(e) => setDepositPercent(Number(e.target.value))}
+                            onValueChange={(v) => setDepositPercent(Math.min(100, v))}
                           />
                         ) : (
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
+                          <DecimalInput
                             className="input"
                             aria-label="Deposit amount"
                             style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
                             value={depositFlat}
-                            onChange={(e) => setDepositFlat(Number(e.target.value))}
+                            onValueChange={setDepositFlat}
                           />
                         )}
                       </span>
@@ -2620,15 +2681,13 @@ export function PaperDocumentEditor({
                         />
                       </td>
                       <td>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
+                        <DecimalInput
+                          maxIntegerDigits={schedule.mode === "percent" ? 3 : 9}
                           className="input"
                           aria-label={`Installment ${i + 1} ${schedule.mode === "percent" ? "percent" : "amount"}`}
                           style={{ width: 96, height: 28, fontSize: 12 }}
                           value={inst.value}
-                          onChange={(e) => updateInstallment(i, { value: e.target.value })}
+                          onValueChange={(_, value) => updateInstallment(i, { value })}
                         />
                       </td>
                       <td style={{ textAlign: "right" }}>
