@@ -21,6 +21,7 @@
  *   back from is captured when the invoice is next opened, or by the Durable Object alarm, so a
  *   webhook that isn't subscribed (or never arrives) can't leave money approved and not taken.
  */
+import { settleTypedCharge } from "../payments/virtual-terminal";
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -217,7 +218,35 @@ async function closeStripeCheckout(ctx: OpContext, inv: InvoiceRow): Promise<voi
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
   const sessionId = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
   const stripe = getStripeConfig(ctx);
-  if (!sessionId || !stripe) return;
+  if (!stripe) return;
+  // A Charge Card PaymentIntent staff left open for a typed card: canceled, so it can't be paid too
+  // (#558). One that went through first is recorded now.
+  let typed: Awaited<ReturnType<typeof settleTypedCharge>>;
+  try {
+    typed = await settleTypedCharge(
+      { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent, stripe },
+      inv.sourceId,
+    );
+  } catch {
+    throw new OpError(502, "Online payment is unavailable right now. Please try again shortly.", {
+      code: "payment_unavailable",
+    });
+  }
+  if (typed === "recorded")
+    throw new OpError(
+      409,
+      "A payment was just recorded. Refresh the page to see what's still due.",
+      {
+        code: "payment_recorded",
+      },
+    );
+  if (typed === "clearing")
+    throw new OpError(
+      409,
+      "A payment for this invoice is already in progress. Refresh the page later to see it.",
+      { code: "payment_in_progress" },
+    );
+  if (!sessionId) return;
   try {
     // One paid while its webhook was missed is recorded now (checkout-reconcile.ts).
     const settled = await settlePriorCheckout(ctx, stripe, sessionId);

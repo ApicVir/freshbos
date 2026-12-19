@@ -5,6 +5,8 @@
  * token, and every op is rate limited per client IP. Share-link ops need a session (and pass the
  * same RBAC check as the rest of the API).
  */
+import { oneAtATime } from "../payments/charge-lock";
+import { settleTypedCharge } from "../payments/virtual-terminal";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -677,17 +679,11 @@ export function invoicePaymentOptions(ctx: Pick<OpContext, "db">) {
   };
 }
 
-/** Runs one Pay click at a time per invoice, so a double click or a second tab sees the Checkout the first one made. */
-const checkoutQueue = new Map<string, Promise<unknown>>();
-export function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const next = (checkoutQueue.get(key) ?? Promise.resolve()).then(fn, fn);
-  const done = next.catch(() => undefined);
-  checkoutQueue.set(key, done);
-  void done.then(() => {
-    if (checkoutQueue.get(key) === done) checkoutQueue.delete(key);
-  });
-  return next;
-}
+/**
+ * Runs one Pay click at a time per invoice, so a double click or a second tab sees the Checkout the
+ * first one made; staff's Charge Card and AutoPay wait in the same queue (../payments/charge-lock.ts).
+ */
+export { oneAtATime };
 
 /** POST /api/public/invoices/:token/checkout (and /pay): starts a Stripe Checkout session, or reuses the open one. */
 export const invoiceCheckout = defineOp({
@@ -800,6 +796,26 @@ async function startInvoiceCheckout(
   // A Checkout made before auto-bill was turned on (or off) doesn't match: make a new one.
   const priorSavesCard = isRecord(raw.stripe_checkout) && raw.stripe_checkout.save_card === true;
   try {
+    // A Charge Card PaymentIntent staff left open for a typed card is canceled first, so it can't be
+    // paid as well as this Checkout (#558). Staff's card that went through first is recorded now.
+    const typed = await settleTypedCharge(
+      { db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent, stripe },
+      inv.sourceId,
+    );
+    if (typed === "clearing")
+      throw new OpError(
+        409,
+        "A payment for this invoice is already in progress. Refresh the page later to see it.",
+        { code: "payment_in_progress" },
+      );
+    if (typed === "recorded") {
+      const now = findInvoiceByToken(ctx, input.token);
+      if (!now || !isInvoicePayable(now))
+        throw new OpError(409, "This invoice has been paid. Refresh the page to see it.", {
+          code: "already_paid",
+        });
+      return await startInvoiceCheckout(ctx, input, stripe);
+    }
     // A Checkout made earlier for this invoice: reuse it if it can still be paid, or expire it before
     // making another. One paid while its webhook was missed is recorded now (checkout-reconcile.ts).
     if (prior) {

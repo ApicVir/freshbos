@@ -25,14 +25,21 @@ import { isRecord, stringOrNull } from "../app-helpers";
 import {
   cardChargeStateOf,
   cardLabel,
+  claimSavedCharge,
   getSavedCard,
   isSavedCardExpired,
   savedCardDto,
   savedChargePending,
-  setCardChargeState,
+  updateOwnCardCharge,
 } from "../payments/saved-cards";
 import type { SavedCardRow } from "../payments/saved-cards";
-import { recordVirtualTerminalPayment, VIRTUAL_TERMINAL_KIND } from "../payments/virtual-terminal";
+import { oneAtATime } from "../payments/charge-lock";
+import {
+  recordVirtualTerminalPayment,
+  setTypedCharge,
+  settleTypedCharge,
+  VIRTUAL_TERMINAL_KIND,
+} from "../payments/virtual-terminal";
 import { settlePriorCheckout } from "../payments/checkout-reconcile";
 import {
   chargeSavedCard,
@@ -147,101 +154,103 @@ export const create = defineOp({
   input: ChargeInput,
   run: async (ctx, input) => {
     requireAdmin(ctx);
-    const { sourceId, amount, saveCard, requestId } = input;
-    const inv = loadInvoice(ctx, sourceId);
-    const stripe = getStripeCheckoutConfig(ctx);
-    // The Stripe account can't charge the invoice's currency (#461): say so before asking Stripe.
-    const currencyProblem = stripeCurrencyProblem(
-      ctx.db,
-      stripe,
-      inv.currencyCode || settingsOf(ctx).business?.currency || "USD",
-    );
-    if (currencyProblem) throw new OpError(409, currencyProblem, { code: "currency_unsupported" });
-    if (input.useSavedMethod) {
-      if (!stripe) throw new OpError(409, "Charging a card needs Stripe in Settings → Payments.");
-      await closeClientCheckout(ctx, stripe, inv);
-      return chargeSavedMethod(ctx, stripe, inv, amount, requestId, staffActor(sessionOf(ctx)));
-    }
-    const key = getStripePublishableKey(ctx);
-    if (!stripe || !key)
-      throw new OpError(
-        409,
-        "Charging a card needs Stripe and its publishable key in Settings → Payments.",
-      );
-    if (savedChargePending(inv))
-      throw new OpError(
-        409,
-        "The client's saved payment method is being charged for this invoice.",
-      );
-    await closeClientCheckout(ctx, stripe, inv);
-    const save = Boolean(saveCard && inv.clientSourceId);
-    const currency = (
-      inv.currencyCode ||
-      settingsOf(ctx).business?.currency ||
-      "USD"
-    ).toUpperCase();
-    const { amountMinor, chargeText } = chargeAmountMinor(inv, amount, currency);
-    const auth = sessionOf(ctx);
-    let customerId: string | null = null;
-    try {
-      if (save && inv.clientSourceId) {
-        customerId = getSavedCard(ctx.db, inv.clientSourceId)?.customerId ?? null;
-        if (!customerId) {
-          const client = ctx.db
-            .select()
-            .from(clients)
-            .where(eq(clients.sourceId, inv.clientSourceId))
-            .get();
-          customerId = await createStripeCustomer(stripe, {
-            name:
-              client?.organization ||
-              [client?.firstName, client?.lastName].filter(Boolean).join(" ") ||
-              null,
-            email: client?.email || null,
-            idempotencyKey: `freshbos-customer-${inv.clientSourceId}`,
-            metadata: { freshbos_client_source_id: inv.clientSourceId },
-          });
-        }
-      }
-      const intent = await createCardPaymentIntent(stripe, {
-        amount: chargeText,
-        currency,
-        customerId,
-        saveCard: save,
-        description: `Invoice ${inv.invoiceNumber ?? inv.sourceId}`,
-        idempotencyKey: `freshbos-vt-${inv.sourceId}-${requestId}-${amountMinor}-${save ? 1 : 0}`,
-        metadata: {
-          freshbos_kind: VIRTUAL_TERMINAL_KIND,
-          invoice_source_id: inv.sourceId,
-          charged_by: chargedBy(auth),
-          ...(save ? { save_card: "1" } : {}),
-        },
-      });
-      ctx.services.recordEvent("invoice.card_charge_started", "domain-api", {
-        userSourceId: auth.userSourceId,
-        invoiceSourceId: inv.sourceId,
-        amount: chargeText,
-        currencyCode: currency,
-        saveCard: save,
-      });
-      return {
-        ok: true as const,
-        data: {
-          paymentIntentId: intent.id,
-          clientSecret: intent.clientSecret,
-          publishableKey: key,
-          amount: chargeText,
-          currencyCode: currency,
-        },
-      };
-    } catch (err) {
-      throw new OpError(
-        502,
-        err instanceof Error ? err.message : "Stripe couldn't start the charge",
-      );
-    }
+    loadInvoice(ctx, input.sourceId);
+    // One charge at a time per invoice, with Checkout, the portal and AutoPay (#558).
+    return oneAtATime(input.sourceId, () => createCharge(ctx, input));
   },
 });
+
+async function createCharge(ctx: OpContext, input: z.infer<typeof ChargeInput>) {
+  const { sourceId, amount, saveCard, requestId } = input;
+  // Read inside the hold: a charge or payment queued before this one may have changed it.
+  const inv = loadInvoice(ctx, sourceId);
+  const stripe = getStripeCheckoutConfig(ctx);
+  // The Stripe account can't charge the invoice's currency (#461): say so before asking Stripe.
+  const currencyProblem = stripeCurrencyProblem(
+    ctx.db,
+    stripe,
+    inv.currencyCode || settingsOf(ctx).business?.currency || "USD",
+  );
+  if (currencyProblem) throw new OpError(409, currencyProblem, { code: "currency_unsupported" });
+  if (input.useSavedMethod) {
+    if (!stripe) throw new OpError(409, "Charging a card needs Stripe in Settings → Payments.");
+    return chargeSavedMethod(ctx, stripe, inv, amount, requestId, staffActor(sessionOf(ctx)));
+  }
+  const key = getStripePublishableKey(ctx);
+  if (!stripe || !key)
+    throw new OpError(
+      409,
+      "Charging a card needs Stripe and its publishable key in Settings → Payments.",
+    );
+  if (savedChargePending(inv))
+    throw new OpError(409, "The client's saved payment method is being charged for this invoice.");
+  const save = Boolean(saveCard && inv.clientSourceId);
+  const currency = (inv.currencyCode || settingsOf(ctx).business?.currency || "USD").toUpperCase();
+  const { amountMinor, chargeText } = chargeAmountMinor(inv, amount, currency);
+  const idempotencyKey = `freshbos-vt-${inv.sourceId}-${requestId}-${amountMinor}-${save ? 1 : 0}`;
+  // Nothing else may be paid alongside it: the client's open Checkout is closed, and a typed-card
+  // PaymentIntent from another Charge Card form (another tab, another amount) is canceled.
+  await closeOtherPayments(ctx, stripe, inv, { keepTypedKey: idempotencyKey });
+  const auth = sessionOf(ctx);
+  let customerId: string | null = null;
+  try {
+    if (save && inv.clientSourceId) {
+      customerId = getSavedCard(ctx.db, inv.clientSourceId)?.customerId ?? null;
+      if (!customerId) {
+        const client = ctx.db
+          .select()
+          .from(clients)
+          .where(eq(clients.sourceId, inv.clientSourceId))
+          .get();
+        customerId = await createStripeCustomer(stripe, {
+          name:
+            client?.organization ||
+            [client?.firstName, client?.lastName].filter(Boolean).join(" ") ||
+            null,
+          email: client?.email || null,
+          idempotencyKey: `freshbos-customer-${inv.clientSourceId}`,
+          metadata: { freshbos_client_source_id: inv.clientSourceId },
+        });
+      }
+    }
+    const intent = await createCardPaymentIntent(stripe, {
+      amount: chargeText,
+      currency,
+      customerId,
+      saveCard: save,
+      description: `Invoice ${inv.invoiceNumber ?? inv.sourceId}`,
+      idempotencyKey,
+      metadata: {
+        freshbos_kind: VIRTUAL_TERMINAL_KIND,
+        invoice_source_id: inv.sourceId,
+        charged_by: chargedBy(auth),
+        ...(save ? { save_card: "1" } : {}),
+      },
+    });
+    // Open until staff confirm it in the browser: whatever else charges the invoice cancels it first
+    // (#558). Set with no await since the checks above, while the invoice is held.
+    setTypedCharge(ctx.db, inv.sourceId, { paymentIntentId: intent.id, key: idempotencyKey });
+    ctx.services.recordEvent("invoice.card_charge_started", "domain-api", {
+      userSourceId: auth.userSourceId,
+      invoiceSourceId: inv.sourceId,
+      amount: chargeText,
+      currencyCode: currency,
+      saveCard: save,
+    });
+    return {
+      ok: true as const,
+      data: {
+        paymentIntentId: intent.id,
+        clientSecret: intent.clientSecret,
+        publishableKey: key,
+        amount: chargeText,
+        currencyCode: currency,
+      },
+    };
+  } catch (err) {
+    throw new OpError(502, err instanceof Error ? err.message : "Stripe couldn't start the charge");
+  }
+}
 
 type InvoiceRow = typeof invoices.$inferSelect;
 type ChargeAuth = ReturnType<typeof sessionOf>;
@@ -316,6 +325,46 @@ export async function closeClientCheckout(ctx: OpContext, stripe: StripeConfig, 
   }
 }
 
+/**
+ * Everything else that could still take money for the invoice is closed before a charge: the client's
+ * open Checkout (closeClientCheckout) and a Charge Card PaymentIntent left open for a typed card
+ * (canceled in Stripe, #558). One that already went through is recorded and the charge is refused
+ * (409, code paid_online); one still going through refuses it too. Call it while holding the invoice.
+ */
+export async function closeOtherPayments(
+  ctx: OpContext,
+  stripe: StripeConfig,
+  inv: InvoiceRow,
+  opts: { keepTypedKey?: string } = {},
+) {
+  await closeClientCheckout(ctx, stripe, inv);
+  let typed: Awaited<ReturnType<typeof settleTypedCharge>>;
+  try {
+    typed = await settleTypedCharge(
+      { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent, stripe },
+      inv.sourceId,
+      { keepKey: opts.keepTypedKey },
+    );
+  } catch {
+    throw new OpError(
+      502,
+      "Stripe couldn't be reached to cancel the card charge started for this invoice. Try again.",
+    );
+  }
+  if (typed === "recorded")
+    throw new OpError(
+      409,
+      "A card charge for this invoice just went through. Reload the invoice.",
+      {
+        code: "paid_online",
+      },
+    );
+  if (typed === "clearing")
+    throw new OpError(409, "A card charge for this invoice is going through. Try again shortly.", {
+      code: "payment_in_progress",
+    });
+}
+
 function chargedBy(auth: ChargeAuth): string {
   return (auth.member.fullName || auth.member.email || "staff").slice(0, 100);
 }
@@ -367,11 +416,16 @@ export type SavedChargeResult =
 export async function chargeSavedMethod(
   ctx: OpContext,
   stripe: StripeConfig,
-  inv: InvoiceRow,
+  invoice: InvoiceRow,
   amount: string | number | null | undefined,
   requestId: string,
   actor: SavedChargeActor,
+  /** Closes whatever else could be paid for the invoice (default: closeOtherPayments). */
+  closeOthers: (inv: InvoiceRow) => Promise<void> = (inv) => closeOtherPayments(ctx, stripe, inv),
 ): Promise<{ ok: true; data: SavedChargeResult & { card: string; amount: string } }> {
+  // Read fresh: the caller's row may be from before an await.
+  const inv =
+    ctx.db.select().from(invoices).where(eq(invoices.sourceId, invoice.sourceId)).get() ?? invoice;
   const found = getSavedCard(ctx.db, inv.clientSourceId);
   if (!found)
     throw new OpError(
@@ -386,12 +440,13 @@ export async function chargeSavedMethod(
     );
   const prior = cardChargeStateOf(inv);
   const sameRequest = prior?.status === "pending" && prior.requestId === requestId;
-  // A charge waiting on Stripe's answer (a double click): one request at a time per invoice.
-  if (inFlight.has(inv.sourceId) || (savedChargePending(inv) && !sameRequest))
-    throw new OpError(
+  const busy = () =>
+    new OpError(
       409,
       "The client's saved payment method is already being charged for this invoice.",
     );
+  // A charge waiting on Stripe's answer (a double click): one request at a time per invoice.
+  if (inFlight.has(inv.sourceId) || (savedChargePending(inv) && !sameRequest)) throw busy();
   const currency = (inv.currencyCode || settingsOf(ctx).business?.currency || "USD").toUpperCase();
   // What Stripe charges (KWD 24.696 → 24.700): what staff see and what the debit's state says.
   const { amountMinor, chargeText: amountText } = chargeAmountMinor(inv, amount, currency);
@@ -405,8 +460,18 @@ export async function chargeSavedMethod(
     amount: amountText,
     paymentIntentId: prior && sameRequest ? prior.paymentIntentId : null,
   };
+  // Claimed before any await (#597, #619): from here nothing else can start a charge on the invoice,
+  // and Stripe's webhook, which can arrive before its answer, finds it pending.
+  if (claimSavedCharge(ctx.db, [{ invoiceSourceId: inv.sourceId, state }])) throw busy();
   inFlight.add(inv.sourceId);
   try {
+    try {
+      await closeOthers(inv);
+    } catch (err) {
+      // Nothing was charged: the claim is let go.
+      updateOwnCardCharge(ctx.db, inv.sourceId, requestId, null);
+      throw err;
+    }
     return await runSavedCharge();
   } finally {
     inFlight.delete(inv.sourceId);
@@ -416,7 +481,6 @@ export async function chargeSavedMethod(
     ok: true;
     data: SavedChargeResult & { card: string; amount: string };
   }> {
-    setCardChargeState(ctx.db, inv.sourceId, state);
     ctx.services.recordEvent("invoice.card_charge_started", actor.source, {
       ...actor.fields,
       invoiceSourceId: inv.sourceId,
@@ -440,6 +504,8 @@ export async function chargeSavedMethod(
           charged_by: actor.chargedBy,
           saved_method: "1",
           payment_method_type: card.methodType ?? "card",
+          // Lets Stripe's webhook, when it comes before this answer, clear this charge's state.
+          request_id: requestId,
         },
       });
     // A lost answer isn't a decline: asking again with the same key returns the first charge.
@@ -459,8 +525,7 @@ export async function chargeSavedMethod(
     const data = { card: label, amount: amountText };
     if (result.outcome === "started") {
       if (result.status === "processing") {
-        setCardChargeState(ctx.db, inv.sourceId, {
-          ...state,
+        updateOwnCardCharge(ctx.db, inv.sourceId, requestId, {
           paymentIntentId: result.paymentIntentId,
         });
         return {
@@ -468,8 +533,8 @@ export async function chargeSavedMethod(
           data: { ...data, status: "processing", paymentIntentId: result.paymentIntentId },
         };
       }
-      setCardChargeState(ctx.db, inv.sourceId, {
-        ...state,
+      // Only this charge's own state: one Stripe's webhook already recorded (and cleared) stays cleared.
+      updateOwnCardCharge(ctx.db, inv.sourceId, requestId, {
         paymentIntentId: result.paymentIntentId,
       });
       // Succeeded: record it now from Stripe's copy (the webhook records it if this read fails).
@@ -492,7 +557,7 @@ export async function chargeSavedMethod(
       };
     }
     // Nothing was charged: the invoice can be paid again.
-    setCardChargeState(ctx.db, inv.sourceId, null);
+    updateOwnCardCharge(ctx.db, inv.sourceId, requestId, null);
     const sca = result.code === "authentication_required";
     const message = sca ? actor.scaMessage : result.message.replace(/^Stripe: /, "").slice(0, 300);
     ctx.services.recordEvent("invoice.card_charge_failed", actor.source, {

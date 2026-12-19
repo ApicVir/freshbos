@@ -17,7 +17,7 @@ import { inTransaction } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
 import { fromStripeAmount } from "../stripe";
 import { portalAllocations, recordPortalInvoicesPayment } from "../ops/client-portal-pay";
-import { cardChargeStateOf, setCardChargeState } from "./saved-cards";
+import { cardChargeStateOf, clearCardChargeFor, setCardChargeState } from "./saved-cards";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 type Deps = { db: DatabaseClient; sqlite: SqliteDatabase; recordEvent: RecordEvent };
@@ -49,9 +49,19 @@ export function recordPortalSavedPayment(
   const currency = String(intent.currency ?? "").toUpperCase();
   const allocations = portalAllocations(meta, currency);
   if (!allocations) return false;
+  const requestId = meta.request_id ? String(meta.request_id) : null;
+  // Paid: the invoices are done with this charge's pending state (another charge's is left alone).
+  // Also when it was recorded before (a replayed request, a repeated webhook), so a replay doesn't
+  // leave them stuck pending (#597, #619).
+  const done = () => {
+    for (const a of allocations)
+      clearCardChargeFor(deps.db, a.invoiceSourceId, paymentIntentId, requestId);
+  };
   return inTransaction(deps.db, () => {
-    if (!recordStripeEventOnce(deps.sqlite, `pi:${paymentIntentId}`, "payment_intent.succeeded"))
+    if (!recordStripeEventOnce(deps.sqlite, `pi:${paymentIntentId}`, "payment_intent.succeeded")) {
+      done();
       return false;
+    }
     const amountMinor = currencyMinor(
       fromStripeAmount(Number(intent.amount_received ?? intent.amount ?? 0), currency),
       currency,
@@ -67,10 +77,7 @@ export function recordPortalSavedPayment(
         savedCard: null,
       },
     );
-    // Paid: the invoices are done with the pending state.
-    for (const a of allocations)
-      if (cardChargeStateOf({ rawJson: rawOf(deps.db, a.invoiceSourceId) }))
-        setCardChargeState(deps.db, a.invoiceSourceId, null);
+    done();
     deps.recordEvent("client_portal.saved_method_paid", actor, {
       clientSourceId: meta.client_source_id ?? null,
       paymentIntentId,
@@ -78,14 +85,6 @@ export function recordPortalSavedPayment(
     });
     return true;
   });
-}
-
-function rawOf(db: DatabaseClient, sourceId: string): unknown {
-  return db
-    .select({ rawJson: invoices.rawJson })
-    .from(invoices)
-    .where(eq(invoices.sourceId, sourceId))
-    .get()?.rawJson;
 }
 
 /**
