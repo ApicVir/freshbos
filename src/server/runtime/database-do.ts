@@ -47,6 +47,10 @@ import { cardSetupPendingAt, runCardSetupReconcileStep } from "../payments/card-
 import { bankRefreshPendingAt, runBankRefreshStep } from "../banking/bank-refresh";
 import { agreementsPendingAt, runAgreementsStep } from "../agreements/agreements";
 import {
+  orphanInlineImagesPendingAt,
+  purgeOrphanInlineImages,
+} from "../repositories/inline-image-purge";
+import {
   recurringExpensesPendingAt,
   runRecurringExpensesStep,
 } from "../recurring/recurring-expenses";
@@ -300,6 +304,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
   }
 
+  /** When the next unlinked pasted image passes its grace period, or null. Never throws. */
+  private orphanImagesAt(): number | null {
+    try {
+      return orphanInlineImagesPendingAt(this.sqlite!);
+    } catch {
+      return null;
+    }
+  }
+
   /** When the next outbound webhook delivery is due, or null. Never throws. */
   private webhooksAt(): number | null {
     try {
@@ -430,6 +443,17 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       recordEvent: this.services.recordEvent,
       linkBase: this.config.runtimeEnv.appUrl?.replace(/\/$/, "") ?? null,
     });
+    // Images pasted into proposals whose estimate was never saved, past their grace period.
+    let orphanImagesAt: number | null = null;
+    try {
+      orphanImagesAt = await purgeOrphanInlineImages({
+        db: this.db,
+        sqlite: this.sqlite!,
+        storage: this.services.storage,
+      });
+    } catch {
+      orphanImagesAt = null;
+    }
     // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
     const emailsAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite! });
     const pushesAt = await deliverPushNotifications({
@@ -442,7 +466,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // Webhooks for every change above (and the ops since the last run).
     const webhooksAt = await deliverWebhooks({ db: this.db, sqlite: this.sqlite! });
     const next = earliest(
-      earliest(earliest(importAt, aiAt), earliest(earliest(webhooksAt, bankAt), agreementsAt)),
+      earliest(
+        earliest(importAt, aiAt),
+        earliest(earliest(earliest(webhooksAt, bankAt), agreementsAt), orphanImagesAt),
+      ),
       earliest(
         earliest(earliest(recurringAt, recurringExpensesAt), earliest(remindersAt, notifyAt)),
         earliest(retriesAt, earliest(earliest(checkoutsAt, cardSetupsAt), paypalAt)),
@@ -473,7 +500,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       // A failed automatic charge (a Stripe webhook) schedules its retry.
       const next = earliest(
         earliest(earliest(this.aiPendingAt(), this.recurringAt()), this.autoBillRetriesAt()),
-        earliest(earliest(this.remindersAt(), this.bankRefreshAt()), this.agreementsAt()),
+        earliest(
+          earliest(earliest(this.remindersAt(), this.bankRefreshAt()), this.agreementsAt()),
+          this.orphanImagesAt(),
+        ),
       );
       if (next !== null) await this.scheduleAlarm(next);
     }

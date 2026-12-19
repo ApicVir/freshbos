@@ -53,6 +53,9 @@ export function RichTextView({
 async function uploadImage(file: File): Promise<string> {
   const form = new FormData();
   form.append("file", file);
+  // Not a receipt: an image for this record's text. The server links it to the record on save.
+  form.append("entityType", "estimate");
+  form.append("relation", "inline-image");
   const res = await fetch("/api/files/upload", {
     method: "POST",
     body: form,
