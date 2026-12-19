@@ -1434,10 +1434,22 @@ function projectCommentMessages(
     .map((a) => a.filename);
   const quoted = comment.body ? comment.body.split("\n").map((line) => `> ${line}`) : [];
 
+  // A reply to a post (#608): "[Person] commented on your post in [Project]" goes to the post's
+  // author only (a team member, by their own switch; a client gets the comment reply email).
+  const parent = comment.parentSourceId
+    ? (db
+        .select()
+        .from(documentComments)
+        .where(eq(documentComments.sourceId, comment.parentSourceId))
+        .get() ?? null)
+    : null;
+
   // "[Person] posted a new message in [Project]" (FreshBooks, #571): the project's team, by each
   // member's own switch, but not whoever wrote it. Same dedupe keys as the owners' emails below.
   const path = `/projects/${project.sourceId}`;
-  const team = projectTeam(ctx, project);
+  const team = parent
+    ? new Set(parent.authorType === "staff" && parent.userSourceId ? [parent.userSourceId] : [])
+    : projectTeam(ctx, project);
   if (comment.userSourceId) team.delete(comment.userSourceId);
   const poster =
     comment.authorType === "client" ? clientName(client, comment.authorName) : comment.authorName;
@@ -1455,12 +1467,16 @@ function projectCommentMessages(
         entityType: "notification",
         entitySourceId: project.sourceId,
         clientSourceId: project.clientSourceId,
-        subject: `${poster || "Someone"} posted a new message in ${title}`,
+        subject: parent
+          ? `${poster || "Someone"} commented on your post in ${title}`
+          : `${poster || "Someone"} posted a new message in ${title}`,
         body: ownerBody(
           ctx,
           member,
           [
-            `${poster || "Someone"} ${quoted.length ? "wrote" : "shared files"} in project ${title}:`,
+            parent
+              ? `${poster || "Someone"} commented on your post in project ${title}:`
+              : `${poster || "Someone"} ${quoted.length ? "wrote" : "shared files"} in project ${title}:`,
             "",
             ...quoted,
             ...(names.length ? [...(quoted.length ? [""] : []), `Files: ${names.join(", ")}`] : []),
@@ -1507,8 +1523,10 @@ function projectCommentMessages(
   }
 
   // The team posted: tell the project's team, and the client if they were invited to the project.
+  // A reply goes to the client only when it answers the client's own post.
   const toTeamMembers = teamEmails();
   if (!project.clientAccess || project.internal) return toTeamMembers;
+  if (parent && parent.authorType !== "client") return toTeamMembers;
   const clientEmail = parseAddress(text(client?.email));
   if (!clientEmail) return toTeamMembers;
   // The comment reply template (Settings → Email), with the project name as {{project}}. The link

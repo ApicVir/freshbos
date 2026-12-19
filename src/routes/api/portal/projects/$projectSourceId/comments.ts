@@ -16,12 +16,13 @@ export const Route = createFileRoute("/api/portal/projects/$projectSourceId/comm
       POST: async ({ request, params }) => {
         const body = await readJson(
           request,
-          PortalProjectCommentInput.pick({ body: true, fileSourceIds: true }),
+          PortalProjectCommentInput.pick({ body: true, fileSourceIds: true, parentSourceId: true }),
         );
         return callDb(request, "comments.portalProjectCreate", {
           projectSourceId: params.projectSourceId,
           body: body.body,
           fileSourceIds: body.fileSourceIds,
+          parentSourceId: body.parentSourceId,
         });
       },
     }),

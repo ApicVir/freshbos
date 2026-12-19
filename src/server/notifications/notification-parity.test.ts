@@ -389,6 +389,43 @@ describe("team members and their projects (#571)", () => {
     expect(emailsTo(TEST_OWNER.email)).toHaveLength(0);
     expect(emailsTo(outsider.email)).toHaveLength(0);
   });
+
+  it("tells only a post's author about a reply to it (#608)", async () => {
+    const { t, ownerCookie, member, as, emailsTo, bell } = await setup();
+    t.db
+      .insert(schema.projects)
+      .values({ sourceId: "p-site", title: "Website", clientSourceId: "c-acme", rawJson: {} })
+      .run();
+    const a = member("employee", { assignedProjectIds: ["p-site"] });
+    const b = member("contractor", { assignedProjectIds: ["p-site"] });
+    const post = await as(a.cookie, "POST", "/api/projects/p-site/comments", {
+      body: "Draft designs are up.",
+    });
+    const postId = post.json.data[0].id as string;
+    const before = emailsTo("employee@example.com").length;
+    const contractorBefore = emailsTo("contractor@example.com").length;
+    const reply = await as(ownerCookie, "POST", "/api/projects/p-site/comments", {
+      body: "Love these.",
+      parentSourceId: postId,
+    });
+    expect(reply.status).toBeLessThan(300);
+    expect(
+      emailsTo("employee@example.com")
+        .slice(before)
+        .map((e) => e.subject),
+    ).toEqual(["Jane Doe commented on your post in Website"]);
+    // The rest of the team isn't told about a reply.
+    expect(emailsTo("contractor@example.com")).toHaveLength(contractorBefore);
+    const mine = (await bell(a.cookie)).data.filter(
+      (i) => i.type === "document.comment_added" && /your post/.test(i.title),
+    );
+    expect(mine.map((i) => i.title)).toEqual([
+      "Jane Doe commented on your post in the project Website",
+    ]);
+    expect((await bell(b.cookie)).data.some((i) => /your post/.test(String(i.title ?? "")))).toBe(
+      false,
+    );
+  });
 });
 
 describe("declined online payments (#572)", () => {

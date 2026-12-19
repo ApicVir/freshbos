@@ -816,3 +816,73 @@ describe("project manager invoicing", () => {
     ).toBe(403);
   });
 });
+
+describe("replies to a project discussion post (#608)", () => {
+  it("threads replies under a post, from the team and the invited client", async () => {
+    const s = await setup();
+    const id = await s.createProject({
+      title: "Website",
+      clientSourceId: "c-acme",
+      clientAccess: true,
+    });
+    const other = await s.createProject({ title: "Other", clientSourceId: "c-acme" });
+    const acme = s.portal("c-acme", "ap@acme.example.com");
+    const post = await s.call("POST", `/api/projects/${id}/comments`, { body: "Mockups are up." });
+    const postId = post.json.data[0].id as string;
+    expect(post.json.data[0].parentId).toBeNull();
+
+    const teamReply = await s.call("POST", `/api/projects/${id}/comments`, {
+      body: "Nice work.",
+      parentSourceId: postId,
+    });
+    expect(teamReply.status).toBe(200);
+    const clientReply = await s.call(
+      "POST",
+      `/api/portal/projects/${id}/comments`,
+      { body: "Love the colours.", parentSourceId: postId },
+      acme,
+    );
+    expect(clientReply.status, JSON.stringify(clientReply.json)).toBe(200);
+    expect(
+      clientReply.json.data.map((c: { body: string; parentId: string | null }) => [
+        c.body,
+        c.parentId,
+      ]),
+    ).toEqual([
+      ["Mockups are up.", null],
+      ["Nice work.", postId],
+      ["Love the colours.", postId],
+    ]);
+
+    // A reply to a reply, to another project's post, or with files: refused.
+    const replyId = teamReply.json.data[1].id as string;
+    const otherPost = (await s.call("POST", `/api/projects/${other}/comments`, { body: "Hi" })).json
+      .data[0].id as string;
+    for (const parentSourceId of [replyId, otherPost, "comment-nope"]) {
+      const res = await s.call("POST", `/api/projects/${id}/comments`, {
+        body: "x",
+        parentSourceId,
+      });
+      expect(res.status).toBe(400);
+    }
+    expect(
+      (
+        await s.call("POST", `/api/projects/${id}/comments`, {
+          body: "x",
+          parentSourceId: postId,
+          fileSourceIds: ["f1"],
+        })
+      ).status,
+    ).toBe(400);
+
+    // The reply's event names the post and its author, for the notification.
+    const events = s.t.sqlite
+      .prepare(`SELECT payload_json FROM app_events WHERE type = 'document.comment_added'`)
+      .all() as Array<{ payload_json: string }>;
+    const replies = events
+      .map((e) => JSON.parse(e.payload_json))
+      .filter((p) => p.parentSourceId === postId);
+    expect(replies).toHaveLength(2);
+    expect(replies[1]).toMatchObject({ parentAuthorType: "staff", authorType: "client" });
+  });
+});

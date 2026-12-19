@@ -64,6 +64,8 @@ const StaffKind = z.enum(["invoice", "estimate", "project"]);
 const Body = z.unknown().transform((v) => (typeof v === "string" ? v : ""));
 /** Project files (already uploaded to the project) to share with a discussion post. */
 const PostFiles = z.array(z.string().min(1).max(300)).max(MAX_POST_FILES).optional();
+/** Project discussions: the post a reply answers (#608). */
+const ParentId = z.string().min(1).max(200).optional();
 
 /**
  * The comment as stored: plain text, control characters removed, trimmed. Throws when too long, or
@@ -159,6 +161,7 @@ function clientDto(ctx: OpContext, rows: CommentRow[]) {
     author: c.authorType === "client" ? c.authorName : business,
     body: c.body,
     createdAt: c.createdAt,
+    parentId: c.parentSourceId ?? null,
     files: attached.get(c.sourceId) ?? [],
   }));
 }
@@ -172,6 +175,7 @@ function staffDto(ctx: OpContext, rows: CommentRow[]) {
     authorEmail: c.authorEmail,
     body: c.body,
     createdAt: c.createdAt,
+    parentId: c.parentSourceId ?? null,
     files: attached.get(c.sourceId) ?? [],
   }));
 }
@@ -225,6 +229,34 @@ function attachFilesToPost(ctx: OpContext, commentSourceId: string, list: Docume
   }
 }
 
+/**
+ * The post a reply answers: a post (not itself a reply) in the same project discussion. FreshBooks'
+ * project discussions have posts with comments under each one, one level deep. Files go with posts.
+ */
+function parentPost(
+  ctx: OpContext,
+  projectSourceId: string,
+  parentSourceId: string | undefined,
+  sharesFiles: boolean,
+): CommentRow | null {
+  if (!parentSourceId) return null;
+  const parent = ctx.db
+    .select()
+    .from(documentComments)
+    .where(eq(documentComments.sourceId, parentSourceId))
+    .get();
+  if (
+    !parent ||
+    parent.entityType !== "project" ||
+    parent.entitySourceId !== projectSourceId ||
+    parent.parentSourceId
+  )
+    throw new OpError(400, "That post isn't in this discussion.", { code: "parent_invalid" });
+  if (sharesFiles)
+    throw new OpError(400, "Share files in a new post, not a reply.", { code: "reply_files" });
+  return parent;
+}
+
 function insertComment(
   ctx: OpContext,
   kind: ThreadKind,
@@ -239,6 +271,8 @@ function insertComment(
   via: string,
   /** Project files shared with the post (checked by `filesForPost`). */
   shared: DocumentAttachment[] = [],
+  /** A reply: the post it answers (checked by `parentPost`). */
+  parent: CommentRow | null = null,
 ): CommentRow {
   const row: CommentRow = {
     sourceId: `comment-${crypto.randomUUID()}`,
@@ -251,6 +285,7 @@ function insertComment(
     userSourceId: author.userSourceId ?? null,
     body,
     createdAt: new Date().toISOString(),
+    parentSourceId: parent?.sourceId ?? null,
   };
   ctx.db.insert(documentComments).values(row).run();
   attachFilesToPost(ctx, row.sourceId, shared);
@@ -262,6 +297,19 @@ function insertComment(
     authorType: author.type,
     // The team member who wrote it: their own reply isn't news in their bell (#353).
     ...(author.userSourceId ? { userSourceId: author.userSourceId } : {}),
+    // A reply (#608): the post it answers and who wrote that post, who is told about it.
+    ...(parent
+      ? {
+          parentSourceId: parent.sourceId,
+          parentAuthorType: parent.authorType,
+          parentUserSourceId: parent.userSourceId ?? null,
+          parentAuthorEmail: parent.authorEmail ?? null,
+          // In the bell: news for the post's author only (a team member's post).
+          ...(parent.authorType === "staff" && parent.userSourceId
+            ? { recipientUserSourceId: parent.userSourceId }
+            : {}),
+        }
+      : {}),
   });
   return row;
 }
@@ -395,6 +443,7 @@ export const StaffCommentsInput = z.object({
 export const StaffCommentInput = StaffCommentsInput.extend({
   body: Body,
   fileSourceIds: PostFiles,
+  parentSourceId: ParentId,
 });
 
 function staffDoc(ctx: OpContext, kind: ThreadKind, sourceId: string): ThreadTarget {
@@ -432,12 +481,18 @@ export const staffList = defineOp({
 export const staffCreate = defineOp({
   access: "session",
   input: StaffCommentInput,
-  run: (ctx, { kind, sourceId, body, fileSourceIds }) => {
+  run: (ctx, { kind, sourceId, body, fileSourceIds, parentSourceId }) => {
     const auth = sessionOf(ctx);
     if (auth.readOnly) throw new OpError(403, "This access token is read-only");
     const doc = staffDoc(ctx, kind, sourceId);
     if (kind !== "project" && fileSourceIds?.length)
       throw new OpError(400, "Files can be shared only in a project's discussion.");
+    if (kind !== "project" && parentSourceId)
+      throw new OpError(400, "Replies to a post are only in a project's discussion.");
+    const parent =
+      kind === "project"
+        ? parentPost(ctx, doc.sourceId, parentSourceId, Boolean(fileSourceIds?.length))
+        : null;
     // Sharing files changes the project: contractors (who only view projects) can't.
     if (fileSourceIds?.length) scopeWriteBody(ctx, "projects", {}, doc as Record<string, unknown>);
     const shared = kind === "project" ? filesForPost(ctx, doc.sourceId, fileSourceIds, null) : [];
@@ -455,6 +510,7 @@ export const staffCreate = defineOp({
       text,
       "domain-api",
       shared,
+      parent,
     );
     return { ok: true as const, data: staffDto(ctx, listFor(ctx, kind, doc.sourceId)) };
   },
@@ -468,6 +524,7 @@ export const PortalProjectCommentsInput = z.object({ projectSourceId: z.string()
 export const PortalProjectCommentInput = PortalProjectCommentsInput.extend({
   body: Body,
   fileSourceIds: PostFiles,
+  parentSourceId: ParentId,
 });
 
 /** The signed-in client's invited project; any other answers exactly like an unknown one. */
@@ -495,9 +552,15 @@ export const portalProjectList = defineOp({
 export const portalProjectCreate = defineOp({
   access: "public",
   input: PortalProjectCommentInput,
-  run: (ctx, { projectSourceId, body, fileSourceIds }) => {
+  run: (ctx, { projectSourceId, body, fileSourceIds, parentSourceId }) => {
     publicRateLimit(ctx, "portal-comments", 60);
     const { auth, project } = portalProject(ctx, projectSourceId);
+    const parent = parentPost(
+      ctx,
+      project.sourceId,
+      parentSourceId,
+      Boolean(fileSourceIds?.length),
+    );
     const shared = filesForPost(ctx, project.sourceId, fileSourceIds, {
       client: auth.client.sourceId,
       email: auth.session.email,
@@ -512,6 +575,7 @@ export const portalProjectCreate = defineOp({
       text,
       "client-portal",
       shared,
+      parent,
     );
     return {
       ok: true as const,

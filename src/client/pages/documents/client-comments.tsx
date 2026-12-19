@@ -6,6 +6,7 @@ import { Paperclip } from "lucide-react";
 import type { Translate } from "../../../shared/document-i18n";
 import { MAX_POST_FILES, PROJECT_FILE_ACCEPT } from "../../../shared/project-files";
 import { publicGet, publicPost } from "./portal-data";
+import { threadComments } from "./comment-thread";
 
 /** A file shared with a project discussion post. */
 export type ClientPostFile = { fileSourceId: string; filename: string; byteLength: number | null };
@@ -18,6 +19,8 @@ export type ClientComment = {
   createdAt: string;
   /** Project discussion: files shared with the post. */
   files?: ClientPostFile[];
+  /** Project discussion: the post this reply answers (#608). */
+  parentId?: string | null;
 };
 
 /** Matches the server (src/server/ops/document-comments.ts). */
@@ -70,6 +73,58 @@ export function ClientComments({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<ClientPostFile[]>([]);
   const [uploading, setUploading] = useState(false);
+  // Project discussions (`attach` set): the post being replied to, and the reply.
+  const [replyTo, setReplyTo] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const threaded = Boolean(attach);
+
+  const sendReply = async (parentSourceId: string) => {
+    if (!replyText.trim() || replyText.length > MAX_COMMENT_LENGTH) return;
+    setSending(true);
+    setError(null);
+    try {
+      const res = await publicPost<{ data?: ClientComment[]; code?: string }>(postUrl, {
+        ...extraBody,
+        body: replyText,
+        parentSourceId,
+      });
+      if (res.ok && res.data.data) {
+        setComments(res.data.data);
+        setReplyText("");
+        setReplyTo(null);
+      } else if (res.status === 429) setError(t("tooManyAttempts"));
+      else setError(t("commentError"));
+    } catch {
+      setError(t("commentError"));
+    }
+    setSending(false);
+  };
+
+  const renderComment = (c: ClientComment) => (
+    <>
+      <div style={{ fontSize: 12.5, marginBottom: 4 }}>
+        <strong>{c.fromClient ? t("commentYou") : c.author}</strong>
+        <span className="muted"> · {formatWhen(c.createdAt, locale)}</span>
+      </div>
+      {c.body ? (
+        <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 14 }}>
+          <LinkifiedText text={c.body} />
+        </div>
+      ) : null}
+      {attach && c.files?.length ? (
+        <ul style={{ listStyle: "none", padding: 0, margin: "6px 0 0", fontSize: 13.5 }}>
+          {c.files.map((f) => (
+            <li key={f.fileSourceId}>
+              <Paperclip size={13} aria-hidden />{" "}
+              <a href={attach.fileUrl(f.fileSourceId)} target="_blank" rel="noopener noreferrer">
+                {f.filename}
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
 
   const addFiles = async (list: FileList | null) => {
     if (!attach || !list?.length) return;
@@ -135,43 +190,93 @@ export function ClientComments({
         </p>
       ) : (
         <ol style={{ listStyle: "none", padding: 0, margin: "0 0 12px" }}>
-          {comments.map((c) => (
-            <li
-              key={c.id}
-              style={{
-                padding: "10px 12px",
-                borderRadius: 8,
-                marginBottom: 8,
-                background: c.fromClient ? "#f1f5f9" : "#eff6ff",
-              }}
-            >
-              <div style={{ fontSize: 12.5, marginBottom: 4 }}>
-                <strong>{c.fromClient ? t("commentYou") : c.author}</strong>
-                <span className="muted"> · {formatWhen(c.createdAt, locale)}</span>
-              </div>
-              {c.body ? (
-                <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 14 }}>
-                  <LinkifiedText text={c.body} />
-                </div>
-              ) : null}
-              {attach && c.files?.length ? (
-                <ul style={{ listStyle: "none", padding: 0, margin: "6px 0 0", fontSize: 13.5 }}>
-                  {c.files.map((f) => (
-                    <li key={f.fileSourceId}>
-                      <Paperclip size={13} aria-hidden />{" "}
-                      <a
-                        href={attach.fileUrl(f.fileSourceId)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        {f.filename}
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </li>
-          ))}
+          {(threaded
+            ? threadComments(comments)
+            : comments.map((c) => ({ post: c, replies: [] as ClientComment[] }))
+          ).map(({ post: c, replies }) => {
+            const who = c.fromClient ? t("commentYou") : c.author;
+            return (
+              <li
+                key={c.id}
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 8,
+                  marginBottom: 8,
+                  background: c.fromClient ? "#f1f5f9" : "#eff6ff",
+                }}
+              >
+                {renderComment(c)}
+                {replies.length ? (
+                  <ol
+                    style={{
+                      listStyle: "none",
+                      padding: "0 0 0 12px",
+                      margin: "8px 0 0",
+                      borderLeft: "2px solid #cbd5e1",
+                    }}
+                  >
+                    {replies.map((r) => (
+                      <li key={r.id} style={{ padding: "6px 0" }}>
+                        {renderComment(r)}
+                      </li>
+                    ))}
+                  </ol>
+                ) : null}
+                {threaded ? (
+                  replyTo === c.id ? (
+                    <div style={{ marginTop: 8 }}>
+                      <textarea
+                        aria-label={`${t("commentReply")}: ${who}`}
+                        className="input"
+                        rows={2}
+                        autoFocus
+                        placeholder={t("commentReplyPlaceholder")}
+                        value={replyText}
+                        maxLength={MAX_COMMENT_LENGTH + 100}
+                        onChange={(e) => setReplyText(e.target.value)}
+                        style={{ width: "100%", resize: "vertical" }}
+                      />
+                      <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                        <button
+                          type="button"
+                          className="btn primary"
+                          disabled={
+                            sending || !replyText.trim() || replyText.length > MAX_COMMENT_LENGTH
+                          }
+                          onClick={() => sendReply(c.id)}
+                        >
+                          {sending ? t("postingComment") : t("commentReply")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => {
+                            setReplyTo(null);
+                            setReplyText("");
+                          }}
+                        >
+                          {t("commentReplyCancel")}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ marginTop: 6, padding: "2px 10px", fontSize: 12.5 }}
+                      aria-label={`${t("commentReply")}: ${who}`}
+                      onClick={() => {
+                        setReplyTo(c.id);
+                        setReplyText("");
+                      }}
+                    >
+                      {t("commentReply")}
+                    </button>
+                  )
+                ) : null}
+              </li>
+            );
+          })}
         </ol>
       )}
       <textarea
