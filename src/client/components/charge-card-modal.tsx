@@ -2,7 +2,9 @@
  * Charge card (the virtual terminal, FreshBooks Advanced Payments): an owner or admin enters the
  * client's card in Stripe's Payment Element and charges it on the invoice, optionally saving it for
  * AutoPay. The card is typed into Stripe's own field (an iframe from js.stripe.com) and goes to
- * Stripe directly; Freshbos only makes the PaymentIntent and records the payment.
+ * Stripe directly; Freshbos only makes the PaymentIntent and records the payment. When the client has
+ * a card or bank account on file (AutoPay), it's the default choice and is charged off-session, like
+ * FreshBooks' Charge Card with a saved card.
  */
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,7 +23,42 @@ type ChargeInfo = {
   outstanding: string;
   currencyCode: string;
   canSaveCard: boolean;
+  canEnterCard?: boolean;
+  enterCardReason?: string | null;
+  savedMethod?: {
+    kind: "card" | "bank";
+    brand: string;
+    last4: string;
+    expMonth: number | null;
+    expYear: number | null;
+    label: string;
+    expired: boolean;
+  } | null;
+  pendingCharge?: { card: string; method: "card" | "bank" } | null;
+  lastFailure?: { card: string; amount: string; message: string | null; at: string } | null;
 };
+
+type SavedChargeResponse = {
+  data: {
+    status: "succeeded" | "processing" | "requires_authentication" | "declined";
+    message?: string;
+    card: string;
+    amount: string;
+  };
+};
+
+/** "Visa ending 4242 · expires 12/2030": what the saved-method choice says. */
+export function savedMethodText(m: NonNullable<ChargeInfo["savedMethod"]>): string {
+  if (m.kind === "bank" || !m.expMonth || !m.expYear) return m.label;
+  const exp = `${String(m.expMonth).padStart(2, "0")}/${m.expYear}`;
+  return `${m.label} · ${m.expired ? "expired" : "expires"} ${exp}`;
+}
+
+/** The choice the modal opens with: the client's saved method when it can be charged. */
+export function defaultChargeChoice(info: ChargeInfo | undefined): "saved" | "new" {
+  const m = info?.savedMethod;
+  return m && !m.expired && !info?.pendingCharge ? "saved" : "new";
+}
 
 /* Just the parts of Stripe.js used here. */
 type StripeElement = {
@@ -151,9 +188,12 @@ export function ChargeCardMenuItem({
 export function ChargeCardModal({
   invoiceSourceId,
   onClose,
+  onSendInvoice,
 }: {
   invoiceSourceId: string;
   onClose: () => void;
+  /** Opens the invoice's email to the client (with its pay link), for a bank that wants them to confirm. */
+  onSendInvoice?: () => void;
 }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -168,16 +208,24 @@ export function ChargeCardModal({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
-  // One per form: a retried request gets the same PaymentIntent back from Stripe.
-  const [requestId] = useState(() => crypto.randomUUID().replaceAll("-", ""));
+  const [picked, setPicked] = useState<"saved" | "new" | null>(null);
+  const [needsClient, setNeedsClient] = useState<string | null>(null);
+  // One per form: a retried request gets the same PaymentIntent back from Stripe. A new one after a
+  // decline, so trying again asks Stripe again instead of getting the cached answer.
+  const newRequestId = () => crypto.randomUUID().replaceAll("-", "");
+  const [requestId, setRequestId] = useState(newRequestId);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const stripeRef = useRef<{ stripe: StripeJs; elements: StripeElements } | null>(null);
 
   const currency = info?.currencyCode ?? "USD";
+  const choice = picked ?? defaultChargeChoice(info);
+  const saved = info?.savedMethod ?? null;
+  const canEnterCard = info?.canEnterCard ?? Boolean(info?.publishableKey);
+  const enteringCard = choice === "new" && canEnterCard;
   const value = amount.trim() ? Number(amount) : Number(info?.outstanding ?? 0);
 
   useEffect(() => {
-    if (!info?.available || !info.publishableKey || !mountRef.current) return;
+    if (!enteringCard || !info?.available || !info.publishableKey || !mountRef.current) return;
     let element: StripeElement | null = null;
     let live = true;
     loadStripeJs()
@@ -210,8 +258,9 @@ export function ChargeCardModal({
       live = false;
       element?.destroy();
       stripeRef.current = null;
+      setReady(false);
     };
-  }, [info?.available, info?.publishableKey, info?.outstanding, info?.currencyCode]);
+  }, [enteringCard, info?.available, info?.publishableKey, info?.outstanding, info?.currencyCode]);
 
   // Stripe's field must know the amount and whether the card is saved before it confirms.
   useEffect(() => {
@@ -222,7 +271,55 @@ export function ChargeCardModal({
     });
   }, [ready, value, currency, saveCard]);
 
+  const refresh = () =>
+    Promise.all(
+      queriesChangedByCharge(invoiceSourceId).map((queryKey) => qc.invalidateQueries({ queryKey })),
+    );
+
+  const chargeSaved = async () => {
+    if (!info) return;
+    const outstanding = Number(info.outstanding);
+    if (!(value > 0) || value > outstanding + 1e-9) {
+      setError(`Enter an amount up to ${money(outstanding, currency)}.`);
+      return;
+    }
+    setError(null);
+    setNeedsClient(null);
+    setBusy(true);
+    try {
+      const res = await apiSend<SavedChargeResponse>(path, "POST", {
+        amount: value.toFixed(2),
+        useSavedMethod: true,
+        requestId,
+      });
+      const r = res.data;
+      if (r.status === "succeeded" || r.status === "processing") {
+        await refresh();
+        toast(
+          r.status === "succeeded"
+            ? `Charged ${money(value, currency)} to ${r.card}`
+            : `${money(value, currency)} from ${r.card} is processing. Bank debits take a few business days to clear.`,
+          "success",
+        );
+        onClose();
+        return;
+      }
+      setRequestId(newRequestId());
+      if (r.status === "requires_authentication") {
+        setNeedsClient(r.message ?? "The client's bank wants them to confirm this payment.");
+        return;
+      }
+      setError(`${r.card} was declined: ${r.message ?? "the payment failed"}`);
+    } catch (err) {
+      setError(errorMessage(err, "The payment method wasn't charged"));
+      void q.refetch();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const charge = async () => {
+    if (choice === "saved") return chargeSaved();
     const s = stripeRef.current;
     if (!s || !info) return;
     const outstanding = Number(info.outstanding);
@@ -287,7 +384,11 @@ export function ChargeCardModal({
             type="button"
             className="btn primary"
             onClick={charge}
-            disabled={busy || !ready || !info?.available}
+            disabled={
+              busy ||
+              !info?.available ||
+              (choice === "saved" ? !saved || saved.expired || !!info.pendingCharge : !ready)
+            }
           >
             <CreditCard size={14} aria-hidden />{" "}
             {busy ? "Charging…" : `Charge ${money(value > 0 ? value : 0, currency)}`}
@@ -305,15 +406,91 @@ export function ChargeCardModal({
         </p>
       ) : (
         <>
-          <p className="muted" style={{ marginTop: 0 }}>
-            Enter the card your client gave you. It goes straight to Stripe in Stripe's secure
-            field; Freshbos never sees the card number.
-          </p>
+          {info.pendingCharge ? (
+            <div role="status" className="muted" style={{ marginTop: 0, marginBottom: 10 }}>
+              {info.pendingCharge.card} is being charged for this invoice. Wait for it to clear
+              before charging again.
+            </div>
+          ) : null}
+          {info.lastFailure ? (
+            <div role="status" style={{ color: "#b42318", marginBottom: 10 }}>
+              The {money(Number(info.lastFailure.amount), currency)} debit from{" "}
+              {info.lastFailure.card} failed
+              {info.lastFailure.message ? `: ${info.lastFailure.message}` : "."}
+            </div>
+          ) : null}
           <Field label={`Amount (${money(Number(info.outstanding), currency)} due)`}>
             <MoneyInput value={amount} onChange={setAmount} placeholder={info.outstanding} />
           </Field>
-          <div ref={mountRef} style={{ margin: "12px 0", minHeight: 120 }} />
-          {info.canSaveCard ? (
+          {saved ? (
+            <div
+              role="radiogroup"
+              aria-label="Payment method"
+              style={{ display: "grid", gap: 6, margin: "10px 0", fontSize: 13.5 }}
+            >
+              <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <input
+                  type="radio"
+                  name="charge-method"
+                  checked={choice === "saved"}
+                  disabled={saved.expired}
+                  onChange={() => setPicked("saved")}
+                />
+                <span>
+                  Charge the {saved.kind === "bank" ? "bank account" : "card"} on file:{" "}
+                  <strong>{savedMethodText(saved)}</strong>
+                </span>
+              </label>
+              <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <input
+                  type="radio"
+                  name="charge-method"
+                  checked={choice === "new"}
+                  disabled={!canEnterCard}
+                  onChange={() => setPicked("new")}
+                />
+                <span>
+                  Use a different card
+                  {!canEnterCard && info.enterCardReason ? (
+                    <small className="muted"> ({info.enterCardReason})</small>
+                  ) : null}
+                </span>
+              </label>
+            </div>
+          ) : null}
+          {enteringCard ? (
+            <>
+              <p className="muted" style={{ margin: "8px 0 0" }}>
+                Enter the card your client gave you. It goes straight to Stripe in Stripe's secure
+                field; Freshbos never sees the card number.
+              </p>
+              <div ref={mountRef} style={{ margin: "12px 0", minHeight: 120 }} />
+            </>
+          ) : choice === "saved" && saved?.kind === "bank" ? (
+            <p className="muted" style={{ margin: "8px 0 0" }}>
+              A bank debit takes a few business days to clear. The payment is recorded when it does.
+            </p>
+          ) : null}
+          {needsClient ? (
+            <div role="alert" style={{ color: "#b42318", marginTop: 10 }}>
+              {needsClient}
+              {onSendInvoice ? (
+                <div style={{ marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      onClose();
+                      onSendInvoice();
+                    }}
+                  >
+                    Send invoice to client
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {enteringCard && info.canSaveCard ? (
             <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13.5 }}>
               <input
                 type="checkbox"

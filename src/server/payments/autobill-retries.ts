@@ -28,7 +28,12 @@ import {
 } from "../stripe";
 import type { StripeConfig } from "../stripe";
 import { settlePriorCheckout } from "./checkout-reconcile";
-import { autoBillInvoice, autoBillStateOf, setAutoBillState } from "./saved-cards";
+import {
+  autoBillInvoice,
+  autoBillStateOf,
+  isSavedChargePending,
+  setAutoBillState,
+} from "./saved-cards";
 import type { AutoBillResult } from "./saved-cards";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
@@ -277,7 +282,7 @@ async function runClaimedAttempt(
     inv.outstanding !== null && inv.outstanding !== "" ? inv.outstanding : inv.amount;
   if (parseMinor(outstanding ?? 0) <= 0) return skip("The invoice is paid.");
   const state = autoBillStateOf(inv);
-  if (state?.status === "paid" || state?.status === "pending")
+  if (state?.status === "paid" || isSavedChargePending(inv))
     return skip("A payment for the invoice is already going through.");
   if (!stripe) return skip("Stripe isn't set up in Settings → Payments.");
 

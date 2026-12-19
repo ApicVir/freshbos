@@ -219,6 +219,76 @@ export function isAutoBillPending(inv: { rawJson: unknown }): boolean {
   return autoBillStateOf(inv)?.status === "pending";
 }
 
+/**
+ * Charge Card with the client's saved method (src/server/ops/virtual-terminal.ts): the charge staff
+ * started. "pending" while Stripe has it (a bank debit stays pending for days, until its webhook), so
+ * the client isn't offered the pay link and nobody charges it again; "failed" with Stripe's message
+ * when a bank debit failed later. Kept in invoices.raw_json.card_charge; removed once paid.
+ */
+export type CardChargeState = {
+  status: "pending" | "failed";
+  /** The Charge Card form's request id: a retried request of the same form may continue. */
+  requestId: string;
+  paymentIntentId: string | null;
+  card: string;
+  method: "card" | "bank";
+  amount: string;
+  message?: string;
+  at: string;
+};
+
+export function cardChargeStateOf(inv: { rawJson: unknown }): CardChargeState | null {
+  const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+  return isRecord(raw.card_charge) ? (raw.card_charge as CardChargeState) : null;
+}
+
+/** Sets (or, with null, removes) the invoice's Charge Card state. */
+export function setCardChargeState(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+  next: Omit<CardChargeState, "at"> | null,
+): void {
+  const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+  if (!inv) return;
+  const raw = isRecord(inv.rawJson) ? { ...inv.rawJson } : {};
+  if (next) raw.card_charge = { ...next, at: new Date().toISOString() };
+  else if (!("card_charge" in raw)) return;
+  else delete raw.card_charge;
+  db.update(invoices).set({ rawJson: raw }).where(eq(invoices.sourceId, invoiceSourceId)).run();
+}
+
+/**
+ * The client's saved method is being charged for this invoice, by AutoPay or by staff with Charge
+ * Card: the payment is recorded from Stripe's webhook, and nothing else may charge it meanwhile.
+ * Returns what is being charged ("Visa ending 4242", card or bank).
+ */
+export function savedChargePending(inv: {
+  rawJson: unknown;
+}): { card: string; method: "card" | "bank" } | null {
+  const auto = autoBillStateOf(inv);
+  if (auto?.status === "pending")
+    return { card: auto.card ?? "saved card", method: auto.method ?? "card" };
+  const manual = cardChargeStateOf(inv);
+  if (manual?.status === "pending") return { card: manual.card, method: manual.method };
+  return null;
+}
+
+/** Whether a saved card or bank account is being charged for the invoice (see savedChargePending). */
+export function isSavedChargePending(inv: { rawJson: unknown }): boolean {
+  return savedChargePending(inv) !== null;
+}
+
+/** Whether a saved card's expiry (month/year) has passed. Bank accounts don't expire. */
+export function isSavedCardExpired(
+  row: Pick<SavedCardRow, "methodType" | "expMonth" | "expYear">,
+  now = new Date(),
+): boolean {
+  if (isBankMethodType(row.methodType) || !row.expYear || !row.expMonth) return false;
+  const y = now.getUTCFullYear();
+  const m = now.getUTCMonth() + 1;
+  return row.expYear < y || (row.expYear === y && row.expMonth < m);
+}
+
 /** Updates the invoice's auto-bill state. A recorded payment ("paid") is never overwritten. */
 export function setAutoBillState(
   db: DatabaseClient,

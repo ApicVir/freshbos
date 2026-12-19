@@ -33,11 +33,10 @@ import { formatMinor, parseMinor, parseScaled } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { INLINE_SAFE_TYPES } from "../file-storage";
 import {
-  autoBillStateOf,
   clientUsesAutoBill,
   getSavedCard,
-  isAutoBillPending,
   padPayerType,
+  savedChargePending,
 } from "../payments/saved-cards";
 import { listDocumentAttachments } from "../repositories/files";
 import { invoiceLateFeeMinor, invoiceSchedule } from "../repositories/payment-schedule";
@@ -365,11 +364,9 @@ export const getInvoice = defineOp({
         // The installments and how far each is paid, for the "Payment Schedule" table.
         paymentSchedule: schedule ? publicSchedule(schedule.installments) : null,
         // "Visa ending 4242" while the saved card is being charged (auto-bill), so the portal can say so.
-        autoBillCharging: isAutoBillPending(inv)
-          ? (autoBillStateOf(inv)?.card ?? "saved card")
-          : null,
+        autoBillCharging: savedChargePending(inv)?.card ?? null,
         // "bank" while a saved bank account is debited: it takes days to clear.
-        autoBillMethod: isAutoBillPending(inv) ? (autoBillStateOf(inv)?.method ?? "card") : null,
+        autoBillMethod: savedChargePending(inv)?.method ?? null,
         paymentInstructions: paymentInstructions(ctx, inv.terms),
         pdfUrl: `/api/public/invoices/${encodeURIComponent(token)}/pdf`,
         // The client's language and locale: the portal shows the document the way the PDF does.
