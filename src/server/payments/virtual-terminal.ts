@@ -184,6 +184,10 @@ export function recordVirtualTerminalFailure(
       method: state.method,
       amount: state.amount,
       message,
+      paymentIntentId,
+      // A failure that came later from Stripe, not one staff saw in the modal: it emails the owner
+      // and the client (src/server/notifications/notification-emails.ts).
+      later: true,
     });
     return true;
   });
