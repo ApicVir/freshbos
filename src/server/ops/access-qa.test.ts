@@ -253,3 +253,31 @@ describe("password policy", () => {
     expect(validatePasswordPolicy("k7#mQ2$vL9pw").ok).toBe(true);
   });
 });
+
+describe("team member errors", () => {
+  it("show validation messages but hide an unexpected database error", async () => {
+    const { t } = await setup();
+    const { member } = await invite(t, "employee", "casey@example.com", false);
+    const clash = await t.request("PUT", `/api/team-members/${member.userSourceId}`, {
+      email: TEST_OWNER.email,
+    });
+    expect(clash.status).toBe(400);
+    expect(clash.json.error).toBe("Another team member already uses that email");
+
+    // A failing write inside the service: its SQL text must not reach the browser.
+    t.sqlite
+      .prepare(
+        "CREATE TRIGGER fail_users BEFORE UPDATE ON users BEGIN SELECT RAISE(ABORT, 'constraint detail from sqlite'); END",
+      )
+      .run();
+    const res = await t.request("PUT", `/api/team-members/${member.userSourceId}`, {
+      firstName: "Robin",
+    });
+    expect(res.status).toBe(500);
+    expect(res.json.error).toBe("Internal server error");
+    expect(JSON.stringify(res.json)).not.toContain("sqlite");
+    const profile = await t.request("PUT", "/api/auth/profile", { firstName: "Robin" });
+    expect(profile.status).toBe(500);
+    expect(JSON.stringify(profile.json)).not.toContain("sqlite");
+  });
+});
