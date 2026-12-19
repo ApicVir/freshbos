@@ -28,9 +28,13 @@
 }
 .ui-paper-amount-due-box {
   text-align: right;
+  /* The figure is sized from this box's width, so a large total fits (#269). */
+  container-type: inline-size;
+  min-width: 0;
 }
 .ui-paper-amount-due-value {
-  font-size: 36px;
+  font-size: min(36px, calc(100cqi / (var(--amount-chars, 8) * 0.62)));
+  overflow-wrap: anywhere;
   font-weight: 500;
   color: #000000;
   letter-spacing: -0.02em;

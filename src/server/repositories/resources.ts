@@ -2759,10 +2759,18 @@ function lineTaxSlots(
     : { taxName1, taxRate1, taxName2, taxRate2, compoundedTax: compounded };
 }
 
+/** An invoice can't be due before it is issued (#269), as a bill can't (bill-form, bill create). */
+function assertDueNotBeforeIssue(issue: string | null, due: string | null) {
+  if (issue && due && due.slice(0, 10) < issue.slice(0, 10))
+    throw httpError(400, "The due date can't be before the date of issue");
+}
+
 function computeDocumentLinesAndTotals(
   body: Body,
   fallbackAmount?: unknown,
   isCompound?: (taxName: string) => boolean,
+  /** Refuse lines that add up to less than zero (new lines; stored ones are left as they are). */
+  refuseNegativeTotal = false,
 ) {
   const rawLines = Array.isArray(body.lines) ? (body.lines as Array<Record<string, unknown>>) : [];
   const discountRate = num(
@@ -2867,6 +2875,15 @@ function computeDocumentLinesAndTotals(
     docMath.lineMinor.some((m) => Math.abs(m) > MAX_MONEY_MINOR)
   )
     throw httpError(400, `This total is too large: amounts can be at most ${MAX_MONEY_TEXT}`);
+  // A document can't total less than zero (#269): it would be stored as 0.00 and no longer match its
+  // lines. Negative lines are fine (a discount, a refund, a bad-debt write-off) while the total stays
+  // at zero or more; money owed back to a client is a credit.
+  const signedTotalMinor = docMath.subtotalMinor - docMath.discountMinor + docMath.taxMinor;
+  if (refuseNegativeTotal && signedTotalMinor < 0)
+    throw httpError(
+      400,
+      `The total can't be less than zero (the lines come to ${fromMinor(signedTotalMinor).toFixed(2)}). To give a client money back, add a credit instead.`,
+    );
   const subtotal = fromMinor(docMath.subtotalMinor);
   const discountAmount = fromMinor(docMath.discountMinor);
   const lines: NormalizedLineItem[] = parsedLines.map((l, i) => ({
@@ -2931,6 +2948,7 @@ function recurringTemplateMath(
         setsDiscount ? body : { ...body, ...keptDiscount },
         body.amount,
         compoundTaxes(db),
+        true,
       ),
     );
   }
@@ -5205,8 +5223,11 @@ function createTypedResourceImpl(
       const invoiceNumber = str(body.invoiceNumber ?? body.invoice_number) ?? nextInvoiceNumber(db);
       const createDate = str(body.createDate ?? body.create_date) ?? today;
       const dueDate = str(body.dueDate ?? body.due_date) ?? createDate;
+      // Checked against a date of issue that was sent: one left to default to today isn't a choice.
+      if (present(body.createDate ?? body.create_date))
+        assertDueNotBeforeIssue(createDate, dueDate);
 
-      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db));
+      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
       const reqStatus = String(
         body.status ?? body.v3Status ?? body.displayStatus ?? "draft",
       ).toLowerCase();
@@ -5460,7 +5481,7 @@ function createTypedResourceImpl(
         str(body.estimateNumber ?? body.estimate_number) ?? nextEstimateNumber(db);
       const createDate = str(body.createDate ?? body.create_date) ?? today;
 
-      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db));
+      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
       const uiStatus = str(body.uiStatus ?? body.ui_status ?? body.status) ?? "draft";
       const displayStatus = uiStatus === "draft" ? "draft" : "sent";
       const statusInt =
@@ -6469,7 +6490,7 @@ function createTypedResourceImpl(
       const creditNumber = str(body.creditNumber ?? body.credit_number) ?? nextCreditNumber(db);
       const creditType = str(body.creditType ?? body.credit_type) ?? "goodwill";
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db));
+      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
       const amountVal = fmt2(math.totalAmount);
       const dateVal = str(body.date ?? body.create_date ?? body.createDate) ?? today;
       const description = str(body.description ?? body.notes) ?? "Credit Note";
@@ -6653,7 +6674,7 @@ function createTypedResourceImpl(
       const createDate = str(body.createDate ?? body.create_date) ?? today;
       const nextDate = str(body.nextDate ?? body.next_date ?? body.nextIssueDate) ?? createDate;
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db));
+      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
       const rawJson = {
         id: Number(sourceId) || sourceId,
         profileid: Number(sourceId) || sourceId,
@@ -7147,6 +7168,9 @@ function updateTypedResourceImpl(
       const createDate =
         str(body.createDate ?? body.create_date) ?? (existing.createDate as string | null);
       const dueDate = str(body.dueDate ?? body.due_date) ?? (existing.dueDate as string | null);
+      // Checked when either date is sent, so an older invoice's other edits still save.
+      if ([body.createDate, body.create_date, body.dueDate, body.due_date].some(present))
+        assertDueNotBeforeIssue(createDate, dueDate);
       const invoiceNumber =
         str(body.invoiceNumber ?? body.invoice_number) ?? (existing.invoiceNumber as string | null);
 
@@ -7171,6 +7195,7 @@ function updateTypedResourceImpl(
               linesInput,
               body.amount ?? existing.amount,
               compoundTaxes(db),
+              hasLinesUpdate,
             )
           : null;
 
@@ -7495,6 +7520,7 @@ function updateTypedResourceImpl(
               linesInput,
               body.amount ?? existing.amount,
               compoundTaxes(db),
+              hasLinesUpdate,
             )
           : null;
 
@@ -8792,6 +8818,7 @@ function updateTypedResourceImpl(
             { ...body, lines: body.lines },
             undefined,
             compoundTaxes(db),
+            true,
           )
         : null;
       if (math && math.lines.length === 0) throw httpError(400, "Add at least one line");

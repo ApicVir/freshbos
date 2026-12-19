@@ -2084,10 +2084,20 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
 }
 .ui-paper-amount-due-box {
   text-align: right;
+  /* The figure is sized from this box's width, so a large total fits (#269). */
+  container-type: inline-size;
+  min-width: 0;
 }
-.ui-paper-big-amt,
-.ui-paper-amount-due-value {
+.ui-paper-big-amt {
   font-size: 36px;
+  font-weight: 500;
+  color: #000000;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.ui-paper-amount-due-value {
+  font-size: min(36px, calc(100cqi / (var(--amount-chars, 8) * 0.62)));
+  overflow-wrap: anywhere;
   font-weight: 500;
   color: #000000;
   letter-spacing: -0.02em;
@@ -3422,11 +3432,42 @@ table.report tr.indent td:first-child {
   }
 }
 /* ---------- Document editor: line rows and small screens ---------- */
+.ui-paper-tax-select {
+  position: relative;
+  min-width: 0;
+}
+/* The select keeps its box and its list; the label over it shows the name and, always, the rate. */
+.ui-paper-tax-select select[data-labelled] {
+  color: transparent;
+}
+.ui-paper-tax-select select option {
+  color: #0f172a;
+}
+.ui-paper-tax-label {
+  position: absolute;
+  inset: 0 24px 0 7px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  color: #0f172a;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.ui-paper-tax-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ui-paper-tax-label > :last-child {
+  flex-shrink: 0;
+}
 .ui-paper-line-grid {
   display: grid;
-  grid-template-columns: minmax(0, 2.2fr) minmax(76px, 0.9fr) minmax(54px, 0.6fr) minmax(
-      96px,
-      1fr
+  /* The tax column is wide enough for a name and its rate ("Sales Tax (6.35%)", #269). */
+  grid-template-columns: minmax(0, 2fr) minmax(76px, 0.9fr) minmax(54px, 0.6fr) minmax(
+      128px,
+      1.3fr
     ) minmax(82px, 0.85fr) 28px;
   gap: 8px;
   align-items: start;
@@ -3866,7 +3907,7 @@ main.content:focus {
     grid-column: 1 / -1;
   }
   .ui-paper-amount-due-value {
-    font-size: 28px;
+    font-size: min(28px, calc(100cqi / (var(--amount-chars, 8) * 0.62)));
     overflow-wrap: anywhere;
   }
   .ui-paper-lines-table,
