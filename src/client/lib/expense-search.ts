@@ -9,8 +9,10 @@ import { validateListUrlState } from "../components/kit/list-url-state";
 import type { ListUrlState } from "../components/kit/list-url-state";
 
 export type ExpenseListFilters = {
-  /** Category name (or Uncategorized). */
+  /** Category name (or Uncategorized); a parent category includes its sub-categories. */
   category?: string;
+  /** "include": list archived expenses with the active ones (the dashboard's Spending links, #566). */
+  archived?: "include";
   /** Client source id. */
   client?: string;
   billable?: "billable" | "non-billable";
@@ -39,6 +41,7 @@ export function validateExpenseListSearch(search: Record<string, unknown>): Expe
   const out: ExpenseListSearch = { ...validateListUrlState(search) };
   const category = str(search.category);
   if (category) out.category = category;
+  if (search.archived === "include") out.archived = "include";
   const client = str(search.client, 100);
   if (client) out.client = client;
   if (search.billable === "billable" || search.billable === "non-billable")

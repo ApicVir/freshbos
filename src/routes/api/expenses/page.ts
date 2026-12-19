@@ -3,7 +3,7 @@ import { query, queryFlag, queryInt } from "../../../server/ops/domain-http";
 import { apiHandlers, callDb } from "../../../server/rpc";
 
 /**
- * GET /api/expenses/page?view=&q=&category=&client=&billable=&receipt=&dateFrom=&dateTo=&merchant=
+ * GET /api/expenses/page?view=&q=&category=&archived=&client=&billable=&receipt=&dateFrom=&dateTo=&merchant=
  * &sort=&dir=&offset=&limit=&all=1: the Expenses list, filtered, sorted and paged on the server
  * (src/server/ops/domain-list-pages.ts).
  */
@@ -15,6 +15,7 @@ export const Route = createFileRoute("/api/expenses/page")({
           view: query(request, "view") as "active" | "archived" | "deleted" | undefined,
           q: query(request, "q"),
           category: query(request, "category"),
+          archived: query(request, "archived") === "include" ? "include" : undefined,
           client: query(request, "client"),
           billable: query(request, "billable") as "billable" | "non-billable" | undefined,
           receipt: query(request, "receipt") as "with-receipt" | "no-receipt" | undefined,

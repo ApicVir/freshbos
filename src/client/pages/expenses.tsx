@@ -524,6 +524,7 @@ export function expenseMerchantMatches(e: { vendor?: unknown }, query: string): 
 
 type ExpenseListParams = {
   category?: string;
+  archived?: string;
   client?: string;
   billable?: string;
   receipt?: string;
@@ -689,6 +690,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const [filterDateFrom, setFilterDateFrom] = useState(urlSearch.from ?? "");
   const [filterDateTo, setFilterDateTo] = useState(urlSearch.to ?? "");
   const [filterMerchant, setFilterMerchant] = useState(urlSearch.merchant ?? "");
+  // Archived expenses listed with the active ones (the dashboard's Spending counts them, #566).
+  const [filterArchived, setFilterArchived] = useState(urlSearch.archived === "include");
   const filtersInUrl = JSON.stringify([
     filterCategory,
     filterClient,
@@ -697,6 +700,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     filterDateFrom,
     filterDateTo,
     filterMerchant,
+    filterArchived,
   ]);
   const lastFiltersInUrl = useRef(filtersInUrl);
   useEffect(() => {
@@ -710,6 +714,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       from: filterDateFrom || undefined,
       to: filterDateTo || undefined,
       merchant: filterMerchant || undefined,
+      archived: filterArchived ? "include" : undefined,
     });
     // filtersInUrl covers every filter read here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -809,6 +814,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     dateFrom: filterDateFrom || undefined,
     dateTo: filterDateTo || undefined,
     merchant: filterMerchant || undefined,
+    archived: filterArchived ? "include" : undefined,
   };
   const expensesQuery = useExpensesPage(listFilters, expensesTable);
   const pageData = expensesQuery.data;
@@ -2051,6 +2057,14 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 <option value="billable">Billable</option>
                 <option value="non-billable">Non-Billable</option>
               </select>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={filterArchived}
+                  onChange={(e) => setFilterArchived(e.target.checked)}
+                />
+                Include archived expenses
+              </label>
               <button
                 type="button"
                 className="btn sm"
@@ -2062,6 +2076,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   setFilterDateFrom("");
                   setFilterDateTo("");
                   setFilterMerchant("");
+                  setFilterArchived(false);
                 }}
               >
                 Reset Filters

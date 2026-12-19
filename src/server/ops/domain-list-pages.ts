@@ -663,6 +663,7 @@ export const ExpensesPageInput = z.object({
   view: z.enum(["active", "archived", "deleted"]).optional(),
   q: text,
   category: text,
+  archived: z.enum(["include", ""]).optional(),
   client: text,
   billable: z.enum(["billable", "non-billable", ""]).optional(),
   receipt: z.enum(["with-receipt", "no-receipt", ""]).optional(),
@@ -692,12 +693,14 @@ function expenseListRows(ctx: OpContext): ExpenseListRow[] {
            nullif(cast(${raw("$.category_name")} AS text), ''),
            (SELECT category FROM expense_categories WHERE source_id = cast(${raw("$.categoryid")} AS text))
          ) AS category_name,
+         pc.category AS category_parent,
          EXISTS (SELECT 1 FROM expense_attachments ea WHERE ea.expense_source_id = e.source_id)
            OR coalesce(${raw("$.has_receipt")}, 0) IN (1, 'true')
            OR coalesce(json_array_length(CASE WHEN json_valid(e.raw_json) AND json_type(e.raw_json, '$.attachment') = 'array' THEN json_extract(e.raw_json, '$.attachment') END), 0) > 0
            AS any_receipt
        FROM expenses e
        LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
+       LEFT JOIN expense_categories pc ON pc.source_id = c.parent_source_id
        ${own ? `WHERE ${own.clause}` : ""}
        ORDER BY e.date DESC, e.updated_at DESC, e.id DESC`,
     )
@@ -713,6 +716,7 @@ function expenseListRows(ctx: OpContext): ExpenseListRow[] {
     has_receipt: number | null;
     vis: number;
     category_name: string | null;
+    category_parent: string | null;
     any_receipt: number;
   }>;
   const base = loadReportBusinessInfo(ctx.db).baseCurrency;
@@ -729,6 +733,7 @@ function expenseListRows(ctx: OpContext): ExpenseListRow[] {
       !e.category_name || isUncategorizedName(e.category_name)
         ? UNCATEGORIZED_LABEL
         : e.category_name,
+    categoryParent: e.category_parent ?? "",
     billable: Boolean(e.billable),
     hasReceipt: Boolean(e.has_receipt) || Boolean(e.any_receipt),
     visibilityState: Number(e.vis ?? 0),

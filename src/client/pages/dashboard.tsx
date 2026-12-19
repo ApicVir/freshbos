@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { useEstimateWording } from "../lib/estimate-wording";
 import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   Clock,
+  GripVertical,
   FileText,
   Landmark,
   PieChart,
@@ -13,6 +17,7 @@ import {
   Receipt,
   RefreshCw,
   Repeat,
+  RotateCcw,
   TrendingUp,
   UserPlus,
   Wallet,
@@ -38,13 +43,19 @@ import {
   compactNumber,
   currenciesInUse,
   inPeriod,
-  loadHiddenWidgets,
   moneyWhole as moneyWholeIn,
+  periodRange,
   niceCeil,
   niceTicks,
-  saveHiddenWidgets,
   fiscalYearsInData,
 } from "./reporting/dashboard-utils";
+import {
+  DASHBOARD_WIDGETS,
+  isDefaultLayout,
+  moveWidget,
+  moveWidgetTo,
+  useDashboardLayout,
+} from "./reporting/dashboard-layout";
 import {
   connectionLabel,
   NoBankConnections,
@@ -243,9 +254,9 @@ function moneyWhole(value: number, currency: string): string {
 export function DashboardPage() {
   const wording = useEstimateWording();
   const [editMode, setEditMode] = useState(false);
-  // Widget visibility is a per-browser preference, persisted so it survives reloads.
-  const [hiddenWidgets, setHiddenWidgets] = useState<Record<string, boolean>>(loadHiddenWidgets);
-  useEffect(() => saveHiddenWidgets(hiddenWidgets), [hiddenWidgets]);
+  // Which widgets show, and in what order: saved per member on the server (#567).
+  const dashboardLayout = useDashboardLayout();
+  const { layout } = dashboardLayout;
 
   const profile = useBusinessProfile();
   const today = useToday();
@@ -306,7 +317,79 @@ export function DashboardPage() {
   );
 
   const toggleWidget = (id: string) => {
-    setHiddenWidgets((prev) => ({ ...prev, [id]: !prev[id] }));
+    const hidden = layout.hidden.includes(id)
+      ? layout.hidden.filter((h) => h !== id)
+      : [...layout.hidden, id];
+    dashboardLayout.set({ ...layout, hidden });
+  };
+  const reorder = (order: string[]) => dashboardLayout.set({ ...layout, order });
+
+  // Each widget's card, shown in the member's order (#567).
+  const widgetCards: Record<string, ReactNode> = {
+    outstanding: (
+      <OutstandingInvoicesCard
+        summary={
+          widgets.data?.outstanding.currency === outstandingCurrency
+            ? widgets.data.outstanding
+            : null
+        }
+        loading={widgets.isLoading}
+        loadError={widgets.data ? undefined : widgets.error}
+        onRetry={() => void widgets.refetch()}
+        currency={outstandingCurrency}
+        currencyOptions={currencyOptions}
+        onCurrencyChange={(c) => {
+          setOutstandingCurrency(c);
+        }}
+      />
+    ),
+    bank: canSeeBanking ? (
+      <BankConnectionsCard
+        connections={bankConnections.data ?? []}
+        loading={bankConnections.isLoading}
+      />
+    ) : null,
+    pl: (
+      <ProfitAndLossCard
+        currency={plCurrency}
+        currencyOptions={currencyOptions}
+        onCurrencyChange={setPlCurrency}
+        year={plYear}
+        yearOptions={yearOptions}
+        onYearChange={setPlYear}
+        method={plAccountingMethod}
+        onMethodChange={setPlAccountingMethod}
+        onOpenEditDashboard={() => setEditMode(true)}
+      />
+    ),
+    revenue: <RevenueStreamsCard currency={plCurrency} year={plYear} method={plAccountingMethod} />,
+    spending: (
+      <SpendingCard
+        spending={
+          widgets.data?.spending.currency === spendingCurrency &&
+          widgets.data.spending.period === spendingPeriod
+            ? widgets.data.spending
+            : null
+        }
+        loading={widgets.isLoading}
+        loadError={widgets.data ? undefined : widgets.error}
+        onRetry={() => void widgets.refetch()}
+        currency={spendingCurrency}
+        currencyOptions={currencyOptions}
+        onCurrencyChange={setSpendingCurrency}
+        period={spendingPeriod}
+        yearOptions={yearOptions}
+        onPeriodChange={setSpendingPeriod}
+      />
+    ),
+    unbilled: (
+      <UnbilledTimeCard
+        currency={baseCurrency}
+        period={unbilledPeriod}
+        yearOptions={yearOptions}
+        onPeriodChange={setUnbilledPeriod}
+      />
+    ),
   };
 
   return (
@@ -385,50 +468,16 @@ export function DashboardPage() {
         }
       `}</style>
 
-      {/* Edit Dashboard customization bar */}
+      {/* Edit Dashboard: show, hide and reorder widgets, or reset them (#567) */}
       {editMode && (
-        <div
-          className="card pad mb"
-          style={{
-            background: "#f0f7ff",
-            borderColor: "#9ec5fe",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 12,
-          }}
-        >
-          <div>
-            <strong style={{ color: "var(--ui-navy)" }}>Customize Dashboard Widgets</strong>
-            <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 2 }}>
-              Toggle widgets or switch Profit and Loss between Accrual and Cash-Based views.
-            </div>
-          </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            {[
-              { id: "outstanding", label: "Outstanding Invoices" },
-              { id: "bank", label: "Bank Connections" },
-              { id: "pl", label: "Profit and Loss" },
-              { id: "revenue", label: "Revenue Streams" },
-              { id: "spending", label: "Spending" },
-              { id: "unbilled", label: "Unbilled Time" },
-            ].map((w) => {
-              const visible = !hiddenWidgets[w.id];
-              return (
-                <button
-                  key={w.id}
-                  type="button"
-                  className={`btn sm ${visible ? "primary" : ""}`}
-                  onClick={() => toggleWidget(w.id)}
-                >
-                  {visible ? "✓ " : "+ "}
-                  {w.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <EditDashboardPanel
+          order={layout.order}
+          hidden={layout.hidden}
+          onToggle={toggleWidget}
+          onReorder={reorder}
+          onReset={dashboardLayout.reset}
+          isDefault={isDefaultLayout(layout)}
+        />
       )}
 
       {/* Single-column stack of dashboard cards */}
@@ -443,78 +492,138 @@ export function DashboardPage() {
             }}
           />
         )}
-        {!hiddenWidgets.outstanding && (
-          <OutstandingInvoicesCard
-            summary={
-              widgets.data?.outstanding.currency === outstandingCurrency
-                ? widgets.data.outstanding
-                : null
-            }
-            loading={widgets.isLoading}
-            loadError={widgets.data ? undefined : widgets.error}
-            onRetry={() => void widgets.refetch()}
-            currency={outstandingCurrency}
-            currencyOptions={currencyOptions}
-            onCurrencyChange={(c) => {
-              setOutstandingCurrency(c);
-            }}
-          />
-        )}
-
-        {!hiddenWidgets.bank && canSeeBanking && (
-          <BankConnectionsCard
-            connections={bankConnections.data ?? []}
-            loading={bankConnections.isLoading}
-          />
-        )}
-
-        {!hiddenWidgets.pl && (
-          <ProfitAndLossCard
-            currency={plCurrency}
-            currencyOptions={currencyOptions}
-            onCurrencyChange={setPlCurrency}
-            year={plYear}
-            yearOptions={yearOptions}
-            onYearChange={setPlYear}
-            method={plAccountingMethod}
-            onMethodChange={setPlAccountingMethod}
-            onOpenEditDashboard={() => setEditMode(true)}
-          />
-        )}
-
-        {!hiddenWidgets.revenue && (
-          <RevenueStreamsCard currency={plCurrency} year={plYear} method={plAccountingMethod} />
-        )}
-
-        {!hiddenWidgets.spending && (
-          <SpendingCard
-            spending={
-              widgets.data?.spending.currency === spendingCurrency &&
-              widgets.data.spending.period === spendingPeriod
-                ? widgets.data.spending
-                : null
-            }
-            loading={widgets.isLoading}
-            loadError={widgets.data ? undefined : widgets.error}
-            onRetry={() => void widgets.refetch()}
-            currency={spendingCurrency}
-            currencyOptions={currencyOptions}
-            onCurrencyChange={setSpendingCurrency}
-            period={spendingPeriod}
-            yearOptions={yearOptions}
-            onPeriodChange={setSpendingPeriod}
-          />
-        )}
-
-        {!hiddenWidgets.unbilled && (
-          <UnbilledTimeCard
-            currency={baseCurrency}
-            period={unbilledPeriod}
-            yearOptions={yearOptions}
-            onPeriodChange={setUnbilledPeriod}
-          />
-        )}
+        {layout.order.map((id) => {
+          if (layout.hidden.includes(id)) return null;
+          const card = widgetCards[id];
+          return card ? <div key={id}>{card}</div> : null;
+        })}
       </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   Edit Dashboard: show/hide, reorder (drag or the arrow buttons) and Reset to Default (#567)
+   ============================================================================ */
+
+function EditDashboardPanel({
+  order,
+  hidden,
+  onToggle,
+  onReorder,
+  onReset,
+  isDefault,
+}: {
+  order: string[];
+  hidden: string[];
+  onToggle: (id: string) => void;
+  onReorder: (order: string[]) => void;
+  onReset: () => void;
+  isDefault: boolean;
+}) {
+  const [dragging, setDragging] = useState<string | null>(null);
+  const labelOf = (id: string) => DASHBOARD_WIDGETS.find((w) => w.id === id)?.label ?? id;
+  return (
+    <div
+      className="card pad mb"
+      style={{ background: "#f0f7ff", borderColor: "#9ec5fe" }}
+      aria-label="Customize Dashboard Widgets"
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 12,
+          marginBottom: 10,
+        }}
+      >
+        <div>
+          <strong style={{ color: "var(--ui-navy)" }}>Customize Dashboard Widgets</strong>
+          <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 2 }}>
+            Drag widgets to reorder them, and show or hide each one. Your layout is saved to your
+            account.
+          </div>
+        </div>
+        <button type="button" className="btn sm" onClick={onReset} disabled={isDefault}>
+          <RotateCcw size={14} /> Reset to Default
+        </button>
+      </div>
+      <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
+        {order.map((id, idx) => {
+          const visible = !hidden.includes(id);
+          const label = labelOf(id);
+          return (
+            <li
+              key={id}
+              draggable
+              onDragStart={(e) => {
+                setDragging(id);
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", id);
+              }}
+              onDragEnd={() => setDragging(null)}
+              onDragOver={(e) => {
+                if (dragging && dragging !== id) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const from = dragging ?? e.dataTransfer.getData("text/plain");
+                setDragging(null);
+                if (from) onReorder(moveWidgetTo(order, from, id));
+              }}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                padding: "6px 10px",
+                background: "#fff",
+                border: "1px solid var(--border)",
+                borderRadius: 6,
+                opacity: dragging === id ? 0.5 : 1,
+              }}
+            >
+              <GripVertical
+                size={16}
+                aria-hidden
+                style={{ cursor: "grab", color: "var(--text-muted)", flexShrink: 0 }}
+              />
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  flex: 1,
+                  fontWeight: 600,
+                  color: visible ? "var(--ui-navy)" : "var(--text-muted)",
+                }}
+              >
+                <input type="checkbox" checked={visible} onChange={() => onToggle(id)} />
+                {label}
+              </label>
+              <button
+                type="button"
+                className="btn sm ghost"
+                aria-label={`Move ${label} up`}
+                disabled={idx === 0}
+                onClick={() => onReorder(moveWidget(order, id, -1))}
+              >
+                <ArrowUp size={14} />
+              </button>
+              <button
+                type="button"
+                className="btn sm ghost"
+                aria-label={`Move ${label} down`}
+                disabled={idx === order.length - 1}
+                onClick={() => onReorder(moveWidget(order, id, 1))}
+              >
+                <ArrowDown size={14} />
+              </button>
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }
@@ -1560,6 +1669,7 @@ function SpendingCard({
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const fiscalStart = useFiscalStart();
+  const periodDates = periodRange(period, fiscalStart);
 
   const breakdown = useMemo(() => {
     const totalMinor = toMinor(spending?.total ?? 0);
@@ -1814,7 +1924,25 @@ function SpendingCard({
                           flexShrink: 0,
                         }}
                       />
-                      <span style={{ color: "var(--text)" }}>{cat.name}</span>
+                      {cat.other ? (
+                        <span style={{ color: "var(--text)" }}>{cat.name}</span>
+                      ) : (
+                        // The category's expenses (its sub-categories' too, archived ones
+                        // included, as Spending counts them) for the widget's period (#566).
+                        <Link
+                          to="/expenses"
+                          search={{
+                            category: cat.name,
+                            archived: "include",
+                            ...(periodDates
+                              ? { from: periodDates.start, to: periodDates.end }
+                              : {}),
+                          }}
+                          style={{ color: "var(--accent)" }}
+                        >
+                          {cat.name}
+                        </Link>
+                      )}
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                       <span style={{ fontSize: 12, color: "var(--text-muted)" }}>

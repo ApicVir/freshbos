@@ -78,8 +78,16 @@ describe("dashboard widgets", () => {
     expect(w.spending).toMatchObject({ currency: base, period: year, total: 75 });
     expect(w.spending.categories).toEqual(
       expect.arrayContaining([
-        { name: categories[0].category ?? expect.any(String), amount: 50 },
-        { name: categories[1].category ?? expect.any(String), amount: 25 },
+        {
+          id: categories[0].sourceId,
+          name: categories[0].category ?? expect.any(String),
+          amount: 50,
+        },
+        {
+          id: categories[1].sourceId,
+          name: categories[1].category ?? expect.any(String),
+          amount: 25,
+        },
       ]),
     );
 

@@ -3469,7 +3469,13 @@ export function summarizeDashboard(
 
   // Top Spending Categories in selected currency
   const categories = db.select().from(expenseCategories).all();
-  const catMap = new Map(categories.map((c) => [c.sourceId, c.category ?? "Uncategorized"]));
+  const catById = new Map(categories.map((c) => [c.sourceId, c]));
+  // A sub-category counts under its parent, as the Profit and Loss report and FreshBooks' Spending
+  // widget group them (#566).
+  const parentOf = (id: string) => {
+    const c = catById.get(id);
+    return c?.parentSourceId && catById.has(c.parentSourceId) ? catById.get(c.parentSourceId)! : c;
+  };
   const catSums = new Map<string, { categoryId: string; categoryName: string; amount: number }>();
 
   // Archived expenses still count, as in the Expense Report and Profit and Loss (#352); deleted
@@ -3490,9 +3496,10 @@ export function summarizeDashboard(
   for (const exp of periodExpenses) {
     // Every uncategorized source shares one slice (#315): no category, or a category named
     // Uncategorized / Uncategorized Expenses.
-    const named = exp.categorySourceId ? catMap.get(exp.categorySourceId) : undefined;
+    const parent = exp.categorySourceId ? parentOf(exp.categorySourceId) : undefined;
+    const named = parent ? (parent.category ?? "Uncategorized") : undefined;
     const uncategorized = !named || isUncategorizedName(named);
-    const catId = uncategorized ? "uncategorized" : exp.categorySourceId!;
+    const catId = uncategorized ? "uncategorized" : parent!.sourceId;
     const catName = uncategorized ? UNCATEGORIZED_LABEL : (named ?? UNCATEGORIZED_LABEL);
     const entry = catSums.get(catId) ?? { categoryId: catId, categoryName: catName, amount: 0 };
     entry.amount = addMoney(entry.amount, num(exp.amount));

@@ -259,7 +259,8 @@ export type DashboardWidgets = {
     currency: string;
     period: string;
     total: number;
-    categories: Array<{ name: string; amount: number }>;
+    /** By parent category (#566); `id` is the parent's ("" for Uncategorized Expenses). */
+    categories: Array<{ id?: string; name: string; amount: number }>;
   };
 };
 
