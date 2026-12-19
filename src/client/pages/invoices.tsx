@@ -80,7 +80,9 @@ import { depositSettingsOf, invoiceListStatus } from "../../shared/invoice-list"
 import {
   moneyAmountProblem,
   normalizeMoney,
-  settleAmountProblem,
+  applyCreditAmountProblem,
+  applyCreditDefaultThousandths,
+  fromThousandths,
   settleAmountText,
   settleDecimals,
 } from "../../shared/money";
@@ -3113,17 +3115,23 @@ function ApplyCreditModal({
   const selected = clientCredits.find((c) => c.sourceId === selectedCreditId);
   const maxApplicable = Math.min(amountDue, selected ? remainingOf(selected) : 0);
   const creditCurrency = invoice.currencyCode || defaultCurrency();
-  const [creditAmount, setCreditAmount] = useState(
-    maxApplicable > 0 ? settleAmountText(maxApplicable, creditCurrency) : "",
-  );
+  // The most the invoice can take, cut to a whole amount when it would move a pre-#459 fraction (#508).
+  const defaultAmount = (credit: GenericRow | undefined) => {
+    const start = applyCreditDefaultThousandths(
+      creditCurrency,
+      credit ? remainingOf(credit) : 0,
+      amountDue,
+    );
+    return start > 0 ? settleAmountText(fromThousandths(start), creditCurrency) : "";
+  };
+  const [creditAmount, setCreditAmount] = useState(() => defaultAmount(selected));
   // Opened before the credits loaded (R5 bug 3): the select shows the first credit, so pick it and
   // fill in its amount when they arrive, as if the modal had opened with them.
   const firstCredit = clientCredits[0];
   useEffect(() => {
     if (!firstCredit || clientCredits.some((c) => c.sourceId === selectedCreditId)) return;
     setSelectedCreditId(firstCredit.sourceId);
-    const max = Math.min(amountDue, remainingOf(firstCredit));
-    setCreditAmount((current) => current || (max > 0 ? settleAmountText(max, creditCurrency) : ""));
+    setCreditAmount((current) => current || defaultAmount(firstCredit));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firstCredit?.sourceId, selectedCreditId]);
 
@@ -3135,11 +3143,13 @@ function ApplyCreditModal({
       toast("Choose a credit to apply", "error");
       return;
     }
-    // A pre-#459 JPY or UGX fraction can be applied when it is exactly what's left (#508).
-    const problem = settleAmountProblem(creditAmount, creditCurrency, [
-      amountDue,
+    // A pre-#459 JPY or UGX fraction can be applied only when it leaves both sides whole (#508).
+    const problem = applyCreditAmountProblem(
+      creditAmount,
+      creditCurrency,
       remainingOf(selected),
-    ]);
+      amountDue,
+    );
     if (problem) {
       toast(problem, "error");
       return;
@@ -3215,9 +3225,9 @@ function ApplyCreditModal({
                     value={selectedCreditId}
                     onChange={(e) => {
                       setSelectedCreditId(e.target.value);
-                      const next = clientCredits.find((c) => c.sourceId === e.target.value);
-                      const max = Math.min(amountDue, next ? remainingOf(next) : 0);
-                      setCreditAmount(max > 0 ? settleAmountText(max, creditCurrency) : "");
+                      setCreditAmount(
+                        defaultAmount(clientCredits.find((c) => c.sourceId === e.target.value)),
+                      );
                     }}
                   >
                     {clientCredits.map((c) => (
