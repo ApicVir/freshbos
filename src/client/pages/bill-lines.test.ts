@@ -92,6 +92,33 @@ describe("bill form lines", () => {
     ]);
   });
 
+  it("keeps the imported category with the line and releases it on recategorization", () => {
+    const rows = billLinesFromRaw(
+      {
+        lines: [
+          { category: { category: "Supplies", categoryid: 7 }, amount: "100.00" },
+          { category_id: 8, category: "Travel", amount: "10.00" },
+        ],
+      },
+      "110.00",
+      taxes,
+      [{ sourceId: "7", title: "Materials" }],
+    );
+    expect(rows.map((l) => l.category)).toEqual(["Materials", "Travel"]);
+    const [a, b] = billLinesBody([...rows].reverse());
+    expect(a).toMatchObject({ categorySourceId: "8", category: "Travel" });
+    expect(b).toMatchObject({ categorySourceId: "7", category: "Supplies" });
+    expect(billLinesBody([{ ...rows[0]!, category: "Other" }])[0]).toMatchObject({
+      category: "Other",
+      categorySourceId: null,
+    });
+  });
+
+  it("keeps an ID-only category on an older bill without embedded lines", () => {
+    const rows = billLinesFromRaw({ categoryid: 7 }, "42.00", taxes);
+    expect(billLinesBody(rows)[0]).toMatchObject({ categorySourceId: "7" });
+  });
+
   it("shows a line whose rate × qty isn't its amount as 1 × the amount", () => {
     const [only] = billLinesFromRaw(
       { lines: [{ quantity: "3", unit_cost: { amount: "10.00" }, amount: { amount: "31.00" } }] },

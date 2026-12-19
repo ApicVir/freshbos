@@ -896,7 +896,11 @@ const TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         resource: { type: "string", enum: [...ALLOWED_RESOURCES], description: "Resource name" },
-        data: { type: "object", description: "Record fields" },
+        data: {
+          type: "object",
+          description:
+            "Record fields. For bill lines, use categorySourceId from expenseCategories to identify a category across renames.",
+        },
       },
       required: ["resource", "data"],
     },
@@ -920,7 +924,11 @@ const TOOLS: ToolDef[] = [
       properties: {
         resource: { type: "string", enum: [...ALLOWED_RESOURCES], description: "Resource name" },
         sourceId: { type: "string", description: "Record sourceId" },
-        data: { type: "object", description: "Fields to update" },
+        data: {
+          type: "object",
+          description:
+            "Fields to update. When sending bill lines, keep each line’s categorySourceId (stored as categoryid) across renames and reordering. To clear a category, send category and categorySourceId as null.",
+        },
       },
       required: ["resource", "sourceId", "data"],
     },

@@ -109,6 +109,7 @@ import {
   OVERPAYMENT_INVOICE_KEY,
   overpaymentInvoiceSourceId,
 } from "../../shared/credits";
+import { billLineCategory } from "../../shared/bill-category";
 import { validateResourceBody } from "./validation";
 import {
   billPaymentMismatch,
@@ -4033,15 +4034,83 @@ const BILL_MONEY_KEYS = [
   "taxPercent1",
   "tax_percent1",
   "category",
+  "categorySourceId",
+  "categoryid",
+  "category_id",
   ...SECOND_TAX_KEYS,
 ];
 
 const present = (v: unknown) => v !== undefined && v !== null && v !== "";
 
+/** The ledger looks up a bill category by ID first. Never recover an ID by line position:
+ * an edit can add, remove or reorder lines. Older callers send only the saved name. */
+function billCategories(db: DatabaseClient, previous: Record<string, unknown>[]) {
+  const categories = db
+    .select({
+      sourceId: expenseCategories.sourceId,
+      category: expenseCategories.category,
+      state: expenseCategories.visibilityState,
+    })
+    .from(expenseCategories)
+    .all();
+  const byId = new Map(categories.map((c) => [c.sourceId, c]));
+  const byName = new Map<string, Set<string>>();
+  const saved = new Map<string, Set<string | null>>();
+  for (const c of categories) {
+    const key = c.category?.trim().toLowerCase();
+    if (!key || c.state === 1) continue;
+    const ids = byName.get(key) ?? new Set<string>();
+    ids.add(c.sourceId);
+    byName.set(key, ids);
+  }
+  for (const line of previous) {
+    const { sourceId, name } = billLineCategory(line);
+    const key = name?.toLowerCase() ?? "";
+    const ids = saved.get(key) ?? new Set<string | null>();
+    ids.add(sourceId);
+    saved.set(key, ids);
+  }
+  return (line: Record<string, unknown>) => {
+    const { sourceId, name } = billLineCategory(line);
+    const key = name?.toLowerCase() ?? "";
+    const prior = saved.get(key);
+    if (line.categorySourceId !== undefined && str(line.categorySourceId) !== sourceId) {
+      throw httpError(400, "Conflicting bill category IDs. Send only categorySourceId.");
+    }
+    if (sourceId) {
+      const match = byId.get(sourceId);
+      if (
+        !prior?.has(sourceId) &&
+        (!match || match.state === 1 || (name && key !== match.category?.trim().toLowerCase()))
+      ) {
+        throw httpError(400, "Use a valid categorySourceId and its matching category name");
+      }
+      return {
+        category: prior?.has(sourceId) ? name : (name ?? match?.category ?? null),
+        categoryid: sourceId,
+      };
+    }
+    // A form that changed the selection sends categorySourceId: null to opt out of carry-over.
+    if (!name) return { category: null };
+    const ids = new Set(byName.get(key));
+    if (line.categorySourceId === undefined && prior) {
+      for (const id of prior) if (id) ids.add(id);
+    }
+    if (ids.size > 1 || (line.categorySourceId === undefined && prior && prior.size > 1)) {
+      throw Object.assign(
+        httpError(409, `Ambiguous category "${name}". Send categorySourceId on each line.`),
+        { details: { code: "bill_category_required", category: name } },
+      );
+    }
+    const id = ids.values().next().value;
+    return id ? { category: name, categoryid: id } : { category: name };
+  };
+}
+
 /**
  * The lines and totals of a new or edited bill. FreshBooks bills have lines, each with a category,
  * a description, an amount and its tax (support.freshbooks.com "How do bills work?"), so `lines`
- * takes several: `{ category, description, amount, taxName, taxPercent, taxAmount }`, with an
+ * takes several: `{ category, categorySourceId, description, amount, taxName, taxPercent, taxAmount }`, with an
  * optional second tax (`taxName2`, `taxPercent2`, `taxAmount2`, #310). A line's tax is its
  * `taxAmount` when sent, else its rate (sent, or the named tax's from Settings → Taxes) of the
  * amount; a tax amount with no name is matched to a configured tax (pickBillTax). A compound tax
@@ -4176,11 +4245,19 @@ function billMoneyFromBody(
     return out;
   };
 
+  const prevRaw = prev?.rawJson ?? {};
+  const prevLines = Array.isArray(prevRaw.lines) ? prevRaw.lines.filter(isRecord) : [];
+  const previous = prevLines.length ? prevLines : prev ? [prevRaw] : [];
+  const resolveCategory = billCategories(db, previous);
+  const hasCategory = (row: Record<string, unknown>) =>
+    ["category", "categorySourceId", "categoryid", "category_id"].some((k) => row[k] !== undefined);
   if (Array.isArray(body.lines)) {
     const lines: Record<string, unknown>[] = [];
     let subtotalMinor = 0;
     let taxMinor = 0;
     const many = body.lines.length > 1;
+    const needsSelection =
+      (many || previous.length > 1) && previous.some((row) => billLineCategory(row).sourceId);
     body.lines.forEach((l: unknown, i: number) => {
       if (!isRecord(l)) throw httpError(400, `Line ${i + 1} isn't a bill line`);
       const label = many ? `Line ${i + 1}` : "The";
@@ -4211,15 +4288,33 @@ function billMoneyFromBody(
           : 0;
         unitCost = fromMinor(amountMinor).toFixed(2);
       }
-      const category = str(l.category);
+      const category = resolveCategory(
+        !many && previous.length === 1 && !hasCategory(l) ? previous[0]! : l,
+      );
       const description = str(l.description);
       const lineTaxes = billLineTaxes(l, label, amountMinor);
       const lineTaxMinor = lineTaxes.taxes.reduce((s, t) => s + t.minor, 0);
       // A blank row in the form is not a line.
-      if (amountMinor === 0 && lineTaxMinor === 0 && !category && !description) return;
+      if (
+        amountMinor === 0 &&
+        lineTaxMinor === 0 &&
+        !category.category &&
+        !category.categoryid &&
+        !description
+      )
+        return;
+      if (needsSelection && !hasCategory(l)) {
+        throw Object.assign(
+          httpError(
+            409,
+            `${label} needs a category. Send categorySourceId or category: null to clear it.`,
+          ),
+          { details: { code: "bill_category_required", line: i + 1 } },
+        );
+      }
       lines.push({
         description,
-        category,
+        ...category,
         quantity,
         unit_cost: { amount: unitCost, code: currency },
         amount: moneyObj(fromMinor(amountMinor), currency),
@@ -4236,8 +4331,6 @@ function billMoneyFromBody(
   }
 
   // One line, from the bill's amount, subtotal and tax.
-  const prevRaw = prev?.rawJson ?? {};
-  const prevLines = Array.isArray(prevRaw.lines) ? prevRaw.lines.filter(isRecord) : [];
   if (prev && prevLines.length > 1)
     throw httpError(400, "This bill has several lines: send them all as `lines` to change it");
   const prevLine = prevLines[0] ?? {};
@@ -4272,10 +4365,9 @@ function billMoneyFromBody(
   if (subtotalMinor < 0 || subtotalMinor + taxMinor !== totalMinor)
     throw httpError(400, "The subtotal plus the tax must equal the bill amount");
   if (totalMinor >= toMinor(MAX_RECORD_AMOUNT)) throw httpError(400, "Amount is too large");
-  const category =
-    body.category !== undefined
-      ? str(body.category)
-      : (str(prevLine.category) ?? str(prevRaw.category));
+  const selection = hasCategory(body) ? body : (prevLines[0] ?? prevRaw);
+  const categoryFields = resolveCategory(selection);
+  const category = categoryFields.category;
   const requestedName = str(body.taxName ?? body.tax_name ?? body.taxName1 ?? body.tax_name1);
   const requestedPercent = str(
     body.taxPercent ?? body.tax_percent ?? body.taxPercent1 ?? body.tax_percent1,
@@ -4297,7 +4389,7 @@ function billMoneyFromBody(
   const lines = [
     {
       description: notes ?? category,
-      category,
+      ...categoryFields,
       quantity: keepRate ? prevQty : "1",
       unit_cost: {
         amount: keepRate ? prevRate : fromMinor(subtotalMinor).toFixed(2),
