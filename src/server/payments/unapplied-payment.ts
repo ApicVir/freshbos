@@ -233,7 +233,7 @@ export function recordTip(
   if (!(input.tipMinor > 0)) return 0;
   try {
     const tip = recordSystemOtherIncome(db, {
-      categoryName: "Tips",
+      categoryName: TIPS_CATEGORY,
       paymentType: input.gateway === "PayPal" ? "PayPal" : "Credit Card",
       sourceName:
         inv.organization || [inv.firstName, inv.lastName].filter(Boolean).join(" ") || "Client",
@@ -241,6 +241,14 @@ export function recordTip(
       amountMinor: input.tipMinor,
       currency: input.currency,
       note: `Tip with invoice ${inv.invoiceNumber ?? inv.sourceId} (${input.gateway} ${input.transactionId})`,
+      // The charge it came from: a full refund of that payment gives the tip back too (#548).
+      extra: {
+        tip: {
+          gateway: input.gateway,
+          transaction_id: input.transactionId,
+          invoice_source_id: inv.sourceId,
+        },
+      },
     });
     input.onCreated?.(tip.sourceId);
     return input.tipMinor;
@@ -258,6 +266,9 @@ export function recordTip(
 
 /** Recorded when a payment's card rounding or tip couldn't be booked and became the client's credit instead. */
 export const CARD_ROUNDING_FAILED_EVENT = "payments.card_rounding_failed";
+
+/** The Other Income category a tip paid with an invoice is recorded in. */
+export const TIPS_CATEGORY = "Tips";
 
 /** The Other Income category card rounding is recorded in (#523). */
 export const CARD_ROUNDING_CATEGORY = "Card Rounding";
