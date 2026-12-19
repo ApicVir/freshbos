@@ -849,6 +849,29 @@ function buildNotification(
         .replaceAll(/\s+/g, " ")
         .trim();
       message = preview(comment?.body);
+    } else if (
+      ev.type === "project.client_file_removed" ||
+      ev.type === "project.client_invite_sent"
+    ) {
+      // "Acme Inc. removed a file from Website", "Invitation to Website sent to Acme Inc."
+      entityType = "project";
+      entitySourceId = stringOrNull(p.projectSourceId);
+      const proj = entitySourceId
+        ? db
+            .select({ title: projects.title })
+            .from(projects)
+            .where(eq(projects.sourceId, entitySourceId))
+            .get()
+        : undefined;
+      const projectTitle = proj?.title || "a project";
+      const who = clientNameOf(clientSourceId) || "the client";
+      if (ev.type === "project.client_file_removed") {
+        title = `${who.charAt(0).toUpperCase()}${who.slice(1)} removed a file from ${projectTitle}`;
+        message = String(p.filename ?? "");
+      } else {
+        title = `Invitation to ${projectTitle} sent to ${who}`;
+      }
+      linkUrl = entitySourceId ? `/projects/${entitySourceId}` : "/projects";
     } else if (ev.type === "project.client_file_added") {
       // "[Person] added files to [Project]" (FreshBooks).
       entityType = "project";

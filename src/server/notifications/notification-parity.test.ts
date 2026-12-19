@@ -467,3 +467,61 @@ describe("declined online payments (#572)", () => {
     expect(items[0].message).toContain("The bank payment failed.");
   });
 });
+
+describe("Client Access on notification emails (#606 review)", () => {
+  const limited = { mode: "specific", clientIds: ["c-other"] };
+
+  it("doesn't email an admin about a client they can't see", async () => {
+    const { t, member, emailsTo, invoice } = await setup();
+    invoice();
+    member("admin", { clientAccess: limited });
+    t.services.recordEvent("invoice.paid", "stripe-webhook", paid);
+    expect(emailsTo(TEST_OWNER.email)).toHaveLength(1);
+    expect(emailsTo("admin@example.com")).toHaveLength(0);
+  });
+
+  it("doesn't email a team member about a project of a client they can't see", async () => {
+    const { t, ownerCookie, member, as, emailsTo } = await setup();
+    t.db
+      .insert(schema.projects)
+      .values({ sourceId: "p-site", title: "Website", clientSourceId: "c-acme", rawJson: {} })
+      .run();
+    const employee = member("employee", { clientAccess: limited });
+    const open = member("contractor", { assignedProjectIds: ["p-site"] });
+    await as(ownerCookie, "PUT", `/api/team-members/${employee.sourceId}`, {
+      assignedProjectIds: ["p-site"],
+    });
+    await as(ownerCookie, "POST", "/api/projects/p-site/comments", { body: "Kickoff." });
+    expect(emailsTo("employee@example.com")).toHaveLength(0);
+    expect(emailsTo(open.email).map((e) => e.kind)).toEqual(["project_post"]);
+  });
+});
+
+describe("project client events in the bell (#606 review)", () => {
+  it("words a removed file and a sent invitation, linking to the project", async () => {
+    const { t, ownerCookie, bell } = await setup();
+    t.db
+      .insert(schema.projects)
+      .values({ sourceId: "p-site", title: "Website", clientSourceId: "c-acme", rawJson: {} })
+      .run();
+    t.services.recordEvent("project.client_file_removed", "client-portal", {
+      projectSourceId: "p-site",
+      clientSourceId: "c-acme",
+      fileSourceId: "f-1",
+      filename: "brief.pdf",
+    });
+    t.services.recordEvent("project.client_invite_sent", "domain-api", {
+      userSourceId: "someone-else",
+      projectSourceId: "p-site",
+      clientSourceId: "c-acme",
+    });
+    const items = (await bell(ownerCookie)).data;
+    const removed = items.find((i) => i.type === "project.client_file_removed")!;
+    expect(removed.title).toBe("Acme Inc. removed a file from Website");
+    expect(removed.message).toBe("brief.pdf");
+    expect(removed.linkUrl).toBe("/projects/p-site");
+    const invite = items.find((i) => i.type === "project.client_invite_sent")!;
+    expect(invite.title).toBe("Invitation to Website sent to Acme Inc.");
+    expect(invite.linkUrl).toBe("/projects/p-site");
+  });
+});

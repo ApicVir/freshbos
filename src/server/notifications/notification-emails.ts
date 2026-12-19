@@ -26,7 +26,7 @@
  * queued here in the same way. Push follows each event's switch but not "all email notifications",
  * and needs no email setup.
  */
-import { and, asc, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, lte } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
 import {
   clients,
@@ -71,6 +71,8 @@ import { isBankMethodType } from "../stripe";
 import { hasPushSubscriptions, queueOwnerPushes } from "./push";
 import { listDocumentAttachments } from "../repositories/files";
 import { readAllUserPreferences } from "./preferences";
+import { canSeeProject, clientAllowed, recordScopeFor } from "../services/record-scope";
+import type { RecordScope } from "../services/record-scope";
 import type { OwnerPush } from "./push";
 
 /** Settings → Notifications. Stored in the `notifications` settings section. */
@@ -313,6 +315,8 @@ type Recipient = {
   admin: boolean;
   assignedProjectIds: string[];
   settings: NotificationSettings;
+  /** What they may see: Client Access and their projects (src/server/services/record-scope.ts). */
+  scope: RecordScope;
 };
 
 type Context = {
@@ -335,15 +339,41 @@ type Context = {
   dateFormat: string;
 };
 
+/** The business address (no member account): sees everything, as the owner. */
+const UNSCOPED: RecordScope = {
+  expenses: "all",
+  timeEntries: "all",
+  projects: "all",
+  projectsReadOnly: false,
+  clients: "all",
+  ownerIds: new Set(),
+  userSourceId: "",
+  assignedProjectIds: new Set(),
+  clientAccess: null,
+  managedProjectIds: new Set(),
+};
+
 function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
   const profile = getBusinessProfile(deps.db);
   const all = readSettings(deps.db) as Record<string, any>;
   const base = text(deps.appUrl).replace(/\/+$/, "");
   const settings = readNotificationSettings(deps.db);
   const own = readAllUserPreferences(deps.sqlite);
+  // The projects each member manages: they see those as if assigned.
+  const managed = new Map<string, string[]>();
+  for (const p of deps.db
+    .select({ sourceId: projects.sourceId, manager: projects.projectManagerId })
+    .from(projects)
+    .where(isNotNull(projects.projectManagerId))
+    .all()) {
+    const list = managed.get(p.manager!) ?? [];
+    list.push(p.sourceId);
+    managed.set(p.manager!, list);
+  }
   const members: Recipient[] = listTeamMembers(deps.db)
     .filter((m) => m.status === "Active")
     .map((m) => ({
+      scope: recordScopeFor(m, [], managed.get(m.userSourceId) ?? []),
       userSourceId: m.userSourceId,
       email: parseAddress(m.email) ?? "",
       firstName: m.firstName,
@@ -362,6 +392,7 @@ function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
       admin: true,
       assignedProjectIds: [],
       settings,
+      scope: UNSCOPED,
     });
   return {
     deps,
@@ -433,6 +464,7 @@ function toOwners(
  */
 function toTeam(
   ctx: Context,
+  projectSourceId: string,
   userSourceIds: Iterable<string>,
   key: string,
   push: { path: string; summary: string },
@@ -441,7 +473,10 @@ function toTeam(
   const ids = new Set(userSourceIds);
   return toRecipients(
     ctx,
-    ctx.members.filter((m) => m.userSourceId && ids.has(m.userSourceId)),
+    // Only members who can open the project (assigned or managing it, or seeing every project).
+    ctx.members.filter(
+      (m) => m.userSourceId && ids.has(m.userSourceId) && canSeeProject(m.scope, projectSourceId),
+    ),
     "projectActivity",
     key,
     push,
@@ -458,13 +493,18 @@ function toRecipients(
   build: (owner: { firstName: string }) => Omit<QueuedEmail, "dedupeKey" | "recipient" | "toEmail">,
   except?: string | null,
 ): QueuedEmail[] {
+  const sample = build({ firstName: "" });
+  // Client Access (Team → member): nobody hears about a client they can't see, as in their bell.
+  const client = sample.clientSourceId ?? null;
   const wanting = candidates.filter(
-    (m) => m.settings[setting] && (!except || m.email.toLowerCase() !== except.toLowerCase()),
+    (m) =>
+      m.settings[setting] &&
+      clientAllowed(m.scope, client) &&
+      (!except || m.email.toLowerCase() !== except.toLowerCase()),
   );
   if (!wanting.length) return [];
   const emailed = wanting.filter((m) => m.settings.enabled);
   const emails = emailed.map((m) => build(m));
-  const sample = emails[0] ?? build({ firstName: "" });
   const userSourceIds = wanting.map((m) => m.userSourceId).filter((id): id is string => !!id);
   if (userSourceIds.length)
     ctx.pushes.push({
@@ -771,6 +811,7 @@ function memberAddedMessages(ctx: Context, p: Record<string, unknown>): QueuedEm
   const link = ctx.appLink(path);
   return toTeam(
     ctx,
+    project.sourceId,
     [recipient],
     `member_added:${project.sourceId}:${recipient}:${new Date().toISOString().slice(0, 10)}`,
     { path, summary: `${who} added you to the project ${title}.` },
@@ -1405,6 +1446,7 @@ function projectCommentMessages(
   const teamEmails = () =>
     toTeam(
       ctx,
+      project.sourceId,
       team,
       `comment:${comment.sourceId}`,
       { path, summary: (comment.body || names.join(", ")).replaceAll(/\s+/g, " ").slice(0, 160) },
