@@ -14,7 +14,9 @@ export const DASHBOARD_WIDGETS = [
   { id: "outstanding", label: "Outstanding Invoices" },
   { id: "bank", label: "Bank Connections" },
   { id: "pl", label: "Profit and Loss" },
+  { id: "revenue-expenses", label: "Revenue and Expenses" },
   { id: "revenue", label: "Revenue Streams" },
+  { id: "mrr", label: "Monthly Recurring Revenue" },
   { id: "spending", label: "Spending" },
   { id: "unbilled", label: "Unbilled Time" },
 ] as const;

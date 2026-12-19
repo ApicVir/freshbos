@@ -127,6 +127,7 @@ import { Route as ApiClientsListRouteImport } from "./routes/api/clients/list"
 import { Route as ApiClientsPickRouteImport } from "./routes/api/clients/pick"
 import { Route as ApiCreditNotesListRouteImport } from "./routes/api/credit-notes/list"
 import { Route as ApiDashboardLayoutRouteImport } from "./routes/api/dashboard/layout"
+import { Route as ApiDashboardRevenueExpensesRouteImport } from "./routes/api/dashboard/revenue-expenses"
 import { Route as ApiDashboardUnbilledTimeRouteImport } from "./routes/api/dashboard/unbilled-time"
 import { Route as ApiDashboardWidgetsRouteImport } from "./routes/api/dashboard/widgets"
 import { Route as ApiEmailsSendRouteImport } from "./routes/api/emails/send"
@@ -924,10 +925,15 @@ const ApiCreditNotesListRoute = ApiCreditNotesListRouteImport.update({
   path: "/api/credit-notes/list",
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiDashboardLayoutRoute =
-  ApiDashboardLayoutRouteImport.update({
-    id: "/layout",
-    path: "/layout",
+const ApiDashboardLayoutRoute = ApiDashboardLayoutRouteImport.update({
+  id: "/layout",
+  path: "/layout",
+  getParentRoute: () => ApiDashboardRoute,
+} as any)
+const ApiDashboardRevenueExpensesRoute =
+  ApiDashboardRevenueExpensesRouteImport.update({
+    id: "/revenue-expenses",
+    path: "/revenue-expenses",
     getParentRoute: () => ApiDashboardRoute,
   } as any)
 const ApiDashboardUnbilledTimeRoute =
@@ -2200,6 +2206,7 @@ export interface FileRoutesByFullPath {
   "/api/clients/pick": typeof ApiClientsPickRoute
   "/api/credit-notes/list": typeof ApiCreditNotesListRoute
   "/api/dashboard/layout": typeof ApiDashboardLayoutRoute
+  "/api/dashboard/revenue-expenses": typeof ApiDashboardRevenueExpensesRoute
   "/api/dashboard/unbilled-time": typeof ApiDashboardUnbilledTimeRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
@@ -2523,6 +2530,7 @@ export interface FileRoutesByTo {
   "/api/clients/pick": typeof ApiClientsPickRoute
   "/api/credit-notes/list": typeof ApiCreditNotesListRoute
   "/api/dashboard/layout": typeof ApiDashboardLayoutRoute
+  "/api/dashboard/revenue-expenses": typeof ApiDashboardRevenueExpensesRoute
   "/api/dashboard/unbilled-time": typeof ApiDashboardUnbilledTimeRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
@@ -2847,6 +2855,7 @@ export interface FileRoutesById {
   "/api/clients/pick": typeof ApiClientsPickRoute
   "/api/credit-notes/list": typeof ApiCreditNotesListRoute
   "/api/dashboard/layout": typeof ApiDashboardLayoutRoute
+  "/api/dashboard/revenue-expenses": typeof ApiDashboardRevenueExpensesRoute
   "/api/dashboard/unbilled-time": typeof ApiDashboardUnbilledTimeRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
@@ -3172,6 +3181,7 @@ export interface FileRouteTypes {
     | "/api/clients/pick"
     | "/api/credit-notes/list"
     | "/api/dashboard/layout"
+    | "/api/dashboard/revenue-expenses"
     | "/api/dashboard/unbilled-time"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
@@ -3495,6 +3505,7 @@ export interface FileRouteTypes {
     | "/api/clients/pick"
     | "/api/credit-notes/list"
     | "/api/dashboard/layout"
+    | "/api/dashboard/revenue-expenses"
     | "/api/dashboard/unbilled-time"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
@@ -3818,6 +3829,7 @@ export interface FileRouteTypes {
     | "/api/clients/pick"
     | "/api/credit-notes/list"
     | "/api/dashboard/layout"
+    | "/api/dashboard/revenue-expenses"
     | "/api/dashboard/unbilled-time"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
@@ -5055,6 +5067,13 @@ declare module "@tanstack/react-router" {
       path: "/layout"
       fullPath: "/api/dashboard/layout"
       preLoaderRoute: typeof ApiDashboardLayoutRouteImport
+      parentRoute: typeof ApiDashboardRoute
+    }
+    "/api/dashboard/revenue-expenses": {
+      id: "/api/dashboard/revenue-expenses"
+      path: "/revenue-expenses"
+      fullPath: "/api/dashboard/revenue-expenses"
+      preLoaderRoute: typeof ApiDashboardRevenueExpensesRouteImport
       parentRoute: typeof ApiDashboardRoute
     }
     "/api/dashboard/unbilled-time": {
@@ -6555,12 +6574,14 @@ const ApiBackupsRouteWithChildren = ApiBackupsRoute._addFileChildren(
 
 interface ApiDashboardRouteChildren {
   ApiDashboardLayoutRoute: typeof ApiDashboardLayoutRoute
+  ApiDashboardRevenueExpensesRoute: typeof ApiDashboardRevenueExpensesRoute
   ApiDashboardUnbilledTimeRoute: typeof ApiDashboardUnbilledTimeRoute
   ApiDashboardWidgetsRoute: typeof ApiDashboardWidgetsRoute
 }
 
 const ApiDashboardRouteChildren: ApiDashboardRouteChildren = {
   ApiDashboardLayoutRoute: ApiDashboardLayoutRoute,
+  ApiDashboardRevenueExpensesRoute: ApiDashboardRevenueExpensesRoute,
   ApiDashboardUnbilledTimeRoute: ApiDashboardUnbilledTimeRoute,
   ApiDashboardWidgetsRoute: ApiDashboardWidgetsRoute,
 }

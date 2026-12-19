@@ -194,13 +194,23 @@ export type MonthBucket = {
  * than twelve.
  */
 export function periodMonths(start: string, end: string): MonthBucket[] | null {
+  const buckets = monthBuckets(start, end, 12);
+  return buckets && buckets.length >= 2 ? buckets : null;
+}
+
+/**
+ * The months of any period, as periodMonths lays them out (a month at a time on `start`'s day), up
+ * to `limit` of them: null when the period is longer (or the dates are invalid). The dashboard's
+ * charts use it for periods longer than a year (#565).
+ */
+export function monthBuckets(start: string, end: string, limit = 120): MonthBucket[] | null {
   const [sy, sm, sd] = start.split("-").map(Number);
   if (!sy || !sm || !sd || !end || end < start) return null;
   const buckets: MonthBucket[] = [];
-  for (let i = 0; i < 13; i++) {
+  for (let i = 0; i <= limit; i++) {
     const from = iso(sy, sm + i, sd);
     if (from > end) break;
-    if (i === 12) return null;
+    if (i === limit) return null;
     const next = iso(sy, sm + i + 1, sd);
     const to = next > end ? end : dayBefore(next);
     const named = sd <= 16 ? from : dayBefore(next);
@@ -215,7 +225,7 @@ export function periodMonths(start: string, end: string): MonthBucket[] | null {
       end: to,
     });
   }
-  return buckets.length >= 2 ? buckets : null;
+  return buckets;
 }
 
 /** The twelve month labels of a fiscal year in order ("Jul", "Aug", ... "Jun"). */

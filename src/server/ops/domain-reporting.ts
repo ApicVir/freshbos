@@ -75,6 +75,15 @@ export const UnbilledTimeInput = z.object({
     .trim()
     .regex(/^[A-Za-z]{0,10}$/)
     .optional(),
+  /** A date range (YYYY-MM-DD, inclusive) instead of a fiscal year (#565). */
+  start: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  end: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
 });
 
 /**
@@ -85,10 +94,10 @@ export const UnbilledTimeInput = z.object({
 export const dashboardUnbilledTime = defineOp({
   access: "session",
   input: UnbilledTimeInput,
-  run: (ctx, { year, currency }) => {
+  run: (ctx, { year, currency, start, end }) => {
     const { db } = ctx;
     const allowClient = clientFilterOf(ctx);
-    const options = { year, currency: currency || undefined };
+    const options = { year, start, end, currency: currency || undefined };
     return withRequestCache(db, () => ({
       unbilledTime: summarizeUnbilledTime(db, allowClient ? { ...options, allowClient } : options),
     }));

@@ -419,6 +419,7 @@ export function GenerateInvoiceModal({
   baseCurrency,
   selectedIds: initialSelectedIds,
   project,
+  clientId: initialClientId,
   refreshKey,
 }: {
   onClose: () => void;
@@ -427,6 +428,8 @@ export function GenerateInvoiceModal({
   selectedIds?: string[] | null;
   /** From a project's page: straight to the review, this project picked. */
   project?: { sourceId: string; title: string; clientSourceId: string; clientName?: string };
+  /** A client to start with (the dashboard's Unbilled Time by client, #565). */
+  clientId?: string;
   /** Changes when time entries change, to refresh the figures. */
   refreshKey?: number;
 }) {
@@ -438,7 +441,7 @@ export function GenerateInvoiceModal({
     initialSelectedIds && initialSelectedIds.length > 0 ? initialSelectedIds : null,
   );
   const [step, setStep] = useState<"client" | "review">(project ? "review" : "client");
-  const [clientId, setClientId] = useState(project?.clientSourceId ?? "");
+  const [clientId, setClientId] = useState(project?.clientSourceId ?? initialClientId ?? "");
   const [review, setReview] = useState<ReviewState>(
     project ? reviewForProject(project.sourceId) : DEFAULT_REVIEW,
   );

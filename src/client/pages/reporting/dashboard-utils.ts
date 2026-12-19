@@ -1,5 +1,6 @@
 // Pure helpers for the dashboard widgets. No hardcoded currencies, years or scales.
 import { fiscalPeriod, fiscalYearDates } from "../../../shared/fiscal-year";
+import { resolvePeriod } from "../../../shared/dashboard-period";
 import type { FiscalStart } from "../../../shared/fiscal-year";
 
 const CALENDAR: FiscalStart = { month: 1, day: 1 };
@@ -106,4 +107,39 @@ export function inPeriod(
   if (!date) return false;
   const d = date.slice(0, 10);
   return d >= r.start && d <= r.end;
+}
+
+/**
+ * GET /api/dashboard/widgets' Spending params for a period (#565): a fiscal year or All Time as
+ * `spendingPeriod`, any other range as `spendingStart`/`spendingEnd`. `key` is the `period` the
+ * server answers with, to tell its answer for this period from an earlier one.
+ */
+export function spendingParams(
+  period: string,
+  today: string,
+  fiscal: FiscalStart,
+): { spendingPeriod?: string; spendingStart?: string; spendingEnd?: string; key: string } {
+  const year = fiscalPeriod(today, fiscal).year;
+  const named =
+    period === "thisYear"
+      ? String(year)
+      : period === "lastYear"
+        ? String(year - 1)
+        : /^(\d{4}|all)$/.test(period)
+          ? period
+          : null;
+  if (named) return { spendingPeriod: named, key: named };
+  const range = resolvePeriod(period, today, fiscal) ?? fiscalYearDates(year, fiscal);
+  return {
+    spendingStart: range.start,
+    spendingEnd: range.end,
+    key: `${range.start}..${range.end}`,
+  };
+}
+
+/** Bank connections with a problem first (FreshBooks lists "connections with issues" first, #568). */
+export function issuesFirst<T extends { status?: string | null }>(rows: T[]): T[] {
+  const bad = (s: string | null | undefined) =>
+    /^(error|disconnected|reauth|login_required)$/i.test(s ?? "");
+  return [...rows.filter((r) => bad(r.status)), ...rows.filter((r) => !bad(r.status))];
 }

@@ -254,6 +254,20 @@ export type DashboardWidgets = {
     overdue: number;
     notYetOverdue: number;
     aging: Record<"1-30" | "31-60" | "61-90" | "91+", number>;
+    /** The invoices behind each bar and aging range, largest first (a few, and the count, #568). */
+    invoices?: Record<
+      string,
+      {
+        count: number;
+        top: Array<{
+          sourceId: string;
+          invoiceNumber: string;
+          clientName: string;
+          amount: number;
+          daysOverdue: number;
+        }>;
+      }
+    >;
   };
   spending: {
     currency: string;
@@ -269,12 +283,16 @@ export function useDashboardWidgets(params: {
   outstandingCurrency?: string;
   spendingCurrency?: string;
   spendingPeriod?: string;
+  spendingStart?: string;
+  spendingEnd?: string;
 }) {
   const canRead = useCanRead();
   const qs = new URLSearchParams();
   if (params.outstandingCurrency) qs.set("outstandingCurrency", params.outstandingCurrency);
   if (params.spendingCurrency) qs.set("spendingCurrency", params.spendingCurrency);
   if (params.spendingPeriod) qs.set("spendingPeriod", params.spendingPeriod);
+  if (params.spendingStart) qs.set("spendingStart", params.spendingStart);
+  if (params.spendingEnd) qs.set("spendingEnd", params.spendingEnd);
   const url = `/api/dashboard/widgets${qs.size ? `?${qs.toString()}` : ""}`;
   return useQuery({
     enabled: canRead("/api/dashboard"),

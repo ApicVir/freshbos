@@ -42,9 +42,9 @@ import type { FiscalStart } from "../../shared/fiscal-year";
 import {
   compactNumber,
   currenciesInUse,
-  inPeriod,
+  issuesFirst,
   moneyWhole as moneyWholeIn,
-  periodRange,
+  spendingParams,
   niceCeil,
   niceTicks,
   fiscalYearsInData,
@@ -64,39 +64,31 @@ import {
 } from "./reporting/bank-connections";
 import type { BankConnectionRow } from "./reporting/bank-connections";
 import { GettingStartedCard } from "./reporting/getting-started";
-import {
-  fiscalMonths,
-  topWithOther,
-  useProfitLossYear,
-  useRevenueStreams,
-} from "./reporting/dashboard-data";
+import { topWithOther, useProfitLossRange, useRevenueStreams } from "./reporting/dashboard-data";
+import type { ReportLite } from "./reporting/dashboard-data";
+import { PeriodField, periodText, rangeText } from "./reporting/period-picker";
+import { RecurringRevenueCard, RevenueExpensesCard } from "./reporting/dashboard-cards";
+import { resolvePeriod } from "../../shared/dashboard-period";
+import type { DateRange } from "../../shared/dashboard-period";
 import type { DashboardProfitLoss } from "./reporting/dashboard-data";
 import { AGING_RANGES } from "../lib/invoice-search";
 import type { ReportSearch } from "../lib/report-search";
 import { summarizeReceivables } from "../../shared/receivables";
 
-/** "Jan 1, 2026 to Dec 31, 2026" (fiscal year `year`) in the business locale. */
 /**
  * Search params that open a report on a widget's period, currency and method, so "View … Report"
- * shows the figures the widget shows (#352). `year` is a fiscal year, or "all" for All Time.
+ * shows the figures the widget shows (#352). A null range is All Time.
  */
 function reportSearch(
-  year: string,
-  fiscal: FiscalStart,
+  range: DateRange | null,
   currency: string,
   method?: "accrual" | "cash",
 ): ReportSearch {
-  const range = /^\d{4}$/.test(year) ? fiscalYearDates(year, fiscal) : null;
   return {
     ...(range ? { start: range.start, end: range.end } : { preset: "allTime" }),
     ...(currency ? { currency } : {}),
     ...(method ? { method } : {}),
   };
-}
-
-function yearRange(year: number | string, fiscal: FiscalStart, separator = " to "): string {
-  const r = fiscalYearDates(year, fiscal);
-  return `${formatDate(r.start)}${separator}${formatDate(r.end)}`;
 }
 
 /** The business's fiscal start (month and day), as the reports use it. */
@@ -109,14 +101,7 @@ function useFiscalStart(): FiscalStart {
 }
 
 const EMPTY_PL: DashboardProfitLoss = {
-  months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].map(
-    (label) => ({
-      label,
-      income: 0,
-      expenses: 0,
-      net: 0,
-    }),
-  ),
+  months: [],
   totalIncome: 0,
   totalExpenses: 0,
   netProfit: 0,
@@ -268,25 +253,37 @@ export function DashboardPage() {
   // Independent currency / filter state per widget. Empty means "business default"
   // (base currency / current year) so the defaults follow the business profile once it loads.
   const [outstandingCurrencySel, setOutstandingCurrency] = useState<CurrencyCode>("");
+  // Each widget's Date Range (src/shared/dashboard-period.ts, #565): This Year by default.
   const [plCurrencySel, setPlCurrency] = useState<CurrencyCode>("");
-  const [plYearSel, setPlYear] = useState<string>("");
+  const [plPeriod, setPlPeriod] = useState("thisYear");
+  const [plGroup, setPlGroup] = useState<"month" | "quarter">("month");
   const [plAccountingMethod, setPlAccountingMethod] = useState<"accrual" | "cash">("accrual");
+  const [revenueCurrencySel, setRevenueCurrency] = useState<CurrencyCode>("");
+  const [revenuePeriod, setRevenuePeriod] = useState("thisYear");
   const [spendingCurrencySel, setSpendingCurrency] = useState<CurrencyCode>("");
-  const [spendingPeriodSel, setSpendingPeriod] = useState<string>("");
-  const [unbilledPeriodSel, setUnbilledPeriod] = useState<string>("");
+  const [spendingPeriod, setSpendingPeriod] = useState("thisYear");
+  const [unbilledPeriod, setUnbilledPeriod] = useState("thisYear");
+  const [revExpCurrencySel, setRevExpCurrency] = useState<CurrencyCode>("");
+  const [mrrCurrencySel, setMrrCurrency] = useState<CurrencyCode>("");
   const outstandingCurrency = outstandingCurrencySel || baseCurrency;
   const plCurrency = plCurrencySel || baseCurrency;
+  const revenueCurrency = revenueCurrencySel || baseCurrency;
   const spendingCurrency = spendingCurrencySel || baseCurrency;
-  const plYear = plYearSel || currentYear;
-  const spendingPeriod = spendingPeriodSel || currentYear;
-  const unbilledPeriod = unbilledPeriodSel || currentYear;
+  const spending = spendingParams(spendingPeriod, today, fiscalStart);
 
   // Currencies, years, Outstanding Invoices and Spending come worked out from the server
   // (src/server/ops/domain-dashboard-widgets.ts): never every invoice and expense of large books.
   const widgets = useDashboardWidgets({
     outstandingCurrency: outstandingCurrencySel,
     spendingCurrency: spendingCurrencySel,
-    spendingPeriod: spendingPeriodSel,
+    // The server's default (this fiscal year) is left out of the request.
+    ...(spending.key === currentYear
+      ? {}
+      : {
+          spendingPeriod: spending.spendingPeriod,
+          spendingStart: spending.spendingStart,
+          spendingEnd: spending.spendingEnd,
+        }),
   });
   const bankConnections = useResourceList<BankConnectionRow>("bankConnections");
   // Members without the Banking module (managers) can't open Bank Connections: no card for them.
@@ -354,20 +351,45 @@ export function DashboardPage() {
         currency={plCurrency}
         currencyOptions={currencyOptions}
         onCurrencyChange={setPlCurrency}
-        year={plYear}
+        period={plPeriod}
         yearOptions={yearOptions}
-        onYearChange={setPlYear}
+        onPeriodChange={setPlPeriod}
+        group={plGroup}
+        onGroupChange={setPlGroup}
         method={plAccountingMethod}
         onMethodChange={setPlAccountingMethod}
-        onOpenEditDashboard={() => setEditMode(true)}
       />
     ),
-    revenue: <RevenueStreamsCard currency={plCurrency} year={plYear} method={plAccountingMethod} />,
+    "revenue-expenses": (
+      <RevenueExpensesCard
+        currency={revExpCurrencySel || baseCurrency}
+        currencyOptions={currencyOptions}
+        onCurrencyChange={setRevExpCurrency}
+      />
+    ),
+    revenue: (
+      <RevenueStreamsCard
+        currency={revenueCurrency}
+        currencyOptions={currencyOptions}
+        onCurrencyChange={setRevenueCurrency}
+        period={revenuePeriod}
+        yearOptions={yearOptions}
+        onPeriodChange={setRevenuePeriod}
+        method={plAccountingMethod}
+      />
+    ),
+    mrr: (
+      <RecurringRevenueCard
+        currency={mrrCurrencySel || baseCurrency}
+        currencyOptions={currencyOptions}
+        onCurrencyChange={setMrrCurrency}
+      />
+    ),
     spending: (
       <SpendingCard
         spending={
           widgets.data?.spending.currency === spendingCurrency &&
-          widgets.data.spending.period === spendingPeriod
+          widgets.data.spending.period === spending.key
             ? widgets.data.spending
             : null
         }
@@ -651,6 +673,15 @@ function OutstandingInvoicesCard({
   onCurrencyChange: (c: CurrencyCode) => void;
 }) {
   const stats = useMemo(() => outstandingStats(summary), [summary]);
+  // The bar or aging range under the pointer: its invoices are listed (#568).
+  const [hover, setHover] = useState<string | null>(null);
+  const hoverProps = (key: string) => ({
+    onMouseEnter: () => setHover(key),
+    onMouseLeave: () => setHover((h) => (h === key ? null : h)),
+    onFocus: () => setHover(key),
+    onBlur: () => setHover((h) => (h === key ? null : h)),
+  });
+  const hovered = hover ? summary?.invoices?.[hover] : undefined;
 
   // Scale markers computed from the data (nice round numbers above the total)
   const scaleConfig = useMemo(() => {
@@ -785,6 +816,8 @@ function OutstandingInvoicesCard({
                           transition: "width 0.25s ease",
                         }}
                         title={`Overdue: ${money(stats.overdue, currency)}`}
+                        onMouseEnter={() => setHover("overdue")}
+                        onMouseLeave={() => setHover((h) => (h === "overdue" ? null : h))}
                       />
                     )}
                     {stats.notYetOverdue > 0 && (
@@ -796,6 +829,8 @@ function OutstandingInvoicesCard({
                           transition: "width 0.25s ease",
                         }}
                         title={`Outstanding: ${money(stats.notYetOverdue, currency)}`}
+                        onMouseEnter={() => setHover("notYetOverdue")}
+                        onMouseLeave={() => setHover((h) => (h === "notYetOverdue" ? null : h))}
                       />
                     )}
                   </div>
@@ -886,6 +921,19 @@ function OutstandingInvoicesCard({
                   </strong>
                 </Link>
               </div>
+              {hovered && hover ? (
+                <OwedInvoicesList
+                  title={
+                    hover === "overdue"
+                      ? "Overdue"
+                      : hover === "notYetOverdue"
+                        ? "Not yet overdue"
+                        : (stats.buckets.find((b) => b.key === hover)?.label ?? "")
+                  }
+                  group={hovered}
+                  currency={currency}
+                />
+              ) : null}
             </div>
 
             {/* Right Column: Vertical List of Clickable Aging Buckets */}
@@ -895,6 +943,7 @@ function OutstandingInvoicesCard({
                   key={b.key}
                   to="/invoices"
                   search={{ aging: b.key, currency }}
+                  {...hoverProps(b.key)}
                   style={{
                     display: "flex",
                     alignItems: "center",
@@ -934,9 +983,58 @@ function OutstandingInvoicesCard({
   );
 }
 
+/** The invoices behind a hovered Outstanding Invoices bar or aging range, largest first (#568). */
+function OwedInvoicesList({
+  title,
+  group,
+  currency,
+}: {
+  title: string;
+  group: NonNullable<DashboardWidgets["outstanding"]["invoices"]>[string];
+  currency: string;
+}) {
+  return (
+    <div
+      role="tooltip"
+      style={{
+        marginTop: 12,
+        padding: "10px 12px",
+        background: "var(--ui-navy)",
+        color: "#fff",
+        borderRadius: 6,
+        fontSize: 12.5,
+        boxShadow: "var(--shadow-pop)",
+      }}
+    >
+      <div style={{ fontWeight: 700, marginBottom: 6 }}>
+        {title}: {group.count} invoice{group.count === 1 ? "" : "s"}
+      </div>
+      {group.top.map((inv) => (
+        <div
+          key={inv.sourceId}
+          style={{ display: "flex", justifyContent: "space-between", gap: 16, padding: "1px 0" }}
+        >
+          <span>
+            {inv.invoiceNumber ? `#${inv.invoiceNumber}` : "Invoice"}
+            {inv.clientName ? ` · ${inv.clientName}` : ""}
+            {inv.daysOverdue > 0 ? ` · ${inv.daysOverdue} days overdue` : ""}
+          </span>
+          <strong>{money(inv.amount, currency)}</strong>
+        </div>
+      ))}
+      {group.count > group.top.length ? (
+        <div style={{ opacity: 0.8, marginTop: 4 }}>and {group.count - group.top.length} more</div>
+      ) : null}
+    </div>
+  );
+}
+
 /* ============================================================================
    2. Bank Connections Card
    ============================================================================ */
+
+/** Bank connections listed before "Show all" (FreshBooks collapses the list after five). */
+const BANK_CONNECTIONS_SHOWN = 5;
 
 function BankConnectionsCard({
   connections,
@@ -945,6 +1043,10 @@ function BankConnectionsCard({
   connections: BankConnectionRow[];
   loading: boolean;
 }) {
+  const [showAll, setShowAll] = useState(false);
+  // Connections with issues first (#568).
+  const sorted = useMemo(() => issuesFirst(connections), [connections]);
+  const shown = showAll ? sorted : sorted.slice(0, BANK_CONNECTIONS_SHOWN);
   return (
     <section aria-label="Bank Connections">
       <div
@@ -976,7 +1078,7 @@ function BankConnectionsCard({
         ) : connections.length === 0 ? (
           <NoBankConnections />
         ) : (
-          connections.map((c, idx) => {
+          shown.map((c, idx) => {
             const badge = statusBadge(c.status);
             return (
               <div
@@ -1013,6 +1115,13 @@ function BankConnectionsCard({
             );
           })
         )}
+        {sorted.length > BANK_CONNECTIONS_SHOWN ? (
+          <div style={{ padding: "8px 20px", borderTop: "1px solid var(--border)" }}>
+            <button type="button" className="btn sm ghost" onClick={() => setShowAll((v) => !v)}>
+              {showAll ? "Show fewer" : `Show all ${sorted.length} connections`}
+            </button>
+          </div>
+        ) : null}
       </div>
     </section>
   );
@@ -1026,29 +1135,34 @@ function ProfitAndLossCard({
   currency,
   currencyOptions,
   onCurrencyChange,
-  year,
+  period,
   yearOptions,
-  onYearChange,
+  onPeriodChange,
+  group,
+  onGroupChange,
   method,
   onMethodChange,
-  onOpenEditDashboard,
 }: {
   currency: CurrencyCode;
   currencyOptions: string[];
   onCurrencyChange: (c: CurrencyCode) => void;
-  year: string;
+  period: string;
   yearOptions: string[];
-  onYearChange: (y: string) => void;
+  onPeriodChange: (p: string) => void;
+  group: "month" | "quarter";
+  onGroupChange: (g: "month" | "quarter") => void;
   method: "accrual" | "cash";
   onMethodChange: (m: "accrual" | "cash") => void;
-  onOpenEditDashboard: () => void;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [hoveredMonth, setHoveredMonth] = useState<number | null>(null);
 
   const today = useToday();
   const fiscalStart = useFiscalStart();
-  const plQuery = useProfitLossYear(year, currency, method, fiscalStart);
+  // Profit and Loss has no All Time: an unknown period is this year.
+  const range =
+    resolvePeriod(period, today, fiscalStart) ?? resolvePeriod("thisYear", today, fiscalStart)!;
+  const plQuery = useProfitLossRange(range, currency, method, group);
   const loading = plQuery.isLoading;
   const plData = plQuery.data ?? EMPTY_PL;
 
@@ -1080,21 +1194,22 @@ function ProfitAndLossCard({
     return zeroY - (clamped / maxAbs) * (plotH / 2);
   };
 
-  const colW = plotW / 12;
+  const barCount = Math.max(1, plData.months.length);
+  const colW = plotW / barCount;
+  // Every bar is labelled up to a year of them; past that, every few.
+  const labelEvery = Math.ceil(barCount / 12);
 
-  // Draw the Net Profit line up to the last month with activity (or the current month for this year)
+  // Draw the Net Profit line up to the last bar with activity, or the bar today is in.
   const lastActiveMonthIdx = useMemo(() => {
     let last = -1;
     plData.months.forEach((m, idx) => {
       if (m.income > 0 || m.expenses > 0) last = idx;
     });
-    const todayYear = fiscalPeriod(today, fiscalStart).year;
-    const currentMonthIdx =
-      String(todayYear) === year
-        ? fiscalMonths(year, fiscalStart).findIndex((m) => today >= m.start && today <= m.end)
-        : 11;
-    return Math.max(last, Number(year) > todayYear ? -1 : currentMonthIdx);
-  }, [plData.months, year, today, fiscalStart]);
+    const todayIdx = plData.months.findIndex((m) => today >= m.start && today <= m.end);
+    const current =
+      todayIdx >= 0 ? todayIdx : plData.months.length && today > range.end ? barCount - 1 : -1;
+    return Math.max(last, current);
+  }, [plData.months, today, range.end, barCount]);
 
   const linePoints = plData.months.slice(0, lastActiveMonthIdx + 1).map((m, idx) => {
     const cx = padL + idx * colW + colW / 2;
@@ -1148,7 +1263,8 @@ function ProfitAndLossCard({
             }}
           >
             <span>
-              for {yearRange(year, fiscalStart)} ({currency})
+              {periodText(period, today, fiscalStart)} ({currency})
+              {group === "quarter" ? " · By Quarter" : ""}
               {method === "cash" ? " · Cash-Based" : ""}
             </span>
             <ChevronDown size={14} />
@@ -1170,18 +1286,24 @@ function ProfitAndLossCard({
                 gap: 10,
               }}
             >
+              <PeriodField
+                id="pl-period"
+                value={period}
+                onChange={onPeriodChange}
+                yearOptions={yearOptions}
+                today={today}
+                fiscal={fiscalStart}
+              />
               <div className="field">
-                <label>Year</label>
+                <label htmlFor="pl-group">Group By</label>
                 <select
+                  id="pl-group"
                   className="select"
-                  value={year}
-                  onChange={(e) => onYearChange(e.target.value)}
+                  value={group}
+                  onChange={(e) => onGroupChange(e.target.value as "month" | "quarter")}
                 >
-                  {yearOptions.map((y) => (
-                    <option key={y} value={y}>
-                      {yearRange(y, fiscalStart, " – ")}
-                    </option>
-                  ))}
+                  <option value="month">Month</option>
+                  <option value="quarter">Quarter</option>
                 </select>
               </div>
               <div className="field">
@@ -1225,7 +1347,7 @@ function ProfitAndLossCard({
         <Link
           to="/reports/$reportId"
           params={{ reportId: "profit-loss" }}
-          search={reportSearch(year, fiscalStart, currency, method)}
+          search={reportSearch(range, currency, method)}
           style={{
             color: "var(--accent)",
             fontSize: 13,
@@ -1248,7 +1370,7 @@ function ProfitAndLossCard({
                 viewBox={`0 0 ${svgW} ${svgH}`}
                 style={{ width: "100%", height: "auto", display: "block", overflow: "visible" }}
                 role="img"
-                aria-label={`Profit and Loss chart for ${year} in ${currency}`}
+                aria-label={`Profit and Loss chart ${periodText(period, today, fiscalStart)} in ${currency}`}
               >
                 {/* Horizontal Gridlines & Y-Axis Labels */}
                 {[
@@ -1276,7 +1398,7 @@ function ProfitAndLossCard({
                   );
                 })}
 
-                {/* 12 Monthly Columns: Green Income Bars & Red/Coral Expense Bars */}
+                {/* A column per month or quarter: Green Income Bars & Red/Coral Expense Bars */}
                 {plData.months.map((m, idx) => {
                   const cx = padL + idx * colW + colW / 2;
                   const barW = Math.min(26, colW * 0.62);
@@ -1287,7 +1409,7 @@ function ProfitAndLossCard({
 
                   return (
                     <g
-                      key={m.label}
+                      key={m.start}
                       onMouseEnter={() => setHoveredMonth(idx)}
                       onMouseLeave={() => setHoveredMonth(null)}
                       style={{ cursor: "pointer" }}
@@ -1330,9 +1452,17 @@ function ProfitAndLossCard({
                       )}
 
                       {/* Month Label */}
-                      <text x={cx} y={svgH - 8} textAnchor="middle" fontSize="11" fill="#64748b">
-                        {m.label}
-                      </text>
+                      {idx % labelEvery === 0 ? (
+                        <text
+                          x={cx}
+                          y={svgH - 8}
+                          textAnchor="middle"
+                          fontSize={barCount > 6 && group === "quarter" ? "9" : "11"}
+                          fill="#64748b"
+                        >
+                          {m.label}
+                        </text>
+                      ) : null}
                     </g>
                   );
                 })}
@@ -1345,7 +1475,7 @@ function ProfitAndLossCard({
                 {/* Circular Data Points on Net Profit Line */}
                 {linePoints.map((p) => (
                   <circle
-                    key={p.m.label}
+                    key={p.m.start}
                     cx={p.cx}
                     cy={p.cy}
                     r={hoveredMonth === p.idx ? 6.5 : 5}
@@ -1376,7 +1506,7 @@ function ProfitAndLossCard({
                   }}
                 >
                   <div style={{ fontWeight: 700, marginBottom: 4 }}>
-                    {plData.months[hoveredMonth].label} {year}
+                    {rangeText(plData.months[hoveredMonth], " – ")}
                   </div>
                   <div style={{ color: "#bbf7d0" }}>
                     Income: {money(plData.months[hoveredMonth].income, currency)}
@@ -1413,7 +1543,7 @@ function ProfitAndLossCard({
                 <Link
                   to="/reports/$reportId"
                   params={{ reportId: "profit-loss" }}
-                  search={reportSearch(year, fiscalStart, currency, method)}
+                  search={reportSearch(range, currency, method)}
                   style={{
                     display: "block",
                     fontSize: 24,
@@ -1496,7 +1626,7 @@ function ProfitAndLossCard({
                 <Link
                   to="/reports/$reportId"
                   params={{ reportId: "profit-loss" }}
-                  search={reportSearch(year, fiscalStart, currency, "cash")}
+                  search={reportSearch(range, currency, "cash")}
                   style={{ fontSize: 12.5, color: "var(--accent)", fontWeight: 600 }}
                 >
                   View Cash-Based Profit and Loss →
@@ -1551,15 +1681,27 @@ function ProfitAndLossCard({
 
 function RevenueStreamsCard({
   currency,
-  year,
+  currencyOptions,
+  onCurrencyChange,
+  period,
+  yearOptions,
+  onPeriodChange,
   method,
 }: {
   currency: CurrencyCode;
-  year: string;
+  currencyOptions: string[];
+  onCurrencyChange: (c: CurrencyCode) => void;
+  period: string;
+  yearOptions: string[];
+  onPeriodChange: (p: string) => void;
   method: "accrual" | "cash";
 }) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const today = useToday();
   const fiscalStart = useFiscalStart();
-  const streamsQuery = useRevenueStreams(year, currency, fiscalStart, method);
+  // Its own Date Range and Currency, as FreshBooks' Revenue by Client widget (#565).
+  const range = resolvePeriod(period, today, fiscalStart);
+  const streamsQuery = useRevenueStreams(range, currency, method);
   const streams = streamsQuery.data ?? { list: [], total: 0 };
 
   return (
@@ -1570,20 +1712,41 @@ function RevenueStreamsCard({
           alignItems: "center",
           justifyContent: "space-between",
           marginBottom: 10,
+          flexWrap: "wrap",
+          gap: 10,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, position: "relative" }}>
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "var(--ui-navy)" }}>
             Revenue Streams
           </h2>
-          <span style={{ fontSize: 13, color: "var(--text-muted)" }}>
-            for {yearRange(year, fiscalStart)} ({currency})
-          </span>
+          <PickerButton onClick={() => setPickerOpen((v) => !v)}>
+            {periodText(period, today, fiscalStart)} ({currency})
+          </PickerButton>
+          {pickerOpen && (
+            <PickerPanel onDone={() => setPickerOpen(false)}>
+              <PeriodField
+                id="revenue-period"
+                value={period}
+                onChange={onPeriodChange}
+                yearOptions={yearOptions}
+                allowAllTime
+                today={today}
+                fiscal={fiscalStart}
+              />
+              <CurrencyField
+                id="revenue-currency"
+                value={currency}
+                options={currencyOptions}
+                onChange={onCurrencyChange}
+              />
+            </PickerPanel>
+          )}
         </div>
         <Link
           to="/reports/$reportId"
           params={{ reportId: "revenue-by-client" }}
-          search={reportSearch(year, fiscalStart, currency, method)}
+          search={reportSearch(range, currency, method)}
           style={{ color: "var(--accent)", fontSize: 13, fontWeight: 500 }}
         >
           View Revenue by Client Report
@@ -1591,7 +1754,11 @@ function RevenueStreamsCard({
       </div>
 
       <div className="card" style={{ padding: "18px 24px" }}>
-        {streams.list.length === 0 ? (
+        {streamsQuery.isLoading ? (
+          <Loading />
+        ) : streamsQuery.error ? (
+          <LoadError what="revenue streams" onRetry={() => void streamsQuery.refetch()} />
+        ) : streams.list.length === 0 ? (
           <div
             style={{
               padding: "18px 0",
@@ -1600,7 +1767,7 @@ function RevenueStreamsCard({
               fontSize: 13.5,
             }}
           >
-            No billed revenue streams recorded for {year} in {currency}.
+            No billed revenue in {currency} {periodText(period, today, fiscalStart)}.
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -1640,6 +1807,86 @@ function RevenueStreamsCard({
   );
 }
 
+/** The muted "for … (CAD) ⌄" button that opens a widget's options. */
+function PickerButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        border: 0,
+        background: "transparent",
+        color: "var(--text-muted)",
+        fontSize: 13,
+        fontWeight: 500,
+        cursor: "pointer",
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 4,
+        padding: "4px 6px",
+        borderRadius: 4,
+        textAlign: "left",
+      }}
+    >
+      <span>{children}</span>
+      <ChevronDown size={14} />
+    </button>
+  );
+}
+
+/** A widget's options popover, closed with Done. */
+function PickerPanel({ onDone, children }: { onDone: () => void; children: ReactNode }) {
+  return (
+    <div
+      className="card"
+      style={{
+        position: "absolute",
+        top: "calc(100% + 6px)",
+        left: 0,
+        zIndex: 40,
+        padding: 14,
+        minWidth: 300,
+        boxShadow: "var(--shadow-pop)",
+        display: "flex",
+        flexDirection: "column",
+        gap: 10,
+      }}
+    >
+      {children}
+      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <button type="button" className="btn primary sm" onClick={onDone}>
+          Done
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function CurrencyField({
+  id,
+  value,
+  options,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  options: string[];
+  onChange: (c: string) => void;
+}) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>Currency</label>
+      <select id={id} className="select" value={value} onChange={(e) => onChange(e.target.value)}>
+        {options.map((c) => (
+          <option key={c} value={c}>
+            {c}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 /* ============================================================================
    5. Spending Card (SVG Donut Chart + Category List)
    ============================================================================ */
@@ -1669,7 +1916,8 @@ function SpendingCard({
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const fiscalStart = useFiscalStart();
-  const periodDates = periodRange(period, fiscalStart);
+  const today = useToday();
+  const periodDates = resolvePeriod(period, today, fiscalStart);
 
   const breakdown = useMemo(() => {
     const totalMinor = toMinor(spending?.total ?? 0);
@@ -1710,93 +1958,35 @@ function SpendingCard({
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "var(--ui-navy)" }}>
             Spending
           </h2>
-          <button
-            type="button"
-            onClick={() => setPickerOpen((v) => !v)}
-            style={{
-              border: 0,
-              background: "transparent",
-              color: "var(--text-muted)",
-              fontSize: 13,
-              fontWeight: 500,
-              cursor: "pointer",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 4,
-              padding: "4px 6px",
-              borderRadius: 4,
-            }}
-          >
-            <span>
-              {period === "all"
-                ? `for All Time (${currency})`
-                : `for ${yearRange(period, fiscalStart)} (${currency})`}
-            </span>
-            <ChevronDown size={14} />
-          </button>
+          <PickerButton onClick={() => setPickerOpen((v) => !v)}>
+            {periodText(period, today, fiscalStart)} ({currency})
+          </PickerButton>
 
           {pickerOpen && (
-            <div
-              className="card"
-              style={{
-                position: "absolute",
-                top: "calc(100% + 6px)",
-                left: 80,
-                zIndex: 40,
-                padding: 14,
-                minWidth: 260,
-                boxShadow: "var(--shadow-pop)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 10,
-              }}
-            >
-              <div className="field">
-                <label>Date Range</label>
-                <select
-                  className="select"
-                  value={period}
-                  onChange={(e) => onPeriodChange(e.target.value)}
-                >
-                  {yearOptions.map((y) => (
-                    <option key={y} value={y}>
-                      {yearRange(y, fiscalStart, " – ")}
-                    </option>
-                  ))}
-                  <option value="all">All Time</option>
-                </select>
-              </div>
-              <div className="field">
-                <label>Currency</label>
-                <select
-                  className="select"
-                  value={currency}
-                  onChange={(e) => onCurrencyChange(e.target.value as CurrencyCode)}
-                >
-                  {currencyOptions.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                <button
-                  type="button"
-                  className="btn primary sm"
-                  onClick={() => setPickerOpen(false)}
-                >
-                  Done
-                </button>
-              </div>
-            </div>
+            <PickerPanel onDone={() => setPickerOpen(false)}>
+              <PeriodField
+                id="spending-period"
+                value={period}
+                onChange={onPeriodChange}
+                yearOptions={yearOptions}
+                allowAllTime
+                today={today}
+                fiscal={fiscalStart}
+              />
+              <CurrencyField
+                id="spending-currency"
+                value={currency}
+                options={currencyOptions}
+                onChange={onCurrencyChange}
+              />
+            </PickerPanel>
           )}
         </div>
 
         <Link
           to="/reports/$reportId"
           params={{ reportId: "expense-report" }}
-          search={reportSearch(period, fiscalStart, currency)}
+          search={reportSearch(periodDates, currency)}
           style={{ color: "var(--accent)", fontSize: 13, fontWeight: 500 }}
         >
           View Expense Report
@@ -1974,7 +2164,23 @@ type UnbilledTimeSummary = {
   entriesCount: number;
   /** Amounts per currency (the client's): an invoice is in one currency, so they're never added (#352). */
   byCurrency?: Array<{ currency: string; amount: number; seconds: number }>;
+  /** Each client's unbilled time, in its currency, with its projects' hours (#565). */
+  byClient?: UnbilledClient[];
 };
+
+type UnbilledClient = {
+  clientSourceId: string;
+  clientName: string;
+  currency: string;
+  seconds: number;
+  amount: number;
+  unratedSeconds: number;
+  entries: number;
+  projects: Array<{ projectSourceId: string; title: string; seconds: number }>;
+};
+
+/** Clients listed before "Show all". */
+const UNBILLED_CLIENTS_SHOWN = 6;
 
 function UnbilledTimeCard({
   currency,
@@ -1987,15 +2193,22 @@ function UnbilledTimeCard({
   yearOptions: string[];
   onPeriodChange: (p: string) => void;
 }) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  // FreshBooks: "Order By: Unbilled Amount or Unbilled Time".
+  const [orderBy, setOrderBy] = useState<"amount" | "time">("amount");
+  const [showAll, setShowAll] = useState(false);
+  const today = useToday();
   const fiscalStart = useFiscalStart();
+  const range = resolvePeriod(period, today, fiscalStart);
   // Valued on the server with the shared rate rule (src/shared/time-rates.ts: the project's billing
   // method, then fallbacks), exactly as generate_invoice bills it.
   const unbilledQuery = useQuery({
-    queryKey: ["dashboard", "unbilled-time", period, fiscalStart.month, fiscalStart.day],
+    queryKey: ["dashboard", "unbilled-time", range?.start ?? "", range?.end ?? ""],
     queryFn: () =>
       apiGet<{ unbilledTime: UnbilledTimeSummary }>(
-        `/api/dashboard/unbilled-time${period && period !== "all" ? `?year=${encodeURIComponent(period)}` : ""}`,
+        `/api/dashboard/unbilled-time${range ? `?start=${range.start}&end=${range.end}` : ""}`,
       ).then((r) => r.unbilledTime),
+    placeholderData: (previous) => previous,
   });
   const unbilledStats = {
     seconds: unbilledQuery.data?.totalSeconds ?? 0,
@@ -2007,6 +2220,13 @@ function UnbilledTimeCard({
   const otherCurrencies = (unbilledQuery.data?.byCurrency ?? []).filter(
     (c) => c.currency !== currency.toUpperCase() && (c.amount !== 0 || c.seconds > 0),
   );
+  const clientsList = useMemo(() => {
+    const list = [...(unbilledQuery.data?.byClient ?? [])];
+    return orderBy === "time"
+      ? list.sort((a, b) => b.seconds - a.seconds || b.amount - a.amount)
+      : list.sort((a, b) => b.amount - a.amount || b.seconds - a.seconds);
+  }, [unbilledQuery.data?.byClient, orderBy]);
+  const shownClients = showAll ? clientsList : clientsList.slice(0, UNBILLED_CLIENTS_SHOWN);
   const canGenerate = useCanRequest()("POST", "/api/resources/invoices");
   const loading = unbilledQuery.isLoading;
 
@@ -2029,32 +2249,28 @@ function UnbilledTimeCard({
             gap: "4px 12px",
             flexWrap: "wrap",
             minWidth: 0,
+            position: "relative",
           }}
         >
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "var(--ui-navy)" }}>
             Unbilled Time
           </h2>
-          <select
-            aria-label="Unbilled Time Date Range"
-            value={period}
-            onChange={(e) => onPeriodChange(e.target.value)}
-            style={{
-              maxWidth: "100%",
-              border: 0,
-              background: "transparent",
-              color: "var(--text-muted)",
-              fontSize: 13,
-              fontWeight: 500,
-              cursor: "pointer",
-            }}
-          >
-            {yearOptions.map((y) => (
-              <option key={y} value={y}>
-                for {yearRange(y, fiscalStart)}
-              </option>
-            ))}
-            <option value="all">for All Time</option>
-          </select>
+          <PickerButton onClick={() => setPickerOpen((v) => !v)}>
+            {periodText(period, today, fiscalStart)}
+          </PickerButton>
+          {pickerOpen && (
+            <PickerPanel onDone={() => setPickerOpen(false)}>
+              <PeriodField
+                id="unbilled-period"
+                value={period}
+                onChange={onPeriodChange}
+                yearOptions={yearOptions}
+                allowAllTime
+                today={today}
+                fiscal={fiscalStart}
+              />
+            </PickerPanel>
+          )}
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
@@ -2079,75 +2295,182 @@ function UnbilledTimeCard({
       <div className="card" style={{ padding: "22px 24px" }}>
         {loading ? (
           <Loading />
+        ) : unbilledQuery.error && !unbilledQuery.data ? (
+          <LoadError what="unbilled time" onRetry={() => void unbilledQuery.refetch()} />
         ) : (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: 20,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 28, flexWrap: "wrap" }}>
-              <div>
-                <div style={{ fontSize: 12.5, color: "var(--text-muted)", fontWeight: 600 }}>
-                  Unbilled Hours
-                </div>
-                <div
-                  style={{ fontSize: 26, fontWeight: 700, color: "var(--ui-navy)", marginTop: 2 }}
-                >
-                  {formatDuration(unbilledStats.seconds)}
-                </div>
-                <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-                  {unbilledStats.entriesCount} unbilled billable time entries
-                </div>
-              </div>
-
-              <div
-                style={{
-                  borderLeft: "1px solid #e2e8f0",
-                  paddingLeft: 24,
-                }}
-              >
-                <div style={{ fontSize: 12.5, color: "var(--text-muted)", fontWeight: 600 }}>
-                  Unbilled Billable Amount
-                </div>
-                <div
-                  style={{ fontSize: 26, fontWeight: 700, color: "var(--accent)", marginTop: 2 }}
-                >
-                  {money(unbilledStats.billableAmount, currency)}
-                </div>
-                {otherCurrencies.map((c) => (
-                  <div
-                    key={c.currency}
-                    style={{ fontSize: 15, fontWeight: 700, color: "var(--accent)", marginTop: 2 }}
-                  >
-                    {money(c.amount, c.currency)}{" "}
-                    <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
-                      {c.currency}
-                    </span>
+          <>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 20,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 28, flexWrap: "wrap" }}>
+                <div>
+                  <div style={{ fontSize: 12.5, color: "var(--text-muted)", fontWeight: 600 }}>
+                    Unbilled Hours
                   </div>
-                ))}
-                <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-                  {unbilledStats.unratedSeconds > 0
-                    ? `${formatDuration(unbilledStats.unratedSeconds)} has no hourly rate set`
-                    : "Ready to convert to invoice"}
+                  <div
+                    style={{
+                      fontSize: 26,
+                      fontWeight: 700,
+                      color: "var(--ui-navy)",
+                      marginTop: 2,
+                    }}
+                  >
+                    {formatDuration(unbilledStats.seconds)}
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
+                    {unbilledStats.entriesCount} unbilled billable time entries
+                  </div>
                 </div>
+
+                <div
+                  style={{
+                    borderLeft: "1px solid #e2e8f0",
+                    paddingLeft: 24,
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, color: "var(--text-muted)", fontWeight: 600 }}>
+                    Unbilled Billable Amount
+                  </div>
+                  <div
+                    style={{ fontSize: 26, fontWeight: 700, color: "var(--accent)", marginTop: 2 }}
+                  >
+                    {money(unbilledStats.billableAmount, currency)}
+                  </div>
+                  {otherCurrencies.map((c) => (
+                    <div
+                      key={c.currency}
+                      style={{
+                        fontSize: 15,
+                        fontWeight: 700,
+                        color: "var(--accent)",
+                        marginTop: 2,
+                      }}
+                    >
+                      {money(c.amount, c.currency)}{" "}
+                      <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
+                        {c.currency}
+                      </span>
+                    </div>
+                  ))}
+                  <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
+                    {unbilledStats.unratedSeconds > 0
+                      ? `${formatDuration(unbilledStats.unratedSeconds)} has no hourly rate set`
+                      : "Ready to convert to invoice"}
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <Link to="/time-tracking" className="btn">
+                  <Clock size={15} /> Log Time
+                </Link>
+                {canGenerate ? (
+                  <Link to="/time-tracking" search={{ generate: 1 }} className="btn primary">
+                    <Plus size={15} /> Generate Invoice
+                  </Link>
+                ) : null}
               </div>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <Link to="/time-tracking" className="btn">
-                <Clock size={15} /> Log Time
-              </Link>
-              {canGenerate ? (
-                <Link to="/time-tracking" search={{ generate: 1 }} className="btn primary">
-                  <Plus size={15} /> Generate Invoice
-                </Link>
-              ) : null}
-            </div>
-          </div>
+            {clientsList.length > 0 ? (
+              <div style={{ marginTop: 18, borderTop: "1px solid #e2e8f0", paddingTop: 12 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    marginBottom: 6,
+                    fontSize: 12.5,
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  <strong>By Client</strong>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    Order By
+                    <select
+                      aria-label="Order unbilled clients by"
+                      value={orderBy}
+                      onChange={(e) => setOrderBy(e.target.value as "amount" | "time")}
+                      style={{
+                        border: 0,
+                        background: "transparent",
+                        color: "var(--ui-navy)",
+                        fontWeight: 600,
+                        fontSize: 12.5,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <option value="amount">Unbilled Amount</option>
+                      <option value="time">Unbilled Time</option>
+                    </select>
+                  </label>
+                </div>
+                <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                  {shownClients.map((c) => (
+                    <li
+                      key={`${c.clientSourceId}:${c.currency}`}
+                      // Hover: the client's hours by project, as FreshBooks shows them.
+                      title={c.projects
+                        .map((p) => `${p.title || "No project"}: ${formatDuration(p.seconds)}`)
+                        .join("\n")}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 12,
+                        padding: "6px 0",
+                        borderTop: "1px dashed #eef2f6",
+                        fontSize: 13.5,
+                      }}
+                    >
+                      {c.clientSourceId && canGenerate ? (
+                        // The Generate Invoice modal, this client picked.
+                        <div>
+                          <Link
+                            to="/time-tracking"
+                            search={{ generate: 1, clientId: c.clientSourceId }}
+                            style={{ color: "var(--accent)", fontWeight: 600 }}
+                          >
+                            {c.clientName || "Client"}
+                          </Link>
+                        </div>
+                      ) : (
+                        <span style={{ fontWeight: 600, color: "var(--ui-navy)" }}>
+                          {c.clientSourceId ? c.clientName || "Client" : "No client"}
+                        </span>
+                      )}
+                      <span style={{ display: "inline-flex", gap: 16, alignItems: "baseline" }}>
+                        <span style={{ color: "var(--text-muted)", fontSize: 12.5 }}>
+                          {formatDuration(c.seconds)}
+                        </span>
+                        <strong
+                          style={{ color: "var(--ui-navy)", minWidth: 90, textAlign: "right" }}
+                        >
+                          {money(c.amount, c.currency)}
+                        </strong>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {clientsList.length > UNBILLED_CLIENTS_SHOWN ? (
+                  <button
+                    type="button"
+                    className="btn sm ghost"
+                    style={{ marginTop: 6 }}
+                    onClick={() => setShowAll((v) => !v)}
+                  >
+                    {showAll ? "Show fewer" : `Show all ${clientsList.length} clients`}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </>
         )}
       </div>
     </section>

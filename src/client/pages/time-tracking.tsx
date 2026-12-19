@@ -470,7 +470,11 @@ export function TimeTrackingPage() {
 
   // Generate Invoice Modal state. The dashboard's Unbilled Time card links here with
   // ?generate=1 to open it straight away (#352).
-  const generateParam = (useSearch({ strict: false }) as Record<string, unknown>).generate;
+  const routeSearch = useSearch({ strict: false }) as Record<string, unknown>;
+  const generateParam = routeSearch.generate;
+  // ?generate=1&clientId=…: the modal opens with that client picked (#565).
+  const generateClientId =
+    typeof routeSearch.clientId === "string" ? routeSearch.clientId : undefined;
   const canInvoiceAtOpen = useSession().state?.permissions.modules.invoices === true;
   const [showGenerateModal, setShowGenerateModal] = useState(
     () =>
@@ -2807,6 +2811,7 @@ export function TimeTrackingPage() {
           }}
           baseCurrency={baseCurrency}
           selectedIds={genSelectedIds}
+          clientId={generateClientId}
           refreshKey={entriesQuery.dataUpdatedAt}
         />
       )}

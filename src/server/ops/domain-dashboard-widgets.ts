@@ -10,12 +10,24 @@ import { z } from "zod";
 import { clients, invoices } from "../../db/schema";
 import { fiscalPeriod, fiscalStartOf, fiscalYearDates } from "../../shared/fiscal-year";
 import { fromMinor, toMinor } from "../../shared/business";
-import { summarizeReceivables } from "../../shared/receivables";
+import {
+  agingRangeFor,
+  daysOverdue,
+  receivableBalance,
+  summarizeReceivables,
+} from "../../shared/receivables";
+import type { ReceivableInvoiceFields } from "../../shared/receivables";
+import { inJsonArray } from "../../db/sql-lists";
 import { UNCATEGORIZED_LABEL, isUncategorizedName } from "../../shared/uncategorized";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { filterVisible, scopedExpensesSql } from "./record-scope";
 import { defineOp } from "./types";
 import type { OpContext } from "./types";
+
+const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .optional();
 
 const currency = z
   .string()
@@ -35,7 +47,13 @@ export const DashboardWidgetsInput = z.object({
     .trim()
     .regex(/^(\d{4}|all)$/)
     .optional(),
+  /** Spending: a date range (both YYYY-MM-DD) instead of a fiscal year (#565). */
+  spendingStart: isoDate,
+  spendingEnd: isoDate,
 });
+
+/** Invoices listed when hovering an Outstanding Invoices bar or aging range (#568). */
+const HOVER_INVOICES = 5;
 
 /** Months (YYYY-MM) that `column` has, in one statement. */
 function monthsOf(ctx: OpContext, table: string, column: string): string[] {
@@ -69,6 +87,7 @@ export const dashboardWidgets = defineOp({
       db
         .select({
           sourceId: invoices.sourceId,
+          invoiceNumber: invoices.invoiceNumber,
           clientSourceId: invoices.clientSourceId,
           visibilityState: invoices.visibilityState,
           status: invoices.status,
@@ -149,8 +168,15 @@ export const dashboardWidgets = defineOp({
     });
 
     const spendingCurrency = (input.spendingCurrency || base).toUpperCase();
-    const period = input.spendingPeriod || currentYear;
-    const range = /^\d{4}$/.test(period) ? fiscalYearDates(period, fiscal) : null;
+    const explicit =
+      input.spendingStart && input.spendingEnd && input.spendingStart <= input.spendingEnd
+        ? { start: input.spendingStart, end: input.spendingEnd }
+        : null;
+    // A date range comes back as "start..end", so the page can tell which answer it is.
+    const period = explicit
+      ? `${explicit.start}..${explicit.end}`
+      : input.spendingPeriod || currentYear;
+    const range = explicit ?? (/^\d{4}$/.test(period) ? fiscalYearDates(period, fiscal) : null);
     const byCategory = new Map<string, { name: string; minor: number }>();
     let totalMinor = 0;
     for (const e of expenseRows) {
@@ -185,6 +211,7 @@ export const dashboardWidgets = defineOp({
           overdue: owed.overdue,
           notYetOverdue: owed.notYetOverdue,
           aging: owed.aging,
+          invoices: owedInvoices(ctx, invoiceRows, outstandingCurrency, base, today),
         },
         spending: {
           currency: spendingCurrency,
@@ -201,3 +228,86 @@ export const dashboardWidgets = defineOp({
     };
   },
 });
+
+type OwedRow = ReceivableInvoiceFields & {
+  sourceId: string;
+  invoiceNumber: string | null;
+  clientSourceId: string | null;
+};
+
+export type OwedInvoice = {
+  sourceId: string;
+  invoiceNumber: string;
+  clientName: string;
+  amount: number;
+  daysOverdue: number;
+};
+
+/**
+ * The invoices behind each Outstanding Invoices bar (overdue, not yet overdue) and aging range, the
+ * largest first: a few of each for the hover list, and how many there are (#568).
+ */
+function owedInvoices(
+  ctx: OpContext,
+  rows: OwedRow[],
+  currencyCode: string,
+  base: string,
+  asOf: string,
+): Record<string, { count: number; top: OwedInvoice[] }> {
+  const groups = new Map<string, Array<{ row: OwedRow; balance: number; days: number }>>();
+  const add = (key: string, item: { row: OwedRow; balance: number; days: number }) => {
+    const list = groups.get(key) ?? [];
+    list.push(item);
+    groups.set(key, list);
+  };
+  for (const row of rows) {
+    if ((row.currencyCode || base).toUpperCase() !== currencyCode) continue;
+    const balance = receivableBalance(row);
+    if (!(balance > 0)) continue;
+    const days = daysOverdue(row, asOf);
+    const range = agingRangeFor(days);
+    const item = { row, balance, days };
+    add(range ? "overdue" : "notYetOverdue", item);
+    if (range) add(range, item);
+  }
+  const out: Record<string, { count: number; top: OwedInvoice[] }> = {};
+  const picked = new Map<string, Array<{ row: OwedRow; balance: number; days: number }>>();
+  for (const [key, list] of groups) {
+    list.sort((a, b) => b.balance - a.balance);
+    picked.set(key, list.slice(0, HOVER_INVOICES));
+  }
+  // Only the listed invoices' clients, in one statement (one JSON parameter, whatever the count).
+  const ids = Array.from(
+    new Set(Array.from(picked.values()).flatMap((l) => l.map((i) => i.row.clientSourceId ?? ""))),
+  ).filter(Boolean);
+  const names = new Map(
+    ids.length
+      ? ctx.db
+          .select({
+            sourceId: clients.sourceId,
+            organization: clients.organization,
+            firstName: clients.firstName,
+            lastName: clients.lastName,
+          })
+          .from(clients)
+          .where(inJsonArray(clients.sourceId, ids))
+          .all()
+          .map((c) => [
+            c.sourceId,
+            c.organization || [c.firstName, c.lastName].filter(Boolean).join(" "),
+          ])
+      : [],
+  );
+  for (const [key, list] of groups)
+    out[key] = {
+      count: list.length,
+      top: (picked.get(key) ?? []).map(({ row, balance, days }) => ({
+        sourceId: row.sourceId,
+        invoiceNumber: row.invoiceNumber ?? "",
+        clientName: names.get(row.clientSourceId ?? "") ?? "",
+        amount: balance,
+        daysOverdue: Math.max(0, days),
+      })),
+    };
+  return out;
+}
