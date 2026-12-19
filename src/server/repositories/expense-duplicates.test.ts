@@ -220,3 +220,86 @@ describe("a bank line for an expense already entered by hand", () => {
     expect(r.json.data.map((h: Rec) => h.sourceId)).toEqual([manual]);
   });
 });
+
+describe("the duplicate check for an import (#338)", () => {
+  const batch = async (app: NonNullable<typeof t>, rows: Rec[]) => {
+    const r = await app.request("POST", "/api/expenses/duplicates/batch", { rows });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    return r.json as { data: Array<{ index: number; matches: Rec[] }>; sensitivity: string };
+  };
+
+  it("checks every row against the books in one request", async () => {
+    const { app, expense } = await owner();
+    const amazon = await expense({ vendor: "Amazon", amount: "42.50", date: "2027-03-01" });
+    const acme = await expense({ vendor: "Acme Inc.", amount: "10.00", date: "2027-05-10" });
+    await expense({ vendor: "Acme Inc.", amount: "10.00", date: "2027-06-30" });
+    const res = await batch(app, [
+      { vendor: "AMZN Mktp US*2K4AB1", amount: "42.50", date: "2027-03-02", currencyCode: "USD" },
+      { vendor: "Acme Inc.", amount: 10, date: "2027-05-10", currencyCode: "USD" },
+      { vendor: "Initech", amount: "42.50", date: "2027-03-01", currencyCode: "USD" },
+      { vendor: "Acme Inc.", amount: "10.00", date: "2027-05-10", currencyCode: "EUR" },
+      { vendor: "Acme Inc.", amount: "10.01", date: "2027-05-10", currencyCode: "USD" },
+    ]);
+    expect(res.sensitivity).toBe("balanced");
+    expect(res.data.map((d) => d.index)).toEqual([0, 1, 2, 3, 4]);
+    expect(res.data[0].matches.map((m) => m.sourceId)).toEqual([amazon]);
+    expect(res.data[0].matches[0].reasons).toEqual(["Same amount", "1 day apart", "Same merchant"]);
+    expect(res.data[1].matches).toHaveLength(1);
+    expect(res.data[1].matches[0]).toMatchObject({ sourceId: acme, score: 100, kind: "expense" });
+    expect(res.data[2].matches).toEqual([]); // a different merchant
+    expect(res.data[3].matches).toEqual([]); // another currency
+    expect(res.data[4].matches).toEqual([]); // another amount
+  });
+
+  it("uses a fixed number of SQL parameters for a 500-row file", async () => {
+    const { app, expense } = await owner();
+    const id = await expense({ vendor: "Acme Inc.", amount: "5.00", date: "2027-01-01" });
+    const rows = Array.from({ length: 500 }, (_, i) => ({
+      vendor: "Acme Inc.",
+      amount: i === 499 ? "5.00" : String(100 + i),
+      date: i === 499 ? "2027-01-01" : `2027-${String((i % 12) + 1).padStart(2, "0")}-15`,
+      currencyCode: "USD",
+    }));
+    const res = await batch(app, rows);
+    expect(res.data).toHaveLength(500);
+    expect(res.data[499].matches.map((m) => m.sourceId)).toEqual([id]);
+    const tooMany = await app.request("POST", "/api/expenses/duplicates/batch", {
+      rows: [...rows, rows[0]],
+    });
+    expect(tooMany.status).toBe(400);
+  });
+
+  it("finds receipts emailed in and waiting for review", async () => {
+    const { app } = await owner();
+    const staff = (app.sqlite.prepare("SELECT source_id FROM users LIMIT 1").get() as Rec)
+      .source_id;
+    app.sqlite
+      .prepare(
+        `INSERT INTO expense_drafts (source_id, staff_source_id, file_source_id, fields_json, review_json, created_at)
+         VALUES ('draft-1', ?, NULL, ?, '{}', '2027-03-01T00:00:00Z')`,
+      )
+      .run(
+        staff,
+        JSON.stringify({
+          vendor: "Acme Inc.",
+          amount: 12,
+          date: "2027-03-01",
+          currencyCode: "USD",
+        }),
+      );
+    const res = await batch(app, [
+      { vendor: "Acme Inc.", amount: "12.00", date: "2027-03-01", currencyCode: "USD" },
+    ]);
+    expect(res.data[0].matches[0]).toMatchObject({ sourceId: "draft-1", kind: "draft" });
+  });
+
+  it("checks nothing when duplicate detection is off", async () => {
+    const { app, expense } = await owner();
+    await expense({ vendor: "Acme Inc.", amount: "5.00", date: "2027-01-01" });
+    writeSettingsSection(app.db, "expenseDuplicates", { sensitivity: "off" });
+    const res = await batch(app, [
+      { vendor: "Acme Inc.", amount: "5.00", date: "2027-01-01", currencyCode: "USD" },
+    ]);
+    expect(res).toEqual({ data: [{ index: 0, matches: [] }], sensitivity: "off" });
+  });
+});

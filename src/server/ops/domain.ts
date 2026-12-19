@@ -57,6 +57,7 @@ export const domainOps = {
   "expenses.list": expenses.list,
   "expenses.duplicates": expenses.duplicates,
   "expenses.duplicateCheck": expenses.duplicateCheck,
+  "expenses.duplicateCheckBatch": expenses.duplicateCheckBatch,
   "expenses.create": expenses.create,
   "expenses.get": expenses.get,
   "expenses.update": expenses.update,

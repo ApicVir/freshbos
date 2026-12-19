@@ -196,6 +196,7 @@ import { Route as ApiExpensesAiStatusRouteImport } from "./routes/api/expenses/a
 import { Route as ApiExpensesAiSuggestionsRouteImport } from "./routes/api/expenses/ai/suggestions"
 import { Route as ApiExpensesAiTestRouteImport } from "./routes/api/expenses/ai/test"
 import { Route as ApiExpensesDraftsSourceIdRouteImport } from "./routes/api/expenses/drafts/$sourceId"
+import { Route as ApiExpensesDuplicatesBatchRouteImport } from "./routes/api/expenses/duplicates/batch"
 import { Route as ApiExpensesDuplicatesCheckRouteImport } from "./routes/api/expenses/duplicates/check"
 import { Route as ApiExpensesMileageSourceIdRouteImport } from "./routes/api/expenses/mileage/$sourceId"
 import { Route as ApiExpensesMileagePreviewRouteImport } from "./routes/api/expenses/mileage/preview"
@@ -1252,6 +1253,12 @@ const ApiExpensesDraftsSourceIdRoute =
     path: "/$sourceId",
     getParentRoute: () => ApiExpensesDraftsRoute,
   } as any)
+const ApiExpensesDuplicatesBatchRoute =
+  ApiExpensesDuplicatesBatchRouteImport.update({
+    id: "/batch",
+    path: "/batch",
+    getParentRoute: () => ApiExpensesDuplicatesRoute,
+  } as any)
 const ApiExpensesDuplicatesCheckRoute =
   ApiExpensesDuplicatesCheckRouteImport.update({
     id: "/check",
@@ -1890,6 +1897,7 @@ export interface FileRoutesByFullPath {
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
   "/api/expenses/drafts/$sourceId": typeof ApiExpensesDraftsSourceIdRoute
+  "/api/expenses/duplicates/batch": typeof ApiExpensesDuplicatesBatchRoute
   "/api/expenses/duplicates/check": typeof ApiExpensesDuplicatesCheckRoute
   "/api/expenses/mileage/$sourceId": typeof ApiExpensesMileageSourceIdRoute
   "/api/expenses/mileage/preview": typeof ApiExpensesMileagePreviewRoute
@@ -2155,6 +2163,7 @@ export interface FileRoutesByTo {
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
   "/api/expenses/drafts/$sourceId": typeof ApiExpensesDraftsSourceIdRoute
+  "/api/expenses/duplicates/batch": typeof ApiExpensesDuplicatesBatchRoute
   "/api/expenses/duplicates/check": typeof ApiExpensesDuplicatesCheckRoute
   "/api/expenses/mileage/$sourceId": typeof ApiExpensesMileageSourceIdRoute
   "/api/expenses/mileage/preview": typeof ApiExpensesMileagePreviewRoute
@@ -2421,6 +2430,7 @@ export interface FileRoutesById {
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
   "/api/expenses/drafts/$sourceId": typeof ApiExpensesDraftsSourceIdRoute
+  "/api/expenses/duplicates/batch": typeof ApiExpensesDuplicatesBatchRoute
   "/api/expenses/duplicates/check": typeof ApiExpensesDuplicatesCheckRoute
   "/api/expenses/mileage/$sourceId": typeof ApiExpensesMileageSourceIdRoute
   "/api/expenses/mileage/preview": typeof ApiExpensesMileagePreviewRoute
@@ -2688,6 +2698,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
     | "/api/expenses/drafts/$sourceId"
+    | "/api/expenses/duplicates/batch"
     | "/api/expenses/duplicates/check"
     | "/api/expenses/mileage/$sourceId"
     | "/api/expenses/mileage/preview"
@@ -2953,6 +2964,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
     | "/api/expenses/drafts/$sourceId"
+    | "/api/expenses/duplicates/batch"
     | "/api/expenses/duplicates/check"
     | "/api/expenses/mileage/$sourceId"
     | "/api/expenses/mileage/preview"
@@ -3218,6 +3230,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
     | "/api/expenses/drafts/$sourceId"
+    | "/api/expenses/duplicates/batch"
     | "/api/expenses/duplicates/check"
     | "/api/expenses/mileage/$sourceId"
     | "/api/expenses/mileage/preview"
@@ -4784,6 +4797,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiExpensesDraftsSourceIdRouteImport
       parentRoute: typeof ApiExpensesDraftsRoute
     }
+    "/api/expenses/duplicates/batch": {
+      id: "/api/expenses/duplicates/batch"
+      path: "/batch"
+      fullPath: "/api/expenses/duplicates/batch"
+      preLoaderRoute: typeof ApiExpensesDuplicatesBatchRouteImport
+      parentRoute: typeof ApiExpensesDuplicatesRoute
+    }
     "/api/expenses/duplicates/check": {
       id: "/api/expenses/duplicates/check"
       path: "/check"
@@ -5363,10 +5383,12 @@ const ApiExpensesDraftsRouteWithChildren =
   ApiExpensesDraftsRoute._addFileChildren(ApiExpensesDraftsRouteChildren)
 
 interface ApiExpensesDuplicatesRouteChildren {
+  ApiExpensesDuplicatesBatchRoute: typeof ApiExpensesDuplicatesBatchRoute
   ApiExpensesDuplicatesCheckRoute: typeof ApiExpensesDuplicatesCheckRoute
 }
 
 const ApiExpensesDuplicatesRouteChildren: ApiExpensesDuplicatesRouteChildren = {
+  ApiExpensesDuplicatesBatchRoute: ApiExpensesDuplicatesBatchRoute,
   ApiExpensesDuplicatesCheckRoute: ApiExpensesDuplicatesCheckRoute,
 }
 
