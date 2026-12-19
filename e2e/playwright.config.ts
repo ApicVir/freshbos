@@ -18,8 +18,8 @@ const port = Number(process.env.E2E_PORT ?? 4391);
 const external = process.env.E2E_BASE_URL || undefined;
 const baseURL = external ?? `http://localhost:${port}`;
 // Each run starts from an empty database, in a throwaway directory (global.teardown.ts removes it).
-// Set once in the main process; workers inherit it.
-if (!process.env.E2E_PERSIST_DIR) {
+// Made once, in the main process, which starts the server (worker processes load this file too).
+if (!process.env.E2E_PERSIST_DIR && !process.env.TEST_WORKER_INDEX) {
   process.env.E2E_PERSIST_DIR = mkdtempSync(join(tmpdir(), "freshbos-e2e-"));
   process.env.E2E_REMOVE_PERSIST_DIR = "1";
 }
@@ -69,7 +69,7 @@ export default defineConfig({
         stdout: "ignore",
         stderr: "pipe",
         env: {
-          FRESHBOS_PERSIST_DIR: process.env.E2E_PERSIST_DIR,
+          FRESHBOS_PERSIST_DIR: process.env.E2E_PERSIST_DIR ?? "",
           FRESHBOS_E2E_APP_URL: baseURL,
           FRESHBOS_INSPECTOR_PORT: "off",
         },
