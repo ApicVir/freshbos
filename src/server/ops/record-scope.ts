@@ -417,7 +417,9 @@ const PARENT_KEYS: Array<[ClientParentTable, string[]]> = [
 
 /** For ops that work across every expense (AI categorization): only members who see all expenses. */
 export function requireAllExpenses(ctx: OpContext): void {
-  if (scopeOf(ctx).expenses !== "all") {
+  const scope = scopeOf(ctx);
+  // Client Access: expenses of hidden clients are part of "every expense" too.
+  if (scope.expenses !== "all" || scope.clientAccess) {
     throw new OpError(
       403,
       "This works on every expense in the business, so it's limited to roles that can see them all",
