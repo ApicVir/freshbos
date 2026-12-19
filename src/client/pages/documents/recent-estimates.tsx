@@ -7,6 +7,7 @@ import { Loading } from "../../components/ui";
 import { apiGet, clientNameMap } from "../../lib/api";
 import type { EstimateRow } from "../../lib/api";
 import { useClientsByIds } from "../../lib/client-picker";
+import { useEstimateWording } from "../../lib/estimate-wording";
 import { defaultCurrency, formatDate, moneyWithCode } from "../../lib/format";
 import { amt } from "../forms";
 import { errorMessage } from "./states";
@@ -30,6 +31,7 @@ export function CreateFromRecentModal({
   const rows = recent.data?.data ?? [];
   const clients = useClientsByIds(rows.map((e) => e.clientSourceId));
   const names = clientNameMap(clients.data);
+  const w = useEstimateWording();
   return (
     <Modal
       title="Create from Recent"
@@ -41,17 +43,18 @@ export function CreateFromRecentModal({
       }
     >
       <p className="muted" style={{ marginTop: 0 }}>
-        Start a new estimate from one of your latest. It opens in the editor with a new number and
-        today&apos;s date.
+        {w(
+          "Start a new estimate from one of your latest. It opens in the editor with a new number and today's date.",
+        )}
       </p>
       {recent.isLoading ? (
         <Loading />
       ) : recent.error ? (
         <p className="error">
-          Couldn&apos;t load your recent estimates: {errorMessage(recent.error)}
+          {w("Couldn't load your recent estimates")}: {errorMessage(recent.error)}
         </p>
       ) : rows.length === 0 ? (
-        <p className="muted">No estimates yet.</p>
+        <p className="muted">{w("No estimates yet.")}</p>
       ) : (
         <ul className="recent-estimates" style={{ listStyle: "none", margin: 0, padding: 0 }}>
           {rows.map((e) => (
