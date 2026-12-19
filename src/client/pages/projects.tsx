@@ -1221,7 +1221,7 @@ export function ProjectDetailPage() {
         currency.toUpperCase(),
   );
   const unbilledExpenseTotal = unbilledExpenseRows.reduce(
-    (sum, e) => addMoney(sum, expenseBilledAmount(e as unknown as ProjectExpenseRow)),
+    (sum, e) => addMoney(sum, expenseBilledAmount(e as unknown as ProjectExpenseRow, currency)),
     0,
   );
   // Reports → Profitability: the project's expenses in its currency (as billed to the client).

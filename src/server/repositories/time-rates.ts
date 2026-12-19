@@ -8,6 +8,7 @@ import { isRealIsoDate } from "../../shared/iso-date";
 import { sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
+  clients,
   invoiceLines,
   invoices,
   projects,
@@ -29,7 +30,7 @@ import type { TimeInvoiceEntry } from "../../shared/time-invoice-lines";
 import type { TimeInvoiceFormat } from "../../shared/time-entry-times";
 import type { EntryRate } from "../../shared/time-rates";
 import { loadReportBusinessInfo } from "./business-info";
-import { toThousandths } from "../../shared/money";
+import { lineAmountIn, toThousandths } from "../../shared/money";
 import { memberRateBook } from "./project-member-rates";
 
 export type RateEntry = {
@@ -205,12 +206,27 @@ export function valueUnbilledTime(
   const empty = (): UnbilledValue => ({ seconds: 0, amount: 0, unratedSeconds: 0, entries: 0 });
   const total = empty();
   const byProject = new Map<string, UnbilledValue>();
-  const cents = new Map<string, number>();
-  let totalCents = 0;
+  // In thousandths: exact for cents, KWD's fils and whole yen (#616).
+  const mills = new Map<string, number>();
+  let totalMills = 0;
+  // The currency time is invoiced in: its client's (or its project's client's), else the base
+  // currency, so it is valued as its invoice lines round (whole yen, fils for KWD, #616).
+  const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
+  const clientCurrency = new Map(
+    db
+      .select({ sourceId: clients.sourceId, currencyCode: clients.currencyCode })
+      .from(clients)
+      .all()
+      .map((c) => [c.sourceId, c.currencyCode || baseCurrency]),
+  );
+  const currencyOf = (clientSourceId: string | null | undefined) =>
+    (clientSourceId && clientCurrency.get(clientSourceId)) || baseCurrency;
+  const entryCurrency = (te: TimeEntryRow) =>
+    currencyOf(te.clientSourceId ?? rates.project(te.projectSourceId)?.clientSourceId);
   // Flat-rate project → the key its price is counted under.
   const flat = new Map<string, string>();
-  // Hourly time per key, valued once laid out as invoice lines.
-  const hourly = new Map<string, TimeInvoiceEntry[]>();
+  // Hourly time per key and currency, valued once laid out as invoice lines.
+  const hourly = new Map<string, { key: string; currency: string; entries: TimeInvoiceEntry[] }>();
   for (const te of db.select().from(timeEntries).where(UNBILLED_TIME_SQL).all()) {
     if (te.billed || te.billable === false || te.activeTimer) continue;
     const logged = Number(te.duration ?? 0);
@@ -227,9 +243,10 @@ export function valueUnbilledTime(
     if (source === "flat") {
       if (te.projectSourceId && !flat.has(te.projectSourceId)) flat.set(te.projectSourceId, key);
     } else if (rate > 0) {
-      const list = hourly.get(key) ?? [];
-      hourly.set(key, list);
-      list.push({
+      const currency = entryCurrency(te);
+      const group = hourly.get(`${key}\u0000${currency}`) ?? { key, currency, entries: [] };
+      hourly.set(`${key}\u0000${currency}`, group);
+      group.entries.push({
         sourceId: te.sourceId,
         projectSourceId: te.projectSourceId ?? null,
         projectTitle: "",
@@ -246,24 +263,25 @@ export function valueUnbilledTime(
       total.unratedSeconds += dur;
     }
   }
-  for (const [key, entries] of hourly) {
-    const c = timeInvoiceLines(format, entries).reduce(
-      (sum, l) => sum + Math.round(l.amount * 100),
+  for (const { key, currency, entries } of hourly.values()) {
+    const m = timeInvoiceLines(format, entries, currency).reduce(
+      (sum, l) => sum + toThousandths(l.amount),
       0,
     );
-    cents.set(key, (cents.get(key) ?? 0) + c);
-    totalCents += c;
+    mills.set(key, (mills.get(key) ?? 0) + m);
+    totalMills += m;
   }
   for (const [pid, key] of flat) {
     const p = rates.project(pid);
     const balance = p ? flatProjectBalance(p) : 0;
     if (!(balance > 0)) continue;
-    const c = Math.round(balance * 100);
-    cents.set(key, (cents.get(key) ?? 0) + c);
-    totalCents += c;
+    // As Generate Invoice bills it: in the currency's decimals (a KWD 1,000.125 price stays).
+    const m = toThousandths(lineAmountIn(1, balance, currencyOf(p?.clientSourceId)));
+    mills.set(key, (mills.get(key) ?? 0) + m);
+    totalMills += m;
   }
-  for (const [key, v] of byProject) v.amount = (cents.get(key) ?? 0) / 100;
-  total.amount = totalCents / 100;
+  for (const [key, v] of byProject) v.amount = (mills.get(key) ?? 0) / 1000;
+  total.amount = totalMills / 1000;
   return { total, byProject };
 }
 

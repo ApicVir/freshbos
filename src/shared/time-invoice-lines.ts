@@ -15,7 +15,7 @@
  * Pure: no database. The caller resolves each entry's rate (src/shared/time-rates.ts) first.
  */
 
-import { formatUnitCost, lineAmountMinor, UNIT_COST_DECIMALS } from "./money";
+import { formatUnitCost, lineAmountMinor, moneyDecimals, UNIT_COST_DECIMALS } from "./money";
 import type { TimeInvoiceFormat } from "./time-entry-times";
 
 export type TimeInvoiceEntry = {
@@ -63,18 +63,18 @@ function fmtRate(rate: number): string {
 }
 
 /**
- * The 4-decimal unit cost whose line amount (hours x unit cost, rounded to the cent) is exactly
- * `amountMinor`, or null when there is none.
+ * The 4-decimal unit cost whose line amount (hours x unit cost, rounded to `decimals`: the cent, the
+ * fils for KWD, the whole yen) is exactly `amountMinor` (in those units), or null when there is none.
  */
-export function blendedUnitCost(hours: number, amountMinor: number): number | null {
+export function blendedUnitCost(hours: number, amountMinor: number, decimals = 2): number | null {
   if (!(hours > 0)) return null;
   const step = 10 ** -UNIT_COST_DECIMALS;
-  const start = Math.round(amountMinor / 100 / hours / step);
+  const start = Math.round(amountMinor / 10 ** decimals / hours / step);
   for (let k = 0; k <= 20; k++) {
     for (const c of k === 0 ? [start] : [start - k, start + k]) {
       if (c < 0) continue;
       const u = Number((c * step).toFixed(UNIT_COST_DECIMALS));
-      if (lineAmountMinor(hours, u) === amountMinor) return u;
+      if (lineAmountMinor(hours, u, decimals) === amountMinor) return u;
     }
   }
   return null;
@@ -89,14 +89,18 @@ type Group = {
 export function timeInvoiceLines(
   format: TimeInvoiceFormat,
   entries: TimeInvoiceEntry[],
+  /** The invoice currency: amounts round as its lines will (whole yen, fils for KWD, #616). */
+  currency?: string | null,
 ): TimeInvoiceLine[] {
+  const d = moneyDecimals(currency);
+  const unit = 10 ** d;
   if (format === "detailed") {
     return entries.map((te) => ({
       name: [te.projectTitle, te.serviceName].filter(Boolean).join(" — ") || FALLBACK_NAME,
       description: te.note || `Logged time on ${te.date}`,
       qty: te.hours,
       unitCost: te.rate,
-      amount: lineAmountMinor(te.hours, te.rate) / 100,
+      amount: lineAmountMinor(te.hours, te.rate, d) / unit,
       modernTimeEntries: [te.sourceId],
       projectSourceId: te.projectSourceId,
       rateSource: te.rateSource,
@@ -133,7 +137,7 @@ export function timeInvoiceLines(
       hours = round4(hours + te.hours);
     }
     const amountMinor = Array.from(byRate).reduce(
-      (sum, [rate, r]) => sum + lineAmountMinor(r.hours, rate),
+      (sum, [rate, r]) => sum + lineAmountMinor(r.hours, rate, d),
       0,
     );
 
@@ -146,10 +150,10 @@ export function timeInvoiceLines(
       rateSource = r.source;
     } else {
       rateSource = "blended";
-      const blended = blendedUnitCost(hours, amountMinor);
+      const blended = blendedUnitCost(hours, amountMinor, d);
       if (blended === null) {
         qty = 1;
-        unitCost = amountMinor / 100;
+        unitCost = amountMinor / unit;
       } else unitCost = blended;
     }
 
@@ -178,7 +182,7 @@ export function timeInvoiceLines(
       description,
       qty,
       unitCost,
-      amount: amountMinor / 100,
+      amount: amountMinor / unit,
       modernTimeEntries: g.entries.map((te) => te.sourceId),
       projectSourceId: g.projectSourceId,
       rateSource,
