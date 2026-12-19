@@ -122,6 +122,7 @@ import { Route as ApiBankingTransferSuggestionsRouteImport } from "./routes/api/
 import { Route as ApiBillsListRouteImport } from "./routes/api/bills/list"
 import { Route as ApiBillsScanRouteImport } from "./routes/api/bills/scan"
 import { Route as ApiBillsUploadsRouteImport } from "./routes/api/bills/uploads"
+import { Route as ApiClientsListRouteImport } from "./routes/api/clients/list"
 import { Route as ApiDashboardWidgetsRouteImport } from "./routes/api/dashboard/widgets"
 import { Route as ApiEmailsSendRouteImport } from "./routes/api/emails/send"
 import { Route as ApiEmailsTemplatesRouteImport } from "./routes/api/emails/templates"
@@ -887,6 +888,11 @@ const ApiBillsScanRoute = ApiBillsScanRouteImport.update({
 const ApiBillsUploadsRoute = ApiBillsUploadsRouteImport.update({
   id: "/api/bills/uploads",
   path: "/api/bills/uploads",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiClientsListRoute = ApiClientsListRouteImport.update({
+  id: "/api/clients/list",
+  path: "/api/clients/list",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiDashboardWidgetsRoute = ApiDashboardWidgetsRouteImport.update({
@@ -2099,6 +2105,7 @@ export interface FileRoutesByFullPath {
   "/api/bills/list": typeof ApiBillsListRoute
   "/api/bills/scan": typeof ApiBillsScanRoute
   "/api/bills/uploads": typeof ApiBillsUploadsRoute
+  "/api/clients/list": typeof ApiClientsListRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
@@ -2407,6 +2414,7 @@ export interface FileRoutesByTo {
   "/api/bills/list": typeof ApiBillsListRoute
   "/api/bills/scan": typeof ApiBillsScanRoute
   "/api/bills/uploads": typeof ApiBillsUploadsRoute
+  "/api/clients/list": typeof ApiClientsListRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
@@ -2716,6 +2724,7 @@ export interface FileRoutesById {
   "/api/bills/list": typeof ApiBillsListRoute
   "/api/bills/scan": typeof ApiBillsScanRoute
   "/api/bills/uploads": typeof ApiBillsUploadsRoute
+  "/api/clients/list": typeof ApiClientsListRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
@@ -3026,6 +3035,7 @@ export interface FileRouteTypes {
     | "/api/bills/list"
     | "/api/bills/scan"
     | "/api/bills/uploads"
+    | "/api/clients/list"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
@@ -3334,6 +3344,7 @@ export interface FileRouteTypes {
     | "/api/bills/list"
     | "/api/bills/scan"
     | "/api/bills/uploads"
+    | "/api/clients/list"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
@@ -3642,6 +3653,7 @@ export interface FileRouteTypes {
     | "/api/bills/list"
     | "/api/bills/scan"
     | "/api/bills/uploads"
+    | "/api/clients/list"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
@@ -3945,6 +3957,7 @@ export interface RootRouteChildren {
   ApiBillsListRoute: typeof ApiBillsListRoute
   ApiBillsScanRoute: typeof ApiBillsScanRoute
   ApiBillsUploadsRoute: typeof ApiBillsUploadsRoute
+  ApiClientsListRoute: typeof ApiClientsListRoute
   ApiEstimatesListRoute: typeof ApiEstimatesListRoute
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
   ApiIntegrationsWebhooksRoute: typeof ApiIntegrationsWebhooksRouteWithChildren
@@ -4823,6 +4836,13 @@ declare module "@tanstack/react-router" {
       path: "/api/bills/uploads"
       fullPath: "/api/bills/uploads"
       preLoaderRoute: typeof ApiBillsUploadsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/clients/list": {
+      id: "/api/clients/list"
+      path: "/api/clients/list"
+      fullPath: "/api/clients/list"
+      preLoaderRoute: typeof ApiClientsListRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/dashboard/widgets": {
@@ -7046,6 +7066,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBillsListRoute: ApiBillsListRoute,
   ApiBillsScanRoute: ApiBillsScanRoute,
   ApiBillsUploadsRoute: ApiBillsUploadsRoute,
+  ApiClientsListRoute: ApiClientsListRoute,
   ApiEstimatesListRoute: ApiEstimatesListRoute,
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
   ApiIntegrationsWebhooksRoute: ApiIntegrationsWebhooksRouteWithChildren,
