@@ -292,7 +292,8 @@ function addDaysIso(date: string, days: number): string {
 
 /**
  * Runs whatever is due for one invoice today: the late fee first (so a reminder sent the same day
- * shows the new balance), then the most recent due reminder. Idempotent.
+ * shows the new balance), then the most recent due reminder (one per installment with a payment
+ * schedule). Idempotent.
  */
 export async function runInvoiceSteps(
   deps: ReminderDeps,
@@ -362,15 +363,23 @@ export async function runInvoiceSteps(
     }
   }
 
-  // Reminders: only the most recent one due is sent; earlier ones that were missed are skipped.
+  // Reminders: only the most recent one due is sent; earlier ones that were missed are skipped. With a
+  // payment schedule that's per installment, so each installment still owed gets its own reminder even
+  // when another's falls on the same day (FreshBooks sends each reminder for each scheduled payment).
   inv = load();
   if (!inv || !isOpen(inv)) return results;
   const reminders = due
     .filter((s) => s.kind === "reminder")
-    .sort((a, b) => a.date.localeCompare(b.date) || a.step - b.step);
-  const latest = reminders.at(-1);
+    .sort(
+      (a, b) =>
+        (a.installment ?? 0) - (b.installment ?? 0) ||
+        a.date.localeCompare(b.date) ||
+        a.step - b.step,
+    );
+  const latest = new Map<number, Planned>();
+  for (const p of reminders) latest.set(p.installment ?? 0, p);
   for (const p of reminders) {
-    if (p !== latest || p.date < oldest) {
+    if (p !== latest.get(p.installment ?? 0) || p.date < oldest) {
       if (claim(deps.sqlite, inv, p, "skipped", "missed")) record(p, "skipped", "missed");
       continue;
     }

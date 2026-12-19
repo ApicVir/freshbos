@@ -426,8 +426,11 @@ function depositFromBody(
 ): Deposit | undefined {
   if (body.depositPercent === undefined && body.depositAmount === undefined) return undefined;
   const percent = Math.min(100, Math.max(0, num(body.depositPercent)));
+  // A flat deposit is at most the total (FreshBooks can't ask for more than the invoice either).
   const amount =
-    percent > 0 ? Math.round(total * percent) / 100 : round2(Math.max(0, num(body.depositAmount)));
+    percent > 0
+      ? Math.round(total * percent) / 100
+      : Math.min(round2(Math.max(0, num(body.depositAmount))), Math.max(0, round2(total)));
   if (amount <= 0 && body.depositPercent !== undefined && savedDeposit(prevRaw).percent <= 0)
     return undefined;
   return { percent, amount };
@@ -476,6 +479,14 @@ function lineCopied(l: Record<string, unknown>): Record<string, unknown> {
     compoundedTax: l.compoundedTax,
     ...(itemSourceId ? { itemSourceId } : {}),
   };
+}
+
+/** A document's lines, as fields for a copy of it. A late fee is left out: it was charged for that
+ *  document being paid late, and the copy gets its own if it is paid late. */
+function linesCopied(lines: unknown): Record<string, unknown>[] {
+  return (Array.isArray(lines) ? lines : [])
+    .filter((l): l is Record<string, unknown> => isRecord(l) && !isLateFeeLine(l))
+    .map(lineCopied);
 }
 
 /** A document's payment schedule, as fields for a duplicate issued on `toDate` (see copiedSchedule). */
@@ -10773,7 +10784,7 @@ function executeSyncResourceAction(
           estimateSourceId: est.sourceId,
           presentation: est.presentationJson,
           ...documentStyleFields(isRecord(est.rawJson) ? est.rawJson : {}),
-          lines: est.lines.map((l) => lineCopied(l as unknown as Record<string, unknown>)),
+          lines: linesCopied(est.lines),
         },
         options,
       ) as Record<string, unknown>;
@@ -10831,7 +10842,6 @@ function executeSyncResourceAction(
       if (!orig) return { ok: false, error: `${resource} not found` };
 
       if (resource === "invoices") {
-        const lines = Array.isArray(orig.lines) ? orig.lines : [];
         const dup = createTypedResource(db, "invoices", {
           clientSourceId: orig.clientSourceId,
           currencyCode: orig.currencyCode,
@@ -10846,13 +10856,12 @@ function executeSyncResourceAction(
           createDate: today,
           dueDate: today,
           status: "draft",
-          lines: lines.map((l: Record<string, unknown>) => lineCopied(l)),
+          lines: linesCopied(orig.lines),
         }) as Record<string, unknown>;
         return { ok: true, data: dup, sourceId: String(dup.sourceId) };
       }
 
       if (resource === "estimates") {
-        const lines = Array.isArray(orig.lines) ? orig.lines : [];
         const dup = createTypedResource(db, "estimates", {
           clientSourceId: orig.clientSourceId,
           currencyCode: orig.currencyCode,
@@ -10865,7 +10874,7 @@ function executeSyncResourceAction(
           createDate: today,
           status: "draft",
           uiStatus: "draft",
-          lines: lines.map((l: Record<string, unknown>) => lineCopied(l)),
+          lines: linesCopied(orig.lines),
         }) as Record<string, unknown>;
         return { ok: true, data: dup, sourceId: String(dup.sourceId) };
       }

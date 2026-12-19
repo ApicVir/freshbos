@@ -37,9 +37,10 @@ import type { LateFee, LateReminder } from "../../../shared/late-payments";
 import {
   MAX_INSTALLMENTS,
   MIN_INSTALLMENTS,
-  addMonths,
+  convertedSchedule,
   evenSchedule,
   installmentAmountsMinor,
+  resizedInstallments,
   schedulePayload,
   validatePaymentSchedule,
 } from "../../../shared/payment-schedule";
@@ -1377,12 +1378,7 @@ export function PaperDocumentEditor({
       if (!prev) return prev;
       const even = evenSchedule(count, prev.installments[0]?.dueDate || dueDate || todayIso);
       // Keep the dates already chosen; a new installment comes a month after the one before it.
-      const installments = even.installments.map((inst, i) => ({
-        dueDate:
-          prev.installments[i]?.dueDate ??
-          (i > 0 ? addMonths(prev.installments[i - 1]?.dueDate ?? inst.dueDate, 1) : inst.dueDate),
-        value: inst.value,
-      }));
+      const installments = resizedInstallments(prev.installments, even.installments);
       if (prev.mode === "amount" && installments.length) {
         const each = Math.floor(scheduleBaseMinor / installments.length);
         installments.forEach((inst, i) => {
@@ -1399,20 +1395,7 @@ export function PaperDocumentEditor({
   function setScheduleMode(mode: "percent" | "amount") {
     setSchedule((prev) => {
       if (!prev || prev.mode === mode) return prev;
-      // Convert what is there, so the split stays the same.
-      const amounts = installmentAmountsMinor(prev, scheduleBaseMinor);
-      return {
-        mode,
-        installments: prev.installments.map((inst, i) => ({
-          dueDate: inst.dueDate,
-          value:
-            mode === "amount"
-              ? ((amounts[i] ?? 0) / 100).toFixed(2)
-              : scheduleBaseMinor > 0
-                ? String(Math.round(((amounts[i] ?? 0) / scheduleBaseMinor) * 10_000) / 100)
-                : inst.value,
-        })),
-      };
+      return convertedSchedule(prev, mode, scheduleBaseMinor);
     });
   }
 
