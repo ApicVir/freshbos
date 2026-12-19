@@ -172,11 +172,12 @@ const SPECS: Record<string, Spec> = {
       const bill = getResource(db, "bills", id) as Row | undefined;
       if (!bill) return undefined;
       const raw = (parseJson(bill.rawJson) ?? {}) as Row;
+      const stored = billAuditLines(bill.rawJson);
       return {
         ...bill,
         category: raw.category ?? null,
-        // The lines the ledger posts, each with its own category (#278), not the bill_lines copy.
-        lines: billAuditLines(bill.rawJson),
+        // Prefer the lines the ledger posts (#278). Older bills can have only bill_lines rows.
+        lines: stored.length ? stored : bill.lines,
         taxes: billTaxes(bill.rawJson).map((t) => ({
           taxName: t.name,
           taxPercent: t.percent,
@@ -197,7 +198,11 @@ const SPECS: Record<string, Spec> = {
       "notes",
     ],
     lists: {
-      lines: lines(["category", ...DOCUMENT_LINE_FIELDS.filter((f) => f !== "name")]),
+      lines: lines([
+        "category",
+        "categorySourceId",
+        ...DOCUMENT_LINE_FIELDS.filter((f) => f !== "name"),
+      ]),
       taxes: lines(["taxName", "taxPercent", "taxAmount"], "taxes"),
     },
   },
