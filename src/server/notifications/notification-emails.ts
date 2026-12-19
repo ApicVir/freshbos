@@ -863,13 +863,17 @@ function bankConnectionMessages(ctx: Context, p: Record<string, unknown>): Queue
   const name = account ? `${bank} (${account})` : bank;
   const link = ctx.appLink("/banking");
   const reason = text(p.message);
+  // A Plaid webhook said consent ends soon (src/server/banking/plaid-webhook.ts): still syncing.
+  const expiring = p.expiring === true;
   return toOwners(
     ctx,
     "bankConnectionBroken",
     `bank_broken:${id}:${text(p.brokenAt)}`,
     {
       path: "/banking",
-      summary: `${name} needs to be reconnected to keep importing transactions.`,
+      summary: expiring
+        ? `${name} needs to be reconnected soon to keep importing transactions.`
+        : `${name} needs to be reconnected to keep importing transactions.`,
     },
     (owner) => ({
       kind: "bank_connection_broken",
@@ -881,7 +885,9 @@ function bankConnectionMessages(ctx: Context, p: Record<string, unknown>): Queue
         ctx,
         owner,
         [
-          `${name} stopped syncing with ${APP_NAME}, so new transactions aren't being imported.`,
+          expiring
+            ? `${name} will stop syncing with ${APP_NAME} unless you reconnect it.`
+            : `${name} stopped syncing with ${APP_NAME}, so new transactions aren't being imported.`,
           ...(reason ? ["", `What the bank feed said: ${reason}`] : []),
           "",
           "Reconnect the account to start importing again. Transactions already imported are kept.",

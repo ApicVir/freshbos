@@ -149,6 +149,7 @@ import { Route as ApiTaxPaymentsSourceIdRouteImport } from "./routes/api/tax-pay
 import { Route as ApiTeamMembersSourceIdRouteImport } from "./routes/api/team-members/$sourceId"
 import { Route as ApiTeamMembersRolesRouteImport } from "./routes/api/team-members/roles"
 import { Route as ApiWebhooksPaypalRouteImport } from "./routes/api/webhooks/paypal"
+import { Route as ApiWebhooksPlaidRouteImport } from "./routes/api/webhooks/plaid"
 import { Route as ApiWebhooksStripeRouteImport } from "./routes/api/webhooks/stripe"
 import { Route as appBankingDotreconcileDotreconciliationIdRouteImport } from "./routes/app/banking.reconcile.$reconciliationId"
 import { Route as appClientsDotclientIdDoteditRouteImport } from "./routes/app/clients.$clientId.edit"
@@ -977,6 +978,11 @@ const ApiTeamMembersRolesRoute = ApiTeamMembersRolesRouteImport.update({
 const ApiWebhooksPaypalRoute = ApiWebhooksPaypalRouteImport.update({
   id: "/api/webhooks/paypal",
   path: "/api/webhooks/paypal",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWebhooksPlaidRoute = ApiWebhooksPlaidRouteImport.update({
+  id: "/api/webhooks/plaid",
+  path: "/api/webhooks/plaid",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiWebhooksStripeRoute = ApiWebhooksStripeRouteImport.update({
@@ -1823,6 +1829,7 @@ export interface FileRoutesByFullPath {
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
+  "/api/webhooks/plaid": typeof ApiWebhooksPlaidRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
   "/banking/reconcile/$reconciliationId": typeof appBankingDotreconcileDotreconciliationIdRoute
   "/clients/$clientId/edit": typeof appClientsDotclientIdDoteditRoute
@@ -2085,6 +2092,7 @@ export interface FileRoutesByTo {
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
+  "/api/webhooks/plaid": typeof ApiWebhooksPlaidRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
   "/banking/reconcile/$reconciliationId": typeof appBankingDotreconcileDotreconciliationIdRoute
   "/clients/$clientId/edit": typeof appClientsDotclientIdDoteditRoute
@@ -2348,6 +2356,7 @@ export interface FileRoutesById {
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
+  "/api/webhooks/plaid": typeof ApiWebhooksPlaidRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
   "/banking/reconcile/$reconciliationId": typeof appBankingDotreconcileDotreconciliationIdRoute
   "/clients/$clientId/edit": typeof appClientsDotclientIdDoteditRoute
@@ -2612,6 +2621,7 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
     | "/api/webhooks/paypal"
+    | "/api/webhooks/plaid"
     | "/api/webhooks/stripe"
     | "/banking/reconcile/$reconciliationId"
     | "/clients/$clientId/edit"
@@ -2874,6 +2884,7 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
     | "/api/webhooks/paypal"
+    | "/api/webhooks/plaid"
     | "/api/webhooks/stripe"
     | "/banking/reconcile/$reconciliationId"
     | "/clients/$clientId/edit"
@@ -3136,6 +3147,7 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
     | "/api/webhooks/paypal"
+    | "/api/webhooks/plaid"
     | "/api/webhooks/stripe"
     | "/banking/reconcile/$reconciliationId"
     | "/clients/$clientId/edit"
@@ -3377,6 +3389,7 @@ export interface RootRouteChildren {
   ApiSystemErrorTrackingTestRoute: typeof ApiSystemErrorTrackingTestRoute
   ApiSystemUpdateRoute: typeof ApiSystemUpdateRoute
   ApiWebhooksPaypalRoute: typeof ApiWebhooksPaypalRoute
+  ApiWebhooksPlaidRoute: typeof ApiWebhooksPlaidRoute
   ApiWebhooksStripeRoute: typeof ApiWebhooksStripeRoute
   appBankingDotreconcileDotreconciliationIdRoute: typeof appBankingDotreconcileDotreconciliationIdRoute
   appClientsDotclientIdDoteditRoute: typeof appClientsDotclientIdDoteditRoute
@@ -4412,6 +4425,13 @@ declare module "@tanstack/react-router" {
       path: "/api/webhooks/paypal"
       fullPath: "/api/webhooks/paypal"
       preLoaderRoute: typeof ApiWebhooksPaypalRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/webhooks/plaid": {
+      id: "/api/webhooks/plaid"
+      path: "/api/webhooks/plaid"
+      fullPath: "/api/webhooks/plaid"
+      preLoaderRoute: typeof ApiWebhooksPlaidRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/webhooks/stripe": {
@@ -6001,6 +6021,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSystemErrorTrackingTestRoute: ApiSystemErrorTrackingTestRoute,
   ApiSystemUpdateRoute: ApiSystemUpdateRoute,
   ApiWebhooksPaypalRoute: ApiWebhooksPaypalRoute,
+  ApiWebhooksPlaidRoute: ApiWebhooksPlaidRoute,
   ApiWebhooksStripeRoute: ApiWebhooksStripeRoute,
   appBankingDotreconcileDotreconciliationIdRoute:
     appBankingDotreconcileDotreconciliationIdRoute,

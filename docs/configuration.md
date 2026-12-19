@@ -219,6 +219,35 @@ Business details (name, address, currency, timezone, tax numbers, invoice
 defaults) are not environment variables. You set them in the app, under
 Settings.
 
+## Plaid webhooks
+
+Bank feeds refresh once a day and when you press **Sync now**. With Plaid, Freshbos can also
+hear from Plaid as things happen, at:
+
+```
+https://<your APP_URL>/api/webhooks/plaid
+```
+
+Nothing to set up beyond `APP_URL` (a public `https` address): new Plaid logins are created with
+this webhook URL, and logins connected earlier are pointed at it (`/item/webhook/update`) on their
+next sync. Each webhook is verified before anything changes: the `Plaid-Verification` header must be
+an ES256 JWT signed with Plaid's key (fetched with your Plaid client ID and secret from
+`/webhook_verification_key/get`), issued in the last 5 minutes, whose `request_body_sha256` matches
+the body ([Plaid's webhook verification](https://plaid.com/docs/api/webhooks/webhook-verification/)).
+
+| Webhook                                                         | What Freshbos does                                                                                    |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `TRANSACTIONS` `SYNC_UPDATES_AVAILABLE`                         | Syncs the login's accounts right away (in the background, so Plaid gets its answer at once)           |
+| `ITEM` `ERROR` (`ITEM_LOGIN_REQUIRED` and other sign-in errors) | Marks the accounts **Reconnect needed** and emails the owners, as a failed daily refresh does         |
+| `ITEM` `USER_PERMISSION_REVOKED`                                | The same: access was revoked at the bank or in Plaid                                                  |
+| `ITEM` `USER_ACCOUNT_REVOKED`                                   | The same, for the one account that was revoked                                                        |
+| `ITEM` `PENDING_EXPIRATION`, `PENDING_DISCONNECT`               | The accounts keep syncing but show when consent ends, with **Reconnect**; the owners are emailed once |
+| `ITEM` `LOGIN_REPAIRED`                                         | Clears the warning or error and syncs                                                                 |
+
+Other webhooks are acknowledged and ignored. Each one leaves a line in the Worker log
+(`[webhook] plaid ITEM.ERROR … verified: reconnect_needed`), without its payload. Without `APP_URL`
+nothing changes: feeds still refresh daily and by hand.
+
 ## Install as an app and push notifications
 
 Freshbos is a Progressive Web App: open it on a phone or computer and install it (iPhone and iPad: Share → Add to Home Screen; Chrome, Edge and Android: Install app). The app's service worker keeps only the app shell (scripts, styles, icons) on the device. API responses, client links and files are never cached.
