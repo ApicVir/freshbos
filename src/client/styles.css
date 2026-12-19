@@ -397,6 +397,27 @@ a {
   background: #dbeafe;
 }
 
+/* Access review after a password reset (AccessReviewBanner) */
+.access-review-banner {
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  border-color: #f5c26b;
+  background: #fff8e6;
+  color: #3d2a00;
+}
+.access-review-body {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.access-review-body ul {
+  margin: 6px 0 8px;
+  padding-left: 18px;
+}
+.access-review-actions {
+  display: flex;
+  gap: 8px;
+}
+
 /* Chevron toggle for nav groups with children */
 .nav-chev-btn {
   position: absolute;

@@ -28,8 +28,9 @@ import {
   hasTwoFactor,
   listApiTokens,
   peekUserToken,
-  rateLimit,
-  resetRateLimit,
+  durableRateLimit,
+  resetDurableRateLimit,
+  retryAfterText,
   revokeApiToken,
   revokeSession,
   revokeUserSessions,
@@ -39,6 +40,7 @@ import {
 import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../services/email-service";
 import { getBusinessProfile, isValidTimezone } from "../settings-store";
 import { buildSessionPayload, emailLinkBase, INACTIVE_STATUSES, toSessionUser } from "./session";
+import { accessItems, markAccessReview } from "./access-review";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -102,11 +104,24 @@ export const login = defineOp({
     if (!identifier || !password)
       throw new OpError(400, "Email/username and password are required");
 
-    if (
-      !rateLimit(`login-ip:${ctx.request.clientIp}`, 30, FIFTEEN_MIN) ||
-      !rateLimit(`login-id:${identifier}`, 10, FIFTEEN_MIN)
-    ) {
-      throw new OpError(429, "Too many sign-in attempts. Try again in a few minutes.");
+    // Kept in the database, so a restart of the Durable Object doesn't hand out fresh tries.
+    const byIp = durableRateLimit(sqlite, `login-ip:${ctx.request.clientIp}`, 30, FIFTEEN_MIN);
+    const byAccount = byIp.allowed
+      ? durableRateLimit(sqlite, `login-id:${identifier.toLowerCase()}`, 10, FIFTEEN_MIN)
+      : byIp;
+    if (!byIp.allowed || !byAccount.allowed) {
+      const lockedAccount = byIp.allowed ? findLoginMember(db, identifier) : null;
+      if (lockedAccount)
+        ctx.services.recordEvent("auth.login.locked", "auth-api", {
+          userSourceId: lockedAccount.userSourceId,
+        });
+      throw new OpError(
+        429,
+        `Too many sign-in attempts. ${retryAfterText(Math.max(byIp.retryAfterMs, byAccount.retryAfterMs))}`,
+        {
+          retryAfterSeconds: Math.ceil(Math.max(byIp.retryAfterMs, byAccount.retryAfterMs) / 1000),
+        },
+      );
     }
 
     const member = findLoginMember(db, identifier);
@@ -124,7 +139,7 @@ export const login = defineOp({
 
     const result = await betterAuthSignIn(ctx, email, password);
     if (!result.ok) throw new OpError(401, GENERIC_LOGIN_ERROR);
-    resetRateLimit(`login-id:${identifier}`);
+    resetDurableRateLimit(sqlite, `login-id:${identifier.toLowerCase()}`);
     if (member.status === "Invited") activateInvitedMember(db, member.userSourceId);
     if (result.twoFactorRequired) {
       return {
@@ -209,8 +224,8 @@ export const forgotPassword = defineOp({
     if (!identifier) throw new OpError(400, "Email is required");
 
     if (
-      !rateLimit(`forgot-ip:${ctx.request.clientIp}`, 5, FIFTEEN_MIN) ||
-      !rateLimit(`forgot-id:${identifier}`, 3, 60 * 60 * 1000)
+      !durableRateLimit(sqlite, `forgot-ip:${ctx.request.clientIp}`, 5, FIFTEEN_MIN).allowed ||
+      !durableRateLimit(sqlite, `forgot-id:${identifier.toLowerCase()}`, 3, 60 * 60 * 1000).allowed
     ) {
       return generic;
     }
@@ -293,8 +308,9 @@ export const resetPassword = defineOp({
   input: ResetPasswordInput,
   run: (ctx, input) => {
     const { db, sqlite } = ctx;
-    if (!rateLimit(`reset-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN))
-      throw new OpError(429, "Too many attempts. Try again later.");
+    const limit = durableRateLimit(sqlite, `reset-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN);
+    if (!limit.allowed)
+      throw new OpError(429, `Too many attempts. ${retryAfterText(limit.retryAfterMs)}`);
     const policy = validatePasswordPolicy(input.password ?? input.newPassword);
     if (!input.token) throw new OpError(400, "Token is required");
     if (!policy.ok) throw new OpError(400, policy.error);
@@ -308,6 +324,7 @@ export const resetPassword = defineOp({
     setPassword(sqlite, member.userSourceId, policy.password);
     revokeUserSessions(sqlite, member.userSourceId);
     if (consumed.purpose === "invite") activateInvitedMember(db, member.userSourceId);
+    else afterPasswordReset(ctx, member);
     // With two-factor authentication on, a reset link alone doesn't sign in: the member signs in
     // with the new password and their second factor.
     const payload = hasTwoFactor(sqlite, member.userSourceId)
@@ -323,6 +340,40 @@ export const resetPassword = defineOp({
     return payload;
   },
 });
+
+/**
+ * A reset signs out every session, but API tokens and connected apps keep working. When the member
+ * has any, the app asks them once whether to revoke them all (src/server/ops/access-review.ts),
+ * and the "password changed" email lists them, in case the reset wasn't theirs.
+ */
+function afterPasswordReset(ctx: OpContext, member: TeamMemberRecord): void {
+  const { tokens, apps } = accessItems(ctx, member.userSourceId);
+  if (tokens.length || apps.length) markAccessReview(ctx.sqlite, member.userSourceId);
+  if (!member.email || !isEmailConfigured(ctx.db)) return;
+  const base = emailLinkBase(ctx.env, ctx.request, false);
+  const access = [
+    ...tokens.map((t) => `- API token "${t.name}" (${t.tokenPrefix}…)`),
+    ...apps.map(
+      (a) => `- Connected app "${a.clientName}"${a.redirectHost ? ` (${a.redirectHost})` : ""}`,
+    ),
+  ];
+  const body = `Hi ${member.firstName || "there"},\n\nThe password for your ${APP_NAME} account was just reset, and every signed-in browser was signed out.\n\n${
+    access.length
+      ? `These still have access to your account:\n\n${access.join("\n")}\n\nIf you didn't reset your password, or you don't recognise one of them, revoke them under AI Assistants${base ? ` (${base}/settings/mcp)` : ""}.`
+      : "No API tokens or connected apps have access to your account."
+  }\n\nIf you didn't reset your password, reset it again now and tell the account owner.\n\n${APP_NAME}`;
+  const toEmail = member.email;
+  runAfterResponse(ctx.services, "Password changed email", () =>
+    sendEmail(ctx.db, {
+      entityType: "auth_password_changed",
+      entitySourceId: member.userSourceId,
+      toEmail,
+      subject: `Your ${APP_NAME} password was changed`,
+      body,
+      attachPdf: false,
+    }),
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Signed-in user: change password, edit own profile
@@ -341,7 +392,7 @@ export const changePassword = defineOp({
   run: (ctx, input) => {
     const auth = ctx.session!;
     const { sqlite } = ctx;
-    if (!rateLimit(`change-pw:${auth.userSourceId}`, 10, FIFTEEN_MIN))
+    if (!durableRateLimit(sqlite, `change-pw:${auth.userSourceId}`, 10, FIFTEEN_MIN).allowed)
       throw new OpError(429, "Too many attempts. Try again later.");
     const current = typeof input.currentPassword === "string" ? input.currentPassword : "";
     if (
@@ -360,6 +411,30 @@ export const changePassword = defineOp({
     return { ok: true as const };
   },
 });
+
+/** j***@example.com: enough for the owner of the old address to recognise it, not the whole address. */
+export function maskEmail(email: string): string {
+  const at = email.lastIndexOf("@");
+  if (at < 1) return "***";
+  return `${email[0]}***${email.slice(at)}`;
+}
+
+/** Emails the previous sign-in address when it changes, so a takeover doesn't go unnoticed. */
+function notifyEmailChanged(ctx: OpContext, before: TeamMemberRecord, newEmail: string): void {
+  const toEmail = before.email;
+  if (!toEmail || !isEmailConfigured(ctx.db)) return;
+  const body = `Hi ${before.firstName || "there"},\n\nThe sign-in email for your ${APP_NAME} account was changed to ${maskEmail(newEmail)}. You'll no longer get account emails at this address.\n\nIf you didn't make this change, tell the account owner right away: they can change it back and reset your password.\n\n${APP_NAME}`;
+  runAfterResponse(ctx.services, "Email changed notice", () =>
+    sendEmail(ctx.db, {
+      entityType: "auth_email_changed",
+      entitySourceId: before.userSourceId,
+      toEmail,
+      subject: `Your ${APP_NAME} sign-in email was changed`,
+      body,
+      attachPdf: false,
+    }),
+  );
+}
 
 const optText = (max: number) => z.string().trim().max(max).nullable().optional();
 
@@ -412,7 +487,7 @@ export const updateProfile = defineOp({
     const wantsPasswordChange = typeof newPassword === "string" && newPassword.length > 0;
 
     if (wantsEmailChange || wantsPasswordChange) {
-      if (!rateLimit(`change-pw:${auth.userSourceId}`, 10, FIFTEEN_MIN))
+      if (!durableRateLimit(sqlite, `change-pw:${auth.userSourceId}`, 10, FIFTEEN_MIN).allowed)
         throw new OpError(429, "Too many attempts. Try again later.");
       if (!verifyPassword(sqlite, auth.userSourceId, body.currentPassword ?? "")) {
         throw new OpError(400, "Enter your current password to change your email or password");
@@ -435,6 +510,7 @@ export const updateProfile = defineOp({
       setPassword(sqlite, auth.userSourceId, policy.password);
       revokeUserSessions(sqlite, auth.userSourceId, auth.token);
     }
+    if (wantsEmailChange && updated.email !== me.email) notifyEmailChanged(ctx, me, updated.email);
     ctx.services.recordEvent("auth.profile.update", "auth-api", {
       userSourceId: auth.userSourceId,
       fields: Object.keys(updates),

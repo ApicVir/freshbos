@@ -96,6 +96,12 @@ const AUTH_DDL = [
     key TEXT PRIMARY KEY,
     value TEXT
   )`,
+  // Sign-in and reset attempt counters (durableRateLimit). Keys are hashed: no emails or IPs.
+  `CREATE TABLE IF NOT EXISTS auth_rate_limits (
+    key_hash TEXT PRIMARY KEY,
+    count INTEGER NOT NULL,
+    reset_at INTEGER NOT NULL
+  )`,
 ];
 
 export function ensureAuthTables(sqlite: SqlLike): void {
@@ -496,6 +502,7 @@ export function purgeExpiredAuthRows(sqlite: SqlLike): void {
   sqlite.prepare("DELETE FROM auth_session WHERE expires_at < ?").run(Date.parse(cutoff));
   sqlite.prepare("DELETE FROM auth_verification WHERE expires_at < ?").run(Date.parse(cutoff));
   sqlite.prepare("DELETE FROM auth_tokens WHERE expires_at < ? OR used_at IS NOT NULL").run(cutoff);
+  sqlite.prepare("DELETE FROM auth_rate_limits WHERE reset_at <= ?").run(Date.now());
   purgeExpiredClientPortalRows(sqlite);
 }
 
@@ -920,4 +927,69 @@ export function rateLimitReached(key: string, limit: number): boolean {
 
 export function resetRateLimit(key: string): void {
   rateBuckets.delete(key);
+}
+
+// ---------------------------------------------------------------------------
+// Durable rate limiting (SQLite): sign-in, two-factor, password reset and setup counters
+// ---------------------------------------------------------------------------
+
+/** What a durable limit check found: allowed or not, and when the window ends. */
+export type RateLimitResult = { allowed: boolean; retryAfterMs: number };
+
+const rateKeyHash = (key: string) => sha256Hex(`rate:${key}`);
+
+/**
+ * Fixed-window limiter kept in the database, so the count survives the Durable Object restarting
+ * or being evicted (the in-memory `rateLimit` starts again from zero). Used for the counters an
+ * attacker would otherwise reset by waiting for a restart: sign-in per IP and per account,
+ * two-factor codes, password reset and first-run setup. Rows are purged once their window ends
+ * (purgeExpiredAuthRows).
+ */
+export function durableRateLimit(
+  sqlite: SqlLike,
+  key: string,
+  limit: number,
+  windowMs: number,
+): RateLimitResult {
+  const now = Date.now();
+  const hash = rateKeyHash(key);
+  const row = sqlite
+    .prepare("SELECT count, reset_at FROM auth_rate_limits WHERE key_hash = ?")
+    .get(hash) as { count: number; reset_at: number } | undefined;
+  if (!row || Number(row.reset_at) <= now) {
+    sqlite
+      .prepare(
+        "INSERT INTO auth_rate_limits (key_hash, count, reset_at) VALUES (?, 1, ?) ON CONFLICT(key_hash) DO UPDATE SET count = 1, reset_at = excluded.reset_at",
+      )
+      .run(hash, now + windowMs);
+    return { allowed: true, retryAfterMs: 0 };
+  }
+  const count = Number(row.count) + 1;
+  sqlite.prepare("UPDATE auth_rate_limits SET count = ? WHERE key_hash = ?").run(count, hash);
+  return { allowed: count <= limit, retryAfterMs: Number(row.reset_at) - now };
+}
+
+/** True when `key` has used up its `limit` in the current window (counts nothing). */
+export function durableRateLimitReached(
+  sqlite: SqlLike,
+  key: string,
+  limit: number,
+): RateLimitResult {
+  const row = sqlite
+    .prepare("SELECT count, reset_at FROM auth_rate_limits WHERE key_hash = ?")
+    .get(rateKeyHash(key)) as { count: number; reset_at: number } | undefined;
+  const now = Date.now();
+  if (!row || Number(row.reset_at) <= now || Number(row.count) < limit)
+    return { allowed: true, retryAfterMs: 0 };
+  return { allowed: false, retryAfterMs: Number(row.reset_at) - now };
+}
+
+export function resetDurableRateLimit(sqlite: SqlLike, key: string): void {
+  sqlite.prepare("DELETE FROM auth_rate_limits WHERE key_hash = ?").run(rateKeyHash(key));
+}
+
+/** "Try again in 12 minutes." for a lockout message (at least one minute). */
+export function retryAfterText(retryAfterMs: number): string {
+  const minutes = Math.max(1, Math.ceil(retryAfterMs / 60_000));
+  return `Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`;
 }

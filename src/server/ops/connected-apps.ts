@@ -47,7 +47,7 @@ function hostOf(uri: string | undefined): string {
 
 const iso = (ms: number | null) => (ms ? new Date(Number(ms)).toISOString() : null);
 
-function requireBrowserSession(ctx: OpContext) {
+export function requireBrowserSession(ctx: OpContext) {
   const auth = ctx.session!;
   if (auth.apiTokenId || auth.oauthGrantId)
     throw new OpError(403, "Connected apps can only be managed from a signed-in session");
@@ -88,6 +88,20 @@ export function listConnectedApps(ctx: OpContext, userSourceId: string): Connect
   }));
 }
 
+/** Deletes the member's consent for an app and revokes its tokens, which stops it at once. */
+export function disconnectApp(ctx: OpContext, userSourceId: string, clientId: string): void {
+  const now = Date.now();
+  ctx.sqlite
+    .prepare("DELETE FROM oauth_consent WHERE user_id = ? AND client_id = ?")
+    .run(userSourceId, clientId);
+  for (const table of ["oauth_access_token", "oauth_refresh_token"])
+    ctx.sqlite
+      .prepare(
+        `UPDATE ${table} SET revoked = ? WHERE user_id = ? AND client_id = ? AND revoked IS NULL`,
+      )
+      .run(now, userSourceId, clientId);
+}
+
 /** GET /api/auth/connected-apps */
 export const list = defineOp({
   access: "session",
@@ -107,16 +121,7 @@ export const revoke = defineOp({
       .prepare("SELECT client_id FROM oauth_consent WHERE id = ? AND user_id = ?")
       .get(id, auth.userSourceId) as { client_id?: string } | undefined;
     if (!consent?.client_id) throw new OpError(404, "Connected app not found");
-    const now = Date.now();
-    ctx.sqlite
-      .prepare("DELETE FROM oauth_consent WHERE user_id = ? AND client_id = ?")
-      .run(auth.userSourceId, consent.client_id);
-    for (const table of ["oauth_access_token", "oauth_refresh_token"])
-      ctx.sqlite
-        .prepare(
-          `UPDATE ${table} SET revoked = ? WHERE user_id = ? AND client_id = ? AND revoked IS NULL`,
-        )
-        .run(now, auth.userSourceId, consent.client_id);
+    disconnectApp(ctx, auth.userSourceId, consent.client_id);
     ctx.services.recordEvent("auth.oauth.revoke", "auth-api", {
       userSourceId: auth.userSourceId,
       clientId: consent.client_id,

@@ -15,7 +15,12 @@ import {
   updateTeamMemberRecord,
 } from "../services/auth-service";
 import type { TeamMemberRecord } from "../services/auth-service";
-import { rateLimit, revokeUserSessions, setPassword } from "../services/auth-store";
+import {
+  durableRateLimit,
+  rateLimit,
+  revokeUserSessions,
+  setPassword,
+} from "../services/auth-store";
 import { isValidCurrency, isValidTimezone, writeSettingsSection } from "../settings-store";
 import type { AppServices } from "../app-context";
 import { buildSessionPayload, computeNeedsSetup, hasAnyUser, toSessionUser } from "./session";
@@ -141,7 +146,7 @@ export const completeSetup = defineOp({
     const { db, sqlite, services } = ctx;
     if (!computeNeedsSetup(services)) throw new OpError(409, "Setup has already been completed.");
     prepareSetupCode(services);
-    if (!rateLimit(`setup-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN)) {
+    if (!durableRateLimit(sqlite, `setup-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN).allowed) {
       throw new OpError(429, "Too many attempts. Try again later.");
     }
     const gate = setupGate(services, ctx.request.url);

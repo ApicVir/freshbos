@@ -12,7 +12,7 @@ import { createTeamMemberRecord } from "../services/auth-service";
 import {
   createSession,
   getOrCreatePublicToken,
-  resetRateLimit,
+  resetDurableRateLimit,
   SESSION_COOKIE_NAME,
 } from "../services/auth-store";
 import {
@@ -807,7 +807,7 @@ describe("Send portal invite", () => {
   it("emails the client a sign-in link that works once, for 7 days, and isn't kept in the email log", async () => {
     const s = await setup();
     const sent = captureEmail(s.t);
-    resetRateLimit(`portal-link-email:ap@acme.example.com`);
+    resetDurableRateLimit(s.t.sqlite, `portal-link-email:ap@acme.example.com`);
     s.t.setCookie(s.staffCookie);
     const res = await s.t.request("POST", "/api/clients/c-acme/portal-invite");
     expect(res.status, JSON.stringify(res.json)).toBe(200);
