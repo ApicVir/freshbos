@@ -68,6 +68,7 @@ const MEMBER_AUDIT_FIELDS = [
   "lastName",
   "email",
   "phone",
+  "address",
   "jobTitle",
   "role",
   "status",
@@ -101,7 +102,12 @@ function asBadRequest<T>(fn: () => T): T {
 }
 
 /** Creates a one-time invite link and emails it when email is configured. The link is also returned to the inviter. */
-async function sendInvite(ctx: OpContext, inviter: TeamMemberRecord, member: TeamMemberRecord) {
+async function sendInvite(
+  ctx: OpContext,
+  inviter: TeamMemberRecord,
+  member: TeamMemberRecord,
+  personalMessage = "",
+) {
   const { token } = createUserToken(ctx.sqlite, member.userSourceId, "invite");
   const base = emailLinkBase(ctx.env, ctx.request, true)!;
   const inviteUrl = `${base}/login?reset=${encodeURIComponent(token)}&invite=1`;
@@ -117,7 +123,7 @@ async function sendInvite(ctx: OpContext, inviter: TeamMemberRecord, member: Tea
         subject: `${inviter.fullName || "A teammate"} invited you to ${businessName || APP_NAME}`,
         body: `Hi ${member.firstName || "there"},\n\n${inviter.fullName || "A teammate"} has invited you to join ${
           businessName || "their business"
-        } on ${APP_NAME} as ${member.roleLabel}.\n\nSet your password and sign in here:\n\n${inviteUrl}\n\nThis link works once and expires in 7 days.\n\n${APP_NAME}`,
+        } on ${APP_NAME} as ${member.roleLabel}.\n\n${personalMessage ? `${personalMessage}\n\n` : ""}Set your password and sign in here:\n\n${inviteUrl}\n\nThis link works once and expires in 7 days.\n\n${APP_NAME}`,
         attachPdf: false,
       });
       emailSent = true;
@@ -128,6 +134,12 @@ async function sendInvite(ctx: OpContext, inviter: TeamMemberRecord, member: Tea
     emailError = new EmailNotConfiguredError(ctx.db).message;
   }
   return { inviteUrl, emailSent, emailError };
+}
+
+/** The inviter's own note for the invite email (FreshBooks: "Add a personal message"). */
+function inviteMessage(body: Record<string, unknown>): string {
+  const raw = typeof body.message === "string" ? body.message : "";
+  return raw.replaceAll("\r\n", "\n").trim().slice(0, 2000);
 }
 
 /** GET /api/team-members/roles: the role catalogue, module and capability keys. */
@@ -175,18 +187,51 @@ export const create = defineOp({
     if (auth.member.role !== "owner" && ROLE_DEFINITIONS[role].level > auth.member.level) {
       throw new OpError(403, "You cannot assign a role higher than your own");
     }
-    const created = asBadRequest(() =>
-      createTeamMemberRecord(ctx.db, body, {
-        status: "Invited",
-        allowOwner: auth.member.role === "owner",
-        ceiling: ceilingFor(auth),
-      }),
-    );
-    const invite = await sendInvite(ctx, auth.member, created);
+    const fields: Record<string, unknown> = { ...body };
+    delete fields.message;
+    // Inviting a deleted member's email again brings that member back (Invited), so their past
+    // time, expenses and name stay linked to one person instead of a new user.
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const deleted = email
+      ? listTeamMembers(ctx.db).find(
+          (m) => m.status === "Deleted" && m.email.toLowerCase() === email,
+        )
+      : undefined;
+    if (deleted && deleted.role === "owner" && auth.member.role !== "owner")
+      throw new OpError(403, "Only an owner can modify another owner");
+    const created = deleted
+      ? asBadRequest(() =>
+          updateTeamMemberRecord(
+            ctx.db,
+            deleted.userSourceId,
+            {
+              ...fields,
+              role,
+              email,
+              status: "Invited",
+              visibilityState: 0,
+              assignedProjectIds: Array.isArray(fields.assignedProjectIds)
+                ? fields.assignedProjectIds
+                : [],
+              customPermissions: fields.customPermissions ?? fields.permissions ?? null,
+            },
+            { ceiling: ceilingFor(auth) },
+          ),
+        )
+      : asBadRequest(() =>
+          createTeamMemberRecord(ctx.db, fields, {
+            status: "Invited",
+            allowOwner: auth.member.role === "owner",
+            ceiling: ceilingFor(auth),
+          }),
+        );
+    const invite = await sendInvite(ctx, auth.member, created, inviteMessage(body));
     ctx.services.recordEvent("team_members.create", "team-api", {
       userSourceId: auth.userSourceId,
       memberSourceId: created.sourceId,
+      member: created.fullName || created.email,
       role: created.role,
+      ...(deleted ? { undeleted: true } : {}),
     });
     ctx.setStatus(201);
     return { ok: true as const, data: created, member: created, ...invite };
@@ -196,8 +241,8 @@ export const create = defineOp({
 /** POST /api/team-members/:sourceId/invite: send a fresh invite link to a member who has no password yet. */
 export const invite = defineOp({
   access: "session",
-  input: MemberIdInput,
-  run: async (ctx, { sourceId }) => {
+  input: MemberIdInput.extend({ message: z.string().max(4000).optional() }),
+  run: async (ctx, { sourceId, message }) => {
     const auth = requireCapability(
       ctx,
       "canInviteTeamMembers",
@@ -215,7 +260,12 @@ export const invite = defineOp({
         400,
         "This member has already set a password. Send a password reset instead.",
       );
-    return { ok: true as const, ...(await sendInvite(ctx, auth.member, member)) };
+    if (member.status === "Deleted")
+      throw new OpError(400, "This member was deleted. Undelete them first.");
+    return {
+      ok: true as const,
+      ...(await sendInvite(ctx, auth.member, member, inviteMessage({ message }))),
+    };
   },
 });
 
@@ -359,7 +409,11 @@ function stopMemberRecurringExpenses(ctx: OpContext, member: TeamMemberRecord): 
   }
 }
 
-/** DELETE /api/team-members/:sourceId: removes the member and their credentials and sessions. */
+/**
+ * DELETE /api/team-members/:sourceId: deletes the member from the team. Their password, sessions
+ * and tokens go; the member record stays (status Deleted) so their time keeps its rate and their
+ * name, and they can be undeleted (PUT status Active), as in FreshBooks.
+ */
 export const remove = defineOp({
   access: "session",
   input: MemberIdInput,
@@ -378,6 +432,9 @@ export const remove = defineOp({
     ctx.services.recordEvent("team_members.delete", "team-api", {
       userSourceId: auth.userSourceId,
       memberSourceId: deleted.sourceId,
+      member: deleted.fullName || deleted.email,
+      email: deleted.email,
+      role: deleted.role,
     });
     return { ok: true as const };
   },

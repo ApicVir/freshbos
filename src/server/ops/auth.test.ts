@@ -250,7 +250,12 @@ describe("team member endpoints", () => {
     expect((await t!.request("DELETE", `/api/team-members/${member.userSourceId}`)).json).toEqual({
       ok: true,
     });
-    expect((await t!.request("GET", "/api/team-members")).json.data).toHaveLength(1);
+    // Deleted members stay on the list as Deleted (the deleted view), so they can be undeleted.
+    const after = (await t!.request("GET", "/api/team-members")).json.data;
+    expect(after).toHaveLength(2);
+    expect(
+      after.find((m: { userSourceId: string }) => m.userSourceId === member.userSourceId),
+    ).toMatchObject({ status: "Deleted", visibilityState: 2 });
   });
 
   it("enforces role limits for non-owners", async () => {
