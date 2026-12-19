@@ -311,28 +311,57 @@ export const portalCheckout = defineOp({
           metadata[`inv_${i}`] =
             `${formatCurrencyMinor(a.amountMinor, currency)}:${a.inv.sourceId}`;
         });
-        const session = await createStripeCheckoutSession(stripe, {
-          amount: currencyNumber(totalMinor, currency),
-          currency,
-          productName: `Invoices${profile.name ? ` — ${profile.name}` : ""}`,
-          lineItems: allocations.map((a) => ({
-            name: `Invoice ${a.inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
-            amount: currencyNumber(lines[allocations.indexOf(a)], currency),
-          })),
-          successUrl: `${base}${portalPath(ctx.sqlite, "checkout=success")}`,
-          cancelUrl: `${base}${portalPath(ctx.sqlite, "checkout=cancelled")}`,
-          customerEmail: prefillEmail(input.email) ?? prefillEmail(client.email),
-          locale: stripeCheckoutLocale(clientDocumentLocale(ctx.db, client.sourceId)),
-          metadata,
-          ...(saveCard
-            ? {
-                saveCard: {
-                  customerId: getSavedCard(ctx.db, client.sourceId)?.customerId ?? null,
-                  payerType: padPayerType(ctx.db, client.sourceId),
-                },
-              }
-            : {}),
-        });
+        const create = (lineMinor: number[]) =>
+          createStripeCheckoutSession(stripe, {
+            amount: currencyNumber(
+              lineMinor.reduce((sum, l) => sum + l, 0),
+              currency,
+            ),
+            currency,
+            productName: `Invoices${profile.name ? ` — ${profile.name}` : ""}`,
+            lineItems: allocations.map((a, i) => ({
+              name: `Invoice ${a.inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
+              amount: currencyNumber(lineMinor[i], currency),
+            })),
+            successUrl: `${base}${portalPath(ctx.sqlite, "checkout=success")}`,
+            cancelUrl: `${base}${portalPath(ctx.sqlite, "checkout=cancelled")}`,
+            customerEmail: prefillEmail(input.email) ?? prefillEmail(client.email),
+            locale: stripeCheckoutLocale(clientDocumentLocale(ctx.db, client.sourceId)),
+            metadata,
+            ...(saveCard
+              ? {
+                  saveCard: {
+                    customerId: getSavedCard(ctx.db, client.sourceId)?.customerId ?? null,
+                    payerType: padPayerType(ctx.db, client.sourceId),
+                  },
+                }
+              : {}),
+          });
+        let session: Awaited<ReturnType<typeof createStripeCheckoutSession>>;
+        try {
+          session = await create(lines);
+        } catch (err) {
+          // The total rounded once was only tried in currencies Stripe charges in whole units (ISK,
+          // UGX; #668), not KWD's 0.010 steps. Stripe refusing an off-step line: each line rounded up
+          // on its own instead, as before, which the payment is recorded from too. Said, to notice.
+          const perLine = allocations.map(
+            (a) => stripeCardCharge(a.amountMinor, 0, currency).chargeMinor,
+          );
+          const message = err instanceof Error ? err.message : String(err);
+          if (
+            perLine.every((l, i) => l === lines[i]) ||
+            !/amount|divisible|decimal|precision/i.test(message)
+          )
+            throw err;
+          ctx.services.recordEvent("stripe.checkout_round_once_refused", "client-portal", {
+            clientSourceId: client.sourceId,
+            currencyCode: currency,
+            invoiceCount: allocations.length,
+            total: formatCurrencyMinor(totalMinor, currency),
+            message: message.slice(0, 300),
+          });
+          session = await create(perLine);
+        }
         // Each invoice points at the new Checkout, so its own Pay button won't start a second one.
         for (const a of allocations) {
           const latest = ctx.db
