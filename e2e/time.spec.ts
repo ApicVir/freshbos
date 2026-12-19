@@ -12,7 +12,10 @@ test("time entry, Generate Invoice review, then the invoice", async ({ page }) =
 
   await page.goto("/time-tracking");
   await page.getByRole("button", { name: "New Entry" }).click();
-  await page.getByLabel("Client", { exact: true }).selectOption({ label: client.organization });
+  // The client picker searches clients on the server as you type (#492).
+  await page.getByRole("combobox", { name: "Client", exact: true }).click();
+  await page.getByRole("combobox", { name: "Search clients" }).fill(client.organization);
+  await page.getByRole("option").filter({ hasText: client.organization }).first().click();
   await page.getByLabel("Project", { exact: true }).selectOption({ label: project.title });
   const note = uniq("Homepage wireframes");
   await page.getByLabel("Note", { exact: true }).fill(note);
