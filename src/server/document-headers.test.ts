@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { APP_CSP, HSTS, withDocumentHeaders } from "./document-headers";
+import { APP_CSP, appCsp, createCspNonce, HSTS, withDocumentHeaders } from "./document-headers";
 
 const html = () =>
   new Response("<!doctype html>", { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -12,6 +12,25 @@ describe("document headers", () => {
     expect(APP_CSP).toContain("frame-ancestors 'self'");
     expect(APP_CSP).toContain("base-uri 'self'");
     expect(res.headers.get("referrer-policy")).toBe("same-origin");
+  });
+
+  it("allow only the page's nonced scripts when the router rendered one", () => {
+    const nonce = createCspNonce();
+    const res = withDocumentHeaders(html(), undefined, nonce);
+    const csp = res.headers.get("content-security-policy")!;
+    expect(csp).toBe(appCsp(nonce));
+    expect(csp).toContain(`script-src 'nonce-${nonce}' 'strict-dynamic'`);
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("base-uri 'self'");
+    expect(csp).toContain("frame-ancestors 'self'");
+  });
+
+  it("make a fresh, unguessable nonce for every response", () => {
+    const a = createCspNonce();
+    const b = createCspNonce();
+    expect(a).not.toBe(b);
+    expect(atob(a)).toHaveLength(16);
+    expect(a).toMatch(/^[A-Za-z0-9+/]+=*$/);
   });
 
   it("keep a page's own CSP (printable documents)", () => {
