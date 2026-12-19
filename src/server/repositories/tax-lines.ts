@@ -26,7 +26,7 @@ import {
   taxes,
 } from "../../db/schema";
 import { toMinor } from "../../shared/business";
-import { isOverpaymentCreditType } from "../../shared/credits";
+import { isOverpaymentCreditType, isPrepaymentCreditType } from "../../shared/credits";
 import {
   compoundTaxLookup,
   documentLineBasesMinor,
@@ -34,6 +34,7 @@ import {
 } from "../../shared/document-math";
 import { isDiscountableLine } from "../../shared/late-payments";
 import { percentOfMinor } from "../../shared/money";
+import { loadPrepaymentRule } from "./account-mapping";
 import type { TaxRules } from "./account-mapping";
 import { billTaxBases, billTaxes } from "./bill-tax";
 
@@ -168,21 +169,30 @@ export function invoiceTaxLines(
   return out;
 }
 
-/** True for a credit note that reduces sales (not a draft, deleted or an overpayment credit). */
-export function isSalesCreditNote(cn: typeof creditNotes.$inferSelect): boolean {
+/**
+ * True for a credit note that reduces sales (not a draft, deleted, an overpayment credit or a
+ * prepayment). A prepayment is money on account (#390); with `prepaymentAsCash`, one dated in a
+ * period closed before that change is still a sales credit, as it was when the period closed.
+ */
+export function isSalesCreditNote(
+  cn: typeof creditNotes.$inferSelect,
+  prepaymentAsCash: (date: string | null | undefined) => boolean = () => true,
+): boolean {
   if (cn.visibilityState === 1 || !cn.date) return false;
   if ((cn.v3Status ?? cn.status ?? "").toLowerCase() === "draft") return false;
+  if (isPrepaymentCreditType(cn.creditType)) return !prepaymentAsCash(cn.date);
   return !isOverpaymentCreditType(cn.creditType);
 }
 
 /** Tax lines reversed by credit notes (negative), on the credit note's date. */
 export function creditNoteTaxLines(db: DatabaseClient, baseCurrency: string): TaxLine[] {
+  const prepaymentAsCash = loadPrepaymentRule(db);
   const notes = new Map(
     db
       .select()
       .from(creditNotes)
       .all()
-      .filter(isSalesCreditNote)
+      .filter((cn) => isSalesCreditNote(cn, prepaymentAsCash))
       .map((cn) => [cn.sourceId, cn]),
   );
   const out: TaxLine[] = [];

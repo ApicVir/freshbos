@@ -38,7 +38,12 @@ import {
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, localDateTimeISO, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
-import { createAccountMapper, loadCategoriesAt, loadTaxRules } from "./account-mapping";
+import {
+  createAccountMapper,
+  loadCategoriesAt,
+  loadPrepaymentRule,
+  loadTaxRules,
+} from "./account-mapping";
 import type { CategorySetting } from "./account-mapping";
 import { invoiceLineBasesMinor, loadTaxLines } from "./tax-lines";
 import type { TaxLine } from "./tax-lines";
@@ -64,6 +69,7 @@ import { isRecord } from "../app-helpers";
 import {
   creditRefunds,
   isOverpaymentCreditType,
+  isPrepaymentCreditType,
   overpaymentInvoiceSourceId,
 } from "../../shared/credits";
 import {
@@ -989,8 +995,9 @@ export function runReport(
       .filter((cn) => cn.visibilityState !== 1),
   );
   /**
-   * Overpayment credits: cash received beyond an invoice's total, held as client credit (a
-   * liability, #68). That cash isn't income until the credit pays an invoice.
+   * Overpayment and prepayment credits: cash received beyond an invoice's total or before there
+   * was one, held as client credit (a liability, #68, #390). That cash isn't income until the
+   * credit pays an invoice.
    */
   const getOverpaymentCreditIds = lazy(
     () =>
@@ -1000,14 +1007,26 @@ export function runReport(
           .map((cn) => cn.sourceId),
       ),
   );
+  const getPrepaymentCreditIds = lazy(
+    () =>
+      new Set(
+        getCreditRows()
+          .filter((cn) => isPrepaymentCreditType(cn.creditType))
+          .map((cn) => cn.sourceId),
+      ),
+  );
+  const getPrepaymentRule = lazy(() => loadPrepaymentRule(db));
   /**
    * Cash basis: does this payment count as money received for its invoice? A cash payment does.
-   * A payment from an overpayment credit does too: that cash was held as a liability when it came
-   * in, and becomes income when it pays this invoice. A payment from a credit note isn't cash.
+   * A payment from an overpayment or prepayment credit does too: that cash was held as a liability
+   * when it came in, and becomes income when it pays this invoice. A payment from a credit note
+   * isn't cash. (A prepayment applied in a period closed before #390 keeps its old treatment.)
    */
   const paidInCash = (p: EnrichedPayment): boolean =>
     !p.fromCredit ||
-    (p.creditNoteSourceId !== null && getOverpaymentCreditIds().has(p.creditNoteSourceId));
+    (p.creditNoteSourceId !== null &&
+      (getOverpaymentCreditIds().has(p.creditNoteSourceId) ||
+        (getPrepaymentCreditIds().has(p.creditNoteSourceId) && getPrepaymentRule()(p.date))));
   /**
    * Cash-basis refunds of sales credit notes (negative receipts) and each credit's total and net,
    * shared with the dashboard (src/server/repositories/income.ts, #213).
@@ -3488,7 +3507,7 @@ export function runReport(
 
     case "credit-balance": {
       // Per client, from the Client Credits lines of the ledger (QA round 2): the credit at the
-      // start of the range, credit issued in it (credit notes and overpayments), applied to
+      // start of the range, credit issued in it (credit notes, prepayments and overpayments), applied to
       // invoices and refunded in it, and what is available at its end. Available Credit is the
       // client's Client Credits balance on the end date, so the total matches the balance sheet.
       type ClientCredit = {
@@ -3516,7 +3535,10 @@ export function runReport(
         // Which lines are Client Credits: what a credit note or an overpayment credits, what
         // a payment from a credit or a refund debits.
         const kind =
-          (d.detailType === "credit-note" || d.detailType === "overpayment") && credit > 0
+          (d.detailType === "credit-note" ||
+            d.detailType === "overpayment" ||
+            d.detailType === "prepayment") &&
+          credit > 0
             ? d.detailType
             : d.detailType === "payment" && debit > 0
               ? "applied"

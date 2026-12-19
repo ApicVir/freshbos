@@ -92,7 +92,7 @@ export function prepareDatabase(deps: Pick<AppDeps, "db" | "sqlite" | "env">): v
   pruneAppEvents(deps.sqlite, { retentionDays: deps.env.eventRetentionDays });
   if (isEncryptionEnabled()) sealStoredSecrets(deps.db);
   // Books locked before period closes existed (#170): record today's settings for the locked dates.
-  syncPeriodCloses(deps.db);
+  syncPeriodCloses(deps.db, { atStartup: true });
 }
 
 /**
