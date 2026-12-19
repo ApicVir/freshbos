@@ -45,6 +45,9 @@
 //   FRESHBOS_REPOSITORY       your copy's GitHub repository, e.g. jane/freshbos, so the update banner links to its
 //                             Update Freshbos pull request (found from the build when unset)
 //   ADMIN_SEED_TOKEN          16+ chars; enables /api/admin/* (seeding a FreshBooks import). 404 when unset.
+//   SENTRY_DSN                optional error tracking with your own Sentry project (off when unset; no default).
+//                             SENTRY_SAMPLE_RATE (default 1) and SENTRY_TRACES_SAMPLE_RATE (default 0) tune it.
+//                             See docs/configuration.md, "Error tracking (Sentry)"
 //
 // Receipts emailed in: the Worker's `email()` handler (src/server.ts) needs no binding. Route an
 // address to this Worker in Email Routing (dashboard → Email → Email Routing → Routing rules →

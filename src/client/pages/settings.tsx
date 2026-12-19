@@ -49,6 +49,7 @@ import {
   timeZoneOptions,
 } from "./settings/options";
 import { RemindersSettings } from "./settings/reminders";
+import { ErrorTrackingTest } from "./settings/error-tracking-test";
 import { EmailTemplatesEditor } from "./settings/email-templates";
 import type { EmailTemplateForm } from "./settings/email-templates";
 import {
@@ -1062,6 +1063,7 @@ export function SettingsPage() {
           <span style={{ color: "#8c9bab", fontSize: 12 }}>{settings.business.name}</span>
         ) : null}
       </div>
+      <ErrorTrackingTest />
 
       {exportOpen && (
         <Modal
