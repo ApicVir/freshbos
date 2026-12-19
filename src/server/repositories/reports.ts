@@ -88,6 +88,7 @@ import {
 } from "./time-rates";
 import { memberRateBook } from "./project-member-rates";
 import { listTeamMembers } from "../services/auth-service";
+import type { UnbilledValue } from "./time-rates";
 import {
   fiscalStartOf,
   fiscalYearDates,
@@ -1013,6 +1014,20 @@ export type UnbilledTimeSummary = {
    * base currency first: an invoice is in one currency, so amounts in different currencies are
    * never added together (#352). Hours, entries and unrated time cover all currencies.
    */
+  /**
+   * Each client's unbilled time (FreshBooks breaks Unbilled Time down by client, #565), in the
+   * client's currency, with the hours of each of its projects. "" is time with no client.
+   */
+  byClient: Array<{
+    clientSourceId: string;
+    clientName: string;
+    currency: string;
+    seconds: number;
+    amount: number;
+    unratedSeconds: number;
+    entries: number;
+    projects: Array<{ projectSourceId: string; title: string; seconds: number }>;
+  }>;
   byCurrency: Array<{
     currency: string;
     seconds: number;
@@ -1061,6 +1076,9 @@ export function summarizeUnbilledTime(
   db: DatabaseClient,
   options: {
     year?: number;
+    /** A date range (YYYY-MM-DD, inclusive) instead of a fiscal year (#565). */
+    start?: string;
+    end?: string;
     allowClient?: ((clientSourceId: string | null) => boolean) | null;
     /** The currency of `billableAmount` (default: the business's base currency). */
     currency?: string;
@@ -1070,44 +1088,117 @@ export function summarizeUnbilledTime(
   const base = info.baseCurrency.toUpperCase();
   const currency = (options.currency?.trim() || base).toUpperCase();
   // `year` is a fiscal year (the year it starts in).
-  const range = options.year
-    ? fiscalYearRange(options.year, info.fiscalYearStartMonth, info.fiscalYearStartDay)
-    : null;
+  const range =
+    options.start || options.end
+      ? { start: options.start || "0000-01-01", end: options.end || "9999-12-31" }
+      : options.year
+        ? fiscalYearRange(options.year, info.fiscalYearStartMonth, info.fiscalYearStartDay)
+        : null;
   const allow = options.allowClient;
-  const projectClient = allow
-    ? new Map(
-        db
-          .select()
-          .from(projects)
-          .all()
-          .map((p) => [p.sourceId, p.clientSourceId]),
-      )
-    : null;
-  const currencyOf = timeEntryCurrencyResolver(db);
-  const { total, byProject: byCurrencyMap } = valueUnbilledTime(
+  // Projects' clients and titles, and clients' currencies and names: two columns more than the
+  // currency rule needs, for the by-client breakdown.
+  const projectRows = new Map(
+    db
+      .select({
+        sourceId: projects.sourceId,
+        clientSourceId: projects.clientSourceId,
+        title: projects.title,
+      })
+      .from(projects)
+      .all()
+      .map((p) => [p.sourceId, p]),
+  );
+  const clientRows = new Map(
+    db
+      .select({
+        sourceId: clients.sourceId,
+        currencyCode: clients.currencyCode,
+        organization: clients.organization,
+        firstName: clients.firstName,
+        lastName: clients.lastName,
+        email: clients.email,
+      })
+      .from(clients)
+      .all()
+      .map((c) => [c.sourceId, c]),
+  );
+  const clientOf = (te: { clientSourceId?: string | null; projectSourceId?: string | null }) =>
+    te.clientSourceId ||
+    (te.projectSourceId ? (projectRows.get(te.projectSourceId)?.clientSourceId ?? null) : null);
+  // The client's currency, else the base currency, as generate_invoice picks it.
+  const currencyOf = (client: string | null) =>
+    (client && (clientRows.get(client)?.currencyCode || "").toUpperCase()) || base;
+  const SEP = "\u0000";
+  // Valued per currency, client and project (hourly time is rounded per entry, so the parts add
+  // up to the totals), then added up into currencies and clients.
+  const { total, byProject: byKey } = valueUnbilledTime(
     db,
     (te) => {
-      if (allow) {
-        const client =
-          te.clientSourceId ||
-          (te.projectSourceId ? (projectClient!.get(te.projectSourceId) ?? null) : null);
-        if (!allow(client)) return false;
-      }
+      if (allow && !allow(clientOf(te))) return false;
       if (!range) return true;
       const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
       return date >= range.start && date <= range.end;
     },
-    (te) => currencyOf(te),
+    (te) => {
+      const client = clientOf(te);
+      return [currencyOf(client), client ?? "", te.projectSourceId ?? ""].join(SEP);
+    },
   );
-  const byCurrency = Array.from(byCurrencyMap, ([code, v]) => ({
+  // In thousandths, as valueUnbilledTime values it (exact for fils and whole yen, #616).
+  type Sum = { seconds: number; mills: number; unratedSeconds: number; entries: number };
+  const add = (into: Sum, v: UnbilledValue) => {
+    into.seconds += v.seconds;
+    into.mills += Math.round(v.amount * 1000);
+    into.unratedSeconds += v.unratedSeconds;
+    into.entries += v.entries;
+  };
+  const blank = (): Sum => ({ seconds: 0, mills: 0, unratedSeconds: 0, entries: 0 });
+  const currencySums = new Map<string, Sum>();
+  const clientSums = new Map<string, Sum & { projects: Map<string, number> }>();
+  for (const [key, v] of byKey) {
+    const [code, client, project] = key.split(SEP);
+    const c = currencySums.get(code) ?? blank();
+    currencySums.set(code, c);
+    add(c, v);
+    const ck = `${client}${SEP}${code}`;
+    const cl = clientSums.get(ck) ?? { ...blank(), projects: new Map<string, number>() };
+    clientSums.set(ck, cl);
+    add(cl, v);
+    if (project) cl.projects.set(project, (cl.projects.get(project) ?? 0) + v.seconds);
+  }
+  const byCurrency = Array.from(currencySums, ([code, v]) => ({
     currency: code,
     seconds: v.seconds,
-    amount: v.amount,
+    amount: v.mills / 1000,
     unratedSeconds: v.unratedSeconds,
     entries: v.entries,
   })).sort((a, b) =>
     a.currency === base ? -1 : b.currency === base ? 1 : a.currency.localeCompare(b.currency),
   );
+  const clientName = (id: string) => {
+    const c = clientRows.get(id);
+    return c
+      ? c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email || id
+      : "";
+  };
+  const byClient = Array.from(clientSums, ([key, v]) => {
+    const [client, code] = key.split(SEP);
+    return {
+      clientSourceId: client,
+      clientName: clientName(client),
+      currency: code,
+      seconds: v.seconds,
+      amount: v.mills / 1000,
+      unratedSeconds: v.unratedSeconds,
+      entries: v.entries,
+      projects: Array.from(v.projects, ([id, seconds]) => ({
+        projectSourceId: id,
+        title: projectRows.get(id)?.title ?? "",
+        seconds,
+      })).sort((a, b) => b.seconds - a.seconds),
+    };
+  }).sort((a, b) => b.amount - a.amount || b.seconds - a.seconds);
+  const byCurrencyMap = new Map(byCurrency.map((c) => [c.currency, c]));
   return {
     currency,
     totalSeconds: total.seconds,
@@ -1116,6 +1207,7 @@ export function summarizeUnbilledTime(
     unratedSeconds: total.unratedSeconds,
     entriesCount: total.entries,
     byCurrency,
+    byClient,
   };
 }
 

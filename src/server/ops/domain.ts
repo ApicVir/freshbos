@@ -9,6 +9,7 @@ import * as pickers from "./domain-pickers";
 import * as incomeListPages from "./domain-list-pages-income";
 import * as dashboardWidgets from "./domain-dashboard-widgets";
 import * as dashboardLayout from "./dashboard-layout";
+import * as dashboardRevenueExpenses from "./dashboard-revenue-expenses";
 import * as activity from "./domain-activity";
 import * as ai from "./domain-ai";
 import * as banking from "./domain-banking";
@@ -59,6 +60,7 @@ export const domainOps = {
   "dashboard.layout": dashboardLayout.getDashboardLayout,
   "dashboard.saveLayout": dashboardLayout.saveDashboardLayout,
   "dashboard.resetLayout": dashboardLayout.resetDashboardLayout,
+  "dashboard.revenueExpenses": dashboardRevenueExpenses.dashboardRevenueExpenses,
   "reports.run": reporting.report,
   "documents.invoice": reporting.invoiceDocument,
   "documents.invoicesPrint": reporting.invoicesPrintDocument,

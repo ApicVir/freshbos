@@ -39,6 +39,14 @@ function endpoints(ctx) {
     ["dashboard", "/api/dashboard", "report"],
     // The dashboard's Unbilled Time card: its own call, without the profit and loss months (#530).
     ["dashboard unbilled time", "/api/dashboard/unbilled-time", "page"],
+    // The dashboard page's widgets, a date range, and Revenue and Expenses (#565, #568).
+    ["dashboard widgets", "/api/dashboard/widgets", "page"],
+    [
+      "dashboard widgets, a quarter",
+      `/api/dashboard/widgets?spendingStart=${yearsAgo(0).slice(0, 8)}01&spendingEnd=${yearsAgo(0)}`,
+      "page",
+    ],
+    ["dashboard revenue and expenses", "/api/dashboard/revenue-expenses", "page"],
     ["notifications", "/api/notifications", "page"],
     ["session", "/api/auth/session", "page"],
   ];
