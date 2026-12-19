@@ -146,7 +146,12 @@ import {
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
 import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
-import { AGING_RANGES, agingRangeFor } from "../lib/invoice-search";
+import {
+  AGING_RANGES,
+  agingRangeFor,
+  invoicesFromTemplate,
+  templateFilterLabel,
+} from "../lib/invoice-search";
 import { daysOverdue, receivableBalance, summarizeReceivables } from "../../shared/receivables";
 import type { InvoiceBucket, InvoiceListSearch } from "../lib/invoice-search";
 
@@ -315,6 +320,11 @@ export function InvoicesPage() {
     setSearch({ status: status ? status.toLowerCase() : undefined });
   const clientFilter = search.client ?? "";
   const templateFilter = search.template ?? "";
+  const filterTemplate = useResource<{
+    profileNumber?: string | null;
+    description?: string | null;
+    clientSourceId?: string | null;
+  }>("recurringProfiles", templateFilter || undefined);
   const setClientFilter = (client: string) => setSearch({ client: client || undefined });
   const [currencyFilter, setCurrencyFilter] = useState("");
   const dateFrom = search.from ?? "";
@@ -409,12 +419,7 @@ export function InvoicesPage() {
       }
       if (clientFilter && inv.clientSourceId !== clientFilter) return false;
       // "View invoices from this template" (the server says which template made each invoice).
-      if (
-        templateFilter &&
-        (inv as { recurringProfileSourceId?: string | null }).recurringProfileSourceId !==
-          templateFilter
-      )
-        return false;
+      if (templateFilter && invoicesFromTemplate([inv], templateFilter).length === 0) return false;
       if (currencyFilter && cur !== currencyFilter.toUpperCase()) return false;
       if (dateFrom && (inv.createDate ?? "") < dateFrom) return false;
       if (dateTo && (inv.createDate ?? "") > dateTo) return false;
@@ -436,7 +441,8 @@ export function InvoicesPage() {
     today,
   ]);
 
-  const archivedFiltered = archived.data ?? [];
+  // The template filter applies to the archived and deleted lists too.
+  const archivedFiltered = invoicesFromTemplate(archived.data ?? [], templateFilter || undefined);
 
   const recent = useMemo(
     () =>
@@ -1062,7 +1068,14 @@ export function InvoicesPage() {
 
           {templateFilter ? (
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-              <span className="badge blue">Invoices from recurring template {templateFilter}</span>
+              <span className="badge blue">
+                Invoices from recurring template{" "}
+                {templateFilterLabel(
+                  templateFilter,
+                  filterTemplate.data?.data,
+                  names.get(filterTemplate.data?.data?.clientSourceId ?? ""),
+                )}
+              </span>
               <button
                 type="button"
                 className="btn ghost sm"

@@ -21,3 +21,13 @@ describe("generateNowMessage", () => {
     ).toMatchObject({ tone: "error" });
   });
 });
+
+describe("generateNowMessage for a zero unbilled-only invoice", () => {
+  it("says it was settled, not emailed or charged", () => {
+    expect(generateNowMessage({ settledAtZero: true, sent: false })).toEqual({
+      message:
+        "Nothing was unbilled, so the invoice came to zero and was marked paid. It wasn't emailed or charged.",
+      tone: "success",
+    });
+  });
+});

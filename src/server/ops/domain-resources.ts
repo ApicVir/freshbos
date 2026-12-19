@@ -939,6 +939,7 @@ export const action = defineOp({
           sent: issued.sent,
           sendError: issued.sendError ?? null,
           autoBill: issued.autoBill ?? null,
+          settledAtZero: issued.settledAtZero ?? false,
           data: issued.invoiceSourceId
             ? getResource(ctx.db, "invoices", issued.invoiceSourceId)
             : null,

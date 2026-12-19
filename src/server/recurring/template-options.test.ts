@@ -170,11 +170,25 @@ describe("unbilled time and expenses line", () => {
     expect(next.lines.map((l: Rec) => Number(l.amount))).toEqual([500, 100]);
   });
 
-  it("makes a $0 invoice when only the unbilled line is set and nothing is unbilled", async () => {
-    const { deps, template, profile, invoice } = setup();
-    const tpl = template({ unbilled: { time: true, expenses: false } });
+  it("makes a $0 invoice already paid, not emailed or charged, when nothing is unbilled", async () => {
+    const { deps, template, profile, invoice, sends, time } = setup();
+    const tpl = template({
+      sendEmail: true,
+      autoBill: true,
+      unbilled: { time: true, expenses: false },
+    });
     const [run] = await runProfile(deps, profile(tpl.sourceId), { today: "2027-01-31" });
-    expect(Number(invoice(run.invoiceSourceId!).amount)).toBe(0);
+    const inv = invoice(run.invoiceSourceId!);
+    expect(Number(inv.amount)).toBe(0);
+    expect(inv.v3Status).toBe("paid");
+    expect(run).toMatchObject({ sent: false, settledAtZero: true });
+    expect(run.autoBill).toBeUndefined();
+    expect(sends).toHaveLength(0);
+    // With time to bill, the next one is emailed as usual.
+    time("te-1", "2027-02-10T10:00:00", 1);
+    const [next] = await runProfile(deps, profile(tpl.sourceId), { today: "2027-02-28" });
+    expect(next.settledAtZero).toBeUndefined();
+    expect(Number(invoice(next.invoiceSourceId!).amount)).toBe(100);
   });
 
   it("can be turned off, and needs time or expenses", () => {

@@ -341,6 +341,11 @@ export type IssueResult = {
   autoBill?: AutoBillResult;
   /** Client credit applied to the new invoice (Settings → Recurring Templates), e.g. "25.00". */
   creditApplied?: string;
+  /**
+   * A template with an unbilled time and expenses line found nothing to bill: the $0 invoice is
+   * made already paid, and isn't emailed or charged (FreshBooks: "a $0.00 paid invoice").
+   */
+  settledAtZero?: boolean;
 };
 
 /** Settings → Recurring Templates → "Automatically apply client credit" (default on). */
@@ -544,6 +549,16 @@ async function issueOne(
   audit.created("invoices", invoiceSourceId);
   audit.record(opts.recordEvent, RECURRING_ACTOR, "recurring");
   audit.watch("invoices", invoiceSourceId);
+  if (templateUnbilled(profile.rawJson) && Number(invoice?.amount ?? 0) <= 0) {
+    // Issued, so a $0 invoice is settled (Paid); there's nothing to email, credit or charge.
+    await executeResourceAction(deps.db, "invoices", invoiceSourceId, "mark_sent", {});
+    audit.record(opts.recordEvent, RECURRING_ACTOR, "recurring");
+    opts.recordEvent?.("recurring.settled_at_zero", "recurring", {
+      profileSourceId: profile.sourceId,
+      invoiceSourceId,
+    });
+    return { ...result, settledAtZero: true };
+  }
   const delivered = await deliverIssuedInvoice(deps, invoiceSourceId, {
     send: opts.send,
     autoBill: opts.autoBill,
