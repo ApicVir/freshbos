@@ -8,6 +8,7 @@
  * creates, captures or refunds twice. Payments are recorded from PayPal's own answers (the capture
  * Freshbos made) or verified webhooks, never from what the browser says.
  */
+import { gatewayFetch } from "./gateway-fetch";
 import { parseMinor } from "../shared/money";
 import { toPayPalValue } from "../shared/gateway-amounts";
 
@@ -47,7 +48,7 @@ async function accessToken(config: PayPalConfig): Promise<string> {
   const key = `${config.sandbox ? "sandbox" : "live"}:${config.clientId}`;
   const cached = tokens.get(key);
   if (cached && cached.expiresAt > Date.now() + 60_000) return cached.token;
-  const resp = await fetch(`${paypalApiBase(config)}/v1/oauth2/token`, {
+  const resp = await gatewayFetch("PayPal", `${paypalApiBase(config)}/v1/oauth2/token`, {
     method: "POST",
     headers: {
       Authorization: basicAuth(config),
@@ -56,7 +57,7 @@ async function accessToken(config: PayPalConfig): Promise<string> {
     },
     body: "grant_type=client_credentials",
   });
-  const json = (await resp.json().catch(() => ({}))) as {
+  const json = resp.json as {
     access_token?: string;
     expires_in?: number;
     error_description?: string;
@@ -96,7 +97,7 @@ async function paypalCall(
     headers.Prefer = "return=representation";
   }
   if (requestId) headers["PayPal-Request-Id"] = requestId.slice(0, 108);
-  const resp = await fetch(`${paypalApiBase(config)}${path}`, {
+  const resp = await gatewayFetch("PayPal", `${paypalApiBase(config)}${path}`, {
     method,
     headers,
     body:
@@ -106,8 +107,7 @@ async function paypalCall(
           : JSON.stringify(body ?? {})
         : undefined,
   });
-  const json = (await resp.json().catch(() => ({}))) as Record<string, any>;
-  return { ok: resp.ok, status: resp.status, json };
+  return resp;
 }
 
 function paypalError(status: number, json: Record<string, any>): PayPalError {

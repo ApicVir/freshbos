@@ -395,9 +395,20 @@ export function recordPortalInvoicesPayment(
   // is what was paid, each invoice gets its line, and the fils above a balance are Card Rounding (#523).
   const charges = allocations.map((a) => stripeCardCharge(a.amountMinor, 0, currency).chargeMinor);
   const charged = charges.reduce((s, c) => s + c, 0);
-  if (charged !== sum && charged === args.amountMinor)
+  // The portal's saved-method charge rounds the total once (#659): the few fils above the sum are
+  // Card Rounding once, on an invoice paying its whole (off-step) balance.
+  const roundedOnce = stripeCardCharge(sum, 0, currency).chargeMinor;
+  let offStep = -1;
+  allocations.forEach((a, i) => {
+    if (stripeCardCharge(a.amountMinor, 0, currency).chargeMinor !== a.amountMinor) offStep = i;
+  });
+  if (sum === args.amountMinor) {
+    // Charged exactly: each invoice gets its line.
+  } else if (roundedOnce === args.amountMinor && offStep >= 0)
+    allocations[offStep].amountMinor += roundedOnce - sum;
+  else if (charged === args.amountMinor)
     allocations.forEach((a, i) => (a.amountMinor = charges[i]));
-  else if (sum !== args.amountMinor) {
+  else {
     // Never happens for a Checkout Freshbos made; record what each invoice was charged, and say so.
     services.recordEvent("stripe.portal_amount_mismatch", "stripe-webhook", {
       checkoutSessionId: sessionId,

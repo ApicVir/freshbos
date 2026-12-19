@@ -264,12 +264,14 @@ async function payMany(
         throw new OpError(409, "There's no saved payment method that can pay these invoices.", {
           code: "no_saved_method",
         });
-      // Each invoice is charged in a step Stripe can charge (KWD 24.695 → 24.700, #523); the few fils
-      // above a balance are Card Rounding income when it's recorded (recordPortalInvoicesPayment).
-      const charges = allocations.map(
-        (a) => stripeCardCharge(a.amountMinor, 0, currency).chargeMinor,
-      );
-      const totalMinor = charges.reduce((sum, c) => sum + c, 0);
+      // One PaymentIntent: only its total must be a step Stripe can charge, so the sum is rounded up
+      // once (three KWD 24.691 balances: 74.080, not 3 × 24.700; #659). The few fils above it are Card
+      // Rounding once when it's recorded (recordPortalInvoicesPayment).
+      const totalMinor = stripeCardCharge(
+        allocations.reduce((sum, a) => sum + a.amountMinor, 0),
+        0,
+        currency,
+      ).chargeMinor;
       const totalText = formatCurrencyMinor(totalMinor, currency);
       const label = cardLabel(card);
       const method = isBankMethodType(card.methodType) ? ("bank" as const) : ("card" as const);
@@ -298,7 +300,7 @@ async function payMany(
             requestId,
             card: label,
             method,
-            amount: formatCurrencyMinor(charges[i], currency),
+            amount: formatCurrencyMinor(a.amountMinor, currency),
             paymentIntentId: null,
           },
         })),

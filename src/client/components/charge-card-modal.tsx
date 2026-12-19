@@ -105,24 +105,37 @@ function loadStripeJs(): Promise<void> {
 }
 
 /** "Charge card" for the invoice's More Actions: shown to owners and admins. */
+/** Shown when the card's PaymentIntent was canceled because the invoice was paid another way. */
+export const PAID_ANOTHER_WAY =
+  "This invoice was just paid another way (the client paid it online, or AutoPay charged it), so nothing was charged.";
+
+/** Shown when it was canceled because another payment was started, and the invoice still owes. */
+export const ANOTHER_PAYMENT_STARTED =
+  "This charge was canceled because another payment for this invoice was started (the client opened their payment page, or another Charge Card form). Nothing was charged and the invoice is still unpaid. Click Charge to try again.";
+
+/**
+ * Why a typed card wasn't charged, from the PaymentIntent's status and the invoice's balance that
+ * Freshbos read back: canceled means something else took over the invoice (#558, #632), which Stripe
+ * reports as a raw "unexpected state" error. Paid only when nothing is left to pay (#659): the
+ * client may have opened Checkout without paying.
+ */
+export function typedChargeFailure(
+  intentStatus: string | null,
+  stripeMessage: string,
+  outstanding?: string | null,
+): string {
+  if (intentStatus !== "canceled") return stripeMessage;
+  const due = Number(outstanding);
+  return outstanding != null && Number.isFinite(due) && due <= 0
+    ? PAID_ANOTHER_WAY
+    : ANOTHER_PAYMENT_STARTED;
+}
+
 /**
  * What a charge changes, refetched before the modal closes: the open invoice itself (its Amount
  * Due, Amount Paid and status banner, so it doesn't look like the charge failed and get charged
  * again), the lists, the client's saved card and AutoPay state.
  */
-/** Shown when the card's PaymentIntent was canceled because the invoice was paid another way. */
-export const PAID_ANOTHER_WAY =
-  "This invoice was just paid another way (the client paid it online, or AutoPay charged it), so nothing was charged.";
-
-/**
- * Why a typed card wasn't charged, from the PaymentIntent's status Freshbos read back from Stripe:
- * canceled means the client's Checkout, PayPal or saved card (or AutoPay) paid the invoice first and
- * canceled this charge (#558, #632), which Stripe reports as a raw "unexpected state" error.
- */
-export function typedChargeFailure(intentStatus: string | null, stripeMessage: string): string {
-  return intentStatus === "canceled" ? PAID_ANOTHER_WAY : stripeMessage;
-}
-
 export function queriesChangedByCharge(invoiceSourceId: string): ReadonlyArray<readonly unknown[]> {
   return [
     ["resource", "invoices", invoiceSourceId],
@@ -413,14 +426,17 @@ export function ChargeCardModal({
       });
       if (result.error) {
         // Ask Freshbos what became of it: canceled because the invoice was paid another way meanwhile.
-        const read = await apiSend<{ status?: string }>(`${path}/confirm`, "POST", {
-          paymentIntentId: res.data.paymentIntentId,
-        }).catch(() => null);
+        const read = await apiSend<{ status?: string; outstanding?: string }>(
+          `${path}/confirm`,
+          "POST",
+          { paymentIntentId: res.data.paymentIntentId },
+        ).catch(() => null);
         const why = typedChargeFailure(
           read?.status ?? null,
           result.error.message || "The card wasn't charged.",
+          read?.outstanding ?? null,
         );
-        if (why === PAID_ANOTHER_WAY)
+        if (why !== result.error.message)
           await Promise.all(
             queriesChangedByCharge(invoiceSourceId).map((queryKey) =>
               qc.invalidateQueries({ queryKey }),
@@ -450,6 +466,9 @@ export function ChargeCardModal({
       throw new Error(`The charge is ${status.replaceAll("_", " ")}.`);
     } catch (err) {
       setError(errorMessage(err, "The card wasn't charged"));
+      // The next click is a new charge: Stripe would hand a canceled PaymentIntent back for this
+      // request's idempotency key (#659). The server cancels this one when it makes the next.
+      setRequestId(newRequestId());
     } finally {
       setBusy(false);
     }
