@@ -1,7 +1,8 @@
 // Client credit (credit notes and overpayments) helpers for the browser.
 import type { GenericRow } from "./api";
 import { apiSend } from "./api";
-import { creditRemainingCents } from "../pages/ops/clients";
+import { fromThousandths } from "../../shared/money";
+import { creditRemainingThousandths } from "../pages/ops/clients";
 import { creditTypeLabel, overpaymentInvoiceSourceId } from "../../shared/credits";
 
 export { creditTypeLabel, overpaymentInvoiceSourceId };
@@ -31,7 +32,7 @@ export function availableCredits(
         c.clientSourceId === clientSourceId &&
         vis(c) === 0 &&
         (c.currencyCode || cur).toUpperCase() === cur &&
-        creditRemainingCents(c) > 0,
+        creditRemainingThousandths(c) > 0,
     )
     .sort(
       (a, b) =>
@@ -40,7 +41,7 @@ export function availableCredits(
     );
 }
 
-/** The client's available credit per currency, in cents. */
+/** The client's available credit per currency, in thousandths. */
 export function creditByCurrency(
   credits: GenericRow[],
   clientSourceId: string,
@@ -49,7 +50,7 @@ export function creditByCurrency(
   const out = new Map<string, number>();
   for (const c of credits) {
     if (c.clientSourceId !== clientSourceId || vis(c) !== 0) continue;
-    const cents = creditRemainingCents(c);
+    const cents = creditRemainingThousandths(c);
     if (cents <= 0) continue;
     const cur = (c.currencyCode || fallbackCurrency).toUpperCase();
     out.set(cur, (out.get(cur) ?? 0) + cents);
@@ -67,24 +68,24 @@ export function overpaymentCreditFor(
 
 /**
  * Applies the given credits (in order) to an invoice until it is paid or the credits run out.
- * Returns the amount applied in cents.
+ * Amounts in thousandths (exact for KWD too). Returns the amount applied, in thousandths.
  */
 export async function applyCreditsToInvoice(
   invoiceSourceId: string,
   credits: GenericRow[],
-  outstandingCents: number,
+  outstandingThousandths: number,
 ): Promise<number> {
-  let left = outstandingCents;
+  let left = outstandingThousandths;
   let applied = 0;
   // Each application has its own request id: a request sent again applies its credit once.
   const batch = crypto.randomUUID();
   for (const [i, c] of credits.entries()) {
     if (left <= 0) break;
-    const cents = Math.min(left, creditRemainingCents(c));
+    const cents = Math.min(left, creditRemainingThousandths(c));
     if (cents <= 0) continue;
     await apiSend(`/api/resources/invoices/${invoiceSourceId}/actions/apply_credit`, "POST", {
       creditNoteSourceId: c.sourceId,
-      amount: (cents / 100).toFixed(2),
+      amount: fromThousandths(cents),
       requestId: `${batch}-${i}`,
     });
     left -= cents;

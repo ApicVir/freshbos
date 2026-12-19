@@ -214,3 +214,36 @@ describe("bulk Add Payments (#360, FreshBooks bulk payments)", () => {
     expect(s.credits().map((c) => c.amount)).toEqual(["200.00"]);
   });
 });
+
+describe("three-decimal currencies in Add Payments", () => {
+  it("records a KWD remainder of 0.002 and a typed 28.861, to the fils", async () => {
+    const s = await setup();
+    const kwd = async (unitCost: string) =>
+      (
+        await s.t.request("POST", "/api/resources/invoices", {
+          clientSourceId: (s.t.db.select().from(schema.clients).get() as any).sourceId,
+          currencyCode: "KWD",
+          status: "sent",
+          createDate: "2027-01-01",
+          dueDate: "2099-01-31",
+          lines: [{ name: "Consulting", qty: 1, unitCost }],
+        })
+      ).json.data;
+    const a = await kwd("38.982");
+    const entry = { date: "2027-01-05", type: "Check", note: "" };
+    expect(await recordBulkPayment(s.send, a, { ...entry, amount: "28.861" })).toEqual({
+      status: "paid",
+      amount: "28.861",
+    });
+    const after = (await s.t.request("GET", `/api/resources/invoices/${a.sourceId}`)).json.data;
+    expect(after.outstanding).toBe("10.121");
+    const b = await kwd("0.002");
+    expect(await recordBulkPayment(s.send, b, { ...entry, amount: "0.002" })).toEqual({
+      status: "paid",
+      amount: "0.002",
+    });
+    expect(s.paymentsOf(b.sourceId).map((p) => p.amount)).toEqual(["0.002"]);
+    const c = await kwd("1.235");
+    expect(await markInvoicePaid(s.send, c, entry)).toEqual({ status: "paid", amount: "1.235" });
+  });
+});

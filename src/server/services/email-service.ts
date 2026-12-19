@@ -851,7 +851,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
         const linkT = documentTranslator(docLocale.language);
         const linkLine =
           entityType === "invoice"
-            ? onlinePaymentReady(db) &&
+            ? onlinePaymentReady(db, currency) &&
               (doc.rawJson as Record<string, unknown> | null)?.onlinePaymentsEnabled !== false
               ? linkT("emailPayNowLink", { number })
               : linkT("emailViewInvoiceLink", { number })

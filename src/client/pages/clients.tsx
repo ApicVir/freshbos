@@ -64,7 +64,12 @@ import {
 } from "../../shared/client-statement";
 import type { ClientStatement } from "../../shared/client-statement";
 import { documentTranslator } from "../../shared/document-i18n";
-import { formatCurrencyMinor } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  moneyDecimals,
+  toThousandths,
+} from "../../shared/money";
 import { invoiceBadgeLabel } from "./invoices";
 import { clientCsvRowToBody, unknownClientCsvHeaders } from "../lib/client-csv";
 import { clientCsvRow } from "../lib/client-csv";
@@ -86,7 +91,6 @@ import {
   moneyCompact,
 } from "../lib/format";
 import { useToday } from "../lib/business";
-import { fromMinor, toMinor } from "../../shared/business";
 import {
   currencyOptions,
   memberDisplayName,
@@ -101,8 +105,9 @@ import {
   invoiceIsDraft,
   invoiceIsOverdue,
   invoiceIsPaid,
-  invoiceOutstandingCents,
-  sumCents,
+  invoiceOutstandingThousandths,
+  sumThousandths,
+  thousandthsToAmount,
 } from "./ops/clients";
 import type { ClientBalances } from "./ops/clients";
 import { balancesFromJson } from "../../shared/client-list";
@@ -222,12 +227,15 @@ function tableVisibility(c: ClientRow): number {
 }
 
 /** Format a per-currency cents map, e.g. "$1,200.00 + €40.00". */
-function formatCurrencyCents(m: Map<string, number> | undefined, fallbackCurrency: string): string {
+function formatCurrencyThousandths(
+  m: Map<string, number> | undefined,
+  fallbackCurrency: string,
+): string {
   const entries = Array.from(m?.entries() ?? []).filter(([, c]) => c !== 0);
   if (entries.length === 0) return money(0, fallbackCurrency);
   return entries
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([cur, cents]) => money(fromMinor(cents), cur))
+    .map(([cur, thousandths]) => money(thousandthsToAmount(thousandths), cur))
     .join(" + ");
 }
 
@@ -352,7 +360,7 @@ export function ClientsPage() {
 
   const bal = (c: ClientRow): ClientBalances | undefined =>
     (c as ListedClient).balances ? balancesFromJson((c as ListedClient).balances) : undefined;
-  const hasAny = (m: Map<string, number> | undefined) => sumCents(m) > 0;
+  const hasAny = (m: Map<string, number> | undefined) => sumThousandths(m) > 0;
 
   const kpiCurrencies = useMemo(() => {
     const present = pageData?.balanceCurrencies ?? [];
@@ -464,13 +472,13 @@ export function ClientsPage() {
       header: "Credit",
       num: true,
       sortable: true,
-      sortValue: (c) => sumCents(bal(c)?.credit),
+      sortValue: (c) => sumThousandths(bal(c)?.credit),
       render: (c) => {
         const credit = bal(c)?.credit;
         if (!hasAny(credit)) return null;
         return (
           <span style={{ fontWeight: 500, color: "var(--ui-navy)" }}>
-            {formatCurrencyCents(credit, clientCurrency(c))}
+            {formatCurrencyThousandths(credit, clientCurrency(c))}
           </span>
         );
       },
@@ -480,7 +488,7 @@ export function ClientsPage() {
       header: "Total Outstanding",
       num: true,
       sortable: true,
-      sortValue: (c) => sumCents(bal(c)?.outstanding),
+      sortValue: (c) => sumThousandths(bal(c)?.outstanding),
       render: (c) => {
         const out = bal(c)?.outstanding;
         return (
@@ -490,7 +498,7 @@ export function ClientsPage() {
               color: "var(--ui-navy)",
             }}
           >
-            {formatCurrencyCents(out, clientCurrency(c))}
+            {formatCurrencyThousandths(out, clientCurrency(c))}
           </span>
         );
       },
@@ -594,8 +602,12 @@ export function ClientsPage() {
                     activeClients.map((c) => ({
                       ...clientCsvRow(withoutBalances(c) as unknown as Record<string, unknown>),
                       Currency: clientCurrency(c),
-                      Credit: fromMinor(sumCents(bal(c)?.credit, clientCurrency(c))),
-                      Outstanding: fromMinor(sumCents(bal(c)?.outstanding, clientCurrency(c))),
+                      Credit: thousandthsToAmount(
+                        sumThousandths(bal(c)?.credit, clientCurrency(c)),
+                      ),
+                      Outstanding: thousandthsToAmount(
+                        sumThousandths(bal(c)?.outstanding, clientCurrency(c)),
+                      ),
                     })),
                   );
                   toast("Exported clients to CSV", "success");
@@ -1451,18 +1463,21 @@ export function ClientDetailPage() {
   const inActive = clientInvoices.filter((i) => invCur(i) === activeCurrency);
   // Owed and billed totals count archived invoices too, like the dashboard and the statement.
   const issuedInActive = clientIssuedInvoices.filter((i) => invCur(i) === activeCurrency);
-  const outstandingAmount = fromMinor(
-    issuedInActive.reduce((acc, i) => acc + invoiceOutstandingCents(i), 0),
+  // Summed in thousandths, so a three-decimal currency keeps its fils (KWD 38.982, not 38.980).
+  const outstandingAmount = thousandthsToAmount(
+    issuedInActive.reduce((acc, i) => acc + invoiceOutstandingThousandths(i), 0),
   );
-  const overdueAmount = fromMinor(
+  const overdueAmount = thousandthsToAmount(
     issuedInActive
       .filter((i) => invoiceIsOverdue(i, today))
-      .reduce((acc, i) => acc + invoiceOutstandingCents(i), 0),
+      .reduce((acc, i) => acc + invoiceOutstandingThousandths(i), 0),
   );
-  const draftAmount = fromMinor(
-    inActive.filter(invoiceIsDraft).reduce((acc, i) => acc + toMinor(i.amount), 0),
+  const draftAmount = thousandthsToAmount(
+    inActive.filter(invoiceIsDraft).reduce((acc, i) => acc + toThousandths(i.amount), 0),
   );
-  const lifetimeBilled = fromMinor(issuedInActive.reduce((acc, i) => acc + toMinor(i.amount), 0));
+  const lifetimeBilled = thousandthsToAmount(
+    issuedInActive.reduce((acc, i) => acc + toThousandths(i.amount), 0),
+  );
 
   const unbilledTimeSeconds = clientTimeEntries.reduce((acc, t) => {
     const cols = t as unknown as { duration?: number | null; billed?: boolean | number | null };
@@ -1471,13 +1486,13 @@ export function ClientDetailPage() {
     return acc + Number(cols.duration ?? tr.duration ?? 0);
   }, 0);
 
-  const unbilledExpensesAmount = fromMinor(
+  const unbilledExpensesAmount = thousandthsToAmount(
     clientExpenses.reduce((acc, e) => {
       // Billable, not deleted and not on an invoice yet; valued with its markup, as it is billed.
       if (!isUnbilledBillableExpense(e as unknown as ProjectExpenseRow)) return acc;
       const cur = String(e.currency_code || e.currencyCode || defaultCur).toUpperCase();
       if (cur !== activeCurrency) return acc;
-      return acc + toMinor(expenseBilledAmount(e as unknown as ProjectExpenseRow));
+      return acc + toThousandths(expenseBilledAmount(e as unknown as ProjectExpenseRow));
     }, 0),
   );
 
@@ -3472,8 +3487,11 @@ function NewCreditModal({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            const cents = /^\s*\d*\.?\d+\s*$/.test(amount) ? toMinor(amount) : 0;
-            if (cents <= 0) {
+            // In the currency's own scale: a KWD credit keeps its fils (10.123).
+            const minor = /^\s*\d*\.?\d+\s*$/.test(amount)
+              ? currencyMinor(amount, currencyCode)
+              : 0;
+            if (minor <= 0) {
               setError("Enter an amount greater than zero.");
               document.getElementById("new-credit-amount")?.focus();
               return;
@@ -3483,7 +3501,7 @@ function NewCreditModal({
             try {
               await onSave({
                 creditNumber,
-                amount: fromMinor(cents).toFixed(2),
+                amount: formatCurrencyMinor(minor, currencyCode),
                 currencyCode,
                 date,
                 description,
@@ -3528,6 +3546,7 @@ function NewCreditModal({
                   required
                   aria-invalid={error ? true : undefined}
                   aria-describedby={error ? "new-credit-amount-error" : undefined}
+                  maxDecimals={moneyDecimals(currencyCode)}
                   value={amount}
                   onValueChange={(_, text) => setAmount(text)}
                 />

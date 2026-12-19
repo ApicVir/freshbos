@@ -8,6 +8,7 @@
  */
 import { eq } from "drizzle-orm";
 import { documentAddress } from "../../shared/address";
+import { paypalSupportsCurrency } from "../../shared/currencies";
 import {
   checkoutLinks,
   clients,
@@ -215,6 +216,51 @@ export function assertStripeCurrency(
       code: CURRENCY_UNSUPPORTED,
       currency: code,
     });
+}
+
+/**
+ * Refuses a PayPal payment in a currency PayPal doesn't take (KWD, UGX, …), before PayPal is asked:
+ * 409 `currency_unsupported`, not PayPal's 502 that reads as "try again later".
+ */
+export function assertPayPalCurrency(currency: string): void {
+  const code = currency.toUpperCase();
+  if (!paypalSupportsCurrency(code))
+    throw new OpError(409, currencyUnsupportedMessage(code), {
+      code: CURRENCY_UNSUPPORTED,
+      currency: code,
+    });
+}
+
+export type OnlinePaymentProviders = {
+  /** Stripe is set up and can charge the currency (as far as is known). */
+  stripe: boolean;
+  /** PayPal is set up and takes the currency. */
+  paypal: boolean;
+  /**
+   * A payment provider is set up but none can take this currency: the client is told to pay another
+   * way, and no Pay button, Pay now link or saved card is offered.
+   */
+  currencyUnsupported: boolean;
+};
+
+/**
+ * Which providers can take a payment in a currency: the one check behind every pay surface (the
+ * invoice page, the email's Pay now link, the client portal). Stripe's account list (#461/#477) and
+ * PayPal's currency list.
+ */
+export function onlinePaymentProviders(
+  services: Pick<AppServices, "db" | "env">,
+  currency: string,
+): OnlinePaymentProviders {
+  const stripeConfig = getStripeCheckoutConfig(services);
+  const paypalOn = Boolean(getPayPalCheckoutConfig(services));
+  const stripe = Boolean(stripeConfig) && stripeCanCharge(services.db, stripeConfig, currency);
+  const paypal = paypalOn && paypalSupportsCurrency(currency);
+  return {
+    stripe,
+    paypal,
+    currencyUnsupported: (Boolean(stripeConfig) || paypalOn) && !stripe && !paypal,
+  };
 }
 
 /**

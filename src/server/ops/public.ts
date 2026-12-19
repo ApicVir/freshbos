@@ -84,7 +84,6 @@ import {
   findEstimateByToken,
   findInvoiceByToken,
   findPublicCheckoutLink,
-  getPayPalCheckoutConfig,
   getStripeCheckoutConfig,
   invoiceOutstandingMinor,
   isEstimateAcceptable,
@@ -94,6 +93,7 @@ import {
   isInvoiceSent,
   lineDto,
   currencyNumber,
+  onlinePaymentProviders,
   paymentInstructions,
   prefillEmail,
   publicBase,
@@ -297,13 +297,13 @@ export const getInvoice = defineOp({
       .orderBy(asc(payments.id))
       .all();
     const payable = isInvoicePayable(inv);
-    const stripeConfig = getStripeCheckoutConfig(ctx);
     const invoiceCurrency = (inv.currencyCode || getBusinessProfile(db).currency).toUpperCase();
-    // Stripe is on, but its account can't charge this currency (#461): no card button, and say why.
-    const currencyUnsupported =
-      Boolean(stripeConfig) && payable && !stripeCanCharge(db, stripeConfig, invoiceCurrency);
-    const stripeAvailable = Boolean(stripeConfig) && payable && !currencyUnsupported;
-    const paypalAvailable = Boolean(getPayPalCheckoutConfig(ctx)) && payable;
+    // Only providers that can take this currency are offered (Stripe's account list, #461; PayPal's
+    // currencies). When none can, there's no Pay button, and the client is told why.
+    const providersFor = onlinePaymentProviders(ctx, invoiceCurrency);
+    const currencyUnsupported = payable && providersFor.currencyUnsupported;
+    const stripeAvailable = payable && providersFor.stripe;
+    const paypalAvailable = payable && providersFor.paypal;
     const onlinePaymentAvailable = stripeAvailable || paypalAvailable;
     const choices = invoicePaymentChoices(ctx, inv);
     const schedule = invoiceSchedule(db, inv);

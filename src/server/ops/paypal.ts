@@ -50,6 +50,7 @@ import { getBusinessProfile } from "../settings-store";
 import { InvoiceCheckoutInput, oneAtATime, resolveInvoicePayAmount } from "./public";
 import {
   findInvoiceByToken,
+  assertPayPalCurrency,
   getPayPalCheckoutConfig,
   getPayPalConfig,
   getStripeConfig,
@@ -136,6 +137,8 @@ export const invoicePayPal = defineOp({
       if (!inv) throw new OpError(404, "Invoice not found");
       if (!isInvoicePayable(inv))
         throw new OpError(409, "This invoice cannot be paid online.", { code: "not_payable" });
+      // PayPal doesn't take every currency (KWD, UGX): say so, rather than PayPal's 502.
+      assertPayPalCurrency(inv.currencyCode || getBusinessProfile(ctx.db).currency);
       const { tipMinor, chargeMinor } = resolveInvoicePayAmount(ctx, inv, input);
       // A Stripe Checkout the client opened before switching to PayPal: never let both be paid.
       await closeStripeCheckout(ctx, inv);

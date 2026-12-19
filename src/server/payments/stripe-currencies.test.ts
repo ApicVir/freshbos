@@ -259,16 +259,69 @@ describe("a currency the Stripe account can't charge", () => {
     expect(stripe.charges()).toEqual([]);
   });
 
-  it("still offers PayPal when it is on", async () => {
+  it("still offers PayPal when it is on and takes the currency, but not for KWD, which PayPal can't take", async () => {
     const s = await setup({ paypal: true });
+    // The account charges USD and EUR only: not CHF, which PayPal takes.
     mockStripe();
     await refreshStripeAccountCurrencies(s.t.db, s.config);
-    const kwd = (await s.call("GET", `/api/public/invoices/${s.tokens.kwd}`)).json.data;
-    expect(kwd.onlinePayment).toMatchObject({
+    s.t.db
+      .insert(schema.invoices)
+      .values({
+        sourceId: "inv-chf",
+        invoiceNumber: "INV-CHF",
+        clientSourceId: "c-acme",
+        status: "sent",
+        v3Status: "sent",
+        currencyCode: "CHF",
+        createDate: "2026-11-01",
+        amount: "100.00",
+        paidAmount: "0",
+        outstanding: "100.00",
+        rawJson: {},
+      })
+      .run();
+    const chfToken = getOrCreatePublicToken(s.t.sqlite, "invoice", "inv-chf");
+    const chf = (await s.call("GET", `/api/public/invoices/${chfToken}`)).json.data;
+    expect(chf.onlinePayment).toMatchObject({
       available: true,
       providers: ["paypal"],
+      cardUnavailable: null,
+    });
+    // KWD: neither Stripe (this account) nor PayPal can take it, so there's no Pay button, and the
+    // client is told to pay another way (not PayPal's "try again later" 502).
+    const kwd = (await s.call("GET", `/api/public/invoices/${s.tokens.kwd}`)).json.data;
+    expect(kwd.onlinePayment).toMatchObject({
+      available: false,
+      providers: [],
       cardUnavailable: { code: "currency_unsupported", currency: "KWD" },
     });
+    const paid = await s.call("POST", `/api/public/invoices/${s.tokens.kwd}/paypal`, {});
+    expect(paid.status).toBe(409);
+    expect(paid.json.code).toBe("currency_unsupported");
+  });
+
+  it("doesn't offer the portal's saved card to a client in a currency the account can't charge", async () => {
+    const s = await setup();
+    mockStripe();
+    await refreshStripeAccountCurrencies(s.t.db, s.config);
+    const cookie = (client: string, email: string) =>
+      `${CLIENT_PORTAL_COOKIE_NAME}=${encodeURIComponent(
+        createClientPortalSession(s.t.sqlite, client, email).token,
+      )}`;
+    const kw = await s.call(
+      "GET",
+      "/api/portal/saved-card",
+      undefined,
+      cookie("c-kw", "billing@globex.example.com"),
+    );
+    expect(kw.json.canAdd).toBe(false);
+    const acme = await s.call(
+      "GET",
+      "/api/portal/saved-card",
+      undefined,
+      cookie("c-acme", "ap@acme.example.com"),
+    );
+    expect(acme.json.canAdd).toBe(true);
   });
 
   it("isn't payable from the client portal's invoice list or its multi-invoice checkout", async () => {

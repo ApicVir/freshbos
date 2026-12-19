@@ -28,16 +28,12 @@
 import { and, eq, isNull, like, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { onlinePaymentOrders } from "../../db/schema";
-import {
-  currencyMinor,
-  formatCurrencyMinor,
-  moneyScale,
-  roundMinorToCurrency,
-} from "../../shared/money";
+import { currencyMinor, formatCurrencyMinor, roundMinorToCurrency } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import {
   fromStripeAmount,
   getStripeBalanceTransaction,
+  toStripeAmount,
   getStripePaymentIntentFee,
   parseBalanceTransaction,
 } from "../stripe";
@@ -135,7 +131,7 @@ export function applyStripeBalanceTransaction(
     currency: bt.currency,
     fee: bt.fee,
     net: bt.net,
-    ...(bt.currency === currency ? {} : { exchange_rate: rate }),
+    ...(bt.currency === currency ? {} : { exchange_rate: rate, units: "stripe" }),
   };
   if (bt.currency !== currency && rate === null) {
     // Settled in another currency and no rate to convert with: keep Stripe's figures, fill nothing.
@@ -148,11 +144,15 @@ export function applyStripeBalanceTransaction(
         .run();
     return 0;
   }
+  // Stripe's exchange_rate maps Stripe integer amounts (charge currency) to Stripe integer amounts
+  // (settlement currency): 101,884 JPY × 0.891506 = 90,830 CAD cents. So the fee in the charge's
+  // Stripe units is `fee / rate`, read back with the charge currency's Stripe exponent. (Dividing the
+  // fee in major units by the rate made a JPY fee on a CAD account about 100× too small.)
   const feeMinor =
     rate === null
       ? currencyMinor(fromStripeAmount(bt.fee, currency), currency)
       : roundMinorToCurrency(
-          Math.round((fromStripeAmount(bt.fee, bt.currency) / rate) * 10 ** moneyScale(currency)),
+          currencyMinor(fromStripeAmount(Math.round(bt.fee / rate), currency), currency),
           currency,
         );
   const status = rate === null ? "filled" : "converted";
@@ -176,9 +176,10 @@ export function applyStripeBalanceTransaction(
 }
 
 /**
- * The rate from the payment's currency to the settlement currency: the balance transaction's
- * `exchange_rate`, or (should Stripe leave it out) its amount over the charge's amount. Null when
- * neither is known.
+ * The rate from the payment's currency to the settlement currency, in Stripe's convention (Stripe
+ * integer amount of the charge × rate = Stripe integer amount settled): the balance transaction's
+ * `exchange_rate`, or (should Stripe leave it out) its amount over the charge's Stripe amount. Null
+ * when neither is known.
  */
 function settlementRate(
   bt: StripeBalanceTransaction,
@@ -186,9 +187,66 @@ function settlementRate(
   currency: string,
 ): number | null {
   if (bt.exchangeRate) return bt.exchangeRate;
-  const gross = amountsMinor.reduce((s, v) => s + v, 0) / 10 ** moneyScale(currency);
-  const settled = fromStripeAmount(bt.amount, bt.currency);
-  return gross > 0 && settled > 0 ? settled / gross : null;
+  const gross = toStripeAmount(
+    formatCurrencyMinor(
+      amountsMinor.reduce((s, v) => s + v, 0),
+      currency,
+    ),
+    currency,
+  );
+  return gross > 0 && bt.amount > 0 ? bt.amount / gross : null;
+}
+
+/**
+ * Fees converted before the rate was read in Stripe's units were wrong whenever the two currencies
+ * have different Stripe exponents (a JPY charge on a CAD account was ~100× too small). Stripe's
+ * figures are kept on the order, so they are worked out again from them, with no call to Stripe.
+ * Marked `units: "stripe"` once done, so each is redone once. Returns how many orders changed.
+ */
+export function repairConvertedStripeFees(db: DatabaseClient): number {
+  const rows = db
+    .select()
+    .from(onlinePaymentOrders)
+    .where(
+      and(
+        eq(onlinePaymentOrders.gateway, "Stripe"),
+        like(onlinePaymentOrders.chargeId, "pi_%"),
+        sql`${STATUS} = 'converted'`,
+        sql`json_extract(${onlinePaymentOrders.rawJson}, '$.stripe_fee.units') IS NULL`,
+      ),
+    )
+    .all();
+  let changed = 0;
+  for (const pi of new Set(rows.map((r) => r.chargeId!))) {
+    const mine = rows.filter((r) => r.chargeId === pi);
+    const sf = rawOf(mine[0]).stripe_fee as Record<string, unknown>;
+    const rate = Number(sf.exchange_rate);
+    const fee = Number(sf.fee);
+    if (!(rate > 0) || !Number.isFinite(fee) || typeof sf.currency !== "string") continue;
+    const before = new Map(mine.map((r) => [r.id, r.feeAmount]));
+    for (const r of mine)
+      db.update(onlinePaymentOrders)
+        .set({ feeAmount: null, netAmount: null })
+        .where(eq(onlinePaymentOrders.id, r.id))
+        .run();
+    applyStripeBalanceTransaction(db, pi, {
+      id: String(sf.balance_transaction ?? ""),
+      currency: sf.currency.toUpperCase(),
+      amount: 0,
+      fee,
+      net: Number(sf.net) || 0,
+      exchangeRate: rate,
+    });
+    for (const r of mine) {
+      const now = db
+        .select({ fee: onlinePaymentOrders.feeAmount })
+        .from(onlinePaymentOrders)
+        .where(eq(onlinePaymentOrders.id, r.id))
+        .get();
+      if (now?.fee !== before.get(r.id)) changed += 1;
+    }
+  }
+  return changed;
 }
 
 /** Looks again later (or gives up after the last retry) at a PaymentIntent with no fee yet. */
@@ -235,6 +293,7 @@ export async function runStripeFeeStep(
   if (!stripe) return null;
   const now = opts.now ?? Date.now();
   try {
+    repairConvertedStripeFees(db);
     const due = db
       .select({ chargeId: onlinePaymentOrders.chargeId })
       .from(onlinePaymentOrders)

@@ -109,6 +109,11 @@ describe("a prepayment credit is money received on account", () => {
     expect(bsLine(bs, /^Total Liabilities & Equity/)).toBe(125);
     const tb = runReport(db, "trial-balance", { asOf: "2024-12-31" });
     expect(card(tb, "Total Debits")).toBe(card(tb, "Total Credits"));
+    // The payment it made says it was a prepayment, not a credit note.
+    const paid = db.select().from(schema.payments).all();
+    expect(paid.map((p) => p.note)).toEqual([
+      `Applied prepayment #${ctx.prepayment.creditNumber || ctx.prepayment.sourceId}`,
+    ]);
   });
 
   it("shows on the client credits report as credit issued", async () => {

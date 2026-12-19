@@ -74,6 +74,24 @@ const STRIPE_WHOLE_UNITS_AS_TWO_DECIMAL = new Set(["ISK", "UGX"]);
 const STRIPE_THREE_DECIMAL = new Set(["BHD", "JOD", "KWD", "OMR", "TND"]);
 /** PayPal: HUF, JPY and TWD "do not support decimals" (https://developer.paypal.com/api/rest/reference/currency-codes/). */
 const PAYPAL_NO_DECIMALS = new Set(["HUF", "JPY", "TWD"]);
+/**
+ * The currencies PayPal takes payments in (https://developer.paypal.com/api/rest/reference/currency-codes/).
+ * Any other (KWD, UGX, …) fails at PayPal with "Currency code is not currently supported", so it isn't offered.
+ */
+const PAYPAL_CURRENCIES = new Set(
+  "AUD BRL CAD CNY CZK DKK EUR HKD HUF ILS JPY MYR MXN TWD NZD NOK PHP PLN GBP SGD SEK CHF THB USD".split(
+    " ",
+  ),
+);
+
+/** True when PayPal can take a payment in this currency (any case). */
+export function paypalSupportsCurrency(code: string | null | undefined): boolean {
+  return PAYPAL_CURRENCIES.has(
+    String(code ?? "")
+      .trim()
+      .toUpperCase(),
+  );
+}
 
 export type CurrencyInfo = {
   code: string;

@@ -71,6 +71,7 @@ import {
   publicBase,
   publicRateLimit,
   currencyNumber,
+  onlinePaymentProviders,
 } from "./public-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -463,7 +464,14 @@ export const portalSavedCard = defineOp({
       data: card ? savedCardDto(card) : null,
       autoBill: clientUsesAutoBill(ctx.db, client.sourceId),
       // The account holder can add or update a payment method without paying (card-setup.ts).
-      canAdd: role === "holder" && Boolean(getStripeCheckoutConfig(ctx)),
+      // Not when the Stripe account can't charge the client's currency (a KWD client): a saved card
+      // could never pay their invoices.
+      canAdd:
+        role === "holder" &&
+        onlinePaymentProviders(
+          ctx,
+          (client.currencyCode || getBusinessProfile(ctx.db).currency || "USD").toUpperCase(),
+        ).stripe,
       verifying: hasVerifyingSetup(ctx.db, client.sourceId),
     };
   },

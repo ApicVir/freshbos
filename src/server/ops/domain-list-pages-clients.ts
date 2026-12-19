@@ -11,7 +11,7 @@ import { desc, sql } from "drizzle-orm";
 import { z } from "zod";
 import { clientContacts, clients, creditNotes, invoices, sentEmails } from "../../db/schema";
 import { inJsonArray } from "../../db/sql-lists";
-import { computeClientBalances } from "../../shared/client-balances";
+import { computeClientBalances, thousandthsToAmount } from "../../shared/client-balances";
 import type { ClientBalances } from "../../shared/client-balances";
 import {
   balancesToJson,
@@ -24,7 +24,6 @@ import {
   sortSentEmailList,
 } from "../../shared/client-list";
 import type { ClientListRow, SentEmailListRow } from "../../shared/client-list";
-import { fromMinor } from "../../shared/business";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { filterVisible } from "./record-scope";
 import { defineOp } from "./types";
@@ -336,9 +335,9 @@ export const clientsPage = defineOp({
         invoiceCounts: counts(page),
         kpis: {
           currency: kpiCurrency,
-          overdue: fromMinor(kpis.overdue),
-          outstanding: fromMinor(kpis.outstanding),
-          draft: fromMinor(kpis.draft),
+          overdue: thousandthsToAmount(kpis.overdue),
+          outstanding: thousandthsToAmount(kpis.outstanding),
+          draft: thousandthsToAmount(kpis.draft),
         },
         balanceCurrencies: Array.from(balanceCurrencies).sort(),
         clientCurrencies: Array.from(new Set(list.map((c) => c.currency))).sort(),

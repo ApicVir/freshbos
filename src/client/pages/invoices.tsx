@@ -157,7 +157,7 @@ import {
   totalsByCurrency,
 } from "./documents/locale";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
-import { defaultCurrency, formatDate, money } from "../lib/format";
+import { defaultCurrency, formatDate, money, moneyWithCode } from "../lib/format";
 import { markInvoicePaid, recordBulkPayment } from "../lib/mark-paid";
 import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
 import {
@@ -184,7 +184,7 @@ const INVOICE_STATUSES = [
 ];
 
 function moneyCode(val: unknown, currency = defaultCurrency()): string {
-  return `${money(amt(val), currency)} ${currency}`;
+  return moneyWithCode(amt(val), currency);
 }
 
 /** Downloads the invoices' PDFs: one PDF for one invoice, else a ZIP of them. */

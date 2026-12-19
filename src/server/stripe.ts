@@ -663,7 +663,8 @@ export type StripeBalanceTransaction = {
   net: number;
   /**
    * Stripe's rate from the charge's currency to the settlement currency, when the money was
-   * converted (a EUR charge settled in USD): charge amount × exchange_rate = `amount`. Null otherwise.
+   * converted (a EUR charge settled in USD): charge amount × exchange_rate = `amount`, both as
+   * Stripe's integers (101,884 JPY × 0.891506 = 90,830 CAD cents). Null otherwise.
    * https://docs.stripe.com/api/balance_transactions/object#balance_transaction_object-exchange_rate
    */
   exchangeRate: number | null;

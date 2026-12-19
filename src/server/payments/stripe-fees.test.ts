@@ -9,6 +9,7 @@ import { stripeConvertedFeeNote } from "../../shared/gateway-amounts";
 import { runReport } from "../repositories/reports";
 import {
   applyStripeBalanceTransaction,
+  repairConvertedStripeFees,
   runStripeFeeStep,
   stripeFeesPendingAt,
 } from "./stripe-fees";
@@ -212,7 +213,8 @@ describe("Stripe processing fees (#447)", () => {
   it("converts into a three-decimal currency and from a zero-decimal settlement currency", async () => {
     const s = await setup();
     s.addOrder({ sourceId: "stripe-kwd", chargeId: "pi_kwd", amount: "10.000", currency: "KWD" });
-    // 10 KWD settled as 4,900 JPY (1 KWD = 490 JPY); fee 182 JPY → 0.371 KWD.
+    // 10 KWD settled as 4,900 JPY (1 KWD = 490 JPY). Stripe's rate maps Stripe integers: 10,000
+    // (KWD, ×1000) × 0.49 = 4,900 (JPY). Fee 182 JPY → 371 KWD thousandths → 0.371 KWD.
     fakeStripe({
       pi_kwd: {
         id: "txn_k",
@@ -220,12 +222,80 @@ describe("Stripe processing fees (#447)", () => {
         amount: 4900,
         fee: 182,
         net: 4718,
-        exchange_rate: 490,
+        exchange_rate: 0.49,
       },
     });
     await runStripeFeeStep({ db: s.t.db, stripe: s.stripe });
     expect(s.order("stripe-kwd").feeAmount).toBe("0.371");
     expect(s.order("stripe-kwd").netAmount).toBe("9.629");
+  });
+
+  it("converts a zero-decimal charge settled in a two-decimal currency (JPY on a CAD account)", async () => {
+    const s = await setup();
+    s.addOrder({
+      sourceId: "stripe-jpy-cad",
+      chargeId: "pi_jc",
+      amount: "101884",
+      currency: "JPY",
+    });
+    // Stripe's figures for a 101,884 JPY charge settled in CAD: 101,884 × 0.891506 = 90,830 cents.
+    fakeStripe({
+      pi_jc: {
+        id: "txn_jc",
+        currency: "cad",
+        amount: 90830,
+        fee: 5208,
+        net: 85622,
+        exchange_rate: 0.891506,
+      },
+    });
+    await runStripeFeeStep({ db: s.t.db, stripe: s.stripe });
+    const o = s.order("stripe-jpy-cad");
+    // 5,208 / 0.891506 = 5,841.8 → ¥5,842 (not ¥58).
+    expect(Number(o.feeAmount)).toBe(5842);
+    expect(Number(o.netAmount)).toBe(96042);
+    expect(stripeConvertedFeeNote(o.rawJson, "JPY")).toBe(
+      "Approximate: Stripe charged the fee in CAD, fee 52.08 CAD, net 856.22 CAD, converted at 1 JPY = 0.00891506 CAD.",
+    );
+  });
+
+  it("uses Stripe's integer amounts when there's no exchange rate (JPY on a CAD account)", async () => {
+    const s = await setup();
+    s.addOrder({ sourceId: "stripe-jpy-nr", chargeId: "pi_jn", amount: "101884", currency: "JPY" });
+    fakeStripe({
+      pi_jn: { id: "txn_jn", currency: "cad", amount: 90830, fee: 5208, net: 85622 },
+    });
+    await runStripeFeeStep({ db: s.t.db, stripe: s.stripe });
+    expect(Number(s.order("stripe-jpy-nr").feeAmount)).toBe(5842);
+  });
+
+  it("works out again a fee converted with the old units, from Stripe's figures, once", async () => {
+    const s = await setup();
+    s.addOrder({
+      sourceId: "stripe-jpy-old",
+      chargeId: "pi_jo",
+      amount: "101884",
+      currency: "JPY",
+      fee: "58",
+      raw: {
+        stripe_fee: {
+          status: "converted",
+          balance_transaction: "txn_jo",
+          currency: "CAD",
+          fee: 5208,
+          net: 85622,
+          exchange_rate: 0.891506,
+        },
+      },
+    });
+    const calls = fakeStripe({});
+    await runStripeFeeStep({ db: s.t.db, stripe: s.stripe });
+    expect(calls).toHaveLength(0);
+    const o = s.order("stripe-jpy-old");
+    expect(Number(o.feeAmount)).toBe(5842);
+    expect(Number(o.netAmount)).toBe(96042);
+    expect((o.rawJson as any).stripe_fee.units).toBe("stripe");
+    expect(repairConvertedStripeFees(s.t.db)).toBe(0);
   });
 
   it("reads again a payment #473 left without a fee for its currency, and fills it", async () => {

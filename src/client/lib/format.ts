@@ -39,6 +39,19 @@ function plainNumber(n: number, digits: number, compact = false): string {
   }
 }
 
+/**
+ * An amount with its currency code after it, FreshBooks style ("$100.00 USD"). A currency the locale
+ * writes with its code already ("UGX 3,618,869", "KWD 38.982") isn't given the code twice.
+ */
+export function moneyWithCode(
+  value: number | string | null | undefined,
+  currency: string,
+  locale?: string,
+): string {
+  const text = money(value, currency, locale);
+  return currency && !text.includes(currency) ? `${text} ${currency}` : text;
+}
+
 /** Money in the business locale, or in `locale` (e.g. a client's language on their documents). */
 export function money(
   value: number | string | null | undefined,

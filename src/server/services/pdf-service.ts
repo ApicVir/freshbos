@@ -37,7 +37,12 @@ import {
   resolveDocumentLocale,
 } from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
-import { formatCurrencyMinor, formatMinor, moneyFractionDigits } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  formatMinor,
+  moneyFractionDigits,
+} from "../../shared/money";
 import { agreementTranslator } from "../../shared/agreement-i18n";
 import {
   computeClientStatements,
@@ -226,9 +231,17 @@ export type PdfOptions = {
   proposalImages?: Map<string, PdfImage> | null;
 };
 
-/** Sum of decimal amounts in whole cents (no float drift). */
-function sumCents(values: number[]): number {
-  return values.reduce((acc, v) => acc + Math.round(v * 100), 0) / 100;
+/**
+ * Sum of decimal amounts, each rounded to the currency's stored scale first (cents, or thousandths
+ * for KWD and the other three-decimal currencies), so the PDF's rows match the web document.
+ */
+function sumMoneyRows(values: number[], currency: string): number {
+  return Number(
+    formatCurrencyMinor(
+      values.reduce((acc, v) => acc + currencyMinor(v, currency), 0),
+      currency,
+    ),
+  );
 }
 
 /** A unit price: like fmtMoney, but keeps up to 4 decimals (0.333 stays 0.333, as stored). */
@@ -299,6 +312,7 @@ type TaxedLine = {
  */
 function taxGroups(
   lines: TaxedLine[],
+  currency: string,
   numbers: Record<string, string> = {},
 ): Array<{ label: string; amount: number }> {
   const map = new Map<string, { label: string; amount: number }>();
@@ -306,7 +320,7 @@ function taxGroups(
     if (!amount) return;
     const label = name ? taxLabel(name, rate, numbers[name.trim()]) : taxLabel(T("tax"), rate);
     const cur = map.get(label) ?? { label, amount: 0 };
-    cur.amount = Math.round((cur.amount + amount) * 100) / 100;
+    cur.amount = sumMoneyRows([cur.amount, amount], currency);
     map.set(label, cur);
   };
   for (const l of lines) {
@@ -321,7 +335,7 @@ function taxRowsHtml(
   currency: string,
   numbers: Record<string, string> = {},
 ): string {
-  return taxGroups(lines, numbers)
+  return taxGroups(lines, currency, numbers)
     .map(
       (t) => `<tr>
                 <td class="label">${esc(t.label)}</td>
@@ -794,9 +808,15 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
         });
 
   const currency = inv.currencyCode || sender.currency;
-  const subtotal = sumCents(lines.map((l) => l.amount));
+  const subtotal = sumMoneyRows(
+    lines.map((l) => l.amount),
+    currency,
+  );
   const discountTotal = Math.abs(num(inv.discountTotal));
-  const taxTotal = sumCents(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
+  const taxTotal = sumMoneyRows(
+    lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]),
+    currency,
+  );
   const totalAmount = num(inv.amount ?? subtotal - discountTotal + taxTotal);
   const paidAmount = num(inv.paidAmount ?? totalAmount - num(inv.outstanding));
   const paidSplit = splitInvoicePayments(paidAmount, totalAmount);
@@ -1052,9 +1072,15 @@ export function renderEstimatePdfHtml(
         });
 
   const currency = est.currencyCode || sender.currency;
-  const subtotal = sumCents(lines.map((l) => l.amount));
+  const subtotal = sumMoneyRows(
+    lines.map((l) => l.amount),
+    currency,
+  );
   const discountTotal = Math.abs(num(est.discountTotal));
-  const taxTotal = sumCents(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
+  const taxTotal = sumMoneyRows(
+    lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]),
+    currency,
+  );
   const totalAmount = num(est.amount ?? subtotal - discountTotal + taxTotal);
 
   const clientOrg = est.organization || client?.organization || "";
@@ -2557,9 +2583,15 @@ function renderInvoicePdfBuffer(
         });
 
   const currency = inv.currencyCode || sender.currency;
-  const subtotal = sumCents(lines.map((l) => l.amount));
+  const subtotal = sumMoneyRows(
+    lines.map((l) => l.amount),
+    currency,
+  );
   const discountTotal = Math.abs(num(inv.discountTotal));
-  const taxTotal = sumCents(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
+  const taxTotal = sumMoneyRows(
+    lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]),
+    currency,
+  );
   const totalAmount = num(inv.amount ?? subtotal - discountTotal + taxTotal);
   const paidAmount = num(inv.paidAmount ?? totalAmount - num(inv.outstanding));
   const paidSplit = splitInvoicePayments(paidAmount, totalAmount);
@@ -2771,7 +2803,7 @@ function renderInvoicePdfBuffer(
     pdf.y -= 15;
   }
 
-  for (const tax of taxTotal > 0 ? taxGroups(lines, sender.taxNumbers) : []) {
+  for (const tax of taxTotal > 0 ? taxGroups(lines, currency, sender.taxNumbers) : []) {
     pdf.begin("TR");
     pdf.drawText(tax.label, labelX, pdf.y, {
       fontSize: 9.5,
@@ -2974,9 +3006,15 @@ function renderEstimatePdfBuffer(
         });
 
   const currency = est.currencyCode || sender.currency;
-  const subtotal = sumCents(lines.map((l) => l.amount));
+  const subtotal = sumMoneyRows(
+    lines.map((l) => l.amount),
+    currency,
+  );
   const discountTotal = Math.abs(num(est.discountTotal));
-  const taxTotal = sumCents(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
+  const taxTotal = sumMoneyRows(
+    lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]),
+    currency,
+  );
   const totalAmount = num(est.amount ?? subtotal - discountTotal + taxTotal);
 
   const clientOrg = est.organization || client?.organization || "";
@@ -3178,7 +3216,7 @@ function renderEstimatePdfBuffer(
     pdf.y -= 15;
   }
 
-  for (const tax of taxTotal > 0 ? taxGroups(lines, sender.taxNumbers) : []) {
+  for (const tax of taxTotal > 0 ? taxGroups(lines, currency, sender.taxNumbers) : []) {
     pdf.begin("TR");
     pdf.drawText(tax.label, labelX, pdf.y, {
       fontSize: 9.5,
