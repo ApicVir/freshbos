@@ -4,13 +4,14 @@
  * support.freshbooks.com/hc/en-us/articles/4404624622349). One request, all or nothing
  * (POST /api/expenses/bulk-update): the server checks scope, the lock date and invoiced expenses.
  */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiSend } from "../lib/api";
 import type { ExpenseRow, GenericRow } from "../lib/api";
 import { Modal } from "../components/form-bits";
 import { useToast } from "../components/toast";
 import { projectsForClient } from "./ops/projects";
+import { foldUncategorized, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 
 /** Most expenses one bulk edit changes (the server's limit too). */
 export const MAX_BULK_EXPENSES = 50;
@@ -64,6 +65,16 @@ export function BulkEditExpensesModal({
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [category, setCategory] = useState("");
+  // Uncategorized Expenses is listed once (#430): the one category every Uncategorized one became.
+  const picker = useMemo(
+    () =>
+      foldUncategorized(
+        categories,
+        (c) => c.name,
+        (c) => c.id,
+      ),
+    [categories],
+  );
   const [merchant, setMerchant] = useState("");
   const [clientId, setClientId] = useState("");
   const [projectId, setProjectId] = useState("");
@@ -141,7 +152,10 @@ export function BulkEditExpensesModal({
               onChange={(e) => setCategory(e.target.value)}
             >
               <option value="">Choose category...</option>
-              {categories.map((c) => (
+              {picker.canonicalId ? (
+                <option value={picker.canonicalId}>{UNCATEGORIZED_LABEL}</option>
+              ) : null}
+              {picker.items.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>

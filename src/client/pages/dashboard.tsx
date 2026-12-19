@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -1420,11 +1421,13 @@ function SpendingCard({
       const amt = Number(e.amount ?? 0);
       if (!Number.isFinite(amt) || amt <= 0) continue;
       const catId = e.category_source_id || e.categorySourceId || "";
-      const catName =
+      const named =
         e.category_name ||
         categoryNameById.get(catId) ||
         (e.rawJson?.category_name as string) ||
-        "Uncategorized";
+        "";
+      // Every kind of uncategorized expense is one slice (#430), as in reports.
+      const catName = isUncategorizedName(named) || !named ? UNCATEGORIZED_LABEL : named;
       // Accumulate in integer minor units (cents) to avoid float drift.
       byCat.set(catName, (byCat.get(catName) ?? 0) + toMinor(amt));
       totalMinor += toMinor(amt);

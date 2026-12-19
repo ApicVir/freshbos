@@ -13,6 +13,7 @@ import { APP_NAME } from "../../shared/app-info";
 import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
 import { formatMinor, inclusiveTaxMinor, normalizeMoney, parseMinor } from "../../shared/money";
 import { countryToCode } from "../../shared/countries";
+import { canonicalUncategorized, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import {
   isBeforeImportFrom,
   normalizeImportFrom,
@@ -241,6 +242,8 @@ type CategoryIndex = {
   idByName: Map<string, string>;
   hiddenIds: Set<string>;
   uncategorizedIds: Set<string>;
+  /** The one "Uncategorized Expenses" category (#430), if there is one. */
+  uncategorizedId: string | null;
   /** Changes whenever a category is added, renamed, hidden or shown (see buildMerchantModel). */
   fingerprint: string;
 };
@@ -251,7 +254,8 @@ function loadCategoryIndex(db: DatabaseClient): CategoryIndex {
   const hiddenIds = new Set<string>();
   const uncategorizedIds = new Set<string>();
   const parts: string[] = [];
-  for (const c of db.select().from(expenseCategories).all()) {
+  const all = db.select().from(expenseCategories).all();
+  for (const c of all) {
     parts.push(`${c.sourceId}=${c.visibilityState ?? 0}=${c.category ?? ""}`);
     if (!c.sourceId || !c.category || c.visibilityState === 1) continue;
     nameById.set(c.sourceId, c.category);
@@ -264,7 +268,15 @@ function loadCategoryIndex(db: DatabaseClient): CategoryIndex {
     const key = c.category.trim().toLowerCase();
     if (!idByName.has(key)) idByName.set(key, c.sourceId);
   }
-  return { nameById, idByName, hiddenIds, uncategorizedIds, fingerprint: parts.join("|") };
+  const uncategorizedId = canonicalUncategorized(all.filter((c) => c.sourceId))?.sourceId ?? null;
+  return {
+    nameById,
+    idByName,
+    hiddenIds,
+    uncategorizedIds,
+    uncategorizedId,
+    fingerprint: parts.join("|"),
+  };
 }
 
 function isUncategorizedId(
@@ -280,10 +292,11 @@ function uncategorizedResult(index: CategoryIndex): {
   categorySourceId: string;
   categoryName: string;
 } {
-  const id = index.uncategorizedIds.values().next().value as string | undefined;
+  const id =
+    index.uncategorizedId ?? (index.uncategorizedIds.values().next().value as string | undefined);
   return {
     categorySourceId: id ?? "",
-    categoryName: id ? (index.nameById.get(id) ?? "Uncategorized") : "Uncategorized",
+    categoryName: id ? (index.nameById.get(id) ?? UNCATEGORIZED_LABEL) : UNCATEGORIZED_LABEL,
   };
 }
 
@@ -941,22 +954,23 @@ export function runExpenseCategorizer(
   };
 }
 
-/** The "Uncategorized" expense category, created the first time an imported expense needs it. */
-function uncategorizedCategoryId(db: DatabaseClient): string {
-  const existing = db
-    .select()
-    .from(expenseCategories)
-    .all()
-    .find(
-      (c) =>
-        c.visibilityState !== 1 &&
-        Boolean(c.sourceId) &&
-        /^uncategori[sz]ed\b/i.test((c.category ?? "").trim()),
-    );
+/**
+ * The one "Uncategorized Expenses" category (#430), created the first time an imported expense
+ * needs it. An existing category named Uncategorized (or FreshBooks' Uncategorized Expenses) is
+ * used rather than adding another.
+ */
+export function uncategorizedCategoryId(db: DatabaseClient): string {
+  const existing = canonicalUncategorized(
+    db
+      .select()
+      .from(expenseCategories)
+      .all()
+      .filter((c) => c.sourceId),
+  );
   if (existing) return existing.sourceId;
-  const created = createTypedResource(db, "expenseCategories", { category: "Uncategorized" }) as
-    | { sourceId?: string }
-    | undefined;
+  const created = createTypedResource(db, "expenseCategories", {
+    category: UNCATEGORIZED_LABEL,
+  }) as { sourceId?: string } | undefined;
   clearMerchantModelCache(db);
   return String(created?.sourceId ?? "");
 }
@@ -982,13 +996,13 @@ export function createExpenseFromBankTx(
   const expId = `local-bank-${crypto.randomUUID()}`;
   const nowFb = new Date().toISOString().replace("T", " ").slice(0, 19);
   const amtStr = formatMinor(Math.abs(parseMinor(opts.amount)));
-  // An expense always gets a category: without a match, "Uncategorized" (the categorizer keeps
-  // trying to place those).
+  // An expense always gets a category: without a match, "Uncategorized Expenses" (the categorizer
+  // keeps trying to place those).
   const categorySourceId =
     opts.categorization.categorySourceId || uncategorizedCategoryId(db) || null;
   const categoryName = opts.categorization.categorySourceId
     ? opts.categorization.categoryName
-    : "Uncategorized";
+    : UNCATEGORIZED_LABEL;
   const hasTax = opts.categorization.taxAmount1 > 0;
   const taxAmtStr = normalizeMoney(opts.categorization.taxAmount1);
 

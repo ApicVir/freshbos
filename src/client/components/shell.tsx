@@ -1221,7 +1221,8 @@ function TopBar({
                             onClick={() => go(`/expenses/${encodeURIComponent(id)}`)}
                           >
                             <span>
-                              {exp.vendor || "Expense"} — {exp.category_name || "Uncategorized"}
+                              {exp.vendor || "Expense"} —{" "}
+                              {exp.category_name || "Uncategorized Expenses"}
                             </span>
                             <span style={{ fontWeight: 600 }}>
                               {formatMoney(

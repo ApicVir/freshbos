@@ -1,6 +1,8 @@
 // "Create expense" from a bank transaction (Banking and Reconcile): what the dialog starts with and
 // what it sends. The server fills in the transaction's date and amount and matches the two.
 
+import { isUncategorizedName } from "../../../shared/uncategorized";
+
 /** GET /api/banking/transactions/:id/create-expense: the suggestion the dialog starts from. */
 export type BankExpenseSuggestion = {
   transactionSourceId: string;
@@ -115,9 +117,9 @@ export function bankExpensePayload(v: BankExpenseValues): Record<string, unknown
 
 /**
  * True when Banking can create the expense in one click: the transaction already has a category
- * suggestion (not "Uncategorized") and nothing flagged it for review (a transfer, a card payment).
+ * suggestion (not Uncategorized Expenses) and nothing flagged it for review (a transfer, a card payment).
  */
 export function hasCategorySuggestion(tx: { categoryName: string; reviewReason: string | null }) {
   const name = tx.categoryName.trim();
-  return Boolean(name) && name.toLowerCase() !== "uncategorized" && !tx.reviewReason;
+  return Boolean(name) && !isUncategorizedName(name) && !tx.reviewReason;
 }

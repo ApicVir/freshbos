@@ -20,7 +20,7 @@
  */
 import { eq, or, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
-import { UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
+import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import {
   bankTransactionMatches,
   bankTransactions,
@@ -57,6 +57,11 @@ import type { BillLineCategory } from "./bill-tax";
 import { loadBusinessTaxRecoverable } from "./business-info";
 import { groupTaxLines, loadExpenseTaxSplit, loadTaxLines } from "./tax-lines";
 import type { TaxLine } from "./tax-lines";
+
+/** Every Uncategorized category, and none, is one "Uncategorized Expenses" line (#315, #430). */
+function categoryLabel(name: string | null | undefined): string {
+  return !name || isUncategorizedName(name) ? UNCATEGORIZED_LABEL : name;
+}
 
 export { normalizeAccountType };
 export type { AccountType };
@@ -374,7 +379,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       ...common,
       role: isCogs ? "cogs" : "expense",
       account: accounts.expense(cat, isCogs, date),
-      subAccountName: cat?.category || UNCATEGORIZED_LABEL,
+      subAccountName: categoryLabel(cat?.category),
       description: e.notes ? `${label}: ${e.notes}` : label,
       detailType: "expense",
       debit: fromMinor(toMinor(amount) - recoverableMinor),
@@ -432,7 +437,10 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
         ...common,
         role: isCogs ? "cogs" : "expense",
         account: accounts.expense(cat, isCogs, date),
-        subAccountName: cat?.category || line.category.name || "Bills",
+        subAccountName:
+          cat?.category || line.category.name
+            ? categoryLabel(cat?.category || line.category.name)
+            : "Bills",
         categorySourceId: cat?.sourceId ?? null,
         description: desc ? `${label} — ${desc}` : label,
         detailType: "bill",
@@ -748,7 +756,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
         ...common,
         role: isCogs ? "cogs" : "expense",
         account: accounts.expense(cat, isCogs, date),
-        subAccountName: cat?.category || UNCATEGORIZED_LABEL,
+        subAccountName: categoryLabel(cat?.category),
         categorySourceId: cat?.sourceId ?? null,
         ...(moneyIn ? { credit: amount } : { debit: amount }),
       });

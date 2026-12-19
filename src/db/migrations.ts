@@ -2,6 +2,7 @@ import { storedEmailBody } from "../shared/account-emails";
 import { formatMinor, parseScaled } from "../shared/money";
 import { proposalSectionFileIds } from "../shared/rich-text";
 import { simplefinConnectionId, simplefinTransactionId } from "../shared/simplefin-ids";
+import { mergeUncategorizedCategories } from "./merge-uncategorized";
 import { BASELINE_SCHEMA_SQL } from "./schema-sql";
 
 /** A line quantity as exact units of 1/10000 (migration 28). */
@@ -1644,6 +1645,16 @@ export const MIGRATIONS: Migration[] = [
           row.source_id,
         );
       }
+    },
+  },
+  {
+    id: 44,
+    name: "merge_uncategorized_expense_categories",
+    // One "Uncategorized Expenses" category (#430): bank imports made an "Uncategorized" one next to
+    // FreshBooks' "Uncategorized Expenses". Merges them into one; a category that posts to another
+    // account (today or in a locked period) is left alone. See src/db/merge-uncategorized.ts.
+    up(db) {
+      mergeUncategorizedCategories(db);
     },
   },
 ];
