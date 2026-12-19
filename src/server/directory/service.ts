@@ -365,6 +365,18 @@ export class DirectoryService {
       .run(userId, businessId, roleLabel, nowIso());
   }
 
+  /**
+   * The member's role in the business changed (or they were suspended, archived or deleted: null),
+   * recorded in the same operation, so "Owner of at least one business" is always current.
+   */
+  setMembershipRole(businessId: string, userId: string, roleLabel: string | null): void {
+    this.sqlite
+      .prepare(
+        "UPDATE business_memberships SET role_label = ? WHERE user_id = ? AND business_id = ?",
+      )
+      .run(roleLabel, userId, businessId);
+  }
+
   /** Accepts a pending invitation. False when there's none. */
   acceptInvitation(businessId: string, userId: string): boolean | "verify_email" {
     const row = this.sqlite
@@ -1217,6 +1229,7 @@ export const DIRECTORY_METHODS = [
   "hasEstablishedLogin",
   "listBusinessesOf",
   "inviteMember",
+  "setMembershipRole",
   "acceptInvitation",
   "isEmailVerified",
   "startEmailVerification",

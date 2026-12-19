@@ -359,6 +359,9 @@ export function createIdentity(deps: Deps) {
     async inviteMember(userId: string, roleLabel: string | null) {
       return dir.inviteMember(await businessId(), userId, roleLabel);
     },
+    async setMembershipRole(userId: string, roleLabel: string | null) {
+      return dir.setMembershipRole(await businessId(), userId, roleLabel);
+    },
     async acceptInvitation(userId: string) {
       return dir.acceptInvitation(await businessId(), userId);
     },

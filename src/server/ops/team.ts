@@ -528,6 +528,7 @@ export const update = defineOp({
       updateTeamMemberRecord(ctx.db, member.userSourceId, body, { ceiling: ceilingFor(auth) }),
     );
     syncProjectRates(ctx, member, updated, body);
+    await syncMembershipRole(ctx, updated);
     // A suspended or archived member loses every way in: sessions and personal access tokens.
     // (Tokens are not restored on reactivation; the member creates new ones.)
     if (INACTIVE_STATUSES.has(updated.status)) {
@@ -570,7 +571,7 @@ export const update = defineOp({
 export const updatePermissions = defineOp({
   access: "session",
   input: MemberBodyInput,
-  run: (ctx, { sourceId, body }) => {
+  run: async (ctx, { sourceId, body }) => {
     const auth = requireCapability(
       ctx,
       "canEditTeamRoles",
@@ -594,6 +595,7 @@ export const updatePermissions = defineOp({
     const updated = asBadRequest(() =>
       updateTeamMemberRecord(ctx.db, member.userSourceId, change, { ceiling: ceilingFor(auth) }),
     );
+    await syncMembershipRole(ctx, updated);
     ctx.services.recordEvent("team_members.permissions.update", "team-api", {
       userSourceId: auth.userSourceId,
       memberSourceId: updated.sourceId,
@@ -607,6 +609,16 @@ export const updatePermissions = defineOp({
     return { ok: true as const, data: updated, permissions: updated.permissions };
   },
 });
+
+/**
+ * The role the directory keeps with the person's membership (the switcher, and who may create a
+ * business: an Owner of at least one), updated with the change. A suspended, archived or deleted
+ * member has none: they can't act as this business's owner.
+ */
+async function syncMembershipRole(ctx: OpContext, after: TeamMemberRecord): Promise<void> {
+  const label = INACTIVE_STATUSES.has(after.status) ? null : after.roleLabel;
+  await ctx.services.identity.setMembershipRole(after.userSourceId, label);
+}
 
 /**
  * A member deleted from the team: their recurring expenses are deleted, as FreshBooks does. The
