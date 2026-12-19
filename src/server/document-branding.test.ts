@@ -2,6 +2,8 @@
 // every document: the printable HTML, the binary PDF and the client portal.
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { files, invoices } from "../db/schema";
+import encodeJpeg from "jpeg-js/lib/encoder.js";
+import { documentLogoKey, encodePngRgb } from "./services/document-logo";
 import { parseJpeg, parsePng } from "./services/pdf-image";
 import { pdfDisplayText } from "./services/pdf-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
@@ -232,6 +234,52 @@ describe("Brand Appearance on documents", () => {
       false,
     );
   });
+
+  it("downscales a large PNG or JPEG logo once for PDFs and keeps the copy in R2 (#536)", async () => {
+    // Noise doesn't compress, so these are about the size of a careless 1 MB logo upload.
+    const noise = (width: number, height: number, channels: number) => {
+      const data = new Uint8Array(width * height * channels);
+      for (let i = 0; i < data.length; i += 65536)
+        crypto.getRandomValues(data.subarray(i, i + 65536));
+      return data;
+    };
+    const png = await encodePngRgb({ width: 600, height: 600, rgb: noise(600, 600, 3) });
+    const jpeg = new Uint8Array(
+      encodeJpeg({ width: 1200, height: 600, data: noise(1200, 600, 4) }, 95).data,
+    );
+    expect(png.length).toBeGreaterThan(1_000_000);
+    expect(jpeg.length).toBeGreaterThan(500_000);
+
+    for (const [bytes, mediaType, size] of [
+      [png, "image/png", "/Width 112 /Height 112"],
+      [jpeg, "image/jpeg", "/Width 224 /Height 112"],
+    ] as const) {
+      await setup();
+      await uploadLogo(bytes, mediaType);
+      const res = await t!.app.request(
+        "https://books.example.com/api/invoices/1001/pdf?download=1",
+        {
+          headers: { Cookie: t!.getCookie() },
+        },
+      );
+      const pdf = new Uint8Array(await res.arrayBuffer());
+      expect(pdf.length).toBeLessThan(300_000);
+      const text = readablePdf(pdf);
+      expect(text).toContain("/Subtype /Image");
+      expect(text).toContain(size);
+      // The copy is stored, so later PDFs (and other Durable Object starts) skip the downscale.
+      const copy = await t!.storage.get(await documentLogoKey("logos/logo"));
+      expect(copy).not.toBeNull();
+      t!.close();
+      t = undefined;
+    }
+
+    // A logo that already fits is embedded as it is, with no copy.
+    await setup();
+    await uploadLogo(await tinyPng());
+    expect(await pdfText()).toContain("/Width 2 /Height 1");
+    expect(await t!.storage.get(await documentLogoKey("logos/logo"))).toBeNull();
+  }, 30_000);
 
   it("decodes PNG (with transparency flattened on white) and reads JPEG sizes", async () => {
     const png = await parsePng(await tinyPng());

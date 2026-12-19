@@ -61,6 +61,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.2",
+    "jpeg-js": "0.4.4",
     "lucide-react": "^1.17.0",
     "postal-mime": "^4.2.1",
     "react": "^19.2.7",
