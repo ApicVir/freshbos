@@ -88,6 +88,8 @@ export type LedgerLine = {
   expenseSourceId: string | null;
   /** The expense category of a bill line (bills post per category line, #204). */
   categorySourceId?: string | null;
+  /** How many lines a summed line stands for (a report's scoped ledger, see LedgerScope). */
+  foldedCount?: number;
 };
 
 export type LedgerInvoice = {
@@ -161,20 +163,139 @@ export type DerivedLedgerOptions = {
    * documents.
    */
   scope?: LedgerScope;
+  /** Each line as it is posted, none kept (for a pass over the whole ledger in bounded memory). */
+  onLine?: (line: LedgerLine) => void;
 };
 
-export type LedgerScope = { currency: string; end: string; foldBefore: string };
+export type LedgerScope = {
+  currency: string;
+  end: string;
+  /** Lines dated before this are summed into opening lines (the day before it). */
+  foldBefore: string;
+  /**
+   * More dates a report compares lines against (its start, a fiscal year start). When lines from
+   * `foldBefore` on are summed too (`fold`, or past `maxLines`), they are summed per stretch
+   * between these dates, so every such comparison comes out the same.
+   */
+  breaks?: string[];
+  /** Only lines the report reads (a filter on account type, kind, account...). */
+  keep?: (line: LedgerLine) => boolean;
+  /** A name for `keep` (results are reused by name within a request). */
+  keepKey?: string;
+  /**
+   * Sum the lines from `foldBefore` on too: "period" per stretch between `breaks`, "month" per
+   * month as well. For reports that only total by account (and month).
+   */
+  fold?: "period" | "month";
+  /** Past this many lines from `foldBefore` on, sum them by "period" (the report says so). */
+  maxLines?: number;
+  /** Keep only about this many of the newest lines (whole days); older ones only count in `stats`. */
+  newest?: number;
+  /** `stats` counts and totals the kept lines dated on or after this. */
+  statsFrom?: string;
+};
 
-/** Lines kept as they are, or summed into opening lines, for a LedgerScope. */
+/** What a scoped ledger summed or left out, for the report to say so (count and totals). */
+export type LedgerStats = {
+  count: number;
+  debitMinor: number;
+  creditMinor: number;
+  /** Lines were summed by period because there were more than `maxLines`. */
+  overflowed: boolean;
+  /** Lines were left out because there were more than `newest`. */
+  trimmed: boolean;
+};
+
+export type ScopedLedgerLines = LedgerLine[] & { stats?: LedgerStats };
+
+type FoldedLine = LedgerLine & { debitMinor: number; creditMinor: number; foldedCount: number };
+
+const dayBefore = (iso: string): string => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return "";
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+};
+
+/**
+ * A report's view of the ledger, built as lines are posted so years of lines are never all held:
+ * only its currency up to its end date, only the lines it reads, and lines it only totals summed
+ * into one line per account, sub-account, kind, client, category and side (debit or credit) and
+ * stretch of dates. A summed line carries the date of the first line in it (inside its stretch), so
+ * every comparison a report makes against its dates comes out the same. A bill's lines are never
+ * summed: a cash-basis Profit and Loss shares a payment over the lines of an older bill.
+ */
 function scopedLedger(scope: LedgerScope | undefined) {
-  const lines: LedgerLine[] = [];
-  const openings = new Map<string, LedgerLine & { debitMinor: number; creditMinor: number }>();
-  const openingDate = (() => {
-    const d = new Date(`${scope?.foldBefore ?? ""}T00:00:00Z`);
-    if (Number.isNaN(d.getTime())) return "";
-    d.setUTCDate(d.getUTCDate() - 1);
-    return d.toISOString().slice(0, 10);
-  })();
+  let lines: LedgerLine[] = [];
+  const folded = new Map<string, FoldedLine>();
+  const breaks = scope
+    ? Array.from(new Set([scope.foldBefore, ...(scope.breaks ?? [])]))
+        .filter((d) => d && d >= scope.foldBefore)
+        .sort()
+    : [];
+  const openingDate = scope ? dayBefore(scope.foldBefore) : "";
+  const stats: LedgerStats = {
+    count: 0,
+    debitMinor: 0,
+    creditMinor: 0,
+    overflowed: false,
+    trimmed: false,
+  };
+  let foldAll = Boolean(scope?.fold);
+  /** Kept lines' dates, oldest first, for `newest`. */
+  let cutoff = "";
+
+  const stretchOf = (date: string): number => {
+    let i = 0;
+    while (i < breaks.length && date >= breaks[i]) i += 1;
+    return i;
+  };
+
+  const fold = (line: LedgerLine) => {
+    const date = line.userEnteredDate;
+    const stretch = date < (scope?.foldBefore ?? "") ? 0 : stretchOf(date);
+    const debitMinor = toMinor(line.debitAmount);
+    const creditMinor = toMinor(line.creditAmount);
+    const side = debitMinor && creditMinor ? "b" : debitMinor ? "d" : "c";
+    const key = [
+      line.accountSourceId,
+      line.accountName,
+      line.accountNumber,
+      line.accountType,
+      line.subAccountSourceId,
+      line.subAccountName,
+      line.subAccountNumber,
+      line.detailType,
+      line.clientSourceId,
+      line.categorySourceId,
+      side,
+      stretch,
+      stretch > 0 && scope?.fold === "month" ? date.slice(0, 7) : "",
+    ].join("\u0000");
+    const prior = folded.get(key);
+    const count = (line as Partial<FoldedLine>).foldedCount ?? 1;
+    if (prior) {
+      prior.debitMinor += debitMinor;
+      prior.creditMinor += creditMinor;
+      prior.foldedCount += count;
+      return;
+    }
+    const id = `${stretch === 0 ? "opening" : "summed"}-${folded.size + 1}`;
+    folded.set(key, {
+      ...line,
+      sourceId: id,
+      entryId: id,
+      userEnteredDate: stretch === 0 ? openingDate : date,
+      description: stretch === 0 ? "Opening balance" : "Summed lines",
+      invoiceSourceId: null,
+      paymentSourceId: null,
+      expenseSourceId: null,
+      debitMinor,
+      creditMinor,
+      foldedCount: count,
+    });
+  };
+
   return {
     add(line: LedgerLine) {
       if (!scope) {
@@ -183,62 +304,66 @@ function scopedLedger(scope: LedgerScope | undefined) {
       }
       const date = line.userEnteredDate;
       if (line.currencyCode !== scope.currency || !date || date > scope.end) return;
-      // A bill's lines stay whole: a cash-basis Profit and Loss shares a payment in the period over
-      // the lines of a bill from before it.
-      if (date >= scope.foldBefore || line.detailType === "bill") {
+      if (scope.keep && !scope.keep(line)) return;
+      if (scope.statsFrom !== undefined && date >= scope.statsFrom) {
+        stats.count += 1;
+        stats.debitMinor += toMinor(line.debitAmount);
+        stats.creditMinor += toMinor(line.creditAmount);
+      }
+      if (line.detailType === "bill") {
         lines.push(line);
         return;
       }
-      const debitMinor = toMinor(line.debitAmount);
-      const creditMinor = toMinor(line.creditAmount);
-      const side = debitMinor && creditMinor ? "b" : debitMinor ? "d" : "c";
-      const key = [
-        line.accountSourceId,
-        line.accountName,
-        line.accountNumber,
-        line.accountType,
-        line.subAccountSourceId,
-        line.subAccountName,
-        line.subAccountNumber,
-        line.detailType,
-        line.clientSourceId,
-        line.categorySourceId,
-        side,
-      ].join("\u0000");
-      const open = openings.get(key);
-      if (open) {
-        open.debitMinor += debitMinor;
-        open.creditMinor += creditMinor;
+      if (date < scope.foldBefore || foldAll) {
+        fold(line);
         return;
       }
-      openings.set(key, {
-        ...line,
-        sourceId: `opening-${openings.size + 1}`,
-        entryId: `opening-${openings.size + 1}`,
-        userEnteredDate: openingDate,
-        description: "Opening balance",
-        invoiceSourceId: null,
-        paymentSourceId: null,
-        expenseSourceId: null,
-        debitMinor,
-        creditMinor,
-      });
+      if (scope.newest !== undefined) {
+        if (date < cutoff) {
+          stats.trimmed = true;
+          return;
+        }
+        lines.push(line);
+        if (lines.length > scope.newest * 2) {
+          // Keep the newest `newest` lines, whole days.
+          const dates = lines.map((l) => l.userEnteredDate).sort();
+          cutoff = dates[dates.length - scope.newest];
+          lines = lines.filter((l) => l.userEnteredDate >= cutoff);
+          stats.trimmed = true;
+        }
+        return;
+      }
+      lines.push(line);
+      if (scope.maxLines !== undefined && lines.length > scope.maxLines) {
+        // Too many to list: from here on every line is summed (bills stay whole).
+        stats.overflowed = true;
+        foldAll = true;
+        const kept = lines;
+        lines = [];
+        for (const l of kept) {
+          if (l.detailType === "bill") lines.push(l);
+          else fold(l);
+        }
+      }
     },
-    result(): LedgerLine[] {
-      const out: LedgerLine[] = [];
-      for (const { debitMinor, creditMinor, ...line } of openings.values())
+    result(): ScopedLedgerLines {
+      const out: ScopedLedgerLines = [];
+      for (const { debitMinor, creditMinor, foldedCount, ...line } of folded.values())
         out.push({
           ...line,
           debitAmount: fromMinor(debitMinor),
           creditAmount: fromMinor(creditMinor),
+          ...(foldedCount > 1 ? { foldedCount } : {}),
         });
-      return out.concat(lines);
+      for (const l of lines) out.push(l);
+      if (scope) out.stats = stats;
+      return out;
     },
   };
 }
 
 /** Returns every ledger line: stored journal lines plus lines derived from the app's transactions. */
-export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions): LedgerLine[] {
+export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions): ScopedLedgerLines {
   const base = opts.baseCurrency.toUpperCase();
   const cur = (c: string | null | undefined) => (c || base).toUpperCase();
   const rules = loadTaxRules(db, opts.expenseTaxRecoverable ?? loadBusinessTaxRecoverable(db));
@@ -259,7 +384,12 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     return m;
   };
   const sumMinor = (m: Map<string, number>) => Array.from(m.values()).reduce((a, b) => a + b, 0);
-  const result = scopedLedger(opts.scope);
+  const result = opts.onLine
+    ? {
+        add: opts.onLine,
+        result: (): ScopedLedgerLines => [],
+      }
+    : scopedLedger(opts.scope);
 
   const postedInvoices = new Set<string>();
   const postedPayments = new Set<string>();

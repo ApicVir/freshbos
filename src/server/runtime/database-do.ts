@@ -16,6 +16,7 @@
  *   recovery mode (src/server/backups/recovery.ts): every op answers 503 and /recovery can restore
  *   the database to before the update.
  */
+import { booksChanged, enableBooksCache } from "../repositories/request-cache";
 import { baselineAllInventory } from "../repositories/inventory";
 import { refreshAfterFreshBooksDeletions } from "../freshbooks/deleted-records";
 import { connect } from "cloudflare:sockets";
@@ -119,6 +120,9 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
 
     // Process-wide runtime settings (this isolate only ever hosts this one object).
     configureSecretKey(this.config.settingsEncryptionKey);
+    // Report summaries kept between requests (src/server/repositories/request-cache.ts); a fresh
+    // start (a deploy, a restore) begins with none.
+    enableBooksCache();
     configureEmailRuntime({ runtime: "worker", env: this.config.vars });
     configureSmtpConnector(connect as unknown as SmtpConnector);
     configureEmailBinding((env as { EMAIL?: unknown }).EMAIL as EmailBinding | undefined);
@@ -337,6 +341,16 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   async alarm(): Promise<void> {
     if (this.recovery) return;
     tagErrors({ op: "alarm" });
+    // Background work may change the books (recurring invoices, late fees, an import step).
+    booksChanged();
+    try {
+      await this.runAlarmSteps();
+    } finally {
+      booksChanged();
+    }
+  }
+
+  private async runAlarmSteps(): Promise<void> {
     const { nextRunAt: importAt } = await runImportStep({
       sqlite: this.sqlite!,
       storage: this.services.storage,

@@ -38,6 +38,7 @@
     "seed:demo": "node scripts/seed-demo.mjs",
     "seed:scale": "node scripts/seed-scale.mjs",
     "bench:scale": "node scripts/bench-scale.mjs",
+    "bench:memory": "vpx src/scripts/bench-memory.ts",
     "prepare": "vp config && cf workers types"
   },
   "dependencies": {

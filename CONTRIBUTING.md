@@ -181,7 +181,8 @@ Rules that keep it fast:
   A list without a `limit` is streamed a page at a time (`callDbList` in
   `src/server/rpc.ts`), never returned from one call.
 - Reports and the dashboard build the ledger once per request
-  (`src/server/repositories/request-cache.ts`).
+  (`src/server/repositories/request-cache.ts`), as a scoped view that never
+  holds every line; summed views are kept between requests until the books change.
 - Alarm steps handle a batch and ask for the next alarm a second later
   (`REMINDER_INVOICES_PER_RUN`, `RECURRING_PROFILES_PER_RUN`).
 
@@ -205,6 +206,14 @@ is over its budget:
 | A report (1 or 5 years, cash or accrual), the dashboard, a PDF, a statement | 3 s             |
 | A whole list (no `limit`), streamed                                         | 8 s             |
 | The backup download (the whole database as SQL)                             | 60 s            |
+
+Memory: `pnpm run bench:memory` runs every report and the dashboard on a copy of
+that database, each in its own Node process with its heap capped at 128 MB (the
+Durable Object's limit). One that needs more crashes and fails the run, as does
+one that still holds more than 64 MB when it finishes. Reports stay bounded
+because each reads a scoped ledger (`LedgerScope` in
+`src/server/repositories/ledger.ts`): only the lines it reads, with lines it
+only totals summed as they are posted.
 
 Run it before and after a change to a list, a report, the dashboard or an alarm
 step, and put both timings in the pull request. `src/server/ops/large-books.test.ts`
