@@ -18,7 +18,7 @@ import { EmptyState, Loading } from "../components/ui";
 import { exportCsv } from "../lib/csv";
 import { isAsOfReport, usesAccountingMethod } from "./reporting/report-modes";
 import { reportRangeError } from "../lib/report-search";
-import type { ReportCompare, ReportSearch } from "../lib/report-search";
+import type { ReportCompare, ReportPaymentFor, ReportSearch } from "../lib/report-search";
 import { useToast } from "../components/toast";
 import { defaultLocale, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
@@ -1076,6 +1076,9 @@ function ReportDetailView() {
   const appliedAccount = reportId === "general-ledger" ? (search.account ?? "") : "";
   // Audit Log only: one record's changes, when opened from an invoice's View Audit Log.
   const appliedRecord = reportId === "audit-log" ? (search.record ?? "") : "";
+  // Payments Collected only: invoice payments or other income (FreshBooks' "Payment For").
+  const appliedPaymentFor: ReportPaymentFor | "" =
+    reportId === "payments-collected" ? (search.paymentFor ?? "") : "";
 
   const applySearch = (next: ReportSearch) =>
     navigate({ to: "/reports/$reportId", params: { reportId }, search: next });
@@ -1088,6 +1091,7 @@ function ReportDetailView() {
   const [draftMethod, setDraftMethod] = useState<"accrual" | "cash">(appliedMethod);
   const [draftCurrency, setDraftCurrency] = useState(appliedCurrency);
   const [draftCompare, setDraftCompare] = useState<ReportCompare | "">(appliedCompare);
+  const [draftPaymentFor, setDraftPaymentFor] = useState<ReportPaymentFor | "">(appliedPaymentFor);
   const draftError = asOfMode
     ? reportRangeError(draftEnd, draftEnd)
     : reportRangeError(draftStart, draftEnd);
@@ -1102,6 +1106,7 @@ function ReportDetailView() {
       setDraftMethod(appliedMethod);
       setDraftCurrency(appliedCurrency);
       setDraftCompare(appliedCompare);
+      setDraftPaymentFor(appliedPaymentFor);
     }
     setDrawerOpenState(next);
   };
@@ -1126,6 +1131,7 @@ function ReportDetailView() {
     setDraftMethod("accrual");
     setDraftCurrency("");
     setDraftCompare("");
+    setDraftPaymentFor("");
     applySearch({});
     toast("Report settings reset to defaults", "success");
   };
@@ -1147,6 +1153,7 @@ function ReportDetailView() {
     if (draftMethod === "cash") next.method = "cash";
     if (draftCurrency) next.currency = draftCurrency;
     if (draftCompare && reportId === "profit-loss") next.compare = draftCompare;
+    if (draftPaymentFor && reportId === "payments-collected") next.paymentFor = draftPaymentFor;
     if (appliedAccount) next.account = appliedAccount;
     if (appliedRecord) next.record = appliedRecord;
     applySearch(next);
@@ -1168,6 +1175,7 @@ function ReportDetailView() {
       appliedCompare,
       appliedAccount,
       appliedRecord,
+      appliedPaymentFor,
     ],
     queryFn: () => {
       const qs = new URLSearchParams(
@@ -1179,6 +1187,7 @@ function ReportDetailView() {
       if (appliedCompare) qs.set("compare", appliedCompare);
       if (appliedAccount) qs.set("account", appliedAccount);
       if (appliedRecord) qs.set("record", appliedRecord);
+      if (appliedPaymentFor) qs.set("paymentFor", appliedPaymentFor);
       return apiGet<Report>(`/api/reports/${reportId}?${qs.toString()}`);
     },
   });
@@ -2077,6 +2086,35 @@ function ReportDetailView() {
                     <option value="">Don't compare</option>
                     <option value="previous-period">Previous Period</option>
                     <option value="previous-year">Previous Year</option>
+                  </select>
+                </div>
+              )}
+
+              {/* Payment For (Payments Collected only) */}
+              {reportId === "payments-collected" && (
+                <div>
+                  <label
+                    htmlFor="report-payment-for"
+                    style={{
+                      display: "block",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: "var(--text)",
+                      marginBottom: 6,
+                    }}
+                  >
+                    Payment For
+                  </label>
+                  <select
+                    id="report-payment-for"
+                    className="input"
+                    value={draftPaymentFor}
+                    onChange={(e) => setDraftPaymentFor(e.target.value as ReportPaymentFor | "")}
+                    style={{ width: "100%" }}
+                  >
+                    <option value="">All Payments</option>
+                    <option value="invoice">Invoices</option>
+                    <option value="other-income">Other Income</option>
                   </select>
                 </div>
               )}

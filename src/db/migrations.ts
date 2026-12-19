@@ -1563,6 +1563,21 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: 41,
+    name: "other_income_client",
+    // Other income can be assigned to a client, as in FreshBooks (#362): Revenue by Client and
+    // Payments Collected then show it under that client. Existing entries have none. Safe to re-run.
+    up(db) {
+      const columns = new Set(
+        (db.prepare(`PRAGMA table_info("other_incomes")`).all() as Array<{ name: string }>).map(
+          (row) => row.name,
+        ),
+      );
+      if (!columns.has("client_source_id"))
+        db.exec(`ALTER TABLE other_incomes ADD COLUMN client_source_id TEXT`);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

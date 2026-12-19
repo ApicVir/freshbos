@@ -265,7 +265,7 @@ describe("adding unmatched money in as other income", () => {
       date: "2026-03-06",
       currencyCode: "USD",
       sourceName: "Merchant tx-in",
-      categoryName: "General Income",
+      categoryName: "Other",
     });
     expect(getTx("tx-in")).toMatchObject({ status: "matched" });
     expectError(() => createIncomeForTransaction(db, "tx-in"), 409, /already matched/);

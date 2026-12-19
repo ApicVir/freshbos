@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { Check, X } from "lucide-react";
 import {
+  clientNameMap,
   useCreateResource,
   useOpenedVersion,
   useResourceList,
   useUpdateResource,
 } from "../lib/api";
-import type { GenericRow } from "../lib/api";
+import type { ClientRow, GenericRow } from "../lib/api";
 import { DecimalInput } from "../components/decimal-input";
 import { useToast } from "../components/toast";
 import { useToday } from "../lib/business";
@@ -14,9 +15,16 @@ import { fromMinor, toMinor } from "../../shared/business";
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
 import {
   DEFAULT_OTHER_INCOME_CATEGORY,
+  categoryForSource,
   otherIncomeCategoryOptions,
+  OTHER_INCOME_CSV_COLUMNS,
   otherIncomeTaxesOf,
+  parseOtherIncomeCsv,
+  pastOtherIncomeSources,
 } from "./other-income";
+import type { OtherIncomeImportRow } from "./other-income";
+import { Modal } from "../components/form-bits";
+import { parseCsv, readFileText } from "../lib/csv";
 import type { OtherIncomeTax } from "./other-income";
 
 const PAYMENT_METHODS = [
@@ -49,10 +57,13 @@ function rawOf(row: GenericRow | null): Record<string, unknown> {
  */
 export function OtherIncomeForm({
   row,
+  entries,
   onClose,
 }: {
   /** The entry being edited, or null for a new one. */
   row: GenericRow | null;
+  /** Every other-income entry: its past sources and the categories in use. */
+  entries: GenericRow[];
   onClose: () => void;
 }) {
   const toast = useToast();
@@ -63,6 +74,12 @@ export function OtherIncomeForm({
   const opened = useOpenedVersion("otherIncomes", row?.sourceId);
   const taxesQuery = useResourceList<GenericRow & { name?: string | null; amount?: string | null }>(
     "taxes",
+  );
+  const clientsQuery = useResourceList<ClientRow>("clients");
+  const clientNames = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
+  const pastSources = useMemo(
+    () => pastOtherIncomeSources(entries.filter((e) => e.sourceId !== row?.sourceId)),
+    [entries, row?.sourceId],
   );
 
   const raw = rawOf(row);
@@ -82,6 +99,9 @@ export function OtherIncomeForm({
   const [amount, setAmount] = useState(() => (row ? String(row.amount ?? "") : ""));
   const [currency, setCurrency] = useState(() => row?.currencyCode || baseCurrency);
   const [note, setNote] = useState(() => String(rowRecord.note ?? raw.note ?? ""));
+  const [clientId, setClientId] = useState(() =>
+    String(rowRecord.clientSourceId ?? raw.clientid ?? ""),
+  );
   // One tax is edited here (FreshBooks' "Tax Amount"); further taxes (from an import) are kept.
   const [taxName, setTaxName] = useState(() => initialTaxes[0]?.name ?? "");
   const [taxPercent, setTaxPercent] = useState<string | null>(
@@ -106,7 +126,10 @@ export function OtherIncomeForm({
       list.unshift({ name: taxName, percent: parseAmount(taxPercent) });
     return list;
   }, [taxOptions, taxName, taxPercent]);
-  const categories = otherIncomeCategoryOptions(category);
+  const categories = otherIncomeCategoryOptions(
+    category,
+    entries.map((e) => (e as { categoryName?: string | null }).categoryName),
+  );
 
   /** The tax a rate gives on a tax-inclusive amount: amount × rate / (100 + rate). */
   const suggestedTax = (() => {
@@ -156,6 +179,7 @@ export function OtherIncomeForm({
       amount: fromMinor(toMinor(amt)).toFixed(2),
       currencyCode: currency,
       taxes,
+      clientSourceId: clientId || null,
       note: note.trim(),
     };
     try {
@@ -211,9 +235,21 @@ export function OtherIncomeForm({
             type="text"
             className="input"
             placeholder="e.g. Example Shop"
+            list="oi-past-sources"
+            autoComplete="off"
             value={source}
-            onChange={(e) => setSource(e.target.value)}
+            onChange={(e) => {
+              setSource(e.target.value);
+              // A source used before brings the category it was last recorded under.
+              const previous = categoryForSource(pastSources, e.target.value);
+              if (previous && !row) setCategory(previous);
+            }}
           />
+          <datalist id="oi-past-sources">
+            {pastSources.map((p) => (
+              <option key={p.source} value={p.source} />
+            ))}
+          </datalist>
         </div>
         <div className="field">
           <label htmlFor="oi-category">Category</label>
@@ -269,6 +305,27 @@ export function OtherIncomeForm({
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
+        </div>
+        <div className="field">
+          <label htmlFor="oi-client">Client</label>
+          <select
+            id="oi-client"
+            className="select"
+            value={clientId}
+            onChange={(e) => setClientId(e.target.value)}
+          >
+            <option value="">No client</option>
+            {clientId && !clientNames.has(clientId) ? (
+              <option value={clientId}>Client {clientId}</option>
+            ) : null}
+            {[...clientNames.entries()]
+              .sort((a, b) => a[1].localeCompare(b[1]))
+              .map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+          </select>
         </div>
         <div className="field">
           <label>Amount ({currency})</label>
@@ -358,5 +415,154 @@ export function OtherIncomeForm({
         The amount includes any tax.
       </p>
     </div>
+  );
+}
+
+/** 0 active, 2 archived, 1 deleted. */
+export function otherIncomeVisibility(row: GenericRow): number {
+  const r = row as { visibilityState?: number | null };
+  const raw = rawOf(row);
+  return Number(r.visibilityState ?? raw.vis_state ?? 0) || 0;
+}
+
+/** The list table's view: 0 active, 1 archived, 2 deleted (the server's 1 and 2 swapped). */
+export function otherIncomeTableVisibility(row: GenericRow): number {
+  const v = otherIncomeVisibility(row);
+  return v === 2 ? 1 : v === 1 ? 2 : 0;
+}
+
+/** One entry as a CSV row, in the columns the import reads back. */
+export function otherIncomeCsvRow(
+  row: GenericRow,
+  clientNames: Map<string, string>,
+): Record<string, unknown> {
+  const r = row as Record<string, unknown>;
+  const raw = rawOf(row);
+  const taxes = otherIncomeTaxesOf(r.taxesJson ?? raw.taxes);
+  const clientId = String(r.clientSourceId ?? "");
+  return {
+    date: String(r.date ?? row.issueDate ?? ""),
+    source: String(r.sourceName ?? row.title ?? ""),
+    category: String(r.categoryName ?? raw.category_name ?? ""),
+    client: clientId ? (clientNames.get(clientId) ?? "") : "",
+    method: String(r.paymentType ?? row.type ?? ""),
+    notes: String(r.note ?? ""),
+    amount: String(row.amount ?? ""),
+    taxName: taxes.map((t) => t.name).join("; "),
+    taxPercent: taxes.map((t) => t.percent ?? "").join("; "),
+    taxAmount: taxes.length
+      ? fromMinor(taxes.reduce((n, t) => n + toMinor(Number(t.amount)), 0)).toFixed(2)
+      : "",
+    currency: row.currencyCode || "",
+  };
+}
+
+/** Payments → More Actions → Import Other Income (CSV). Checks every row before importing any. */
+export function ImportOtherIncomeCsvModal({
+  clients,
+  onClose,
+}: {
+  clients: ClientRow[];
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const baseCurrency = useBaseCurrency();
+  const create = useCreateResource("otherIncomes");
+  const [rows, setRows] = useState<OtherIncomeImportRow[]>([]);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const clientList = useMemo(
+    () => [...clientNameMap(clients).entries()].map(([sourceId, name]) => ({ sourceId, name })),
+    [clients],
+  );
+
+  const handleFile = async (file: File | undefined) => {
+    if (!file) return;
+    let parsed: Array<Record<string, string>>;
+    try {
+      parsed = parseCsv(await readFileText(file));
+    } catch (e) {
+      setRows([]);
+      setErrors([`Couldn't read "${file.name}": ${e instanceof Error ? e.message : String(e)}`]);
+      return;
+    }
+    const result = parseOtherIncomeCsv(parsed, { baseCurrency, clients: clientList });
+    setErrors(result.problems);
+    setRows(result.problems.length ? [] : result.rows);
+  };
+
+  const runImport = async () => {
+    setBusy(true);
+    let ok = 0;
+    try {
+      for (const item of rows) {
+        try {
+          await create.mutateAsync(item);
+          ok++;
+        } catch (err) {
+          toast(
+            `Imported ${ok} of ${rows.length} entries, then stopped: ${(err as Error).message}. Remove the imported rows before retrying.`,
+            "error",
+          );
+          return;
+        }
+      }
+      toast(`Imported ${ok} other income entr${ok === 1 ? "y" : "ies"}`, "success");
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="Import Other Income (CSV)"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={busy || rows.length === 0}
+            onClick={() => void runImport()}
+          >
+            {busy ? "Importing…" : `Import ${rows.length} Entr${rows.length === 1 ? "y" : "ies"}`}
+          </button>
+        </>
+      }
+    >
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+        Upload a CSV file with columns: <code>{OTHER_INCOME_CSV_COLUMNS.join(", ")}</code>. Date,
+        source and amount are required; dates use <code>YYYY-MM-DD</code>, the amount includes any
+        tax, and a client is matched by name. Export Other Income gives a file in this layout.
+      </p>
+      <input
+        type="file"
+        accept=".csv,text/csv"
+        aria-label="CSV file"
+        onChange={(e) => void handleFile(e.target.files?.[0])}
+      />
+      {errors.length > 0 && (
+        <ul
+          style={{
+            margin: "8px 0 0",
+            paddingLeft: 18,
+            color: "var(--danger, #b91c1c)",
+            fontSize: 12.5,
+          }}
+        >
+          {errors.slice(0, 20).map((er) => (
+            <li key={er}>{er}</li>
+          ))}
+          {errors.length > 20 && <li>…and {errors.length - 20} more</li>}
+        </ul>
+      )}
+      {rows.length > 0 && (
+        <div className="notice">Ready to import {rows.length} other income entries.</div>
+      )}
+    </Modal>
   );
 }

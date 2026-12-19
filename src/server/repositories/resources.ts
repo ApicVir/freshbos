@@ -683,6 +683,25 @@ function otherIncomeTaxesFromBody(
   return out;
 }
 
+/**
+ * The client an other-income entry is assigned to (FreshBooks' "Assign to Client"), from a request
+ * body: undefined when not sent, null to clear it. Refuses a client that doesn't exist or is deleted.
+ */
+function otherIncomeClientFromBody(db: DatabaseClient, body: Body): string | null | undefined {
+  const key = ["clientSourceId", "clientid", "client_id"].find((k) => body[k] !== undefined);
+  if (!key) return undefined;
+  const value = body[key];
+  const id = str(value);
+  if (id === null || id === "0") return null;
+  const client = db
+    .select({ vis: clients.visibilityState })
+    .from(clients)
+    .where(eq(clients.sourceId, id))
+    .get();
+  if (!client || client.vis === 1) throw httpError(400, "That client doesn't exist");
+  return id;
+}
+
 /** Refuses sales tax larger than the amount it is part of (which would book negative income). */
 function assertOtherIncomeTaxFits(amount: unknown, taxesJson: unknown) {
   const taxMinor = otherIncomeTaxes(taxesJson).reduce((n, t) => n + t.amountMinor, 0);
@@ -6951,6 +6970,7 @@ function createTypedResourceImpl(
       // `taxesJson` is the stored column: Duplicate copies it, so the copy keeps its sales tax.
       const taxes = otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson);
       assertOtherIncomeTaxFits(amountVal, taxes);
+      const clientSourceId = otherIncomeClientFromBody(db, body) ?? null;
       const rawJson = {
         id: Number(sourceId) || sourceId,
         incomeid: Number(sourceId) || sourceId,
@@ -6961,12 +6981,14 @@ function createTypedResourceImpl(
         amount: moneyObj(amountVal, currency),
         note,
         taxes,
+        clientid: clientSourceId,
         vis_state: 0,
         updated: nowFb,
       };
       db.insert(otherIncomes)
         .values({
           sourceId,
+          clientSourceId,
           categoryName,
           paymentType,
           sourceName,
@@ -9445,6 +9467,11 @@ function updateTypedResourceImpl(
       const visibilityState = visibilitySent
         ? Number(body.visibilityState ?? body.vis_state)
         : (existing.visibilityState as number | null);
+      const sentClient = otherIncomeClientFromBody(db, body);
+      const clientSourceId =
+        sentClient === undefined
+          ? ((existing.clientSourceId as string | null) ?? null)
+          : sentClient;
       const code = currencyCode || baseCurrency;
       const nextRaw = {
         ...prevRaw,
@@ -9454,6 +9481,7 @@ function updateTypedResourceImpl(
         date,
         amount: moneyObj(amount ?? 0, code),
         taxes: taxesJson,
+        clientid: clientSourceId,
         note,
         vis_state: visibilityState ?? 0,
         updated: nowFb,
@@ -9466,6 +9494,7 @@ function updateTypedResourceImpl(
           amount,
           currencyCode,
           taxesJson,
+          clientSourceId,
           date,
           note,
           visibilityState,

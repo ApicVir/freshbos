@@ -210,3 +210,81 @@ describe("#362 Other Income edits", () => {
     expect(plOtherIncome()).toBe(120);
   });
 });
+
+describe("#362 FreshBooks parity", () => {
+  async function client(organization: string) {
+    return (await api("POST", "resources/clients", {
+      organization,
+      email: "jane@example.com",
+    })) as { sourceId: string };
+  }
+  function collected(paymentFor?: string) {
+    return runReport(app.db, "payments-collected", { ...range(), paymentFor });
+  }
+  const total = (r: ReturnType<typeof runReport>) =>
+    Number(r.summaryCards?.find((c) => c.label === "Total Collected")?.value);
+
+  it("12. Payments Collected lists other income, with a Payment For filter", async () => {
+    const acme = await client("Acme Inc.");
+    const inv = (await api("POST", "resources/invoices", {
+      clientSourceId: acme.sourceId,
+      createDate: "2026-03-01",
+      status: "sent",
+      lines: [{ name: "Work", qty: 1, unitCost: 50 }],
+    })) as { sourceId: string };
+    await api("POST", "resources/payments", {
+      invoiceSourceId: inv.sourceId,
+      clientSourceId: acme.sourceId,
+      amount: "50.00",
+      date: "2026-03-02",
+    });
+    await add({ note: "Market stall" });
+
+    const all = collected();
+    expect(total(all)).toBe(150);
+    expect(all.columns.map((c) => c.label)).toContain("Payment For");
+    const income = all.rows.find((r) => r.cells[1] === "Other Income");
+    expect(income?.cells).toEqual([
+      "Example Shop",
+      "Other Income",
+      "—",
+      "Bank Transfer",
+      "Market stall",
+      100,
+    ]);
+    expect(total(collected("other-income"))).toBe(100);
+    expect(total(collected("invoice"))).toBe(50);
+  });
+
+  it("10. other income can be assigned to a client, and counts as theirs in Revenue by Client", async () => {
+    const acme = await client("Acme Inc.");
+    const { sourceId } = await add({ clientSourceId: acme.sourceId });
+    const rev = runReport(app.db, "revenue-by-client", range());
+    expect(rev.rows.find((r) => r.label === "Acme Inc.")?.cells.at(-1)).toBe(100);
+    expect(rev.rows.some((r) => r.label.startsWith("Other Income (not billed"))).toBe(false);
+    expect(collected().rows[0].cells[0]).toBe("Acme Inc.");
+
+    // Cleared again, it is "not billed to a client".
+    await edit(sourceId, { clientSourceId: null });
+    const after = runReport(app.db, "revenue-by-client", range());
+    expect(after.rows.some((r) => r.label.startsWith("Other Income (not billed"))).toBe(true);
+
+    // An unknown client is refused.
+    expect((await edit(sourceId, { clientSourceId: "999" })).status).toBe(400);
+  });
+
+  it("11. an archived entry stays in the books; a deleted one can be restored", async () => {
+    const { sourceId } = await add();
+    expect((await edit(sourceId, { visibilityState: 2 })).status).toBe(200);
+    expect(plOtherIncome()).toBe(100);
+    await api("DELETE", `resources/otherIncomes/${sourceId}`);
+    expect(plOtherIncome()).toBe(0);
+    const deleted = (await api(
+      "GET",
+      "resources/otherIncomes?includeArchived=true&includeDeleted=true",
+    )) as Array<{ sourceId: string; visibilityState: number }>;
+    expect(deleted.find((r) => r.sourceId === sourceId)?.visibilityState).toBe(1);
+    expect((await edit(sourceId, { visibilityState: 0 })).status).toBe(200);
+    expect(plOtherIncome()).toBe(100);
+  });
+});

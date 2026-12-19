@@ -495,7 +495,12 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     const taxTotal = fromMinor(sumMinor(taxes));
     const entryId = `oinc-${oi.sourceId}`;
     const label = `Other income${oi.sourceName ? ` — ${oi.sourceName}` : ""}`;
-    const common = { entryId, date: oi.date.slice(0, 10), currencyCode: cur(oi.currencyCode) };
+    const common = {
+      entryId,
+      date: oi.date.slice(0, 10),
+      currencyCode: cur(oi.currencyCode),
+      clientSourceId: oi.clientSourceId ?? null,
+    };
     post({
       ...common,
       role: "cash",
