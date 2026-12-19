@@ -6004,9 +6004,8 @@ export function onlinePaymentGateway(p: {
  * An online (Stripe or PayPal) payment is what the gateway took: its amount, currency, method, date,
  * invoice and client can't be edited, only its notes (FreshBooks: online payments can't be edited;
  * refund them instead). Raising the amount would turn money never received into client credit.
- * The one exception is lowering a payment that shared one Stripe charge with other
- * invoices: its refunds are made in the Stripe dashboard and recorded here by hand. Fields sent back
- * unchanged (an edit form sends them all) are fine.
+ * A payment that shared one Stripe charge with other invoices is refunded the same way (#698), so
+ * it isn't lowered by hand either. Fields sent back unchanged (an edit form sends them all) are fine.
  */
 function assertOnlinePaymentEdit(
   db: DatabaseClient,
@@ -6022,13 +6021,7 @@ function assertOnlinePaymentEdit(
     // In thousandths: a KWD payment's fils count too (#460).
     const next = parseMinor(raw as string | number, 3);
     const prev = parseMinor(existing.amount as string, 3);
-    const sharedCharge = db
-      .select({ rawJson: onlinePaymentOrders.rawJson })
-      .from(onlinePaymentOrders)
-      .where(eq(onlinePaymentOrders.paymentSourceId, sourceId))
-      .all()
-      .some((o) => isRecord(o.rawJson) && o.rawJson.shared_charge === true);
-    if (next !== prev && !(sharedCharge && next > 0 && next < prev)) changed.push("amount");
+    if (next !== prev) changed.push("amount");
   }
   const currency = str(body.currencyCode ?? body.currency_code);
   if (currency && currency.toUpperCase() !== String(existing.currencyCode ?? "").toUpperCase())

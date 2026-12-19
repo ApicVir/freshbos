@@ -11,6 +11,7 @@ import {
   documentComments,
   estimates,
   invoices,
+  payments,
   projects,
   retainers,
 } from "../../db/schema";
@@ -488,7 +489,15 @@ function buildNotification(
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
       // FreshBooks: "Send a thank you" emails the client a thank-you for this payment (#629).
       const paymentId = stringOrNull(p.paymentSourceId);
-      if (entitySourceId && paymentId)
+      // Not for a payment refunded in full since (#699): there's nothing left to thank them for.
+      const left = paymentId
+        ? db
+            .select({ amount: payments.amount, vis: payments.visibilityState })
+            .from(payments)
+            .where(eq(payments.sourceId, paymentId))
+            .get()
+        : undefined;
+      if (entitySourceId && paymentId && left && (left.vis ?? 0) !== 1 && Number(left.amount) > 0)
         action = {
           label: "Send a thank you",
           linkUrl: `/invoices/${entitySourceId}?email=thanks&payment=${encodeURIComponent(paymentId)}`,

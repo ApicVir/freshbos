@@ -2278,6 +2278,8 @@ export function paymentThankYouDraft(
   body: string;
   clientSourceId: string | null;
   invoiceSourceId: string;
+  /** Nothing is left of the payment: it was refunded in full (#699). */
+  refundedInFull: boolean;
 } | null {
   const { db } = deps;
   const payment = db.select().from(payments).where(eq(payments.sourceId, paymentSourceId)).get();
@@ -2314,7 +2316,15 @@ export function paymentThankYouDraft(
     body: email.body,
     clientSourceId: client?.sourceId ?? inv.clientSourceId ?? null,
     invoiceSourceId: inv.sourceId,
+    refundedInFull: !(Number(payment.amount) > 0) && paymentRefundsOf(payment.rawJson),
   };
+}
+
+/** True when the payment had refunds recorded (an online payment's refunds, refunds.ts). */
+function paymentRefundsOf(rawJson: unknown): boolean {
+  return (
+    isRecord(rawJson) && Array.isArray(rawJson.stripe_refunds) && rawJson.stripe_refunds.length > 0
+  );
 }
 
 /**
