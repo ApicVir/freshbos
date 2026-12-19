@@ -2015,7 +2015,7 @@ function clientFailedPaymentEmail(
     saved && cardLabel(saved) === f.card
       ? isBankMethodType(saved.methodType)
         ? saved.last4
-          ? t("cardEnding", { brand: t("bankAccount"), last4: saved.last4 })
+          ? t("bankAccountEnding", { last4: saved.last4 })
           : t("bankAccount")
         : t("cardEnding", {
             brand: saved.brand

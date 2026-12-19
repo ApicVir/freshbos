@@ -226,6 +226,7 @@ const EN = {
     "Your payment of {amount} from {method} is processing. It can take a few business days to clear.",
   savedPayDeclined: "{method} was declined. Try paying with another card.",
   bankAccount: "Bank account",
+  bankAccountEnding: "Bank account ending {last4}",
   cardExpires: "Expires {date}",
   savedCardAutoBill: "Your recurring invoices are charged to this card automatically.",
   savedCardNoAutoBill:
@@ -682,6 +683,7 @@ const FR: Dictionary = {
     "Votre paiement de {amount} depuis {method} est en cours de traitement. Il peut prendre quelques jours ouvrables.",
   savedPayDeclined: "{method} a été refusé. Essayez de payer avec une autre carte.",
   bankAccount: "Compte bancaire",
+  bankAccountEnding: "Compte bancaire se terminant par {last4}",
   cardExpires: "Expire le {date}",
   savedCardAutoBill: "Vos factures récurrentes sont débitées automatiquement sur cette carte.",
   savedCardNoAutoBill:
@@ -1142,6 +1144,7 @@ const ES: Dictionary = {
     "Su pago de {amount} desde {method} se está procesando. Puede tardar unos días hábiles.",
   savedPayDeclined: "{method} fue rechazada. Intente pagar con otra tarjeta.",
   bankAccount: "Cuenta bancaria",
+  bankAccountEnding: "Cuenta bancaria terminada en {last4}",
   cardExpires: "Caduca el {date}",
   savedCardAutoBill: "Sus facturas recurrentes se cargan automáticamente a esta tarjeta.",
   savedCardNoAutoBill:
@@ -1603,6 +1606,7 @@ const DE: Dictionary = {
     "Ihre Zahlung von {amount} über {method} wird bearbeitet. Das kann einige Werktage dauern.",
   savedPayDeclined: "{method} wurde abgelehnt. Bitte zahlen Sie mit einer anderen Karte.",
   bankAccount: "Bankkonto",
+  bankAccountEnding: "Bankkonto mit Endziffern {last4}",
   cardExpires: "Gültig bis {date}",
   savedCardAutoBill:
     "Ihre wiederkehrenden Rechnungen werden automatisch über diese Karte abgerechnet.",
@@ -2070,6 +2074,7 @@ const IT: Dictionary = {
     "Il pagamento di {amount} da {method} è in elaborazione. Può richiedere alcuni giorni lavorativi.",
   savedPayDeclined: "{method} è stata rifiutata. Prova a pagare con un'altra carta.",
   bankAccount: "Conto bancario",
+  bankAccountEnding: "Conto bancario che termina con {last4}",
   cardExpires: "Scade il {date}",
   savedCardAutoBill:
     "Le tue fatture ricorrenti vengono addebitate automaticamente su questa carta.",
@@ -2531,6 +2536,7 @@ const NL: Dictionary = {
     "Uw betaling van {amount} via {method} wordt verwerkt. Dit kan enkele werkdagen duren.",
   savedPayDeclined: "{method} is geweigerd. Probeer te betalen met een andere kaart.",
   bankAccount: "Bankrekening",
+  bankAccountEnding: "Bankrekening eindigend op {last4}",
   cardExpires: "Verloopt {date}",
   savedCardAutoBill: "Uw terugkerende facturen worden automatisch van deze kaart afgeschreven.",
   savedCardNoAutoBill:
@@ -2983,6 +2989,7 @@ const PT: Dictionary = {
     "O seu pagamento de {amount} com {method} está em processamento. Pode levar alguns dias úteis.",
   savedPayDeclined: "{method} foi recusado. Tente pagar com outro cartão.",
   bankAccount: "Conta bancária",
+  bankAccountEnding: "Conta bancária terminada em {last4}",
   cardExpires: "Expira em {date}",
   savedCardAutoBill: "As suas faturas recorrentes são cobradas automaticamente neste cartão.",
   savedCardNoAutoBill:
@@ -3435,6 +3442,7 @@ const SV: Dictionary = {
     "Din betalning på {amount} från {method} behandlas. Det kan ta några bankdagar.",
   savedPayDeclined: "{method} nekades. Försök betala med ett annat kort.",
   bankAccount: "Bankkonto",
+  bankAccountEnding: "Bankkonto som slutar på {last4}",
   cardExpires: "Går ut {date}",
   savedCardAutoBill: "Dina återkommande fakturor dras automatiskt från det här kortet.",
   savedCardNoAutoBill:
@@ -3886,6 +3894,7 @@ const DA: Dictionary = {
     "Din betaling på {amount} fra {method} behandles. Det kan tage et par hverdage.",
   savedPayDeclined: "{method} blev afvist. Prøv at betale med et andet kort.",
   bankAccount: "Bankkonto",
+  bankAccountEnding: "Bankkonto der slutter på {last4}",
   cardExpires: "Udløber {date}",
   savedCardAutoBill: "Dine tilbagevendende fakturaer trækkes automatisk på dette kort.",
   savedCardNoAutoBill:
@@ -4337,6 +4346,7 @@ const NB: Dictionary = {
     "Betalingen din på {amount} fra {method} behandles. Det kan ta noen virkedager.",
   savedPayDeclined: "{method} ble avvist. Prøv å betale med et annet kort.",
   bankAccount: "Bankkonto",
+  bankAccountEnding: "Bankkonto som slutter på {last4}",
   cardExpires: "Utløper {date}",
   savedCardAutoBill: "De gjentakende fakturaene dine trekkes automatisk fra dette kortet.",
   savedCardNoAutoBill:
@@ -4788,6 +4798,7 @@ const HR: Dictionary = {
     "Vaše plaćanje od {amount} s {method} se obrađuje. Može potrajati nekoliko radnih dana.",
   savedPayDeclined: "{method} je odbijena. Pokušajte platiti drugom karticom.",
   bankAccount: "Bankovni račun",
+  bankAccountEnding: "Bankovni račun koji završava na {last4}",
   cardExpires: "Vrijedi do {date}",
   savedCardAutoBill: "Vaši ponavljajući računi automatski se naplaćuju s ove kartice.",
   savedCardNoAutoBill:
@@ -5241,6 +5252,7 @@ const ET: Dictionary = {
     "Teie makse {amount} ({method}) on töötlemisel. See võib võtta mõne tööpäeva.",
   savedPayDeclined: "{method} lükati tagasi. Proovige maksta teise kaardiga.",
   bankAccount: "Pangakonto",
+  bankAccountEnding: "Pangakonto, mis lõpeb numbritega {last4}",
   cardExpires: "Aegub {date}",
   savedCardAutoBill: "Sinu korduvad arved võetakse sellelt kaardilt automaatselt.",
   savedCardNoAutoBill:
@@ -5688,6 +5700,7 @@ const EL: Dictionary = {
     "Η πληρωμή σας {amount} από {method} βρίσκεται σε επεξεργασία. Μπορεί να χρειαστούν λίγες εργάσιμες ημέρες.",
   savedPayDeclined: "Η {method} απορρίφθηκε. Δοκιμάστε να πληρώσετε με άλλη κάρτα.",
   bankAccount: "Τραπεζικός λογαριασμός",
+  bankAccountEnding: "Τραπεζικός λογαριασμός που τελειώνει σε {last4}",
   cardExpires: "Λήγει {date}",
   savedCardAutoBill: "Τα επαναλαμβανόμενα τιμολόγιά σας χρεώνονται αυτόματα σε αυτή την κάρτα.",
   savedCardNoAutoBill:
@@ -6152,6 +6165,7 @@ const RO: Dictionary = {
     "Plata dvs. de {amount} din {method} este în curs de procesare. Poate dura câteva zile lucrătoare.",
   savedPayDeclined: "{method} a fost refuzat. Încercați să plătiți cu alt card.",
   bankAccount: "Cont bancar",
+  bankAccountEnding: "Cont bancar care se termină în {last4}",
   cardExpires: "Expiră {date}",
   savedCardAutoBill: "Facturile recurente vă sunt debitate automat de pe acest card.",
   savedCardNoAutoBill:
@@ -6614,6 +6628,7 @@ const RU: Dictionary = {
     "Ваш платёж {amount} ({method}) обрабатывается. Это может занять несколько рабочих дней.",
   savedPayDeclined: "{method}: платёж отклонён. Попробуйте оплатить другой картой.",
   bankAccount: "Банковский счёт",
+  bankAccountEnding: "Банковский счёт, оканчивающийся на {last4}",
   cardExpires: "Действует до {date}",
   savedCardAutoBill: "Ваши регулярные счета автоматически списываются с этой карты.",
   savedCardNoAutoBill:
