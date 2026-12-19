@@ -20,7 +20,12 @@ import {
   undoReconciliation,
   updateReconciliation,
 } from "../services/reconciliation-service";
-import { recordTransfer, suggestTransfers, unmatchWithTransferPair } from "../banking/transfers";
+import {
+  recordTransfer,
+  suggestTransfers,
+  transferCandidates,
+  unmatchWithTransferPair,
+} from "../banking/transfers";
 import { aiCategoryForBankTransaction } from "../ai/bank-category";
 import { actorOf, asClientError, PathId } from "./domain-shared";
 import { defineOp } from "./types";
@@ -125,7 +130,16 @@ export const TransactionIdInput = z.object({ transactionId: PathId });
 export const matchCandidates = defineOp({
   access: "session",
   input: TransactionIdInput,
-  run: (ctx, { transactionId }) => asClientError(() => findMatchCandidates(ctx.db, transactionId)),
+  run: (ctx, { transactionId }) =>
+    asClientError(() => {
+      const result = findMatchCandidates(ctx.db, transactionId);
+      // The other side of a transfer in another of your accounts comes first (#339); matching one
+      // posts to …/transfer, which records both sides.
+      return {
+        ...result,
+        candidates: [...transferCandidates(ctx.db, transactionId), ...result.candidates],
+      };
+    }),
 });
 
 export const MatchBody = z.object({

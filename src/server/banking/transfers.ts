@@ -13,7 +13,7 @@
 import { and, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { bankConnections, bankTransactionMatches, bankTransactions } from "../../db/schema";
-import { currencyDecimals, parseMinor } from "../../shared/money";
+import { currencyDecimals, formatMinor, parseMinor } from "../../shared/money";
 import { inTransaction } from "../repositories/resources";
 import { getBusinessProfile } from "../settings-store";
 import { matchBankTransaction, unmatchBankTransaction } from "../services/reconciliation-service";
@@ -207,4 +207,83 @@ export function unmatchWithTransferPair(db: DatabaseClient, txSourceId: string) 
     if (other) unmatchBankTransaction(db, other);
     return { ...result, counterpartSourceId: other };
   });
+}
+
+export type TransferCandidate = {
+  type: "transfer";
+  /** The other side's bank transaction (POST …/transfer { counterpartSourceId }). */
+  sourceId: string;
+  date: string;
+  /** "Transfer to Savings · First Platypus Bank •••• 1234" */
+  label: string;
+  amount: string;
+  counterpartConnectionSourceId: string;
+  /** True for the pair suggestTransfers would pick (listed first). */
+  suggested: boolean;
+};
+
+/**
+ * The other side of a transfer, for Reconcile's match dialog (#339): every unmatched transaction in
+ * another of your accounts, same currency, equal and opposite amount, dated at most
+ * TRANSFER_WINDOW_DAYS apart. Not only the best pair: the pair Banking suggests comes first, then
+ * the rest by closest date. Matching one records both sides (recordTransfer).
+ */
+export function transferCandidates(db: DatabaseClient, txSourceId: string): TransferCandidate[] {
+  const tx = db
+    .select()
+    .from(bankTransactions)
+    .where(eq(bankTransactions.sourceId, txSourceId))
+    .get();
+  if (!tx?.date || !tx.bankConnectionSourceId) return [];
+  const base = getBusinessProfile(db).currency;
+  const conns = new Map(
+    db
+      .select()
+      .from(bankConnections)
+      .all()
+      .map((c) => [c.sourceId, c] as const),
+  );
+  const currencyOf = (t: Tx) =>
+    (
+      t.currencyCode ||
+      conns.get(t.bankConnectionSourceId ?? "")?.currencyCode ||
+      base
+    ).toUpperCase();
+  const currency = currencyOf(tx);
+  const decimals = currencyDecimals(currency);
+  const minor = parseMinor(tx.amount ?? 0, decimals);
+  if (!minor) return [];
+  const best = suggestTransfers(db).find((s) => s.transactionSourceId === tx.sourceId);
+  const direction = minor > 0 ? "to" : "from";
+  return unmatchedTransactions(db)
+    .filter(
+      (other) =>
+        other.sourceId !== tx.sourceId &&
+        other.bankConnectionSourceId &&
+        other.bankConnectionSourceId !== tx.bankConnectionSourceId &&
+        conns.has(other.bankConnectionSourceId) &&
+        currencyOf(other) === currency &&
+        parseMinor(other.amount ?? 0, decimals) === -minor &&
+        days(tx.date!, other.date!) <= TRANSFER_WINDOW_DAYS,
+    )
+    .map((other) => ({
+      other,
+      gap: days(tx.date!, other.date!),
+      suggested: best?.counterpartSourceId === other.sourceId,
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.suggested) - Number(a.suggested) ||
+        a.gap - b.gap ||
+        a.other.sourceId.localeCompare(b.other.sourceId),
+    )
+    .map(({ other, suggested }) => ({
+      type: "transfer" as const,
+      sourceId: other.sourceId,
+      date: (other.date ?? "").slice(0, 10),
+      label: `Transfer ${direction} ${accountLabel(conns.get(other.bankConnectionSourceId!)!)}`,
+      amount: formatMinor(Math.abs(minor), decimals),
+      counterpartConnectionSourceId: other.bankConnectionSourceId!,
+      suggested,
+    }));
 }
