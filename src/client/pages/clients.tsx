@@ -1288,16 +1288,20 @@ export function ClientDetailPage() {
   const forClient = { clientSourceId: clientId };
   // Archived invoices too: an archived unpaid invoice is still owed (src/shared/receivables.ts).
   const invoicesQuery = useResourceList<InvoiceRow>("invoices", undefined, {
-    list: { ...forClient, includeArchived: true },
+    list: { clientSourceId: forClient.clientSourceId, includeArchived: true },
   });
-  const estimatesQuery = useResourceList<EstimateRow>("estimates", undefined, { list: forClient });
+  const estimatesQuery = useResourceList<EstimateRow>("estimates", undefined, {
+    list: { clientSourceId: forClient.clientSourceId },
+  });
   const expensesQuery = useExpenses();
   const projectsQuery = useResourceList<GenericRow>("projects");
   const timeEntriesQuery = useResourceList<GenericRow>("timeEntries", undefined, {
-    list: forClient,
+    list: { clientSourceId: forClient.clientSourceId },
   });
   const contactsQuery = useResourceList<GenericRow>("clientContacts");
-  const creditsQuery = useResourceList<GenericRow>("creditNotes", undefined, { list: forClient });
+  const creditsQuery = useResourceList<GenericRow>("creditNotes", undefined, {
+    list: { clientSourceId: forClient.clientSourceId },
+  });
   // Archived templates still bill (as in FreshBooks), so they're listed with the rest.
   const recurringQuery = useResourceList<GenericRow>("recurringProfiles", undefined, {
     list: { includeArchived: true },
