@@ -50,6 +50,7 @@ const NOUNS: Record<string, string> = {
   projects: "project",
   items: "item",
   payments: "payment",
+  otherIncomes: "income entry",
 };
 
 /** The 409 message for a stale save. */

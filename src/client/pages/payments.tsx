@@ -78,6 +78,7 @@ import {
 } from "../lib/online-payment-status";
 import type { OnlineStatus } from "../lib/online-payment-status";
 import { DecimalInput } from "../components/decimal-input";
+import { OtherIncomeForm } from "./other-income-form";
 
 const PAYMENT_METHOD_OPTIONS = [
   "Check",
@@ -90,17 +91,6 @@ const PAYMENT_METHOD_OPTIONS = [
   "Cash",
   "ACH",
   "Credit",
-];
-
-const OTHER_INCOME_CATEGORIES = [
-  "Advertising",
-  "Affiliate Income",
-  "Consulting / Workshop",
-  "Sponsorship",
-  "Interest Income",
-  "Refund / Rebate",
-  "Royalties",
-  "General Income",
 ];
 
 type PaymentRowExtended = PaymentRow & {
@@ -207,8 +197,6 @@ export function PaymentsPage() {
   const canEditCredits = can("PUT", "/api/resources/creditNotes/x");
   const [refunding, setRefunding] = useState<PaymentRowExtended | null>(null);
 
-  const createOtherIncome = useCreateResource("otherIncomes");
-  const updateOtherIncome = useUpdateResource("otherIncomes");
   const deleteOtherIncome = useDeleteResource("otherIncomes");
 
   const createCreditNote = useCreateResource("creditNotes");
@@ -233,16 +221,8 @@ export function PaymentsPage() {
   const [payAmount, setPayAmount] = useState("");
   const [payCurrency, setPayCurrency] = useState(() => defaultCurrency());
 
-  // Inline Other Income entry state
-  const [inlineOtherOpen, setInlineOtherOpen] = useState(false);
-  const [editingOtherId, setEditingOtherId] = useState<string | null>(null);
-  const [otherSource, setOtherSource] = useState("");
-  const [otherCategory, setOtherCategory] = useState("Advertising");
-  const [otherDate, setOtherDate] = useState(() => today);
-  const [otherMethod, setOtherMethod] = useState("Bank Transfer");
-  const [otherAmount, setOtherAmount] = useState("");
-  const [otherCurrency, setOtherCurrency] = useState(() => defaultCurrency());
-  const [otherNote, setOtherNote] = useState("");
+  // Inline Other Income form: null closed, "new", or the entry being edited.
+  const [otherForm, setOtherForm] = useState<GenericRow | "new" | null>(null);
 
   // Credit Note modals state
   const [viewingCreditNote, setViewingCreditNote] = useState<GenericRow | null>(null);
@@ -583,45 +563,7 @@ export function PaymentsPage() {
     },
   ];
 
-  // Other Income handlers & columns
-  const handleSaveOtherIncome = async () => {
-    const amt = parseAmount(otherAmount);
-    if (!otherSource.trim() || amt === null || amt <= 0) {
-      toast("Please enter an income source and an amount greater than zero", "error");
-      return;
-    }
-    const payload = {
-      title: otherSource.trim(),
-      sourceName: otherSource.trim(),
-      categoryName: otherCategory,
-      type: otherMethod,
-      paymentType: otherMethod,
-      issueDate: otherDate,
-      date: otherDate,
-      amount: fromMinor(toMinor(amt)).toFixed(2),
-      currencyCode: otherCurrency,
-      note: otherNote.trim(),
-      status: "received",
-    };
-    try {
-      if (editingOtherId) {
-        await updateOtherIncome.mutateAsync({ sourceId: editingOtherId, body: payload });
-        toast("Other income updated", "success");
-      } else {
-        await createOtherIncome.mutateAsync(payload);
-        toast("Other income recorded", "success");
-      }
-    } catch (err) {
-      toast(`Could not save income: ${(err as Error).message}`, "error");
-      return;
-    }
-    setInlineOtherOpen(false);
-    setEditingOtherId(null);
-    setOtherSource("");
-    setOtherAmount("");
-    setOtherNote("");
-  };
-
+  // Other Income columns
   const otherIncomeColumns: ListColumn<GenericRow>[] = [
     {
       key: "source",
@@ -631,7 +573,12 @@ export function PaymentsPage() {
       render: (r) => {
         const raw = parseMaybeJson(r.rawJson);
         const src = r.title || String(raw?.sourceName ?? raw?.source_name ?? "Other Income");
-        const cat = String(raw?.categoryName ?? raw?.category_name ?? "General Income");
+        const cat = String(
+          (r as { categoryName?: string | null }).categoryName ??
+            raw?.categoryName ??
+            raw?.category_name ??
+            "General Income",
+        );
         return <StackedCell accentBarColor="var(--green)" primary={src} secondary={cat} />;
       },
     },
@@ -1234,174 +1181,18 @@ export function PaymentsPage() {
           rows={otherIncomeRows}
           columns={otherIncomeColumns}
           rowKey={(r) => r.sourceId}
-          onQuickAdd={() => {
-            setEditingOtherId(null);
-            setOtherSource("");
-            setOtherCategory("Advertising");
-            setOtherDate(today);
-            setOtherMethod("Bank Transfer");
-            setOtherAmount("");
-            setOtherCurrency(baseCurrency);
-            setOtherNote("");
-            setInlineOtherOpen(true);
-          }}
+          onQuickAdd={() => setOtherForm("new")}
           quickAddTitle="Record Other Income"
           noticeBanner={
-            inlineOtherOpen ? (
-              <div
-                className="card pad"
-                style={{
-                  background: "#f8fafc",
-                  border: "2px solid var(--ui-green)",
-                  borderRadius: 8,
-                  padding: "14px 16px",
-                  marginBottom: 8,
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    marginBottom: 10,
-                  }}
-                >
-                  <strong style={{ color: "var(--ui-navy)", fontSize: 13.5 }}>
-                    {editingOtherId ? "Edit Other Income" : "Record New Other Income"}
-                  </strong>
-                  <button
-                    type="button"
-                    className="btn ghost sm"
-                    onClick={() => setInlineOtherOpen(false)}
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1.3fr 1.1fr 0.9fr 0.9fr 1.2fr 1.1fr auto",
-                    gap: 10,
-                    alignItems: "end",
-                  }}
-                >
-                  <div className="field">
-                    <label>Source</label>
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="e.g. Ad revenue, Affiliate…"
-                      value={otherSource}
-                      onChange={(e) => setOtherSource(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Category</label>
-                    <select
-                      className="select"
-                      value={otherCategory}
-                      onChange={(e) => setOtherCategory(e.target.value)}
-                    >
-                      {OTHER_INCOME_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label>Date</label>
-                    <input
-                      type="date"
-                      className="input"
-                      value={otherDate}
-                      onChange={(e) => setOtherDate(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Payment Method</label>
-                    <select
-                      className="select"
-                      value={otherMethod}
-                      onChange={(e) => setOtherMethod(e.target.value)}
-                    >
-                      {PAYMENT_METHOD_OPTIONS.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label>Notes</label>
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="Internal notes…"
-                      value={otherNote}
-                      onChange={(e) => setOtherNote(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Amount ({otherCurrency})</label>
-                    <div style={{ display: "flex", gap: 4 }}>
-                      <DecimalInput
-                        className="input"
-                        aria-label={`Amount (${otherCurrency})`}
-                        style={{ textAlign: "right", flex: 1 }}
-                        placeholder="0.00"
-                        value={otherAmount}
-                        onValueChange={(_, text) => setOtherAmount(text)}
-                      />
-                      <select
-                        className="select"
-                        style={{ width: 70, padding: "0 4px" }}
-                        value={otherCurrency}
-                        onChange={(e) => setOtherCurrency(e.target.value)}
-                      >
-                        {currencyOptions(otherCurrency, baseCurrency).map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <button
-                      type="button"
-                      className="btn primary sm"
-                      style={{ height: 36, padding: "0 14px" }}
-                      disabled={createOtherIncome.isPending || updateOtherIncome.isPending}
-                      onClick={handleSaveOtherIncome}
-                    >
-                      <Check size={14} /> Save
-                    </button>
-                    <button
-                      type="button"
-                      className="btn sm"
-                      style={{ height: 36 }}
-                      onClick={() => setInlineOtherOpen(false)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              </div>
+            otherForm ? (
+              <OtherIncomeForm
+                key={otherForm === "new" ? "new" : otherForm.sourceId}
+                row={otherForm === "new" ? null : otherForm}
+                onClose={() => setOtherForm(null)}
+              />
             ) : undefined
           }
-          onEditRow={(r) => {
-            const raw = parseMaybeJson(r.rawJson);
-            setEditingOtherId(r.sourceId);
-            setOtherSource(r.title ?? String(raw?.sourceName ?? ""));
-            setOtherCategory(String(raw?.categoryName ?? "Advertising"));
-            setOtherDate(r.issueDate ?? String(raw?.date ?? today));
-            setOtherMethod(r.type ?? String(raw?.paymentType ?? "Bank Transfer"));
-            setOtherAmount(String(r.amount ?? ""));
-            setOtherCurrency(r.currencyCode || baseCurrency);
-            setOtherNote(String(raw?.note ?? ""));
-            setInlineOtherOpen(true);
-          }}
+          onEditRow={(r) => setOtherForm(r)}
           onDeleteRow={
             !canDeleteOtherIncome
               ? undefined
