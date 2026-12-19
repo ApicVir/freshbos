@@ -918,6 +918,59 @@ describe("PayPal whole-unit currencies (HUF, TWD)", () => {
     expect(incomes(s)).toHaveLength(1);
   });
 
+  it("refunds HUF in whole units only, and a full refund gives back the Card Rounding (#546)", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    const inv = foreignInvoice(s, "HUF", "100.50");
+    const p = s.portal(inv);
+    expect((await p.pay()).status).toBe(200);
+    expect((await p.capture("ORDER1")).status).toBe(200);
+    const path = `/api/payments/${s.payments(inv)[0].sourceId}/refund`;
+    expect((await s.t.request("GET", path)).json.data).toMatchObject({ refundable: "101.00" });
+
+    // PayPal can't refund HUF 10.50: refused here, not sent for PayPal to reject.
+    const refused = await s.t.request("POST", path, { amount: "10.50" });
+    expect(refused.status).toBe(400);
+    expect(refused.json).toMatchObject({
+      code: "invalid_amount",
+      error:
+        "PayPal refunds HUF in steps of 1: enter an amount in those steps, or refund the full payment.",
+    });
+    expect(paypal.posts(/\/refund$/)).toHaveLength(0);
+
+    // Whole units: refunded off the invoice part, the rounding untouched.
+    const partial = await s.t.request("POST", path, { amount: "10" });
+    expect(partial.status, JSON.stringify(partial.json)).toBe(200);
+    expect(JSON.parse(paypal.posts(/\/refund$/)[0].body).amount).toEqual({
+      currency_code: "HUF",
+      value: "10",
+    });
+    expect(s.payments(inv)[0].amount).toBe("90.50");
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Card Rounding", "0.50"]]);
+
+    // The rest is the 91 PayPal still holds: the 0.50 above the invoice goes back to the client too.
+    const full = await s.t.request("POST", path, {});
+    expect(full.status, JSON.stringify(full.json)).toBe(200);
+    expect(JSON.parse(paypal.posts(/\/refund$/)[1].body).amount).toEqual({
+      currency_code: "HUF",
+      value: "91",
+    });
+    expect(s.payments(inv)[0].amount).toBe("0.00");
+    expect(s.invoice(inv)).toMatchObject({ outstanding: "100.50" });
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Card Rounding", "0.00"]]);
+
+    // PayPal's webhook for the same refund changes nothing.
+    const refund = paypal.orders.get("ORDER1")!.refunds[1];
+    const hook = await s.webhook({
+      id: "WH-EVT-HUF-REFUND",
+      event_type: "PAYMENT.CAPTURE.REFUNDED",
+      resource: refund,
+    });
+    expect(hook.status).toBe(200);
+    expect(s.payments(inv)[0].amount).toBe("0.00");
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Card Rounding", "0.00"]]);
+  });
+
   it("records a capture that arrives only by webhook the same way", async () => {
     const s = await setup();
     fakePayPal();

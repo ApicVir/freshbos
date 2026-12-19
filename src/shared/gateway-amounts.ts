@@ -187,6 +187,36 @@ export function gatewayPayments(gateway: ChargeGateway): string {
 }
 
 /**
+ * Decimals an amount is typed with when the gateway can only take it in its steps (#546): 2 for KWD
+ * on Stripe (0.010 steps), 0 for HUF and TWD on PayPal (whole units), else the currency's own.
+ */
+export function chargeStepDecimals(
+  currency?: string | null,
+  gateway: ChargeGateway = "stripe",
+): number {
+  const step = chargeStepMinor(currency, gateway);
+  return Math.max(0, moneyScale(currency) - Math.round(Math.log10(step)));
+}
+
+/**
+ * Why the gateway can't refund exactly this partial amount (#546), or null. Stripe refunds KWD in
+ * steps of 0.010 (it would round a 1.005 refund to 1.010) and JPY in whole yen; PayPal refuses
+ * decimals in HUF, JPY and TWD. A refund of everything still refundable is always fine: it's what
+ * was charged, less refunds made in the same steps. Minor units at the currency's scale.
+ */
+export function refundAmountProblem(
+  amountMinor: number,
+  refundableMinor: number,
+  currency: string,
+  gateway: ChargeGateway = "stripe",
+): string | null {
+  const step = chargeStepMinor(currency, gateway);
+  if (step === 1 || amountMinor === refundableMinor || amountMinor % step === 0) return null;
+  const code = currency.toUpperCase();
+  return `${gateway === "paypal" ? "PayPal" : "Stripe"} refunds ${code} in steps of ${stripeChargeStepText(code, gateway)}: enter an amount in those steps, or refund the full payment.`;
+}
+
+/**
  * Why a balance a card can't settle exactly can't be paid online: below the smallest amount a card is
  * charged in (a pre-#459 ¥0.50), or a whole-unit currency's balance with a fraction (¥8,765.50).
  * Staff settle the fraction with an exact payment; the rest can then be paid by card.

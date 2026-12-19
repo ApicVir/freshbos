@@ -171,6 +171,14 @@ export function recordCardRounding(
     amountMinor: input.amountMinor,
     currency: input.currency,
     note: `Card rounding on invoice ${inv.invoiceNumber ?? inv.sourceId}: ${gateway} charges ${input.currency.toUpperCase()} in larger steps than the balance (${gateway} ${input.transactionId})`,
+    // The charge it came from: a refund of that payment past its invoice part gives it back (#546).
+    extra: {
+      card_rounding: {
+        gateway,
+        transaction_id: input.transactionId,
+        invoice_source_id: inv.sourceId,
+      },
+    },
   });
 }
 
