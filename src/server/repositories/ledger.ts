@@ -18,7 +18,7 @@
  * shared tax calculation in src/server/repositories/tax-lines.ts, the same one the
  * Sales Tax Summary uses.
  */
-import { eq } from "drizzle-orm";
+import { eq, or, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
   bankTransactionMatches,
@@ -687,14 +687,23 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   // ---- Bank transactions marked as owner's equity or a loan (bank reconciliation) ----
   // Money in: Dr Cash / Cr Owner's Equity (or Loans Payable). Money out: the reverse. Transfers
   // between the business's own accounts move cash to cash and post nothing.
-  for (const m of db.select().from(bankTransactionMatches).all()) {
-    if (m.matchType !== "owner_equity" && m.matchType !== "loan") continue;
-    const tx = db
-      .select()
-      .from(bankTransactions)
-      .where(eq(bankTransactions.sourceId, m.bankTransactionSourceId))
-      .get();
-    if (!tx?.date) continue;
+  // One join, not a lookup per match (a ledger over thousands of matches).
+  for (const { m, tx } of db
+    .select({ m: bankTransactionMatches, tx: bankTransactions })
+    .from(bankTransactionMatches)
+    .innerJoin(
+      bankTransactions,
+      eq(bankTransactions.sourceId, bankTransactionMatches.bankTransactionSourceId),
+    )
+    .where(
+      or(
+        eq(bankTransactionMatches.matchType, "owner_equity"),
+        eq(bankTransactionMatches.matchType, "loan"),
+      ),
+    )
+    .orderBy(sql`${bankTransactionMatches}.rowid`)
+    .all()) {
+    if (!tx.date) continue;
     const amountMinor = toMinor(tx.amount);
     if (amountMinor === 0) continue;
     const amount = fromMinor(Math.abs(amountMinor));

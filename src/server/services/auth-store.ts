@@ -6,6 +6,7 @@
  * works the same on Node (better-sqlite3) and on the Worker (Durable Object SQLite adapter).
  * Credentials never live in `users.raw_json`, so generic queries can never leak them.
  */
+import { JSON_LIST_SQL, jsonListParam } from "../../db/sql-lists";
 import {
   hashPassword,
   isKnownDefaultPassword,
@@ -854,12 +855,11 @@ export function listReadNotificationIds(
   eventIds: number[],
 ): Set<number> {
   if (eventIds.length === 0) return new Set();
-  const placeholders = eventIds.map(() => "?").join(",");
   const rows = sqlite
     .prepare(
-      `SELECT event_id FROM notification_reads WHERE user_source_id = ? AND event_id IN (${placeholders})`,
+      `SELECT event_id FROM notification_reads WHERE user_source_id = ? AND event_id IN ${JSON_LIST_SQL}`,
     )
-    .all(userSourceId, ...eventIds) as Array<{ event_id: number }>;
+    .all(userSourceId, jsonListParam(eventIds)) as Array<{ event_id: number }>;
   return new Set(rows.map((r) => Number(r.event_id)));
 }
 

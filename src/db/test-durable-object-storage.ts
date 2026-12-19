@@ -6,6 +6,8 @@
  * - BEGIN/SAVEPOINT statements are rejected (transactions go through transactionSync()).
  * - `rowsWritten` counts index writes too, so it is NOT the affected-row count.
  * - Blobs bind and come back as ArrayBuffer.
+ * - A statement with more than 100 bound parameters is refused, as workerd does
+ *   (./sql-parameter-limit.ts).
  */
 import Database from "better-sqlite3";
 import type {
@@ -14,6 +16,7 @@ import type {
   SqlStorageCursor,
   SqlStorageValue,
 } from "./d1-adapter";
+import { assertSqlParameterLimit } from "./sql-parameter-limit";
 
 function toSqlite(value: unknown): unknown {
   if (value instanceof ArrayBuffer) return Buffer.from(value);
@@ -47,6 +50,7 @@ export function fakeDurableObjectStorage(
           "To execute a transaction, please use the state.storage.transaction() API instead.",
         );
       }
+      assertSqlParameterLimit(query);
       const stmt = sqlite.prepare(query);
       const args = bindings.map(toSqlite);
       let rows: T[] = [];

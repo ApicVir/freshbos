@@ -26,7 +26,7 @@
  * The kept client's profile (name, address, currency, language) is left as it is.
  */
 import { readdressDocuments } from "../repositories/document-client";
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { clientContacts, clients, estimates, invoices } from "../../db/schema";
 import {
