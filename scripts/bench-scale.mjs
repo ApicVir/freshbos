@@ -29,7 +29,7 @@ const jsonOut = flag("json", "");
 const url = flag("url", "");
 
 /** Budgets in milliseconds (median). A list page is one page; an export or report may take longer. */
-const BUDGET = { page: 500, report: 3000, heavy: 8000 };
+const BUDGET = { page: 500, list: 1500, report: 3000, heavy: 8000 };
 
 const today = new Date().toISOString().slice(0, 10);
 const yearsAgo = (n) => `${Number(today.slice(0, 4)) - n}${today.slice(4)}`;
@@ -60,6 +60,10 @@ function endpoints(ctx) {
     list.push([`list ${r} (all)`, `/api/resources/${r}`, "heavy"]);
   }
   list.push(["list expenses (page)", "/api/expenses?limit=50", "page"]);
+  // The list pages, filtered, sorted and paged on the server.
+  list.push(["invoices page", "/api/invoices/list?limit=30", "list"]);
+  list.push(["invoices page, overdue", "/api/invoices/list?limit=30&bucket=overdue", "list"]);
+  list.push(["invoices page, search", "/api/invoices/list?limit=30&q=1001", "list"]);
   list.push(["list expenses (all)", "/api/expenses", "heavy"]);
   list.push(["search invoices", "/api/resources/invoices?q=100123&limit=20", "page"]);
   list.push(["search clients", "/api/resources/clients?q=Globex&limit=20", "page"]);

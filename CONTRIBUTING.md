@@ -202,6 +202,7 @@ is over its budget:
 | Request                                                                     | Budget (median) |
 | --------------------------------------------------------------------------- | --------------- |
 | A list page (`?limit=50`), a record, a search                               | 500 ms          |
+| A list page with its filters, cards and totals (`/api/invoices/list`)       | 1.5 s           |
 | A report (1 or 5 years, cash or accrual), the dashboard, a PDF, a statement | 3 s             |
 | A whole list (no `limit`), streamed                                         | 8 s             |
 | The backup download (the whole database as SQL)                             | 60 s            |

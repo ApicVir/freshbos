@@ -1276,37 +1276,7 @@ export function listPageFromSql(
         .limit(limit)
         .offset(offset)
         .all();
-      const ids = rows.map((r) => r.sourceId);
-      const linesByInv = new Map<string, Array<typeof invoiceLines.$inferSelect>>();
-      for (const line of db
-        .select()
-        .from(invoiceLines)
-        .where(inJsonArray(invoiceLines.invoiceSourceId, ids))
-        .orderBy(asc(invoiceLines.position), asc(invoiceLines.id))
-        .all()) {
-        const arr = linesByInv.get(line.invoiceSourceId) ?? [];
-        arr.push(line);
-        linesByInv.set(line.invoiceSourceId, arr);
-      }
-      const fromTemplate = new Map(
-        db
-          .select({
-            profile: recurringRuns.profileSourceId,
-            invoice: recurringRuns.invoiceSourceId,
-          })
-          .from(recurringRuns)
-          .where(inJsonArray(recurringRuns.invoiceSourceId, ids))
-          .all()
-          .map((r) => [r.invoice as string, r.profile]),
-      );
-      return rows.map((inv) => {
-        const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
-        return {
-          ...formatInvoiceRow(inv, linesByInv.get(inv.sourceId) ?? [], undefined, base),
-          recurringProfileSourceId:
-            fromTemplate.get(inv.sourceId) ?? str(raw.recurring_profile_source_id) ?? null,
-        };
-      });
+      return formatInvoicesForList(db, rows, base);
     }
     case "payments": {
       // A payment has no project.
@@ -1395,6 +1365,61 @@ function invoiceSearchSql(query: string | undefined, baseCurrency: string): SQL 
     sql` or `,
   );
   return sql`(${any})`;
+}
+
+/** Invoices as the invoice list shows them (lines, the template each came from), in this order. */
+function formatInvoicesForList(
+  db: DatabaseClient,
+  rows: Array<typeof invoices.$inferSelect>,
+  base: string,
+): Array<Record<string, unknown>> {
+  const ids = rows.map((r) => r.sourceId);
+  const linesByInv = new Map<string, Array<typeof invoiceLines.$inferSelect>>();
+  for (const line of db
+    .select()
+    .from(invoiceLines)
+    .where(inJsonArray(invoiceLines.invoiceSourceId, ids))
+    .orderBy(asc(invoiceLines.position), asc(invoiceLines.id))
+    .all()) {
+    const arr = linesByInv.get(line.invoiceSourceId) ?? [];
+    arr.push(line);
+    linesByInv.set(line.invoiceSourceId, arr);
+  }
+  const fromTemplate = new Map(
+    db
+      .select({
+        profile: recurringRuns.profileSourceId,
+        invoice: recurringRuns.invoiceSourceId,
+      })
+      .from(recurringRuns)
+      .where(inJsonArray(recurringRuns.invoiceSourceId, ids))
+      .all()
+      .map((r) => [r.invoice as string, r.profile]),
+  );
+  return rows.map((inv) => {
+    const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+    return {
+      ...formatInvoiceRow(inv, linesByInv.get(inv.sourceId) ?? [], undefined, base),
+      recurringProfileSourceId:
+        fromTemplate.get(inv.sourceId) ?? str(raw.recurring_profile_source_id) ?? null,
+    };
+  });
+}
+
+/** These invoices as the invoice list shows them, in the order of `ids` (missing ones left out). */
+export function invoiceListRowsByIds(
+  db: DatabaseClient,
+  ids: string[],
+): Array<Record<string, unknown>> {
+  if (ids.length === 0) return [];
+  const base = loadReportBusinessInfo(db).baseCurrency;
+  const found = db.select().from(invoices).where(inJsonArray(invoices.sourceId, ids)).all();
+  const byId = new Map(found.map((r) => [r.sourceId, r]));
+  return formatInvoicesForList(
+    db,
+    ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])),
+    base,
+  );
 }
 
 /** Whether a row with this visibility passes the list's visibility options. */
