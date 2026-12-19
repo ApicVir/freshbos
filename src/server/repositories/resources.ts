@@ -87,6 +87,7 @@ import {
   saveClientLateFee,
 } from "../reminders/config";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
+import { recordRecurringHistory } from "../recurring/mrr-history";
 import {
   addMoney,
   fromMinor,
@@ -6703,13 +6704,17 @@ export function createTypedResource(
   validateResourceBody(unwrapBody(rawBody));
   return inTransaction(db, () => {
     const created = createTypedResourceImpl(db, resource, rawBody, options);
-    afterInventoryWrite(
-      db,
-      resource,
-      str((created as Record<string, unknown> | undefined)?.sourceId),
-    );
+    const createdId = str((created as Record<string, unknown> | undefined)?.sourceId);
+    afterInventoryWrite(db, resource, createdId);
+    afterRecurringWrite(db, resource, createdId);
     return created;
   });
+}
+
+/** A recurring template's history (MRR by month, #635) records what the write changed. */
+function afterRecurringWrite(db: DatabaseClient, resource: ResourceName, sourceId: string | null) {
+  if (!sourceId || (resource !== "recurringProfiles" && resource !== "invoiceProfiles")) return;
+  recordRecurringHistory(db, [sourceId], businessToday(loadReportBusinessInfo(db)));
 }
 
 /**
@@ -8783,6 +8788,7 @@ export function updateTypedResource(
       sourceId,
       resource === "items" && tracked !== itemTracksInventory(db, sourceId),
     );
+    afterRecurringWrite(db, resource, sourceId);
     return updated;
   });
 }
@@ -11678,6 +11684,7 @@ export function deleteTypedResource(db: DatabaseClient, resource: ResourceName, 
   return inTransaction(db, () => {
     const res = deleteTypedResourceImpl(db, resource, sourceId);
     afterInventoryWrite(db, resource, sourceId);
+    afterRecurringWrite(db, resource, sourceId);
     return res;
   });
 }
@@ -12571,6 +12578,7 @@ export async function executeResourceAction(
   return inTransaction(db, () => {
     const result = executeSyncResourceAction(db, resource, sourceId, action, body, options);
     if (resource === "invoices") syncInvoiceInventory(db, sourceId);
+    afterRecurringWrite(db, resource, sourceId);
     assertCreatedRecordsUnlocked(db, resource, action, result);
     return result;
   });

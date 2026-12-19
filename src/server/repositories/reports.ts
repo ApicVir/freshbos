@@ -106,6 +106,15 @@ import { taxPaymentReportDate } from "./tax-payments";
 import { daysOverdue, isReceivableInvoice } from "../../shared/receivables";
 import { booksCached, memoOn, requestCached } from "./request-cache";
 import { IMPORT_ADJUSTMENT_KEY } from "../../shared/late-payments";
+import {
+  isRecurringActive,
+  loadRecurringEvents,
+  minDay,
+  monthEnds,
+  monthLabel,
+  recurringTimeline,
+  statesAt,
+} from "../recurring/mrr-history";
 
 export type ReportColumn = {
   key: string;
@@ -149,6 +158,8 @@ export type Report = {
   teamMembers?: Array<{ value: string; label: string; status: string }>;
   teamMember?: string;
   generatedAt: string;
+  /** Recurring Revenue: MRR at each month end of the period (#635). */
+  mrrByMonth?: Array<{ month: string; end: string; label: string; mrr: number }>;
 };
 
 export type Params = {
@@ -5150,20 +5161,52 @@ function buildReport(
 
     case "recurring-revenue":
     case "recurring-revenue-details": {
-      const profiles = visible(db.select().from(recurringProfiles).all()).filter(
+      const today = businessToday(business);
+      const isDetails = type === "recurring-revenue-details";
+      const inCurrency = (code: string | null) => (code || baseCurrency).toUpperCase() === currency;
+      const annualOf = (s: { amount: string | null; frequency: string | null }) =>
+        Math.round(toMinor(n(s.amount)) * occurrencesPerYear(s.frequency));
+      // Every template the member may see, deleted ones too: they count in the months they billed.
+      const all = visible(db.select().from(recurringProfiles).all());
+      const profiles = all.filter(
         (p) =>
-          p.visibilityState !== 1 &&
-          (p.currencyCode || baseCurrency).toUpperCase() === currency &&
-          !/cancel|inactive|ended|stopped|paused|disabled/i.test(p.status ?? "") &&
+          isRecurringActive(p) &&
+          inCurrency(p.currencyCode) &&
           // A profile counts when it was created on or before the end of the period.
           (!p.createDate || p.createDate.slice(0, 10) <= period.end),
       );
-      const isDetails = type === "recurring-revenue-details";
+      // MRR at each month end of the period, up to this month (#635), from each template's history.
+      const months = monthEnds(period.start, minDay(period.end, today));
+      const events = months.length ? loadRecurringEvents(db) : new Map();
+      const monthlyByProfile = new Map<string, number[]>();
+      for (const p of all) {
+        const timeline = recurringTimeline(
+          { ...p, active: isRecurringActive(p) },
+          events.get(p.sourceId) ?? [],
+          today,
+        );
+        const annual = statesAt(timeline, months).map((st) =>
+          st && st.active && inCurrency(st.currencyCode) ? annualOf(st) : 0,
+        );
+        if (annual.some((a) => a !== 0)) monthlyByProfile.set(p.sourceId, annual);
+      }
+      const monthTotals = months.map(() => 0);
+      for (const annual of monthlyByProfile.values())
+        annual.forEach((a, i) => (monthTotals[i] += a));
+      const showMonths = months.length > 1;
+      const monthCells = (annual: number[] | undefined) =>
+        showMonths ? months.map((_, i) => fromMinor(Math.round((annual?.[i] ?? 0) / 12))) : [];
+      const emptyMonths = showMonths ? months.map(() => "") : [];
+
       const rows: ReportRow[] = [];
       let annualMinor = 0;
+      const current = new Set(profiles.map((p) => p.sourceId));
+      // Templates that billed in the period's months but don't now (stopped, paused, deleted).
+      const past = all.filter((p) => !current.has(p.sourceId) && monthlyByProfile.has(p.sourceId));
       if (isDetails) {
-        for (const p of profiles) {
-          const perYear = occurrencesPerYear(p.frequency);
+        for (const p of [...profiles, ...(showMonths ? past : [])]) {
+          const active = current.has(p.sourceId);
+          const perYear = active ? occurrencesPerYear(p.frequency) : 0;
           const amt = n(p.amount);
           annualMinor += Math.round(toMinor(amt) * perYear);
           rows.push({
@@ -5171,25 +5214,45 @@ function buildReport(
             cells: [
               p.profileNumber || p.description || "—",
               frequencyLabel(p.frequency),
-              p.nextDate || "—",
+              active ? p.nextDate || "—" : p.visibilityState === 1 ? "Deleted" : p.status || "—",
               amt,
               roundAmount((amt * perYear) / 12),
               roundAmount(amt * perYear),
+              ...monthCells(monthlyByProfile.get(p.sourceId)),
             ],
             kind: "line",
           });
         }
       } else {
-        const byClient = new Map<string, { count: number; annualMinor: number }>();
-        for (const p of profiles) {
-          const name = clientName(p.clientSourceId);
-          const cur = byClient.get(name) ?? { count: 0, annualMinor: 0 };
-          cur.count += 1;
-          cur.annualMinor += Math.round(toMinor(n(p.amount)) * occurrencesPerYear(p.frequency));
+        const byClient = new Map<
+          string,
+          { count: number; annualMinor: number; months: number[] }
+        >();
+        const entry = (name: string) => {
+          const cur = byClient.get(name) ?? {
+            count: 0,
+            annualMinor: 0,
+            months: months.map(() => 0),
+          };
           byClient.set(name, cur);
+          return cur;
+        };
+        for (const p of profiles) {
+          const cur = entry(clientName(p.clientSourceId));
+          cur.count += 1;
+          cur.annualMinor += annualOf(p);
         }
+        if (showMonths)
+          for (const p of all) {
+            const annual = monthlyByProfile.get(p.sourceId);
+            if (!annual) continue;
+            const cur = entry(clientName(p.clientSourceId));
+            annual.forEach((a, i) => (cur.months[i] += a));
+          }
         for (const [name, c] of Array.from(byClient.entries()).sort(
-          (a, b) => b[1].annualMinor - a[1].annualMinor,
+          (a, b) =>
+            b[1].annualMinor - a[1].annualMinor ||
+            (b[1].months.at(-1) ?? 0) - (a[1].months.at(-1) ?? 0),
         )) {
           annualMinor += c.annualMinor;
           rows.push({
@@ -5201,6 +5264,7 @@ function buildReport(
               "",
               fromMinor(Math.round(c.annualMinor / 12)),
               fromMinor(c.annualMinor),
+              ...monthCells(c.months),
             ],
             kind: "line",
           });
@@ -5209,12 +5273,20 @@ function buildReport(
       if (rows.length === 0)
         rows.push({
           label: "No active recurring invoice profiles in this currency",
-          cells: ["", "", "", "", "", ""],
+          cells: ["", "", "", "", "", "", ...emptyMonths],
           kind: "line",
         });
       rows.push({
         label: `Total Recurring Revenue (${currency})`,
-        cells: ["", "", "", "", fromMinor(Math.round(annualMinor / 12)), fromMinor(annualMinor)],
+        cells: [
+          "",
+          "",
+          "",
+          "",
+          fromMinor(Math.round(annualMinor / 12)),
+          fromMinor(annualMinor),
+          ...monthCells(monthTotals),
+        ],
         kind: "total",
         currencySuffix: true,
       });
@@ -5230,10 +5302,29 @@ function buildReport(
           { key: "amount", label: "Amount per Invoice", num: true },
           { key: "mrr", label: "Monthly", num: true },
           { key: "arr", label: "Annualized", num: true },
+          ...(showMonths
+            ? months.map((m) => ({
+                key: `mrr-${m.slice(0, 7)}`,
+                label: `MRR ${monthLabel(m)}`,
+                num: true,
+              }))
+            : []),
         ],
         rows,
+        // MRR at each month end (the dashboard's chart), in the report's currency.
+        mrrByMonth: months.map((end, i) => ({
+          month: end.slice(0, 7),
+          end,
+          label: monthLabel(end),
+          mrr: fromMinor(Math.round(monthTotals[i] / 12)),
+        })),
         footnotes: [
           "Annualized revenue is each active profile's invoice amount multiplied by how often it is issued in a year.",
+          ...(showMonths
+            ? [
+                "Monthly columns are MRR at each month end, from when each template started, changed, paused or stopped. Templates from before this history was kept count from their create date at their current amount.",
+              ]
+            : []),
         ],
       };
     }

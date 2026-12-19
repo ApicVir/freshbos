@@ -36,6 +36,7 @@ import type { AutoBillResult } from "../payments/saved-cards";
 import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
 import { isDateLocked } from "../repositories/lock-date";
 import { addLockedSkip } from "./locked-skips";
+import { recordRecurringHistory } from "./mrr-history";
 import type { LockedSkip } from "./locked-skips";
 import {
   createTypedResource,
@@ -847,6 +848,8 @@ export async function runProfile(
     })
     .where(and(eq(recurringProfiles.sourceId, profile.sourceId)))
     .run();
+  // A template that issued its last invoice stops counting toward MRR (#635).
+  if (finished) recordRecurringHistory(deps.db, [profile.sourceId], today);
   if (failed) throw failed.error;
   return results;
 }
@@ -1080,6 +1083,7 @@ export async function generateNow(
     })
     .where(eq(recurringProfiles.sourceId, profileSourceId))
     .run();
+  if (finished) recordRecurringHistory(deps.db, [profileSourceId], today);
   return result;
 }
 
