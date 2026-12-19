@@ -73,6 +73,9 @@ import { listDocumentAttachments } from "../repositories/files";
 import { readAllUserPreferences } from "./preferences";
 import { canSeeProject, clientAllowed, recordScopeFor } from "../services/record-scope";
 import type { RecordScope } from "../services/record-scope";
+import { ALL_MODULE_KEYS } from "../services/auth-service";
+import type { ModuleKey } from "../services/auth-service";
+import { moduleAllows } from "./event-modules";
 import type { OwnerPush } from "./push";
 
 /** Settings → Notifications. Stored in the `notifications` settings section. */
@@ -317,6 +320,8 @@ type Recipient = {
   settings: NotificationSettings;
   /** What they may see: Client Access and their projects (src/server/services/record-scope.ts). */
   scope: RecordScope;
+  /** Their role's modules: an event their bell hides isn't emailed or pushed either. */
+  modules: Partial<Record<ModuleKey, boolean>>;
 };
 
 type Context = {
@@ -333,11 +338,18 @@ type Context = {
   members: Recipient[];
   /** Owner notifications as push messages, collected while the emails are built. */
   pushes: OwnerPush[];
+  /** The event being told, for the module check (none for a draft such as the thank-you). */
+  event: { type: string; payload: Record<string, unknown> } | null;
   /** The business's IANA timezone ("" for UTC): client email dates are its calendar days. */
   timeZone: string;
   /** Settings → Business → Date Format ("" is Automatic), for dates in client emails. */
   dateFormat: string;
 };
+
+/** The business address (no member account) has every module, as the owner. */
+const ALL_MODULES: Partial<Record<ModuleKey, boolean>> = Object.fromEntries(
+  ALL_MODULE_KEYS.map((k) => [k, true]),
+);
 
 /** The business address (no member account): sees everything, as the owner. */
 const UNSCOPED: RecordScope = {
@@ -353,7 +365,7 @@ const UNSCOPED: RecordScope = {
   managedProjectIds: new Set(),
 };
 
-function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
+function contextFor(deps: Deps, pushes: OwnerPush[], event: Context["event"] = null): Context {
   const profile = getBusinessProfile(deps.db);
   const all = readSettings(deps.db) as Record<string, any>;
   const base = text(deps.appUrl).replace(/\/+$/, "");
@@ -374,6 +386,7 @@ function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
     .filter((m) => m.status === "Active")
     .map((m) => ({
       scope: recordScopeFor(m, [], managed.get(m.userSourceId) ?? []),
+      modules: m.permissions.modules,
       userSourceId: m.userSourceId,
       email: parseAddress(m.email) ?? "",
       firstName: m.firstName,
@@ -393,6 +406,7 @@ function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
       assignedProjectIds: [],
       settings,
       scope: UNSCOPED,
+      modules: ALL_MODULES,
     });
   return {
     deps,
@@ -405,6 +419,7 @@ function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
     appLink: (path) => (base ? `${base}${path}` : null),
     members,
     pushes,
+    event,
     timeZone: profile.timezone,
     dateFormat: profile.dateFormat,
   };
@@ -500,6 +515,7 @@ function toRecipients(
     (m) =>
       m.settings[setting] &&
       clientAllowed(m.scope, client) &&
+      (!ctx.event || moduleAllows(m.modules, ctx.event.type, ctx.event.payload)) &&
       (!except || m.email.toLowerCase() !== except.toLowerCase()),
   );
   if (!wanting.length) return [];
@@ -544,7 +560,7 @@ function buildMessages(
   p: Record<string, unknown>,
   pushes: OwnerPush[],
 ): QueuedEmail[] {
-  const ctx = contextFor(deps, pushes);
+  const ctx = contextFor(deps, pushes, { type, payload: p });
   const { db } = deps;
 
   if (type === "invoice.paid" || type === "checkout_link.paid" || type === "payments.create") {

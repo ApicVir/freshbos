@@ -20,7 +20,7 @@ import { LOCKED_SKIP_EVENT, lockedSkipsNotification } from "../recurring/locked-
 import { listReadNotificationIds, markNotificationsRead, rateLimit } from "../services/auth-store";
 import { listSentEmails, sendEmail } from "../services/email-service";
 import { getTeamMemberByUserId } from "../services/auth-service";
-import type { ModuleKey } from "../services/auth-service";
+import { moduleForEvent } from "../notifications/event-modules";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
 import { isoDateField, isRecord, sessionOf, stringOrNull } from "./domain-shared";
 import {
@@ -205,48 +205,6 @@ const EVENT_PAGE = 200;
 const MAX_EVENTS_SCANNED = 5000;
 /** How far back the bell looks. FreshBooks: "Notifications older than 5 months are automatically deleted". */
 const NOTIFICATION_MONTHS = 5;
-
-/** The module a caller needs to see an event. Events that map to no module are shown only to members with Settings access. */
-function moduleForEvent(type: string, payload: Record<string, unknown>): ModuleKey | null {
-  if (type.startsWith("invoice.") || type.startsWith("invoices.")) return "invoices";
-  // Recurring templates and the invoices they issue (src/server/recurring).
-  if (type.startsWith("recurring.")) return "invoices";
-  if (type.startsWith("estimate.") || type.startsWith("estimates.")) return "estimates";
-  // Agreements (#361) sit with Estimates (src/shared/api-permissions.ts).
-  if (type.startsWith("agreements.") || type.startsWith("agreement_templates.")) return "estimates";
-  if (type === "checkout_link.paid" || type.startsWith("payments.")) return "payments";
-  if (type.startsWith("banking.")) return "banking";
-  // Comments on a document go to whoever works with that kind of document (#353).
-  if (type === "document.comment_added") {
-    const entity = String(payload.entityType ?? "");
-    if (entity === "invoice") return "invoices";
-    if (entity === "estimate") return "estimates";
-    if (entity === "project") return "projects";
-    return null;
-  }
-  if (type.startsWith("project.")) return "projects";
-  if (
-    type === "clients.card_saved" ||
-    type === "clients.card_removed" ||
-    type === "clients.card_setup_started" ||
-    type === "clients.card_requested" ||
-    type === "client_portal.login" ||
-    type === "clients.merged" ||
-    type === "client_portal.team_invited" ||
-    type === "client_portal.team_removed"
-  )
-    return "clients";
-  if (type.startsWith("team_members.")) return "teamMembers";
-  if (type === "emails.send") {
-    const entity = String(payload.entityType ?? "");
-    if (entity === "invoice") return "invoices";
-    if (entity === "estimate" || entity === "proposal") return "estimates";
-    if (entity === "statement" || entity === "client_statement") return "clients";
-    if (entity === "team_invite" || entity === "auth_password_reset") return "teamMembers";
-    return "settings";
-  }
-  return null;
-}
 
 /** Events that are never notifications: sign-ins happen all day and are not news. */
 const QUIET_EVENTS = new Set(["auth.login", "auth.two_factor.failed"]);
