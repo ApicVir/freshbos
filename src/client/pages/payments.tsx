@@ -24,13 +24,21 @@ import {
   X,
 } from "lucide-react";
 import {
+  apiGet,
   clientNameMap,
   useCreateResource,
   useDeleteResource,
   useResourceList,
   useUpdateResource,
 } from "../lib/api";
-import type { ClientRow, GenericRow, InvoiceRow, PaymentRow, Raw } from "../lib/api";
+import type {
+  ClientRow,
+  DetailResponse,
+  GenericRow,
+  InvoiceRow,
+  PaymentRow,
+  Raw,
+} from "../lib/api";
 import {
   AmountStatusCell,
   DocumentStatusBanner,
@@ -223,6 +231,13 @@ export function PaymentsPage() {
   const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
   // The gateway of the online (Stripe, PayPal) payment being edited: only its notes can change.
   const [editingGateway, setEditingGateway] = useState<string | null>(null);
+  // The payment as the edit form loaded it: its version (sent back as `expectedVersion`, so a
+  // stale save is refused instead of undoing someone else's edit) and the fields shown, so only
+  // what was changed is sent (#360).
+  const [editingLoaded, setEditingLoaded] = useState<{
+    version: string | undefined;
+    fields: Record<string, string | null>;
+  } | null>(null);
   const [payClientSourceId, setPayClientSourceId] = useState("");
   const [payInvoiceSourceId, setPayInvoiceSourceId] = useState("");
   const [payDate, setPayDate] = useState(() => today);
@@ -283,6 +298,7 @@ export function PaymentsPage() {
   // Open inline add payment
   const openInlineAddPayment = () => {
     setEditingPaymentId(null);
+    setEditingLoaded(null);
     setEditingGateway(null);
     // Nothing pre-selected: the user picks the invoice the payment is for.
     setPayInvoiceSourceId("");
@@ -296,18 +312,54 @@ export function PaymentsPage() {
     setInlinePaymentOpen(true);
   };
 
-  // Open inline edit payment
-  const openInlineEditPayment = (p: PaymentRowExtended) => {
+  // Open inline edit payment, from the payment as the server has it now (with its version).
+  const openInlineEditPayment = async (row: PaymentRowExtended) => {
+    let p: PaymentRowExtended = row;
+    let version: string | undefined;
+    try {
+      const detail = await apiGet<DetailResponse<PaymentRowExtended>>(
+        `/api/resources/payments/${encodeURIComponent(row.sourceId)}`,
+      );
+      p = { ...row, ...detail.data };
+      version = detail.version;
+    } catch (err) {
+      toast(`Could not open payment: ${(err as Error).message}`, "error");
+      return;
+    }
+    const fields = {
+      invoiceSourceId: p.invoiceSourceId ?? "",
+      clientSourceId: p.clientSourceId ?? "",
+      date: p.date ?? today,
+      type: p.type ?? "Check",
+      note: getPaymentNote(p),
+      amount: String(p.amount ?? ""),
+      currencyCode: p.currencyCode || baseCurrency,
+    };
     setEditingPaymentId(p.sourceId);
     setEditingGateway(p.fromCredit ? null : p.gateway?.trim() || null);
-    setPayInvoiceSourceId(p.invoiceSourceId ?? "");
-    setPayClientSourceId(p.clientSourceId ?? "");
-    setPayDate(p.date ?? today);
-    setPayMethod(p.type ?? "Check");
-    setPayNotes(getPaymentNote(p));
-    setPayAmount(String(p.amount ?? ""));
-    setPayCurrency(p.currencyCode || baseCurrency);
+    setEditingLoaded({ version, fields });
+    setPayInvoiceSourceId(fields.invoiceSourceId);
+    setPayClientSourceId(fields.clientSourceId);
+    setPayDate(fields.date);
+    setPayMethod(fields.type);
+    setPayNotes(fields.note);
+    setPayAmount(fields.amount);
+    setPayCurrency(fields.currencyCode);
     setInlinePaymentOpen(true);
+  };
+
+  /** Only the fields the edit changed, so a save never writes back values it didn't touch. */
+  const changedFields = (body: Record<string, string | null>) => {
+    const loaded = editingLoaded?.fields ?? {};
+    const same = (key: string, value: string | null) => {
+      const before = loaded[key] ?? null;
+      if (key === "amount")
+        return before !== null && value !== null && toMinor(before) === toMinor(value);
+      if (key === "currencyCode")
+        return (before ?? "").toUpperCase() === (value ?? "").toUpperCase();
+      return (before || null) === (value || null);
+    };
+    return Object.fromEntries(Object.entries(body).filter(([key, value]) => !same(key, value)));
   };
 
   const handleSelectInvoiceForPayment = (invSourceId: string) => {
@@ -325,7 +377,11 @@ export function PaymentsPage() {
     if (editingPaymentId && editingGateway) {
       // An online payment is what the gateway took: only its notes change (refund to give money back).
       try {
-        await updatePayment.mutateAsync({ sourceId: editingPaymentId, body: { note: payNotes } });
+        await updatePayment.mutateAsync({
+          sourceId: editingPaymentId,
+          body: { note: payNotes },
+          expectedVersion: editingLoaded?.version,
+        });
         toast("Payment notes updated", "success");
       } catch (err) {
         toast(`Could not save payment: ${(err as Error).message}`, "error");
@@ -369,18 +425,21 @@ export function PaymentsPage() {
 
     try {
       if (editingPaymentId) {
-        await updatePayment.mutateAsync({
-          sourceId: editingPaymentId,
-          body: {
-            invoiceSourceId: inv.sourceId,
-            clientSourceId: effectiveClientId || null,
-            date: payDate,
-            type: payMethod,
-            note: payNotes,
-            amount,
-            currencyCode: invCurrency,
-          },
+        const changes = changedFields({
+          invoiceSourceId: inv.sourceId,
+          clientSourceId: effectiveClientId || null,
+          date: payDate,
+          type: payMethod,
+          note: payNotes,
+          amount,
+          currencyCode: invCurrency,
         });
+        if (Object.keys(changes).length > 0)
+          await updatePayment.mutateAsync({
+            sourceId: editingPaymentId,
+            body: changes,
+            expectedVersion: editingLoaded?.version,
+          });
         toast("Invoice payment updated", "success");
       } else {
         await createPayment.mutateAsync({
@@ -1108,10 +1167,10 @@ export function PaymentsPage() {
                 params: (prev) => ({ ...prev, invoiceId: p.invoiceSourceId! }),
               });
             } else {
-              openInlineEditPayment(p);
+              void openInlineEditPayment(p);
             }
           }}
-          onEditRow={(p) => openInlineEditPayment(p)}
+          onEditRow={(p) => void openInlineEditPayment(p)}
           // Online (Stripe, PayPal) payments can only be refunded, never deleted (FreshBooks).
           canDeleteRow={(p) => !isOnlinePayment(p)}
           onDeleteRow={
