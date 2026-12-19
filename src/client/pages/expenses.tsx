@@ -4671,17 +4671,18 @@ export function BillsPage() {
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <h4 style={{ margin: 0, fontSize: 15 }}>Record a Bill Payment</h4>
               <div className="field">
-                <label>Payment Amount</label>
+                <label htmlFor="bill-payment-amount">Payment Amount</label>
                 <DecimalInput
+                  id="bill-payment-amount"
                   className="input"
-                  aria-label="Payment Amount"
                   value={payAmount}
                   onValueChange={(_, text) => setPayAmount(text)}
                 />
               </div>
               <div className="field">
-                <label>Payment Date</label>
+                <label htmlFor="bill-payment-date">Payment Date</label>
                 <input
+                  id="bill-payment-date"
                   type="date"
                   className="input"
                   value={payDate}
@@ -4689,8 +4690,9 @@ export function BillsPage() {
                 />
               </div>
               <div className="field">
-                <label>Payment Method</label>
+                <label htmlFor="bill-payment-method">Payment Method</label>
                 <select
+                  id="bill-payment-method"
                   className="select"
                   value={payMethod}
                   onChange={(e) => setPayMethod(e.target.value)}
