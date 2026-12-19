@@ -13,8 +13,10 @@ async function owner(production: boolean, alarms: number[] = []) {
   return t;
 }
 
+/** Tomorrow, as a retry's time: the same for every retry in a test. */
+const later = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
 function scheduleRetry(t: Awaited<ReturnType<typeof owner>>, invoiceSourceId: string) {
-  const later = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
   t.db
     .insert(autobillRetries)
     .values({
@@ -27,7 +29,6 @@ function scheduleRetry(t: Awaited<ReturnType<typeof owner>>, invoiceSourceId: st
       updatedAt: later,
     })
     .run();
-  return later;
 }
 
 const dueAt = (t: Awaited<ReturnType<typeof owner>>, id: string) =>
@@ -37,7 +38,7 @@ describe("run-alarm", () => {
   it("is refused in production, and changes nothing", async () => {
     const alarms: number[] = [];
     const t = await owner(true, alarms);
-    const later = scheduleRetry(t, "inv-1");
+    scheduleRetry(t, "inv-1");
     const before = alarms.length;
     const res = await t.request("POST", "/api/system/run-alarm");
     expect(res.status).toBe(404);
@@ -49,7 +50,7 @@ describe("run-alarm", () => {
   it("in development makes the invoice's scheduled retry due now and runs the alarm", async () => {
     const alarms: number[] = [];
     const t = await owner(false, alarms);
-    const later = scheduleRetry(t, "inv-1");
+    scheduleRetry(t, "inv-1");
     scheduleRetry(t, "inv-2");
     const start = Date.now();
     const res = await t.request("POST", "/api/system/run-alarm?invoiceSourceId=inv-1");
