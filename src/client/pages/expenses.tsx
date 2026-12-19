@@ -73,6 +73,7 @@ import {
 } from "./ops/shared";
 import { SafePdfFrame } from "./ops/FilePreview";
 import { BillDocuments, useBillForm } from "./bill-form";
+import { BillPaymentsToReview } from "./bill-payments-review";
 import { billVendorMatches, expenseVendorMatches, vendorContactName } from "./bill-vendors";
 import { ExpensesSubTabs } from "./recurring-expenses";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
@@ -3849,6 +3850,17 @@ export function BillsPage() {
         ]}
       />
 
+      {/* Stored payments that pay no bill (#257): link each to its bill or keep it as a credit. */}
+      <BillPaymentsToReview
+        payments={billPaymentsQuery.data ?? []}
+        bills={billsQuery.data ?? []}
+        vendorName={(id) => vendorNameById.get(String(id ?? "")) || "No vendor"}
+        billLabel={(b) => {
+          const raw = parseRaw(b);
+          return `${billVendorName(b)} — ${String(raw.bill_number ?? b.title ?? b.sourceId)} (${money(fromMinor(billOutstandingCents(b)), billCurrency(b))} owed)`;
+        }}
+      />
+
       {/* Bills Table */}
       <DataTable<GenericRow>
         title="All Bills"
@@ -4017,7 +4029,12 @@ export function BillsPage() {
                           borderBottom: "1px solid #f1f5f9",
                         }}
                       >
-                        <span>{formatDate(String(parseRaw(p).date ?? p.updatedAt ?? ""))}</span>
+                        <span>
+                          {formatDate(String(parseRaw(p).date ?? p.updatedAt ?? ""))}
+                          {(p as { needsReview?: boolean }).needsReview
+                            ? " · needs review: doesn't pay this bill"
+                            : ""}
+                        </span>
                         <strong>{money(p.amount ?? 0, billCurrency(activeBill))}</strong>
                       </div>
                     ))}

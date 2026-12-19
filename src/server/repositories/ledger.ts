@@ -443,25 +443,32 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   // What a payment pays beyond its bill (#233) is money the supplier owes back: Supplier Credits,
   // an asset, not a smaller Accounts Payable for the suppliers still owed. New payments can't pay
   // more than is owed; this keeps payments stored before that from misstating Accounts Payable.
+  // A stored payment that pays no bill (no bill, an unknown one, or another vendor's, #257) is all
+  // Supplier Credits: the cash left once, and no supplier's debt is lower until it is linked.
   const settlement = billPaymentSettlement(db, base);
   for (const bp of db.select().from(billPayments).all()) {
     if (bp.visibilityState === 1 || !bp.date) continue;
     const entryId = `billpay-${bp.sourceId}`;
     const common = { entryId, date: bp.date.slice(0, 10), currencyCode: cur(bp.currencyCode) };
     const amount = num(bp.amount);
-    const excess = fromMinor(settlement.get(bp.sourceId)?.excessMinor ?? 0);
-    post({
-      ...common,
-      role: "ap",
-      description: "Bill payment",
-      detailType: "bill-payment",
-      debit: addMoney(amount, -excess),
-    });
+    const s = settlement.get(bp.sourceId);
+    const excess = fromMinor(s?.excessMinor ?? 0);
+    const settled = addMoney(amount, -excess);
+    if (settled !== 0 || !s?.problem)
+      post({
+        ...common,
+        role: "ap",
+        description: "Bill payment",
+        detailType: "bill-payment",
+        debit: settled,
+      });
     if (excess !== 0)
       post({
         ...common,
         role: "supplierCredit",
-        description: "Bill payment beyond the bill",
+        description: s?.problem
+          ? "Bill payment that pays no bill (needs review)"
+          : "Bill payment beyond the bill",
         detailType: "bill-payment",
         ...(excess > 0 ? { debit: excess } : { credit: -excess }),
       });
