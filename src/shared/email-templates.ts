@@ -222,13 +222,18 @@ export const EMAIL_TEMPLATE_TYPES: EmailTemplateType[] = [
     id: "card_request",
     label: "Payment details request",
     description:
-      "Sent with Request card details on a client's page or a recurring template with AutoPay.",
+      "Sent with Request card details (or Ask for new card details, when a card is on file) on a client's page or a recurring template with AutoPay. The built-in text asks to update the payment details when the client already has some; your own text is sent as written, so use {{saved_method}} for that case.",
     fields: [
       ...CLIENT_FIELDS,
       {
         name: "sign_in_link",
         description:
           "The one-time link to add a card or bank account (added at the end when you don't use it; never kept in the email log)",
+      },
+      {
+        name: "saved_method",
+        description:
+          "The card or bank account already on file, e.g. Visa ending 4242 (empty on a first request: a line with it is left out)",
       },
       { name: "account_link", description: "The client account sign-in page" },
       SIGNATURE_FIELD,
@@ -339,7 +344,7 @@ export function resolveEmailTemplate(
  * Merge fields whose line is left out when they're empty (no link without APP_URL, no reason when
  * the bank gave none).
  */
-const LINE_FIELDS = new Set(["link", "account_link", "reason"]);
+const LINE_FIELDS = new Set(["link", "account_link", "reason", "saved_method"]);
 
 /**
  * Fills {{merge_fields}} (case-insensitive, spaces allowed inside the braces). A line built around

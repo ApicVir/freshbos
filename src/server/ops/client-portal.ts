@@ -786,6 +786,11 @@ export async function emailClientSignInLink(
     what: string;
     /** Added to /portal, before the link's fragment (`?card=add`). */
     query?: string;
+    /**
+     * Card requests: the card or bank account already on file ("Visa ending 4242"). The built-in
+     * text then asks the client to update it, and custom templates get it as {{saved_method}}.
+     */
+    savedMethod?: string | null;
   },
 ): Promise<{ email: string; sentAt: string }> {
   const email = normalizeEmail(client.email);
@@ -819,6 +824,7 @@ export async function emailClientSignInLink(
     language: clientDocumentLocale(ctx.db, client.sourceId).language,
     kind: opts.templateId,
     hasName: Boolean(firstName),
+    hasSavedMethod: Boolean(opts.savedMethod),
   });
   const vars = (link: string): Record<string, string> => ({
     client_first_name: firstName || clientName,
@@ -827,6 +833,7 @@ export async function emailClientSignInLink(
     business_name: businessName,
     account_link: `${base}/portal`,
     sign_in_link: link,
+    saved_method: opts.savedMethod ?? "",
     signature: template.effectiveSignature || (custom ? "" : businessName),
   });
   const compose = (link: string) => {
