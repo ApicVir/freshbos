@@ -122,7 +122,8 @@ How the suite is laid out:
   honours, so that build runs with `ENVIRONMENT=development`) and test keys. Its hosted Checkout page
   pays and sends the signed webhook; `GET /__mock/state` shows what it holds. `stripe.spec.ts` covers
   paying online and refunding through Stripe, `stripe-autopay.spec.ts` AutoPay, saved cards, Charge
-  Card, dashboard refunds and a missed webhook (helpers in `e2e/stripe-helpers.ts`). With `E2E_BASE_URL`, set `E2E_MOCK_STRIPE_URL` to the
+  Card, dashboard refunds and a missed webhook, `stripe-retry.spec.ts` Retry payment after a decline
+  and Charge Card's card field (a stand-in for Stripe.js; helpers in `e2e/stripe-helpers.ts`). With `E2E_BASE_URL`, set `E2E_MOCK_STRIPE_URL` to the
   mock your server uses, or those specs are skipped.
 - On failure, the HTML report (`playwright-report/`) and the traces and screenshots
   (`test-results/`) say what happened: `pnpm exec playwright show-report` opens them. CI uploads
