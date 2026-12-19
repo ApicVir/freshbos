@@ -2036,9 +2036,10 @@ export function ClientDetailPage() {
       ) : (
         /* 2-Column Overview Header */
         <div
+          className="client-overview-grid"
           style={{
             display: "grid",
-            gridTemplateColumns: "330px minmax(0, 1fr)",
+            gridTemplateColumns: "minmax(0, 330px) minmax(0, 1fr)",
             gap: 24,
             alignItems: "start",
             marginBottom: 28,

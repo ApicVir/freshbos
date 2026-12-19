@@ -2454,6 +2454,9 @@ export function PaperDocumentEditor({
                         boxSizing: "border-box",
                       }}
                     >
+                      <span className="ui-paper-line-phone-label" aria-hidden="true">
+                        Rate
+                      </span>
                       <DecimalInput
                         allowNegative
                         maxDecimals={UNIT_COST_DECIMALS}
@@ -2479,6 +2482,9 @@ export function PaperDocumentEditor({
                         boxSizing: "border-box",
                       }}
                     >
+                      <span className="ui-paper-line-phone-label" aria-hidden="true">
+                        Qty
+                      </span>
                       <DecimalInput
                         maxDecimals={QTY_DECIMALS}
                         aria-label="Qty"
