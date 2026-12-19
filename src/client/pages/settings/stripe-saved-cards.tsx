@@ -11,6 +11,7 @@
 import { useRef, useState } from "react";
 import { apiSend, errorMessage } from "../../lib/api";
 import { MOVING_CARDS_GUIDE_URL } from "../../lib/docs-links";
+import { ClientPicker } from "../../components/client-picker";
 import { useToast } from "../../components/toast";
 
 type LinkClient = { sourceId: string; name: string; currency: string | null };
@@ -47,7 +48,7 @@ const APPLY_BATCH = 25;
 const STATUS_TEXT: Record<LinkRow["status"], string> = {
   ready: "Ready to link",
   ambiguous: "Several clients have this email: choose one",
-  no_client: "No client with this email",
+  no_client: "No client with this email: choose one",
   no_method: "No card or bank account saved",
   expired: "Card expired",
   linked: "Already linked",
@@ -71,8 +72,12 @@ function initialChoices(rows: LinkRow[]) {
   return { picked, checked };
 }
 
+/**
+ * A row that can be ticked: it has a card, and a matched client or (no match) one the owner can pick
+ * by hand (#657).
+ */
 export function linkable(r: LinkRow): boolean {
-  return Boolean(r.method) && r.candidates.length > 0 && r.status !== "linked_elsewhere";
+  return Boolean(r.method) && r.status !== "linked_elsewhere" && r.status !== "linked";
 }
 
 export function StripeSavedCardsLink() {
@@ -305,6 +310,22 @@ export function StripeSavedCardsLink() {
                             {r.matchedBy === "metadata" ? "by client id" : "by email"}
                           </div>
                         </>
+                      ) : r.method ? (
+                        <ClientPicker
+                          value={client ?? ""}
+                          ariaLabel={`Client for ${r.email || r.name || r.customerId}`}
+                          placeholder="Choose a client…"
+                          disabled={applying}
+                          onChange={(v) => {
+                            setPicked((prev) => {
+                              const next = new Map(prev);
+                              if (v) next.set(r.customerId, v);
+                              else next.delete(r.customerId);
+                              return next;
+                            });
+                            toggle(r.customerId, Boolean(v));
+                          }}
+                        />
                       ) : (
                         "—"
                       )}
