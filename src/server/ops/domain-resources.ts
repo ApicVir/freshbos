@@ -3,6 +3,7 @@
  * Typed resources go through the repository (validation, totals, audit logs); bank connections and
  * transactions have small dedicated writers; anything else is a generic `business_resources` row.
  */
+import { scopeClientBalances } from "./client-balance-visibility";
 import { copyProjectTeam, takeDuplicateOf } from "./project-duplicate";
 import { invalidDateMessage, isRealIsoDay } from "../../shared/iso-date";
 import { storedMoney } from "../../shared/money";
@@ -200,10 +201,15 @@ export const list = defineOp({
         { ...filters, limit, offset },
         seesEveryRecord(ctx, name) ? undefined : listPageScope(ctx, name),
       );
-      if (page) return { data: page };
+      if (page) return { data: scopeClientBalances(ctx, name, page) };
     }
     // Otherwise scope before paging, so a page holds only rows the member may see.
-    const all = () => filterVisible(ctx, name, listResources(ctx.db, name, q, filters));
+    const all = () =>
+      scopeClientBalances(
+        ctx,
+        name,
+        filterVisible(ctx, name, listResources(ctx.db, name, q, filters)),
+      );
     if (limit === undefined && !offset) return { data: all() };
     const rows = pagedList(ctx, JSON.stringify([name, q ?? "", filters]), all);
     if (!Array.isArray(rows)) return { data: rows };
@@ -278,12 +284,15 @@ export const get = defineOp({
     const data = getResource(db, name, sourceId);
     if (!data) throw new OpError(404, "Not found");
     assertVisible(ctx, name, data);
+    // Members without Invoices don't see a client's balances (#681).
+    const shown = scopeClientBalances(ctx, name, data);
+    const raw =
+      (shown as Record<string, unknown>).rawJson ??
+      getRawSourceRecord(db, name, sourceId)?.rawJson ??
+      null;
     return {
-      data,
-      raw:
-        (data as Record<string, unknown>).rawJson ??
-        getRawSourceRecord(db, name, sourceId)?.rawJson ??
-        null,
+      data: shown,
+      raw: scopeClientBalances(ctx, name, { rawJson: raw }).rawJson,
       // Sent back as `expectedVersion` by edit forms (src/shared/record-version.ts).
       version: recordVersion(data),
     };

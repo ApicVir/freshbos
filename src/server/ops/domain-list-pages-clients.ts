@@ -25,6 +25,7 @@ import {
 } from "../../shared/client-list";
 import type { ClientListRow, SentEmailListRow } from "../../shared/client-list";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
+import { seesClientBalances, withoutClientBalances } from "./client-balance-visibility";
 import { filterVisible } from "./record-scope";
 import { defineOp } from "./types";
 import type { OpContext } from "./types";
@@ -88,45 +89,51 @@ function clientListRows(ctx: OpContext, base: string, today: string) {
   );
   // Every invoice but deleted ones (archived unpaid invoices are still owed), and the credit notes
   // still in use, as the few columns the balances read.
-  const owedInvoices = filterVisible(
-    ctx,
-    "invoices",
-    db
-      .select({
-        sourceId: invoices.sourceId,
-        clientSourceId: invoices.clientSourceId,
-        status: invoices.status,
-        v3Status: invoices.v3Status,
-        displayStatus: invoices.displayStatus,
-        paymentStatus: invoices.paymentStatus,
-        amount: invoices.amount,
-        outstanding: invoices.outstanding,
-        currencyCode: invoices.currencyCode,
-        dueDate: invoices.dueDate,
-        createDate: invoices.createDate,
-        visibilityState: invoices.visibilityState,
-      })
-      .from(invoices)
-      .where(sql`coalesce(${invoices.visibilityState}, 0) <> 1`)
-      .all(),
-  );
-  const credits = filterVisible(
-    ctx,
-    "creditNotes",
-    db
-      .select({
-        sourceId: creditNotes.sourceId,
-        clientSourceId: creditNotes.clientSourceId,
-        status: creditNotes.status,
-        amount: creditNotes.amount,
-        remainingAmount: creditNotes.remainingAmount,
-        currencyCode: creditNotes.currencyCode,
-        visibilityState: creditNotes.visibilityState,
-      })
-      .from(creditNotes)
-      .where(sql`coalesce(${creditNotes.visibilityState}, 0) = 0`)
-      .all(),
-  );
+  // Members without Invoices see no balances (#681): none of the invoices or credits are read.
+  const showBalances = seesClientBalances(ctx);
+  const owedInvoices = !showBalances
+    ? []
+    : filterVisible(
+        ctx,
+        "invoices",
+        db
+          .select({
+            sourceId: invoices.sourceId,
+            clientSourceId: invoices.clientSourceId,
+            status: invoices.status,
+            v3Status: invoices.v3Status,
+            displayStatus: invoices.displayStatus,
+            paymentStatus: invoices.paymentStatus,
+            amount: invoices.amount,
+            outstanding: invoices.outstanding,
+            currencyCode: invoices.currencyCode,
+            dueDate: invoices.dueDate,
+            createDate: invoices.createDate,
+            visibilityState: invoices.visibilityState,
+          })
+          .from(invoices)
+          .where(sql`coalesce(${invoices.visibilityState}, 0) <> 1`)
+          .all(),
+      );
+  const credits = !showBalances
+    ? []
+    : filterVisible(
+        ctx,
+        "creditNotes",
+        db
+          .select({
+            sourceId: creditNotes.sourceId,
+            clientSourceId: creditNotes.clientSourceId,
+            status: creditNotes.status,
+            amount: creditNotes.amount,
+            remainingAmount: creditNotes.remainingAmount,
+            currencyCode: creditNotes.currencyCode,
+            visibilityState: creditNotes.visibilityState,
+          })
+          .from(creditNotes)
+          .where(sql`coalesce(${creditNotes.visibilityState}, 0) = 0`)
+          .all(),
+      );
   const balances = computeClientBalances(
     owedInvoices,
     credits,
@@ -181,7 +188,10 @@ function wholeClients(ctx: OpContext, listed: ClientListRow[]) {
   }
   return listed.flatMap((r) => {
     const row = full.get(r.sourceId);
-    return row ? [{ ...row, contacts: contacts.get(r.sourceId) ?? [], balances: r.balances }] : [];
+    if (!row) return [];
+    if (!seesClientBalances(ctx))
+      return [{ ...withoutClientBalances(row), contacts: contacts.get(r.sourceId) ?? [] }];
+    return [{ ...row, contacts: contacts.get(r.sourceId) ?? [], balances: r.balances }];
   });
 }
 
@@ -306,7 +316,11 @@ export const clientsPage = defineOp({
     if (input.all) {
       return {
         data: {
-          rows: input.full ? wholeClients(ctx, matching) : matching,
+          rows: input.full
+            ? wholeClients(ctx, matching)
+            : seesClientBalances(ctx)
+              ? matching
+              : matching.map(({ balances: _balances, ...r }) => r),
           total: matching.length,
           invoiceCounts: counts(matching),
         },
@@ -333,12 +347,15 @@ export const clientsPage = defineOp({
         rows: wholeClients(ctx, page),
         total: matching.length,
         invoiceCounts: counts(page),
-        kpis: {
-          currency: kpiCurrency,
-          overdue: thousandthsToAmount(kpis.overdue),
-          outstanding: thousandthsToAmount(kpis.outstanding),
-          draft: thousandthsToAmount(kpis.draft),
-        },
+        // Members without Invoices get no cards (#681).
+        kpis: seesClientBalances(ctx)
+          ? {
+              currency: kpiCurrency,
+              overdue: thousandthsToAmount(kpis.overdue),
+              outstanding: thousandthsToAmount(kpis.outstanding),
+              draft: thousandthsToAmount(kpis.draft),
+            }
+          : null,
         balanceCurrencies: Array.from(balanceCurrencies).sort(),
         clientCurrencies: Array.from(new Set(list.map((c) => c.currency))).sort(),
         recent: wholeClients(ctx, recent),
