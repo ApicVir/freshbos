@@ -31,6 +31,7 @@ import {
   savedCardDto,
   storeSavedCard,
 } from "../payments/saved-cards";
+import type { SavedCardRow } from "../payments/saved-cards";
 import {
   FIRST_CHECK_MS,
   isCheckoutRecorded,
@@ -334,6 +335,8 @@ export function recordPortalInvoicesPayment(
     currency: string;
     amountMinor: number;
     savedCard: SavedCardDetails | null;
+    /** Told about the saved method the new card replaced, to detach it in Stripe afterwards. */
+    onReplaced?: (clientSourceId: string, card: SavedCardRow) => void;
   },
 ) {
   const { db, services } = ctx;
@@ -417,10 +420,12 @@ export function recordPortalInvoicesPayment(
     });
   });
   if (args.savedCard && clientSourceId) {
-    storeSavedCard(db, clientSourceId, args.savedCard);
+    const previous = storeSavedCard(db, clientSourceId, args.savedCard);
+    if (previous) args.onReplaced?.(clientSourceId, previous);
     services.recordEvent("clients.card_saved", "stripe-webhook", {
       clientSourceId,
       card: cardLabel(args.savedCard),
+      ...(previous ? { replaced: cardLabel(previous) } : {}),
     });
   }
   return { ok: true as const, invoices: rows.length };

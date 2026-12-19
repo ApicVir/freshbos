@@ -59,6 +59,7 @@ import {
 import { storedDocumentTotals } from "./documents/totals";
 import {
   documentAuditEvents,
+  historyDate,
   recordChangeEvents,
   sortHistory,
   useCurrentUserName,
@@ -69,6 +70,7 @@ import {
   isProposalDocument,
   proposalSections as readProposalSections,
 } from "./documents/portal-data";
+import { useBusinessProfile } from "../lib/business";
 import { defaultCurrency, formatDate, money } from "../lib/format";
 
 const ESTIMATE_STATUSES = ["Accepted", "Draft", "Invoiced", "Sent", "Viewed", "Declined"];
@@ -757,6 +759,7 @@ export function EstimateDetailPage() {
   const [historyOpen, setHistoryOpen] = useState(true);
   const [commentText, setCommentText] = useState("");
   const currentUserName = useCurrentUserName();
+  const { timezone } = useBusinessProfile();
 
   const taxNumbers = useDocumentTaxNumbers();
   if (isLoading) return <Loading />;
@@ -913,32 +916,35 @@ export function EstimateDetailPage() {
     }, "Couldn't duplicate the estimate");
 
   // History: only real events for this estimate (creation, acceptance, its own audit logs).
-  const historyItems = sortHistory([
-    ...(est.createDate
-      ? [
-          {
-            sortKey: est.createDate,
-            date: formatDate(est.createDate),
-            actor: "",
-            text: `${isProposal ? "Proposal" : "Estimate"} ${est.estimateNumber ?? est.sourceId} created for ${moneyCode(totalAmount, currency)}`,
-          },
-        ]
-      : []),
-    ...(acceptance && acceptance.at
-      ? [
-          {
-            sortKey: acceptance.at,
-            date: formatDate(acceptance.at),
-            actor: acceptance.name,
-            text: acceptance.onBehalf
-              ? `Marked as accepted on behalf of the client`
-              : `${isProposal ? "Proposal" : "Estimate"} accepted and signed`,
-          },
-        ]
-      : []),
-    ...recordChangeEvents(recordChanges),
-    ...documentAuditEvents(auditLogs.data, "estimate", est.sourceId),
-  ]);
+  const historyItems = sortHistory(
+    [
+      ...(est.createDate
+        ? [
+            {
+              sortKey: est.createDate,
+              date: formatDate(est.createDate),
+              actor: "",
+              text: `${isProposal ? "Proposal" : "Estimate"} ${est.estimateNumber ?? est.sourceId} created for ${moneyCode(totalAmount, currency)}`,
+            },
+          ]
+        : []),
+      ...(acceptance && acceptance.at
+        ? [
+            {
+              sortKey: acceptance.at,
+              date: historyDate(acceptance.at, timezone),
+              actor: acceptance.name,
+              text: acceptance.onBehalf
+                ? `Marked as accepted on behalf of the client`
+                : `${isProposal ? "Proposal" : "Estimate"} accepted and signed`,
+            },
+          ]
+        : []),
+      ...recordChangeEvents(recordChanges),
+      ...documentAuditEvents(auditLogs.data, "estimate", est.sourceId, timezone),
+    ],
+    timezone,
+  );
 
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();

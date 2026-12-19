@@ -129,6 +129,7 @@ import { frequencyLabel } from "./recurring-schedule";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
 import {
   documentAuditEvents,
+  historyDate,
   emailHistoryText,
   recordChangeEvents,
   sortHistory,
@@ -1845,6 +1846,7 @@ export function InvoiceDetailPage() {
   const createAuditLog = useCreateResource<GenericRow>("auditLogs");
   const currentUserName = useCurrentUserName();
   const today = useToday();
+  const { timezone } = useBusinessProfile();
   const lifecycle = useDocumentLifecycle("invoices");
   const run = useRunAction();
   const updateInvoice = useUpdateResource("invoices");
@@ -2146,67 +2148,72 @@ export function InvoiceDetailPage() {
   };
 
   // History: only real events for this invoice (creation, recorded payments, its own audit logs).
-  const historyItems = sortHistory([
-    ...(inv.createDate
-      ? [
-          {
-            sortKey: inv.createDate,
-            date: formatDate(inv.createDate),
-            actor: "",
-            text: `Invoice ${inv.invoiceNumber ?? inv.sourceId} created for ${moneyCode(totalAmount, currency)}`,
-          },
-        ]
-      : []),
-    // Each payment at what was charged, and each refund of it as its own entry.
-    ...invPayments.flatMap((p) =>
-      paymentHistoryEntries(p as PaymentForHistory).map((h) => ({
-        sortKey: h.at ?? h.date,
-        date: formatDate(h.date),
-        actor: "",
-        text:
-          h.kind === "payment"
-            ? `Payment of ${moneyCode(h.amount, p.currencyCode ?? currency)} recorded (${h.detail ?? "Payment"})`
-            : `Refund of ${moneyCode(h.amount, p.currencyCode ?? currency)}${h.detail ? ` (${h.detail})` : ""}`,
-      })),
-    ),
-    ...recordChangeEvents(recordChanges),
-    ...documentAuditEvents(auditLogs.data, "invoice", inv.sourceId),
-    // Emails sent for this invoice (Send by Email), and a manual "Mark as Sent".
-    ...(sentEmails.data ?? [])
-      .map((e) => e as unknown as Raw)
-      .filter((e) => e.entityType === "invoice" && String(e.entitySourceId ?? "") === inv.sourceId)
-      .map((e) => ({
-        sortKey: String(e.sentAt ?? ""),
-        date: formatDate(String(e.sentAt ?? "").slice(0, 10)),
-        actor: "",
-        text: emailHistoryText({
-          type: (e.rawJson as Raw | undefined)?.type,
-          status: e.status,
-          toEmail: e.toEmail,
-        }),
-      })),
-    // A late fee added by the reminders scheduler (src/server/reminders).
-    ...(raw.late_fee_applied && typeof raw.late_fee_applied === "object"
-      ? [
-          {
-            sortKey: String((raw.late_fee_applied as Raw).at ?? ""),
-            date: formatDate(String((raw.late_fee_applied as Raw).date ?? "")),
-            actor: "",
-            text: `Late fee of ${moneyCode(Number((raw.late_fee_applied as Raw).amount ?? 0), currency)} added`,
-          },
-        ]
-      : []),
-    ...(raw.marked_sent_at
-      ? [
-          {
-            sortKey: String(raw.marked_sent_at),
-            date: formatDate(String(raw.marked_sent_at).slice(0, 10)),
-            actor: "",
-            text: "Marked as sent",
-          },
-        ]
-      : []),
-  ]);
+  const historyItems = sortHistory(
+    [
+      ...(inv.createDate
+        ? [
+            {
+              sortKey: inv.createDate,
+              date: formatDate(inv.createDate),
+              actor: "",
+              text: `Invoice ${inv.invoiceNumber ?? inv.sourceId} created for ${moneyCode(totalAmount, currency)}`,
+            },
+          ]
+        : []),
+      // Each payment at what was charged, and each refund of it as its own entry.
+      ...invPayments.flatMap((p) =>
+        paymentHistoryEntries(p as PaymentForHistory, timezone).map((h) => ({
+          sortKey: h.at ?? h.date,
+          date: formatDate(h.date),
+          actor: "",
+          text:
+            h.kind === "payment"
+              ? `Payment of ${moneyCode(h.amount, p.currencyCode ?? currency)} recorded (${h.detail ?? "Payment"})`
+              : `Refund of ${moneyCode(h.amount, p.currencyCode ?? currency)}${h.detail ? ` (${h.detail})` : ""}`,
+        })),
+      ),
+      ...recordChangeEvents(recordChanges),
+      ...documentAuditEvents(auditLogs.data, "invoice", inv.sourceId, timezone),
+      // Emails sent for this invoice (Send by Email), and a manual "Mark as Sent".
+      ...(sentEmails.data ?? [])
+        .map((e) => e as unknown as Raw)
+        .filter(
+          (e) => e.entityType === "invoice" && String(e.entitySourceId ?? "") === inv.sourceId,
+        )
+        .map((e) => ({
+          sortKey: String(e.sentAt ?? ""),
+          date: historyDate(String(e.sentAt ?? ""), timezone),
+          actor: "",
+          text: emailHistoryText({
+            type: (e.rawJson as Raw | undefined)?.type,
+            status: e.status,
+            toEmail: e.toEmail,
+          }),
+        })),
+      // A late fee added by the reminders scheduler (src/server/reminders).
+      ...(raw.late_fee_applied && typeof raw.late_fee_applied === "object"
+        ? [
+            {
+              sortKey: String((raw.late_fee_applied as Raw).at ?? ""),
+              date: formatDate(String((raw.late_fee_applied as Raw).date ?? "")),
+              actor: "",
+              text: `Late fee of ${moneyCode(Number((raw.late_fee_applied as Raw).amount ?? 0), currency)} added`,
+            },
+          ]
+        : []),
+      ...(raw.marked_sent_at
+        ? [
+            {
+              sortKey: String(raw.marked_sent_at),
+              date: historyDate(String(raw.marked_sent_at), timezone),
+              actor: "",
+              text: "Marked as sent",
+            },
+          ]
+        : []),
+    ],
+    timezone,
+  );
 
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();

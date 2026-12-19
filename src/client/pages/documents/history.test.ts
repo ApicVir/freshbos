@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { emailHistoryText, historySortKey, sortHistory } from "./history";
+import { emailHistoryText, historyDate, historySortKey, sortHistory } from "./history";
 
 const ev = (sortKey: string, text: string) => ({ sortKey, date: "", actor: "", text });
 
@@ -50,6 +50,34 @@ describe("invoice History", () => {
       "Payment receipt sent by email",
       "Refund",
       "Refund notice sent by email",
+    ]);
+  });
+
+  it("dates and orders entries in the business's time zone", () => {
+    const tz = "America/Toronto";
+    // Late on Dec 18 in Toronto (03:3x on Dec 19 in UTC): every entry is on Dec 18.
+    expect(historyDate("2026-12-19T03:31:00.000Z", tz)).toBe(historyDate("2026-12-18"));
+    expect(historyDate("2026-12-19 03:31:00", tz)).toBe(historyDate("2026-12-18"));
+    expect(historyDate("2026-12-19T03:31:00.000Z")).toBe(historyDate("2026-12-19"));
+    expect(historySortKey("2026-12-19T03:31:00.000Z", tz)).toBe("2026-12-18T22:31:00");
+
+    const sorted = sortHistory(
+      [
+        ev("2026-12-19T03:36:00.000Z", "Payment receipt sent by email"),
+        ev("2026-12-18", "Invoice created"),
+        ev("2026-12-19T03:31:00.000Z", "Marked as sent"),
+        ev("2026-12-19T03:34:00.000Z", "Payment recorded"),
+        // Recorded later, but its date is the next day: last.
+        ev("2026-12-19", "Payment dated the next day"),
+      ],
+      tz,
+    );
+    expect(sorted.map((e) => e.text)).toEqual([
+      "Invoice created",
+      "Marked as sent",
+      "Payment recorded",
+      "Payment receipt sent by email",
+      "Payment dated the next day",
     ]);
   });
 });

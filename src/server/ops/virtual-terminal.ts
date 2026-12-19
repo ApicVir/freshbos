@@ -374,8 +374,8 @@ async function chargeSavedMethod(
       try {
         const intent = await getStripePaymentIntentFull(stripe, result.paymentIntentId);
         if (intent)
-          recorded = recordVirtualTerminalPayment(
-            { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent },
+          recorded = await recordVirtualTerminalPayment(
+            { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent, stripe },
             intent,
             null,
             "domain-api",
@@ -445,8 +445,8 @@ export const confirm = defineOp({
       meta.invoice_source_id !== sourceId
     )
       throw new OpError(404, "Payment not found");
-    const recorded = recordVirtualTerminalPayment(
-      { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent },
+    const recorded = await recordVirtualTerminalPayment(
+      { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent, stripe },
       intent,
       savedMethodFromPaymentIntent(intent),
       "domain-api",

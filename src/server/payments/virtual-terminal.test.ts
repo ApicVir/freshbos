@@ -85,6 +85,8 @@ function fakeStripe(
         }
         return Response.json({ ...intents.get(id), client_secret: `${id}_secret_x` });
       }
+      const detach = /^\/v1\/payment_methods\/([^/]+)\/detach$/.exec(u.pathname);
+      if (method === "POST" && detach) return Response.json({ id: detach[1], customer: null });
       const get = /^\/v1\/payment_intents\/([^/]+)$/.exec(u.pathname);
       if (method === "GET" && get) {
         const pi = intents.get(get[1]);
@@ -289,6 +291,50 @@ describe("Charge card (virtual terminal)", () => {
       methodType: "card",
       last4: "4444",
     });
+  });
+
+  it("replaces the client's saved card and detaches the old one in Stripe, like the client's own update", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    storeSavedCard(s.t.db, s.client.sourceId, {
+      customerId: "cus_saved",
+      paymentMethodId: "pm_old",
+      methodType: "card",
+      brand: "visa",
+      last4: "0341",
+      expMonth: 12,
+      expYear: 2099,
+    });
+    const started = await s.t.request("POST", s.path, {
+      saveCard: true,
+      requestId: "req-replace",
+    });
+    expect(started.status, JSON.stringify(started.json)).toBe(200);
+    stripe.confirmInBrowser(started.json.data.paymentIntentId);
+    const confirmed = await s.t.request("POST", `${s.path}/confirm`, {
+      paymentIntentId: started.json.data.paymentIntentId,
+    });
+    expect(confirmed.json).toMatchObject({ recorded: true });
+    expect(getSavedCard(s.t.db, s.client.sourceId)).toMatchObject({
+      paymentMethodId: "pm_vt",
+      last4: "4444",
+    });
+    // The old card no longer sits on the Stripe customer.
+    expect(stripe.posts("/v1/payment_methods/pm_old/detach")).toHaveLength(1);
+    const saved = s.t.db
+      .select()
+      .from(schema.appEvents)
+      .all()
+      .filter((e) => e.type === "clients.card_saved");
+    expect(saved.at(-1)?.payloadJson).toMatchObject({ replaced: "Visa ending 0341" });
+
+    // The webhook for the same payment detaches nothing more.
+    await s.webhook({
+      id: "evt_vt_replace",
+      type: "payment_intent.succeeded",
+      data: { object: { ...stripe.intents.get(started.json.data.paymentIntentId) } },
+    });
+    expect(stripe.calls.filter((c) => c.path.endsWith("/detach"))).toHaveLength(1);
   });
 
   it("refuses more than is due, and needs the publishable key", async () => {

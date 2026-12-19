@@ -2,7 +2,7 @@
 // their invoices, estimates, payments and credits. Public page: it only calls /api/portal/*, which
 // authenticates the client with its own cookie (never a team member session). Each document opens
 // on its existing share page, where it can be paid or accepted.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { todayISO } from "../../shared/business";
 import { documentTranslator, normalizeDocumentLanguage } from "../../shared/document-i18n";
@@ -937,24 +937,29 @@ function SavedCardSection({
   business: string;
 }) {
   const [card, setCard] = useState<SavedCardPayload | null>(null);
-  const [state, setState] = useState<"idle" | "removing" | "removed" | "opening">("idle");
+  const [state, setState] = useState<"idle" | "removing" | "opening">("idle");
+  // Set the moment a click starts, so a second click in the same tick (before React re-renders the
+  // disabled button) does nothing.
+  const busy = useRef(false);
+  const [removed, setRemoved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [param] = useState(() => readCardParam());
   const [setupStatus, setSetupStatus] = useState<CardSetupStatus["status"] | null>(null);
 
+  const load = () =>
+    publicGet<SavedCardPayload>("/api/portal/saved-card")
+      .then((res) => {
+        setCard(res);
+        // Opened from "Request card details": bring the section into view once it's shown.
+        if (param === "add")
+          requestAnimationFrame(() =>
+            document.getElementById("portal-payment-method")?.scrollIntoView({ block: "center" }),
+          );
+      })
+      .catch(() => setCard(null));
+
   useEffect(() => {
     if (param) window.history.replaceState(null, "", "/portal");
-    const load = () =>
-      publicGet<SavedCardPayload>("/api/portal/saved-card")
-        .then((res) => {
-          setCard(res);
-          // Opened from "Request card details": bring the section into view once it's shown.
-          if (param === "add")
-            requestAnimationFrame(() =>
-              document.getElementById("portal-payment-method")?.scrollIntoView({ block: "center" }),
-            );
-        })
-        .catch(() => setCard(null));
     if (param === "saved") {
       // Back from Stripe: recorded now if its webhook hasn't arrived yet.
       publicGet<CardSetupStatus>("/api/portal/card-setup")
@@ -966,20 +971,24 @@ function SavedCardSection({
     }
   }, []);
 
-  if (state === "removed") {
-    return (
+  if (!card || (!card.data && !card.canAdd)) {
+    return removed ? (
       <div className="card pad" role="status" style={{ marginTop: 16 }}>
         {t("cardRemoved")}
       </div>
-    );
+    ) : null;
   }
-  if (!card || (!card.data && !card.canAdd)) return null;
 
   const addOrUpdate = async () => {
+    if (busy.current) return;
+    busy.current = true;
     setError(null);
     setState("opening");
     try {
-      const res = await publicPost<{ url?: string }>("/api/portal/card-setup", {});
+      // One id per click: if the request is retried, Stripe hands back the same page.
+      const res = await publicPost<{ url?: string }>("/api/portal/card-setup", {
+        requestId: crypto.randomUUID(),
+      });
       if (res.ok && res.data.url) {
         window.location.assign(res.data.url);
         return;
@@ -987,12 +996,15 @@ function SavedCardSection({
     } catch {
       // shown below
     }
+    busy.current = false;
     setError(t("addPaymentMethodError"));
     setState("idle");
   };
 
   const remove = async () => {
+    if (busy.current) return;
     if (!window.confirm(t("removeCardConfirm"))) return;
+    busy.current = true;
     setError(null);
     setState("removing");
     try {
@@ -1001,14 +1013,19 @@ function SavedCardSection({
         headers: { Accept: "application/json" },
       });
       if (res.ok) {
-        setState("removed");
+        // Show "Add a payment method" again straight away, under the notice.
+        setRemoved(true);
+        setSetupStatus(null);
+        await load();
         return;
       }
+      setError(t("removeCardError"));
     } catch {
-      // shown below
+      setError(t("removeCardError"));
+    } finally {
+      busy.current = false;
+      setState("idle");
     }
-    setError(t("removeCardError"));
-    setState("idle");
   };
 
   let name = "";
@@ -1035,13 +1052,15 @@ function SavedCardSection({
   }
   const verifying = setupStatus === "verifying" || (setupStatus !== "saved" && card.verifying);
   const notice =
-    setupStatus === "saved"
-      ? t("paymentMethodSaved")
-      : verifying
-        ? t("paymentMethodVerifying")
-        : param === "add" && card.canAdd
-          ? t("paymentMethodRequested", { business })
-          : null;
+    removed && !card.data
+      ? t("cardRemoved")
+      : setupStatus === "saved"
+        ? t("paymentMethodSaved")
+        : verifying
+          ? t("paymentMethodVerifying")
+          : param === "add" && card.canAdd
+            ? t("paymentMethodRequested", { business })
+            : null;
 
   return (
     <div

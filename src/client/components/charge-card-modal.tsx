@@ -201,12 +201,18 @@ export function ChargeCardModal({
   const q = useQuery({
     queryKey: ["charge-card", invoiceSourceId],
     queryFn: () => apiGet<{ data: ChargeInfo }>(path),
+    // Each opening starts from the invoice's current state (saved card, a failure that cleared),
+    // not what the modal showed last time.
+    refetchOnMount: "always",
   });
   const info = q.data?.data;
   const [amount, setAmount] = useState("");
   const [saveCard, setSaveCard] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Set the moment Charge is clicked: a second click in the same tick, before React re-renders the
+  // disabled button, would otherwise send another charge request.
+  const charging = useRef(false);
   const [ready, setReady] = useState(false);
   const [picked, setPicked] = useState<"saved" | "new" | null>(null);
   const [needsClient, setNeedsClient] = useState<string | null>(null);
@@ -319,7 +325,23 @@ export function ChargeCardModal({
   };
 
   const charge = async () => {
-    if (choice === "saved") return chargeSaved();
+    if (charging.current) return;
+    charging.current = true;
+    try {
+      await (choice === "saved" ? chargeSaved() : chargeNewCard());
+    } finally {
+      charging.current = false;
+    }
+  };
+
+  /** Switching between the saved method and a new card starts over: an old decline no longer applies. */
+  const pick = (next: "saved" | "new") => {
+    setPicked(next);
+    setError(null);
+    setNeedsClient(null);
+  };
+
+  const chargeNewCard = async () => {
     const s = stripeRef.current;
     if (!s || !info) return;
     const outstanding = Number(info.outstanding);
@@ -434,7 +456,7 @@ export function ChargeCardModal({
                   name="charge-method"
                   checked={choice === "saved"}
                   disabled={saved.expired}
-                  onChange={() => setPicked("saved")}
+                  onChange={() => pick("saved")}
                 />
                 <span>
                   Charge the {saved.kind === "bank" ? "bank account" : "card"} on file:{" "}
@@ -447,7 +469,7 @@ export function ChargeCardModal({
                   name="charge-method"
                   checked={choice === "new"}
                   disabled={!canEnterCard}
-                  onChange={() => setPicked("new")}
+                  onChange={() => pick("new")}
                 />
                 <span>
                   Use a different card
