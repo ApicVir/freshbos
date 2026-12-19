@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpDown,
+  BarChart3,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -17,6 +18,7 @@ import {
   Link2,
   Plus,
   Printer,
+  Settings,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -184,6 +186,21 @@ function getPaymentGatewayInfo(p: PaymentRowExtended): {
   };
 }
 
+/**
+ * Online or entered by hand, for the bar at the start of each payment row. FreshBooks colours
+ * online payments blue and manual ones green; credit applied to an invoice counts as manual.
+ */
+export function paymentOrigin(p: PaymentRowExtended): {
+  kind: "online" | "manual";
+  color: string;
+  label: string;
+} {
+  const online = !p.fromCredit && !p.creditNoteSourceId && getPaymentGatewayInfo(p).isOnline;
+  return online
+    ? { kind: "online", color: "var(--blue)", label: "Online payment" }
+    : { kind: "manual", color: "var(--green)", label: "Manual payment" };
+}
+
 // ============================================================================
 // 1. PAYMENTS PAGE (`/payments`)
 // ============================================================================
@@ -213,6 +230,9 @@ export function PaymentsPage() {
   const canDeleteOtherIncome = can("DELETE", "/api/resources/otherIncomes/x");
   const canDeleteCredits = can("DELETE", "/api/resources/creditNotes/x");
   const canEditCredits = can("PUT", "/api/resources/creditNotes/x");
+  // More Actions → reports and payment settings, for roles that may open them.
+  const canSeeReports = can("GET", "/api/reports/payments-collected");
+  const canSeeSettings = can("PUT", "/api/settings/payments");
   const [refunding, setRefunding] = useState<PaymentRowExtended | null>(null);
 
   const createOtherIncome = useCreateResource("otherIncomes");
@@ -505,9 +525,11 @@ export function PaymentsPage() {
         const invNum = p.invoiceSourceId
           ? (invoiceNumbers.get(p.invoiceSourceId) ?? p.invoiceSourceId)
           : null;
+        const origin = paymentOrigin(p);
         return (
           <StackedCell
-            accentBarColor="var(--ui-navy)"
+            accentBarColor={origin.color}
+            accentBarLabel={origin.label}
             primary={clientName}
             secondary={
               invNum ? (
@@ -907,6 +929,58 @@ export function PaymentsPage() {
             <button type="button" onClick={() => setShowImportModal(true)}>
               <Upload size={15} /> Import Payments (CSV)
             </button>
+            {canSeeReports ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate({
+                      to: "/reports/$reportId",
+                      params: (prev) => ({ ...prev, reportId: "payments-collected" }),
+                    })
+                  }
+                >
+                  <BarChart3 size={15} /> Payments Collected Report
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate({
+                      to: "/reports/$reportId",
+                      params: (prev) => ({ ...prev, reportId: "online-payments" }),
+                    })
+                  }
+                >
+                  <BarChart3 size={15} /> Online Payments Report
+                </button>
+              </>
+            ) : null}
+            {canSeeSettings ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate({
+                      to: "/settings/$section",
+                      params: (prev) => ({ ...prev, section: "payments" }),
+                    })
+                  }
+                >
+                  <Settings size={15} /> Online Payment Settings
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate({
+                      to: "/settings/$section",
+                      params: (prev) => ({ ...prev, section: "recurring-templates" }),
+                    })
+                  }
+                >
+                  <Settings size={15} /> Auto-apply Credit Setting
+                </button>
+              </>
+            ) : null}
           </Dropdown>
         }
       />
