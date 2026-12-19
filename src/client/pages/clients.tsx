@@ -3435,8 +3435,9 @@ function NewCreditModal({
           <div className="modal-body">
             <div className="form-grid">
               <div className="field">
-                <label>Credit Note #</label>
+                <label htmlFor="new-credit-number">Credit Note #</label>
                 <input
+                  id="new-credit-number"
                   className="input"
                   placeholder="Assigned automatically"
                   value={creditNumber}
@@ -3444,8 +3445,11 @@ function NewCreditModal({
                 />
               </div>
               <div className="field">
-                <label className="req">Date</label>
+                <label className="req" htmlFor="new-credit-date">
+                  Date
+                </label>
                 <input
+                  id="new-credit-date"
                   className="input"
                   type="date"
                   required
@@ -3454,8 +3458,11 @@ function NewCreditModal({
                 />
               </div>
               <div className="field">
-                <label className="req">Amount</label>
+                <label className="req" htmlFor="new-credit-amount">
+                  Amount
+                </label>
                 <DecimalInput
+                  id="new-credit-amount"
                   className="input"
                   required
                   value={amount}
@@ -3463,8 +3470,9 @@ function NewCreditModal({
                 />
               </div>
               <div className="field">
-                <label>Currency</label>
+                <label htmlFor="new-credit-currency">Currency</label>
                 <select
+                  id="new-credit-currency"
                   className="select"
                   value={currencyCode}
                   onChange={(e) => setCurrencyCode(e.target.value)}
@@ -3477,8 +3485,9 @@ function NewCreditModal({
                 </select>
               </div>
               <div className="field full">
-                <label>Description / Notes</label>
+                <label htmlFor="new-credit-description">Description / Notes</label>
                 <input
+                  id="new-credit-description"
                   className="input"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}

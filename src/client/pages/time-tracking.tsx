@@ -775,8 +775,9 @@ export function TimeTrackingPage() {
         />
       ) : null}
       <div className="field">
-        <label>Client</label>
+        <label htmlFor="time-entry-client">Client</label>
         <select
+          id="time-entry-client"
           className="select"
           value={newClientId}
           onChange={(e) => {
@@ -797,8 +798,9 @@ export function TimeTrackingPage() {
         </select>
       </div>
       <div className="field">
-        <label>Project</label>
+        <label htmlFor="time-entry-project">Project</label>
         <select
+          id="time-entry-project"
           className="select"
           value={newProjectId}
           onChange={(e) => {
@@ -815,8 +817,9 @@ export function TimeTrackingPage() {
         </select>
       </div>
       <div className="field">
-        <label>Service</label>
+        <label htmlFor="time-entry-service">Service</label>
         <select
+          id="time-entry-service"
           className="select"
           value={newServiceId}
           onChange={(e) => setNewServiceId(e.target.value)}
@@ -832,8 +835,9 @@ export function TimeTrackingPage() {
         </select>
       </div>
       <div className="field">
-        <label>Note</label>
+        <label htmlFor="time-entry-note">Note</label>
         <input
+          id="time-entry-note"
           className="input"
           placeholder="Add a note…"
           value={newNote}
@@ -877,8 +881,9 @@ export function TimeTrackingPage() {
         </>
       ) : (
         <div className="field">
-          <label>Time (H:MM)</label>
+          <label htmlFor="time-entry-duration">Time (H:MM)</label>
           <input
+            id="time-entry-duration"
             className="input"
             value={newDuration}
             onChange={(e) => setNewDuration(e.target.value)}
@@ -1961,8 +1966,9 @@ export function TimeTrackingPage() {
               }}
             >
               <div className="field">
-                <label>Client</label>
+                <label htmlFor="add-row-client">Client</label>
                 <select
+                  id="add-row-client"
                   className="select"
                   value={addRowClientId}
                   onChange={(e) => {
@@ -1981,8 +1987,9 @@ export function TimeTrackingPage() {
                 </select>
               </div>
               <div className="field">
-                <label>Project</label>
+                <label htmlFor="add-row-project">Project</label>
                 <select
+                  id="add-row-project"
                   className="select"
                   value={addRowProjectId}
                   onChange={(e) => {
@@ -2000,8 +2007,9 @@ export function TimeTrackingPage() {
                 </select>
               </div>
               <div className="field">
-                <label>Service</label>
+                <label htmlFor="add-row-service">Service</label>
                 <select
+                  id="add-row-service"
                   className="select"
                   value={addRowServiceId}
                   onChange={(e) => setAddRowServiceId(e.target.value)}
