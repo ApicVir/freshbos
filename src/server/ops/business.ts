@@ -160,7 +160,8 @@ export const createBusiness = defineOp({
       ok: true as const,
       businessId: created.businessId,
       /** For the new business's own setup (src/routes/api/businesses.ts); never sent to the browser. */
-      emails: emailSetupToCopy(ctx.db),
+      // Only someone who manages this business's settings takes its mail server along.
+      emails: auth.member.level >= ROLE_DEFINITIONS.admin.level ? emailSetupToCopy(ctx.db) : null,
       owner: {
         firstName: auth.member.firstName || auth.member.fullName || "Owner",
         lastName: auth.member.lastName,
