@@ -127,3 +127,35 @@ test("a failed invoice save keeps the unsaved-changes prompt (follow-up on #540)
   await expect.poll(() => seen.at(-1)).toContain("haven't been saved");
   await expect(page).toHaveURL(/\/invoices\/new$/);
 });
+
+test("cancelling Send on Edit Invoice keeps the unsaved-changes prompt; sending leaves (#599)", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const invoice = await createInvoice(page, client.sourceId, 240, { status: "draft" });
+  const seen = answerConfirms(page, () => false);
+  await page.goto(`/invoices/${invoice.sourceId}/edit`);
+  const name = page.getByRole("combobox", { name: "Item name (e.g. Consulting services)" }).first();
+  await name.click();
+  await name.press("End");
+  await name.pressSequentially(" and design");
+
+  await page.getByRole("button", { name: "Send To..." }).click();
+  const send = page.getByRole("dialog", { name: /^Send Invoice/ });
+  await expect(send).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(send).toBeHidden();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect.poll(() => seen.at(-1)).toContain("haven't been saved");
+  await expect(page).toHaveURL(/\/edit$/);
+
+  // Sending saves the invoice and goes back to it without asking.
+  seen.length = 0;
+  await page.getByRole("button", { name: "Send To..." }).click();
+  await send.getByRole("button", { name: "Send Invoice" }).click();
+  await expect(page).toHaveURL(new RegExp(`/invoices/${invoice.sourceId}$`));
+  await page.waitForLoadState("networkidle");
+  expect(seen).toEqual([]);
+  const { data: saved } = await api(page, "GET", `/api/resources/invoices/${invoice.sourceId}`);
+  expect(saved.lines[0].name).toBe("Consulting and design");
+});

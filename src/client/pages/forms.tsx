@@ -30,6 +30,7 @@ import type {
   PaperClientInfo,
   PaperDocumentData,
   PaperDocumentEditorProps,
+  PaperEditorSaveControl,
   PaperLineItem,
   PaperProposalSection,
   PaperTaxBreakdown,
@@ -948,6 +949,8 @@ export function InvoiceEditPage() {
   const updateInvoice = useUpdateResource<InvoiceRow>("invoices");
   // Saves are refused (409) if the invoice changed in another tab since this page loaded it.
   const loadedVersion = useLoadedVersion(data?.version);
+  // Marks the editor saved once the Send dialog has saved the document (#599).
+  const saveControl = useRef<PaperEditorSaveControl | null>(null);
   const invoiceAttachments = useDocumentAttachments("invoice", invoiceId);
   const {
     editorActions,
@@ -1082,7 +1085,12 @@ export function InvoiceEditPage() {
         loading={resourcesLoading}
         onCancel={back}
         onSaveDraft={handleSave}
-        onSend={(doc) => setPendingSendDoc(doc)}
+        // Only opens the Send dialog: nothing is saved until the email goes (#599).
+        onSend={(doc) => {
+          setPendingSendDoc(doc);
+          return false;
+        }}
+        saveControl={saveControl}
         onCreateInlineClient={createInlineClient}
         attachmentsSlot={<DocumentAttachments kind="invoice" sourceId={invoiceId} compact />}
         renderUnbilledImport={renderUnbilledImport}
@@ -1116,6 +1124,7 @@ export function InvoiceEditPage() {
               body: paperDocToUpdateBody(pendingSendDoc, saved),
               expectedVersion: loadedVersion.current,
             });
+            saveControl.current?.markSaved();
             const sendRes = await apiSend(
               `/api/resources/invoices/${invoiceId}/actions/send_by_email`,
               "POST",
@@ -1694,6 +1703,8 @@ export function EstimateEditPage() {
   const updateEstimate = useUpdateResource<EstimateRow>("estimates");
   // Saves are refused (409) if the estimate changed in another tab since this page loaded it.
   const loadedVersion = useLoadedVersion(data?.version);
+  // Marks the editor saved once the Send dialog has saved the document (#599).
+  const saveControl = useRef<PaperEditorSaveControl | null>(null);
   const estimateAttachments = useDocumentAttachments("estimate", estimateId);
   const {
     editorActions,
@@ -1825,8 +1836,11 @@ export function EstimateEditPage() {
         onSaveDraft={handleSave}
         onSend={(doc) => {
           if (convertedChange(doc) || !confirmReoffer(doc)) return false;
+          // Only opens the Send dialog: nothing is saved until the email goes (#599).
           setPendingSendDoc(doc);
+          return false;
         }}
+        saveControl={saveControl}
         onCreateInlineClient={createInlineClient}
         attachmentsSlot={<DocumentAttachments kind="estimate" sourceId={estimateId} compact />}
       />
@@ -1854,6 +1868,7 @@ export function EstimateEditPage() {
               body: paperDocToUpdateBody(pendingSendDoc, saved),
               expectedVersion: loadedVersion.current,
             });
+            saveControl.current?.markSaved();
             const sendRes = await apiSend(
               `/api/resources/estimates/${estimateId}/actions/send_by_email`,
               "POST",
