@@ -1,4 +1,4 @@
-import { api, create, createClient, expect, field, test, uniq } from "./helpers";
+import { api, create, createClient, expect, test, uniq } from "./helpers";
 
 test("time entry, Generate Invoice review, then the invoice", async ({ page }) => {
   const client = await createClient(page);
@@ -12,11 +12,11 @@ test("time entry, Generate Invoice review, then the invoice", async ({ page }) =
 
   await page.goto("/time-tracking");
   await page.getByRole("button", { name: "New Entry" }).click();
-  await field(page, "Client").selectOption({ label: client.organization });
-  await field(page, "Project").selectOption({ label: project.title });
+  await page.getByLabel("Client", { exact: true }).selectOption({ label: client.organization });
+  await page.getByLabel("Project", { exact: true }).selectOption({ label: project.title });
   const note = uniq("Homepage wireframes");
-  await page.getByPlaceholder("Add a note…").fill(note);
-  await page.getByRole("textbox", { name: "1:30, 1.5 or 1h30m" }).fill("2:30");
+  await page.getByLabel("Note", { exact: true }).fill(note);
+  await page.getByLabel("Time (H:MM)").fill("2:30");
   await page.getByRole("checkbox", { name: "Billable" }).check();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const entry = page.getByRole("row").filter({ hasText: note });
@@ -24,7 +24,10 @@ test("time entry, Generate Invoice review, then the invoice", async ({ page }) =
 
   await page.getByRole("button", { name: "Generate Invoice" }).first().click();
   const chooser = page.getByRole("dialog", { name: "Generate Invoice: Choose a Client" });
-  await chooser.getByRole("searchbox", { name: "Search clients" }).fill(client.organization);
+  await expect(chooser.getByRole("radiogroup", { name: "Client" })).toBeVisible();
+  // The search box shows once there are many clients (a full run makes plenty).
+  const search = chooser.getByRole("searchbox", { name: "Search clients" });
+  if (await search.isVisible()) await search.fill(client.organization);
   await chooser.getByRole("radio", { name: `${client.organization} 2h 30m · $225.00` }).check();
   await chooser.getByRole("button", { name: "Continue" }).click();
   const review = page.getByRole("dialog", {

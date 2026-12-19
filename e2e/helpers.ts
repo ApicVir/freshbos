@@ -1,5 +1,5 @@
 import { test as base, expect } from "@playwright/test";
-import type { APIRequestContext, Locator, Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 
 export { expect };
 
@@ -89,17 +89,6 @@ export async function createClient(r: Requester, name = uniq("Acme Client")) {
     lastName: "Client",
     email: `client-${Math.random().toString(36).slice(2, 10)}@example.com`,
   });
-}
-
-/** The input of a `.field` whose <label> isn't tied to it (matched on the label's exact text). */
-export function field(scope: Page | Locator, label: string | RegExp) {
-  const text =
-    typeof label === "string" ? new RegExp(`^\\s*${escapeRe(label)}\\s*\\*?\\s*$`) : label;
-  return scope
-    .locator(".field")
-    .filter({ has: scope.locator("label", { hasText: text }) })
-    .locator("input, select, textarea")
-    .first();
 }
 
 function escapeRe(s: string): string {

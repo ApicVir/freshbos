@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { api, createClient, createInvoice, field, expect, test } from "./helpers";
+import { api, createClient, createInvoice, expect, test } from "./helpers";
 
 async function invoiceRow(page: Page, id: string) {
   return (await api(page, "GET", `/api/resources/invoices/${id}`)).data;
@@ -73,7 +73,7 @@ test("credit note applied to an invoice", async ({ page }) => {
   await page.goto(`/clients/${client.sourceId}`);
   await page.getByText("Credits", { exact: true }).first().click();
   await page.getByRole("button", { name: "+ New Credit" }).click();
-  await field(page, "Amount").fill("50");
+  await page.getByLabel("Amount", { exact: true }).fill("50");
   await page.getByRole("button", { name: "Save Credit" }).click();
   await expect(page.getByRole("main")).toContainText("$50.00");
 

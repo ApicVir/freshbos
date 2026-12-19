@@ -1,4 +1,4 @@
-import { api, create, expect, field, test, uniq } from "./helpers";
+import { api, create, expect, test, uniq } from "./helpers";
 
 /** A 1×1 PNG receipt, unique per call (Freshbos flags the same receipt file twice as a duplicate). */
 function receiptPng(): Buffer {
@@ -81,7 +81,7 @@ test("bill with lines and tax, then paid", async ({ page }) => {
   await row.click();
   await expect(page.getByRole("main")).toContainText(/Still owed\s*\$108\.00/);
   await expect(page.getByRole("textbox", { name: "Payment Amount" })).toHaveValue("108.00");
-  await field(page, "Payment Method").selectOption("Check");
+  await page.getByLabel("Payment Method").selectOption("Check");
   await page.getByRole("button", { name: "Record Payment" }).click();
   await expect(page.getByText("Recorded $108.00 payment on bill")).toBeVisible();
   await expect(row).toContainText(/paid/i);
