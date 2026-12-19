@@ -24,7 +24,13 @@ import { taxLabel, taxRegistrationNumbers } from "../../shared/document-style";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import type { PdfImage } from "./pdf-image";
 import { richTextBlocks, sanitizeRichText } from "../../shared/rich-text";
-import { EmbeddedFontUse, embeddedFont, embeddedFontCanDraw, embeddedGlyphWidth } from "./pdf-font";
+import {
+  EmbeddedFontUse,
+  embeddedFont,
+  embeddedFontCanDraw,
+  embeddedGlyphWidth,
+  standardFont,
+} from "./pdf-font";
 import {
   documentTranslator,
   proposalSectionTitle,
@@ -1462,9 +1468,10 @@ function isWinAnsiEncodable(text: string): boolean {
 }
 
 /**
- * Which fonts the PDF being rendered uses. Documents are first laid out with the standard fonts
- * (nothing embedded, smallest file). When that run meets text they can't draw but the embedded Noto
- * Sans can (Greek, Cyrillic, "ő", "ș", "₽", …), the document is rendered again with Noto Sans.
+ * Which fonts the PDF being rendered uses. Documents are first laid out with the WinAnsi fonts (the
+ * metrics of Helvetica, Times or Courier, smallest file). When that run meets text they can't draw but
+ * the embedded Noto Sans can (Greek, Cyrillic, "ő", "ș", "₽", …), the document is rendered again
+ * with Noto Sans.
  */
 let PDF_UNICODE = false;
 let PDF_NEEDS_UNICODE = false;
@@ -1572,23 +1579,23 @@ export function pdfDisplayText(value: unknown): string {
 }
 
 /**
- * Encode text for a PDF string literal using WinAnsiEncoding (Latin-1 plus Windows-1252 extras), so
- * accented names like "Société Générale" render correctly. Characters the standard fonts can't draw
- * become "?" instead of silently disappearing. Returns a "binary" string (one char per byte).
+ * Text for the WinAnsi fonts (Latin-1 plus the Windows-1252 extras, see standardFont), so accented
+ * names like "Société Générale" render correctly. Characters those fonts can't draw become "?"
+ * instead of silently disappearing.
  */
-function pdfSanitize(value: unknown): string {
+function winAnsiText(value: unknown): string {
   if (value === undefined || value === null) return "";
   let out = "";
   for (const ch of String(value).normalize("NFC")) {
     const code = ch.codePointAt(0) ?? 0;
-    let byte: number;
-    if (ch === "\n" || ch === "\r" || ch === "\t") byte = 0x20;
-    else if (code === 0x202f || code === 0x2009) byte = 0x20;
-    else if ((code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff)) byte = code;
-    else if (ch in WIN_ANSI_EXTRA) byte = WIN_ANSI_EXTRA[ch];
-    else byte = 0x3f; // "?"
-    if (byte === 0x5c || byte === 0x28 || byte === 0x29) out += "\\";
-    out += String.fromCharCode(byte);
+    if (ch === "\n" || ch === "\r" || ch === "\t" || code === 0x202f || code === 0x2009) out += " ";
+    else if (
+      (code >= 0x20 && code <= 0x7e) ||
+      (code >= 0xa0 && code <= 0xff) ||
+      ch in WIN_ANSI_EXTRA
+    )
+      out += ch;
+    else out += "?";
   }
   return out;
 }
@@ -1638,6 +1645,7 @@ const HELVETICA_BOLD_WIDTHS = [
   611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
 ];
 // Times-Roman and Times-Bold (Adobe core font metrics), ASCII 32..126. Courier is fixed pitch (600).
+// The embedded WinAnsi fonts (standardFont) have these same advances; a test checks.
 // prettier-ignore
 const TIMES_WIDTHS = [
   250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250, 278,
@@ -1657,45 +1665,26 @@ const TIMES_BOLD_WIDTHS = [
   556, 556, 444, 389, 333, 556, 500, 722, 500, 500, 444, 394, 220, 394, 520,
 ];
 
+/** The layout widths of ASCII 32..126, by font family and weight [regular, bold] (for tests). */
+export const STANDARD_WIDTHS = {
+  sans: [HELVETICA_WIDTHS, HELVETICA_BOLD_WIDTHS],
+  serif: [TIMES_WIDTHS, TIMES_BOLD_WIDTHS],
+  mono: [Array<number>(95).fill(600), Array<number>(95).fill(600)],
+} as const;
+
 /**
- * Without embedding a font file the PDF can only use the 14 standard fonts, so the brand font maps
- * to the closest one: Modern (sans) and the editor's "Classic" (Trebuchet) → Helvetica, Classic
+ * The brand font maps to one of three embedded WinAnsi fonts with the metrics of the standard PDF
+ * fonts (see standardFont): Modern (sans) and the editor's "Classic" (Trebuchet) → Helvetica, Classic
  * (Georgia serif) → Times, Mono → Courier. Set at the start of every (synchronous) render. A document
  * with text those fonts can't draw (Greek, Cyrillic, "ș", …) is set in the embedded Noto Sans instead,
  * whatever the brand font (see PDF_UNICODE).
  */
 type PdfFontFamily = "helvetica" | "times" | "courier";
 let PDF_FONT: PdfFontFamily = "helvetica";
-const PDF_FONT_NAMES: Record<PdfFontFamily, [string, string]> = {
-  helvetica: ["Helvetica", "Helvetica-Bold"],
-  times: ["Times-Roman", "Times-Bold"],
-  courier: ["Courier", "Courier-Bold"],
-};
+const PDF_FONT_FILES = { helvetica: "sans", times: "serif", courier: "mono" } as const;
 function pdfFontFor(font: DocumentFont | undefined): PdfFontFamily {
   return font === "serif" ? "times" : font === "mono" ? "courier" : "helvetica";
 }
-
-const WIDE_EXTRA: Record<string, number> = {
-  "€": 556,
-  "…": 1000,
-  "—": 1000,
-  "–": 556,
-  "‘": 222,
-  "’": 222,
-  "“": 333,
-  "”": 333,
-  "•": 350,
-  Œ: 1000,
-  œ: 944,
-  Æ: 1000,
-  æ: 889,
-  ß: 611,
-  "©": 737,
-  "®": 737,
-  "°": 400,
-  "×": 584,
-  "÷": 584,
-};
 
 function glyphWidth(ch: string, bold: boolean): number {
   if (PDF_UNICODE) return embeddedGlyphWidth(ch === "\t" ? " " : ch, bold) ?? 0;
@@ -1710,13 +1699,10 @@ function glyphWidth(ch: string, bold: boolean): number {
         : HELVETICA_WIDTHS;
   const code = ch.codePointAt(0) ?? 0;
   if (code >= 32 && code <= 126) return table[code - 32];
-  if (code === 0xa0 || code === 0x202f || code === 0x2009) return 278;
-  if (ch in WIDE_EXTRA) return WIDE_EXTRA[ch];
-  // Accented Latin letters are as wide as their base letter ("é" -> "e").
-  const base = ch.normalize("NFD").charAt(0);
-  const baseCode = base.codePointAt(0) ?? 0;
-  if (base !== ch && baseCode >= 32 && baseCode <= 126) return table[baseCode - 32];
-  return 556;
+  // Everything else as drawn: the embedded font's advance for the WinAnsi character (or "?").
+  return (
+    embeddedGlyphWidth(winAnsiText(ch), bold, standardFont(PDF_FONT_FILES[PDF_FONT], bold)) ?? 556
+  );
 }
 
 /** Width in points of `text` in the current PDF font (Helvetica unless the brand font or the text says otherwise) at `fontSize`. */
@@ -1799,11 +1785,17 @@ function xmlEscape(value: string): string {
 class PdfDocumentBuilder {
   private pages: string[][] = [[]];
   private images: PdfImage[] = [];
-  private readonly fontNames = PDF_FONT_NAMES[PDF_FONT];
-  /** Noto Sans Regular and Bold when this document embeds them (PDF_UNICODE), else null. */
-  private readonly embedded = PDF_UNICODE
-    ? [new EmbeddedFontUse(embeddedFont(false)), new EmbeddedFontUse(embeddedFont(true))]
-    : null;
+  /**
+   * The regular (/F1) and bold (/F2) fonts, both embedded: Noto Sans for text WinAnsi can't hold
+   * (PDF_UNICODE), else the WinAnsi stand-ins for Helvetica, Times or Courier.
+   */
+  private readonly unicode = PDF_UNICODE;
+  private readonly embedded = [false, true].map(
+    (bold) =>
+      new EmbeddedFontUse(
+        PDF_UNICODE ? embeddedFont(bold) : standardFont(PDF_FONT_FILES[PDF_FONT], bold),
+      ),
+  );
   private currentY = 740;
   /** Root of the structure tree; `current` is the element new content goes into. */
   private readonly root: StructElem = { type: "Document", kids: [], parent: null };
@@ -1885,8 +1877,7 @@ class PdfDocumentBuilder {
 
   /** `text` as a PDF string in the font /F1 (regular) or /F2 (bold). */
   private encodeText(text: string, bold: boolean): string {
-    if (this.embedded) return this.embedded[bold ? 1 : 0].encode(text);
-    return `(${pdfSanitize(text)})`;
+    return this.embedded[bold ? 1 : 0].encode(this.unicode ? text : winAnsiText(text));
   }
 
   private pushCmd(cmd: string) {
@@ -2017,8 +2008,8 @@ class PdfDocumentBuilder {
   toBuffer(): Buffer {
     // Object 1: Catalog
     // Object 2: Pages
-    // Object 3: Font /F1 (Helvetica)
-    // Object 4: Font /F2 (Helvetica-Bold)
+    // Object 3: Font /F1 (regular)
+    // Object 4: Font /F2 (bold)
     const objects: string[] = [];
     const pageObjIds: number[] = [];
 
@@ -2037,22 +2028,13 @@ class PdfDocumentBuilder {
     // Reserve 1..4
     objects.push(""); // 1: Catalog
     objects.push(""); // 2: Pages
-    if (this.embedded) {
-      // 3 and 4: the embedded Noto Sans (Type0) fonts; the objects they refer to follow.
-      objects.push("", "");
-      this.embedded.forEach((use, i) => {
-        const { type0, rest } = use.objects(objects.length + 1);
-        objects[2 + i] = type0;
-        objects.push(...rest);
-      });
-    } else {
-      objects.push(
-        `<< /Type /Font /Subtype /Type1 /BaseFont /${this.fontNames[0]} /Encoding /WinAnsiEncoding >>`,
-      ); // 3
-      objects.push(
-        `<< /Type /Font /Subtype /Type1 /BaseFont /${this.fontNames[1]} /Encoding /WinAnsiEncoding >>`,
-      ); // 4
-    }
+    // 3 and 4: the embedded (Type0) fonts; the objects they refer to follow.
+    objects.push("", "");
+    this.embedded.forEach((use, i) => {
+      const { type0, rest } = use.objects(objects.length + 1);
+      objects[2 + i] = type0;
+      objects.push(...rest);
+    });
 
     // Image XObjects (the logo). Stream bytes go in as a "binary" string, one char per byte.
     const imageRefs: string[] = [];
@@ -2119,8 +2101,8 @@ class PdfDocumentBuilder {
     );
     objects.push(...elems);
 
-    // Document information and XMP metadata: the title, language and (when every font is
-    // embedded, as PDF/UA requires) the PDF/UA identification.
+    // Document information and XMP metadata: the title, language and the PDF/UA identification
+    // (every font is embedded, as PDF/UA requires).
     const title = this.title.trim() || this.runningTitle || "Document";
     const lang = DOC_LANG || "en";
     const xmp = [
@@ -2131,7 +2113,7 @@ class PdfDocumentBuilder {
       `<dc:title><rdf:Alt><rdf:li xml:lang="x-default">${xmlEscape(title)}</rdf:li></rdf:Alt></dc:title>`,
       `<dc:language><rdf:Bag><rdf:li>${xmlEscape(lang)}</rdf:li></rdf:Bag></dc:language>`,
       "<pdf:Producer>Freshbos</pdf:Producer>",
-      this.embedded ? "<pdfuaid:part>1</pdfuaid:part>" : "",
+      "<pdfuaid:part>1</pdfuaid:part>",
       "</rdf:Description>",
       "</rdf:RDF>",
       "</x:xmpmeta>",
@@ -3573,6 +3555,22 @@ export type AgreementPdfInput = {
   images?: Map<string, PdfImage> | null;
 };
 
+/** A date as the agreement text writes it ("January 1, 2027", "1 janvier 2027"), in the document's locale. */
+function fmtLongDate(dateStr: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+  if (!m) return dateStr;
+  try {
+    return new Intl.DateTimeFormat(DOC_LOCALE, {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))));
+  } catch {
+    return dateStr.slice(0, 10);
+  }
+}
+
 /** An ISO time as "YYYY-MM-DD HH:MM:SS" in UTC, for the audit trail. */
 function utcStamp(iso: string): string {
   const d = new Date(iso);
@@ -3601,8 +3599,10 @@ function renderAgreementPdfBuffer(
   });
   const facts = [
     at("agreementNo", { number: input.number }),
-    input.clientName ? `${at("preparedFor")}: ${input.clientName}` : "",
-    input.effectiveDate ? `${at("effectiveDate")}: ${fmtDate(input.effectiveDate)}` : "",
+    input.clientName ? at("labelValue", { label: at("preparedFor"), value: input.clientName }) : "",
+    input.effectiveDate
+      ? at("labelValue", { label: at("effectiveDate"), value: fmtLongDate(input.effectiveDate) })
+      : "",
   ].filter(Boolean);
   for (const fact of facts) {
     pdf.drawText(fact, 48, pdf.y, { fontSize: 9.5, color: MUTED_RGB });

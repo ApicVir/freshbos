@@ -17,7 +17,6 @@
  *   the database to before the update.
  */
 import { baselineAllInventory } from "../repositories/inventory";
-import { lockedPostingsFingerprint } from "../repositories/reports";
 import { refreshAfterFreshBooksDeletions } from "../freshbooks/deleted-records";
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
@@ -46,6 +45,7 @@ import {
   runCheckoutReconcileStep,
 } from "../payments/checkout-reconcile";
 import { cardSetupPendingAt, runCardSetupReconcileStep } from "../payments/card-setup";
+import { runStripeFeeStep, stripeFeesPendingAt } from "../payments/stripe-fees";
 import { bankRefreshPendingAt, runBankRefreshStep } from "../banking/bank-refresh";
 import { agreementsPendingAt, runAgreementsStep } from "../agreements/agreements";
 import {
@@ -197,7 +197,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     );
     pending = earliest(earliest(pending, this.webhooksAt()), this.bankRefreshAt());
     pending = earliest(earliest(pending, this.autoBillRetriesAt()), this.checkoutsAt());
-    pending = earliest(pending, this.agreementsAt());
+    pending = earliest(earliest(pending, this.agreementsAt()), this.stripeFeesAt());
     if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
   }
 
@@ -288,6 +288,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
   }
 
+  /** When a recent Stripe payment without its processing fee is next due a look, or null. Never throws. */
+  private stripeFeesAt(): number | null {
+    try {
+      return getStripeCheckoutConfig(this.services) ? stripeFeesPendingAt(this.db) : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** When a live bank connection's daily refresh is next due, or null. Never throws. */
   private bankRefreshAt(): number | null {
     try {
@@ -337,7 +346,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       onCompleted: () => baselineAllInventory(this.db),
       onRecordsDeleted: (endpointId, records) =>
         refreshAfterFreshBooksDeletions(this.db, endpointId, records),
-      lockedPostings: (lockDate) => lockedPostingsFingerprint(this.db, lockDate),
+      db: this.db,
     });
     let aiAt: number | null = null;
     try {
@@ -434,6 +443,11 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       services: this.services,
       paypal: getPayPalConfig(this.services),
     });
+    // Stripe's processing fee on recent payments recorded without one (#447). Never throws.
+    const stripeFeesAt = await runStripeFeeStep({
+      db: this.db,
+      stripe: getStripeCheckoutConfig(this.services),
+    });
     // Live bank connections: the daily refresh. A connection that broke queues the owner's email.
     const bankAt = await runBankRefreshStep({
       db: this.db,
@@ -480,7 +494,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         earliest(retriesAt, earliest(earliest(checkoutsAt, cardSetupsAt), paypalAt)),
       ),
     );
-    if (next !== null) await this.ctx.storage.setAlarm(next);
+    const nextWithFees = earliest(next, stripeFeesAt);
+    if (nextWithFees !== null) await this.ctx.storage.setAlarm(nextWithFees);
   }
 
   /** Workers RPC: run one registered op. Never throws; errors come back as `{ ok: false, status }`. */
@@ -510,7 +525,9 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
           this.orphanImagesAt(),
         ),
       );
-      if (next !== null) await this.scheduleAlarm(next);
+      // A Stripe payment just recorded (a webhook, Charge card): its fee is read from Stripe next.
+      const withFees = earliest(next, this.stripeFeesAt());
+      if (withFees !== null) await this.scheduleAlarm(withFees);
     }
     // Any call can queue a notification email (a webhook, a client opening an invoice): send it soon.
     // Any change can queue a webhook delivery too.

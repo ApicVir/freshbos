@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createDatabase, WORKER_SCHEMA_DDL } from "../../../db/client";
 import { migrateDatabase } from "../../../db/migrations";
 import { clients, estimates, invoices, payments } from "../../../db/schema";
+import { readablePdf } from "../../../server/pdf-test-text";
 import {
   generateClientStatementPdfBuffer,
   generateEstimatePdfBuffer,
@@ -108,7 +109,7 @@ describe("pdf-service", () => {
     const db = setup();
     const buf = generateInvoicePdfBuffer(db, "inv-1");
     expect(buf).not.toBeNull();
-    const text = buf!.toString("latin1");
+    const text = readablePdf(buf!);
     expect(text).toContain("Société Générale");
     expect(text.startsWith("%PDF-1.7")).toBe(true);
   });
@@ -137,7 +138,7 @@ describe("pdf-service", () => {
     expect(html).toContain("Proposal Number");
     expect(html).toContain("Build the &lt;thing&gt;");
     expect(html).toContain("Deposit requested (25%)");
-    const pdf = generateEstimatePdfBuffer(db, "est-1")!.toString("latin1");
+    const pdf = readablePdf(generateEstimatePdfBuffer(db, "est-1")!);
     expect(pdf).toContain("VALID UNTIL");
     expect(pdf).toContain("SCOPE");
     expect(pdf).toContain(String.raw`Deposit requested \(25%\)`);
@@ -173,7 +174,7 @@ describe("pdf-service", () => {
     // A title the owner typed is kept.
     expect(html).toContain("Mon calendrier");
     expect(html).not.toMatch(/>Overview<|>Scope</);
-    const pdf = generateEstimatePdfBuffer(db, "est-fr")!.toString("latin1");
+    const pdf = readablePdf(generateEstimatePdfBuffer(db, "est-fr")!);
     expect(pdf).not.toContain("OVERVIEW");
     expect(pdf).not.toContain("(SCOPE)");
   });
@@ -196,7 +197,7 @@ describe("pdf-service", () => {
         rawJson: { lines },
       })
       .run();
-    const pdf = generateInvoicePdfBuffer(db, "inv-long")!.toString("latin1");
+    const pdf = readablePdf(generateInvoicePdfBuffer(db, "inv-long")!);
     expect(pdf).toContain(String.raw`Invoice #0002 \(continued\)`);
     expect(pdf).toMatch(/Page 1 of [2-9]/);
     expect((pdf.match(/\(LINE TOTAL\)/g) ?? []).length).toBeGreaterThan(1);
@@ -256,9 +257,9 @@ describe("pdf-service", () => {
       invoiceHtml: renderInvoicePdfHtml(db, "inv-addr") ?? "",
       estimateHtml: renderEstimatePdfHtml(db, "est-addr") ?? "",
       statementHtml: renderClientStatementHtml(db, "cl-1") ?? "",
-      invoicePdf: generateInvoicePdfBuffer(db, "inv-addr")!.toString("latin1"),
-      estimatePdf: generateEstimatePdfBuffer(db, "est-addr")!.toString("latin1"),
-      statementPdf: generateClientStatementPdfBuffer(db, "cl-1")!.toString("latin1"),
+      invoicePdf: readablePdf(generateInvoicePdfBuffer(db, "inv-addr")!),
+      estimatePdf: readablePdf(generateEstimatePdfBuffer(db, "est-addr")!),
+      statementPdf: readablePdf(generateClientStatementPdfBuffer(db, "cl-1")!),
     };
     for (const [name, out] of Object.entries(outputs)) {
       for (const line of expected) expect(out, `${name}: ${line}`).toContain(line);

@@ -1520,6 +1520,9 @@ export function auditTrail(
       case "reminded":
         text = t("eventReminded", { email });
         break;
+      case "awaiting_countersign":
+        text = t("eventAwaitingCountersign");
+        break;
       case "countersigned":
         text = t("eventCountersigned", { name, method: method(ev.detail) });
         break;

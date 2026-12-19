@@ -251,6 +251,11 @@ function expectTagged(pdf: Read) {
   expect(pdf.infoTitle.length).toBeGreaterThan(0);
   expect(pdf.xmp).toContain('<dc:title><rdf:Alt><rdf:li xml:lang="x-default">');
   expect(pdf.xmp).toContain(`<rdf:li>${pdf.lang}</rdf:li>`);
+  // Every font is embedded (#464), so every document identifies itself as PDF/UA-1.
+  expect(pdf.raw).not.toContain("/Subtype /Type1");
+  expect(pdf.raw.match(/\/Subtype \/Type0 /g)?.length).toBe(2);
+  expect(pdf.raw.match(/\/FontFile2 \d+ 0 R/g)?.length).toBe(2);
+  expect(pdf.xmp).toContain("<pdfuaid:part>1</pdfuaid:part>");
 
   // Every MCID on every page belongs to exactly one structure element, and the ParentTree agrees.
   const owners = new Map<string, number>();

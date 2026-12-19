@@ -266,6 +266,10 @@ passes the keys set in `.dev.vars` to it.
    The export refreshes an expired token and retries rate-limited requests by
    itself.
 
+   `freshbooks:import` keeps to the lock date the same way the in-app import
+   does: a record that would change the books on or before it is left out and
+   listed in the output, including with `--mode=refresh`.
+
 5. Load the result into your Worker. Set the same `ADMIN_SEED_TOKEN` on the
    Worker (`pnpm exec cf workers secrets update ADMIN_SEED_TOKEN --type secret_text`)
    and in `.env`, deploy,

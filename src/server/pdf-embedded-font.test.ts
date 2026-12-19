@@ -3,8 +3,12 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { clients, invoices } from "../db/schema";
 import { getOrCreatePublicToken, resetRateLimit } from "./services/auth-store";
-import { parseTrueType } from "./services/pdf-font";
-import { generateClientStatementPdfBuffer, generateInvoicePdfBuffer } from "./services/pdf-service";
+import { parseTrueType, standardFont } from "./services/pdf-font";
+import {
+  generateClientStatementPdfBuffer,
+  generateInvoicePdfBuffer,
+  STANDARD_WIDTHS,
+} from "./services/pdf-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -189,7 +193,7 @@ describe("Greek and Russian clients", () => {
     expect(statement.text).toContain("Счёт № 0052");
   });
 
-  it("keeps the standard fonts (nothing embedded) for Western European documents", async () => {
+  it("uses the small WinAnsi font (not Noto Sans) for Western European documents", async () => {
     const { t } = await setup();
     t.db
       .insert(clients)
@@ -213,8 +217,12 @@ describe("Greek and Russian clients", () => {
         rawJson: { lines: [{ name: "Conseil", qty: 1, unit_cost: "10.00", amount: "10.00" }] },
       })
       .run();
-    const { text, fonts } = extractText(generateInvoicePdfBuffer(t.db, "53")!);
-    expect(fonts).toEqual(["Helvetica", "Helvetica-Bold"]);
+    const { text, fonts, missing } = extractText(generateInvoicePdfBuffer(t.db, "53")!);
+    expect(fonts).toEqual([
+      expect.stringMatching(/^[A-Z]{6}\+FreshbosPDFSans$/),
+      expect.stringMatching(/^[A-Z]{6}\+FreshbosPDFSans-Bold$/),
+    ]);
+    expect(missing).toEqual([]);
     expect(text).toContain("Société Générale");
   });
 
@@ -372,10 +380,88 @@ describe("emoji in PDF text", () => {
       })(),
       "62",
     )!;
+    expect(pdf.toString("latin1")).not.toContain("NotoSans");
+    const { text } = extractText(pdf);
+    expect(text).toContain("Acme Inc. \u00a9 2026");
+    expect(text).toContain("Design work");
+    expect(text).not.toMatch(/Acme \?|Design \?/);
+  });
+});
+
+describe("embedded WinAnsi fonts (#464, #452)", () => {
+  const advance = (family: "sans" | "serif" | "mono", bold: boolean, ch: string) => {
+    const font = standardFont(family, bold);
+    const gid = font.cmap.get(ch.codePointAt(0)!);
+    return gid === undefined ? null : Math.round((font.advances[gid] * 1000) / font.unitsPerEm);
+  };
+
+  it("have Helvetica's, Times' and Courier's advance widths, so the layout doesn't change", () => {
+    for (const family of ["sans", "serif", "mono"] as const) {
+      for (const bold of [false, true]) {
+        const widths = Array.from({ length: 95 }, (_, i) =>
+          advance(family, bold, String.fromCharCode(32 + i)),
+        );
+        expect(widths, `${family} ${bold ? "bold" : "regular"}`).toEqual([
+          ...STANDARD_WIDTHS[family][bold ? 1 : 0],
+        ]);
+      }
+    }
+  });
+
+  it("draw every WinAnsiEncoding character, the euro sign inside its advance", () => {
+    const winAnsi = [
+      ...Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)),
+      ...Array.from({ length: 96 }, (_, i) => String.fromCharCode(0xa0 + i)),
+      ..."€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ".split(""),
+    ];
+    for (const family of ["sans", "serif", "mono"] as const) {
+      for (const bold of [false, true]) {
+        const font = standardFont(family, bold);
+        expect(winAnsi.filter((ch) => !font.cmap.has(ch.codePointAt(0)!))).toEqual([]);
+        // #452: the euro sign's outline ends inside its advance, so it can't run into the next word.
+        const gid = font.cmap.get(0x20ac)!;
+        const glyf = font.tables.get("glyf")!.offset + font.loca[gid];
+        const xMax = ((font.bytes[glyf + 6] << 24) >> 16) | font.bytes[glyf + 7];
+        expect(xMax).toBeLessThanOrEqual(font.advances[gid]);
+        expect(advance(family, bold, "€")).toBe(
+          family === "mono" ? 600 : family === "sans" ? 556 : 500,
+        );
+      }
+    }
+  });
+
+  it("embeds a few KB of font in a one-page EUR invoice and draws its euro signs with their width", async () => {
+    const { t } = await setup();
+    t.db
+      .insert(clients)
+      .values({ sourceId: "eur-client", organization: "Acme GmbH", language: "en", rawJson: {} })
+      .run();
+    t.db
+      .insert(invoices)
+      .values({
+        sourceId: "70",
+        invoiceNumber: "0070",
+        clientSourceId: "eur-client",
+        status: "sent",
+        currencyCode: "EUR",
+        amount: "999.99",
+        createDate: "2026-03-05",
+        rawJson: {
+          lines: [{ name: "€€€ every month", qty: 1, unit_cost: "999.99", amount: "999.99" }],
+        },
+      })
+      .run();
+    const pdf = generateInvoicePdfBuffer(t.db, "70")!;
+    const { text, fonts, missing } = extractText(pdf);
+    expect(missing).toEqual([]);
+    expect(fonts.every((name) => /^[A-Z]{6}\+FreshbosPDFSans(-Bold)?$/.test(name))).toBe(true);
+    expect(text).toContain("€€€ every month");
+    expect(pdf.length).toBeLessThan(30_000);
+    // The CIDFont's /W gives the euro sign the same 556 the layout used.
     const raw = pdf.toString("latin1");
-    expect(raw).not.toContain("NotoSans");
-    expect(raw).toContain("(Acme Inc. \u00a9 2026)");
-    expect(raw).toContain("(Design work)");
-    expect(raw).not.toMatch(/\(Acme \?|Design \?/);
+    const cmap = /beginbfchar\n([\s\S]*?)\nendbfchar/.exec(raw)![1];
+    const euroCid = Number.parseInt(/<([0-9A-F]{4})> <20AC>/.exec(cmap)![1], 16);
+    const w = /\/W \[1 \[([\d ]+)\]\]/.exec(raw)![1].split(" ").map(Number);
+    expect(w[euroCid - 1]).toBe(556);
   });
 });

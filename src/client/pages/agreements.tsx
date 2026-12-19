@@ -2,7 +2,7 @@
 // (/agreements/new, /agreements/:id/edit) and an agreement's page (/agreements/:id) with its
 // signers, audit trail, countersignature and signed PDF. API: /api/agreements (ops/agreements.ts).
 import { useMemo, useState } from "react";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { Navigate, useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, FileSignature, Plus, Trash2 } from "lucide-react";
 import {
@@ -33,6 +33,7 @@ type AgreementListRow = {
   agreementNumber: string;
   title: string;
   status: AgreementStatus;
+  clientSourceId: string | null;
   clientName: string | null;
   signersTotal: number;
   signersSigned: number;
@@ -106,6 +107,15 @@ type Template = {
   updatedAt: string;
 };
 
+const SIGNER_STATUS_LABELS: Record<string, string> = {
+  pending: "Not sent",
+  waiting: "Not sent",
+  sent: "Sent",
+  viewed: "Viewed",
+  signed: "Signed",
+  declined: "Declined",
+};
+const signerStatusLabel = (s: string | undefined) => (s ? (SIGNER_STATUS_LABELS[s] ?? s) : "");
 const statusLabel = (s: string) => AGREEMENT_STATUS_LABELS[s as AgreementStatus] ?? s;
 const clientLabel = (c: ClientRow) =>
   c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email || c.sourceId;
@@ -139,6 +149,12 @@ export function AgreementsPage() {
   const can = useCanRequest();
   const [tab, setTab] = useState<"agreements" | "templates">("agreements");
   const [status, setStatus] = useState("");
+  // ?client=<id> (from a client's Agreements tab) opens the list filtered to that client.
+  const [client, setClient] = useState(() =>
+    typeof window === "undefined"
+      ? ""
+      : (new URLSearchParams(window.location.search).get("client") ?? ""),
+  );
   const list = useQuery({
     queryKey: ["agreements"],
     queryFn: () => apiGet<{ data: AgreementListRow[] }>("/api/agreements").then((r) => r.data),
@@ -146,7 +162,16 @@ export function AgreementsPage() {
   const templates = useTemplates();
   const [editing, setEditing] = useState<Template | "new" | null>(null);
   const canCreate = can("POST", "/api/agreements");
-  const rows = (list.data ?? []).filter((r) => !status || r.status === status);
+  const rows = (list.data ?? []).filter(
+    (r) => (!status || r.status === status) && (!client || r.clientSourceId === client),
+  );
+  const clientOptions = [
+    ...new Map(
+      (list.data ?? [])
+        .filter((r) => r.clientSourceId)
+        .map((r) => [r.clientSourceId!, r.clientName ?? r.clientSourceId!]),
+    ),
+  ].sort((a, b) => a[1].localeCompare(b[1]));
 
   return (
     <>
@@ -196,6 +221,30 @@ export function AgreementsPage() {
               {Object.entries(AGREEMENT_STATUS_LABELS).map(([k, v]) => (
                 <option key={k} value={k}>
                   {v}
+                </option>
+              ))}
+            </select>
+            <label
+              htmlFor="agreement-client"
+              className="muted"
+              style={{ fontSize: 13, marginLeft: 8 }}
+            >
+              Client
+            </label>
+            <select
+              id="agreement-client"
+              className="input"
+              style={{ width: 240 }}
+              value={client}
+              onChange={(e) => setClient(e.target.value)}
+            >
+              <option value="">All clients</option>
+              {client && !clientOptions.some(([id]) => id === client) ? (
+                <option value={client}>This client</option>
+              ) : null}
+              {clientOptions.map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
                 </option>
               ))}
             </select>
@@ -526,6 +575,11 @@ export function EditAgreementPage() {
   const q = useAgreement(agreementId);
   if (q.isLoading) return <Loading />;
   if (!q.data) return <EmptyState message="Agreement not found." />;
+  // Only a draft can change: a sent agreement opens on its own page instead.
+  if (q.data.status !== "draft")
+    return (
+      <Navigate to="/agreements/$agreementId" params={{ agreementId: q.data.sourceId }} replace />
+    );
   return <AgreementEditor existing={q.data} />;
 }
 
@@ -788,7 +842,15 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
             <Field label="Client">
               <Select
                 value={d.clientSourceId}
-                onChange={(v) => set("clientSourceId", v)}
+                onChange={(v) => {
+                  // The client's currency, unless one was already chosen.
+                  const currency = (clients.data ?? []).find((c) => c.sourceId === v)?.currencyCode;
+                  setD((p) => ({
+                    ...p,
+                    clientSourceId: v,
+                    currencyCode: p.currencyCode || (currency ? String(currency) : ""),
+                  }));
+                }}
                 options={clientOptions}
                 searchable
               />
@@ -1155,11 +1217,7 @@ export function AgreementDetailPage() {
                     <strong>{s.name}</strong> <span className="muted">{s.email}</span>
                   </div>
                   <div style={{ fontSize: 13 }}>
-                    <StatusBadge
-                      status={
-                        s.status === "pending" || s.status === "waiting" ? "Not sent" : s.status
-                      }
-                    />
+                    <StatusBadge status={signerStatusLabel(s.status)} />
                     {s.signedAt ? ` ${dateTime(s.signedAt)}` : ""}
                     {s.viewedAt && s.status !== "signed" ? ` · opened ${dateTime(s.viewedAt)}` : ""}
                   </div>
@@ -1258,7 +1316,7 @@ export function AgreementDetailPage() {
                     <a
                       href={`/recurring-templates/${encodeURIComponent(a.recurringProfileSourceId)}/edit`}
                     >
-                      View template
+                      View recurring template
                     </a>
                     {a.onSignedActivateRecurring ? " (activated when signed)" : ""}
                   </dd>

@@ -110,6 +110,18 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
   const viewed = useRef(false);
+  const language = data?.agreement.language;
+
+  // The whole page is in the agreement's language, so screen readers read it with the right rules.
+  useEffect(() => {
+    if (!language || typeof document === "undefined") return;
+    const root = document.documentElement;
+    const before = root.lang;
+    root.lang = language;
+    return () => {
+      root.lang = before;
+    };
+  }, [language]);
 
   useEffect(() => {
     const name = data?.you?.name;
@@ -252,6 +264,8 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
         country: "",
       }}
       title={`${agreement.title} · ${business.name}`}
+      t={documentTranslator(agreement.language)}
+      ownHeading
       actions={
         <>
           {portal ? (
@@ -283,9 +297,14 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
           <h1 style={{ margin: "6px 0 4px", fontSize: 24 }}>{agreement.title}</h1>
           <div className="muted" style={{ fontSize: 13, marginBottom: 18 }}>
             {[
-              agreement.clientName ? `${t("preparedFor")}: ${agreement.clientName}` : "",
+              agreement.clientName
+                ? t("labelValue", { label: t("preparedFor"), value: agreement.clientName })
+                : "",
               agreement.effectiveDate
-                ? `${t("effectiveDate")}: ${fmtDate(locale, agreement.effectiveDate)}`
+                ? t("labelValue", {
+                    label: t("effectiveDate"),
+                    value: fmtDate(locale, agreement.effectiveDate),
+                  })
                 : "",
             ]
               .filter(Boolean)
