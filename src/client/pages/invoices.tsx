@@ -65,6 +65,7 @@ import {
 } from "../components/kit";
 import type { BulkAction, ListColumn, RowAction } from "../components/kit";
 import { duplicatedScheduleFields, invoiceScheduleRows } from "./documents/schedule";
+import { paymentPrefill } from "./documents/payment-prefill";
 import { buildZip } from "../../shared/zip";
 import { moneyAmountProblem, normalizeMoney } from "../../shared/money";
 import {
@@ -1429,6 +1430,13 @@ export function InvoicesPage() {
           clientSourceId={paymentModalInv.clientSourceId}
           currency={paymentModalInv.currencyCode ?? defaultCurrency()}
           outstanding={Number(paymentModalInv.outstanding ?? paymentModalInv.amount ?? 0)}
+          prefill={paymentPrefill({
+            rawJson: paymentModalInv.rawJson,
+            lines: mapRawLinesToPaperLines((paymentModalInv.rawJson ?? {}) as Raw),
+            amount: paymentModalInv.amount,
+            outstanding: paymentModalInv.outstanding,
+            today,
+          })}
           onClose={() => {
             setPaymentModalInv(null);
             qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
@@ -2834,6 +2842,13 @@ export function InvoiceDetailPage() {
           clientSourceId={inv.clientSourceId}
           currency={currency}
           outstanding={amountDue}
+          prefill={paymentPrefill({
+            rawJson: raw,
+            lines: paperLines,
+            amount: totalAmount,
+            outstanding: amountDue,
+            today,
+          })}
           onClose={() => {
             setShowPayment(false);
             refresh();

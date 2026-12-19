@@ -42,6 +42,7 @@ import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { isNotesOnlyPayment, owedBeforePayment, paymentEditBody } from "../lib/payment-edit";
 import type { EditablePayment } from "../lib/payment-edit";
+import type { PaymentPrefill } from "./documents/payment-prefill";
 import { useCurrentUser } from "./ops/shared";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { defaultCurrency, defaultLocale, money } from "../lib/format";
@@ -4618,6 +4619,7 @@ export function PaymentModal({
   currency,
   outstanding: invoiceOutstanding,
   payment,
+  prefill,
   onClose,
 }: {
   invoiceSourceId: string;
@@ -4625,6 +4627,8 @@ export function PaymentModal({
   currency: string;
   outstanding: number;
   payment?: EditablePayment;
+  /** A new payment's amount when it isn't the whole balance: the deposit or next installment due. */
+  prefill?: PaymentPrefill;
   onClose: () => void;
 }) {
   const create = useCreateResource("payments");
@@ -4637,13 +4641,24 @@ export function PaymentModal({
   const outstanding = payment ? owedBeforePayment(invoiceOutstanding, payment) : invoiceOutstanding;
   const qc = useQueryClient();
   const toast = useToast();
+  // FreshBooks fills "the full outstanding total, the full deposit, or the next available payment
+  // schedule" (documents/payment-prefill.ts).
+  const startAmount = !payment && prefill && prefill.amount > 0 ? prefill.amount : outstanding;
   const [amount, setAmount] = useState(
     payment
       ? Number(payment.amount ?? 0).toFixed(2)
-      : outstanding > 0
-        ? outstanding.toFixed(2)
+      : startAmount > 0
+        ? startAmount.toFixed(2)
         : "",
   );
+  const prefillHint =
+    !payment && prefill && prefill.amount > 0
+      ? prefill.kind === "deposit"
+        ? `The deposit still due. ${money(outstanding, currency)} is owed in all.`
+        : prefill.kind === "installment"
+          ? `Installment ${prefill.position} of ${prefill.count}. ${money(outstanding, currency)} is owed in all.`
+          : null
+      : null;
   const today = useToday();
   const [date, setDate] = useState(payment?.date || today);
   useEffect(() => {
@@ -4795,6 +4810,20 @@ export function PaymentModal({
           <Field label={`Payment Amount (${currency})`}>
             <MoneyInput value={amount} onChange={setAmount} currency={currency} />
           </Field>
+          {prefillHint ? (
+            <p className="faint" style={{ margin: "-4px 0 12px", fontSize: 13 }}>
+              {prefillHint}{" "}
+              {toMinor(Number(amount) || 0) !== toMinor(outstanding) ? (
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  onClick={() => setAmount(outstanding.toFixed(2))}
+                >
+                  Pay the full balance
+                </button>
+              ) : null}
+            </p>
+          ) : null}
         </>
       )}
       {!notesOnly && excessCents > 0 ? (
