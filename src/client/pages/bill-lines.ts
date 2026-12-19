@@ -2,9 +2,11 @@
  * The New / Edit Bill form's lines (pure, no React). A FreshBooks bill has lines, each with a
  * category, a description, a rate, a quantity (1 by default) and its taxes (support.freshbooks.com
  * "How do bills work?"). The server (POST/PUT /api/resources/bills with `lines`) works the totals
- * out the same way: a line's amount is rate × qty, and its tax is the amount typed in, else the
- * chosen tax's rate of the line's amount.
+ * out the same way: a line's amount is rate × qty, and each of its taxes (up to two, #310) is the
+ * amount typed in, else the chosen tax's rate of the line's amount. A compound tax beside a
+ * primary one is charged on the amount plus the primary tax (lineCompounding, as on invoices).
  */
+import { lineCompounding } from "../../shared/document-math";
 import { lineAmountMinor, parseMinor, percentOfMinor } from "../../shared/money";
 
 export type BillLineDraft = {
@@ -19,9 +21,13 @@ export type BillLineDraft = {
   taxName: string;
   /** Typed tax amount; blank means "the tax's rate of the amount". */
   taxAmount: string;
+  /** A second tax, or "" for none (#310). */
+  taxName2: string;
+  /** Typed second tax amount; blank means "the tax's rate" (of the amount plus the first, if compound). */
+  taxAmount2: string;
 };
 
-export type BillTaxOption = { name: string; percent: string | null };
+export type BillTaxOption = { name: string; percent: string | null; compound?: boolean };
 
 let seq = 0;
 export function blankBillLine(category = ""): BillLineDraft {
@@ -34,6 +40,8 @@ export function blankBillLine(category = ""): BillLineDraft {
     quantity: "1",
     taxName: "",
     taxAmount: "",
+    taxName2: "",
+    taxAmount2: "",
   };
 }
 
@@ -51,16 +59,45 @@ export function billLineAmountMinor(line: BillLineDraft): number {
   return lineAmountMinor(qtyOf(line), rate);
 }
 
-function taxRate(line: BillLineDraft, taxes: BillTaxOption[]): string | null {
-  if (!line.taxName) return null;
-  return taxes.find((t) => t.name.toLowerCase() === line.taxName.toLowerCase())?.percent ?? null;
+function taxOption(name: string, taxes: BillTaxOption[]): BillTaxOption | undefined {
+  if (!name) return undefined;
+  return taxes.find((t) => t.name.toLowerCase() === name.toLowerCase());
 }
 
-/** A line's tax in minor units: the typed amount, else the tax's rate of the line's amount. */
+/**
+ * A line's two taxes in minor units (`[first, second]`): each the typed amount, else the tax's rate
+ * of the line's amount. A compound tax beside a primary one is charged on the amount plus the
+ * primary tax, whichever slot it is in.
+ */
+export function billLineTaxesMinor(line: BillLineDraft, taxes: BillTaxOption[]): [number, number] {
+  const amount = billLineAmountMinor(line);
+  const { swap, compounded } = lineCompounding(
+    { taxName1: line.taxName, taxName2: line.taxName2 },
+    (name) => Boolean(taxOption(name, taxes)?.compound),
+  );
+  const slots = [
+    { name: line.taxName, typed: line.taxAmount },
+    { name: line.taxName2, typed: line.taxAmount2 },
+  ];
+  const order = swap ? [1, 0] : [0, 1];
+  const out: [number, number] = [0, 0];
+  for (const [step, i] of order.entries()) {
+    const { name, typed } = slots[i];
+    if (typed.trim()) {
+      out[i] = minor(typed);
+      continue;
+    }
+    const rate = taxOption(name, taxes)?.percent;
+    const base = step === 1 && compounded ? amount + out[order[0]] : amount;
+    out[i] = rate ? percentOfMinor(base, rate) : 0;
+  }
+  return out;
+}
+
+/** A line's tax in minor units: both its taxes. */
 export function billLineTaxMinor(line: BillLineDraft, taxes: BillTaxOption[]): number {
-  if (line.taxAmount.trim()) return minor(line.taxAmount);
-  const rate = taxRate(line, taxes);
-  return rate ? percentOfMinor(billLineAmountMinor(line), rate) : 0;
+  const [a, b] = billLineTaxesMinor(line, taxes);
+  return a + b;
 }
 
 export function billTotalsMinor(lines: BillLineDraft[], taxes: BillTaxOption[]) {
@@ -72,7 +109,14 @@ export function billTotalsMinor(lines: BillLineDraft[], taxes: BillTaxOption[]) 
 /** The lines as the API takes them. Blank rows are left out. */
 export function billLinesBody(lines: BillLineDraft[]) {
   return lines
-    .filter((l) => l.rate.trim() || l.taxAmount.trim() || l.category.trim() || l.description.trim())
+    .filter(
+      (l) =>
+        l.rate.trim() ||
+        l.taxAmount.trim() ||
+        l.taxAmount2.trim() ||
+        l.category.trim() ||
+        l.description.trim(),
+    )
     .map((l) => ({
       category: l.category.trim() || null,
       description: l.description.trim() || null,
@@ -80,6 +124,8 @@ export function billLinesBody(lines: BillLineDraft[]) {
       unitCost: l.rate.trim() || "0",
       ...(l.taxName ? { taxName: l.taxName } : {}),
       ...(l.taxAmount.trim() ? { taxAmount: l.taxAmount.trim() } : {}),
+      ...(l.taxName2 ? { taxName2: l.taxName2 } : {}),
+      ...(l.taxAmount2.trim() ? { taxAmount2: l.taxAmount2.trim() } : {}),
     }));
 }
 
@@ -122,15 +168,22 @@ export function billLinesFromRaw(
       line.quantity = "1";
       line.rate = amount;
     }
-    line.taxName = text(l.tax_name1);
-    const tax = moneyText(l.tax_amount1);
-    if (tax && minor(tax) !== 0) {
-      // Typed amount unless it's just the named tax's rate of the amount. A tax that isn't in
-      // Settings → Taxes (an import) keeps its name and amount.
-      if (billLineTaxMinor(line, taxes) !== minor(tax)) line.taxAmount = tax;
-    } else {
-      line.taxName = "";
-    }
+    // Each tax: typed unless it's just the named tax's rate (of the amount, or of the amount plus
+    // the first tax when compound). A tax that isn't in Settings → Taxes (an import) keeps its
+    // name and amount.
+    const slots = [1, 2].map((i) => ({
+      name: text(l[`tax_name${i}`]),
+      amount: moneyText(l[`tax_amount${i}`]),
+    }));
+    const kept = slots.filter((t) => t.name && t.amount && minor(t.amount) !== 0);
+    // An unnamed tax amount (an old import) is kept as typed on the first tax.
+    if (kept.length === 0 && slots[0].amount && minor(slots[0].amount) !== 0)
+      kept.push({ name: "", amount: slots[0].amount });
+    line.taxName = kept[0]?.name ?? "";
+    line.taxName2 = kept[1]?.name ?? "";
+    const auto = billLineTaxesMinor(line, taxes);
+    if (kept[0] && auto[0] !== minor(kept[0].amount)) line.taxAmount = kept[0].amount;
+    if (kept[1] && auto[1] !== minor(kept[1].amount)) line.taxAmount2 = kept[1].amount;
     return line;
   });
 }

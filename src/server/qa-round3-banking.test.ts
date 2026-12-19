@@ -238,7 +238,7 @@ describe("bills API line taxes (bug 10)", () => {
     expect(Number(bill.amount?.amount ?? bill.amount)).toBe(315);
   });
 
-  it("refuses a second tax on a line instead of dropping it", async () => {
+  it("keeps a second tax on a line instead of dropping it (#310)", async () => {
     const { status, json } = await app.request("POST", "/api/resources/bills", {
       vendorSourceId: await vendorId(),
       bill_number: "ADS-2",
@@ -256,7 +256,8 @@ describe("bills API line taxes (bug 10)", () => {
         },
       ],
     });
-    expect(status).toBe(400);
-    expect(json.error).toMatch(/second tax/);
+    expect(status).toBe(201);
+    // $300 + GST 5% ($15) + PST 7% ($21).
+    expect(Number(json.data.amount?.amount ?? json.data.amount)).toBe(336);
   });
 });

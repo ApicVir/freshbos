@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   billLineAmountMinor,
+  billLineTaxesMinor,
   billLinesBody,
   billLinesFromRaw,
   billTotalsMinor,
@@ -75,6 +76,8 @@ describe("bill form lines", () => {
         quantity: "4",
         taxName: "GST",
         taxAmount: "",
+        taxName2: "",
+        taxAmount2: "",
       },
       {
         category: "Travel",
@@ -83,6 +86,8 @@ describe("bill form lines", () => {
         quantity: "1",
         taxName: "GST",
         taxAmount: "1.50",
+        taxName2: "",
+        taxAmount2: "",
       },
     ]);
   });
@@ -99,5 +104,98 @@ describe("bill form lines", () => {
   it("gives a bill with no lines one line for its total", () => {
     const [only] = billLinesFromRaw({ category: "Supplies" }, "42.00", taxes);
     expect(only).toMatchObject({ category: "Supplies", rate: "42.00", quantity: "1" });
+  });
+
+  describe("a second tax (#310)", () => {
+    const withQst = [...taxes, { name: "QST", percent: "9.975", compound: true }];
+
+    it("adds a second tax at its rate of the line", () => {
+      // $200: GST $10 + PST $14.
+      const l = line({ rate: "200", taxName: "GST", taxName2: "PST" });
+      expect(billLineTaxesMinor(l, withQst)).toEqual([1000, 1400]);
+      expect(billTotalsMinor([l], withQst)).toEqual({ subtotal: 20000, tax: 2400, total: 22400 });
+    });
+
+    it("charges a compound tax on the line plus the primary tax, in either slot", () => {
+      // $100: GST $5; QST 9.975% of $105 = $10.47375 → $10.47.
+      expect(
+        billLineTaxesMinor(line({ rate: "100", taxName: "GST", taxName2: "QST" }), withQst),
+      ).toEqual([500, 1047]);
+      expect(
+        billLineTaxesMinor(line({ rate: "100", taxName: "QST", taxName2: "GST" }), withQst),
+      ).toEqual([1047, 500]);
+      // A typed primary tax is what the compound one sits on: 9.975% of $106 = $10.5735 → $10.57.
+      expect(
+        billLineTaxesMinor(
+          line({ rate: "100", taxName: "GST", taxAmount: "6", taxName2: "QST" }),
+          withQst,
+        ),
+      ).toEqual([600, 1057]);
+    });
+
+    it("sends the second tax and reads it back", () => {
+      expect(
+        billLinesBody([line({ rate: "10", taxName: "GST", taxName2: "PST", taxAmount2: "0.71" })]),
+      ).toEqual([
+        {
+          category: null,
+          description: null,
+          quantity: "1",
+          unitCost: "10",
+          taxName: "GST",
+          taxName2: "PST",
+          taxAmount2: "0.71",
+        },
+      ]);
+      const [read] = billLinesFromRaw(
+        {
+          lines: [
+            {
+              quantity: "1",
+              unit_cost: { amount: "100.00" },
+              amount: { amount: "100.00" },
+              tax_name1: "GST",
+              tax_amount1: { amount: "5.00" },
+              tax_name2: "QST",
+              tax_amount2: { amount: "10.47" },
+              compounded_tax: true,
+            },
+            {
+              amount: { amount: "100.00" },
+              tax_name1: "GST",
+              tax_amount1: { amount: "5.00" },
+              tax_name2: "PST",
+              tax_amount2: { amount: "7.50" },
+            },
+          ],
+        },
+        "227.97",
+        withQst,
+      );
+      // At their rates: left automatic.
+      expect(read).toMatchObject({
+        taxName: "GST",
+        taxAmount: "",
+        taxName2: "QST",
+        taxAmount2: "",
+      });
+      const second = billLinesFromRaw(
+        {
+          lines: [
+            {
+              amount: { amount: "100.00" },
+              tax_name1: "GST",
+              tax_amount1: { amount: "5.00" },
+              tax_name2: "PST",
+              tax_amount2: { amount: "7.50" },
+            },
+          ],
+        },
+        "112.50",
+        withQst,
+      )[0];
+      // PST isn't 7% of $100 here: kept as typed.
+      expect(second).toMatchObject({ taxName2: "PST", taxAmount2: "7.50" });
+    });
   });
 });
