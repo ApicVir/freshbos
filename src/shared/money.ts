@@ -334,6 +334,19 @@ export function lineAmountMinor(qty: MoneyInput, unitCost: MoneyInput, decimals 
   return Number(divRound(q * u, 10n ** BigInt(QTY_DECIMALS + UNIT_COST_DECIMALS - decimals)));
 }
 
+/**
+ * qty × unit cost as an amount, rounded once to the decimals the currency keeps, as an invoice line
+ * is (document-math): 1.25 h × 10.100 KWD = 12.625, 1.25 h × ¥1,001 = ¥1,251, 1.25 h × $10.10 = $12.63.
+ */
+export function lineAmountIn(
+  qty: MoneyInput,
+  unitCost: MoneyInput,
+  currencyCode?: string | null,
+): number {
+  const d = moneyDecimals(currencyCode);
+  return lineAmountMinor(qty, unitCost, d) / 10 ** d;
+}
+
 /** The group (thousands) and decimal separators a locale uses, e.g. en-US → "," and ".", de-DE → "." and ",". */
 function numberSeparators(locale: string): { group: string; decimal: string } {
   try {

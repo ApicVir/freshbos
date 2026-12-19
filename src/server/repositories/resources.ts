@@ -100,6 +100,7 @@ import {
   formatMinor,
   fromThousandths,
   formatUnitCost,
+  lineAmountIn,
   lineAmountMinor,
   MAX_MONEY_MINOR,
   MAX_MONEY_TEXT,
@@ -12041,6 +12042,12 @@ function generateInvoiceFromTime(
     };
   }
   const clientSourceId = Array.from(clientIds)[0] ?? null;
+  const client = clientSourceId
+    ? db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get()
+    : undefined;
+  // The invoice's currency: its lines round as it does (whole yen, fils for KWD, #616).
+  const currencyCode =
+    str(body.currencyCode) ?? client?.currencyCode ?? loadReportBusinessInfo(db).baseCurrency;
 
   // An override rate is an hourly rate: whole cents, like every hourly rate (HOURLY_RATE_DECIMALS).
   const explicitRate = normalizeHourlyRate(num(body.rate)) || null;
@@ -12120,7 +12127,7 @@ function generateInvoiceFromTime(
         : "Flat-rate project",
       qty: 1,
       unitCost: lineAmount,
-      amount: round2(lineAmount),
+      amount: lineAmountIn(1, lineAmount, currencyCode),
       // The fixed price covers all of the project's unbilled time, whatever the date range: link it
       // so it is billed too and isn't offered again at $0 (#242).
       modernTimeEntries: allTe
@@ -12157,15 +12164,15 @@ function generateInvoiceFromTime(
           note: te.note ?? "",
         };
       }),
+      currencyCode,
     ).map(({ hours: _h, ...l }) => l),
   ];
 
-  const client = clientSourceId
-    ? db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get()
-    : undefined;
-  const currencyCode =
-    str(body.currencyCode) ?? client?.currencyCode ?? loadReportBusinessInfo(db).baseCurrency;
-  const total = fromMinor(genLines.reduce((sum, l) => sum + toMinor(l.amount), 0));
+  // In thousandths: exact for cents, fils and whole yen.
+  const total = fromMinor(
+    genLines.reduce((sum, l) => sum + toMinor(l.amount, 3), 0),
+    3,
+  );
 
   if (body.preview === true) {
     return {

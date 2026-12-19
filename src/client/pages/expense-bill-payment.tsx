@@ -85,7 +85,8 @@ export function MarkAsBillPaymentModal({
         `/api/bills/vendors?${new URLSearchParams({ vendorName: vendors[0] ?? "", currency })}`,
       ).then((r) => r.data.rows),
   });
-  const totalMinor = rows.reduce((n, r) => n + toMinor(Number(r.amount ?? 0)), 0);
+  // In thousandths: 3 × KWD 0.335 is 1.005, not 1.02 (#616).
+  const totalMills = rows.reduce((n, r) => n + toMinor(Number(r.amount ?? 0), 3), 0);
   const options = useMemo(() => {
     const names = new Map((vendorsQuery.data ?? []).map((v) => [text(v.sourceId), text(v.title)]));
     return billsToPay(billsQuery.data ?? [], names, currency, vendors[0] ?? "");
@@ -145,7 +146,7 @@ export function MarkAsBillPaymentModal({
     >
       <div style={{ display: "grid", gap: 12 }}>
         <p style={{ margin: 0 }}>
-          {money(totalMinor / 100, currency)} in {rows.length} expense
+          {money(totalMills / 1000, currency)} in {rows.length} expense
           {rows.length === 1 ? "" : "s"} will be recorded as payments of the bill you choose. The
           expenses are removed from your expense list, so the purchase is counted once, through the
           bill.
