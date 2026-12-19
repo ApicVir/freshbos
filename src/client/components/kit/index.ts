@@ -13,3 +13,4 @@ export * from "./list-url-state";
 export * from "./PaperDocument";
 export * from "./SendEmailModal";
 export * from "./FloatingTimer";
+export * from "./NarrowRowSummary";

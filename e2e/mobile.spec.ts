@@ -65,3 +65,37 @@ test("the client's invoice page works at 390px wide", async ({ page, browser }) 
   await expectNoSideScroll(clientPage);
   await context.close();
 });
+
+test.describe("at 320px wide (#523)", () => {
+  test.use({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
+
+  test("pages don't scroll sideways and forms stack", async ({ page }) => {
+    const client = await createClient(page);
+    await createInvoice(page, client.sourceId, 1234.5);
+
+    for (const path of ["/", "/invoices", "/clients/new", "/agreements/new"]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 }).first(), path).toBeVisible();
+      await expectNoSideScroll(page);
+    }
+
+    // New Agreement's main column (title, agreement text) is not squeezed to nothing.
+    const title = page.getByRole("textbox", { name: /^Title/ }).first();
+    expect((await title.boundingBox())?.width ?? 0).toBeGreaterThan(200);
+
+    // The invoice list shows each row's amount and status without scrolling the table.
+    await page.goto("/invoices");
+    const summary = page.locator(".list-narrow-summary").first();
+    await expect(summary).toBeVisible();
+    const box = await summary.boundingBox();
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(320);
+
+    // The notifications menu stays on screen.
+    await page.getByRole("button", { name: /Notifications/ }).click();
+    const menu = page.locator(".notif-menu");
+    await expect(menu).toBeVisible();
+    const m = await menu.boundingBox();
+    expect(m?.x ?? -1).toBeGreaterThanOrEqual(0);
+    expect((m?.x ?? 0) + (m?.width ?? 0)).toBeLessThanOrEqual(320);
+  });
+});

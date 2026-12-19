@@ -759,9 +759,8 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
         </div>
       ) : null}
       <div
+        className="form-two-col"
         style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 2fr) minmax(280px, 1fr)",
           gap: 16,
         }}
       >
@@ -1152,9 +1151,8 @@ export function AgreementDetailPage() {
       />
 
       <div
+        className="form-two-col"
         style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 2fr) minmax(280px, 1fr)",
           gap: 16,
         }}
       >

@@ -57,6 +57,7 @@ import { DatePicker } from "../components/inputs";
 import {
   DocumentStatusBanner,
   ListTable as DataTable,
+  NarrowRowSummary,
   OnboardingBanner,
   PaperDocumentSheet,
   useDocumentTaxNumbers,
@@ -817,6 +818,10 @@ export function InvoicesPage() {
                 </span>
               )}
             </div>
+            <NarrowRowSummary>
+              <span>{moneyCode(i.amount, i.currencyCode ?? defaultCurrency())}</span>
+              <StatusBadge status={invoiceBadgeLabel(i, today)} />
+            </NarrowRowSummary>
           </div>
         );
       },

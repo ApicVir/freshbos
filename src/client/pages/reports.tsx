@@ -568,8 +568,13 @@ export function ReportsPage() {
         </h1>
       </div>
 
-      {/* Favorite Reports 4 Clipboard Cards Strip */}
-      <section style={{ marginBottom: 32 }}>
+      {/* Favorite Reports 4 Clipboard Cards Strip. On a phone the empty placeholders are hidden
+          (and the whole strip when nothing is a favourite), so the report list comes first (#523). */}
+      <section
+        className="report-favs"
+        data-empty={favReports.length === 0 ? "true" : undefined}
+        style={{ marginBottom: 32 }}
+      >
         <h2
           style={{
             fontSize: 16,
@@ -719,6 +724,7 @@ export function ReportsPage() {
             ) : (
               <div
                 key={`empty-slot-${idx}`}
+                className="report-fav-empty"
                 style={{
                   width: 170,
                   height: 210,
@@ -816,13 +822,7 @@ export function ReportsPage() {
           >
             {cat.group}
           </h2>
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(2, minmax(0, 360px))",
-              gap: 14,
-            }}
-          >
+          <div className="report-list-grid">
             {cat.reports.map((r) => {
               const isFav = favorites.includes(r.id);
               return (

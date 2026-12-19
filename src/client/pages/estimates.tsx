@@ -39,6 +39,7 @@ import { Dropdown, Loading, StatusBadge } from "../components/ui";
 import {
   DocumentStatusBanner,
   ListTable as DataTable,
+  NarrowRowSummary,
   OnboardingBanner,
   PaperDocumentSheet,
   useDocumentTaxNumbers,
@@ -372,6 +373,10 @@ export function EstimatesPage() {
               {e.estimateNumber ?? e.sourceId}
               {isProposal ? " · Proposal" : ""}
             </div>
+            <NarrowRowSummary>
+              <span>{moneyCode(e.amount, e.currencyCode ?? defaultCurrency())}</span>
+              <StatusBadge status={displayEstimateStatus(e)} />
+            </NarrowRowSummary>
           </div>
         );
       },

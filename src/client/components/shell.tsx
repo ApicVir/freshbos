@@ -1088,7 +1088,7 @@ function TopBar({
         {navOpen ? <X size={18} /> : <Menu size={18} />}
       </button>
       {searching && (
-        <div className="search-wrap" style={{ maxWidth: 460, position: "relative" }}>
+        <div className="search-wrap topbar-search">
           <Search />
           <input
             className="input"
@@ -1102,7 +1102,7 @@ function TopBar({
             }}
           />
           {searchResults ? (
-            <div className="global-search-pop" style={{ left: 0, right: "auto", width: 460 }}>
+            <div className="global-search-pop topbar-search-pop">
               {searchResults.clients.length === 0 &&
               searchResults.invoices.length === 0 &&
               searchResults.estimates.length === 0 &&
@@ -1269,7 +1269,7 @@ function TopBar({
           ) : null}
         </button>
         {open === "notifications" && (
-          <div className="menu" style={{ width: 360 }}>
+          <div className="menu notif-menu">
             <div className="notif-head">
               <span>Notifications</span>
               {unreadCount > 0 ? (
