@@ -41,6 +41,15 @@ export function toStripeAmount(amount: MoneyInput, currency: string): number {
   return parseMinor(amount, precision) * 10 ** (exponent - precision);
 }
 
+/**
+ * An amount in Stripe's integer exactly, without rounding it to what Stripe can charge: for the
+ * lines of a Checkout Session, whose total alone must be on the step (#668: Stripe refuses an ISK
+ * session whose total isn't divisible by 100, and accepts lines that aren't).
+ */
+export function toStripeAmountExact(amount: MoneyInput, currency: string): number {
+  return parseMinor(amount, stripeUnit(currency).exponent);
+}
+
 /** The payment gateways that charge an invoice online. */
 export type ChargeGateway = "stripe" | "paypal";
 

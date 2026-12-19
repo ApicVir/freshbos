@@ -237,6 +237,10 @@ function fakeStripe() {
         for (let i = 0; params.has(`line_items[${i}][price_data][unit_amount]`); i++)
           total += Number(params.get(`line_items[${i}][price_data][unit_amount]`));
         s.amount_total = total;
+        s.lines = Array.from(
+          { length: [...params.keys()].filter((k) => k.endsWith("[unit_amount]")).length },
+          (_, i) => Number(params.get(`line_items[${i}][price_data][unit_amount]`)),
+        );
         sessions.set(id, s);
         return Response.json(sessionJson(s));
       }
@@ -291,6 +295,7 @@ function fakeStripe() {
       return s;
     },
     hooks,
+    lineAmounts: (id: string): number[] => sessions.get(id)!.lines,
     paypalOrders,
     /** What PayPal captured, in cents. */
     paypalTaken: () =>
@@ -420,6 +425,9 @@ async function setup() {
   /** The portal's Pay with the saved method, one invoice or several. */
   const paySaved = (token: string, requestId: string, amount?: string) =>
     call("POST", "/api/portal/pay-saved", { token, requestId, amount }, portal);
+  /** The portal's Pay for several invoices in Stripe Checkout. */
+  const portalCheckout = (tokens: string[]) =>
+    call("POST", "/api/portal/checkout", { invoices: tokens.map((token) => ({ token })) }, portal);
   const payMany = (tokens: string[], requestId: string) =>
     call(
       "POST",
@@ -460,6 +468,7 @@ async function setup() {
     shareCheckout,
     paySaved,
     payMany,
+    portalCheckout,
     openCheckout,
   };
 }
@@ -915,6 +924,29 @@ describe("Paying several invoices with the saved card rounds the total once (#65
       expect(s.paymentsOf(id).map((p) => p.amount)).toEqual(["24.691"]);
       expect(s.inv(id).outstanding).toMatch(/^0(\.0+)?$/);
     }
+    const income = s.t.db
+      .select()
+      .from(schema.otherIncomes)
+      .all()
+      .map((o) => [o.categoryName, o.amount]);
+    expect(income).toEqual([["Card Rounding", "0.007"]]);
+  });
+});
+
+describe("The portal's Checkout for several invoices rounds the total once (#668)", () => {
+  it("three KWD 24.691 invoices: a 74.080 session, 0.007 Card Rounding once", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const tokens = ["k1", "k2", "k3"].map((id) => s.invoice(id, "24.691", "KWD"));
+    const res = await s.portalCheckout(tokens);
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    const session = [...stripe.sessions.values()].at(-1)!;
+    // Stripe checks only the total against the 0.010 step: the extra fils sit on one line.
+    expect(session.amount_total).toBe(74080);
+    expect(stripe.lineAmounts(session.id)).toEqual([24691, 24691, 24698]);
+    await s.checkoutPaid(stripe.payCheckout(session.id)!);
+    for (const id of ["k1", "k2", "k3"])
+      expect(s.paymentsOf(id).map((p) => p.amount)).toEqual(["24.691"]);
     const income = s.t.db
       .select()
       .from(schema.otherIncomes)

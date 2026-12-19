@@ -104,6 +104,28 @@ export const PortalCheckoutInput = z.object({
   email: z.unknown().optional(),
 });
 
+/**
+ * Several invoices paid in one Stripe charge (the portal's Checkout, or its saved-method charge):
+ * Stripe only needs the total on its step (KWD in 0.010s; it refuses a session whose total isn't,
+ * and accepts lines that aren't, #668), so the sum is rounded up once. The few fils above it go on
+ * the last invoice paying a whole off-step balance (a partial amount is always on the step), where
+ * they are Card Rounding when it's recorded (#523, #659). Returns the total and each line.
+ */
+export function roundTotalOnce(
+  amounts: number[],
+  currency: string,
+): { totalMinor: number; lines: number[] } {
+  const sum = amounts.reduce((s, a) => s + a, 0);
+  const totalMinor = stripeCardCharge(sum, 0, currency).chargeMinor;
+  const lines = [...amounts];
+  let offStep = -1;
+  lines.forEach((a, i) => {
+    if (stripeCardCharge(a, 0, currency).chargeMinor !== a) offStep = i;
+  });
+  if (totalMinor !== sum && offStep >= 0) lines[offStep] += totalMinor - sum;
+  return { totalMinor, lines };
+}
+
 export type Allocation = { inv: InvoiceRow; amountMinor: number };
 
 export { oneAtATimeAll };
@@ -199,10 +221,13 @@ export const portalCheckout = defineOp({
       const currency = [...currencies][0];
       // A currency the Stripe account can't charge: refused before Stripe is asked (#461).
       assertStripeCurrency(ctx, stripe, currency);
-      // What Stripe charges for each invoice: its amount rounded up to a chargeable one (a KWD 24.695
-      // balance is 24.700). The few fils above a balance are Card Rounding income when it's paid (#523).
-      const chargeOf = (a: Allocation) => stripeCardCharge(a.amountMinor, 0, currency).chargeMinor;
-      const totalMinor = allocations.reduce((s, a) => s + chargeOf(a), 0);
+      // What Stripe charges: the total rounded up once to a chargeable amount (three KWD 24.691
+      // balances: 74.080). Stripe checks only a session's total against the step, not each line
+      // (#668, tried in test mode), so the few fils go on one line and are Card Rounding once (#523).
+      const { totalMinor, lines } = roundTotalOnce(
+        allocations.map((a) => a.amountMinor),
+        currency,
+      );
       const saveCard = clientUsesAutoBill(ctx.db, client.sourceId);
       try {
         // Charge Card PaymentIntents staff left open for a typed card are canceled first, so they
@@ -292,7 +317,7 @@ export const portalCheckout = defineOp({
           productName: `Invoices${profile.name ? ` — ${profile.name}` : ""}`,
           lineItems: allocations.map((a) => ({
             name: `Invoice ${a.inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
-            amount: currencyNumber(chargeOf(a), currency),
+            amount: currencyNumber(lines[allocations.indexOf(a)], currency),
           })),
           successUrl: `${base}${portalPath(ctx.sqlite, "checkout=success")}`,
           cancelUrl: `${base}${portalPath(ctx.sqlite, "checkout=cancelled")}`,
@@ -391,21 +416,21 @@ export function recordPortalInvoicesPayment(
   const allocations = portalAllocations(meta, currency);
   if (!allocations) throw new OpError(400, "Malformed portal payment metadata");
   const sum = allocations.reduce((s, a) => s + a.amountMinor, 0);
-  // Each invoice's line was charged rounded up to what Stripe can charge (KWD in 0.010s): when that
-  // is what was paid, each invoice gets its line, and the fils above a balance are Card Rounding (#523).
+  // The total rounded up once (roundTotalOnce, #659, #668); Checkouts made before that rounded each
+  // invoice's line up to what Stripe can charge (KWD in 0.010s). Whichever was paid, each invoice gets
+  // its line, and the fils above a balance are Card Rounding (#523).
   const charges = allocations.map((a) => stripeCardCharge(a.amountMinor, 0, currency).chargeMinor);
   const charged = charges.reduce((s, c) => s + c, 0);
   // The portal's saved-method charge rounds the total once (#659): the few fils above the sum are
   // Card Rounding once, on an invoice paying its whole (off-step) balance.
-  const roundedOnce = stripeCardCharge(sum, 0, currency).chargeMinor;
-  let offStep = -1;
-  allocations.forEach((a, i) => {
-    if (stripeCardCharge(a.amountMinor, 0, currency).chargeMinor !== a.amountMinor) offStep = i;
-  });
+  const once = roundTotalOnce(
+    allocations.map((a) => a.amountMinor),
+    currency,
+  );
   if (sum === args.amountMinor) {
     // Charged exactly: each invoice gets its line.
-  } else if (roundedOnce === args.amountMinor && offStep >= 0)
-    allocations[offStep].amountMinor += roundedOnce - sum;
+  } else if (once.totalMinor === args.amountMinor)
+    allocations.forEach((a, i) => (a.amountMinor = once.lines[i]));
   else if (charged === args.amountMinor)
     allocations.forEach((a, i) => (a.amountMinor = charges[i]));
   else {
