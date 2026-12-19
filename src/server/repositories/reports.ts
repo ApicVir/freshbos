@@ -899,6 +899,7 @@ function ledgerScopeKey(scope: LedgerScope): string {
     scope.maxLines ?? "",
     scope.newest ?? "",
     scope.statsFrom ?? "",
+    scope.byAccountOnly ? "a" : "",
   ].join("|");
 }
 
@@ -1266,7 +1267,12 @@ export function runReport(
       d.accountType === "income" && inPeriod(d) && (d.detailType === "credit-note" || !docLine(d)),
   };
   /** Reports as of a date only total each account (this fiscal year's income and expense apart). */
-  const pointInTimeView = { key: "point-in-time", fold: "period" as const, breaks: [] };
+  const pointInTimeView = {
+    key: "point-in-time",
+    fold: "period" as const,
+    breaks: [],
+    byAccountOnly: true,
+  };
   const getCreditRows = lazy(() =>
     db
       .select()
@@ -3842,6 +3848,7 @@ export function runReport(
         key: "cash",
         keep: isCashLine,
         fold: "month",
+        byAccountOnly: true,
         breaks: [period.start],
       }).filter((d) => d.currencyCode === currency && Boolean(d.userEnteredDate) && isCashLine(d));
       let openingMinor = 0;
@@ -5068,6 +5075,24 @@ export function runReport(
           ? sql`(cast(json_extract(${appEvents.payloadJson}, '$.audit.sourceId') as text) = ${recordFilterEarly.sourceId} or cast(json_extract(${appEvents.payloadJson}, '$.sourceId') as text) = ${recordFilterEarly.sourceId})`
           : undefined,
       );
+      /** Events from `offset` on in the period (by the business's calendar), without parsing them. */
+      const countAuditEventsFrom = (offset: number): number => {
+        const from = localMidnightUtc(period.start, auditTimeZone);
+        const to = localMidnightUtc(shiftIsoDate(period.end, 1), auditTimeZone);
+        let n = 0;
+        for (const r of db
+          .select({ receivedAt: appEvents.receivedAt })
+          .from(appEvents)
+          .where(eventsWhere)
+          .orderBy(desc(appEvents.receivedAt), desc(appEvents.id))
+          .limit(1_000_000_000)
+          .offset(offset)
+          .all()) {
+          const at = utcInstant(r.receivedAt ?? "");
+          if (at !== null && at >= from && at < to) n += 1;
+        }
+        return n;
+      };
       const eventPage = (offset: number) =>
         db
           .select()
@@ -5126,10 +5151,9 @@ export function runReport(
         const page = eventPage(offset);
         if (page.length === 0) break;
         if (eventItems >= AUDIT_LOG_MAX_ROWS && !recordFilter) {
-          // Older than every event shown: only counted, by date, without reading them.
-          uncounted += page.filter((ev) => inAuditPeriod(ev.receivedAt ?? "")).length;
-          if (page.length < AUDIT_EVENT_PAGE) break;
-          continue;
+          // The rest are older than every event shown: only counted, by their time.
+          uncounted += countAuditEventsFrom(offset);
+          break;
         }
         for (const ev of page) {
           const actor = eventActor(ev.payloadJson, names);
@@ -5241,6 +5265,18 @@ export const REPORT_LIMITS = { maxLines: 20_000 };
  * A stored time as an instant. App events use ISO strings; FreshBooks-style "YYYY-MM-DD HH:MM:SS"
  * values (imported estimate history, `updatedAt` columns) have no zone and are UTC.
  */
+/** The moment (ms) a calendar date starts in `timeZone`. */
+function localMidnightUtc(date: string, timeZone: string): number {
+  const guess = Date.parse(`${date}T00:00:00Z`);
+  const offsetAt = (t: number) => {
+    const local = localDateTimeISO(new Date(t), timeZone);
+    return Date.parse(`${local.slice(0, 19).replace(" ", "T")}Z`) - t;
+  };
+  let t = guess - offsetAt(guess);
+  t = guess - offsetAt(t);
+  return t;
+}
+
 /** `iso` (YYYY-MM-DD) moved by `days`. */
 function shiftIsoDate(iso: string, days: number): string {
   const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);

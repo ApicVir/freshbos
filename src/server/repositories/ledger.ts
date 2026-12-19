@@ -187,6 +187,8 @@ export type LedgerScope = {
    * month as well. For reports that only total by account (and month).
    */
   fold?: "period" | "month";
+  /** Summed lines only by account and side (not by kind, client or category). */
+  byAccountOnly?: boolean;
   /** Past this many lines from `foldBefore` on, sum them by "period" (the report says so). */
   maxLines?: number;
   /** Keep only about this many of the newest lines (whole days); older ones only count in `stats`. */
@@ -222,8 +224,9 @@ const dayBefore = (iso: string): string => {
  * only its currency up to its end date, only the lines it reads, and lines it only totals summed
  * into one line per account, sub-account, kind, client, category and side (debit or credit) and
  * stretch of dates. A summed line carries the date of the first line in it (inside its stretch), so
- * every comparison a report makes against its dates comes out the same. A bill's lines are never
- * summed: a cash-basis Profit and Loss shares a payment over the lines of an older bill.
+ * every comparison a report makes against its dates comes out the same. Unless the view only
+ * totals, a bill's lines aren't summed: a cash-basis Profit and Loss shares a payment over the
+ * lines of an older bill.
  */
 function scopedLedger(scope: LedgerScope | undefined) {
   let lines: LedgerLine[] = [];
@@ -251,7 +254,8 @@ function scopedLedger(scope: LedgerScope | undefined) {
     return i;
   };
 
-  const fold = (line: LedgerLine) => {
+  const fold = (posted: LedgerLine) => {
+    let line = posted;
     const date = line.userEnteredDate;
     const stretch = date < (scope?.foldBefore ?? "") ? 0 : stretchOf(date);
     const debitMinor = toMinor(line.debitAmount);
@@ -265,14 +269,16 @@ function scopedLedger(scope: LedgerScope | undefined) {
       line.subAccountSourceId,
       line.subAccountName,
       line.subAccountNumber,
-      line.detailType,
-      line.clientSourceId,
-      line.categorySourceId,
+      ...(scope?.byAccountOnly
+        ? []
+        : [line.detailType, line.clientSourceId, line.categorySourceId]),
       side,
       stretch,
       stretch > 0 && scope?.fold === "month" ? date.slice(0, 7) : "",
     ].join("\u0000");
     const prior = folded.get(key);
+    if (!prior && scope?.byAccountOnly)
+      line = { ...line, detailType: "summed", clientSourceId: null, categorySourceId: null };
     const count = (line as Partial<FoldedLine>).foldedCount ?? 1;
     if (prior) {
       prior.debitMinor += debitMinor;
@@ -310,7 +316,8 @@ function scopedLedger(scope: LedgerScope | undefined) {
         stats.debitMinor += toMinor(line.debitAmount);
         stats.creditMinor += toMinor(line.creditAmount);
       }
-      if (line.detailType === "bill") {
+      // Views that only total (fold) don't need a bill's lines whole.
+      if (line.detailType === "bill" && !foldAll) {
         lines.push(line);
         return;
       }
@@ -340,10 +347,7 @@ function scopedLedger(scope: LedgerScope | undefined) {
         foldAll = true;
         const kept = lines;
         lines = [];
-        for (const l of kept) {
-          if (l.detailType === "bill") lines.push(l);
-          else fold(l);
-        }
+        for (const l of kept) fold(l);
       }
     },
     result(): ScopedLedgerLines {
