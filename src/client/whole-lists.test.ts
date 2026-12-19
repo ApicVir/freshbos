@@ -36,7 +36,7 @@ const BIG = [
 const BOUNDED = /\blimit\b|SourceId\b|clientid=|invoiceid=|projectid=/;
 
 /**
- * Whole lists still read, per file and table (a follow-up each): pickers and dropdowns that need
+ * Whole lists still read, per file and table (#492): pickers and dropdowns that need
  * every client's name, and screens not yet paged. Only ever lower these.
  */
 const KNOWN: Record<string, number> = {
