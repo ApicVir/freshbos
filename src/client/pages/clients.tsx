@@ -140,7 +140,8 @@ type ClientsPageData = {
   rows: ListedClient[];
   total: number;
   invoiceCounts: Record<string, number>;
-  kpis: { currency: string; overdue: number; outstanding: number; draft: number };
+  /** Null for members without Invoices: they don't see clients' balances (#681). */
+  kpis: { currency: string; overdue: number; outstanding: number; draft: number } | null;
   balanceCurrencies: string[];
   clientCurrencies: string[];
   recent: ListedClient[];
@@ -296,6 +297,8 @@ export function ClientsPage() {
   const deleteClient = useDeleteResource("clients");
   // Employees see the clients they work with, read-only.
   const canAddClient = useCanRequest()("POST", "/api/resources/clients");
+  // Balances come from invoices and credit notes: members without Invoices don't see them (#681).
+  const seesBalances = useCanRequest()("GET", "/api/resources/invoices");
   const canMerge = useCanMergeClients();
   const [mergePair, setMergePair] = useState<[string, string] | null>(null);
 
@@ -462,42 +465,46 @@ export function ClientsPage() {
         ) : null;
       },
     },
-    {
-      key: "credit",
-      header: "Credit",
-      num: true,
-      sortable: true,
-      sortValue: (c) => sumThousandths(bal(c)?.credit),
-      render: (c) => {
-        const credit = bal(c)?.credit;
-        if (!hasAny(credit)) return null;
-        return (
-          <span style={{ fontWeight: 500, color: "var(--ui-navy)" }}>
-            {formatCurrencyThousandths(credit, clientCurrency(c))}
-          </span>
-        );
-      },
-    },
-    {
-      key: "outstanding",
-      header: "Total Outstanding",
-      num: true,
-      sortable: true,
-      sortValue: (c) => sumThousandths(bal(c)?.outstanding),
-      render: (c) => {
-        const out = bal(c)?.outstanding;
-        return (
-          <span
-            style={{
-              fontWeight: hasAny(out) ? 600 : 400,
-              color: "var(--ui-navy)",
-            }}
-          >
-            {formatCurrencyThousandths(out, clientCurrency(c))}
-          </span>
-        );
-      },
-    },
+    ...(seesBalances
+      ? ([
+          {
+            key: "credit",
+            header: "Credit",
+            num: true,
+            sortable: true,
+            sortValue: (c) => sumThousandths(bal(c)?.credit),
+            render: (c) => {
+              const credit = bal(c)?.credit;
+              if (!hasAny(credit)) return null;
+              return (
+                <span style={{ fontWeight: 500, color: "var(--ui-navy)" }}>
+                  {formatCurrencyThousandths(credit, clientCurrency(c))}
+                </span>
+              );
+            },
+          },
+          {
+            key: "outstanding",
+            header: "Total Outstanding",
+            num: true,
+            sortable: true,
+            sortValue: (c) => sumThousandths(bal(c)?.outstanding),
+            render: (c) => {
+              const out = bal(c)?.outstanding;
+              return (
+                <span
+                  style={{
+                    fontWeight: hasAny(out) ? 600 : 400,
+                    color: "var(--ui-navy)",
+                  }}
+                >
+                  {formatCurrencyThousandths(out, clientCurrency(c))}
+                </span>
+              );
+            },
+          },
+        ] as ListColumn<ClientRow>[])
+      : []),
   ];
 
   const emailColumns: ListColumn<SentEmailItem>[] = [
@@ -597,12 +604,16 @@ export function ClientsPage() {
                     activeClients.map((c) => ({
                       ...clientCsvRow(withoutBalances(c) as unknown as Record<string, unknown>),
                       Currency: clientCurrency(c),
-                      Credit: thousandthsToAmount(
-                        sumThousandths(bal(c)?.credit, clientCurrency(c)),
-                      ),
-                      Outstanding: thousandthsToAmount(
-                        sumThousandths(bal(c)?.outstanding, clientCurrency(c)),
-                      ),
+                      ...(seesBalances
+                        ? {
+                            Credit: thousandthsToAmount(
+                              sumThousandths(bal(c)?.credit, clientCurrency(c)),
+                            ),
+                            Outstanding: thousandthsToAmount(
+                              sumThousandths(bal(c)?.outstanding, clientCurrency(c)),
+                            ),
+                          }
+                        : {}),
                     })),
                   );
                   toast("Exported clients to CSV", "success");
@@ -637,16 +648,20 @@ export function ClientsPage() {
                 },
               ]
             : []),
-          {
-            illustration: "client-revenue",
-            title: "Track Client Advances and Credits",
-            description:
-              "Outstanding Client Revenue — Know exactly where your client stands with any outstanding invoices.",
-            ctaLabel: "Show Outstanding",
-            onCtaClick: () => {
-              setAppliedAdv((prev) => ({ ...prev, balanceStatus: "outstanding" }));
-            },
-          },
+          ...(seesBalances
+            ? [
+                {
+                  illustration: "client-revenue" as const,
+                  title: "Track Client Advances and Credits",
+                  description:
+                    "Outstanding Client Revenue — Know exactly where your client stands with any outstanding invoices.",
+                  ctaLabel: "Show Outstanding",
+                  onCtaClick: () => {
+                    setAppliedAdv((prev) => ({ ...prev, balanceStatus: "outstanding" }));
+                  },
+                },
+              ]
+            : []),
           ...(canAddClient
             ? [
                 {
@@ -665,97 +680,99 @@ export function ClientsPage() {
       {tab === "clients" && (
         <>
           {/* 3-Column Clickable KPI Strip with Working Currency Selector */}
-          <div style={{ marginBottom: 22 }}>
-            <div className="summary-links" style={{ paddingBottom: 10 }}>
-              <button
-                type="button"
-                className="sl link"
-                style={{ border: 0, background: "transparent" }}
-                onClick={() =>
-                  setAppliedAdv((prev) => ({
-                    ...prev,
-                    currency: kpiCurrency,
-                    balanceStatus: prev.balanceStatus === "overdue" ? "" : "overdue",
-                  }))
-                }
-                title={`Filter overdue clients in ${kpiCurrency} (${money(kpiTotals.overdue, kpiCurrency)})`}
-              >
-                <span className="amt">
-                  {moneyWhole(kpiTotals.overdue, kpiCurrency)}
-                  <span className="cur-sub">{kpiCurrency}</span>
-                </span>
-                <span className="cap">overdue</span>
-              </button>
+          {pageData?.kpis === null || !seesBalances ? null : (
+            <div style={{ marginBottom: 22 }}>
+              <div className="summary-links" style={{ paddingBottom: 10 }}>
+                <button
+                  type="button"
+                  className="sl link"
+                  style={{ border: 0, background: "transparent" }}
+                  onClick={() =>
+                    setAppliedAdv((prev) => ({
+                      ...prev,
+                      currency: kpiCurrency,
+                      balanceStatus: prev.balanceStatus === "overdue" ? "" : "overdue",
+                    }))
+                  }
+                  title={`Filter overdue clients in ${kpiCurrency} (${money(kpiTotals.overdue, kpiCurrency)})`}
+                >
+                  <span className="amt">
+                    {moneyWhole(kpiTotals.overdue, kpiCurrency)}
+                    <span className="cur-sub">{kpiCurrency}</span>
+                  </span>
+                  <span className="cap">overdue</span>
+                </button>
 
-              <button
-                type="button"
-                className="sl link"
-                style={{ border: 0, background: "transparent" }}
-                onClick={() =>
-                  setAppliedAdv((prev) => ({
-                    ...prev,
-                    currency: kpiCurrency,
-                    balanceStatus: prev.balanceStatus === "outstanding" ? "" : "outstanding",
-                  }))
-                }
-                title={`Filter total outstanding clients in ${kpiCurrency} (${money(kpiTotals.outstanding, kpiCurrency)})`}
-              >
-                <span className="amt">
-                  {moneyWhole(kpiTotals.outstanding, kpiCurrency)}
-                  <span className="cur-sub">{kpiCurrency}</span>
-                </span>
-                <span className="cap">total outstanding</span>
-              </button>
+                <button
+                  type="button"
+                  className="sl link"
+                  style={{ border: 0, background: "transparent" }}
+                  onClick={() =>
+                    setAppliedAdv((prev) => ({
+                      ...prev,
+                      currency: kpiCurrency,
+                      balanceStatus: prev.balanceStatus === "outstanding" ? "" : "outstanding",
+                    }))
+                  }
+                  title={`Filter total outstanding clients in ${kpiCurrency} (${money(kpiTotals.outstanding, kpiCurrency)})`}
+                >
+                  <span className="amt">
+                    {moneyWhole(kpiTotals.outstanding, kpiCurrency)}
+                    <span className="cur-sub">{kpiCurrency}</span>
+                  </span>
+                  <span className="cap">total outstanding</span>
+                </button>
 
-              <button
-                type="button"
-                className="sl link"
-                style={{ border: 0, background: "transparent" }}
-                onClick={() =>
-                  setAppliedAdv((prev) => ({
-                    ...prev,
-                    currency: kpiCurrency,
-                    balanceStatus: prev.balanceStatus === "draft" ? "" : "draft",
-                  }))
-                }
-                title={`Filter draft balances in ${kpiCurrency}`}
+                <button
+                  type="button"
+                  className="sl link"
+                  style={{ border: 0, background: "transparent" }}
+                  onClick={() =>
+                    setAppliedAdv((prev) => ({
+                      ...prev,
+                      currency: kpiCurrency,
+                      balanceStatus: prev.balanceStatus === "draft" ? "" : "draft",
+                    }))
+                  }
+                  title={`Filter draft balances in ${kpiCurrency}`}
+                >
+                  <span className="amt">
+                    {moneyWhole(kpiTotals.draft, kpiCurrency)}
+                    <span className="cur-sub">{kpiCurrency}</span>
+                  </span>
+                  <span className="cap">in draft</span>
+                </button>
+              </div>
+
+              {/* Currency Selector Pill ("in USD ▾") */}
+              <div
+                style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 6 }}
               >
-                <span className="amt">
-                  {moneyWhole(kpiTotals.draft, kpiCurrency)}
-                  <span className="cur-sub">{kpiCurrency}</span>
-                </span>
-                <span className="cap">in draft</span>
-              </button>
+                <span style={{ fontSize: 12.5, color: "var(--text-muted)" }}>Totals shown</span>
+                <select
+                  aria-label="KPI Totals Currency"
+                  value={kpiCurrency}
+                  onChange={(e) => setKpiCurrency(e.target.value as CurrencyCode)}
+                  style={{
+                    border: "1px solid var(--border-strong)",
+                    borderRadius: 6,
+                    background: "#fff",
+                    color: "var(--accent)",
+                    fontWeight: 700,
+                    fontSize: 12.5,
+                    padding: "3px 8px",
+                    cursor: "pointer",
+                  }}
+                >
+                  {kpiCurrencies.map((cur) => (
+                    <option key={cur} value={cur}>
+                      in {cur}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-
-            {/* Currency Selector Pill ("in USD ▾") */}
-            <div
-              style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 6 }}
-            >
-              <span style={{ fontSize: 12.5, color: "var(--text-muted)" }}>Totals shown</span>
-              <select
-                aria-label="KPI Totals Currency"
-                value={kpiCurrency}
-                onChange={(e) => setKpiCurrency(e.target.value as CurrencyCode)}
-                style={{
-                  border: "1px solid var(--border-strong)",
-                  borderRadius: 6,
-                  background: "#fff",
-                  color: "var(--accent)",
-                  fontWeight: 700,
-                  fontSize: 12.5,
-                  padding: "3px 8px",
-                  cursor: "pointer",
-                }}
-              >
-                {kpiCurrencies.map((cur) => (
-                  <option key={cur} value={cur}>
-                    in {cur}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+          )}
 
           {/* 4 Recently Active Portrait Cards */}
           {recentClients.length > 0 && (
@@ -1078,22 +1095,24 @@ export function ClientsPage() {
                       )}
                     </select>
                   </div>
-                  <div className="field">
-                    <label htmlFor="client-adv-balance-status">Balance Status</label>
-                    <select
-                      id="client-adv-balance-status"
-                      className="select"
-                      value={advBalanceStatus}
-                      onChange={(e) => setAdvBalanceStatus(e.target.value)}
-                    >
-                      <option value="">All Balances</option>
-                      <option value="overdue">Overdue</option>
-                      <option value="outstanding">Total Outstanding</option>
-                      <option value="draft">In Draft</option>
-                      <option value="credit">Has Available Credit</option>
-                      <option value="zero">Zero Balance</option>
-                    </select>
-                  </div>
+                  {seesBalances ? (
+                    <div className="field">
+                      <label htmlFor="client-adv-balance-status">Balance Status</label>
+                      <select
+                        id="client-adv-balance-status"
+                        className="select"
+                        value={advBalanceStatus}
+                        onChange={(e) => setAdvBalanceStatus(e.target.value)}
+                      >
+                        <option value="">All Balances</option>
+                        <option value="overdue">Overdue</option>
+                        <option value="outstanding">Total Outstanding</option>
+                        <option value="draft">In Draft</option>
+                        <option value="credit">Has Available Credit</option>
+                        <option value="zero">Zero Balance</option>
+                      </select>
+                    </div>
+                  ) : null}
                 </div>
                 <div
                   style={{

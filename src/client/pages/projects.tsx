@@ -696,55 +696,72 @@ export function ProjectsPage() {
             },
           },
         ]}
-        onEditRow={(p) =>
-          navigate({
-            to: "/projects/$projectId/edit",
-            params: (pp) => ({ ...pp, projectId: p.sourceId }),
-          })
+        // Employees and contractors view their projects and track time; editing, archiving and
+        // deleting are for roles that see every project (#681).
+        onEditRow={
+          canAddProject
+            ? (p) =>
+                navigate({
+                  to: "/projects/$projectId/edit",
+                  params: (pp) => ({ ...pp, projectId: p.sourceId }),
+                })
+            : undefined
         }
-        onDuplicateRow={duplicateProject}
-        onArchiveRow={archiveProject}
-        onDeleteRow={async (p) => {
-          if (
-            !window.confirm(
-              `Delete project "${p.title ?? "Untitled"}"? You can restore it later from the deleted view.`,
-            )
-          )
-            return;
-          try {
-            await delProject.mutateAsync(p.sourceId);
-            toast(`Deleted "${p.title}"`, "success");
-          } catch (err) {
-            toast(
-              `Could not delete project: ${err instanceof Error ? err.message : String(err)}`,
-              "error",
-            );
-          }
-        }}
-        onBulkDelete={async (rows) => {
-          if (
-            !window.confirm(
-              `Delete ${rows.length} project(s)? You can restore them later from the deleted view.`,
-            )
-          )
-            return;
-          const results = await Promise.allSettled(
-            rows.map((p) => delProject.mutateAsync(p.sourceId)),
-          );
-          const failed = results.filter((r) => r.status === "rejected").length;
-          if (failed)
-            toast(`Deleted ${rows.length - failed} project(s); ${failed} failed`, "error");
-          else toast(`Deleted ${rows.length} project(s)`, "success");
-        }}
+        onDuplicateRow={canAddProject ? duplicateProject : undefined}
+        onArchiveRow={canAddProject ? archiveProject : undefined}
+        onDeleteRow={
+          canAddProject
+            ? async (p) => {
+                if (
+                  !window.confirm(
+                    `Delete project "${p.title ?? "Untitled"}"? You can restore it later from the deleted view.`,
+                  )
+                )
+                  return;
+                try {
+                  await delProject.mutateAsync(p.sourceId);
+                  toast(`Deleted "${p.title}"`, "success");
+                } catch (err) {
+                  toast(
+                    `Could not delete project: ${err instanceof Error ? err.message : String(err)}`,
+                    "error",
+                  );
+                }
+              }
+            : undefined
+        }
+        onBulkDelete={
+          canAddProject
+            ? async (rows) => {
+                if (
+                  !window.confirm(
+                    `Delete ${rows.length} project(s)? You can restore them later from the deleted view.`,
+                  )
+                )
+                  return;
+                const results = await Promise.allSettled(
+                  rows.map((p) => delProject.mutateAsync(p.sourceId)),
+                );
+                const failed = results.filter((r) => r.status === "rejected").length;
+                if (failed)
+                  toast(`Deleted ${rows.length - failed} project(s); ${failed} failed`, "error");
+                else toast(`Deleted ${rows.length} project(s)`, "success");
+              }
+            : undefined
+        }
         getVisibilityState={projectTableVisibility}
-        onBulkRestore={async (rows) => {
-          for (const p of rows) await restoreProject(p);
-        }}
+        onBulkRestore={
+          canAddProject
+            ? async (rows) => {
+                for (const p of rows) await restoreProject(p);
+              }
+            : undefined
+        }
         moreRowActions={[
           {
             label: "Restore",
             icon: <RotateCcw size={14} />,
-            isVisible: (p) => projectTableVisibility(p) !== 0,
+            isVisible: (p) => canAddProject && projectTableVisibility(p) !== 0,
             onClick: restoreProject,
           },
           {
@@ -1081,10 +1098,13 @@ export function ProjectDetailPage() {
       : serviceFilter === ""
         ? "No service"
         : (serviceNameById.get(serviceFilter) ?? `Service ${serviceFilter}`);
-  const canEditServices = can(
-    "PUT",
-    `/api/resources/projects/${String(project.sourceId || projectId)}`,
-  );
+  // Members who see only their assigned projects (employees, contractors) view them and track
+  // time; their settings are for owners, admins, managers and the project's own manager (#681).
+  const changesSettings =
+    can("POST", "/api/resources/projects") || (!!currentUser.id && pmId === currentUser.id);
+  const canEditServices =
+    changesSettings &&
+    can("PUT", `/api/resources/projects/${String(project.sourceId || projectId)}`);
 
   // Only invoices billed from this project's time (or explicitly linked to the project).
   const projInvoiceIds = new Set(
@@ -1125,8 +1145,10 @@ export function ProjectDetailPage() {
   const dueDate = projectDueDate(project);
   // Archived (2) and deleted (1) projects take no new time (#343): restore them first.
   const visibility = projectTableVisibility(project);
-  const canEditProject = can("PUT", `/api/resources/projects/${effectiveProjectId}`);
-  const canDeleteProject = can("DELETE", `/api/resources/projects/${effectiveProjectId}`);
+  const canEditProject =
+    changesSettings && can("PUT", `/api/resources/projects/${effectiveProjectId}`);
+  const canDeleteProject =
+    changesSettings && can("DELETE", `/api/resources/projects/${effectiveProjectId}`);
   const canDuplicateProject = can("POST", "/api/resources/projects");
 
   const openExpense = (exp: ExpenseRow) => {

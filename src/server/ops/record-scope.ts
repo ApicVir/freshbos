@@ -257,8 +257,8 @@ function bodyValue(body: Record<string, unknown>, ...keys: string[]): string | n
  * - members limited to their own time see only their own entries, so they can't log time for
  *   someone else: the entry is always theirs.
  * - members who see only their assigned projects can only log time on those (an entry already on a
- *   project they've since been taken off may keep it) and can't add projects; contractors can't
- *   change projects at all.
+ *   project they've since been taken off may keep it), and can't add projects or change their
+ *   settings unless they manage the project (#681).
  * - child rows of an expense (taxes, attachments) need the expense to be in scope.
  * `existing` is the record being changed (omitted for a create). Returns the body to use.
  */
@@ -287,13 +287,6 @@ export function scopeWriteBody(
         : undefined
       : bodyValue(out, "projectSourceId", "project_source_id", "project_id");
   const manages = Boolean(managedTarget && scope.managedProjectIds.has(managedTarget));
-  if (
-    (resource === "projects" || resource === "projectServices") &&
-    scope.projectsReadOnly &&
-    !manages
-  ) {
-    throw new OpError(403, "Your role can view its assigned projects but not change them");
-  }
   if (resource === "projects" && scope.projects === "assigned" && !existing) {
     throw new OpError(
       403,
@@ -303,6 +296,22 @@ export function scopeWriteBody(
   if (resource === "projectServices" && scope.projects === "assigned") {
     const projectId = bodyValue(out, "projectSourceId", "project_source_id", "project_id");
     if (projectId && !canSeeProject(scope, projectId)) throw new OpError(404, "Project not found");
+  }
+  // Members who see only their assigned projects (employees, contractors) view them and track time
+  // on them; the project's rate, billing method, client, services and archiving are for owners,
+  // admins and managers, or the project's own manager (FreshBooks; #681). Comments and files have
+  // their own endpoints.
+  if (
+    (resource === "projects" || resource === "projectServices") &&
+    (scope.projectsReadOnly || scope.projects === "assigned") &&
+    !manages
+  ) {
+    throw new OpError(
+      403,
+      scope.projectsReadOnly
+        ? "Your role can view its assigned projects but not change them"
+        : "Your role can view its projects and track time on them; an owner, admin or manager changes their settings",
+    );
   }
 
   if (READ_ONLY_CLIENT_RESOURCES.has(resource) && scope.clients === "related") {
