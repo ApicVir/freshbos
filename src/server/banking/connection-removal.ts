@@ -174,6 +174,7 @@ export async function disconnectBankConnection(
   const fresh = loadConnection(db, sourceId);
   const raw = isRecord(fresh.rawJson) ? { ...fresh.rawJson } : {};
   delete raw.connection_error;
+  delete raw.removedAtBank;
   raw.disconnected_at = new Date().toISOString();
   db.update(bankConnections)
     .set({ status: UNLINKED_STATUS, rawJson: raw })

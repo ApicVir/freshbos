@@ -106,6 +106,22 @@ async function setup() {
 }
 
 describe("a bank connection that stops working", () => {
+  it("an account unticked in Plaid Link (#351) isn't refreshed or reported as broken", async () => {
+    const s = await setup();
+    const raw = s.conn().rawJson as Record<string, unknown>;
+    s.t.db
+      .update(schema.bankConnections)
+      .set({ rawJson: { ...raw, removedAtBank: "2026-12-18T00:00:00Z" } })
+      .where(eq(schema.bankConnections.sourceId, "plaid-acc1"))
+      .run();
+    expect(bankRefreshPendingAt(s.t.db)).toBeNull();
+    await expect(s.sync()).rejects.toThrow(/removed from the bank login/);
+    expect(s.conn().status).toBe("connected");
+    expect(s.plaid.syncCalls).toBe(1);
+    await s.deliver();
+    expect(s.sends).toHaveLength(0);
+  });
+
   it("is marked Disconnected and the owner is emailed once, until it works again", async () => {
     const s = await setup();
     expect(s.conn().status).toBe("connected");
