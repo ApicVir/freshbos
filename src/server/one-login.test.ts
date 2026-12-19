@@ -222,6 +222,87 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
     ).toEqual(["Globex Ltd."]);
   });
 
+  it("follows role changes elsewhere: a demoted or suspended owner can't create a business", async () => {
+    const { acme, globex, globexId } = await install();
+    // Lee: a contractor in Acme, and an admin in Globex.
+    const lee = await globex.request("POST", "/api/team-members", {
+      firstName: "Lee",
+      email: "lee@example.com",
+      role: "admin",
+    });
+    const leeId = lee.json.data.userSourceId as string;
+    const token = new URL(lee.json.inviteUrl as string).searchParams.get("reset")!;
+    const acmeId = (await acme.request("GET", "/api/businesses")).json.current as string;
+    const janeCookie = acme.getCookie();
+    acme.setCookie("");
+    const inGlobex = { ...ip(), "x-freshbos-business": globexId };
+    const inAcme = { ...ip(), "x-freshbos-business": acmeId };
+    expect(
+      (
+        await acme.request(
+          "POST",
+          "/api/auth/reset-password",
+          { token, password: "A-good-new-password-1" },
+          inGlobex,
+        )
+      ).status,
+    ).toBe(200);
+    const leeCookie = acme.getCookie();
+    // Jane adds Lee (who now has a login) to Acme as a contractor; Lee accepts.
+    acme.setCookie(janeCookie);
+    expect(
+      (
+        await acme.request("POST", "/api/team-members", {
+          firstName: "Lee",
+          email: "lee@example.com",
+          role: "contractor",
+        })
+      ).status,
+    ).toBe(201);
+    acme.setCookie(leeCookie);
+    expect(
+      (await acme.request("POST", `/api/businesses/${acmeId}/accept`, {}, inAcme)).status,
+    ).toBe(200);
+    const canCreate = async () =>
+      (await acme.request("GET", "/api/businesses", undefined, inAcme)).json.canCreate;
+    const create = () =>
+      acme.request(
+        "POST",
+        "/api/businesses",
+        { name: "Lee's Shop", country: "US", currency: "USD", timezone: "America/Chicago" },
+        inAcme,
+      );
+    const setInGlobex = (body: Record<string, unknown>) =>
+      globex.request("PUT", `/api/team-members/${leeId}`, body);
+    expect(await canCreate()).toBe(false);
+    // Promoted to Owner in Globex: may create, from Acme where they're a contractor.
+    expect((await setInGlobex({ role: "owner" })).status).toBe(200);
+    expect(await canCreate()).toBe(true);
+    // Demoted: no longer, at once (no visit to Globex needed).
+    expect((await setInGlobex({ role: "employee" })).status).toBe(200);
+    expect(await canCreate()).toBe(false);
+    expect((await create()).status).toBe(403);
+    // An owner who is suspended doesn't count either.
+    expect((await setInGlobex({ role: "owner" })).status).toBe(200);
+    expect((await setInGlobex({ status: "Suspended" })).status).toBe(200);
+    // (A suspension signs Lee out; Lee signs in again at Acme.)
+    acme.setCookie("");
+    expect(
+      (
+        await acme.request(
+          "POST",
+          "/api/auth/login",
+          { identifier: "lee@example.com", password: "A-good-new-password-1" },
+          { ...inAcme, ...ORIGIN },
+        )
+      ).status,
+    ).toBe(200);
+    expect(await canCreate()).toBe(false);
+    expect((await setInGlobex({ status: "Active" })).status).toBe(200);
+    expect(await canCreate()).toBe(true);
+    expect((await create()).status).toBe(201);
+  });
+
   it("starts a new business with the creator's email setup, never sending it to the browser (#752)", async () => {
     const { acme } = await install();
     const put = await acme.request("PUT", "/api/settings/emails", {
