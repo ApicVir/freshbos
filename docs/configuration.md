@@ -99,13 +99,14 @@ these events:
 | `mandate.updated`                          | A client revoked a bank debit mandate, so Freshbos stops debiting the account                                                   |
 | `charge.refunded`                          | Refunds, including ones made in the Stripe dashboard                                                                            |
 | `refund.updated`                           | A refund that finishes, or fails, after it was started                                                                          |
+| `charge.updated`                           | Stripe's processing fee on a payment, for Fee and Net in Online Payments                                                        |
 
 In development, forward the same events with the Stripe CLI (use the signing
 secret it prints as `STRIPE_WEBHOOK_SECRET`):
 
 ```sh
 stripe listen --forward-to localhost:5173/api/webhooks/stripe --events \
-  checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.succeeded,payment_intent.payment_failed,payment_method.detached,mandate.updated,setup_intent.succeeded,setup_intent.setup_failed,charge.refunded,refund.updated
+  checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.succeeded,payment_intent.payment_failed,payment_method.detached,mandate.updated,setup_intent.succeeded,setup_intent.setup_failed,charge.refunded,refund.updated,charge.updated
 ```
 
 To try payments without a Stripe account, run the fake Stripe the end-to-end tests use,
@@ -127,8 +128,16 @@ no longer holds the invoice. Only a bank debit that is still clearing does.
 A standard secret key (`sk_live_…`) can do everything. With a restricted key
 (`rk_live_…`), give it **Write** on Checkout Sessions, Customers,
 PaymentIntents, PaymentMethods, SetupIntents and Refunds, and **Read** on Charges (a saved
-bank account's mandate is read from its payment's charge). "Pay now" alone needs
-only Checkout Sessions.
+bank account's mandate is read from its payment's charge) and Balance (Stripe's
+fee on each payment). "Pay now" alone needs only Checkout Sessions.
+
+Stripe's processing fee is read from each payment's balance transaction after the
+payment is recorded (and from `charge.updated`), so Online Payments shows Fee and
+Net for Stripe payments as it does for PayPal. Stripe payments recorded in the
+last 90 days without a fee are filled in the background, a few at a time. A fee
+already set is never changed. When your Stripe account settles in another
+currency than the payment's (a EUR payment on a USD account), no fee is filled,
+since Stripe's fee isn't in the payment's currency.
 
 Owners and admins can refund a Stripe payment, in full or in part, from the
 invoice's payments or the Payments list (**Refund**). The payment's amount drops

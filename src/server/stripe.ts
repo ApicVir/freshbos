@@ -618,6 +618,74 @@ export async function getStripePaymentIntentFull(
   return json;
 }
 
+/** A charge's balance transaction: what Stripe took as its fee, in Stripe's integer minor units. */
+export type StripeBalanceTransaction = {
+  id: string;
+  /** The account's settlement currency (uppercase), which can differ from the charge's currency. */
+  currency: string;
+  amount: number;
+  fee: number;
+  net: number;
+};
+
+/** A balance transaction object from the API, or null when it isn't one (an unexpanded id, null). */
+export function parseBalanceTransaction(obj: unknown): StripeBalanceTransaction | null {
+  if (!obj || typeof obj !== "object") return null;
+  const bt = obj as Record<string, unknown>;
+  if (typeof bt.id !== "string" || typeof bt.currency !== "string") return null;
+  const amount = Number(bt.amount);
+  const fee = Number(bt.fee);
+  const net = Number(bt.net);
+  if (![amount, fee, net].every(Number.isFinite)) return null;
+  return { id: bt.id, currency: bt.currency.toUpperCase(), amount, fee, net };
+}
+
+/** The balance transaction of a PaymentIntent's charge, when `latest_charge.balance_transaction` is expanded. */
+export function balanceTransactionOfIntent(
+  intent: Record<string, any> | null | undefined,
+): StripeBalanceTransaction | null {
+  const charge = intent?.latest_charge;
+  return charge && typeof charge === "object"
+    ? parseBalanceTransaction(charge.balance_transaction)
+    : null;
+}
+
+/**
+ * A PaymentIntent with its charge's balance transaction expanded (Stripe's fee), or null when
+ * Stripe has no such PaymentIntent. The balance transaction is null until Stripe has made it.
+ */
+export async function getStripePaymentIntentFee(
+  config: StripeConfig,
+  paymentIntentId: string,
+): Promise<{ status: string; balanceTransaction: StripeBalanceTransaction | null } | null> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/payment_intents/${encodeURIComponent(paymentIntentId)}?expand[]=latest_charge.balance_transaction`,
+  );
+  if (status === 404) return null;
+  if (!ok) throw stripeError(status, json);
+  return {
+    status: String(json.status ?? ""),
+    balanceTransaction: balanceTransactionOfIntent(json),
+  };
+}
+
+/** A balance transaction by id, or null when Stripe has no such one. */
+export async function getStripeBalanceTransaction(
+  config: StripeConfig,
+  id: string,
+): Promise<StripeBalanceTransaction | null> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/balance_transactions/${encodeURIComponent(id)}`,
+  );
+  if (status === 404) return null;
+  if (!ok) throw stripeError(status, json);
+  return parseBalanceTransaction(json);
+}
+
 export type StripePaymentIntentState = {
   id: string;
   /** `requires_payment_method`, `processing`, `succeeded`, `canceled`, ... */

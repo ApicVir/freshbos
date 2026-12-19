@@ -24,6 +24,7 @@
  *   GET /v1/payment_methods/:id, POST /v1/payment_methods/:id/detach
  *   GET /v1/setup_intents/:id
  *   POST /v1/refunds, GET /v1/refunds?payment_intent=pi_...
+ *   GET /v1/balance_transactions/:id (a charge's fee: 2.9% + 30 minor units)
  * Requests need `Authorization: Bearer sk_test_...` (or rk_test_), and an `Idempotency-Key` replays
  * the first answer, like Stripe.
  *
@@ -197,6 +198,22 @@ function chargeOf(pi) {
     status: "succeeded",
     payment_method: pi.payment_method,
     payment_method_details: pm ? { type: pm.type, [pm.type]: { ...pm[pm.type] } } : null,
+    balance_transaction: `txn_${pi.latest_charge.slice(3)}`,
+  };
+}
+
+/** A charge's balance transaction: Stripe's fee, made up as 2.9% + 30 minor units. */
+function balanceTransactionOf(pi) {
+  const fee = Math.round(pi.amount * 0.029) + 30;
+  return {
+    id: `txn_${pi.latest_charge.slice(3)}`,
+    object: "balance_transaction",
+    amount: pi.amount,
+    currency: pi.currency,
+    fee,
+    net: pi.amount - fee,
+    source: pi.latest_charge,
+    type: "charge",
   };
 }
 
@@ -238,6 +255,8 @@ function intentJson(pi, expand = []) {
   if (expand.includes("payment_method") && pi.payment_method)
     out.payment_method = db.paymentMethods.get(pi.payment_method) ?? pi.payment_method;
   if (expand.includes("latest_charge") && pi.latest_charge) out.latest_charge = chargeOf(pi);
+  if (expand.includes("latest_charge.balance_transaction") && pi.status === "succeeded")
+    out.latest_charge = { ...chargeOf(pi), balance_transaction: balanceTransactionOf(pi) };
   return out;
 }
 
@@ -450,6 +469,11 @@ function api(method, path, params, query) {
   if ((m = /^\/v1\/payment_intents\/([^/]+)$/.exec(path)) && method === "GET") {
     const pi = db.paymentIntents.get(m[1]);
     return pi ? ok(intentJson(pi, expand)) : missing("payment_intent", m[1]);
+  }
+  if ((m = /^\/v1\/balance_transactions\/(txn_[^/]+)$/.exec(path)) && method === "GET") {
+    const chargeId = `ch_${m[1].slice(4)}`;
+    const pi = [...db.paymentIntents.values()].find((p) => p.latest_charge === chargeId);
+    return pi ? ok(balanceTransactionOf(pi)) : missing("balance_transaction", m[1]);
   }
   if ((m = /^\/v1\/payment_intents\/([^/]+)\/cancel$/.exec(path)) && method === "POST") {
     const pi = db.paymentIntents.get(m[1]);
