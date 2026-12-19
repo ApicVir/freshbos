@@ -275,11 +275,17 @@ async function sendJoinNotice(
   } else {
     emailError = new EmailNotConfiguredError(ctx.db).message;
   }
+  // Accepting needs a confirmed sign-in email, and the confirmation link is sent by this
+  // business: without email set up here, someone who hasn't confirmed theirs can't join.
+  const emailSetupNeeded =
+    !isEmailConfigured(ctx.db) &&
+    !(await ctx.services.identity.isEmailVerified(member.userSourceId));
   return {
     ...(emailSent ? {} : { inviteUrl: signInUrl }),
     emailSent,
     emailError,
     existingAccount: true,
+    emailSetupNeeded,
   };
 }
 

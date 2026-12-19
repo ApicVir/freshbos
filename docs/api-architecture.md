@@ -48,6 +48,17 @@ named by its own id too; `GET /api/businesses` gives it as `businessId`. The obj
 isn't a member of that business gets 403. Another business's R2 objects live
 under `b/<business id>/` (`businessBucketKey` in `src/server/file-storage.ts`).
 
+Someone who already has a login is invited without a second one: the invitation
+waits in their business menu. Accepting it needs a confirmed sign-in email. If
+theirs isn't confirmed yet, Accept emails them a link, sent with the inviting
+business's email settings, and they accept again after opening it. A business
+with no email set up can't send that link, so the check stays and both sides are
+told: the owner sees "needs email set up" with a link to Settings → Email when
+inviting, and the person's Accept says the install can't send email yet and to
+ask the owner to set it up (`email_not_configured`). Someone whose email is
+already confirmed (from a password reset email, or confirmed before) can accept
+without email.
+
 On its first start, a business copies the sign-in data that older versions kept
 in its own database to the directory, keeping every id, so nobody is signed out
 and connected apps keep working. Its own identity tables are then left as they
