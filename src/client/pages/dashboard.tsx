@@ -1697,7 +1697,7 @@ function UnbilledTimeCard({
     queryKey: ["dashboard", "unbilled-time", period, fiscalStart.month, fiscalStart.day],
     queryFn: () =>
       apiGet<{ unbilledTime: UnbilledTimeSummary }>(
-        `/api/dashboard${period && period !== "all" ? `?year=${encodeURIComponent(period)}` : ""}`,
+        `/api/dashboard/unbilled-time${period && period !== "all" ? `?year=${encodeURIComponent(period)}` : ""}`,
       ).then((r) => r.unbilledTime),
   });
   const unbilledStats = {

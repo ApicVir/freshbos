@@ -37,6 +37,8 @@ const yearsAgo = (n) => `${Number(today.slice(0, 4)) - n}${today.slice(4)}`;
 function endpoints(ctx) {
   const list = [
     ["dashboard", "/api/dashboard", "report"],
+    // The dashboard's Unbilled Time card: its own call, without the profit and loss months (#530).
+    ["dashboard unbilled time", "/api/dashboard/unbilled-time", "page"],
     ["notifications", "/api/notifications", "page"],
     ["session", "/api/auth/session", "page"],
   ];
@@ -78,6 +80,24 @@ function endpoints(ctx) {
   list.push(["list expenses (all)", "/api/expenses", "heavy"]);
   list.push(["search invoices", "/api/resources/invoices?q=100123&limit=20", "page"]);
   list.push(["search clients", "/api/resources/clients?q=Globex&limit=20", "page"]);
+  // A save: every write also plans the reminders alarm (remindersPendingAt, #530). It also empties the caches
+  // that last until the books change, so the searches after it are timed cold on their first run.
+  list.push([
+    "save a client",
+    `/api/resources/clients/${ctx.clientId}`,
+    "page",
+    { method: "PUT", body: { notes: "Benchmark note" } },
+  ]);
+  // The search box: a status word or the currency matches a value the list works out (#530).
+  for (const q of ["paid", "draft", "sent", "unpaid", "USD"])
+    list.push([`search invoices, "${q}"`, `/api/resources/invoices?q=${q}&limit=5`, "page"]);
+  list.push([
+    "invoices, status overdue",
+    "/api/resources/invoices?status=overdue&limit=50",
+    "page",
+  ]);
+  list.push(["search time entries", "/api/resources/timeEntries?q=design&limit=50", "page"]);
+  list.push(["search payments", "/api/resources/payments?q=check&limit=50", "page"]);
   list.push([
     "client invoices",
     `/api/resources/invoices?clientSourceId=${ctx.clientId}&limit=50`,
@@ -236,9 +256,18 @@ function endpoints(ctx) {
   return list;
 }
 
-async function time(api, path) {
+async function time(api, path, request) {
   const started = performance.now();
-  const res = await fetch(`${api.base}${path}`, { headers: { Cookie: api.cookie() } });
+  const res = await fetch(`${api.base}${path}`, {
+    method: request?.method ?? "GET",
+    headers: {
+      Cookie: api.cookie(),
+      ...(request?.body
+        ? { "Content-Type": "application/json", Origin: new URL(api.base).origin }
+        : {}),
+    },
+    body: request?.body ? JSON.stringify(request.body) : undefined,
+  });
   const body = await res.arrayBuffer();
   return { ms: performance.now() - started, status: res.status, bytes: body.byteLength };
 }
@@ -281,15 +310,15 @@ async function main() {
     ctx.connectionId = Object.keys(counts?.data?.counts ?? {})[0] ?? "";
     const filter = only ? new RegExp(only, "i") : null;
     console.log(
-      `\n${"request".padEnd(44)} ${"median ms".padStart(10)} ${"KB".padStart(9)}  budget`,
+      `\n${"request".padEnd(44)} ${"median ms".padStart(10)} ${"first ms".padStart(9)} ${"KB".padStart(9)}  budget`,
     );
     let failures = 0;
-    for (const [name, path, kind] of endpoints(ctx)) {
+    for (const [name, path, kind, request] of endpoints(ctx)) {
       if (filter && !filter.test(name)) continue;
-      const first = await time(client, path);
+      const first = await time(client, path, request);
       const samples = [first];
       if (first.status < 400)
-        for (let i = 0; i < runs; i += 1) samples.push(await time(client, path));
+        for (let i = 0; i < runs; i += 1) samples.push(await time(client, path, request));
       const sorted = samples
         .slice(samples.length > 1 ? 1 : 0)
         .map((s) => s.ms)
@@ -303,11 +332,12 @@ async function main() {
         path,
         status: first.status,
         ms: Math.round(median),
+        firstMs: Math.round(first.ms),
         kb: Math.round(first.bytes / 1024),
         budget,
       });
       console.log(
-        `${name.padEnd(44)} ${String(Math.round(median)).padStart(10)} ${String(Math.round(first.bytes / 1024)).padStart(9)}  ${budget}${first.status >= 400 ? ` ✗ HTTP ${first.status}` : over ? " ✗ over budget" : ""}`,
+        `${name.padEnd(44)} ${String(Math.round(median)).padStart(10)} ${String(Math.round(first.ms)).padStart(9)} ${String(Math.round(first.bytes / 1024)).padStart(9)}  ${budget}${first.status >= 400 ? ` ✗ HTTP ${first.status}` : over ? " ✗ over budget" : ""}`,
       );
     }
     // The backup download: a fresh password check, then the whole database streamed as SQL.

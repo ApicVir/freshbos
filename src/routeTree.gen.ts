@@ -126,6 +126,7 @@ import { Route as ApiBillsVendorsRouteImport } from "./routes/api/bills/vendors"
 import { Route as ApiClientsListRouteImport } from "./routes/api/clients/list"
 import { Route as ApiClientsPickRouteImport } from "./routes/api/clients/pick"
 import { Route as ApiCreditNotesListRouteImport } from "./routes/api/credit-notes/list"
+import { Route as ApiDashboardUnbilledTimeRouteImport } from "./routes/api/dashboard/unbilled-time"
 import { Route as ApiDashboardWidgetsRouteImport } from "./routes/api/dashboard/widgets"
 import { Route as ApiEmailsSendRouteImport } from "./routes/api/emails/send"
 import { Route as ApiEmailsTemplatesRouteImport } from "./routes/api/emails/templates"
@@ -916,6 +917,12 @@ const ApiCreditNotesListRoute = ApiCreditNotesListRouteImport.update({
   path: "/api/credit-notes/list",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiDashboardUnbilledTimeRoute =
+  ApiDashboardUnbilledTimeRouteImport.update({
+    id: "/unbilled-time",
+    path: "/unbilled-time",
+    getParentRoute: () => ApiDashboardRoute,
+  } as any)
 const ApiDashboardWidgetsRoute = ApiDashboardWidgetsRouteImport.update({
   id: "/widgets",
   path: "/widgets",
@@ -2146,6 +2153,7 @@ export interface FileRoutesByFullPath {
   "/api/clients/list": typeof ApiClientsListRoute
   "/api/clients/pick": typeof ApiClientsPickRoute
   "/api/credit-notes/list": typeof ApiCreditNotesListRoute
+  "/api/dashboard/unbilled-time": typeof ApiDashboardUnbilledTimeRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
@@ -2461,6 +2469,7 @@ export interface FileRoutesByTo {
   "/api/clients/list": typeof ApiClientsListRoute
   "/api/clients/pick": typeof ApiClientsPickRoute
   "/api/credit-notes/list": typeof ApiCreditNotesListRoute
+  "/api/dashboard/unbilled-time": typeof ApiDashboardUnbilledTimeRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
@@ -2777,6 +2786,7 @@ export interface FileRoutesById {
   "/api/clients/list": typeof ApiClientsListRoute
   "/api/clients/pick": typeof ApiClientsPickRoute
   "/api/credit-notes/list": typeof ApiCreditNotesListRoute
+  "/api/dashboard/unbilled-time": typeof ApiDashboardUnbilledTimeRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
@@ -3094,6 +3104,7 @@ export interface FileRouteTypes {
     | "/api/clients/list"
     | "/api/clients/pick"
     | "/api/credit-notes/list"
+    | "/api/dashboard/unbilled-time"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
@@ -3409,6 +3420,7 @@ export interface FileRouteTypes {
     | "/api/clients/list"
     | "/api/clients/pick"
     | "/api/credit-notes/list"
+    | "/api/dashboard/unbilled-time"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
@@ -3724,6 +3736,7 @@ export interface FileRouteTypes {
     | "/api/clients/list"
     | "/api/clients/pick"
     | "/api/credit-notes/list"
+    | "/api/dashboard/unbilled-time"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
@@ -4944,6 +4957,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/credit-notes/list"
       preLoaderRoute: typeof ApiCreditNotesListRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    "/api/dashboard/unbilled-time": {
+      id: "/api/dashboard/unbilled-time"
+      path: "/unbilled-time"
+      fullPath: "/api/dashboard/unbilled-time"
+      preLoaderRoute: typeof ApiDashboardUnbilledTimeRouteImport
+      parentRoute: typeof ApiDashboardRoute
     }
     "/api/dashboard/widgets": {
       id: "/api/dashboard/widgets"
@@ -6393,10 +6413,12 @@ const ApiBackupsRouteWithChildren = ApiBackupsRoute._addFileChildren(
 )
 
 interface ApiDashboardRouteChildren {
+  ApiDashboardUnbilledTimeRoute: typeof ApiDashboardUnbilledTimeRoute
   ApiDashboardWidgetsRoute: typeof ApiDashboardWidgetsRoute
 }
 
 const ApiDashboardRouteChildren: ApiDashboardRouteChildren = {
+  ApiDashboardUnbilledTimeRoute: ApiDashboardUnbilledTimeRoute,
   ApiDashboardWidgetsRoute: ApiDashboardWidgetsRoute,
 }
 

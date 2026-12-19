@@ -1084,3 +1084,47 @@ describe("deposits and late fees", () => {
     expect(preview.depositBase).toBe(1000);
   });
 });
+
+describe("which invoices are read after every change (#530)", () => {
+  it("plans the same steps whatever shape the stored settings have, and skips the rest in SQL", () => {
+    const s = setup();
+    const now = Date.now();
+    const soon = now + 2_000;
+    // Nothing switched on: nothing planned.
+    const off = s.invoice();
+    expect(remindersPendingAt(s.t.db, s.t.sqlite, now)).toBeNull();
+    const set = (column: "late_reminders_json" | "late_fee_json", value: string | null) => {
+      s.t.sqlite
+        .prepare(
+          "UPDATE invoices SET late_reminders_json = NULL, late_fee_json = NULL WHERE source_id = ?",
+        )
+        .run(off.sourceId);
+      s.t.sqlite
+        .prepare(`UPDATE invoices SET ${column} = ? WHERE source_id = ?`)
+        .run(value, off.sourceId);
+      return remindersPendingAt(s.t.db, s.t.sqlite, now);
+    };
+    const reminder = (enabled: unknown) => JSON.stringify([{ enabled, delay: 0 }]);
+    const fee = (enabled: unknown) =>
+      JSON.stringify({ enabled, type: "flat", value: "10", days: 0 });
+    // Switched on, as written by the app, by an import, or as a JSON string of the list.
+    expect(set("late_reminders_json", reminder(true))).toBe(soon);
+    expect(set("late_reminders_json", reminder("true"))).toBe(soon);
+    expect(set("late_reminders_json", reminder(1))).toBe(soon);
+    expect(set("late_reminders_json", JSON.stringify(reminder(true)))).toBe(soon);
+    expect(
+      set("late_reminders_json", JSON.stringify([{ enabled: false }, { enabled: true }])),
+    ).toBe(soon);
+    expect(set("late_fee_json", fee(true))).toBe(soon);
+    expect(set("late_fee_json", fee("1"))).toBe(soon);
+    expect(set("late_fee_json", JSON.stringify(fee(true)))).toBe(soon);
+    // Off, empty or unreadable.
+    for (const value of [reminder(false), reminder(null), reminder("false"), "[]", "{", null])
+      expect(set("late_reminders_json", value), String(value)).toBeNull();
+    for (const value of [fee(false), fee(0), "{}", "[]", "nope", null])
+      expect(set("late_fee_json", value), String(value)).toBeNull();
+    expect(
+      set("late_fee_json", JSON.stringify({ enabled: true, type: "flat", value: "0", days: 0 })),
+    ).toBeNull();
+  });
+});

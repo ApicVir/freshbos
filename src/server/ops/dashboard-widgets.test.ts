@@ -91,4 +91,35 @@ describe("dashboard widgets", () => {
     const all = (await app.request("GET", "/api/dashboard/widgets?spendingPeriod=all")).json.data;
     expect(all.spending.total).toBe(174);
   });
+
+  it("gives the Unbilled Time card its own call, the same figure as GET /api/dashboard (#530)", async () => {
+    const app = await owner();
+    const year = new Date().getUTCFullYear();
+    const client = (
+      await app.request("POST", "/api/resources/clients", { organization: "Acme Inc." })
+    ).json.data.sourceId as string;
+    for (const [day, duration] of [
+      [`${year}-03-02`, 3600],
+      [`${year - 3}-03-02`, 7200],
+    ] as const)
+      expect(
+        (
+          await app.request("POST", "/api/resources/timeEntries", {
+            clientSourceId: client,
+            startedAt: `${day}T09:00:00Z`,
+            duration,
+            billable: true,
+          })
+        ).status,
+      ).toBe(201);
+    for (const query of ["", `?year=${year}`, `?year=${year - 3}`, "?year=1066"]) {
+      const card = await app.request("GET", `/api/dashboard/unbilled-time${query}`);
+      expect(card.status).toBe(200);
+      const summary = await app.request("GET", `/api/dashboard${query}`);
+      expect(card.json.unbilledTime, query).toEqual(summary.json.unbilledTime);
+    }
+    expect(
+      (await app.request("GET", "/api/dashboard/unbilled-time")).json.unbilledTime.totalSeconds,
+    ).toBe(10_800);
+  });
 });

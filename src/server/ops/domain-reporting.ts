@@ -12,6 +12,7 @@ import {
   isIsoDate,
   KNOWN_REPORT_TYPES,
   runReport,
+  summarizeUnbilledTime,
 } from "../repositories/reports";
 import { summarizeDashboard } from "../repositories/resources";
 import {
@@ -61,6 +62,28 @@ export const dashboard = defineOp({
     return withRequestCache(db, () =>
       summarizeDashboard(db, currency || undefined, { year, allowClient }),
     );
+  },
+});
+
+export const UnbilledTimeInput = z.object({
+  /** Fiscal year (by the year it starts in); omit for all time. */
+  year: z.number().int().min(1900).max(9999).optional(),
+});
+
+/**
+ * GET /api/dashboard/unbilled-time?year=: the dashboard's Unbilled Time card alone. The same figure
+ * as `unbilledTime` in GET /api/dashboard, without the rest of that aggregate (its profit and loss
+ * months cost about a second in large books, #530).
+ */
+export const dashboardUnbilledTime = defineOp({
+  access: "session",
+  input: UnbilledTimeInput,
+  run: (ctx, { year }) => {
+    const { db } = ctx;
+    const allowClient = clientFilterOf(ctx);
+    return withRequestCache(db, () => ({
+      unbilledTime: summarizeUnbilledTime(db, allowClient ? { year, allowClient } : { year }),
+    }));
   },
 });
 
