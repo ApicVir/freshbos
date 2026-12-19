@@ -2,6 +2,7 @@
 // client field shows and is saved.
 import { describe, expect, it } from "vite-plus/test";
 import {
+  expenseFieldProblem,
   expenseProblem,
   expenseValuesFromDraft,
   expenseValuesToPayload,
@@ -124,5 +125,20 @@ describe("full expense form parity (#315)", () => {
     });
     expect(v.taxes).toMatchObject([{ name: "GST", percent: "5", amount: "5.00" }]);
     expect(expenseValuesToPayload(v).amount).toBe("105.00");
+  });
+});
+
+// Issue #416: the message is shown on the field it's about.
+describe("expense validation fields", () => {
+  it("names the field each problem is about", () => {
+    const base = { ...newExpenseValues("2026-12-18", null), vendor: "Acme Inc.", amount: "10" };
+    expect(expenseFieldProblem(base)).toBeNull();
+    expect(expenseFieldProblem({ ...base, vendor: " " })?.field).toBe("vendor");
+    expect(expenseFieldProblem({ ...base, amount: "0" })?.field).toBe("amount");
+    expect(expenseFieldProblem({ ...base, billable: true, markupPercent: "5000" })).toMatchObject({
+      field: "markup",
+      message: "Markup must be between 0 and 1000%.",
+    });
+    expect(expenseProblem({ ...base, vendor: "" })).toBe("Enter the merchant or vendor.");
   });
 });

@@ -25,7 +25,7 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import { Loading } from "../components/ui";
-import { DecimalField, Field, Modal, TextField } from "../components/form-bits";
+import { DecimalField, Field, Modal, TextField, focusFirstInvalid } from "../components/form-bits";
 import { DatePicker, Select, Toggle } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { PaperDocumentSheet } from "../components/kit";
@@ -1180,6 +1180,8 @@ export function SettingsDetailPage() {
   const save = useSaveSettings(section);
 
   const [form, setForm] = useState<Record<string, unknown>>({});
+  // The setting a failed save was about: its message shows on (and is tied to) that field.
+  const [invalid, setInvalid] = useState<{ field: string; message: string } | null>(null);
   // Only (re)initialize the form when the section changes or data first arrives, so refetches don't wipe edits.
   const loadedSectionRef = useRef<string | null>(null);
 
@@ -1201,6 +1203,7 @@ export function SettingsDetailPage() {
     recoverable: "" as "" | "yes" | "no",
   };
   const [taxForm, setTaxForm] = useState(emptyTaxForm);
+  const [taxErrors, setTaxErrors] = useState<{ name?: string; rate?: string }>({});
   const taxAccountOptions = useAccountMappingOptions("liability", "Sales tax");
   const [savingTax, setSavingTax] = useState(false);
 
@@ -1245,25 +1248,33 @@ export function SettingsDetailPage() {
   const str = (k: string) => (form[k] === null || form[k] === undefined ? "" : String(form[k]));
   const bool = (k: string) => Boolean(form[k]);
 
-  const validate = (): string | null => {
+  const fieldError = (k: string) => (invalid?.field === k ? invalid.message : null);
+  const validate = (): { field: string; message: string } | null => {
+    const at = (field: string, message: string) => ({ field, message });
     const emailFields: Record<string, string[]> = {
       business: ["email"],
       emails: ["replyToEmail", "smtpFrom"],
     };
     for (const k of emailFields[section] ?? []) {
       const v = str(k).trim();
-      if (v && !isValidEmail(v)) return `"${v}" is not a valid email address`;
+      if (v && !isValidEmail(v)) return at(k, `"${v}" is not a valid email address`);
     }
     if (section === "brand" && !isValidHex(str("accentColor")))
-      return "Accent colour must be a hex value like #0075dd";
+      return at("accentColor", "Accent colour must be a hex value like #0075dd");
     if (section === "payments") {
       const key = str("stripeSecretKey").trim();
       if (key && !/^(sk|rk)_(live|test)_[A-Za-z0-9_]{4,}$/.test(key)) {
-        return "That isn't a Stripe secret key: it starts with sk_live_ or sk_test_ (or rk_ for a restricted key).";
+        return at(
+          "stripeSecretKey",
+          "That isn't a Stripe secret key: it starts with sk_live_ or sk_test_ (or rk_ for a restricted key).",
+        );
       }
       const hook = str("stripeWebhookSecret").trim();
       if (hook && !/^whsec_[A-Za-z0-9_+/=]{4,}$/.test(hook)) {
-        return "That isn't a Stripe webhook signing secret: it starts with whsec_.";
+        return at(
+          "stripeWebhookSecret",
+          "That isn't a Stripe webhook signing secret: it starts with whsec_.",
+        );
       }
     }
     if (section === "emails") {
@@ -1271,13 +1282,16 @@ export function SettingsDetailPage() {
       for (const [id, t] of Object.entries(templates)) {
         const replyTo = t?.replyTo?.trim();
         if (replyTo && !isValidEmail(replyTo))
-          return `${emailTemplateType(id as EmailTemplateId).label} email: "${replyTo}" is not a valid email address`;
+          return at(
+            `template:${id}`,
+            `${emailTemplateType(id as EmailTemplateId).label} email: "${replyTo}" is not a valid email address`,
+          );
       }
     }
     if (section === "emails" && emailProvider(form.provider) === "smtp" && str("smtpPort")) {
       const port = Number(str("smtpPort"));
       if (!Number.isInteger(port) || port < 1 || port > 65535)
-        return "SMTP port must be a number between 1 and 65535";
+        return at("smtpPort", "SMTP port must be a number between 1 and 65535");
     }
     return null;
   };
@@ -1285,8 +1299,10 @@ export function SettingsDetailPage() {
   const doSave = async () => {
     if (!editable) return;
     const problem = validate();
+    setInvalid(problem);
     if (problem) {
-      toast(problem, "error");
+      toast(problem.message, "error");
+      focusFirstInvalid();
       return;
     }
     const payload: Record<string, unknown> = { ...form };
@@ -1337,6 +1353,7 @@ export function SettingsDetailPage() {
   const openCreateTax = () => {
     setEditingTaxId(null);
     setTaxForm(emptyTaxForm);
+    setTaxErrors({});
     setTaxModalOpen(true);
   };
 
@@ -1350,17 +1367,24 @@ export function SettingsDetailPage() {
       accountSourceId: t.accountSourceId,
       recoverable: t.recoverable,
     });
+    setTaxErrors({});
     setTaxModalOpen(true);
   };
 
   const handleSaveTax = async () => {
-    if (!taxForm.name.trim()) {
-      toast("Tax name is required", "error");
-      return;
-    }
     const rateNum = Number(taxForm.rate);
-    if (taxForm.rate.trim() === "" || !Number.isFinite(rateNum) || rateNum < 0 || rateNum > 100) {
-      toast("Tax rate must be a number between 0 and 100", "error");
+    const errors = {
+      name: taxForm.name.trim() ? undefined : "Tax name is required",
+      rate:
+        taxForm.rate.trim() === "" || !Number.isFinite(rateNum) || rateNum < 0 || rateNum > 100
+          ? "Tax rate must be a number between 0 and 100"
+          : undefined,
+    };
+    setTaxErrors(errors);
+    const first = errors.name ?? errors.rate;
+    if (first) {
+      toast(first, "error");
+      focusFirstInvalid();
       return;
     }
     const payload = {
@@ -1536,6 +1560,7 @@ export function SettingsDetailPage() {
                   label="Contact Email"
                   value={str("email")}
                   onChange={set("email")}
+                  error={fieldError("email")}
                   type="email"
                   placeholder="jane@example.com"
                 />
@@ -2076,11 +2101,17 @@ export function SettingsDetailPage() {
                       borderColor: isValidHex(rawAccent) ? undefined : "#dc2626",
                     }}
                     placeholder={DEFAULT_ACCENT}
+                    aria-label="Accent colour hex value"
                     aria-invalid={!isValidHex(rawAccent)}
+                    aria-describedby={isValidHex(rawAccent) ? undefined : "accent-hex-error"}
                   />
                 </div>
                 {!isValidHex(rawAccent) ? (
-                  <div style={{ fontSize: 12, color: "#dc2626", marginTop: 6 }}>
+                  <div
+                    id="accent-hex-error"
+                    role="alert"
+                    style={{ fontSize: 12, color: "#dc2626", marginTop: 6 }}
+                  >
                     Use a 6-digit hex colour, e.g. #0075dd
                   </div>
                 ) : null}
@@ -2273,6 +2304,7 @@ export function SettingsDetailPage() {
                     />
                     <TextField
                       label="SMTP Port"
+                      error={fieldError("smtpPort")}
                       value={str("smtpPort")}
                       onChange={(v) => set("smtpPort")(v.replaceAll(/[^0-9]/g, ""))}
                       placeholder="587"
@@ -2315,6 +2347,7 @@ export function SettingsDetailPage() {
                 )}
                 <TextField
                   label="From Email Address"
+                  error={fieldError("smtpFrom")}
                   value={str("smtpFrom")}
                   onChange={set("smtpFrom")}
                   type="email"
@@ -2322,6 +2355,7 @@ export function SettingsDetailPage() {
                 />
                 <TextField
                   label="Reply-To Email Address"
+                  error={fieldError("replyToEmail")}
                   value={str("replyToEmail")}
                   onChange={set("replyToEmail")}
                   type="email"
@@ -2481,6 +2515,7 @@ export function SettingsDetailPage() {
                 value={form.stripeSecretKey as string | null | undefined}
                 isSet={bool("stripeSecretKeySet")}
                 onChange={set("stripeSecretKey")}
+                error={fieldError("stripeSecretKey")}
                 placeholder="sk_… or rk_… (live or test)"
               />
               <SecretField
@@ -2488,6 +2523,7 @@ export function SettingsDetailPage() {
                 value={form.stripeWebhookSecret as string | null | undefined}
                 isSet={bool("stripeWebhookSecretSet")}
                 onChange={set("stripeWebhookSecret")}
+                error={fieldError("stripeWebhookSecret")}
                 placeholder="whsec_…"
               />
             </div>
@@ -2956,12 +2992,14 @@ export function SettingsDetailPage() {
           <div className="form-grid">
             <TextField
               label="Tax Name"
+              error={taxErrors.name}
               value={taxForm.name}
               onChange={(v) => setTaxForm((f) => ({ ...f, name: v }))}
               placeholder="e.g. VAT, GST, Sales Tax"
             />
             <DecimalField
               label="Tax Rate (%)"
+              error={taxErrors.rate}
               value={taxForm.rate}
               onChange={(v) => setTaxForm((f) => ({ ...f, rate: v }))}
               maxDecimals={4}
@@ -3042,6 +3080,7 @@ function ProfileSection() {
     timezone: "",
   });
   const [savingProfile, setSavingProfile] = useState(false);
+  const [profileEmailError, setProfileEmailError] = useState<string | null>(null);
   const [pw, setPw] = useState({ current: "", next: "", confirm: "" });
   const [savingPw, setSavingPw] = useState(false);
   const loadedRef = useRef(false);
@@ -3066,9 +3105,12 @@ function ProfileSection() {
 
   const saveProfile = async () => {
     if (!profile.email.trim() || !isValidEmail(profile.email)) {
+      setProfileEmailError("Enter a valid email address");
       toast("Enter a valid email address", "error");
+      focusFirstInvalid();
       return;
     }
+    setProfileEmailError(null);
     setSavingProfile(true);
     try {
       await sendJson("/api/auth/profile", "PUT", {
@@ -3131,6 +3173,7 @@ function ProfileSection() {
           <TextField label="Last Name" value={profile.lastName} onChange={setP("lastName")} />
           <TextField
             label="Account Email"
+            error={profileEmailError}
             value={profile.email}
             onChange={setP("email")}
             type="email"
@@ -3234,16 +3277,18 @@ function SecretField({
   isSet,
   onChange,
   placeholder,
+  error,
 }: {
   label: string;
   value: string | null | undefined;
   isSet: boolean;
   onChange: (v: string | null) => void;
   placeholder?: string;
+  error?: string | null;
 }) {
   const clearing = value === null;
   return (
-    <Field label={label}>
+    <Field label={label} error={error}>
       <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
         <input
           className="input"
