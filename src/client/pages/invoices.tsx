@@ -24,6 +24,7 @@ import {
   Link2,
   Mail,
   Pause,
+  Pencil,
   MessageSquare,
   Play,
   Plus,
@@ -1840,6 +1841,7 @@ export function InvoiceDetailPage() {
   const deletePayment = useDeleteResource("payments");
   const canRefund = useCanRefundPayments();
   const [refunding, setRefunding] = useState<PaymentRow | null>(null);
+  const [editingPayment, setEditingPayment] = useState<PaymentRow | null>(null);
   const clients = useResourceList<ClientRow>("clients");
   const creditNotes = useResourceList<GenericRow>("creditNotes");
   const auditLogs = useResourceList<GenericRow>("auditLogs");
@@ -1866,6 +1868,7 @@ export function InvoiceDetailPage() {
   const canCreateInvoice = canRequest("POST", "/api/resources/invoices");
   // Remove Payment: not for roles without Delete Records, and never for an online payment (refund it).
   const canDeletePayments = canRequest("DELETE", "/api/resources/payments/x");
+  const canEditPayments = canRequest("PUT", "/api/resources/payments/x");
   const canCreateTemplate = canRequest("POST", "/api/resources/recurringProfiles");
   const canDeleteInvoice = canRequest("DELETE", `/api/resources/invoices/${invoiceId}`);
   const [showApplyCredit, setShowApplyCredit] = useState(false);
@@ -2651,6 +2654,17 @@ export function InvoiceDetailPage() {
                         {moneyCode(p.amount, p.currencyCode ?? currency)}
                       </td>
                       <td className="num" style={{ whiteSpace: "nowrap" }}>
+                        {canEditPayments ? (
+                          <button
+                            type="button"
+                            className="btn ghost sm"
+                            title={isOnlinePayment(p) ? "Edit notes" : "Edit Payment"}
+                            aria-label="Edit Payment"
+                            onClick={() => setEditingPayment(p)}
+                          >
+                            <Pencil size={14} />
+                          </button>
+                        ) : null}
                         {canRefund && isStripePayment(p) && Number(p.amount) > 0 ? (
                           <button
                             type="button"
@@ -2803,6 +2817,27 @@ export function InvoiceDetailPage() {
           }}
         />
       )}
+
+      {editingPayment ? (
+        <PaymentModal
+          invoiceSourceId={inv.sourceId}
+          clientSourceId={inv.clientSourceId}
+          currency={editingPayment.currencyCode ?? currency}
+          outstanding={amountDue}
+          payment={{
+            ...editingPayment,
+            note: String(
+              (editingPayment as unknown as Raw).note ??
+                ((editingPayment.rawJson ?? {}) as Raw).note ??
+                "",
+            ),
+          }}
+          onClose={() => {
+            setEditingPayment(null);
+            refresh();
+          }}
+        />
+      ) : null}
 
       {showApplyCredit && (
         <ApplyCreditModal
