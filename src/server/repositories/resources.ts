@@ -8056,6 +8056,18 @@ function updateTypedResourceImpl(
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
           : ((existing.visibilityState as number | null) ?? 0);
+      if (Number(existing.visibilityState ?? 0) === 1 && visibilityState !== 1)
+        assertPaymentRestorable(db, {
+          sourceId,
+          invoiceSourceId,
+          clientSourceId,
+          creditNoteSourceId: (existing.creditNoteSourceId as string | null) ?? null,
+          fromCredit: Boolean(existing.fromCredit),
+          currency,
+          amount: amountVal,
+          date: dateVal,
+          baseCurrency,
+        });
 
       const nextRaw = {
         ...prevRaw,
@@ -10826,6 +10838,77 @@ function resolvePaymentLinks(
       throw httpError(400, `The credit is in ${cnCurrency}, not ${input.currency.toUpperCase()}`);
   }
   return { invRow, clientSourceId: clientSourceId ?? cn?.clientSourceId ?? null, cn };
+}
+
+/**
+ * Restoring a deleted payment records it again, so it gets the checks a new payment gets (#360):
+ * its invoice and client must still be there, a credit it was applied from must still have the
+ * amount left (another invoice may have used it meanwhile), and the invoice must still owe it. A
+ * payment that can't come back is refused with why, and nothing changes.
+ */
+function assertPaymentRestorable(
+  db: DatabaseClient,
+  p: {
+    sourceId: string;
+    invoiceSourceId: string | null;
+    clientSourceId: string | null;
+    creditNoteSourceId: string | null;
+    fromCredit: boolean;
+    currency: string;
+    amount: string;
+    date: string | null;
+    baseCurrency: string;
+  },
+) {
+  const refuse = (why: string) => httpError(409, `This payment can't be restored: ${why}`);
+  let links: ReturnType<typeof resolvePaymentLinks>;
+  try {
+    links = resolvePaymentLinks(
+      db,
+      {
+        invoiceSourceId: p.invoiceSourceId,
+        clientSourceId: p.clientSourceId,
+        creditNoteSourceId: p.creditNoteSourceId,
+        fromCredit: p.fromCredit,
+        currency: p.currency,
+      },
+      p.baseCurrency,
+    );
+  } catch (err) {
+    const status = Number((err as { status?: unknown }).status);
+    if (status === 404 && p.invoiceSourceId && /invoice/i.test((err as Error).message))
+      throw refuse("its invoice was deleted. Restore the invoice first.");
+    if (status === 404 && /credit/i.test((err as Error).message))
+      throw refuse("the credit note it was applied from was deleted.");
+    if (status === 404) throw refuse("its client was deleted. Restore the client first.");
+    throw err;
+  }
+  const amount = round2(num(p.amount));
+  const { invRow, cn } = links;
+  if (cn) {
+    if (p.date) assertCreditDatedBy(cn, p.date, "applied");
+    // The payment is deleted, so the credit's remaining amount doesn't count it.
+    const remaining = round2(num(cn.remainingAmount ?? cn.amount));
+    if (amount > remaining)
+      throw refuse(
+        `the credit it was applied from only has ${fmt2(remaining)} left. It may have been applied to another invoice.`,
+      );
+    if (invRow) {
+      const outstanding = round2(
+        num(formatInvoiceRow(invRow, [], undefined, p.baseCurrency).outstanding),
+      );
+      if (amount > outstanding)
+        throw refuse(`the invoice only has ${fmt2(outstanding)} outstanding.`);
+    }
+    return;
+  }
+  assertPaymentTotalsWithinCap(db, {
+    invoiceSourceId: p.invoiceSourceId,
+    clientSourceId: links.clientSourceId,
+    currency: p.currency,
+    amountMinor: parseMinor(amount),
+    excludePaymentSourceId: p.sourceId,
+  });
 }
 
 /**
