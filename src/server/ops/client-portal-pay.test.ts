@@ -20,6 +20,7 @@ import {
   createClientPortalSession,
 } from "../services/client-portal-store";
 import { configureEmailBinding } from "../services/email-service";
+import { deliverNotificationEmails } from "../notifications/notification-emails";
 import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -695,6 +696,46 @@ describe("the webhook for a portal payment", () => {
 
     // Paid: neither invoice offers the Checkout again.
     expect((await s.checkout([{ token: s.tokens.a1 }])).status).toBe(409);
+  });
+
+  it("sends one owner email and one client receipt for the charge, listing the invoices (#721)", async () => {
+    const s = await setup();
+    const sends: Array<{ to: string; subject: string; text: string }> = [];
+    configureEmailBinding({
+      send: vi.fn(async (m) => {
+        sends.push({ to: m.to.join(","), subject: m.subject, text: String(m.text ?? "") });
+        return { messageId: `<m${sends.length}@example.com>` };
+      }),
+    });
+    writeSettingsSection(s.t.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "billing@example.com",
+    });
+    const stripe = fakeStripe();
+    await s.checkout([{ token: s.tokens.a1 }, { token: s.tokens.a2 }]);
+    const event = s.completedEvent(stripe, "cs_1");
+    expect((await s.webhook(event)).status).toBe(200);
+    // Stripe retries: nothing more.
+    await s.webhook({ ...event, id: "evt_retry" });
+    await deliverNotificationEmails({ db: s.t.db, sqlite: s.t.sqlite });
+    expect(sends).toHaveLength(2);
+    const owner = sends.find((m) => m.to !== "ap@acme.example.com")!;
+    expect(owner.subject).toBe("Acme Inc. has paid invoices A1, A2");
+    expect(owner.text).toContain("paid $350.50 online for 2 invoices:");
+    expect(owner.text).toContain("- Invoice A1: $100.00 (paid in full)");
+    expect(owner.text).toContain("- Invoice A2: $250.50 (paid in full)");
+    const client = sends.find((m) => m.to === "ap@acme.example.com")!;
+    expect(client.text).toContain("Thank you for your payment of $350.50 for invoice A1, A2");
+    expect(client.text).toContain("Invoice #A1: $100.00");
+    expect(client.text).toContain("Invoice #A2: $250.50");
+    expect(client.text).toContain("The invoice is now paid in full.");
+    // The bell still has each invoice's payment, and nothing else for the charge.
+    s.t.setCookie(s.staffCookie);
+    const bell = (await s.t.request("GET", "/api/notifications")).json.data as Array<{
+      type: string;
+    }>;
+    expect(bell.filter((n) => n.type === "invoice.paid")).toHaveLength(2);
+    expect(bell.some((n) => n.type === "invoices.paid_together")).toBe(false);
   });
 
   it("records all the invoices or none: a failed step keeps nothing, so Stripe's retry records them once", async () => {
