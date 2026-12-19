@@ -1446,6 +1446,33 @@ function buildReport(
     visible(loadEnrichedPayments(db, getInvoiceData().invoices, baseCurrency)),
   );
   /**
+   * Cash basis (#712): refunds of online payments, as ./report-refunds.ts works them out. A refunded
+   * payment counts at what was received on its own date (`receivedAmount`), and each refund of it
+   * is a negative receipt on the refund's date (`paymentRefundReceipts`), so a refund never changes
+   * a past (or locked) period.
+   */
+  const getReportRefunds = lazy(() => loadReportRefunds(db));
+  const receivedAmount = (p: EnrichedPayment): number =>
+    getReportRefunds().received.get(`payments:${p.sourceId}`) ?? p.amount;
+  const getPaymentRefundReceipts = lazy(() => {
+    const byId = new Map(getPayments().map((p) => [p.sourceId, p]));
+    return getReportRefunds().lines.flatMap((l) => {
+      const p = l.table === "payments" ? byId.get(l.sourceId) : undefined;
+      if (!p || p.visibilityState === 1) return [];
+      return [
+        {
+          id: `payment-refund:${p.sourceId}:${l.refundId}`,
+          invoiceSourceId: p.invoiceSourceId,
+          date: l.date,
+          amount: -l.amount,
+          currencyCode: p.currencyCode,
+          clientSourceId: p.clientSourceId,
+          clientFallbackName: p.clientFallbackName,
+        },
+      ];
+    });
+  });
+  /**
    * The ledger as this report sees it: its currency, up to its end date, with lines before the
    * fiscal year its period starts in summed into opening lines (memory, in large books).
    */
@@ -1582,9 +1609,10 @@ function buildReport(
           id: p.sourceId,
           invoiceSourceId: p.invoiceSourceId,
           date: p.date,
-          amount: p.amount,
+          amount: receivedAmount(p),
           currencyCode: p.currencyCode,
         })),
+        ...getPaymentRefundReceipts(),
         ...getCreditRefunds(),
       ],
       getSalesCreditCash().totals,
@@ -1736,9 +1764,22 @@ function buildReport(
       let totalSales = 0;
       if (isCash) {
         for (const p of periodPayments) {
-          const amt = receiptIncome(getInvoiceCash().byEntry, p.sourceId, p.amount, currency);
+          const amt = receiptIncome(
+            getInvoiceCash().byEntry,
+            p.sourceId,
+            receivedAmount(p),
+            currency,
+          );
           totalSales = addMoney(totalSales, amt);
           const idx = bucketIndex(p.date);
+          if (idx >= 0) salesMonthly[idx] = addMoney(salesMonthly[idx], amt);
+        }
+        // A refund of an online payment: income given back on the refund's date (#712).
+        for (const r of getPaymentRefundReceipts()) {
+          if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
+          const amt = receiptIncome(getInvoiceCash().byEntry, r.id, r.amount, currency);
+          totalSales = addMoney(totalSales, amt);
+          const idx = bucketIndex(r.date);
           if (idx >= 0) salesMonthly[idx] = addMoney(salesMonthly[idx], amt);
         }
       } else {
@@ -2266,6 +2307,7 @@ function buildReport(
       );
       const cashCurrencyById = new Map<string, string>([
         ...getPayments().map((p): [string, string] => [p.sourceId, p.currencyCode]),
+        ...getPaymentRefundReceipts().map((r): [string, string] => [r.id, r.currencyCode]),
         ...getCreditRefunds().map((r): [string, string] => [r.id, r.currencyCode]),
       ]);
       /** An invoice's cash receipts in the period, with their allocation. */
@@ -3497,9 +3539,24 @@ function buildReport(
             inRange(p.date, period.start, period.end),
         );
         const invoiceById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
+        // A refund of an online payment takes the client's income back on its date (#712).
+        for (const r of getPaymentRefundReceipts()) {
+          if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
+          if (allowClient && !allowClient(r.clientSourceId)) continue;
+          add(
+            clientName(r.clientSourceId, r.clientFallbackName),
+            receiptIncome(getInvoiceCash().byEntry, r.id, r.amount, currency),
+            r.date,
+          );
+        }
         for (const p of periodPays) {
           const name = clientName(p.clientSourceId, p.clientFallbackName);
-          const amt = receiptIncome(getInvoiceCash().byEntry, p.sourceId, p.amount, currency);
+          const amt = receiptIncome(
+            getInvoiceCash().byEntry,
+            p.sourceId,
+            receivedAmount(p),
+            currency,
+          );
           let entry = byClient.get(name);
           if (!entry) {
             entry = { name, monthly: makeSeries(), total: 0 };
@@ -3915,8 +3972,14 @@ function buildReport(
         if (p.visibilityState === 1 || !p.invoiceSourceId) continue;
         const m = paidMinor.get(p.invoiceSourceId) ?? { all: 0, byEnd: 0 };
         m.all += toMinor(p.amount);
-        if (!p.date || p.date.slice(0, 10) <= period.end) m.byEnd += toMinor(p.amount);
+        // What was received by then: a later refund doesn't change a past date (#712).
+        if (!p.date || p.date.slice(0, 10) <= period.end) m.byEnd += toMinor(receivedAmount(p));
         paidMinor.set(p.invoiceSourceId, m);
+      }
+      for (const r of getPaymentRefundReceipts()) {
+        if (!r.invoiceSourceId || r.date > period.end) continue;
+        const m = paidMinor.get(r.invoiceSourceId);
+        if (m) m.byEnd += toMinor(r.amount);
       }
       const outstandingAsOf = (i: EnrichedInvoice): number => {
         const totalMinor = toMinor(i.amount);
