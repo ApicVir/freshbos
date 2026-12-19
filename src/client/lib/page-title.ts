@@ -57,6 +57,7 @@ const SETTINGS_SECTIONS: Record<string, string> = {
   "payment-options": "Payment Options",
   "time-tracking": "Time Tracking",
   "recurring-templates": "Recurring Templates",
+  expenses: "Expenses",
   accounting: "Accounting",
   profile: "Profile",
   import: "Import",

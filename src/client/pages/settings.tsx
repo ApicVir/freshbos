@@ -49,6 +49,8 @@ import {
   timeZoneOptions,
 } from "./settings/options";
 import { RemindersSettings } from "./settings/reminders";
+import { ErrorTrackingTest } from "./settings/error-tracking-test";
+import { ExpenseSettings } from "./settings/expenses";
 import { EmailTemplatesEditor } from "./settings/email-templates";
 import type { EmailTemplateForm } from "./settings/email-templates";
 import {
@@ -308,6 +310,28 @@ const SECTIONS: SettingsSectionMeta[] = [
           strokeWidth="1.8"
         />
         <path d="M18 12v7l5 3" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: "expenses",
+    title: "Expenses",
+    desc: "How closely new and imported expenses are checked for duplicates",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <path
+          d="M10 5h16v26l-4-3-4 3-4-3-4 3z"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M14 12h8M14 17h8M14 22h5"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
       </svg>
     ),
   },
@@ -1062,6 +1086,7 @@ export function SettingsPage() {
           <span style={{ color: "#8c9bab", fontSize: 12 }}>{settings.business.name}</span>
         ) : null}
       </div>
+      <ErrorTrackingTest />
 
       {exportOpen && (
         <Modal
@@ -2644,6 +2669,9 @@ export function SettingsDetailPage() {
 
       case "reminders":
         return <RemindersSettings />;
+
+      case "expenses":
+        return <ExpenseSettings />;
 
       case "notifications":
         return <NotificationSettings emailConfigured={Boolean(allSettings?.emails?.configured)} />;

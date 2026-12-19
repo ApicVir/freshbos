@@ -120,6 +120,7 @@ Owners see a banner when a new release is out, and your copy gets a weekly **Upd
 
 - [Deploying to Cloudflare](docs/deploy-cloudflare.md): free accounts, custom domains, backups
 - [Configuration](docs/configuration.md): environment variables, email, Stripe, PayPal
+- [Error tracking with Sentry](docs/configuration.md#error-tracking-sentry): optional, off unless you set your own `SENTRY_DSN`
 - [Updating](docs/updating.md)
 - [Importing from FreshBooks](docs/importing-from-freshbooks.md) and [FreshBooks feature parity](docs/freshbooks-parity.md)
 - [Connecting AI assistants (MCP)](docs/mcp.md)

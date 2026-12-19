@@ -6,6 +6,7 @@ import { queryClient } from "../client/app/query-client";
 import { NotFoundScreen, RouteErrorScreen } from "../client/components/route-status";
 import { AppShell } from "../client/components/shell";
 import { ToastProvider } from "../client/components/toast";
+import { startErrorTracking } from "../client/lib/error-tracking";
 import { registerServiceWorker } from "../client/lib/pwa";
 import { clearLegacyAuthStorage } from "../client/lib/session";
 import appCss from "../client/styles.css?url";
@@ -15,6 +16,8 @@ import { APP_NAME } from "../shared/app-info";
 if (typeof window !== "undefined") clearLegacyAuthStorage();
 // Installable app and push notifications: the service worker caches the app shell only.
 if (typeof window !== "undefined") registerServiceWorker();
+// Optional Sentry error tracking: loads only when the operator set SENTRY_DSN (docs/configuration.md).
+if (typeof window !== "undefined") void startErrorTracking();
 
 /**
  * Root of the app. Pages render in the browser only (`ssr: false`): many components read `window`

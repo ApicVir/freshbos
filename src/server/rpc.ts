@@ -15,6 +15,8 @@ import type { RestoreCarry } from "./backups/restore-points";
 import type { FreshbosDatabaseDO } from "./runtime/database-do";
 import { loadRuntimeConfig } from "./runtime/env";
 import { safeEqual } from "./security/passwords";
+import { routePattern } from "../shared/error-scrub";
+import { tagErrors } from "./observability/sentry";
 
 /** Default JSON body limit; uploads use `UPLOAD_BODY_LIMIT`. */
 export const JSON_BODY_LIMIT = 1024 * 1024;
@@ -276,6 +278,10 @@ export function apiHandlers(handlers: Partial<Record<Method, Handler>>) {
       if (csrfBlocked(request, policy))
         return finalize(errorResponse(403, "Cross-origin request blocked"), request, policy);
       try {
+        // Errors reported from this request carry the route pattern, never the full URL.
+        tagErrors({
+          route: `${request.method} ${routePattern(new URL(request.url).pathname, ctx.params)}`,
+        });
         return finalize(await handler(ctx), request, policy);
       } catch (err) {
         if (err instanceof ApiError)

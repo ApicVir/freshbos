@@ -1806,17 +1806,18 @@ export async function relinkPlaidConnection(
   if (!creds) return false;
   if (creds.fromSourceId !== conn.sourceId)
     await storeBankCredentials(db, conn.sourceId, "plaid", { accessToken: creds.accessToken });
-  if (opts.importFrom !== undefined) {
-    // The start date chosen on Reconnect applies to every account on the login.
-    for (const row of db.select().from(bankConnections).all()) {
-      const r = isRecord(row.rawJson) ? row.rawJson : {};
-      const sameLogin = r.provider === "plaid" && Boolean(raw.itemId) && r.itemId === raw.itemId;
-      if (row.sourceId !== conn.sourceId && !sameLogin) continue;
-      db.update(bankConnections)
-        .set({ rawJson: withImportFrom(r, opts.importFrom) })
-        .where(eq(bankConnections.sourceId, row.sourceId))
-        .run();
-    }
+  // Every account on the login: the start date chosen on Reconnect (#286) applies to all of them, and
+  // signing in again through update mode renews consent, so a Plaid expiry warning (webhook) is done.
+  for (const row of db.select().from(bankConnections).all()) {
+    const r = isRecord(row.rawJson) ? row.rawJson : {};
+    const sameLogin = r.provider === "plaid" && Boolean(raw.itemId) && r.itemId === raw.itemId;
+    if (row.sourceId !== conn.sourceId && !sameLogin) continue;
+    if (opts.importFrom === undefined && !("connection_warning" in r)) continue;
+    const { connection_warning: _w, ...rest } = r;
+    db.update(bankConnections)
+      .set({ rawJson: withImportFrom(rest, opts.importFrom) })
+      .where(eq(bankConnections.sourceId, row.sourceId))
+      .run();
   }
   if (conn.status === UNLINKED_STATUS) {
     const fresh = db
@@ -2498,6 +2499,87 @@ async function plaidPost<T extends Record<string, unknown>>(
 }
 
 /**
+ * Where Plaid sends webhooks (src/server/banking/plaid-webhook.ts): APP_URL + /api/webhooks/plaid,
+ * when APP_URL is a public https address. Null otherwise (syncs then run daily and by hand only).
+ */
+export function plaidWebhookUrl(): string | null {
+  const appUrl = readEnv("APP_URL");
+  if (!appUrl) return null;
+  try {
+    const url = new URL(appUrl);
+    if (url.protocol !== "https:" || /^(localhost|127\.|\[::1\])/.test(url.hostname)) return null;
+    return `${url.origin}${url.pathname.replace(/\/$/, "")}/api/webhooks/plaid`;
+  } catch {
+    return null;
+  }
+}
+
+/** Plaid's public key for webhook JWTs (a JWK), by key id; cached while it is current. */
+export type PlaidWebhookKey = {
+  alg?: string;
+  crv: string;
+  kid: string;
+  kty: string;
+  x: string;
+  y: string;
+  created_at?: number;
+  expired_at?: number | null;
+};
+const webhookKeyCache = new Map<string, { key: PlaidWebhookKey; fetchedAt: number }>();
+
+export async function getPlaidWebhookKey(
+  db: DatabaseClient,
+  keyId: string,
+): Promise<PlaidWebhookKey | null> {
+  const cached = webhookKeyCache.get(keyId);
+  // Re-read now and then, so a key Plaid has since expired isn't trusted for long.
+  if (cached && Date.now() - cached.fetchedAt < 60 * 60 * 1000) return cached.key;
+  const { clientId, secret, baseUrl } = resolvePlaidCreds(db);
+  const data = await plaidPost<{ key?: PlaidWebhookKey }>(
+    baseUrl,
+    "/webhook_verification_key/get",
+    { client_id: clientId, secret, key_id: keyId },
+  );
+  if (!data.key) return null;
+  webhookKeyCache.set(keyId, { key: data.key, fetchedAt: Date.now() });
+  return data.key;
+}
+
+/**
+ * Points an existing Plaid login at this install's webhook URL once (logins connected before #285,
+ * or after APP_URL changed), with /item/webhook/update. Remembered as raw_json.webhookUrl on every
+ * account of the login. Never throws: webhooks are a bonus on top of the daily refresh.
+ */
+async function ensurePlaidWebhook(
+  db: DatabaseClient,
+  conn: typeof bankConnections.$inferSelect,
+  accessToken: string,
+) {
+  const url = plaidWebhookUrl();
+  const raw = isRecord(conn.rawJson) ? conn.rawJson : {};
+  if (!url || raw.webhookUrl === url || !raw.itemId) return;
+  try {
+    const { clientId, secret, baseUrl } = resolvePlaidCreds(db);
+    await plaidPost(baseUrl, "/item/webhook/update", {
+      client_id: clientId,
+      secret,
+      access_token: accessToken,
+      webhook: url,
+    });
+    for (const row of db.select().from(bankConnections).all()) {
+      const r = isRecord(row.rawJson) ? row.rawJson : {};
+      if (r.provider !== "plaid" || r.itemId !== raw.itemId) continue;
+      db.update(bankConnections)
+        .set({ rawJson: { ...r, webhookUrl: url } })
+        .where(eq(bankConnections.sourceId, row.sourceId))
+        .run();
+    }
+  } catch (err) {
+    console.warn(`Plaid /item/webhook/update failed for ${conn.sourceId}`, err);
+  }
+}
+
+/**
  * A Plaid Link token. With `connectionSourceId` of an account whose login still has its access token
  * (its own or another account's on the same login), Link opens in update mode, created with that
  * access token and no products (https://plaid.com/docs/link/update-mode/): the user signs in again (after ITEM_LOGIN_REQUIRED and the like) and the
@@ -2506,7 +2588,15 @@ async function plaidPost<T extends Record<string, unknown>>(
  */
 export async function createPlaidLinkToken(
   db: DatabaseClient,
-  input?: { connectionSourceId?: string | null; importFrom?: string | null },
+  input?: {
+    connectionSourceId?: string | null;
+    importFrom?: string | null;
+    /**
+     * Update mode with account selection (#340), after Plaid's NEW_ACCOUNTS_AVAILABLE: the user
+     * shares accounts the login didn't (https://plaid.com/docs/link/update-mode/).
+     */
+    accountSelection?: boolean;
+  },
 ) {
   const { clientId, secret, env, baseUrl } = resolvePlaidCreds(db);
   const defaults = getBankingDefaults(db);
@@ -2524,6 +2614,8 @@ export async function createPlaidLinkToken(
     // Once the login was revoked (the last account on it disconnected), Link connects it anew.
     accessToken = (await plaidItemCredentials(db, conn))?.accessToken;
   }
+  if (input?.accountSelection && !accessToken)
+    throw new Error("This bank login is no longer connected. Reconnect it first.");
   // A new login asks Plaid for enough history to reach the chosen start date (#286; up to 730 days).
   const daysRequested = accessToken
     ? undefined
@@ -2535,9 +2627,14 @@ export async function createPlaidLinkToken(
     client_name: defaults.businessName || APP_NAME,
     // Update mode takes the existing login's access token instead of products.
     ...(accessToken ? { access_token: accessToken } : { products: ["transactions"] }),
+    ...(accessToken && input?.accountSelection
+      ? { update: { account_selection_enabled: true } }
+      : {}),
     ...(daysRequested ? { transactions: { days_requested: daysRequested } } : {}),
     country_codes: plaidCountryCodes(defaults),
     language: "en",
+    // Plaid tells Freshbos about new transactions and sign-in problems (#285). Ignored in update mode.
+    ...(plaidWebhookUrl() ? { webhook: plaidWebhookUrl() } : {}),
   });
   return { ok: true, env, updateMode: Boolean(accessToken), ...data };
 }
@@ -2783,6 +2880,7 @@ export async function exchangePlaidPublicToken(
     const {
       plaidCursor: _cursor,
       connection_error: _error,
+      connection_warning: _warning,
       disconnected_at: _disconnected,
       ...keptRaw
     } = prevRaw;
@@ -2889,6 +2987,73 @@ function rememberItemAccounts(db: DatabaseClient, itemId: string, accounts: Plai
   }
 }
 
+/** Clears "New accounts available" (#340) on every account of a Plaid login. */
+function clearNewAccountsFlag(db: DatabaseClient, itemId: unknown) {
+  if (!itemId) return;
+  for (const row of db.select().from(bankConnections).all()) {
+    const raw = isRecord(row.rawJson) ? row.rawJson : {};
+    if (raw.provider !== "plaid" || raw.itemId !== itemId || !("newAccountsAvailable" in raw))
+      continue;
+    const { newAccountsAvailable: _n, ...rest } = raw;
+    db.update(bankConnections)
+      .set({ rawJson: rest })
+      .where(eq(bankConnections.sourceId, row.sourceId))
+      .run();
+  }
+}
+
+function plaidConnection(db: DatabaseClient, connectionSourceId: string) {
+  const conn = db
+    .select()
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, connectionSourceId))
+    .get();
+  const raw = isRecord(conn?.rawJson) ? conn.rawJson : {};
+  if (!conn || raw.provider !== "plaid") throw new Error("That account isn't a Plaid connection.");
+  return { conn, raw };
+}
+
+/**
+ * After Plaid's NEW_ACCOUNTS_AVAILABLE (#340) and Link update mode with account selection: fetches
+ * the login's accounts again (/accounts/get), so "Choose accounts" lists the new ones, and clears
+ * the "New accounts available" notice. With `dismiss`, only clears the notice.
+ */
+export async function refreshPlaidItemAccounts(
+  db: DatabaseClient,
+  connectionSourceId: string,
+  opts: { dismiss?: boolean } = {},
+) {
+  const { conn, raw } = plaidConnection(db, connectionSourceId);
+  if (!opts.dismiss) {
+    const creds = await plaidItemCredentials(db, conn);
+    if (!creds) throw new Error("This bank login is no longer connected. Reconnect it first.");
+    const { clientId, secret, baseUrl } = resolvePlaidCreds(db);
+    const data = await plaidPost<{ accounts?: PlaidAccount[] }>(baseUrl, "/accounts/get", {
+      client_id: clientId,
+      secret,
+      access_token: creds.accessToken,
+    });
+    const fresh: PlaidItemAccount[] = (data.accounts ?? []).map((acct) => ({
+      accountId: acct.account_id,
+      name: plaidAccountName(acct),
+      mask: acct.mask ?? null,
+      type: acct.type ?? null,
+      subtype: acct.subtype ?? null,
+      connectionSourceId: null,
+    }));
+    // Accounts listed before but not returned now (no longer shared) stay listed, so imported ones
+    // still show as imported.
+    const known = Array.isArray(raw.itemAccounts) ? (raw.itemAccounts as PlaidItemAccount[]) : [];
+    const ids = new Set(fresh.map((a) => a.accountId));
+    rememberItemAccounts(db, String(raw.itemId ?? ""), [
+      ...fresh,
+      ...known.filter((a) => !ids.has(a.accountId)),
+    ]);
+  }
+  clearNewAccountsFlag(db, raw.itemId);
+  return listPlaidItemAccounts(db, connectionSourceId);
+}
+
 /** The accounts on the Plaid login of a connection, and which are imported. */
 export function listPlaidItemAccounts(db: DatabaseClient, connectionSourceId: string) {
   const conn = db
@@ -2984,6 +3149,8 @@ export async function addPlaidItemAccounts(
     await storeBankCredentials(db, connId, "plaid", { accessToken: secret.accessToken });
     added.push(connId);
   }
+  // Accounts were chosen: the "New accounts available" notice (#340) is done.
+  clearNewAccountsFlag(db, raw.itemId);
   if (added.length === 0) return { ok: true, added, newTransactions: 0 };
   // Start the login's history over so the new accounts get theirs.
   for (const row of db.select().from(bankConnections).all()) {
@@ -3293,6 +3460,13 @@ async function syncPlaidConnection(
       .where(eq(bankConnections.sourceId, row.sourceId))
       .run();
   }
+
+  const synced = db
+    .select()
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, conn.sourceId))
+    .get();
+  if (synced) await ensurePlaidWebhook(db, synced, opts.accessToken);
 
   const allConnTxs = db
     .select()

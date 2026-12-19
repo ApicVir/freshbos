@@ -6,12 +6,15 @@
  * amount typed in, else the chosen tax's rate of the line's amount. A compound tax beside a
  * primary one is charged on the amount plus the primary tax (lineCompounding, as on invoices).
  */
+import { billLineCategory } from "../../shared/bill-category";
 import { lineCompounding } from "../../shared/document-math";
 import { lineAmountMinor, parseMinor, percentOfMinor } from "../../shared/money";
 
 export type BillLineDraft = {
   key: string;
   category: string;
+  /** The name shown in the form may differ from the name stored at import. */
+  savedCategory?: { sourceId: string; name: string | null; label: string };
   description: string;
   /** Unit cost (FreshBooks' Rate). */
   rate: string;
@@ -107,7 +110,7 @@ export function billTotalsMinor(lines: BillLineDraft[], taxes: BillTaxOption[]) 
 }
 
 /** The lines as the API takes them. Blank rows are left out. */
-export function billLinesBody(lines: BillLineDraft[]) {
+export function billLinesBody(lines: BillLineDraft[], editing = false) {
   return lines
     .filter(
       (l) =>
@@ -118,7 +121,12 @@ export function billLinesBody(lines: BillLineDraft[]) {
         l.description.trim(),
     )
     .map((l) => ({
-      category: l.category.trim() || null,
+      ...(l.savedCategory && l.category.trim() === l.savedCategory.label
+        ? { category: l.savedCategory.name, categorySourceId: l.savedCategory.sourceId }
+        : {
+            category: l.category.trim() || null,
+            ...(l.savedCategory || editing ? { categorySourceId: null } : {}),
+          }),
       description: l.description.trim() || null,
       quantity: qtyOf(l),
       unitCost: l.rate.trim() || "0",
@@ -148,18 +156,27 @@ export function billLinesFromRaw(
   raw: Json,
   billAmount: string | number | null | undefined,
   taxes: BillTaxOption[],
+  categories: { sourceId: string; title: string | null }[] = [],
 ): BillLineDraft[] {
+  const names = new Map(categories.map((c) => [c.sourceId, c.title?.trim()]));
+  const draft = (row: Json) => {
+    const { sourceId, name } = billLineCategory(row);
+    const label = (sourceId && names.get(sourceId)) || name || "";
+    const line = blankBillLine(label);
+    if (sourceId) line.savedCategory = { sourceId, name, label };
+    return line;
+  };
   const stored = Array.isArray(raw.lines) ? raw.lines.filter(isRecord) : [];
   if (stored.length === 0) {
     // A bill with no lines (an old import): one line for its total.
-    const line = blankBillLine(text(raw.category));
+    const line = draft(raw);
     line.rate = billAmount === undefined || billAmount === null ? "" : String(billAmount);
     return [line];
   }
   return stored.map((l) => {
-    const line = blankBillLine(text(l.category));
+    const line = draft(l);
     line.description = text(l.description);
-    const amount = moneyText(l.amount);
+    const amount = moneyText(l.amount ?? l.subtotal);
     const qty = text(l.quantity ?? l.qty);
     const rate = moneyText(l.unit_cost);
     line.quantity = qty || "1";

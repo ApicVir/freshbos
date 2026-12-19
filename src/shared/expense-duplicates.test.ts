@@ -2,7 +2,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   duplicateHeadline,
+  duplicatesWithinBatch,
   findDuplicateGroups,
+  isHighConfidenceDuplicate,
   findDuplicatesOf,
   merchantSimilarity,
   normalizeMerchant,
@@ -109,5 +111,44 @@ describe("finding duplicates", () => {
         { money: (n, c) => `$${n.toFixed(2)} ${c}`, date: () => "Mar 3" },
       ),
     ).toBe("This looks like the $42.50 USD Acme expense from Mar 3.");
+  });
+});
+
+describe("an import's rows that repeat each other (#338)", () => {
+  it("points each repeat at the earlier row it copies, and leaves the first alone", () => {
+    const out = duplicatesWithinBatch([
+      exp({ vendor: "Acme Inc." }),
+      exp({ vendor: "Initech", amountMinor: 999 }),
+      exp({ vendor: "ACME INC", date: "2027-03-04" }),
+      exp({ vendor: "Acme Inc." }),
+      exp({ vendor: "Acme Inc.", currency: "EUR" }),
+    ]);
+    expect(out[0]).toBeNull();
+    expect(out[1]).toBeNull();
+    expect(out[2]).toMatchObject({
+      index: 0,
+      reasons: ["Same amount", "1 day apart", "Same merchant"],
+    });
+    // Row 3 is identical to row 0 (100) and close to row 2: the best match wins.
+    expect(out[3]).toMatchObject({ index: 0, score: 100 });
+    expect(out[4]).toBeNull();
+  });
+
+  it("follows the sensitivity", () => {
+    const rows = [exp({}), exp({ date: "2027-03-08" })];
+    expect(duplicatesWithinBatch(rows, "balanced")[1]).toBeNull();
+    expect(duplicatesWithinBatch(rows, "loose")[1]).toMatchObject({ index: 0 });
+    expect(duplicatesWithinBatch([exp({}), exp({})], "off")).toEqual([null, null]);
+  });
+
+  it("calls same amount, same merchant, a day apart or less high confidence", () => {
+    const sameDay = duplicatesWithinBatch([exp({}), exp({})])[1]!;
+    const dayApart = duplicatesWithinBatch([exp({}), exp({ date: "2027-03-04" })])[1]!;
+    const threeApart = duplicatesWithinBatch([exp({}), exp({ date: "2027-03-06" })])[1]!;
+    const noMerchant = duplicatesWithinBatch([exp({}), exp({ vendor: null })])[1]!;
+    expect(isHighConfidenceDuplicate(sameDay.score)).toBe(true);
+    expect(isHighConfidenceDuplicate(dayApart.score)).toBe(true);
+    expect(isHighConfidenceDuplicate(threeApart.score)).toBe(false);
+    expect(isHighConfidenceDuplicate(noMerchant.score)).toBe(false);
   });
 });

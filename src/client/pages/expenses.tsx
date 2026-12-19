@@ -99,6 +99,8 @@ import {
   SENSITIVITY_RULES,
 } from "../../shared/expense-duplicates";
 import type { DuplicateSensitivity } from "../../shared/expense-duplicates";
+import { checkImportRows } from "./expense-import-duplicates";
+import type { ImportRowCheck } from "./expense-import-duplicates";
 import { BulkEditExpensesModal, bulkUpdateExpenses, MAX_BULK_EXPENSES } from "./expense-bulk-edit";
 import type { BulkEditMode } from "./expense-bulk-edit";
 import { MarkAsBillPaymentModal } from "./expense-bill-payment";
@@ -3180,7 +3182,16 @@ function ImportExpensesCsvModal({
     return m;
   }, [categoriesQuery.data]);
 
-  async function handleImport() {
+  // Step 2: the rows to import, each with its duplicate check and whether it is ticked.
+  const [preview, setPreview] = useState<{
+    rows: Array<Record<string, unknown>>;
+    checks: ImportRowCheck[] | null;
+    include: boolean[];
+    sensitivity: DuplicateSensitivity | null;
+    checkFailed: boolean;
+  } | null>(null);
+
+  async function handlePreview() {
     // Columns are matched by header name, and quoted values may contain commas.
     let rows: Array<Record<string, string>>;
     try {
@@ -3235,21 +3246,214 @@ function ImportExpensesCsvModal({
     }
     setErrors([]);
     setBusy(true);
+    // The same duplicate check as every other way of adding an expense (#301, #338): against the
+    // books and against the rows above in this file. A failed check never blocks the import.
+    try {
+      const { checks, sensitivity } = await checkImportRows(
+        valid.map((b) => ({
+          date: String(b.date),
+          amount: Number(b.amount),
+          amountMinor: toMinor(Number(b.amount)),
+          currency: String(b.currencyCode),
+          vendor: String(b.vendor),
+        })),
+      );
+      setPreview({
+        rows: valid,
+        checks,
+        include: checks.map((c) => !c.skipByDefault),
+        sensitivity,
+        checkFailed: false,
+      });
+    } catch {
+      setPreview({
+        rows: valid,
+        checks: null,
+        include: valid.map(() => true),
+        sensitivity: null,
+        checkFailed: true,
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleImport() {
+    if (!preview) return;
+    const chosen = preview.rows.filter((_, i) => preview.include[i]);
+    if (chosen.length === 0) {
+      setErrors(["Tick at least one row to import."]);
+      return;
+    }
+    setErrors([]);
+    setBusy(true);
     let count = 0;
     try {
-      for (const body of valid) {
+      for (const body of chosen) {
         await createExpense.mutateAsync(body);
         count++;
       }
       onImported(count);
     } catch (err) {
       setErrors([
-        `Stopped after importing ${count} of ${valid.length} rows: ${(err as Error).message}`,
+        `Stopped after importing ${count} of ${chosen.length} rows: ${(err as Error).message}`,
       ]);
       if (count > 0) onImported(count);
     } finally {
       setBusy(false);
     }
+  }
+
+  const flagged = preview?.checks?.filter((c) => c.score > 0).length ?? 0;
+  const chosenCount = preview?.include.filter(Boolean).length ?? 0;
+  const setIncluded = (pick: (check: ImportRowCheck | null, i: number) => boolean) =>
+    setPreview((p) =>
+      p ? { ...p, include: p.rows.map((_, i) => pick(p.checks?.[i] ?? null, i)) } : p,
+    );
+
+  const errorList = errors.length > 0 && (
+    <ul
+      style={{
+        color: "var(--red, #b91c1c)",
+        fontSize: 12.5,
+        margin: "8px 0 0",
+        paddingLeft: 18,
+      }}
+    >
+      {errors.slice(0, 20).map((er) => (
+        <li key={er}>{er}</li>
+      ))}
+      {errors.length > 20 && <li>…and {errors.length - 20} more</li>}
+    </ul>
+  );
+
+  if (preview) {
+    return (
+      <LocalModal
+        title="Import Expenses from CSV"
+        onClose={onClose}
+        wide
+        footer={
+          <>
+            <button className="btn" disabled={busy} onClick={() => setPreview(null)}>
+              Back
+            </button>
+            <button
+              className="btn primary"
+              disabled={busy || chosenCount === 0}
+              onClick={handleImport}
+            >
+              {busy
+                ? "Importing..."
+                : `Import ${chosenCount} Expense${chosenCount === 1 ? "" : "s"}`}
+            </button>
+          </>
+        }
+      >
+        <div style={{ fontSize: 13, marginBottom: 10 }} role="status">
+          {preview.checkFailed ? (
+            <span style={{ color: "var(--red, #b91c1c)" }}>
+              Couldn&apos;t check these rows for duplicates. Look them over before importing.
+            </span>
+          ) : preview.sensitivity === "off" ? (
+            <span className="muted">
+              Duplicate detection is off (Settings → Expenses), so rows aren&apos;t checked.
+            </span>
+          ) : flagged === 0 ? (
+            <span>
+              {preview.rows.length} row{preview.rows.length === 1 ? "" : "s"}. None look like
+              expenses you already have.
+            </span>
+          ) : (
+            <span>
+              {preview.rows.length} rows. <strong>{flagged}</strong> look like duplicates; the ones
+              that almost certainly are start unticked, so they&apos;re skipped. Tick a row to
+              import it anyway.
+            </span>
+          )}
+        </div>
+        {flagged > 0 && (
+          <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => setIncluded((c) => !(c && c.score > 0))}
+            >
+              Skip all likely duplicates
+            </button>
+            <button type="button" className="btn sm" onClick={() => setIncluded(() => true)}>
+              Import all rows
+            </button>
+          </div>
+        )}
+        <div style={{ maxHeight: 420, overflow: "auto" }}>
+          <table className="table" style={{ width: "100%", fontSize: 12.5 }}>
+            <thead>
+              <tr>
+                <th style={{ width: 60 }}>Import</th>
+                <th>Line</th>
+                <th>Date</th>
+                <th>Vendor</th>
+                <th style={{ textAlign: "right" }}>Amount</th>
+                <th>Possible duplicate</th>
+              </tr>
+            </thead>
+            <tbody>
+              {preview.rows.map((row, i) => {
+                const check = preview.checks?.[i] ?? null;
+                const hit = check?.book[0];
+                const useFile = check?.inFile && (!hit || check.inFile.score > (hit.score ?? 0));
+                return (
+                  <tr key={i} style={check?.score ? { background: "#fff7ed" } : undefined}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Import line ${i + 2}`}
+                        checked={preview.include[i]}
+                        onChange={(e) => {
+                          const on = e.target.checked;
+                          setPreview((p) =>
+                            p ? { ...p, include: p.include.map((v, j) => (j === i ? on : v)) } : p,
+                          );
+                        }}
+                      />
+                    </td>
+                    <td>{i + 2}</td>
+                    <td>{formatDate(String(row.date))}</td>
+                    <td>{String(row.vendor)}</td>
+                    <td style={{ textAlign: "right" }}>
+                      {money(Number(row.amount), String(row.currencyCode))}
+                    </td>
+                    <td>
+                      {!check || check.score === 0 ? (
+                        <span className="muted">—</span>
+                      ) : useFile && check.inFile ? (
+                        <>
+                          <strong>Same as line {check.inFile.index + 2} in this file</strong>
+                          <div className="muted">
+                            {duplicateReasonsText(check.inFile.reasons)} ({check.inFile.score}%
+                            match)
+                          </div>
+                        </>
+                      ) : hit ? (
+                        <>
+                          <strong>{duplicateHitHeadline(hit)}</strong>
+                          <div className="muted">
+                            {hit.kind === "draft" ? "A receipt waiting for review · " : ""}
+                            {duplicateReasonsText(hit.reasons)} ({hit.score}% match)
+                          </div>
+                        </>
+                      ) : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {errorList}
+      </LocalModal>
+    );
   }
 
   return (
@@ -3262,8 +3466,12 @@ function ImportExpensesCsvModal({
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn primary" disabled={busy || !csvText.trim()} onClick={handleImport}>
-            {busy ? "Importing..." : "Import CSV Rows"}
+          <button
+            className="btn primary"
+            disabled={busy || !csvText.trim()}
+            onClick={handlePreview}
+          >
+            {busy ? "Checking..." : "Preview Import"}
           </button>
         </>
       }
@@ -3301,21 +3509,11 @@ function ImportExpensesCsvModal({
           onChange={(e) => setCsvText(e.target.value)}
           style={{ fontFamily: "monospace", fontSize: 12.5 }}
         />
-        {errors.length > 0 && (
-          <ul
-            style={{
-              color: "var(--red, #b91c1c)",
-              fontSize: 12.5,
-              margin: "8px 0 0",
-              paddingLeft: 18,
-            }}
-          >
-            {errors.slice(0, 20).map((er) => (
-              <li key={er}>{er}</li>
-            ))}
-            {errors.length > 20 && <li>…and {errors.length - 20} more</li>}
-          </ul>
-        )}
+        <p className="muted" style={{ fontSize: 12, margin: "6px 0 0" }}>
+          Before anything is imported, each row is checked against your expenses and the rows above
+          it, and likely duplicates are marked.
+        </p>
+        {errorList}
       </div>
     </LocalModal>
   );

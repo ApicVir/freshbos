@@ -1,6 +1,7 @@
 /// <reference types="vite-plus" />
 import cloudflareLint from "@cloudflare/oxlint-config/vite-plus";
 import { cloudflare } from "@cloudflare/vite-plugin";
+import { sentryVitePlugin } from "@sentry/bundler-plugins/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
 import { execSync } from "node:child_process";
@@ -51,6 +52,30 @@ function buildRepository(): string {
   } catch {
     return "";
   }
+}
+
+/**
+ * Optional: upload source maps to the operator's own Sentry project during `pnpm run build` / deploy,
+ * so errors show the original source (docs/configuration.md, "Error tracking (Sentry)"). Only when
+ * SENTRY_AUTH_TOKEN, SENTRY_ORG and SENTRY_PROJECT are all set; otherwise the build is unchanged.
+ * Browser source maps are uploaded and then left out of the build output (they'd be public); the
+ * Worker's stay, for Cloudflare.
+ */
+function sentrySourceMaps(command: string, mode: string) {
+  const { SENTRY_AUTH_TOKEN: authToken, SENTRY_ORG: org, SENTRY_PROJECT: project } = process.env;
+  if (command !== "build" || mode === "test" || !authToken || !org || !project) return [];
+  return [
+    sentryVitePlugin({
+      authToken,
+      org,
+      project,
+      // The same release the SDKs report (src/shared/error-tracking.ts), set at runtime.
+      release: { name: `freshbos@${APP_VERSION}+${buildCommit()}`, inject: false },
+      telemetry: false,
+      // A failed upload never fails the build.
+      errorHandler: (err) => console.warn(`[sentry] Source map upload failed: ${err.message}`),
+    }),
+  ];
 }
 
 export default defineConfig(({ mode, command }) => ({
@@ -208,10 +233,27 @@ export default defineConfig(({ mode, command }) => ({
             },
           }),
           react(),
+          // Last, as Sentry's docs ask. Nothing unless the SENTRY_* build variables are set.
+          ...sentrySourceMaps(command, mode),
         ],
+  // The Worker build is minified (about 40% smaller upload, #335; `pnpm run size` checks the budget).
   // `cf deploy` uploads the Worker source maps that are in the build output (Wrangler's
-  // `upload_source_maps`), so stack traces in Workers Logs point at the original source.
-  ...(mode === "test" ? {} : { environments: { ssr: { build: { sourcemap: true } } } }),
+  // `upload_source_maps`), so stack traces in Workers Logs (and Sentry, when maps are uploaded)
+  // still point at the original source. `keepNames` keeps function and class names, which some
+  // libraries compare (`constructor.name`, e.g. Zod schema walkers) and stack traces show.
+  ...(mode === "test"
+    ? {}
+    : {
+        environments: {
+          ssr: {
+            build: {
+              sourcemap: true,
+              minify: true,
+              rolldownOptions: { output: { keepNames: true } },
+            },
+          },
+        },
+      }),
   test: {
     // Unit tests only. They must not need a running server, network access or
     // an existing database: use in-memory SQLite and neutral fixtures.

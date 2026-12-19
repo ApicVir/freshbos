@@ -58,3 +58,11 @@ it("does not count a repeated name twice on a single line", () => {
   const lines = [{ ...taxed, tax_name2: "GST", tax_percent2: "5", tax_amount2: "5" }];
   expect(billTaxBases({ lines }).get("GST")).toBeNull();
 });
+it("bases a compound second tax on the line plus the first tax (#323)", () => {
+  // 100 × 5% GST = 5.00; QST compounds: (100 + 5) × 9.975% = 10.47 (rounded half away from zero).
+  const qst = { ...taxed, tax_name2: "QST", tax_percent2: "9.975", tax_amount2: "10.47" };
+  const lines = [{ ...qst, compounded_tax: true }, exempt];
+  expect(Object.fromEntries(billTaxBases({ lines }))).toEqual({ GST: 10000, QST: 10500 });
+  // The same amount without the compound flag doesn't match the line's rate: unknown.
+  expect(billTaxBases({ lines: [qst] }).get("QST")).toBeNull();
+});

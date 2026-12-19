@@ -39,6 +39,15 @@ import { isBeforeImportFrom } from "../../../shared/bank-import-from";
 
 type Row = GenericRow & Record<string, unknown>;
 
+/** A likely transfer between two of your accounts (src/server/banking/transfers.ts). */
+type TransferSuggestion = {
+  transactionSourceId: string;
+  counterpartSourceId: string;
+  counterpartAccount: string;
+  direction: "to" | "from";
+  counterpartDate: string | null;
+};
+
 export type BankConnection = {
   sourceId: string;
   institutionName: string;
@@ -54,6 +63,12 @@ export type BankConnection = {
   connectionError: string | null;
   /** "Start importing from" (#286): nothing dated before it is imported. */
   importFrom: string | null;
+  /** A Plaid webhook said the bank's consent ends soon (plaid-webhook.ts): still syncing. */
+  connectionWarning: string | null;
+  /** The Plaid login this account is on. */
+  itemId: string | null;
+  /** Plaid's NEW_ACCOUNTS_AVAILABLE (#340): the bank has accounts the login doesn't share yet. */
+  newAccountsAvailable: boolean;
 };
 
 type BankTx = {
@@ -128,6 +143,12 @@ function toConnection(row: Row): BankConnection {
         ? str((raw.connection_error as Record<string, unknown>).message) || null
         : null,
     importFrom: str(raw.importFrom) || null,
+    connectionWarning:
+      raw.connection_warning && typeof raw.connection_warning === "object"
+        ? str((raw.connection_warning as Record<string, unknown>).message) || null
+        : null,
+    itemId: str(raw.itemId) || null,
+    newAccountsAvailable: Boolean(raw.newAccountsAvailable),
   };
 }
 
@@ -165,9 +186,15 @@ function toTx(row: Row): BankTx {
 
 const isFeed = (c: BankConnection) => c.provider === "plaid" || c.provider === "simplefin";
 const canSync = (c: BankConnection) => isFeed(c) && c.status !== "unlinked";
-/** A feed the bank stopped (sign in again) or the user disconnected: Reconnect brings it back. */
+/**
+ * A feed the bank stopped (sign in again), the user disconnected, or whose consent ends soon (a Plaid
+ * webhook): Reconnect brings it back or renews it.
+ */
 const needsReconnect = (c: BankConnection) =>
-  isFeed(c) && (c.status === "disconnected" || c.status === "unlinked");
+  isFeed(c) &&
+  (c.status === "disconnected" ||
+    c.status === "unlinked" ||
+    (c.provider === "plaid" && Boolean(c.connectionWarning)));
 
 /**
  * Live bank feeds (SimpleFIN, Plaid, syncing) are limited to owners and admins on the server
@@ -207,6 +234,10 @@ export function BankingPage() {
   const [connectTab, setConnectTab] = useState<"manual" | "simplefin" | "plaid" | null>(null);
   const setShowConnectModal = (show: boolean) => setConnectTab(show ? "manual" : null);
   const [chooseAccountsFor, setChooseAccountsFor] = useState<string | null>(null);
+  /** Accounts just shared in Plaid Link (#340), ticked in Choose accounts. */
+  const [choosePicked, setChoosePicked] = useState<string[]>([]);
+  const [addingAccountsFor, setAddingAccountsFor] = useState<string | null>(null);
+  const canManageFeeds = useCanManageBankFeeds();
   const [reconnectingId, setReconnectingId] = useState<string | null>(null);
   /** A Plaid feed whose Reconnect asks how far back to import first. */
   const [reconnectAsk, setReconnectAsk] = useState<BankConnection | null>(null);
@@ -217,6 +248,17 @@ export function BankingPage() {
     () => (bankConnQuery.data ?? []).map(toConnection),
     [bankConnQuery.data],
   );
+  // "Transfer to …": the other side of a transfer between your own accounts (#287).
+  const transferQuery = useQuery({
+    queryKey: ["banking", "transfer-suggestions"],
+    queryFn: () => apiGet<{ data?: TransferSuggestion[] }>("/api/banking/transfer-suggestions"),
+    enabled: connections.length > 1,
+  });
+  const transferByTx = useMemo(() => {
+    const map = new Map<string, TransferSuggestion>();
+    for (const s of transferQuery.data?.data ?? []) map.set(s.transactionSourceId, s);
+    return map;
+  }, [transferQuery.data]);
   const txByConnection = useMemo(() => {
     const map = new Map<string, BankTx[]>();
     for (const row of bankTxQuery.data ?? []) {
@@ -234,6 +276,7 @@ export function BankingPage() {
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["resources", "bankConnections"] }),
       qc.invalidateQueries({ queryKey: ["resources", "bankTransactions"] }),
+      qc.invalidateQueries({ queryKey: ["banking", "transfer-suggestions"] }),
       qc.invalidateQueries({ queryKey: ["expenses"] }),
       qc.invalidateQueries({ queryKey: ["dashboard"] }),
     ]);
@@ -304,6 +347,47 @@ export function BankingPage() {
     }
   };
 
+  /**
+   * "New accounts available" (#340): one notice per Plaid login. Add accounts opens Plaid Link in
+   * update mode with account selection, so the user shares the new accounts with Freshbos, then
+   * fetches the login's accounts again and opens Choose accounts with the shared ones ticked.
+   */
+  const newAccountLogins = useMemo(() => {
+    const seen = new Set<string>();
+    return connections.filter((c) => {
+      if (c.provider !== "plaid" || !c.newAccountsAvailable || !canSync(c) || !c.itemId)
+        return false;
+      if (seen.has(c.itemId)) return false;
+      seen.add(c.itemId);
+      return true;
+    });
+  }, [connections]);
+  const newAccountsPath = (conn: BankConnection) =>
+    `/api/banking/connections/${encodeURIComponent(conn.sourceId)}/new-accounts`;
+  const addNewAccounts = async (conn: BankConnection) => {
+    setAddingAccountsFor(conn.sourceId);
+    try {
+      const { result } = await runPlaidLink(conn.sourceId, null, { accountSelection: true });
+      if (!result) return;
+      await postJson(newAccountsPath(conn), {});
+      await invalidateBankingQueries();
+      setChoosePicked((result.metadata.accounts ?? []).map((a) => str(a.id)).filter(Boolean));
+      setChooseAccountsFor(conn.sourceId);
+    } catch (err) {
+      toast(`Couldn't add accounts: ${errMsg(err)}`, "error");
+    } finally {
+      setAddingAccountsFor(null);
+    }
+  };
+  const dismissNewAccounts = async (conn: BankConnection) => {
+    try {
+      await postJson(newAccountsPath(conn), { dismiss: true });
+      await invalidateBankingQueries();
+    } catch (err) {
+      toast(errMsg(err), "error");
+    }
+  };
+
   const loading = bankConnQuery.isLoading || bankTxQuery.isLoading;
   const loadError = bankConnQuery.isError || bankTxQuery.isError;
 
@@ -343,6 +427,47 @@ export function BankingPage() {
         </div>
       ) : null}
 
+      {canManageFeeds
+        ? newAccountLogins.map((conn) => (
+            <div
+              key={`new-accounts-${conn.itemId}`}
+              className="card pad"
+              role="status"
+              style={{
+                marginBottom: 16,
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
+              <ListChecks size={18} />
+              <div style={{ flex: 1, minWidth: 220, fontSize: 13.5 }}>
+                <strong>New accounts available at {conn.institutionName}</strong>
+                <div className="muted" style={{ fontSize: 12.5 }}>
+                  The bank has accounts this connection doesn't share yet. Add them to import their
+                  transactions.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn sm primary"
+                disabled={addingAccountsFor === conn.sourceId}
+                onClick={() => void addNewAccounts(conn)}
+              >
+                {addingAccountsFor === conn.sourceId ? "Opening Plaid…" : "Add accounts"}
+              </button>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => void dismissNewAccounts(conn)}
+              >
+                Dismiss
+              </button>
+            </div>
+          ))
+        : null}
+
       {loading ? (
         <div className="card pad muted">Loading bank accounts…</div>
       ) : connections.length === 0 && !loadError ? (
@@ -371,6 +496,7 @@ export function BankingPage() {
               key={conn.sourceId}
               conn={conn}
               transactions={txByConnection.get(conn.sourceId) ?? []}
+              transfers={transferByTx}
               syncing={syncingId === conn.sourceId}
               onSync={() => handleSync(conn)}
               onImport={() => setImportFor(conn.sourceId)}
@@ -448,11 +574,16 @@ export function BankingPage() {
       {chooseAccountsFor && (
         <ChooseAccountsModal
           connectionSourceId={chooseAccountsFor}
-          onClose={() => setChooseAccountsFor(null)}
+          initialPicked={choosePicked}
+          onClose={() => {
+            setChooseAccountsFor(null);
+            setChoosePicked([]);
+          }}
           onDone={async (message) => {
             await invalidateBankingQueries();
             if (message) toast(message, "success");
             setChooseAccountsFor(null);
+            setChoosePicked([]);
           }}
         />
       )}
@@ -467,6 +598,7 @@ export function BankingPage() {
 function ConnectionCard({
   conn,
   transactions,
+  transfers,
   syncing,
   onSync,
   onImport,
@@ -479,6 +611,8 @@ function ConnectionCard({
 }: {
   conn: BankConnection;
   transactions: BankTx[];
+  /** Suggested transfers by transaction id. */
+  transfers: Map<string, TransferSuggestion>;
   syncing: boolean;
   onSync: () => void;
   onImport: () => void;
@@ -572,6 +706,42 @@ function ConnectionCard({
     }
   };
 
+  const handleTransfer = async (tx: BankTx, s: TransferSuggestion) => {
+    setConvertingId(tx.sourceId);
+    try {
+      await postJson(`/api/banking/transactions/${encodeURIComponent(tx.sourceId)}/transfer`, {
+        counterpartSourceId: s.counterpartSourceId,
+      });
+      await onChanged();
+      toast(`Recorded a transfer ${s.direction} ${s.counterpartAccount}`, "success");
+    } catch (err) {
+      toast(`Couldn't record the transfer: ${errMsg(err)}`, "error");
+    } finally {
+      setConvertingId(null);
+    }
+  };
+
+  /** One click records both sides; the other account and its date are in the tooltip. */
+  const transferButton = (tx: BankTx) => {
+    const s = transfers.get(tx.sourceId);
+    if (!s) return null;
+    return (
+      <div style={{ marginBottom: 4 }}>
+        <button
+          type="button"
+          className="btn sm"
+          disabled={convertingId === tx.sourceId}
+          title={`The ${s.direction === "to" ? "deposit into" : "withdrawal from"} ${s.counterpartAccount}${s.counterpartDate ? ` on ${formatDate(s.counterpartDate)}` : ""} has the same amount. Records both sides as one transfer.`}
+          onClick={() => handleTransfer(tx, s)}
+        >
+          {convertingId === tx.sourceId
+            ? "Recording…"
+            : `Transfer ${s.direction} ${s.counterpartAccount}`}
+        </button>
+      </div>
+    );
+  };
+
   const initials = conn.institutionName
     .split(/\s+/)
     .filter(Boolean)
@@ -651,6 +821,10 @@ function ConnectionCard({
               <div style={{ fontSize: 12.5, marginTop: 4, color: "#b91c1c" }}>
                 {conn.connectionError || "The bank needs you to sign in again."} Reconnect to resume
                 syncing.
+              </div>
+            ) : conn.connectionWarning && conn.status !== "unlinked" ? (
+              <div style={{ fontSize: 12.5, marginTop: 4, color: "#b45309" }}>
+                {conn.connectionWarning}
               </div>
             ) : null}
             {transactions.length > 0 ? (
@@ -787,6 +961,7 @@ function ConnectionCard({
                         </span>
                       ) : isCharge ? (
                         <>
+                          {transferButton(tx)}
                           {tx.suggestedExpense ? (
                             // Held because an expense entered by hand looks like it (#301).
                             <div
@@ -860,9 +1035,11 @@ function ConnectionCard({
                           )}
                         </>
                       ) : (
-                        <span className="faint" style={{ fontSize: 12 }}>
-                          Credit
-                        </span>
+                        (transferButton(tx) ?? (
+                          <span className="faint" style={{ fontSize: 12 }}>
+                            Credit
+                          </span>
+                        ))
                       )}
                     </td>
                   </tr>
@@ -1105,10 +1282,13 @@ type ItemAccount = {
  */
 function ChooseAccountsModal({
   connectionSourceId,
+  initialPicked = [],
   onClose,
   onDone,
 }: {
   connectionSourceId: string;
+  /** Accounts to tick at first (the ones just shared in Plaid Link). */
+  initialPicked?: string[];
   onClose: () => void;
   onDone: (message: string | null) => Promise<void>;
 }) {
@@ -1117,10 +1297,20 @@ function ChooseAccountsModal({
     queryKey: ["banking", "item-accounts", connectionSourceId],
     queryFn: () => apiGet<{ institutionName: string | null; accounts: ItemAccount[] }>(path),
   });
-  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const accounts = listQuery.data?.accounts ?? [];
+  const [chosen, setPicked] = useState<Set<string>>(() => new Set(initialPicked));
+  // Only accounts that aren't imported yet can be picked.
+  const picked = useMemo(
+    () =>
+      new Set(
+        [...chosen].filter((id) =>
+          accounts.some((a) => a.accountId === id && !a.connectionSourceId),
+        ),
+      ),
+    [chosen, accounts],
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const accounts = listQuery.data?.accounts ?? [];
   const handleSave = async () => {
     if (picked.size === 0) {
       await onDone(null);
@@ -1741,6 +1931,7 @@ function loadPlaidLink(): Promise<void> {
 async function runPlaidLink(
   connectionSourceId?: string,
   importFrom?: string | null,
+  opts: { accountSelection?: boolean } = {},
 ): Promise<{
   updateMode: boolean;
   result: { publicToken: string; metadata: PlaidLinkMetadata } | null;
@@ -1748,6 +1939,7 @@ async function runPlaidLink(
   const raw = await postJson<Record<string, unknown>>("/api/banking/plaid/link-token", {
     ...(connectionSourceId ? { connectionSourceId } : {}),
     ...(importFrom ? { importFrom } : {}),
+    ...(opts.accountSelection ? { accountSelection: true } : {}),
   });
   const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<string, unknown>;
   const linkToken = str(res.link_token ?? res.linkToken);

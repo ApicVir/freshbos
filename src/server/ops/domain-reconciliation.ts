@@ -18,9 +18,15 @@ import {
   startReconciliation,
   suggestExpenseForTransaction,
   undoReconciliation,
-  unmatchBankTransaction,
   updateReconciliation,
 } from "../services/reconciliation-service";
+import {
+  recordTransfer,
+  suggestTransfers,
+  transferCandidates,
+  unmatchWithTransferPair,
+} from "../banking/transfers";
+import { aiCategoryForBankTransaction } from "../ai/bank-category";
 import { actorOf, asClientError, PathId } from "./domain-shared";
 import { defineOp } from "./types";
 
@@ -124,7 +130,16 @@ export const TransactionIdInput = z.object({ transactionId: PathId });
 export const matchCandidates = defineOp({
   access: "session",
   input: TransactionIdInput,
-  run: (ctx, { transactionId }) => asClientError(() => findMatchCandidates(ctx.db, transactionId)),
+  run: (ctx, { transactionId }) =>
+    asClientError(() => {
+      const result = findMatchCandidates(ctx.db, transactionId);
+      // The other side of a transfer in another of your accounts comes first (#339); matching one
+      // posts to …/transfer, which records both sides.
+      return {
+        ...result,
+        candidates: [...transferCandidates(ctx.db, transactionId), ...result.candidates],
+      };
+    }),
 });
 
 export const MatchBody = z.object({
@@ -150,9 +165,41 @@ export const unmatch = defineOp({
   access: "session",
   input: TransactionIdInput,
   run: async (ctx, { transactionId }) => {
-    const result = await asClientError(() => unmatchBankTransaction(ctx.db, transactionId));
-    ctx.services.recordEvent("banking.transaction.unmatch", "reconciliation", { transactionId });
+    // A transfer recorded with both sides is unmatched on both.
+    const result = await asClientError(() => unmatchWithTransferPair(ctx.db, transactionId));
+    ctx.services.recordEvent("banking.transaction.unmatch", "reconciliation", {
+      transactionId,
+      ...(result.counterpartSourceId ? { counterpartSourceId: result.counterpartSourceId } : {}),
+    });
     return result;
+  },
+});
+
+/** Suggested transfers between your own accounts (equal and opposite amounts, a few days apart). */
+export const transferSuggestions = defineOp({
+  access: "session",
+  run: (ctx) => {
+    const data = suggestTransfers(ctx.db);
+    return { ok: true as const, data };
+  },
+});
+
+export const TransferBody = z.object({ counterpartSourceId: z.string().min(1).max(300) });
+
+/** Marks a transaction and its other side in another account as one transfer. */
+export const transfer = defineOp({
+  access: "session",
+  input: TransactionIdInput.extend({ body: TransferBody }),
+  run: async (ctx, { transactionId, body }) => {
+    const result = await asClientError(() =>
+      recordTransfer(ctx.db, transactionId, body.counterpartSourceId),
+    );
+    ctx.services.recordEvent("banking.transaction.match", "reconciliation", {
+      transactionId,
+      type: "transfer",
+      counterpartSourceId: body.counterpartSourceId,
+    });
+    return { ok: true as const, data: result, ...result };
   },
 });
 
@@ -196,6 +243,15 @@ export const expenseSuggestion = defineOp({
   input: TransactionIdInput,
   run: async (ctx, { transactionId }) => ({
     data: await asClientError(() => suggestExpenseForTransaction(ctx.db, transactionId)),
+  }),
+});
+
+/** The AI's category for an unmatched charge (Create expense dialog), cached on the transaction. */
+export const aiCategory = defineOp({
+  access: "session",
+  input: TransactionIdInput,
+  run: async (ctx, { transactionId }) => ({
+    data: await asClientError(() => aiCategoryForBankTransaction(ctx.db, transactionId)),
   }),
 });
 

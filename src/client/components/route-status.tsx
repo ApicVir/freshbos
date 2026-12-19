@@ -1,9 +1,11 @@
 // Fallback screens used by the router: render errors, unknown URLs and pages the user's role can't open.
+import { useEffect } from "react";
 import type { ReactNode } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import type { ErrorComponentProps } from "@tanstack/react-router";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { errorMessage } from "../lib/api";
+import { reportClientError } from "../lib/error-tracking";
 
 function StatusPanel({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -16,6 +18,11 @@ function StatusPanel({ title, children }: { title: string; children: ReactNode }
 
 export function RouteErrorScreen({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
+  // Optional error tracking (off unless SENTRY_DSN is set), tagged with the route pattern, not the URL.
+  const routeId = router.state.matches.at(-1)?.routeId;
+  useEffect(() => {
+    reportClientError(error, routeId ? { route: String(routeId) } : {});
+  }, [error]);
   return (
     <StatusPanel title="Something went wrong">
       <p className="muted">

@@ -8,6 +8,8 @@
  * Sales Taxes, and the total to Accounts Payable. Which taxes are recoverable, and the tax lines
  * the ledger and the Sales Tax Summary share, come from src/server/repositories/tax-lines.ts.
  */
+import { billLineCategory } from "../../shared/bill-category";
+import type { BillLineCategory } from "../../shared/bill-category";
 import type { DatabaseClient } from "../../db/client";
 import { billPayments, bills } from "../../db/schema";
 import { parseMinor, percentOfMinor } from "../../shared/money";
@@ -15,6 +17,7 @@ import type { TaxRules } from "./account-mapping";
 import { allocateCash } from "./cash-allocation";
 import type { CashDocument, CashEntry, CashStep } from "./cash-allocation";
 
+export type { BillLineCategory };
 export type BillTax = { name: string; percent: string | null; amountMinor: number };
 
 type JsonRecord = Record<string, unknown>;
@@ -78,7 +81,11 @@ export function billTaxes(rawJson: unknown): BillTax[] {
   return [...byName.values()];
 }
 
-/** Per-tax bases from the same slots as billTaxes. Keep ambiguous or incomplete splits unknown. */
+/**
+ * Per-tax bases from the same slots as billTaxes. Keep ambiguous or incomplete splits unknown.
+ * A compound second tax (`compounded_tax`, lineCompounding in src/shared/document-math.ts) is
+ * charged on the line plus the first tax, so that is its base.
+ */
 export function billTaxBases(rawJson: unknown): Map<string, number | null> {
   const bases = new Map<string, number | null>();
   const { lines } = asRecord(rawJson);
@@ -86,11 +93,13 @@ export function billTaxBases(rawJson: unknown): Map<string, number | null> {
   for (const l of lines.filter(isRecord)) {
     const net = moneyMinor(l.amount ?? l.subtotal);
     const seen = new Set<string>();
+    const compounded = Boolean(l.compounded_tax ?? l.compoundedTax);
     for (const i of [1, 2]) {
       const name = text(l[`tax_name${i}`] ?? l[`taxName${i}`]);
       if (!name) continue;
       const rate = text(l[`tax_percent${i}`] ?? l[`taxPercent${i}`]);
       const amount = l[`tax_amount${i}`] ?? l[`taxAmount${i}`];
+      const base = i === 2 && compounded ? net + moneyMinor(l.tax_amount1 ?? l.taxAmount1) : net;
       const prior = bases.get(name);
       if (
         prior === null ||
@@ -99,11 +108,11 @@ export function billTaxBases(rawJson: unknown): Map<string, number | null> {
         !rate ||
         !(Number(rate) > 0) ||
         amount == null ||
-        percentOfMinor(net, rate) !== moneyMinor(amount)
+        percentOfMinor(base, rate) !== moneyMinor(amount)
       ) {
         bases.set(name, null);
       } else {
-        bases.set(name, (prior ?? 0) + net);
+        bases.set(name, (prior ?? 0) + base);
       }
       seen.add(name);
     }
@@ -111,24 +120,12 @@ export function billTaxBases(rawJson: unknown): Map<string, number | null> {
   return bases;
 }
 
-/** The category a bill line names: FreshBooks' `categoryid` and/or `category` (a name or an object). */
-export type BillLineCategory = { sourceId: string | null; name: string | null };
-
 export type BillCostLine = {
   category: BillLineCategory;
   description: string | null;
   /** The line's share of the bill's cost (its amount plus the tax that isn't recoverable). */
   costMinor: number;
 };
-
-function billLineCategory(l: JsonRecord): BillLineCategory {
-  const cat = l.category;
-  const obj = isRecord(cat) ? cat : {};
-  return {
-    sourceId: text(l.categoryid ?? l.category_id ?? l.categorySourceId ?? obj.categoryid ?? obj.id),
-    name: isRecord(cat) ? text(obj.category ?? obj.name) : text(cat),
-  };
-}
 
 /**
  * A bill's cost split over its lines (#204): each line's amount plus its taxes that aren't
@@ -176,6 +173,8 @@ export function billAuditLines(rawJson: unknown): JsonRecord[] {
     const category = billLineCategory(l);
     return {
       category: category.name ?? category.sourceId,
+      // The ledger resolves the ID first. A name can stay the same when the ID changes.
+      categorySourceId: category.sourceId,
       description: text(l.description),
       quantity: text(l.quantity ?? l.qty),
       unitCostAmount: money(l.unit_cost ?? l.unitCost),

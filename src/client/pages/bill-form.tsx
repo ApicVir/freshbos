@@ -241,9 +241,14 @@ export function useBillForm({
   const initialLines = useMemo(
     () =>
       bill
-        ? billLinesFromRaw(rawOf(bill), (bill as Json).amount as string | null, taxes)
+        ? billLinesFromRaw(
+            rawOf(bill),
+            (bill as Json).amount as string | null,
+            taxes,
+            categoriesQuery.data,
+          )
         : [blankBillLine()],
-    [bill, taxes],
+    [bill, taxes, categoriesQuery.data],
   );
   const lines = linesState ?? initialLines;
   const updateLine = (key: string, patch: Partial<BillLineDraft>) =>
@@ -343,7 +348,7 @@ export function useBillForm({
       toast("The due date can't be before the issue date", "error");
       return;
     }
-    const body = billLinesBody(lines);
+    const body = billLinesBody(lines, editing);
     if (
       body.some(
         (l) =>

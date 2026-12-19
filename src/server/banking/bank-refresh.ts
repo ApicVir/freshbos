@@ -10,6 +10,8 @@
  *   break: a disconnected connection isn't refreshed again until it's reconnected or synced by hand,
  *   and a successful sync marks it Connected again.
  * - Other failures (the bank feed was briefly unreachable) are left for the next day's refresh.
+ * - A Plaid webhook (src/server/banking/plaid-webhook.ts) can ask for a sync now
+ *   (raw_json.syncRequestedAt): the connection is due at once, then daily again.
  */
 import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
@@ -106,27 +108,42 @@ export async function syncAndTrackHealth(
       raw.last_sync_attempt_at = attemptAt;
       const message = (err instanceof Error ? err.message : String(err)).slice(0, 300);
       if (needsReconnect(err)) {
-        const alreadyBroken = conn.status === "disconnected";
-        const brokenAt =
-          alreadyBroken && isRecord(raw.connection_error) && raw.connection_error.at
-            ? String(raw.connection_error.at)
-            : attemptAt;
-        raw.connection_error = { message, at: brokenAt };
-        patchConnection(db, conn, { status: "disconnected", raw });
-        if (!alreadyBroken) {
-          deps.recordEvent("banking.connection_broken", source, {
-            connectionSourceId: conn.sourceId,
-            institutionName: conn.institutionName,
-            accountName: conn.accountName,
-            message,
-            brokenAt,
-          });
-        }
+        markConnectionBroken(deps, { ...conn, rawJson: raw }, message, source, attemptAt);
       } else {
         patchConnection(db, conn, { status: conn.status ?? "connected", raw });
       }
     }
     throw err;
+  }
+}
+
+/**
+ * Marks a live connection Disconnected because the bank needs the owner (sign in again, consent
+ * revoked), and records `banking.connection_broken` (the owners' email and push) once per break.
+ */
+export function markConnectionBroken(
+  deps: { db: DatabaseClient; recordEvent: RecordEvent },
+  conn: Connection,
+  message: string,
+  source: string,
+  at: string = new Date().toISOString(),
+) {
+  const raw = isRecord(conn.rawJson) ? { ...conn.rawJson } : {};
+  const alreadyBroken = conn.status === "disconnected";
+  const brokenAt =
+    alreadyBroken && isRecord(raw.connection_error) && raw.connection_error.at
+      ? String(raw.connection_error.at)
+      : at;
+  raw.connection_error = { message: message.slice(0, 300), at: brokenAt };
+  patchConnection(deps.db, conn, { status: "disconnected", raw });
+  if (!alreadyBroken) {
+    deps.recordEvent("banking.connection_broken", source, {
+      connectionSourceId: conn.sourceId,
+      institutionName: conn.institutionName,
+      accountName: conn.accountName,
+      message: message.slice(0, 300),
+      brokenAt,
+    });
   }
 }
 
@@ -138,6 +155,9 @@ function dueAt(conn: Connection): number | null {
     .map((v) => Date.parse(String(v ?? "")))
     .filter(Number.isFinite);
   if (!last.length) return Date.now();
+  // A webhook asked for a sync after the last one (or the last attempt): due now.
+  const requested = Date.parse(String(raw.syncRequestedAt ?? ""));
+  if (Number.isFinite(requested) && requested > Math.max(...last)) return requested;
   return Math.max(...last) + REFRESH_INTERVAL_MS;
 }
 

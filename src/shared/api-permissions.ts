@@ -212,7 +212,12 @@ export function checkApiEndpointPermission(
   }
 
   // Admin tooling and Settings → Backups (the whole database) are owner-only.
-  if (pathname.startsWith("/api/admin/") || pathname.startsWith("/api/backups")) {
+  // The error tracking test (Settings) is owner-only too.
+  if (
+    pathname.startsWith("/api/admin/") ||
+    pathname.startsWith("/api/backups") ||
+    pathname === "/api/system/error-tracking-test"
+  ) {
     return { allowed: false, reason: "Only the account owner can use this endpoint" };
   }
 

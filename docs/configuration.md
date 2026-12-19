@@ -31,6 +31,8 @@ logs (`pnpm exec cf observability tail --worker freshbos`).
 | `FRESHBOS_ENCRYPTION_KEY`                                         | secret | Optional, 32+ characters. An older, separate key for bank credentials; when unset they use `SETTINGS_ENCRYPTION_KEY`                                                                                                                                                                        |
 | `SETUP_TOKEN`                                                     | secret | 12+ characters. The first-run setup wizard asks for it. Without it, a deployed Worker asks for a one-time code printed to its log (`pnpm exec cf observability tail --worker freshbos`)                                                                                                     |
 | `ADMIN_SEED_TOKEN`                                                | secret | 16+ characters. Enables `/api/admin/*`, used to load an imported database. Those endpoints don't exist without it                                                                                                                                                                           |
+| `SENTRY_DSN`                                                      | var    | Optional [error tracking](#error-tracking-sentry) with your own Sentry project. Off when unset                                                                                                                                                                                              |
+| `SENTRY_SAMPLE_RATE`, `SENTRY_TRACES_SAMPLE_RATE`                 | var    | Share of errors (default `1`) and of requests traced (default `0`, no tracing) sent to Sentry, from `0` to `1`                                                                                                                                                                              |
 
 ## Audit trail retention
 
@@ -217,6 +219,35 @@ Business details (name, address, currency, timezone, tax numbers, invoice
 defaults) are not environment variables. You set them in the app, under
 Settings.
 
+## Plaid webhooks
+
+Bank feeds refresh once a day and when you press **Sync now**. With Plaid, Freshbos can also
+hear from Plaid as things happen, at:
+
+```
+https://<your APP_URL>/api/webhooks/plaid
+```
+
+Nothing to set up beyond `APP_URL` (a public `https` address): new Plaid logins are created with
+this webhook URL, and logins connected earlier are pointed at it (`/item/webhook/update`) on their
+next sync. Each webhook is verified before anything changes: the `Plaid-Verification` header must be
+an ES256 JWT signed with Plaid's key (fetched with your Plaid client ID and secret from
+`/webhook_verification_key/get`), issued in the last 5 minutes, whose `request_body_sha256` matches
+the body ([Plaid's webhook verification](https://plaid.com/docs/api/webhooks/webhook-verification/)).
+
+| Webhook                                                         | What Freshbos does                                                                                    |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `TRANSACTIONS` `SYNC_UPDATES_AVAILABLE`                         | Syncs the login's accounts right away (in the background, so Plaid gets its answer at once)           |
+| `ITEM` `ERROR` (`ITEM_LOGIN_REQUIRED` and other sign-in errors) | Marks the accounts **Reconnect needed** and emails the owners, as a failed daily refresh does         |
+| `ITEM` `USER_PERMISSION_REVOKED`                                | The same: access was revoked at the bank or in Plaid                                                  |
+| `ITEM` `USER_ACCOUNT_REVOKED`                                   | The same, for the one account that was revoked                                                        |
+| `ITEM` `PENDING_EXPIRATION`, `PENDING_DISCONNECT`               | The accounts keep syncing but show when consent ends, with **Reconnect**; the owners are emailed once |
+| `ITEM` `LOGIN_REPAIRED`                                         | Clears the warning or error and syncs                                                                 |
+
+Other webhooks are acknowledged and ignored. Each one leaves a line in the Worker log
+(`[webhook] plaid ITEM.ERROR … verified: reconnect_needed`), without its payload. Without `APP_URL`
+nothing changes: feeds still refresh daily and by hand.
+
 ## Install as an app and push notifications
 
 Freshbos is a Progressive Web App: open it on a phone or computer and install it (iPhone and iPad: Share → Add to Home Screen; Chrome, Edge and Android: Install app). The app's service worker keeps only the app shell (scripts, styles, icons) on the device. API responses, client links and files are never cached.
@@ -224,3 +255,90 @@ Freshbos is a Progressive Web App: open it on a phone or computer and install it
 Push notifications need nothing to set up. The first time someone opens Your account, Freshbos makes a VAPID key pair and keeps it in the database (the private key is encrypted with `SETTINGS_ENCRYPTION_KEY` when it's set). Each person turns notifications on per device under **Your account → Push notifications** and can send a test. The account owners' devices get the same events as the owner emails in **Settings → Notifications**, following each event's switch; they don't need email to be set up. On iPhone and iPad, push works only in the installed app (iOS 16.4 or later). `APP_URL` should be set so the push service has a contact address for this server.
 
 Backups leave out the push keys and devices: after a restore, turn notifications on again on each device.
+
+## Error tracking (Sentry)
+
+Freshbos can send unexpected errors to **your own** [Sentry](https://sentry.io) project (or a
+self-hosted Sentry). It's off by default: nothing is sent anywhere unless you set `SENTRY_DSN`, and
+there is no built-in DSN, so no error from any install ever reaches the Freshbos project.
+
+### Set it up
+
+1. In Sentry, create a project (platform: **Cloudflare Workers** or **JavaScript**). In the project's
+   settings, under **Security & Privacy**, turn on **Prevent Storing of IP Addresses**. Freshbos never
+   sends an IP address and tells Sentry not to infer one from the connection, but turn this on too as
+   a second layer: it makes Sentry drop any IP address (and the location it derives from it) on its
+   side, whatever an SDK sends.
+2. Copy its DSN: **Project Settings → Client Keys (DSN)**. A DSN is public by design (the browser needs
+   it), so it can be a plain variable or a secret:
+
+   ```sh
+   pnpm exec cf workers secrets update SENTRY_DSN --type secret_text
+   ```
+
+   With the Deploy button, add it under the Worker's **Settings → Variables and Secrets**. Locally, put
+   it in `.dev.vars`.
+
+3. Open the app as the account owner: **Settings** now says "Error tracking (Sentry) is on" at the
+   bottom. Click **Send test error**. A server error and a browser error appear in your Sentry project
+   within a minute.
+
+Optional variables: `SENTRY_SAMPLE_RATE` (share of errors sent, default `1`) and
+`SENTRY_TRACES_SAMPLE_RATE` (share of requests traced for performance, default `0`, so no tracing).
+An invalid value fails with a clear error on the first request, like any other variable.
+
+### Readable stack traces (source maps)
+
+To see your source code in stack traces, let the build upload source maps to Sentry. Set these in the
+environment where `pnpm run build` or `pnpm run deploy` runs (your shell, or Workers Builds → Build
+variables), never in the repository:
+
+| Variable            | Value                                                                                         |
+| ------------------- | --------------------------------------------------------------------------------------------- |
+| `SENTRY_AUTH_TOKEN` | An organization token (Sentry → Settings → Auth Tokens) with permission to upload source maps |
+| `SENTRY_ORG`        | Your organization slug                                                                        |
+| `SENTRY_PROJECT`    | Your project slug                                                                             |
+
+With all three set, the build uploads the browser's and the Worker's source maps under the release
+`freshbos@<version>+<commit>` and leaves the browser's maps out of the deployed files. Without them
+nothing is uploaded and the build is unchanged. A failed upload prints a warning; it never fails the
+build. For a self-hosted Sentry, also set `SENTRY_URL`.
+
+### What's sent
+
+Only errors, unless you turn tracing on. Each event has:
+
+- the error's type, message and stack trace (file, function, line, and a few lines of source code),
+- `release` (`freshbos@<version>+<commit>`, the same as `/api/health`), `environment` (`production`, or
+  `development` under `pnpm run dev`),
+- tags: `runtime` (`worker`, `durable-object` or `browser`), `route` (method and route pattern such as
+  `POST /api/invoices/$invoiceId/pay`, never the full URL) and `op` (the server operation, such as
+  `invoices.pay`, or `alarm` for background work),
+- the request's method and URL with the query string removed and ids and tokens in the path replaced by
+  `:id`, and only the `Accept`, `Content-Type`, `Content-Length` and `CF-Ray` headers,
+- breadcrumbs: the app's own API calls (method, path, status) and clicked elements (CSS selector, not
+  their text), and in the browser the React version, language and timezone.
+
+What's never sent:
+
+- request and response bodies, cookies, query strings and every other header (`Authorization`,
+  `Cookie`, `CF-Connecting-IP`, `Referer`, `User-Agent`…),
+- the user: no id, email, name or IP address. Each event and transaction carries
+  `user.ip_address: null` and `sdk.settings.infer_ip: "never"`, which tell Sentry not to fill in the
+  IP address, or the city and region it looks up from it, from the connection the event arrived on
+  (see Sentry's [event SDK settings](https://develop.sentry.dev/sdk/data-model/event-payloads/sdk/)),
+- local variables in stack frames, console arguments and database query parameters,
+- email addresses, money amounts (`$1,250.00`, `CAD 45.50`, `99.95`) and long account-like numbers in
+  error messages and breadcrumbs: they're replaced with `[email]`, `[amount]` and `[number]` before the
+  event leaves,
+- no Session Replay, session tracking, user feedback widget or Sentry's own telemetry.
+
+What's captured: on the server, every unexpected error the app logs (API routes, operations, webhooks,
+MCP, receipts emailed in, and the background work: recurring invoices and expenses, reminders and late
+fees, payment reconciliation, bank refreshes, webhook deliveries); in the browser, errors shown on the
+"Something went wrong" page, uncaught errors and unhandled promise rejections. Expected server errors,
+such as a form that doesn't validate or a 404, are not sent.
+
+The scrubbing is done by `src/shared/error-scrub.ts` and the SDK options in
+`src/server/observability/sentry.ts` and `src/client/lib/sentry-browser.ts`. The browser loads the Sentry
+SDK (about 57 KB gzipped) in its own file, and only when `SENTRY_DSN` is set.

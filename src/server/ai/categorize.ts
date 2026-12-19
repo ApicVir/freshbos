@@ -94,9 +94,9 @@ export function aiConfigProblem(cfg: AiCategorizationConfig | null): string | nu
 // Categories and expenses
 // ---------------------------------------------------------------------------
 
-type CategoryOption = { key: string; sourceId: string; name: string; label: string };
+export type CategoryOption = { key: string; sourceId: string; name: string; label: string };
 
-function loadCategoryOptions(db: DatabaseClient) {
+export function loadCategoryOptions(db: DatabaseClient) {
   const rows = db.select().from(expenseCategories).all();
   const nameById = new Map<string, string>();
   for (const c of rows) if (c.sourceId && c.category) nameById.set(c.sourceId, c.category.trim());
@@ -189,7 +189,7 @@ export function countPendingExpenses(deps: Deps): number {
 // Deciding
 // ---------------------------------------------------------------------------
 
-function businessContext(db: DatabaseClient) {
+export function businessContext(db: DatabaseClient) {
   const settings = readSettings(db) as Record<string, unknown>;
   const business = isRecord(settings.business) ? settings.business : {};
   return {
@@ -210,7 +210,13 @@ export async function decideCategory(
   },
   categories: CategoryOption[],
   business: { industry?: string; country?: string },
-): Promise<{ key: string; probability: number; model: string }> {
+): Promise<{
+  key: string;
+  probability: number;
+  model: string;
+  /** Every option's probability, by key (when the provider gives them). */
+  probabilities: Record<string, number>;
+}> {
   const amount = Number(input.amount);
   const criteria: Record<string, string> = {};
   for (const c of categories) criteria[c.key] = c.label;
@@ -240,6 +246,7 @@ export async function decideCategory(
     key: result.category.value,
     probability: result.category.probability,
     model: result.meta.model,
+    probabilities: { ...(result.category.probabilities as Record<string, number> | undefined) },
   };
 }
 
