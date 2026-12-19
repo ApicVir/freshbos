@@ -1578,6 +1578,74 @@ export const MIGRATIONS: Migration[] = [
         db.exec(`ALTER TABLE other_incomes ADD COLUMN client_source_id TEXT`);
     },
   },
+  {
+    id: 42,
+    name: "unlock_api_payments_without_gateway_charge",
+    // Before #388, a payment created through the API or MCP with a `gateway` (e.g. "Stripe") was
+    // treated as an online payment: it couldn't be edited, deleted or refunded, though no charge was
+    // behind it (#421). Freshbos' Stripe and PayPal code (Checkout, the client portal, checkout
+    // links, AutoPay, Charge Card, PayPal captures) and the FreshBooks import always record an
+    // online_payment_orders row for an online payment, and name the charge in its note. A payment
+    // with a gateway but no order row, no transaction or order id and no charge in its note or
+    // raw_json becomes a manual payment; the gateway text it had is kept in its note. Real online
+    // payments stay locked. Safe to re-run.
+    up(db) {
+      const rows = db
+        .prepare(
+          `SELECT p.source_id, p.gateway, p.note, p.raw_json FROM payments p
+           WHERE TRIM(COALESCE(p.gateway, '')) <> ''
+             AND COALESCE(p.from_credit, 0) = 0
+             AND TRIM(COALESCE(p.transaction_id, '')) = ''
+             AND TRIM(COALESCE(p.order_id, '')) = ''
+             AND NOT EXISTS (SELECT 1 FROM online_payment_orders o WHERE o.payment_source_id = p.source_id)`,
+        )
+        .all() as Array<{
+        source_id: string;
+        gateway: string;
+        note: string | null;
+        raw_json: string | null;
+      }>;
+      // A note Freshbos wrote for a charge it took: "(Stripe pi_…)", "(PayPal 1AB…)".
+      const chargeNote = /\((?:Stripe|PayPal) [^)\s]+\)/;
+      const chargeKeys = [
+        "transactionid",
+        "transaction_id",
+        "orderid",
+        "order_id",
+        "order",
+        "payment_intent",
+        "charge_id",
+        "capture_id",
+      ];
+      const update = db.prepare(
+        "UPDATE payments SET gateway = NULL, note = ?, raw_json = ? WHERE source_id = ?",
+      );
+      for (const row of rows) {
+        if (row.note && chargeNote.test(row.note)) continue;
+        let raw: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(row.raw_json ?? "{}") as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+            raw = parsed as Record<string, unknown>;
+        } catch {
+          // Unreadable raw_json: the columns say all there is.
+        }
+        const hasCharge = chargeKeys.some((key) => {
+          const v = raw[key];
+          return v !== null && v !== undefined && v !== "" && v !== 0;
+        });
+        if (hasCharge) continue;
+        const gateway = row.gateway.trim();
+        const added = `Recorded with gateway "${gateway}" through the API, with no online charge: now a manual payment.`;
+        const note = row.note && row.note.trim() ? `${row.note}\n${added}` : added;
+        update.run(
+          note,
+          JSON.stringify({ ...raw, gateway: null, note, api_gateway: gateway }),
+          row.source_id,
+        );
+      }
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";
