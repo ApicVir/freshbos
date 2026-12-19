@@ -30,7 +30,7 @@ import {
   taxPayments,
 } from "../../db/schema";
 import { currencyDecimals, formatMinor, parseMinor, parseScaled } from "../../shared/money";
-import { createTypedResource, inTransaction } from "../repositories/resources";
+import { createTypedResource, inTransaction, updateTypedResource } from "../repositories/resources";
 import { getBusinessProfile } from "../settings-store";
 import {
   assertBankTransactionUnlocked,
@@ -562,14 +562,83 @@ export function matchBankTransaction(
   });
 }
 
+/** What the user chose in the Create expense dialog; anything left out keeps the suggestion. */
+export type BankExpenseChoices = {
+  categorySourceId?: string | null;
+  vendor?: string | null;
+  notes?: string | null;
+  /** A tax included in the amount paid (the bank line is the total); empty name removes it. */
+  taxName1?: string | null;
+  taxPercent1?: string | null;
+  clientSourceId?: string | null;
+  projectSourceId?: string | null;
+  billable?: boolean;
+  markupPercent?: string | number | null;
+};
+
+/** The Plaid category a transaction came with, for the categorizer. */
+function plaidCategoryOf(raw: unknown) {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>).raw : null;
+  const pfc =
+    r && typeof r === "object"
+      ? (r as Record<string, unknown>).personal_finance_category
+      : undefined;
+  return pfc && typeof pfc === "object" ? (pfc as { primary?: string; detailed?: string }) : null;
+}
+
+/** The categorizer's pick for an unmatched charge: rules from your history, Plaid's category, keywords. */
+function categorizeTx(db: DatabaseClient, tx: BankTransactionRow, currency: string) {
+  return categorizeTransaction(db, {
+    merchant: tx.merchant,
+    description: tx.description,
+    amount: tx.amount,
+    currencyCode: currency,
+    plaidCategory: plaidCategoryOf(tx.rawJson),
+  });
+}
+
+/**
+ * What "Create expense" fills in for an unmatched charge (FreshBooks' categorize-transaction step):
+ * the vendor, date, amount and notes from the transaction, and the category and tax the
+ * Auto-Categorizer suggests. `suggested` is false when it has no category ("Uncategorized").
+ */
+export function suggestExpenseForTransaction(db: DatabaseClient, txSourceId: string) {
+  const tx = getTransaction(db, txSourceId);
+  const currency = (tx.currencyCode || getBusinessProfile(db).currency).toUpperCase();
+  const cat = categorizeTx(db, tx, currency);
+  return {
+    transactionSourceId: tx.sourceId,
+    date: (tx.date ?? "").slice(0, 10),
+    amount: formatMinor(
+      Math.abs(parseMinor(tx.amount, currencyDecimals(currency))),
+      currencyDecimals(currency),
+    ),
+    currencyCode: currency,
+    vendor: tx.merchant || cleanMerchantDisplayName(tx.description),
+    notes: tx.description || tx.merchant || "",
+    categorySourceId: cat.categorySourceId || null,
+    categoryName: cat.categorySourceId ? cat.categoryName : null,
+    /** How the category was found: "merchant:…", "historical:…", "plaid:…", "keyword:…" or "none". */
+    source: cat.matchedRule,
+    suggested: Boolean(cat.categorySourceId),
+    taxName1: cat.taxAmount1 > 0 ? cat.taxName1 : null,
+    taxPercent1: cat.taxAmount1 > 0 ? String(cat.taxRate1) : null,
+  };
+}
+
 /**
  * Records an unmatched charge as a new expense and matches the two, in one step (FreshBooks' "Add
- * as new expense" in Reconcile). The expense takes the transaction's date, merchant and amount and
- * the Expense Auto-Categorizer's category. Refused when the transaction is money in, is already
- * matched (to an expense, a tax payment, a transfer, ...) or is in a completed reconciliation, so
- * the same money is never counted twice.
+ * as new expense" in Reconcile and categorizing a transaction in Banking). The expense takes the
+ * transaction's date, merchant and amount and the Expense Auto-Categorizer's category, and then what
+ * the user chose in the dialog (`choices`: category, vendor, tax, client, billable, notes). Refused
+ * when the transaction is money in, is already matched (to an expense, a tax payment, a transfer,
+ * ...) or is in a completed reconciliation, so the same money is never counted twice.
  */
-export function createExpenseForTransaction(db: DatabaseClient, txSourceId: string) {
+export function createExpenseForTransaction(
+  db: DatabaseClient,
+  txSourceId: string,
+  choices: BankExpenseChoices = {},
+) {
   return inTransaction(db, () => {
     const tx = getTransaction(db, txSourceId);
     assertBankTransactionUnlocked(db, txSourceId);
@@ -599,13 +668,10 @@ export function createExpenseForTransaction(db: DatabaseClient, txSourceId: stri
       currencyCode: currency,
       bankName: conn?.institutionName ?? null,
       accountName: conn?.accountName ?? null,
-      categorization: categorizeTransaction(db, {
-        merchant: tx.merchant,
-        description: tx.description,
-        amount: tx.amount,
-        currencyCode: currency,
-      }),
+      categorization: categorizeTx(db, tx, currency),
     });
+    const edits = expenseEdits(choices);
+    if (Object.keys(edits).length) updateTypedResource(db, "expenses", expenseSourceId, edits);
     db.update(bankTransactions)
       .set({ matchedExpenseSourceId: expenseSourceId, status: "imported" })
       .where(eq(bankTransactions.sourceId, tx.sourceId))
@@ -615,6 +681,26 @@ export function createExpenseForTransaction(db: DatabaseClient, txSourceId: stri
       transaction: describeTransaction(db, getTransaction(db, tx.sourceId), baseCurrency),
     };
   });
+}
+
+/** The dialog's choices as an expense update (the amount stays the bank line's total). */
+function expenseEdits(c: BankExpenseChoices): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (c.categorySourceId) out.categorySourceId = c.categorySourceId;
+  if (c.vendor !== undefined && c.vendor !== null && c.vendor.trim()) out.vendor = c.vendor.trim();
+  if (c.notes !== undefined) out.notes = c.notes ?? "";
+  if (c.taxName1 !== undefined) {
+    // The bank line is what was paid, so a tax is included in it.
+    out.taxInclusive = true;
+    out.taxName1 = c.taxName1 || null;
+    out.taxPercent1 = c.taxName1 ? (c.taxPercent1 ?? null) : null;
+  }
+  if (c.clientSourceId !== undefined) out.clientSourceId = c.clientSourceId || null;
+  if (c.projectSourceId !== undefined) out.projectSourceId = c.projectSourceId || null;
+  if (c.billable !== undefined) out.billable = c.billable;
+  if (c.markupPercent !== undefined && c.markupPercent !== null)
+    out.markupPercent = c.markupPercent;
+  return out;
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   matchBankTransaction,
   setCleared,
   startReconciliation,
+  suggestExpenseForTransaction,
   undoReconciliation,
   unmatchBankTransaction,
   updateReconciliation,
@@ -170,12 +171,48 @@ export const createIncome = defineOp({
   },
 });
 
-/** Records an unmatched charge as a new expense and matches the two. */
-export const createExpense = defineOp({
+/** The Create expense dialog's choices; all optional (left out = the suggestion). */
+export const CreateExpenseBody = z.object({
+  categorySourceId: z.string().max(300).nullable().optional(),
+  vendor: z.string().max(300).nullable().optional(),
+  notes: z.string().max(5000).nullable().optional(),
+  taxName1: z.string().max(200).nullable().optional(),
+  taxPercent1: z
+    .union([z.string().max(32), z.number()])
+    .nullable()
+    .optional(),
+  clientSourceId: z.string().max(300).nullable().optional(),
+  projectSourceId: z.string().max(300).nullable().optional(),
+  billable: z.boolean().optional(),
+  markupPercent: z
+    .union([z.string().max(32), z.number()])
+    .nullable()
+    .optional(),
+});
+
+/** What Create expense fills in for an unmatched charge (category suggestion, vendor, tax). */
+export const expenseSuggestion = defineOp({
   access: "session",
   input: TransactionIdInput,
-  run: async (ctx, { transactionId }) => {
-    const result = await asClientError(() => createExpenseForTransaction(ctx.db, transactionId));
+  run: async (ctx, { transactionId }) => ({
+    data: await asClientError(() => suggestExpenseForTransaction(ctx.db, transactionId)),
+  }),
+});
+
+/** Records an unmatched charge as a new expense (with the dialog's choices) and matches the two. */
+export const createExpense = defineOp({
+  access: "session",
+  input: TransactionIdInput.extend({ body: CreateExpenseBody.optional() }),
+  run: async (ctx, { transactionId, body }) => {
+    const result = await asClientError(() =>
+      createExpenseForTransaction(ctx.db, transactionId, {
+        ...body,
+        taxPercent1:
+          body?.taxPercent1 === undefined || body.taxPercent1 === null
+            ? body?.taxPercent1
+            : String(body.taxPercent1),
+      }),
+    );
     ctx.services.recordEvent("banking.transaction.create_expense", "reconciliation", {
       transactionId,
       expenseSourceId: result.expenseSourceId,

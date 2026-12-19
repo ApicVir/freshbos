@@ -30,6 +30,8 @@ import { useSession } from "../../lib/session";
 import { APP_NAME } from "../../../shared/app-info";
 import { currencyOptions } from "../settings/options";
 import { loginEffect } from "./bank-login-effect";
+import { BankExpenseDialog } from "./BankExpenseDialog";
+import { hasCategorySuggestion } from "./bank-expense";
 
 type Row = GenericRow & Record<string, unknown>;
 
@@ -448,6 +450,8 @@ function ConnectionCard({
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [convertingId, setConvertingId] = useState<string | null>(null);
+  /** The transaction the Create expense dialog is open for. */
+  const [dialogTx, setDialogTx] = useState<BankTx | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -498,6 +502,21 @@ function ConnectionCard({
 
   return (
     <section className="card" style={{ overflow: "hidden" }}>
+      {dialogTx ? (
+        <BankExpenseDialog
+          transactionSourceId={dialogTx.sourceId}
+          onClose={() => setDialogTx(null)}
+          onCreated={async (_res, vendor) => {
+            const tx = dialogTx;
+            setDialogTx(null);
+            await onChanged();
+            toast(
+              `Created an expense for "${vendor}" (${money(tx.amount, tx.currencyCode || currency)})`,
+              "success",
+            );
+          }}
+        />
+      ) : null}
       <div
         style={{
           display: "flex",
@@ -697,14 +716,36 @@ function ConnectionCard({
                               Looks like a {tx.reviewReason}
                             </div>
                           ) : null}
-                          <button
-                            type="button"
-                            className="btn sm"
-                            disabled={convertingId === tx.sourceId}
-                            onClick={() => handleConvert(tx)}
-                          >
-                            {convertingId === tx.sourceId ? "Creating…" : "Create expense"}
-                          </button>
+                          {hasCategorySuggestion(tx) ? (
+                            // One click with the suggested category; "Edit…" to choose first.
+                            <span style={{ display: "inline-flex", gap: 4 }}>
+                              <button
+                                type="button"
+                                className="btn sm"
+                                disabled={convertingId === tx.sourceId}
+                                title={`Create it as ${tx.categoryName}`}
+                                onClick={() => handleConvert(tx)}
+                              >
+                                {convertingId === tx.sourceId ? "Creating…" : "Create expense"}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn sm ghost"
+                                aria-label={`Choose the category and details for ${tx.merchant || "this transaction"}`}
+                                onClick={() => setDialogTx(tx)}
+                              >
+                                Edit…
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn sm"
+                              onClick={() => setDialogTx(tx)}
+                            >
+                              Create expense…
+                            </button>
+                          )}
                         </>
                       ) : (
                         <span className="faint" style={{ fontSize: 12 }}>
