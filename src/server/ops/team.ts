@@ -529,12 +529,11 @@ export const update = defineOp({
     );
     syncProjectRates(ctx, member, updated, body);
     await syncMembershipRole(ctx, updated);
-    // A suspended or archived member loses every way in: sessions and personal access tokens.
-    // (Tokens are not restored on reactivation; the member creates new ones.)
-    if (INACTIVE_STATUSES.has(updated.status)) {
-      await ctx.services.identity.revokeSessions(updated.userSourceId);
-      await ctx.services.identity.revokeApiTokens(updated.userSourceId);
-    }
+    // A suspended, archived or deleted member loses every way into this business: its personal
+    // access tokens and connected apps, and their requests here are refused. Their sign-in stays
+    // for their other businesses (#814). (Tokens are not restored on reactivation.)
+    if (INACTIVE_STATUSES.has(updated.status))
+      await ctx.services.identity.cutAccess(updated.userSourceId);
     // Deleted means gone from the team: their recurring expenses are deleted, like FreshBooks.
     // Archiving can be undone, so it only pauses them (#315). A suspension keeps their schedule.
     if (updated.status === "Deleted") stopMemberRecurringExpenses(ctx, updated);

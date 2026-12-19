@@ -262,6 +262,8 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
       ).status,
     ).toBe(201);
     acme.setCookie(leeCookie);
+    // Lee's login was made through Globex's invite: the email is confirmed before joining Acme.
+    acme.verifySignInEmail("lee@example.com");
     expect(
       (await acme.request("POST", `/api/businesses/${acmeId}/accept`, {}, inAcme)).status,
     ).toBe(200);
@@ -303,6 +305,81 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
     expect((await setInGlobex({ status: "Active" })).status).toBe(200);
     expect(await canCreate()).toBe(true);
     expect((await create()).status).toBe(201);
+  });
+
+  it("suspending someone in one business leaves their other businesses signed in (#814)", async () => {
+    const { acme, globex, globexId } = await install();
+    // Lee: an admin in Globex (sets a password), then a contractor in Acme.
+    const lee = await globex.request("POST", "/api/team-members", {
+      firstName: "Lee",
+      email: "lee@example.com",
+      role: "admin",
+    });
+    const leeId = lee.json.data.userSourceId as string;
+    const token = new URL(lee.json.inviteUrl as string).searchParams.get("reset")!;
+    const acmeId = (await acme.request("GET", "/api/businesses")).json.current as string;
+    const janeCookie = acme.getCookie();
+    acme.setCookie("");
+    const inGlobex = { ...ip(), "x-freshbos-business": globexId };
+    const inAcme = { ...ip(), "x-freshbos-business": acmeId };
+    expect(
+      (
+        await acme.request(
+          "POST",
+          "/api/auth/reset-password",
+          { token, password: "A-good-new-password-1" },
+          inGlobex,
+        )
+      ).status,
+    ).toBe(200);
+    const leeCookie = acme.getCookie();
+    acme.setCookie(janeCookie);
+    expect(
+      (
+        await acme.request("POST", "/api/team-members", {
+          firstName: "Lee",
+          email: "lee@example.com",
+          role: "contractor",
+        })
+      ).status,
+    ).toBe(201);
+    acme.setCookie(leeCookie);
+    // Lee's login was made through Globex's invite: the email is confirmed before joining Acme.
+    acme.verifySignInEmail("lee@example.com");
+    expect(
+      (await acme.request("POST", `/api/businesses/${acmeId}/accept`, {}, inAcme)).status,
+    ).toBe(200);
+    // A personal access token in each business.
+    const patIn = async (headers: Record<string, string>) =>
+      (await acme.request("POST", "/api/auth/tokens", { name: "Script" }, headers)).json
+        .token as string;
+    const acmePat = await patIn(inAcme);
+    const globexPat = await patIn(inGlobex);
+    const withPat = (pat: string, headers: Record<string, string>) =>
+      acme.request("GET", "/api/auth/session", undefined, {
+        ...headers,
+        Authorization: `Bearer ${pat}`,
+        Cookie: "",
+      });
+
+    // Jane suspends Lee in Acme.
+    acme.setCookie(janeCookie);
+    expect(
+      (await acme.request("PUT", `/api/team-members/${leeId}`, { status: "Suspended" })).status,
+    ).toBe(200);
+
+    // Same session, no new sign-in: Globex works, Acme refuses.
+    acme.setCookie(leeCookie);
+    const globexSession = (await acme.request("GET", "/api/auth/session", undefined, inGlobex))
+      .json;
+    expect(globexSession).toMatchObject({ authenticated: true });
+    expect((await acme.request("GET", "/api/team-members", undefined, inGlobex)).status).toBe(200);
+    expect((await acme.request("GET", "/api/resources/clients", undefined, inAcme)).status).toBe(
+      403,
+    );
+    // Acme's token is gone; Globex's still works.
+    expect((await withPat(acmePat, inAcme)).json.authenticated).toBeFalsy();
+    expect((await withPat(globexPat, inGlobex)).json.authenticated).toBe(true);
   });
 
   it("starts a new business with the creator's email setup, never sending it to the browser (#752)", async () => {
