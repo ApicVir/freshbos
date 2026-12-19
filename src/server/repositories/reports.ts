@@ -1,4 +1,5 @@
 import { and, desc, sql } from "drizzle-orm";
+import { formatBusinessDate } from "../../shared/field-date-format";
 import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import type { DatabaseClient } from "../../db/client";
 import { allocateBillCash, billsOutstandingAsOf } from "./bill-tax";
@@ -231,21 +232,6 @@ function storedCurrencies(db: DatabaseClient): string[] {
   );
   return Array.from(set).filter(Boolean).sort();
 }
-
-const MONTH_SHORT = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
 
 const n = (v: unknown): number => {
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
@@ -553,27 +539,19 @@ function calendarDaysBetween(a: string, b: string): number {
   return Math.round((utc(b) - utc(a)) / 86_400_000);
 }
 
-/** "Dec 31, 2026" in the business locale (falls back to English month names). */
-function humanDate(iso: string, locale: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  if (!y || !m || !d) return iso;
-  try {
-    return new Intl.DateTimeFormat(locale || "en-US", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      timeZone: "UTC",
-    }).format(new Date(Date.UTC(y, m - 1, d)));
-  } catch {
-    return `${MONTH_SHORT[m - 1] ?? ""} ${d}, ${y}`;
-  }
+/** The business's locale and date format (Settings → Business), for report date labels. */
+type DateLabelFormat = { locale: string; dateFormat: string };
+
+/** A date in the business's date format (#586): 12/31/2026, 31/12/2026 or 2026-12-31. */
+function humanDate(iso: string, fmt: DateLabelFormat): string {
+  return formatBusinessDate(iso, fmt.locale || "en-US", fmt.dateFormat);
 }
 
 /** Dates at or past these bounds mean "no limit" (the All Time preset sends 1900-01-01 to 9999-12-31). */
 const OPEN_START = "1900-01-01";
 const OPEN_END = "9999-12-31";
 
-function formatRangeHuman(start: string, end: string, locale: string): string {
+function formatRangeHuman(start: string, end: string, locale: DateLabelFormat): string {
   const openStart = start <= OPEN_START;
   const openEnd = end >= OPEN_END;
   if (openStart && openEnd) return "All Time";
@@ -591,7 +569,7 @@ export const AS_OF_REPORTS = new Set([
   "accounts-payable-aging",
 ]);
 
-function formatAsOfHuman(asOf: string, locale: string): string {
+function formatAsOfHuman(asOf: string, locale: DateLabelFormat): string {
   return `As of ${humanDate(asOf, locale)}`;
 }
 
@@ -1273,7 +1251,8 @@ function buildReport(
     { month: business.fiscalYearStartMonth, day: business.fiscalYearStartDay },
     AS_OF_REPORTS.has(type),
   );
-  const locale = getBusinessProfile(db).locale;
+  const profile = getBusinessProfile(db);
+  const locale = { locale: profile.locale, dateFormat: profile.dateFormat };
   const dateRangeLabel = AS_OF_REPORTS.has(type)
     ? formatAsOfHuman(period.end, locale)
     : formatRangeHuman(period.start, period.end, locale);

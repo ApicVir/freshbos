@@ -165,7 +165,7 @@ describe("Greek and Russian clients", () => {
     expect(text).toContain("Σχεδιασμός ιστοσελίδας");
     expect(text).toContain("ΤΙΜΟΛΟΓΙΟ ΑΡ. 0051");
     expect(text).toContain("ΧΡΕΩΣΗ ΠΡΟΣ");
-    expect(text).toContain("4 Απρ 2026");
+    expect(text).toContain("05/03/2026");
     expect(text).toContain("Πληρωτέο ποσό (EUR)");
     expect(text).toContain("Μερικό σύνολο");
     expect(text).toMatch(/1\.234,50\s€/u);

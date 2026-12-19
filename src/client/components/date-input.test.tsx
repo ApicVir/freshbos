@@ -5,7 +5,7 @@ import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { fieldDateFormat } from "../../shared/field-date-format";
-import { setFormatDefaults } from "../lib/format";
+import { formatDate, setFormatDefaults } from "../lib/format";
 import { DatePicker, parseTypedDate, typedDateProblem } from "./date-input";
 import { Field } from "./form-bits";
 
@@ -73,8 +73,27 @@ describe("typed dates", () => {
 });
 
 describe("DatePicker", () => {
-  beforeEach(() => setFormatDefaults({ locale: "en-US" }));
-  afterEach(() => setFormatDefaults({ locale: "en-US" }));
+  beforeEach(() => setFormatDefaults({ locale: "en-US", dateFormat: "" }));
+  afterEach(() => setFormatDefaults({ locale: "en-US", dateFormat: "" }));
+
+  it("uses the business's chosen Date Format over its locale's, in fields and lists (#586)", () => {
+    setFormatDefaults({ locale: "en-US", dateFormat: "dd/mm/yyyy" });
+    const html = renderToStaticMarkup(
+      <DatePicker value="2026-03-31" onChange={() => {}} aria-label="Due Date" />,
+    );
+    expect(html).toContain('value="31/03/2026"');
+    expect(html).toContain('placeholder="DD/MM/YYYY"');
+    expect(parseTypedDate("31/03/2026")).toBe("2026-03-31");
+    expect(formatDate("2026-03-31")).toBe("31/03/2026");
+    setFormatDefaults({ dateFormat: "yyyy-mm-dd" });
+    expect(formatDate("2026-03-31")).toBe("2026-03-31");
+    setFormatDefaults({ dateFormat: "" });
+    expect(formatDate("2026-03-31")).toBe("03/31/2026");
+    // A document in a client's locale follows that locale only when the format is Automatic.
+    expect(formatDate("2026-03-31", "fr-FR")).toBe("31/03/2026");
+    setFormatDefaults({ dateFormat: "mm/dd/yyyy" });
+    expect(formatDate("2026-03-31", "fr-FR")).toBe("03/31/2026");
+  });
 
   it("shows the date in the business's format, with its pattern as the placeholder", () => {
     setFormatDefaults({ locale: "en-GB" });

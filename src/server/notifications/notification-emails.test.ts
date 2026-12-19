@@ -296,7 +296,7 @@ describe("recorded payments", () => {
     );
     expect(s.sends[0].text).toContain("$25.00");
     // The payment date in the client's date format.
-    expect(s.sends[0].text).toContain("on Jan 5, 2027");
+    expect(s.sends[0].text).toContain("on 01/05/2027");
     expect(s.sends[0].text).toContain("Amount outstanding: $50.00");
   });
 });
@@ -647,8 +647,8 @@ describe("money for a deleted invoice", () => {
       expect((await s.webhook(s.paidOnline(inv, 10000))).status).toBe(200);
       await s.deliver();
       const receipt = s.sends.find((m) => to(m) === "ap@example.com")!;
-      expect(receipt.text).toContain("Dec 18, 2026");
-      expect(receipt.text).not.toContain("Dec 19");
+      expect(receipt.text).toContain("12/18/2026");
+      expect(receipt.text).not.toContain("12/19/2026");
     } finally {
       vi.useRealTimers();
     }

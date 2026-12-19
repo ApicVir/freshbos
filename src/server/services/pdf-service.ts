@@ -1,4 +1,6 @@
 import { and, asc, eq, sql } from "drizzle-orm";
+import { formatBusinessDate } from "../../shared/field-date-format";
+import type { DateFormatChoice } from "../../shared/field-date-format";
 import type { DatabaseClient } from "../../db/client";
 import {
   businessSettings,
@@ -91,6 +93,8 @@ function num(value: unknown): number {
  */
 let DOC_LOCALE = EMPTY_BUSINESS_PROFILE.locale;
 let DOC_CURRENCY = EMPTY_BUSINESS_PROFILE.currency;
+/** Settings → Business → Date Format ("" is Automatic: DOC_LOCALE's numeric date). Set per render. */
+let DOC_DATE_FORMAT: DateFormatChoice = EMPTY_BUSINESS_PROFILE.dateFormat;
 /** Language of the document's words (the client's language; see shared/document-i18n.ts). Set per render like DOC_LOCALE. */
 let DOC_LANG = "en";
 let T: Translate = documentTranslator("en");
@@ -131,22 +135,10 @@ function fmtMoney(amount: unknown, currency = DOC_CURRENCY): string {
   }
 }
 
+/** A date in the business's date format (Settings → Business → Date Format, #586), in DOC_LOCALE when Automatic. */
 function fmtDate(dateStr: string | null | undefined): string {
   if (!dateStr) return "—";
-  const clean = dateStr.slice(0, 10);
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean);
-  if (!m) return clean;
-  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-  try {
-    return new Intl.DateTimeFormat(DOC_LOCALE, {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      timeZone: "UTC",
-    }).format(d);
-  } catch {
-    return clean;
-  }
+  return formatBusinessDate(dateStr.slice(0, 10), DOC_LOCALE, DOC_DATE_FORMAT);
 }
 
 function rawSetting(raw: unknown, key: string): string {
@@ -176,6 +168,7 @@ function getSenderInfo(db: DatabaseClient) {
     profile.timezone || rawSetting(raw, "timezone") || EMPTY_BUSINESS_PROFILE.timezone;
   DOC_LOCALE = locale;
   DOC_CURRENCY = currency;
+  DOC_DATE_FORMAT = profile.dateFormat;
   applyClientLanguage({ locale }, null);
   // Settings → Brand Appearance (template, accent, font, show logo) and Settings → Tax (show tax number).
   const brand = documentBrandFrom(readSettings(db));

@@ -249,6 +249,8 @@ type Context = {
   pushes: OwnerPush[];
   /** The business's IANA timezone ("" for UTC): client email dates are its calendar days. */
   timeZone: string;
+  /** Settings → Business → Date Format ("" is Automatic), for dates in client emails. */
+  dateFormat: string;
 };
 
 function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
@@ -274,6 +276,7 @@ function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
     owners,
     pushes,
     timeZone: profile.timezone,
+    dateFormat: profile.dateFormat,
   };
 }
 
@@ -811,7 +814,6 @@ export function resolveShareLinks(body: string): { sent: string; stored: string 
   };
 }
 
-/** "Jan 5, 2027" in the client's locale (calendar dates: no timezone shift). */
 /**
  * A date for a client email. A moment (an ISO timestamp, or "now") is the business's calendar day in
  * its timezone, not UTC's: a payment at 19:47 in New York on Dec 18 is "Dec 18", not "Dec 19".
@@ -821,7 +823,7 @@ function clientDate(ctx: Context, iso: string | null | undefined, locale: string
   const day = /^\d{4}-\d{2}-\d{2}T/.test(iso)
     ? localDateTimeISO(iso, ctx.timeZone || "UTC").slice(0, 10)
     : iso;
-  return formatEmailDate(day, locale);
+  return formatEmailDate(day, locale, ctx.dateFormat);
 }
 
 /**

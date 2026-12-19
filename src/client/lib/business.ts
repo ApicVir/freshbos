@@ -9,7 +9,7 @@ export async function fetchBusinessProfile(): Promise<BusinessProfile> {
   if (!res.ok) return EMPTY_BUSINESS_PROFILE;
   const data = (await res.json()) as Partial<BusinessProfile> & { data?: Partial<BusinessProfile> };
   const p = { ...EMPTY_BUSINESS_PROFILE, ...(data.data ?? data) } as BusinessProfile;
-  setFormatDefaults({ currency: p.currency, locale: p.locale });
+  setFormatDefaults({ currency: p.currency, locale: p.locale, dateFormat: p.dateFormat });
   return p;
 }
 

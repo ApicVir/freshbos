@@ -84,7 +84,11 @@ export function businessToCompany(b: unknown): PaperCompanyInfo {
   const locale = str(r.locale);
   const currency = str(r.currency);
   if (locale || currency)
-    setFormatDefaults({ locale: locale || undefined, currency: currency || undefined });
+    setFormatDefaults({
+      locale: locale || undefined,
+      currency: currency || undefined,
+      dateFormat: str(r.dateFormat),
+    });
   const city = str(r.city);
   const province = str(r.province);
   const postal = str(r.postalCode ?? r.postal_code ?? r.code);

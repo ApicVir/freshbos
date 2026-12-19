@@ -358,7 +358,7 @@ describe("tagged PDFs (#413)", () => {
     expect(top[0].alt).toBe("Acme Inc.");
     expect(pdf.textOf(top[1])).toBe("INVOICE #0042");
     expect(pdf.textOf(top[3])).toBe("BILLED TO Client Co Jane Doe France");
-    expect(pdf.textOf(top[5])).toBe("DUE DATE Apr 4, 2026");
+    expect(pdf.textOf(top[5])).toBe("DUE DATE 04/04/2026");
     expect(pdf.textOf(top[7])).toBe("AMOUNT DUE (EUR) €1,234.50");
     expect(tableRows(pdf, top[8])).toEqual([
       ["TH DESCRIPTION", "TH RATE", "TH QTY", "TH LINE TOTAL"],

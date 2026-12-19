@@ -1,4 +1,9 @@
 import { EMAIL_PROVIDER_NAMES } from "../../shared/email-providers";
+import {
+  DATE_FORMAT_CHOICES,
+  fieldDateFormat,
+  normalizeDateFormat,
+} from "../../shared/field-date-format";
 import { UnsavedChangesGuard, useUnsavedChanges } from "../components/unsaved-changes";
 import type { EmailProvider } from "../../shared/email-providers";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -61,8 +66,22 @@ import {
 } from "../../shared/email-templates";
 import type { EmailTemplateId } from "../../shared/email-templates";
 import { localeOptions } from "../lib/locale-options";
+import { defaultLocale } from "../lib/format";
 import { useSession } from "../lib/session";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
+
+/** Settings → Business → Date Format: Automatic (the locale's) or one of FreshBooks' formats. */
+function dateFormatOptions(locale: string) {
+  const sample = "2026-03-31";
+  const auto = fieldDateFormat(locale || defaultLocale());
+  return [
+    { value: "", label: `Automatic (${auto.pattern}, ${auto.format(sample)})` },
+    ...DATE_FORMAT_CHOICES.map((choice) => {
+      const f = fieldDateFormat(locale || defaultLocale(), choice);
+      return { value: choice, label: `${f.pattern} (${f.format(sample)})` };
+    }),
+  ];
+}
 
 /** Keeps a stored value that isn't in the list selectable (e.g. a locale set during onboarding). */
 function withCurrentOption<T extends { value: string; label: string }>(
@@ -698,6 +717,8 @@ function useNormalizedSettings() {
             b.baseCurrency || b.currency || f.defaultCurrency || f.baseCurrencyCode,
           ).toUpperCase(),
           locale: s(b.locale),
+          // FreshBooks' date format ("" is Automatic); a FreshBooks import brings its own.
+          dateFormat: normalizeDateFormat(b.dateFormat),
           industry: s(b.industry),
         },
         finance: {
@@ -1694,7 +1715,7 @@ export function SettingsDetailPage() {
                 </Field>
                 <Field
                   label="Number & Date Format"
-                  hint="How amounts and dates are written on screen and on documents."
+                  hint="How amounts are written on screen and on documents, and dates when Date Format is Automatic."
                 >
                   <Select
                     value={str("locale")}
@@ -1702,6 +1723,16 @@ export function SettingsDetailPage() {
                     onChange={set("locale")}
                     placeholder="Select a format…"
                     searchable
+                  />
+                </Field>
+                <Field
+                  label="Date Format"
+                  hint="How dates are written in lists, reports, invoices, emails and the client portal."
+                >
+                  <Select
+                    value={str("dateFormat")}
+                    options={dateFormatOptions(str("locale"))}
+                    onChange={set("dateFormat")}
                   />
                 </Field>
               </div>

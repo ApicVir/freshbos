@@ -76,7 +76,7 @@ describe("credits", () => {
     expect(mail.subject).toBe(`${TEST_BUSINESS.name} has issued you a credit of $25.00`);
     expect(mail.text).toContain("Hi Sam,");
     expect(mail.text).toContain(
-      `${TEST_BUSINESS.name} has issued you a credit of $25.00 on Feb 3, 2027.`,
+      `${TEST_BUSINESS.name} has issued you a credit of $25.00 on 02/03/2027.`,
     );
     expect(mail.text).toContain("Credit number: CR-8");
     // The client account sign-in page: a page, not a sign-in link.
@@ -110,7 +110,7 @@ describe("credits", () => {
     expect(s.sends).toHaveLength(1);
     expect(s.sends[0].subject).toBe(`${TEST_BUSINESS.name} has refunded $5.00`);
     expect(s.sends[0].text).toContain(
-      `${TEST_BUSINESS.name} has refunded $5.00 of your credit CR-7 on Feb 10, 2027.`,
+      `${TEST_BUSINESS.name} has refunded $5.00 of your credit CR-7 on 02/10/2027.`,
     );
   });
 });

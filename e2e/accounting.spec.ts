@@ -76,7 +76,7 @@ test("Profit and Loss, Balance Sheet and Trial Balance match a hand-computed fix
   await expectTotal(/^Net Profit/, "$750.00");
 
   await page.goto(`/reports/balance-sheet?asOf=${Y}-12-31`);
-  await expect(page.getByRole("main")).toContainText(`Dec 31, ${Y}`);
+  await expect(page.getByRole("main")).toContainText(`12/31/${Y}`);
   await expectTotal(/^Cash/, "$350.00");
   await expectTotal(/^Accounts Receivable/, "$480.00");
   await expectTotal("Total Assets", "$830.00");
@@ -85,7 +85,7 @@ test("Profit and Loss, Balance Sheet and Trial Balance match a hand-computed fix
   await expectTotal(/^Total Liabilities & Equity/, "$830.00");
 
   await page.goto(`/reports/trial-balance?asOf=${Y}-12-31`);
-  await expect(page.getByRole("main")).toContainText(`Dec 31, ${Y}`);
+  await expect(page.getByRole("main")).toContainText(`12/31/${Y}`);
   const totals = rowOf(/^Total/).getByRole("cell");
   await expect(totals.nth(-2)).toHaveText("$1,080.00");
   await expect(totals.last()).toHaveText("$1,080.00");

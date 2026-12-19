@@ -1,4 +1,5 @@
 import { EMAIL_PROVIDER_NAMES } from "../../shared/email-providers";
+import { formatBusinessDate } from "../../shared/field-date-format";
 import type { EmailProvider } from "../../shared/email-providers";
 import { desc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
@@ -711,20 +712,12 @@ function fillTemplate(template: string, vars: Record<string, string>): string {
   });
 }
 
-/** "Jan 15, 2026" in the business locale (the date is a calendar date: no timezone shift). */
-export function formatEmailDate(iso: string, locale: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  if (!m) return iso;
-  try {
-    return new Intl.DateTimeFormat(locale || undefined, {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      timeZone: "UTC",
-    }).format(new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))));
-  } catch {
-    return iso.slice(0, 10);
-  }
+/**
+ * A calendar date (no timezone shift) for an email, in the business's date format (Settings →
+ * Business → Date Format, #586); Automatic writes `locale`'s numeric date.
+ */
+export function formatEmailDate(iso: string, locale: string, dateFormat?: unknown): string {
+  return formatBusinessDate(iso, locale || "en-US", dateFormat);
 }
 
 /** Removes leftover {{placeholders}} (from a custom email or an unknown name) and tidies the gaps they leave. */
@@ -825,7 +818,9 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
           outstanding != null && outstanding !== ""
             ? formatMoney(outstanding, currency, docLocale.locale || profile.locale)
             : "",
-        due_date: dueIso ? formatEmailDate(dueIso, docLocale.locale || profile.locale) : "",
+        due_date: dueIso
+          ? formatEmailDate(dueIso, docLocale.locale || profile.locale, profile.dateFormat)
+          : "",
         link,
       };
       if (!resolvedTo) resolvedTo = str(client?.email);
@@ -881,18 +876,23 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
     if (!resolvedTo) resolvedTo = str(client?.email);
     const clientName =
       client?.organization || [client?.firstName, client?.lastName].filter(Boolean).join(" ") || "";
+    const statementProfile = getBusinessProfile(db);
     const locale = resolveDocumentLocale({
       clientLanguage: client?.language,
       clientCountry: client?.pCountry,
-      businessLocale: getBusinessProfile(db).locale,
+      businessLocale: statementProfile.locale,
     }).locale;
     const vars: Record<string, string> = {
       client_name: clientName,
       client_first_name: client?.firstName || clientName,
       company_name: businessName,
       business_name: businessName,
-      start_date: input.periodStart ? formatEmailDate(input.periodStart, locale) : "",
-      end_date: input.periodEnd ? formatEmailDate(input.periodEnd, locale) : "",
+      start_date: input.periodStart
+        ? formatEmailDate(input.periodStart, locale, statementProfile.dateFormat)
+        : "",
+      end_date: input.periodEnd
+        ? formatEmailDate(input.periodEnd, locale, statementProfile.dateFormat)
+        : "",
     };
     if (resolvedSubject) resolvedSubject = fillTemplate(resolvedSubject, vars);
     if (resolvedBody) resolvedBody = fillTemplate(resolvedBody, vars);

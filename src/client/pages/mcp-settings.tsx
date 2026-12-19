@@ -7,6 +7,7 @@
  * Every member may use it (the API lets every role manage their own tokens), so the sidebar links
  * to it for everyone.
  */
+import { formatDate as formatBusinessDay } from "../lib/format";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
@@ -121,11 +122,7 @@ function CopyBox({ value, multiline = false }: { value: string; multiline?: bool
 }
 
 function formatDate(iso: string | null): string {
-  if (!iso) return "Never";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  return iso ? formatBusinessDay(iso) : "Never";
 }
 
 export function McpSettingsPage() {

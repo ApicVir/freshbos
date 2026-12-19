@@ -1,6 +1,8 @@
 // Formatting + small data helpers shared across the UI.
 
 import { moneyFractionDigits } from "../../shared/money";
+import { fieldDateFormat, normalizeDateFormat } from "../../shared/field-date-format";
+import type { DateFormatChoice } from "../../shared/field-date-format";
 
 /**
  * Defaults come from the business profile (see lib/business.ts); never hardcode a locale/currency at call sites.
@@ -15,9 +17,20 @@ function browserLocale(): string {
 }
 let DEFAULT_LOCALE = "";
 let DEFAULT_CURRENCY = "";
-export function setFormatDefaults(opts: { locale?: string; currency?: string }) {
+let DEFAULT_DATE_FORMAT: DateFormatChoice = "";
+export function setFormatDefaults(opts: {
+  locale?: string;
+  currency?: string;
+  /** Settings → Business → Date Format ("" is Automatic: the locale's numeric date). */
+  dateFormat?: string;
+}) {
   if (opts.locale) DEFAULT_LOCALE = opts.locale;
   if (opts.currency) DEFAULT_CURRENCY = opts.currency;
+  if (opts.dateFormat !== undefined) DEFAULT_DATE_FORMAT = normalizeDateFormat(opts.dateFormat);
+}
+/** The business's chosen date format, or "" for Automatic. */
+export function defaultDateFormat(): DateFormatChoice {
+  return DEFAULT_DATE_FORMAT;
 }
 /** Business base currency (ISO 4217), or "" when not configured/loaded yet. */
 export function defaultCurrency() {
@@ -114,26 +127,30 @@ export function moneyCompact(value: number | string | null | undefined, currency
   }
 }
 
-export function formatDate(value: string | null | undefined, locale?: string): string {
-  if (!value) return "—";
+/** The calendar date a stored value names: a YYYY-MM-DD date as it is, a timestamp in local time. */
+function calendarDate(value: string): string | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
   const d = new Date(value.includes("T") || value.includes(" ") ? value : `${value}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleDateString(locale || defaultLocale(), {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  if (Number.isNaN(d.getTime())) return null;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export function formatDateShort(value: string | null | undefined): string {
+/**
+ * A date in the business's date format (Settings → Business → Date Format, #586): 03/31/2026,
+ * 31/03/2026 or 2026-03-31, or Automatic, the numeric date of the business locale (or of `locale`,
+ * e.g. a client's language on their documents). Timestamps show their local calendar date.
+ */
+export function formatDate(value: string | null | undefined, locale?: string): string {
   if (!value) return "—";
-  const d = new Date(value.includes("T") || value.includes(" ") ? value : `${value}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleDateString(defaultLocale(), {
-    month: "2-digit",
-    day: "2-digit",
-    year: "numeric",
-  });
+  const iso = calendarDate(value);
+  if (!iso) return value;
+  return fieldDateFormat(locale || defaultLocale(), DEFAULT_DATE_FORMAT).format(iso);
+}
+
+/** Same as formatDate (kept for callers that asked for the short numeric date). */
+export function formatDateShort(value: string | null | undefined): string {
+  return formatDate(value);
 }
 
 /** Durations are stored in seconds for time entries. */

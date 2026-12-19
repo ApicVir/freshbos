@@ -47,7 +47,7 @@ import { ApiError, apiGet, apiSend, errorMessage, useExpenses, useResourceList }
 import { useBusinessProfile } from "../lib/business";
 import { useDebouncedValue } from "../lib/use-debounced-value";
 import { shortcutIgnoredFor } from "../lib/shortcut-target";
-import { money as formatMoney } from "../lib/format";
+import { formatDate, money as formatMoney } from "../lib/format";
 import { timezoneOptions } from "../lib/locale-options";
 import { MIN_PASSWORD_LENGTH, passwordProblem, useSession } from "../lib/session";
 import type { SessionHandle, SessionPermissions, SessionUser } from "../lib/session";
@@ -936,7 +936,7 @@ function relativeTime(iso: string): string {
   if (abs < 3600) return rtf.format(Math.round(diffSec / 60), "minute");
   if (abs < 86400) return rtf.format(Math.round(diffSec / 3600), "hour");
   if (abs < 86400 * 30) return rtf.format(Math.round(diffSec / 86400), "day");
-  return new Date(t).toLocaleDateString();
+  return formatDate(new Date(t).toISOString());
 }
 
 /** Only allow in-app links from notification payloads. */
