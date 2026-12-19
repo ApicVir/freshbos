@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTypedResource } from "../repositories/resources";
+import { runReport } from "../repositories/reports";
 import {
   completeReconciliation,
   matchBankTransaction,
@@ -112,7 +113,7 @@ function fakeStripe(
     refunds,
     posts,
     /** A refund made in the Stripe dashboard. */
-    dashboardRefund(amount: number, status = "succeeded") {
+    dashboardRefund(amount: number, status = "succeeded", created = 1_800_000_000) {
       const refund: StripeRefundObj = {
         id: `re_dash_${refunds.length + 1}`,
         object: "refund",
@@ -121,7 +122,7 @@ function fakeStripe(
         payment_intent: "pi_1",
         status,
         reason: null,
-        created: 1_800_000_000,
+        created,
         metadata: {},
       };
       refunds.push(refund);
@@ -283,10 +284,46 @@ describe("refunding a Stripe payment", () => {
     expect(s.payment().amount).toBe("75.00");
   });
 
-  it("won't lower a payment dated in locked books, from the app or a webhook", async () => {
+  it("refunds a payment dated in locked books on an open date, leaving the locked period as it was (#712)", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    // Paid in January; the books are locked through June.
+    s.t.db
+      .update(schema.payments)
+      .set({ date: "2026-01-15" })
+      .where(eq(schema.payments.sourceId, s.payment().sourceId))
+      .run();
+    writeSettingsSection(s.t.db, "accounting", { financialLockDate: "2026-06-30" });
+    const januarySales = () =>
+      Number(
+        runReport(s.t.db, "profit-loss", {
+          currency: "USD",
+          start: "2026-01-01",
+          end: "2026-01-31",
+          method: "cash",
+        })
+          .rows.find((r) => r.label === "Sales")
+          ?.cells.at(-1) ?? 0,
+      );
+    expect(januarySales()).toBe(100);
+
+    // Refunded today, an open date: allowed, from the app and from Stripe.
+    const res = await s.refund({ amount: "30.00" });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(stripe.posts).toHaveLength(1);
+    expect(s.payment().amount).toBe("70.00");
+    stripe.dashboardRefund(2500);
+    expect((await s.chargeRefunded("evt_refund_open")).status).toBe(200);
+    expect(s.payment().amount).toBe("45.00");
+    // The locked month is unchanged.
+    expect(januarySales()).toBe(100);
+  });
+
+  it("refuses a refund dated in locked books, from the app or a webhook", async () => {
     const s = await setup();
     const stripe = fakeStripe();
     const pay = s.payment();
+    // Locked through today: a refund made today would land in locked books.
     writeSettingsSection(s.t.db, "accounting", { financialLockDate: pay.date });
 
     const res = await s.refund({ amount: "30.00" });
@@ -295,7 +332,8 @@ describe("refunding a Stripe payment", () => {
     expect(stripe.posts).toHaveLength(0);
     expect(s.payment().amount).toBe("100.00");
 
-    stripe.dashboardRefund(2500);
+    // Made in the Stripe dashboard today: acknowledged, not recorded, the owner is told.
+    stripe.dashboardRefund(2500, "succeeded", Math.floor(Date.now() / 1000));
     const hook = await s.chargeRefunded("evt_refund_books_locked");
     expect(hook.status).toBe(200);
     expect(s.payment().amount).toBe("100.00");

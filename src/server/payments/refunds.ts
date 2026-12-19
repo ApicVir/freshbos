@@ -49,7 +49,7 @@ import {
   recomputeClientBalances,
   recomputeInvoiceBalances,
 } from "../repositories/resources";
-import { assertTransactionUnlocked } from "../repositories/lock-date";
+import { assertDateUnlocked } from "../repositories/lock-date";
 import {
   assertPaymentAmountChangeable,
   isRecordReconciled,
@@ -307,7 +307,7 @@ function refundDate(refund: StripeRefund, timeZone: string): string {
  * status); otherwise it's one refund from a webhook, which never moves a finished refund back to
  * pending (webhooks can arrive out of order). Returns the refunds that succeeded in this call.
  * Throws (and changes nothing) when the invoice can't take the change, e.g. its overpayment credit
- * was already used, or the payment is in a finished bank reconciliation or dated in locked books.
+ * was already used, the payment is in a finished bank reconciliation, or the refund is dated in locked books.
  */
 export function applyStripeRefunds(
   db: DatabaseClient,
@@ -338,6 +338,7 @@ export function applyStripeRefunds(
     audit.watch("invoices", payment.invoiceSourceId);
     const before = paymentRefunds(payment.rawJson);
     const byId = new Map(before.map((r) => [r.id, r]));
+    const byIdBefore = new Map(byId);
     const newlyRefunded: PaymentRefund[] = [];
     for (const incoming of input.incoming) {
       const prev = byId.get(incoming.id);
@@ -407,11 +408,15 @@ export function applyStripeRefunds(
       (prevAppliedMinor - extrasRefunded(prevAppliedMinor));
     // A payment in a finished bank reconciliation is locked: its amount can't drop. The webhook
     // acknowledges and notifies the owner; the app refuses before any money moves.
-    if (deltaMinor !== 0) {
-      assertPaymentAmountChangeable(db, payment.sourceId);
-      // Same for a payment dated in locked books (Settings → Accounting).
-      assertTransactionUnlocked(db, "payments", payment.sourceId);
-    }
+    if (deltaMinor !== 0) assertPaymentAmountChangeable(db, payment.sourceId);
+    // Locked books (Settings → Accounting): a refund posts on its own date (#712), so the payment's
+    // locked period never changes. Only a refund dated in locked books itself is refused.
+    const extrasChange = extras.some((e) => e.changes);
+    if (deltaMinor !== 0 || extrasChange)
+      for (const r of refunds) {
+        const was = COUNTED.has(byIdBefore.get(r.id)?.status ?? "");
+        if (was !== COUNTED.has(r.status)) assertDateUnlocked(db, r.date, "refund");
+      }
     // And for the rounding and tip income, which are reversed with it.
     for (const e of extras) {
       if (!e.changes) continue;
@@ -422,7 +427,6 @@ export function applyStripeRefunds(
           ),
           { status: 409 },
         );
-      assertTransactionUnlocked(db, "otherIncomes", e.income.sourceId);
       audit.watch("otherIncomes", e.income.sourceId);
     }
     const amountMinor = Math.max(0, toThousandths(payment.amount) - deltaMinor);
