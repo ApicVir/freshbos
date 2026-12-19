@@ -5989,6 +5989,24 @@ function createTypedResourceImpl(
       const invOutstanding = invRow
         ? round2(num(formatInvoiceRow(invRow, [], undefined, baseCurrency).outstanding))
         : null;
+      // The balance the caller saw (bulk Mark as Paid sends the list's): if a payment landed since,
+      // say so instead of recording the old figure and turning the difference into credit (#360).
+      const expectedOutstanding = body.expectedOutstanding ?? body.expected_outstanding;
+      if (
+        invRow &&
+        invOutstanding !== null &&
+        expectedOutstanding !== undefined &&
+        expectedOutstanding !== null &&
+        parseMinor(String(expectedOutstanding)) !== parseMinor(invOutstanding)
+      ) {
+        throw Object.assign(
+          httpError(
+            409,
+            `Invoice #${invoiceLabel(db, invRow.sourceId)} now has ${fmt2(invOutstanding)} ${currency} outstanding, not ${fmt2(num(expectedOutstanding))}: a payment was recorded since it was loaded.`,
+          ),
+          { details: { code: "balance_changed", outstanding: fmt2(invOutstanding) } },
+        );
+      }
       if (cn) {
         assertCreditDatedBy(cn, dateVal, "applied");
         const remaining = round2(num(cn.remainingAmount ?? cn.amount));

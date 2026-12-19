@@ -148,6 +148,7 @@ import {
 } from "./documents/locale";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
+import { markInvoicePaid } from "../lib/mark-paid";
 import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
 import {
   AGING_RANGES,
@@ -1342,20 +1343,22 @@ export function InvoicesPage() {
           onConfirm={async ({ date, method }) => {
             const unpaid = bulkPaid.rows;
             let done = 0;
+            let alreadyPaid = 0;
             try {
               for (const inv of unpaid) {
-                await apiSend("/api/resources/payments", "POST", {
-                  invoiceSourceId: inv.sourceId,
-                  clientSourceId: inv.clientSourceId,
-                  amount: Number(inv.outstanding ?? inv.amount ?? 0).toFixed(2),
-                  currencyCode: inv.currencyCode || undefined,
+                // What each invoice owes now, not what the list loaded (#360).
+                const result = await markInvoicePaid(apiSend, inv, {
                   date,
                   type: method,
                   note: "Marked as paid",
                 });
-                done++;
+                if (result.status === "paid") done++;
+                else alreadyPaid++;
               }
-              toast(`Recorded payments for ${done} invoice(s)`, "success");
+              toast(
+                `Recorded payments for ${done} invoice(s)${alreadyPaid ? `; ${alreadyPaid} already paid` : ""}`,
+                "success",
+              );
               bulkPaid.clear();
             } catch (err) {
               toast(
