@@ -282,11 +282,92 @@ export async function handleAuthRequest(
   services: AppServices,
   req: SerializedRequest,
 ): Promise<SerializedResponse> {
-  const request = deserializeRequest({ ...req, url: rewriteWellKnown(req.url) });
+  const request = deserializeRequest(withoutDpop({ ...req, url: rewriteWellKnown(req.url) }));
   const forwarded = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
   const auth = authFor(services, originOf(request.url, forwarded));
   const response = await runAudited(services, auth, request);
-  return serializeResponse(await explainOriginError(response, new URL(request.url).origin));
+  const pathname = new URL(request.url).pathname;
+  const served = pathname.includes("/.well-known/") ? await servedMetadataOnly(response) : response;
+  return serializeResponse(await explainOriginError(served, new URL(request.url).origin));
+}
+
+/**
+ * Discovery metadata fields Better Auth fills in for endpoints and features Freshbos doesn't serve:
+ * introspection, userinfo and end-session aren't routed (src/server/auth/forward.ts), there's no
+ * back-channel logout, and /api/mcp takes Bearer tokens only, so DPoP isn't offered. RFC 8414 and
+ * RFC 9728 make these documents claims about what the server supports, and MCP clients follow
+ * them, so they list only what works (#510).
+ */
+const UNSERVED_METADATA = [
+  "introspection_endpoint",
+  "introspection_endpoint_auth_methods_supported",
+  "introspection_endpoint_auth_signing_alg_values_supported",
+  "userinfo_endpoint",
+  "end_session_endpoint",
+  "backchannel_logout_supported",
+  "backchannel_logout_session_supported",
+  "dpop_signing_alg_values_supported",
+];
+const SERVED_GRANT_TYPES = ["authorization_code", "refresh_token"];
+
+async function servedMetadataOnly(response: Response): Promise<Response> {
+  if (!response.ok || !response.headers.get("content-type")?.includes("json")) return response;
+  let doc: Record<string, unknown>;
+  try {
+    doc = (await response.clone().json()) as Record<string, unknown>;
+  } catch {
+    return response;
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return response;
+  for (const key of UNSERVED_METADATA) delete doc[key];
+  if (Array.isArray(doc.grant_types_supported))
+    doc.grant_types_supported = doc.grant_types_supported.filter((g) =>
+      SERVED_GRANT_TYPES.includes(g as string),
+    );
+  // A public client (Claude registers as one) revokes its refresh token with only its client_id.
+  if (
+    Array.isArray(doc.revocation_endpoint_auth_methods_supported) &&
+    Array.isArray(doc.token_endpoint_auth_methods_supported) &&
+    doc.token_endpoint_auth_methods_supported.includes("none") &&
+    !doc.revocation_endpoint_auth_methods_supported.includes("none")
+  )
+    doc.revocation_endpoint_auth_methods_supported = [
+      "none",
+      ...doc.revocation_endpoint_auth_methods_supported,
+    ];
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  return new Response(JSON.stringify(doc), { status: response.status, headers });
+}
+
+/**
+ * /api/mcp accepts Bearer tokens only, so tokens are never sender-constrained with DPoP: the token
+ * endpoint doesn't see a client's `DPoP` proof (RFC 9449 §5 lets a server that doesn't do DPoP
+ * ignore it and answer with `token_type: "Bearer"`), the authorization endpoint doesn't bind codes
+ * to a `dpop_jkt`, and registration doesn't record `dpop_bound_access_tokens` (#510).
+ */
+function withoutDpop(req: SerializedRequest): SerializedRequest {
+  const url = new URL(req.url);
+  if (url.pathname === "/api/auth/oauth2/token") {
+    return { ...req, headers: req.headers.filter(([name]) => name.toLowerCase() !== "dpop") };
+  }
+  if (url.pathname === "/api/auth/oauth2/authorize" && url.searchParams.has("dpop_jkt")) {
+    url.searchParams.delete("dpop_jkt");
+    return { ...req, url: url.toString() };
+  }
+  if (url.pathname === "/api/auth/oauth2/register" && req.body) {
+    try {
+      const body = JSON.parse(req.body) as unknown;
+      if (body && typeof body === "object" && "dpop_bound_access_tokens" in body) {
+        delete (body as Record<string, unknown>).dpop_bound_access_tokens;
+        const headers = req.headers.filter(([name]) => name.toLowerCase() !== "content-length");
+        return { ...req, headers, body: JSON.stringify(body) };
+      }
+    } catch {
+      // Better Auth answers a malformed body.
+    }
+  }
+  return req;
 }
 
 /**

@@ -950,6 +950,8 @@ export function durableRateLimit(
   key: string,
   limit: number,
   windowMs: number,
+  /** How many uses this call counts for (an MCP batch counts each message). */
+  weight = 1,
 ): RateLimitResult {
   const now = Date.now();
   const hash = rateKeyHash(key);
@@ -959,12 +961,12 @@ export function durableRateLimit(
   if (!row || Number(row.reset_at) <= now) {
     sqlite
       .prepare(
-        "INSERT INTO auth_rate_limits (key_hash, count, reset_at) VALUES (?, 1, ?) ON CONFLICT(key_hash) DO UPDATE SET count = 1, reset_at = excluded.reset_at",
+        "INSERT INTO auth_rate_limits (key_hash, count, reset_at) VALUES (?, ?, ?) ON CONFLICT(key_hash) DO UPDATE SET count = excluded.count, reset_at = excluded.reset_at",
       )
-      .run(hash, now + windowMs);
-    return { allowed: true, retryAfterMs: 0 };
+      .run(hash, weight, now + windowMs);
+    return { allowed: weight <= limit, retryAfterMs: weight <= limit ? 0 : windowMs };
   }
-  const count = Number(row.count) + 1;
+  const count = Number(row.count) + weight;
   sqlite.prepare("UPDATE auth_rate_limits SET count = ? WHERE key_hash = ?").run(count, hash);
   return { allowed: count <= limit, retryAfterMs: Number(row.reset_at) - now };
 }

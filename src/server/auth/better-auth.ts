@@ -181,6 +181,8 @@ export function createFreshbosAuth(deps: AuthDeps) {
         consentPage: CONSENT_PAGE,
         resource: `${deps.origin}/api/mcp`,
         scopes: ["openid", "profile", "email", "offline_access", ...MCP_SCOPES],
+        // Connected apps act for the member who approved them; no client_credentials (#510).
+        grantTypes: ["authorization_code", "refresh_token"],
         // Claude registers itself (DCR) when it can't use its metadata document.
         allowDynamicClientRegistration: true,
         allowUnauthenticatedClientRegistration: true,

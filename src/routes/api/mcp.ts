@@ -48,6 +48,9 @@ export const Route = createFileRoute("/api/mcp")({
               .startsWith("bearer ");
             headers.set("WWW-Authenticate", mcpChallenge(origin, { invalidToken: sentToken }));
           }
+          const retryAfter = result.details?.retryAfterSeconds;
+          if (result.status === 429 && typeof retryAfter === "number")
+            headers.set("Retry-After", String(retryAfter));
           return jsonResponse(
             { ...(result.details ?? {}), ok: false, error: result.error },
             { status: result.status, headers },
