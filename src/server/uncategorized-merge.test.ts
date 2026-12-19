@@ -48,6 +48,21 @@ function books(start: string, end: string) {
   };
 }
 
+/**
+ * A second Uncategorized category, as old books have them: the API refuses to make one now (#687),
+ * so it's created under another name and renamed in the database.
+ */
+async function legacyCategory(category: string) {
+  const made = await api("POST", "resources/expenseCategories", { category: `Legacy ${category}` });
+  run(
+    "UPDATE expense_categories SET category = ?, raw_json = json_set(raw_json, '$.category', ?) WHERE source_id = ?",
+    category,
+    category,
+    made.sourceId,
+  );
+  return { ...made, category };
+}
+
 const expense = (date: string, amount: number, categorySourceId: string) =>
   api("POST", "resources/expenses", {
     vendor: "Example Supplier",
@@ -65,9 +80,9 @@ it("merges 'Uncategorized' into Uncategorized Expenses and keeps locked numbers"
   const fb = await api("POST", "resources/expenseCategories", {
     category: "Uncategorized Expenses",
   });
-  const bank = await api("POST", "resources/expenseCategories", { category: "Uncategorized" });
+  const bank = await legacyCategory("Uncategorized");
   // Posts to Cost of Goods Sold: merging it would move a locked expense, so it stays.
-  const cogs = await api("POST", "resources/expenseCategories", { category: "Uncategorised" });
+  const cogs = await legacyCategory("Uncategorised");
   await api("PUT", "resources/expenseCategories/" + cogs.sourceId, { isCogs: true });
   const child = await api("POST", "resources/expenseCategories", {
     category: "Example Card Charges",

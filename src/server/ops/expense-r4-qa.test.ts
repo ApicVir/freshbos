@@ -134,10 +134,17 @@ const pnlRows = () =>
 
 describe("one Uncategorized row (#315)", () => {
   it("joins no category, 'Uncategorized', 'Uncategorized Expenses' and a Reconcile expense refund", async () => {
-    const bankCat = await api("POST", "resources/expenseCategories", { category: "Uncategorized" });
     const fbCat = await api("POST", "resources/expenseCategories", {
       category: "Uncategorized Expenses",
     });
+    // A bank import's "Uncategorized" next to FreshBooks' one, as old books have them: the API
+    // refuses a second Uncategorized category now (#687), so it's renamed in the database.
+    const bankCat = await api("POST", "resources/expenseCategories", { category: "Legacy" });
+    app.sqlite
+      .prepare(
+        "UPDATE expense_categories SET category = 'Uncategorized', raw_json = json_set(raw_json, '$.category', 'Uncategorized') WHERE source_id = ?",
+      )
+      .run(bankCat.sourceId);
     const supplies = await api("POST", "resources/expenseCategories", { category: "Supplies" });
     const add = (amount: string, categorySourceId?: string) =>
       api("POST", "expenses", {
