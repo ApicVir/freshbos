@@ -96,12 +96,23 @@ export function fillMergeFields(
   return { text: out, empty, unknown };
 }
 
+/** An image in the agreement text: its file id and the SHA-256 of its bytes ("missing" if gone). */
+export type AgreementImageDigest = { fileId: string; sha256: string };
+
 /**
- * What the content fingerprint covers: a version tag, the title and the frozen HTML signers see.
- * Changing any of it changes the SHA-256.
+ * What the content fingerprint covers: a version tag, the title, the frozen HTML signers see and,
+ * when the text shows images (#409), each image's file id and SHA-256 in the order they appear.
+ * Changing any of it, including an image's bytes, changes the SHA-256. Text without images hashes
+ * exactly as before images were allowed.
  */
-export function agreementHashInput(title: string, contentHtml: string): string {
-  return `freshbos-agreement-v1\n${title}\n${contentHtml}`;
+export function agreementHashInput(
+  title: string,
+  contentHtml: string,
+  images: readonly AgreementImageDigest[] = [],
+): string {
+  const base = `freshbos-agreement-v1\n${title}\n${contentHtml}`;
+  if (!images.length) return base;
+  return `${base}\n${images.map((i) => `image ${i.fileId} ${i.sha256}`).join("\n")}`;
 }
 
 /** SHA-256 of text (UTF-8) as lowercase hex. Web Crypto: Workers, browsers and Node. */

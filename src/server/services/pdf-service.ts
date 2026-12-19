@@ -3156,6 +3156,8 @@ export type AgreementPdfInput = {
   countersign: AgreementPdfSignature | null;
   /** The audit trail, oldest first. Times are ISO (UTC). */
   events: Array<{ at: string; text: string; details: string }>;
+  /** The PNG and JPEG images the text shows, decoded, by file id (#409). */
+  images?: Map<string, PdfImage> | null;
 };
 
 /** An ISO time as "YYYY-MM-DD HH:MM:SS" in UTC, for the audit trail. */
@@ -3194,7 +3196,7 @@ function renderAgreementPdfBuffer(
   pdf.drawLine(48, pdf.y, 564, pdf.y, 0.75, BORDER_RGB);
   pdf.y -= 18;
 
-  drawRichTextBody(pdf, input.contentHtml, null);
+  drawRichTextBody(pdf, input.contentHtml, input.images ?? null);
 
   // Signatures: each signer, then the business's countersignature.
   pdf.y -= 8;

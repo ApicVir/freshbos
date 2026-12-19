@@ -81,6 +81,11 @@ import {
 } from "../services/email-service";
 import { pdfImageFrom } from "../services/pdf-image";
 import { generateAgreementPdfBuffer } from "../services/pdf-service";
+import {
+  agreementImageDigests,
+  loadAgreementPdfImages,
+  storedFileExists,
+} from "./agreement-images";
 import type { AgreementPdfSignature } from "../services/pdf-service";
 import { getBusinessProfile } from "../settings-store";
 
@@ -341,7 +346,7 @@ export function renderAgreement(db: DatabaseClient, row: AgreementRow, today?: s
   const values = mergeValues(db, row, day);
   const title = fillMergeFields(row.title, values, { plain: true });
   const body = fillMergeFields(
-    sanitizeRichText(row.bodyHtml, { allowFileId: () => false }),
+    sanitizeRichText(row.bodyHtml, { allowFileId: (id) => storedFileExists(db, id) }),
     values,
   );
   return {
@@ -352,15 +357,23 @@ export function renderAgreement(db: DatabaseClient, row: AgreementRow, today?: s
   };
 }
 
-/** SHA-256 of the frozen content, recomputed. */
-export function computeContentHash(row: Pick<AgreementRow, "title" | "contentHtml">) {
-  return sha256Hex(agreementHashInput(row.title, row.contentHtml ?? ""));
+/** SHA-256 of the content: the title, the HTML and the bytes of the images it shows (#409). */
+export async function computeContentHash(
+  deps: Pick<AgreementDeps, "db" | "storage">,
+  row: Pick<AgreementRow, "title" | "contentHtml">,
+) {
+  const html = row.contentHtml ?? "";
+  const images = await agreementImageDigests(deps.db, deps.storage, html);
+  return sha256Hex(agreementHashInput(row.title, html, images));
 }
 
-/** Whether the frozen content still matches the fingerprint taken when it was sent. */
-export async function contentIntact(row: AgreementRow): Promise<boolean> {
+/** Whether the frozen content (and its images) still matches the fingerprint taken when sent. */
+export async function contentIntact(
+  deps: Pick<AgreementDeps, "db" | "storage">,
+  row: AgreementRow,
+): Promise<boolean> {
   if (!row.contentHash || row.contentHtml === null) return true;
-  return (await computeContentHash(row)) === row.contentHash;
+  return (await computeContentHash(deps, row)) === row.contentHash;
 }
 
 // ---------------------------------------------------------------------------
@@ -395,7 +408,9 @@ export function saveTemplate(
   const now = nowIso();
   const name = cleanTitle(input.name, "Untitled template");
   const title = cleanTitle(input.title, name);
-  const bodyHtml = sanitizeRichText(input.bodyHtml ?? "", { allowFileId: () => false });
+  const bodyHtml = sanitizeRichText(input.bodyHtml ?? "", {
+    allowFileId: (id) => storedFileExists(db, id),
+  });
   if (sourceId) {
     const existing = db
       .select()
@@ -492,7 +507,9 @@ function draftValues(db: DatabaseClient, input: AgreementInput): Partial<Agreeme
   const out: Partial<AgreementRow> = {};
   if ("title" in input) out.title = cleanTitle(input.title, "Agreement");
   if ("bodyHtml" in input)
-    out.bodyHtml = sanitizeRichText(input.bodyHtml ?? "", { allowFileId: () => false });
+    out.bodyHtml = sanitizeRichText(input.bodyHtml ?? "", {
+      allowFileId: (id) => storedFileExists(db, id),
+    });
   const links = [
     ["clientSourceId", "clients", "Client"],
     ["projectSourceId", "projects", "Project"],
@@ -873,7 +890,10 @@ export async function sendAgreement(deps: AgreementDeps, sourceId: string, actor
   if (!rendered.html.trim()) throw new AgreementError(400, "Write the agreement first.");
   requireEmail(deps);
 
-  const contentHash = await sha256Hex(agreementHashInput(rendered.title, rendered.html));
+  const contentHash = await computeContentHash(deps, {
+    title: rendered.title,
+    contentHtml: rendered.html,
+  });
   const sentAt = nowIso();
   setAgreement(db, sourceId, {
     status: "sent",
@@ -1039,7 +1059,7 @@ export async function publicAgreement(deps: AgreementDeps, token: string) {
   const client = row.clientSourceId
     ? deps.db.select().from(clients).where(eq(clients.sourceId, row.clientSourceId)).get()
     : undefined;
-  const intact = await contentIntact(row);
+  const intact = await contentIntact(deps, row);
   const countersign = isRecord(row.countersignJson) ? row.countersignJson : null;
   return {
     agreement: {
@@ -1107,8 +1127,8 @@ export function markViewed(deps: AgreementDeps, token: string, req: RequestInfo)
 }
 
 /** Refuses to sign a changed agreement, or one signed as other text than what was shown. */
-async function assertSignable(row: AgreementRow, shownHash: unknown) {
-  if (!(await contentIntact(row)))
+async function assertSignable(deps: AgreementDeps, row: AgreementRow, shownHash: unknown) {
+  if (!(await contentIntact(deps, row)))
     throw new AgreementError(
       409,
       "This agreement changed after it was sent, so it can't be signed.",
@@ -1141,7 +1161,7 @@ export async function signAsSigner(
     throw new AgreementError(400, "Agree to sign electronically first.", "consent_required");
   const checked = checkSignature(input.signature);
   if (!checked.ok) throw new AgreementError(400, checked.error, "signature_invalid");
-  await assertSignable(row, input.contentHash);
+  await assertSignable(deps, row, input.contentHash);
 
   const signedAt = nowIso();
   setSigner(deps.db, signer.sourceId, {
@@ -1259,7 +1279,7 @@ export async function countersign(
     throw new AgreementError(400, "Agree to sign electronically first.", "consent_required");
   const checked = checkSignature(input.signature);
   if (!checked.ok) throw new AgreementError(400, checked.error, "signature_invalid");
-  await assertSignable(row, input.contentHash);
+  await assertSignable(deps, row, input.contentHash);
   const signedAt = nowIso();
   setAgreement(deps.db, sourceId, {
     countersignJson: {
@@ -1413,6 +1433,7 @@ export async function renderAgreementPdf(
           )
         : null,
       events: auditTrail(db, row),
+      images: await loadAgreementPdfImages(db, deps.storage, rendered.html),
     },
     { logo: await loadDocumentLogo(db, deps.storage).catch(() => null) },
   );

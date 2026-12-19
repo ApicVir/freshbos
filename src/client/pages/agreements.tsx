@@ -12,7 +12,6 @@ import {
 } from "../../shared/agreements";
 import type { AgreementStatus } from "../../shared/agreements";
 import { DOCUMENT_LANGUAGE_NAMES, DOCUMENT_LANGUAGES } from "../../shared/document-i18n";
-import { sanitizeRichText } from "../../shared/rich-text";
 import { FolderSubTabs } from "../components/kit";
 import { RichTextEditor, RichTextView } from "../components/kit/RichText";
 import { DecimalField, Field, Modal, TextField } from "../components/form-bits";
@@ -394,12 +393,7 @@ function TemplateModal({ template, onClose }: { template: Template | null; onClo
           placeholder="Services agreement with {{client.name}}"
         />
         <Field label="Agreement text" full>
-          <RichTextEditor
-            value={body}
-            onChange={setBody}
-            ariaLabel="Agreement text"
-            images={false}
-          />
+          <RichTextEditor value={body} onChange={setBody} ariaLabel="Agreement text" />
         </Field>
         <MergeFieldHelp onInsert={insertAtCursor} />
         {unknown.length ? (
@@ -735,7 +729,6 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
                 onChange={(v) => set("bodyHtml", v)}
                 ariaLabel="Agreement text"
                 placeholder="The terms your client signs. Use merge fields such as {{client.name}}."
-                images={false}
               />
             </Field>
             <MergeFieldHelp onInsert={insertAtCursor} />
@@ -1145,14 +1138,7 @@ export function AgreementDetailPage() {
               </div>
             ) : null}
             <h2 style={{ marginTop: 0 }}>{title}</h2>
-            {content ? (
-              <RichTextView
-                html={sanitizeRichText(content, { allowFileId: () => false })}
-                imageSrc={() => null}
-              />
-            ) : (
-              <p className="muted">No text yet.</p>
-            )}
+            {content ? <RichTextView html={content} /> : <p className="muted">No text yet.</p>}
           </article>
         </div>
 

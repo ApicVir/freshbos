@@ -60,6 +60,8 @@ const PUBLIC_ROUTES: Record<string, string> = {
   "public/checkout-links/$slug/checkout": "unguessable checkout link slug",
   "public/agreements/$token": "unguessable signer link (agreement_signer token)",
   "public/agreements/$token/decline": "unguessable signer link (agreement_signer token)",
+  "public/agreements/$token/images/$fileSourceId":
+    "unguessable signer link (agreement_signer token)",
   "public/agreements/$token/pdf": "unguessable signer link (agreement_signer token)",
   "public/agreements/$token/sign": "unguessable signer link (agreement_signer token)",
   "public/agreements/$token/viewed": "unguessable signer link (agreement_signer token)",
