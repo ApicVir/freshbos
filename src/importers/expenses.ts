@@ -4,6 +4,7 @@ import {
   isRecord,
   money,
   numberOrNull,
+  refOrNull,
   sourceId,
   stringOrNull,
 } from "./context";
@@ -76,20 +77,20 @@ export function importExpense(ctx: ImportContext, raw: JsonRecord) {
     .run({
       sourceId: expenseSourceId,
       accountingSystemId: stringOrNull(raw.accounting_systemid),
-      accountSourceId: stringOrNull(raw.accountid),
+      accountSourceId: refOrNull(raw.accountid),
       accountName: stringOrNull(raw.account_name),
-      clientSourceId: stringOrNull(raw.clientid),
-      projectSourceId: stringOrNull(raw.projectid),
-      categorySourceId: stringOrNull(raw.categoryid),
-      invoiceSourceId: stringOrNull(raw.invoiceid),
+      clientSourceId: refOrNull(raw.clientid),
+      projectSourceId: refOrNull(raw.projectid),
+      categorySourceId: refOrNull(raw.categoryid),
+      invoiceSourceId: refOrNull(raw.invoiceid),
       staffSourceId: stringOrNull(raw.staffid),
-      profileSourceId: stringOrNull(raw.profileid),
+      profileSourceId: refOrNull(raw.profileid),
       transactionSourceId: stringOrNull(raw.transactionid),
-      externalInvoiceSourceId: stringOrNull(raw.ext_invoiceid),
+      externalInvoiceSourceId: refOrNull(raw.ext_invoiceid),
       externalSystemId: stringOrNull(raw.ext_systemid),
       externalAccountSourceId: stringOrNull(raw.ext_accountid),
-      converseProjectSourceId: stringOrNull(raw.converse_projectid),
-      modernProjectSourceId: stringOrNull(raw.modern_projectid),
+      converseProjectSourceId: refOrNull(raw.converse_projectid),
+      modernProjectSourceId: refOrNull(raw.modern_projectid),
       backgroundJobSourceId: stringOrNull(raw.background_jobid),
       vendor: stringOrNull(raw.vendor),
       notes: stringOrNull(raw.notes),
@@ -171,7 +172,7 @@ export function importExpense(ctx: ImportContext, raw: JsonRecord) {
           notes: raw.notes,
           amount: raw.amount,
           date: raw.date,
-          category_source_id: stringOrNull(raw.categoryid),
+          category_source_id: refOrNull(raw.categoryid),
         }),
       });
   }
@@ -221,8 +222,109 @@ function ensureImportedBankConnection(
   return connectionSourceId;
 }
 
+/**
+ * The starter categories a fresh install seeds (src/server/repositories/expense-categories.ts),
+ * by normalized name. Kept here (not imported) so the importers stay free of server code.
+ */
+const SEEDED_CATEGORY_NAMES = new Set(
+  [
+    "Advertising & Marketing",
+    "Bank Fees",
+    "Cost of Goods Sold",
+    "Equipment",
+    "Insurance",
+    "Meals & Entertainment",
+    "Office Supplies",
+    "Professional Services",
+    "Rent",
+    "Software & Subscriptions",
+    "Telephone & Internet",
+    "Travel",
+    "Utilities",
+  ].map(normalizeCategoryName),
+);
+
+/** "Meals & Entertainment" and "meals and entertainment" are the same category. */
+export function normalizeCategoryName(name: string): string {
+  return name
+    .toLowerCase()
+    .replaceAll("&", " and ")
+    .replaceAll(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/** Tables that point at an expense category by its source id. */
+const CATEGORY_REFERENCES: Array<[table: string, column: string]> = [
+  ["expenses", "category_source_id"],
+  ["recurring_expenses", "category_source_id"],
+  ["mileage_trips", "category_source_id"],
+  ["ai_category_suggestions", "category_source_id"],
+  ["expense_categories", "parent_source_id"],
+];
+
+function moveCategoryReferences(ctx: ImportContext, from: string, to: string) {
+  for (const [table, column] of CATEGORY_REFERENCES) {
+    ctx.sqlite.prepare(`UPDATE "${table}" SET "${column}" = ? WHERE "${column}" = ?`).run(to, from);
+  }
+}
+
+/**
+ * A fresh install seeds starter categories (ids 1, 2, 3...) before anything is imported. Without
+ * this an import doubles them ("Office Supplies" twice: the seeded one and FreshBooks'), and a
+ * FreshBooks category whose id is a seeded one's would be refused as a clash with a local record.
+ *
+ * - a seeded category with the FreshBooks category's name is folded into it: whatever already
+ *   uses it moves to the FreshBooks category, and the seeded row goes;
+ * - a seeded category that only shares the FreshBooks id moves to a free id first.
+ *
+ * Only untouched seeded rows (a starter name, never imported) are changed; categories the owner
+ * created or renamed are left alone, and a real clash is still reported by the import.
+ */
+export function foldSeededExpenseCategory(ctx: ImportContext, raw: JsonRecord): void {
+  const categorySourceId = sourceId(raw);
+  const name = stringOrNull(raw.category);
+  const seeded = (
+    ctx.sqlite
+      .prepare(
+        `SELECT source_id AS sourceId, category FROM expense_categories c
+         WHERE NOT EXISTS (
+           SELECT 1 FROM source_records r
+           WHERE r.endpoint_id = 'expenseCategories' AND r.source_id = c.source_id
+         )`,
+      )
+      .all() as Array<{ sourceId: string; category: string | null }>
+  ).filter((row) => row.category && SEEDED_CATEGORY_NAMES.has(normalizeCategoryName(row.category)));
+  if (seeded.length === 0) return;
+
+  const sameId = seeded.find((row) => row.sourceId === categorySourceId);
+  const sameName = name
+    ? seeded.find((row) => normalizeCategoryName(row.category!) === normalizeCategoryName(name))
+    : undefined;
+  if (sameName?.sourceId === categorySourceId) return; // the upsert turns it into the import
+
+  if (sameId) {
+    // Another starter category sits on the FreshBooks id: give it the next free id.
+    const next = (
+      ctx.sqlite
+        .prepare(
+          "SELECT COALESCE(MAX(CAST(source_id AS INTEGER)), 0) + 1 AS n FROM expense_categories WHERE source_id GLOB '[0-9]*'",
+        )
+        .get() as { n: number }
+    ).n;
+    ctx.sqlite
+      .prepare("UPDATE expense_categories SET source_id = ? WHERE source_id = ?")
+      .run(String(next), sameId.sourceId);
+    moveCategoryReferences(ctx, sameId.sourceId, String(next));
+  }
+  if (sameName) {
+    moveCategoryReferences(ctx, sameName.sourceId, categorySourceId);
+    ctx.sqlite.prepare("DELETE FROM expense_categories WHERE source_id = ?").run(sameName.sourceId);
+  }
+}
+
 export function importExpenseCategory(ctx: ImportContext, raw: JsonRecord) {
   const categorySourceId = sourceId(raw);
+  foldSeededExpenseCategory(ctx, raw);
 
   ctx.sqlite
     .prepare(
@@ -409,9 +511,9 @@ export function importExpenseProfile(ctx: ImportContext, raw: JsonRecord) {
     currencyCode: amount.code ?? stringOrNull(raw.currency_code) ?? ctx.identity.baseCurrency,
     // FreshBooks amounts are what was paid, tax included.
     taxInclusive: true,
-    categorySourceId: stringOrNull(raw.categoryid),
-    clientSourceId: stringOrNull(raw.clientid) === "0" ? null : stringOrNull(raw.clientid),
-    projectSourceId: stringOrNull(raw.projectid) === "0" ? null : stringOrNull(raw.projectid),
+    categorySourceId: refOrNull(raw.categoryid),
+    clientSourceId: stringOrNull(raw.clientid) === "0" ? null : refOrNull(raw.clientid),
+    projectSourceId: stringOrNull(raw.projectid) === "0" ? null : refOrNull(raw.projectid),
     taxName1: stringOrNull(raw.taxName1),
     taxPercent1: stringOrNull(raw.taxPercent1),
     taxAmount1: taxAmount1.amount,

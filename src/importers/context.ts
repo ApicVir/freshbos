@@ -112,6 +112,15 @@ export function stringOrNull(value: unknown): string | null {
   return String(value);
 }
 
+/**
+ * A reference to another FreshBooks record, or null. FreshBooks writes 0 (or "0") for "none"
+ * (an expense with no client has clientid 0), which must not become a link to record "0".
+ */
+export function refOrNull(value: unknown): string | null {
+  const id = stringOrNull(value);
+  return id === null || id === "0" ? null : id;
+}
+
 export function numberOrNull(value: unknown): number | null {
   if (typeof value === "number") return value;
   if (typeof value === "string" && value.trim()) return Number(value);
@@ -145,6 +154,9 @@ export function sourceId(raw: JsonRecord): string {
 
   return String(
     raw.id ??
+      // Other income has no `id`, and its `userid` is the person who entered it, so its own id
+      // comes first (https://www.freshbooks.com/api/other_income).
+      raw.incomeid ??
       raw.userid ??
       raw.invoiceid ??
       raw.estimateid ??

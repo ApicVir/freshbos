@@ -1,5 +1,13 @@
 import { importExpense, importExpenseCategory, importExpenseProfile } from "./expenses";
-import { booleanToInteger, isRecord, money, numberOrNull, sourceId, stringOrNull } from "./context";
+import {
+  booleanToInteger,
+  isRecord,
+  money,
+  numberOrNull,
+  refOrNull,
+  sourceId,
+  stringOrNull,
+} from "./context";
 import type { ImportContext, JsonRecord } from "./context";
 import { normalizeDocumentLanguage } from "../shared/document-i18n";
 import { spreadDiscountMinor } from "../shared/document-math";
@@ -183,56 +191,92 @@ export function importDomainRecord(ctx: ImportContext, endpointId: string, raw: 
   }
 }
 
+/**
+ * FreshBooks' v3_status values that Freshbos names differently (https://www.freshbooks.com/api/invoices):
+ * auto-paid and successful card charges are Paid, a paid or partly paid deposit leaves the invoice
+ * Partial, and "created" is a draft. Freshbos keeps draft/sent/viewed/partial/paid/overdue.
+ */
+const INVOICE_V3_ALIASES: Record<string, string> = {
+  "auto-paid": "paid",
+  autopaid: "paid",
+  success: "paid",
+  "deposit-partial": "partial",
+  "deposit-paid": "partial",
+  created: "draft",
+  pending: "sent",
+  resolved: "sent",
+};
+const INVOICE_STATUSES = new Set([
+  "draft",
+  "sent",
+  "viewed",
+  "partial",
+  "paid",
+  "overdue",
+  "declined",
+  "retry",
+  "failed",
+  "disputed",
+]);
+/** FreshBooks' numeric invoice status: 0 Disputed, 1 Draft, 2 Sent, 3 Viewed, 4 Paid, 5 Auto Paid, 6 Retry, 7 Failed, 8 Partial. */
+const INVOICE_STATUS_CODES: Record<number, string> = {
+  0: "disputed",
+  1: "draft",
+  2: "sent",
+  3: "viewed",
+  4: "paid",
+  5: "paid",
+  6: "retry",
+  7: "failed",
+  8: "partial",
+};
+
 export function normalizeInvoiceStatus(raw: JsonRecord): string {
-  const v3 = stringOrNull(raw.v3_status)?.toLowerCase();
+  const v3Raw = stringOrNull(raw.v3_status)?.toLowerCase();
+  const v3 = v3Raw ? (INVOICE_V3_ALIASES[v3Raw] ?? v3Raw) : undefined;
   const disp = stringOrNull(raw.display_status)?.toLowerCase();
   const pay = stringOrNull(raw.payment_status)?.toLowerCase();
   const numStatus = numberOrNull(raw.status);
 
-  if (
-    v3 &&
-    [
-      "draft",
-      "sent",
-      "viewed",
-      "partial",
-      "paid",
-      "overdue",
-      "declined",
-      "auto-paid",
-      "retry",
-      "failed",
-      "disputed",
-    ].includes(v3)
-  ) {
-    return v3 === "auto-paid" ? "paid" : v3;
-  }
+  if (v3 && INVOICE_STATUSES.has(v3)) return v3;
   if (pay === "paid") return "paid";
   if (pay === "partial") return "partial";
   if (disp === "overdue") return "overdue";
-  if (disp === "draft" || numStatus === 1) return "draft";
-  if (disp === "viewed" || numStatus === 3) return "viewed";
-  if (disp === "sent" || numStatus === 2) return "sent";
-  if (numStatus === 4) return "paid";
+  if (disp === "draft") return "draft";
+  if (disp === "viewed") return "viewed";
+  if (disp === "sent") return "sent";
+  if (numStatus !== null && INVOICE_STATUS_CODES[numStatus]) return INVOICE_STATUS_CODES[numStatus];
   return v3 ?? disp ?? pay ?? "draft";
 }
 
+/**
+ * FreshBooks estimate statuses (https://www.freshbooks.com/api/estimates): ui_status created, draft,
+ * sent, viewed, replied, accepted, invoiced; numeric 1 Draft, 2 Sent, 3 Viewed, 4 Replied, 5
+ * Accepted, 6 Invoiced. Freshbos has no "replied": a client who replied has seen it (Viewed).
+ */
+const ESTIMATE_STATUSES = new Set(["draft", "sent", "viewed", "accepted", "invoiced", "declined"]);
+const ESTIMATE_ALIASES: Record<string, string> = { created: "draft", replied: "viewed" };
+const ESTIMATE_STATUS_CODES: Record<number, string> = {
+  1: "draft",
+  2: "sent",
+  3: "viewed",
+  4: "viewed",
+  5: "accepted",
+  6: "invoiced",
+};
+
 export function normalizeEstimateStatus(raw: JsonRecord): string {
-  const ui = stringOrNull(raw.ui_status)?.toLowerCase();
-  const disp = stringOrNull(raw.display_status)?.toLowerCase();
+  const alias = (v: string | undefined) => (v ? (ESTIMATE_ALIASES[v] ?? v) : undefined);
+  const ui = alias(stringOrNull(raw.ui_status)?.toLowerCase());
+  const disp = alias(stringOrNull(raw.display_status)?.toLowerCase());
   const numStatus = numberOrNull(raw.status);
 
-  if (raw.invoiced) return "invoiced";
-  if (raw.accepted || numStatus === 4) return "accepted";
-  if (ui && ["draft", "sent", "viewed", "accepted", "invoiced", "declined"].includes(ui)) {
-    return ui;
-  }
-  if (disp && ["draft", "sent", "viewed", "accepted", "invoiced", "declined"].includes(disp)) {
-    return disp;
-  }
-  if (numStatus === 3) return "viewed";
-  if (numStatus === 2) return "sent";
-  if (numStatus === 1) return "draft";
+  if (booleanToInteger(raw.invoiced) === 1 || numStatus === 6) return "invoiced";
+  if (booleanToInteger(raw.accepted) === 1 || numStatus === 5) return "accepted";
+  if (ui && ESTIMATE_STATUSES.has(ui)) return ui;
+  if (disp && ESTIMATE_STATUSES.has(disp)) return disp;
+  if (numStatus !== null && ESTIMATE_STATUS_CODES[numStatus])
+    return ESTIMATE_STATUS_CODES[numStatus];
   return ui ?? disp ?? "draft";
 }
 
@@ -750,7 +794,8 @@ function importInvoice(ctx: ImportContext, raw: JsonRecord) {
       invoiceNumber: stringOrNull(raw.invoice_number ?? raw.number),
       status: normalizedStatus,
       displayStatus: stringOrNull(raw.display_status),
-      v3Status: stringOrNull(raw.v3_status) ?? normalizedStatus,
+      // Freshbos' own status words (FreshBooks' original stays in raw_json).
+      v3Status: normalizedStatus,
       paymentStatus: stringOrNull(raw.payment_status),
       description: stringOrNull(raw.description),
       notes: stringOrNull(raw.notes),
@@ -996,7 +1041,8 @@ function importRecurringProfile(ctx: ImportContext, raw: JsonRecord) {
       nextDate: stringOrNull(raw.next_issue_date ?? raw.next_generation_date),
       frequency: stringOrNull(raw.frequency),
       occurrences: numberOrNull(raw.occurrences_to_date),
-      totalOccurrences: numberOrNull(raw.number_of_invoices),
+      // FreshBooks calls it numberRecurring (0 = no end, like Freshbos); older payloads number_of_invoices.
+      totalOccurrences: numberOrNull(raw.numberRecurring ?? raw.number_of_invoices),
       sendEmail: booleanToInteger(raw.send_email),
       includePdf: booleanToInteger(raw.include_pdf ?? true),
       autoBill: booleanToInteger(raw.auto_bill),
@@ -1281,17 +1327,17 @@ function importPayment(ctx: ImportContext, raw: JsonRecord) {
     )
     .run({
       sourceId: paymentSourceId,
-      invoiceSourceId: stringOrNull(raw.invoiceid),
-      clientSourceId: stringOrNull(raw.clientid ?? raw.customerid),
+      invoiceSourceId: refOrNull(raw.invoiceid),
+      clientSourceId: refOrNull(raw.clientid ?? raw.customerid),
       type: stringOrNull(raw.type),
       gateway: stringOrNull(raw.gateway),
       note: stringOrNull(raw.note),
-      creditNoteSourceId: stringOrNull(raw.creditid),
+      creditNoteSourceId: refOrNull(raw.creditid),
       fromCredit: booleanToInteger(raw.from_credit),
-      orderId: stringOrNull(raw.orderid),
+      orderId: refOrNull(raw.orderid),
       transactionId: stringOrNull(raw.transactionid),
-      bulkPaymentId: stringOrNull(raw.bulk_paymentid),
-      overpaymentId: stringOrNull(raw.overpaymentid),
+      bulkPaymentId: refOrNull(raw.bulk_paymentid),
+      overpaymentId: refOrNull(raw.overpaymentid),
       sendClientNotification: booleanToInteger(raw.send_client_notification),
       orderJson: JSON.stringify(raw.order ?? null),
       currencyCode: amount.code,
@@ -1303,8 +1349,8 @@ function importPayment(ctx: ImportContext, raw: JsonRecord) {
     });
 
   // A payment that overpaid its invoice names the Overpayment credit FreshBooks made from it.
-  const overpaymentId = stringOrNull(raw.overpaymentid);
-  const paidInvoice = stringOrNull(raw.invoiceid);
+  const overpaymentId = refOrNull(raw.overpaymentid);
+  const paidInvoice = refOrNull(raw.invoiceid);
   if (overpaymentId && paidInvoice) linkOverpaymentCredit(ctx, overpaymentId, paidInvoice);
 
   if (isRecord(raw.order) || raw.gateway) {
@@ -1486,7 +1532,7 @@ function importProject(ctx: ImportContext, raw: JsonRecord) {
     .run({
       sourceId: projectSourceId,
       businessSourceId: stringOrNull(raw.business_id) ?? ctx.identity.businessSourceId,
-      clientSourceId: stringOrNull(raw.client_id ?? raw.clientid),
+      clientSourceId: refOrNull(raw.client_id ?? raw.clientid),
       title: stringOrNull(raw.title),
       description: stringOrNull(raw.description),
       projectType: stringOrNull(raw.project_type),
@@ -1641,11 +1687,11 @@ function importTimeEntry(ctx: ImportContext, raw: JsonRecord) {
       sourceId: sourceId(raw),
       businessSourceId: stringOrNull(raw.business_id) ?? ctx.identity.businessSourceId,
       identitySourceId: stringOrNull(raw.identity_id),
-      clientSourceId: stringOrNull(raw.client_id),
-      projectSourceId: stringOrNull(raw.project_id),
-      serviceSourceId: stringOrNull(raw.service_id),
-      taskSourceId: stringOrNull(raw.task_id),
-      invoiceSourceId: stringOrNull(raw.invoice_id),
+      clientSourceId: refOrNull(raw.client_id),
+      projectSourceId: refOrNull(raw.project_id),
+      serviceSourceId: refOrNull(raw.service_id),
+      taskSourceId: refOrNull(raw.task_id),
+      invoiceSourceId: refOrNull(raw.invoice_id),
       startedAt: stringOrNull(raw.started_at),
       localStartedAt: stringOrNull(raw.local_started_at),
       createdAt: stringOrNull(raw.created_at),
@@ -1654,7 +1700,12 @@ function importTimeEntry(ctx: ImportContext, raw: JsonRecord) {
       billable: booleanToInteger(raw.billable),
       billed: booleanToInteger(raw.billed),
       isLogged: booleanToInteger(raw.is_logged),
-      activeTimer: booleanToInteger(raw.active_timer ?? raw.active),
+      // FreshBooks' `active` means "not deleted"; a running timer is `timer.is_running` (or an
+      // entry that isn't logged yet).
+      activeTimer:
+        booleanToInteger(raw.active_timer) ??
+        (isRecord(raw.timer) ? booleanToInteger(raw.timer.is_running) : null) ??
+        (raw.is_logged === false ? 1 : 0),
       pendingClient: stringOrNull(raw.pending_client),
       pendingProject: stringOrNull(raw.pending_project),
       pendingTask: stringOrNull(raw.pending_task),

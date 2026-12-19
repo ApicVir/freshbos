@@ -328,12 +328,15 @@ export class FreshBooksClient {
 
 /** Turns a raw list response into records and pagination. */
 export function parsePage(
-  endpoint: Pick<EndpointDefinition, "collectionKey">,
+  endpoint: Pick<EndpointDefinition, "collectionKey" | "collectionKeyAliases">,
   raw: unknown,
   requestedPage = 1,
 ): FreshBooksPage {
   const result = unwrapResult(raw);
-  const collection = endpoint.collectionKey ? getNested(result, endpoint.collectionKey) : undefined;
+  const keys = endpoint.collectionKey
+    ? [endpoint.collectionKey, ...(endpoint.collectionKeyAliases ?? [])]
+    : [];
+  const collection = keys.map((key) => getNested(result, key)).find((v) => v !== undefined);
   const data = Array.isArray(collection)
     ? collection
     : endpoint.collectionKey
