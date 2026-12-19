@@ -27,6 +27,17 @@ Changing the provider turns it off again, so a new provider never receives expen
 
 Each expense is sent to the model at most once.
 
+### Bank transactions in the Create expense dialog
+
+A bank charge that wasn't booked as an expense (held for review, like a transfer or a card payment,
+or a charge inside the lock date) has no expense for the background job to look at. When you open
+**Create expense** on it in Banking or Reconcile, Freshbos asks the model about the transaction
+itself, unless your own rules already know the merchant. The dialog shows the AI's category and
+why: the model, how sure it is, and the next most likely category (decision models give
+probabilities, not explanations). When your rules suggested nothing and the AI is at least as sure
+as your threshold, the category is filled in; otherwise click **Use it**. The answer is cached on
+the transaction, so reopening the dialog doesn't ask again.
+
 ## Providers
 
 Every provider goes through one interface, [TanStack AI's `decide()`](https://tanstack.com/ai/latest/docs/evaluate/evaluate), so switching is a dropdown in Settings.
@@ -66,7 +77,8 @@ The other providers work locally with their API keys.
 - `POST /api/expenses/ai/test` `{ sampleSize? }`: the accuracy test.
 - `GET /api/expenses/ai/suggestions?status=review|applied|accepted|rejected|none|failed`
 - `POST /api/expenses/ai/suggestions/:expenseSourceId` `{ action: "accept" | "reject", categorySourceId? }`
+- `GET /api/banking/transactions/:transactionId/ai-category`: the AI's category for an unmatched bank charge, with `confident`, `probability`, `model` and `reason` (Banking access, cached on the transaction).
 
 These work on every expense in the business, so they're limited to roles that can see all expenses (not employees).
 
-Code: `src/server/ai/decider.ts` (the provider interface), `src/server/ai/categorize.ts` (the categorizer and background job).
+Code: `src/server/ai/decider.ts` (the provider interface), `src/server/ai/categorize.ts` (the categorizer and background job), `src/server/ai/bank-category.ts` (bank transactions).

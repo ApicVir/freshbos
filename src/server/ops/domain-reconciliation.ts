@@ -21,6 +21,7 @@ import {
   updateReconciliation,
 } from "../services/reconciliation-service";
 import { recordTransfer, suggestTransfers, unmatchWithTransferPair } from "../banking/transfers";
+import { aiCategoryForBankTransaction } from "../ai/bank-category";
 import { actorOf, asClientError, PathId } from "./domain-shared";
 import { defineOp } from "./types";
 
@@ -228,6 +229,15 @@ export const expenseSuggestion = defineOp({
   input: TransactionIdInput,
   run: async (ctx, { transactionId }) => ({
     data: await asClientError(() => suggestExpenseForTransaction(ctx.db, transactionId)),
+  }),
+});
+
+/** The AI's category for an unmatched charge (Create expense dialog), cached on the transaction. */
+export const aiCategory = defineOp({
+  access: "session",
+  input: TransactionIdInput,
+  run: async (ctx, { transactionId }) => ({
+    data: await asClientError(() => aiCategoryForBankTransaction(ctx.db, transactionId)),
   }),
 });
 
