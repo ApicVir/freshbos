@@ -446,7 +446,9 @@ export function configurePdfFontAssets(
   setPdfFontSource(
     assets
       ? async (path) => {
-          const res = await assets.fetch(`https://assets.invalid${path}`);
+          // The host is ignored by the assets binding; localhost keeps Vite's dev server (which
+          // refuses unknown hosts) serving public/ under `pnpm run dev`.
+          const res = await assets.fetch(`http://localhost${path}`);
           if (!res.ok) return null;
           return new Uint8Array(await res.arrayBuffer());
         }
