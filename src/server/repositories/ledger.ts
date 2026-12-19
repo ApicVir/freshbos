@@ -150,6 +150,20 @@ const num = (v: unknown): number => {
 const mills = (v: number): number => toMinor(v, 3);
 const fromMills = (m: number): number => fromMinor(m, 3);
 const sub = (a: number, b: number): number => fromMills(mills(a) - mills(b));
+
+/**
+ * A ledger line's debit and credit as a report shows them: a negative amount goes on the other side
+ * (a credit of -3.09 is a debit of 3.09), so no line looks empty and the columns add up to the
+ * totals. The line's effect on the balance is the same.
+ */
+export function shownSides(debit: number, credit: number): { debit: number; credit: number } {
+  const d = mills(debit);
+  const c = mills(credit);
+  return {
+    debit: fromMills(Math.max(d, 0) + Math.max(-c, 0)),
+    credit: fromMills(Math.max(c, 0) + Math.max(-d, 0)),
+  };
+}
 /** Minor units of a currency (cents, or fils for KWD) as an amount, and back. */
 const major = (minor: number, currency: string): number => fromMinor(minor, moneyScale(currency));
 const minorIn = (v: number, currency: string): number => toMinor(v, moneyScale(currency));
@@ -324,8 +338,10 @@ function scopedLedger(scope: LedgerScope | undefined) {
       if (scope.keep && !scope.keep(line)) return;
       if (scope.statsFrom !== undefined && date >= scope.statsFrom) {
         stats.count += 1;
-        stats.debitMinor += mills(line.debitAmount);
-        stats.creditMinor += mills(line.creditAmount);
+        // As the report shows them (shownSides), so the shown lines add up to these totals.
+        const shown = shownSides(line.debitAmount, line.creditAmount);
+        stats.debitMinor += mills(shown.debit);
+        stats.creditMinor += mills(shown.credit);
       }
       // Views that only total (fold) don't need a bill's lines whole.
       if (line.detailType === "bill" && !foldAll) {

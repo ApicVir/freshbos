@@ -43,7 +43,7 @@ import {
   localDateTimeISO,
   toMinor as amountToMinor,
 } from "../../shared/business";
-import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
+import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines, shownSides } from "./ledger";
 import {
   createAccountMapper,
   loadCategoriesAt,
@@ -2798,8 +2798,9 @@ function buildReport(
         let subCredit = 0;
 
         for (const e of g.entries) {
-          subDebit = addMoney(subDebit, e.debitAmount);
-          subCredit = addMoney(subCredit, e.creditAmount);
+          const shown = shownSides(e.debitAmount, e.creditAmount);
+          subDebit = addMoney(subDebit, shown.debit);
+          subCredit = addMoney(subCredit, shown.credit);
           running = addMoney(running, net(e.debitAmount, e.creditAmount));
           if (summaryOnly) continue;
 
@@ -2813,8 +2814,8 @@ function buildReport(
             label: e.userEnteredDate,
             cells: [
               descParts.join(" "),
-              e.debitAmount > 0 ? e.debitAmount : "",
-              e.creditAmount > 0 ? e.creditAmount : "",
+              shown.debit > 0 ? shown.debit : "",
+              shown.credit > 0 ? shown.credit : "",
               running,
             ],
             kind: "line",
@@ -3063,9 +3064,10 @@ function buildReport(
       for (const d of details) {
         if (!capped && d.entryId !== lastEntry && shownLines >= REPORT_LIMITS.maxLines)
           capped = true;
+        const shown = shownSides(d.debitAmount, d.creditAmount);
         if (capped) {
-          totalDebitMinor += mills(d.debitAmount);
-          totalCreditMinor += mills(d.creditAmount);
+          totalDebitMinor += mills(shown.debit);
+          totalCreditMinor += mills(shown.credit);
           continue;
         }
         shownLines += 1;
@@ -3080,8 +3082,8 @@ function buildReport(
             });
           }
         }
-        totalDebitMinor += mills(d.debitAmount);
-        totalCreditMinor += mills(d.creditAmount);
+        totalDebitMinor += mills(shown.debit);
+        totalCreditMinor += mills(shown.credit);
         rows.push({
           label: d.userEnteredDate,
           cells: [
@@ -3090,8 +3092,8 @@ function buildReport(
               ? `${d.accountName}: ${d.subAccountName}`
               : d.accountName,
             d.description || d.detailType,
-            d.debitAmount > 0 ? d.debitAmount : "",
-            d.creditAmount > 0 ? d.creditAmount : "",
+            shown.debit > 0 ? shown.debit : "",
+            shown.credit > 0 ? shown.credit : "",
           ],
           kind: "line",
           indent: manualHeaders.has(d.entryId),
