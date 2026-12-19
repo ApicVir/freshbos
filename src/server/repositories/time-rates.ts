@@ -308,3 +308,58 @@ export function flatProjectsWithoutTime(db: DatabaseClient): ProjectRow[] {
 }
 
 export { timeEntryValue };
+
+/** One service's time on a project, valued (FreshBooks: a project's Services tab, hours and amount). */
+export type ServiceAmount = {
+  /** Unbilled billable time valued with the same rate rule as generate_invoice. */
+  unbilledAmount: number;
+  /** Unbilled billable time with no rate (project, service, team member or default). */
+  unratedSeconds: number;
+  /** What the service's billed time was invoiced for. */
+  billedAmount: number;
+};
+
+/**
+ * Each service's amounts on one project, keyed by service id ("" = no service). A flat-rate
+ * project's time has no hourly value, so it isn't valued here (the flat price bills the project).
+ */
+export function projectServiceAmounts(
+  db: DatabaseClient,
+  projectSourceId: string,
+): Record<string, ServiceAmount> {
+  const out: Record<string, ServiceAmount> = {};
+  const entry = (key: string) =>
+    (out[key] ??= { unbilledAmount: 0, unratedSeconds: 0, billedAmount: 0 });
+  const isFlat = timeRateResolver(db).rateFor({ projectSourceId }).source === "flat";
+  if (!isFlat) {
+    const { byProject } = valueUnbilledTime(
+      db,
+      (te) => te.projectSourceId === projectSourceId,
+      (te) => te.serviceSourceId ?? "",
+    );
+    for (const [key, v] of byProject) {
+      const e = entry(key);
+      e.unbilledAmount = v.amount;
+      e.unratedSeconds = v.unratedSeconds;
+    }
+  }
+  const invoiced = invoicedValueByEntry(db);
+  const billedCents = new Map<string, number>();
+  for (const te of db
+    .select({
+      sourceId: timeEntries.sourceId,
+      serviceSourceId: timeEntries.serviceSourceId,
+      billed: timeEntries.billed,
+    })
+    .from(timeEntries)
+    .where(sql`${timeEntries.projectSourceId} = ${projectSourceId}`)
+    .all()) {
+    if (!te.billed) continue;
+    const value = invoiced.get(te.sourceId);
+    if (value === undefined) continue;
+    const key = te.serviceSourceId ?? "";
+    billedCents.set(key, (billedCents.get(key) ?? 0) + Math.round(value * 100));
+  }
+  for (const [key, cents] of billedCents) entry(key).billedAmount = cents / 100;
+  return out;
+}

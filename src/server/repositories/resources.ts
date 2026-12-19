@@ -161,6 +161,7 @@ import {
   flatProjectBalance,
   flatProjectsWithoutTime,
   inTimeInvoiceRange,
+  projectServiceAmounts,
   timeInvoiceRange,
   timeRateResolver,
   valueUnbilledTime,
@@ -3066,6 +3067,8 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         unbilledAmount: unbilled?.amount ?? 0,
         ...(projectTimeTotals(db, sourceId).get(sourceId) ?? NO_PROJECT_TIME),
         services: projServices,
+        // Services & Rates: each service's unbilled and billed amounts (#609).
+        serviceAmounts: projectServiceAmounts(db, sourceId),
       };
     }
     case "services": {
