@@ -26,6 +26,7 @@
  * like FreshBooks): credit the client has (credit notes, overpayments) is applied to each new invoice
  * before it is charged or sent, so the client is only billed for what's left.
  */
+import { paymentTermsDaysFor } from "../repositories/payment-terms";
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { and, eq, sql } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
@@ -431,10 +432,13 @@ export async function applyClientCredits(
   return appliedMinor / 1000;
 }
 
-function dueOffsetDays(profile: Profile): number {
+/** The template's own due offset, else its client's payment terms or the business's (#735). */
+function dueOffsetDays(db: DatabaseClient, profile: Profile): number {
   const raw = isRecord(profile.rawJson) ? profile.rawJson : {};
   const n = Number(raw.due_offset_days ?? raw.dueOffsetDays);
-  return Number.isFinite(n) && n >= 0 && n <= 365 ? Math.round(n) : 30;
+  return Number.isFinite(n) && n >= 0 && n <= 365
+    ? Math.round(n)
+    : paymentTermsDaysFor(db, profile.clientSourceId);
 }
 
 function templateLines(profile: Profile, issueDate: string, locale: string) {
@@ -658,7 +662,7 @@ function createIssuedInvoice(
     clientSourceId: profile.clientSourceId,
     currencyCode: profile.currencyCode,
     createDate: issueDate,
-    dueDate: addDays(issueDate, dueOffsetDays(profile)),
+    dueDate: addDays(issueDate, dueOffsetDays(deps.db, profile)),
     status: "draft",
     lines: [...templateLines(profile, issueDate, locale), ...unbilled],
     ...discountCopied(profile),

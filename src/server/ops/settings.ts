@@ -2,6 +2,7 @@
  * Business settings: GET /api/settings, GET/PUT /api/settings/:section.
  * Secrets never leave the server: they come back as "" plus a `<field>Set` flag (redactSettings).
  */
+import { normalizePaymentTermsDays } from "../../shared/invoice-terms";
 import { syncPeriodCloses } from "../repositories/period-closes";
 import { diffValues } from "../../shared/audit-changes";
 import { normalizeClientAccess, restrictsClients } from "../../shared/client-access";
@@ -262,6 +263,16 @@ export const updateSection = defineOp({
         const lock = String(body.financialLockDate ?? "").trim();
         if (lock && !isCalendarDate(lock))
           throw new OpError(400, "Lock date must be a date (YYYY-MM-DD), or empty to unlock");
+      }
+      // Settings → Invoices → Payment terms (#735): whole days, 0 (due on receipt) to 365.
+      if (section === "invoices" && body.paymentTermsDays !== undefined) {
+        const days = normalizePaymentTermsDays(body.paymentTermsDays);
+        if (days === null)
+          throw new OpError(
+            400,
+            "Payment terms must be a whole number of days from 0 (due on receipt) to 365",
+          );
+        body = { ...body, paymentTermsDays: days };
       }
       if (
         section === "time-tracking" &&
