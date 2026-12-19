@@ -569,10 +569,15 @@ describe("Import from FreshBooks (in-app)", () => {
 
     const job = (await app.request("GET", "/api/import/freshbooks")).json.job as ImportJobView;
     expect(job.status).toBe("completed");
+    // Categories the expenses brought in earlier in this run count as imported, not as "already
+    // imported and left unchanged" (R5).
     expect(job.progress.resources.find((r) => r.id === "expenseCategories")).toMatchObject({
       fetched: 2,
+      imported: 2,
+      skipped: 0,
       conflicts: 0,
     });
+    expect(job.totals.skipped).toBe(0);
     expect(job.errors.filter((e) => e.message.includes("records created in Freshbos"))).toEqual([]);
     expect(count(app, "source_records", "endpoint_id = 'expenseCategories'")).toBe(2);
   });
