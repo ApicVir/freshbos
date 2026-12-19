@@ -540,15 +540,50 @@ export class DirectoryService {
     };
   }
 
+  /** The email someone signs in with, or null when they have no login. */
+  loginEmailOf(userId: string): string | null {
+    const row = this.sqlite.prepare("SELECT email FROM auth_user WHERE id = ?").get(userId) as
+      | { email: string }
+      | undefined;
+    return row ? row.email : null;
+  }
+
+  /**
+   * Whether this person already has a login of their own: a password, or another business. Such
+   * a login is never given a set-password (invite) link by a business, and its sign-in email is
+   * theirs to change.
+   */
+  hasEstablishedLogin(businessId: string, userId: string): boolean {
+    if (this.loginEmailOf(userId) === null) return false;
+    return hasCredential(this.sqlite, userId) || this.hasOtherMembership(businessId, userId);
+  }
+
+  private hasOtherMembership(businessId: string, userId: string): boolean {
+    return Boolean(
+      this.sqlite
+        .prepare(
+          "SELECT 1 AS x FROM business_memberships WHERE user_id = ? AND business_id != ? AND status IN ('active', 'invited')",
+        )
+        .get(userId, businessId),
+    );
+  }
+
   /** Creates or updates the person and makes them a member of the business. Returns their email. */
   ensureMember(businessId: string, userId: string, profile: IdentityProfile): string {
     // A profile saved in My Account (#729) wins over any one business's copy of it.
+    // So does an established login (a password, or another business): a business's copy of the
+    // person never rewrites their sign-in. Only My Account (updateProfile) does.
+    const existing = this.loginEmailOf(userId);
+    const established =
+      existing !== null &&
+      (hasCredential(this.sqlite, userId) || this.hasOtherMembership(businessId, userId));
     const own = this.sqlite
-      .prepare(
-        "SELECT u.email FROM user_profiles p JOIN auth_user u ON u.id = p.user_id WHERE p.user_id = ?",
-      )
-      .get(userId) as { email: string } | undefined;
-    const email = own ? own.email : upsertAuthUser(this.sqlite, userId, profile);
+      .prepare("SELECT 1 AS x FROM user_profiles WHERE user_id = ?")
+      .get(userId);
+    const email =
+      existing !== null && (own || established)
+        ? existing
+        : upsertAuthUser(this.sqlite, userId, profile);
     this.addMembers(businessId, [userId]);
     return email;
   }
@@ -979,6 +1014,8 @@ export const DIRECTORY_METHODS = [
   "ensureMember",
   "removeMember",
   "findUserByEmail",
+  "loginEmailOf",
+  "hasEstablishedLogin",
   "listBusinessesOf",
   "inviteMember",
   "acceptInvitation",

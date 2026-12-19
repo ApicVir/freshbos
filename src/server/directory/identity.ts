@@ -359,6 +359,10 @@ export function createIdentity(deps: Deps) {
       return dir.touchMembership(await businessId(), userId, roleLabel);
     },
     whoIs: (meta: CredentialMeta) => dir.whoIs(meta),
+    loginEmailOf: (userId: string) => dir.loginEmailOf(userId),
+    async hasEstablishedLogin(userId: string) {
+      return dir.hasEstablishedLogin(await businessId(), userId);
+    },
     profileOf: (userId: string) => dir.profileOf(userId),
     updateProfile: (userId: string, profile: Parameters<DirectoryClient["updateProfile"]>[1]) =>
       dir.updateProfile(userId, profile),

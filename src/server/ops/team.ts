@@ -205,6 +205,11 @@ async function sendInvite(
   member: TeamMemberRecord,
   personalMessage = "",
 ) {
+  // Someone who already has a login of their own (a password, or another business) is never sent a
+  // set-password link by a business: only the invitation in their switcher, which they accept
+  // signed in as themselves.
+  if (await ctx.services.identity.hasEstablishedLogin(member.userSourceId))
+    return sendJoinNotice(ctx, inviter, member, personalMessage);
   const { token } = await ctx.services.identity.createUserToken(member.userSourceId, "invite");
   const base = emailLinkBase(ctx.env, ctx.request, true)!;
   const inviteUrl = `${base}/login?reset=${encodeURIComponent(token)}&invite=1`;
@@ -230,7 +235,8 @@ async function sendInvite(
   } else {
     emailError = new EmailNotConfiguredError(ctx.db).message;
   }
-  return { inviteUrl, emailSent, emailError };
+  // The link is shown to the inviter only when it couldn't be emailed.
+  return { ...(emailSent ? {} : { inviteUrl }), emailSent, emailError };
 }
 
 /**
@@ -267,7 +273,12 @@ async function sendJoinNotice(
   } else {
     emailError = new EmailNotConfiguredError(ctx.db).message;
   }
-  return { inviteUrl: signInUrl, emailSent, emailError, existingAccount: true };
+  return {
+    ...(emailSent ? {} : { inviteUrl: signInUrl }),
+    emailSent,
+    emailError,
+    existingAccount: true,
+  };
 }
 
 /** The inviter's own note for the invite email (FreshBooks: "Add a personal message"). */
@@ -434,11 +445,15 @@ export const sendPasswordReset = defineOp({
     }
     if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
     const base = emailLinkBase(ctx.env, ctx.request, true)!;
+    const loginEmail = await ctx.services.identity.loginEmailOf(member.userSourceId);
+    if (loginEmail?.endsWith("@users.invalid"))
+      throw new OpError(400, "This person has no sign-in email of their own to send a reset to.");
     const { token } = await ctx.services.identity.createUserToken(member.userSourceId, "reset");
     await sendEmail(ctx.db, {
       entityType: "auth_password_reset",
       entitySourceId: member.userSourceId,
-      toEmail: member.email,
+      // Always to the address the person signs in with, never one a business set for them.
+      toEmail: loginEmail ?? member.email,
       subject: `Reset your ${APP_NAME} password`,
       body: `Hi ${member.firstName || "there"},\n\n${auth.member.fullName} sent you a link to set a new ${APP_NAME} password:\n\n${base}/login?reset=${encodeURIComponent(token)}\n\nThe link works once and expires in 30 minutes.\n\n${APP_NAME}`,
       attachPdf: false,
@@ -461,6 +476,17 @@ export const update = defineOp({
     const member = findMember(ctx, sourceId);
     const denied = authorizeTeamMemberChange(ctx.db, auth.member, member, body);
     if (denied) throw new OpError(403, denied);
+    // A login's sign-in email is the person's own: they change it in My Account (#729).
+    const newEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : null;
+    if (
+      newEmail !== null &&
+      newEmail !== member.email.toLowerCase() &&
+      (await ctx.services.identity.hasEstablishedLogin(member.userSourceId))
+    )
+      throw new OpError(
+        400,
+        "This person signs in with their own email. They can change it in My Account.",
+      );
     const updated = asBadRequest(() =>
       updateTeamMemberRecord(ctx.db, member.userSourceId, body, { ceiling: ceilingFor(auth) }),
     );
