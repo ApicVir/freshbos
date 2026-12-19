@@ -30,7 +30,7 @@ import {
   revokeUserSessions,
 } from "../services/auth-store";
 import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../services/email-service";
-import { stopRecurringExpensesOf } from "../recurring/recurring-expenses";
+import { pauseRecurringExpensesOf, stopRecurringExpensesOf } from "../recurring/recurring-expenses";
 import { getBusinessProfile } from "../settings-store";
 import { emailLinkBase, INACTIVE_STATUSES } from "./session";
 import { defineOp, OpError } from "./types";
@@ -268,10 +268,18 @@ export const update = defineOp({
       revokeUserSessions(ctx.sqlite, updated.userSourceId);
       revokeUserApiTokens(ctx.sqlite, updated.userSourceId);
     }
-    // Archived (or deleted) means gone from the team: their recurring expenses stop, like FreshBooks.
-    // A suspension is temporary, so those keep their schedule.
-    if (updated.status === "Archived" || updated.status === "Deleted")
-      stopMemberRecurringExpenses(ctx, updated);
+    // Deleted means gone from the team: their recurring expenses are deleted, like FreshBooks.
+    // Archiving can be undone, so it only pauses them (#315). A suspension keeps their schedule.
+    if (updated.status === "Deleted") stopMemberRecurringExpenses(ctx, updated);
+    else if (updated.status === "Archived" && member.status !== "Archived") {
+      const paused = pauseRecurringExpensesOf(ctx, [updated.userSourceId]);
+      if (paused.length) {
+        ctx.services.recordEvent("recurring_expenses.member_archived", "team-api", {
+          memberSourceId: updated.sourceId,
+          recurringExpenses: paused,
+        });
+      }
+    }
     ctx.services.recordEvent("team_members.update", "team-api", {
       userSourceId: auth.userSourceId,
       memberSourceId: updated.sourceId,
@@ -333,8 +341,8 @@ export const updatePermissions = defineOp({
 });
 
 /**
- * A member removed from the team (deleted or archived): their recurring expenses are deleted, as
- * FreshBooks does. The expenses those already created stay.
+ * A member deleted from the team: their recurring expenses are deleted, as FreshBooks does. The
+ * expenses those already created stay.
  */
 function stopMemberRecurringExpenses(ctx: OpContext, member: TeamMemberRecord): void {
   const removed = stopRecurringExpensesOf(ctx, [member.userSourceId]);

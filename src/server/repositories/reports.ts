@@ -1398,8 +1398,14 @@ export function runReport(
           cat?.parentSourceId && catById.has(cat.parentSourceId)
             ? catById.get(cat.parentSourceId)!
             : cat;
-        const parentId = parentCat?.sourceId ?? "uncategorized";
-        const parentName = parentCat?.category ?? "Uncategorized Expenses";
+        // An expense with no category and one in a category named "Uncategorized Expenses" (FreshBooks
+        // has one, so imports bring it in) share one row, like the Expense Report (#315).
+        const uncategorized =
+          !parentCat || /^uncategori[sz]ed expenses?$/i.test(parentCat.category?.trim() ?? "");
+        const parentId = uncategorized ? "uncategorized" : parentCat.sourceId;
+        const parentName = uncategorized
+          ? "Uncategorized Expenses"
+          : (parentCat.category ?? "Uncategorized Expenses");
 
         let group = parentGroups.get(parentId);
         if (!group) {

@@ -61,7 +61,7 @@ import {
   users,
 } from "../../db/schema";
 import { sendEmail } from "../services/email-service";
-import { getBusinessProfile, readSettings } from "../settings-store";
+import { expenseAmountsIncludeTax, getBusinessProfile, readSettings } from "../settings-store";
 import { normalizeDocumentLanguage } from "../../shared/document-i18n";
 import {
   applyClientRemindersToOpenInvoices,
@@ -3884,22 +3884,6 @@ export function inTransaction<T>(db: DatabaseClient, fn: () => T): T {
   } finally {
     transactionDepth.set(db, depth);
   }
-}
-
-/**
- * Business-wide default for expense tax entry (Settings → Finance `expenseAmountsIncludeTax`, stored
- * under raw_json.settings.finance). Older installs kept it at the top level of raw_json. Default: true.
- */
-function expenseAmountsIncludeTax(db: DatabaseClient): boolean {
-  const finance = readSettings(db).finance;
-  const fromSettings = isRecord(finance) ? finance.expenseAmountsIncludeTax : undefined;
-  if (fromSettings !== undefined) return fromSettings !== false;
-  const raw = db
-    .select({ rawJson: businessSettings.rawJson })
-    .from(businessSettings)
-    .limit(1)
-    .get()?.rawJson;
-  return !(isRecord(raw) && raw.expenseAmountsIncludeTax === false);
 }
 
 /** What a bill's payments recorded here add up to (deleted payments left out). */

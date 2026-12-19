@@ -1945,7 +1945,12 @@ export function TeamMembersPage() {
       return;
     }
     await refreshTeamQueries();
-    toast(nextVis === 0 ? `Restored ${member.fullName}` : `Archived ${member.fullName}`, "success");
+    toast(
+      nextVis === 0
+        ? `Restored ${member.fullName}`
+        : `Archived ${member.fullName}. Their recurring expenses are paused.`,
+      "success",
+    );
   };
 
   const handleDeleteMember = async (member: TeamMemberRow) => {
@@ -1955,7 +1960,7 @@ export function TeamMembersPage() {
     }
     if (
       !window.confirm(
-        `Remove ${member.fullName} from this business? They will no longer be able to sign in.`,
+        `Remove ${member.fullName} from this business? They will no longer be able to sign in, and the recurring expenses they set up are deleted (the expenses already created stay). Archive them instead to keep those, paused.`,
       )
     )
       return;

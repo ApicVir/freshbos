@@ -2280,13 +2280,13 @@ export type ExpenseValues = {
   receiptMediaType: string;
 };
 
-const emptyExpense = (today: string): ExpenseValues => ({
+const emptyExpense = (today: string, amountIncludesTax = false): ExpenseValues => ({
   vendor: "",
   categorySourceId: "",
   date: today,
   description: "",
   amount: "",
-  amountIncludesTax: false,
+  amountIncludesTax,
   currencyCode: defaultCurrency(),
   taxes: [],
   billable: false,
@@ -3092,10 +3092,12 @@ function RecurringSettingsBox({
 export function newExpenseValues(
   today: string,
   clientId: string | null | undefined,
+  amountIncludesTax = true,
 ): ExpenseValues {
-  return clientId
-    ? { ...emptyExpense(today), billable: true, clientSourceId: clientId }
-    : emptyExpense(today);
+  // FreshBooks asks for the receipt's Grand Total; the business setting expenseAmountsIncludeTax
+  // (the API's default too) can switch new expenses to pre-tax entry. The quick panel agrees (#315).
+  const base = emptyExpense(today, amountIncludesTax);
+  return clientId ? { ...base, billable: true, clientSourceId: clientId } : base;
 }
 
 export function ExpenseFormPage() {
@@ -3110,9 +3112,10 @@ export function ExpenseFormPage() {
   const [schedule, setSchedule] = useState<ScheduleValues>(() => emptySchedule(today));
   // "New Expense" from a client's page opens this form with ?clientId=.
   const clientId = useNewDocumentClientId();
+  const { expenseAmountsIncludeTax } = useBusinessProfile();
   return (
     <ExpenseForm
-      initial={newExpenseValues(today, clientId)}
+      initial={newExpenseValues(today, clientId, expenseAmountsIncludeTax)}
       title={recurring ? "New Recurring Expense" : "New Expense"}
       saving={create.isPending || createRecurring.isPending}
       recurring={recurring}
