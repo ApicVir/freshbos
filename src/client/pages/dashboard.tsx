@@ -12,9 +12,9 @@ import {
   RefreshCw,
   TrendingUp,
 } from "lucide-react";
-import { apiGet, useExpenses, useResourceList } from "../lib/api";
+import { apiGet, useDashboardWidgets, useResourceList } from "../lib/api";
 import { useCanRead } from "../lib/can";
-import type { ExpenseRow, GenericRow, InvoiceRow, PaymentRow } from "../lib/api";
+import type { DashboardWidgets } from "../lib/api";
 import { Dropdown, Loading } from "../components/ui";
 import {
   defaultCurrency,
@@ -119,48 +119,31 @@ export function DashboardPage() {
   const spendingPeriod = spendingPeriodSel || currentYear;
   const unbilledPeriod = unbilledPeriodSel || currentYear;
 
-  // Archived invoices too: an archived unpaid invoice is still owed (src/shared/receivables.ts).
-  const invoices = useResourceList<InvoiceRow>("invoices", undefined, {
-    list: { includeArchived: true },
+  // Currencies, years, Outstanding Invoices and Spending come worked out from the server
+  // (src/server/ops/domain-dashboard-widgets.ts): never every invoice and expense of large books.
+  const widgets = useDashboardWidgets({
+    outstandingCurrency: outstandingCurrencySel,
+    spendingCurrency: spendingCurrencySel,
+    spendingPeriod: spendingPeriodSel,
   });
-  const payments = useResourceList<PaymentRow>("payments");
-  const expenses = useExpenses();
-  const expenseCategories = useResourceList<GenericRow>("expenseCategories");
-  const timeEntries = useResourceList<GenericRow>("timeEntries");
   const bankConnections = useResourceList<BankConnectionRow>("bankConnections");
   // Members without the Banking module (managers) can't open Bank Connections: no card for them.
   const canSeeBanking = useCanRead()("/api/resources/bankConnections");
-  const clients = useResourceList<GenericRow>("clients");
 
   // Fresh install: no clients, invoices or expenses yet → show the getting-started card.
-  const dataLoaded = !clients.isLoading && !invoices.isLoading && !expenses.isLoading;
-  const isEmptyBusiness =
-    dataLoaded &&
-    (clients.data ?? []).length === 0 &&
-    (invoices.data ?? []).length === 0 &&
-    (expenses.data ?? []).length === 0;
-
+  const isEmptyBusiness = widgets.data?.empty === true;
   const currencyOptions = useMemo(
-    () =>
-      currenciesInUse(
-        baseCurrency,
-        (invoices.data ?? []).map((i) => i.currencyCode),
-        (payments.data ?? []).map((p) => p.currencyCode),
-        (expenses.data ?? []).map((e) => e.currencyCode ?? e.currency_code),
-      ),
-    [baseCurrency, invoices.data, payments.data, expenses.data],
+    () => currenciesInUse(baseCurrency, widgets.data?.currencies ?? []),
+    [baseCurrency, widgets.data?.currencies],
   );
   const yearOptions = useMemo(
     () =>
       fiscalYearsInData(
         currentYear,
         fiscalStart,
-        (invoices.data ?? []).map((i) => i.createDate),
-        (payments.data ?? []).map((p) => p.date),
-        (expenses.data ?? []).map((e) => e.date),
-        (timeEntries.data ?? []).map((t) => t.startDate),
+        (widgets.data?.years ?? []).map((y) => `${y}-12-31`),
       ),
-    [currentYear, fiscalStart, invoices.data, payments.data, expenses.data, timeEntries.data],
+    [currentYear, fiscalStart, widgets.data?.years],
   );
 
   const toggleWidget = (id: string) => {
@@ -325,11 +308,14 @@ export function DashboardPage() {
         )}
         {!hiddenWidgets.outstanding && (
           <OutstandingInvoicesCard
-            invoices={invoices.data ?? []}
-            loading={invoices.isLoading}
+            summary={
+              widgets.data?.outstanding.currency === outstandingCurrency
+                ? widgets.data.outstanding
+                : null
+            }
+            loading={widgets.isLoading}
             currency={outstandingCurrency}
             currencyOptions={currencyOptions}
-            today={today}
             onCurrencyChange={(c) => {
               setOutstandingCurrency(c);
             }}
@@ -361,9 +347,13 @@ export function DashboardPage() {
 
         {!hiddenWidgets.spending && (
           <SpendingCard
-            expenses={expenses.data ?? []}
-            categories={expenseCategories.data ?? []}
-            loading={expenses.isLoading}
+            spending={
+              widgets.data?.spending.currency === spendingCurrency &&
+              widgets.data.spending.period === spendingPeriod
+                ? widgets.data.spending
+                : null
+            }
+            loading={widgets.isLoading}
             currency={spendingCurrency}
             currencyOptions={currencyOptions}
             onCurrencyChange={setSpendingCurrency}
@@ -391,24 +381,19 @@ export function DashboardPage() {
    ============================================================================ */
 
 function OutstandingInvoicesCard({
-  invoices,
+  summary,
   loading,
   currency,
   currencyOptions,
-  today,
   onCurrencyChange,
 }: {
-  invoices: InvoiceRow[];
+  summary: DashboardWidgets["outstanding"] | null;
   loading: boolean;
   currency: CurrencyCode;
   currencyOptions: string[];
-  today: string;
   onCurrencyChange: (c: CurrencyCode) => void;
 }) {
-  const stats = useMemo(
-    () => computeOutstandingByCurrency(invoices, currency, today),
-    [invoices, currency, today],
-  );
+  const stats = useMemo(() => outstandingStats(summary), [summary]);
 
   // Scale markers computed from the data (nice round numbers above the total)
   const scaleConfig = useMemo(() => {
@@ -1377,8 +1362,7 @@ function RevenueStreamsCard({ currency, year }: { currency: CurrencyCode; year: 
    ============================================================================ */
 
 function SpendingCard({
-  expenses,
-  categories,
+  spending,
   loading,
   currency,
   currencyOptions,
@@ -1387,8 +1371,7 @@ function SpendingCard({
   yearOptions,
   onPeriodChange,
 }: {
-  expenses: ExpenseRow[];
-  categories: GenericRow[];
+  spending: DashboardWidgets["spending"] | null;
   loading: boolean;
   currency: CurrencyCode;
   currencyOptions: string[];
@@ -1400,60 +1383,22 @@ function SpendingCard({
   const [pickerOpen, setPickerOpen] = useState(false);
   const fiscalStart = useBusinessProfile().fiscalYearStartMonth;
 
-  const categoryNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const c of categories) {
-      const name = c.title || (c.rawJson?.category as string) || c.sourceId;
-      map.set(c.sourceId, name);
-    }
-    return map;
-  }, [categories]);
-
   const breakdown = useMemo(() => {
-    const rows = expenses.filter((e) => {
-      const cur = (e.currency_code || e.currencyCode || defaultCurrency()).toUpperCase();
-      return cur === currency && inPeriod(e.date, period, fiscalStart);
-    });
-
-    const byCat = new Map<string, number>();
-    let totalMinor = 0;
-    for (const e of rows) {
-      const amt = Number(e.amount ?? 0);
-      if (!Number.isFinite(amt) || amt <= 0) continue;
-      const catId = e.category_source_id || e.categorySourceId || "";
-      const named =
-        e.category_name ||
-        categoryNameById.get(catId) ||
-        (e.rawJson?.category_name as string) ||
-        "";
-      // Every kind of uncategorized expense is one slice (#430), as in reports.
-      const catName = isUncategorizedName(named) || !named ? UNCATEGORIZED_LABEL : named;
-      // Accumulate in integer minor units (cents) to avoid float drift.
-      byCat.set(catName, (byCat.get(catName) ?? 0) + toMinor(amt));
-      totalMinor += toMinor(amt);
-    }
-    const total = fromMinor(totalMinor);
-
-    const list = Array.from(byCat.entries())
-      .map(([name, amountMinor], idx) => ({
-        name,
-        amount: fromMinor(amountMinor),
-        pct: totalMinor > 0 ? (amountMinor / totalMinor) * 100 : 0,
-        color: SPENDING_COLORS[idx % SPENDING_COLORS.length],
+    const totalMinor = toMinor(spending?.total ?? 0);
+    const list = (spending?.categories ?? [])
+      .map((c) => ({
+        name: c.name,
+        amount: c.amount,
+        pct: totalMinor > 0 ? (toMinor(c.amount) / totalMinor) * 100 : 0,
+        color: "",
       }))
       .sort((a, b) => b.amount - a.amount);
-
     const topCategories = list.slice(0, 6).map((item, idx) => ({
       ...item,
       color: SPENDING_COLORS[idx % SPENDING_COLORS.length],
     }));
-
-    return {
-      total,
-      categories: topCategories,
-      count: rows.length,
-    };
-  }, [expenses, categoryNameById, currency, period, fiscalStart]);
+    return { total: spending?.total ?? 0, categories: topCategories };
+  }, [spending]);
 
   // SVG Donut segments
   const radius = 58;
@@ -1872,25 +1817,16 @@ function UnbilledTimeCard({
    ============================================================================ */
 
 /** The Outstanding Invoices widget's totals: the shared receivables rule (archived unpaid invoices count). */
-function computeOutstandingByCurrency(
-  invoices: InvoiceRow[],
-  currency: CurrencyCode,
-  today: string,
-) {
-  const summary = summarizeReceivables(invoices, {
-    currency,
-    asOf: today,
-    defaultCurrency: defaultCurrency(),
-  });
+function outstandingStats(summary: DashboardWidgets["outstanding"] | null) {
   return {
-    total: summary.total,
-    overdue: summary.overdue,
-    notYetOverdue: summary.notYetOverdue,
+    total: summary?.total ?? 0,
+    overdue: summary?.overdue ?? 0,
+    notYetOverdue: summary?.notYetOverdue ?? 0,
     buckets: AGING_BUCKET_DEFS.map((b) => ({
       key: b.key,
       label: b.label,
       color: b.color,
-      amount: summary.aging[b.key],
+      amount: summary?.aging[b.key] ?? 0,
     })),
   };
 }
