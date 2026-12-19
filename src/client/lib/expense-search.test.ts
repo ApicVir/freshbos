@@ -15,6 +15,7 @@ describe("validateExpenseListSearch", () => {
         from: "2026-02-01",
         to: "2026-02-28",
         merchant: "Acme",
+        currency: "eur",
       }),
     ).toEqual({
       q: "Vendor",
@@ -27,12 +28,19 @@ describe("validateExpenseListSearch", () => {
       from: "2026-02-01",
       to: "2026-02-28",
       merchant: "Acme",
+      currency: "EUR",
     });
   });
 
   it("drops malformed values", () => {
     expect(
-      validateExpenseListSearch({ billable: "yes", receipt: "x", from: "2026-13", to: 3 }),
+      validateExpenseListSearch({
+        billable: "yes",
+        receipt: "x",
+        from: "2026-13",
+        to: 3,
+        currency: "EURO",
+      }),
     ).toEqual({});
   });
 });

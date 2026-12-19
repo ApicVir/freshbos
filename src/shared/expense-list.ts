@@ -36,6 +36,8 @@ export type ExpenseListFilters = {
   dateFrom?: string;
   dateTo?: string;
   merchant?: string;
+  /** A currency code: only expenses in that currency (the dashboard's Spending is per currency, #636). */
+  currency?: string;
 };
 
 const viewOf = (vis: number) => (vis === 1 ? "deleted" : vis === 2 ? "archived" : "active");
@@ -43,6 +45,7 @@ const viewOf = (vis: number) => (vis === 1 ? "deleted" : vis === 2 ? "archived" 
 export function filterExpenseList(rows: ExpenseListRow[], f: ExpenseListFilters): ExpenseListRow[] {
   const q = f.q?.trim().toLowerCase() ?? "";
   const merchant = f.merchant?.trim().toLowerCase() ?? "";
+  const currency = f.currency?.trim().toUpperCase() ?? "";
   return rows.filter((e) => {
     const view = viewOf(e.visibilityState);
     const wanted = f.view ?? "active";
@@ -60,6 +63,7 @@ export function filterExpenseList(rows: ExpenseListRow[], f: ExpenseListFilters)
     if (f.receipt === "no-receipt" && e.hasReceipt) return false;
     if (f.dateFrom && (e.date ?? "") < f.dateFrom) return false;
     if (f.dateTo && (e.date ?? "") > f.dateTo) return false;
+    if (currency && e.currencyCode.toUpperCase() !== currency) return false;
     if (merchant && !e.vendor.toLowerCase().includes(merchant)) return false;
     if (q) {
       const hay =

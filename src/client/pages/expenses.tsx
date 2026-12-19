@@ -531,6 +531,7 @@ type ExpenseListParams = {
   dateFrom?: string;
   dateTo?: string;
   merchant?: string;
+  currency?: string;
 };
 
 /** What GET /api/expenses/page answers (src/server/ops/domain-list-pages.ts). */
@@ -692,6 +693,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const [filterMerchant, setFilterMerchant] = useState(urlSearch.merchant ?? "");
   // Archived expenses listed with the active ones (the dashboard's Spending counts them, #566).
   const [filterArchived, setFilterArchived] = useState(urlSearch.archived === "include");
+  // One currency's expenses (the dashboard's Spending links pass the widget's currency, #636).
+  const [filterCurrency, setFilterCurrency] = useState(urlSearch.currency ?? "");
   const filtersInUrl = JSON.stringify([
     filterCategory,
     filterClient,
@@ -701,6 +704,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     filterDateTo,
     filterMerchant,
     filterArchived,
+    filterCurrency,
   ]);
   const lastFiltersInUrl = useRef(filtersInUrl);
   useEffect(() => {
@@ -715,6 +719,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       to: filterDateTo || undefined,
       merchant: filterMerchant || undefined,
       archived: filterArchived ? "include" : undefined,
+      currency: filterCurrency || undefined,
     });
     // filtersInUrl covers every filter read here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -815,6 +820,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     dateTo: filterDateTo || undefined,
     merchant: filterMerchant || undefined,
     archived: filterArchived ? "include" : undefined,
+    currency: filterCurrency || undefined,
   };
   const expensesQuery = useExpensesPage(listFilters, expensesTable);
   const pageData = expensesQuery.data;
@@ -2046,17 +2052,38 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 alignItems: "center",
               }}
             >
-              <select
-                className="select"
-                aria-label="Billable"
-                style={{ width: 180 }}
-                value={filterBillable}
-                onChange={(e) => setFilterBillable(e.target.value)}
-              >
-                <option value="">All Statuses</option>
-                <option value="billable">Billable</option>
-                <option value="non-billable">Non-Billable</option>
-              </select>
+              <div style={{ display: "flex", gap: 12 }}>
+                <select
+                  className="select"
+                  aria-label="Billable"
+                  style={{ width: 180 }}
+                  value={filterBillable}
+                  onChange={(e) => setFilterBillable(e.target.value)}
+                >
+                  <option value="">All Statuses</option>
+                  <option value="billable">Billable</option>
+                  <option value="non-billable">Non-Billable</option>
+                </select>
+                {/* Only when the expenses use more than one currency (or a link picked one, #636). */}
+                {(exportCurrencies.length > 1 || filterCurrency) && (
+                  <select
+                    className="select"
+                    aria-label="Currency"
+                    style={{ width: 160 }}
+                    value={filterCurrency}
+                    onChange={(e) => setFilterCurrency(e.target.value)}
+                  >
+                    <option value="">All Currencies</option>
+                    {Array.from(new Set([...exportCurrencies, filterCurrency].filter(Boolean)))
+                      .sort()
+                      .map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                  </select>
+                )}
+              </div>
               <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
                 <input
                   type="checkbox"
@@ -2077,6 +2104,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   setFilterDateTo("");
                   setFilterMerchant("");
                   setFilterArchived(false);
+                  setFilterCurrency("");
                 }}
               >
                 Reset Filters

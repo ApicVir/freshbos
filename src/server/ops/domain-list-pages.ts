@@ -670,6 +670,11 @@ export const ExpensesPageInput = z.object({
   dateFrom: isoDate,
   dateTo: isoDate,
   merchant: text,
+  currency: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z]{3}$/)
+    .optional(),
   sort: z.enum(["merchant", "date", "amount"]).optional(),
   dir: z.enum(["asc", "desc"]).optional(),
   offset: z.number().int().min(0).max(10_000_000).optional(),

@@ -23,6 +23,8 @@ export type ExpenseListFilters = {
   to?: string;
   /** Merchant (vendor) contains. */
   merchant?: string;
+  /** Currency code: only expenses in that currency (the dashboard's Spending links, #636). */
+  currency?: string;
 };
 
 export type ExpenseListSearch = ListUrlState & ExpenseListFilters;
@@ -54,5 +56,7 @@ export function validateExpenseListSearch(search: Record<string, unknown>): Expe
   if (to && ISO_DATE.test(to)) out.to = to;
   const merchant = str(search.merchant);
   if (merchant) out.merchant = merchant;
+  const currency = str(search.currency, 3);
+  if (currency && /^[A-Za-z]{3}$/.test(currency)) out.currency = currency.toUpperCase();
   return out;
 }
