@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { tabUrl } from "../lib/tab-business";
 import { UnsavedChangesGuard, useUnsavedChanges } from "../components/unsaved-changes";
 import { RecordChangeHistory } from "./documents/record-change-history";
 import { LockedSettingsNote } from "../components/locked-settings-note";
@@ -2535,7 +2536,7 @@ function ExpenseDetailReceiptDrawer({
 
   const previewUrl =
     uploadedPreviewUrl ??
-    (fileSourceId ? `/api/files/${encodeURIComponent(fileSourceId)}/content` : null);
+    (fileSourceId ? tabUrl(`/api/files/${encodeURIComponent(fileSourceId)}/content`) : null);
 
   const isPdf = mediaType.includes("pdf") || originalFilename.toLowerCase().endsWith(".pdf");
 
@@ -2645,7 +2646,9 @@ function ExpenseDetailReceiptDrawer({
       });
       // Preview the stored copy from the server, never an unsaved local blob.
       if (uploaded.sourceId) {
-        setUploadedPreviewUrl(`/api/files/${encodeURIComponent(uploaded.sourceId)}/content`);
+        setUploadedPreviewUrl(
+          tabUrl(`/api/files/${encodeURIComponent(uploaded.sourceId)}/content`),
+        );
         setUploadedFileName(file.name);
         setUploadedFileMime(file.type);
       }
@@ -4343,7 +4346,7 @@ function UploadReceiptToExpenseModal({
               you save it.{" "}
               {draft.fileSourceId ? (
                 <a
-                  href={`/api/files/${encodeURIComponent(draft.fileSourceId)}/content`}
+                  href={tabUrl(`/api/files/${encodeURIComponent(draft.fileSourceId)}/content`)}
                   target="_blank"
                   rel="noreferrer"
                 >
@@ -6198,7 +6201,7 @@ export function UploadsPage() {
             {filteredFiles.map((f: FileRow) => {
               const mime = String(f.media_type ?? "").toLowerCase();
               const isImg = mime.includes("image");
-              const url = `/api/files/${encodeURIComponent(f.source_id)}/content`;
+              const url = tabUrl(`/api/files/${encodeURIComponent(f.source_id)}/content`);
               return (
                 <div
                   key={f.source_id}
@@ -6290,7 +6293,7 @@ export function UploadsPage() {
                 <Plus size={14} /> New Expense from Receipt
               </button>
               <a
-                href={`/api/files/${encodeURIComponent(previewFile.source_id)}/content`}
+                href={tabUrl(`/api/files/${encodeURIComponent(previewFile.source_id)}/content`)}
                 download={previewFile.original_filename || previewFile.source_id}
                 className="btn primary"
                 style={{ textDecoration: "none" }}
@@ -6334,13 +6337,13 @@ export function UploadsPage() {
               .toLowerCase()
               .includes("pdf") ? (
               <SafePdfFrame
-                src={`/api/files/${encodeURIComponent(previewFile.source_id)}/content`}
+                src={tabUrl(`/api/files/${encodeURIComponent(previewFile.source_id)}/content`)}
                 title={previewFile.original_filename ?? "PDF Preview"}
                 style={{ width: "100%", height: "100%", border: "none", background: "#fff" }}
               />
             ) : (
               <img
-                src={`/api/files/${encodeURIComponent(previewFile.source_id)}/content`}
+                src={tabUrl(`/api/files/${encodeURIComponent(previewFile.source_id)}/content`)}
                 alt={previewFile.original_filename ?? "Receipt Preview"}
                 style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }}
               />

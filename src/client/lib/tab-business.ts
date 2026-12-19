@@ -58,6 +58,27 @@ function isStaffApi(url: URL): boolean {
   );
 }
 
+/**
+ * `url` naming the tab's business (`?business=`), for anything opened without the tab's header: a
+ * link, a download, a print window, an image. Without it the request would follow the cookie (the
+ * business switched to last in any tab), and record ids repeat between businesses (#747).
+ */
+export function tabUrl(url: string): string {
+  const business = tabBusiness();
+  if (!business || typeof window === "undefined") return url;
+  let parsed: URL;
+  try {
+    parsed = new URL(url, window.location.href);
+  } catch {
+    return url;
+  }
+  if (!isStaffApi(parsed) || parsed.searchParams.has("business")) return url;
+  parsed.searchParams.set("business", business);
+  return parsed.origin === window.location.origin
+    ? `${parsed.pathname}${parsed.search}${parsed.hash}`
+    : parsed.toString();
+}
+
 let installed = false;
 
 /**
@@ -77,6 +98,25 @@ export function installTabBusiness(): void {
   } catch {
     // No sessionStorage: requests follow the cookie.
   }
+  // Links, downloads and print windows opened anywhere in the app name the tab's business too.
+  const anchorClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
+    const href = this.getAttribute("href");
+    if (href) this.setAttribute("href", tabUrl(href));
+    return anchorClick.call(this);
+  };
+  document.addEventListener(
+    "click",
+    (e) => {
+      const a = (e.target as Element | null)?.closest?.("a[href]");
+      const href = a?.getAttribute("href");
+      if (a && href) a.setAttribute("href", tabUrl(href));
+    },
+    true,
+  );
+  const open = window.open.bind(window);
+  window.open = (url?: string | URL, ...rest) =>
+    open(typeof url === "string" ? tabUrl(url) : url, ...rest);
   const original = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const business = tabBusiness();

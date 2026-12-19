@@ -5,6 +5,7 @@
  * rate × qty and tax), notes and attached documents. A saved bill opens in the same form to edit it.
  */
 import { useMemo, useState } from "react";
+import { tabUrl } from "../lib/tab-business";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
@@ -139,7 +140,9 @@ export function BillDocuments({
         {list.map((d) => (
           <li key={d.fileSourceId}>
             <a
-              href={`/api/bills/${encodeURIComponent(billSourceId)}/files/${encodeURIComponent(d.fileSourceId)}`}
+              href={tabUrl(
+                `/api/bills/${encodeURIComponent(billSourceId)}/files/${encodeURIComponent(d.fileSourceId)}`,
+              )}
               target="_blank"
               rel="noreferrer"
             >

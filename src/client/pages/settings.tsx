@@ -1,4 +1,5 @@
 import { StripeSavedCardsLink } from "./settings/stripe-saved-cards";
+import { tabUrl } from "../lib/tab-business";
 import { EMAIL_PROVIDER_NAMES } from "../../shared/email-providers";
 import {
   DATE_FORMAT_CHOICES,
@@ -1625,7 +1626,7 @@ export function SettingsDetailPage() {
       setForm((f) => ({
         ...f,
         logoId: id,
-        logoUrl: `/api/files/${encodeURIComponent(id)}/content`,
+        logoUrl: tabUrl(`/api/files/${encodeURIComponent(id)}/content`),
         showLogo: true,
       }));
       toast(`Logo updated`, "success");
