@@ -54,6 +54,7 @@ import type { ClientAccess } from "../../shared/client-access";
 import { teamMemberEditAccess } from "../../shared/team-access";
 import type { TeamMemberEditAccess } from "../../shared/team-access";
 import { currencyOptions, isValidEmail } from "./settings/options";
+import { stopForRefusedAmount } from "../lib/refused-amount";
 export { SettingsPage } from "./settings";
 export { BankingPage } from "./misc/banking";
 export { AppsPage } from "./misc/apps";
@@ -1945,6 +1946,12 @@ export function TeamMembersPage() {
         : {}),
     };
 
+    // Nothing is saved while a rate field refuses its text (#717).
+    const refused = stopForRefusedAmount();
+    if (refused) {
+      toast(refused, "error");
+      return;
+    }
     try {
       if (modalState?.mode === "create") {
         const resp = await fetch("/api/team-members", {

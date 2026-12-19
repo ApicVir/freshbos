@@ -180,6 +180,10 @@ export function parseBalanceMinor(value: unknown, decimals: number, field: strin
   const text = typeof value === "number" ? String(value) : String(value).replaceAll(",", "").trim();
   const scaled = parseScaled(text, decimals);
   if (scaled === null) throw fail(400, `${field} must be a number`);
+  // More decimals than the account's currency keeps are refused, not rounded away (#717).
+  const fine = parseScaled(text, 6);
+  if (fine !== null && fine % 10n ** BigInt(6 - Math.min(6, decimals)) !== 0n)
+    throw fail(400, `${field}: enter the amount with no more than ${decimals} decimal places`);
   const minor = Number(scaled);
   if (!Number.isSafeInteger(minor)) throw fail(400, `${field} is too large`);
   return minor;

@@ -740,8 +740,9 @@ export function resolveInvoicePayAmount(
     const error =
       requested === null
         ? "Enter the amount to pay."
-        : // Whole units in JPY or UGX: 100,000.50 UGX is refused, not charged as 100,001. KWD keeps 3.
-          (moneyDecimals(currency) !== 2 ? moneyAmountProblem(input.amount, currency) : null) ||
+        : // Whole units in JPY or UGX: 100,000.50 UGX is refused, not charged as 100,001. KWD keeps 3,
+          // and 10.005 USD is refused, not charged as 10.01 (#717).
+          moneyAmountProblem(input.amount, currency) ||
           chosenAmountError(choices, Number(requested));
     if (error) throw new OpError(400, error, { code: "invalid_amount" });
     amountMinor = Number(requested);
@@ -765,6 +766,9 @@ export function resolveInvoicePayAmount(
       });
     // A tip in JPY or UGX is whole units too, so the charge is one Stripe can take exactly.
     const tipCurrency = inv.currencyCode || getBusinessProfile(ctx.db).currency;
+    // More decimals than the currency keeps are refused, not rounded (#717).
+    const tipProblem = moneyAmountProblem(input.tipAmount, tipCurrency);
+    if (tipProblem) throw new OpError(400, tipProblem, { code: "invalid_tip" });
     tipMinor = roundMinorToCurrency(currencyMinor(input.tipAmount, tipCurrency), tipCurrency);
   }
   return cardPayAmount(ctx, inv, choices, amountMinor, tipMinor, gateway);

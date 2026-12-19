@@ -417,7 +417,7 @@ export function DecimalInput({
   value,
   onValueChange,
   allowNegative,
-  maxDecimals = 2,
+  maxDecimals: maxDecimalsProp,
   maxIntegerDigits,
   blankZero,
   keepRefusedPaste = true,
@@ -429,6 +429,9 @@ export function DecimalInput({
   onFocus,
   ...rest
 }: DecimalInputProps) {
+  // A money field takes the decimals its currency keeps (3 for KWD, none for JPY) unless it says
+  // otherwise (4 for a unit price), like the server (src/shared/money.ts moneyAmountProblem).
+  const maxDecimals = maxDecimalsProp ?? (currency ? moneyDecimals(currency) : 2);
   const locale = defaultLocale();
   const decimalSeparator = localeDecimalSeparator(locale);
   const rules = { allowNegative, maxDecimals, maxIntegerDigits, decimalSeparator };
@@ -469,6 +472,8 @@ export function DecimalInput({
     const r = readDecimal(t.trim(), decimalSeparator, false, whole);
     return r ? ruleProblem(r, rules) : null;
   };
+  // Why the field can't be saved: a refused key or paste, or text that breaks the rules (#717).
+  const invalid = blocked ?? textProblem(text);
   // A money field is formatted while it isn't focused (#663); the text it edits stays plain.
   const [focused, setFocused] = useState(false);
   const shownText =
@@ -499,9 +504,10 @@ export function DecimalInput({
         inputMode="decimal"
         autoComplete="off"
         value={shownText}
-        aria-invalid={blocked ? true : rest["aria-invalid"]}
+        aria-invalid={invalid ? true : rest["aria-invalid"]}
         title={blocked ?? rest.title}
-        data-refused={blocked ? "" : undefined}
+        // Why the field can't be saved as it is: Save, Send and Charge stop here (lib/refused-amount).
+        data-refused={invalid ?? undefined}
         onKeyDown={(e) => {
           // Backspace, Delete or Escape starts the correction, even in an empty field ("-" refused).
           if (blocked && ["Backspace", "Delete", "Escape"].includes(e.key)) {
