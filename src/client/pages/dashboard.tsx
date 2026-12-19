@@ -815,8 +815,9 @@ function OutstandingInvoicesCard({
                           height: "100%",
                           transition: "width 0.25s ease",
                         }}
-                        aria-label={`Overdue: ${money(stats.overdue, currency)}`}
-                        {...hoverProps("overdue")}
+                        title={`Overdue: ${money(stats.overdue, currency)}`}
+                        onMouseEnter={() => setHover("overdue")}
+                        onMouseLeave={() => setHover((h) => (h === "overdue" ? null : h))}
                       />
                     )}
                     {stats.notYetOverdue > 0 && (
@@ -827,8 +828,9 @@ function OutstandingInvoicesCard({
                           height: "100%",
                           transition: "width 0.25s ease",
                         }}
-                        aria-label={`Outstanding: ${money(stats.notYetOverdue, currency)}`}
-                        {...hoverProps("notYetOverdue")}
+                        title={`Outstanding: ${money(stats.notYetOverdue, currency)}`}
+                        onMouseEnter={() => setHover("notYetOverdue")}
+                        onMouseLeave={() => setHover((h) => (h === "notYetOverdue" ? null : h))}
                       />
                     )}
                   </div>
@@ -2429,13 +2431,15 @@ function UnbilledTimeCard({
                     >
                       {c.clientSourceId && canGenerate ? (
                         // The Generate Invoice modal, this client picked.
-                        <Link
-                          to="/time-tracking"
-                          search={{ generate: 1, clientId: c.clientSourceId }}
-                          style={{ color: "var(--accent)", fontWeight: 600 }}
-                        >
-                          {c.clientName || "Client"}
-                        </Link>
+                        <div>
+                          <Link
+                            to="/time-tracking"
+                            search={{ generate: 1, clientId: c.clientSourceId }}
+                            style={{ color: "var(--accent)", fontWeight: 600 }}
+                          >
+                            {c.clientName || "Client"}
+                          </Link>
+                        </div>
                       ) : (
                         <span style={{ fontWeight: 600, color: "var(--ui-navy)" }}>
                           {c.clientSourceId ? c.clientName || "Client" : "No client"}

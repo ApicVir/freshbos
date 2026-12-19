@@ -259,14 +259,16 @@ export function RevenueExpensesCard({
               }}
             >
               {months.map((m) => (
-                <Link
-                  key={m.month}
-                  to="/invoices"
-                  search={{ from: m.start, to: m.end, currency }}
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {m.label}
-                </Link>
+                // Each label its own block: the month's invoices.
+                <div key={m.month}>
+                  <Link
+                    to="/invoices"
+                    search={{ from: m.start, to: m.end, currency }}
+                    style={{ color: "var(--accent)" }}
+                  >
+                    {m.label}
+                  </Link>
+                </div>
               ))}
             </div>
             {hovered !== null && months[hovered] ? (
@@ -383,7 +385,10 @@ export function RecurringRevenueCard({
               {clients.length === 0 ? (
                 <div style={{ color: "var(--text-muted)", fontSize: 13.5, padding: "12px 0" }}>
                   No active recurring templates in {currency}.{" "}
-                  <Link to="/recurring-templates/new" style={{ color: "var(--accent)" }}>
+                  <Link
+                    to="/recurring-templates/new"
+                    style={{ color: "var(--accent)", textDecoration: "underline" }}
+                  >
                     Create a recurring template
                   </Link>
                 </div>
