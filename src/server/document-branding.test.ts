@@ -5,6 +5,7 @@ import { files, invoices } from "../db/schema";
 import { parseJpeg, parsePng } from "./services/pdf-image";
 import { pdfDisplayText } from "./services/pdf-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
+import { readablePdf } from "./pdf-test-text";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -42,7 +43,7 @@ async function pdfText(path = "/api/invoices/1001/pdf?download=1"): Promise<stri
     headers: { Cookie: t!.getCookie() },
   });
   expect(res.status).toBe(200);
-  return Buffer.from(await res.arrayBuffer()).toString("latin1");
+  return readablePdf(new Uint8Array(await res.arrayBuffer()));
 }
 
 async function htmlView(): Promise<string> {
@@ -149,7 +150,7 @@ describe("Brand Appearance on documents", () => {
   it("uses the template, accent colour and font everywhere; the document's own style wins", async () => {
     await setup();
     const before = await pdfText();
-    expect(before).toContain("/BaseFont /Helvetica");
+    expect(before).toMatch(/\/BaseFont \/[A-Z]{6}\+FreshbosPDFSans /); // Helvetica's metrics
 
     const put = await t!.request("PUT", "/api/settings/brand", {
       template: "Classic",
@@ -160,8 +161,8 @@ describe("Brand Appearance on documents", () => {
     expect(put.status).toBe(200);
 
     const pdf = await pdfText();
-    expect(pdf).toContain("/BaseFont /Times-Roman");
-    expect(pdf).toContain("/BaseFont /Times-Bold");
+    expect(pdf).toMatch(/\/BaseFont \/[A-Z]{6}\+FreshbosPDFSerif /); // Times' metrics
+    expect(pdf).toMatch(/\/BaseFont \/[A-Z]{6}\+FreshbosPDFSerif-Bold /);
     expect(pdf).toContain("0.882 0.114 0.282 rg"); // #e11d48
     const html = await htmlView();
     expect(html).toContain('class="tpl-classic"');
@@ -204,7 +205,7 @@ describe("Brand Appearance on documents", () => {
       templateStyle: "classic",
     });
     const own = await pdfText();
-    expect(own).toContain("/BaseFont /Courier");
+    expect(own).toMatch(/\/BaseFont \/[A-Z]{6}\+FreshbosPDFMono /); // Courier's metrics
     expect(own).toContain("0.051 0.580 0.533 rg"); // #0d9488
   });
 
@@ -221,9 +222,7 @@ describe("Brand Appearance on documents", () => {
     const publicPdf = await t!.app.request(
       `https://books.example.com/api/public/invoices/${share.json.token}/pdf`,
     );
-    expect(Buffer.from(await publicPdf.arrayBuffer()).toString("latin1")).toContain(
-      "/Subtype /Image",
-    );
+    expect(readablePdf(new Uint8Array(await publicPdf.arrayBuffer()))).toContain("/Subtype /Image");
 
     expect((await t!.request("PUT", "/api/settings/brand", { showLogo: false })).status).toBe(200);
     expect(await pdfText()).not.toContain("/Subtype /Image");

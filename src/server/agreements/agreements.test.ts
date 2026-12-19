@@ -25,6 +25,7 @@ import {
   runAgreementsStep,
 } from "./agreements";
 import type { AgreementDeps } from "./agreements";
+import { readablePdf } from "../pdf-test-text";
 
 /** A 1×1 PNG: a "drawing" with no real mark on it, which the server refuses. */
 const BLANK_PNG =
@@ -243,7 +244,7 @@ describe("agreements", () => {
     const bytes = t.storage.objects.get(key)!;
     expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
     expect(await sha256Hex(bytes)).toBe(detail.signedPdfHash);
-    const pdfText = new TextDecoder("latin1").decode(bytes);
+    const pdfText = readablePdf(bytes);
     expect(pdfText).toContain(hash);
     expect(pdfText).toContain("AUDIT TRAIL");
     const completedMails = sends.filter((s) => s.subject.startsWith("Signed:"));
