@@ -514,6 +514,8 @@ export class DirectoryService {
     email: string,
     password: string,
     request: RequestInfo,
+    /** A business not to open (the one that refused them, #748). */
+    excludeBusinessId: string | null = null,
   ): Promise<{
     ok: boolean;
     twoFactorRequired: boolean;
@@ -528,7 +530,9 @@ export class DirectoryService {
       verifyPassword(this.sqlite, "__none__", password);
       return failed;
     }
-    const businesses = this.listBusinessesOf(user.userId).filter((b) => b.status === "active");
+    const businesses = this.listBusinessesOf(user.userId).filter(
+      (b) => b.status === "active" && b.businessId !== excludeBusinessId,
+    );
     if (!businesses.length) {
       verifyPassword(this.sqlite, "__none__", password);
       return failed;

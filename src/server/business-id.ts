@@ -97,3 +97,6 @@ function requestedBusinessOf(request: Request): {
 
 /** Forgets the remembered business (a stale `freshbos_business` cookie). */
 export const CLEAR_BUSINESS_COOKIE = `${BUSINESS_COOKIE}=; Path=/; SameSite=Lax; Max-Age=0`;
+
+/** Set on an answer to someone signed in who isn't a member of the business (rpc.ts callOp). */
+export const NOT_MEMBER_HEADER = "X-Freshbos-Not-Member";

@@ -129,16 +129,12 @@ export const login = defineOp({
     }
 
     const identity = ctx.services.identity;
-    const member = findLoginMember(db, identifier);
-    if (!member) {
-      // Someone of another business on this install (#290): one login, so sign them in and open the
-      // business they used last. Otherwise the slow hash runs anyway, so a missing account takes as
-      // long as a wrong password.
-      const elsewhere = identifier.includes("@")
-        ? await identity.signInAnywhere(identifier, password, requestInfo(ctx))
-        : (await identity.verifyPassword("__none__", password), null);
-      if (elsewhere?.retryAfterSeconds) throw tooManySignIns(elsewhere.retryAfterSeconds);
-      if (!elsewhere?.ok || !elsewhere.businessId) throw new OpError(401, GENERIC_LOGIN_ERROR);
+    /** Signed in, for a business other than this one: the browser opens that one. */
+    const openElsewhere = (elsewhere: {
+      cookies: string[];
+      businessId: string | null;
+      twoFactorRequired: boolean;
+    }) => {
       resetDurableRateLimit(sqlite, `login-id:${identifier.toLowerCase()}`);
       for (const cookie of elsewhere.cookies) ctx.appendHeader("Set-Cookie", cookie);
       ctx.appendHeader(
@@ -150,12 +146,35 @@ export const login = defineOp({
         authenticated: false,
         twoFactorRequired: elsewhere.twoFactorRequired,
         /** Open this business: the person isn't a member of the one the request reached. */
-        switchBusiness: elsewhere.businessId,
+        switchBusiness: elsewhere.businessId!,
       };
+    };
+    const member = findLoginMember(db, identifier);
+    if (!member) {
+      // Someone of another business on this install (#290): one login, so sign them in and open the
+      // business they used last. Otherwise the slow hash runs anyway, so a missing account takes as
+      // long as a wrong password.
+      const elsewhere = identifier.includes("@")
+        ? await identity.signInAnywhere(identifier, password, requestInfo(ctx))
+        : (await identity.verifyPassword("__none__", password), null);
+      if (elsewhere?.retryAfterSeconds) throw tooManySignIns(elsewhere.retryAfterSeconds);
+      if (!elsewhere?.ok || !elsewhere.businessId) throw new OpError(401, GENERIC_LOGIN_ERROR);
+      return openElsewhere(elsewhere);
     }
     if (INACTIVE_STATUSES.has(member.status)) {
       if (!(await identity.verifyPassword(member.userSourceId, password)))
         throw new OpError(401, GENERIC_LOGIN_ERROR);
+      // Left (or removed from) this business but still in another (#748): open that one.
+      const loginEmail = await identity.loginEmailOf(member.userSourceId);
+      const elsewhere = loginEmail
+        ? await identity.signInAnywhere(
+            loginEmail,
+            password,
+            requestInfo(ctx),
+            await identity.businessId(),
+          )
+        : null;
+      if (elsewhere?.ok && elsewhere.businessId) return openElsewhere(elsewhere);
       throw new OpError(403, "This account is disabled. Ask an owner to reactivate it.");
     }
 
