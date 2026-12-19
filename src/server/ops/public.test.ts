@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { createTestDirectory } from "../directory/test-directory";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
@@ -32,7 +33,9 @@ async function setup(envOverrides: Partial<RuntimeEnv> = {}) {
   migrateDatabase(database.sqlite);
   ensureAuthTables(database.sqlite);
   closers.push(() => database.sqlite.close());
+  const directory = createTestDirectory();
   const services = createServices({
+    directory: directory.client,
     db: database.db,
     sqlite: database.sqlite,
     storage: createMemoryStorage(),
@@ -82,13 +85,14 @@ async function setup(envOverrides: Partial<RuntimeEnv> = {}) {
       cookie = null;
     },
     /** Signs in as a new active team member with `role`. */
-    signInAs: (role: string) => {
+    signInAs: async (role: string) => {
       const member = createTeamMemberRecord(
         database.db,
         { email: `${role}@example.com`, firstName: role, role },
         { status: "Active" },
       );
-      cookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(createSession(database.sqlite, member.userSourceId).token)}`;
+      const { signed } = await services.identity.startSession(member.userSourceId, null);
+      cookie = `freshbos_session=${encodeURIComponent(signed)}`;
     },
   };
 }
@@ -174,7 +178,7 @@ describe("share links", () => {
       .insert(checkoutLinks)
       .values({ sourceId: "cl1", name: "Deposit", amount: "25", rawJson: {} })
       .run();
-    t.signInAs("employee");
+    await t.signInAs("employee");
     expect(
       await t.run(
         "public.shareLink",
@@ -561,7 +565,7 @@ describe("notifications", () => {
     insert.run("settings.emails.update", "{}", new Date().toISOString());
     const owner = await t.run("notifications.list", undefined, "GET", "/api/notifications");
     expect(JSON.stringify(owner)).toContain("Client Co");
-    t.signInAs("employee");
+    await t.signInAs("employee");
     const employee = await t.run("notifications.list", undefined, "GET", "/api/notifications");
     expect(employee.ok, JSON.stringify(employee)).toBe(true);
     expect(JSON.stringify(employee)).not.toContain("Client Co");

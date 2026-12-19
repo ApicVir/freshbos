@@ -1,5 +1,5 @@
 /**
- * Better Auth inside the database Durable Object: staff identity, password sign-in, sessions,
+ * Better Auth inside the directory Durable Object (src/server/directory): staff identity, password sign-in, sessions,
  * two-factor authentication (TOTP and backup codes), and the OAuth 2.1 provider that lets MCP
  * clients such as Claude connect to /api/mcp with sign-in (`@better-auth/mcp`, with Client ID
  * Metadata Documents from `@better-auth/cimd` and Dynamic Client Registration).
@@ -23,7 +23,6 @@ import type { DatabaseClient } from "../../db/d1-adapter";
 import * as schema from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
 import { hashPassword } from "../security/passwords";
-import { touchLastLogin } from "../services/auth-service";
 import { SESSION_COOKIE_NAME, SESSION_TTL_MS, verifyStoredPassword } from "../services/auth-store";
 import type { SqlLike } from "../services/auth-store";
 
@@ -163,7 +162,7 @@ export function createFreshbosAuth(deps: AuthDeps) {
       cookies: { session_token: { name: SESSION_COOKIE_NAME } },
       ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
     },
-    // Per Durable Object (one per deployment), so in memory is shared by every request.
+    // Per directory Durable Object (one per deployment), so in memory is shared by every request.
     rateLimit: {
       enabled: true,
       storage: "memory",
@@ -176,14 +175,6 @@ export function createFreshbosAuth(deps: AuthDeps) {
         "/two-factor/enable": { window: 300, max: 10 },
         "/oauth2/register": { window: 3600, max: 10 },
         "/oauth2/token": { window: 60, max: 60 },
-      },
-    },
-    databaseHooks: {
-      session: {
-        create: {
-          // A two-factor sign-in finishes in Better Auth's own endpoint; record it the same way.
-          after: async (session) => touchLastLogin(deps.db as never, session.userId),
-        },
       },
     },
     emailAndPassword: {

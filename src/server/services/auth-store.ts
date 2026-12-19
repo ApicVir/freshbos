@@ -275,8 +275,27 @@ export function ensureAuthUser(sqlite: SqlLike, userSourceId: string): string | 
     | { first_name: string | null; last_name: string | null; email: string | null }
     | undefined;
   if (!row) return null;
-  const name = [row.first_name, row.last_name].filter(Boolean).join(" ").trim() || "Team member";
-  const wanted = (row.email ?? "").trim().toLowerCase();
+  return upsertAuthUser(sqlite, userSourceId, {
+    name: [row.first_name, row.last_name].filter(Boolean).join(" ").trim(),
+    email: row.email ?? "",
+  });
+}
+
+/** A member's name and sign-in email, as their business knows them (users table). */
+export type IdentityProfile = { name: string; email: string };
+
+/**
+ * Creates or updates the Better Auth user `userSourceId` with `profile` and returns the email Better
+ * Auth knows them by (see ensureAuthUser). Works on any database with the identity tables: a
+ * business's, or the directory's (src/server/directory/service.ts).
+ */
+export function upsertAuthUser(
+  sqlite: SqlLike,
+  userSourceId: string,
+  profile: IdentityProfile,
+): string {
+  const name = profile.name.trim() || "Team member";
+  const wanted = (profile.email ?? "").trim().toLowerCase();
   const taken =
     !wanted ||
     Boolean(
@@ -332,6 +351,12 @@ export function listUsersWithCredentials(sqlite: SqlLike): Set<string> {
 /** Stores an already-hashed password as the member's Better Auth credential. */
 function storeCredential(sqlite: SqlLike, userSourceId: string, hash: string): void {
   if (!ensureAuthUser(sqlite, userSourceId)) return;
+  setCredentialHash(sqlite, userSourceId, hash);
+}
+
+/** Sets the password hash of an existing Better Auth user (no-op when there's no such user). */
+export function setCredentialHash(sqlite: SqlLike, userSourceId: string, hash: string): void {
+  if (!sqlite.prepare("SELECT 1 AS x FROM auth_user WHERE id = ?").get(userSourceId)) return;
   const now = Date.now();
   const existing = sqlite
     .prepare("SELECT id FROM auth_account WHERE user_id = ? AND provider_id = ?")
@@ -349,8 +374,14 @@ function storeCredential(sqlite: SqlLike, userSourceId: string, hash: string): v
   }
 }
 
+/** Sets a password in this database's own identity tables (tests; the app uses the directory). */
 export function setPassword(sqlite: SqlLike, userSourceId: string, password: string): void {
   storeCredential(sqlite, userSourceId, hashPassword(password));
+  markHasPassword(sqlite, userSourceId);
+}
+
+/** Notes on the member (business `users` row) that they have a password, without secrets. */
+export function markHasPassword(sqlite: SqlLike, userSourceId: string): void {
   const row = sqlite.prepare("SELECT raw_json FROM users WHERE source_id = ?").get(userSourceId) as
     | { raw_json?: unknown }
     | undefined;
@@ -436,7 +467,7 @@ export function createSession(
   userSourceId: string,
   userAgent?: string | null,
 ): { token: string; expiresAt: Date } {
-  ensureAuthUser(sqlite, userSourceId);
+  // The Better Auth user must exist (the directory makes it first: src/server/directory/service.ts).
   const token = betterAuthId();
   const now = Date.now();
   const expiresAt = new Date(now + SESSION_TTL_MS);
@@ -510,13 +541,23 @@ export function revokeUserSessions(
   }
 }
 
+/**
+ * A business database's expired rows: rate-limit counters and client portal sessions and links.
+ * Its old identity tables (sessions, links) are left alone: since the directory they are kept as
+ * the previous version left them, for a rollback (src/server/directory/identity.ts).
+ */
 export function purgeExpiredAuthRows(sqlite: SqlLike): void {
+  sqlite.prepare("DELETE FROM auth_rate_limits WHERE reset_at <= ?").run(Date.now());
+  purgeExpiredClientPortalRows(sqlite);
+}
+
+/** The directory's expired sessions, verification values, used or expired links and counters. */
+export function purgeExpiredIdentityRows(sqlite: SqlLike): void {
   const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   sqlite.prepare("DELETE FROM auth_session WHERE expires_at < ?").run(Date.parse(cutoff));
   sqlite.prepare("DELETE FROM auth_verification WHERE expires_at < ?").run(Date.parse(cutoff));
   sqlite.prepare("DELETE FROM auth_tokens WHERE expires_at < ? OR used_at IS NOT NULL").run(cutoff);
   sqlite.prepare("DELETE FROM auth_rate_limits WHERE reset_at <= ?").run(Date.now());
-  purgeExpiredClientPortalRows(sqlite);
 }
 
 export const DEFAULT_EVENT_RETENTION_DAYS = 365;
@@ -708,7 +749,7 @@ function toApiTokenRecord(row: ApiTokenRow): ApiTokenRecord {
 export function createApiToken(
   sqlite: SqlLike,
   userSourceId: string,
-  opts: { name: string; readOnly?: boolean; expiresInDays?: number | null },
+  opts: { name: string; readOnly?: boolean; expiresInDays?: number | null; businessId?: string },
 ): { token: string; record: ApiTokenRecord } {
   const id = `tok_${randomToken(12)}`;
   const token = `${API_TOKEN_PREFIX}${randomToken(32)}`;
@@ -721,21 +762,31 @@ export function createApiToken(
   const readOnly = Boolean(opts.readOnly);
   const name = opts.name.trim().slice(0, 100) || "MCP Token";
 
-  sqlite
-    .prepare(
-      `INSERT INTO auth_api_tokens (id, token_hash, token_prefix, user_source_id, name, read_only, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      id,
-      sha256Hex(token),
-      tokenPrefix,
-      userSourceId,
-      name,
-      readOnly ? 1 : 0,
-      createdAt,
-      expiresAt,
-    );
+  const values = [
+    id,
+    sha256Hex(token),
+    tokenPrefix,
+    userSourceId,
+    name,
+    readOnly ? 1 : 0,
+    createdAt,
+    expiresAt,
+  ];
+  // The directory's tokens belong to one business (src/server/directory/schema.ts).
+  if (opts.businessId)
+    sqlite
+      .prepare(
+        `INSERT INTO auth_api_tokens (id, token_hash, token_prefix, user_source_id, name, read_only, created_at, expires_at, business_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(...values, opts.businessId);
+  else
+    sqlite
+      .prepare(
+        `INSERT INTO auth_api_tokens (id, token_hash, token_prefix, user_source_id, name, read_only, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(...values);
 
   return {
     token,

@@ -62,7 +62,9 @@ import { createServices, prepareDatabase } from "../app-context";
 import type { AppServices } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
 import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
-import { handleAuthRequest } from "../auth/handler";
+import { directoryStub } from "../directory/directory-do";
+import { forwardAuthRequest } from "../directory/identity";
+import type { DirectoryClient } from "../directory/service";
 import {
   enterRecovery,
   handleRecovery,
@@ -172,6 +174,16 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       // later start-up failure, which isn't the update's.
       markUpdateCompleted(this.sqlite);
       this.startServices();
+      // Register with the directory and, the first time, copy sign-in data there, before any
+      // request is let in. If the directory can't be reached, the first request tries again.
+      try {
+        await this.services.identity.registration();
+      } catch (err) {
+        console.error(`[${APP_NAME}] Couldn't reach the directory at start-up`, err);
+      }
+      await prepareSetupCode(this.services).catch((err) =>
+        console.warn(`[${APP_NAME}] Setup code check failed`, err),
+      );
     } catch (err) {
       this.recovery = enterRecovery(this.sqlite, err, {
         appVersion: APP_VERSION,
@@ -201,8 +213,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       env: this.config.runtimeEnv,
       scheduleAlarm: (atMs) => this.scheduleAlarm(atMs),
       defer: (task) => this.ctx.waitUntil(task),
+      directory: this.directory(),
     });
-    prepareSetupCode(this.services);
 
     // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
     let pending = earliest(
@@ -215,6 +227,11 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     pending = earliest(pending, this.stripeCurrenciesAt());
     pending = earliest(pending, documentAlertsPendingAt({ db: this.db, sqlite }));
     if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
+  }
+
+  /** The directory Durable Object (sign-in identity). Overridable for tests. */
+  protected directory(): DirectoryClient {
+    return directoryStub();
   }
 
   /** Sets the alarm to `atMs` unless one is already set to fire sooner. */
@@ -593,7 +610,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         headers: [["content-type", "application/json; charset=utf-8"]],
         body: JSON.stringify({ ok: false, recovery: true, error: RECOVERY_MESSAGE }),
       };
-    return handleAuthRequest(this.services, request);
+    return forwardAuthRequest(this.services, request);
   }
 
   /**

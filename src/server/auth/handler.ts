@@ -1,10 +1,10 @@
 /**
- * Runs Better Auth requests inside the database Durable Object. The Worker route
- * (src/routes/api/auth/$.ts) serialises the request, the Durable Object's `auth()` RPC method calls
- * `handleAuthRequest`, and the response comes back as plain data. Runtime-agnostic, so tests run it
- * against in-memory SQLite.
+ * Runs Better Auth requests inside the directory Durable Object (src/server/directory). The Worker
+ * route (src/routes/api/auth/$.ts) serialises the request, the business Durable Object's `auth()`
+ * passes it to the directory, which calls `handleAuthRequest`, and the response comes back as plain
+ * data with the audit events to record. Runtime-agnostic, so tests run it against in-memory SQLite.
  */
-import type { AppServices } from "../app-context";
+import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
 import { randomToken } from "../security/passwords";
 import {
   durableRateLimit,
@@ -15,6 +15,22 @@ import {
 } from "../services/auth-store";
 import { originOf } from "../auth/mcp-http";
 import { createFreshbosAuth } from "./better-auth";
+
+/** The identity database Better Auth runs on (the directory's), and outbound fetch for CIMD. */
+export type AuthStoreDeps = {
+  db: DatabaseClient;
+  sqlite: SqliteDatabase;
+  fetch?: (input: string, init?: RequestInit) => Promise<Response>;
+};
+
+/** Records an audit event (the business records it: Reports → Audit Log). */
+export type AuthEventSink = (
+  type: string,
+  source: string,
+  payload: Record<string, unknown>,
+) => void;
+
+type AuthRequestDeps = AuthStoreDeps & { recordEvent: AuthEventSink };
 
 export type SerializedRequest = {
   method: string;
@@ -32,7 +48,7 @@ export type SerializedResponse = {
 const SECRET_KEY = "better_auth_secret";
 
 /** Better Auth's signing/encryption secret: generated once and kept in the database. */
-export function authSecret(services: Pick<AppServices, "sqlite">): string {
+export function authSecret(services: Pick<AuthStoreDeps, "sqlite">): string {
   const existing = getMeta(services.sqlite, SECRET_KEY);
   if (existing) return existing;
   const secret = randomToken(32);
@@ -44,8 +60,8 @@ type FreshbosAuth = ReturnType<typeof createFreshbosAuth>;
 /** Keyed by the database handle: ops may get a copy of the services object (see executeOp). */
 const instances = new WeakMap<object, Map<string, FreshbosAuth>>();
 
-/** One Better Auth instance per services object and public origin. */
-export function authFor(services: AppServices, origin: string): FreshbosAuth {
+/** One Better Auth instance per identity database and public origin. */
+export function authFor(services: AuthStoreDeps, origin: string): FreshbosAuth {
   let byOrigin = instances.get(services.sqlite);
   if (!byOrigin) {
     byOrigin = new Map();
@@ -70,7 +86,7 @@ export function authFor(services: AppServices, origin: string): FreshbosAuth {
  * Called after a restore replaces the database (and with it the secret): otherwise sign-in signs
  * with the old secret and every later request is 401 until the object restarts (#116).
  */
-export function forgetAuthInstances(services: AppServices): void {
+export function forgetAuthInstances(services: Pick<AuthStoreDeps, "sqlite">): void {
   instances.delete(services.sqlite);
 }
 
@@ -136,7 +152,7 @@ const twoFactorFailureKey = (userId: string) => `2fa-fail:${userId}`;
  * The member a two-factor sign-in is for: Better Auth's `two_factor` cookie names a verification
  * row whose value is the user id. Only used to say who the audit log entry is about.
  */
-function pendingTwoFactorUser(services: AppServices, request: Request): string | null {
+function pendingTwoFactorUser(services: AuthRequestDeps, request: Request): string | null {
   const cookie = request.headers.get("cookie") ?? "";
   const match = /(?:^|;\s*)freshbos\.two_factor=([^;]+)/.exec(cookie);
   if (!match) return null;
@@ -160,7 +176,7 @@ function pendingTwoFactorUser(services: AppServices, request: Request): string |
  * A signed-in member confirming their first code (turning two-factor on) goes through runAudited.
  */
 async function runTwoFactorSignIn(
-  services: AppServices,
+  services: AuthRequestDeps,
   auth: FreshbosAuth,
   request: Request,
   path: string,
@@ -216,7 +232,7 @@ async function runTwoFactorSignIn(
 
 /** A signed-in member's code (turning two-factor on): the audit of runAudited. */
 async function runSignedInCode(
-  services: AppServices,
+  services: AuthRequestDeps,
   auth: FreshbosAuth,
   request: Request,
   userId: string,
@@ -229,7 +245,7 @@ async function runSignedInCode(
   return response;
 }
 
-function twoFactorOn(services: AppServices, userId: string): boolean {
+function twoFactorOn(services: AuthRequestDeps, userId: string): boolean {
   const row = services.sqlite
     .prepare("SELECT two_factor_enabled AS on_ FROM auth_user WHERE id = ?")
     .get(userId) as { on_?: unknown } | undefined;
@@ -242,7 +258,7 @@ function twoFactorOn(services: AppServices, userId: string): boolean {
  * backup codes, and connecting an app (OAuth consent; disconnecting is `auth.oauth.revoke`).
  */
 async function runAudited(
-  services: AppServices,
+  services: AuthRequestDeps,
   auth: FreshbosAuth,
   request: Request,
 ): Promise<Response> {
@@ -279,7 +295,7 @@ async function runAudited(
 }
 
 export async function handleAuthRequest(
-  services: AppServices,
+  services: AuthRequestDeps,
   req: SerializedRequest,
 ): Promise<SerializedResponse> {
   const request = deserializeRequest(withoutDpop({ ...req, url: rewriteWellKnown(req.url) }));

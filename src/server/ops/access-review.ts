@@ -10,18 +10,23 @@
  *   POST /api/auth/access-review { revokeAll }  revoke everything (or keep it) and clear the notice
  */
 import { z } from "zod";
-import { getMeta, listApiTokens, revokeUserApiTokens, setMeta } from "../services/auth-store";
+import { getMeta, setMeta } from "../services/auth-store";
 import type { SqlLike } from "../services/auth-store";
-import { disconnectApp, listConnectedApps, requireBrowserSession } from "./connected-apps";
+import { requireBrowserSession } from "./connected-apps";
 import { defineOp } from "./types";
 import type { OpContext } from "./types";
 
 const reviewKey = (userSourceId: string) => `access-review:${userSourceId}`;
 
 /** What still has access to the account, besides browser sessions. */
-export function accessItems(ctx: OpContext, userSourceId: string) {
+export async function accessItems(ctx: OpContext, userSourceId: string) {
+  const identity = ctx.services.identity;
+  const [tokens, apps] = await Promise.all([
+    identity.listApiTokens(userSourceId),
+    identity.listConnectedApps(userSourceId),
+  ]);
   return {
-    tokens: listApiTokens(ctx.sqlite, userSourceId).map((t) => ({
+    tokens: tokens.map((t) => ({
       id: t.id,
       name: t.name,
       tokenPrefix: t.tokenPrefix,
@@ -29,7 +34,7 @@ export function accessItems(ctx: OpContext, userSourceId: string) {
       createdAt: t.createdAt,
       lastUsedAt: t.lastUsedAt,
     })),
-    apps: listConnectedApps(ctx, userSourceId).map((a) => ({
+    apps: apps.map((a) => ({
       id: a.id,
       clientName: a.clientName,
       redirectHost: a.redirectHost,
@@ -52,11 +57,11 @@ function clearAccessReview(sqlite: SqlLike, userSourceId: string): void {
 /** GET /api/auth/access-review */
 export const get = defineOp({
   access: "session",
-  run: (ctx) => {
+  run: async (ctx) => {
     const auth = requireBrowserSession(ctx);
     const since = getMeta(ctx.sqlite, reviewKey(auth.userSourceId));
     if (!since) return { pending: false, since: null, tokens: [], apps: [] };
-    const items = accessItems(ctx, auth.userSourceId);
+    const items = await accessItems(ctx, auth.userSourceId);
     if (items.tokens.length === 0 && items.apps.length === 0) {
       // Nothing left to review (revoked on Settings → AI Assistants in the meantime).
       clearAccessReview(ctx.sqlite, auth.userSourceId);
@@ -72,20 +77,16 @@ export const ResolveAccessReviewInput = z.object({ revokeAll: z.boolean() });
 export const resolve = defineOp({
   access: "session",
   input: ResolveAccessReviewInput,
-  run: (ctx, { revokeAll }) => {
+  run: async (ctx, { revokeAll }) => {
     const auth = requireBrowserSession(ctx);
     const userSourceId = auth.userSourceId;
     let tokens = 0;
     let apps = 0;
     if (revokeAll) {
-      const items = accessItems(ctx, userSourceId);
+      const items = await accessItems(ctx, userSourceId);
       tokens = items.tokens.length;
-      revokeUserApiTokens(ctx.sqlite, userSourceId);
-      const clientIds = ctx.sqlite
-        .prepare("SELECT DISTINCT client_id FROM oauth_consent WHERE user_id = ?")
-        .all(userSourceId) as Array<{ client_id: string }>;
-      for (const { client_id } of clientIds) disconnectApp(ctx, userSourceId, client_id);
-      apps = clientIds.length;
+      await ctx.services.identity.revokeApiTokens(userSourceId);
+      apps = await ctx.services.identity.disconnectAllApps(userSourceId);
     }
     clearAccessReview(ctx.sqlite, userSourceId);
     ctx.services.recordEvent(

@@ -17,6 +17,9 @@ import type { TeamMemberRecord } from "./services/auth-service";
 import { ensureAuthTables, pruneAppEvents, purgeExpiredAuthRows } from "./services/auth-store";
 import { sealStoredSecrets } from "./settings-store";
 import { configureDocumentAssets } from "./services/document-assets";
+import { createIdentity } from "./directory/identity";
+import type { Identity } from "./directory/identity";
+import type { DirectoryClient } from "./directory/service";
 
 /** Prune `app_events` and expired auth rows every this many event inserts (and once at startup). */
 const PRUNE_EVERY_INSERTS = 500;
@@ -83,10 +86,19 @@ export type AppDeps = {
    * `ctx.waitUntil`; tests may collect the promises. See `runAfterResponse`.
    */
   defer?: (task: Promise<unknown>) => void;
+  /**
+   * The directory (src/server/directory): sign-in identity and memberships, in its own Durable
+   * Object. Tests pass an in-process one (src/server/directory/test-directory.ts).
+   */
+  directory: DirectoryClient;
+  /** This business's Durable Object name, as the directory knows it (default "primary"). */
+  businessDoName?: string;
 };
 
 export type AppServices = AppDeps & {
   recordEvent: (type: string, source: string, payload: Record<string, unknown>) => void;
+  /** This business's sign-in calls to the directory (src/server/directory/identity.ts). */
+  identity: Identity;
 };
 
 /**
@@ -165,6 +177,12 @@ export function createServices(deps: AppDeps): AppServices {
   });
   return {
     ...deps,
+    identity: createIdentity({
+      db: deps.db,
+      sqlite: deps.sqlite,
+      directory: deps.directory,
+      doName: deps.businessDoName,
+    }),
     recordEvent(type, source, payload) {
       deps.db
         .insert(appEvents)

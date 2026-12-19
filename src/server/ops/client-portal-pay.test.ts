@@ -278,7 +278,7 @@ async function setup(opts: { stripe?: boolean } = {}) {
       { email: `${role}@example.com`, firstName: role, role },
       { status: "Active" },
     );
-    return `${SESSION_COOKIE_NAME}=${encodeURIComponent(createSession(t.sqlite, member.userSourceId).token)}`;
+    return t.sessionCookie(member.userSourceId);
   };
 
   return {

@@ -16,10 +16,12 @@ import { handleReceiptEmail } from "./server/receipts/email-handler";
 import type { IncomingEmail } from "./server/receipts/email-handler";
 import { databaseStub } from "./server/rpc";
 import { FreshbosDatabaseDO as DatabaseDO } from "./server/runtime/database-do";
+import { FreshbosDirectoryDO as DirectoryDO } from "./server/directory/directory-do";
 
 const workerEnv = env as unknown as Record<string, unknown>;
 
 export const FreshbosDatabaseDO = instrumentDurableObject(workerEnv, DatabaseDO);
+export const FreshbosDirectoryDO = instrumentDurableObject(workerEnv, DirectoryDO);
 
 export default withErrorTracking(workerEnv, {
   async fetch(request: Request): Promise<Response> {

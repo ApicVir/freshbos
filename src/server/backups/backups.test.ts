@@ -675,26 +675,37 @@ describe("Settings → Backups: restoring into a copy in use", { timeout: 30_000
   it("restores a backup on a copy with a connected MCP app (foreign keys)", async () => {
     const t = app();
     await setUp(t);
-    const user = t.sqlite.prepare("SELECT id FROM auth_user LIMIT 1").get() as { id: string };
+    // The business's own identity tables (as an install from before the directory has them) and
+    // the directory both hold a connected app.
+    await t.services.identity.mirrorForBackup();
     const now = Date.now();
-    t.sqlite
-      .prepare(
-        "INSERT INTO oauth_client (id, client_id, user_id, created_at, redirect_uris) VALUES ('c1', 'claude', ?, ?, '[]')",
-      )
-      .run(user.id, now);
-    t.sqlite
-      .prepare(
-        "INSERT INTO oauth_refresh_token (id, token, client_id, user_id, scopes, created_at) VALUES ('r1', 'rt', 'claude', ?, 'openid', ?)",
-      )
-      .run(user.id, now);
-    t.sqlite
-      .prepare(
-        "INSERT INTO oauth_access_token (id, token, client_id, user_id, refresh_id, scopes, created_at) VALUES ('a1', 'at', 'claude', ?, 'r1', 'openid', ?)",
-      )
-      .run(user.id, now);
+    for (const sqlite of [t.sqlite, t.directory.sqlite]) {
+      const user = sqlite.prepare("SELECT id FROM auth_user LIMIT 1").get() as { id: string };
+      sqlite
+        .prepare(
+          "INSERT INTO oauth_client (id, client_id, user_id, created_at, redirect_uris) VALUES ('c1', 'claude', ?, ?, '[]')",
+        )
+        .run(user.id, now);
+      sqlite
+        .prepare(
+          "INSERT INTO oauth_refresh_token (id, token, client_id, user_id, scopes, created_at) VALUES ('r1', 'rt', 'claude', ?, 'openid', ?)",
+        )
+        .run(user.id, now);
+      sqlite
+        .prepare(
+          "INSERT INTO oauth_access_token (id, token, client_id, user_id, refresh_id, scopes, created_at) VALUES ('a1', 'at', 'claude', ?, 'r1', 'openid', ?)",
+        )
+        .run(user.id, now);
+    }
     await upload(t, await download(t), "settings");
     // Connected apps aren't backed up: the restore disconnects them.
     expect(t.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_client").get()).toEqual({ n: 0 });
+    expect(
+      t.directory.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_refresh_token").get(),
+    ).toEqual({ n: 0 });
+    expect(
+      t.directory.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_access_token").get(),
+    ).toEqual({ n: 0 });
   });
 
   for (const via of ["settings", "admin"] as const) {

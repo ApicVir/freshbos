@@ -26,12 +26,6 @@ import {
 } from "../services/auth-service";
 import type { ResolvedPermissions, TeamMemberRecord } from "../services/auth-service";
 import { TeamMemberError } from "../services/auth-service";
-import {
-  createUserToken,
-  deleteUserAuthData,
-  revokeUserApiTokens,
-  revokeUserSessions,
-} from "../services/auth-store";
 import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../services/email-service";
 import { pauseRecurringExpensesOf, stopRecurringExpensesOf } from "../recurring/recurring-expenses";
 import { getBusinessProfile } from "../settings-store";
@@ -196,7 +190,7 @@ async function sendInvite(
   member: TeamMemberRecord,
   personalMessage = "",
 ) {
-  const { token } = createUserToken(ctx.sqlite, member.userSourceId, "invite");
+  const { token } = await ctx.services.identity.createUserToken(member.userSourceId, "invite");
   const base = emailLinkBase(ctx.env, ctx.request, true)!;
   const inviteUrl = `${base}/login?reset=${encodeURIComponent(token)}&invite=1`;
   let emailSent = false;
@@ -382,7 +376,7 @@ export const sendPasswordReset = defineOp({
     }
     if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
     const base = emailLinkBase(ctx.env, ctx.request, true)!;
-    const { token } = createUserToken(ctx.sqlite, member.userSourceId, "reset");
+    const { token } = await ctx.services.identity.createUserToken(member.userSourceId, "reset");
     await sendEmail(ctx.db, {
       entityType: "auth_password_reset",
       entitySourceId: member.userSourceId,
@@ -399,7 +393,7 @@ export const sendPasswordReset = defineOp({
 export const update = defineOp({
   access: "session",
   input: MemberBodyInput,
-  run: (ctx, { sourceId, body }) => {
+  run: async (ctx, { sourceId, body }) => {
     const auth = requireCapability(
       ctx,
       "canEditTeamRoles",
@@ -416,8 +410,8 @@ export const update = defineOp({
     // A suspended or archived member loses every way in: sessions and personal access tokens.
     // (Tokens are not restored on reactivation; the member creates new ones.)
     if (INACTIVE_STATUSES.has(updated.status)) {
-      revokeUserSessions(ctx.sqlite, updated.userSourceId);
-      revokeUserApiTokens(ctx.sqlite, updated.userSourceId);
+      await ctx.services.identity.revokeSessions(updated.userSourceId);
+      await ctx.services.identity.revokeApiTokens(updated.userSourceId);
     }
     // Deleted means gone from the team: their recurring expenses are deleted, like FreshBooks.
     // Archiving can be undone, so it only pauses them (#315). A suspension keeps their schedule.
@@ -515,7 +509,7 @@ function stopMemberRecurringExpenses(ctx: OpContext, member: TeamMemberRecord): 
 export const remove = defineOp({
   access: "session",
   input: MemberIdInput,
-  run: (ctx, { sourceId }) => {
+  run: async (ctx, { sourceId }) => {
     const auth = requireCapability(
       ctx,
       "canDeleteTeamMembers",
@@ -525,7 +519,7 @@ export const remove = defineOp({
     const denied = authorizeTeamMemberChange(ctx.db, auth.member, member, {}, "delete");
     if (denied) throw new OpError(403, denied);
     const deleted = asBadRequest(() => deleteTeamMemberRecord(ctx.db, member.userSourceId));
-    deleteUserAuthData(ctx.sqlite, deleted.userSourceId);
+    await ctx.services.identity.removeMember(deleted.userSourceId);
     stopMemberRecurringExpenses(ctx, deleted);
     ctx.services.recordEvent("team_members.delete", "team-api", {
       userSourceId: auth.userSourceId,

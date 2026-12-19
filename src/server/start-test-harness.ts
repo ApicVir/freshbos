@@ -18,7 +18,7 @@ import { serialize } from "node:v8";
 import { vi } from "vite-plus/test";
 import { APP_COMMIT, APP_VERSION } from "../shared/version";
 import type { AppServices } from "./app-context";
-import { handleAuthRequest } from "./auth/handler";
+import { forwardAuthRequest } from "./directory/identity";
 import { handleRecovery, recoveryOpResult } from "./backups/recovery";
 import type { HoldStore, RecoveryInput, RecoveryState } from "./backups/recovery";
 import { applyRestoreCarry } from "./backups/restore-points";
@@ -92,7 +92,7 @@ const databaseNamespace = {
       return rpcCopy(result);
     },
     auth: async (request: SerializedRequest) =>
-      rpcCopy(await handleAuthRequest(currentBackend()!.services, rpcCopy(request))),
+      rpcCopy(await forwardAuthRequest(currentBackend()!.services, rpcCopy(request))),
     recoveryRequest: async (input: RecoveryInput | null, meta: { clientIp: string }) =>
       rpcCopy(
         await handleRecovery(currentBackend()!.recovery ?? null, rpcCopy(input), {

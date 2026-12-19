@@ -25,6 +25,14 @@ vi.mock("cloudflare:workers", () => ({
 vi.mock("cloudflare:sockets", () => ({ connect: () => null }));
 
 const { FreshbosDatabaseDO } = await import("./database-do");
+const { createTestDirectory } = await import("../directory/test-directory");
+
+/** The database object with an in-process directory (no Workers RPC in tests). */
+class TestDatabaseDO extends FreshbosDatabaseDO {
+  protected override directory() {
+    return createTestDirectory().client;
+  }
+}
 
 type Database = ReturnType<typeof createDatabase>;
 
@@ -92,7 +100,7 @@ async function start(
     blockConcurrencyWhile: (fn: () => Promise<unknown>) => (ready = fn()),
     abort: vi.fn(),
   };
-  const object = new FreshbosDatabaseDO(
+  const object = new TestDatabaseDO(
     ctx as never,
     {
       ENVIRONMENT: "production",

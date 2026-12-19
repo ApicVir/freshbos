@@ -143,7 +143,7 @@ async function setup() {
     );
     return {
       id: m.userSourceId,
-      cookie: `${SESSION_COOKIE_NAME}=${encodeURIComponent(createSession(t.sqlite, m.userSourceId).token)}`,
+      cookie: t.sessionCookie(m.userSourceId),
     };
   };
   const portal = (clientSourceId: string, email: string) =>

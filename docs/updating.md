@@ -50,6 +50,12 @@ Before the Durable Object runs a new version's migrations, it saves a restore po
 
 The other way round, the newer version still running would see the older database and update it again.
 
+### Sign-in data and restore points
+
+Sign-in data lives in its own Durable Object, the directory: people, passwords, two-factor, sessions, personal access tokens and connected apps. The update that added the directory copies this data there on its first start, keeping every id, so nobody is signed out. Restore points cover the books only, so restoring one doesn't change anyone's password or sign out connected apps. Restoring a backup file brings back the members' passwords, two-factor and access tokens from the file, and signs them out.
+
+Rolling back past that update works: the business database still has its sign-in tables as they were before the update. Anyone who changed their password since then uses their old password again, and anyone who signed in since then signs in again.
+
 ## If an update fails
 
 Each migration runs in its own transaction, so a migration that throws undoes itself. But when an update brings several migrations and a later one throws, the earlier ones stay applied, and the database can't start. Freshbos then runs in **recovery mode**: the app shows "couldn't start after an update", and every API request answers `503` with `"recovery": true`.

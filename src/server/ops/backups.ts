@@ -16,8 +16,6 @@
 import { z } from "zod";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
 import { APP_VERSION } from "../../shared/version";
-import { authFor } from "../auth/handler";
-import { originOf } from "../auth/mcp-http";
 import {
   createRestorePoint,
   getRestorePoint,
@@ -29,7 +27,8 @@ import {
 } from "../backups/restore-points";
 import type { RestoreCarry, RestorePoint } from "../backups/restore-points";
 import { randomToken } from "../security/passwords";
-import { hasCredential, hasTwoFactor, rateLimit, verifyPassword } from "../services/auth-store";
+import { rateLimit } from "../services/auth-store";
+import { requestInfo } from "./auth";
 import { ExportTableInput, exportTablePage, listExportTables } from "./admin";
 import { forgetRestoredCaches, RestoreInput, runRestore } from "./admin-restore";
 import { perDatabase } from "../runtime/per-database";
@@ -57,36 +56,6 @@ export const FreshAuthInput = z.object({
   code: z.string().trim().max(64).optional(),
 });
 
-/** An authenticator app code: six digits. Anything else is tried as a backup code. */
-const TOTP_CODE = /^\d{6}$/;
-
-/**
- * Asks Better Auth to check a two-factor code against the signed-in session's user: an
- * authenticator code with `verify-totp`, otherwise a backup code with `verify-backup-code`, which
- * uses it up, as at sign-in.
- */
-async function verifyTwoFactorCode(ctx: OpContext, code: string): Promise<boolean> {
-  const origin = originOf(ctx.request.url, ctx.request.forwardedProto);
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    origin,
-    "user-agent": ctx.request.userAgent ?? "",
-    "cf-connecting-ip": ctx.request.clientIp,
-  };
-  if (ctx.request.cookie) headers.cookie = ctx.request.cookie;
-  if (ctx.request.authorization) headers.authorization = ctx.request.authorization;
-  const totp = TOTP_CODE.test(code);
-  const response = await authFor(ctx.services, origin).handler(
-    new Request(`${origin}/api/auth/two-factor/${totp ? "verify-totp" : "verify-backup-code"}`, {
-      method: "POST",
-      headers,
-      // The session already exists: a backup code must not start another one.
-      body: JSON.stringify(totp ? { code } : { code, disableSession: true }),
-    }),
-  );
-  return response.ok;
-}
-
 /**
  * The owner's password again (and the two-factor code, when it's on). Rate limited per owner and
  * per address. Answers 403, not 401, to a wrong password: 401 would sign the browser out.
@@ -96,7 +65,7 @@ export async function requireFreshAuth(
   input: z.infer<typeof FreshAuthInput>,
 ): Promise<{ userSourceId: string }> {
   const session = requireOwner(ctx);
-  const { sqlite } = ctx;
+  const identity = ctx.services.identity;
   if (
     !rateLimit(ctx.sqlite, `backup-auth:${session.userSourceId}`, 10, FIFTEEN_MIN) ||
     !rateLimit(ctx.sqlite, `backup-auth-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN)
@@ -104,21 +73,21 @@ export async function requireFreshAuth(
     throw new OpError(429, "Too many attempts. Try again in a few minutes.");
   if (
     !input.password ||
-    !hasCredential(sqlite, session.userSourceId) ||
-    !verifyPassword(sqlite, session.userSourceId, input.password)
+    !(await identity.hasCredential(session.userSourceId)) ||
+    !(await identity.verifyPassword(session.userSourceId, input.password))
   ) {
     ctx.services.recordEvent("backup.password_check_failed", "backups", {
       userSourceId: session.userSourceId,
     });
     throw new OpError(403, "Your password is incorrect", { reauth: "password" });
   }
-  if (hasTwoFactor(sqlite, session.userSourceId)) {
+  if (await identity.hasTwoFactor(session.userSourceId)) {
     if (!input.code)
       throw new OpError(403, "Enter the code from your authenticator app, or a backup code", {
         reauth: "twoFactor",
         twoFactorRequired: true,
       });
-    if (!(await verifyTwoFactorCode(ctx, input.code)))
+    if (!(await identity.verifyTwoFactorCode(requestInfo(ctx), input.code)))
       throw new OpError(403, "That two-factor code isn't right", {
         reauth: "twoFactor",
         twoFactorRequired: true,
@@ -180,7 +149,7 @@ function pointForClient(point: RestorePoint) {
 /** GET /api/backups: restore points and what's needed to confirm. */
 export const status = defineOp({
   access: "session",
-  run: (ctx) => {
+  run: async (ctx) => {
     const session = requireOwner(ctx);
     const points = listRestorePoints(ctx.sqlite, 100);
     const newest = points[0];
@@ -190,7 +159,7 @@ export const status = defineOp({
       restorePoints: points.map(pointForClient),
       /** The newest point is an undo point: "Undo the last restore" restores it. */
       undoPointId: newest?.kind === "undo" && isRestorable(newest) ? newest.id : null,
-      twoFactorRequired: hasTwoFactor(ctx.sqlite, session.userSourceId),
+      twoFactorRequired: await ctx.services.identity.hasTwoFactor(session.userSourceId),
       appVersion: APP_VERSION,
       docsUrl: BACKUPS_DOCS_URL,
     };
@@ -221,11 +190,13 @@ export const DownloadStartInput = z.object({ grant: z.string().min(1).max(200) }
 export const downloadStart = defineOp({
   access: "session",
   input: DownloadStartInput,
-  run: (ctx, input) => {
+  run: async (ctx, input) => {
     const grant = takeGrant(ctx, input.grant, "download");
     if (grant.started)
       throw new OpError(403, "Confirm your password again", { reauth: "password" });
     grant.started = true;
+    // The members' sign-in data lives in the directory: bring it into the file.
+    await ctx.services.identity.mirrorForBackup();
     const listing = listExportTables(ctx.sqlite);
     ctx.services.recordEvent("backup.downloaded", "backups", {
       userSourceId: grant.userSourceId,
@@ -272,7 +243,7 @@ export const restore = defineOp({
       APP_VERSION,
     );
     const result = runRestore(ctx.sqlite, step);
-    forgetRestoredCaches(ctx.services);
+    await forgetRestoredCaches(ctx.services);
     grantsOf(ctx.sqlite).delete(token);
     // After the commit: the backup brought its own activity log.
     ctx.services.recordEvent("backup.restored", "backups", {

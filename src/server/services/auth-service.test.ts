@@ -27,6 +27,7 @@ import {
 import {
   createSession,
   ensureAuthTables,
+  ensureAuthUser,
   getSession,
   revokeUserSessions,
   setPassword,
@@ -78,6 +79,7 @@ describe("auth-store", () => {
   it("creates, looks up and revokes server-side sessions", () => {
     const { db, sqlite: s } = setup();
     db.insert(users).values({ sourceId: "user-1", email: "c@example.com", rawJson: {} }).run();
+    ensureAuthUser(s, "user-1");
     const { token } = createSession(s, "user-1");
     expect(token.length).toBeGreaterThan(30);
     expect(getSession(s, token)?.userSourceId).toBe("user-1");

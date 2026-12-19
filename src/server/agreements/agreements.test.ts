@@ -722,7 +722,7 @@ describe("agreement QA fixes (R5)", () => {
       { email: "accountant@example.com", firstName: "Ada", role: "accountant" },
       { status: "Active" },
     );
-    const accountant = `freshbos_session=${createSession(t.sqlite as never, m.userSourceId).token}`;
+    const accountant = t.sessionCookie(m.userSourceId);
     const a = await draft({ signers: [{ name: "Sam Client", email: "sam@example.com" }] });
     await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
     const agreementEmails = (rows: Array<Record<string, unknown>>) =>
@@ -780,7 +780,7 @@ describe("agreement permissions", () => {
         { email, firstName: "Sam", role },
         { status: "Active" },
       );
-      return `freshbos_session=${createSession(t.sqlite as never, m.userSourceId).token}`;
+      return t.sessionCookie(m.userSourceId);
     };
     const manager = member("manager@example.com", "manager");
     const employee = member("employee@example.com", "employee");
