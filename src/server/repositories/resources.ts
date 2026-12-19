@@ -2144,6 +2144,7 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         .select()
         .from(creditNoteLines)
         .where(eq(creditNoteLines.creditNoteSourceId, sourceId))
+        .orderBy(asc(creditNoteLines.id))
         .all();
       return { ...cn, lines };
     }
