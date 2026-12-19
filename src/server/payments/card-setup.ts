@@ -26,13 +26,12 @@ import { recordStripeEventOnce } from "../services/auth-store";
 import {
   createStripeCustomer,
   createStripeSetupCheckoutSession,
-  detachStripePaymentMethod,
   getStripeSetupCheckoutSession,
   getStripeSetupIntent,
   savedMethodFromSetupIntent,
 } from "../stripe";
 import type { StripeConfig } from "../stripe";
-import { cardLabel, getSavedCard, storeSavedCard } from "./saved-cards";
+import { cardLabel, detachReplacedMethod, getSavedCard, storeSavedCard } from "./saved-cards";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 
@@ -85,28 +84,99 @@ export function hasVerifyingSetup(db: DatabaseClient, clientSourceId: string): b
   );
 }
 
+/** A setup the client started this recently, still open in Stripe, is reused for a new click. */
+export const CARD_SETUP_REUSE_MS = 30 * 60 * 1000;
+/** …as long as Stripe keeps it open at least this much longer. */
+const REUSE_MIN_LEFT_MS = 10 * 60 * 1000;
+
+type StartCardSetupInput = {
+  client: ClientRow;
+  currency: string;
+  successUrl: string;
+  cancelUrl: string;
+  locale?: string | null;
+  businessName?: string | null;
+  payerType?: "personal" | "business";
+  /** Who started it, for the event log: "client" or "owner-request". */
+  startedBy: string;
+  /** The browser's id for this click: a retry of it gets the same Checkout from Stripe. */
+  requestId?: string | null;
+  now?: number;
+};
+
+/** Setups being started right now, per database and client: a second click joins the first. */
+const startingSetups = new WeakMap<
+  DatabaseClient,
+  Map<string, Promise<{ id: string; url: string }>>
+>();
+
 /**
  * Starts a setup-mode Checkout for the client: makes their Stripe customer when they have none,
  * and remembers the session so a missed webhook is caught. Throws when Stripe refuses.
+ *
+ * Idempotent per client: requests that arrive while one is being made share its answer, and a
+ * session started in the last CARD_SETUP_REUSE_MS that's still open in Stripe is reused. Several
+ * clicks at once used to make Stripe refuse the duplicates (they shared the customer's idempotency
+ * key while the first was still running).
  */
-export async function startCardSetup(
+export function startCardSetup(
   deps: CardSetupDeps,
   stripe: StripeConfig,
-  input: {
-    client: ClientRow;
-    currency: string;
-    successUrl: string;
-    cancelUrl: string;
-    locale?: string | null;
-    businessName?: string | null;
-    payerType?: "personal" | "business";
-    /** Who started it, for the event log: "client" or "owner-request". */
-    startedBy: string;
-    now?: number;
-  },
+  input: StartCardSetupInput,
+): Promise<{ id: string; url: string }> {
+  let running = startingSetups.get(deps.db);
+  if (!running) {
+    running = new Map();
+    startingSetups.set(deps.db, running);
+  }
+  const key = input.client.sourceId;
+  const existing = running.get(key);
+  if (existing) return existing;
+  const started = startCardSetupOnce(deps, stripe, input).finally(() => running.delete(key));
+  running.set(key, started);
+  return started;
+}
+
+/** The client's recent setup that Stripe still has open, with its page's address, or null. */
+async function reusableOpenSetup(
+  deps: CardSetupDeps,
+  stripe: StripeConfig,
+  clientSourceId: string,
+  now: number,
+): Promise<{ id: string; url: string } | null> {
+  const row = deps.db
+    .select()
+    .from(stripeCardSetups)
+    .where(
+      and(eq(stripeCardSetups.clientSourceId, clientSourceId), eq(stripeCardSetups.status, "open")),
+    )
+    .orderBy(desc(stripeCardSetups.createdAt))
+    .get();
+  if (!row || now - Date.parse(row.createdAt) > CARD_SETUP_REUSE_MS) return null;
+  try {
+    const session = await getStripeSetupCheckoutSession(stripe, row.sessionId);
+    const expires = typeof session?.expires_at === "number" ? session.expires_at * 1000 : 0;
+    if (
+      session?.status === "open" &&
+      typeof session.url === "string" &&
+      expires - now > REUSE_MIN_LEFT_MS
+    )
+      return { id: row.sessionId, url: session.url };
+  } catch {
+    // Stripe couldn't be read: start a new one.
+  }
+  return null;
+}
+
+async function startCardSetupOnce(
+  deps: CardSetupDeps,
+  stripe: StripeConfig,
+  input: StartCardSetupInput,
 ): Promise<{ id: string; url: string }> {
   const { db } = deps;
   const { client } = input;
+  const reused = await reusableOpenSetup(deps, stripe, client.sourceId, input.now ?? Date.now());
+  if (reused) return reused;
   let customerId = stripeCustomerFor(db, client.sourceId);
   if (!customerId) {
     const name =
@@ -130,6 +200,9 @@ export async function startCardSetup(
       : "Payment details for automatic payments",
     payerType: input.payerType,
     metadata: { freshbos_kind: CARD_SETUP_KIND, client_source_id: client.sourceId },
+    ...(input.requestId
+      ? { idempotencyKey: `freshbos-card-setup-${client.sourceId}-${input.requestId}` }
+      : {}),
   });
   const now = input.now ?? Date.now();
   const iso = new Date(now).toISOString();
@@ -248,7 +321,7 @@ export async function recordCardSetupIntent(
         { sessionId: opts.sessionId, setupIntentId },
         { status: "saved", checkAt: null },
       );
-      return { result: "duplicate" as const, previous: null };
+      return { result: "duplicate" as const, replaced: null };
     }
     updateSetup(
       db,
@@ -258,32 +331,18 @@ export async function recordCardSetupIntent(
     const client = db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
     // The client was deleted since: nothing to save it on.
     if (!client || (client.visibilityState ?? 0) === 1)
-      return { result: "ignored" as const, previous: null };
-    const previous = getSavedCard(db, clientSourceId);
-    storeSavedCard(db, clientSourceId, method);
+      return { result: "ignored" as const, replaced: null };
+    const replaced = storeSavedCard(db, clientSourceId, method);
     recordEvent("clients.card_saved", opts.actor, {
       clientSourceId,
       card: cardLabel(method),
       withoutPayment: true,
-      ...(previous && previous.paymentMethodId !== method.paymentMethodId
-        ? { replaced: cardLabel(previous) }
-        : {}),
+      ...(replaced ? { replaced: cardLabel(replaced) } : {}),
     });
-    return { result: "saved" as const, previous };
+    return { result: "saved" as const, replaced };
   });
-  // The method it replaced is taken off the Stripe customer too, as when it's removed. A failure
-  // here leaves it attached in Stripe but unused by Freshbos.
-  const previous = outcome.previous;
-  if (stripe && previous && previous.paymentMethodId !== method.paymentMethodId) {
-    try {
-      await detachStripePaymentMethod(stripe, previous.paymentMethodId);
-    } catch (err) {
-      recordEvent("stripe.card_remove_failed", opts.actor, {
-        clientSourceId,
-        message: (err instanceof Error ? err.message : String(err)).slice(0, 300),
-      });
-    }
-  }
+  // The method it replaced is taken off the Stripe customer too, as when it's removed.
+  await detachReplacedMethod(stripe, recordEvent, opts.actor, clientSourceId, outcome.replaced);
   return outcome.result;
 }
 

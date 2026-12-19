@@ -90,6 +90,14 @@ for (const entry of manifest.entries.filter((item) => item.status === "ok")) {
       `${entry.endpointId}: ${result.conflicts.length} record(s) not imported because records created in Freshbos use the same id (${result.conflicts.slice(0, 10).join(", ")}${result.conflicts.length > 10 ? ", …" : ""}).`,
     );
   }
+  if (result.locked?.length) {
+    console.warn(
+      `${entry.endpointId}: ${result.locked.length} record(s) not imported because they would change the books on or before the lock date (${result.locked.slice(0, 10).join(", ")}${result.locked.length > 10 ? ", …" : ""}).`,
+    );
+  }
+  for (const failure of result.failed ?? []) {
+    console.warn(`${entry.endpointId} ${failure.id}: not imported: ${failure.message}`);
+  }
 }
 
 linkTimeEntriesToInvoices(sqlite);

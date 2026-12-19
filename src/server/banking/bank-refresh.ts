@@ -151,6 +151,8 @@ export function markConnectionBroken(
 function dueAt(conn: Connection): number | null {
   if (!isLiveConnection(conn) || conn.status === "disconnected") return null;
   const raw = isRecord(conn.rawJson) ? conn.rawJson : {};
+  // Unticked in Plaid Link (#351): it can't sync until it's added back, and Banking already says so.
+  if (raw.removedAtBank) return null;
   const last = [conn.lastSyncedAt, raw.last_sync_attempt_at]
     .map((v) => Date.parse(String(v ?? "")))
     .filter(Number.isFinite);

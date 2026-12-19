@@ -4,6 +4,7 @@ import { Check, ExternalLink, Mail, Paperclip, Send, X } from "lucide-react";
 import { useToast } from "../toast";
 import { useBusinessProfile } from "../../lib/business";
 import { apiGet } from "../../lib/api";
+import { money } from "../../lib/format";
 import { useSession } from "../../lib/session";
 import {
   defaultDocumentEmail,
@@ -49,6 +50,8 @@ export interface SendEmailModalProps {
   /** The amount and currency behind `amountFormatted`: the built-in message formats them the way the client reads numbers. */
   amount?: number | string | null;
   currencyCode?: string | null;
+  /** An invoice's deposit still to pay: the built-in message says it under the amount due. */
+  depositDue?: number | null;
   /** The client's language: the built-in subject and message are written in it (FreshBooks parity). */
   language?: string | null;
   defaultSubject?: string;
@@ -181,6 +184,7 @@ export function SendEmailModal({
   amountFormatted = "",
   amount,
   currencyCode,
+  depositDue,
   language,
   defaultSubject,
   defaultMessage,
@@ -243,6 +247,16 @@ export function SendEmailModal({
             fallback: amountFormatted,
           })
         : amountFormatted,
+    deposit:
+      depositDue && depositDue > 0 && currencyCode
+        ? documentEmailAmount({
+            amount: depositDue,
+            currencyCode,
+            clientLanguage: language,
+            businessLocale: business.locale,
+            fallback: `${money(depositDue, currencyCode)} ${currencyCode}`,
+          })
+        : undefined,
     businessName,
     recipientName,
   });

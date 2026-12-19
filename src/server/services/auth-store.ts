@@ -912,6 +912,12 @@ export function rateLimit(key: string, limit: number, windowMs: number): boolean
   return bucket.count <= limit;
 }
 
+/** True when `key` has used up its `limit` in the current window (counts nothing). */
+export function rateLimitReached(key: string, limit: number): boolean {
+  const bucket = rateBuckets.get(key);
+  return Boolean(bucket && bucket.resetAt > Date.now() && bucket.count >= limit);
+}
+
 export function resetRateLimit(key: string): void {
   rateBuckets.delete(key);
 }

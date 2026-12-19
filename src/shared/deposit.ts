@@ -175,7 +175,7 @@ export function chosenAmountError(choices: PaymentChoices, amountMinor: number):
     return null;
   if (!allowPartial)
     return installment
-      ? "This invoice can only be paid in full or by its next installment."
+      ? "This invoice can only be paid in full, or by its next installment and any that follow it in order."
       : "This invoice can only be paid in full or by its deposit.";
   return `Choose an amount between ${formatMinor(minimumMinor)} and ${formatMinor(outstandingMinor)}.`;
 }

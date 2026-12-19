@@ -116,8 +116,23 @@ export type ResourceProgress = {
   skipped: number;
   /** Not imported: a record created in Freshbos already has the same id. */
   conflicts: number;
+  /** Not imported: it would change a posting on or before the lock date. */
+  locked?: number;
+  /** Not imported: writing it failed. */
+  failed?: number;
+  /** Why records were not imported, with a few of their FreshBooks ids (for the summary). */
+  notImported?: NotImported[];
   error?: string;
 };
+
+export type NotImported = {
+  reason: "conflict" | "locked" | "failed";
+  message: string;
+  count: number;
+  /** Up to MAX_EXAMPLE_IDS FreshBooks ids. */
+  ids: string[];
+};
+const MAX_EXAMPLE_IDS = 20;
 
 export type JobProgress = {
   resources: ResourceProgress[];
@@ -812,17 +827,52 @@ async function prepareFiles(
   };
 }
 
-/** Adds a batch's counts to a resource, and reports records that clash with records created in Freshbos. */
+/** Adds a batch's counts to a resource, and reports the records it did not import and why. */
 function addBatch(state: StepState, resource: ResourceProgress, result: BatchResult, at: string) {
   resource.imported += result.imported;
   resource.skipped += result.skipped;
-  if (result.conflicts.length) {
-    resource.conflicts = (resource.conflicts ?? 0) + result.conflicts.length;
+  const note = (
+    reason: NotImported["reason"],
+    ids: string[],
+    message: string,
+    detail = message,
+  ) => {
+    if (!ids.length) return;
+    const list = (resource.notImported ??= []);
+    let entry = list.find((n) => n.reason === reason && n.message === message);
+    if (!entry) {
+      entry = { reason, message, count: 0, ids: [] };
+      list.push(entry);
+    }
+    entry.count += ids.length;
+    for (const id of ids) if (entry.ids.length < MAX_EXAMPLE_IDS) entry.ids.push(id);
     state.errors.push({
       at,
       step: resource.label,
-      message: `Not imported, because records created in Freshbos already use these ids: ${result.conflicts.slice(0, 20).join(", ")}${result.conflicts.length > 20 ? ", …" : ""}`,
+      message: `${detail}: ${ids.slice(0, MAX_EXAMPLE_IDS).join(", ")}${ids.length > MAX_EXAMPLE_IDS ? ", …" : ""}`,
     });
+  };
+  if (result.conflicts.length) {
+    resource.conflicts = (resource.conflicts ?? 0) + result.conflicts.length;
+    note(
+      "conflict",
+      result.conflicts,
+      "A record created in Freshbos already uses the same id, so it was kept.",
+      "Not imported, because records created in Freshbos already use these ids",
+    );
+  }
+  if (result.locked?.length) {
+    resource.locked = (resource.locked ?? 0) + result.locked.length;
+    note(
+      "locked",
+      result.locked,
+      "Dated on or before the lock date (Settings → Accounting), so the closed period was left unchanged.",
+      "Not imported, because they would change the books on or before the lock date",
+    );
+  }
+  for (const failure of result.failed ?? []) {
+    resource.failed = (resource.failed ?? 0) + 1;
+    note("failed", [failure.id], `Could not be saved: ${failure.message}`);
   }
 }
 

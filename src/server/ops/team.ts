@@ -23,6 +23,7 @@ import {
   updateTeamMemberRecord,
 } from "../services/auth-service";
 import type { ResolvedPermissions, TeamMemberRecord } from "../services/auth-service";
+import { TeamMemberError } from "../services/auth-service";
 import {
   createUserToken,
   deleteUserAuthData,
@@ -85,13 +86,17 @@ function findMember(ctx: OpContext, sourceId: string): TeamMemberRecord {
 const ceilingFor = (auth: AuthInfo) =>
   auth.member.role === "owner" ? null : auth.member.permissions;
 
-/** Service errors (validation, duplicate email, last owner) are the caller's problem: 400. */
+/**
+ * The service's own validation errors (bad email, duplicate, last owner) are the caller's problem
+ * and keep their message. Anything else (a database error) is rethrown as is, so errorToResult
+ * logs it and answers "Internal server error" in production rather than showing its text.
+ */
 function asBadRequest<T>(fn: () => T): T {
   try {
     return fn();
   } catch (err) {
-    if (err instanceof OpError) throw err;
-    throw new OpError(400, err instanceof Error ? err.message : String(err));
+    if (err instanceof TeamMemberError) throw new OpError(err.status, err.message);
+    throw err;
   }
 }
 

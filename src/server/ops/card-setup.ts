@@ -19,10 +19,10 @@ import {
   settleCardSetupSession,
   startCardSetup,
 } from "../payments/card-setup";
-import { getSavedCard, padPayerType, savedCardDto } from "../payments/saved-cards";
+import { cardLabel, getSavedCard, padPayerType, savedCardDto } from "../payments/saved-cards";
 import { getBusinessProfile } from "../settings-store";
 import { stripeCheckoutLocale } from "../stripe";
-import { emailClientSignInLink, requirePortalAuth } from "./client-portal";
+import { emailClientSignInLink, normalizeEmail, requirePortalAuth } from "./client-portal";
 import { sessionOf } from "./domain-shared";
 import { getStripeCheckoutConfig, publicBase, publicRateLimit } from "./public-shared";
 import { assertVisible } from "./record-scope";
@@ -54,6 +54,25 @@ function clientCurrency(ctx: OpContext, client: typeof clients.$inferSelect): st
 
 export const CardRequestInput = z.object({ sourceId: z.string().min(1).max(200) });
 
+/**
+ * "Request card details" sends at most one email per client in this window. Each email's link
+ * replaces the one before (one-time sign-in links), so a double-click used to send several emails
+ * where only the last link worked; now the second click answers with the request just sent.
+ */
+export const CARD_REQUEST_THROTTLE_MS = 60 * 1000;
+
+/** Card requests being sent right now, per database and client: a second click joins the first. */
+const sendingCardRequests = new WeakMap<
+  OpContext["db"],
+  Map<string, Promise<{ email: string; sentAt: string }>>
+>();
+
+/** The card or bank account a client has on file ("Visa ending 4242"), or null. */
+function savedMethodLabel(ctx: OpContext, clientSourceId: string): string | null {
+  const card = getSavedCard(ctx.db, clientSourceId);
+  return card ? cardLabel(card) : null;
+}
+
 /** POST /api/clients/:sourceId/card-request: emails the client a link to add a payment method. */
 export const requestCard = defineOp({
   access: "session",
@@ -71,24 +90,57 @@ export const requestCard = defineOp({
         409,
         "Set up Stripe in Settings → Payments before requesting card details.",
       );
-    const { email, sentAt } = await emailClientSignInLink(ctx, client, {
+    let sending = sendingCardRequests.get(ctx.db);
+    if (!sending) {
+      sending = new Map();
+      sendingCardRequests.set(ctx.db, sending);
+    }
+    const inFlight = sending.get(client.sourceId);
+    if (inFlight) {
+      const { email, sentAt } = await inFlight;
+      return { ok: true as const, email, requestedAt: sentAt, alreadySent: true };
+    }
+    const last = lastCardRequestAt(ctx, client.sourceId);
+    const email = normalizeEmail(client.email);
+    if (last && email && Date.now() - Date.parse(last) < CARD_REQUEST_THROTTLE_MS)
+      return { ok: true as const, email, requestedAt: last, alreadySent: true };
+    const send = emailClientSignInLink(ctx, client, {
       templateId: "card_request",
       entityType: CARD_REQUEST_EMAIL_TYPE,
       what: "a card details request",
       query: "?card=add",
+      // A card already on file: the email asks the client to update it, not to add one (#377).
+      savedMethod: savedMethodLabel(ctx, client.sourceId),
     });
+    const running = sending;
+    running.set(client.sourceId, send);
+    let sent: { email: string; sentAt: string };
+    try {
+      sent = await send;
+    } finally {
+      running.delete(client.sourceId);
+    }
     ctx.services.recordEvent("clients.card_requested", "domain-api", {
       userSourceId: auth.userSourceId,
       clientSourceId: client.sourceId,
     });
-    return { ok: true as const, email, requestedAt: sentAt };
+    return { ok: true as const, email: sent.email, requestedAt: sent.sentAt, alreadySent: false };
   },
 });
 
 /** POST /api/portal/card-setup: a setup-mode Stripe Checkout for the signed-in client. */
+export const PortalCardSetupInput = z.object({
+  /** The browser's id for this click: a retry of it gets the same Stripe Checkout. */
+  requestId: z
+    .string()
+    .regex(/^[\w-]{8,64}$/)
+    .optional(),
+});
+
 export const portalStartCardSetup = defineOp({
   access: "public",
-  run: async (ctx) => {
+  input: PortalCardSetupInput,
+  run: async (ctx, input) => {
     publicRateLimit(ctx, "portal-card-setup", 10);
     const { client, role } = requirePortalAuth(ctx);
     // Whose card pays the client's invoices automatically is for the client, not a team member.
@@ -113,6 +165,7 @@ export const portalStartCardSetup = defineOp({
           businessName: getBusinessProfile(ctx.db).name || null,
           payerType: padPayerType(ctx.db, client.sourceId),
           startedBy: "client",
+          requestId: input.requestId ?? null,
         },
       );
       // If its webhook never comes, the alarm reads it from Stripe (card-setup.ts).
@@ -123,12 +176,12 @@ export const portalStartCardSetup = defineOp({
         clientSourceId: client.sourceId,
         message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
       });
+      // 503, not 502: Cloudflare replaces a 502's body with its own "Bad gateway" page, and the
+      // client would never see this message.
       throw new OpError(
-        502,
+        503,
         "The secure payment page couldn't be opened. Please try again later.",
-        {
-          code: "payment_unavailable",
-        },
+        { code: "payment_unavailable" },
       );
     }
   },

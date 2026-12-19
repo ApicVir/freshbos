@@ -14,6 +14,7 @@ import {
   useResource,
   useResourceList,
   useLoadedVersion,
+  useOpenedVersion,
   useUpdateResource,
 } from "../lib/api";
 import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
@@ -39,6 +40,9 @@ import type { Option } from "../components/inputs";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
+import { isNotesOnlyPayment, owedBeforePayment, paymentEditBody } from "../lib/payment-edit";
+import type { EditablePayment } from "../lib/payment-edit";
+import type { PaymentPrefill } from "./documents/payment-prefill";
 import { useCurrentUser } from "./ops/shared";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { defaultCurrency, defaultLocale, money } from "../lib/format";
@@ -767,12 +771,14 @@ export function InvoiceFormPage() {
           clientSourceId={pendingSendDoc.client?.id}
           recipientName={emailGreetingName(pendingSendDoc.client)}
           language={pendingSendDoc.client?.language}
-          amountFormatted={money(
+          // As on the invoice page: "$100.00 USD".
+          amountFormatted={`${money(
             pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
-          )}
+          )} ${pendingSendDoc.currencyCode ?? defaultCurrency()}`}
           amount={pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0}
           currencyCode={pendingSendDoc.currencyCode ?? defaultCurrency()}
+          depositDue={pendingSendDoc.depositAmount}
           onSent={async (emailPayload) => {
             // Save as a draft first (once), then send. The server marks it sent only after delivery.
             let id = createdId;
@@ -959,6 +965,10 @@ export function InvoiceEditPage() {
           )} ${pendingSendDoc.currencyCode ?? defaultCurrency()}`}
           amount={pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0}
           currencyCode={pendingSendDoc.currencyCode ?? defaultCurrency()}
+          depositDue={Math.max(
+            0,
+            (pendingSendDoc.depositAmount ?? 0) - (pendingSendDoc.amountPaid ?? 0),
+          )}
           onSent={async (emailPayload) => {
             await updateInvoice.mutateAsync({
               sourceId: invoiceId,
@@ -4301,7 +4311,7 @@ function validatePaymentAmount(
  * FreshBooks' "Send client a payment notification email" box: the server emails the client a receipt
  * with the amount and the balance left (src/server/notifications). Off by default.
  */
-function PaymentNotificationCheckbox({
+export function PaymentNotificationCheckbox({
   checked,
   onChange,
 }: {
@@ -4597,28 +4607,65 @@ export function HistoryModal({
   );
 }
 
+/**
+ * Add a Payment, or (with `payment`) edit one from the invoice, as FreshBooks does: "Go to the
+ * bottom of the invoice to find the payments associated. Select the payment you want to edit. Edit
+ * any information as needed, and select Save". A payment taken online (Stripe, PayPal) is what the
+ * gateway took: only its notes change, and money goes back with Refund.
+ */
 export function PaymentModal({
   invoiceSourceId,
   clientSourceId,
   currency,
-  outstanding,
+  outstanding: invoiceOutstanding,
+  payment,
+  prefill,
   onClose,
 }: {
   invoiceSourceId: string;
   clientSourceId: string | null;
   currency: string;
   outstanding: number;
+  payment?: EditablePayment;
+  /** A new payment's amount when it isn't the whole balance: the deposit or next installment due. */
+  prefill?: PaymentPrefill;
   onClose: () => void;
 }) {
   const create = useCreateResource("payments");
+  const update = useUpdateResource("payments");
+  const editing = Boolean(payment);
+  const notesOnly = payment ? isNotesOnlyPayment(payment) : false;
+  // The version the payment had when the form opened: a save over someone else's edit is refused.
+  const openedVersion = useOpenedVersion("payments", payment?.sourceId);
+  // What was owed before this payment: the balance an edited amount is checked against.
+  const outstanding = payment ? owedBeforePayment(invoiceOutstanding, payment) : invoiceOutstanding;
   const qc = useQueryClient();
   const toast = useToast();
-  const [amount, setAmount] = useState(outstanding > 0 ? outstanding.toFixed(2) : "");
+  // FreshBooks fills "the full outstanding total, the full deposit, or the next available payment
+  // schedule" (documents/payment-prefill.ts).
+  const startAmount = !payment && prefill && prefill.amount > 0 ? prefill.amount : outstanding;
+  const [amount, setAmount] = useState(
+    payment
+      ? Number(payment.amount ?? 0).toFixed(2)
+      : startAmount > 0
+        ? startAmount.toFixed(2)
+        : "",
+  );
+  const prefillHint =
+    !payment && prefill && prefill.amount > 0
+      ? prefill.kind === "deposit"
+        ? `The deposit still due. ${money(outstanding, currency)} is owed in all.`
+        : prefill.kind === "installment"
+          ? `Installment ${prefill.position} of ${prefill.count}. ${money(outstanding, currency)} is owed in all.`
+          : null
+      : null;
   const today = useToday();
-  const [date, setDate] = useState(today);
-  useEffect(() => setDate(today), [today]);
-  const [type, setType] = useState("Bank Transfer");
-  const [notes, setNotes] = useState("");
+  const [date, setDate] = useState(payment?.date || today);
+  useEffect(() => {
+    if (!editing) setDate(today);
+  }, [today, editing]);
+  const [type, setType] = useState(payment?.type || "Bank Transfer");
+  const [notes, setNotes] = useState(payment?.note ?? "");
   const [notifyClient, setNotifyClient] = useState(false);
   // Payments above what is still owed become credit on the client's account (an Overpayment credit):
   // say so first, as the Payments page does.
@@ -4652,7 +4699,33 @@ export function PaymentModal({
       setApplying(false);
     }
   };
+  const saveEdit = async (edited: EditablePayment) => {
+    if (!notesOnly) {
+      const error = validatePaymentAmount(amount, outstanding, currency);
+      if (error) {
+        toast(error, "error");
+        return;
+      }
+    }
+    try {
+      // The server keeps the invoice's paid/outstanding/status and any Overpayment credit in step.
+      await update.mutateAsync({
+        sourceId: edited.sourceId,
+        body: paymentEditBody(edited, { amount, date, type, notes }),
+        expectedVersion: openedVersion.current,
+      });
+      qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] });
+      qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+      qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
+      qc.invalidateQueries({ queryKey: ["resources", "clients"] });
+      toast(notesOnly ? "Payment notes updated" : "Payment updated", "success");
+      onClose();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Couldn't save the payment", "error");
+    }
+  };
   const save = async () => {
+    if (payment) return saveEdit(payment);
     const error = validatePaymentAmount(amount, outstanding, currency);
     if (error) {
       toast(error, "error");
@@ -4695,20 +4768,30 @@ export function PaymentModal({
   };
   return (
     <Modal
-      title="Add a Payment"
+      title={editing ? "Edit Payment" : "Add a Payment"}
       onClose={onClose}
       footer={
         <>
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn primary" onClick={save} disabled={create.isPending}>
-            {create.isPending ? "Saving…" : "Add Payment"}
+          <button
+            className="btn primary"
+            onClick={save}
+            disabled={create.isPending || update.isPending}
+          >
+            {create.isPending || update.isPending ? "Saving…" : editing ? "Save" : "Add Payment"}
           </button>
         </>
       }
     >
-      {applicableCents > 0 ? (
+      {notesOnly ? (
+        <p className="faint" style={{ margin: "0 0 12px", fontSize: 13 }}>
+          This payment was made online through {payment?.gateway}. Only its notes can change; use
+          Refund to give money back.
+        </p>
+      ) : null}
+      {!editing && applicableCents > 0 ? (
         <div className="credit-offer" role="status">
           <span>
             This client has <strong>{money(fromMinor(creditCents), currency)}</strong> of credit
@@ -4719,29 +4802,51 @@ export function PaymentModal({
           </button>
         </div>
       ) : null}
-      <Field label="Payment Date">
-        <DatePicker value={date} onChange={setDate} />
-      </Field>
-      <Field label={`Payment Amount (${currency})`}>
-        <MoneyInput value={amount} onChange={setAmount} currency={currency} />
-      </Field>
-      {excessCents > 0 ? (
+      {notesOnly ? null : (
+        <>
+          <Field label="Payment Date">
+            <DatePicker value={date} onChange={setDate} />
+          </Field>
+          <Field label={`Payment Amount (${currency})`}>
+            <MoneyInput value={amount} onChange={setAmount} currency={currency} />
+          </Field>
+          {prefillHint ? (
+            <p className="faint" style={{ margin: "-4px 0 12px", fontSize: 13 }}>
+              {prefillHint}{" "}
+              {toMinor(Number(amount) || 0) !== toMinor(outstanding) ? (
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  onClick={() => setAmount(outstanding.toFixed(2))}
+                >
+                  Pay the full balance
+                </button>
+              ) : null}
+            </p>
+          ) : null}
+        </>
+      )}
+      {!notesOnly && excessCents > 0 ? (
         <p role="alert" style={{ margin: "-4px 0 12px", fontSize: 13, color: "#b45309" }}>
           This is {money(fromMinor(excessCents), currency)} more than the{" "}
           {money(outstanding, currency)} still owed. The extra{" "}
           {money(fromMinor(excessCents), currency)} becomes credit on the client's account.
         </p>
       ) : null}
-      <Field label="Payment Method">
-        <Select value={type} options={PAYMENT_METHODS} onChange={setType} />
-      </Field>
+      {notesOnly ? null : (
+        <Field label="Payment Method">
+          <Select value={type} options={PAYMENT_METHODS} onChange={setType} />
+        </Field>
+      )}
       <TextField
         label="Notes / Reference"
         value={notes}
         onChange={setNotes}
         placeholder="e.g. Wire confirmation #"
       />
-      <PaymentNotificationCheckbox checked={notifyClient} onChange={setNotifyClient} />
+      {editing ? null : (
+        <PaymentNotificationCheckbox checked={notifyClient} onChange={setNotifyClient} />
+      )}
     </Modal>
   );
 }

@@ -3,7 +3,7 @@ import { statementPeriodProblem } from "../../shared/client-statement";
 import { desc, eq, notLike } from "drizzle-orm";
 import { AUTOMATIC_AUDIT_PREFIX } from "../audit/record-changes";
 import { z } from "zod";
-import { appEvents, invoices, retainers } from "../../db/schema";
+import { appEvents, clients, invoices, retainers } from "../../db/schema";
 import { isAccountEmailType } from "../../shared/account-emails";
 import { resolveEmailTemplate } from "../../shared/email-templates";
 import { LOCKED_SKIP_EVENT, lockedSkipsNotification } from "../recurring/locked-skips";
@@ -189,6 +189,9 @@ function moduleForEvent(type: string, payload: Record<string, unknown>): ModuleK
   if (
     type === "clients.card_saved" ||
     type === "clients.card_removed" ||
+    type === "clients.card_setup_started" ||
+    type === "clients.card_requested" ||
+    type === "client_portal.login" ||
     type === "clients.merged" ||
     type === "client_portal.team_invited" ||
     type === "client_portal.team_removed"
@@ -337,6 +340,23 @@ export const listNotifications = defineOp({
             .where(eq(invoices.sourceId, id))
             .get()
         : undefined;
+    // "Acme Inc." or "Jane Doe": who a client event is about.
+    const clientNameOf = (id: string | null) => {
+      if (!id) return null;
+      const c = db
+        .select({
+          organization: clients.organization,
+          firstName: clients.firstName,
+          lastName: clients.lastName,
+        })
+        .from(clients)
+        .where(eq(clients.sourceId, id))
+        .get();
+      if (!c) return null;
+      return (
+        c.organization?.trim() || [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || null
+      );
+    };
     const retainerTitle = (id: string | null) =>
       id
         ? (db.select({ t: retainers.title }).from(retainers).where(eq(retainers.sourceId, id)).get()
@@ -401,7 +421,25 @@ export const listNotifications = defineOp({
             : p.reason === "mandate_inactive"
               ? "Bank debit authorization revoked"
               : "Saved payment method removed";
-        message = String(p.card ?? "");
+        const who = clientNameOf(entitySourceId);
+        message = [who, p.card ? String(p.card) : ""].filter(Boolean).join(": ");
+        linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
+      } else if (
+        ev.type === "clients.card_setup_started" ||
+        ev.type === "clients.card_requested" ||
+        ev.type === "client_portal.login"
+      ) {
+        entityType = "client";
+        entitySourceId = stringOrNull(p.clientSourceId);
+        const who = clientNameOf(entitySourceId) ?? "A client";
+        if (ev.type === "clients.card_setup_started") {
+          title = `${who} started adding a payment method`;
+          message = "They were sent to Stripe's secure page. You're told again when it's saved.";
+        } else if (ev.type === "clients.card_requested") {
+          title = `Card details requested from ${who}`;
+        } else {
+          title = `${who} signed in to their client account`;
+        }
         linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
       } else if (ev.type === "clients.merged") {
         entityType = "client";

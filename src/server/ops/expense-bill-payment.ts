@@ -16,7 +16,7 @@ import { bankTransactions, bills, expenses } from "../../db/schema";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { fromMinor, toMinor } from "../../shared/business";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
-import { assertTransactionUnlocked } from "../repositories/lock-date";
+import { assertTransactionUnlocked, BooksLockedError } from "../repositories/lock-date";
 import {
   createTypedResource,
   deleteTypedResource,
@@ -97,7 +97,9 @@ export const markAsBillPayment = defineOp({
       try {
         assertTransactionUnlocked(ctx.db, "expenses", String(row.source_id));
       } catch (err) {
-        throw new OpError(400, err instanceof Error ? err.message : String(err));
+        // The lock-date message is for the user; anything else is logged and hidden.
+        if (err instanceof BooksLockedError) throw new OpError(400, err.message);
+        throw err;
       }
       totalMinor += toMinor(Number(row.amount ?? 0));
     }

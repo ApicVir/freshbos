@@ -1383,14 +1383,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </button>
           </div>
 
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "1.3fr 1.2fr 0.9fr 1.1fr 0.8fr 0.7fr 0.6fr",
-              gap: 10,
-              alignItems: "end",
-            }}
-          >
+          {/* Fields wrap onto more rows when the card is narrow, instead of running past its edge. */}
+          <div className="inline-expense-fields">
             <div className="field">
               <label>Merchant *</label>
               <input
@@ -1546,12 +1540,22 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               marginTop: 12,
               paddingTop: 10,
               borderTop: "1px solid #e2e8f0",
+              flexWrap: "wrap",
+              gap: 10,
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px 14px",
+                flexWrap: "wrap",
+                minWidth: 0,
+              }}
+            >
               <select
                 className="select"
-                style={{ width: 210 }}
+                style={{ width: 230, maxWidth: "100%" }}
                 value={newClientId}
                 onChange={(e) => {
                   setNewClientId(e.target.value);
@@ -1574,7 +1578,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               {/* FreshBooks' Quick Expense can assign a project too (its client comes with it). */}
               <select
                 className="select"
-                style={{ width: 190 }}
+                style={{ width: 230, maxWidth: "100%" }}
                 aria-label="Project"
                 value={newProjectId}
                 onChange={(e) => {
@@ -1626,7 +1630,15 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               </button>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                flexWrap: "wrap",
+                marginLeft: "auto",
+              }}
+            >
               <button
                 type="button"
                 className="btn ghost sm"
@@ -4671,17 +4683,18 @@ export function BillsPage() {
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <h4 style={{ margin: 0, fontSize: 15 }}>Record a Bill Payment</h4>
               <div className="field">
-                <label>Payment Amount</label>
+                <label htmlFor="bill-payment-amount">Payment Amount</label>
                 <DecimalInput
+                  id="bill-payment-amount"
                   className="input"
-                  aria-label="Payment Amount"
                   value={payAmount}
                   onValueChange={(_, text) => setPayAmount(text)}
                 />
               </div>
               <div className="field">
-                <label>Payment Date</label>
+                <label htmlFor="bill-payment-date">Payment Date</label>
                 <input
+                  id="bill-payment-date"
                   type="date"
                   className="input"
                   value={payDate}
@@ -4689,8 +4702,9 @@ export function BillsPage() {
                 />
               </div>
               <div className="field">
-                <label>Payment Method</label>
+                <label htmlFor="bill-payment-method">Payment Method</label>
                 <select
+                  id="bill-payment-method"
                   className="select"
                   value={payMethod}
                   onChange={(e) => setPayMethod(e.target.value)}

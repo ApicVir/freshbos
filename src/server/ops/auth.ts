@@ -14,6 +14,7 @@ import {
   findLoginMember,
   getTeamMemberByUserId,
   parseSessionTokenFromHeaders,
+  TeamMemberError,
   touchLastLogin,
   updateTeamMemberRecord,
 } from "../services/auth-service";
@@ -426,7 +427,9 @@ export const updateProfile = defineOp({
     try {
       updated = updateTeamMemberRecord(db, auth.userSourceId, updates);
     } catch (err) {
-      throw new OpError(400, err instanceof Error ? err.message : String(err));
+      // Validation (email taken) shows its message; anything else is logged and hidden.
+      if (err instanceof TeamMemberError) throw new OpError(400, err.message);
+      throw err;
     }
     if (policy?.ok) {
       setPassword(sqlite, auth.userSourceId, policy.password);

@@ -960,7 +960,12 @@ describe("Stripe Checkout for an invoice", () => {
     return { sessions, created, pay };
   }
 
-  function payable(t: Awaited<ReturnType<typeof setup>>, sourceId: string, amount: string) {
+  function payable(
+    t: Awaited<ReturnType<typeof setup>>,
+    sourceId: string,
+    amount: string,
+    currencyCode = "USD",
+  ) {
     writeSettingsSection(t.db, "payments", { stripe: true, stripeWebhookSecret: "whsec_test" });
     t.db
       .insert(invoices)
@@ -970,7 +975,7 @@ describe("Stripe Checkout for an invoice", () => {
         status: "sent",
         amount,
         outstanding: amount,
-        currencyCode: "USD",
+        currencyCode,
         rawJson: {},
       })
       .run();
@@ -1011,6 +1016,50 @@ describe("Stripe Checkout for an invoice", () => {
     expect(
       t.db.select().from(payments).where(eq(payments.invoiceSourceId, "p2")).all(),
     ).toHaveLength(1);
+  });
+
+  it("sends each currency in Stripe's minor units and records it back the same way (#366)", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x" });
+    // [currency, invoice total, what Stripe is sent, what is recorded]
+    const cases: Array<[string, string, number, string]> = [
+      ["UGX", "5.00", 500, "5.00"], // special case: zero-decimal, but written ×100
+      ["ISK", "5.00", 500, "5.00"],
+      ["JPY", "1500.00", 1500, "1500.00"], // zero-decimal
+      ["KWD", "5.12", 5120, "5.12"], // three-decimal
+      ["USD", "19.99", 1999, "19.99"],
+    ];
+    const tokens = cases.map(([currency, total]) => payable(t, `cur-${currency}`, total, currency));
+    t.signOut();
+    const stripe = fakeStripe();
+    for (const [i, [currency, , sent, recorded]] of cases.entries()) {
+      const token = tokens[i];
+      const res = await t.run(
+        "public.invoiceCheckout",
+        { token },
+        "POST",
+        `/api/public/invoices/${token}/pay`,
+      );
+      expect(data(res).url).toBe(`https://checkout.stripe.com/c/cs_${i + 1}`);
+      expect(stripe.sessions.get(`cs_${i + 1}`)).toMatchObject({
+        amount_total: sent,
+        currency: currency.toLowerCase(),
+      });
+      stripe.pay(`cs_${i + 1}`, "paid");
+      expect(
+        await t.run(
+          "public.invoiceCheckout",
+          { token },
+          "POST",
+          `/api/public/invoices/${token}/pay`,
+        ),
+      ).toMatchObject({ ok: false, status: 409 });
+      const rows = t.db
+        .select()
+        .from(payments)
+        .where(eq(payments.invoiceSourceId, `cur-${currency}`))
+        .all();
+      expect(rows.map((p) => p.amount)).toEqual([recorded]);
+    }
   });
 
   it("records a partial payment whose webhook never came, then starts a Checkout for the rest", async () => {

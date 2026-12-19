@@ -1,8 +1,11 @@
-// Dialogs for the invoice list (src/client/pages/invoices.tsx): Export Invoices and bulk Mark as Paid.
+// Dialogs for the invoice list (src/client/pages/invoices.tsx): Export Invoices, bulk Mark as Paid
+// and bulk Add Payments.
 import { useState } from "react";
 import { Field, Modal } from "../../components/form-bits";
-import { DatePicker, Select } from "../../components/inputs";
-import { PAYMENT_METHODS } from "../forms";
+import { DatePicker, MoneyInput, Select } from "../../components/inputs";
+import { money } from "../../lib/format";
+import { moneyAmountProblem } from "../../../shared/money";
+import { PAYMENT_METHODS, PaymentNotificationCheckbox } from "../forms";
 import { EXPORT_PRESETS, exportPresetRange } from "./invoice-list";
 import type { ExportPreset } from "./invoice-list";
 
@@ -82,6 +85,205 @@ export function ExportInvoicesModal({
           onChange={setCurrency}
         />
       </Field>
+    </Modal>
+  );
+}
+
+export type BulkPaymentRow = {
+  sourceId: string;
+  /** "Invoice 0000012". */
+  label: string;
+  clientName: string;
+  currencyCode: string;
+  /** The balance the list loaded. */
+  outstanding: string;
+  issueDate?: string | null;
+};
+
+type RowFields = { date: string; type: string; note: string; amount: string };
+
+/**
+ * Bulk Add a Payment, as in FreshBooks ("How do I add, edit, or delete a payment?"): "use the Apply
+ * to All Payments section to give them the same Payment Dates, Internal Notes, and/or Payment Type.
+ * Otherwise, edit each clients' payments for their invoices with the Payment Date, Internal Notes,
+ * Payment Type, and Amount as needed", and "Send client a payment notification email". Each amount
+ * starts at the invoice's outstanding balance.
+ */
+export function BulkAddPaymentsModal({
+  rows,
+  today,
+  onConfirm,
+  onClose,
+}: {
+  rows: BulkPaymentRow[];
+  today: string;
+  onConfirm: (opts: {
+    entries: Array<RowFields & { sourceId: string }>;
+    sendClientNotification: boolean;
+  }) => void | Promise<void>;
+  onClose: () => void;
+}) {
+  const [all, setAll] = useState({ date: today, type: "Bank Transfer", note: "" });
+  const [fields, setFields] = useState<Record<string, RowFields>>(() =>
+    Object.fromEntries(
+      rows.map((r) => [
+        r.sourceId,
+        { date: today, type: "Bank Transfer", note: "", amount: Number(r.outstanding).toFixed(2) },
+      ]),
+    ),
+  );
+  const [notify, setNotify] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Apply to All Payments: a change here goes to every row; rows can still be edited after.
+  const applyAll = (key: "date" | "type" | "note", value: string) => {
+    setAll((a) => ({ ...a, [key]: value }));
+    setFields((f) =>
+      Object.fromEntries(Object.entries(f).map(([id, row]) => [id, { ...row, [key]: value }])),
+    );
+  };
+  const setRow = (id: string, key: keyof RowFields, value: string) =>
+    setFields((f) => ({ ...f, [id]: { ...f[id], [key]: value } }));
+
+  const submit = async () => {
+    setError(null);
+    for (const r of rows) {
+      const row = fields[r.sourceId];
+      const n = Number(row.amount);
+      if (!row.amount.trim() || !Number.isFinite(n) || n <= 0)
+        return setError(`Enter an amount greater than zero for ${r.label}.`);
+      const problem = moneyAmountProblem(row.amount);
+      if (problem) return setError(`${r.label}: ${problem}.`);
+      if (!row.date) return setError(`Choose a payment date for ${r.label}.`);
+    }
+    const over = rows.filter((r) => Number(fields[r.sourceId].amount) > Number(r.outstanding));
+    if (
+      over.length > 0 &&
+      !window.confirm(
+        `${over.length === 1 ? `The payment for ${over[0].label} is` : `${over.length} payments are`} more than the amount outstanding. The difference becomes credit for the client. Record anyway?`,
+      )
+    )
+      return;
+    const early = rows.filter(
+      (r) => r.issueDate && fields[r.sourceId].date < r.issueDate.slice(0, 10),
+    ).length;
+    if (
+      early > 0 &&
+      !window.confirm(
+        `The payment date is before the issue date of ${early} of these invoices. Record it anyway?`,
+      )
+    )
+      return;
+    setBusy(true);
+    try {
+      await onConfirm({
+        entries: rows.map((r) => ({ sourceId: r.sourceId, ...fields[r.sourceId] })),
+        sendClientNotification: notify,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="Add Payments"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={busy} onClick={submit}>
+            {busy ? "Recording…" : `Record ${rows.length} payment(s)`}
+          </button>
+        </>
+      }
+    >
+      <fieldset className="bulk-payments-all" style={{ border: 0, padding: 0, margin: 0 }}>
+        <legend style={{ fontWeight: 600, marginBottom: 6 }}>Apply to All Payments</legend>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <Field label="Payment Date">
+            <DatePicker value={all.date} onChange={(v) => applyAll("date", v)} />
+          </Field>
+          <Field label="Payment Type">
+            <Select
+              value={all.type}
+              options={PAYMENT_METHODS}
+              onChange={(v) => applyAll("type", v)}
+            />
+          </Field>
+          <Field label="Internal Notes">
+            <input
+              className="input"
+              value={all.note}
+              aria-label="Internal Notes for all payments"
+              onChange={(e) => applyAll("note", e.target.value)}
+            />
+          </Field>
+        </div>
+      </fieldset>
+      <div style={{ overflowX: "auto", marginTop: 12 }}>
+        <table className="table bulk-payments">
+          <thead>
+            <tr>
+              <th>Invoice</th>
+              <th>Payment Date</th>
+              <th>Payment Type</th>
+              <th>Internal Notes</th>
+              <th style={{ textAlign: "right" }}>Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              const row = fields[r.sourceId];
+              return (
+                <tr key={r.sourceId}>
+                  <td>
+                    <div>{r.clientName}</div>
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      {r.label} · {money(r.outstanding, r.currencyCode)} due
+                    </div>
+                  </td>
+                  <td>
+                    <DatePicker value={row.date} onChange={(v) => setRow(r.sourceId, "date", v)} />
+                  </td>
+                  <td>
+                    <Select
+                      value={row.type}
+                      options={PAYMENT_METHODS}
+                      onChange={(v) => setRow(r.sourceId, "type", v)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="input"
+                      value={row.note}
+                      aria-label={`Internal Notes for ${r.label}`}
+                      onChange={(e) => setRow(r.sourceId, "note", e.target.value)}
+                    />
+                  </td>
+                  <td style={{ minWidth: 130 }}>
+                    <MoneyInput
+                      value={row.amount}
+                      currency={r.currencyCode}
+                      ariaLabel={`Amount for ${r.label}`}
+                      onChange={(v) => setRow(r.sourceId, "amount", v)}
+                    />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <PaymentNotificationCheckbox checked={notify} onChange={setNotify} />
+      {error ? (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      ) : null}
     </Modal>
   );
 }

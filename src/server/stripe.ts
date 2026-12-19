@@ -6,39 +6,13 @@
  * - verify webhook signatures (`Stripe-Signature`, HMAC-SHA256, 5 minute tolerance).
  * Payments are only recorded from verified webhooks; nothing here pretends a charge happened.
  */
-import { parseMinor } from "../shared/money";
+import { fromStripeAmount, toStripeAmount } from "../shared/gateway-amounts";
 
 export type StripeConfig = { secretKey: string; webhookSecret: string | null };
 
-/** Currencies Stripe treats as zero-decimal (amounts are not multiplied by 100). */
-const ZERO_DECIMAL = new Set([
-  "BIF",
-  "CLP",
-  "DJF",
-  "GNF",
-  "JPY",
-  "KMF",
-  "KRW",
-  "MGA",
-  "PYG",
-  "RWF",
-  "UGX",
-  "VND",
-  "VUV",
-  "XAF",
-  "XOF",
-  "XPF",
-]);
-
-/** Amount in Stripe's smallest currency unit, computed exactly (no float multiplication). */
-export function toStripeAmount(amount: number | string, currency: string): number {
-  return parseMinor(amount, ZERO_DECIMAL.has(currency.toUpperCase()) ? 0 : 2);
-}
-
-export function fromStripeAmount(amount: number, currency: string): number {
-  const cur = currency.toUpperCase();
-  return ZERO_DECIMAL.has(cur) ? amount : amount / 100;
-}
+// Stripe's minor units per currency (zero-decimal, ISK/UGX ×100, three-decimal) live in
+// shared/gateway-amounts.ts, next to PayPal's.
+export { fromStripeAmount, toStripeAmount } from "../shared/gateway-amounts";
 
 /**
  * The Checkout page language for a client's document locale (shared/document-i18n.ts): Stripe's
@@ -409,6 +383,8 @@ export async function createStripeSetupCheckoutSession(
     /** Who a Canadian PAD mandate is with: an individual ("personal") or a business. */
     payerType?: "personal" | "business";
     metadata: Record<string, string>;
+    /** Makes a retry of the same request return the same session. */
+    idempotencyKey?: string;
   },
 ): Promise<{ id: string; url: string; expiresAt: number | null }> {
   const params = new URLSearchParams();
@@ -435,7 +411,13 @@ export async function createStripeSetupCheckoutSession(
     params.set(`metadata[${k}]`, v);
     params.set(`setup_intent_data[metadata][${k}]`, v);
   }
-  const { ok, status, json } = await stripeCall(config, "POST", "/v1/checkout/sessions", params);
+  const { ok, status, json } = await stripeCall(
+    config,
+    "POST",
+    "/v1/checkout/sessions",
+    params,
+    input.idempotencyKey,
+  );
   if (!ok || typeof json.id !== "string" || typeof json.url !== "string")
     throw stripeError(status, json);
   return {

@@ -12,6 +12,7 @@ import { CreditCard } from "lucide-react";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { useCanRequest } from "../lib/can";
 import { money } from "../lib/format";
+import { toStripeAmount } from "../../shared/gateway-amounts";
 import { Field, Modal } from "./form-bits";
 import { MoneyInput } from "./inputs";
 import { useToast } from "./toast";
@@ -102,27 +103,6 @@ function loadStripeJs(): Promise<void> {
   return stripeScript;
 }
 
-const ZERO_DECIMAL = new Set([
-  "BIF",
-  "CLP",
-  "DJF",
-  "GNF",
-  "JPY",
-  "KMF",
-  "KRW",
-  "MGA",
-  "PYG",
-  "RWF",
-  "UGX",
-  "VND",
-  "VUV",
-  "XAF",
-  "XOF",
-  "XPF",
-]);
-const toMinor = (value: number, currency: string) =>
-  ZERO_DECIMAL.has(currency) ? Math.round(value) : Math.round(value * 100);
-
 /** "Charge card" for the invoice's More Actions: shown to owners and admins. */
 /**
  * What a charge changes, refetched before the modal closes: the open invoice itself (its Amount
@@ -201,12 +181,18 @@ export function ChargeCardModal({
   const q = useQuery({
     queryKey: ["charge-card", invoiceSourceId],
     queryFn: () => apiGet<{ data: ChargeInfo }>(path),
+    // Each opening starts from the invoice's current state (saved card, a failure that cleared),
+    // not what the modal showed last time.
+    refetchOnMount: "always",
   });
   const info = q.data?.data;
   const [amount, setAmount] = useState("");
   const [saveCard, setSaveCard] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Set the moment Charge is clicked: a second click in the same tick, before React re-renders the
+  // disabled button, would otherwise send another charge request.
+  const charging = useRef(false);
   const [ready, setReady] = useState(false);
   const [picked, setPicked] = useState<"saved" | "new" | null>(null);
   const [needsClient, setNeedsClient] = useState<string | null>(null);
@@ -234,7 +220,7 @@ export function ChargeCardModal({
         const stripe = window.Stripe(info.publishableKey!);
         const elements = stripe.elements({
           mode: "payment",
-          amount: toMinor(Number(info.outstanding), info.currencyCode),
+          amount: toStripeAmount(Number(info.outstanding), info.currencyCode),
           currency: info.currencyCode.toLowerCase(),
           paymentMethodTypes: ["card"],
         });
@@ -266,7 +252,7 @@ export function ChargeCardModal({
   useEffect(() => {
     if (!ready || !stripeRef.current || !(value > 0)) return;
     stripeRef.current.elements.update({
-      amount: toMinor(value, currency),
+      amount: toStripeAmount(value, currency),
       setupFutureUsage: saveCard ? "off_session" : null,
     });
   }, [ready, value, currency, saveCard]);
@@ -319,7 +305,23 @@ export function ChargeCardModal({
   };
 
   const charge = async () => {
-    if (choice === "saved") return chargeSaved();
+    if (charging.current) return;
+    charging.current = true;
+    try {
+      await (choice === "saved" ? chargeSaved() : chargeNewCard());
+    } finally {
+      charging.current = false;
+    }
+  };
+
+  /** Switching between the saved method and a new card starts over: an old decline no longer applies. */
+  const pick = (next: "saved" | "new") => {
+    setPicked(next);
+    setError(null);
+    setNeedsClient(null);
+  };
+
+  const chargeNewCard = async () => {
     const s = stripeRef.current;
     if (!s || !info) return;
     const outstanding = Number(info.outstanding);
@@ -434,7 +436,7 @@ export function ChargeCardModal({
                   name="charge-method"
                   checked={choice === "saved"}
                   disabled={saved.expired}
-                  onChange={() => setPicked("saved")}
+                  onChange={() => pick("saved")}
                 />
                 <span>
                   Charge the {saved.kind === "bank" ? "bank account" : "card"} on file:{" "}
@@ -447,7 +449,7 @@ export function ChargeCardModal({
                   name="charge-method"
                   checked={choice === "new"}
                   disabled={!canEnterCard}
-                  onChange={() => setPicked("new")}
+                  onChange={() => pick("new")}
                 />
                 <span>
                   Use a different card

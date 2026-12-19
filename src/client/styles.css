@@ -1582,6 +1582,22 @@ a {
   flex-direction: column;
   gap: 5px;
 }
+/* Expenses: the inline New Expense row. Seven fields in one row on a wide card; on a narrower
+   card (sidebar open, laptop or phone) they wrap rather than run past the card's edge. */
+.inline-expense-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.inline-expense-fields > .field {
+  min-width: 0;
+}
+.inline-expense-fields .input,
+.inline-expense-fields .select {
+  width: 100%;
+  max-width: 100%;
+}
 .field label,
 .field .field-label {
   font-size: 12px;
@@ -2291,6 +2307,20 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
   box-shadow: var(--shadow-pop);
   width: 340px;
   overflow: hidden;
+}
+/* The open timer sits over the bottom right of the page: room below the page lets anything under it
+   (a settings dropdown, a Save button) be scrolled clear of it. */
+body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
+  padding-bottom: 480px;
+}
+.ui-floating-timer select,
+.ui-floating-timer .input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.ui-floating-timer .field {
+  min-width: 0;
 }
 .ui-floating-timer-pill {
   position: fixed;
@@ -4103,4 +4133,24 @@ main.content:focus {
   border-radius: 0;
   border: 0;
   box-shadow: none;
+}
+
+/* Bulk Add Payments (invoice list): a row of fields per invoice needs a wider dialog. */
+.modal:has(.bulk-payments) {
+  width: 1040px;
+}
+.bulk-payments {
+  width: 100%;
+}
+.bulk-payments th {
+  text-align: left;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.bulk-payments td {
+  vertical-align: top;
+  padding: 6px 6px 6px 0;
+}
+.bulk-payments td:first-child {
+  min-width: 170px;
 }

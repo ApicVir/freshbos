@@ -693,7 +693,9 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
           </div>
         ) : null}
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+        <div
+          style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 8 }}
+        >
           <div className="field">
             <label>Project</label>
             <select

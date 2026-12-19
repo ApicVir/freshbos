@@ -3025,6 +3025,9 @@ function recurringTemplateMath(
 // Balance & Status Propagation Helpers
 // ----------------------------------------------------------------------------
 
+/** rawJson flag: the invoice shows as sent only because a payment was recorded on a draft. */
+const DRAFT_UNTIL_PAID = "draft_until_paid";
+
 export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: string) {
   const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
   const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
@@ -3053,8 +3056,13 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
   let displayStatus = inv.displayStatus || "sent";
   let datePaid: string | null = inv.datePaid;
   // displayStatus is what an update sets ("Mark as Sent"); v3Status is derived here, so it can't decide.
+  const prevRaw = isRecord(inv.rawJson) ? inv.rawJson : {};
+  // A payment on a draft shows it as sent, but it was never sent: if the payments go away it is a
+  // draft again, not Overdue, and no late reminder goes out (#360). Sending it clears the marker.
+  const draftUntilPaid = prevRaw[DRAFT_UNTIL_PAID] === true;
+  let keepDraftMarker = false;
   const wasDraft = inv.displayStatus
-    ? inv.displayStatus === "draft"
+    ? inv.displayStatus === "draft" || (draftUntilPaid && inv.displayStatus === "sent")
     : inv.status === "draft" || inv.v3Status === "draft";
   // A sent invoice that comes to 0 with nothing outstanding is settled, as after FreshBooks' Mark as
   // Bad Debt (a negative "Bad Debt" line, then a $0 payment): Paid, never Sent or Overdue.
@@ -3065,13 +3073,19 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
     v3Status = "paid";
     statusStr = "paid";
     statusInt = 4;
-    if (displayStatus === "draft") displayStatus = "sent";
+    if (wasDraft) {
+      displayStatus = "sent";
+      keepDraftMarker = true;
+    }
     datePaid = activePays[0]?.date ?? inv.datePaid ?? today;
   } else if (paidAmount > 0 && outstandingAmount > 0) {
     paymentStatus = "partial";
     v3Status = isOverdue ? "overdue" : "partial";
     statusStr = v3Status;
-    if (displayStatus === "draft") displayStatus = "sent";
+    if (wasDraft) {
+      displayStatus = "sent";
+      keepDraftMarker = true;
+    }
     statusInt = displayStatus === "viewed" ? 3 : 2;
     datePaid = null;
   } else {
@@ -3090,7 +3104,9 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
     datePaid = null;
   }
 
-  const raw = isRecord(inv.rawJson) ? { ...inv.rawJson } : {};
+  const raw: Record<string, unknown> = { ...prevRaw };
+  if (keepDraftMarker) raw[DRAFT_UNTIL_PAID] = true;
+  else delete raw[DRAFT_UNTIL_PAID];
   const updatedTs = fbTimestamp();
   raw.amount = moneyObj(totalAmount, currency);
   raw.paid = moneyObj(paidAmount, currency);
@@ -5989,6 +6005,24 @@ function createTypedResourceImpl(
       const invOutstanding = invRow
         ? round2(num(formatInvoiceRow(invRow, [], undefined, baseCurrency).outstanding))
         : null;
+      // The balance the caller saw (bulk Mark as Paid sends the list's): if a payment landed since,
+      // say so instead of recording the old figure and turning the difference into credit (#360).
+      const expectedOutstanding = body.expectedOutstanding ?? body.expected_outstanding;
+      if (
+        invRow &&
+        invOutstanding !== null &&
+        expectedOutstanding !== undefined &&
+        expectedOutstanding !== null &&
+        parseMinor(String(expectedOutstanding)) !== parseMinor(invOutstanding)
+      ) {
+        throw Object.assign(
+          httpError(
+            409,
+            `Invoice #${invoiceLabel(db, invRow.sourceId)} now has ${fmt2(invOutstanding)} ${currency} outstanding, not ${fmt2(num(expectedOutstanding))}: a payment was recorded since it was loaded.`,
+          ),
+          { details: { code: "balance_changed", outstanding: fmt2(invOutstanding) } },
+        );
+      }
       if (cn) {
         assertCreditDatedBy(cn, dateVal, "applied");
         const remaining = round2(num(cn.remainingAmount ?? cn.amount));
@@ -6950,6 +6984,7 @@ function createTypedResourceImpl(
       const createDate = str(body.createDate ?? body.create_date) ?? today;
       const nextDate = str(body.nextDate ?? body.next_date ?? body.nextIssueDate) ?? createDate;
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
+      assertTemplateNextDateNotPast(db, str(body.status) ?? "active", nextDate, null);
       const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
       const rawJson = {
         id: Number(sourceId) || sourceId,
@@ -7216,6 +7251,26 @@ const CLIENT_EXTRA_FIELDS = [
   ["homePhone", "home_phone"],
   ["fax", "fax"],
 ] as const;
+
+/**
+ * FreshBooks doesn't backdate a recurring template: an Active template's next issue date must be
+ * today or later, or the scheduler would issue every missed date at once. The template editor checks
+ * this too (pastNextDateProblem); this is the same rule for the API and MCP. Only a new or changed
+ * date is checked: a template may keep a past date it already has, which is how the scheduler
+ * retries an issue date that failed (rawJson.issue_error) and how a paused one is resumed (the
+ * resume moves it on, resumeTemplateSchedule).
+ */
+function assertTemplateNextDateNotPast(
+  db: DatabaseClient,
+  status: string | null,
+  nextDate: string | null,
+  savedNextDate: string | null,
+) {
+  if (!nextDate || nextDate === savedNextDate) return;
+  if (String(status ?? "active").toLowerCase() !== "active") return;
+  if (nextDate >= businessToday(loadReportBusinessInfo(db))) return;
+  throw httpError(400, "The next issue date can't be in the past. Choose today or a later date.");
+}
 
 export function updateTypedResource(
   db: DatabaseClient,
@@ -7583,6 +7638,8 @@ function updateTypedResourceImpl(
           ? { marked_sent_at: nowIso }
           : {}),
       };
+      // Marked as sent (or viewed) by hand: no longer a draft that only a payment made look sent.
+      if (reqStatus && displayStatus !== "draft") delete nextRaw[DRAFT_UNTIL_PAID];
 
       // A discount change re-spreads the discount over the lines, so each line's tax changes too:
       // rewrite the lines then as well, not only when new lines were sent.
@@ -8056,6 +8113,18 @@ function updateTypedResourceImpl(
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
           : ((existing.visibilityState as number | null) ?? 0);
+      if (Number(existing.visibilityState ?? 0) === 1 && visibilityState !== 1)
+        assertPaymentRestorable(db, {
+          sourceId,
+          invoiceSourceId,
+          clientSourceId,
+          creditNoteSourceId: (existing.creditNoteSourceId as string | null) ?? null,
+          fromCredit: Boolean(existing.fromCredit),
+          currency,
+          amount: amountVal,
+          date: dateVal,
+          baseCurrency,
+        });
 
       const nextRaw = {
         ...prevRaw,
@@ -9342,6 +9411,7 @@ function updateTypedResourceImpl(
         pick(["currencyCode", "currency_code"], existing.currencyCode) ?? baseCurrency;
       const createDate = pick(["createDate", "create_date"], existing.createDate);
       const nextDate = pick(["nextDate", "next_date", "nextIssueDate"], existing.nextDate);
+      assertTemplateNextDateNotPast(db, status, nextDate, existing.nextDate as string | null);
       const notes = pick(["notes"], existing.notes);
       const terms = pick(["terms"], existing.terms);
       const poNumber = pick(["poNumber", "po_number"], existing.poNumber);
@@ -10678,6 +10748,11 @@ async function executeAsyncResourceAction(
         const inv = db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get();
         if (inv) {
           const raw = isRecord(inv.rawJson) ? { ...inv.rawJson } : {};
+          // Emailed: it really was sent now, even if a payment had already marked a draft sent.
+          if (raw[DRAFT_UNTIL_PAID] === true && inv.status !== "draft") {
+            delete raw[DRAFT_UNTIL_PAID];
+            db.update(invoices).set({ rawJson: raw }).where(eq(invoices.sourceId, sourceId)).run();
+          }
           if (inv.status === "draft" || inv.v3Status === "draft" || Number(raw.status) === 1) {
             raw.status = 2;
             raw.display_status = "sent";
@@ -10829,6 +10904,77 @@ function resolvePaymentLinks(
 }
 
 /**
+ * Restoring a deleted payment records it again, so it gets the checks a new payment gets (#360):
+ * its invoice and client must still be there, a credit it was applied from must still have the
+ * amount left (another invoice may have used it meanwhile), and the invoice must still owe it. A
+ * payment that can't come back is refused with why, and nothing changes.
+ */
+function assertPaymentRestorable(
+  db: DatabaseClient,
+  p: {
+    sourceId: string;
+    invoiceSourceId: string | null;
+    clientSourceId: string | null;
+    creditNoteSourceId: string | null;
+    fromCredit: boolean;
+    currency: string;
+    amount: string;
+    date: string | null;
+    baseCurrency: string;
+  },
+) {
+  const refuse = (why: string) => httpError(409, `This payment can't be restored: ${why}`);
+  let links: ReturnType<typeof resolvePaymentLinks>;
+  try {
+    links = resolvePaymentLinks(
+      db,
+      {
+        invoiceSourceId: p.invoiceSourceId,
+        clientSourceId: p.clientSourceId,
+        creditNoteSourceId: p.creditNoteSourceId,
+        fromCredit: p.fromCredit,
+        currency: p.currency,
+      },
+      p.baseCurrency,
+    );
+  } catch (err) {
+    const status = Number((err as { status?: unknown }).status);
+    if (status === 404 && p.invoiceSourceId && /invoice/i.test((err as Error).message))
+      throw refuse("its invoice was deleted. Restore the invoice first.");
+    if (status === 404 && /credit/i.test((err as Error).message))
+      throw refuse("the credit note it was applied from was deleted.");
+    if (status === 404) throw refuse("its client was deleted. Restore the client first.");
+    throw err;
+  }
+  const amount = round2(num(p.amount));
+  const { invRow, cn } = links;
+  if (cn) {
+    if (p.date) assertCreditDatedBy(cn, p.date, "applied");
+    // The payment is deleted, so the credit's remaining amount doesn't count it.
+    const remaining = round2(num(cn.remainingAmount ?? cn.amount));
+    if (amount > remaining)
+      throw refuse(
+        `the credit it was applied from only has ${fmt2(remaining)} left. It may have been applied to another invoice.`,
+      );
+    if (invRow) {
+      const outstanding = round2(
+        num(formatInvoiceRow(invRow, [], undefined, p.baseCurrency).outstanding),
+      );
+      if (amount > outstanding)
+        throw refuse(`the invoice only has ${fmt2(outstanding)} outstanding.`);
+    }
+    return;
+  }
+  assertPaymentTotalsWithinCap(db, {
+    invoiceSourceId: p.invoiceSourceId,
+    clientSourceId: links.clientSourceId,
+    currency: p.currency,
+    amountMinor: parseMinor(amount),
+    excludePaymentSourceId: p.sourceId,
+  });
+}
+
+/**
  * Why a payment of this invoice would be refused (deleted invoice, wrong currency), or null. Runs
  * the same checks as recording it and writes nothing. Gateways use it to keep money that arrived
  * for an invoice that can't take it as the client's credit instead (recordGatewayInvoicePayment).
@@ -10962,6 +11108,7 @@ function executeSyncResourceAction(
         raw.status = 2;
         raw.display_status = "sent";
         raw.sentid = 1;
+        delete raw[DRAFT_UNTIL_PAID];
         db.update(invoices)
           .set({
             displayStatus: "sent",
@@ -11513,6 +11660,9 @@ function executeSyncResourceAction(
         sourceId !== "new"
           ? db.select().from(timeEntries).where(eq(timeEntries.sourceId, sourceId)).get()
           : undefined;
+      // A new timer is started with the id "new". An id that isn't found is an error, as for
+      // stop_timer, not a blank timer started in its place.
+      if (sourceId !== "new" && !existing) return { ok: false, error: "Time entry not found" };
       if (existing) {
         // Billed time is locked: a timer on it would change its duration and date (#275).
         assertTimerOnUnbilledTime(db, existing);

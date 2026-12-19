@@ -24,6 +24,7 @@ import {
   Link2,
   Mail,
   Pause,
+  Pencil,
   MessageSquare,
   Play,
   Plus,
@@ -64,6 +65,7 @@ import {
 } from "../components/kit";
 import type { BulkAction, ListColumn, RowAction } from "../components/kit";
 import { duplicatedScheduleFields, invoiceScheduleRows } from "./documents/schedule";
+import { paymentPrefill } from "./documents/payment-prefill";
 import { buildZip } from "../../shared/zip";
 import { moneyAmountProblem, normalizeMoney } from "../../shared/money";
 import {
@@ -92,7 +94,11 @@ import {
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { DocumentComments } from "./documents/comments";
 import { fetchShareLink } from "./documents/share-link";
-import { BulkMarkPaidModal, ExportInvoicesModal } from "./documents/invoice-list-modals";
+import {
+  BulkAddPaymentsModal,
+  BulkMarkPaidModal,
+  ExportInvoicesModal,
+} from "./documents/invoice-list-modals";
 import {
   MAX_MARK_PAID,
   MAX_PRINT,
@@ -120,6 +126,7 @@ import {
   copiedDocumentFields,
   copiedInvoiceSettings,
   copyLines,
+  depositStillDue,
   invoiceDeposit,
   documentStyle,
 } from "./documents/line-taxes";
@@ -129,6 +136,7 @@ import { frequencyLabel } from "./recurring-schedule";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
 import {
   documentAuditEvents,
+  historyDate,
   emailHistoryText,
   recordChangeEvents,
   sortHistory,
@@ -147,6 +155,7 @@ import {
 } from "./documents/locale";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
+import { markInvoicePaid, recordBulkPayment } from "../lib/mark-paid";
 import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
 import {
   AGING_RANGES,
@@ -350,6 +359,10 @@ export function InvoicesPage() {
   const [paymentModalInv, setPaymentModalInv] = useState<InvoiceRow | null>(null);
   const [showExport, setShowExport] = useState(false);
   const [bulkPaid, setBulkPaid] = useState<{ rows: InvoiceRow[]; clear: () => void } | null>(null);
+  const [bulkPayments, setBulkPayments] = useState<{
+    rows: InvoiceRow[];
+    clear: () => void;
+  } | null>(null);
   const [bulkAssign, setBulkAssign] = useState<{ rows: InvoiceRow[]; clear: () => void } | null>(
     null,
   );
@@ -468,7 +481,18 @@ export function InvoicesPage() {
     [activeRows],
   );
 
-  const duplicate = (i: InvoiceRow) =>
+  // One copy per click: a second click (or a double click) while the first is saving does nothing.
+  const [duplicating, setDuplicating] = useState(false);
+  const duplicate = async (i: InvoiceRow) => {
+    if (duplicating) return;
+    setDuplicating(true);
+    try {
+      await duplicateInvoice(i);
+    } finally {
+      setDuplicating(false);
+    }
+  };
+  const duplicateInvoice = (i: InvoiceRow) =>
     run(async () => {
       const raw = (i.rawJson ?? {}) as Raw;
       const lines = copyLines(raw.lines);
@@ -691,6 +715,24 @@ export function InvoicesPage() {
           return;
         }
         setBulkPaid({ rows: unpaid, clear: clearSelection });
+      },
+    },
+    {
+      // FreshBooks' bulk payments: one date, type and notes for all (or each its own), and an
+      // amount per invoice starting at its balance.
+      label: "Add Payments",
+      icon: <CreditCard size={13} />,
+      onClick: (selectedRows, clearSelection) => {
+        const unpaid = selectedRows.filter((inv) => Number(inv.outstanding ?? inv.amount ?? 0) > 0);
+        if (unpaid.length === 0) {
+          toast("The selected invoices have nothing outstanding", "default");
+          return;
+        }
+        if (unpaid.length > MAX_MARK_PAID) {
+          toast(`Add payments to up to ${MAX_MARK_PAID} invoices at once`, "default");
+          return;
+        }
+        setBulkPayments({ rows: unpaid, clear: clearSelection });
       },
     },
     {
@@ -1341,20 +1383,22 @@ export function InvoicesPage() {
           onConfirm={async ({ date, method }) => {
             const unpaid = bulkPaid.rows;
             let done = 0;
+            let alreadyPaid = 0;
             try {
               for (const inv of unpaid) {
-                await apiSend("/api/resources/payments", "POST", {
-                  invoiceSourceId: inv.sourceId,
-                  clientSourceId: inv.clientSourceId,
-                  amount: Number(inv.outstanding ?? inv.amount ?? 0).toFixed(2),
-                  currencyCode: inv.currencyCode || undefined,
+                // What each invoice owes now, not what the list loaded (#360).
+                const result = await markInvoicePaid(apiSend, inv, {
                   date,
                   type: method,
                   note: "Marked as paid",
                 });
-                done++;
+                if (result.status === "paid") done++;
+                else alreadyPaid++;
               }
-              toast(`Recorded payments for ${done} invoice(s)`, "success");
+              toast(
+                `Recorded payments for ${done} invoice(s)${alreadyPaid ? `; ${alreadyPaid} already paid` : ""}`,
+                "success",
+              );
               bulkPaid.clear();
             } catch (err) {
               toast(
@@ -1365,6 +1409,70 @@ export function InvoicesPage() {
             setBulkPaid(null);
             qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
             qc.invalidateQueries({ queryKey: ["resources", "payments"] });
+          }}
+        />
+      )}
+
+      {bulkPayments && (
+        <BulkAddPaymentsModal
+          today={today}
+          rows={bulkPayments.rows.map((i) => {
+            const raw = (i.rawJson ?? {}) as Raw;
+            return {
+              sourceId: i.sourceId,
+              label: `Invoice ${i.invoiceNumber ?? i.sourceId}`,
+              clientName:
+                names.get(i.clientSourceId ?? "") ||
+                (raw.current_organization as string) ||
+                (raw.organization as string) ||
+                "—",
+              currencyCode: i.currencyCode ?? defaultCurrency(),
+              outstanding: String(i.outstanding ?? i.amount ?? "0"),
+              issueDate: i.createDate,
+            };
+          })}
+          onClose={() => setBulkPayments(null)}
+          onConfirm={async ({ entries, sendClientNotification }) => {
+            const byId = new Map(bulkPayments.rows.map((r) => [r.sourceId, r]));
+            let done = 0;
+            const skipped: string[] = [];
+            const moved: string[] = [];
+            try {
+              for (const entry of entries) {
+                const inv = byId.get(entry.sourceId)!;
+                const result = await recordBulkPayment(apiSend, inv, {
+                  ...entry,
+                  sendClientNotification,
+                });
+                const label = inv.invoiceNumber ?? inv.sourceId;
+                if (result.status === "paid") done++;
+                else if (result.status === "already_paid") skipped.push(label);
+                else
+                  moved.push(
+                    `${label} (now ${money(result.outstanding, inv.currencyCode ?? defaultCurrency())})`,
+                  );
+              }
+              const notes = [
+                skipped.length ? `already paid: ${skipped.join(", ")}` : "",
+                moved.length
+                  ? `not recorded, balance changed since the list loaded: ${moved.join(", ")}`
+                  : "",
+              ].filter(Boolean);
+              toast(
+                `Recorded ${done} payment(s)${notes.length ? `; ${notes.join("; ")}` : ""}`,
+                moved.length ? "error" : "success",
+              );
+              bulkPayments.clear();
+            } catch (err) {
+              toast(
+                `Recorded ${done} of ${entries.length} payment(s), then failed: ${errorMessage(err)}`,
+                "error",
+              );
+            }
+            setBulkPayments(null);
+            qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+            qc.invalidateQueries({ queryKey: ["resources", "payments"] });
+            qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
           }}
         />
       )}
@@ -1412,6 +1520,13 @@ export function InvoicesPage() {
           clientSourceId={paymentModalInv.clientSourceId}
           currency={paymentModalInv.currencyCode ?? defaultCurrency()}
           outstanding={Number(paymentModalInv.outstanding ?? paymentModalInv.amount ?? 0)}
+          prefill={paymentPrefill({
+            rawJson: paymentModalInv.rawJson,
+            lines: mapRawLinesToPaperLines((paymentModalInv.rawJson ?? {}) as Raw),
+            amount: paymentModalInv.amount,
+            outstanding: paymentModalInv.outstanding,
+            today,
+          })}
           onClose={() => {
             setPaymentModalInv(null);
             qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
@@ -1836,6 +1951,7 @@ export function InvoiceDetailPage() {
   const deletePayment = useDeleteResource("payments");
   const canRefund = useCanRefundPayments();
   const [refunding, setRefunding] = useState<PaymentRow | null>(null);
+  const [editingPayment, setEditingPayment] = useState<PaymentRow | null>(null);
   const clients = useResourceList<ClientRow>("clients");
   const creditNotes = useResourceList<GenericRow>("creditNotes");
   const auditLogs = useResourceList<GenericRow>("auditLogs");
@@ -1845,10 +1961,12 @@ export function InvoiceDetailPage() {
   const createAuditLog = useCreateResource<GenericRow>("auditLogs");
   const currentUserName = useCurrentUserName();
   const today = useToday();
+  const { timezone } = useBusinessProfile();
   const lifecycle = useDocumentLifecycle("invoices");
   const run = useRunAction();
   const updateInvoice = useUpdateResource("invoices");
   const dupInvoice = useCreateResource<InvoiceRow>("invoices");
+  const duplicating = useRef(false);
   const attachments = useDocumentAttachments("invoice", invoiceId);
 
   const [showPayment, setShowPayment] = useState(false);
@@ -1861,6 +1979,7 @@ export function InvoiceDetailPage() {
   const canCreateInvoice = canRequest("POST", "/api/resources/invoices");
   // Remove Payment: not for roles without Delete Records, and never for an online payment (refund it).
   const canDeletePayments = canRequest("DELETE", "/api/resources/payments/x");
+  const canEditPayments = canRequest("PUT", "/api/resources/payments/x");
   const canCreateTemplate = canRequest("POST", "/api/resources/recurringProfiles");
   const canDeleteInvoice = canRequest("DELETE", `/api/resources/invoices/${invoiceId}`);
   const [showApplyCredit, setShowApplyCredit] = useState(false);
@@ -1952,7 +2071,7 @@ export function InvoiceDetailPage() {
       ? `This invoice is overdue by ${daysOverdue} ${daysOverdue === 1 ? "day" : "days"}.`
       : rawDisp === "viewed"
         ? raw.last_viewed_at || raw.viewedAt || raw.viewed_at
-          ? `Viewed by client on ${formatDate(String(raw.last_viewed_at ?? raw.viewedAt ?? raw.viewed_at).slice(0, 10))}.`
+          ? `Viewed by client on ${historyDate(String(raw.last_viewed_at ?? raw.viewedAt ?? raw.viewed_at), timezone)}.`
           : "Viewed by client."
         : st === "Paid"
           ? "This invoice has been paid in full."
@@ -2024,7 +2143,17 @@ export function InvoiceDetailPage() {
       search: { preset: "allTime", record: `invoices:${inv.sourceId}` },
     });
 
-  const duplicate = () =>
+  // One copy per click: a second click (or a double click) while the first is saving does nothing.
+  const duplicate = async () => {
+    if (duplicating.current) return;
+    duplicating.current = true;
+    try {
+      await duplicateInvoice();
+    } finally {
+      duplicating.current = false;
+    }
+  };
+  const duplicateInvoice = () =>
     run(async () => {
       const r = await dupInvoice.mutateAsync({
         clientSourceId: inv.clientSourceId,
@@ -2146,67 +2275,72 @@ export function InvoiceDetailPage() {
   };
 
   // History: only real events for this invoice (creation, recorded payments, its own audit logs).
-  const historyItems = sortHistory([
-    ...(inv.createDate
-      ? [
-          {
-            sortKey: inv.createDate,
-            date: formatDate(inv.createDate),
-            actor: "",
-            text: `Invoice ${inv.invoiceNumber ?? inv.sourceId} created for ${moneyCode(totalAmount, currency)}`,
-          },
-        ]
-      : []),
-    // Each payment at what was charged, and each refund of it as its own entry.
-    ...invPayments.flatMap((p) =>
-      paymentHistoryEntries(p as PaymentForHistory).map((h) => ({
-        sortKey: h.at ?? h.date,
-        date: formatDate(h.date),
-        actor: "",
-        text:
-          h.kind === "payment"
-            ? `Payment of ${moneyCode(h.amount, p.currencyCode ?? currency)} recorded (${h.detail ?? "Payment"})`
-            : `Refund of ${moneyCode(h.amount, p.currencyCode ?? currency)}${h.detail ? ` (${h.detail})` : ""}`,
-      })),
-    ),
-    ...recordChangeEvents(recordChanges),
-    ...documentAuditEvents(auditLogs.data, "invoice", inv.sourceId),
-    // Emails sent for this invoice (Send by Email), and a manual "Mark as Sent".
-    ...(sentEmails.data ?? [])
-      .map((e) => e as unknown as Raw)
-      .filter((e) => e.entityType === "invoice" && String(e.entitySourceId ?? "") === inv.sourceId)
-      .map((e) => ({
-        sortKey: String(e.sentAt ?? ""),
-        date: formatDate(String(e.sentAt ?? "").slice(0, 10)),
-        actor: "",
-        text: emailHistoryText({
-          type: (e.rawJson as Raw | undefined)?.type,
-          status: e.status,
-          toEmail: e.toEmail,
-        }),
-      })),
-    // A late fee added by the reminders scheduler (src/server/reminders).
-    ...(raw.late_fee_applied && typeof raw.late_fee_applied === "object"
-      ? [
-          {
-            sortKey: String((raw.late_fee_applied as Raw).at ?? ""),
-            date: formatDate(String((raw.late_fee_applied as Raw).date ?? "")),
-            actor: "",
-            text: `Late fee of ${moneyCode(Number((raw.late_fee_applied as Raw).amount ?? 0), currency)} added`,
-          },
-        ]
-      : []),
-    ...(raw.marked_sent_at
-      ? [
-          {
-            sortKey: String(raw.marked_sent_at),
-            date: formatDate(String(raw.marked_sent_at).slice(0, 10)),
-            actor: "",
-            text: "Marked as sent",
-          },
-        ]
-      : []),
-  ]);
+  const historyItems = sortHistory(
+    [
+      ...(inv.createDate
+        ? [
+            {
+              sortKey: inv.createDate,
+              date: formatDate(inv.createDate),
+              actor: "",
+              text: `Invoice ${inv.invoiceNumber ?? inv.sourceId} created for ${moneyCode(totalAmount, currency)}`,
+            },
+          ]
+        : []),
+      // Each payment at what was charged, and each refund of it as its own entry.
+      ...invPayments.flatMap((p) =>
+        paymentHistoryEntries(p as PaymentForHistory, timezone).map((h) => ({
+          sortKey: h.at ?? h.date,
+          date: formatDate(h.date),
+          actor: "",
+          text:
+            h.kind === "payment"
+              ? `Payment of ${moneyCode(h.amount, p.currencyCode ?? currency)} recorded (${h.detail ?? "Payment"})`
+              : `Refund of ${moneyCode(h.amount, p.currencyCode ?? currency)}${h.detail ? ` (${h.detail})` : ""}`,
+        })),
+      ),
+      ...recordChangeEvents(recordChanges),
+      ...documentAuditEvents(auditLogs.data, "invoice", inv.sourceId, timezone),
+      // Emails sent for this invoice (Send by Email), and a manual "Mark as Sent".
+      ...(sentEmails.data ?? [])
+        .map((e) => e as unknown as Raw)
+        .filter(
+          (e) => e.entityType === "invoice" && String(e.entitySourceId ?? "") === inv.sourceId,
+        )
+        .map((e) => ({
+          sortKey: String(e.sentAt ?? ""),
+          date: historyDate(String(e.sentAt ?? ""), timezone),
+          actor: "",
+          text: emailHistoryText({
+            type: (e.rawJson as Raw | undefined)?.type,
+            status: e.status,
+            toEmail: e.toEmail,
+          }),
+        })),
+      // A late fee added by the reminders scheduler (src/server/reminders).
+      ...(raw.late_fee_applied && typeof raw.late_fee_applied === "object"
+        ? [
+            {
+              sortKey: String((raw.late_fee_applied as Raw).at ?? ""),
+              date: formatDate(String((raw.late_fee_applied as Raw).date ?? "")),
+              actor: "",
+              text: `Late fee of ${moneyCode(Number((raw.late_fee_applied as Raw).amount ?? 0), currency)} added`,
+            },
+          ]
+        : []),
+      ...(raw.marked_sent_at
+        ? [
+            {
+              sortKey: String(raw.marked_sent_at),
+              date: historyDate(String(raw.marked_sent_at), timezone),
+              actor: "",
+              text: "Marked as sent",
+            },
+          ]
+        : []),
+    ],
+    timezone,
+  );
 
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2641,6 +2775,17 @@ export function InvoiceDetailPage() {
                         {moneyCode(p.amount, p.currencyCode ?? currency)}
                       </td>
                       <td className="num" style={{ whiteSpace: "nowrap" }}>
+                        {canEditPayments ? (
+                          <button
+                            type="button"
+                            className="btn ghost sm"
+                            title={isOnlinePayment(p) ? "Edit notes" : "Edit Payment"}
+                            aria-label="Edit Payment"
+                            onClick={() => setEditingPayment(p)}
+                          >
+                            <Pencil size={14} />
+                          </button>
+                        ) : null}
                         {canRefund && isStripePayment(p) && Number(p.amount) > 0 ? (
                           <button
                             type="button"
@@ -2787,12 +2932,40 @@ export function InvoiceDetailPage() {
           clientSourceId={inv.clientSourceId}
           currency={currency}
           outstanding={amountDue}
+          prefill={paymentPrefill({
+            rawJson: raw,
+            lines: paperLines,
+            amount: totalAmount,
+            outstanding: amountDue,
+            today,
+          })}
           onClose={() => {
             setShowPayment(false);
             refresh();
           }}
         />
       )}
+
+      {editingPayment ? (
+        <PaymentModal
+          invoiceSourceId={inv.sourceId}
+          clientSourceId={inv.clientSourceId}
+          currency={editingPayment.currencyCode ?? currency}
+          outstanding={amountDue}
+          payment={{
+            ...editingPayment,
+            note: String(
+              (editingPayment as unknown as Raw).note ??
+                ((editingPayment.rawJson ?? {}) as Raw).note ??
+                "",
+            ),
+          }}
+          onClose={() => {
+            setEditingPayment(null);
+            refresh();
+          }}
+        />
+      ) : null}
 
       {showApplyCredit && (
         <ApplyCreditModal
@@ -2821,6 +2994,7 @@ export function InvoiceDetailPage() {
         amountFormatted={moneyCode(amountDue, currency)}
         amount={amountDue}
         currencyCode={currency}
+        depositDue={depositStillDue(invoiceDeposit(raw, totalAmount, amountPaid), amountPaid)}
         attachmentCount={attachments.data?.length ?? 0}
         onSent={async ({ to, cc, subject, message, attachPdf, includeAttachments }) => {
           const sendRes = await postResourceAction("invoices", inv.sourceId, "send_by_email", {
@@ -3216,7 +3390,7 @@ export function RecurringTemplatesPage() {
                 className="cell-sub"
                 title="Archived templates still bill while Active, as in FreshBooks"
               >
-                Archived in FreshBooks
+                Archived
               </div>
             ) : null}
           </div>

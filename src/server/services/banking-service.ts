@@ -1930,6 +1930,9 @@ export async function syncBankConnection(db: DatabaseClient, connectionSourceId:
     if (provider === "simplefin" && secret?.accessUrl) {
       return syncSimpleFinConnection(db, conn, secret.accessUrl);
     }
+    if (provider === "plaid" && rawObj.removedAtBank) {
+      throw Object.assign(new Error(REMOVED_AT_BANK_MESSAGE), { removedAtBank: true, status: 409 });
+    }
     if (provider === "plaid" && secret?.accessToken) {
       return syncPlaidConnection(db, conn, { accessToken: secret.accessToken });
     }
@@ -3049,10 +3052,73 @@ export async function refreshPlaidItemAccounts(
       ...fresh,
       ...known.filter((a) => !ids.has(a.accountId)),
     ]);
+    markRemovedAtBankLogin(db, raw.itemId, data.accounts ?? []);
   }
   clearNewAccountsFlag(db, raw.itemId);
-  return listPlaidItemAccounts(db, connectionSourceId);
+  return {
+    ...listPlaidItemAccounts(db, connectionSourceId),
+    removedAtBank: removedAtBankLogin(db, raw.itemId),
+  };
 }
+
+/**
+ * Plaid Link update mode with account selection (#340) lets the user untick an account Freshbos
+ * already imports, which takes Freshbos's access to it away (#351). After Link, each imported
+ * account on the login that Plaid no longer returns is marked `removedAtBank`; one that is shared
+ * again is cleared. Banking then offers Disconnect (keep history) or Add it back.
+ */
+function markRemovedAtBankLogin(db: DatabaseClient, itemId: unknown, shared: PlaidAccount[]) {
+  if (!itemId) return;
+  const ids = new Set(shared.map((a) => a.account_id));
+  const persistent = new Set(
+    shared.flatMap((a) => (a.persistent_account_id ? [a.persistent_account_id] : [])),
+  );
+  const now = new Date().toISOString();
+  for (const row of db.select().from(bankConnections).all()) {
+    const raw = isRecord(row.rawJson) ? row.rawJson : {};
+    if (raw.provider !== "plaid" || raw.itemId !== itemId || row.status === UNLINKED_STATUS)
+      continue;
+    const accountId =
+      typeof raw.plaidAccountId === "string" ? raw.plaidAccountId : row.sourceId.slice(6);
+    const stillShared =
+      ids.has(accountId) ||
+      (typeof raw.persistentAccountId === "string" && persistent.has(raw.persistentAccountId));
+    if (stillShared === !raw.removedAtBank) continue;
+    const { removedAtBank: _r, ...rest } = raw;
+    db.update(bankConnections)
+      .set({ rawJson: stillShared ? rest : { ...rest, removedAtBank: now } })
+      .where(eq(bankConnections.sourceId, row.sourceId))
+      .run();
+  }
+}
+
+/** The imported accounts on a Plaid login that were unticked in Plaid Link (#351). */
+function removedAtBankLogin(db: DatabaseClient, itemId: unknown) {
+  if (!itemId) return [];
+  return db
+    .select()
+    .from(bankConnections)
+    .all()
+    .filter((row) => {
+      const raw = isRecord(row.rawJson) ? row.rawJson : {};
+      return (
+        raw.provider === "plaid" &&
+        raw.itemId === itemId &&
+        row.status !== UNLINKED_STATUS &&
+        Boolean(raw.removedAtBank)
+      );
+    })
+    .map((row) => ({
+      sourceId: row.sourceId,
+      institutionName: row.institutionName,
+      accountName: row.accountName,
+      accountMask: row.accountMask,
+    }));
+}
+
+/** Thrown when syncing an account that was unticked in Plaid Link (#351). */
+export const REMOVED_AT_BANK_MESSAGE =
+  "This account was removed from the bank login in Plaid, so it no longer syncs. Add it back, or disconnect it to keep its history.";
 
 /** The accounts on the Plaid login of a connection, and which are imported. */
 export function listPlaidItemAccounts(db: DatabaseClient, connectionSourceId: string) {

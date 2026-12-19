@@ -27,7 +27,7 @@
  * before it is charged or sent, so the client is only billed for what's left.
  */
 import { trackAutomaticChanges } from "../audit/record-changes";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { clients, recurringProfiles } from "../../db/schema";
 import { autoBillInvoice } from "../payments/saved-cards";
@@ -903,6 +903,19 @@ export function resumeTemplateSchedule(
   // Bounded: a daily schedule stopped for decades is still a few thousand steps.
   for (let i = 0; next && next < today && i < 40_000; i++)
     next = nextIssueDate(next, p.frequency, anchorDay);
+  // A date already issued (today's invoice went out before the template was paused or deleted) isn't
+  // issued again: the scheduler would skip it, so the template's next date is the one after it.
+  const issued = (date: string) =>
+    Boolean(
+      db.get<{ n: number }>(
+        sql`SELECT 1 AS n FROM recurring_runs WHERE profile_source_id = ${profileSourceId} AND issue_date = ${date}`,
+      ),
+    );
+  for (let i = 0; next && issued(next) && i < 1_000; i++) {
+    const after = nextIssueDate(next, p.frequency, anchorDay);
+    if (!after || after === next) break;
+    next = after;
+  }
   if (!next || next === p.nextDate) return null;
   db.update(recurringProfiles)
     .set({

@@ -72,6 +72,7 @@ import {
   assertClientRefsVisible,
   assertMayDelete,
   assertVisible,
+  clientFilterOf,
   filterVisible,
   scopeOf,
   scopeWriteBody,
@@ -119,6 +120,22 @@ function readableResource(db: DatabaseClient, resource: string): ResourceName {
   return resource as ResourceName;
 }
 
+/**
+ * Records that span every client: the journal behind the General Ledger and Journal Entry reports,
+ * and the activity history. Those reports are refused to members whose Client Access is limited
+ * (BUSINESS_WIDE_REPORTS), so the records behind them are too.
+ */
+const BUSINESS_WIDE_RESOURCES = new Set([
+  "journalEntryDetails",
+  "manualJournalEntries",
+  "auditLogs",
+]);
+
+function assertNotBusinessWide(ctx: OpContext, resource: string): void {
+  if (BUSINESS_WIDE_RESOURCES.has(resource) && clientFilterOf(ctx))
+    throw new OpError(403, "These records cover every client, and your client access is limited");
+}
+
 function writableResource(resource: string): ResourceName {
   if (BLOCKED_GENERIC_RESOURCES.has(resource) || resource === "businesses")
     throw new OpError(405, READ_ONLY_ERROR);
@@ -157,6 +174,7 @@ export const list = defineOp({
   input: ListResourcesInput,
   run: (ctx, { resource, q, ...opts }) => {
     const name = readableResource(ctx.db, resource);
+    assertNotBusinessWide(ctx, name);
     // Scope before paging, so a page holds only rows the member may see.
     const { limit, offset, ...filters } = opts;
     const rows = filterVisible(ctx, name, listResources(ctx.db, name, q, filters));
@@ -174,6 +192,7 @@ export const get = defineOp({
   run: (ctx, { resource, sourceId }) => {
     const { db } = ctx;
     const name = readableResource(db, resource);
+    assertNotBusinessWide(ctx, name);
     const data = getResource(db, name, sourceId);
     if (!data) throw new OpError(404, "Not found");
     assertVisible(ctx, name, data);
@@ -199,6 +218,7 @@ export const history = defineOp({
   input: ResourceRefInput,
   run: (ctx, { resource, sourceId }) => {
     const name = readableResource(ctx.db, resource);
+    assertNotBusinessWide(ctx, name);
     if (!isAuditedResource(name)) throw new OpError(404, "This record type has no change history");
     const existing = getResource(ctx.db, name, sourceId);
     if (existing) assertVisible(ctx, name, existing);
@@ -406,6 +426,14 @@ export const create = defineOp({
 async function createResource(ctx: OpContext, input: z.infer<typeof CreateResourceInput>) {
   const resource = writableResource(input.resource);
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
+  // Only Freshbos' own Stripe and PayPal code records a payment as online. One sent through the
+  // API or MCP with a gateway had no charge behind it, so it could never be edited, deleted or
+  // refunded (#360): it is recorded by hand instead.
+  if (resource === "payments") {
+    delete body.gateway;
+    delete body.gateway_name;
+    delete body.gatewayName;
+  }
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
   if (resource === "projects") checkProjectManager(ctx, body);
   const defaultCurrency = getBusinessProfile(ctx.db).currency;
@@ -508,6 +536,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
   }
   const existingRecord = existing as Record<string, unknown>;
   if (resource === "invoices") assertInvoiceWritable(existingRecord, input.body);
+  if (resource === "payments") assertPaymentNotDeleted(existingRecord, input.body);
   const currentRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};
 
   if (resource === "bankConnections") {
@@ -676,6 +705,22 @@ export function assertInvoiceWritable(
   throw new OpError(
     409,
     `Invoice ${String(existing.invoiceNumber ?? existing.sourceId)} is archived, so it can't be edited. Unarchive it first.`,
+  );
+}
+
+/**
+ * A deleted payment takes no edits, only being restored: an edit from a page opened before someone
+ * else deleted it is refused (409) instead of changing a payment nobody sees (#360).
+ */
+export function assertPaymentNotDeleted(
+  existing: Record<string, unknown>,
+  body: Record<string, unknown>,
+): void {
+  if (Number(existing.visibilityState ?? 0) !== 1) return;
+  if (Object.keys(body).every((key) => VISIBILITY_KEYS.has(key))) return;
+  throw new OpError(
+    409,
+    "This payment was deleted, so it can't be edited. Restore it first if it should still count.",
   );
 }
 
@@ -897,8 +942,12 @@ export const action = defineOp({
     if (existing) {
       assertVisible(ctx, resource, existing);
       scopeWriteBody(ctx, resource, {}, existing);
-    } else if (input.action === "start_timer" && resource === "timeEntries") {
-      // Starting a timer on an unknown ID creates a new running entry: the same rules as a create.
+    } else if (
+      input.action === "start_timer" &&
+      resource === "timeEntries" &&
+      input.sourceId === "new"
+    ) {
+      // Starting a timer with the id "new" creates a new running entry: the same rules as a create.
       body = scopeWriteBody(ctx, resource, body);
     } else if (
       input.action === "generate_invoice" &&

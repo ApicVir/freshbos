@@ -19,6 +19,12 @@ export type PermissionCheck = {
   requiredModule?: ModuleKey;
   requiredCapability?: CapabilityKey;
   reason?: string;
+  /**
+   * Set when no rule named the path and the deny-by-default fallback decided (admins and owners
+   * pass, everyone else is refused). src/shared/api-route-coverage.test.ts fails for any route file
+   * that ends up here, so every endpoint gets an explicit rule.
+   */
+  fallback?: true;
 };
 
 function denyModule(perms: EndpointPermissions, mod: ModuleKey, label: string): PermissionCheck {
@@ -31,7 +37,7 @@ function denyModule(perms: EndpointPermissions, mod: ModuleKey, label: string): 
 
 /** Deleting one time entry or expense: allowed past the Delete Records check for its owner. */
 export const OWN_WORK_DELETE =
-  /^\/api\/(?:resources\/(?:timeEntries|expenses)|expenses)\/(?!drafts$|mileage$|recurring$)[^/]+$/;
+  /^\/api\/(?:resources\/(?:timeentries|expenses)|expenses)\/(?!drafts$|mileage$|recurring$)[^/]+$/;
 
 /** Resource names that must never be exposed through the generic /api/resources surface. */
 export const BLOCKED_GENERIC_RESOURCES = new Set([
@@ -62,28 +68,28 @@ const RESOURCE_MODULES: Array<{
   {
     prefixes: [
       "/api/resources/expenses",
-      "/api/resources/expenseCategories",
-      "/api/resources/expenseTaxes",
-      "/api/resources/expenseAttachments",
+      "/api/resources/expensecategories",
+      "/api/resources/expensetaxes",
+      "/api/resources/expenseattachments",
       "/api/expenses",
     ],
     module: "expenses",
     label: "Expenses",
   },
   {
-    prefixes: ["/api/resources/estimates", "/api/resources/estimateLines", "/api/estimates"],
+    prefixes: ["/api/resources/estimates", "/api/resources/estimatelines", "/api/estimates"],
     module: "estimates",
     label: "Estimates",
   },
   {
     prefixes: [
       "/api/resources/payments",
-      "/api/resources/onlinePaymentOrders",
-      "/api/resources/checkoutLinks",
-      "/api/resources/otherIncomes",
-      "/api/resources/otherIncome",
-      "/api/resources/creditNotes",
-      "/api/resources/creditNoteLines",
+      "/api/resources/onlinepaymentorders",
+      "/api/resources/checkoutlinks",
+      "/api/resources/otherincomes",
+      "/api/resources/otherincome",
+      "/api/resources/creditnotes",
+      "/api/resources/creditnotelines",
       "/api/checkout-links",
     ],
     module: "payments",
@@ -92,7 +98,7 @@ const RESOURCE_MODULES: Array<{
     label: "Payments",
   },
   {
-    prefixes: ["/api/resources/clients", "/api/resources/clientContacts", "/api/clients"],
+    prefixes: ["/api/resources/clients", "/api/resources/clientcontacts", "/api/clients"],
     module: "clients",
     alt: "invoices",
     altWrites: canWriteInvoices,
@@ -100,9 +106,9 @@ const RESOURCE_MODULES: Array<{
   },
   {
     prefixes: [
-      "/api/resources/timeEntries",
+      "/api/resources/timeentries",
       "/api/resources/services",
-      "/api/resources/serviceRates",
+      "/api/resources/servicerates",
       "/api/resources/tasks",
     ],
     module: "timeTracking",
@@ -111,7 +117,7 @@ const RESOURCE_MODULES: Array<{
   },
   {
     // /api/projects/:id/comments and /files: the project's discussion and files.
-    prefixes: ["/api/resources/projects", "/api/resources/projectServices", "/api/projects"],
+    prefixes: ["/api/resources/projects", "/api/resources/projectservices", "/api/projects"],
     module: "projects",
     alt: "timeTracking",
     label: "Projects",
@@ -119,8 +125,8 @@ const RESOURCE_MODULES: Array<{
   {
     prefixes: [
       "/api/resources/bills",
-      "/api/resources/billLines",
-      "/api/resources/billPayments",
+      "/api/resources/billlines",
+      "/api/resources/billpayments",
       "/api/bills",
     ],
     module: "bills",
@@ -128,7 +134,7 @@ const RESOURCE_MODULES: Array<{
   },
   // The bill editor adds vendors inline.
   {
-    prefixes: ["/api/resources/billVendors"],
+    prefixes: ["/api/resources/billvendors"],
     module: "vendors",
     alt: "bills",
     altWrites: () => true,
@@ -144,7 +150,7 @@ const RESOURCE_MODULES: Array<{
   { prefixes: ["/api/dashboard"], module: "dashboard", label: "the Dashboard" },
   { prefixes: ["/api/apps"], module: "apps", label: "Apps" },
   {
-    prefixes: ["/api/emails", "/api/resources/sentEmails"],
+    prefixes: ["/api/emails", "/api/resources/sentemails"],
     module: "invoices",
     alt: "estimates",
     altWrites: () => true,
@@ -152,7 +158,7 @@ const RESOURCE_MODULES: Array<{
   },
   // The activity history shown on invoice and estimate pages.
   {
-    prefixes: ["/api/resources/auditLogs"],
+    prefixes: ["/api/resources/auditlogs"],
     module: "invoices",
     alt: "estimates",
     label: "Activity",
@@ -166,6 +172,24 @@ const RESOURCE_MODULES: Array<{
   },
 ];
 
+const BLOCKED_GENERIC_RESOURCES_LOWER = new Set(
+  [...BLOCKED_GENERIC_RESOURCES].map((name) => name.toLowerCase()),
+);
+
+/**
+ * The path the rules below compare against. The router matches routes case-insensitively and
+ * ignores a trailing slash (`/api/clients/x/MERGE/` reaches the merge route), so the rules must see
+ * the same path the router does: lowercased, repeated slashes collapsed, no trailing slash. Every
+ * literal path in this file is lowercase for that reason.
+ */
+export function normalizeApiPath(pathname: string): string {
+  const path = pathname
+    .split(/[?#]/, 1)[0]
+    .replaceAll(/\/{2,}/g, "/")
+    .toLowerCase();
+  return path.length > 1 ? path.replace(/\/+$/, "") : path;
+}
+
 /**
  * Checks if a request to an API path/method is permitted for the given user's resolved permissions.
  * Deny by default: any path that is not explicitly listed is only available to owners and admins.
@@ -176,13 +200,15 @@ export function checkApiEndpointPermission(
   pathname: string,
   perms: EndpointPermissions,
 ): PermissionCheck {
+  pathname = normalizeApiPath(pathname);
+  method = method.toUpperCase();
   const isMutation =
     method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
   const isDelete = method === "DELETE";
 
   // Generic access to identity/credential tables is never allowed, for any role.
   const resourceMatch = pathname.match(/^\/api\/resources\/([^/]+)/);
-  if (resourceMatch && BLOCKED_GENERIC_RESOURCES.has(resourceMatch[1])) {
+  if (resourceMatch && BLOCKED_GENERIC_RESOURCES_LOWER.has(resourceMatch[1])) {
     return { allowed: false, reason: "This resource is not available through the generic API" };
   }
 
@@ -273,8 +299,8 @@ export function checkApiEndpointPermission(
   // /api/banking/transactions/:id/match): the Banking module to read, Manage Bank Connections to change.
   if (
     pathname.startsWith("/api/banking") ||
-    pathname.startsWith("/api/resources/bankConnections") ||
-    pathname.startsWith("/api/resources/bankTransactions")
+    pathname.startsWith("/api/resources/bankconnections") ||
+    pathname.startsWith("/api/resources/banktransactions")
   ) {
     if (!perms.modules.banking) return denyModule(perms, "banking", "Bank Connections");
     if (isMutation && !perms.capabilities.canManageBankConnections) {
@@ -337,11 +363,11 @@ export function checkApiEndpointPermission(
   if (
     pathname.startsWith("/api/invoices") ||
     pathname.startsWith("/api/resources/invoices") ||
-    pathname.startsWith("/api/resources/invoiceLines") ||
-    pathname.startsWith("/api/resources/invoicePaymentOptions") ||
-    pathname.startsWith("/api/resources/paymentOptions") ||
-    pathname.startsWith("/api/resources/recurringProfiles") ||
-    pathname.startsWith("/api/resources/invoiceProfiles") ||
+    pathname.startsWith("/api/resources/invoicelines") ||
+    pathname.startsWith("/api/resources/invoicepaymentoptions") ||
+    pathname.startsWith("/api/resources/paymentoptions") ||
+    pathname.startsWith("/api/resources/recurringprofiles") ||
+    pathname.startsWith("/api/resources/invoiceprofiles") ||
     pathname.startsWith("/api/resources/retainers")
   ) {
     if (!perms.modules.invoices) return denyModule(perms, "invoices", "Invoices");
@@ -356,10 +382,10 @@ export function checkApiEndpointPermission(
   }
 
   if (
-    pathname.startsWith("/api/resources/journalEntryAccounts") ||
-    pathname.startsWith("/api/resources/journalEntrySubAccounts") ||
-    pathname.startsWith("/api/resources/journalEntryDetails") ||
-    pathname.startsWith("/api/resources/manualJournalEntries") ||
+    pathname.startsWith("/api/resources/journalentryaccounts") ||
+    pathname.startsWith("/api/resources/journalentrysubaccounts") ||
+    pathname.startsWith("/api/resources/journalentrydetails") ||
+    pathname.startsWith("/api/resources/manualjournalentries") ||
     // Sales tax payments post journal entries against Sales Taxes Payable.
     pathname === "/api/tax-payments" ||
     pathname.startsWith("/api/tax-payments/")
@@ -400,7 +426,7 @@ export function checkApiEndpointPermission(
   // Employees see the clients they work with, read-only (src/server/services/record-scope.ts).
   if (
     isMutation &&
-    /^\/api\/resources\/(clients|clientContacts)(\/|$)/.test(pathname) &&
+    /^\/api\/resources\/(clients|clientcontacts)(\/|$)/.test(pathname) &&
     (perms.modules.clients || perms.modules.invoices) &&
     !seesAllClients(perms)
   ) {
@@ -494,7 +520,22 @@ export function checkApiEndpointPermission(
     }
   }
 
+  // Owner/admin areas with no module of their own: outbound webhooks (Settings → Webhooks), the
+  // update check, and generic resources no rule above names.
+  if (
+    pathname.startsWith("/api/integrations/") ||
+    pathname === "/api/system/update" ||
+    pathname.startsWith("/api/resources/")
+  ) {
+    if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true };
+    return { allowed: false, reason: "Only owners and admins can use this endpoint" };
+  }
+
   // Deny by default. Admins (who hold every module) may use the remaining endpoints.
-  if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true };
-  return { allowed: false, reason: `Role '${perms.role}' does not have access to this endpoint` };
+  if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true, fallback: true };
+  return {
+    allowed: false,
+    fallback: true,
+    reason: `Role '${perms.role}' does not have access to this endpoint`,
+  };
 }

@@ -438,6 +438,21 @@ function cleanString(value: unknown, max = 200): string {
 }
 
 /**
+ * A team-member change the caller got wrong (bad email, duplicate, last owner). Its message is
+ * safe to show; ops turn it into a 4xx. Any other error from these functions is unexpected and
+ * goes through errorToResult (logged, "Internal server error" in production).
+ */
+export class TeamMemberError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 404 = 400,
+  ) {
+    super(message);
+    this.name = "TeamMemberError";
+  }
+}
+
+/**
  * Creates a team member. New members have no password: they set one through a single-use invite link.
  * Owners are created only through first-run setup or `createOwnerAccount`.
  */
@@ -451,13 +466,13 @@ export function createTeamMemberRecord(
   } = {},
 ): TeamMemberRecord {
   const email = cleanString(body.email, 254).toLowerCase();
-  if (!isValidEmail(email)) throw new Error("A valid email address is required");
+  if (!isValidEmail(email)) throw new TeamMemberError("A valid email address is required");
   const firstName = cleanString(body.firstName ?? body.first_name, 100);
   const lastName = cleanString(body.lastName ?? body.last_name, 100);
-  if (!firstName) throw new Error("First name is required");
+  if (!firstName) throw new TeamMemberError("First name is required");
 
   const existing = listTeamMembers(db).find((m) => m.email.toLowerCase() === email);
-  if (existing) throw new Error("A team member with that email already exists");
+  if (existing) throw new TeamMemberError("A team member with that email already exists");
 
   const username =
     cleanString(body.username, 64)
@@ -654,7 +669,7 @@ export function updateTeamMemberRecord(
   options: { ceiling?: ResolvedPermissions | null } = {},
 ): TeamMemberRecord {
   const found = findTeamMemberByIdentifier(db, identifier);
-  if (!found) throw new Error(`Team member '${identifier}' not found`);
+  if (!found) throw new TeamMemberError("Team member not found", 404);
   const { member, userRow } = found;
 
   const uRaw = isRecord(userRow.rawJson) ? { ...userRow.rawJson } : {};
@@ -670,11 +685,11 @@ export function updateTeamMemberRecord(
   let email = member.email;
   if (body.email !== undefined) {
     const next = cleanString(body.email, 254).toLowerCase();
-    if (!isValidEmail(next)) throw new Error("A valid email address is required");
+    if (!isValidEmail(next)) throw new TeamMemberError("A valid email address is required");
     const clash = listTeamMembers(db).find(
       (m) => m.email.toLowerCase() === next && m.userSourceId !== member.userSourceId,
     );
-    if (clash) throw new Error("Another team member already uses that email");
+    if (clash) throw new TeamMemberError("Another team member already uses that email");
     email = next;
   }
   const username =
@@ -843,10 +858,10 @@ export function updateTeamMemberRecord(
 
 export function deleteTeamMemberRecord(db: AppDatabase, identifier: string): TeamMemberRecord {
   const found = findTeamMemberByIdentifier(db, identifier);
-  if (!found) throw new Error(`Team member '${identifier}' not found`);
+  if (!found) throw new TeamMemberError("Team member not found", 404);
   const { member, userRow } = found;
   if (isLastActiveOwner(db, member)) {
-    throw new Error("Cannot delete the last owner");
+    throw new TeamMemberError("Cannot delete the last owner");
   }
   db.delete(memberships).where(eq(memberships.userSourceId, userRow.sourceId)).run();
   db.delete(permissions)

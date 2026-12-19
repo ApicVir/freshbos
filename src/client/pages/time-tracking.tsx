@@ -176,12 +176,16 @@ function entryDurationSec(e: GenericRow): number {
   return Number(entryCols(e).duration ?? r.duration ?? e.amount ?? 0) || 0;
 }
 
+/**
+ * "H:MM", to the nearest minute, so a day's cells and the week or month total they add up to agree
+ * (cutting the seconds showed 72:58 of cells under a 72:59 total). Time under a minute that was
+ * logged shows as 0:01, never 0:00.
+ */
 function formatHMM(seconds: number): string {
   const sec = Math.max(0, Math.round(seconds));
-  // Under a minute: don't show 0:00 for time that was logged.
-  if (sec > 0 && sec < 60) return `0:00:${String(sec).padStart(2, "0")}`;
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
+  const minutes = sec > 0 ? Math.max(1, Math.round(sec / 60)) : 0;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
   return `${h}:${String(m).padStart(2, "0")}`;
 }
 
@@ -771,8 +775,9 @@ export function TimeTrackingPage() {
         />
       ) : null}
       <div className="field">
-        <label>Client</label>
+        <label htmlFor="time-entry-client">Client</label>
         <select
+          id="time-entry-client"
           className="select"
           value={newClientId}
           onChange={(e) => {
@@ -793,8 +798,9 @@ export function TimeTrackingPage() {
         </select>
       </div>
       <div className="field">
-        <label>Project</label>
+        <label htmlFor="time-entry-project">Project</label>
         <select
+          id="time-entry-project"
           className="select"
           value={newProjectId}
           onChange={(e) => {
@@ -811,8 +817,9 @@ export function TimeTrackingPage() {
         </select>
       </div>
       <div className="field">
-        <label>Service</label>
+        <label htmlFor="time-entry-service">Service</label>
         <select
+          id="time-entry-service"
           className="select"
           value={newServiceId}
           onChange={(e) => setNewServiceId(e.target.value)}
@@ -828,8 +835,9 @@ export function TimeTrackingPage() {
         </select>
       </div>
       <div className="field">
-        <label>Note</label>
+        <label htmlFor="time-entry-note">Note</label>
         <input
+          id="time-entry-note"
           className="input"
           placeholder="Add a note…"
           value={newNote}
@@ -873,8 +881,9 @@ export function TimeTrackingPage() {
         </>
       ) : (
         <div className="field">
-          <label>Time (H:MM)</label>
+          <label htmlFor="time-entry-duration">Time (H:MM)</label>
           <input
+            id="time-entry-duration"
             className="input"
             value={newDuration}
             onChange={(e) => setNewDuration(e.target.value)}
@@ -1957,8 +1966,9 @@ export function TimeTrackingPage() {
               }}
             >
               <div className="field">
-                <label>Client</label>
+                <label htmlFor="add-row-client">Client</label>
                 <select
+                  id="add-row-client"
                   className="select"
                   value={addRowClientId}
                   onChange={(e) => {
@@ -1977,8 +1987,9 @@ export function TimeTrackingPage() {
                 </select>
               </div>
               <div className="field">
-                <label>Project</label>
+                <label htmlFor="add-row-project">Project</label>
                 <select
+                  id="add-row-project"
                   className="select"
                   value={addRowProjectId}
                   onChange={(e) => {
@@ -1996,8 +2007,9 @@ export function TimeTrackingPage() {
                 </select>
               </div>
               <div className="field">
-                <label>Service</label>
+                <label htmlFor="add-row-service">Service</label>
                 <select
+                  id="add-row-service"
                   className="select"
                   value={addRowServiceId}
                   onChange={(e) => setAddRowServiceId(e.target.value)}

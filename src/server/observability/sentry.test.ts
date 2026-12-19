@@ -115,13 +115,13 @@ describe("with SENTRY_DSN", () => {
       {},
     ) as { message?: string; user?: unknown; sdk?: unknown };
     expect(sent.message).toBe("Charge for [email]");
-    expect(sent.user).toEqual({ ip_address: null });
+    expect(sent.user).toEqual({ ip_address: null, geo: {} });
     expect(sent.sdk).toMatchObject({ settings: { infer_ip: "never" } });
     const transaction = options.beforeSendTransaction?.(
       { type: "transaction", transaction: "invoices.list" },
       {},
     ) as { user?: unknown; sdk?: unknown };
-    expect(transaction.user).toEqual({ ip_address: null });
+    expect(transaction.user).toEqual({ ip_address: null, geo: {} });
     expect(transaction.sdk).toMatchObject({ settings: { infer_ip: "never" } });
   });
 

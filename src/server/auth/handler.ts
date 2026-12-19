@@ -6,7 +6,13 @@
  */
 import type { AppServices } from "../app-context";
 import { randomToken } from "../security/passwords";
-import { getMeta, setMeta } from "../services/auth-store";
+import {
+  getMeta,
+  rateLimit,
+  rateLimitReached,
+  resetRateLimit,
+  setMeta,
+} from "../services/auth-store";
 import { originOf } from "../auth/mcp-http";
 import { createFreshbosAuth } from "./better-auth";
 
@@ -117,6 +123,16 @@ const SIGN_IN_CODE_PATHS = new Set([
 ]);
 
 /**
+ * Wrong two-factor codes per member, across sign-ins. Better Auth limits the tries on one sign-in
+ * (its `two_factor` cookie) and per IP address, but someone who has the password can sign in again
+ * for a fresh set of tries, from many addresses. After this many wrong codes in the window, every
+ * code is refused until the window ends, whichever sign-in or address it comes from.
+ */
+export const TWO_FACTOR_MAX_FAILURES = 10;
+export const TWO_FACTOR_FAILURE_WINDOW_MS = 15 * 60 * 1000;
+const twoFactorFailureKey = (userId: string) => `2fa-fail:${userId}`;
+
+/**
  * The member a two-factor sign-in is for: Better Auth's `two_factor` cookie names a verification
  * row whose value is the user id. Only used to say who the audit log entry is about.
  */
@@ -153,6 +169,17 @@ async function runTwoFactorSignIn(
   if (session?.user?.id) return runSignedInCode(services, auth, request, session.user.id, path);
   const method = path.endsWith("/verify-backup-code") ? "backup_code" : "totp";
   const pending = pendingTwoFactorUser(services, request);
+  if (pending && rateLimitReached(twoFactorFailureKey(pending), TWO_FACTOR_MAX_FAILURES)) {
+    services.recordEvent("auth.two_factor.locked", "auth-api", { userSourceId: pending, method });
+    return new Response(
+      JSON.stringify({
+        code: "TOO_MANY_ATTEMPTS",
+        error: "Too many wrong codes. Wait 15 minutes, then sign in again.",
+        message: "Too many wrong codes. Wait 15 minutes, then sign in again.",
+      }),
+      { status: 429, headers: { "content-type": "application/json" } },
+    );
+  }
   const response = await auth.handler(request);
   if (response.ok) {
     const body = (await response
@@ -161,9 +188,11 @@ async function runTwoFactorSignIn(
       .catch(() => ({}))) as { user?: { id?: unknown } };
     const userId = typeof body.user?.id === "string" ? body.user.id : pending;
     if (userId) services.recordEvent("auth.login", "auth-api", { userSourceId: userId, method });
+    if (userId) resetRateLimit(twoFactorFailureKey(userId));
     return response;
   }
   if (!pending) return response;
+  rateLimit(twoFactorFailureKey(pending), TWO_FACTOR_MAX_FAILURES, TWO_FACTOR_FAILURE_WINDOW_MS);
   const text = await response
     .clone()
     .text()
