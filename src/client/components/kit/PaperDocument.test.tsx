@@ -7,6 +7,7 @@ import {
   PaperDocumentEditor,
   PaperDocumentSheet,
   switchDepositMode,
+  trackSave,
 } from "./PaperDocument";
 import { mapClientRowToPaperClient } from "../../pages/forms";
 import { defaultLateFee } from "../../../shared/late-payments";
@@ -213,5 +214,34 @@ describe("switchDepositMode", () => {
     expect(switchDepositMode(flat, "percent")).toEqual({ mode: "percent", percent: 25, flat: 100 });
     // A value already typed for the new type wins.
     expect(switchDepositMode({ ...pct, flat: 50 }, "amount").flat).toBe(50);
+  });
+});
+
+describe("trackSave (unsaved changes, follow-up on #540)", () => {
+  it("counts the document as saved while a save runs and after it succeeds", async () => {
+    const saved = { current: "a" as string | null };
+    let during: string | null = null;
+    await trackSave(saved, "b", () => {
+      during = saved.current;
+    });
+    expect(during).toBe("b");
+    expect(saved.current).toBe("b");
+  });
+
+  it("keeps the changes unsaved when the save fails and the handler returns false", async () => {
+    const saved = { current: "a" as string | null };
+    // The page's handler caught a 500, showed "Couldn't save the invoice" and stayed.
+    await trackSave(saved, "b", async () => false);
+    expect(saved.current).toBe("a");
+  });
+
+  it("keeps the changes unsaved when the save throws", async () => {
+    const saved = { current: null as string | null };
+    await expect(
+      trackSave(saved, "b", async () => {
+        throw new Error("500");
+      }),
+    ).rejects.toThrow("500");
+    expect(saved.current).toBeNull();
   });
 });

@@ -1,6 +1,7 @@
 // Agreements clients e-sign (#361): the list and templates (/agreements), the editor for drafts
 // (/agreements/new, /agreements/:id/edit) and an agreement's page (/agreements/:id) with its
 // signers, audit trail, countersignature and signed PDF. API: /api/agreements (ops/agreements.ts).
+import { UnsavedChangesGuard, useUnsavedChanges } from "../components/unsaved-changes";
 import { useState } from "react";
 import { Navigate, useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -646,7 +647,10 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
     }
   };
 
-  const save = async (andSend: boolean) => {
+  // Leaving with changes that aren't saved asks first (#539).
+  const unsaved = useUnsavedChanges(d);
+  const save = (andSend: boolean) => unsaved.whileSaving(() => saveNow(andSend));
+  const saveNow = async (andSend: boolean) => {
     setBusy(true);
     setError("");
     try {
@@ -725,7 +729,11 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
   );
 
   return (
-    <>
+    <div style={{ display: "contents" }} {...unsaved.captureProps}>
+      <UnsavedChangesGuard
+        isDirty={unsaved.isDirty}
+        message="Leave this page? Your changes to this agreement haven't been saved."
+      />
       <PageHeader
         title={existing ? `Edit ${existing.agreementNumber}` : "New agreement"}
         back={
@@ -977,7 +985,7 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
           </section>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 

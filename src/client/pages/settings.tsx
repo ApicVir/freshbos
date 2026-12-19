@@ -1,4 +1,5 @@
 import { EMAIL_PROVIDER_NAMES } from "../../shared/email-providers";
+import { UnsavedChangesGuard, useUnsavedChanges } from "../components/unsaved-changes";
 import type { EmailProvider } from "../../shared/email-providers";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LockedSettingsNote } from "../components/locked-settings-note";
@@ -1249,10 +1250,15 @@ export function SettingsDetailPage() {
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadingLogo, setUploadingLogo] = useState(false);
 
+  // Leaving a section with changes that aren't saved asks first (#539). The logo saves on its own.
+  const { logoId: _logoId, logoUrl: _logoUrl, ...unsavedForm } = form;
+  const unsaved = useUnsavedChanges(unsavedForm);
   useEffect(() => {
     if (!allSettings) return;
     if (loadedSectionRef.current === section) return;
     loadedSectionRef.current = section;
+    // A new section (or the saved settings) loads into the form: start tracking again.
+    unsaved.reset();
     const data = (allSettings as unknown as Record<string, Record<string, unknown>>)[section];
     setForm(data ? { ...data } : {});
   }, [allSettings, section]);
@@ -1333,7 +1339,8 @@ export function SettingsDetailPage() {
     return null;
   };
 
-  const doSave = async () => {
+  const doSave = () => unsaved.whileSaving(saveSection);
+  const saveSection = async () => {
     if (!editable) return;
     const problem = validate();
     setInvalid(problem);
@@ -2908,7 +2915,16 @@ export function SettingsDetailPage() {
   };
 
   return (
-    <div style={{ maxWidth: 1120, margin: "0 auto", paddingBottom: 48 }}>
+    <div
+      style={{ maxWidth: 1120, margin: "0 auto", paddingBottom: 48 }}
+      {...(editable ? unsaved.captureProps : {})}
+    >
+      {editable ? (
+        <UnsavedChangesGuard
+          isDirty={unsaved.isDirty}
+          message={`Leave this page? Your changes to ${meta?.title ?? "these settings"} haven't been saved.`}
+        />
+      ) : null}
       <div
         style={{
           display: "flex",

@@ -1035,6 +1035,33 @@ export interface TaxOption {
   compound?: boolean;
 }
 
+/** What a save or send handler returns: `false` when it didn't save (refused, failed, cancelled). */
+export type SaveOutcome = void | boolean;
+
+/**
+ * Runs a save for the unsaved-changes prompt (#523): while it runs, the document on screen counts
+ * as saved, so the save's own navigation away isn't blocked. A save that throws or returns `false`
+ * (a handler that showed "Couldn't save" and stayed) puts the previous state back, so leaving still
+ * asks (follow-up on #540).
+ */
+export async function trackSave(
+  savedKey: { current: string | null },
+  currentKey: string,
+  fn: () => SaveOutcome | Promise<SaveOutcome>,
+): Promise<SaveOutcome> {
+  const before = savedKey.current;
+  savedKey.current = currentKey;
+  let outcome: SaveOutcome;
+  try {
+    outcome = await fn();
+  } catch (err) {
+    savedKey.current = before;
+    throw err;
+  }
+  if (outcome === false) savedKey.current = before;
+  return outcome;
+}
+
 export interface PaperDocumentEditorProps {
   type?: PaperDocumentType;
   initialData?: Partial<PaperDocumentData>;
@@ -1050,8 +1077,9 @@ export interface PaperDocumentEditorProps {
   /** True while clients, items or taxes are still loading: Save and Send stay disabled. */
   loading?: boolean;
   onCancel: () => void;
-  onSaveDraft: (data: PaperDocumentData) => void | Promise<void>;
-  onSend: (data: PaperDocumentData) => void | Promise<void>;
+  /** Return (or resolve) `false` when nothing was saved, so leaving still asks (see trackSave). */
+  onSaveDraft: (data: PaperDocumentData) => SaveOutcome | Promise<SaveOutcome>;
+  onSend: (data: PaperDocumentData) => SaveOutcome | Promise<SaveOutcome>;
   /** Creates the client on the server and returns it with its real id. Throw to report a failure. */
   onCreateInlineClient?: (client: PaperClientInfo) => Promise<PaperClientInfo>;
   /** "edit" changes the page title from "New …" to "Edit …". */
@@ -1140,18 +1168,12 @@ export function PaperDocumentEditor({
   const savedKey = useRef<string | null>(null);
   const currentKey = useRef("");
   const [submittingNow, setSubmittingNow] = useState(false);
-  const submitOnce = async (fn: () => void | Promise<void>) => {
+  const submitOnce = async (fn: () => SaveOutcome | Promise<SaveOutcome>) => {
     if (submitting.current) return;
     submitting.current = true;
     setSubmittingNow(true);
-    // What is being saved or sent is no longer "unsaved": the page may move on once it's done.
-    const before = savedKey.current;
-    savedKey.current = currentKey.current;
     try {
-      await fn();
-    } catch (err) {
-      savedKey.current = before;
-      throw err;
+      await trackSave(savedKey, currentKey.current, fn);
     } finally {
       submitting.current = false;
       setSubmittingNow(false);
@@ -1193,7 +1215,7 @@ export function PaperDocumentEditor({
     if (selectedClientId) setClientError(null);
   }, [selectedClientId]);
   /** Every document needs a client: say so at the picker and move focus there instead of saving. */
-  const requireClient = (fn: () => void | Promise<void>) => () => {
+  const requireClient = (fn: () => SaveOutcome | Promise<SaveOutcome>) => () => {
     if (!selectedClientId) {
       setClientError(`Select or add a client before saving this ${labels.title.toLowerCase()}.`);
       addClientRef.current?.focus();
