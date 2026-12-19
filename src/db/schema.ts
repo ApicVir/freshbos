@@ -1751,6 +1751,8 @@ export const documentComments = sqliteTable(
     /** Plain text, never HTML. */
     body: text("body").notNull(),
     createdAt: text("created_at").notNull(),
+    /** A reply: the post it answers (project discussions, #608). Null for a post. */
+    parentSourceId: text("parent_source_id"),
   },
   (table) => ({
     entityIdx: index("document_comments_entity_idx").on(

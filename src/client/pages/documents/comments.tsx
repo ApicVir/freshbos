@@ -16,6 +16,7 @@ import {
   PROJECT_FILE_ACCEPT,
 } from "../../../shared/project-files";
 import { addProjectFile, attachmentsQueryKey, basePath } from "./attachments";
+import { threadComments } from "./comment-thread";
 
 type PostFile = {
   fileSourceId: string;
@@ -33,6 +34,8 @@ type Comment = {
   createdAt: string;
   /** Project discussion: files shared with the post. */
   files?: PostFile[];
+  /** Project discussion: the post this reply answers (#608). */
+  parentId?: string | null;
 };
 
 const MAX_LENGTH = 2000;
@@ -69,6 +72,9 @@ export function DocumentComments({
   const [pending, setPending] = useState<PostFile[]>([]);
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  // Project discussions: the post being replied to, and the reply.
+  const [replyTo, setReplyTo] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState("");
   if (!can("GET", path)) return null;
   const canPost = can("POST", path);
   const comments = q.data ?? [];
@@ -102,6 +108,60 @@ export function DocumentComments({
       await qc.invalidateQueries({ queryKey: attachmentsQueryKey("project", sourceId) });
     }
   };
+
+  const sendReply = async (parentSourceId: string) => {
+    if (!replyText.trim() || replyText.length > MAX_LENGTH) return;
+    setSending(true);
+    try {
+      const res = await apiSend<{ data: Comment[] }>(path, "POST", {
+        body: replyText,
+        parentSourceId,
+      });
+      qc.setQueryData(key, res.data);
+      setReplyText("");
+      setReplyTo(null);
+      toast("Reply posted.", "success");
+    } catch (err) {
+      toast(errorMessage(err, "Couldn't post the reply"), "error");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const renderComment = (c: Comment) => (
+    <>
+      <div style={{ fontSize: 12.5, marginBottom: 4 }}>
+        <strong>{c.author}</strong>
+        <span className="muted">
+          {c.fromClient ? " (client)" : ""} · {when(c.createdAt)}
+        </span>
+      </div>
+      {c.body ? (
+        <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 14 }}>
+          <LinkifiedText text={c.body} />
+        </div>
+      ) : null}
+      {c.files?.length ? (
+        <ul className="doc-attachments-list" style={{ marginTop: 6 }}>
+          {c.files.map((f) => (
+            <li key={f.fileSourceId}>
+              <a
+                href={`${filesPath}/${encodeURIComponent(f.fileSourceId)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Paperclip size={13} aria-hidden />
+                <span className="doc-attachments-name">{f.filename}</span>
+                {f.byteLength ? (
+                  <span className="doc-attachments-size">{formatFileSize(f.byteLength)}</span>
+                ) : null}
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
 
   const send = async () => {
     if ((!text.trim() && !pending.length) || text.length > MAX_LENGTH) return;
@@ -152,7 +212,10 @@ export function DocumentComments({
         </p>
       ) : (
         <ol style={{ listStyle: "none", padding: 0, margin: "0 0 12px" }}>
-          {comments.map((c) => (
+          {(isProject
+            ? threadComments(comments)
+            : comments.map((c) => ({ post: c, replies: [] as Comment[] }))
+          ).map(({ post: c, replies }) => (
             <li
               key={c.id}
               style={{
@@ -162,37 +225,76 @@ export function DocumentComments({
                 background: c.fromClient ? "#f1f5f9" : "#eff6ff",
               }}
             >
-              <div style={{ fontSize: 12.5, marginBottom: 4 }}>
-                <strong>{c.author}</strong>
-                <span className="muted">
-                  {c.fromClient ? " (client)" : ""} · {when(c.createdAt)}
-                </span>
-              </div>
-              {c.body ? (
-                <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 14 }}>
-                  <LinkifiedText text={c.body} />
-                </div>
-              ) : null}
-              {c.files?.length ? (
-                <ul className="doc-attachments-list" style={{ marginTop: 6 }}>
-                  {c.files.map((f) => (
-                    <li key={f.fileSourceId}>
-                      <a
-                        href={`${filesPath}/${encodeURIComponent(f.fileSourceId)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <Paperclip size={13} aria-hidden />
-                        <span className="doc-attachments-name">{f.filename}</span>
-                        {f.byteLength ? (
-                          <span className="doc-attachments-size">
-                            {formatFileSize(f.byteLength)}
-                          </span>
-                        ) : null}
-                      </a>
+              {renderComment(c)}
+              {replies.length ? (
+                <ol
+                  aria-label={`Replies to ${c.author}`}
+                  style={{
+                    listStyle: "none",
+                    padding: "0 0 0 12px",
+                    margin: "8px 0 0",
+                    borderLeft: "2px solid #cbd5e1",
+                  }}
+                >
+                  {replies.map((r) => (
+                    <li key={r.id} style={{ padding: "6px 0" }}>
+                      {renderComment(r)}
                     </li>
                   ))}
-                </ul>
+                </ol>
+              ) : null}
+              {isProject && canPost ? (
+                replyTo === c.id ? (
+                  <div style={{ marginTop: 8 }}>
+                    <textarea
+                      aria-label={`Reply to ${c.author}`}
+                      className="input"
+                      rows={2}
+                      autoFocus
+                      placeholder="Write a reply…"
+                      value={replyText}
+                      onChange={(e) => setReplyText(e.target.value)}
+                      style={{ width: "100%", resize: "vertical" }}
+                    />
+                    {replyText.length > MAX_LENGTH ? (
+                      <div role="alert" style={{ color: "var(--red)", fontSize: 13 }}>
+                        Comments can be up to {MAX_LENGTH} characters.
+                      </div>
+                    ) : null}
+                    <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                      <button
+                        type="button"
+                        className="btn primary sm"
+                        disabled={sending || !replyText.trim() || replyText.length > MAX_LENGTH}
+                        onClick={() => sendReply(c.id)}
+                      >
+                        {sending ? "Sending…" : "Post reply"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => {
+                          setReplyTo(null);
+                          setReplyText("");
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    style={{ marginTop: 6 }}
+                    onClick={() => {
+                      setReplyTo(c.id);
+                      setReplyText("");
+                    }}
+                  >
+                    Reply<span className="sr-only"> to {c.author}</span>
+                  </button>
+                )
               ) : null}
             </li>
           ))}

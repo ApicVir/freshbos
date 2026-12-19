@@ -1807,6 +1807,21 @@ export const MIGRATIONS: Migration[] = [
       db.exec(NOTIFICATION_ALERT_INDEXES_SQL);
     },
   },
+  {
+    id: 52,
+    name: "document_comment_replies",
+    // Replies to a project discussion post (#608): the post a comment answers, also in
+    // ./schema.ts. Safe to re-run.
+    up(db) {
+      const columns = new Set(
+        (db.prepare(`PRAGMA table_info("document_comments")`).all() as Array<{ name: string }>).map(
+          (row) => row.name,
+        ),
+      );
+      if (!columns.has("parent_source_id"))
+        db.exec(`ALTER TABLE document_comments ADD COLUMN parent_source_id TEXT`);
+    },
+  },
 ];
 
 /** Migration 51's indexes (also in ./schema.ts). */

@@ -847,7 +847,15 @@ function buildNotification(
         what = `the project ${proj?.title || ""}`.trim();
         linkUrl = `/projects/${entitySourceId}`;
       }
-      title = `${who} ${kind === "project" ? "posted in" : "commented on"} ${what}`
+      title = `${who} ${
+        kind === "project"
+          ? p.parentSourceId
+            ? p.parentAuthorType === "staff" && p.recipientUserSourceId
+              ? "commented on your post in"
+              : "replied in"
+            : "posted in"
+          : "commented on"
+      } ${what}`
         .replaceAll(/\s+/g, " ")
         .trim();
       message = preview(comment?.body);

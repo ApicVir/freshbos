@@ -83,3 +83,18 @@ test("project services, time per service, Hours Logged, Reports and the team pic
   await team.getByRole("button", { name: "Select All" }).click();
   await expect(team.getByRole("checkbox", { name: "Pat Example" })).toBeChecked();
 });
+
+test("reply to a project discussion post", async ({ page }) => {
+  const project = await create(page, "projects", { title: uniq("Discussion project") });
+  await page.goto(`/projects/${project.sourceId}`);
+  await page.getByRole("tab", { name: "Discussion" }).click();
+  const post = uniq("Kickoff notes");
+  await page.getByLabel("Write a post").fill(post);
+  await page.getByRole("button", { name: "Post", exact: true }).click();
+  const item = page.getByRole("listitem").filter({ hasText: post });
+  await item.getByRole("button", { name: /^Reply/ }).click();
+  const reply = uniq("Thanks");
+  await item.getByRole("textbox", { name: /^Reply to/ }).fill(reply);
+  await item.getByRole("button", { name: "Post reply" }).click();
+  await expect(item.getByRole("list", { name: /^Replies to/ })).toContainText(reply);
+});
