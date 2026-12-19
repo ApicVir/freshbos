@@ -94,7 +94,11 @@ import {
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { DocumentComments } from "./documents/comments";
 import { fetchShareLink } from "./documents/share-link";
-import { BulkMarkPaidModal, ExportInvoicesModal } from "./documents/invoice-list-modals";
+import {
+  BulkAddPaymentsModal,
+  BulkMarkPaidModal,
+  ExportInvoicesModal,
+} from "./documents/invoice-list-modals";
 import {
   MAX_MARK_PAID,
   MAX_PRINT,
@@ -151,7 +155,7 @@ import {
 } from "./documents/locale";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
-import { markInvoicePaid } from "../lib/mark-paid";
+import { markInvoicePaid, recordBulkPayment } from "../lib/mark-paid";
 import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
 import {
   AGING_RANGES,
@@ -355,6 +359,10 @@ export function InvoicesPage() {
   const [paymentModalInv, setPaymentModalInv] = useState<InvoiceRow | null>(null);
   const [showExport, setShowExport] = useState(false);
   const [bulkPaid, setBulkPaid] = useState<{ rows: InvoiceRow[]; clear: () => void } | null>(null);
+  const [bulkPayments, setBulkPayments] = useState<{
+    rows: InvoiceRow[];
+    clear: () => void;
+  } | null>(null);
   const [bulkAssign, setBulkAssign] = useState<{ rows: InvoiceRow[]; clear: () => void } | null>(
     null,
   );
@@ -707,6 +715,24 @@ export function InvoicesPage() {
           return;
         }
         setBulkPaid({ rows: unpaid, clear: clearSelection });
+      },
+    },
+    {
+      // FreshBooks' bulk payments: one date, type and notes for all (or each its own), and an
+      // amount per invoice starting at its balance.
+      label: "Add Payments",
+      icon: <CreditCard size={13} />,
+      onClick: (selectedRows, clearSelection) => {
+        const unpaid = selectedRows.filter((inv) => Number(inv.outstanding ?? inv.amount ?? 0) > 0);
+        if (unpaid.length === 0) {
+          toast("The selected invoices have nothing outstanding", "default");
+          return;
+        }
+        if (unpaid.length > MAX_MARK_PAID) {
+          toast(`Add payments to up to ${MAX_MARK_PAID} invoices at once`, "default");
+          return;
+        }
+        setBulkPayments({ rows: unpaid, clear: clearSelection });
       },
     },
     {
@@ -1383,6 +1409,70 @@ export function InvoicesPage() {
             setBulkPaid(null);
             qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
             qc.invalidateQueries({ queryKey: ["resources", "payments"] });
+          }}
+        />
+      )}
+
+      {bulkPayments && (
+        <BulkAddPaymentsModal
+          today={today}
+          rows={bulkPayments.rows.map((i) => {
+            const raw = (i.rawJson ?? {}) as Raw;
+            return {
+              sourceId: i.sourceId,
+              label: `Invoice ${i.invoiceNumber ?? i.sourceId}`,
+              clientName:
+                names.get(i.clientSourceId ?? "") ||
+                (raw.current_organization as string) ||
+                (raw.organization as string) ||
+                "—",
+              currencyCode: i.currencyCode ?? defaultCurrency(),
+              outstanding: String(i.outstanding ?? i.amount ?? "0"),
+              issueDate: i.createDate,
+            };
+          })}
+          onClose={() => setBulkPayments(null)}
+          onConfirm={async ({ entries, sendClientNotification }) => {
+            const byId = new Map(bulkPayments.rows.map((r) => [r.sourceId, r]));
+            let done = 0;
+            const skipped: string[] = [];
+            const moved: string[] = [];
+            try {
+              for (const entry of entries) {
+                const inv = byId.get(entry.sourceId)!;
+                const result = await recordBulkPayment(apiSend, inv, {
+                  ...entry,
+                  sendClientNotification,
+                });
+                const label = inv.invoiceNumber ?? inv.sourceId;
+                if (result.status === "paid") done++;
+                else if (result.status === "already_paid") skipped.push(label);
+                else
+                  moved.push(
+                    `${label} (now ${money(result.outstanding, inv.currencyCode ?? defaultCurrency())})`,
+                  );
+              }
+              const notes = [
+                skipped.length ? `already paid: ${skipped.join(", ")}` : "",
+                moved.length
+                  ? `not recorded, balance changed since the list loaded: ${moved.join(", ")}`
+                  : "",
+              ].filter(Boolean);
+              toast(
+                `Recorded ${done} payment(s)${notes.length ? `; ${notes.join("; ")}` : ""}`,
+                moved.length ? "error" : "success",
+              );
+              bulkPayments.clear();
+            } catch (err) {
+              toast(
+                `Recorded ${done} of ${entries.length} payment(s), then failed: ${errorMessage(err)}`,
+                "error",
+              );
+            }
+            setBulkPayments(null);
+            qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+            qc.invalidateQueries({ queryKey: ["resources", "payments"] });
+            qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
           }}
         />
       )}

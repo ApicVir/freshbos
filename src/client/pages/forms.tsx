@@ -4311,7 +4311,7 @@ function validatePaymentAmount(
  * FreshBooks' "Send client a payment notification email" box: the server emails the client a receipt
  * with the amount and the balance left (src/server/notifications). Off by default.
  */
-function PaymentNotificationCheckbox({
+export function PaymentNotificationCheckbox({
   checked,
   onChange,
 }: {
