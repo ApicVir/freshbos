@@ -10,7 +10,7 @@ import { apiGet, apiSend, errorMessage, useResourceList } from "../lib/api";
 import type { GenericRow } from "../lib/api";
 import { EmptyState, Loading, PageHeader } from "../components/ui";
 import { Field, Modal } from "../components/form-bits";
-import { MoneyInput, Select } from "../components/inputs";
+import { DatePicker, MoneyInput, Select } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { formatDate, money } from "../lib/format";
 import { useCanRequest } from "../lib/can";
@@ -99,7 +99,9 @@ export function TaxPaymentsPage() {
               <th>Period covered</th>
               <th>Reference</th>
               <th style={{ textAlign: "right" }}>Amount</th>
-              <th />
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -288,12 +290,7 @@ function TaxPaymentModal({
           )}
         </Field>
         <Field label="Payment date" required>
-          <input
-            className="input"
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
+          <DatePicker value={date} onChange={(v) => setDate(v)} />
         </Field>
         <Field label="Amount" required>
           <MoneyInput value={amount} onChange={setAmount} currency={currency} />
@@ -308,23 +305,13 @@ function TaxPaymentModal({
           </label>
         </Field>
         <Field label="Period covered: start">
-          <input
-            className="input"
-            type="date"
-            value={periodStart}
-            onChange={(e) => setPeriodStart(e.target.value)}
-          />
+          <DatePicker value={periodStart} onChange={(v) => setPeriodStart(v)} />
         </Field>
         <Field
           label="Period covered: end"
           hint="The filing period this pays for, kept for your records. Reports count the payment on its date, so a closed period stays as it was."
         >
-          <input
-            className="input"
-            type="date"
-            value={periodEnd}
-            onChange={(e) => setPeriodEnd(e.target.value)}
-          />
+          <DatePicker value={periodEnd} onChange={(v) => setPeriodEnd(v)} />
         </Field>
         <Field label="Reference">
           <input

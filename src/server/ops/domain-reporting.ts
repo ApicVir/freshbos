@@ -1,6 +1,7 @@
 /**
  * Read-only views: dashboard aggregate, reports, document PDFs/HTML and the migration check.
  */
+import { withRequestCache } from "../repositories/request-cache";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { clients, estimates, invoices } from "../../db/schema";
@@ -19,6 +20,7 @@ import {
   generateClientStatementPdfBuffer,
   generateEstimatePdfBuffer,
   generateInvoicePdfBuffer,
+  pdfWithFonts,
   loadClientStatements,
   renderClientStatementHtml,
   renderEstimatePdfHtml,
@@ -26,9 +28,10 @@ import {
   renderInvoicesPrintHtml,
 } from "../services/pdf-service";
 import { PathId, sessionOf } from "./domain-shared";
-import { assertVisible, canSeeClient, clientFilterOf } from "./record-scope";
+import { assertVisible, canSeeClient, clientFilterOf, scopeOf } from "./record-scope";
 import { statementPeriodProblem } from "../../shared/client-statement";
 import { getBusinessProfile } from "../settings-store";
+import { usesQuotes } from "../../shared/document-i18n";
 import { loadDocumentLogo } from "../services/document-assets";
 import { loadProposalImages } from "../services/proposal-images";
 import { defineOp, OpError } from "./types";
@@ -54,13 +57,50 @@ export const dashboard = defineOp({
     // Client Access: the widgets count only the clients the member sees. Profit and loss covers
     // the whole business, so it's left empty for them (as the Profit and Loss report is refused).
     const allowClient = clientFilterOf(ctx);
-    const summary = summarizeDashboard(db, currency || undefined, { year, allowClient });
+    // One cache for every report the widgets run (src/server/repositories/request-cache.ts).
     // Profit and loss comes from the report engine (in summarizeDashboard), and unbilled time
     // too, so the dashboard matches the Profit and Loss and Time Entry Details reports.
-    return {
-      ...summary,
-      unbilledTime: summarizeUnbilledTime(db, allowClient ? { year, allowClient } : { year }),
-    };
+    return withRequestCache(db, () =>
+      summarizeDashboard(db, currency || undefined, { year, allowClient }),
+    );
+  },
+});
+
+export const UnbilledTimeInput = z.object({
+  /** Fiscal year (by the year it starts in); omit for all time. */
+  year: z.number().int().min(1900).max(9999).optional(),
+  /** The currency of `billableAmount` (default: the business's base currency). */
+  currency: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z]{0,10}$/)
+    .optional(),
+  /** A date range (YYYY-MM-DD, inclusive) instead of a fiscal year (#565). */
+  start: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  end: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+});
+
+/**
+ * GET /api/dashboard/unbilled-time?year=: the dashboard's Unbilled Time card alone. The same figure
+ * as `unbilledTime` in GET /api/dashboard, without the rest of that aggregate (its profit and loss
+ * months cost about a second in large books, #530).
+ */
+export const dashboardUnbilledTime = defineOp({
+  access: "session",
+  input: UnbilledTimeInput,
+  run: (ctx, { year, currency, start, end }) => {
+    const { db } = ctx;
+    const allowClient = clientFilterOf(ctx);
+    const options = { year, start, end, currency: currency || undefined };
+    return withRequestCache(db, () => ({
+      unbilledTime: summarizeUnbilledTime(db, allowClient ? { ...options, allowClient } : options),
+    }));
   },
 });
 
@@ -84,6 +124,14 @@ export const ReportInput = z.object({
   account: z.string().max(300).optional(),
   /** Audit Log: one record's changes, as "<resource>:<sourceId>". */
   record: z.string().max(120).optional(),
+  /** Payments Collected: "invoice" or "other-income" (FreshBooks' Payment For). */
+  paymentFor: reportParam,
+  /** Time Entry Details: one team member's time (their user id, #588). */
+  teamMember: z.string().max(200).optional(),
+  /** Time Entry Details and Project Profitability: one project's source id. */
+  project: z.string().max(100).optional(),
+  /** Audit Log: the previous page's `nextCursor`, for older events. */
+  cursor: z.string().max(300).optional(),
 });
 
 export const report = defineOp({
@@ -105,7 +153,13 @@ export const report = defineOp({
     // Point-in-time reports ignore the start date.
     if (start && end && start > end && !AS_OF_REPORTS.has(baseReportType(type)))
       throw new OpError(400, "The start date must be on or before the end date");
-    return runReport(db, type, params, { allowClient });
+    // Members who see only their own time see only that in Time Entry Details (#588).
+    const scope = scopeOf(ctx);
+    const ownTime =
+      scope.timeEntries === "own"
+        ? { ownerIds: scope.ownerIds, managedProjectIds: scope.managedProjectIds }
+        : null;
+    return withRequestCache(db, () => runReport(db, type, params, { allowClient, ownTime }));
   },
 });
 
@@ -148,9 +202,8 @@ export const invoiceDocument = defineOp({
     const { db, storage } = ctx;
     assertDocumentClientVisible(ctx, "invoice", sourceId);
     if (binary) {
-      const pdf = generateInvoicePdfBuffer(db, sourceId, {
-        logo: await loadDocumentLogo(db, storage),
-      });
+      const logo = await loadDocumentLogo(db, storage);
+      const pdf = await pdfWithFonts(() => generateInvoicePdfBuffer(db, sourceId, { logo }));
       if (!pdf) throw new OpError(404, "Invoice not found");
       const inv =
         db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get() ??
@@ -194,15 +247,17 @@ export const estimateDocument = defineOp({
       const est =
         db.select().from(estimates).where(eq(estimates.sourceId, sourceId)).get() ??
         db.select().from(estimates).where(eq(estimates.estimateNumber, sourceId)).get();
-      const pdf = generateEstimatePdfBuffer(db, sourceId, {
+      const options = {
         logo: await loadDocumentLogo(db, storage),
         proposalImages: est ? await loadProposalImages(db, storage, est.sourceId) : null,
-      });
+      };
+      const pdf = await pdfWithFonts(() => generateEstimatePdfBuffer(db, sourceId, options));
       if (!pdf) throw new OpError(404, "Estimate not found");
       return {
         kind: "pdf",
         bytes: toBytes(pdf),
-        filename: `Estimate-${est?.estimateNumber || sourceId}.pdf`,
+        // "Quote-…" for an English (UK) account (#514).
+        filename: `${usesQuotes(getBusinessProfile(db).locale) ? "Quote" : "Estimate"}-${est?.estimateNumber || sourceId}.pdf`,
       };
     }
     const html = renderEstimatePdfHtml(db, sourceId, { print: Boolean(print) });
@@ -252,11 +307,9 @@ export const clientStatement = defineOp({
       return { kind: "json", data: { ...main, otherCurrencies } };
     }
     if (binary) {
-      const pdf = generateClientStatementPdfBuffer(
-        db,
-        sourceId,
-        { start, end },
-        { logo: await loadDocumentLogo(db, storage) },
+      const logo = await loadDocumentLogo(db, storage);
+      const pdf = await pdfWithFonts(() =>
+        generateClientStatementPdfBuffer(db, sourceId, { start, end }, { logo }),
       );
       if (!pdf) throw new OpError(404, "Client not found");
       return { kind: "pdf", bytes: toBytes(pdf), filename: `Statement-${sourceId}.pdf` };

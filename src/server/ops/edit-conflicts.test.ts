@@ -4,7 +4,6 @@
  * overwriting the other change (the "two tabs" lost update).
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -15,7 +14,6 @@ afterEach(() => {
 
 async function setup() {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);
@@ -116,5 +114,51 @@ describe("edit conflicts", () => {
       const stale = await t.request("PUT", url, { ...change, expectedVersion: loaded });
       expect(stale.status, resource).toBe(409);
     }
+  });
+
+  it("refuses a stale Payments page save, and edits to a deleted payment (#360)", async () => {
+    const { t, add, client } = await setup();
+    const inv = await add("invoices", {
+      clientSourceId: client.sourceId,
+      lines: [{ name: "Work", qty: 1, unitCost: 1000 }],
+    });
+    const payment = await add("payments", {
+      invoiceSourceId: inv.sourceId,
+      clientSourceId: client.sourceId,
+      date: "2026-11-01",
+      type: "Check",
+      amount: "400.00",
+    });
+    const url = `/api/resources/payments/${payment.sourceId}`;
+    // Two people open the payment's edit form.
+    const loaded = (await t.request("GET", url)).json.version as string;
+    const first = await t.request("PUT", url, { amount: "450.00", expectedVersion: loaded });
+    expect(first.status, JSON.stringify(first.json)).toBe(200);
+    // The second, still on $400, saves the whole form: refused, the $450 stays.
+    const stale = await t.request("PUT", url, {
+      invoiceSourceId: inv.sourceId,
+      clientSourceId: client.sourceId,
+      date: "2026-11-01",
+      type: "Check",
+      note: "",
+      amount: "400.00",
+      currencyCode: "USD",
+      expectedVersion: loaded,
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.json.error).toMatch(/This payment was changed somewhere else/);
+    expect(Number((await t.request("GET", url)).json.data.amount)).toBe(450);
+
+    // Someone deletes it; an edit from a form opened before is refused, with or without a version.
+    const before = (await t.request("GET", url)).json.version as string;
+    expect((await t.request("DELETE", url)).status).toBe(200);
+    for (const body of [{ note: "late edit" }, { note: "late edit", expectedVersion: before }]) {
+      const late = await t.request("PUT", url, body);
+      expect(late.status, JSON.stringify(late.json)).toBe(409);
+    }
+    expect((await t.request("PUT", url, { note: "late edit" })).json.error).toMatch(
+      /payment was deleted/,
+    );
+    expect((await t.request("GET", url)).json.data.note ?? "").not.toBe("late edit");
   });
 });

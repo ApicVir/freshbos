@@ -6,12 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { eq } from "drizzle-orm";
 import { appEvents, estimates } from "../../db/schema";
 import { AUDIT_LOG_MAX_ROWS, runReport } from "../repositories/reports";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let app: ReturnType<typeof createTestApp>;
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   const res = await app.request("POST", "/api/setup", {
     business: TEST_BUSINESS,
@@ -97,7 +95,59 @@ describe("Audit Log report", () => {
     const spring = runReport(app.db, "audit-log", { start: "2025-03-01", end: "2025-04-30" });
     expect(spring.rows).toHaveLength(AUDIT_LOG_MAX_ROWS);
     expect(spring.subtitle).toContain(
-      `latest ${AUDIT_LOG_MAX_ROWS.toLocaleString("en-US")} of ${(AUDIT_LOG_MAX_ROWS + 7).toLocaleString("en-US")} events`,
+      `events 1–${AUDIT_LOG_MAX_ROWS.toLocaleString("en-US")} of ${(AUDIT_LOG_MAX_ROWS + 7).toLocaleString("en-US")}`,
+    );
+    expect(spring.nextCursor).toBeTruthy();
+  });
+
+  it("pages through a busy day with a cursor, every event once (events of one second too)", async () => {
+    // One busy day: more than a page of events, most of them in the same second.
+    for (let i = 0; i < AUDIT_LOG_MAX_ROWS * 2 + 3; i++) {
+      const second = i < 10 ? `0${i}` : "59";
+      app.db
+        .insert(appEvents)
+        .values({
+          type: "test.bulk",
+          source: "test",
+          payloadJson: { n: i },
+          receivedAt: `2025-04-10T12:00:${second}.000Z`,
+        })
+        .run();
+    }
+    const day = { start: "2025-04-10", end: "2025-04-10" };
+    const seen: string[] = [];
+    const subtitles: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const report = runReport(app.db, "audit-log", { ...day, cursor });
+      subtitles.push(report.subtitle ?? "");
+      for (const r of report.rows) seen.push(String(r.cells[3]));
+      cursor = report.nextCursor;
+      if (!cursor) break;
+    }
+    const total = AUDIT_LOG_MAX_ROWS * 2 + 3;
+    expect(seen).toHaveLength(total);
+    expect(new Set(seen).size).toBe(total);
+    expect(subtitles).toHaveLength(3);
+    expect(subtitles[1]).toContain(
+      `events ${(AUDIT_LOG_MAX_ROWS + 1).toLocaleString("en-US")}–${(AUDIT_LOG_MAX_ROWS * 2).toLocaleString("en-US")} of ${total.toLocaleString("en-US")}`,
+    );
+    // Through the API too (the report page's Older button and its CSV export use it).
+    const first = await app.request(
+      "GET",
+      "/api/reports/audit-log?start=2025-04-10&end=2025-04-10",
+    );
+    expect(first.status).toBe(200);
+    const second = await app.request(
+      "GET",
+      `/api/reports/audit-log?start=2025-04-10&end=2025-04-10&cursor=${first.json.nextCursor}`,
+    );
+    expect(second.status).toBe(200);
+    expect(second.json.rows).toHaveLength(AUDIT_LOG_MAX_ROWS);
+    expect(second.json.rows[0].cells[3]).not.toBe(first.json.rows.at(-1).cells[3]);
+    // A cursor that isn't one is the first page.
+    expect(runReport(app.db, "audit-log", { ...day, cursor: "nonsense" }).rows[0]).toEqual(
+      runReport(app.db, "audit-log", day).rows[0],
     );
   });
 });

@@ -30,6 +30,12 @@ function tableColumns(db: Database.Database): Record<string, string[]> {
 }
 
 describe("migrateDatabase", () => {
+  it("lists migrations in ascending id order (merges of parallel branches must keep it)", () => {
+    const ids = MIGRATIONS.map((m) => m.id);
+    expect(ids).toEqual([...ids].sort((a, b) => a - b));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it("creates an empty schema that matches the Drizzle schema exactly", () => {
     sqlite = new Database(":memory:");
     migrateDatabase(sqlite);
@@ -43,6 +49,25 @@ describe("migrateDatabase", () => {
       }
     }
     expect(actual).toEqual(expected);
+  });
+
+  it("clears dpop_bound_access_tokens on OAuth clients registered before #511 (migration 47)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    sqlite.exec(`
+      INSERT INTO oauth_client (id, client_id, redirect_uris, dpop_bound_access_tokens, metadata)
+        VALUES ('c1', 'client-1', '[]', 1, '{"dpop_bound_access_tokens":true,"note":"kept"}'),
+               ('c2', 'client-2', '[]', 0, NULL);
+      DELETE FROM schema_migrations WHERE id = 47;
+    `);
+    expect(migrateDatabase(sqlite)).toEqual(["47_clear_oauth_client_dpop_flags"]);
+    const rows = sqlite
+      .prepare("SELECT client_id, dpop_bound_access_tokens AS flag, metadata FROM oauth_client")
+      .all();
+    expect(rows).toEqual([
+      { client_id: "client-1", flag: 0, metadata: '{"note":"kept"}' },
+      { client_id: "client-2", flag: 0, metadata: null },
+    ]);
   });
 
   it("seeds no data on a fresh install", () => {
@@ -129,6 +154,32 @@ describe("migrateDatabase", () => {
       "DELETE FROM service_rates WHERE service_source_id = ?",
       "DELETE FROM credit_note_lines WHERE credit_note_source_id = ?",
       "DELETE FROM report_rows WHERE report_run_source_id = ?",
+      // Migration 43: lookups that read whole tables in large books.
+      "SELECT * FROM invoices WHERE client_source_id = ?",
+      "SELECT * FROM payments WHERE invoice_source_id = ?",
+      "SELECT * FROM payments WHERE client_source_id = ?",
+      "SELECT * FROM estimates WHERE client_source_id = ?",
+      "SELECT * FROM estimates WHERE estimate_number = ?",
+      "SELECT * FROM invoices WHERE invoice_number = ?",
+      "SELECT * FROM expenses WHERE client_source_id = ?",
+      "SELECT * FROM expenses WHERE project_source_id = ?",
+      "SELECT * FROM expenses WHERE invoice_source_id = ?",
+      "SELECT * FROM expenses WHERE transaction_source_id = ?",
+      "SELECT * FROM expense_attachments WHERE expense_source_id = ?",
+      "SELECT * FROM time_entries WHERE project_source_id = ?",
+      "SELECT * FROM time_entries WHERE client_source_id = ?",
+      "SELECT * FROM time_entries WHERE invoice_source_id = ?",
+      "SELECT * FROM bill_lines WHERE bill_source_id = ?",
+      "SELECT * FROM bill_payments WHERE bill_source_id = ?",
+      "SELECT * FROM bills WHERE vendor_source_id = ?",
+      "SELECT * FROM credit_notes WHERE client_source_id = ?",
+      "SELECT * FROM recurring_runs WHERE invoice_source_id = ?",
+      "SELECT * FROM bank_transactions WHERE bank_connection_source_id = ?",
+      "SELECT * FROM bank_transactions WHERE matched_expense_source_id = ?",
+      "SELECT * FROM bank_transaction_match_records WHERE bank_transaction_source_id = ?",
+      "SELECT * FROM bank_transaction_match_records WHERE match_type = ? AND match_source_id = ?",
+      "SELECT * FROM sent_emails WHERE entity_type = ? AND entity_source_id = ?",
+      "SELECT * FROM app_events WHERE received_at >= ?",
     ];
     for (const sql of lookups) {
       const params = (sql.match(/\?/g) ?? []).map(() => null);
@@ -212,6 +263,36 @@ describe("migrateDatabase", () => {
       { userSourceId: "u1" },
     ]);
   });
+  it("copies members' current rates onto the projects they're on (migration 50)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    sqlite.exec(`
+      DELETE FROM schema_migrations WHERE id = 50;
+      DROP TABLE project_member_rates;
+      INSERT INTO users (source_id, raw_json) VALUES
+        ('u1', '{"billableRate":90,"assignedProjectIds":["p-old"]}'),
+        ('u2', '{"billableRate":0,"assignedProjectIds":["p1"]}'),
+        ('u3', '{"billableRate":70,"assignedProjectIds":["p9"]}');
+      INSERT INTO memberships (user_source_id, business_source_id, raw_json) VALUES
+        ('u1', 'b1', '{"billableRate":120,"assignedProjectIds":["p1","p2"]}'),
+        ('u2', 'b1', '{"billableRate":0,"assignedProjectIds":["p1"]}');
+    `);
+    expect(migrateDatabase(sqlite)).toEqual(["50_project_member_rates"]);
+    expect(
+      sqlite
+        .prepare(
+          "SELECT project_source_id, user_source_id, billable_rate, cost_rate FROM project_member_rates ORDER BY user_source_id, project_source_id",
+        )
+        .all(),
+    ).toEqual([
+      // The membership's rate and projects win over the user's, as in the team member record.
+      { project_source_id: "p1", user_source_id: "u1", billable_rate: 120, cost_rate: null },
+      { project_source_id: "p2", user_source_id: "u1", billable_rate: 120, cost_rate: null },
+      // No membership: the user's own record.
+      { project_source_id: "p9", user_source_id: "u3", billable_rate: 70, cost_rate: null },
+    ]);
+  });
+
   it("links recurring expenses back to the template that created them (migration 34)", () => {
     sqlite = new Database(":memory:");
     migrateDatabase(sqlite);
@@ -308,5 +389,69 @@ describe("migrateDatabase", () => {
       { source_id: "2", paid_amount: "10.00", outstanding_amount: "90.00", status: "partial" },
       { source_id: "3", paid_amount: "40.00", outstanding_amount: "60.00", status: "partial" },
     ]);
+  });
+  it("unlocks API payments with a gateway but no gateway charge (migration 42)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    sqlite.exec(`
+      DELETE FROM schema_migrations WHERE id = 42;
+      INSERT INTO payments (source_id, gateway, note, from_credit, transaction_id, order_id, amount, raw_json) VALUES
+        ('api-1', 'Stripe', 'Deposit', 0, NULL, NULL, '10.00', '{"gateway":"Stripe","note":"Deposit","recorded_at":"2026-01-01T00:00:00Z"}'),
+        ('api-2', 'paypal', NULL, NULL, NULL, NULL, '20.00', '{"gateway":"paypal","note":""}'),
+        ('stripe-1', 'Stripe', 'Paid online (Stripe pi_test1)', 0, NULL, NULL, '30.00', '{"gateway":"Stripe"}'),
+        ('stripe-2', 'Stripe', 'Saved card charged automatically (Stripe pi_test2)', 0, NULL, NULL, '40.00', '{"gateway":"Stripe"}'),
+        ('paypal-1', 'PayPal', 'Paid online (PayPal CAPTURE-1)', 0, NULL, NULL, '50.00', '{"gateway":"PayPal"}'),
+        ('fb-1', 'stripe', NULL, 0, 'ch_test3', NULL, '60.00', '{"gateway":"stripe","transactionid":"ch_test3"}'),
+        ('fb-2', 'stripe', NULL, 0, NULL, NULL, '70.00', '{"gateway":"stripe","orderid":5001}'),
+        ('credit-1', 'Stripe', NULL, 1, NULL, NULL, '80.00', '{"gateway":"Stripe"}'),
+        ('manual-1', NULL, 'Cheque', 0, NULL, NULL, '90.00', '{"note":"Cheque"}');
+      INSERT INTO online_payment_orders (source_id, payment_source_id, gateway, charge_id, amount, raw_json) VALUES
+        ('stripe-cs_test1', 'stripe-1', 'Stripe', 'pi_test1', '30.00', '{}'),
+        ('paypal-CAPTURE-1', 'paypal-1', 'PayPal', 'CAPTURE-1', '50.00', '{}');
+    `);
+    expect(migrateDatabase(sqlite)).toEqual(["42_unlock_api_payments_without_gateway_charge"]);
+    const rows = sqlite
+      .prepare("SELECT source_id, gateway, note, raw_json FROM payments ORDER BY source_id")
+      .all() as Array<{
+      source_id: string;
+      gateway: string | null;
+      note: string | null;
+      raw_json: string;
+    }>;
+    const by = Object.fromEntries(rows.map((r) => [r.source_id, r]));
+    // Unlocked: manual payments now, the gateway text kept in the note.
+    expect(by["api-1"].gateway).toBeNull();
+    expect(by["api-1"].note).toBe(
+      'Deposit\nRecorded with gateway "Stripe" through the API, with no online charge: now a manual payment.',
+    );
+    expect(JSON.parse(by["api-1"].raw_json)).toMatchObject({
+      gateway: null,
+      note: by["api-1"].note,
+      api_gateway: "Stripe",
+      recorded_at: "2026-01-01T00:00:00Z",
+    });
+    expect(by["api-2"].gateway).toBeNull();
+    expect(by["api-2"].note).toBe(
+      'Recorded with gateway "paypal" through the API, with no online charge: now a manual payment.',
+    );
+    // Real online payments stay locked, untouched (stripe-2 has no order row, but its note names
+    // the charge).
+    for (const id of ["stripe-1", "stripe-2", "paypal-1", "fb-1", "fb-2"]) {
+      expect(by[id].gateway, id).not.toBeNull();
+      expect(JSON.parse(by[id].raw_json).api_gateway, id).toBeUndefined();
+    }
+    expect(by["stripe-1"].note).toBe("Paid online (Stripe pi_test1)");
+    // A credit applied and a manual payment don't change.
+    expect(by["credit-1"].gateway).toBe("Stripe");
+    expect(by["manual-1"]).toMatchObject({ gateway: null, note: "Cheque" });
+
+    // Safe to re-run: nothing changes the second time.
+    sqlite.exec("DELETE FROM schema_migrations WHERE id = 42;");
+    migrateDatabase(sqlite);
+    expect(
+      sqlite
+        .prepare("SELECT source_id, gateway, note, raw_json FROM payments ORDER BY source_id")
+        .all(),
+    ).toEqual(rows);
   });
 });

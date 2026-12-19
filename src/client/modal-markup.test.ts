@@ -36,4 +36,37 @@ describe("modal markup", () => {
       .map(({ file }) => file);
     expect(hits).toEqual([]);
   });
+
+  // WCAG 2.1.2 / 2.4.3: a dialog needs role="dialog", a focus trap, Escape to close and focus
+  // returned to its opener. DialogBox (form-bits.tsx) does all of that, so every .modal uses it.
+  it("renders every .modal through DialogBox", () => {
+    const hits = sources
+      .filter(({ file }) => file.endsWith(".tsx") && !file.endsWith("form-bits.tsx"))
+      .filter(({ text }) => /<div\s[^>]*className="modal"/.test(text))
+      .map(({ file }) => file);
+    expect(hits).toEqual([]);
+  });
+
+  // Issue #403: a dialog needs an accessible name. DialogBox takes aria-label / aria-labelledby,
+  // else it is labelled by its first heading, so every <DialogBox> block needs one of those.
+  it("gives every DialogBox an accessible name", () => {
+    const hits: string[] = [];
+    for (const { file, text } of sources) {
+      if (!file.endsWith(".tsx") || file.endsWith("form-bits.tsx")) continue;
+      for (const match of text.matchAll(/<DialogBox\b[\s\S]*?<\/DialogBox>/g)) {
+        const block = match[0];
+        const open = block.slice(0, block.indexOf(">", block.indexOf("onClose")) + 1);
+        if (/aria-label(ledby)?=/.test(open) || /<h[1-4][\s>]/.test(block)) continue;
+        hits.push(`${file}:${text.slice(0, match.index).split("\n").length}`);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("labels close buttons plainly as Close", () => {
+    const hits = sources
+      .filter(({ text }) => text.includes('aria-label="Close modal"'))
+      .map(({ file }) => file);
+    expect(hits).toEqual([]);
+  });
 });

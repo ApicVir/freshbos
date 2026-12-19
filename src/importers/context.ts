@@ -1,4 +1,4 @@
-import type { SqliteDatabase } from "../db/d1-adapter";
+import type { DatabaseClient, SqliteDatabase } from "../db/d1-adapter";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -47,6 +47,14 @@ export type ImportContext = {
    */
   hasStoredFile?: (entry: DownloadedFileManifestEntry) => boolean;
   identity: ImportIdentity;
+  /**
+   * The same database through Drizzle. When it is set, every import write is checked against the
+   * books on or before the lock date (lockedPostingsFingerprint, compared before and after each
+   * write) and rolled back when it would change them, whatever FreshBooks' copy says (#211, #472).
+   * Both the Durable Object (the in-app import) and the command-line importer pass it; without it
+   * only FreshBooks' dates and amounts are checked.
+   */
+  db?: DatabaseClient;
 };
 
 /** Resolve the importing user/business from a users/me payload and manifest ids. */
@@ -112,6 +120,15 @@ export function stringOrNull(value: unknown): string | null {
   return String(value);
 }
 
+/**
+ * A reference to another FreshBooks record, or null. FreshBooks writes 0 (or "0") for "none"
+ * (an expense with no client has clientid 0), which must not become a link to record "0".
+ */
+export function refOrNull(value: unknown): string | null {
+  const id = stringOrNull(value);
+  return id === null || id === "0" ? null : id;
+}
+
 export function numberOrNull(value: unknown): number | null {
   if (typeof value === "number") return value;
   if (typeof value === "string" && value.trim()) return Number(value);
@@ -145,6 +162,9 @@ export function sourceId(raw: JsonRecord): string {
 
   return String(
     raw.id ??
+      // Other income has no `id`, and its `userid` is the person who entered it, so its own id
+      // comes first (https://www.freshbooks.com/api/other_income).
+      raw.incomeid ??
       raw.userid ??
       raw.invoiceid ??
       raw.estimateid ??
@@ -164,6 +184,9 @@ export function sourceId(raw: JsonRecord): string {
       raw.accountid ??
       raw.detailid ??
       raw.sub_accountid ??
+      // Team members and chart-of-accounts entries are keyed by UUID.
+      raw.uuid ??
+      raw.account_uuid ??
       raw.identity_id ??
       // 36 bytes encode to exactly 48 base64url characters.
       bytesToBase64Url(new TextEncoder().encode(JSON.stringify(raw)).slice(0, 36)),

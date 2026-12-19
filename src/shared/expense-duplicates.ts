@@ -197,6 +197,7 @@ export type DuplicateCandidate = {
   /** YYYY-MM-DD. */
   date: string | null;
   /** The total paid, in minor units (cents). */
+  /** In thousandths (#460). */
   amountMinor: number;
   currency: string;
   vendor: string | null;
@@ -423,7 +424,7 @@ export function duplicateHeadline(
   existing: { vendor?: string | null; date?: string | null; amountMinor: number; currency: string },
   format: { money: (amount: number, currency: string) => string; date: (iso: string) => string },
 ): string {
-  const amount = format.money(fromMinor(existing.amountMinor), existing.currency);
+  const amount = format.money(fromMinor(existing.amountMinor, 3), existing.currency);
   const vendor = existing.vendor?.trim();
   const date = existing.date ? ` from ${format.date(existing.date)}` : "";
   return `This looks like the ${amount}${vendor ? ` ${vendor}` : ""} expense${date}.`;

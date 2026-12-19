@@ -92,6 +92,33 @@ describe("bill form lines", () => {
     ]);
   });
 
+  it("keeps the imported category with the line and releases it on recategorization", () => {
+    const rows = billLinesFromRaw(
+      {
+        lines: [
+          { category: { category: "Supplies", categoryid: 7 }, amount: "100.00" },
+          { category_id: 8, category: "Travel", amount: "10.00" },
+        ],
+      },
+      "110.00",
+      taxes,
+      [{ sourceId: "7", title: "Materials" }],
+    );
+    expect(rows.map((l) => l.category)).toEqual(["Materials", "Travel"]);
+    const [a, b] = billLinesBody([...rows].reverse());
+    expect(a).toMatchObject({ categorySourceId: "8", category: "Travel" });
+    expect(b).toMatchObject({ categorySourceId: "7", category: "Supplies" });
+    expect(billLinesBody([{ ...rows[0]!, category: "Other" }])[0]).toMatchObject({
+      category: "Other",
+      categorySourceId: null,
+    });
+  });
+
+  it("keeps an ID-only category on an older bill without embedded lines", () => {
+    const rows = billLinesFromRaw({ categoryid: 7 }, "42.00", taxes);
+    expect(billLinesBody(rows)[0]).toMatchObject({ categorySourceId: "7" });
+  });
+
   it("shows a line whose rate × qty isn't its amount as 1 × the amount", () => {
     const [only] = billLinesFromRaw(
       { lines: [{ quantity: "3", unit_cost: { amount: "10.00" }, amount: { amount: "31.00" } }] },
@@ -196,6 +223,25 @@ describe("bill form lines", () => {
       )[0];
       // PST isn't 7% of $100 here: kept as typed.
       expect(second).toMatchObject({ taxName2: "PST", taxAmount2: "7.50" });
+    });
+  });
+});
+
+// #601: a KWD bill's lines, taxes and totals in fils, not cents.
+describe("bill form lines in a three-decimal currency", () => {
+  it("keeps the fils on amounts, typed and rate taxes and totals", () => {
+    expect(billLineAmountMinor(line({ rate: "2.225" }), "KWD")).toBe(2225);
+    expect(billLineAmountMinor(line({ rate: "2.225" }))).toBe(223);
+    const lines = [
+      line({ rate: "10.005", taxName: "GST" }),
+      line({ rate: "2.225", taxName: "PST", taxAmount: "0.155" }),
+    ];
+    // 5% of 10.005 = 0.50025 → 0.500.
+    expect(billLineTaxesMinor(lines[0], taxes, "KWD")).toEqual([500, 0]);
+    expect(billTotalsMinor(lines, taxes, "KWD")).toEqual({
+      subtotal: 12230,
+      tax: 655,
+      total: 12885,
     });
   });
 });

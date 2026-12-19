@@ -14,15 +14,25 @@ import {
   refundCredit,
 } from "../lib/credits";
 import { creditRefunds } from "../../shared/credits";
-import { fromMinor, toMinor } from "../../shared/business";
-import { moneyAmountProblem } from "../../shared/money";
+import {
+  fromThousandths,
+  applyCreditAmountProblem,
+  applyCreditDefaultThousandths,
+  settleDecimals,
+  toThousandths,
+} from "../../shared/money";
 import { formatDate, money } from "../lib/format";
 import { useToday } from "../lib/business";
 import { useToast } from "../components/toast";
 import { Field, Modal } from "../components/form-bits";
 import { DatePicker, MoneyInput, Select } from "../components/inputs";
 import { StatusBadge } from "../components/ui";
-import { creditRemainingCents, invoiceIsDraft, invoiceOutstandingCents } from "./ops/clients";
+import {
+  creditRemainingThousandths,
+  invoiceIsDraft,
+  invoiceOutstandingThousandths,
+  thousandthsToAmount,
+} from "./ops/clients";
 
 const REFUND_METHODS = ["Check", "Cash", "Bank Transfer", "Credit Card", "PayPal", "Other"].map(
   (m) => ({ value: m, label: m }),
@@ -34,11 +44,11 @@ const typeOf = (c: GenericRow) =>
   (c as unknown as { creditType?: string | null }).creditType ??
   (c.rawJson?.credit_type as string | undefined);
 
-/** Applied to invoices / refunded / left, in cents. */
+/** Applied to invoices / refunded / left, in thousandths. */
 function creditFigures(c: GenericRow) {
-  const total = toMinor(c.amount);
-  const refunded = creditRefunds(c.rawJson).reduce((acc, r) => acc + toMinor(r.amount), 0);
-  const remaining = creditRemainingCents(c);
+  const total = toThousandths(c.amount);
+  const refunded = creditRefunds(c.rawJson).reduce((acc, r) => acc + toThousandths(r.amount), 0);
+  const remaining = creditRemainingThousandths(c);
   const applied = Math.max(0, total - remaining - refunded);
   return { total, applied, refunded, remaining };
 }
@@ -69,7 +79,7 @@ export function ClientCreditBar({
   const byCur = new Map<string, number>();
   for (const c of credits) {
     if (c.clientSourceId !== clientSourceId || vis(c) !== 0) continue;
-    const cents = creditRemainingCents(c);
+    const cents = creditRemainingThousandths(c);
     if (cents <= 0) continue;
     const cur = (c.currencyCode || defaultCurrency).toUpperCase();
     byCur.set(cur, (byCur.get(cur) ?? 0) + cents);
@@ -83,7 +93,7 @@ export function ClientCreditBar({
           <span key={cur}>
             {i > 0 ? " · " : ""}
             <strong>
-              {money(fromMinor(cents), cur)} {cur}
+              {money(thousandthsToAmount(cents), cur)} {cur}
             </strong>
           </span>
         ))}
@@ -120,7 +130,7 @@ export function ClientCreditsPanel({
   const available = new Map<string, number>();
   for (const c of mine) {
     const cur = (c.currencyCode || defaultCurrency).toUpperCase();
-    available.set(cur, (available.get(cur) ?? 0) + creditRemainingCents(c));
+    available.set(cur, (available.get(cur) ?? 0) + creditRemainingThousandths(c));
   }
 
   const deleteRefund = async (c: GenericRow, refundId: string) => {
@@ -143,7 +153,7 @@ export function ClientCreditsPanel({
           {Array.from(available.entries()).map(([cur, cents]) => (
             <div key={cur} className="credit-summary-item">
               <div className="label">Available credit ({cur})</div>
-              <div className="value">{money(fromMinor(cents), cur)}</div>
+              <div className="value">{money(thousandthsToAmount(cents), cur)}</div>
             </div>
           ))}
         </div>
@@ -220,12 +230,12 @@ export function ClientCreditsPanel({
                       ))}
                     </td>
                     <td className="num">
-                      {money(fromMinor(f.total), cur)} {cur}
+                      {money(thousandthsToAmount(f.total), cur)} {cur}
                     </td>
-                    <td className="num">{money(fromMinor(f.applied), cur)}</td>
-                    <td className="num">{money(fromMinor(f.refunded), cur)}</td>
+                    <td className="num">{money(thousandthsToAmount(f.applied), cur)}</td>
+                    <td className="num">{money(thousandthsToAmount(f.refunded), cur)}</td>
                     <td className="num">
-                      <strong>{money(fromMinor(f.remaining), cur)}</strong>
+                      <strong>{money(thousandthsToAmount(f.remaining), cur)}</strong>
                     </td>
                     <td>
                       <StatusBadge status={label} />
@@ -260,7 +270,7 @@ export function ClientCreditsPanel({
               !invoiceIsDraft(i) &&
               (i.currencyCode || defaultCurrency).toUpperCase() ===
                 (applying.currencyCode || defaultCurrency).toUpperCase() &&
-              invoiceOutstandingCents(i) > 0,
+              invoiceOutstandingThousandths(i) > 0,
           )}
           currency={(applying.currencyCode || defaultCurrency).toUpperCase()}
           onClose={() => setApplying(null)}
@@ -300,11 +310,20 @@ function ApplyToInvoiceModal({
   onDone: () => void;
 }) {
   const toast = useToast();
-  const remaining = creditRemainingCents(credit);
+  const remaining = creditRemainingThousandths(credit);
   const [invoiceId, setInvoiceId] = useState(invoices[0]?.sourceId ?? "");
   const selected = invoices.find((i) => i.sourceId === invoiceId);
-  const maxCents = Math.min(remaining, selected ? invoiceOutstandingCents(selected) : 0);
-  const [amount, setAmount] = useState(maxCents > 0 ? fromMinor(maxCents).toFixed(2) : "");
+  const maxCents = Math.min(remaining, selected ? invoiceOutstandingThousandths(selected) : 0);
+  // The most the invoice can take, cut to a whole amount when it would move a pre-#459 fraction (#508).
+  const defaultAmount = (inv: InvoiceRow | undefined) => {
+    const start = applyCreditDefaultThousandths(
+      currency,
+      fromThousandths(remaining),
+      fromThousandths(inv ? invoiceOutstandingThousandths(inv) : 0),
+    );
+    return start > 0 ? fromThousandths(start) : "";
+  };
+  const [amount, setAmount] = useState(() => defaultAmount(selected));
   const [saving, setSaving] = useState(false);
   // Set before the request goes out (state lags a render): a double click sends one request, and
   // the request id makes a retried one apply the credit once.
@@ -313,23 +332,32 @@ function ApplyToInvoiceModal({
 
   const save = async () => {
     if (inFlight.current) return;
-    const problem = moneyAmountProblem(amount);
+    // A pre-#459 JPY or UGX fraction can be applied only when it leaves both sides whole (#508).
+    const problem = applyCreditAmountProblem(
+      amount,
+      currency,
+      fromThousandths(remaining),
+      fromThousandths(selected ? invoiceOutstandingThousandths(selected) : 0),
+    );
     if (problem) return toast(problem, "error");
-    const cents = toMinor(Number(amount) || 0);
+    const cents = toThousandths(amount);
     if (!selected) return toast("Choose an invoice", "error");
     if (cents <= 0) return toast("Enter an amount greater than zero", "error");
     if (cents > maxCents)
-      return toast(`You can apply at most ${money(fromMinor(maxCents), currency)}`, "error");
+      return toast(
+        `You can apply at most ${money(thousandthsToAmount(maxCents), currency)}`,
+        "error",
+      );
     inFlight.current = true;
     setSaving(true);
     try {
       await apiSend(`/api/resources/creditNotes/${credit.sourceId}/actions/apply_credit`, "POST", {
         invoiceSourceId: selected.sourceId,
-        amount: fromMinor(cents).toFixed(2),
+        amount: fromThousandths(cents),
         requestId: requestId.current,
       });
       toast(
-        `Applied ${money(fromMinor(cents), currency)} to invoice #${selected.invoiceNumber ?? selected.sourceId}`,
+        `Applied ${money(thousandthsToAmount(cents), currency)} to invoice #${selected.invoiceNumber ?? selected.sourceId}`,
         "success",
       );
       onDone();
@@ -357,7 +385,7 @@ function ApplyToInvoiceModal({
       }
     >
       <p className="muted" style={{ marginTop: 0 }}>
-        {money(fromMinor(remaining), currency)} {currency} available.
+        {money(thousandthsToAmount(remaining), currency)} {currency} available.
       </p>
       {invoices.length === 0 ? (
         <p>This client has no unpaid invoices in {currency}.</p>
@@ -368,18 +396,24 @@ function ApplyToInvoiceModal({
               value={invoiceId}
               options={invoices.map((i) => ({
                 value: i.sourceId,
-                label: `#${i.invoiceNumber ?? i.sourceId} — ${money(fromMinor(invoiceOutstandingCents(i)), currency)} owed`,
+                label: `#${i.invoiceNumber ?? i.sourceId} — ${money(thousandthsToAmount(invoiceOutstandingThousandths(i)), currency)} owed`,
               }))}
               onChange={(v) => {
                 setInvoiceId(v);
-                const inv = invoices.find((i) => i.sourceId === v);
-                const max = Math.min(remaining, inv ? invoiceOutstandingCents(inv) : 0);
-                setAmount(max > 0 ? fromMinor(max).toFixed(2) : "");
+                setAmount(defaultAmount(invoices.find((i) => i.sourceId === v)));
               }}
             />
           </Field>
           <Field label={`Amount to apply (${currency})`}>
-            <MoneyInput value={amount} onChange={setAmount} currency={currency} />
+            <MoneyInput
+              value={amount}
+              onChange={setAmount}
+              currency={currency}
+              maxDecimals={settleDecimals(currency, [
+                fromThousandths(remaining),
+                selected ? fromThousandths(invoiceOutstandingThousandths(selected)) : null,
+              ])}
+            />
           </Field>
         </>
       )}
@@ -402,8 +436,8 @@ function RefundCreditModal({
 }) {
   const toast = useToast();
   const today = useToday();
-  const remaining = creditRemainingCents(credit);
-  const [amount, setAmount] = useState(fromMinor(remaining).toFixed(2));
+  const remaining = creditRemainingThousandths(credit);
+  const [amount, setAmount] = useState(fromThousandths(remaining));
   const [date, setDate] = useState(today);
   const [method, setMethod] = useState("Bank Transfer");
   const [note, setNote] = useState("");
@@ -411,20 +445,26 @@ function RefundCreditModal({
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
-    const cents = toMinor(Number(amount) || 0);
+    const cents = toThousandths(amount);
     if (cents <= 0) return toast("Enter an amount greater than zero", "error");
     if (cents > remaining)
-      return toast(`The credit only has ${money(fromMinor(remaining), currency)} left`, "error");
+      return toast(
+        `The credit only has ${money(thousandthsToAmount(remaining), currency)} left`,
+        "error",
+      );
     setSaving(true);
     try {
       await refundCredit(credit.sourceId, {
-        amount: fromMinor(cents).toFixed(2),
+        amount: fromThousandths(cents),
         date,
         method,
         note,
         sendClientNotification: notifyClient,
       });
-      toast(`Recorded a ${money(fromMinor(cents), currency)} refund to ${clientName}`, "success");
+      toast(
+        `Recorded a ${money(thousandthsToAmount(cents), currency)} refund to ${clientName}`,
+        "success",
+      );
       onDone();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Couldn't record the refund", "error");
@@ -450,14 +490,19 @@ function RefundCreditModal({
     >
       <p className="muted" style={{ marginTop: 0 }}>
         Records money paid back to {clientName} from this credit (
-        {money(fromMinor(remaining), currency)} {currency} available). It reduces the credit and
-        comes out of cash.
+        {money(thousandthsToAmount(remaining), currency)} {currency} available). It reduces the
+        credit and comes out of cash.
       </p>
       <Field label="Refund Date">
         <DatePicker value={date} onChange={setDate} />
       </Field>
       <Field label={`Refund Amount (${currency})`}>
-        <MoneyInput value={amount} onChange={setAmount} currency={currency} />
+        <MoneyInput
+          value={amount}
+          onChange={setAmount}
+          currency={currency}
+          maxDecimals={settleDecimals(currency, [fromThousandths(remaining)])}
+        />
       </Field>
       <Field label="Method">
         <Select value={method} options={REFUND_METHODS} onChange={setMethod} />
@@ -467,7 +512,7 @@ function RefundCreditModal({
           className="input"
           value={note}
           onChange={(e) => setNote(e.target.value)}
-          placeholder="e.g. Cheque #"
+          placeholder="e.g. Check #"
         />
       </Field>
       <label

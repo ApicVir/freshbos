@@ -10,7 +10,6 @@ import { appEvents, bills } from "../db/schema";
 import { importDomainRecord } from "../importers";
 import { billTaxes } from "./repositories/bill-tax";
 import { runReport } from "./repositories/reports";
-import { resetRateLimit } from "./services/auth-store";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 
 let app: ReturnType<typeof createTestApp>;
@@ -51,7 +50,6 @@ const rawLines = (sourceId: string) =>
 
 let vendorSourceId = "";
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp(
     {},
     {

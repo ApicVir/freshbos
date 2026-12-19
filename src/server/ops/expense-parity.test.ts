@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTestApp, TEST_OWNER } from "../test-utils";
 import { runReport } from "../repositories/reports";
-import { resetRateLimit } from "../services/auth-store";
 import { readStoredZip } from "../services/zip";
 import { opCaller } from "./domain-test-helpers";
 import { exportRange, expensesToExport } from "../../client/pages/expense-export";
@@ -18,7 +17,6 @@ afterEach(() => {
 });
 
 async function setup() {
-  resetRateLimit("setup-ip:unknown");
   const app = createTestApp();
   apps.push(app);
   const r = await app.request("POST", "/api/setup", {
@@ -128,14 +126,14 @@ describe("Export Expense Receipts", () => {
       end: "2026-11-30",
     });
     expect(res.status).toBe(200);
-    const names = (res.data.files as Array<{ name: string }>).map((f) => f.name).sort();
+    const names = (res.data.entries as Array<{ name: string }>).map((f) => f.name).sort();
     expect(names).toEqual(["2026-11-02_Paper-Co_10.00.pdf", "2026-11-03_Ink-Co_10.00.pdf"]);
 
     const active = await call("POST", "/api/expenses/receipts-export", "expenses.exportReceipts", {
       start: "2026-11-01",
       includeArchived: false,
     });
-    expect(active.data.files).toHaveLength(1);
+    expect(active.data.entries).toHaveLength(1);
 
     const http = await app.app.request("https://books.example.com/api/expenses/receipts-export", {
       method: "POST",
@@ -146,6 +144,10 @@ describe("Export Expense Receipts", () => {
     expect(http.headers.get("content-type")).toBe("application/zip");
     const zip = readStoredZip(new Uint8Array(await http.arrayBuffer()));
     expect(zip).toHaveLength(2);
+    expect(zip.map((f) => new TextDecoder().decode(f.data)).sort()).toEqual([
+      "%PDF-1.4 a.pdf",
+      "%PDF-1.4 b.pdf",
+    ]);
   });
 });
 

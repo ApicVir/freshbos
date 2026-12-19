@@ -6,7 +6,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { writeSettingsSection } from "../settings-store";
 import { configureEmailBinding } from "../services/email-service";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp>;
@@ -22,7 +21,6 @@ function monthStart(date: string, n: number): string {
 
 beforeAll(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

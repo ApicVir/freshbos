@@ -8,7 +8,9 @@
  *   (`requireFreshAuth`), rate limited. A download or an upload gets a short-lived grant from that
  *   check (`backups.authorize`), used by the requests that page through it.
  *
- * Restore points use Cloudflare's point-in-time recovery (src/server/backups/restore-points.ts).
+ * Restore points, and restoring to any moment in the last 30 days, use Cloudflare's point-in-time
+ * recovery (src/server/backups/restore-points.ts). They roll back this business's database only,
+ * never the login directory.
  * The download is the same database.sql as /api/admin/export and `pnpm run backup`; the upload
  * runs the same staged restore as /api/admin/restore (src/server/ops/admin-restore.ts). Files in
  * R2 aren't in it. Every download and restore is written to the activity log.
@@ -16,10 +18,10 @@
 import { z } from "zod";
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
 import { APP_VERSION } from "../../shared/version";
-import { authFor } from "../auth/handler";
-import { originOf } from "../auth/mcp-http";
 import {
+  bookmarkForTime,
   createRestorePoint,
+  PITR_WINDOW_MS,
   getRestorePoint,
   isRestorable,
   listRestorePoints,
@@ -29,9 +31,11 @@ import {
 } from "../backups/restore-points";
 import type { RestoreCarry, RestorePoint } from "../backups/restore-points";
 import { randomToken } from "../security/passwords";
-import { hasCredential, hasTwoFactor, rateLimit, verifyPassword } from "../services/auth-store";
+import { rateLimit } from "../services/auth-store";
+import { requestInfo } from "./auth";
 import { ExportTableInput, exportTablePage, listExportTables } from "./admin";
 import { forgetRestoredCaches, RestoreInput, runRestore } from "./admin-restore";
+import { perDatabase } from "../runtime/per-database";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -56,36 +60,6 @@ export const FreshAuthInput = z.object({
   code: z.string().trim().max(64).optional(),
 });
 
-/** An authenticator app code: six digits. Anything else is tried as a backup code. */
-const TOTP_CODE = /^\d{6}$/;
-
-/**
- * Asks Better Auth to check a two-factor code against the signed-in session's user: an
- * authenticator code with `verify-totp`, otherwise a backup code with `verify-backup-code`, which
- * uses it up, as at sign-in.
- */
-async function verifyTwoFactorCode(ctx: OpContext, code: string): Promise<boolean> {
-  const origin = originOf(ctx.request.url, ctx.request.forwardedProto);
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    origin,
-    "user-agent": ctx.request.userAgent ?? "",
-    "cf-connecting-ip": ctx.request.clientIp,
-  };
-  if (ctx.request.cookie) headers.cookie = ctx.request.cookie;
-  if (ctx.request.authorization) headers.authorization = ctx.request.authorization;
-  const totp = TOTP_CODE.test(code);
-  const response = await authFor(ctx.services, origin).handler(
-    new Request(`${origin}/api/auth/two-factor/${totp ? "verify-totp" : "verify-backup-code"}`, {
-      method: "POST",
-      headers,
-      // The session already exists: a backup code must not start another one.
-      body: JSON.stringify(totp ? { code } : { code, disableSession: true }),
-    }),
-  );
-  return response.ok;
-}
-
 /**
  * The owner's password again (and the two-factor code, when it's on). Rate limited per owner and
  * per address. Answers 403, not 401, to a wrong password: 401 would sign the browser out.
@@ -95,29 +69,29 @@ export async function requireFreshAuth(
   input: z.infer<typeof FreshAuthInput>,
 ): Promise<{ userSourceId: string }> {
   const session = requireOwner(ctx);
-  const { sqlite } = ctx;
+  const identity = ctx.services.identity;
   if (
-    !rateLimit(`backup-auth:${session.userSourceId}`, 10, FIFTEEN_MIN) ||
-    !rateLimit(`backup-auth-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN)
+    !rateLimit(ctx.sqlite, `backup-auth:${session.userSourceId}`, 10, FIFTEEN_MIN) ||
+    !rateLimit(ctx.sqlite, `backup-auth-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN)
   )
     throw new OpError(429, "Too many attempts. Try again in a few minutes.");
   if (
     !input.password ||
-    !hasCredential(sqlite, session.userSourceId) ||
-    !verifyPassword(sqlite, session.userSourceId, input.password)
+    !(await identity.hasCredential(session.userSourceId)) ||
+    !(await identity.verifyPassword(session.userSourceId, input.password))
   ) {
     ctx.services.recordEvent("backup.password_check_failed", "backups", {
       userSourceId: session.userSourceId,
     });
     throw new OpError(403, "Your password is incorrect", { reauth: "password" });
   }
-  if (hasTwoFactor(sqlite, session.userSourceId)) {
+  if (await identity.hasTwoFactor(session.userSourceId)) {
     if (!input.code)
       throw new OpError(403, "Enter the code from your authenticator app, or a backup code", {
         reauth: "twoFactor",
         twoFactorRequired: true,
       });
-    if (!(await verifyTwoFactorCode(ctx, input.code)))
+    if (!(await identity.verifyTwoFactorCode(requestInfo(ctx), input.code)))
       throw new OpError(403, "That two-factor code isn't right", {
         reauth: "twoFactor",
         twoFactorRequired: true,
@@ -138,9 +112,11 @@ type Grant = {
   /** A download's grant starts one download only. */
   started: boolean;
 };
-const grants = new Map<string, Grant>();
+/** Grants of each database (perDatabase): a grant never works in another business's object. */
+const grantsOf = perDatabase(() => new Map<string, Grant>());
 
-function issueGrant(userSourceId: string, purpose: GrantPurpose): string {
+function issueGrant(ctx: OpContext, userSourceId: string, purpose: GrantPurpose): string {
+  const grants = grantsOf(ctx.sqlite);
   const now = Date.now();
   for (const [k, g] of grants) if (g.expiresAt <= now) grants.delete(k);
   const token = randomToken(24);
@@ -150,6 +126,7 @@ function issueGrant(userSourceId: string, purpose: GrantPurpose): string {
 
 function takeGrant(ctx: OpContext, token: string, purpose: GrantPurpose): Grant {
   const session = requireOwner(ctx);
+  const grants = grantsOf(ctx.sqlite);
   const grant = grants.get(token);
   if (
     !grant ||
@@ -164,11 +141,6 @@ function takeGrant(ctx: OpContext, token: string, purpose: GrantPurpose): Grant 
   return grant;
 }
 
-/** Test hook. */
-export function resetBackupGrants() {
-  grants.clear();
-}
-
 // ---------------------------------------------------------------------------
 // Ops
 // ---------------------------------------------------------------------------
@@ -181,17 +153,19 @@ function pointForClient(point: RestorePoint) {
 /** GET /api/backups: restore points and what's needed to confirm. */
 export const status = defineOp({
   access: "session",
-  run: (ctx) => {
+  run: async (ctx) => {
     const session = requireOwner(ctx);
     const points = listRestorePoints(ctx.sqlite, 100);
     const newest = points[0];
     return {
       ok: true as const,
-      pitrAvailable: pitrConfigured(),
+      pitrAvailable: pitrConfigured(ctx.sqlite),
+      /** "Restore to a moment": the earliest time Cloudflare still has (30 days back), and now. */
+      momentWindow: { earliest: new Date(Date.now() - PITR_WINDOW_MS).toISOString() },
       restorePoints: points.map(pointForClient),
       /** The newest point is an undo point: "Undo the last restore" restores it. */
       undoPointId: newest?.kind === "undo" && isRestorable(newest) ? newest.id : null,
-      twoFactorRequired: hasTwoFactor(ctx.sqlite, session.userSourceId),
+      twoFactorRequired: await ctx.services.identity.hasTwoFactor(session.userSourceId),
       appVersion: APP_VERSION,
       docsUrl: BACKUPS_DOCS_URL,
     };
@@ -210,7 +184,7 @@ export const authorize = defineOp({
     const { userSourceId } = await requireFreshAuth(ctx, input);
     return {
       ok: true as const,
-      grant: issueGrant(userSourceId, input.purpose),
+      grant: issueGrant(ctx, userSourceId, input.purpose),
       expiresInSeconds: GRANT_IDLE_MS / 1000,
     };
   },
@@ -222,11 +196,13 @@ export const DownloadStartInput = z.object({ grant: z.string().min(1).max(200) }
 export const downloadStart = defineOp({
   access: "session",
   input: DownloadStartInput,
-  run: (ctx, input) => {
+  run: async (ctx, input) => {
     const grant = takeGrant(ctx, input.grant, "download");
     if (grant.started)
       throw new OpError(403, "Confirm your password again", { reauth: "password" });
     grant.started = true;
+    // The members' sign-in data lives in the directory: bring it into the file.
+    await ctx.services.identity.mirrorForBackup();
     const listing = listExportTables(ctx.sqlite);
     ctx.services.recordEvent("backup.downloaded", "backups", {
       userSourceId: grant.userSourceId,
@@ -273,8 +249,8 @@ export const restore = defineOp({
       APP_VERSION,
     );
     const result = runRestore(ctx.sqlite, step);
-    forgetRestoredCaches(ctx.services);
-    grants.delete(token);
+    await forgetRestoredCaches(ctx.services);
+    grantsOf(ctx.sqlite).delete(token);
     // After the commit: the backup brought its own activity log.
     ctx.services.recordEvent("backup.restored", "backups", {
       userSourceId: grant.userSourceId,
@@ -318,6 +294,49 @@ export const restorePoint = defineOp({
     } catch (err) {
       if (err instanceof PitrUnavailableError) throw new OpError(501, err.message);
       console.error(`[${APP_NAME}] Restoring a restore point failed`, err);
+      throw new OpError(502, "Cloudflare couldn't set up the restore. Nothing was changed.");
+    }
+  },
+});
+
+/** A moment can't be closer to the 30-day edge than this: the request takes time to arrive. */
+const MOMENT_EDGE_MS = 5 * 60 * 1000;
+
+export const RestoreMomentInput = FreshAuthInput.extend({
+  /** The moment to go back to (ISO 8601 with a time zone, e.g. from `Date.toISOString()`). */
+  at: z.string().datetime({ offset: true }),
+});
+
+/**
+ * POST /api/backups/restore-moment `{ at, password, code? }`: restores this business's database
+ * to how it was at `at`, any time in the last 30 days (Cloudflare's `getBookmarkForTime`). Same
+ * checks as a restore point; the restore can be undone with "Undo the last restore". The route
+ * restarts the object (src/routes/api/backups/restore-moment.ts).
+ */
+export const restoreMoment = defineOp({
+  access: "session",
+  input: RestoreMomentInput,
+  run: async (ctx, input): Promise<{ ok: true; carry: RestoreCarry; moment: string }> => {
+    const { userSourceId } = await requireFreshAuth(ctx, input);
+    const at = new Date(input.at);
+    const now = Date.now();
+    if (at.getTime() > now) throw new OpError(400, "Pick a moment in the past.");
+    if (now - at.getTime() > PITR_WINDOW_MS - MOMENT_EDGE_MS)
+      throw new OpError(
+        410,
+        "That's more than 30 days ago, the longest Cloudflare keeps. Pick a later moment.",
+      );
+    try {
+      const target = await bookmarkForTime(ctx.sqlite, at);
+      const carry = await scheduleRestore(ctx.sqlite, target, {
+        appVersion: APP_VERSION,
+        by: userSourceId,
+        reason: "moment",
+      });
+      return { ok: true as const, carry, moment: target.createdAt };
+    } catch (err) {
+      if (err instanceof PitrUnavailableError) throw new OpError(501, err.message);
+      console.error(`[${APP_NAME}] Restoring to a moment failed`, err);
       throw new OpError(502, "Cloudflare couldn't set up the restore. Nothing was changed.");
     }
   },

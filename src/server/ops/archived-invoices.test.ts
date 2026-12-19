@@ -4,7 +4,6 @@
  * unarchived, but a payment can still be recorded on it.
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { eq } from "drizzle-orm";
 import { invoices } from "../../db/schema";
@@ -19,7 +18,6 @@ afterEach(() => {
 
 async function withArchivedInvoice() {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);
@@ -104,6 +102,41 @@ describe("archived invoices", () => {
     });
     expect(Number(inv.json.data.outstanding)).toBe(0);
     expect(inv.json.data.visibilityState).toBe(2);
+  });
+
+  it("lets a payment on it be edited from the Payments page (#360)", async () => {
+    const { call, archived } = await withArchivedInvoice();
+    const pay = await call("POST", "/api/resources/payments", "resources.create", {
+      resource: "payments",
+      body: { invoiceSourceId: archived, amount: 30, date: "2024-02-01" },
+    });
+    const paymentId = pay.json.data.sourceId as string;
+    // The page's invoice list leaves archived invoices out, so the edit reads the invoice itself.
+    const list = await call("GET", "/api/resources/invoices", "resources.list", {
+      resource: "invoices",
+    });
+    expect(list.json.data.map((i: { sourceId: string }) => i.sourceId)).not.toContain(archived);
+    const inv = await call("GET", `/api/resources/invoices/${archived}`, "resources.get", {
+      resource: "invoices",
+      sourceId: archived,
+    });
+    expect(inv.status).toBe(200);
+    expect(Number(inv.json.data.outstanding)).toBe(10);
+    const loaded = await call("GET", `/api/resources/payments/${paymentId}`, "resources.get", {
+      resource: "payments",
+      sourceId: paymentId,
+    });
+    const edit = await call("PUT", `/api/resources/payments/${paymentId}`, "resources.update", {
+      resource: "payments",
+      sourceId: paymentId,
+      body: { amount: "40.00", expectedVersion: loaded.json.version },
+    });
+    expect(edit.status, JSON.stringify(edit.json)).toBe(200);
+    const after = await call("GET", `/api/resources/invoices/${archived}`, "resources.get", {
+      resource: "invoices",
+      sourceId: archived,
+    });
+    expect(Number(after.json.data.outstanding)).toBe(0);
   });
 
   it("refuses Send, Mark as Sent and the share link until unarchived (#242)", async () => {

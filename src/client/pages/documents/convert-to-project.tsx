@@ -1,6 +1,7 @@
 // Estimates → More Actions → Convert to Project (FreshBooks: pick hourly or flat rate and create
 // the project, or assign the estimate to one of the client's projects). Server side:
 // convertEstimateToProject in src/server/ops/projects.ts.
+import { useEstimateWording } from "../../lib/estimate-wording";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -13,12 +14,12 @@ import type { EstimateRow, GenericRow, Raw } from "../../lib/api";
 type Mode = "new" | "existing";
 
 /** The title a new project gets: the estimate's description's first line, as the server does. */
-function suggestedTitle(est: EstimateRow): string {
+function suggestedTitle(est: EstimateRow, w: (text: string) => string): string {
   const raw = (est.rawJson ?? {}) as Raw;
   const first = String(est.description ?? raw.description ?? "")
     .split("\n")[0]
     ?.trim();
-  return first || `Estimate ${est.estimateNumber ?? est.sourceId}`;
+  return first || `${w("Estimate")} ${est.estimateNumber ?? est.sourceId}`;
 }
 
 export function ConvertToProjectModal({
@@ -28,6 +29,7 @@ export function ConvertToProjectModal({
   estimate: EstimateRow;
   onClose: () => void;
 }) {
+  const w = useEstimateWording();
   const toast = useToast();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -39,7 +41,7 @@ export function ConvertToProjectModal({
       Number((p as unknown as Raw).visibilityState ?? 0) === 0,
   );
   const [mode, setMode] = useState<Mode>("new");
-  const [title, setTitle] = useState(() => suggestedTitle(estimate));
+  const [title, setTitle] = useState(() => suggestedTitle(estimate, w));
   const [projectType, setProjectType] = useState("hourly");
   const [projectId, setProjectId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -59,7 +61,11 @@ export function ConvertToProjectModal({
       qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
       qc.invalidateQueries({ queryKey: ["resources", "projects"] });
       toast(
-        mode === "existing" ? "Estimate added to the project" : "Project created from the estimate",
+        w(
+          mode === "existing"
+            ? "Estimate added to the project"
+            : "Project created from the estimate",
+        ),
         "success",
       );
       onClose();
@@ -68,7 +74,7 @@ export function ConvertToProjectModal({
         navigate({ to: "/projects/$projectId", params: (p) => ({ ...p, projectId: id }) });
       }
     } catch (err) {
-      toast(`Couldn't convert the estimate: ${errorMessage(err)}`, "error");
+      toast(`${w("Couldn't convert the estimate")}: ${errorMessage(err)}`, "error");
     } finally {
       setBusy(false);
     }
@@ -90,8 +96,9 @@ export function ConvertToProjectModal({
       }
     >
       <p className="muted" style={{ marginTop: 0, fontSize: 13.5 }}>
-        The project is for this estimate's client, and the services on the estimate are added to it.
-        The estimate is listed on the project.
+        {w(
+          "The project is for this estimate's client, and the services on the estimate are added to it. The estimate is listed on the project.",
+        )}
       </p>
       {clientProjects.length ? (
         <Field label="Project">
@@ -129,7 +136,7 @@ export function ConvertToProjectModal({
                 { value: "hourly", label: "Hourly: bill the time you track" },
                 {
                   value: "flat_rate",
-                  label: "Flat Rate: bill the estimate's amount before tax",
+                  label: w("Flat Rate: bill the estimate's amount before tax"),
                 },
               ]}
               onChange={setProjectType}

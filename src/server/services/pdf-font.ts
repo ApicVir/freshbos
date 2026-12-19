@@ -1,14 +1,39 @@
 /**
- * The embedded font of the binary PDF: Noto Sans (SIL Open Font License 1.1, see pdf-fonts/OFL.txt),
- * for documents the 14 standard PDF fonts can't draw, such as Greek, Russian, Croatian or Romanian
- * ones. It covers Latin with Latin Extended, Greek, Cyrillic, punctuation and currency signs.
+ * The fonts the binary PDF embeds (every font is embedded, as PDF/UA-1 requires):
  *
- * The font ships in the Worker as base64 (pdf-fonts/noto-sans.ts, about 140 KB a weight) and is only
- * decoded the first time a document needs it. Each PDF embeds a subset: the glyphs it doesn't use are
- * emptied, so a one-page invoice carries a few KB of font rather than the whole file. Text is written as
- * glyph ids (Identity-H) with a ToUnicode map, so it can be searched, copied and extracted.
+ * - Freshbos PDF Sans, Serif and Mono (pdf-fonts/standard-fonts.ts): Liberation Sans, Serif and Mono
+ *   (SIL Open Font License 1.1, see pdf-fonts/OFL-Liberation.txt), cut down to WinAnsiEncoding and
+ *   renamed. They have the advance widths of Helvetica, Times and Courier, so documents are laid out
+ *   with those fonts' metrics. About 17 KB a font.
+ * - Noto Sans (SIL Open Font License 1.1, see pdf-fonts/OFL.txt), for documents with text WinAnsi
+ *   can't hold, such as Greek, Russian, Croatian or Romanian ones. It covers Latin with Latin
+ *   Extended, Greek, Cyrillic, punctuation and currency signs. About 140 KB a weight.
+ *
+ * - Noto Sans JP, SC and KR (SIL Open Font License 1.1, see public/pdf-fonts/OFL.txt), the CJK
+ *   fallback: Japanese kana and kanji, simplified Chinese hanzi and Korean Hangul. Too big for the
+ *   Worker bundle (about 2.2 MB gzipped against a 2.5 MB budget), they are static assets
+ *   (public/pdf-fonts, built by scripts/build-pdf-cjk-fonts.py) read through the ASSETS binding, only
+ *   when a document has CJK text (see loadCjkFonts). Their glyphs go into the same embedded subset
+ *   font as Noto Sans'. Regular weight only: bold CJK text is drawn in the regular weight.
+ * - Noto Emoji (SIL Open Font License 1.1), the emoji fallback: monochrome outlines of the
+ *   single-code-point emoji, scaled to Noto Sans' 1000 units per em. A static asset like the CJK
+ *   fonts (public/pdf-fonts/noto-emoji.ttf.gz, built by scripts/build-pdf-emoji-font.py, about
+ *   470 KB gzipped), read only when a document has emoji (see loadEmojiFont).
+ *
+ * The fonts ship in the Worker as base64 and are only decoded the first time a document needs them.
+ * Each PDF embeds a subset: just the glyphs it uses, so a one-page invoice carries a few KB of font
+ * rather than the whole file. Text is written as glyph ids (Identity-H) with a ToUnicode map, so it can
+ * be searched, copied and extracted.
  */
 import { NOTO_SANS_BOLD, NOTO_SANS_REGULAR } from "./pdf-fonts/noto-sans";
+import {
+  MONO_BOLD,
+  MONO_REGULAR,
+  SANS_BOLD,
+  SANS_REGULAR,
+  SERIF_BOLD,
+  SERIF_REGULAR,
+} from "./pdf-fonts/standard-fonts";
 
 export type TrueTypeFont = {
   name: string;
@@ -191,14 +216,34 @@ function checksum(data: Uint8Array): number {
  * a PDF reader uses for an embedded TrueType font.
  */
 export function subsetTrueType(font: TrueTypeFont, order: readonly number[]): Uint8Array {
+  return subsetGlyphs(
+    [font],
+    order.map((gid) => [0, gid] as const),
+  );
+}
+
+/**
+ * Like subsetTrueType, with glyphs from several fonts of the same units per em (Noto Sans and the CJK
+ * fallback fonts): `order[i]` is [font index, glyph id]. The first font gives the font-wide tables
+ * (head, hhea, hinting programs); glyphs of the others must be unhinted, as the CJK fonts are.
+ */
+export function subsetGlyphs(
+  fonts: readonly TrueTypeFont[],
+  order: ReadonlyArray<readonly [number, number]>,
+): Uint8Array {
+  const font = fonts[0];
   const b = font.bytes;
-  const glyfOff = font.tables.get("glyf")!.offset;
-  const glyphs = [...order];
-  const newId = new Map<number, number>(glyphs.map((g, i) => [g, i]));
+  const glyphs = order.map(([f, g]) => [f, g] as [number, number]);
+  const key = (f: number, g: number) => f * 0x10000 + g;
+  const newId = new Map<number, number>(glyphs.map(([f, g], i) => [key(f, g), i]));
   for (let i = 0; i < glyphs.length; i++) {
-    for (const at of componentOffsets(font, glyphs[i])) {
-      const component = u16(b, glyfOff + font.loca[glyphs[i]] + at);
-      if (!newId.has(component)) newId.set(component, glyphs.push(component) - 1);
+    const [f, g] = glyphs[i];
+    const src = fonts[f];
+    const glyfOff = src.tables.get("glyf")!.offset;
+    for (const at of componentOffsets(src, g)) {
+      const component = u16(src.bytes, glyfOff + src.loca[g] + at);
+      if (!newId.has(key(f, component)))
+        newId.set(key(f, component), glyphs.push([f, component]) - 1);
     }
   }
 
@@ -208,20 +253,23 @@ export function subsetTrueType(font: TrueTypeFont, order: readonly number[]): Ui
   const locaView = new DataView(loca.buffer);
   const hmtx = new Uint8Array(count * 4);
   const hmtxView = new DataView(hmtx.buffer);
-  const hmtxOff = font.tables.get("hmtx")!.offset;
-  const numberOfHMetrics = u16(b, font.tables.get("hhea")!.offset + 34);
   let size = 0;
-  glyphs.forEach((g, i) => {
+  glyphs.forEach(([f, g], i) => {
+    const src = fonts[f];
+    const sb = src.bytes;
+    const glyfOff = src.tables.get("glyf")!.offset;
+    const hmtxOff = src.tables.get("hmtx")!.offset;
+    const numberOfHMetrics = u16(sb, src.tables.get("hhea")!.offset + 34);
     locaView.setUint32(i * 4, size);
-    hmtxView.setUint16(i * 4, font.advances[g]);
+    hmtxView.setUint16(i * 4, src.advances[g]);
     const lsbAt =
       g < numberOfHMetrics
         ? hmtxOff + g * 4 + 2
         : hmtxOff + numberOfHMetrics * 4 + (g - numberOfHMetrics) * 2;
-    hmtxView.setInt16(i * 4 + 2, i16(b, lsbAt));
-    const data = b.slice(glyfOff + font.loca[g], glyfOff + font.loca[g + 1]);
-    for (const at of componentOffsets(font, g)) {
-      const component = newId.get(u16(data, at))!;
+    hmtxView.setInt16(i * 4 + 2, i16(sb, lsbAt));
+    const data = sb.slice(glyfOff + src.loca[g], glyfOff + src.loca[g + 1]);
+    for (const at of componentOffsets(src, g)) {
+      const component = newId.get(key(f, u16(data, at)))!;
       data[at] = component >> 8;
       data[at + 1] = component & 0xff;
     }
@@ -252,6 +300,25 @@ export function subsetTrueType(font: TrueTypeFont, order: readonly number[]): Ui
   hhea.set([count >> 8, count & 0xff], 34); // numberOfHMetrics
   const maxp = copy("maxp")!;
   maxp.set([count >> 8, count & 0xff], 4); // numGlyphs
+  // The other fonts' glyphs may have more points, contours or components: take the largest limits.
+  for (const other of fonts.slice(1)) {
+    const t = other.tables.get("maxp");
+    if (!t) continue;
+    for (let at = 6; at + 1 < Math.min(maxp.length, t.length); at += 2) {
+      const v = Math.max(u16(maxp, at), u16(other.bytes, t.offset + at));
+      maxp.set([v >> 8, v & 0xff], at);
+    }
+  }
+  if (fonts.length > 1) {
+    // The union of the fonts' bounding boxes.
+    const box = [0, 1, 2, 3].map((k) =>
+      fonts.reduce(
+        (acc, f) => (k < 2 ? Math.min(acc, f.bbox[k]) : Math.max(acc, f.bbox[k])),
+        k < 2 ? Infinity : -Infinity,
+      ),
+    );
+    [36, 38, 40, 42].forEach((at, k) => head.set([(box[k] >> 8) & 0xff, box[k] & 0xff], at));
+  }
   const built: Record<string, Uint8Array> = { glyf, head, hhea, hmtx, loca, maxp };
   const tables: Array<[string, Uint8Array]> = [];
   for (const tag of ["cvt ", "fpgm", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "prep"]) {
@@ -307,19 +374,226 @@ export function embeddedFont(isBold: boolean): TrueTypeFont {
   return (regular ??= parseTrueType(decodeBase64(NOTO_SANS_REGULAR), "NotoSans-Regular"));
 }
 
-/** True when the embedded font has a glyph for every character of `text`. */
+export type StandardFontFamily = "sans" | "serif" | "mono";
+const STANDARD_SOURCES: Record<StandardFontFamily, [[string, string], [string, string]]> = {
+  sans: [
+    [SANS_REGULAR, "FreshbosPDFSans"],
+    [SANS_BOLD, "FreshbosPDFSans-Bold"],
+  ],
+  serif: [
+    [SERIF_REGULAR, "FreshbosPDFSerif"],
+    [SERIF_BOLD, "FreshbosPDFSerif-Bold"],
+  ],
+  mono: [
+    [MONO_REGULAR, "FreshbosPDFMono"],
+    [MONO_BOLD, "FreshbosPDFMono-Bold"],
+  ],
+};
+const standardFonts = new Map<string, TrueTypeFont>();
+
+/**
+ * The embedded stand-in for Helvetica ("sans"), Times ("serif") or Courier ("mono"), regular or bold,
+ * decoded on first use. It has a glyph for every WinAnsiEncoding character.
+ */
+export function standardFont(family: StandardFontFamily, isBold: boolean): TrueTypeFont {
+  const [base64, name] = STANDARD_SOURCES[family][isBold ? 1 : 0];
+  let font = standardFonts.get(name);
+  if (!font) {
+    font = parseTrueType(decodeBase64(base64), name);
+    standardFonts.set(name, font);
+  }
+  return font;
+}
+
+/** True when the embedded font (with the CJK fallback fonts loaded for this document) has a glyph for every character of `text`. */
 export function embeddedFontCanDraw(text: string): boolean {
   const font = embeddedFont(false);
-  for (const ch of text) if (!font.cmap.has(ch.codePointAt(0) ?? 0)) return false;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (!font.cmap.has(cp) && !documentCjkFonts.some((f) => f.cmap.has(cp))) return false;
+  }
   return true;
 }
 
-/** Advance width of one character in 1/1000 em, or null when the font has no glyph for it. */
-export function embeddedGlyphWidth(ch: string, isBold: boolean): number | null {
-  const font = embeddedFont(isBold);
-  const gid = font.cmap.get(ch.codePointAt(0) ?? 0);
-  if (gid === undefined) return null;
-  return Math.round((font.advances[gid] * 1000) / font.unitsPerEm);
+/**
+ * CJK fallback (see the top of this file). The fonts are static assets read through the ASSETS
+ * binding (configurePdfFontAssets, from the Durable Object), decoded and parsed once per isolate.
+ */
+export type CjkFontKey = "jp" | "sc" | "kr";
+type FallbackFontKey = CjkFontKey | "emoji";
+/** In the order they are tried: Japanese (kana and the JIS kanji), simplified Chinese, Korean. */
+const CJK_KEYS: readonly CjkFontKey[] = ["jp", "sc", "kr"];
+export const CJK_FONT_PATHS: Record<CjkFontKey, string> = {
+  jp: "/pdf-fonts/noto-sans-jp.ttf.gz",
+  sc: "/pdf-fonts/noto-sans-sc.ttf.gz",
+  kr: "/pdf-fonts/noto-sans-kr.ttf.gz",
+};
+const CJK_NAMES: Record<CjkFontKey, string> = {
+  jp: "NotoSansJP-Regular",
+  sc: "NotoSansSC-Regular",
+  kr: "NotoSansKR-Regular",
+};
+/**
+ * Emoji fallback: Noto Emoji (monochrome outlines, SIL Open Font License 1.1), a static asset like
+ * the CJK fonts (built by scripts/build-pdf-emoji-font.py), read only when a document has emoji.
+ * Single code points only: the renderer draws a sequence's (ZWJ, skin tone) base emoji.
+ */
+export const EMOJI_FONT_PATH = "/pdf-fonts/noto-emoji.ttf.gz";
+const FALLBACK_PATHS: Record<FallbackFontKey, string> = {
+  ...CJK_FONT_PATHS,
+  emoji: EMOJI_FONT_PATH,
+};
+const FALLBACK_NAMES: Record<FallbackFontKey, string> = {
+  ...CJK_NAMES,
+  emoji: "NotoEmoji-Regular",
+};
+
+/** Reads a font file (its bytes, possibly gzipped), or null when it isn't there. */
+export type PdfFontSource = (path: string) => Promise<Uint8Array | null>;
+let fontSource: PdfFontSource | null = null;
+const cjkFonts = new Map<FallbackFontKey, TrueTypeFont>();
+/** When a font last failed to load, so a missing asset isn't fetched for every PDF. */
+const cjkFailedAt = new Map<FallbackFontKey, number>();
+const RETRY_FAILED_MS = 5 * 60 * 1000;
+/** The CJK fonts of the document being rendered, after Noto Sans. */
+let documentCjkFonts: TrueTypeFont[] = [];
+
+/** Where the CJK fonts come from: the Worker's static assets (env.ASSETS). */
+export function configurePdfFontAssets(
+  assets: { fetch(input: string): Promise<Response> } | undefined | null,
+): void {
+  setPdfFontSource(
+    assets
+      ? async (path) => {
+          // The host is ignored by the assets binding; localhost keeps Vite's dev server (which
+          // refuses unknown hosts) serving public/ under `pnpm run dev`.
+          const res = await assets.fetch(`http://localhost${path}`);
+          if (!res.ok) return null;
+          return new Uint8Array(await res.arrayBuffer());
+        }
+      : null,
+  );
+}
+
+/** Replaces the font source (tests read public/ from disk), forgetting the fonts read before. */
+export function setPdfFontSource(source: PdfFontSource | null): void {
+  fontSource = source;
+  cjkFonts.clear();
+  cjkFailedAt.clear();
+}
+
+/** True for a character only the CJK fallback fonts can draw (Han, kana, Hangul, CJK punctuation, fullwidth forms). */
+export function isCjkChar(ch: string): boolean {
+  const cp = ch.codePointAt(0) ?? 0;
+  return (
+    (cp >= 0x1100 && cp <= 0x11ff) ||
+    (cp >= 0x2e80 && cp <= 0x9fff) ||
+    (cp >= 0xa960 && cp <= 0xa97f) ||
+    (cp >= 0xac00 && cp <= 0xd7ff) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe30 && cp <= 0xfe4f) ||
+    (cp >= 0xff00 && cp <= 0xffef) ||
+    (cp >= 0x20000 && cp <= 0x3ffff)
+  );
+}
+
+function isHangul(cp: number): boolean {
+  return (
+    (cp >= 0x1100 && cp <= 0x11ff) ||
+    (cp >= 0x3130 && cp <= 0x318f) ||
+    (cp >= 0xa960 && cp <= 0xa97f) ||
+    (cp >= 0xac00 && cp <= 0xd7ff)
+  );
+}
+
+async function decompressIfGzipped(bytes: Uint8Array): Promise<Uint8Array> {
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+  const stream = new Blob([bytes as BlobPart])
+    .stream()
+    .pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function loadCjkFont(key: FallbackFontKey, now: number): Promise<TrueTypeFont | null> {
+  const cached = cjkFonts.get(key);
+  if (cached) return cached;
+  if (!fontSource) return null;
+  const failed = cjkFailedAt.get(key);
+  if (failed !== undefined && now - failed < RETRY_FAILED_MS) return null;
+  try {
+    const bytes = await fontSource(FALLBACK_PATHS[key]);
+    if (!bytes) throw new Error("not found");
+    const font = parseTrueType(await decompressIfGzipped(bytes), FALLBACK_NAMES[key]);
+    cjkFonts.set(key, font);
+    return font;
+  } catch (err) {
+    cjkFailedAt.set(key, now);
+    console.warn(
+      key === "emoji"
+        ? `[Freshbos] The PDF font ${EMOJI_FONT_PATH} couldn't be loaded, so emoji are left out`
+        : `[Freshbos] The PDF font ${CJK_FONT_PATHS[key]} couldn't be loaded, so CJK text prints as "?"`,
+      err instanceof Error ? err.message : err,
+    );
+    return null;
+  }
+}
+
+/**
+ * Loads the CJK fonts that draw `chars` (characters Noto Sans lacks), the Japanese font first, then
+ * the Chinese one for hanzi it lacks, and the Korean one for Hangul. Returns the fonts to use, in
+ * order (empty when none is needed or none could be loaded).
+ */
+export async function loadCjkFonts(
+  chars: Iterable<string>,
+  now = Date.now(),
+): Promise<TrueTypeFont[]> {
+  let missing = [...new Set(chars)].map((ch) => ch.codePointAt(0) ?? 0);
+  const out: TrueTypeFont[] = [];
+  for (const key of CJK_KEYS) {
+    const wanted = missing.filter((cp) => (key === "kr") === isHangul(cp));
+    if (wanted.length === 0) continue;
+    const font = await loadCjkFont(key, now);
+    if (!font) continue;
+    if (wanted.some((cp) => font.cmap.has(cp))) out.push(font);
+    missing = missing.filter((cp) => !font.cmap.has(cp));
+  }
+  return out;
+}
+
+/** The emoji fallback font when one of `chars` needs it and it can be loaded, else null. */
+export async function loadEmojiFont(
+  chars: Iterable<string>,
+  now = Date.now(),
+): Promise<TrueTypeFont | null> {
+  const wanted = [...new Set(chars)].map((ch) => ch.codePointAt(0) ?? 0);
+  if (wanted.length === 0) return null;
+  const font = await loadCjkFont("emoji", now);
+  return font && wanted.some((cp) => font.cmap.has(cp)) ? font : null;
+}
+
+/** Sets the CJK fonts of the document being rendered (empty for none). */
+export function setDocumentCjkFonts(fonts: TrueTypeFont[]): void {
+  documentCjkFonts = fonts;
+}
+
+/** The CJK fonts of the document being rendered. */
+export function documentFallbackFonts(): TrueTypeFont[] {
+  return documentCjkFonts;
+}
+
+/** Advance width of one character in 1/1000 em in `font` (Noto Sans by default), or null when it has no glyph for it. */
+export function embeddedGlyphWidth(
+  ch: string,
+  isBold: boolean,
+  font?: TrueTypeFont,
+): number | null {
+  const cp = ch.codePointAt(0) ?? 0;
+  const fonts = font ? [font] : [embeddedFont(isBold), ...documentCjkFonts];
+  for (const f of fonts) {
+    const gid = f.cmap.get(cp);
+    if (gid !== undefined) return Math.round((f.advances[gid] * 1000) / f.unitsPerEm);
+  }
+  return null;
 }
 
 /**
@@ -328,24 +602,32 @@ export function embeddedGlyphWidth(ch: string, isBold: boolean): number | null {
  * the same way, so the font file holds only those glyphs.
  */
 export class EmbeddedFontUse {
-  /** Glyph id in the full font, by CID (CID 0 is .notdef). */
-  private readonly order: number[] = [0];
+  /** [font index, glyph id in that font] by CID (CID 0 is the first font's .notdef). */
+  private readonly order: Array<[number, number]> = [[0, 0]];
   private readonly cids = new Map<number, number>();
   /** The text each CID stands for (for the ToUnicode map). */
   private readonly unicode: string[] = [""];
-  constructor(readonly font: TrueTypeFont) {}
+  /** The font, then fallback fonts (CJK) for characters it has no glyph for. */
+  private readonly fonts: TrueTypeFont[];
+  constructor(
+    readonly font: TrueTypeFont,
+    fallbacks: readonly TrueTypeFont[] = [],
+  ) {
+    this.fonts = [font, ...fallbacks.filter((f) => f.unitsPerEm === font.unitsPerEm)];
+  }
 
   /** `text` as a PDF hex string of CIDs. Characters without a glyph are left out. */
   encode(text: string): string {
     let hex = "";
     for (const ch of text) {
       const cp = ch === "\n" || ch === "\r" || ch === "\t" ? 0x20 : (ch.codePointAt(0) ?? 0);
-      const gid = this.font.cmap.get(cp);
-      if (gid === undefined) continue;
-      let cid = this.cids.get(gid);
+      const f = this.fonts.findIndex((font) => font.cmap.has(cp));
+      if (f < 0) continue;
+      const gid = this.fonts[f].cmap.get(cp)!;
+      let cid = this.cids.get(f * 0x10000 + gid);
       if (cid === undefined) {
-        cid = this.order.push(gid) - 1;
-        this.cids.set(gid, cid);
+        cid = this.order.push([f, gid]) - 1;
+        this.cids.set(f * 0x10000 + gid, cid);
         this.unicode.push(String.fromCodePoint(cp));
       }
       hex += cid.toString(16).padStart(4, "0");
@@ -360,16 +642,20 @@ export class EmbeddedFontUse {
   objects(firstId: number): { type0: string; rest: string[] } {
     const f = this.font;
     const scale = (v: number) => Math.round((v * 1000) / f.unitsPerEm);
-    const tag = subsetTag(this.order, f.name);
+    const used = this.fonts.slice(0, Math.max(...this.order.map(([i]) => i)) + 1);
+    const tag = subsetTag(
+      this.order.map(([i, g]) => i * 0x10000 + g),
+      f.name,
+    );
     const baseFont = `${tag}+${f.name}`;
-    const file = subsetTrueType(f, this.order);
+    const file = subsetGlyphs(used, this.order);
     let fileBin = "";
     for (let off = 0; off < file.length; off += 0x8000) {
       fileBin += String.fromCharCode(...file.subarray(off, off + 0x8000));
     }
     const widths = `1 [${this.order
       .slice(1)
-      .map((g) => scale(f.advances[g]))
+      .map(([i, g]) => scale(this.fonts[i].advances[g]))
       .join(" ")}]`;
     const hex = (n: number) => n.toString(16).padStart(4, "0").toUpperCase();
     // ToUnicode targets are UTF-16BE: a JS string's code units as they are.
@@ -403,12 +689,20 @@ export class EmbeddedFontUse {
       "end",
     ].join("\n");
     const [cid, descriptor, fontFile, toUnicode] = [0, 1, 2, 3].map((i) => firstId + i);
+    const bbox = [0, 1, 2, 3].map((k) =>
+      used.reduce(
+        (acc, font) => (k < 2 ? Math.min(acc, font.bbox[k]) : Math.max(acc, font.bbox[k])),
+        f.bbox[k],
+      ),
+    );
     const bold = /Bold/.test(f.name);
+    // FontDescriptor flags: FixedPitch (1), Serif (2), Nonsymbolic (32).
+    const flags = 32 | (/Mono/.test(f.name) ? 1 : 0) | (/Serif/.test(f.name) ? 2 : 0);
     return {
       type0: `<< /Type /Font /Subtype /Type0 /BaseFont /${baseFont} /Encoding /Identity-H /DescendantFonts [${cid} 0 R] /ToUnicode ${toUnicode} 0 R >>`,
       rest: [
         `<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${baseFont} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${descriptor} 0 R /CIDToGIDMap /Identity /DW ${scale(f.advances[0])} /W [${widths}] >>`,
-        `<< /Type /FontDescriptor /FontName /${baseFont} /Flags 32 /FontBBox [${f.bbox.map(scale).join(" ")}] /ItalicAngle ${f.italicAngle} /Ascent ${scale(f.ascent)} /Descent ${scale(f.descent)} /CapHeight ${scale(f.capHeight)} /StemV ${bold ? 140 : 80} /FontFile2 ${fontFile} 0 R >>`,
+        `<< /Type /FontDescriptor /FontName /${baseFont} /Flags ${flags} /FontBBox [${bbox.map(scale).join(" ")}] /ItalicAngle ${f.italicAngle} /Ascent ${scale(f.ascent)} /Descent ${scale(f.descent)} /CapHeight ${scale(f.capHeight)} /StemV ${bold ? 140 : 80} /FontFile2 ${fontFile} 0 R >>`,
         `<< /Length ${file.length} /Length1 ${file.length} >>\nstream\n${fileBin}\nendstream`,
         `<< /Length ${cmap.length} >>\nstream\n${cmap}\nendstream`,
       ],

@@ -6,12 +6,19 @@
  * a card or bank account on file (AutoPay), it's the default choice and is charged off-session, like
  * FreshBooks' Charge Card with a saved card.
  */
+import { currencyMinor, formatCurrencyMinor, moneyAmountProblem } from "../../shared/money";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard } from "lucide-react";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { useCanRequest } from "../lib/can";
 import { money } from "../lib/format";
+import {
+  cardAmountProblem,
+  stripeCardCharge,
+  stripeMinimumChargeMinor,
+  toStripeAmount,
+} from "../../shared/gateway-amounts";
 import { Field, Modal } from "./form-bits";
 import { MoneyInput } from "./inputs";
 import { useToast } from "./toast";
@@ -102,28 +109,91 @@ function loadStripeJs(): Promise<void> {
   return stripeScript;
 }
 
-const ZERO_DECIMAL = new Set([
-  "BIF",
-  "CLP",
-  "DJF",
-  "GNF",
-  "JPY",
-  "KMF",
-  "KRW",
-  "MGA",
-  "PYG",
-  "RWF",
-  "UGX",
-  "VND",
-  "VUV",
-  "XAF",
-  "XOF",
-  "XPF",
-]);
-const toMinor = (value: number, currency: string) =>
-  ZERO_DECIMAL.has(currency) ? Math.round(value) : Math.round(value * 100);
-
 /** "Charge card" for the invoice's More Actions: shown to owners and admins. */
+/** Shown when the card's PaymentIntent was canceled because the invoice was paid another way. */
+export const PAID_ANOTHER_WAY =
+  "This invoice was just paid another way (the client paid it online, or AutoPay charged it), so nothing was charged.";
+
+/** Shown when it was canceled because another payment was started, and the invoice still owes. */
+export const ANOTHER_PAYMENT_STARTED =
+  "This charge was canceled because another payment for this invoice was started (the client opened their payment page, or another Charge Card form). Nothing was charged and the invoice is still unpaid. Click Charge to try again.";
+
+/**
+ * Why a typed card wasn't charged, from the PaymentIntent's status and the invoice's balance that
+ * Freshbos read back: canceled means something else took over the invoice (#558, #632), which Stripe
+ * reports as a raw "unexpected state" error. Paid only when nothing is left to pay (#659): the
+ * client may have opened Checkout without paying.
+ */
+export function typedChargeFailure(
+  intentStatus: string | null,
+  stripeMessage: string,
+  outstanding?: string | null,
+): string {
+  if (intentStatus !== "canceled") return stripeMessage;
+  const due = Number(outstanding);
+  return outstanding != null && Number.isFinite(due) && due <= 0
+    ? PAID_ANOTHER_WAY
+    : ANOTHER_PAYMENT_STARTED;
+}
+
+/**
+ * What's wrong with an amount typed into Charge Card, or null: nothing or less than zero, decimals
+ * the currency doesn't have, more than is due, or below Stripe's smallest charge (#764, #766).
+ * Blank charges the whole balance.
+ */
+export function chargeAmountError(
+  amount: string,
+  outstanding: string,
+  currency: string,
+): string | null {
+  const typed = amount.trim();
+  if (!typed) return null;
+  const problem = moneyAmountProblem(typed, currency);
+  if (problem) return `${problem}.`;
+  const minor = currencyMinor(typed, currency);
+  if (!(minor > 0)) return "Enter an amount greater than zero.";
+  const dueMinor = currencyMinor(outstanding, currency);
+  if (minor > dueMinor) return `Enter an amount up to ${money(Number(outstanding), currency)}.`;
+  const minimum = stripeMinimumChargeMinor(currency);
+  if (minor < minimum)
+    return `Stripe can't charge less than ${money(Number(formatCurrencyMinor(minimum, currency)), currency)}. Record the payment instead.`;
+  return null;
+}
+
+/** What Check with Stripe found for a pending saved-method charge (#659). */
+export function pendingCheckMessage(outcome: string): string {
+  switch (outcome) {
+    case "recorded":
+      return "It went through: the payment is recorded.";
+    case "processing":
+      return "Stripe is still processing it (a bank debit clears in a few business days).";
+    case "cleared":
+      return "Nothing was charged. The invoice can be paid or charged again.";
+    case "waiting":
+      return "Stripe doesn't show it yet. Try again in a few minutes.";
+    default:
+      return "Nothing is pending for this invoice.";
+  }
+}
+
+/** Shown when it isn't known whether a typed card was charged (Freshbos couldn't read it back). */
+export const TYPED_CHARGE_UNKNOWN =
+  "It's not known yet whether the card was charged. Check the invoice's payments before charging again; charging again with this form won't charge the card twice.";
+
+/**
+ * What became of a typed card after Stripe.js reported an error, from the PaymentIntent's status
+ * Freshbos read back: it may have gone through all the same (#659), and then the modal closes as
+ * charged instead of showing the error.
+ */
+export function typedChargeOutcome(
+  intentStatus: string | null,
+): "charged" | "processing" | "not_charged" | "unknown" {
+  if (intentStatus === "succeeded") return "charged";
+  if (intentStatus === "processing" || intentStatus === "requires_capture") return "processing";
+  if (!intentStatus) return "unknown";
+  return "not_charged";
+}
+
 /**
  * What a charge changes, refetched before the modal closes: the open invoice itself (its Amount
  * Due, Amount Paid and status banner, so it doesn't look like the charge failed and get charged
@@ -201,12 +271,20 @@ export function ChargeCardModal({
   const q = useQuery({
     queryKey: ["charge-card", invoiceSourceId],
     queryFn: () => apiGet<{ data: ChargeInfo }>(path),
+    // Each opening starts from the invoice's current state (saved card, a failure that cleared),
+    // not what the modal showed last time.
+    refetchOnMount: "always",
   });
   const info = q.data?.data;
   const [amount, setAmount] = useState("");
+  // Why the amount field refuses what was typed or pasted: Charge stays off until it's fixed (#701).
+  const [amountRefused, setAmountRefused] = useState<string | null>(null);
   const [saveCard, setSaveCard] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Set the moment Charge is clicked: a second click in the same tick, before React re-renders the
+  // disabled button, would otherwise send another charge request.
+  const charging = useRef(false);
   const [ready, setReady] = useState(false);
   const [picked, setPicked] = useState<"saved" | "new" | null>(null);
   const [needsClient, setNeedsClient] = useState<string | null>(null);
@@ -223,6 +301,28 @@ export function ChargeCardModal({
   const canEnterCard = info?.canEnterCard ?? Boolean(info?.publishableKey);
   const enteringCard = choice === "new" && canEnterCard;
   const value = amount.trim() ? Number(amount) : Number(info?.outstanding ?? 0);
+  // What Stripe charges: the amount rounded up to a step it charges exactly (KWD 24.696 → 24.700,
+  // #523), as the server does. The extra fils are recorded as Card Rounding income.
+  const charged =
+    value > 0
+      ? Number(
+          formatCurrencyMinor(
+            stripeCardCharge(currencyMinor(value, currency), 0, currency).chargeMinor,
+            currency,
+          ),
+        )
+      : 0;
+  // What's wrong with the amount typed, shown as it's typed and keeping Charge off (#766, #764).
+  const amountError = info ? chargeAmountError(amount, info.outstanding, currency) : null;
+  /** An amount Stripe can't charge exactly (a partial KWD 10.005, a ¥8,765.50 balance), or null. */
+  const stepProblem = () => {
+    if (!info) return null;
+    const outstandingMinor = currencyMinor(info.outstanding, currency);
+    const amountMinor = amount.trim() ? currencyMinor(amount.trim(), currency) : outstandingMinor;
+    return (
+      cardAmountProblem(amountMinor, outstandingMinor, currency, "stripe", "staff")?.message ?? null
+    );
+  };
 
   useEffect(() => {
     if (!enteringCard || !info?.available || !info.publishableKey || !mountRef.current) return;
@@ -234,7 +334,17 @@ export function ChargeCardModal({
         const stripe = window.Stripe(info.publishableKey!);
         const elements = stripe.elements({
           mode: "payment",
-          amount: toMinor(Number(info.outstanding), info.currencyCode),
+          amount: toStripeAmount(
+            formatCurrencyMinor(
+              stripeCardCharge(
+                currencyMinor(info.outstanding, info.currencyCode),
+                0,
+                info.currencyCode,
+              ).chargeMinor,
+              info.currencyCode,
+            ),
+            info.currencyCode,
+          ),
           currency: info.currencyCode.toLowerCase(),
           paymentMethodTypes: ["card"],
         });
@@ -264,12 +374,12 @@ export function ChargeCardModal({
 
   // Stripe's field must know the amount and whether the card is saved before it confirms.
   useEffect(() => {
-    if (!ready || !stripeRef.current || !(value > 0)) return;
+    if (!ready || !stripeRef.current || !(charged > 0)) return;
     stripeRef.current.elements.update({
-      amount: toMinor(value, currency),
+      amount: toStripeAmount(charged, currency),
       setupFutureUsage: saveCard ? "off_session" : null,
     });
-  }, [ready, value, currency, saveCard]);
+  }, [ready, charged, currency, saveCard]);
 
   const refresh = () =>
     Promise.all(
@@ -283,12 +393,23 @@ export function ChargeCardModal({
       setError(`Enter an amount up to ${money(outstanding, currency)}.`);
       return;
     }
+    // Whole units in JPY or UGX, as the server checks (src/shared/money.ts moneyAmountProblem).
+    const problem = amount.trim() ? moneyAmountProblem(amount.trim(), currency) : null;
+    if (problem) {
+      setError(`${problem}.`);
+      return;
+    }
+    const step = stepProblem();
+    if (step) {
+      setError(step);
+      return;
+    }
     setError(null);
     setNeedsClient(null);
     setBusy(true);
     try {
       const res = await apiSend<SavedChargeResponse>(path, "POST", {
-        amount: value.toFixed(2),
+        amount: amount.trim() || null,
         useSavedMethod: true,
         requestId,
       });
@@ -297,8 +418,8 @@ export function ChargeCardModal({
         await refresh();
         toast(
           r.status === "succeeded"
-            ? `Charged ${money(value, currency)} to ${r.card}`
-            : `${money(value, currency)} from ${r.card} is processing. Bank debits take a few business days to clear.`,
+            ? `Charged ${money(r.amount, currency)} to ${r.card}`
+            : `${money(r.amount, currency)} from ${r.card} is processing. Bank debits take a few business days to clear.`,
           "success",
         );
         onClose();
@@ -319,12 +440,63 @@ export function ChargeCardModal({
   };
 
   const charge = async () => {
-    if (choice === "saved") return chargeSaved();
+    if (charging.current) return;
+    charging.current = true;
+    try {
+      await (choice === "saved" ? chargeSaved() : chargeNewCard());
+    } finally {
+      charging.current = false;
+    }
+  };
+
+  /** Switching between the saved method and a new card starts over: an old decline no longer applies. */
+  const pick = (next: "saved" | "new") => {
+    setPicked(next);
+    setError(null);
+    setNeedsClient(null);
+  };
+
+  /**
+   * A charge left pending because Stripe's answer was lost (#659): Freshbos asks Stripe now. It is
+   * recorded if it went through, keeps waiting while a bank debit clears, or is cleared.
+   */
+  const [checking, setChecking] = useState(false);
+  const checkWithStripe = async () => {
+    setChecking(true);
+    try {
+      const res = await apiSend<{ outcome: string }>(`${path}/pending`, "POST");
+      await Promise.all([
+        q.refetch(),
+        ...queriesChangedByCharge(invoiceSourceId).map((queryKey) =>
+          qc.invalidateQueries({ queryKey }),
+        ),
+      ]);
+      toast(pendingCheckMessage(res.outcome), "success");
+    } catch (err) {
+      setError(errorMessage(err, "Stripe couldn't be reached. Try again."));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const chargeNewCard = async () => {
+    let keepRequest = false;
     const s = stripeRef.current;
     if (!s || !info) return;
     const outstanding = Number(info.outstanding);
     if (!(value > 0) || value > outstanding + 1e-9) {
       setError(`Enter an amount up to ${money(outstanding, currency)}.`);
+      return;
+    }
+    // Whole units in JPY or UGX, as the server checks (src/shared/money.ts moneyAmountProblem).
+    const problem = amount.trim() ? moneyAmountProblem(amount.trim(), currency) : null;
+    if (problem) {
+      setError(`${problem}.`);
+      return;
+    }
+    const step = stepProblem();
+    if (step) {
+      setError(step);
       return;
     }
     setError(null);
@@ -335,20 +507,59 @@ export function ChargeCardModal({
       const res = await apiSend<{ data: { clientSecret: string; paymentIntentId: string } }>(
         path,
         "POST",
-        { amount: value.toFixed(2), saveCard, requestId },
+        { amount: amount.trim() || null, saveCard, requestId },
       );
-      const result = await s.stripe.confirmPayment({
-        elements: s.elements,
-        clientSecret: res.data.clientSecret,
-        redirect: "if_required",
-        confirmParams: { return_url: window.location.href },
-      });
-      if (result.error) throw new Error(result.error.message || "The card wasn't charged.");
-      const status = result.paymentIntent?.status ?? "";
+      // Stripe.js can report an error (or throw) for a charge that went through: the PaymentIntent is
+      // read back from Freshbos before any error is shown, so it's never charged again (#659).
+      let result: Awaited<ReturnType<typeof s.stripe.confirmPayment>>;
+      try {
+        result = await s.stripe.confirmPayment({
+          elements: s.elements,
+          clientSecret: res.data.clientSecret,
+          redirect: "if_required",
+          confirmParams: { return_url: window.location.href },
+        });
+      } catch (err) {
+        result = { error: { message: errorMessage(err, "The card wasn't charged.") } };
+      }
+      let status = result.paymentIntent?.status ?? "";
+      let recorded = false;
+      if (result.error) {
+        const read = await apiSend<{ status?: string; outstanding?: string }>(
+          `${path}/confirm`,
+          "POST",
+          { paymentIntentId: res.data.paymentIntentId },
+        ).catch(() => null);
+        const outcome = typedChargeOutcome(read?.status ?? null);
+        if (outcome === "unknown") {
+          // Not known whether it went through: the same request goes on, so a second click gets
+          // this charge back, never a new one.
+          keepRequest = true;
+          throw new Error(TYPED_CHARGE_UNKNOWN);
+        }
+        if (outcome === "not_charged") {
+          const why = typedChargeFailure(
+            read?.status ?? null,
+            result.error.message || "The card wasn't charged.",
+            read?.outstanding ?? null,
+          );
+          if (why !== result.error.message)
+            await Promise.all(
+              queriesChangedByCharge(invoiceSourceId).map((queryKey) =>
+                qc.invalidateQueries({ queryKey }),
+              ),
+            );
+          throw new Error(why);
+        }
+        // It went through: closed as charged, whatever Stripe.js said.
+        status = read!.status!;
+        recorded = true;
+      }
       if (status === "succeeded" || status === "processing") {
-        await apiSend(`${path}/confirm`, "POST", {
-          paymentIntentId: result.paymentIntent!.id,
-        }).catch(() => undefined); // the webhook records it anyway
+        if (!recorded)
+          await apiSend(`${path}/confirm`, "POST", {
+            paymentIntentId: result.paymentIntent?.id ?? res.data.paymentIntentId,
+          }).catch(() => undefined); // the webhook records it anyway
         await Promise.all(
           queriesChangedByCharge(invoiceSourceId).map((queryKey) =>
             qc.invalidateQueries({ queryKey }),
@@ -356,8 +567,8 @@ export function ChargeCardModal({
         );
         toast(
           status === "succeeded"
-            ? `Charged ${money(value, currency)}`
-            : `Charge of ${money(value, currency)} is processing`,
+            ? `Charged ${money(charged, currency)}`
+            : `Charge of ${money(charged, currency)} is processing`,
           "success",
         );
         onClose();
@@ -366,6 +577,10 @@ export function ChargeCardModal({
       throw new Error(`The charge is ${status.replaceAll("_", " ")}.`);
     } catch (err) {
       setError(errorMessage(err, "The card wasn't charged"));
+      // The next click is a new charge: Stripe would hand a canceled PaymentIntent back for this
+      // request's idempotency key (#659). The server cancels this one when it makes the next. Not
+      // when it's unknown whether this one went through: the same request gets it back instead.
+      if (!keepRequest) setRequestId(newRequestId());
     } finally {
       setBusy(false);
     }
@@ -386,12 +601,15 @@ export function ChargeCardModal({
             onClick={charge}
             disabled={
               busy ||
+              Boolean(amountRefused) ||
+              Boolean(amountError) ||
               !info?.available ||
               (choice === "saved" ? !saved || saved.expired || !!info.pendingCharge : !ready)
             }
           >
             <CreditCard size={14} aria-hidden />{" "}
-            {busy ? "Charging…" : `Charge ${money(value > 0 ? value : 0, currency)}`}
+            {/* A refused amount isn't rounded into the label (5.555 isn't "Charge $5.56"). */}
+            {busy ? "Charging…" : amountError ? "Charge" : `Charge ${money(charged, currency)}`}
           </button>
         </>
       }
@@ -409,7 +627,15 @@ export function ChargeCardModal({
           {info.pendingCharge ? (
             <div role="status" className="muted" style={{ marginTop: 0, marginBottom: 10 }}>
               {info.pendingCharge.card} is being charged for this invoice. Wait for it to clear
-              before charging again.
+              before charging again.{" "}
+              <button
+                type="button"
+                className="btn sm"
+                disabled={checking}
+                onClick={() => void checkWithStripe()}
+              >
+                {checking ? "Checking…" : "Check with Stripe"}
+              </button>
             </div>
           ) : null}
           {info.lastFailure ? (
@@ -420,7 +646,19 @@ export function ChargeCardModal({
             </div>
           ) : null}
           <Field label={`Amount (${money(Number(info.outstanding), currency)} due)`}>
-            <MoneyInput value={amount} onChange={setAmount} placeholder={info.outstanding} />
+            <MoneyInput
+              value={amount}
+              onChange={setAmount}
+              currency={currency}
+              placeholder={info.outstanding}
+              keepRefusedPaste
+              onRefusedChange={setAmountRefused}
+            />
+            {amount.trim() && amountError ? (
+              <div role="status" style={{ color: "#b42318", marginTop: 6 }}>
+                {amountError}
+              </div>
+            ) : null}
           </Field>
           {saved ? (
             <div
@@ -434,7 +672,7 @@ export function ChargeCardModal({
                   name="charge-method"
                   checked={choice === "saved"}
                   disabled={saved.expired}
-                  onChange={() => setPicked("saved")}
+                  onChange={() => pick("saved")}
                 />
                 <span>
                   Charge the {saved.kind === "bank" ? "bank account" : "card"} on file:{" "}
@@ -447,7 +685,7 @@ export function ChargeCardModal({
                   name="charge-method"
                   checked={choice === "new"}
                   disabled={!canEnterCard}
-                  onChange={() => setPicked("new")}
+                  onChange={() => pick("new")}
                 />
                 <span>
                   Use a different card

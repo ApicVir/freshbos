@@ -25,6 +25,8 @@ function fakeStripe(
   opts: {
     /** How an off-session charge of a saved method answers. */
     offSession?: "succeeded" | "processing" | "sca" | "decline";
+    /** A Checkout Session the client opened for the invoice (read and expired). */
+    session?: { status: string; payment_status?: string };
   } = {},
 ) {
   const calls: Call[] = [];
@@ -85,6 +87,24 @@ function fakeStripe(
         }
         return Response.json({ ...intents.get(id), client_secret: `${id}_secret_x` });
       }
+      if (method === "GET" && u.pathname.startsWith("/v1/checkout/sessions/")) {
+        const sess = opts.session ?? { status: "expired" };
+        return Response.json({
+          id: u.pathname.split("/").pop(),
+          status: sess.status,
+          url: "https://checkout.stripe.com/c/x",
+          amount_total: 10000,
+          currency: "usd",
+          payment_status: sess.payment_status ?? "unpaid",
+          payment_intent: null,
+        });
+      }
+      if (method === "POST" && /^\/v1\/checkout\/sessions\/[^/]+\/expire$/.test(u.pathname)) {
+        if (opts.session) opts.session.status = "expired";
+        return Response.json({ id: u.pathname.split("/")[4], status: "expired" });
+      }
+      const detach = /^\/v1\/payment_methods\/([^/]+)\/detach$/.exec(u.pathname);
+      if (method === "POST" && detach) return Response.json({ id: detach[1], customer: null });
       const get = /^\/v1\/payment_intents\/([^/]+)$/.exec(u.pathname);
       if (method === "GET" && get) {
         const pi = intents.get(get[1]);
@@ -289,6 +309,50 @@ describe("Charge card (virtual terminal)", () => {
       methodType: "card",
       last4: "4444",
     });
+  });
+
+  it("replaces the client's saved card and detaches the old one in Stripe, like the client's own update", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    storeSavedCard(s.t.db, s.client.sourceId, {
+      customerId: "cus_saved",
+      paymentMethodId: "pm_old",
+      methodType: "card",
+      brand: "visa",
+      last4: "0341",
+      expMonth: 12,
+      expYear: 2099,
+    });
+    const started = await s.t.request("POST", s.path, {
+      saveCard: true,
+      requestId: "req-replace",
+    });
+    expect(started.status, JSON.stringify(started.json)).toBe(200);
+    stripe.confirmInBrowser(started.json.data.paymentIntentId);
+    const confirmed = await s.t.request("POST", `${s.path}/confirm`, {
+      paymentIntentId: started.json.data.paymentIntentId,
+    });
+    expect(confirmed.json).toMatchObject({ recorded: true });
+    expect(getSavedCard(s.t.db, s.client.sourceId)).toMatchObject({
+      paymentMethodId: "pm_vt",
+      last4: "4444",
+    });
+    // The old card no longer sits on the Stripe customer.
+    expect(stripe.posts("/v1/payment_methods/pm_old/detach")).toHaveLength(1);
+    const saved = s.t.db
+      .select()
+      .from(schema.appEvents)
+      .all()
+      .filter((e) => e.type === "clients.card_saved");
+    expect(saved.at(-1)?.payloadJson).toMatchObject({ replaced: "Visa ending 0341" });
+
+    // The webhook for the same payment detaches nothing more.
+    await s.webhook({
+      id: "evt_vt_replace",
+      type: "payment_intent.succeeded",
+      data: { object: { ...stripe.intents.get(started.json.data.paymentIntentId) } },
+    });
+    expect(stripe.calls.filter((c) => c.path.endsWith("/detach"))).toHaveLength(1);
   });
 
   it("refuses more than is due, and needs the publishable key", async () => {
@@ -625,5 +689,315 @@ describe("Charge card with the client's saved method", () => {
       requestId: "req-toomuch2",
     });
     expect(tooMuch.status).toBe(400);
+  });
+});
+
+// #523, #535, #543 for Charge Card: Stripe charges KWD in steps of 0.010 and JPY in whole yen, so
+// the PaymentIntent must be for an amount Stripe charges exactly, the payment recorded must match
+// what the webhook says was charged (the few fils above the balance as Card Rounding income), and an
+// amount that can't be charged exactly is refused before Stripe is asked.
+describe("Charge card and the client's own payment page (#344, #342)", () => {
+  const visa = {
+    customerId: "cus_saved",
+    paymentMethodId: "pm_saved",
+    methodType: "card" as const,
+    brand: "visa",
+    last4: "4242",
+    expMonth: 12,
+    expYear: 2099,
+  };
+  const rememberCheckout = (s: Awaited<ReturnType<typeof setup>>, id: string) => {
+    const row = s.t.db
+      .select()
+      .from(schema.invoices)
+      .all()
+      .find((i) => i.sourceId === s.inv)!;
+    const raw = (row.rawJson ?? {}) as Record<string, unknown>;
+    s.t.sqlite
+      .prepare("UPDATE invoices SET raw_json = ? WHERE source_id = ?")
+      .run(JSON.stringify({ ...raw, stripe_checkout: { id } }), s.inv);
+  };
+
+  it("closes a Checkout the client has open before charging the saved card", async () => {
+    const s = await setup();
+    storeSavedCard(s.t.db, s.client.sourceId, visa);
+    rememberCheckout(s, "cs_open");
+    const stripe = fakeStripe({ session: { status: "open" } });
+    const res = await s.t.request("POST", s.path, {
+      useSavedMethod: true,
+      requestId: "req-open001",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(stripe.posts("/v1/checkout/sessions/cs_open/expire")).toHaveLength(1);
+    const expireAt = stripe.calls.findIndex((c) => c.path.endsWith("/expire"));
+    const chargeAt = stripe.calls.findIndex((c) => c.path === "/v1/payment_intents");
+    expect(expireAt).toBeLessThan(chargeAt);
+    expect(s.payments()).toHaveLength(1);
+  });
+
+  it("closes it before a typed card's PaymentIntent too", async () => {
+    const s = await setup();
+    rememberCheckout(s, "cs_open2");
+    const stripe = fakeStripe({ session: { status: "open" } });
+    const res = await s.t.request("POST", s.path, { requestId: "req-open002" });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(stripe.posts("/v1/checkout/sessions/cs_open2/expire")).toHaveLength(1);
+  });
+
+  it("refuses the charge when the client already paid in Checkout", async () => {
+    const s = await setup();
+    storeSavedCard(s.t.db, s.client.sourceId, visa);
+    rememberCheckout(s, "cs_paid");
+    const stripe = fakeStripe({ session: { status: "complete", payment_status: "paid" } });
+    const res = await s.t.request("POST", s.path, {
+      useSavedMethod: true,
+      requestId: "req-paid001",
+    });
+    expect(res.status).toBe(409);
+    expect(stripe.posts("/v1/payment_intents")).toHaveLength(0);
+  });
+
+  it("charges an archived invoice (still owed), never a deleted one", async () => {
+    const s = await setup();
+    storeSavedCard(s.t.db, s.client.sourceId, visa);
+    fakeStripe();
+    s.t.sqlite.prepare("UPDATE invoices SET visibility_state = 2 WHERE source_id = ?").run(s.inv);
+    expect((await s.t.request("GET", s.path)).json.data).toMatchObject({ available: true });
+    const res = await s.t.request("POST", s.path, {
+      useSavedMethod: true,
+      requestId: "req-arch001",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(s.payments()).toHaveLength(1);
+
+    const d = await setup();
+    fakeStripe();
+    d.t.sqlite.prepare("UPDATE invoices SET visibility_state = 1 WHERE source_id = ?").run(d.inv);
+    expect((await d.t.request("GET", d.path)).status).toBe(404);
+  });
+});
+
+describe("Charge Card in currencies Stripe charges in steps", () => {
+  const visa = {
+    customerId: "cus_saved",
+    paymentMethodId: "pm_saved",
+    methodType: "card" as const,
+    brand: "visa",
+    last4: "4242",
+    expMonth: 12,
+    expYear: 2099,
+  };
+
+  async function stepSetup(currencyCode: string, amount: string) {
+    const s = await setup();
+    const sourceId = `inv-${currencyCode.toLowerCase()}`;
+    s.t.db
+      .insert(schema.invoices)
+      .values({
+        sourceId,
+        invoiceNumber: `${currencyCode}-1`,
+        clientSourceId: s.client.sourceId,
+        organization: "Globex",
+        status: "sent",
+        currencyCode,
+        createDate: "2027-01-01",
+        amount,
+        outstanding: amount,
+        paidAmount: "0",
+        rawJson: {},
+      })
+      .run();
+    const invoice = () =>
+      s.t.db
+        .select()
+        .from(schema.invoices)
+        .all()
+        .find((i) => i.sourceId === sourceId)!;
+    const paymentsOf = () =>
+      s.t.db
+        .select()
+        .from(schema.payments)
+        .all()
+        .filter((p) => p.invoiceSourceId === sourceId && p.visibilityState !== 1)
+        .map((p) => p.amount);
+    const income = () =>
+      s.t.db
+        .select()
+        .from(schema.otherIncomes)
+        .all()
+        .map((o) => [o.categoryName, o.amount]);
+    const credits = () => s.t.db.select().from(schema.creditNotes).all();
+    return {
+      ...s,
+      sourceId,
+      path: `/api/invoices/${sourceId}/charge`,
+      invoice,
+      paymentsOf,
+      income,
+      credits,
+    };
+  }
+
+  /** Stripe's signed `payment_intent.succeeded`: received what the PaymentIntent was for. */
+  const succeeded = (
+    s: Awaited<ReturnType<typeof stepSetup>>,
+    stripe: ReturnType<typeof fakeStripe>,
+    id: string,
+  ) => {
+    const pi = stripe.intents.get(id)!;
+    return s.webhook({
+      id: `evt_${id}`,
+      type: "payment_intent.succeeded",
+      data: { object: { ...pi, status: "succeeded", amount_received: pi.amount } },
+    });
+  };
+
+  it("charges a full KWD 24.696 balance 24.700 and records 24.696 plus 0.004 Card Rounding", async () => {
+    const s = await stepSetup("KWD", "24.696");
+    const stripe = fakeStripe();
+    const info = (await s.t.request("GET", s.path)).json.data;
+    expect(info).toMatchObject({ outstanding: "24.696", currencyCode: "KWD" });
+
+    const started = await s.t.request("POST", s.path, { requestId: "req-kwdfull1" });
+    expect(started.status, JSON.stringify(started.json)).toBe(200);
+    // What Stripe is asked for, and what the modal says it charged, is the rounded-up amount.
+    expect(started.json.data.amount).toBe("24.700");
+    const [create] = stripe.posts("/v1/payment_intents");
+    expect(create.params.get("amount")).toBe("24700");
+    expect(create.params.get("currency")).toBe("kwd");
+
+    stripe.confirmInBrowser("pi_vt1");
+    const hook = await succeeded(s, stripe, "pi_vt1");
+    expect(hook.status, JSON.stringify(hook.json)).toBe(200);
+    expect(s.paymentsOf()).toEqual(["24.696"]);
+    expect(s.income()).toEqual([["Card Rounding", "0.004"]]);
+    expect(s.credits()).toHaveLength(0);
+    expect(s.invoice()).toMatchObject({ outstanding: "0.000", status: "paid" });
+
+    // The browser's confirm call afterwards records nothing new.
+    const confirmed = await s.t.request("POST", `${s.path}/confirm`, { paymentIntentId: "pi_vt1" });
+    expect(confirmed.json).toMatchObject({ recorded: false });
+    expect(s.paymentsOf()).toHaveLength(1);
+    expect(s.income()).toHaveLength(1);
+  });
+
+  it("charges a saved card 24.700 for a KWD 24.696 balance and records it the same way", async () => {
+    const s = await stepSetup("KWD", "24.696");
+    storeSavedCard(s.t.db, s.client.sourceId, visa);
+    const stripe = fakeStripe();
+    const res = await s.t.request("POST", s.path, {
+      useSavedMethod: true,
+      requestId: "req-kwdsave1",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.data).toMatchObject({ status: "succeeded", recorded: true, amount: "24.700" });
+    expect(stripe.posts("/v1/payment_intents")[0].params.get("amount")).toBe("24700");
+    expect(s.paymentsOf()).toEqual(["24.696"]);
+    expect(s.income()).toEqual([["Card Rounding", "0.004"]]);
+    expect(s.credits()).toHaveLength(0);
+
+    // Stripe's webhook for the same charge records nothing new.
+    const hook = await succeeded(s, stripe, "pi_vt1");
+    expect(hook.status).toBe(200);
+    expect(s.paymentsOf()).toHaveLength(1);
+    expect(s.income()).toHaveLength(1);
+  });
+
+  it("refuses a partial KWD amount between steps, and charges one in steps exactly", async () => {
+    const s = await stepSetup("KWD", "24.696");
+    storeSavedCard(s.t.db, s.client.sourceId, visa);
+    const stripe = fakeStripe();
+    for (const useSavedMethod of [false, true]) {
+      const res = await s.t.request("POST", s.path, {
+        amount: "10.005",
+        useSavedMethod,
+        requestId: `req-kwdpart${useSavedMethod ? 1 : 0}`,
+      });
+      expect(res.status, JSON.stringify(res.json)).toBe(400);
+      expect(res.json.details?.code ?? res.json.code).toBe("invalid_amount");
+      expect(JSON.stringify(res.json)).toMatch(/steps of 0\.010/);
+    }
+    expect(stripe.posts("/v1/payment_intents")).toHaveLength(0);
+
+    const ok = await s.t.request("POST", s.path, {
+      amount: "10.010",
+      requestId: "req-kwdpart2",
+    });
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    expect(stripe.posts("/v1/payment_intents")[0].params.get("amount")).toBe("10010");
+    stripe.confirmInBrowser("pi_vt1");
+    expect((await succeeded(s, stripe, "pi_vt1")).status).toBe(200);
+    expect(s.paymentsOf()).toEqual(["10.010"]);
+    expect(s.income()).toEqual([]);
+    expect(s.invoice().outstanding).toBe("14.686");
+  });
+
+  it("tells staff to record a KWD 0.005 balance as a payment (#545)", async () => {
+    const s = await stepSetup("KWD", "0.005");
+    storeSavedCard(s.t.db, s.client.sourceId, visa);
+    const stripe = fakeStripe();
+    const res = await s.t.request("POST", s.path, {
+      useSavedMethod: true,
+      requestId: "req-kwdtiny",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(409);
+    expect(res.json.details?.code ?? res.json.code).toBe("below_card_minimum");
+    expect(JSON.stringify(res.json)).toMatch(/Record it as a payment to settle the invoice/);
+    expect(JSON.stringify(res.json)).not.toMatch(/contact the business/);
+    expect(stripe.posts("/v1/payment_intents")).toHaveLength(0);
+  });
+
+  it("refuses a JPY 8,765.50 balance (a fraction of a yen) without asking Stripe", async () => {
+    const s = await stepSetup("JPY", "8765.50");
+    storeSavedCard(s.t.db, s.client.sourceId, visa);
+    const stripe = fakeStripe();
+    for (const useSavedMethod of [false, true]) {
+      const res = await s.t.request("POST", s.path, {
+        useSavedMethod,
+        requestId: `req-jpyfull${useSavedMethod ? 1 : 0}`,
+      });
+      expect(res.status, JSON.stringify(res.json)).toBe(409);
+      expect(res.json.details?.code ?? res.json.code).toBe("below_card_minimum");
+      expect(JSON.stringify(res.json)).toMatch(/fraction of a unit/);
+      // Staff get the next step, not the client's "contact the business" (#545).
+      expect(JSON.stringify(res.json)).toMatch(
+        /Charge the whole 8765 JPY first, then record the 0\.50 JPY left as a payment/,
+      );
+      expect(JSON.stringify(res.json)).not.toMatch(/contact the business/);
+    }
+    expect(stripe.posts("/v1/payment_intents")).toHaveLength(0);
+    expect(s.paymentsOf()).toEqual([]);
+    expect(isInvoicePayable(s.invoice())).toBe(true);
+
+    // A whole-yen part of it can be charged, and is recorded as charged.
+    const part = await s.t.request("POST", s.path, {
+      amount: "8000",
+      useSavedMethod: true,
+      requestId: "req-jpypart1",
+    });
+    expect(part.status, JSON.stringify(part.json)).toBe(200);
+    expect(stripe.posts("/v1/payment_intents")[0].params.get("amount")).toBe("8000");
+    expect(s.paymentsOf()).toEqual(["8000.00"]);
+    expect(s.income()).toEqual([]);
+    expect(s.credits()).toHaveLength(0);
+  });
+
+  it("records a charge whose invoice was deleted before Stripe's webhook as the client's credit", async () => {
+    const s = await stepSetup("KWD", "24.696");
+    const stripe = fakeStripe();
+    expect(
+      (await s.t.request("POST", s.path, { amount: "10.010", requestId: "req-kwddel01" })).status,
+    ).toBe(200);
+    stripe.confirmInBrowser("pi_vt1");
+    expect((await s.t.request("DELETE", `/api/resources/invoices/${s.sourceId}`)).status).toBe(200);
+    const hook = await succeeded(s, stripe, "pi_vt1");
+    expect(hook.status, JSON.stringify(hook.json)).toBe(200);
+    expect(s.paymentsOf()).toEqual([]);
+    const credits = s.credits();
+    expect(credits).toHaveLength(1);
+    expect(credits[0]).toMatchObject({ currencyCode: "KWD" });
+    // A retried webhook adds nothing.
+    expect((await succeeded(s, stripe, "pi_vt1")).status).toBe(200);
+    expect(s.credits()).toHaveLength(1);
   });
 });

@@ -434,15 +434,18 @@ describe("invoice status", () => {
 
     deleteTypedResource(db, "payments", p.sourceId);
     deleteTypedResource(db, "invoices", inv.sourceId);
-    expect([invoice(db, inv.sourceId).visibilityState, invoice(db, inv.sourceId).status]).toEqual([
-      1,
-      "deleted",
-    ]);
+    // Its display status says deleted too, not "sent" (#763).
+    expect([
+      invoice(db, inv.sourceId).visibilityState,
+      invoice(db, inv.sourceId).status,
+      invoice(db, inv.sourceId).displayStatus,
+    ]).toEqual([1, "deleted", "deleted"]);
 
     await executeResourceAction(db, "invoices", inv.sourceId, "undelete");
     const back = invoice(db, inv.sourceId);
     expect(back.visibilityState).toBe(0);
     expect(back.status).toBe("sent");
+    expect(back.displayStatus).toBe("sent");
   });
 
   it("lists deleted invoices and estimates on their own, and restore brings them back as they were", async () => {
@@ -832,15 +835,19 @@ describe("estimates", () => {
 
   it("accept and decline record the decision in the audit log", async () => {
     const db = setup();
-    const est = any(createTypedResource(db, "estimates", { lines }));
-    const acc = any(await executeResourceAction(db, "estimates", est.sourceId, "accept"));
-    expect([acc.data.accepted, acc.data.uiStatus]).toEqual([true, "accepted"]);
+    const est = any(createTypedResource(db, "estimates", { lines, status: "sent" }));
     const dec = any(await executeResourceAction(db, "estimates", est.sourceId, "decline"));
     expect([dec.data.accepted, dec.data.uiStatus]).toEqual([false, "declined"]);
-    expect(dec.data.auditLogsJson.map((l: any) => l.event).slice(-2)).toEqual([
-      "Accepted",
+    const acc = any(await executeResourceAction(db, "estimates", est.sourceId, "accept"));
+    expect([acc.data.accepted, acc.data.uiStatus]).toEqual([true, "accepted"]);
+    expect(acc.data.auditLogsJson.map((l: any) => l.event).slice(-2)).toEqual([
       "Declined",
+      "Accepted",
     ]);
+    // FreshBooks has no unaccept (#509): an accepted estimate can't be declined.
+    await expect(executeResourceAction(db, "estimates", est.sourceId, "decline")).rejects.toThrow(
+      /accepted/,
+    );
   });
 });
 

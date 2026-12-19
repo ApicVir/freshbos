@@ -1,4 +1,5 @@
 /** Expenses: /api/expenses, /api/expenses/duplicates and /api/expenses/:sourceId. */
+import { JSON_LIST_SQL, jsonListParam } from "../../db/sql-lists";
 import { z } from "zod";
 import {
   createTypedResource,
@@ -15,10 +16,11 @@ import {
   findImportDuplicates,
 } from "../repositories/expense-duplicates";
 import { toMinor } from "../../shared/business";
+import { fromThousandths, toThousandths } from "../../shared/money";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { REVIEW_FLAG } from "../receipts/types";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
-import { actorOf, asClientError, PathId } from "./domain-shared";
+import { actorOf, asClientError, FlagField, isoDateField, PathId } from "./domain-shared";
 import {
   assertClientRefsVisible,
   assertMayDelete,
@@ -47,11 +49,7 @@ export const ExpenseWriteSchema = z.object({
     .regex(/^[A-Za-z]{3}$/, "currencyCode must be a 3-letter currency code")
     .transform((v) => v.toUpperCase())
     .optional(),
-  date: z
-    .string()
-    .trim()
-    .regex(/^\d{4}-\d{2}-\d{2}/, "date must be YYYY-MM-DD")
-    .optional(),
+  date: isoDateField("date must be YYYY-MM-DD").optional(),
   categorySourceId: idField,
   clientSourceId: idField,
   projectSourceId: idField,
@@ -63,13 +61,13 @@ export const ExpenseWriteSchema = z.object({
   taxAmount2: moneyField.nullable().optional(),
   taxPercent2: moneyField.nullable().optional(),
   markupPercent: moneyField.nullable().optional(),
-  billable: z.boolean().optional(),
+  billable: FlagField.optional(),
   /** true (default): `amount` is the total paid, tax included; false: `amount` is the pre-tax subtotal. */
-  taxInclusive: z.boolean().optional(),
+  taxInclusive: FlagField.optional(),
   /** A stored file (from /api/files/upload) to attach as the receipt; null detaches the receipt. */
   receiptFileSourceId: idField,
-  hasReceipt: z.boolean().optional(),
-  isDuplicate: z.boolean().optional(),
+  hasReceipt: FlagField.optional(),
+  isDuplicate: FlagField.optional(),
   status: z.number().int().optional(),
   visibilityState: z.number().int().min(0).max(2).optional(),
 });
@@ -89,7 +87,7 @@ export const duplicates = defineOp({
         key: g.signature,
         signature: g.signature,
         date: String(first.date ?? ""),
-        amount: Number(first.amount ?? 0).toFixed(2),
+        amount: fromThousandths(toThousandths(Number(first.amount ?? 0))),
         currencyCode: String(first.currency_code ?? ""),
         vendor: (first.vendor as string | null) ?? null,
         score: g.score,
@@ -114,7 +112,7 @@ export const DuplicateCheckInput = ExpenseWriteSchema.extend({
    * A bank line about to become an expense: only expenses entered by hand and not matched to a bank
    * line yet (those are what the line can be matched to instead).
    */
-  onlyUnmatchedManual: z.boolean().optional(),
+  onlyUnmatchedManual: FlagField.optional(),
 });
 
 /**
@@ -140,7 +138,7 @@ export const duplicateCheck = defineOp({
       ctx,
       {
         date: preview?.date ?? null,
-        amountMinor: preview ? toMinor(preview.total) : 0,
+        amountMinor: preview ? toMinor(preview.total, 3) : 0,
         currency: preview?.currencyCode ?? "",
         vendor: preview?.vendor ?? null,
         receiptHashes: hash ? [hash] : [],
@@ -190,7 +188,7 @@ export const duplicateCheckBatch = defineOp({
       const amount = Number(r.amount);
       return {
         date: r.date ?? null,
-        amountMinor: Number.isFinite(amount) && amount > 0 ? toMinor(amount) : 0,
+        amountMinor: Number.isFinite(amount) && amount > 0 ? toMinor(amount, 3) : 0,
         currency: (r.currencyCode ?? "").toUpperCase(),
         vendor: r.vendor ?? null,
       };
@@ -210,12 +208,33 @@ export const ListExpensesInput = z.object({
   receipt: z.string().max(10).optional(),
   q: z.string().max(200).optional(),
   includeArchived: z.boolean().optional(),
+  /** One client's expenses (the client page): its column, or an older import's raw clientid. */
+  clientSourceId: z.string().max(200).optional(),
+  /** One project's expenses (the project page). */
+  projectSourceId: z.string().max(200).optional(),
+  /** Page size; omit for every matching expense. */
+  limit: z.number().int().min(0).max(1_000_000).optional(),
+  /** Expenses to skip before the page starts. */
+  offset: z.number().int().min(0).max(1_000_000).optional(),
 });
 
 export const list = defineOp({
   access: "session",
   input: ListExpensesInput,
-  run: (ctx, { vendor, category, receipt, q, includeArchived }) => {
+  run: (
+    ctx,
+    {
+      vendor,
+      category,
+      receipt,
+      q,
+      includeArchived,
+      clientSourceId,
+      projectSourceId,
+      limit,
+      offset,
+    },
+  ) => {
     const { sqlite } = ctx;
     const params: unknown[] = [];
     const clauses: string[] = [];
@@ -258,6 +277,16 @@ export const list = defineOp({
       );
       params.push(category, category, category, category, `%${category}%`);
     }
+    if (clientSourceId) {
+      clauses.push(
+        `(e.client_source_id = ? OR (COALESCE(e.client_source_id, '') = '' AND CAST(CASE WHEN json_valid(e.raw_json) THEN json_extract(e.raw_json, '$.clientid') END AS TEXT) = ?))`,
+      );
+      params.push(clientSourceId, clientSourceId);
+    }
+    if (projectSourceId) {
+      clauses.push("e.project_source_id = ?");
+      params.push(projectSourceId);
+    }
     if (receipt === "true") clauses.push("e.has_receipt = 1");
     if (receipt === "false") clauses.push("(e.has_receipt IS NULL OR e.has_receipt = 0)");
     if (q) {
@@ -266,25 +295,12 @@ export const list = defineOp({
     }
     const rows = sqlite
       .prepare(
-        `SELECT
-          e.*,
-          c.category AS category_name,
-          ea.source_id AS attachment_source_id,
-          ea.file_source_id AS file_source_id,
-          f.original_filename,
-          f.media_type,
-          f.sha256 AS receipt_sha256,
-          f.storage_status,
-          ${STAFF_NAME_SQL} AS staff_name
-        FROM expenses e
-        LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
-        LEFT JOIN users u ON u.source_id = e.staff_source_id
-        LEFT JOIN expense_attachments ea ON ea.expense_source_id = e.source_id
-        LEFT JOIN files f ON f.source_id = ea.file_source_id
+        `${EXPENSE_LIST_SELECT}
         ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
-        ORDER BY e.date DESC, e.updated_at DESC`,
+        ORDER BY e.date DESC, e.updated_at DESC, e.id DESC
+        ${limit !== undefined ? "LIMIT ? OFFSET ?" : ""}`,
       )
-      .all(...params);
+      .all(...params, ...(limit !== undefined ? [limit, offset ?? 0] : []));
     return { data: rows };
   },
 });
@@ -317,6 +333,35 @@ export const create = defineOp({
 
 /** Name of the member who logged the expense (users joined as `u`), or NULL when unknown (imports). */
 const STAFF_NAME_SQL = `COALESCE(NULLIF(TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), ''), u.email)`;
+
+/** An expense as the Expenses list shows it (`e`), one row per attachment. */
+const EXPENSE_LIST_SELECT = `SELECT
+          e.*,
+          c.category AS category_name,
+          ea.source_id AS attachment_source_id,
+          ea.file_source_id AS file_source_id,
+          f.original_filename,
+          f.media_type,
+          f.sha256 AS receipt_sha256,
+          f.storage_status,
+          ${STAFF_NAME_SQL} AS staff_name
+        FROM expenses e
+        LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
+        LEFT JOIN users u ON u.source_id = e.staff_source_id
+        LEFT JOIN expense_attachments ea ON ea.expense_source_id = e.source_id
+        LEFT JOIN files f ON f.source_id = ea.file_source_id`;
+
+/** These expenses as the list shows them (one row per attachment), in the order of `ids`. */
+export function expenseRowsByIds(ctx: OpContext, ids: string[]): Array<Record<string, unknown>> {
+  if (ids.length === 0) return [];
+  const rows = ctx.sqlite
+    .prepare(`${EXPENSE_LIST_SELECT} WHERE e.source_id IN ${JSON_LIST_SQL}`)
+    .all(jsonListParam(ids)) as Array<Record<string, unknown>>;
+  const order = new Map(ids.map((id, i) => [id, i]));
+  return rows.sort(
+    (a, b) => (order.get(String(a.source_id)) ?? 0) - (order.get(String(b.source_id)) ?? 0),
+  );
+}
 
 /** The expense row, or 404 when it doesn't exist or is outside the member's scope (someone else's). */
 function findExpense(ctx: OpContext, sourceId: string): Record<string, unknown> {
@@ -500,24 +545,31 @@ export const bulkUpdate = defineOp({
 
 /** Most receipts in one Export Expense Receipts download (one ZIP, built in the Worker). */
 export const MAX_RECEIPT_EXPORT = 300;
+const MB = 1024 * 1024;
+/**
+ * Most bytes of receipts in one download. The ZIP is streamed, so this isn't the RPC limit: it
+ * keeps one download (and the Worker's CPU time spent on checksums) reasonable.
+ */
+export const MAX_RECEIPT_EXPORT_BYTES = 500 * MB;
 
-const DateParam = z
-  .string()
-  .trim()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Dates must be YYYY-MM-DD")
-  .optional();
+const DateParam = isoDateField().optional();
 
-export const ExportReceiptsInput = z.object({
-  start: DateParam,
-  end: DateParam,
-  currency: z
-    .string()
-    .trim()
-    .regex(/^[A-Za-z]{3}$/)
-    .transform((v) => v.toUpperCase())
-    .optional(),
-  includeArchived: z.boolean().default(true),
-});
+export const ExportReceiptsInput = z
+  .object({
+    start: DateParam,
+    end: DateParam,
+    currency: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z]{3}$/)
+      .transform((v) => v.toUpperCase())
+      .optional(),
+    includeArchived: z.boolean().default(true),
+  })
+  .refine((f) => !f.start || !f.end || f.start <= f.end, {
+    message: "The start date must be on or before the end date",
+    path: ["end"],
+  });
 
 /** A file name part: letters, digits, dot, dash and underscore. */
 const safePart = (value: unknown) =>
@@ -530,23 +582,58 @@ async function readBytes(body: Uint8Array | ReadableStream): Promise<Uint8Array>
   return new Uint8Array(await new Response(body).arrayBuffer());
 }
 
+/** One receipt of an Export Expense Receipts download: where it's stored and its name in the ZIP. */
+export type ReceiptExportEntry = {
+  name: string;
+  /** The storage key (R2), from the database. */
+  key: string;
+  fileSourceId: string;
+  size: number;
+};
+
+/**
+ * The receipts (file rows) of the expenses that match: not deleted, within the member's
+ * own-records scope, plus the given clauses.
+ */
+function receiptRows(ctx: OpContext, clauses: string[], params: unknown[]) {
+  const own = scopedExpensesSql(ctx, "e");
+  const where = [
+    "f.local_path IS NOT NULL",
+    "COALESCE(e.visibility_state, 0) != 1",
+    ...(own ? [own.clause] : []),
+    ...clauses,
+  ];
+  const all = [...(own?.params ?? []), ...params];
+  return ctx.sqlite
+    .prepare(
+      `SELECT e.source_id, e.date, e.vendor, e.amount, f.source_id AS file_source_id, f.local_path,
+              f.original_filename, f.byte_length
+       FROM expenses e
+       JOIN expense_attachments ea ON ea.expense_source_id = e.source_id
+       JOIN files f ON f.source_id = ea.file_source_id
+       WHERE ${where.join(" AND ")}
+       ORDER BY e.date, e.source_id`,
+    )
+    .all(...all) as Array<Record<string, unknown>>;
+}
+
 /**
  * POST /api/expenses/receipts-export: the receipts of the expenses in a date range (and currency),
  * active and archived, as one ZIP (FreshBooks: Expenses → More Actions → Export Expense Receipts).
  * Each file is named date_merchant_amount, so it can be matched to its expense. The member's
  * own-records scope applies, as on the list.
+ *
+ * The op returns only the list (names and storage keys). The route reads each file in the Worker,
+ * straight from R2 (or one `expenses.exportReceiptFile` call per file when it's kept in the
+ * database), and streams the ZIP, so the download is never one Durable Object result (capped at
+ * 32 MiB).
  */
 export const exportReceipts = defineOp({
   access: "session",
   input: ExportReceiptsInput,
-  run: async (ctx, { start, end, currency, includeArchived }) => {
-    const clauses = ["f.local_path IS NOT NULL", "COALESCE(e.visibility_state, 0) != 1"];
+  run: (ctx, { start, end, currency, includeArchived }) => {
+    const clauses: string[] = [];
     const params: unknown[] = [];
-    const own = scopedExpensesSql(ctx, "e");
-    if (own) {
-      clauses.push(own.clause);
-      params.push(...own.params);
-    }
     if (!includeArchived) clauses.push("COALESCE(e.visibility_state, 0) = 0");
     if (start) {
       clauses.push("e.date >= ?");
@@ -560,28 +647,21 @@ export const exportReceipts = defineOp({
       clauses.push("UPPER(e.currency_code) = ?");
       params.push(currency);
     }
-    const rows = ctx.sqlite
-      .prepare(
-        `SELECT e.source_id, e.date, e.vendor, e.amount, f.local_path, f.original_filename
-         FROM expenses e
-         JOIN expense_attachments ea ON ea.expense_source_id = e.source_id
-         JOIN files f ON f.source_id = ea.file_source_id
-         WHERE ${clauses.join(" AND ")}
-         ORDER BY e.date, e.source_id`,
-      )
-      .all(...params) as Array<Record<string, unknown>>;
+    const rows = receiptRows(ctx, clauses, params);
     if (rows.length === 0) throw new OpError(404, "No receipts in that range.");
     if (rows.length > MAX_RECEIPT_EXPORT)
       throw new OpError(
         400,
         `That range has ${rows.length} receipts. Choose a shorter range (up to ${MAX_RECEIPT_EXPORT} at a time).`,
       );
+    const totalBytes = rows.reduce((sum, r) => sum + (Number(r.byte_length) || 0), 0);
+    if (totalBytes > MAX_RECEIPT_EXPORT_BYTES)
+      throw new OpError(
+        400,
+        `That range has ${Math.ceil(totalBytes / MB)} MB of receipts. Choose a shorter range (up to ${MAX_RECEIPT_EXPORT_BYTES / MB} MB at a time).`,
+      );
     const used = new Set<string>();
-    const files: Array<{ name: string; bytes: Uint8Array }> = [];
-    for (const r of rows) {
-      // Only keys recorded in the database are read from storage.
-      const obj = await ctx.storage.get(String(r.local_path));
-      if (!obj) continue;
+    const entries: ReceiptExportEntry[] = rows.map((r) => {
       const ext = /\.([A-Za-z0-9]{1,5})$/.exec(String(r.original_filename ?? ""))?.[1] ?? "bin";
       const base =
         [safePart(String(r.date ?? "").slice(0, 10)), safePart(r.vendor), safePart(r.amount)]
@@ -590,9 +670,33 @@ export const exportReceipts = defineOp({
       let name = `${base}.${ext.toLowerCase()}`;
       for (let i = 2; used.has(name.toLowerCase()); i++) name = `${base}-${i}.${ext.toLowerCase()}`;
       used.add(name.toLowerCase());
-      files.push({ name, bytes: await readBytes(obj.body) });
-    }
-    if (files.length === 0) throw new OpError(404, "The receipt files are missing from storage.");
-    return { files, filenamePrefix: "Expense-Receipts" };
+      return {
+        name,
+        key: String(r.local_path),
+        fileSourceId: String(r.file_source_id),
+        size: Number(r.byte_length) || 0,
+      };
+    });
+    return { entries, filenamePrefix: "Expense-Receipts" };
+  },
+});
+
+export const ExportReceiptFileInput = z.object({ fileSourceId: z.string().min(1).max(300) });
+
+/**
+ * One receipt's bytes for Export Expense Receipts, when the Worker can't read it from R2 (an
+ * install without R2 keeps files in the database). Only a receipt of an expense the member can see
+ * (not deleted, own-records scope) is read; anything else answers 404. One file is at most the
+ * upload limit, far under the 32 MiB RPC cap.
+ */
+export const exportReceiptFile = defineOp({
+  access: "session",
+  input: ExportReceiptFileInput,
+  run: async (ctx, { fileSourceId }) => {
+    const row = receiptRows(ctx, ["f.source_id = ?"], [fileSourceId])[0];
+    // Only keys recorded in the database are read from storage.
+    const obj = row ? await ctx.storage.get(String(row.local_path)) : null;
+    if (!obj) throw new OpError(404, "Receipt not found");
+    return { bytes: await readBytes(obj.body) };
   },
 });

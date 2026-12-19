@@ -1,7 +1,13 @@
 import { createHmac } from "node:crypto";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
+  createStripeRefund,
+  expireStripeCheckoutSession,
   fromStripeAmount,
+  getStripeCheckoutSession,
+  STRIPE_API_BASE,
+  stripeApiBase,
+  createStripeCheckoutSession,
   stripeCheckoutLocale,
   toStripeAmount,
   verifyStripeSignature,
@@ -56,5 +62,71 @@ describe("stripeCheckoutLocale", () => {
   it("leaves anything else to Stripe", () => {
     expect(stripeCheckoutLocale(null)).toBeNull();
     expect(stripeCheckoutLocale({ language: "xx", locale: "xx" })).toBeNull();
+  });
+});
+
+describe("stripeApiBase", () => {
+  it("is the real Stripe in production, whatever STRIPE_API_BASE_URL says", () => {
+    expect(stripeApiBase({ production: true, stripeApiBase: "http://localhost:4392" })).toBe(
+      STRIPE_API_BASE,
+    );
+    expect(stripeApiBase({ production: false })).toBe(STRIPE_API_BASE);
+    expect(stripeApiBase({ production: false, stripeApiBase: "javascript:alert(1)" })).toBe(
+      STRIPE_API_BASE,
+    );
+  });
+
+  it("is the override's origin in development", () => {
+    expect(stripeApiBase({ production: false, stripeApiBase: "http://localhost:4392/x" })).toBe(
+      "http://localhost:4392",
+    );
+  });
+});
+
+describe("Stripe requests go to the configured API base", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends every kind of call (form posts, stripeCall, retrieve, expire) to apiBase", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        urls.push(String(input));
+        const path = new URL(String(input)).pathname;
+        const body = path.startsWith("/v1/refunds")
+          ? { id: "re_1", amount: 500, currency: "usd", status: "succeeded" }
+          : { id: "cs_1", url: "http://localhost:4392/pay/cs_1", status: "open" };
+        return new Response(JSON.stringify(body), { status: 200 });
+      }),
+    );
+    const config = {
+      secretKey: "sk_test_x",
+      webhookSecret: null,
+      apiBase: "http://localhost:4392",
+    };
+    await createStripeCheckoutSession(config, {
+      amount: 10,
+      currency: "USD",
+      productName: "Invoice 1",
+      successUrl: "http://localhost/ok",
+      cancelUrl: "http://localhost/no",
+      metadata: {},
+    });
+    await getStripeCheckoutSession(config, "cs_1");
+    await expireStripeCheckoutSession(config, "cs_1");
+    await createStripeRefund(config, {
+      paymentIntentId: "pi_1",
+      amount: 5,
+      currency: "USD",
+      reason: null,
+      idempotencyKey: "k",
+      metadata: {},
+    });
+    expect(urls).toHaveLength(4);
+    for (const url of urls) expect(url.startsWith("http://localhost:4392/v1/")).toBe(true);
+
+    urls.length = 0;
+    await getStripeCheckoutSession({ secretKey: "sk_test_x", webhookSecret: null }, "cs_1");
+    expect(urls[0]).toMatch(/^https:\/\/api\.stripe\.com\/v1\/checkout\/sessions\/cs_1/);
   });
 });

@@ -1,8 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMediaQuery } from "../lib/use-media-query";
 import { PushSettings } from "./push-settings";
+import { TeamNotificationSettings } from "../pages/notification-settings";
 import { TwoFactorSettings } from "./two-factor-settings";
 import type { FormEvent, ReactNode } from "react";
 import { formatPageTitle, titleForPath } from "../lib/page-title";
+import { availableShortcuts, shortcutForChord } from "../lib/shortcuts";
+import { useEstimateWording } from "../lib/estimate-wording";
 import { Link, Outlet, useMatches, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -34,6 +38,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { APP_NAME, FEEDBACK_URL, REPO_URL } from "../../shared/app-info";
 import { APP_COMMIT, APP_VERSION } from "../../shared/version";
+import { AccessReviewBanner } from "./AccessReviewBanner";
 import { UpdateBanner } from "./UpdateBanner";
 import { useToast } from "./toast";
 import { FloatingTimer, openFloatingTimer } from "./kit/FloatingTimer";
@@ -41,12 +46,16 @@ import { LogoMark } from "./Logo";
 import { NoAccessScreen } from "./route-status";
 import { ApiError, apiGet, apiSend, errorMessage, useExpenses, useResourceList } from "../lib/api";
 import { useBusinessProfile } from "../lib/business";
-import { money as formatMoney } from "../lib/format";
+import { BusinessSwitcher } from "./business-switcher";
+import { useDebouncedValue } from "../lib/use-debounced-value";
+import { shortcutIgnoredFor } from "../lib/shortcut-target";
+import { formatDate, money as formatMoney } from "../lib/format";
 import { timezoneOptions } from "../lib/locale-options";
 import { MIN_PASSWORD_LENGTH, passwordProblem, useSession } from "../lib/session";
 import type { SessionHandle, SessionPermissions, SessionUser } from "../lib/session";
 import { LoginScreen } from "../pages/login";
 import { OnboardingWizard } from "../pages/onboarding";
+import { DialogBox, ModalBackdrop } from "./form-bits";
 
 export type { SessionUser } from "../lib/session";
 
@@ -65,7 +74,13 @@ type NavEntry = {
 const PRIMARY_NAV: NavEntry[] = [
   { label: "Dashboard", to: "/", moduleKey: "dashboard", icon: LayoutDashboard },
   { label: "Clients", to: "/clients", moduleKey: "clients", icon: Users },
-  { label: "Estimates", to: "/estimates", moduleKey: "estimates", icon: FileText },
+  {
+    label: "Estimates",
+    to: "/estimates",
+    moduleKey: "estimates",
+    icon: FileText,
+    children: [{ label: "Agreements", to: "/agreements", moduleKey: "estimates" }],
+  },
   {
     label: "Invoices",
     to: "/invoices",
@@ -132,33 +147,6 @@ const UTILITY_NAV: NavEntry[] = [
   { label: "AI Assistants", to: "/settings/mcp", icon: Sparkles },
 ];
 
-const SHORTCUTS_LIST: Array<{
-  keys: [string, string];
-  label: string;
-  to: string;
-  moduleKey: string;
-}> = [
-  { keys: ["g", "d"], label: "Go to Dashboard", to: "/", moduleKey: "dashboard" },
-  { keys: ["g", "c"], label: "Go to Clients", to: "/clients", moduleKey: "clients" },
-  { keys: ["g", "e"], label: "Go to Estimates", to: "/estimates", moduleKey: "estimates" },
-  { keys: ["g", "i"], label: "Go to Invoices", to: "/invoices", moduleKey: "invoices" },
-  { keys: ["g", "p"], label: "Go to Payments", to: "/payments", moduleKey: "payments" },
-  { keys: ["g", "x"], label: "Go to Expenses", to: "/expenses", moduleKey: "expenses" },
-  { keys: ["g", "j"], label: "Go to Projects", to: "/projects", moduleKey: "projects" },
-  {
-    keys: ["g", "t"],
-    label: "Go to Time Tracking",
-    to: "/time-tracking",
-    moduleKey: "timeTracking",
-  },
-  { keys: ["g", "a"], label: "Go to Accounting", to: "/accounting", moduleKey: "accounting" },
-  { keys: ["g", "r"], label: "Go to Reports", to: "/reports", moduleKey: "reports" },
-  { keys: ["c", "i"], label: "Create New Invoice", to: "/invoices/new", moduleKey: "invoices" },
-  { keys: ["c", "e"], label: "Create New Estimate", to: "/estimates/new", moduleKey: "estimates" },
-  { keys: ["c", "c"], label: "Create New Client", to: "/clients/new", moduleKey: "clients" },
-  { keys: ["c", "x"], label: "Create New Expense", to: "/expenses/new", moduleKey: "expenses" },
-];
-
 const DOCS_URL = `${REPO_URL}#readme`;
 
 function canUse(permissions: SessionPermissions, moduleKey: string | undefined): boolean {
@@ -175,11 +163,33 @@ function firstAllowedPath(permissions: SessionPermissions): string | null {
 function isPublicPath(pathname: string): boolean {
   return (
     pathname === "/portal" ||
+    pathname.startsWith("/portal/") ||
     pathname === "/recovery" ||
     pathname.startsWith("/checkout/") ||
     pathname.startsWith("/c/") ||
     pathname.startsWith("/view/invoice/") ||
-    pathname.startsWith("/view/estimate/")
+    pathname.startsWith("/view/estimate/") ||
+    pathname.startsWith("/sign/")
+  );
+}
+
+/** Matches of each kind the search box asks the server for. */
+const SEARCH_FETCH = 5;
+
+/** A search result's stored vis_state: 0 active, 1 deleted, 2 archived. */
+function searchVisibility(row: Record<string, unknown>): number {
+  const raw =
+    row.rawJson && typeof row.rawJson === "object" ? (row.rawJson as Record<string, unknown>) : {};
+  return Number(row.visibilityState ?? row.visibility_state ?? raw.vis_state ?? 0) || 0;
+}
+
+/** "Archived" after an archived search result's name. */
+function ArchivedTag({ row }: { row: Record<string, unknown> }) {
+  if (searchVisibility(row) !== 2) return null;
+  return (
+    <span className="muted" style={{ fontSize: 12, marginLeft: 6 }}>
+      (Archived)
+    </span>
   );
 }
 
@@ -187,9 +197,11 @@ export function AppShell() {
   const currentPathname = useRouterState({ select: (s) => s.location.pathname });
   // Default tab title for the page ("Invoices · Freshbos"). A layout effect, so a page's own
   // usePageTitle (a normal effect) runs after it and wins.
+  // Signed-out pages don't read the business profile.
+  const wording = useEstimateWording(!isPublicPath(currentPathname));
   useLayoutEffect(() => {
-    document.title = formatPageTitle(titleForPath(currentPathname));
-  }, [currentPathname]);
+    document.title = formatPageTitle(wording(titleForPath(currentPathname)));
+  }, [currentPathname, wording]);
   if (isPublicPath(currentPathname)) {
     return <Outlet />;
   }
@@ -205,6 +217,16 @@ function AuthGate({ pathname }: { pathname: string }) {
   useEffect(() => {
     if (state?.authenticated && pathname === "/login") navigate({ to: "/" });
   }, [state?.authenticated, pathname, navigate]);
+  // Signed out on an address that isn't a page: go to /login, rather than a sign-in form under a
+  // tab titled after the mistyped address (#523). Real pages keep their address, to return to.
+  const unknownPath = useRouterState({
+    select: (s) => s.matches.some((m) => m.status === "notFound" || m._notFound === true),
+  });
+  const signedOut = Boolean(state && !state.needsSetup && !state.authenticated);
+  useEffect(() => {
+    if (signedOut && unknownPath && pathname !== "/login")
+      void navigate({ to: "/login", replace: true });
+  }, [signedOut, unknownPath, pathname, navigate]);
 
   if (session.isLoading) {
     return (
@@ -297,6 +319,9 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
   const [navOpen, setNavOpen] = useState(false);
   const currentPath = useRouterState({ select: (s) => s.location.pathname });
   useEffect(() => setNavOpen(false), [currentPath]);
+  // On narrow screens the closed sidebar sits off-canvas: keep it out of the tab order and away
+  // from screen readers until it's opened (#523).
+  const offCanvasNav = useMediaQuery(OFF_CANVAS_NAV_QUERY);
   useEffect(() => {
     if (!navOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -327,10 +352,7 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName?.toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable)
-        return;
+      if (shortcutIgnoredFor(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === "?") {
@@ -354,8 +376,8 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
         const prefix = chordPrefixRef.current;
         chordPrefixRef.current = null;
         if (chordTimeoutRef.current) window.clearTimeout(chordTimeoutRef.current);
-        const match = SHORTCUTS_LIST.find((s) => s.keys[0] === prefix && s.keys[1] === key);
-        if (match && canUse(permissions, match.moduleKey)) {
+        const match = shortcutForChord(permissions, prefix, key);
+        if (match) {
           e.preventDefault();
           navigate({ to: match.to });
         }
@@ -380,7 +402,7 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
       <a className="skip-link" href="#main-content">
         Skip to main content
       </a>
-      <Sidebar session={session} permissions={permissions} />
+      <Sidebar session={session} permissions={permissions} inert={offCanvasNav && !navOpen} />
       {navOpen ? (
         <div className="sidebar-scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />
       ) : null}
@@ -395,6 +417,7 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
           onLogout={handleLogout}
         />
         <main className="content" id="main-content" tabIndex={-1}>
+          <AccessReviewBanner />
           <UpdateBanner role={permissions.role} />
           {routeAllowed ? <Outlet /> : <NoAccessScreen homeTo={firstAllowedPath(permissions)} />}
         </main>
@@ -425,17 +448,10 @@ function ShortcutsModal({
   permissions: SessionPermissions;
   onClose: () => void;
 }) {
-  useEscape(onClose);
+  const wording = useEstimateWording();
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="shortcuts-title"
-        style={{ width: 540 }}
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
+      <DialogBox onClose={onClose} aria-labelledby="shortcuts-title" style={{ width: 540 }}>
         <div className="modal-head">
           <h3 id="shortcuts-title">Keyboard Shortcuts</h3>
           <button
@@ -454,9 +470,9 @@ function ShortcutsModal({
             <kbd className="kbd">?</kbd> to toggle this list.
           </p>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-            {SHORTCUTS_LIST.filter((sc) => canUse(permissions, sc.moduleKey)).map((sc) => (
+            {availableShortcuts(permissions).map((sc) => (
               <div key={sc.label} className="shortcut-row">
-                <span>{sc.label}</span>
+                <span>{wording(sc.label)}</span>
                 <span style={{ display: "inline-flex", gap: 4 }}>
                   {sc.keys.map((k, idx) => (
                     <kbd key={idx} className="kbd">
@@ -473,27 +489,22 @@ function ShortcutsModal({
             Got it
           </button>
         </div>
-      </div>
-    </div>
+      </DialogBox>
+    </ModalBackdrop>
   );
 }
 
-function useEscape(onEscape: () => void) {
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onEscape();
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [onEscape]);
-}
+/** Matches the styles.css breakpoint where the sidebar becomes an off-canvas drawer. */
+const OFF_CANVAS_NAV_QUERY = "(max-width: 900px)";
 
 function Sidebar({
   session,
   permissions,
+  inert = false,
 }: {
   session: SessionHandle;
   permissions: SessionPermissions;
+  inert?: boolean;
 }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const profile = useBusinessProfile();
@@ -508,34 +519,13 @@ function Sidebar({
   );
   const visibleUtilityNav = UTILITY_NAV.filter((entry) => canUse(permissions, entry.moduleKey));
 
-  const businessHeader = (
-    <>
-      <span className="biz-avatar">{(businessName.trim()[0] || "?").toUpperCase()}</span>
-      <div style={{ textAlign: "left", minWidth: 0 }}>
-        <div className="biz-name">{businessName}</div>
-        {roleLabel ? <div className="biz-role">{roleLabel}</div> : null}
-      </div>
-    </>
-  );
-
   return (
-    <aside className="sidebar" id="app-sidebar">
-      {canUse(permissions, "settings") ? (
-        <Link
-          to="/settings/$section"
-          params={{ section: "business" }}
-          className="biz-switcher"
-          style={{ width: "calc(100% - 24px)" }}
-          title="Business settings"
-        >
-          {businessHeader}
-          <ChevronRight size={16} style={{ marginLeft: "auto", opacity: 0.85, flexShrink: 0 }} />
-        </Link>
-      ) : (
-        <div className="biz-switcher" style={{ width: "calc(100% - 24px)", cursor: "default" }}>
-          {businessHeader}
-        </div>
-      )}
+    <aside className="sidebar" id="app-sidebar" aria-label="Sidebar" inert={inert}>
+      <BusinessSwitcher
+        businessName={businessName}
+        roleLabel={roleLabel}
+        canOpenSettings={canUse(permissions, "settings")}
+      />
       <nav className="nav" aria-label="Main">
         {visiblePrimaryNav.map((entry) => (
           <NavGroup key={entry.to} entry={entry} pathname={pathname} />
@@ -580,7 +570,6 @@ function AccountProfileModal({
 }) {
   const toast = useToast();
   const navigate = useNavigate();
-  useEscape(onClose);
 
   const [firstName, setFirstName] = useState(user.firstName);
   const [lastName, setLastName] = useState(user.lastName);
@@ -650,15 +639,8 @@ function AccountProfileModal({
   const roleLabel = permissions.roleLabel || user.role;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="account-title"
-        style={{ width: 620 }}
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
+      <DialogBox onClose={onClose} aria-labelledby="account-title" style={{ width: 620 }}>
         <div className="modal-head" style={{ gap: 10 }}>
           <span className="avatar">{user.initials}</span>
           <div>
@@ -814,27 +796,25 @@ function AccountProfileModal({
 
         <PushSettings />
 
+        <TeamNotificationSettings />
+
         <div className="modal-foot" style={{ justifyContent: "space-between" }}>
-          {canUse(permissions, "settings") ? (
-            <button
-              type="button"
-              className="btn ghost sm"
-              onClick={() => {
-                onClose();
-                navigate({ to: "/settings/$section", params: { section: "profile" } });
-              }}
-            >
-              Open profile settings →
-            </button>
-          ) : (
-            <span />
-          )}
+          <button
+            type="button"
+            className="btn ghost sm"
+            onClick={() => {
+              onClose();
+              navigate({ to: "/account" });
+            }}
+          >
+            My Account →
+          </button>
           <button type="button" className="btn ghost" onClick={onClose}>
             Close
           </button>
         </div>
-      </div>
-    </div>
+      </DialogBox>
+    </ModalBackdrop>
   );
 }
 
@@ -847,6 +827,8 @@ function NavGroup({
   pathname: string;
   isUtility?: boolean;
 }) {
+  const wording = useEstimateWording();
+  const label = wording(entry.label);
   const childActive =
     entry.children?.some((c) => pathname === c.to || pathname.startsWith(`${c.to}/`)) ?? false;
   const selfActive =
@@ -866,14 +848,14 @@ function NavGroup({
           className={`nav-item ${isUtility ? "nav-item--utility" : ""} ${selfActive || childActive ? "active" : ""}`}
         >
           {Icon ? <Icon size={18} /> : null}
-          <span>{entry.label}</span>
+          <span>{label}</span>
           {!hasChildren && entry.hasChevron ? <ChevronRight className="chev" size={15} /> : null}
         </Link>
         {hasChildren ? (
           <button
             type="button"
             className="nav-chev-btn"
-            aria-label={`${isExpanded ? "Collapse" : "Expand"} ${entry.label}`}
+            aria-label={`${isExpanded ? "Collapse" : "Expand"} ${label}`}
             aria-expanded={isExpanded}
             onClick={() => setManualOpen((v) => !v)}
           >
@@ -904,9 +886,12 @@ type NotificationItem = {
   createdAt: string;
   to: string;
   read: boolean;
+  /** A follow-up on the item: "Follow-up", "Send a thank you" (#570). */
+  action: { label: string; to: string } | null;
 };
 
 type NotificationsResponse = {
+  seenAt?: string;
   data?: Array<Record<string, unknown>>;
   notifications?: Array<Record<string, unknown>>;
 };
@@ -924,7 +909,7 @@ function relativeTime(iso: string): string {
   if (abs < 3600) return rtf.format(Math.round(diffSec / 60), "minute");
   if (abs < 86400) return rtf.format(Math.round(diffSec / 3600), "hour");
   if (abs < 86400 * 30) return rtf.format(Math.round(diffSec / 86400), "day");
-  return new Date(t).toLocaleDateString();
+  return formatDate(new Date(t).toISOString());
 }
 
 /** Only allow in-app links from notification payloads. */
@@ -941,6 +926,13 @@ function toNotification(raw: Record<string, unknown>, idx: number): Notification
     createdAt: String(raw.createdAt ?? raw.date ?? ""),
     to: safeInternalPath(raw.linkUrl ?? raw.to ?? raw.href),
     read: raw.read === true,
+    action:
+      raw.action && typeof raw.action === "object"
+        ? {
+            label: String((raw.action as Record<string, unknown>).label ?? ""),
+            to: safeInternalPath((raw.action as Record<string, unknown>).linkUrl),
+          }
+        : null,
   };
 }
 
@@ -978,20 +970,30 @@ function TopBar({
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  // Search data is only fetched while the search box is open, and only for modules the user can see.
+  // The server searches (a few matches of each kind, never every record of large books), once the
+  // typing pauses, and only in modules the user can see.
   const searching = open === "search";
-  const clientsQuery = useResourceList<Record<string, unknown>>("clients", undefined, {
-    enabled: searching && canUse(permissions, "clients"),
+  const typed = useDebouncedValue(search.trim(), 250);
+  const searchOn = searching && typed.length > 0;
+  const clientsQuery = useResourceList<Record<string, unknown>>("clients", typed, {
+    enabled: searchOn && canUse(permissions, "clients"),
+    // Archived records are found too, as in FreshBooks ("in most searches") (#342).
+    list: { limit: SEARCH_FETCH, includeArchived: true },
   });
-  const invoicesQuery = useResourceList<Record<string, unknown>>("invoices", undefined, {
-    enabled: searching && canUse(permissions, "invoices"),
+  const invoicesQuery = useResourceList<Record<string, unknown>>("invoices", typed, {
+    enabled: searchOn && canUse(permissions, "invoices"),
+    // Archived records are found too, as in FreshBooks ("in most searches") (#342).
+    list: { limit: SEARCH_FETCH, includeArchived: true },
   });
-  const estimatesQuery = useResourceList<Record<string, unknown>>("estimates", undefined, {
-    enabled: searching && canUse(permissions, "estimates"),
+  const estimatesQuery = useResourceList<Record<string, unknown>>("estimates", typed, {
+    enabled: searchOn && canUse(permissions, "estimates"),
+    // Archived records are found too, as in FreshBooks ("in most searches") (#342).
+    list: { limit: SEARCH_FETCH, includeArchived: true },
   });
-  const expensesQuery = useExpenses(undefined, {
-    enabled: searching && canUse(permissions, "expenses"),
-  });
+  const expensesQuery = useExpenses(
+    { q: typed, limit: SEARCH_FETCH, includeArchived: true },
+    { enabled: searchOn && canUse(permissions, "expenses") },
+  );
 
   const notificationsQuery = useQuery({
     queryKey: ["notifications"],
@@ -1008,6 +1010,27 @@ function TopBar({
   }, [notificationsQuery.data]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+  // The red count is of notifications that came in since the bell was last opened: opening it clears
+  // the count, and the items stay unread (bold) until clicked or "Mark all as read", as in FreshBooks.
+  // The mark is kept on the account, so opening the bell on one device clears it on all (#595).
+  const [openedAt, setOpenedAt] = useState("");
+  const serverSeenAt = notificationsQuery.data?.seenAt ?? "";
+  const seenAt = openedAt > serverSeenAt ? openedAt : serverSeenAt;
+  const newCount = notifications.filter((n) => !n.read && n.createdAt > seenAt).length;
+  const openNotifications = () => {
+    const opening = open !== "notifications";
+    setOpen(opening ? "notifications" : null);
+    if (opening && newCount > 0) {
+      const latest = notifications.reduce(
+        (max, n) => (n.createdAt > max ? n.createdAt : max),
+        seenAt,
+      );
+      setOpenedAt(latest);
+      void apiSend("/api/notifications/seen", "POST", { at: latest }).catch(() => {
+        // Not saved: the count comes back on the next load, nothing else is lost.
+      });
+    }
+  };
 
   const markRead = async (body: { ids?: string[]; all?: boolean }) => {
     try {
@@ -1021,7 +1044,9 @@ function TopBar({
   const handleNotificationClick = (n: NotificationItem) => {
     setOpen(null);
     if (!n.read) void markRead({ ids: [n.id] });
-    navigate({ to: n.to });
+    // A follow-up's link carries what to open, e.g. "/invoices/inv-1?email=thanks".
+    const [path, query] = n.to.split("?");
+    navigate({ to: path, search: query ? Object.fromEntries(new URLSearchParams(query)) : {} });
   };
 
   useEffect(() => {
@@ -1029,40 +1054,71 @@ function TopBar({
     const handler = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(null);
     };
+    // Escape closes the open menu and puts focus back on the button that opened it.
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const active = document.activeElement;
+      const dropdown = active instanceof HTMLElement ? active.closest(".dropdown") : null;
+      setOpen(null);
+      dropdown?.querySelector<HTMLElement>("button")?.focus();
+    };
     document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", handler);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
+  // The server matched these (names, numbers, emails, notes, vendors, categories, statuses...).
   const searchResults = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return null;
-    const match = (...parts: unknown[]) =>
-      parts
-        .map((p) => (typeof p === "string" || typeof p === "number" ? String(p) : ""))
-        .join(" ")
-        .toLowerCase()
-        .includes(q);
+    if (!typed) return null;
+    return {
+      clients: (clientsQuery.data ?? []).slice(0, 4),
+      invoices: (invoicesQuery.data ?? []).slice(0, 4),
+      estimates: (estimatesQuery.data ?? []).slice(0, 3),
+      // Archived expenses, not deleted ones (includeArchived returns both).
+      expenses: (expensesQuery.data ?? []).filter((e) => searchVisibility(e) !== 1).slice(0, 4),
+    };
+  }, [typed, clientsQuery.data, invoicesQuery.data, estimatesQuery.data, expensesQuery.data]);
 
-    const clients = (clientsQuery.data ?? [])
-      .filter((c) => match(c.organization, c.fname, c.lname, c.firstName, c.lastName, c.email))
-      .slice(0, 4);
-    const invoices = (invoicesQuery.data ?? [])
-      .filter((inv) =>
-        match(inv.invoice_number, inv.invoiceNumber, inv.current_organization, inv.description),
-      )
-      .slice(0, 4);
-    const estimates = (estimatesQuery.data ?? [])
-      .filter((est) =>
-        match(est.estimate_number, est.estimateNumber, est.current_organization, est.description),
-      )
-      .slice(0, 3);
-    const expenses = (expensesQuery.data ?? [])
-      .filter((exp) => match(exp.vendor, exp.category_name, exp.notes))
-      .slice(0, 4);
-    return { clients, invoices, estimates, expenses };
-  }, [search, clientsQuery.data, invoicesQuery.data, estimatesQuery.data, expensesQuery.data]);
+  // Every result's page, in the order shown: Arrow keys move the highlight, Enter opens it (#523).
+  const resultPaths = useMemo(
+    () =>
+      searchResults
+        ? [
+            ...searchResults.clients.map(
+              (c) => `/clients/${encodeURIComponent(String(c.sourceId ?? c.id ?? ""))}`,
+            ),
+            ...searchResults.invoices.map(
+              (i) => `/invoices/${encodeURIComponent(String(i.sourceId ?? i.id ?? ""))}`,
+            ),
+            ...searchResults.estimates.map(
+              (e) => `/estimates/${encodeURIComponent(String(e.sourceId ?? e.id ?? ""))}`,
+            ),
+            ...searchResults.expenses.map(
+              (x) => `/expenses/${encodeURIComponent(String(x.sourceId ?? x.source_id ?? ""))}`,
+            ),
+          ]
+        : [],
+    [searchResults],
+  );
+  const [activeResult, setActiveResult] = useState(0);
+  useEffect(() => setActiveResult(0), [resultPaths]);
+  const resultIdBase = useId();
+  /** Props that mark a result as highlighted (and give it an id for aria-activedescendant). */
+  const resultProps = (to: string) => {
+    const index = resultPaths.indexOf(to);
+    return {
+      id: `${resultIdBase}-r${index}`,
+      className: `global-search-item${index === activeResult ? " is-active" : ""}`,
+      onMouseEnter: () => setActiveResult(index),
+      onClick: () => go(to),
+    };
+  };
 
   const searchLoading =
+    search.trim() !== typed ||
     clientsQuery.isLoading ||
     invoicesQuery.isLoading ||
     estimatesQuery.isLoading ||
@@ -1087,7 +1143,7 @@ function TopBar({
         {navOpen ? <X size={18} /> : <Menu size={18} />}
       </button>
       {searching && (
-        <div className="search-wrap" style={{ maxWidth: 460, position: "relative" }}>
+        <div className="search-wrap topbar-search">
           <Search />
           <input
             className="input"
@@ -1096,12 +1152,30 @@ function TopBar({
             placeholder="Search clients, invoices, estimates, expenses…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            role="combobox"
+            aria-expanded={resultPaths.length > 0}
+            aria-controls={`${resultIdBase}-results`}
+            aria-autocomplete="list"
+            aria-activedescendant={
+              resultPaths.length > 0 ? `${resultIdBase}-r${activeResult}` : undefined
+            }
             onKeyDown={(e) => {
               if (e.key === "Escape") setOpen(null);
+              else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                if (resultPaths.length === 0) return;
+                e.preventDefault();
+                const step = e.key === "ArrowDown" ? 1 : -1;
+                setActiveResult((i) => (i + step + resultPaths.length) % resultPaths.length);
+              } else if (e.key === "Enter") {
+                const to = resultPaths[activeResult];
+                if (!to || search.trim() !== typed) return;
+                e.preventDefault();
+                go(to);
+              }
             }}
           />
           {searchResults ? (
-            <div className="global-search-pop" style={{ left: 0, right: "auto", width: 460 }}>
+            <div className="global-search-pop topbar-search-pop">
               {searchResults.clients.length === 0 &&
               searchResults.invoices.length === 0 &&
               searchResults.estimates.length === 0 &&
@@ -1117,7 +1191,7 @@ function TopBar({
                   {searchLoading ? "Searching…" : `No matching records for “${search}”`}
                 </div>
               ) : (
-                <div className="global-search-results">
+                <div className="global-search-results" id={`${resultIdBase}-results`}>
                   {searchResults.clients.length > 0 ? (
                     <div>
                       <div className="global-search-group-lbl">Clients</div>
@@ -1133,10 +1207,12 @@ function TopBar({
                           <button
                             key={id}
                             type="button"
-                            className="global-search-item"
-                            onClick={() => go(`/clients/${encodeURIComponent(id)}`)}
+                            {...resultProps(`/clients/${encodeURIComponent(id)}`)}
                           >
-                            <span>{name}</span>
+                            <span>
+                              {name}
+                              <ArchivedTag row={c} />
+                            </span>
                             <span className="muted" style={{ fontSize: 12 }}>
                               {String(c.email ?? "")}
                             </span>
@@ -1156,14 +1232,14 @@ function TopBar({
                           <button
                             key={id}
                             type="button"
-                            className="global-search-item"
-                            onClick={() => go(`/invoices/${encodeURIComponent(id)}`)}
+                            {...resultProps(`/invoices/${encodeURIComponent(id)}`)}
                           >
                             <span>
                               #{String(inv.invoice_number ?? inv.invoiceNumber ?? id)}
                               {inv.current_organization
                                 ? ` — ${String(inv.current_organization)}`
                                 : ""}
+                              <ArchivedTag row={inv} />
                             </span>
                             <span style={{ fontWeight: 600 }}>
                               {formatMoney(value as number | string, currency)}
@@ -1184,14 +1260,14 @@ function TopBar({
                           <button
                             key={id}
                             type="button"
-                            className="global-search-item"
-                            onClick={() => go(`/estimates/${encodeURIComponent(id)}`)}
+                            {...resultProps(`/estimates/${encodeURIComponent(id)}`)}
                           >
                             <span>
                               #{String(est.estimate_number ?? est.estimateNumber ?? id)}
                               {est.current_organization
                                 ? ` — ${String(est.current_organization)}`
                                 : ""}
+                              <ArchivedTag row={est} />
                             </span>
                             <span style={{ fontWeight: 600 }}>
                               {formatMoney(value as number | string, currency)}
@@ -1211,11 +1287,12 @@ function TopBar({
                           <button
                             key={id}
                             type="button"
-                            className="global-search-item"
-                            onClick={() => go(`/expenses/${encodeURIComponent(id)}`)}
+                            {...resultProps(`/expenses/${encodeURIComponent(id)}`)}
                           >
                             <span>
-                              {exp.vendor || "Expense"} — {exp.category_name || "Uncategorized"}
+                              {exp.vendor || "Expense"} —{" "}
+                              {exp.category_name || "Uncategorized Expenses"}
+                              <ArchivedTag row={exp} />
                             </span>
                             <span style={{ fontWeight: 600 }}>
                               {formatMoney(
@@ -1242,6 +1319,7 @@ function TopBar({
         className="icon-btn"
         title="Search"
         aria-label="Search"
+        aria-expanded={searching}
         onClick={() => setOpen(searching ? null : "search")}
       >
         <Search size={19} />
@@ -1252,16 +1330,21 @@ function TopBar({
           type="button"
           className="icon-btn"
           title="Notifications"
-          aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : "Notifications"}
-          onClick={() => setOpen(open === "notifications" ? null : "notifications")}
+          aria-expanded={open === "notifications"}
+          onClick={openNotifications}
         >
-          <Bell size={19} />
-          {unreadCount > 0 ? (
-            <span className="notif-badge">{unreadCount > 9 ? "9+" : unreadCount}</span>
+          {/* Named by its content, so the visible count is part of the name (WCAG 2.5.3). */}
+          <Bell size={19} aria-hidden="true" />
+          <span className="sr-only">Notifications</span>
+          {newCount > 0 ? (
+            <span className="notif-badge">
+              {newCount > 9 ? "9+" : newCount}
+              <span className="sr-only"> new</span>
+            </span>
           ) : null}
         </button>
         {open === "notifications" && (
-          <div className="menu" style={{ width: 360 }}>
+          <div className="menu notif-menu">
             <div className="notif-head">
               <span>Notifications</span>
               {unreadCount > 0 ? (
@@ -1284,18 +1367,28 @@ function TopBar({
                 <div className="notif-empty">You're all caught up.</div>
               ) : (
                 notifications.map((n) => (
-                  <button
-                    key={n.id}
-                    type="button"
-                    className={`notif-item ${n.read ? "" : "unread"}`}
-                    onClick={() => handleNotificationClick(n)}
-                  >
-                    <span className="notif-title">{n.title}</span>
-                    {n.message ? <span className="notif-msg">{n.message}</span> : null}
-                    {n.createdAt ? (
-                      <span className="faint notif-when">{relativeTime(n.createdAt)}</span>
+                  <div key={n.id} className="notif-row">
+                    <button
+                      type="button"
+                      className={`notif-item ${n.read ? "" : "unread"}`}
+                      onClick={() => handleNotificationClick(n)}
+                    >
+                      <span className="notif-title">{n.title}</span>
+                      {n.message ? <span className="notif-msg">{n.message}</span> : null}
+                      {n.createdAt ? (
+                        <span className="faint notif-when">{relativeTime(n.createdAt)}</span>
+                      ) : null}
+                    </button>
+                    {n.action ? (
+                      <button
+                        type="button"
+                        className="btn ghost sm notif-action"
+                        onClick={() => handleNotificationClick({ ...n, to: n.action!.to })}
+                      >
+                        {n.action.label}
+                      </button>
                     ) : null}
-                  </button>
+                  </div>
                 ))
               )}
             </div>
@@ -1309,6 +1402,7 @@ function TopBar({
           className="icon-btn"
           title="Help"
           aria-label="Help"
+          aria-expanded={open === "help"}
           onClick={() => setOpen(open === "help" ? null : "help")}
         >
           <HelpCircle size={19} />
@@ -1338,7 +1432,8 @@ function TopBar({
           type="button"
           className="avatar-btn"
           title={`${user.name} (${user.email})`}
-          aria-label="Account menu"
+          aria-label={`${user.initials}, account menu`}
+          aria-expanded={open === "account"}
           onClick={() => setOpen(open === "account" ? null : "account")}
         >
           <span>{user.initials}</span>
@@ -1384,7 +1479,7 @@ function TopBar({
                 void onLogout();
               }}
             >
-              <LogOut size={16} /> Log out
+              <LogOut size={16} /> Sign out
             </button>
           </div>
         )}

@@ -10,7 +10,6 @@
  *   project page's Team → Manage Team and Team → member → Projects send.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 type App = ReturnType<typeof createTestApp>;
@@ -41,7 +40,6 @@ const logTime = (cookie: string, body: Record<string, unknown>) =>
 
 beforeAll(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);
@@ -293,11 +291,13 @@ describe("assigning team members to projects", () => {
 });
 
 describe("team-member billable rates", () => {
-  it("are kept to whole cents, like every hourly rate", async () => {
+  it("are whole cents, like every hourly rate: more decimals are refused, not rounded (#602)", async () => {
     const path = `/api/team-members/${encodeURIComponent(members.employee.teamId)}`;
     const res = await call(ownerCookie, "PUT", path, { billableRate: 75.555 });
-    expect(res.status, JSON.stringify(res.json)).toBe(200);
-    expect(res.json.data.billableRate).toBe(75.56);
+    expect(res.status, JSON.stringify(res.json)).toBe(400);
+    expect(res.json.error).toContain("decimals");
+    const ok = await call(ownerCookie, "PUT", path, { billableRate: 75.56 });
+    expect(ok.json.data.billableRate).toBe(75.56);
     await call(ownerCookie, "PUT", path, { billableRate: 80 });
   });
 });

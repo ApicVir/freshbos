@@ -20,6 +20,8 @@
  * - The per-document share links (/view/invoice/:token) keep working on their own; the portal links
  *   to them.
  */
+import { CURRENCY_UNSUPPORTED, stripeCanCharge } from "../payments/stripe-currencies";
+import { nonPrimaryBusinessId, portalPath } from "../business-context";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import { inJsonArray } from "../../db/sql-lists";
 import { z } from "zod";
@@ -33,7 +35,7 @@ import {
   payments,
   sentEmails,
 } from "../../db/schema";
-import { defaultClientEmail, documentTranslator } from "../../shared/document-i18n";
+import { defaultClientEmail, localeTranslator } from "../../shared/document-i18n";
 import {
   appendSignature,
   fillEmailTemplate,
@@ -43,11 +45,16 @@ import {
 import { clientDocumentLocale } from "../document-locale";
 import { APP_NAME } from "../../shared/app-info";
 import { runAfterResponse } from "../app-context";
-import { formatMinor, parseMinor } from "../../shared/money";
-import { getOrCreatePublicToken, rateLimit } from "../services/auth-store";
+import { formatCurrencyMinor, fromThousandths, toThousandths } from "../../shared/money";
+import {
+  durableRateLimit,
+  getOrCreatePublicToken,
+  rateLimit,
+  retryAfterText,
+} from "../services/auth-store";
 import {
   CLIENT_PORTAL_INVITE_TTL_MS,
-  CLIENT_PORTAL_COOKIE_NAME,
+  clientPortalCookieName,
   CLIENT_PORTAL_COOKIE_PATH,
   CLIENT_PORTAL_SESSION_TTL_MS,
   consumeClientPortalLinkToken,
@@ -76,13 +83,24 @@ import {
   publicBusiness,
   publicRateLimit,
 } from "./public-shared";
-import { sessionOf } from "./domain-shared";
+import { isRecord, sessionOf } from "./domain-shared";
 import {
   detachDocumentAttachment,
   DOCUMENT_ATTACHMENT_RELATION,
   listDocumentAttachments,
 } from "../repositories/files";
-import { attachmentDto, MAX_PROJECT_FILES, readDocumentAttachment } from "./document-attachments";
+import {
+  attachmentDto,
+  locateDocumentAttachment,
+  readDocumentAttachment,
+} from "./document-attachments";
+import {
+  assertProjectHasRoom,
+  finishProjectUpload,
+  ProjectUploadFinishFields,
+  ProjectUploadStartFields,
+  startProjectUpload,
+} from "./project-file-uploads";
 import { storeUpload } from "./domain-files";
 import { clientProject, clientProjects } from "./projects";
 import { assertVisible } from "./record-scope";
@@ -163,15 +181,26 @@ export function clientsForEmail(ctx: Pick<OpContext, "db">, email: string): Clie
  */
 export type PortalRole = "holder" | "member";
 
+/**
+ * What an address may see in the client's account (#555). "full": everything (an invited member
+ * still can't manage the team or the saved card). "documents": the invoices and estimates the
+ * client received, and nothing else (FreshBooks: an invited employee gets "access to your received
+ * invoices and estimates/proposals only"). Account holders always have full access.
+ */
+export type PortalAccess = "full" | "documents";
+export const PORTAL_ACCESS_LEVELS = ["full", "documents"] as const;
+
+const toAccess = (value: unknown): PortalAccess => (value === "documents" ? "documents" : "full");
+
 /** The client and the address's role, if the client still exists and `email` still belongs to it. */
 export function activeClientFor(
   ctx: Pick<OpContext, "db">,
   clientSourceId: string,
   email: string,
-): { client: ClientRow; role: PortalRole } | null {
+): { client: ClientRow; role: PortalRole; access: PortalAccess } | null {
   const client = ctx.db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
   if (!client || isDeleted(client)) return null;
-  if (lc(client.email) === email) return { client, role: "holder" };
+  if (lc(client.email) === email) return { client, role: "holder", access: "full" };
   const contact = ctx.db
     .select({ id: clientContacts.id })
     .from(clientContacts)
@@ -182,9 +211,9 @@ export function activeClientFor(
       ),
     )
     .get();
-  if (contact) return { client, role: "holder" };
+  if (contact) return { client, role: "holder", access: "full" };
   const member = ctx.db
-    .select({ sourceId: clientPortalMembers.sourceId })
+    .select({ sourceId: clientPortalMembers.sourceId, access: clientPortalMembers.access })
     .from(clientPortalMembers)
     .where(
       and(
@@ -193,7 +222,7 @@ export function activeClientFor(
       ),
     )
     .get();
-  return member ? { client, role: "member" } : null;
+  return member ? { client, role: "member", access: toAccess(member.access) } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -210,10 +239,15 @@ function isHttps(ctx: Pick<OpContext, "env" | "request">): boolean {
   return ctx.request.forwardedProto === "https";
 }
 
+/** This business's portal cookie (src/server/services/client-portal-store.ts). */
+function portalCookieName(ctx: OpContext): string {
+  return clientPortalCookieName(nonPrimaryBusinessId(ctx.sqlite));
+}
+
 function setPortalCookie(ctx: OpContext, value: string, maxAgeSeconds: number) {
   ctx.appendHeader(
     "Set-Cookie",
-    `${CLIENT_PORTAL_COOKIE_NAME}=${value}; Path=${CLIENT_PORTAL_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${isHttps(ctx) ? "; Secure" : ""}`,
+    `${portalCookieName(ctx)}=${value}; Path=${CLIENT_PORTAL_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${isHttps(ctx) ? "; Secure" : ""}`,
   );
 }
 
@@ -223,12 +257,13 @@ export type PortalAuth = {
   session: ClientPortalSession;
   client: ClientRow;
   role: PortalRole;
+  access: PortalAccess;
   token: string;
 };
 
 /** The signed-in client, or null. Only the portal cookie counts: never a bearer token or staff cookie. */
 function portalAuth(ctx: OpContext): PortalAuth | null {
-  const token = parseClientPortalCookie(ctx.request.cookie);
+  const token = parseClientPortalCookie(ctx.request.cookie, portalCookieName(ctx));
   if (!token) return null;
   const session = getClientPortalSession(ctx.sqlite, token);
   if (!session) return null;
@@ -238,15 +273,30 @@ function portalAuth(ctx: OpContext): PortalAuth | null {
     revokeClientPortalSession(ctx.sqlite, token);
     return null;
   }
-  return { session, client: access.client, role: access.role, token };
+  return { session, client: access.client, role: access.role, access: access.access, token };
 }
 
 export function requirePortalAuth(ctx: OpContext): PortalAuth {
   const auth = portalAuth(ctx);
   if (!auth) {
-    if (parseClientPortalCookie(ctx.request.cookie)) clearPortalCookie(ctx);
+    if (parseClientPortalCookie(ctx.request.cookie, portalCookieName(ctx))) clearPortalCookie(ctx);
     throw new OpError(401, "Please sign in to your client account.");
   }
+  return auth;
+}
+
+/**
+ * The signed-in client, with full access: a team member limited to invoices and estimates (#555)
+ * is refused payments, credits, projects, the saved payment method, paying in the portal, the team
+ * list and agreements. Every portal op outside invoices and estimates calls this, not
+ * requirePortalAuth.
+ */
+export function requireFullPortalAccess(ctx: OpContext): PortalAuth {
+  const auth = requirePortalAuth(ctx);
+  if (auth.access !== "full")
+    throw new OpError(403, "Your access to this account is limited to invoices and estimates.", {
+      code: "limited_access",
+    });
   return auth;
 }
 
@@ -273,10 +323,18 @@ export const requestLink = defineOp({
     const email = normalizeEmail(input.email);
     if (!email) throw new OpError(400, "Enter a valid email address.");
 
-    if (!rateLimit(`portal-link-ip:${ctx.request.clientIp}`, 5, FIFTEEN_MIN))
-      throw new OpError(429, "Too many sign-in requests. Try again in a few minutes.");
+    // Kept in the database, so a restart of the Durable Object doesn't reset them.
+    const byIp = durableRateLimit(
+      ctx.sqlite,
+      `portal-link-ip:${ctx.request.clientIp}`,
+      5,
+      FIFTEEN_MIN,
+    );
+    if (!byIp.allowed)
+      throw new OpError(429, `Too many sign-in requests. ${retryAfterText(byIp.retryAfterMs)}`);
     // Per address: quietly stop sending, so the limit says nothing about whether the account exists.
-    if (!rateLimit(`portal-link-email:${email}`, 3, ONE_HOUR)) return generic;
+    if (!durableRateLimit(ctx.sqlite, `portal-link-email:${email}`, 3, ONE_HOUR).allowed)
+      return generic;
 
     // Install-wide problems are reported the same way for every address.
     if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
@@ -293,7 +351,7 @@ export const requestLink = defineOp({
 
     const links = matches.map((client) => {
       const { token } = createClientPortalLinkToken(ctx.sqlite, client.sourceId, email);
-      return { client, url: `${base}/portal#token=${encodeURIComponent(token)}` };
+      return { client, url: `${base}${portalPath(ctx.sqlite)}#token=${encodeURIComponent(token)}` };
     });
     const businessName = getBusinessProfile(ctx.db).name || APP_NAME;
     const linkText =
@@ -301,7 +359,7 @@ export const requestLink = defineOp({
         ? links[0].url
         : links.map((l) => `${clientDisplayName(l.client)}:\n${l.url}`).join("\n\n");
     // In the (first) client's language, like the documents they're sent.
-    const t = documentTranslator(clientDocumentLocale(ctx.db, links[0].client.sourceId).language);
+    const t = localeTranslator(clientDocumentLocale(ctx.db, links[0].client.sourceId));
     const body = [
       t("emailGreetingNoName"),
       t(links.length === 1 ? "portalSignInIntro" : "portalSignInIntroMany", {
@@ -352,17 +410,24 @@ export const verifyLink = defineOp({
   access: "public",
   input: VerifyLinkInput,
   run: (ctx, { token }) => {
-    if (!rateLimit(`portal-verify-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN))
-      throw new OpError(429, "Too many attempts. Try again in a few minutes.");
+    const limit = durableRateLimit(
+      ctx.sqlite,
+      `portal-verify-ip:${ctx.request.clientIp}`,
+      20,
+      FIFTEEN_MIN,
+    );
+    if (!limit.allowed)
+      throw new OpError(429, `Too many attempts. ${retryAfterText(limit.retryAfterMs)}`);
     if (!token) throw new OpError(400, INVALID_LINK);
     const consumed = consumeClientPortalLinkToken(ctx.sqlite, token);
     if (!consumed) throw new OpError(400, INVALID_LINK);
     const access = activeClientFor(ctx, consumed.clientSourceId, consumed.email);
     if (!access) throw new OpError(400, INVALID_LINK);
     const { client, role } = access;
+    const level = access.access;
 
     // A stale portal session in this browser is replaced, never reused.
-    const previous = parseClientPortalCookie(ctx.request.cookie);
+    const previous = parseClientPortalCookie(ctx.request.cookie, portalCookieName(ctx));
     if (previous) revokeClientPortalSession(ctx.sqlite, previous);
     const created = createClientPortalSession(
       ctx.sqlite,
@@ -390,13 +455,13 @@ export const verifyLink = defineOp({
     ctx.services.recordEvent("client_portal.login", "client-portal", {
       clientSourceId: client.sourceId,
     });
-    return sessionPayload(ctx, { client, role, email: consumed.email });
+    return sessionPayload(ctx, { client, role, access: level, email: consumed.email });
   },
 });
 
 function sessionPayload(
   ctx: OpContext,
-  who: { client: ClientRow; role: PortalRole; email: string } | null,
+  who: { client: ClientRow; role: PortalRole; access: PortalAccess; email: string } | null,
 ) {
   if (!who)
     return { ok: true as const, authenticated: false as const, business: publicBusiness(ctx) };
@@ -406,7 +471,11 @@ function sessionPayload(
     client: { name: clientDisplayName(who.client), email: who.email },
     // Only the client's own addresses manage the client's portal team.
     canManageTeam: who.role === "holder",
+    // "documents": a team member who sees invoices and estimates only (#555).
+    access: who.access,
     business: publicBusiness(ctx),
+    // The client's language, for pages that have nothing else to go by (an agreement not found).
+    documentLocale: clientDocumentLocale(ctx.db, who.client.sourceId),
   };
 }
 
@@ -416,10 +485,13 @@ export const portalSession = defineOp({
   run: (ctx) => {
     publicRateLimit(ctx, "portal-session");
     const auth = portalAuth(ctx);
-    if (!auth && parseClientPortalCookie(ctx.request.cookie)) clearPortalCookie(ctx);
+    if (!auth && parseClientPortalCookie(ctx.request.cookie, portalCookieName(ctx)))
+      clearPortalCookie(ctx);
     return sessionPayload(
       ctx,
-      auth ? { client: auth.client, role: auth.role, email: auth.session.email } : null,
+      auth
+        ? { client: auth.client, role: auth.role, access: auth.access, email: auth.session.email }
+        : null,
     );
   },
 });
@@ -428,7 +500,7 @@ export const portalSession = defineOp({
 export const portalLogout = defineOp({
   access: "public",
   run: (ctx) => {
-    const token = parseClientPortalCookie(ctx.request.cookie);
+    const token = parseClientPortalCookie(ctx.request.cookie, portalCookieName(ctx));
     if (token) revokeClientPortalSession(ctx.sqlite, token);
     clearPortalCookie(ctx);
     return { ok: true as const, authenticated: false as const };
@@ -446,7 +518,7 @@ function addTo(map: Map<string, number>, currency: string, minor: number) {
 const totalsList = (map: Map<string, number>) =>
   [...map.entries()]
     .filter(([, minor]) => minor !== 0)
-    .map(([currencyCode, minor]) => ({ currencyCode, amount: formatMinor(minor) }));
+    .map(([currencyCode, minor]) => ({ currencyCode, amount: fromThousandths(minor) }));
 
 /**
  * GET /api/portal/documents: the signed-in client's invoices, estimates, payments and credits.
@@ -456,7 +528,10 @@ export const portalDocuments = defineOp({
   access: "public",
   run: (ctx) => {
     publicRateLimit(ctx, "portal-docs", 60);
-    const { client, session } = requirePortalAuth(ctx);
+    const { client, session, access } = requirePortalAuth(ctx);
+    // A team member limited to invoices and estimates (#555) sees those, without paying in the
+    // portal, payments, credits or projects.
+    const full = access === "full";
     const { db, sqlite } = ctx;
     const clientId = client.sourceId;
     const fallbackCurrency = client.currencyCode || getBusinessProfile(db).currency || "USD";
@@ -469,27 +544,38 @@ export const portalDocuments = defineOp({
       .all()
       .filter((inv) => !isDeleted(inv) && !isInvoiceDraft(inv));
     const outstanding = new Map<string, number>();
-    const onlinePayment = Boolean(getStripeCheckoutConfig(ctx));
+    const stripeConfig = full ? getStripeCheckoutConfig(ctx) : null;
+    const onlinePayment = Boolean(stripeConfig);
     const invoiceList = invoiceRows.map((inv) => {
       const currencyCode = inv.currencyCode || fallbackCurrency;
-      const outstandingMinor = Math.max(0, invoiceOutstandingMinor(inv));
+      // In thousandths, so totals across invoices add up whatever the currency (#460).
+      const outstandingMinor = toThousandths(
+        formatCurrencyMinor(Math.max(0, invoiceOutstandingMinor(inv)), inv.currencyCode),
+      );
       addTo(outstanding, currencyCode, outstandingMinor);
       const token = getOrCreatePublicToken(sqlite, "invoice", inv.sourceId);
-      const payable = onlinePayment && isInvoicePayable(inv);
+      // A currency the Stripe account can't charge isn't payable here (#461); its page says why.
+      const currencyUnsupported =
+        onlinePayment && isInvoicePayable(inv) && !stripeCanCharge(db, stripeConfig, currencyCode);
+      const payable = onlinePayment && isInvoicePayable(inv) && !currencyUnsupported;
       const choices = payable ? invoicePaymentChoices(ctx, inv) : null;
       return {
         // The share token identifies the invoice when paying several at once.
         token,
         payable,
+        unpayableReason: currencyUnsupported ? CURRENCY_UNSUPPORTED : null,
         // What may be paid on it: the balance, the deposit still due, or (partial payments on) an amount between.
         payment: choices
           ? {
               allowPartial: choices.allowPartial,
-              minimum: formatMinor(choices.minimumMinor),
-              depositDue: choices.depositDueMinor > 0 ? formatMinor(choices.depositDueMinor) : null,
+              minimum: formatCurrencyMinor(choices.minimumMinor, inv.currencyCode),
+              depositDue:
+                choices.depositDueMinor > 0
+                  ? formatCurrencyMinor(choices.depositDueMinor, inv.currencyCode)
+                  : null,
               // A payment schedule's next installment: what's owed on it now.
               installmentDue: choices.installment
-                ? formatMinor(choices.installment.dueMinor)
+                ? formatCurrencyMinor(choices.installment.dueMinor, inv.currencyCode)
                 : null,
             }
           : null,
@@ -497,9 +583,9 @@ export const portalDocuments = defineOp({
         status: inv.v3Status ?? inv.displayStatus ?? inv.status ?? "",
         createDate: inv.createDate ?? "",
         dueDate: inv.dueDate ?? "",
-        amount: formatMinor(parseMinor(inv.amount)),
-        paidAmount: formatMinor(parseMinor(inv.paidAmount)),
-        outstanding: formatMinor(outstandingMinor),
+        amount: fromThousandths(toThousandths(inv.amount)),
+        paidAmount: fromThousandths(toThousandths(inv.paidAmount)),
+        outstanding: fromThousandths(outstandingMinor),
         currencyCode,
         url: `/view/invoice/${token}`,
       };
@@ -522,7 +608,7 @@ export const portalDocuments = defineOp({
         status: est.uiStatus ?? est.v3Status ?? est.displayStatus ?? est.status ?? "",
         isProposal: Boolean(est.isProposal),
         createDate: est.createDate ?? "",
-        amount: formatMinor(parseMinor(est.amount)),
+        amount: fromThousandths(toThousandths(est.amount)),
         currencyCode: est.currencyCode || fallbackCurrency,
         url: `/view/estimate/${getOrCreatePublicToken(sqlite, "estimate", est.sourceId)}`,
       }));
@@ -530,49 +616,59 @@ export const portalDocuments = defineOp({
     // Payments on this client's visible invoices, plus payments recorded against the client directly.
     const invoiceNumbers = new Map(invoiceRows.map((inv) => [inv.sourceId, inv.invoiceNumber]));
     const invoiceIds = [...invoiceNumbers.keys()];
-    const paymentRows = db
-      .select()
-      .from(payments)
-      .where(
-        and(
-          sql`${payments.visibilityState} IS NOT 1`,
-          or(
-            inJsonArray(payments.invoiceSourceId, invoiceIds),
+    const paymentRows = !full
+      ? []
+      : db
+          .select()
+          .from(payments)
+          .where(
             and(
-              sql`coalesce(${payments.invoiceSourceId}, '') = ''`,
-              eq(payments.clientSourceId, clientId),
+              sql`${payments.visibilityState} IS NOT 1`,
+              or(
+                inJsonArray(payments.invoiceSourceId, invoiceIds),
+                and(
+                  sql`coalesce(${payments.invoiceSourceId}, '') = ''`,
+                  eq(payments.clientSourceId, clientId),
+                ),
+              ),
             ),
-          ),
-        ),
-      )
-      .orderBy(desc(payments.date), desc(payments.id))
-      .all();
+          )
+          .orderBy(desc(payments.date), desc(payments.id))
+          .all();
     const paymentList = paymentRows.map((p) => ({
       date: p.date ?? "",
-      amount: formatMinor(parseMinor(p.amount)),
+      amount: fromThousandths(toThousandths(p.amount)),
       currencyCode: p.currencyCode || fallbackCurrency,
       type: p.type ?? "",
       invoiceNumber: p.invoiceSourceId ? (invoiceNumbers.get(p.invoiceSourceId) ?? "") : "",
+      // What of an online payment was refunded (#699): a refunded payment isn't just "0.00".
+      refunded:
+        isRecord(p.rawJson) && toThousandths(p.rawJson.refunded_amount as string | undefined) > 0
+          ? fromThousandths(toThousandths(p.rawJson.refunded_amount as string))
+          : null,
     }));
 
     const creditBalance = new Map<string, number>();
-    const creditList = db
-      .select()
-      .from(creditNotes)
-      .where(eq(creditNotes.clientSourceId, clientId))
-      .orderBy(desc(creditNotes.date), desc(creditNotes.id))
-      .all()
+    const creditRows = full
+      ? db
+          .select()
+          .from(creditNotes)
+          .where(eq(creditNotes.clientSourceId, clientId))
+          .orderBy(desc(creditNotes.date), desc(creditNotes.id))
+          .all()
+      : [];
+    const creditList = creditRows
       .filter((c) => !isDeleted(c) && !isDraftStatus(c.status, c.displayStatus, c.v3Status))
       .map((c) => {
         const currencyCode = c.currencyCode || fallbackCurrency;
-        const remainingMinor = Math.max(0, parseMinor(c.remainingAmount));
+        const remainingMinor = Math.max(0, toThousandths(c.remainingAmount));
         addTo(creditBalance, currencyCode, remainingMinor);
         return {
           creditNumber: c.creditNumber ?? "",
           date: c.date ?? "",
           description: c.description ?? "",
-          amount: formatMinor(parseMinor(c.amount)),
-          remaining: formatMinor(remainingMinor),
+          amount: fromThousandths(toThousandths(c.amount)),
+          remaining: fromThousandths(remainingMinor),
           currencyCode,
           status: c.v3Status ?? c.displayStatus ?? c.status ?? "",
         };
@@ -593,7 +689,7 @@ export const portalDocuments = defineOp({
         payments: paymentList,
         credits: creditList,
         // Projects the client was invited to: their discussion and files.
-        projects: clientProjects(ctx, clientId).map((p) => ({
+        projects: (full ? clientProjects(ctx, clientId) : []).map((p) => ({
           id: p.sourceId,
           title: p.title ?? "",
           description: p.description ?? "",
@@ -620,10 +716,23 @@ export const portalProjectFile = defineOp({
   input: PortalProjectFileInput,
   run: (ctx, { projectSourceId, fileSourceId }) => {
     publicRateLimit(ctx, "portal-files", 60);
-    const { client } = requirePortalAuth(ctx);
+    const { client } = requireFullPortalAccess(ctx);
     const project = clientProject(ctx, client.sourceId, projectSourceId);
     if (!project) throw new OpError(404, "Project not found");
     return readDocumentAttachment(ctx, "project", project.sourceId, fileSourceId);
+  },
+});
+
+/** Where that file is stored, for the route to stream it from R2. Same checks as `portalProjectFile`. */
+export const portalProjectFileLocate = defineOp({
+  access: "public",
+  input: PortalProjectFileInput,
+  run: (ctx, { projectSourceId, fileSourceId }) => {
+    publicRateLimit(ctx, "portal-files", 60);
+    const { client } = requireFullPortalAccess(ctx);
+    const project = clientProject(ctx, client.sourceId, projectSourceId);
+    if (!project) throw new OpError(404, "Project not found");
+    return locateDocumentAttachment(ctx, "project", project.sourceId, fileSourceId);
   },
 });
 
@@ -643,41 +752,86 @@ export const PortalProjectUploadInput = z.object({
   projectSourceId: z.string().min(1).max(200),
   filename: z.string().max(500),
   bytes: z.instanceof(Uint8Array),
+  /** Uploaded to go with a discussion post: the post's email tells the team, not one per file. */
+  forPost: z.boolean().optional(),
 });
+
+/** The signed-in client's invited project, with the upload rate limits counted. */
+function portalUploadTarget(ctx: OpContext, projectSourceId: string) {
+  publicRateLimit(ctx, "portal-files", 60);
+  const { client, session } = requireFullPortalAccess(ctx);
+  const project = clientProject(ctx, client.sourceId, projectSourceId);
+  if (!project) throw new OpError(404, "Project not found");
+  if (
+    !rateLimit(
+      ctx.sqlite,
+      `portal-upload-ip:${ctx.request.clientIp}`,
+      PORTAL_UPLOADS_PER_IP,
+      10 * 60 * 1000,
+    ) ||
+    !rateLimit(
+      ctx.sqlite,
+      `portal-upload-project:${project.sourceId}`,
+      PORTAL_PROJECT_UPLOADS_PER_HOUR,
+      ONE_HOUR,
+    )
+  )
+    throw new OpError(429, "Too many uploads. Please wait a few minutes.", {
+      code: "rate_limited",
+    });
+  return { client, session, project };
+}
+
+/** The team hears about a file the client shared, unless it came with a post (that email lists it). */
+function clientFileAdded(
+  ctx: OpContext,
+  target: { client: ClientRow; session: { email: string }; project: { sourceId: string } },
+  file: { sourceId: string; filename: string },
+  forPost: boolean | undefined,
+) {
+  ctx.services.recordEvent(
+    forPost ? "project.client_file_attached" : "project.client_file_added",
+    "client-portal",
+    {
+      projectSourceId: target.project.sourceId,
+      clientSourceId: target.client.sourceId,
+      fileSourceId: file.sourceId,
+      filename: file.filename,
+      authorName: clientDisplayName(target.client),
+      authorEmail: target.session.email,
+    },
+  );
+}
+
+/** The portal's answer to an upload: the project's files, and the one just added. */
+function portalUploadResult(
+  ctx: OpContext,
+  projectSourceId: string,
+  email: string,
+  fileSourceId: string,
+) {
+  const list = portalFiles(ctx, projectSourceId, email);
+  return {
+    ok: true as const,
+    data: list,
+    file: list.find((f) => f.fileSourceId === fileSourceId) ?? null,
+  };
+}
 
 /**
  * POST /api/portal/projects/:projectSourceId/files: an invited client shares a file on the project
  * (FreshBooks: clients post files in a project's discussion). The same checks as the team's uploads
  * (size, type sniffed from the bytes, the project's file limit), rate limited, and the owners are
- * emailed (Settings → Notifications → "A client comments…").
+ * emailed (Settings → Notifications → "A client comments…"). Files up to 10 MB come in one call;
+ * bigger ones are streamed to R2 by the route (`portalProjectFileUploadStart` / `…Finish`).
  */
 export const portalProjectFileUpload = defineOp({
   access: "public",
   input: PortalProjectUploadInput,
-  run: async (ctx, { projectSourceId, filename, bytes }) => {
-    publicRateLimit(ctx, "portal-files", 60);
-    const { client, session } = requirePortalAuth(ctx);
-    const project = clientProject(ctx, client.sourceId, projectSourceId);
-    if (!project) throw new OpError(404, "Project not found");
-    if (
-      !rateLimit(
-        `portal-upload-ip:${ctx.request.clientIp}`,
-        PORTAL_UPLOADS_PER_IP,
-        10 * 60 * 1000,
-      ) ||
-      !rateLimit(
-        `portal-upload-project:${project.sourceId}`,
-        PORTAL_PROJECT_UPLOADS_PER_HOUR,
-        ONE_HOUR,
-      )
-    )
-      throw new OpError(429, "Too many uploads. Please wait a few minutes.", {
-        code: "rate_limited",
-      });
-    if (listDocumentAttachments(ctx.db, "project", project.sourceId).length >= MAX_PROJECT_FILES)
-      throw new OpError(400, `A project can have at most ${MAX_PROJECT_FILES} files.`, {
-        code: "too_many_files",
-      });
+  run: async (ctx, { projectSourceId, filename, bytes, forPost }) => {
+    const target = portalUploadTarget(ctx, projectSourceId);
+    const { client, session, project } = target;
+    assertProjectHasRoom(ctx, project.sourceId);
     const file = await storeUpload(
       ctx,
       {
@@ -688,17 +842,55 @@ export const portalProjectFileUpload = defineOp({
         relation: DOCUMENT_ATTACHMENT_RELATION,
       },
       { uploadedByClient: client.sourceId, uploadedByEmail: session.email },
+      { projectFile: true },
     );
-    ctx.services.recordEvent("project.client_file_added", "client-portal", {
-      projectSourceId: project.sourceId,
-      clientSourceId: client.sourceId,
-      fileSourceId: file.sourceId,
-      filename: file.originalFilename,
-      authorName: clientDisplayName(client),
-      authorEmail: session.email,
-    });
+    const fileSourceId = String(file.sourceId);
+    clientFileAdded(
+      ctx,
+      target,
+      { sourceId: fileSourceId, filename: file.originalFilename || filename },
+      forPost,
+    );
     ctx.setStatus(201);
-    return { ok: true as const, data: portalFiles(ctx, project.sourceId, session.email) };
+    return portalUploadResult(ctx, project.sourceId, session.email, fileSourceId);
+  },
+});
+
+const PortalProjectRef = z.object({ projectSourceId: z.string().min(1).max(200) });
+
+/** Streamed upload, step 1 (src/server/project-file-upload.ts): may this client add it, and where does it go. */
+export const portalProjectFileUploadStart = defineOp({
+  access: "public",
+  input: PortalProjectRef.merge(ProjectUploadStartFields),
+  run: (ctx, { projectSourceId, ...input }) => {
+    const { project } = portalUploadTarget(ctx, projectSourceId);
+    return startProjectUpload(ctx, project.sourceId, input);
+  },
+});
+
+/** Streamed upload, step 2: the bytes are in storage; record the file on the project. */
+export const portalProjectFileUploadFinish = defineOp({
+  access: "public",
+  input: PortalProjectRef.merge(ProjectUploadFinishFields).extend({
+    forPost: z.boolean().optional(),
+  }),
+  run: async (ctx, { projectSourceId, forPost, ...input }) => {
+    publicRateLimit(ctx, "portal-files", 60);
+    const { client, session } = requireFullPortalAccess(ctx);
+    const project = clientProject(ctx, client.sourceId, projectSourceId);
+    if (!project) throw new OpError(404, "Project not found");
+    const fileSourceId = await finishProjectUpload(ctx, project.sourceId, input, {
+      uploadedByClient: client.sourceId,
+      uploadedByEmail: session.email,
+    });
+    clientFileAdded(
+      ctx,
+      { client, session, project },
+      { sourceId: fileSourceId, filename: input.filename },
+      forPost,
+    );
+    ctx.setStatus(201);
+    return portalUploadResult(ctx, project.sourceId, session.email, fileSourceId);
   },
 });
 
@@ -711,7 +903,7 @@ export const portalProjectFileDelete = defineOp({
   input: PortalProjectFileInput,
   run: async (ctx, { projectSourceId, fileSourceId }) => {
     publicRateLimit(ctx, "portal-files", 60);
-    const { client, session } = requirePortalAuth(ctx);
+    const { client, session } = requireFullPortalAccess(ctx);
     const project = clientProject(ctx, client.sourceId, projectSourceId);
     if (!project) throw new OpError(404, "Project not found");
     const file = listDocumentAttachments(ctx.db, "project", project.sourceId).find(
@@ -732,6 +924,8 @@ export const portalProjectFileDelete = defineOp({
       projectSourceId: project.sourceId,
       clientSourceId: client.sourceId,
       fileSourceId,
+      // Named in the owner's bell ("Acme Inc. removed a file from Website").
+      filename: file.filename,
     });
     return { ok: true as const, data: portalFiles(ctx, project.sourceId, session.email) };
   },
@@ -780,12 +974,21 @@ export async function emailClientSignInLink(
   ctx: OpContext,
   client: ClientRow,
   opts: {
-    templateId: "portal_invite" | "card_request";
+    templateId: "portal_invite" | "card_request" | "project_invite";
     entityType: string;
     /** "a portal invite": for the error messages. */
     what: string;
     /** Added to /portal, before the link's fragment (`?card=add`). */
     query?: string;
+    /**
+     * Card requests: the card or bank account already on file ("Visa ending 4242"). The built-in
+     * text then asks the client to update it, and custom templates get it as {{saved_method}}.
+     */
+    savedMethod?: string | null;
+    /** Project invites: the project's name ({{project}}). */
+    projectTitle?: string;
+    /** What the email-history row points at (default: the client). */
+    entitySourceId?: string;
   },
 ): Promise<{ email: string; sentAt: string }> {
   const email = normalizeEmail(client.email);
@@ -815,18 +1018,23 @@ export async function emailClientSignInLink(
   const clientName =
     client.organization || [client.firstName, client.lastName].filter(Boolean).join(" ") || "";
   const custom = Boolean(template.body.trim());
+  const docLocale = clientDocumentLocale(ctx.db, client.sourceId);
   const builtIn = defaultClientEmail({
-    language: clientDocumentLocale(ctx.db, client.sourceId).language,
+    language: docLocale.language,
+    quotes: docLocale.quotes,
     kind: opts.templateId,
     hasName: Boolean(firstName),
+    hasSavedMethod: Boolean(opts.savedMethod),
   });
   const vars = (link: string): Record<string, string> => ({
     client_first_name: firstName || clientName,
     client_name: clientName,
     company_name: businessName,
     business_name: businessName,
-    account_link: `${base}/portal`,
+    account_link: `${base}${portalPath(ctx.sqlite)}`,
     sign_in_link: link,
+    saved_method: opts.savedMethod ?? "",
+    project: opts.projectTitle ?? "",
     signature: template.effectiveSignature || (custom ? "" : businessName),
   });
   const compose = (link: string) => {
@@ -855,7 +1063,9 @@ export async function emailClientSignInLink(
       to: [email],
       cc: [],
       subject,
-      body: compose(`${base}/portal${opts.query ?? ""}#token=${encodeURIComponent(token)}`),
+      body: compose(
+        `${base}${portalPath(ctx.sqlite, opts.query ?? "")}#token=${encodeURIComponent(token)}`,
+      ),
     });
   } catch (err) {
     status = "failed";
@@ -868,7 +1078,7 @@ export async function emailClientSignInLink(
       sourceId: emailSourceId,
       clientSourceId: client.sourceId,
       entityType: opts.entityType,
-      entitySourceId: client.sourceId,
+      entitySourceId: opts.entitySourceId ?? client.sourceId,
       toEmail: email,
       ccEmail: null,
       subject,
@@ -900,5 +1110,8 @@ export const clientPortalOps = {
   "portal.documents": portalDocuments,
   "portal.projectFile": portalProjectFile,
   "portal.projectFileUpload": portalProjectFileUpload,
+  "portal.projectFileLocate": portalProjectFileLocate,
+  "portal.projectFileUploadStart": portalProjectFileUploadStart,
+  "portal.projectFileUploadFinish": portalProjectFileUploadFinish,
   "portal.projectFileDelete": portalProjectFileDelete,
 } as const;

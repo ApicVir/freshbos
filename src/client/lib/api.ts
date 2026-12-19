@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CLIENT_REQUEST_ID_KEY, EXPECTED_VERSION_KEY } from "../../shared/record-version";
 import { useCanRead } from "./can";
+import { assertNoRefusedAmount } from "./refused-amount";
 
 export type Raw = Record<string, unknown>;
 
@@ -57,6 +58,8 @@ export async function apiGet<T>(path: string): Promise<T> {
 }
 
 export async function apiSend<T>(path: string, method: string, body?: unknown): Promise<T> {
+  // Nothing is saved while a number field in the same form refuses its text (#717).
+  if (method.toUpperCase() !== "GET") assertNoRefusedAmount();
   const res = await ensureOk(
     await fetch(path, {
       method,
@@ -242,6 +245,67 @@ export function useDashboard() {
   });
 }
 
+/** GET /api/dashboard/widgets (src/server/ops/domain-dashboard-widgets.ts). */
+export type DashboardWidgets = {
+  today: string;
+  currencies: string[];
+  years: string[];
+  empty: boolean;
+  outstanding: {
+    currency: string;
+    total: number;
+    overdue: number;
+    notYetOverdue: number;
+    aging: Record<"1-30" | "31-60" | "61-90" | "91+", number>;
+    /** The invoices behind each bar and aging range, largest first (a few, and the count, #568). */
+    invoices?: Record<
+      string,
+      {
+        count: number;
+        top: Array<{
+          sourceId: string;
+          invoiceNumber: string;
+          clientName: string;
+          amount: number;
+          daysOverdue: number;
+        }>;
+      }
+    >;
+  };
+  spending: {
+    currency: string;
+    period: string;
+    total: number;
+    /** By parent category (#566); `id` is the parent's ("" for Uncategorized Expenses). */
+    categories: Array<{ id?: string; name: string; amount: number }>;
+  };
+};
+
+/** The dashboard page's widgets, for a currency (empty: the business's) and spending period. */
+export function useDashboardWidgets(params: {
+  outstandingCurrency?: string;
+  spendingCurrency?: string;
+  spendingPeriod?: string;
+  spendingStart?: string;
+  spendingEnd?: string;
+}) {
+  const canRead = useCanRead();
+  const qs = new URLSearchParams();
+  if (params.outstandingCurrency) qs.set("outstandingCurrency", params.outstandingCurrency);
+  if (params.spendingCurrency) qs.set("spendingCurrency", params.spendingCurrency);
+  if (params.spendingPeriod) qs.set("spendingPeriod", params.spendingPeriod);
+  if (params.spendingStart) qs.set("spendingStart", params.spendingStart);
+  if (params.spendingEnd) qs.set("spendingEnd", params.spendingEnd);
+  const url = `/api/dashboard/widgets${qs.size ? `?${qs.toString()}` : ""}`;
+  return useQuery({
+    enabled: canRead("/api/dashboard"),
+    // Under ["dashboard"], so whatever refreshes the dashboard refreshes these too.
+    queryKey: ["dashboard", "widgets", params],
+    queryFn: () => apiGet<{ data: DashboardWidgets }>(url).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+}
+
 /** Server-side filters for GET /api/resources/:resource (archived/deleted rows are excluded by default). */
 export type ResourceListOptions = {
   includeArchived?: boolean;
@@ -251,7 +315,11 @@ export type ResourceListOptions = {
   clientSourceId?: string;
   projectSourceId?: string;
   invoiceSourceId?: string;
+  /** Only the rows about one record: an invoice's or estimate's sent emails and audit entries. */
+  entitySourceId?: string;
   currencyCode?: string;
+  /** Page size (the server reads only that page). Omit for every matching row. */
+  limit?: number;
 };
 
 export function resourceListUrl(
@@ -268,7 +336,9 @@ export function resourceListUrl(
   if (list?.clientSourceId) qs.set("clientSourceId", list.clientSourceId);
   if (list?.projectSourceId) qs.set("projectSourceId", list.projectSourceId);
   if (list?.invoiceSourceId) qs.set("invoiceSourceId", list.invoiceSourceId);
+  if (list?.entitySourceId) qs.set("entitySourceId", list.entitySourceId);
   if (list?.currencyCode) qs.set("currency", list.currencyCode);
+  if (list?.limit !== undefined) qs.set("limit", String(list.limit));
   const search = qs.toString();
   return `/api/resources/${encodeURIComponent(resource)}${search ? `?${search}` : ""}`;
 }
@@ -304,15 +374,30 @@ export function useResource<T = GenericRow>(resource: string, sourceId: string |
 }
 
 export function useExpenses(
-  params?: { vendor?: string; category?: string; receipt?: string; includeArchived?: boolean },
+  params?: {
+    vendor?: string;
+    category?: string;
+    receipt?: string;
+    includeArchived?: boolean;
+    /** Search vendor, notes or category. */
+    q?: string;
+    /** One client's or one project's expenses only. */
+    clientSourceId?: string;
+    projectSourceId?: string;
+    limit?: number;
+  },
   opts?: { enabled?: boolean },
 ) {
   const qs = new URLSearchParams();
+  if (params?.q) qs.set("q", params.q);
+  if (params?.limit !== undefined) qs.set("limit", String(params.limit));
   // Archived (vis_state 2) and deleted (1) expenses too, for the "View Archived / deleted" lists.
   if (params?.includeArchived) qs.set("includeArchived", "true");
   if (params?.vendor) qs.set("vendor", params.vendor);
   if (params?.category) qs.set("category", params.category);
   if (params?.receipt) qs.set("receipt", params.receipt);
+  if (params?.clientSourceId) qs.set("clientSourceId", params.clientSourceId);
+  if (params?.projectSourceId) qs.set("projectSourceId", params.projectSourceId);
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const canRead = useCanRead();
   return useQuery({
@@ -331,10 +416,17 @@ const LINKED_RESOURCES: Record<string, string[]> = {
   payments: ["invoices", "creditNotes", "clients"],
   invoices: ["creditNotes", "clients"],
   creditNotes: ["clients"],
+  // A project's header and list show its logged and unbilled time and amount (#763).
+  timeEntries: ["projects"],
 };
 
+/** The resources whose lists and records go stale when `resource` is written. */
+export function resourcesChangedBy(resource: string): string[] {
+  return [resource, ...(LINKED_RESOURCES[resource] ?? [])];
+}
+
 function invalidateResource(qc: ReturnType<typeof useQueryClient>, resource: string) {
-  for (const r of [resource, ...(LINKED_RESOURCES[resource] ?? [])]) {
+  for (const r of resourcesChangedBy(resource)) {
     qc.invalidateQueries({ queryKey: ["resources", r] });
     qc.invalidateQueries({ queryKey: ["resource", r] });
   }

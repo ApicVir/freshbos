@@ -3,7 +3,6 @@
  * times (Settings → Time Tracking), and the detailed / grouped / simple invoice formats.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 type App = ReturnType<typeof createTestApp>;
@@ -32,7 +31,6 @@ const listEntries = async () =>
 
 beforeAll(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);
@@ -295,7 +293,7 @@ describe("invoice formats", () => {
         note,
       });
     await log(svcDesign, "4", 5400, "Logo sketches"); // 1.5 h
-    await log(svcDev, "5", 1200, "Landing page"); // 0.3333 h
+    await log(svcDev, "5", 1200, "Landing page"); // 0.333333 h
     await log(svcDesign, "6", 2700, "Colour palette"); // 0.75 h
   });
   const preview = async (format?: string) => {
@@ -312,7 +310,7 @@ describe("invoice formats", () => {
     const p = await preview();
     expect(p.lines.map((l) => [l.qty, l.amount])).toEqual([
       [1.5, 180],
-      [0.3333, 40],
+      [0.333333, 40],
       [0.75, 90],
     ]);
     expect(p.total).toBe(310);
@@ -322,19 +320,23 @@ describe("invoice formats", () => {
     const p = await preview("grouped");
     expect(p.lines.map((l) => [l.name, l.qty, l.amount, l.modernTimeEntries.length])).toEqual([
       ["Rebrand — Design", 2.25, 270, 2],
-      ["Rebrand — Development", 0.3333, 40, 1],
+      ["Rebrand — Development", 0.333333, 40, 1],
     ]);
     expect(p.lines[0].description).toBe(
-      "2026-05-04 · 1.5 h · Logo sketches\n2026-05-06 · 0.75 h · Colour palette",
+      "05/04/2026 · 1.5 h · Logo sketches\n05/06/2026 · 0.75 h · Colour palette",
     );
   });
 
   it("simple: one line per project with the total hours", async () => {
     const p = await preview("simple");
     expect(p.lines).toHaveLength(1);
-    // 1.5 + 0.3333 + 0.75 = 2.5833 h × 120 = 309.996 → 310.00
-    expect([p.lines[0].name, p.lines[0].qty, p.lines[0].amount]).toEqual(["Rebrand", 2.5833, 310]);
-    expect(p.lines[0].description).toBe("3 time entries from 2026-05-04 to 2026-05-06");
+    // 1.5 + 0.333333 + 0.75 = 2.583333 h × 120 = 309.99996 → 310.00
+    expect([p.lines[0].name, p.lines[0].qty, p.lines[0].amount]).toEqual([
+      "Rebrand",
+      2.583333,
+      310,
+    ]);
+    expect(p.lines[0].description).toBe("3 time entries from 05/04/2026 to 05/06/2026");
   });
 
   it("rejects an unknown format", async () => {

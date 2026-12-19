@@ -10,7 +10,6 @@ import { WORKER_SCHEMA_DDL } from "../../db/d1-adapter";
 import { MIGRATIONS, migrateDatabase, schemaStatus } from "../../db/migrations";
 import { buildBackupSql, parseBackupSql, restoreBackup } from "../../scripts/lib/backup-file";
 import type { ParsedBackup } from "../../scripts/lib/backup-file";
-import { resetBackupGrants } from "../ops/backups";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { enterRecovery } from "./recovery";
 import type { HoldStore, MigrationHold } from "./recovery";
@@ -25,8 +24,7 @@ type TestApp = ReturnType<typeof createTestApp>;
 const apps: TestApp[] = [];
 afterEach(() => {
   while (apps.length) apps.pop()!.close();
-  configurePitr(null);
-  resetBackupGrants();
+  pitrForApps = null;
 });
 
 let ipCounter = 0;
@@ -38,6 +36,7 @@ function fakePitr() {
   const pitr = {
     restored: [] as string[],
     getCurrentBookmark: vi.fn(async () => `0000${String(++n).padStart(4, "0")}-bookmark`),
+    getBookmarkForTime: vi.fn(async (at: number | Date) => `moment-${new Date(at).toISOString()}`),
     onNextSessionRestoreBookmark: vi.fn(async (bookmark: string) => {
       pitr.restored.push(bookmark);
       return `0000${String(++n).padStart(4, "0")}-undo`;
@@ -46,8 +45,15 @@ function fakePitr() {
   return pitr;
 }
 
+/** The fake PITR storage given to the apps made from now on in this test (each has its own object). */
+let pitrForApps: ReturnType<typeof fakePitr> | null = null;
+function usePitr(pitr: ReturnType<typeof fakePitr>) {
+  pitrForApps = pitr;
+}
+
 function app(options: Parameters<typeof createTestApp>[1] = {}, env = {}) {
   const t = createTestApp(env, options);
+  if (pitrForApps) configurePitr(t.sqlite, pitrForApps);
   apps.push(t);
   return t;
 }
@@ -76,22 +82,24 @@ function databaseBeforeUpdate() {
 describe("restore points before migrations", () => {
   it("saves one only when migrations are pending on an existing database", async () => {
     const pitr = fakePitr();
-    configurePitr(pitr);
 
     // Up to date: nothing to save.
     const current = createDatabase(":memory:");
     current.sqlite.exec(WORKER_SCHEMA_DDL);
     migrateDatabase(current.sqlite);
+    configurePitr(current.sqlite, pitr);
     expect(await createUpdateRestorePoint(current.sqlite, "1.0.0")).toBeNull();
     expect(pitr.getCurrentBookmark).not.toHaveBeenCalled();
 
     // A new, empty database: nothing to go back to.
     const fresh = createDatabase(":memory:");
+    configurePitr(fresh.sqlite, pitr);
     expect(await createUpdateRestorePoint(fresh.sqlite, "1.0.0")).toBeNull();
     expect(pitr.getCurrentBookmark).not.toHaveBeenCalled();
 
     // Migrations pending: the bookmark is taken before they run.
     const old = databaseBeforeUpdate();
+    configurePitr(old.sqlite, pitr);
     const point = await createUpdateRestorePoint(old.sqlite, "1.0.0");
     expect(pitr.getCurrentBookmark).toHaveBeenCalledTimes(1);
     expect(point).toMatchObject({
@@ -108,9 +116,9 @@ describe("restore points before migrations", () => {
 
   it("degrades without PITR (local development) and never throws", async () => {
     const old = databaseBeforeUpdate();
-    configurePitr(null);
+    configurePitr(old.sqlite, null);
     expect(await createUpdateRestorePoint(old.sqlite, "1.0.0")).toBeNull();
-    configurePitr({
+    configurePitr(old.sqlite, {
       getCurrentBookmark: async () => {
         throw new Error("PITR is not supported in local development");
       },
@@ -180,7 +188,7 @@ describe("restore points table", () => {
 describe("Settings → Backups: restore points", () => {
   it("restores a point and undoes the restore through the storage API", async () => {
     const pitr = fakePitr();
-    configurePitr(pitr);
+    usePitr(pitr);
     const t = app();
     await setUp(t);
     const point = recordRestorePoint(t.sqlite, {
@@ -255,6 +263,121 @@ describe("Settings → Backups: restore points", () => {
   });
 });
 
+describe("Settings → Backups: restore to a moment", () => {
+  const hourAgo = () => new Date(Date.now() - 60 * 60 * 1000).toISOString();
+
+  it("restores the bookmark for the moment, and the restore can be undone", async () => {
+    const pitr = fakePitr();
+    usePitr(pitr);
+    const t = app();
+    await setUp(t);
+    const status = await t.request("GET", "/api/backups");
+    const earliest = Date.parse(status.json.momentWindow.earliest);
+    expect(Math.abs(Date.now() - earliest - 30 * 24 * 60 * 60 * 1000)).toBeLessThan(60_000);
+
+    const at = hourAgo();
+    const res = await t.request(
+      "POST",
+      "/api/backups/restore-moment",
+      { at, password: TEST_OWNER.password },
+      ip(),
+    );
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.moment).toBe(at);
+    expect(pitr.getBookmarkForTime).toHaveBeenCalledWith(Date.parse(at));
+    expect(pitr.onNextSessionRestoreBookmark).toHaveBeenCalledWith(`moment-${at}`);
+    // Bookmarks stay on the server.
+    expect(JSON.stringify(res.json)).not.toContain("moment-");
+    expect(t.backend.restarts).toBe(1);
+
+    const events = t.sqlite
+      .prepare(
+        "SELECT type, payload_json AS payload FROM app_events WHERE type = 'backup.restored_to_moment'",
+      )
+      .all() as Array<{ type: string; payload: string }>;
+    expect(events).toHaveLength(1);
+    expect(events[0]!.payload).toContain(at);
+
+    // "Undo the last restore" goes back to just before it.
+    const after = await t.request("GET", "/api/backups");
+    const undo = listRestorePoints(t.sqlite).find((p) => p.kind === "undo")!;
+    expect(after.json.undoPointId).toBe(undo.id);
+    expect(undo.bookmark).toBe(await pitr.onNextSessionRestoreBookmark.mock.results[0]!.value);
+    const undone = await t.request(
+      "POST",
+      "/api/backups/restore-points/restore",
+      { id: undo.id, password: TEST_OWNER.password },
+      ip(),
+    );
+    expect(undone.status).toBe(200);
+    expect(pitr.onNextSessionRestoreBookmark).toHaveBeenLastCalledWith(undo.bookmark);
+    expect(t.backend.restarts).toBe(2);
+  });
+
+  it("only accepts a moment in the last 30 days", async () => {
+    const pitr = fakePitr();
+    usePitr(pitr);
+    const t = app();
+    await setUp(t);
+    const tryAt = (at: string) =>
+      t.request("POST", "/api/backups/restore-moment", { at, password: TEST_OWNER.password }, ip());
+    expect((await tryAt(new Date(Date.now() + 60 * 60 * 1000).toISOString())).status).toBe(400);
+    expect(
+      (await tryAt(new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString())).status,
+    ).toBe(410);
+    expect((await tryAt("yesterday")).status).toBe(400);
+    expect(pitr.getBookmarkForTime).not.toHaveBeenCalled();
+    expect(t.backend.restarts ?? 0).toBe(0);
+  });
+
+  it("needs the password, and changes nothing when it's wrong", async () => {
+    const pitr = fakePitr();
+    usePitr(pitr);
+    const t = app();
+    await setUp(t);
+    const res = await t.request(
+      "POST",
+      "/api/backups/restore-moment",
+      { at: hourAgo(), password: "not-the-password" },
+      ip(),
+    );
+    expect(res.status).toBe(403);
+    expect(res.json.reauth).toBe("password");
+    expect(pitr.onNextSessionRestoreBookmark).not.toHaveBeenCalled();
+    expect(t.backend.restarts ?? 0).toBe(0);
+  });
+
+  it("answers 501 without PITR (local development) and leaves the object running", async () => {
+    const t = app();
+    await setUp(t);
+    const res = await t.request(
+      "POST",
+      "/api/backups/restore-moment",
+      { at: hourAgo(), password: TEST_OWNER.password },
+      ip(),
+    );
+    expect(res.status).toBe(501);
+    expect(t.backend.restarts ?? 0).toBe(0);
+  });
+
+  it("answers 502 and changes nothing when Cloudflare can't find the moment", async () => {
+    const pitr = fakePitr();
+    pitr.getBookmarkForTime.mockRejectedValueOnce(new Error("timestamp out of range"));
+    usePitr(pitr);
+    const t = app();
+    await setUp(t);
+    const res = await t.request(
+      "POST",
+      "/api/backups/restore-moment",
+      { at: hourAgo(), password: TEST_OWNER.password },
+      ip(),
+    );
+    expect(res.status).toBe(502);
+    expect(pitr.onNextSessionRestoreBookmark).not.toHaveBeenCalled();
+    expect(t.backend.restarts ?? 0).toBe(0);
+  });
+});
+
 /** RFC 6238 TOTP, as an authenticator app computes it. */
 function totp(base32: string, at = Date.now()): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -312,11 +435,17 @@ async function everyEndpoint(t: TestApp, auth: Record<string, unknown>) {
       { id: 1, ...auth },
       ip(),
     ),
+    restoreMoment: await t.request(
+      "POST",
+      "/api/backups/restore-moment",
+      { at: new Date(Date.now() - 60 * 60 * 1000).toISOString(), ...auth },
+      ip(),
+    ),
   };
 }
 
 describe("Settings → Backups: who may use it", { timeout: 20_000 }, () => {
-  beforeEach(() => configurePitr(fakePitr()));
+  beforeEach(() => usePitr(fakePitr()));
 
   it("is for the owner only (not admins, not API tokens)", async () => {
     const t = app();
@@ -592,7 +721,7 @@ describe("Settings → Backups: download and upload", { timeout: 30_000 }, () =>
 
     // Upload it into another copy, the way the Settings page does.
     const pitr = fakePitr();
-    configurePitr(pitr);
+    usePitr(pitr);
     const target = app();
     await setUp(target);
     const restoreGrant = await authorize(target, "restore");
@@ -651,7 +780,7 @@ describe("Settings → Backups: restoring into a copy in use", { timeout: 30_000
 
   /** Settings → Backups' upload, or `pnpm run restore` (/api/admin/restore). */
   async function upload(t: TestApp, backup: ParsedBackup, via: "settings" | "admin") {
-    configurePitr(fakePitr());
+    configurePitr(t.sqlite, fakePitr());
     const grant = via === "settings" ? await authorize(t, "restore") : "";
     await restoreBackup(backup, async (step) => {
       const r =
@@ -668,26 +797,37 @@ describe("Settings → Backups: restoring into a copy in use", { timeout: 30_000
   it("restores a backup on a copy with a connected MCP app (foreign keys)", async () => {
     const t = app();
     await setUp(t);
-    const user = t.sqlite.prepare("SELECT id FROM auth_user LIMIT 1").get() as { id: string };
+    // The business's own identity tables (as an install from before the directory has them) and
+    // the directory both hold a connected app.
+    await t.services.identity.mirrorForBackup();
     const now = Date.now();
-    t.sqlite
-      .prepare(
-        "INSERT INTO oauth_client (id, client_id, user_id, created_at, redirect_uris) VALUES ('c1', 'claude', ?, ?, '[]')",
-      )
-      .run(user.id, now);
-    t.sqlite
-      .prepare(
-        "INSERT INTO oauth_refresh_token (id, token, client_id, user_id, scopes, created_at) VALUES ('r1', 'rt', 'claude', ?, 'openid', ?)",
-      )
-      .run(user.id, now);
-    t.sqlite
-      .prepare(
-        "INSERT INTO oauth_access_token (id, token, client_id, user_id, refresh_id, scopes, created_at) VALUES ('a1', 'at', 'claude', ?, 'r1', 'openid', ?)",
-      )
-      .run(user.id, now);
+    for (const sqlite of [t.sqlite, t.directory.sqlite]) {
+      const user = sqlite.prepare("SELECT id FROM auth_user LIMIT 1").get() as { id: string };
+      sqlite
+        .prepare(
+          "INSERT INTO oauth_client (id, client_id, user_id, created_at, redirect_uris) VALUES ('c1', 'claude', ?, ?, '[]')",
+        )
+        .run(user.id, now);
+      sqlite
+        .prepare(
+          "INSERT INTO oauth_refresh_token (id, token, client_id, user_id, scopes, created_at) VALUES ('r1', 'rt', 'claude', ?, 'openid', ?)",
+        )
+        .run(user.id, now);
+      sqlite
+        .prepare(
+          "INSERT INTO oauth_access_token (id, token, client_id, user_id, refresh_id, scopes, created_at) VALUES ('a1', 'at', 'claude', ?, 'r1', 'openid', ?)",
+        )
+        .run(user.id, now);
+    }
     await upload(t, await download(t), "settings");
     // Connected apps aren't backed up: the restore disconnects them.
     expect(t.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_client").get()).toEqual({ n: 0 });
+    expect(
+      t.directory.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_refresh_token").get(),
+    ).toEqual({ n: 0 });
+    expect(
+      t.directory.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_access_token").get(),
+    ).toEqual({ n: 0 });
   });
 
   for (const via of ["settings", "admin"] as const) {
@@ -786,7 +926,7 @@ describe("recovery mode", () => {
 
   it("needs SETUP_TOKEN to see the error or restore", async () => {
     const pitr = fakePitr();
-    configurePitr(pitr);
+    usePitr(pitr);
     const { t } = await inRecovery();
     t.backend.hold = holdStore();
     for (const code of [undefined, "", "wrong-token"]) {
@@ -810,7 +950,7 @@ describe("recovery mode", () => {
 
   it("restores the pre-update point, holds the update back and restarts", async () => {
     const pitr = fakePitr();
-    configurePitr(pitr);
+    usePitr(pitr);
     const { t } = await inRecovery();
     const hold = holdStore();
     t.backend.hold = hold;
@@ -829,7 +969,7 @@ describe("recovery mode", () => {
 
   it("offers no restore point when start-up fails with no update pending", async () => {
     const pitr = fakePitr();
-    configurePitr(pitr);
+    usePitr(pitr);
     const { t } = await inRecovery(undefined, { updating: false });
     t.backend.hold = holdStore();
     const status = await t.request(

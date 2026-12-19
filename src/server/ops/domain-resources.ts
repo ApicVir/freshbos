@@ -3,6 +3,10 @@
  * Typed resources go through the repository (validation, totals, audit logs); bank connections and
  * transactions have small dedicated writers; anything else is a generic `business_resources` row.
  */
+import { scopeClientBalances } from "./client-balance-visibility";
+import { copyProjectTeam, takeDuplicateOf } from "./project-duplicate";
+import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
+import { moneyAmountProblem, storedMoney } from "../../shared/money";
 import {
   CLIENT_REQUEST_ID_KEY,
   EXPECTED_VERSION_KEY,
@@ -17,6 +21,7 @@ import {
   bankTransactionMatches,
   bankTransactions,
   businessResources,
+  clients,
 } from "../../db/schema";
 import type { DatabaseClient } from "../../db/client";
 import {
@@ -27,6 +32,7 @@ import {
   getResource,
   inTransaction,
   isTypedResource,
+  listPageFromSql,
   listResources,
   updateTypedResource,
 } from "../repositories/resources";
@@ -36,68 +42,86 @@ import {
   recordAudit,
   recordHistory,
 } from "../audit/record-changes";
-import { isUnscoped } from "../services/record-scope";
+import { isUnscoped, SCOPED_RESOURCES } from "../services/record-scope";
+import { isCreditAccount } from "../../shared/bank-account-kind";
+import { checkedBankAccountMapping } from "../repositories/account-mapping";
 import {
+  assertBankMatchUnlocked,
   assertDateUnlocked,
   assertTransactionUnlocked,
   bankTransactionPosts,
+  isBankTransactionMatched,
 } from "../repositories/lock-date";
 import { copyPreviousWeek } from "../repositories/time-copy";
+import { addTypedLinesToItems } from "../repositories/typed-line-items";
 import { canSeeProject } from "../services/record-scope";
-import type { ResourceName } from "../repositories/resources";
+import type { ListPageScope, ResourceName } from "../repositories/resources";
 import {
   assertBankTransactionUnlocked,
   forgetBankTransaction,
 } from "../repositories/reconciliation-lock";
+import { assertAccountTypeChangeable } from "../services/reconciliation-service";
 import {
   BLOCKED_GENERIC_RESOURCES,
-  checkApiEndpointPermission,
+  isValidEmail,
   updateTeamMemberRecord,
 } from "../services/auth-service";
-import { generateNow, resumeTemplateSchedule } from "../recurring/recurring";
+import { generateNow, resumeClientTemplates, resumeTemplateSchedule } from "../recurring/recurring";
 import { getStripeCheckoutConfig } from "./public-shared";
 import { sendReminderNow } from "../reminders/reminders";
 import {
   generateRetainerInvoice,
   invoiceRetainerExcess,
+  resumeClientRetainers,
   runRetainersStep,
 } from "../recurring/retainers";
 import { recordLockedSkips } from "../recurring/locked-skips";
+import { transactionsMatchedTo } from "../repositories/bank-match-records";
 import type { LockedSkip } from "../recurring/locked-skips";
 import { getBusinessProfile } from "../settings-store";
+import { nextOpeningBalanceRaw } from "../repositories/opening-balance";
 import { loadDocumentAttachments } from "./document-attachments";
 import { prepareInboxDocument, fileInboxDocument } from "./document-inbox";
 import { assertFileAllowed } from "./domain-files";
+import { createDocumentNote } from "./document-notes";
 import { proposalSectionFileIds } from "../../shared/rich-text";
 import {
   assertClientRefsVisible,
   assertMayDelete,
   assertVisible,
+  clientFilterOf,
   filterVisible,
   scopeOf,
   scopeWriteBody,
   assertTimeEntryMember,
+  visibleSentEmail,
 } from "./record-scope";
 import {
   checkProjectManager,
   convertEstimateToProject,
+  defaultProjectServices,
+  setProjectServices,
+  takeProjectServiceIds,
   invoicesAsProjectManager,
   projectInvoiceBody,
   clientInvoiceBody,
   unbilledByClient,
 } from "./projects";
+import { clientAccessTurnedOn, sendProjectInvite, takeSendClientInvite } from "./project-invite";
 import {
   actorOf,
   asClientError,
   isRecord,
   JsonObject,
   PathId,
+  requirePermission,
   stringOrNull,
   stripProtectedKeys,
 } from "./domain-shared";
 import { removeConnectionFor } from "./domain-banking";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import { perDatabase } from "../runtime/per-database";
 
 const READ_ONLY_ERROR = "This resource cannot be changed through the generic API";
 
@@ -118,6 +142,22 @@ function readableResource(db: DatabaseClient, resource: string): ResourceName {
     if (!stored) throw new OpError(404, `Unknown resource '${resource}'`);
   }
   return resource as ResourceName;
+}
+
+/**
+ * Records that span every client: the journal behind the General Ledger and Journal Entry reports,
+ * and the activity history. Those reports are refused to members whose Client Access is limited
+ * (BUSINESS_WIDE_REPORTS), so the records behind them are too.
+ */
+const BUSINESS_WIDE_RESOURCES = new Set([
+  "journalEntryDetails",
+  "manualJournalEntries",
+  "auditLogs",
+]);
+
+function assertNotBusinessWide(ctx: OpContext, resource: string): void {
+  if (BUSINESS_WIDE_RESOURCES.has(resource) && clientFilterOf(ctx))
+    throw new OpError(403, "These records cover every client, and your client access is limited");
 }
 
 function writableResource(resource: string): ResourceName {
@@ -144,6 +184,8 @@ export const ListResourcesInput = z.object({
   clientSourceId: optionalText,
   projectSourceId: optionalText,
   invoiceSourceId: optionalText,
+  /** Only the rows about one record (its sent emails, its audit entries). */
+  entitySourceId: optionalText,
   currencyCode: optionalText,
   from: optionalText,
   to: optionalText,
@@ -153,19 +195,99 @@ export const ListResourcesInput = z.object({
   offset: pageNumber,
 });
 
+/**
+ * Rows as this member may read them: clients without their balances for members without Invoices
+ * (#681), sent emails without links to documents they can't see.
+ */
+function shownRows<T>(ctx: OpContext, resource: string, data: T): T {
+  if (resource !== "sentEmails") return scopeClientBalances(ctx, resource, data);
+  if (Array.isArray(data)) return data.map((r) => visibleSentEmail(ctx, r)) as T;
+  return visibleSentEmail(ctx, data);
+}
+
 export const list = defineOp({
   access: "session",
   input: ListResourcesInput,
   run: (ctx, { resource, q, ...opts }) => {
     const name = readableResource(ctx.db, resource);
-    // Scope before paging, so a page holds only rows the member may see.
+    assertNotBusinessWide(ctx, name);
     const { limit, offset, ...filters } = opts;
-    const rows = filterVisible(ctx, name, listResources(ctx.db, name, q, filters));
-    if (!Array.isArray(rows) || (limit === undefined && !offset)) return { data: rows };
+    // A page of the big lists is read in SQL (fast in large books). For a member who doesn't see
+    // every record, it's filled with only the rows they may see (filterVisible), narrowed in SQL.
+    if (limit !== undefined && name !== "sentEmails") {
+      const page = listPageFromSql(
+        ctx.db,
+        name,
+        q,
+        { ...filters, limit, offset },
+        seesEveryRecord(ctx, name) ? undefined : listPageScope(ctx, name),
+      );
+      if (page) return { data: shownRows(ctx, name, page) };
+    }
+    // Otherwise scope before paging, so a page holds only rows the member may see.
+    const all = () =>
+      shownRows(ctx, name, filterVisible(ctx, name, listResources(ctx.db, name, q, filters)));
+    if (limit === undefined && !offset) return { data: all() };
+    const rows = pagedList(ctx, JSON.stringify([name, q ?? "", filters]), all);
+    if (!Array.isArray(rows)) return { data: rows };
     const start = offset ?? 0;
-    return { data: rows.slice(start, limit !== undefined ? start + limit : undefined) };
+    const end = limit !== undefined ? start + limit : rows.length;
+    // The last page: nothing more to read from it.
+    if (end >= rows.length) pagedListOf(ctx.db).last = null;
+    return { data: rows.slice(start, end) };
   },
 });
+
+/**
+ * The last whole list read for paging (GET /api/resources streams a big list a page per call,
+ * src/server/rpc.ts callDbList), so the next pages don't read and format every row again. Kept
+ * while nothing has changed in the database (SQLite's total_changes()) and for a minute at most.
+ * One per database (perDatabase).
+ */
+const pagedListOf = perDatabase<{
+  last: { key: string; changes: number; at: number; rows: unknown } | null;
+}>(() => ({ last: null }));
+const PAGED_LIST_TTL_MS = 60_000;
+
+function pagedList(ctx: OpContext, listKey: string, load: () => unknown): unknown {
+  const key = `${ctx.session?.userSourceId ?? ""}\u0000${listKey}`;
+  const changes = Number(
+    (ctx.sqlite.prepare("SELECT total_changes() AS n").get() as { n?: number } | undefined)?.n ??
+      -1,
+  );
+  const now = Date.now();
+  const cache = pagedListOf(ctx.db);
+  const lastPagedList = cache.last;
+  if (
+    lastPagedList &&
+    lastPagedList.key === key &&
+    lastPagedList.changes === changes &&
+    now - lastPagedList.at < PAGED_LIST_TTL_MS
+  )
+    return lastPagedList.rows;
+  const rows = load();
+  cache.last = { key, changes, at: now, rows };
+  return rows;
+}
+
+/** What a member who doesn't see every record may see of a page (listPageFromSql). */
+function listPageScope(ctx: OpContext, resource: string): ListPageScope {
+  const scope = scopeOf(ctx);
+  return {
+    key: ctx.session?.member.userSourceId ?? "",
+    keep: (rows) => filterVisible(ctx, resource, rows),
+    clientAccess: scope.clientAccess,
+    ownTime:
+      scope.timeEntries === "all"
+        ? null
+        : { ownerIds: [...scope.ownerIds], managedProjectIds: [...scope.managedProjectIds] },
+  };
+}
+
+/** True when filterVisible would keep every row of `resource` for this member. */
+function seesEveryRecord(ctx: OpContext, resource: string): boolean {
+  return !SCOPED_RESOURCES.has(resource) || isUnscoped(scopeOf(ctx));
+}
 
 export const ResourceRefInput = z.object({ resource: PathId, sourceId: PathId });
 
@@ -175,15 +297,19 @@ export const get = defineOp({
   run: (ctx, { resource, sourceId }) => {
     const { db } = ctx;
     const name = readableResource(db, resource);
+    assertNotBusinessWide(ctx, name);
     const data = getResource(db, name, sourceId);
     if (!data) throw new OpError(404, "Not found");
     assertVisible(ctx, name, data);
+    // Members without Invoices don't see a client's balances (#681).
+    const shown = shownRows(ctx, name, data);
+    const raw =
+      (shown as Record<string, unknown>).rawJson ??
+      getRawSourceRecord(db, name, sourceId)?.rawJson ??
+      null;
     return {
-      data,
-      raw:
-        (data as Record<string, unknown>).rawJson ??
-        getRawSourceRecord(db, name, sourceId)?.rawJson ??
-        null,
+      data: shown,
+      raw: shownRows(ctx, name, { rawJson: raw }).rawJson,
       // Sent back as `expectedVersion` by edit forms (src/shared/record-version.ts).
       version: recordVersion(data),
     };
@@ -200,6 +326,7 @@ export const history = defineOp({
   input: ResourceRefInput,
   run: (ctx, { resource, sourceId }) => {
     const name = readableResource(ctx.db, resource);
+    assertNotBusinessWide(ctx, name);
     if (!isAuditedResource(name)) throw new OpError(404, "This record type has no change history");
     const existing = getResource(ctx.db, name, sourceId);
     if (existing) assertVisible(ctx, name, existing);
@@ -239,8 +366,19 @@ function createBankConnection(
   const currencyCode = (
     stringOrNull(body.currencyCode ?? body.currency_code) ?? defaultCurrency
   ).toUpperCase();
-  const balance = body.balance !== undefined ? (Number(body.balance) || 0).toFixed(2) : "0.00";
+  // In the account's currency's decimals: a KWD balance keeps its fils (#460).
+  const balance = storedMoney(
+    body.balance !== undefined ? Number(body.balance) || 0 : 0,
+    currencyCode,
+  );
   const status = manualAccountStatus(body.status, "manual");
+  const ledgerAccount = body.accountSourceId ?? body.account_source_id;
+  if (ledgerAccount) requirePermission(ctx, "POST", "/api/resources/journalEntryAccounts");
+  const accountSourceId = checkedBankAccountMapping(
+    ctx.db,
+    ledgerAccount,
+    isCreditAccount(accountType),
+  );
   const rawJson = {
     source_id: sourceId,
     institution_name: institutionName,
@@ -262,6 +400,7 @@ function createBankConnection(
       currencyCode,
       balance,
       status,
+      accountSourceId,
       lastSyncedAt: null,
       rawJson,
     })
@@ -293,20 +432,24 @@ function createBankTransaction(
   const date = stringOrNull(body.date);
   if (!date || !/^\d{4}-\d{2}-\d{2}/.test(date))
     throw new OpError(400, "date (YYYY-MM-DD) is required");
+  if (!isRealIsoDay(date)) throw new OpError(400, invalidDateMessage(date));
   const merchant = stringOrNull(body.merchant ?? body.vendor ?? body.title) ?? "";
   const description = stringOrNull(body.description ?? body.notes) ?? merchant;
   const amountNum = Number(body.amount);
   if (!Number.isFinite(amountNum)) throw new OpError(400, "amount must be a number");
-  const amount = amountNum.toFixed(2);
   const currencyCode = (
     stringOrNull(body.currencyCode ?? body.currency_code) ??
     connection.currencyCode ??
     defaultCurrency
   ).toUpperCase();
+  const amount = storedMoney(amountNum, currencyCode);
   const status = stringOrNull(body.status) ?? "imported";
   const matchedExpenseSourceId = stringOrNull(
     body.matchedExpenseSourceId ?? body.matched_expense_source_id,
   );
+  if (matchedExpenseSourceId) assertExpenseUnmatched(ctx.db, matchedExpenseSourceId, sourceId);
+  // In an account with its own ledger account a match posts on the transaction's date.
+  if (matchedExpenseSourceId) assertBankMatchUnlocked(ctx.db, { bankConnectionSourceId, date });
   ctx.db
     .insert(bankTransactions)
     .values({
@@ -367,8 +510,10 @@ async function catchUpRetainer(ctx: OpContext, sourceId: string) {
   recordLockedSkips(ctx.services.recordEvent, lockedSkips);
 }
 
-/** Creates by client request id: a repeated create returns the first one's record (see below). */
-const recentCreates = new Map<string, { at: number; result: Promise<unknown> }>();
+/** Creates by client request id, per database: a repeated create returns the first one's record (see below). */
+const recentCreatesOf = perDatabase(
+  () => new Map<string, { at: number; result: Promise<unknown> }>(),
+);
 const CREATE_REPLAY_MS = 15 * 60_000;
 
 export const create = defineOp({
@@ -383,6 +528,7 @@ export const create = defineOp({
     const resource = writableResource(input.resource);
     if (typeof requestId !== "string" || !requestId.trim())
       return createResource(ctx, { ...input, body });
+    const recentCreates = recentCreatesOf(ctx.db);
     const now = Date.now();
     for (const [k, v] of recentCreates) if (now - v.at > CREATE_REPLAY_MS) recentCreates.delete(k);
     const key = `${ctx.session?.userSourceId ?? ""}:${resource}:${requestId.trim().slice(0, 200)}`;
@@ -404,20 +550,101 @@ export const create = defineOp({
   },
 });
 
+/** Typed invoice and estimate lines become Items for future use (#517, typed-line-items.ts). */
+function addedItems(
+  db: DatabaseClient,
+  resource: string,
+  sourceId: string | null,
+  body: Record<string, unknown>,
+): string[] {
+  if ((resource !== "invoices" && resource !== "estimates") || !sourceId) return [];
+  const wrapped = body[resource === "invoices" ? "invoice" : "estimate"];
+  const lines =
+    wrapped && typeof wrapped === "object"
+      ? (wrapped as Record<string, unknown>).lines
+      : body.lines;
+  if (!Array.isArray(body.lines) && !Array.isArray(lines)) return [];
+  return addTypedLinesToItems(db, resource, sourceId);
+}
+
+/**
+ * A client's email, when one is sent, must be an address (#691): the main client form checks it,
+ * and the editor's Edit Client dialog, the API and MCP get the same rule here.
+ */
+function assertClientEmail(body: Record<string, unknown>): void {
+  const email = body.email;
+  if (email === undefined || email === null) return;
+  if (typeof email !== "string" || (email.trim() !== "" && !isValidEmail(email)))
+    throw new OpError(400, "Enter a valid email address, like jane@example.com.", {
+      code: "invalid_email",
+    });
+}
+
+/** The client a document body names, or null. */
+function clientIdOf(body: Record<string, unknown>): string | null {
+  return stringOrNull(body.clientSourceId ?? body.customerid ?? body.clientid);
+}
+
+/**
+ * A deleted client can't be given new invoices or estimates (#691): FreshBooks' Deleted clients view
+ * only offers Restore. Restore the client first. Archived clients still can, as in FreshBooks.
+ */
+function assertClientBillable(db: DatabaseClient, body: Record<string, unknown>): void {
+  const clientSourceId = clientIdOf(body);
+  if (!clientSourceId) return;
+  const row = db
+    .select({ visibilityState: clients.visibilityState })
+    .from(clients)
+    .where(eq(clients.sourceId, clientSourceId))
+    .get();
+  if (row && Number(row.visibilityState ?? 0) === 1)
+    throw new OpError(409, "This client was deleted. Restore the client to invoice them again.", {
+      code: "client_deleted",
+    });
+}
+
+function recordNewItems(ctx: OpContext, sourceIds: string[]) {
+  for (const sourceId of sourceIds)
+    ctx.services.recordEvent("items.create", "local-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
+      resource: "items",
+      sourceId,
+    });
+}
+
 async function createResource(ctx: OpContext, input: z.infer<typeof CreateResourceInput>) {
   const resource = writableResource(input.resource);
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
+  const sendClientInvite = resource === "projects" && takeSendClientInvite(body);
+  // Duplicate Project (#615): the copy keeps the source's settings, team and team rates.
+  const duplicateOf = resource === "projects" ? takeDuplicateOf(ctx, body) : null;
+  // Only Freshbos' own Stripe and PayPal code records a payment as online. One sent through the
+  // API or MCP with a gateway had no charge behind it, so it could never be edited, deleted or
+  // refunded (#360): it is recorded by hand instead.
+  if (resource === "payments") {
+    delete body.gateway;
+    delete body.gateway_name;
+    delete body.gatewayName;
+  }
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
+  if (resource === "invoices" || resource === "estimates") assertClientBillable(ctx.db, body);
+  if (resource === "clients") assertClientEmail(body);
   if (resource === "projects") checkProjectManager(ctx, body);
+  // A new project's services: the ones sent, else Settings → Time Tracking's defaults.
+  const projectServiceList =
+    resource === "projects"
+      ? (takeProjectServiceIds(ctx, body) ?? defaultProjectServices(ctx))
+      : null;
   const defaultCurrency = getBusinessProfile(ctx.db).currency;
   let data: unknown;
   if (resource === "bankConnections") {
-    data = createBankConnection(ctx, body, defaultCurrency);
+    data = await asClientError(() => createBankConnection(ctx, body, defaultCurrency));
   } else if (resource === "bankTransactions") {
     data = createBankTransaction(ctx, body, defaultCurrency);
   } else if (isTypedResource(resource)) {
     const before = auditSnapshot(ctx.db, resource, null);
     let inbox: ReturnType<typeof prepareInboxDocument>;
+    let newItems: string[] = [];
     const created = await asClientError(() =>
       // Settings → Accounting → Lock Date: a transaction dated in the locked period is rolled back.
       inTransaction(ctx.db, () => {
@@ -427,9 +654,16 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
           | undefined;
         assertTransactionUnlocked(ctx.db, resource, stringOrNull(row?.sourceId));
         if (inbox && row) fileInboxDocument(ctx, resource, inbox, row);
+        newItems = addedItems(ctx.db, resource, stringOrNull(row?.sourceId), body);
+        if (duplicateOf && row?.sourceId) copyProjectTeam(ctx, duplicateOf, String(row.sourceId));
+        if (projectServiceList?.length && row?.sourceId) {
+          setProjectServices(ctx, String(row.sourceId), projectServiceList);
+          return getResource(ctx.db, resource, String(row.sourceId)) as Record<string, unknown>;
+        }
         return row;
       }),
     );
+    recordNewItems(ctx, newItems);
     // Client Access: a member who sees only specific clients keeps seeing a client they add.
     if (resource === "clients" && created?.sourceId) {
       const access = scopeOf(ctx).clientAccess;
@@ -459,6 +693,16 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
       await catchUpRetainer(ctx, sourceId);
       data = getResource(ctx.db, resource, sourceId) ?? created;
     }
+    // Client Access on a new project: "Email the client an invitation" (#554).
+    if (sendClientInvite && clientAccessTurnedOn(null, created)) {
+      const clientInvite = await sendProjectInvite(ctx, created as Record<string, unknown>);
+      ctx.setStatus(201);
+      return { ok: true as const, data, ...(clientInvite ? { clientInvite } : {}) };
+    }
+  } else if (resource === "auditLogs") {
+    // History and Comments → Add Comment: an internal note on an invoice or estimate (#689).
+    assertNotBusinessWide(ctx, resource);
+    data = createDocumentNote(ctx, body);
   } else {
     throw new OpError(404, `Unknown resource '${resource}'`);
   }
@@ -494,6 +738,12 @@ export const update = defineOp({
   },
 });
 
+/** An expense accounts for one bank transaction. */
+function assertExpenseUnmatched(db: DatabaseClient, expenseSourceId: string, txSourceId: string) {
+  if (transactionsMatchedTo(db, "expense", expenseSourceId).some((id) => id !== txSourceId))
+    throw new OpError(409, "That expense is already matched to another bank transaction");
+}
+
 async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResourceInput>) {
   const { db } = ctx;
   const resource = writableResource(input.resource);
@@ -504,15 +754,25 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
 
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body), existing);
   delete body.sourceId;
+  const sendClientInvite = resource === "projects" && takeSendClientInvite(body);
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
   if (resource === "projects") checkProjectManager(ctx, body, existing as Record<string, unknown>);
+  const projectServiceList = resource === "projects" ? takeProjectServiceIds(ctx, body) : null;
   if (setsDeleted(body)) {
     requirePermission(ctx, "DELETE", `/api/resources/${resource}/${encodeURIComponent(sourceId)}`);
     await removeResource(ctx, resource, sourceId);
     return { ok: true as const, data: getResource(db, resource, sourceId) };
   }
   const existingRecord = existing as Record<string, unknown>;
+  if (resource === "clients") assertClientEmail(body);
+  if (
+    (resource === "invoices" || resource === "estimates") &&
+    clientIdOf(body) !== null &&
+    clientIdOf(body) !== stringOrNull(existingRecord.clientSourceId)
+  )
+    assertClientBillable(db, body);
   if (resource === "invoices") assertInvoiceWritable(existingRecord, input.body);
+  if (resource === "payments") assertPaymentNotDeleted(existingRecord, input.body);
   const currentRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};
 
   if (resource === "bankConnections") {
@@ -528,6 +788,49 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         );
       status = manualAccountStatus(body.status, current ?? "manual");
     }
+    const currencyCode = stringOrNull(
+      body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode,
+    );
+    const accountType = stringOrNull(
+      body.accountType ?? body.account_type ?? existingRecord.accountType,
+    );
+    assertAccountTypeChangeable(
+      db,
+      {
+        sourceId,
+        accountType: stringOrNull(existingRecord.accountType),
+        rawJson: currentRaw,
+      },
+      accountType,
+    );
+    // Set on the Accounting page; it has no column of its own. It posts an opening entry (#757).
+    const nextRaw = nextOpeningBalanceRaw(
+      db,
+      currentRaw as Record<string, unknown>,
+      body,
+      currencyCode,
+      (message) => new OpError(400, message),
+    );
+    // The ledger account its transactions post to moves balances in the books, so it takes the
+    // permission the chart of accounts does.
+    let accountSourceId = stringOrNull(existingRecord.accountSourceId);
+    const ledgerAccount =
+      body.accountSourceId !== undefined ? body.accountSourceId : body.account_source_id;
+    const credit = isCreditAccount(accountType, currentRaw);
+    // A bank account that becomes a card (or the other way round) needs an account of its new kind.
+    const kept = ledgerAccount === undefined || stringOrNull(ledgerAccount) === accountSourceId;
+    if (
+      kept &&
+      accountSourceId &&
+      credit !== isCreditAccount(stringOrNull(existingRecord.accountType), currentRaw)
+    )
+      throw new OpError(409, "Choose another Posts To account before you change the account type.");
+    if (!kept) {
+      requirePermission(ctx, "POST", "/api/resources/journalEntryAccounts");
+      accountSourceId = await asClientError(() =>
+        checkedBankAccountMapping(db, ledgerAccount, credit),
+      );
+    }
     db.update(bankConnections)
       .set({
         institutionName: stringOrNull(
@@ -539,18 +842,15 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         accountMask: stringOrNull(
           body.accountMask ?? body.account_mask ?? existingRecord.accountMask,
         ),
-        accountType: stringOrNull(
-          body.accountType ?? body.account_type ?? existingRecord.accountType,
-        ),
-        currencyCode: stringOrNull(
-          body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode,
-        ),
+        accountType,
+        currencyCode,
         balance:
           body.balance !== undefined
-            ? (Number(body.balance) || 0).toFixed(2)
+            ? storedMoney(Number(body.balance) || 0, currencyCode)
             : stringOrNull(existingRecord.balance),
         status,
-        rawJson: { ...currentRaw, locallyUpdated: true },
+        accountSourceId,
+        rawJson: { ...nextRaw, locallyUpdated: true },
       })
       .where(eq(bankConnections.sourceId, sourceId))
       .run();
@@ -565,7 +865,20 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     const newExpenseMatch = stringOrNull(body.matchedExpenseSourceId);
     if (!newExpenseMatch && bankTransactionPosts(db, sourceId))
       assertDateUnlocked(db, stringOrNull(body.date), "bank transaction");
+    // In an account with its own ledger account any match posts, on both the old and the new date.
+    const wasMatched = isBankTransactionMatched(db, sourceId);
+    if (newExpenseMatch || wasMatched)
+      for (const date of [
+        wasMatched ? existingRecord.date : null,
+        body.date ?? existingRecord.date,
+      ])
+        assertBankMatchUnlocked(db, {
+          bankConnectionSourceId: stringOrNull(existingRecord.bankConnectionSourceId),
+          date: stringOrNull(date),
+        });
     // An expense match replaces any other match (payment, transfer, ...).
+    if (newExpenseMatch && newExpenseMatch !== existingRecord.matchedExpenseSourceId)
+      assertExpenseUnmatched(db, newExpenseMatch, sourceId);
     if (newExpenseMatch)
       db.delete(bankTransactionMatches)
         .where(eq(bankTransactionMatches.bankTransactionSourceId, sourceId))
@@ -577,7 +890,10 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         description: stringOrNull(body.description ?? existingRecord.description),
         amount:
           body.amount !== undefined
-            ? (Number(body.amount) || 0).toFixed(2)
+            ? storedMoney(
+                Number(body.amount) || 0,
+                stringOrNull(body.currencyCode ?? existingRecord.currencyCode),
+              )
             : stringOrNull(existingRecord.amount),
         currencyCode: stringOrNull(body.currencyCode ?? existingRecord.currencyCode),
         status: stringOrNull(body.status ?? existingRecord.status),
@@ -595,13 +911,41 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     // Lock Date: neither the date it has nor the date it would get may be in the locked period.
     assertTransactionUnlocked(db, resource, sourceId);
     const before = auditSnapshot(db, resource, sourceId);
+    let newItems: string[] = [];
+    // A project moved to a client in another currency: the unbilled expenses that stayed with the
+    // old client (#660), said next to the record rather than in it (so not in its audit diff).
+    let movedNote: {
+      expensesKeptWithPreviousClient: unknown;
+      timeKeptWithPreviousClient: unknown;
+      recurringExpensesOnMove: unknown;
+    } | null = null;
     const updated = await asClientError(() =>
       inTransaction(db, () => {
-        const row = updateTypedResource(db, resource, sourceId, body);
+        let row = updateTypedResource(db, resource, sourceId, body);
+        if (isRecord(row) && "expensesKeptWithPreviousClient" in row) {
+          const {
+            expensesKeptWithPreviousClient,
+            timeKeptWithPreviousClient,
+            recurringExpensesOnMove,
+            ...rest
+          } = row as Record<string, unknown>;
+          movedNote = {
+            expensesKeptWithPreviousClient,
+            timeKeptWithPreviousClient,
+            recurringExpensesOnMove,
+          };
+          row = rest as typeof row;
+        }
         assertTransactionUnlocked(db, resource, sourceId);
+        newItems = addedItems(db, resource, sourceId, body);
+        if (projectServiceList) {
+          setProjectServices(ctx, sourceId, projectServiceList);
+          return getResource(db, resource, sourceId);
+        }
         return row;
       }),
     );
+    recordNewItems(ctx, newItems);
     const audited = recordAudit(db, resource, sourceId, before);
     ctx.services.recordEvent(`${resource}.update`, "local-api", {
       userSourceId: ctx.session?.userSourceId ?? null,
@@ -621,12 +965,44 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
       resumeTemplateSchedule(db, sourceId, existingRecord)
     )
       return { ok: true as const, data: getResource(db, resource, sourceId) ?? updated };
+    // A deleted client restored: their templates and retainers skip the dates missed while deleted (#342).
+    if (
+      resource === "clients" &&
+      Number(existingRecord?.visibilityState ?? 0) === 1 &&
+      isRecord(updated) &&
+      Number((updated as Record<string, unknown>).visibilityState ?? 0) !== 1
+    ) {
+      resumeClientTemplates(db, sourceId);
+      resumeClientRetainers(db, sourceId);
+    }
     // A retainer resumed or moved to an earlier start issues its started periods now too.
     if (resource === "retainers") {
       await catchUpRetainer(ctx, sourceId);
       return { ok: true as const, data: getResource(db, resource, sourceId) ?? updated };
     }
-    return { ok: true as const, data: updated };
+    // Client Access turned on: "Email the client an invitation" (#554).
+    if (sendClientInvite && clientAccessTurnedOn(existingRecord, updated)) {
+      const clientInvite = await sendProjectInvite(ctx, updated as Record<string, unknown>);
+      return {
+        ok: true as const,
+        data: updated,
+        ...(clientInvite ? { clientInvite } : {}),
+        ...(movedNote as {
+          expensesKeptWithPreviousClient: unknown;
+          timeKeptWithPreviousClient: unknown;
+          recurringExpensesOnMove: unknown;
+        } | null),
+      };
+    }
+    return {
+      ok: true as const,
+      data: updated,
+      ...(movedNote as {
+        expensesKeptWithPreviousClient: unknown;
+        timeKeptWithPreviousClient: unknown;
+        recurringExpensesOnMove: unknown;
+      } | null),
+    };
   }
 
   db.update(businessResources)
@@ -653,17 +1029,6 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
   return { ok: true as const, data: getResource(db, resource, sourceId) };
 }
 
-/**
- * Role check for something an op does beyond what its URL says: the URL's own permission was
- * checked before the op ran, but some writes touch another record type or are a delete in disguise.
- */
-function requirePermission(ctx: OpContext, method: string, path: string): void {
-  const perms = ctx.session?.member.permissions;
-  if (!perms) throw new OpError(401, "unauthorized");
-  const check = checkApiEndpointPermission(method, path, perms);
-  if (!check.allowed) throw new OpError(403, check.reason || "Access denied for your role");
-}
-
 /** An update that sets the deleted state (1) is a delete: same permission and guards as DELETE. */
 const VISIBILITY_KEYS = new Set(["visibilityState", "visibility_state", "vis_state", "sourceId"]);
 
@@ -681,6 +1046,22 @@ export function assertInvoiceWritable(
   throw new OpError(
     409,
     `Invoice ${String(existing.invoiceNumber ?? existing.sourceId)} is archived, so it can't be edited. Unarchive it first.`,
+  );
+}
+
+/**
+ * A deleted payment takes no edits, only being restored: an edit from a page opened before someone
+ * else deleted it is refused (409) instead of changing a payment nobody sees (#360).
+ */
+export function assertPaymentNotDeleted(
+  existing: Record<string, unknown>,
+  body: Record<string, unknown>,
+): void {
+  if (Number(existing.visibilityState ?? 0) !== 1) return;
+  if (Object.keys(body).every((key) => VISIBILITY_KEYS.has(key))) return;
+  throw new OpError(
+    409,
+    "This payment was deleted, so it can't be edited. Restore it first if it should still count.",
   );
 }
 
@@ -902,8 +1283,12 @@ export const action = defineOp({
     if (existing) {
       assertVisible(ctx, resource, existing);
       scopeWriteBody(ctx, resource, {}, existing);
-    } else if (input.action === "start_timer" && resource === "timeEntries") {
-      // Starting a timer on an unknown ID creates a new running entry: the same rules as a create.
+    } else if (
+      input.action === "start_timer" &&
+      resource === "timeEntries" &&
+      input.sourceId === "new"
+    ) {
+      // Starting a timer with the id "new" creates a new running entry: the same rules as a create.
       body = scopeWriteBody(ctx, resource, body);
     } else if (
       input.action === "generate_invoice" &&
@@ -940,6 +1325,7 @@ export const action = defineOp({
           ctx.services.recordEvent,
         );
         ctx.services.recordEvent("recurringProfiles.generate_now", "local-action", {
+          userSourceId: ctx.session?.userSourceId ?? null,
           sourceId: input.sourceId,
           invoiceSourceId: issued.invoiceSourceId,
         });
@@ -956,10 +1342,11 @@ export const action = defineOp({
             : null,
         };
       } catch (err) {
-        const status = (err as { status?: number }).status;
+        const { status, details } = err as { status?: number; details?: Record<string, unknown> };
         throw new OpError(
           typeof status === "number" ? status : 400,
           err instanceof Error ? err.message : String(err),
+          details,
         );
       }
     }
@@ -976,10 +1363,11 @@ export const action = defineOp({
         });
         return { ok: true, email, data: getResource(ctx.db, "invoices", input.sourceId) };
       } catch (err) {
-        const status = (err as { status?: number }).status;
+        const { status, details } = err as { status?: number; details?: Record<string, unknown> };
         throw new OpError(
           typeof status === "number" ? status : 400,
           err instanceof Error ? err.message : String(err),
+          details,
         );
       }
     }
@@ -1037,6 +1425,13 @@ export const action = defineOp({
       return result;
     }
     const before = auditSnapshot(ctx.db, resource, input.sourceId);
+    const clientWasDeleted =
+      resource === "clients" &&
+      RESTORE_ACTIONS.has(input.action) &&
+      Number(
+        (getResource(ctx.db, resource, input.sourceId) as Record<string, unknown> | undefined)
+          ?.visibilityState ?? 0,
+      ) === 1;
     const templateBefore =
       (resource === "recurringProfiles" || resource === "invoiceProfiles") &&
       RESTORE_ACTIONS.has(input.action)
@@ -1053,6 +1448,10 @@ export const action = defineOp({
     );
     // A restored template picks up from today, without billing the dates it missed (#325).
     if (templateBefore && result.ok) resumeTemplateSchedule(ctx.db, input.sourceId, templateBefore);
+    if (clientWasDeleted && result.ok) {
+      resumeClientTemplates(ctx.db, input.sourceId);
+      resumeClientRetainers(ctx.db, input.sourceId);
+    }
     ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {
       userSourceId: ctx.session?.userSourceId ?? null,
       resource,

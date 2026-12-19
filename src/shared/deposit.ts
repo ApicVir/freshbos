@@ -5,7 +5,7 @@
  * Deposit"). Payments count toward the deposit first: once they cover it the deposit is paid and the rest of
  * the balance is due as usual. All amounts are integer minor units (see money.ts).
  */
-import { formatMinor, parseMinor, percentOfMinor } from "./money";
+import { formatMinor, moneyScale, parseMinor, percentOfMinor, roundMinorToCurrency } from "./money";
 
 export type DepositStatus = "none" | "due" | "partial" | "paid";
 
@@ -30,7 +30,15 @@ function depositNumber(value: unknown): number {
 export function requestedDepositMinor(
   rawJson: unknown,
   totalMinor: number,
-  columns: { depositPercentage?: string | null; depositAmount?: string | null } = {},
+  columns: {
+    depositPercentage?: string | null;
+    depositAmount?: string | null;
+    /**
+     * The document's currency: a deposit in JPY or UGX is whole units, and amounts in a three-decimal
+     * currency (KWD) are in thousandths (moneyScale, src/shared/money.ts).
+     */
+    currencyCode?: string | null;
+  } = {},
 ): { percent: number; amountMinor: number } {
   const raw = isRecord(rawJson) ? rawJson : {};
   const percent = Math.min(
@@ -43,8 +51,12 @@ export function requestedDepositMinor(
     ),
   );
   const flat = depositNumber(raw.depositAmount ?? raw.deposit_amount ?? columns.depositAmount);
-  const amountMinor =
-    percent > 0 ? percentOfMinor(totalMinor, percent) : parseMinor(flat.toFixed(2));
+  const amountMinor = roundMinorToCurrency(
+    percent > 0
+      ? percentOfMinor(totalMinor, percent)
+      : parseMinor(flat, moneyScale(columns.currencyCode)),
+    columns.currencyCode,
+  );
   return { percent, amountMinor: Math.max(0, Math.min(amountMinor, Math.max(0, totalMinor))) };
 }
 
@@ -108,6 +120,8 @@ export type PaymentChoices = {
    * several and pay them at once (FreshBooks), which is the next one plus those after it, in order.
    */
   openInstallments: Array<{ position: number; dueDate: string; dueMinor: number }>;
+  /** The invoice's currency: amounts are at its scale (thousandths for KWD, moneyScale). */
+  currency?: string | null;
 };
 
 export function paymentChoices(input: {
@@ -117,6 +131,7 @@ export function paymentChoices(input: {
   allowPartial: boolean;
   installment?: PaymentChoices["installment"];
   openInstallments?: PaymentChoices["openInstallments"];
+  currency?: string | null;
 }): PaymentChoices {
   const outstandingMinor = Math.max(0, input.outstandingMinor);
   const { dueMinor, status } = depositProgress(input.depositMinor, input.paidMinor);
@@ -127,7 +142,11 @@ export function paymentChoices(input: {
     depositDueMinor,
     depositStatus: status,
     allowPartial: input.allowPartial,
-    minimumMinor: Math.min(Math.max(MIN_PARTIAL_PAYMENT_MINOR, depositDueMinor), outstandingMinor),
+    minimumMinor: Math.min(
+      Math.max(MIN_PARTIAL_PAYMENT_MINOR * 10 ** (moneyScale(input.currency) - 2), depositDueMinor),
+      outstandingMinor,
+    ),
+    currency: input.currency,
     openInstallments: (input.openInstallments ?? []).filter((i) => i.dueMinor > 0),
     installment:
       input.installment && input.installment.dueMinor > 0
@@ -175,7 +194,8 @@ export function chosenAmountError(choices: PaymentChoices, amountMinor: number):
     return null;
   if (!allowPartial)
     return installment
-      ? "This invoice can only be paid in full or by its next installment."
+      ? "This invoice can only be paid in full, or by its next installment and any that follow it in order."
       : "This invoice can only be paid in full or by its deposit.";
-  return `Choose an amount between ${formatMinor(minimumMinor)} and ${formatMinor(outstandingMinor)}.`;
+  const scale = moneyScale(choices.currency);
+  return `Choose an amount between ${formatMinor(minimumMinor, scale)} and ${formatMinor(outstandingMinor, scale)}.`;
 }

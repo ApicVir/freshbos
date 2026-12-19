@@ -15,12 +15,20 @@
  * portal session, and every invoice must belong to that client.
  */
 import { trackAutomaticChanges } from "../audit/record-changes";
+import { portalPath } from "../business-context";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { invoices, onlinePaymentOrders } from "../../db/schema";
 import { todayISO } from "../../shared/business";
 import { chosenAmountError } from "../../shared/deposit";
-import { formatMinor, parseMinor, parseScaled } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  moneyAmountProblem,
+  moneyDecimals,
+  moneyScale,
+  parseScaled,
+} from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import {
   cardLabel,
@@ -31,6 +39,7 @@ import {
   savedCardDto,
   storeSavedCard,
 } from "../payments/saved-cards";
+import type { SavedCardRow } from "../payments/saved-cards";
 import {
   FIRST_CHECK_MS,
   isCheckoutRecorded,
@@ -47,10 +56,14 @@ import {
   stripeCheckoutLocale,
   toStripeAmount,
 } from "../stripe";
+import { stripeCardCharge } from "../../shared/gateway-amounts";
 import { clientDocumentLocale } from "../document-locale";
 import { getBusinessProfile } from "../settings-store";
-import { requirePortalAuth } from "./client-portal";
-import { invoicePaymentChoices, oneAtATime } from "./public";
+import { requireFullPortalAccess } from "./client-portal";
+import { cardAmountProblem } from "../../shared/gateway-amounts";
+import { invoicePaymentChoices } from "./public";
+import { oneAtATimeAll } from "../payments/charge-lock";
+import { settleTypedCharge } from "../payments/virtual-terminal";
 import {
   checkoutFailure,
   findInvoiceByToken,
@@ -58,10 +71,12 @@ import {
   getStripeConfig,
   isInvoiceDraft,
   isInvoicePayable,
+  assertStripeCurrency,
   prefillEmail,
   publicBase,
   publicRateLimit,
-  toNumber,
+  currencyNumber,
+  onlinePaymentProviders,
 } from "./public-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -69,6 +84,9 @@ import type { CheckoutRecorder } from "./stripe";
 
 /** Stripe allows 50 metadata keys; a few are used for the client and the count. */
 export const MAX_PORTAL_INVOICES = 40;
+/** Several invoices paid with one charge in the portal: their one owner email and receipt (#721). */
+export const SHARED_CHARGE_PAID_EVENT = "invoices.paid_together";
+
 export const PORTAL_CHECKOUT_KIND = "portal_invoices";
 
 type InvoiceRow = typeof invoices.$inferSelect;
@@ -89,18 +107,34 @@ export const PortalCheckoutInput = z.object({
   email: z.unknown().optional(),
 });
 
-type Allocation = { inv: InvoiceRow; amountMinor: number };
-
-/** Holds every key (sorted, so two callers can't wait on each other) while `fn` runs. */
-function oneAtATimeAll<T>(keys: string[], fn: () => Promise<T>): Promise<T> {
-  const sorted = [...new Set(keys)].sort();
-  const run = (i: number): Promise<T> =>
-    i >= sorted.length ? fn() : oneAtATime(sorted[i], () => run(i + 1));
-  return run(0);
+/**
+ * Several invoices paid in one Stripe charge (the portal's Checkout, or its saved-method charge):
+ * Stripe only needs the total on its step (KWD in 0.010s; it refuses a session whose total isn't,
+ * and accepts lines that aren't, #668), so the sum is rounded up once. The few fils above it go on
+ * the last invoice paying a whole off-step balance (a partial amount is always on the step), where
+ * they are Card Rounding when it's recorded (#523, #659). Returns the total and each line.
+ */
+export function roundTotalOnce(
+  amounts: number[],
+  currency: string,
+): { totalMinor: number; lines: number[] } {
+  const sum = amounts.reduce((s, a) => s + a, 0);
+  const totalMinor = stripeCardCharge(sum, 0, currency).chargeMinor;
+  const lines = [...amounts];
+  let offStep = -1;
+  lines.forEach((a, i) => {
+    if (stripeCardCharge(a, 0, currency).chargeMinor !== a) offStep = i;
+  });
+  if (totalMinor !== sum && offStep >= 0) lines[offStep] += totalMinor - sum;
+  return { totalMinor, lines };
 }
 
+export type Allocation = { inv: InvoiceRow; amountMinor: number };
+
+export { oneAtATimeAll };
+
 /** The signed-in client's invoices for these tokens, with the amount to pay on each, checked. */
-function allocate(
+export function allocate(
   ctx: OpContext,
   clientSourceId: string,
   items: z.infer<typeof PortalCheckoutInput>["invoices"],
@@ -121,22 +155,32 @@ function allocate(
     const choices = invoicePaymentChoices(ctx, inv);
     let amountMinor = choices.outstandingMinor;
     if (item.amount !== undefined && item.amount !== null && item.amount !== "") {
-      const requested = parseScaled(item.amount);
+      const currency = currencyOf(ctx, inv);
+      const requested = parseScaled(item.amount, moneyScale(currency));
       const error =
         requested === null
           ? "Enter the amount to pay."
-          : chosenAmountError(choices, Number(requested));
+          : // Whole units in JPY or UGX: a fraction is refused, not rounded when charged. KWD keeps 3,
+            // and 10.005 USD is refused, not charged as 10.01 (#717).
+            moneyAmountProblem(item.amount, currency) ||
+            chosenAmountError(choices, Number(requested));
       if (error)
         throw new OpError(400, `Invoice ${inv.invoiceNumber ?? ""}: ${error}`, {
           code: "invalid_amount",
         });
       amountMinor = Number(requested);
     }
+    // An amount Stripe can charge in this currency (KWD in 0.010s; a ¥0.50 balance can't be; #523, #508).
+    const problem = cardAmountProblem(amountMinor, choices.outstandingMinor, currencyOf(ctx, inv));
+    if (problem)
+      throw new OpError(problem.status, `Invoice ${inv.invoiceNumber ?? ""}: ${problem.message}`, {
+        code: problem.code,
+      });
     return { inv, amountMinor };
   });
 }
 
-function currencyOf(ctx: OpContext, inv: InvoiceRow): string {
+export function currencyOf(ctx: OpContext, inv: InvoiceRow): string {
   return (inv.currencyCode || getBusinessProfile(ctx.db).currency || "USD").toUpperCase();
 }
 
@@ -163,14 +207,14 @@ export const portalCheckout = defineOp({
   input: PortalCheckoutInput,
   run: async (ctx, input) => {
     publicRateLimit(ctx, "portal-checkout", 20);
-    const { client } = requirePortalAuth(ctx);
+    const { client } = requireFullPortalAccess(ctx);
     const stripe = getStripeCheckoutConfig(ctx);
     if (!stripe)
       throw new OpError(501, "Online payment is not available.", { code: "payment_unavailable" });
     // Checked before queueing, so a bad request never waits behind another.
     const first = allocate(ctx, client.sourceId, input.invoices);
     const keys = first.map((a) => a.inv.sourceId);
-    return oneAtATimeAll(keys, async () => {
+    return oneAtATimeAll(ctx.db, keys, async () => {
       // Read again: a click queued before this one may have changed the invoices.
       const allocations = allocate(ctx, client.sourceId, input.invoices);
       const currencies = new Set(allocations.map((a) => currencyOf(ctx, a.inv)));
@@ -179,9 +223,37 @@ export const portalCheckout = defineOp({
           code: "mixed_currency",
         });
       const currency = [...currencies][0];
-      const totalMinor = allocations.reduce((s, a) => s + a.amountMinor, 0);
+      // A currency the Stripe account can't charge: refused before Stripe is asked (#461).
+      assertStripeCurrency(ctx, stripe, currency);
+      // What Stripe charges: the total rounded up once to a chargeable amount (three KWD 24.691
+      // balances: 74.080). Stripe checks only a session's total against the step, not each line
+      // (#668, tried in test mode), so the few fils go on one line and are Card Rounding once (#523).
+      const { totalMinor, lines } = roundTotalOnce(
+        allocations.map((a) => a.amountMinor),
+        currency,
+      );
       const saveCard = clientUsesAutoBill(ctx.db, client.sourceId);
       try {
+        // Charge Card PaymentIntents staff left open for a typed card are canceled first, so they
+        // can't be paid as well as this Checkout (#558).
+        for (const a of allocations) {
+          const typed = await settleTypedCharge(
+            { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent, stripe },
+            a.inv.sourceId,
+          );
+          if (typed === "recorded")
+            throw new OpError(
+              409,
+              "A payment was just recorded. Refresh the page to see what's still due.",
+              { code: "payment_recorded" },
+            );
+          if (typed === "clearing")
+            throw new OpError(
+              409,
+              "A payment for one of these invoices is already in progress. Refresh the page later to see it.",
+              { code: "payment_in_progress" },
+            );
+        }
         // Checkouts made earlier for these invoices (here or on their own pages), not yet recorded.
         const priors = new Map<string, StoredCheckout[]>();
         for (const a of allocations) {
@@ -219,13 +291,13 @@ export const portalCheckout = defineOp({
                 s?.id === id &&
                 s.portal === true &&
                 s.count === allocations.length &&
-                s.amount === formatMinor(a.amountMinor) &&
+                s.amount === formatCurrencyMinor(a.amountMinor, currency) &&
                 Boolean(s.save_card) === saveCard
               );
             }) &&
             open.url &&
             open.currency === currency.toLowerCase() &&
-            open.amountTotal === toStripeAmount(toNumber(totalMinor), currency);
+            open.amountTotal === toStripeAmount(currencyNumber(totalMinor, currency), currency);
           if (same) return { ok: true as const, url: open.url!, checkoutUrl: open.url! };
           // Otherwise close it, so it can't be paid as well.
           await expireStripeCheckoutSession(stripe, id);
@@ -240,30 +312,60 @@ export const portalCheckout = defineOp({
           ...(saveCard ? { save_card: "1" } : {}),
         };
         allocations.forEach((a, i) => {
-          metadata[`inv_${i}`] = `${formatMinor(a.amountMinor)}:${a.inv.sourceId}`;
+          metadata[`inv_${i}`] =
+            `${formatCurrencyMinor(a.amountMinor, currency)}:${a.inv.sourceId}`;
         });
-        const session = await createStripeCheckoutSession(stripe, {
-          amount: toNumber(totalMinor),
-          currency,
-          productName: `Invoices${profile.name ? ` — ${profile.name}` : ""}`,
-          lineItems: allocations.map((a) => ({
-            name: `Invoice ${a.inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
-            amount: toNumber(a.amountMinor),
-          })),
-          successUrl: `${base}/portal?checkout=success`,
-          cancelUrl: `${base}/portal?checkout=cancelled`,
-          customerEmail: prefillEmail(input.email) ?? prefillEmail(client.email),
-          locale: stripeCheckoutLocale(clientDocumentLocale(ctx.db, client.sourceId)),
-          metadata,
-          ...(saveCard
-            ? {
-                saveCard: {
-                  customerId: getSavedCard(ctx.db, client.sourceId)?.customerId ?? null,
-                  payerType: padPayerType(ctx.db, client.sourceId),
-                },
-              }
-            : {}),
-        });
+        const create = (lineMinor: number[]) =>
+          createStripeCheckoutSession(stripe, {
+            amount: currencyNumber(
+              lineMinor.reduce((sum, l) => sum + l, 0),
+              currency,
+            ),
+            currency,
+            productName: `Invoices${profile.name ? ` — ${profile.name}` : ""}`,
+            lineItems: allocations.map((a, i) => ({
+              name: `Invoice ${a.inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
+              amount: currencyNumber(lineMinor[i], currency),
+            })),
+            successUrl: `${base}${portalPath(ctx.sqlite, "checkout=success")}`,
+            cancelUrl: `${base}${portalPath(ctx.sqlite, "checkout=cancelled")}`,
+            customerEmail: prefillEmail(input.email) ?? prefillEmail(client.email),
+            locale: stripeCheckoutLocale(clientDocumentLocale(ctx.db, client.sourceId)),
+            metadata,
+            ...(saveCard
+              ? {
+                  saveCard: {
+                    customerId: getSavedCard(ctx.db, client.sourceId)?.customerId ?? null,
+                    payerType: padPayerType(ctx.db, client.sourceId),
+                  },
+                }
+              : {}),
+          });
+        let session: Awaited<ReturnType<typeof createStripeCheckoutSession>>;
+        try {
+          session = await create(lines);
+        } catch (err) {
+          // The total rounded once was only tried in currencies Stripe charges in whole units (ISK,
+          // UGX; #668), not KWD's 0.010 steps. Stripe refusing an off-step line: each line rounded up
+          // on its own instead, as before, which the payment is recorded from too. Said, to notice.
+          const perLine = allocations.map(
+            (a) => stripeCardCharge(a.amountMinor, 0, currency).chargeMinor,
+          );
+          const message = err instanceof Error ? err.message : String(err);
+          if (
+            perLine.every((l, i) => l === lines[i]) ||
+            !/amount|divisible|decimal|precision/i.test(message)
+          )
+            throw err;
+          ctx.services.recordEvent("stripe.checkout_round_once_refused", "client-portal", {
+            clientSourceId: client.sourceId,
+            currencyCode: currency,
+            invoiceCount: allocations.length,
+            total: formatCurrencyMinor(totalMinor, currency),
+            message: message.slice(0, 300),
+          });
+          session = await create(perLine);
+        }
         // Each invoice points at the new Checkout, so its own Pay button won't start a second one.
         for (const a of allocations) {
           const latest = ctx.db
@@ -274,7 +376,7 @@ export const portalCheckout = defineOp({
           const stripeCheckout: StoredCheckout = rememberedCheckout({
             id: session.id,
             portal: true,
-            amount: formatMinor(a.amountMinor),
+            amount: formatCurrencyMinor(a.amountMinor, currency),
             count: allocations.length,
             ...(saveCard ? { save_card: true } : {}),
           });
@@ -291,7 +393,7 @@ export const portalCheckout = defineOp({
         ctx.services.recordEvent("client_portal.checkout_started", "client-portal", {
           clientSourceId: client.sourceId,
           invoiceCount: allocations.length,
-          amount: formatMinor(totalMinor),
+          amount: formatCurrencyMinor(totalMinor, currency),
           currencyCode: currency,
         });
         return { ok: true as const, url: session.url, checkoutUrl: session.url };
@@ -306,6 +408,8 @@ export const portalCheckout = defineOp({
 /** The invoices and amounts a portal Checkout paid, from its metadata. Null when malformed. */
 export function portalAllocations(
   meta: Record<string, unknown>,
+  /** The Checkout's currency: amounts come back at its scale (thousandths for KWD). */
+  currency?: string | null,
 ): Array<{ invoiceSourceId: string; amountMinor: number }> | null {
   const count = Number(meta.invoice_count);
   if (!Number.isInteger(count) || count < 1 || count > MAX_PORTAL_INVOICES) return null;
@@ -314,7 +418,7 @@ export function portalAllocations(
     const value = typeof meta[`inv_${i}`] === "string" ? (meta[`inv_${i}`] as string) : "";
     const sep = value.indexOf(":");
     if (sep <= 0) return null;
-    const amountMinor = parseMinor(value.slice(0, sep));
+    const amountMinor = currencyMinor(value.slice(0, sep), currency);
     const invoiceSourceId = value.slice(sep + 1);
     if (!invoiceSourceId || !(amountMinor > 0)) return null;
     out.push({ invoiceSourceId, amountMinor });
@@ -334,21 +438,40 @@ export function recordPortalInvoicesPayment(
     currency: string;
     amountMinor: number;
     savedCard: SavedCardDetails | null;
+    /** Told about the saved method the new card replaced, to detach it in Stripe afterwards. */
+    onReplaced?: (clientSourceId: string, card: SavedCardRow) => void;
   },
 ) {
   const { db, services } = ctx;
   const { session, currency } = args;
   const meta = isRecord(session.metadata) ? session.metadata : {};
   const sessionId = String(session.id ?? "");
-  const allocations = portalAllocations(meta);
+  const allocations = portalAllocations(meta, currency);
   if (!allocations) throw new OpError(400, "Malformed portal payment metadata");
   const sum = allocations.reduce((s, a) => s + a.amountMinor, 0);
-  if (sum !== args.amountMinor) {
+  // The total rounded up once (roundTotalOnce, #659, #668); Checkouts made before that rounded each
+  // invoice's line up to what Stripe can charge (KWD in 0.010s). Whichever was paid, each invoice gets
+  // its line, and the fils above a balance are Card Rounding (#523).
+  const charges = allocations.map((a) => stripeCardCharge(a.amountMinor, 0, currency).chargeMinor);
+  const charged = charges.reduce((s, c) => s + c, 0);
+  // The portal's saved-method charge rounds the total once (#659): the few fils above the sum are
+  // Card Rounding once, on an invoice paying its whole (off-step) balance.
+  const once = roundTotalOnce(
+    allocations.map((a) => a.amountMinor),
+    currency,
+  );
+  if (sum === args.amountMinor) {
+    // Charged exactly: each invoice gets its line.
+  } else if (once.totalMinor === args.amountMinor)
+    allocations.forEach((a, i) => (a.amountMinor = once.lines[i]));
+  else if (charged === args.amountMinor)
+    allocations.forEach((a, i) => (a.amountMinor = charges[i]));
+  else {
     // Never happens for a Checkout Freshbos made; record what each invoice was charged, and say so.
     services.recordEvent("stripe.portal_amount_mismatch", "stripe-webhook", {
       checkoutSessionId: sessionId,
-      charged: formatMinor(args.amountMinor),
-      allocated: formatMinor(sum),
+      charged: formatCurrencyMinor(args.amountMinor, currency),
+      allocated: formatCurrencyMinor(sum, currency),
       currencyCode: currency,
     });
   }
@@ -361,8 +484,11 @@ export function recordPortalInvoicesPayment(
     return { inv, amountMinor: a.amountMinor };
   });
   const clientSourceId = stringOrNull(meta.client_source_id) ?? rows[0].inv.clientSourceId ?? null;
+  // One charge for several invoices: one owner email and one client receipt for all of them (#721).
+  const shared = rows.length > 1;
+  const paid: Array<{ invoiceSourceId: string; paymentSourceId: string; amount: string }> = [];
   rows.forEach(({ inv, amountMinor }, i) => {
-    const amountText = formatMinor(amountMinor);
+    const amountText = formatCurrencyMinor(amountMinor, currency);
     const audit = trackAutomaticChanges(db);
     audit.watch("invoices", inv.sourceId);
     const recorded = recordGatewayInvoicePayment(db, services.recordEvent, "stripe-webhook", {
@@ -378,6 +504,7 @@ export function recordPortalInvoicesPayment(
     // An invoice deleted since the client paid: its share is the client's credit.
     if (recorded.kind === "credit") return;
     const payment = recorded.payment;
+    if (recorded.rounding) audit.created("otherIncomes", recorded.rounding.sourceId);
     db.insert(onlinePaymentOrders)
       .values({
         sourceId: `stripe-${sessionId}-${i}`,
@@ -399,7 +526,7 @@ export function recordPortalInvoicesPayment(
           // One Stripe charge paid several invoices: see refunds.ts.
           shared_charge: true,
           invoice_count: rows.length,
-          charged_total: formatMinor(args.amountMinor),
+          charged_total: formatCurrencyMinor(args.amountMinor, currency),
         },
       })
       .onConflictDoNothing()
@@ -414,13 +541,32 @@ export function recordPortalInvoicesPayment(
       amount: amountText,
       currencyCode: currency,
       portal: true,
+      ...(shared ? { sharedCharge: chargeRef } : {}),
+    });
+    paid.push({
+      invoiceSourceId: inv.sourceId,
+      paymentSourceId: String(payment.sourceId),
+      amount: amountText,
     });
   });
+  if (shared && paid.length > 0)
+    services.recordEvent(SHARED_CHARGE_PAID_EVENT, "stripe-webhook", {
+      chargeRef,
+      clientSourceId,
+      currencyCode: currency,
+      amount: formatCurrencyMinor(
+        paid.reduce((sum, x) => sum + currencyMinor(x.amount, currency), 0),
+        currency,
+      ),
+      invoices: paid,
+    });
   if (args.savedCard && clientSourceId) {
-    storeSavedCard(db, clientSourceId, args.savedCard);
+    const previous = storeSavedCard(db, clientSourceId, args.savedCard);
+    if (previous) args.onReplaced?.(clientSourceId, previous);
     services.recordEvent("clients.card_saved", "stripe-webhook", {
       clientSourceId,
       card: cardLabel(args.savedCard),
+      ...(previous ? { replaced: cardLabel(previous) } : {}),
     });
   }
   return { ok: true as const, invoices: rows.length };
@@ -435,14 +581,21 @@ export const portalSavedCard = defineOp({
   access: "public",
   run: (ctx) => {
     publicRateLimit(ctx, "portal-card", 60);
-    const { client, role } = requirePortalAuth(ctx);
+    const { client, role } = requireFullPortalAccess(ctx);
     const card = getSavedCard(ctx.db, client.sourceId);
     return {
       ok: true as const,
       data: card ? savedCardDto(card) : null,
       autoBill: clientUsesAutoBill(ctx.db, client.sourceId),
       // The account holder can add or update a payment method without paying (card-setup.ts).
-      canAdd: role === "holder" && Boolean(getStripeCheckoutConfig(ctx)),
+      // Not when the Stripe account can't charge the client's currency (a KWD client): a saved card
+      // could never pay their invoices.
+      canAdd:
+        role === "holder" &&
+        onlinePaymentProviders(
+          ctx,
+          (client.currencyCode || getBusinessProfile(ctx.db).currency || "USD").toUpperCase(),
+        ).stripe,
       verifying: hasVerifyingSetup(ctx.db, client.sourceId),
     };
   },
@@ -453,7 +606,7 @@ export const portalRemoveSavedCard = defineOp({
   access: "public",
   run: async (ctx) => {
     publicRateLimit(ctx, "portal-card-remove", 10);
-    const { client, session, role } = requirePortalAuth(ctx);
+    const { client, session, role } = requireFullPortalAccess(ctx);
     // Turning off the client's automatic payments is for the client, not a team member they invited.
     if (role !== "holder")
       throw new OpError(403, "Only the account holder can remove the saved card.", {

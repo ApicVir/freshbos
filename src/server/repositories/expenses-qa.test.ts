@@ -308,7 +308,11 @@ describe("expense validation", () => {
     );
     expect(() =>
       createTypedResource(db, "expenses", { vendor: "X", amount: "99999999999999" }),
-    ).toThrow(/too large/);
+    ).toThrow(/too large|at most/);
+    // More decimals than the currency keeps are refused, not rounded (#717).
+    expect(() => createTypedResource(db, "expenses", { vendor: "X", amount: "77.777" })).toThrow(
+      /2 decimal places/,
+    );
     expect(() =>
       createTypedResource(db, "expenses", { vendor: "X", amount: 5, categorySourceId: "9999" }),
     ).toThrow(/category not found/i);
@@ -325,6 +329,26 @@ describe("expense validation", () => {
 });
 
 describe("expense categories", () => {
+  it("refuses a second Uncategorized category under another spelling (#687)", () => {
+    const db = setup();
+    const canon = any(
+      createTypedResource(db, "expenseCategories", { category: "Uncategorized Expenses" }),
+    );
+    for (const name of ["uncategorised", "UNCATEGORIZED", "Uncategorized expense"])
+      expect(() => createTypedResource(db, "expenseCategories", { category: name })).toThrow(
+        /"Uncategorized Expenses" already exists/,
+      );
+    const other = any(createTypedResource(db, "expenseCategories", { category: "Travel" }));
+    expect(() =>
+      updateTypedResource(db, "expenseCategories", other.sourceId, { category: "Uncategorised" }),
+    ).toThrow(/already exists/);
+    // Renaming the one Uncategorized category itself is fine.
+    updateTypedResource(db, "expenseCategories", canon.sourceId, { category: "Uncategorized" });
+    expect(any(getResource(db, "expenseCategories", canon.sourceId)).category).toBe(
+      "Uncategorized",
+    );
+  });
+
   // Was a bug: categories could not be renamed, hidden or deleted.
   it("renames, hides and shows a category", () => {
     const db = setup();

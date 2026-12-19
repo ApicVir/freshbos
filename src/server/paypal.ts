@@ -8,7 +8,9 @@
  * creates, captures or refunds twice. Payments are recorded from PayPal's own answers (the capture
  * Freshbos made) or verified webhooks, never from what the browser says.
  */
-import { formatMinor, parseMinor } from "../shared/money";
+import { gatewayFetch } from "./gateway-fetch";
+import { parseMinor } from "../shared/money";
+import { toPayPalValue } from "../shared/gateway-amounts";
 
 export type PayPalConfig = {
   clientId: string;
@@ -18,14 +20,8 @@ export type PayPalConfig = {
   sandbox: boolean;
 };
 
-/** Currencies PayPal takes without decimals. */
-const ZERO_DECIMAL = new Set(["HUF", "JPY", "TWD"]);
-
-/** An amount as PayPal wants it: a string with the currency's decimals ("12.50", "1250" for JPY). */
-export function toPayPalValue(minor: number, currency: string): string {
-  if (ZERO_DECIMAL.has(currency.toUpperCase())) return String(Math.round(minor / 100));
-  return formatMinor(minor);
-}
+// PayPal's decimals per currency (HUF, JPY and TWD take none) live in shared/gateway-amounts.ts.
+export { toPayPalValue } from "../shared/gateway-amounts";
 
 export function paypalApiBase(config: Pick<PayPalConfig, "sandbox">): string {
   return config.sandbox ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com";
@@ -52,7 +48,7 @@ async function accessToken(config: PayPalConfig): Promise<string> {
   const key = `${config.sandbox ? "sandbox" : "live"}:${config.clientId}`;
   const cached = tokens.get(key);
   if (cached && cached.expiresAt > Date.now() + 60_000) return cached.token;
-  const resp = await fetch(`${paypalApiBase(config)}/v1/oauth2/token`, {
+  const resp = await gatewayFetch("PayPal", `${paypalApiBase(config)}/v1/oauth2/token`, {
     method: "POST",
     headers: {
       Authorization: basicAuth(config),
@@ -61,7 +57,7 @@ async function accessToken(config: PayPalConfig): Promise<string> {
     },
     body: "grant_type=client_credentials",
   });
-  const json = (await resp.json().catch(() => ({}))) as {
+  const json = resp.json as {
     access_token?: string;
     expires_in?: number;
     error_description?: string;
@@ -101,7 +97,7 @@ async function paypalCall(
     headers.Prefer = "return=representation";
   }
   if (requestId) headers["PayPal-Request-Id"] = requestId.slice(0, 108);
-  const resp = await fetch(`${paypalApiBase(config)}${path}`, {
+  const resp = await gatewayFetch("PayPal", `${paypalApiBase(config)}${path}`, {
     method,
     headers,
     body:
@@ -111,8 +107,7 @@ async function paypalCall(
           : JSON.stringify(body ?? {})
         : undefined,
   });
-  const json = (await resp.json().catch(() => ({}))) as Record<string, any>;
-  return { ok: resp.ok, status: resp.status, json };
+  return resp;
 }
 
 function paypalError(status: number, json: Record<string, any>): PayPalError {

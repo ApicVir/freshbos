@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import type { ReactNode } from "react";
+import { onTabListKeyDown } from "../ui";
 
 export type SegmentedOption<T extends string = string> = {
   value: T;
@@ -31,10 +32,13 @@ export function SegmentedPillSwitch<T extends string = string>({
     typeof opt === "string" ? { value: opt, label: opt } : opt,
   );
 
+  const activeMissing = !normalized.some((opt) => opt.value === value);
+
   return (
     <div
       className={`ui-seg-wrap ${withLine ? "with-line" : ""} ${className}`.trim()}
       role="tablist"
+      onKeyDown={onTabListKeyDown}
     >
       <div className="ui-seg-pill">
         {normalized.map((opt, idx) => {
@@ -48,6 +52,7 @@ export function SegmentedPillSwitch<T extends string = string>({
                 type="button"
                 role="tab"
                 aria-selected={isActive}
+                tabIndex={isActive || (activeMissing && idx === 0) ? 0 : -1}
                 className={`ui-seg-btn ${isActive ? "active" : ""}`}
                 onClick={() => onChange(opt.value)}
               >

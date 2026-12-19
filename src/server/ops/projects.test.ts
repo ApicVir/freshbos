@@ -143,7 +143,7 @@ async function setup() {
     );
     return {
       id: m.userSourceId,
-      cookie: `${SESSION_COOKIE_NAME}=${encodeURIComponent(createSession(t.sqlite, m.userSourceId).token)}`,
+      cookie: t.sessionCookie(m.userSourceId),
     };
   };
   const portal = (clientSourceId: string, email: string) =>
@@ -201,6 +201,19 @@ describe("convert an estimate to a project", () => {
       projectType: "fixed_price",
       fixedPriceAmount: "1000.00",
     });
+  });
+
+  it("takes the estimate's discount (stored negative) off a flat-rate project's price", async () => {
+    const s = await setup();
+    s.t.db
+      .update(schema.estimates)
+      .set({ discountValue: "10", discountTotal: "-100.00" })
+      .where(eq(schema.estimates.sourceId, "e1"))
+      .run();
+    const res = await s.call("POST", "/api/resources/estimates/e1/actions/convert_to_project", {
+      projectType: "flat_rate",
+    });
+    expect(res.json.data.fixedPriceAmount).toBe("900.00");
   });
 
   it("assigns the estimate to an existing project of the same client only", async () => {
@@ -377,6 +390,32 @@ describe("names sent with projects and time entries", () => {
     expect(sent).not.toContain("robin@example.com");
     expect(sent).not.toContain("casey@example.com");
     expect(sent).not.toContain('"role"');
+  });
+});
+
+describe("a project's team (#684)", () => {
+  it("drops a deleted member and counts the manager as on the team", async () => {
+    const s = await setup();
+    const id = await s.createProject({ title: "Brand refresh", clientSourceId: "c-acme" });
+    const robin = s.member("employee", [id], "Robin");
+    const casey = s.member("employee", [id], "Casey");
+    const team = async () =>
+      ((await s.call("GET", `/api/resources/projects/${id}`)).json.data.team as any[]).map(
+        (m) => m.name,
+      );
+    expect(await team()).toEqual(expect.arrayContaining(["Robin", "Casey"]));
+    expect((await s.call("DELETE", `/api/team-members/${robin.id}`)).status).toBe(200);
+    const after = await team();
+    expect(after).toContain("Casey");
+    expect(after).not.toContain("Robin");
+
+    // Team Rates: the project manager is on the team, not "logged time, not on the team".
+    const rates = await s.call("GET", `/api/projects/${id}/team-rates`);
+    expect(rates.status).toBe(200);
+    const manager = (rates.json.data as any[]).find(
+      (r) => r.userSourceId !== casey.id && r.userSourceId !== robin.id,
+    );
+    expect(manager).toMatchObject({ assigned: true });
   });
 });
 
@@ -629,8 +668,12 @@ describe("client uploads in the client portal", () => {
     const hidden = await s.createProject({ title: "Internal", clientSourceId: "c-acme" });
     const text = new TextEncoder().encode("plain text, not a PDF");
     expect(
-      (await s.upload(`/api/portal/projects/${s.id}/files`, s.acme, { name: "a.txt", bytes: text }))
-        .status,
+      (
+        await s.upload(`/api/portal/projects/${s.id}/files`, s.acme, {
+          name: "a.html",
+          bytes: text,
+        })
+      ).status,
     ).toBe(415);
     expect((await s.upload(`/api/portal/projects/${hidden}/files`, s.acme)).status).toBe(404);
     expect((await s.upload(`/api/portal/projects/${s.id}/files`, s.globex)).status).toBe(404);
@@ -797,5 +840,75 @@ describe("project manager invoicing", () => {
         )
       ).status,
     ).toBe(403);
+  });
+});
+
+describe("replies to a project discussion post (#608)", () => {
+  it("threads replies under a post, from the team and the invited client", async () => {
+    const s = await setup();
+    const id = await s.createProject({
+      title: "Website",
+      clientSourceId: "c-acme",
+      clientAccess: true,
+    });
+    const other = await s.createProject({ title: "Other", clientSourceId: "c-acme" });
+    const acme = s.portal("c-acme", "ap@acme.example.com");
+    const post = await s.call("POST", `/api/projects/${id}/comments`, { body: "Mockups are up." });
+    const postId = post.json.data[0].id as string;
+    expect(post.json.data[0].parentId).toBeNull();
+
+    const teamReply = await s.call("POST", `/api/projects/${id}/comments`, {
+      body: "Nice work.",
+      parentSourceId: postId,
+    });
+    expect(teamReply.status).toBe(200);
+    const clientReply = await s.call(
+      "POST",
+      `/api/portal/projects/${id}/comments`,
+      { body: "Love the colours.", parentSourceId: postId },
+      acme,
+    );
+    expect(clientReply.status, JSON.stringify(clientReply.json)).toBe(200);
+    expect(
+      clientReply.json.data.map((c: { body: string; parentId: string | null }) => [
+        c.body,
+        c.parentId,
+      ]),
+    ).toEqual([
+      ["Mockups are up.", null],
+      ["Nice work.", postId],
+      ["Love the colours.", postId],
+    ]);
+
+    // A reply to a reply, to another project's post, or with files: refused.
+    const replyId = teamReply.json.data[1].id as string;
+    const otherPost = (await s.call("POST", `/api/projects/${other}/comments`, { body: "Hi" })).json
+      .data[0].id as string;
+    for (const parentSourceId of [replyId, otherPost, "comment-nope"]) {
+      const res = await s.call("POST", `/api/projects/${id}/comments`, {
+        body: "x",
+        parentSourceId,
+      });
+      expect(res.status).toBe(400);
+    }
+    expect(
+      (
+        await s.call("POST", `/api/projects/${id}/comments`, {
+          body: "x",
+          parentSourceId: postId,
+          fileSourceIds: ["f1"],
+        })
+      ).status,
+    ).toBe(400);
+
+    // The reply's event names the post and its author, for the notification.
+    const events = s.t.sqlite
+      .prepare(`SELECT payload_json FROM app_events WHERE type = 'document.comment_added'`)
+      .all() as Array<{ payload_json: string }>;
+    const replies = events
+      .map((e) => JSON.parse(e.payload_json))
+      .filter((p) => p.parentSourceId === postId);
+    expect(replies).toHaveLength(2);
+    expect(replies[1]).toMatchObject({ parentAuthorType: "staff", authorType: "client" });
   });
 });

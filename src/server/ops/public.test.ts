@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { createTestDirectory } from "../directory/test-directory";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
@@ -32,7 +33,9 @@ async function setup(envOverrides: Partial<RuntimeEnv> = {}) {
   migrateDatabase(database.sqlite);
   ensureAuthTables(database.sqlite);
   closers.push(() => database.sqlite.close());
+  const directory = createTestDirectory();
   const services = createServices({
+    directory: directory.client,
     db: database.db,
     sqlite: database.sqlite,
     storage: createMemoryStorage(),
@@ -82,13 +85,14 @@ async function setup(envOverrides: Partial<RuntimeEnv> = {}) {
       cookie = null;
     },
     /** Signs in as a new active team member with `role`. */
-    signInAs: (role: string) => {
+    signInAs: async (role: string) => {
       const member = createTeamMemberRecord(
         database.db,
         { email: `${role}@example.com`, firstName: role, role },
         { status: "Active" },
       );
-      cookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(createSession(database.sqlite, member.userSourceId).token)}`;
+      const { signed } = await services.identity.startSession(member.userSourceId, null);
+      cookie = `freshbos_session=${encodeURIComponent(signed)}`;
     },
   };
 }
@@ -174,7 +178,7 @@ describe("share links", () => {
       .insert(checkoutLinks)
       .values({ sourceId: "cl1", name: "Deposit", amount: "25", rawJson: {} })
       .run();
-    t.signInAs("employee");
+    await t.signInAs("employee");
     expect(
       await t.run(
         "public.shareLink",
@@ -418,10 +422,8 @@ describe("public checkout links", () => {
       total: 0.1,
       currency: "USD",
     });
-    expect(checkoutLinkPricing(t, link({}), { amount: "1.005" })).toMatchObject({
-      base: 1.01,
-      total: 1.01,
-    });
+    // More decimals than the currency keeps are refused, not rounded (#717).
+    expect(() => checkoutLinkPricing(t, link({}), { amount: "1.005" })).toThrow(/2 decimal places/);
     expect(totalsFor([{ amount: "0.10" }, { amount: "0.20" }] as any, null, null)).toMatchObject({
       subtotal: "0.30",
       total: "0.30",
@@ -535,6 +537,15 @@ describe("public portal visibility and Pay now", () => {
 
     writeSettingsSection(t.db, "payments", { stripe: false });
     expect(await available()).toBe(false); // switched off in Settings
+
+    // An archived unpaid invoice is still owed (#217) and can be paid online (#344); deleted can't.
+    writeSettingsSection(t.db, "payments", { stripe: true });
+    t.sqlite.prepare("UPDATE invoices SET visibility_state = 2 WHERE source_id = 'p1'").run();
+    expect(await available()).toBe(true);
+    t.sqlite.prepare("UPDATE invoices SET visibility_state = 1 WHERE source_id = 'p1'").run();
+    expect(
+      await t.run("public.invoice", { token }, "GET", `/api/public/invoices/${token}`),
+    ).toMatchObject({ status: 404 });
   });
 });
 
@@ -552,7 +563,7 @@ describe("notifications", () => {
     insert.run("settings.emails.update", "{}", new Date().toISOString());
     const owner = await t.run("notifications.list", undefined, "GET", "/api/notifications");
     expect(JSON.stringify(owner)).toContain("Client Co");
-    t.signInAs("employee");
+    await t.signInAs("employee");
     const employee = await t.run("notifications.list", undefined, "GET", "/api/notifications");
     expect(employee.ok, JSON.stringify(employee)).toBe(true);
     expect(JSON.stringify(employee)).not.toContain("Client Co");
@@ -960,7 +971,12 @@ describe("Stripe Checkout for an invoice", () => {
     return { sessions, created, pay };
   }
 
-  function payable(t: Awaited<ReturnType<typeof setup>>, sourceId: string, amount: string) {
+  function payable(
+    t: Awaited<ReturnType<typeof setup>>,
+    sourceId: string,
+    amount: string,
+    currencyCode = "USD",
+  ) {
     writeSettingsSection(t.db, "payments", { stripe: true, stripeWebhookSecret: "whsec_test" });
     t.db
       .insert(invoices)
@@ -970,7 +986,7 @@ describe("Stripe Checkout for an invoice", () => {
         status: "sent",
         amount,
         outstanding: amount,
-        currencyCode: "USD",
+        currencyCode,
         rawJson: {},
       })
       .run();
@@ -1011,6 +1027,50 @@ describe("Stripe Checkout for an invoice", () => {
     expect(
       t.db.select().from(payments).where(eq(payments.invoiceSourceId, "p2")).all(),
     ).toHaveLength(1);
+  });
+
+  it("sends each currency in Stripe's minor units and records it back the same way (#366)", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x" });
+    // [currency, invoice total, what Stripe is sent, what is recorded]
+    const cases: Array<[string, string, number, string]> = [
+      ["UGX", "5.00", 500, "5.00"], // special case: zero-decimal, but written ×100
+      ["ISK", "5.00", 500, "5.00"],
+      ["JPY", "1500.00", 1500, "1500.00"], // zero-decimal
+      ["KWD", "5.12", 5120, "5.120"], // three-decimal: stored with its 3 decimals (#460)
+      ["USD", "19.99", 1999, "19.99"],
+    ];
+    const tokens = cases.map(([currency, total]) => payable(t, `cur-${currency}`, total, currency));
+    t.signOut();
+    const stripe = fakeStripe();
+    for (const [i, [currency, , sent, recorded]] of cases.entries()) {
+      const token = tokens[i];
+      const res = await t.run(
+        "public.invoiceCheckout",
+        { token },
+        "POST",
+        `/api/public/invoices/${token}/pay`,
+      );
+      expect(data(res).url).toBe(`https://checkout.stripe.com/c/cs_${i + 1}`);
+      expect(stripe.sessions.get(`cs_${i + 1}`)).toMatchObject({
+        amount_total: sent,
+        currency: currency.toLowerCase(),
+      });
+      stripe.pay(`cs_${i + 1}`, "paid");
+      expect(
+        await t.run(
+          "public.invoiceCheckout",
+          { token },
+          "POST",
+          `/api/public/invoices/${token}/pay`,
+        ),
+      ).toMatchObject({ ok: false, status: 409 });
+      const rows = t.db
+        .select()
+        .from(payments)
+        .where(eq(payments.invoiceSourceId, `cur-${currency}`))
+        .all();
+      expect(rows.map((p) => p.amount)).toEqual([recorded]);
+    }
   });
 
   it("records a partial payment whose webhook never came, then starts a Checkout for the rest", async () => {
@@ -1139,6 +1199,13 @@ describe("Stripe Checkout for an invoice", () => {
     });
     expect(await pay({ amount: 90 })).toMatchObject({ ok: false, status: 400 });
     expect(await pay({ tipAmount: -1 })).toMatchObject({ ok: false, status: 400 });
+    // Too large a tip says the most a client can add, not "0 or more" (#701).
+    expect(await pay({ tipAmount: "99999999" })).toMatchObject({
+      ok: false,
+      status: 400,
+      error: "Enter a tip up to 1,000,000.",
+      details: { code: "tip_too_large", max: "1000000" },
+    });
     // 30.00 of the invoice plus a 5.00 tip.
     expect(data(await pay({ amount: "30.00", tipAmount: "5.00" })).url).toContain("cs_2");
     expect(stripe.created).toEqual([8000, 3500]);

@@ -6,6 +6,7 @@ import { fromMinor, toMinor } from "../../../shared/business";
 import { ApiError, apiGet, apiSend } from "../../lib/api";
 import type { ClientRow, ExpenseRow, GenericRow, Raw } from "../../lib/api";
 import { entryHours } from "../../../shared/time-rates";
+import { useCanRead } from "../../lib/can";
 
 /** Project list/detail rows include these columns from the projects table. */
 type ProjectCols = {
@@ -78,6 +79,31 @@ export function projectBudgetSeconds(p: GenericRow): number {
 
 export function projectBilledAmount(p: GenericRow): number {
   return firstNumber(cols(p).billedAmount, raw(p).billed_amount);
+}
+
+/**
+ * What's billed on the project's invoices, in each invoice's own currency (#682): a project that
+ * moved to a client in another currency keeps its earlier invoices in theirs. Falls back to the
+ * single total in `currency` for a project the server hasn't totalled by currency yet.
+ */
+export function projectBilledByCurrency(
+  p: GenericRow,
+  currency: string,
+): Array<{ currency: string; amount: number }> {
+  const by = raw(p).billed_by_currency;
+  if (by && typeof by === "object" && !Array.isArray(by)) {
+    const out = Object.entries(by as Record<string, unknown>)
+      .map(([code, amount]) => ({ currency: code, amount: Number(amount) || 0 }))
+      .filter((r) => r.amount !== 0);
+    // The project's own currency first.
+    return out.sort(
+      (a, b) =>
+        Number(b.currency === currency.toUpperCase()) -
+          Number(a.currency === currency.toUpperCase()) || a.currency.localeCompare(b.currency),
+    );
+  }
+  const total = projectBilledAmount(p);
+  return total ? [{ currency, amount: total }] : [];
 }
 
 export function projectLoggedSeconds(p: GenericRow): number {
@@ -156,7 +182,7 @@ export function entryDate(e: GenericRow): string {
 /** A project's billable expenses as invoice lines (shared with the server). */
 export { billableExpenseLines } from "../../../shared/project-expenses";
 
-/** Exact hours for an invoice line (4 decimals = sub-second precision), so the amount matches the logged time. */
+/** Exact hours for an invoice line (6 decimals, as a line quantity), so the amount matches the logged time. */
 export const lineHours = entryHours;
 
 /** Result of the generate_invoice action (src/server/repositories/resources.ts generateInvoiceFromTime). */
@@ -168,7 +194,12 @@ export type GenerateInvoiceResult = {
   /** Project invoices: the billable expenses added, and those left off (another currency). */
   expensesAdded?: number;
   expensesOtherCurrency?: number;
-  alreadyBilled?: Array<{ projectSourceId: string; title: string; billedAmount: string }>;
+  alreadyBilled?: Array<{
+    projectSourceId: string;
+    title: string;
+    billedAmount: string;
+    currencyCode?: string;
+  }>;
   preview?: {
     clientSourceId: string | null;
     currencyCode: string;
@@ -183,7 +214,12 @@ export type GenerateInvoiceResult = {
       rateSource: string;
       modernTimeEntries: string[];
     }>;
-    alreadyBilled: Array<{ projectSourceId: string; title: string; billedAmount: string }>;
+    alreadyBilled: Array<{
+      projectSourceId: string;
+      title: string;
+      billedAmount: string;
+      currencyCode?: string;
+    }>;
     /** The other lines the invoice would get: the project's or client's billable expenses. */
     extraLines?: Array<{
       name: string;
@@ -224,7 +260,6 @@ export async function runGenerateInvoice(
  * The server marks the time billed and links it to the invoice in the same request.
  */
 export function useProjectInvoicing(opts: {
-  clients: ClientRow[] | undefined;
   services?: GenericRow[] | undefined;
   baseCurrency: string;
   today: string;
@@ -232,7 +267,10 @@ export function useProjectInvoicing(opts: {
 }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const { clients, baseCurrency, toast } = opts;
+  const { baseCurrency, toast } = opts;
+  // Members who can't read clients (a contractor or employee who manages the project) skip the
+  // lookup: the server checks the client and bills in its currency then.
+  const canReadClients = useCanRead()("/api/clients/pick");
 
   const generate = useCallback(
     async (project: GenericRow, _projectEntries?: GenericRow[]): Promise<string | null> => {
@@ -242,10 +280,14 @@ export function useProjectInvoicing(opts: {
         toast("Assign a client to this project before invoicing it.", "error");
         return null;
       }
-      // `clients` is undefined for members who can't read clients (a contractor or employee who
-      // manages the project): the server checks the client and bills in its currency then.
-      const client = clients?.find((c) => c.sourceId === clientId);
-      if (clients && !client) {
+      const client = canReadClients
+        ? (
+            await apiGet<{ data: ClientRow[] }>(
+              `/api/clients/pick?ids=${encodeURIComponent(clientId)}`,
+            )
+          ).data[0]
+        : undefined;
+      if (canReadClients && !client) {
         toast(
           "This project's client no longer exists. Edit the project and choose a client.",
           "error",
@@ -264,7 +306,7 @@ export function useProjectInvoicing(opts: {
         if (!res.ok && res.code === "already_billed") {
           const a = res.alreadyBilled?.[0];
           const ok = window.confirm(
-            `"${a?.title || title}" has already been billed ${a?.billedAmount ?? ""}${currency ? ` ${currency}` : ""}. Bill the full flat rate again?`,
+            `"${a?.title || title}" has already been billed ${a?.billedAmount ?? ""}${a?.currencyCode || currency ? ` ${a?.currencyCode || currency}` : ""}. Bill the full flat rate again?`,
           );
           if (!ok) return null;
           res = await runGenerateInvoice("projects", project.sourceId, { ...body, rebill: true });
@@ -296,7 +338,7 @@ export function useProjectInvoicing(opts: {
         await qc.invalidateQueries({ queryKey: ["dashboard"] });
       }
     },
-    [clients, baseCurrency, toast, qc],
+    [canReadClients, baseCurrency, toast, qc],
   );
 
   return { generate, busy };

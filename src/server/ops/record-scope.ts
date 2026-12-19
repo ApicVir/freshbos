@@ -23,7 +23,11 @@ import {
   SCOPED_RESOURCES,
 } from "../services/record-scope";
 import type { ClientParentTable, RecordScope } from "../services/record-scope";
-import { isAccountEmailType } from "../../shared/account-emails";
+import {
+  isAccountEmailType,
+  redactDocumentLinks,
+  sentEmailModuleAllows,
+} from "../../shared/account-emails";
 import { listTeamMembers } from "../services/auth-service";
 import { sessionOf } from "./domain-shared";
 import { OpError } from "./types";
@@ -163,11 +167,36 @@ export function clientFilterOf(
 /**
  * Invite, password reset and sign-in emails (src/shared/account-emails.ts) are shown only to
  * owners: they're about who can get into the account, whatever module the member can see.
+ * Agreement emails (#361) need the module agreements sit in (Estimates), as /api/agreements does:
+ * they carry the agreement's title, its signers and its text.
  */
 export function canSeeSentEmail(ctx: OpContext, row: unknown): boolean {
   if (!ctx.session || ctx.session.member.role === "owner") return true;
-  if (!isRecord(row)) return true;
-  return !isAccountEmailType(String(row.entityType ?? row.entity_type ?? "") || null);
+  if (!isRecord(row)) return false;
+  const type = String(row.entityType ?? row.entity_type ?? "") || null;
+  if (isAccountEmailType(type)) return false;
+  // Every other email needs the module of the document it belongs to (sentEmailModuleAllows):
+  // invoice emails need Invoices, whichever page lists them (Clients → Sent Emails included).
+  return sentEmailModuleAllows(type, ctx.session.member.permissions.modules);
+}
+
+/**
+ * A sent email as this member may read it: links in its body that open a document they can't see
+ * without signing in are removed (redactDocumentLinks). Owners see it as stored.
+ */
+export function visibleSentEmail<T>(ctx: OpContext, row: T): T {
+  if (!ctx.session || ctx.session.member.role === "owner" || !isRecord(row)) return row;
+  const modules = ctx.session.member.permissions.modules;
+  const out: Record<string, unknown> = { ...row };
+  for (const k of ["body", "bodyHtml", "body_html", "message", "previewUrl", "preview_url"])
+    if (typeof out[k] === "string") out[k] = redactDocumentLinks(out[k] as string, modules);
+  if (isRecord(out.rawJson)) {
+    const raw: Record<string, unknown> = { ...out.rawJson };
+    for (const k of ["body", "message", "body_html", "bodyHtml"])
+      if (typeof raw[k] === "string") raw[k] = redactDocumentLinks(raw[k] as string, modules);
+    out.rawJson = raw;
+  }
+  return out as T;
 }
 
 /** Drops the rows of `resource` the member may not see. */
@@ -253,8 +282,8 @@ function bodyValue(body: Record<string, unknown>, ...keys: string[]): string | n
  * - members limited to their own time see only their own entries, so they can't log time for
  *   someone else: the entry is always theirs.
  * - members who see only their assigned projects can only log time on those (an entry already on a
- *   project they've since been taken off may keep it) and can't add projects; contractors can't
- *   change projects at all.
+ *   project they've since been taken off may keep it), and can't add projects or change their
+ *   settings unless they manage the project (#681).
  * - child rows of an expense (taxes, attachments) need the expense to be in scope.
  * `existing` is the record being changed (omitted for a create). Returns the body to use.
  */
@@ -283,13 +312,6 @@ export function scopeWriteBody(
         : undefined
       : bodyValue(out, "projectSourceId", "project_source_id", "project_id");
   const manages = Boolean(managedTarget && scope.managedProjectIds.has(managedTarget));
-  if (
-    (resource === "projects" || resource === "projectServices") &&
-    scope.projectsReadOnly &&
-    !manages
-  ) {
-    throw new OpError(403, "Your role can view its assigned projects but not change them");
-  }
   if (resource === "projects" && scope.projects === "assigned" && !existing) {
     throw new OpError(
       403,
@@ -299,6 +321,22 @@ export function scopeWriteBody(
   if (resource === "projectServices" && scope.projects === "assigned") {
     const projectId = bodyValue(out, "projectSourceId", "project_source_id", "project_id");
     if (projectId && !canSeeProject(scope, projectId)) throw new OpError(404, "Project not found");
+  }
+  // Members who see only their assigned projects (employees, contractors) view them and track time
+  // on them; the project's rate, billing method, client, services and archiving are for owners,
+  // admins and managers, or the project's own manager (FreshBooks; #681). Comments and files have
+  // their own endpoints.
+  if (
+    (resource === "projects" || resource === "projectServices") &&
+    (scope.projectsReadOnly || scope.projects === "assigned") &&
+    !manages
+  ) {
+    throw new OpError(
+      403,
+      scope.projectsReadOnly
+        ? "Your role can view its assigned projects but not change them"
+        : "Your role can view its projects and track time on them; an owner, admin or manager changes their settings",
+    );
   }
 
   if (READ_ONLY_CLIENT_RESOURCES.has(resource) && scope.clients === "related") {
@@ -417,7 +455,9 @@ const PARENT_KEYS: Array<[ClientParentTable, string[]]> = [
 
 /** For ops that work across every expense (AI categorization): only members who see all expenses. */
 export function requireAllExpenses(ctx: OpContext): void {
-  if (scopeOf(ctx).expenses !== "all") {
+  const scope = scopeOf(ctx);
+  // Client Access: expenses of hidden clients are part of "every expense" too.
+  if (scope.expenses !== "all" || scope.clientAccess) {
     throw new OpError(
       403,
       "This works on every expense in the business, so it's limited to roles that can see them all",

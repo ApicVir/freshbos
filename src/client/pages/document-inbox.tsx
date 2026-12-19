@@ -1,15 +1,20 @@
 import { useState } from "react";
 import { ArrowLeft, Download, FileText, Inbox, Mail, Search, Trash2 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Modal } from "../components/form-bits";
 import { DecimalInput, parseDecimalText } from "../components/decimal-input";
+import { DatePicker } from "../components/date-input";
 import { useToast } from "../components/toast";
-import { useCreateResource, useResourceList } from "../lib/api";
+import { apiGet, useCreateResource, useResourceList } from "../lib/api";
+import type { GenericRow } from "../lib/api";
 import { useCanRequest } from "../lib/can";
 import { useToday } from "../lib/business";
 import { defaultCurrency, formatDate, money } from "../lib/format";
+import { tabUrl } from "../lib/tab-business";
 import { toMinor } from "../../shared/business";
+import { storedMoney } from "../../shared/money";
 import { billsToPay } from "./expense-bill-payment";
+import { PAYMENT_METHODS } from "./forms";
 import type { ExpenseDraft, FileRow } from "./expenses";
 import { SafePdfFrame, isSafeImageType, NoPreview } from "./ops/FilePreview";
 import { currencyOptions } from "./ops/shared";
@@ -26,7 +31,7 @@ export function documentRef({ file, draft }: InboxItem) {
 export function inboxItems(files: FileRow[], drafts: ExpenseDraft[]): InboxItem[] {
   const byFile = new Map(drafts.map((d) => [d.fileSourceId, d]));
   return files
-    .filter((f) => f.inbox_origin && !f.entity_source_id)
+    .filter((f) => f.inbox_origin && !f.entity_source_id && !f.links?.length)
     .map((file) => ({ file, draft: byFile.get(file.source_id) }))
     .sort((a, b) => (b.file.downloaded_at ?? "").localeCompare(a.file.downloaded_at ?? ""));
 }
@@ -43,7 +48,8 @@ function field(item: InboxItem, key: string) {
 
 function Paper({ item }: { item: InboxItem }) {
   const { file } = item;
-  const url = "/api/files/" + encodeURIComponent(file.source_id) + "/content";
+  // The tab's business (#290): an <img> or frame can't send the business header.
+  const url = tabUrl("/api/files/" + encodeURIComponent(file.source_id) + "/content");
   return (
     <div className="inbox-paper" key={file.source_id}>
       {file.media_type === "application/pdf" ? (
@@ -101,7 +107,7 @@ export function DocumentInbox({
     );
   const file = current?.file;
   const path = file ? "/api/files/" + encodeURIComponent(file.source_id) : "";
-  const url = path + "/content";
+  const url = tabUrl(path + "/content");
   return (
     <section
       aria-label="Documents to review"
@@ -213,13 +219,29 @@ export function DocumentInbox({
 
 export type PaymentDetails = { vendor: string; amount: string; currency: string; date: string };
 
+/**
+ * Every vendor's open bills in `currency`, the receipt's vendor's first: only open bills are
+ * fetched (GET /api/bills/vendors?open=1), never every bill.
+ */
 function useOpenBills(currency: string, vendor: string) {
-  const bills = useResourceList("bills");
+  const bills = useQuery({
+    // Under ["resources", "bills"], so every bill change refreshes it.
+    queryKey: ["resources", "bills", "open", currency],
+    enabled: Boolean(currency),
+    queryFn: () =>
+      apiGet<{ data: { rows: GenericRow[] } }>(
+        `/api/bills/vendors?${new URLSearchParams({ open: "1", currency })}`,
+      ).then((r) => r.data.rows),
+  });
   const vendors = useResourceList("billVendors");
   const names = new Map(
     (vendors.data ?? []).map((v) => [String(v.sourceId), String(v.title ?? "")]),
   );
-  return { bills, vendors, options: billsToPay(bills.data ?? [], names, currency, vendor) };
+  return {
+    bills,
+    vendors,
+    options: billsToPay(bills.data ?? [], names, currency, vendor, { anyVendor: true }),
+  };
 }
 
 /** The existing expense duplicate check covers purchases. A bill can still be open for this amount. */
@@ -231,8 +253,9 @@ export function OpenBillNotice({
   onReview: (details: PaymentDetails) => void;
 }) {
   const { options } = useOpenBills(details.currency, details.vendor);
-  const amount = toMinor(parseDecimalText(details.amount));
-  if (!amount || !options.some((o) => o.sameVendor && toMinor(o.owed) === amount)) return null;
+  // Compared in thousandths: KWD keeps 3 decimals (#460).
+  const amount = toMinor(parseDecimalText(details.amount), 3);
+  if (!amount || !options.some((o) => o.sameVendor && toMinor(o.owed, 3) === amount)) return null;
   return (
     <div role="status" className="notice">
       An open bill for this vendor has the same balance. If this receipt pays that bill, a new
@@ -273,14 +296,17 @@ export function InboxPayment({
   );
   const bill = options.find((o) => o.id === billId);
   const value = parseDecimalText(amount);
-  const over = bill && toMinor(value) > toMinor(bill.owed);
+  // In the currency's decimals (KWD 2.225 stays 2.225, #460), compared in thousandths.
+  const payText = value > 0 ? storedMoney(value, currency) : "";
+  const over = bill && toMinor(payText, 3) > toMinor(bill.owed, 3);
   const ready = bill && value > 0 && !over && date && method && !create.isPending;
   async function save() {
     if (!ready || !bill) return;
     try {
       await create.mutateAsync({
         billSourceId: bill.id,
-        amount: value.toFixed(2),
+        vendorSourceId: bill.vendorSourceId,
+        amount: payText,
         currencyCode: currency,
         date,
         type: method,
@@ -326,6 +352,7 @@ export function InboxPayment({
           <DecimalInput
             className="input"
             aria-label="Payment amount"
+            currency={currency}
             value={amount}
             onValueChange={(_, s) => setAmount(s)}
           />
@@ -374,21 +401,17 @@ export function InboxPayment({
       <div className="form-grid">
         <label className="field">
           Payment date
-          <input
-            className="input"
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
+          <DatePicker aria-label="Payment date" value={date} onChange={(v) => setDate(v)} />
         </label>
         <label className="field">
           Method
           <select className="select" value={method} onChange={(e) => setMethod(e.target.value)}>
             <option value="">Choose a method…</option>
-            <option>Bank Transfer</option>
-            <option>Credit Card</option>
-            <option>Check</option>
-            <option>Cash</option>
+            {PAYMENT_METHODS.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
           </select>
         </label>
       </div>

@@ -1,4 +1,5 @@
 import type { SqliteDatabase } from "../../db/client";
+import { businessFileStorage } from "../file-storage";
 import type { FileStorage } from "../file-storage";
 import { createR2FileStorage } from "./r2-file-storage";
 
@@ -58,6 +59,13 @@ export function createSqliteFileStorage(sqlite: SqliteDatabase): FileStorage {
     async delete(key) {
       if (key) sqlite.prepare("DELETE FROM file_blobs WHERE key = ?").run(key);
     },
+    async head(key) {
+      if (!key) return null;
+      const row = sqlite.prepare("SELECT size FROM file_blobs WHERE key = ? LIMIT 1").get(key) as
+        | { size: number }
+        | undefined;
+      return row ? { size: Number(row.size) } : null;
+    },
   };
 }
 
@@ -68,10 +76,12 @@ export function createSqliteFileStorage(sqlite: SqliteDatabase): FileStorage {
 export function createFileStorage(
   bucket: R2Bucket | undefined,
   sqlite: SqliteDatabase,
+  /** The business's id when it isn't business #1: its R2 keys go under `b/<id>/` (#290). */
+  businessId: () => Promise<string | null> = async () => null,
 ): FileStorage {
   const database = createSqliteFileStorage(sqlite);
   if (!bucket) return database;
-  const r2 = createR2FileStorage(bucket);
+  const r2 = businessFileStorage(createR2FileStorage(bucket), businessId);
   return {
     put: (key, bytes, contentType) => r2.put(key, bytes, contentType),
     async get(key) {
@@ -80,6 +90,9 @@ export function createFileStorage(
     async delete(key) {
       await r2.delete?.(key);
       await database.delete?.(key);
+    },
+    async head(key) {
+      return (await r2.head?.(key)) ?? (await database.head?.(key)) ?? null;
     },
   };
 }

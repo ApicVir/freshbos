@@ -1,12 +1,37 @@
 // Pure helpers for the invoice list's bulk actions and CSV export, Assign to Project and Mark as Bad
 // Debt (src/client/pages/invoices.tsx).
 import { fromMinor, toMinor } from "../../../shared/business";
+import { tabUrl } from "../../lib/tab-business";
 import { defaultRemindersSettings, normalizeReminders } from "../../../shared/late-payments";
 import type { LateReminder } from "../../../shared/late-payments";
 import { computeDocumentTotals } from "./totals";
 import type { TotalsLine } from "./totals";
 
 type ListInvoice = { status?: string | null; rawJson?: Record<string, unknown> };
+
+/**
+ * The invoice's description as the list shows it: its own, else its first line's description or
+ * name. A row from the list's Select all / export answer has no rawJson: it carries the server's
+ * `description`, worked out by the same rule (src/server/ops/domain-list-pages.ts). Reading only
+ * rawJson left the CSV export's description column empty (QA R6 bug 4).
+ */
+export function invoiceDescription(inv: {
+  rawJson?: Record<string, unknown> | null;
+  description?: unknown;
+}): string {
+  const raw = (inv.rawJson ?? {}) as Record<string, unknown>;
+  if (typeof raw.description === "string" && raw.description.trim()) {
+    return raw.description.trim();
+  }
+  const lines = (raw.lines as Array<Record<string, unknown>> | undefined) ?? [];
+  for (const l of lines) {
+    const desc = String(l.description ?? "").trim();
+    const name = String(l.name ?? "").trim();
+    if (desc) return desc;
+    if (name) return name;
+  }
+  return typeof inv.description === "string" ? inv.description.trim() : "";
+}
 
 /** Whether an invoice is still a draft, as the detail page decides it (FreshBooks: Mark as Sent is for drafts). */
 export function isDraftInvoice(inv: ListInvoice): boolean {
@@ -292,8 +317,8 @@ export const MAX_PRINT = 50;
 /** The printable page for these invoices (one sheet each), opening the print dialog. */
 export function invoicesPrintUrl(sourceIds: string[]): string {
   return sourceIds.length === 1
-    ? `/api/invoices/${encodeURIComponent(sourceIds[0])}/pdf?print=1`
-    : `/api/invoices/print?ids=${sourceIds.map(encodeURIComponent).join(",")}&print=1`;
+    ? tabUrl(`/api/invoices/${encodeURIComponent(sourceIds[0])}/pdf?print=1`)
+    : tabUrl(`/api/invoices/print?ids=${sourceIds.map(encodeURIComponent).join(",")}&print=1`);
 }
 
 /** The one client all these invoices are for, or null when they're for different clients (or none). */

@@ -10,6 +10,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { autobillRetries, clients, invoices } from "../../db/schema";
 import { retryAutoBillNow, RetryError } from "../payments/autobill-retries";
+import { savedChargesPendingAt } from "../payments/saved-charge-reconcile";
 import {
   autoBillStateOf,
   cardLabel,
@@ -161,6 +162,9 @@ export const retryAutoPay = defineOp({
         err instanceof Error ? err.message : "The payment couldn't be retried",
       );
     }
+    // A charge whose answer was lost: the alarm asks Stripe about it (saved-charge-reconcile.ts).
+    const reconcileAt = savedChargesPendingAt(ctx.db);
+    if (reconcileAt !== null) await ctx.services.scheduleAlarm?.(reconcileAt);
     ctx.services.recordEvent("invoice.autobill_retry_requested", "domain-api", {
       userSourceId: sessionOf(ctx).userSourceId,
       invoiceSourceId: sourceId,

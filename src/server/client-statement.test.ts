@@ -3,7 +3,6 @@
  * PDF all come from one computation (src/shared/client-statement.ts), so they agree.
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "./services/auth-store";
 import {
   generateClientStatementPdfBuffer,
   renderClientStatementHtml,
@@ -18,7 +17,6 @@ afterEach(() => {
 
 async function overpaidClient() {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

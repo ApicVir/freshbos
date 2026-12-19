@@ -7,14 +7,18 @@ import {
   WORKER_SCHEMA_DDL,
 } from "../db/client";
 import { fakeDurableObjectStorage } from "../db/test-durable-object-storage";
-import { createServices, prepareDatabase } from "./app-context";
+import { businessRuntimeEnv, createServices, prepareDatabase } from "./app-context";
 import type { AppDeps, RuntimeEnv } from "./app-context";
 import type { FileStorage } from "./file-storage";
 import { configureSecretKey } from "./security/secret-box";
 import { configureEmailRuntime } from "./services/email-service";
 import { createSqliteFileStorage } from "./storage/sqlite-file-storage";
 import { startFetch } from "./start-test-harness";
-import type { StartBackend } from "./start-test-harness";
+import type { StartBackend, TestWorld } from "./start-test-harness";
+import { createTestDirectory } from "./directory/test-directory";
+import { identityProfile, PRIMARY_DO_NAME } from "./directory/identity";
+import type { TestDirectory } from "./directory/test-directory";
+import { SESSION_COOKIE_NAME } from "./services/auth-store";
 
 export function createMemoryStorage(): FileStorage & { objects: Map<string, Uint8Array> } {
   const objects = new Map<string, Uint8Array>();
@@ -30,6 +34,10 @@ export function createMemoryStorage(): FileStorage & { objects: Map<string, Uint
     async delete(key) {
       objects.delete(key);
     },
+    async head(key) {
+      const b = objects.get(key);
+      return b ? { size: b.byteLength } : null;
+    },
   };
 }
 
@@ -42,6 +50,8 @@ export function createTestApp(
   envOverrides: Partial<RuntimeEnv> = {},
   options: {
     adminToken?: string | null;
+    /** BACKUP_TOKEN: only the export ops accept it. */
+    backupToken?: string | null;
     /** Fake outbound HTTP for integrations that run in the Durable Object (FreshBooks import). */
     fetch?: AppDeps["fetch"];
     /** Records alarm requests (the Durable Object would call ctx.storage.setAlarm). */
@@ -55,12 +65,29 @@ export function createTestApp(
      * stand-in for ctx.storage), so tests see what production sees. "node": better-sqlite3.
      */
     driver?: "durable-object" | "node";
+    /** The directory (sign-in identity) to use: another app's, to share one. Default: a new one. */
+    directory?: TestDirectory;
+    /**
+     * Another app's install: this app becomes another business in it (same directory, routed by
+     * the Worker). See createSecondBusiness.
+     */
+    world?: TestWorld;
+    /** This business's id when it isn't business #1: its requests name it (X-Freshbos-Business). */
+    businessId?: string;
+    /**
+     * An existing database to start on (another app's), as the Durable Object starts again on its
+     * database after a deploy. With a new directory, that is the first start of a version with one.
+     */
+    database?: { db: AppDeps["db"]; sqlite: AppDeps["sqlite"] };
+    /** The business's Durable Object name in the directory (two apps sharing a directory differ). */
+    doName?: string;
   } = {},
 ) {
   const database =
-    (options.driver ?? "durable-object") === "durable-object"
+    options.database ??
+    ((options.driver ?? "durable-object") === "durable-object"
       ? createWorkerSqliteDatabase(fakeDurableObjectStorage(new Database(":memory:")))
-      : createDatabase(":memory:");
+      : createDatabase(":memory:"));
   database.sqlite.exec(WORKER_SCHEMA_DDL);
   // Same as the Durable Object: the versioned migrations add the tables newer than the baseline.
   migrateDatabase(database.sqlite);
@@ -78,14 +105,29 @@ export function createTestApp(
     stripePublishableKey: null,
     ...envOverrides,
   };
+  const world: TestWorld = options.world ?? {
+    directory: options.directory ?? createTestDirectory({ fetch: options.fetch }),
+    backends: new Map(),
+  };
+  world.spawn ??= (name) =>
+    createTestApp(envOverrides, {
+      world,
+      doName: name,
+      businessId: name.replace(/^business:/, ""),
+      fetch: options.fetch,
+    }).backend;
+  const directory = world.directory;
+  const doName = options.doName ?? PRIMARY_DO_NAME;
   const deps: AppDeps = {
     db: database.db,
     sqlite: database.sqlite,
     storage: fileStorage,
-    env,
+    env: businessRuntimeEnv(env, doName === PRIMARY_DO_NAME),
     fetch: options.fetch,
     scheduleAlarm: options.scheduleAlarm,
     defer: options.defer,
+    directory: directory.client,
+    businessDoName: doName,
   };
   configureEmailRuntime({ runtime: env.runtime, env: env.vars });
   // Process-wide, like the Durable Object's startup: an app without the key really has no encryption.
@@ -97,7 +139,14 @@ export function createTestApp(
   const vars: Record<string, string> = env.production ? {} : { ENVIRONMENT: "development" };
   if (env.appUrl) vars.APP_URL = env.appUrl;
   if (env.allowedOrigins.length) vars.ALLOWED_ORIGINS = env.allowedOrigins.join(",");
-  const backend: StartBackend = { services, adminToken: options.adminToken ?? null, vars };
+  const backend: StartBackend = {
+    services,
+    adminToken: options.adminToken ?? null,
+    backupToken: options.backupToken ?? null,
+    vars,
+    world,
+  };
+  world.backends.set(doName, backend);
   /** `app.request(url, init)` for raw requests (non-JSON bodies, binary responses). */
   const app = {
     request: (url: string, init?: RequestInit) => startFetch(backend, new Request(url, init)),
@@ -117,6 +166,10 @@ export function createTestApp(
         headers: {
           ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
           ...(cookie ? { Cookie: cookie } : {}),
+          ...(options.businessId &&
+          !Object.keys(headers).some((h) => h.toLowerCase() === "x-freshbos-business")
+            ? { "X-Freshbos-Business": options.businessId }
+            : {}),
           ...headers,
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -144,12 +197,46 @@ export function createTestApp(
     return { status: res.status, json, headers: res.headers };
   }
 
+  /**
+   * A `freshbos_session` cookie for a member, as if they had signed in (the member must exist in
+   * the business's `users`). Synchronous: it talks to the in-process directory directly.
+   */
+  function sessionCookie(userSourceId: string): string {
+    const { businessId } = directory.service.registerBusiness(doName, "");
+    const { signed } = directory.service.startSession(
+      businessId,
+      userSourceId,
+      identityProfile(database.db, userSourceId),
+      null,
+    );
+    return `${SESSION_COOKIE_NAME}=${encodeURIComponent(signed)}`;
+  }
+
+  /**
+   * Confirms `email` as its login's sign-in address, as the emailed link does (joining another
+   * business with an existing login needs it).
+   */
+  function verifySignInEmail(email: string): void {
+    const user = directory.service.findUserByEmail(email);
+    if (!user) throw new Error(`No login for ${email}`);
+    const started = directory.service.startEmailVerification(user.userId);
+    if (!started || !directory.service.confirmEmailVerification(started.token))
+      throw new Error(`Couldn't confirm ${email}`);
+  }
+
   return {
     app,
     /** What the fake Durable Object serves: set `recovery`, `hold`; read `restarts`. */
     backend,
     ...database,
     services,
+    /** The directory this app signs in with (its own in-memory database). */
+    directory,
+    /** The install this app is a business of (see createSecondBusiness). */
+    world,
+    businessId: options.businessId ?? null,
+    sessionCookie,
+    verifySignInEmail,
     storage,
     request,
     setCookie(value: string) {
@@ -159,7 +246,9 @@ export function createTestApp(
       return cookie;
     },
     close() {
-      database.sqlite.close();
+      if (!options.database) database.sqlite.close();
+      world.backends.delete(doName);
+      if (!options.directory && !options.world) directory.sqlite.close();
     },
   };
 }
@@ -177,3 +266,16 @@ export const TEST_BUSINESS = {
   currency: "USD",
   timezone: "America/New_York",
 };
+
+/**
+ * Another business in `app`'s install: created in the directory, with its own database, served by
+ * the same Worker (requests name it with X-Freshbos-Business). Not yet set up.
+ */
+export function createSecondBusiness(
+  app: ReturnType<typeof createTestApp>,
+  name = "Globex Ltd.",
+  envOverrides: Partial<RuntimeEnv> = {},
+) {
+  const { businessId, doName } = app.world.directory.service.createBusiness(name);
+  return createTestApp(envOverrides, { world: app.world, doName, businessId });
+}

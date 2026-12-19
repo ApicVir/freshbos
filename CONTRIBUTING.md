@@ -63,7 +63,7 @@ a running instance with an empty database (`FRESHBOS_PERSIST_DIR=/tmp/fb pnpm
 run dev` gives you a throwaway one). CI (`.github/workflows/ci.yml`) runs
 `pnpm run check` (Worker types, then `vp check`), tests, the build,
 `cf deploy --dry-run --prebuilt` and the smoke test against both `cf dev` and
-`vp preview`.
+`vp preview`, and in a separate job the end-to-end browser tests (below).
 
 Worker types are generated from `cloudflare.config.ts` into
 `.cloudflare/types/` (git-ignored). `pnpm run check` and `pnpm run dev`
@@ -83,6 +83,57 @@ generated IDs).
 real people's or businesses' names, FreshBooks account IDs, and email
 addresses outside `example.com` / `example.org`. Its denylist is stored as
 hashes; the file explains how to add a term.
+
+## End-to-end browser tests
+
+`e2e/` holds [Playwright](https://playwright.dev) tests that drive the real app in Chromium: first-run
+setup and sign-in, clients, invoices (discounts and compound tax), sending, the client portal and
+e-signatures, payments, refunds and credits, expenses with receipts, bills, time to invoice,
+recurring templates, reports against hand-computed numbers, roles, the lock date, edit conflicts
+and a 390px mobile pass. CI runs them on every pull request in their own job.
+
+```sh
+pnpm exec playwright install chromium   # once: the browser Playwright drives
+pnpm run e2e                            # builds, starts a throwaway server, runs everything
+pnpm run e2e e2e/invoices.spec.ts       # one file
+pnpm run e2e -g "lock date"             # tests whose title matches
+pnpm run e2e --ui                       # Playwright's UI mode, to watch and debug
+```
+
+The run builds the app and serves it with `vp preview` (workerd, the Durable Object and local R2)
+on port 4391 with an empty database in a temporary folder, removed afterwards. Stop any other
+`vp preview` of this checkout first: Vite allows one per project. `E2E_PORT` picks another port,
+`E2E_WORKERS` the number of parallel browsers (2 locally, 4 in CI), and `E2E_BASE_URL` points the
+suite at a server you started yourself (it must start with an empty database, as `pnpm run smoke`
+needs).
+
+How the suite is laid out:
+
+- `e2e/global.setup.ts` runs first-run setup through the UI and saves the owner's session. Every
+  other spec reuses it, makes its own uniquely named records (through the public API, like
+  `scripts/seed-demo.mjs`, or through the UI when the UI is what it tests) and runs in parallel.
+- Reports are business-wide, so `accounting.spec.ts` posts in its own past year (2019 and earlier)
+  and runs serially with the lock date test, which locks 2020.
+- Email goes through the local Cloudflare Email Service simulation, which saves each message under
+  `.cloudflare/tmp/email` instead of sending it. PayPal and Plaid aren't configured, so nothing
+  reaches them.
+- Stripe is a fake: `scripts/mock-stripe.mjs`, started on the next port (4392, or `E2E_STRIPE_PORT`).
+  The test build points the Worker at it with `STRIPE_API_BASE_URL` (which only a development Worker
+  honours, so that build runs with `ENVIRONMENT=development`) and test keys. Its hosted Checkout page
+  pays and sends the signed webhook; `GET /__mock/state` shows what it holds. `stripe.spec.ts` covers
+  paying online and refunding through Stripe, `stripe-autopay.spec.ts` AutoPay, saved cards, Charge
+  Card, dashboard refunds and a missed webhook, `stripe-retry.spec.ts` Retry payment after a decline,
+  AutoPay's automatic retry 24 hours later, and Charge Card's card field (a stand-in for Stripe.js; helpers in `e2e/stripe-helpers.ts`). With `E2E_BASE_URL`, set `E2E_MOCK_STRIPE_URL` to the
+  mock your server uses, or those specs are skipped.
+- Background work that is hours away: `POST /api/system/run-alarm` (owner, development Worker only;
+  a production Worker answers 404) makes the scheduled AutoPay retries due now
+  (`?invoiceSourceId=` for one invoice's) and runs the Durable Object alarm now.
+- On failure, the HTML report (`playwright-report/`) and the traces and screenshots
+  (`test-results/`) say what happened: `pnpm exec playwright show-report` opens them. CI uploads
+  both as the `playwright-report` artifact.
+
+Prefer roles and labels (`getByRole`, `getByLabel`) over CSS selectors, and keep new data
+fictional (`Acme Inc.`, `@example.com`).
 
 ## Worker size budget
 
@@ -108,10 +159,75 @@ space. Prefer a smaller library, a narrower entry point (for example
 dynamic `import()` keeps a library off the startup path but still counts toward
 the upload.
 
+## Performance at scale
+
+Freshbos has to stay fast for a busy business after several years, or a big
+FreshBooks import: hundreds of clients and tens of thousands of invoices,
+payments, expenses and time entries in one Durable Object. Cloudflare's
+[Durable Object limits](https://developers.cloudflare.com/durable-objects/platform/limits/)
+that matter here:
+
+| Limit                              | Value                                          |
+| ---------------------------------- | ---------------------------------------------- |
+| CPU per request or alarm           | 30 s (default)                                 |
+| Memory per isolate                 | 128 MB                                         |
+| One RPC call's arguments or result | 32 MiB                                         |
+| Bound parameters per SQL statement | 100 (`src/db/sql-lists.ts`, enforced in tests) |
+
+Rules that keep it fast:
+
+- Look rows up through an index. A `WHERE` on a new column needs an index (a
+  new migration; `src/db/migrations.test.ts` checks the query plans).
+- Read only the columns you use. `db.select()` parses every JSON column
+  (`raw_json` is most of a row), which costs seconds over tens of thousands of rows.
+- Page lists in SQL (`listPageFromSql` in `src/server/repositories/resources.ts`).
+  A list without a `limit` is streamed a page at a time (`callDbList` in
+  `src/server/rpc.ts`), never returned from one call.
+- Reports and the dashboard build the ledger once per request
+  (`src/server/repositories/request-cache.ts`), as a scoped view that never
+  holds every line; summed views are kept between requests until the books change.
+- Alarm steps handle a batch and ask for the next alarm a second later
+  (`REMINDER_INVOICES_PER_RUN`, `RECURRING_PROFILES_PER_RUN`).
+
+To measure, fill a throwaway database with fictional data and time the API on
+local workerd:
+
+```sh
+pnpm run seed:scale                  # .scale-db: 500 clients, 20k invoices, ~37k payments,
+                                     # 30k expenses, 50k time entries, 10k bank transactions,
+                                     # 2k bills, 2k estimates, ~50k audit events (about a minute)
+pnpm run bench:scale                 # starts cf dev on it and times every list, report and export
+pnpm run bench:scale -- --only report --runs 3
+```
+
+`--scale 0.1` seeds a tenth of that. The benchmark exits non-zero when a median
+is over its budget:
+
+| Request                                                                     | Budget (median) |
+| --------------------------------------------------------------------------- | --------------- |
+| A list page (`?limit=50`), a record, a search                               | 500 ms          |
+| A list page with its filters, cards and totals (`/api/invoices/list`)       | 1.5 s           |
+| A report (1 or 5 years, cash or accrual), the dashboard, a PDF, a statement | 3 s             |
+| A whole list (no `limit`), streamed                                         | 8 s             |
+| The backup download (the whole database as SQL)                             | 60 s            |
+
+Memory: `pnpm run bench:memory` runs every report and the dashboard on a copy of
+that database, each in its own Node process with its heap capped at 128 MB (the
+Durable Object's limit). One that needs more crashes and fails the run, as does
+one that still holds more than 64 MB when it finishes. Reports stay bounded
+because each reads a scoped ledger (`LedgerScope` in
+`src/server/repositories/ledger.ts`): only the lines it reads, with lines it
+only totals summed as they are posted.
+
+Run it before and after a change to a list, a report, the dashboard or an alarm
+step, and put both timings in the pull request. `src/server/ops/large-books.test.ts`
+covers the paging and streaming in CI.
+
 ## Before opening a pull request
 
 - `pnpm run check`, `pnpm test` and `pnpm run build` all pass, and
-  `pnpm run smoke` passes against `pnpm run dev` with an empty database.
+  `pnpm run smoke` passes against `pnpm run dev` with an empty database. For changes to a flow
+  the end-to-end tests cover, run the matching `pnpm run e2e e2e/<file>.spec.ts` too.
 - Each pull request makes one logical change. Mention the issue it fixes
   (`Fixes #123`).
 - New pages and features must work on an empty database, with no FreshBooks

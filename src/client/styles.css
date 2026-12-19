@@ -11,14 +11,14 @@
   --sidebar-text-dim: rgba(255, 255, 255, 0.86);
 
   /* Brand & Accents */
-  --accent: #0075dd;
-  --accent-hover: #005bb5;
+  --accent: #0067c0;
+  --accent-hover: #00559f;
   --accent-soft: #e6f2ff;
 
   /* Primary call-to-action green */
-  --ui-green: #36a803;
-  --ui-green-hover: #2c9002;
-  --ui-green-active: #237402;
+  --ui-green: #2b8400;
+  --ui-green-hover: #237002;
+  --ui-green-active: #1c5c01;
   --ui-navy: #0a1f44;
   --ui-brand-purple: #592888;
 
@@ -31,16 +31,16 @@
   /* Typography colors */
   --text: #0a1f44;
   --text-muted: #536275;
-  --text-faint: #7b8a9e;
+  --text-faint: #5f6e82;
 
   /* Status pill colors */
   --green: #36a803;
   --green-soft: #cce7b3;
-  --red: #d93025;
+  --red: #c5221f;
   --red-soft: #f8c8d0;
   --amber: #946200;
   --amber-soft: #fcebb6;
-  --blue: #0075dd;
+  --blue: #0067c0;
   --blue-soft: #d2dee8;
   --gray: #4b5563;
   --gray-soft: #dcdfe5;
@@ -61,6 +61,38 @@
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
 }
+/* ---------- Accessibility: visible keyboard focus and reduced motion ---------- */
+/* Every focusable control shows a ring when reached by keyboard (WCAG 2.4.7, 1.4.11). */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.sidebar :focus-visible {
+  outline-color: #ffffff;
+}
+/* Text for screen readers only (table headers of action columns, icon meanings). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+/* People who ask for less motion get no animations, transitions or smooth scrolling. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 
 * {
   box-sizing: border-box;
@@ -75,6 +107,17 @@ input,
 select,
 textarea {
   font: inherit;
+}
+/* One-line selects draw the same chevron as the Select component (.ctl-trigger) in place of the
+   browser's arrow. !important because some selects (the currency pickers, the editor's small selects)
+   set an inline background or padding, which would otherwise drop the chevron or run text under it. */
+select:not([multiple], [size]) {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235f6e82' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 9px center !important;
+  background-size: 16px !important;
+  padding-right: 26px !important;
 }
 a {
   color: inherit;
@@ -365,6 +408,27 @@ a {
   background: #dbeafe;
 }
 
+/* Access review after a password reset (AccessReviewBanner) */
+.access-review-banner {
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  border-color: #f5c26b;
+  background: #fff8e6;
+  color: #3d2a00;
+}
+.access-review-body {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.access-review-body ul {
+  margin: 6px 0 8px;
+  padding-left: 18px;
+}
+.access-review-actions {
+  display: flex;
+  gap: 8px;
+}
+
 /* Chevron toggle for nav groups with children */
 .nav-chev-btn {
   position: absolute;
@@ -591,7 +655,8 @@ a {
   cursor: pointer;
   text-align: left;
 }
-.global-search-item:hover {
+.global-search-item:hover,
+.global-search-item.is-active {
   background: var(--accent-soft);
 }
 
@@ -788,6 +853,28 @@ a {
   margin: 0;
   font-size: 16px;
   font-weight: 700;
+}
+/* A collapsible card section's header: the whole row is one button (aria-expanded). */
+.card-head:has(> .section-toggle) {
+  padding: 0;
+}
+.section-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.section-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .card-head .actions {
   margin-left: auto;
@@ -1106,7 +1193,7 @@ a {
   right: 14px;
   border: 0;
   background: transparent;
-  color: #8a99ad;
+  color: var(--text-faint);
   cursor: pointer;
   padding: 4px;
   border-radius: 4px;
@@ -1150,7 +1237,7 @@ a {
   place-items: center;
   flex: none;
 }
-.ui-onboard-col h4 {
+.ui-onboard-col h3 {
   margin: 0 0 6px;
   font-size: 14px;
   font-weight: 700;
@@ -1216,7 +1303,7 @@ a {
   justify-content: space-between;
   margin-bottom: 12px;
 }
-.ui-recent-head h3 {
+.ui-recent-head h2 {
   margin: 0;
   font-size: 18px;
   font-weight: 700;
@@ -1467,6 +1554,22 @@ a {
 }
 
 /* ---------- Toolbar / search ---------- */
+/* Payments → Other Income: the inline record/edit form. One row on a wide card, wrapping when it's
+   narrower, never wider than the card. */
+.other-income-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.other-income-fields > .field {
+  min-width: 0;
+}
+.other-income-fields > .field > .input,
+.other-income-fields > .field > .select {
+  width: 100%;
+  max-width: 100%;
+}
 .toolbar {
   display: flex;
   gap: 10px;
@@ -1485,7 +1588,9 @@ a {
 }
 .input:focus,
 .select:focus {
-  outline: 2px solid var(--accent-soft);
+  /* With the accent border this reads as a 2px ring, 3:1 against the page (WCAG 1.4.11). */
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
   border-color: var(--accent);
 }
 .search-wrap {
@@ -1582,6 +1687,24 @@ a {
   flex-direction: column;
   gap: 5px;
 }
+/* Expenses: the inline New Expense row. Seven fields in one row on a wide card; on a narrower
+   card (sidebar open, laptop or phone) they wrap rather than run past the card's edge. */
+/* Labels on one line at the top, controls under them; extras (New category, Amount includes tax)
+   hang below. 150px keeps "Uncategorized" and the placeholders whole at 1280px wide. */
+.inline-expense-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 10px;
+  align-items: start;
+}
+.inline-expense-fields > .field {
+  min-width: 0;
+}
+.inline-expense-fields .input,
+.inline-expense-fields .select {
+  width: 100%;
+  max-width: 100%;
+}
 .field label,
 .field .field-label {
   font-size: 12px;
@@ -1616,8 +1739,11 @@ a {
 /* Bulk selection action bar */
 .ui-bulk-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
+  max-width: 100%;
+  box-sizing: border-box;
   background: var(--accent-soft);
   border: 1px solid #9ec5fe;
   border-radius: 6px;
@@ -1658,6 +1784,9 @@ a {
 
 .table-wrap {
   overflow-x: auto;
+  /* Keeps absolutely positioned bits (.sr-only labels in the last column) inside the scroller, so
+     a wide table never widens the page on a phone (#686). */
+  position: relative;
 }
 table.tbl,
 table.ui-table,
@@ -1685,12 +1814,26 @@ table.ui-table td:last-child {
 }
 table.tbl th.sortable,
 table.ui-table th.sortable {
-  cursor: pointer;
   user-select: none;
 }
 table.tbl th.sortable:hover,
 table.ui-table th.sortable:hover {
   color: var(--text);
+}
+table.tbl th .th-sort,
+table.ui-table th .th-sort {
+  all: unset;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+}
+table.tbl th .th-sort:focus-visible,
+table.ui-table th .th-sort:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 table.tbl th .th-active,
 table.ui-table th .th-active {
@@ -1783,7 +1926,11 @@ table.ui-table tbody tr:hover .row-actions {
   right: 12px;
   top: 50%;
   transform: translateY(-50%);
-  display: none;
+  /* Hidden but still in the layout, so Tab and Shift+Tab reach its buttons and focus() works. It
+     takes clicks while hidden too: a pointer over it hovers the row, which shows it, so the first
+     click (or tap) lands on its buttons rather than on the badge under it (#717, #763). */
+  display: inline-flex;
+  opacity: 0;
   align-items: center;
   background: #ffffff;
   border: 1px solid #8a99ad;
@@ -1793,8 +1940,41 @@ table.ui-table tbody tr:hover .row-actions {
   z-index: 15;
 }
 table.tbl tbody tr:hover .ui-row-hover-pill,
-table.ui-table tbody tr:hover .ui-row-hover-pill {
-  display: inline-flex;
+table.ui-table tbody tr:hover .ui-row-hover-pill,
+/* Keyboard users reach the row's actions too: shown while focus is in the row or a menu is open. */
+table.tbl tbody tr:focus-within .ui-row-hover-pill,
+table.ui-table tbody tr:focus-within .ui-row-hover-pill,
+.ui-row-hover-pill:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+/* A row's "Open" button for keyboard users: out of sight until it has focus. */
+.ui-row-open-cell {
+  position: relative;
+}
+.ui-row-open:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.ui-row-open:focus {
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 16;
+  padding: 4px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
 }
 .ui-row-hover-btn {
   width: 34px;
@@ -2292,6 +2472,20 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
   width: 340px;
   overflow: hidden;
 }
+/* The open timer sits over the bottom right of the page: room below the page lets anything under it
+   (a settings dropdown, a Save button) be scrolled clear of it. */
+body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
+  padding-bottom: 480px;
+}
+.ui-floating-timer select,
+.ui-floating-timer .input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.ui-floating-timer .field {
+  min-width: 0;
+}
 .ui-floating-timer-pill {
   position: fixed;
   right: 70px;
@@ -2724,7 +2918,8 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
 .money-input .cur {
   position: absolute;
   left: 11px;
-  top: 50%;
+  /* The middle of the 36px field, not of the box: a refusal message under it doesn't move the symbol. */
+  top: 18px;
   transform: translateY(-50%);
   color: var(--text-faint);
   font-size: 13px;
@@ -2738,7 +2933,8 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
   text-align: right;
 }
 .money-input input:focus {
-  outline: 2px solid var(--accent-soft);
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
   border-color: var(--accent);
 }
 
@@ -2769,15 +2965,15 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
   padding: 2px 2px;
   cursor: pointer;
 }
+/* A tighter chevron: the header holds both selects on a phone with a 10-letter month ("septiembre"). */
+.cal-head .cal-select {
+  padding-right: 18px !important;
+  background-position: right 3px center !important;
+  background-size: 14px !important;
+}
 .cal-select:hover,
 .cal-select:focus {
   border-color: var(--border);
-}
-.cal-typed {
-  width: 100%;
-  height: 30px;
-  font-size: 12.5px;
-  margin-bottom: 8px;
 }
 .cal-nav {
   width: 28px;
@@ -2792,11 +2988,6 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
 }
 .cal-nav:hover {
   background: var(--gray-soft);
-}
-.cal-grid {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 2px;
 }
 .cal-dow {
   text-align: center;
@@ -2817,9 +3008,9 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
 .cal-day:hover {
   background: var(--accent-soft);
 }
+/* Days of the next and previous month: lighter than this month's, still 4.5:1 (WCAG 1.4.3). */
 .cal-day.muted {
-  color: var(--text-faint);
-  opacity: 0.5;
+  color: var(--text-muted);
 }
 .cal-day.today {
   font-weight: 800;
@@ -3146,6 +3337,19 @@ table.report tr.indent td:first-child {
   color: var(--text-muted);
   text-decoration: underline;
 }
+/* Small text links still get a 24px-tall target (WCAG 2.5.8, #523). */
+/* Links inside hint text look like links, not like the grey text around them (#523). */
+.auth-hint a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.auth-footer a,
+.auth-hint a {
+  display: inline-block;
+  min-height: 24px;
+  padding: 4px 0;
+  line-height: 16px;
+}
 .field-hint {
   font-size: 11.5px;
   color: var(--text-faint);
@@ -3155,10 +3359,27 @@ table.report tr.indent td:first-child {
   color: #a1261b;
   font-weight: 600;
 }
+/* Why a number field refused a key (DecimalInput): under the field, and describing it. */
+.decimal-refused {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #a1261b;
+  white-space: normal;
+  text-align: left;
+}
 .input[aria-invalid="true"],
-.select[aria-invalid="true"] {
+.select[aria-invalid="true"],
+input[data-refused] {
   border-color: var(--red);
   box-shadow: 0 0 0 1px var(--red);
+}
+/* Focused, the blue ring goes outside the red one, not over it. */
+.input[aria-invalid="true"]:focus,
+.select[aria-invalid="true"]:focus,
+input[data-refused]:focus {
+  outline-offset: 1px;
 }
 .link-btn {
   border: 0;
@@ -3172,6 +3393,8 @@ table.report tr.indent td:first-child {
   align-items: center;
   gap: 4px;
   align-self: flex-start;
+  /* A 24px-tall target, however small the text (WCAG 2.5.8, #523). */
+  min-height: 24px;
 }
 .link-btn:hover {
   text-decoration: underline;
@@ -3265,14 +3488,25 @@ table.report tr.indent td:first-child {
   color: var(--text-muted);
   font-size: 13px;
 }
+.notif-row {
+  border-bottom: 1px solid var(--border);
+}
 .menu button.notif-item {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
   border-radius: 0;
-  border-bottom: 1px solid var(--border);
   padding: 10px 12px;
+}
+/* "Follow-up" or "Send a thank you" under a notification (#570). */
+.menu button.notif-action {
+  width: auto;
+  margin: 0 12px 8px;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  color: var(--accent);
+  font-weight: 600;
 }
 .menu button.notif-item.unread {
   background: var(--accent-soft);
@@ -3445,7 +3679,7 @@ table.report tr.indent td:first-child {
 }
 .ui-paper-tax-label {
   position: absolute;
-  inset: 0 24px 0 7px;
+  inset: 0 27px 0 7px;
   display: flex;
   align-items: center;
   gap: 3px;
@@ -3468,9 +3702,79 @@ table.report tr.indent td:first-child {
   grid-template-columns: minmax(0, 2fr) minmax(76px, 0.9fr) minmax(54px, 0.6fr) minmax(
       128px,
       1.3fr
-    ) minmax(82px, 0.85fr) 28px;
+    ) minmax(82px, 0.85fr) 52px;
   gap: 8px;
   align-items: start;
+}
+/* The chosen client's actions and the business details link in the editor (#519). */
+.ui-paper-client-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+.ui-paper-client-actions button {
+  border: none;
+  background: transparent;
+  padding: 0;
+  min-height: 24px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ui-paper-client-actions button:hover,
+.ui-paper-edit-business:hover {
+  text-decoration: underline;
+}
+.ui-paper-edit-business {
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+/* Reordering lines (#518): the drag handle, the line being dragged and where it will land. */
+.ui-paper-line-action {
+  /* 24px targets (WCAG 2.5.8). */
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  font-size: 14px;
+  padding: 0;
+  border-radius: 4px;
+}
+.ui-paper-line-handle {
+  cursor: grab;
+}
+.ui-paper-line-action:hover,
+.ui-paper-line-action:focus-visible {
+  color: var(--text);
+  background: var(--surface-muted, #f1f5f9);
+}
+.ui-paper-line-handle:active {
+  cursor: grabbing;
+}
+.ui-paper-line-grid.is-dragging {
+  opacity: 0.5;
+}
+.ui-paper-line-grid.is-drop-target {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.ui-paper-lines-fieldset:disabled .ui-paper-line-handle,
+.ui-paper-lines-fieldset:disabled button {
+  cursor: not-allowed;
+}
+.ui-paper-line-phone-label {
+  display: none;
 }
 @media (max-width: 640px) {
   .ui-paper-editor .page-header {
@@ -3528,6 +3832,22 @@ table.report tr.indent td:first-child {
     grid-row: 3;
     justify-self: end;
   }
+  /* The column headings are hidden on phones: each rate and qty box gets its own (#686). */
+  .ui-paper-line-phone-label {
+    display: block;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    margin-bottom: 2px;
+  }
+  .ui-paper-editor-layout .ui-paper-meta-grid .date-input {
+    min-width: 0;
+  }
+}
+/* The smallest phones: Billed To, the dates and the number stack, so a date box isn't cut off. */
+@media (max-width: 380px) {
+  .ui-paper-editor-layout .ui-paper-meta-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
 }
 /* Page headers on phones: the title and the action buttons wrap instead of pushing the page wider. */
 @media (max-width: 640px) {
@@ -3557,7 +3877,8 @@ table.report tr.indent td:first-child {
   resize: vertical;
 }
 .textarea:focus {
-  outline: 2px solid var(--accent-soft);
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
   border-color: var(--accent);
 }
 /* Expenses → Manage Categories */
@@ -3600,6 +3921,29 @@ table.report tr.indent td:first-child {
   }
   .tt-day-head {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto !important;
+  }
+  /* The day's entries stack: who and when, then client/project, then the time, status and
+     actions on their own line, so the row is never wider than the screen (#760). */
+  table.tt-day-entries,
+  table.tt-day-entries tbody {
+    display: block;
+  }
+  table.tt-day-entries tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--border);
+  }
+  table.tt-day-entries td {
+    display: block;
+    flex: 1 1 100%;
+    width: auto !important;
+    min-width: 0;
+    border-bottom: 0;
+    padding: 6px 12px;
+    overflow-wrap: anywhere;
+  }
+  table.tt-day-entries td.num {
+    text-align: right;
   }
 }
 
@@ -3988,7 +4332,9 @@ main.content:focus {
     max-width: 100%;
   }
 }
-/* iOS Safari zooms into any field under 16px when it's focused: keep fields at 16px on touch phones. */
+/* iOS Safari zooms into any field under 16px when it's focused: keep fields at 16px on touch phones.
+   !important because some editors (the invoice editor's dates, lines, notes) set a smaller inline
+   font size, which would otherwise win (#523). */
 @media (max-width: 640px) and (pointer: coarse) {
   .input,
   .select,
@@ -3996,7 +4342,7 @@ main.content:focus {
   input,
   select,
   textarea {
-    font-size: 16px;
+    font-size: 16px !important;
   }
 }
 .camera-capture {
@@ -4103,4 +4449,229 @@ main.content:focus {
   border-radius: 0;
   border: 0;
   box-shadow: none;
+}
+
+/* Bulk Add Payments (invoice list): a row of fields per invoice needs a wider dialog. */
+.modal:has(.bulk-payments) {
+  width: 1040px;
+}
+.bulk-payments {
+  width: 100%;
+}
+.bulk-payments th {
+  text-align: left;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.bulk-payments td {
+  vertical-align: top;
+  padding: 6px 6px 6px 0;
+}
+.bulk-payments td:first-child {
+  min-width: 170px;
+}
+
+/* Reports: the report title is the card's keyboard target; the whole card stays clickable. */
+.report-card-link {
+  all: unset;
+  cursor: pointer;
+  border-radius: 2px;
+}
+.report-card-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- Narrow phones (#523) ---------- */
+
+/* Two-column forms (New Client, New / Edit Agreement): main column + settings sidebar, stacked
+   below 800px so neither column is squeezed to nothing. */
+.form-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+}
+@media (max-width: 800px) {
+  .form-two-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Top bar: the global search box and its results, and the notifications menu. */
+.search-wrap.topbar-search {
+  max-width: 460px;
+}
+.global-search-pop.topbar-search-pop {
+  left: 0;
+  right: auto;
+  width: 460px;
+}
+.menu.notif-menu {
+  width: 360px;
+}
+@media (max-width: 640px) {
+  .search-wrap.topbar-search {
+    min-width: 0;
+  }
+  /* The open search box takes the spacer's room, so it stays wide enough to type in. */
+  .topbar:has(.topbar-search) .spacer {
+    display: none;
+  }
+  /* Anchored to the screen, not the button, so they never start or end off-screen. */
+  .global-search-pop.topbar-search-pop,
+  .menu.notif-menu {
+    position: fixed;
+    top: calc(48px + 6px + env(safe-area-inset-top, 0px));
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+  }
+}
+
+/* Lists: a row's amount and status under its first cell (NarrowRowSummary), on narrow screens only. */
+.list-narrow-summary {
+  display: none;
+}
+@media (max-width: 640px) {
+  .list-narrow-summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin-top: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ui-navy);
+  }
+  /* A wide list scrolls sideways inside its box: fade the right edge while there is more to see. */
+  @supports (animation-timeline: scroll()) {
+    .table-wrap {
+      animation: table-scroll-cue linear both;
+      animation-timeline: scroll(self inline);
+    }
+  }
+  @supports not (animation-timeline: scroll()) {
+    .table-wrap {
+      mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+    }
+  }
+  .ui-folder-tab {
+    padding: 10px 14px;
+  }
+}
+@keyframes table-scroll-cue {
+  0%,
+  96% {
+    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+  }
+  100% {
+    mask-image: none;
+  }
+}
+
+/* Touch screens have no hover: show a row's action pill in its last cell instead of hiding it. */
+@media (hover: none) {
+  table.tbl tbody .ui-row-hover-pill,
+  table.ui-table tbody .ui-row-hover-pill {
+    position: static;
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
+    margin-top: 6px;
+  }
+}
+
+/* Reports: two columns of report cards, one on a phone. */
+.report-list-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 360px));
+  gap: 14px;
+}
+/* Reports on a phone: the report list first, not a row of empty favourite placeholders. */
+@media (max-width: 640px) {
+  .report-list-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .report-favs[data-empty] {
+    display: none;
+  }
+  .report-fav-empty {
+    display: none !important;
+  }
+}
+
+/* The shared date field (#504): a YYYY-MM-DD text box with a calendar button inside its right edge. */
+.date-input {
+  min-width: 140px;
+}
+.date-input-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.date-input-box .input {
+  width: 100%;
+  padding-right: 34px;
+  font-variant-numeric: tabular-nums;
+}
+.date-input-box .cal-anchor {
+  position: static;
+}
+.date-input-box .cal-btn {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.cal-anchor {
+  position: relative;
+  display: inline-flex;
+}
+.cal-btn {
+  width: 28px;
+  height: 28px;
+  max-height: calc(100% - 4px);
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.cal-btn:hover {
+  background: var(--gray-soft);
+  color: var(--text);
+}
+.cal-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.ctl-pop.cal-pop {
+  right: auto;
+  width: max-content;
+  max-height: none;
+  overflow: visible;
+}
+.cal-grid {
+  border-collapse: separate;
+  border-spacing: 2px;
+  width: 100%;
+}
+.cal-grid td {
+  padding: 0;
+}
+.cal-grid .cal-day {
+  width: 100%;
+}
+
+/* Phones (#686): the client view's card and its summary stack in one column. */
+@media (max-width: 760px) {
+  .client-overview-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+/* Long webhook URLs and event names break instead of widening Settings on a phone (#686). */
+.settings-detail-body code {
+  overflow-wrap: anywhere;
 }

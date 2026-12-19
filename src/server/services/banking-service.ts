@@ -1,4 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { nonPrimaryBusinessId } from "../business-context";
 import type { DatabaseClient } from "../../db/client";
 import {
   bankConnectionCredentials,
@@ -11,8 +12,17 @@ import {
 } from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
 import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
-import { formatMinor, inclusiveTaxMinor, normalizeMoney, parseMinor } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  formatMinor,
+  inclusiveTaxMinor,
+  normalizeMoney,
+  parseMinor,
+  storedMoney,
+} from "../../shared/money";
 import { countryToCode } from "../../shared/countries";
+import { canonicalUncategorized, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import {
   isBeforeImportFrom,
   normalizeImportFrom,
@@ -28,10 +38,16 @@ import {
   isBankTransactionReconciled,
   nonExpenseMatchedTransactionIds,
 } from "../repositories/reconciliation-lock";
-import { assertDateUnlocked, financialLockDate, isDateLocked } from "../repositories/lock-date";
+import {
+  assertDateUnlocked,
+  bankAccountPosts,
+  financialLockDate,
+  isDateLocked,
+} from "../repositories/lock-date";
 import { createTypedResource } from "../repositories/resources";
+import { multipleMatchIds } from "../repositories/bank-match-records";
 import { lookalikeManualExpense } from "../repositories/expense-duplicates";
-import { readSettings } from "../settings-store";
+import { businessDate, readSettings } from "../settings-store";
 import { parseCsvStatement } from "./bank-statement-csv";
 import type { AmountSign, CsvStatementParse } from "./bank-statement-csv";
 
@@ -241,6 +257,8 @@ type CategoryIndex = {
   idByName: Map<string, string>;
   hiddenIds: Set<string>;
   uncategorizedIds: Set<string>;
+  /** The one "Uncategorized Expenses" category (#430), if there is one. */
+  uncategorizedId: string | null;
   /** Changes whenever a category is added, renamed, hidden or shown (see buildMerchantModel). */
   fingerprint: string;
 };
@@ -251,7 +269,8 @@ function loadCategoryIndex(db: DatabaseClient): CategoryIndex {
   const hiddenIds = new Set<string>();
   const uncategorizedIds = new Set<string>();
   const parts: string[] = [];
-  for (const c of db.select().from(expenseCategories).all()) {
+  const all = db.select().from(expenseCategories).all();
+  for (const c of all) {
     parts.push(`${c.sourceId}=${c.visibilityState ?? 0}=${c.category ?? ""}`);
     if (!c.sourceId || !c.category || c.visibilityState === 1) continue;
     nameById.set(c.sourceId, c.category);
@@ -264,7 +283,15 @@ function loadCategoryIndex(db: DatabaseClient): CategoryIndex {
     const key = c.category.trim().toLowerCase();
     if (!idByName.has(key)) idByName.set(key, c.sourceId);
   }
-  return { nameById, idByName, hiddenIds, uncategorizedIds, fingerprint: parts.join("|") };
+  const uncategorizedId = canonicalUncategorized(all.filter((c) => c.sourceId))?.sourceId ?? null;
+  return {
+    nameById,
+    idByName,
+    hiddenIds,
+    uncategorizedIds,
+    uncategorizedId,
+    fingerprint: parts.join("|"),
+  };
 }
 
 function isUncategorizedId(
@@ -280,10 +307,11 @@ function uncategorizedResult(index: CategoryIndex): {
   categorySourceId: string;
   categoryName: string;
 } {
-  const id = index.uncategorizedIds.values().next().value as string | undefined;
+  const id =
+    index.uncategorizedId ?? (index.uncategorizedIds.values().next().value as string | undefined);
   return {
     categorySourceId: id ?? "",
-    categoryName: id ? (index.nameById.get(id) ?? "Uncategorized") : "Uncategorized",
+    categoryName: id ? (index.nameById.get(id) ?? UNCATEGORIZED_LABEL) : UNCATEGORIZED_LABEL,
   };
 }
 
@@ -329,11 +357,18 @@ export function cleanMerchantDisplayName(raw: string | null | undefined): string
   return cleaned || raw.trim() || "Merchant";
 }
 
-/** Back-calculate the tax included in a tax-inclusive amount (e.g. 113.00 at 13% → 13.00). */
-export function extractInclusiveTax(amount: number | string, rate: number): number {
-  const minor = Math.abs(parseMinor(amount));
+/**
+ * Back-calculate the tax included in a tax-inclusive amount (e.g. 113.00 at 13% → 13.00), in the
+ * currency's minor units (fils for KWD, #460).
+ */
+export function extractInclusiveTax(
+  amount: number | string,
+  rate: number,
+  currency?: string | null,
+): number {
+  const minor = Math.abs(currencyMinor(amount, currency));
   if (minor <= 0 || !(rate > 0)) return 0;
-  return Number(formatMinor(inclusiveTaxMinor(minor, rate)));
+  return Number(formatCurrencyMinor(inclusiveTaxMinor(minor, rate), currency));
 }
 
 export function buildMerchantModel(db: DatabaseClient, forceRebuild = false) {
@@ -534,6 +569,23 @@ export function autoExpenseSkipReason(input: {
   return TRANSFER_TEXT.test(text) ? "transfer" : null;
 }
 
+/**
+ * Its expense, or the record it was matched to, was deleted: no expense is booked for it behind the
+ * user's back. "Create expense" still can, and restoring the record matches it again.
+ */
+function recordWasDeleted(rawJson: unknown): boolean {
+  return isRecord(rawJson) && Boolean(rawJson.deletedExpenseSourceId ?? rawJson.deletedMatch);
+}
+
+/** The type of an account whose feed gives only its name (SimpleFIN). */
+export function guessAccountType(name: string): "checking" | "savings" | "credit_card" {
+  if (/\bsavings?\b/i.test(name)) return "savings";
+  if (/\b(checking|chequing|debit|prepaid|check ?card)\b/i.test(name)) return "checking";
+  return /\b(credit[ -]?card|visa|master ?card|amex|american express)\b/i.test(name)
+    ? "credit_card"
+    : "checking";
+}
+
 /** The reason stored on a bank transaction that was held back from becoming an expense. */
 export function reviewReasonOf(rawJson: unknown): string | null {
   const raw = isRecord(rawJson) ? rawJson : {};
@@ -604,7 +656,7 @@ export function categorizeTransaction(
       ...category,
       taxName1: name,
       taxRate1: rate,
-      taxAmount1: extractInclusiveTax(amount, rate),
+      taxAmount1: extractInclusiveTax(amount, rate, input.currencyCode),
       confidence,
       matchedRule,
     };
@@ -831,7 +883,7 @@ export function runExpenseCategorizer(
             slot: 1,
             taxName: pred.taxName1,
             taxPercent: String(pred.taxRate1),
-            taxAmount: normalizeMoney(pred.taxAmount1),
+            taxAmount: storedMoney(pred.taxAmount1, exp.currencyCode || defaults.baseCurrency),
             currencyCode: exp.currencyCode || defaults.baseCurrency,
           })
           .run();
@@ -878,6 +930,7 @@ export function runExpenseCategorizer(
       !matchedExpId &&
       Number(tx.amount) > 0 &&
       !reviewReasonOf(tx.rawJson) &&
+      !recordWasDeleted(tx.rawJson) &&
       canAutoCreateExpense(db, tx.date)
     ) {
       // An expense entered by hand for the same spending: held with a Match suggestion (#301).
@@ -893,6 +946,7 @@ export function runExpenseCategorizer(
       !matchedExpId &&
       Number(tx.amount) > 0 &&
       !reviewReasonOf(tx.rawJson) &&
+      !recordWasDeleted(tx.rawJson) &&
       canAutoCreateExpense(db, tx.date)
     ) {
       matchedExpId = createExpenseFromBankTx(db, {
@@ -941,22 +995,23 @@ export function runExpenseCategorizer(
   };
 }
 
-/** The "Uncategorized" expense category, created the first time an imported expense needs it. */
-function uncategorizedCategoryId(db: DatabaseClient): string {
-  const existing = db
-    .select()
-    .from(expenseCategories)
-    .all()
-    .find(
-      (c) =>
-        c.visibilityState !== 1 &&
-        Boolean(c.sourceId) &&
-        /^uncategori[sz]ed\b/i.test((c.category ?? "").trim()),
-    );
+/**
+ * The one "Uncategorized Expenses" category (#430), created the first time an imported expense
+ * needs it. An existing category named Uncategorized (or FreshBooks' Uncategorized Expenses) is
+ * used rather than adding another.
+ */
+export function uncategorizedCategoryId(db: DatabaseClient): string {
+  const existing = canonicalUncategorized(
+    db
+      .select()
+      .from(expenseCategories)
+      .all()
+      .filter((c) => c.sourceId),
+  );
   if (existing) return existing.sourceId;
-  const created = createTypedResource(db, "expenseCategories", { category: "Uncategorized" }) as
-    | { sourceId?: string }
-    | undefined;
+  const created = createTypedResource(db, "expenseCategories", {
+    category: UNCATEGORIZED_LABEL,
+  }) as { sourceId?: string } | undefined;
   clearMerchantModelCache(db);
   return String(created?.sourceId ?? "");
 }
@@ -981,16 +1036,17 @@ export function createExpenseFromBankTx(
   // "local-" ids mark records created in Freshbos; FreshBooks imports never touch them.
   const expId = `local-bank-${crypto.randomUUID()}`;
   const nowFb = new Date().toISOString().replace("T", " ").slice(0, 19);
-  const amtStr = formatMinor(Math.abs(parseMinor(opts.amount)));
-  // An expense always gets a category: without a match, "Uncategorized" (the categorizer keeps
-  // trying to place those).
+  // In the transaction currency's decimals: a KWD line keeps its fils (#460).
+  const amtStr = storedMoney(Math.abs(Number(opts.amount) || 0), opts.currencyCode);
+  // An expense always gets a category: without a match, "Uncategorized Expenses" (the categorizer
+  // keeps trying to place those).
   const categorySourceId =
     opts.categorization.categorySourceId || uncategorizedCategoryId(db) || null;
   const categoryName = opts.categorization.categorySourceId
     ? opts.categorization.categoryName
-    : "Uncategorized";
+    : UNCATEGORIZED_LABEL;
   const hasTax = opts.categorization.taxAmount1 > 0;
-  const taxAmtStr = normalizeMoney(opts.categorization.taxAmount1);
+  const taxAmtStr = storedMoney(opts.categorization.taxAmount1, opts.currencyCode);
 
   const rawJson: Record<string, unknown> = {
     id: expId,
@@ -1083,7 +1139,7 @@ function statementSignature(
   amount: number | string | null | undefined,
   merchant: string | null | undefined,
 ) {
-  return `${date ?? ""}|${Math.abs(parseMinor(amount ?? 0))}|${normalizeMerchantKey(merchant)}`;
+  return `${date ?? ""}|${Math.abs(parseMinor(amount ?? 0, 3))}|${normalizeMerchantKey(merchant)}`;
 }
 
 function slugify(value: string | null | undefined): string {
@@ -1231,8 +1287,10 @@ export function parseStatementRaw(
     const sig = statementSignature(tx.date, tx.amount, tx.merchant || tx.description);
     existingBySig.set(sig, entry);
   }
+  // One of several records of another transaction: it is accounted for already.
+  const matchedWithOthers = new Set(multipleMatchIds(db, "expense"));
   for (const exp of existingExpenses) {
-    if (exp.visibilityState === 1) continue;
+    if (exp.visibilityState === 1 || matchedWithOthers.has(exp.sourceId)) continue;
     if (exp.transactionSourceId) {
       const tx = txById.get(exp.transactionSourceId);
       // An expense made from another account's transaction is never a match for this account.
@@ -1268,9 +1326,15 @@ export function parseStatementRaw(
       const trnAmtRaw = Number(
         (extractOfxTag(rawBlock, "TRNAMT") || "0").replaceAll(/[^0-9.-]/g, ""),
       );
+      // A made-up id when the bank gives none: the amount in the currency's decimals, so two lines
+      // that differ by a fils differ (#601). The id older imports made, at 2 decimals, still
+      // matches the line they stored.
+      const bankFitId = extractOfxTag(rawBlock, "FITID");
       const fitId =
-        extractOfxTag(rawBlock, "FITID") ||
-        `ofx-${dtPosted}-${normalizeMoney(Math.abs(trnAmtRaw))}-${idx + 1}`;
+        bankFitId || `ofx-${dtPosted}-${storedMoney(Math.abs(trnAmtRaw), currencyCode)}-${idx + 1}`;
+      const legacyFitId = bankFitId
+        ? fitId
+        : `ofx-${dtPosted}-${normalizeMoney(Math.abs(trnAmtRaw))}-${idx + 1}`;
       const name = extractOfxTag(rawBlock, "NAME") || "";
       const memo = extractOfxTag(rawBlock, "MEMO") || "";
       const description = [name, memo].filter(Boolean).join(" ").trim() || "Bank Transaction";
@@ -1294,7 +1358,8 @@ export function parseStatementRaw(
       });
 
       const sig = statementSignature(dtPosted, trnAmtRaw, merchant || description);
-      const dupMatch = existingByFitId.get(fitId) ?? existingBySig.get(sig);
+      const dupMatch =
+        existingByFitId.get(fitId) ?? existingByFitId.get(legacyFitId) ?? existingBySig.get(sig);
 
       transactions.push({
         fitId,
@@ -1338,7 +1403,11 @@ export function parseStatementRaw(
     // Stored amounts are positive for money out and negative for money in.
     const amount = isCharge ? row.amount : -row.amount;
 
-    const fitId = `csv-${date}-${normalizeMoney(row.amount)}-${normalizeMerchantKey(merchant).replaceAll(/\s+/g, "-")}-${row.line - 1}`;
+    // The amount in the row currency's decimals, so lines that differ by a fils differ (#601); the
+    // 2-decimal id older imports made still matches the line they stored.
+    const merchantKey = normalizeMerchantKey(merchant).replaceAll(/\s+/g, "-");
+    const fitId = `csv-${date}-${storedMoney(row.amount, rowCurrency)}-${merchantKey}-${row.line - 1}`;
+    const legacyFitId = `csv-${date}-${normalizeMoney(row.amount)}-${merchantKey}-${row.line - 1}`;
     const cat = categorizeTransaction(db, {
       merchant,
       description,
@@ -1347,7 +1416,8 @@ export function parseStatementRaw(
     });
 
     const sig = statementSignature(date, amount, merchant || description);
-    const dupMatch = existingByFitId.get(fitId) ?? existingBySig.get(sig);
+    const dupMatch =
+      existingByFitId.get(fitId) ?? existingByFitId.get(legacyFitId) ?? existingBySig.get(sig);
 
     transactions.push({
       fitId,
@@ -1416,7 +1486,10 @@ export function parseAndImportBankStatement(
         accountMask: mask,
         accountType: null,
         currencyCode: parsed.currencyCode,
-        balance: parsed.ledgerBalance !== null ? normalizeMoney(parsed.ledgerBalance) : null,
+        balance:
+          parsed.ledgerBalance !== null
+            ? storedMoney(parsed.ledgerBalance, parsed.currencyCode)
+            : null,
         // Uploaded statements are not a live bank link.
         status: "imported",
         lastSyncedAt: nowIso,
@@ -1481,6 +1554,13 @@ export function parseAndImportBankStatement(
     }
 
     let matchedExpenseId = row.matchedExpenseSourceId ?? null;
+    // Lock Date (#211): in an account with its own ledger account the match itself posts, so a line
+    // in the locked period is left unmatched, like one an expense would be made for.
+    const lockedMatch =
+      matchedExpenseId !== null &&
+      isDateLocked(db, row.date) &&
+      bankAccountPosts(db, connectionSourceId, row.date);
+    if (lockedMatch) matchedExpenseId = null;
     const skipReason = row.isCharge
       ? autoExpenseSkipReason({ description: row.description, merchant: row.merchant })
       : null;
@@ -1497,7 +1577,7 @@ export function parseAndImportBankStatement(
     const reviewReason = skipReason ?? (hold ? POSSIBLE_DUPLICATE_REASON : null);
     const wouldConvert =
       !matchedExpenseId && autoConvertExpenses && row.isCharge && row.amount > 0 && !reviewReason;
-    const locked = wouldConvert && !canAutoCreateExpense(db, row.date);
+    const locked = lockedMatch || (wouldConvert && !canAutoCreateExpense(db, row.date));
     if (wouldConvert && !locked) {
       matchedExpenseId = createExpenseFromBankTx(db, {
         txSourceId,
@@ -1529,7 +1609,7 @@ export function parseAndImportBankStatement(
       date: row.date,
       merchant: row.merchant,
       description: row.description,
-      amount: normalizeMoney(row.amount),
+      amount: storedMoney(row.amount, row.currencyCode),
       currency_code: row.currencyCode,
       trn_type: row.trnType,
       status: matchedExpenseId ? "imported" : "unmatched",
@@ -1552,7 +1632,7 @@ export function parseAndImportBankStatement(
         date: row.date,
         description: row.description,
         merchant: row.merchant,
-        amount: normalizeMoney(row.amount),
+        amount: storedMoney(row.amount, row.currencyCode),
         currencyCode: row.currencyCode,
         status: matchedExpenseId ? "imported" : "unmatched",
         matchedExpenseSourceId: matchedExpenseId,
@@ -1580,7 +1660,9 @@ export function parseAndImportBankStatement(
     db.update(bankConnections)
       .set({
         lastSyncedAt: nowIso,
-        ...(parsed.ledgerBalance !== null ? { balance: normalizeMoney(parsed.ledgerBalance) } : {}),
+        ...(parsed.ledgerBalance !== null
+          ? { balance: storedMoney(parsed.ledgerBalance, parsed.currencyCode) }
+          : {}),
       })
       .where(eq(bankConnections.sourceId, connectionSourceId))
       .run();
@@ -1600,7 +1682,7 @@ export function parseAndImportBankStatement(
     lockedPeriodCount,
     ...(lockedPeriodCount > 0
       ? {
-          warning: `${lockedPeriodCount} ${lockedPeriodCount === 1 ? "row" : "rows"} inside the lock date ${lockedPeriodCount === 1 ? "was" : "were"} imported without creating expenses, because your books are locked through ${financialLockDate(db) ?? "the lock date"}. ${lockedPeriodCount === 1 ? "It is" : "They are"} left unmatched for review.`,
+          warning: `${lockedPeriodCount} ${lockedPeriodCount === 1 ? "row" : "rows"} inside the lock date ${lockedPeriodCount === 1 ? "was" : "were"} imported without creating expenses, because your books are locked through ${lockedThrough(db)}. ${lockedPeriodCount === 1 ? "It is" : "They are"} left unmatched for review.`,
         }
       : {}),
     transactions: importedRows,
@@ -1930,6 +2012,9 @@ export async function syncBankConnection(db: DatabaseClient, connectionSourceId:
     if (provider === "simplefin" && secret?.accessUrl) {
       return syncSimpleFinConnection(db, conn, secret.accessUrl);
     }
+    if (provider === "plaid" && rawObj.removedAtBank) {
+      throw Object.assign(new Error(REMOVED_AT_BANK_MESSAGE), { removedAtBank: true, status: 409 });
+    }
     if (provider === "plaid" && secret?.accessToken) {
       return syncPlaidConnection(db, conn, { accessToken: secret.accessToken });
     }
@@ -1955,11 +2040,9 @@ export async function syncBankConnection(db: DatabaseClient, connectionSourceId:
       matchedExpenses++;
       continue;
     }
-    // An expense the user deleted isn't booked again behind their back: "Create expense" still can.
-    const expenseWasDeleted = isRecord(tx.rawJson) && Boolean(tx.rawJson.deletedExpenseSourceId);
     if (
       Number(tx.amount) > 0 &&
-      !expenseWasDeleted &&
+      !recordWasDeleted(tx.rawJson) &&
       !reviewReasonOf(tx.rawJson) &&
       canAutoCreateExpense(db, tx.date)
     ) {
@@ -2215,7 +2298,11 @@ async function fetchAndImportSimpleFinAccounts(
   for (const acct of accountsList) {
     const connId = simplefinConnectionSourceId(db, acct.id);
     const current = db
-      .select({ status: bankConnections.status, rawJson: bankConnections.rawJson })
+      .select({
+        status: bankConnections.status,
+        accountType: bankConnections.accountType,
+        rawJson: bankConnections.rawJson,
+      })
       .from(bankConnections)
       .where(eq(bankConnections.sourceId, connId))
       .get();
@@ -2229,14 +2316,19 @@ async function fetchAndImportSimpleFinAccounts(
     const currency = (
       acct.currency && /^[A-Za-z]{3}$/.test(acct.currency) ? acct.currency : defaults.baseCurrency
     ).toUpperCase();
-    const balance = normalizeMoney(acct.balance ?? 0);
+    const balance = storedMoney(acct.balance ?? 0, currency);
     // SimpleFIN doesn't give the account's last digits (its id is not an account number).
     const mask = null;
-    // Nor its type: a savings account says so in its name; anything else is treated as checking.
-    const accountType = /\bsavings?\b/i.test(acctName) ? "savings" : "checking";
+    // Nor its type: it is guessed from the name once, and then kept, so that a type changed in
+    // Banking isn't undone by the next sync.
+    const accountType = current?.accountType || guessAccountType(acctName);
 
-    // No credentials in raw_json: it is returned by the API.
+    // No credentials in raw_json: it is returned by the API. The opening balance set on the
+    // Accounting page is kept.
+    const before = isRecord(current?.rawJson) ? current.rawJson : {};
     const connRaw = {
+      openingBalance: before.openingBalance,
+      openingBalanceDate: before.openingBalanceDate,
       source_id: connId,
       provider: "simplefin",
       simplefinAccountId: acct.id,
@@ -2344,7 +2436,7 @@ async function fetchAndImportSimpleFinAccounts(
           date,
           description,
           merchant,
-          amount: normalizeMoney(isCharge ? chargeAmt : -chargeAmt),
+          amount: storedMoney(isCharge ? chargeAmt : -chargeAmt, currency),
           currencyCode: currency,
           status: matchedExpId ? "imported" : "unmatched",
           matchedExpenseSourceId: matchedExpId,
@@ -2502,13 +2594,15 @@ async function plaidPost<T extends Record<string, unknown>>(
  * Where Plaid sends webhooks (src/server/banking/plaid-webhook.ts): APP_URL + /api/webhooks/plaid,
  * when APP_URL is a public https address. Null otherwise (syncs then run daily and by hand only).
  */
-export function plaidWebhookUrl(): string | null {
+export function plaidWebhookUrl(db?: object): string | null {
   const appUrl = readEnv("APP_URL");
   if (!appUrl) return null;
   try {
     const url = new URL(appUrl);
     if (url.protocol !== "https:" || /^(localhost|127\.|\[::1\])/.test(url.hostname)) return null;
-    return `${url.origin}${url.pathname.replace(/\/$/, "")}/api/webhooks/plaid`;
+    // A business other than #1 has its own webhook URL (#290); business #1 keeps the bare one.
+    const business = db ? nonPrimaryBusinessId(db) : null;
+    return `${url.origin}${url.pathname.replace(/\/$/, "")}/api/webhooks/plaid${business ? `/${business}` : ""}`;
   } catch {
     return null;
   }
@@ -2555,7 +2649,7 @@ async function ensurePlaidWebhook(
   conn: typeof bankConnections.$inferSelect,
   accessToken: string,
 ) {
-  const url = plaidWebhookUrl();
+  const url = plaidWebhookUrl(db);
   const raw = isRecord(conn.rawJson) ? conn.rawJson : {};
   if (!url || raw.webhookUrl === url || !raw.itemId) return;
   try {
@@ -2588,7 +2682,15 @@ async function ensurePlaidWebhook(
  */
 export async function createPlaidLinkToken(
   db: DatabaseClient,
-  input?: { connectionSourceId?: string | null; importFrom?: string | null },
+  input?: {
+    connectionSourceId?: string | null;
+    importFrom?: string | null;
+    /**
+     * Update mode with account selection (#340), after Plaid's NEW_ACCOUNTS_AVAILABLE: the user
+     * shares accounts the login didn't (https://plaid.com/docs/link/update-mode/).
+     */
+    accountSelection?: boolean;
+  },
 ) {
   const { clientId, secret, env, baseUrl } = resolvePlaidCreds(db);
   const defaults = getBankingDefaults(db);
@@ -2606,6 +2708,8 @@ export async function createPlaidLinkToken(
     // Once the login was revoked (the last account on it disconnected), Link connects it anew.
     accessToken = (await plaidItemCredentials(db, conn))?.accessToken;
   }
+  if (input?.accountSelection && !accessToken)
+    throw new Error("This bank login is no longer connected. Reconnect it first.");
   // A new login asks Plaid for enough history to reach the chosen start date (#286; up to 730 days).
   const daysRequested = accessToken
     ? undefined
@@ -2617,11 +2721,14 @@ export async function createPlaidLinkToken(
     client_name: defaults.businessName || APP_NAME,
     // Update mode takes the existing login's access token instead of products.
     ...(accessToken ? { access_token: accessToken } : { products: ["transactions"] }),
+    ...(accessToken && input?.accountSelection
+      ? { update: { account_selection_enabled: true } }
+      : {}),
     ...(daysRequested ? { transactions: { days_requested: daysRequested } } : {}),
     country_codes: plaidCountryCodes(defaults),
     language: "en",
     // Plaid tells Freshbos about new transactions and sign-in problems (#285). Ignored in update mode.
-    ...(plaidWebhookUrl() ? { webhook: plaidWebhookUrl() } : {}),
+    ...(plaidWebhookUrl(db) ? { webhook: plaidWebhookUrl(db) } : {}),
   });
   return { ok: true, env, updateMode: Boolean(accessToken), ...data };
 }
@@ -2854,7 +2961,7 @@ export async function exchangePlaidPublicToken(
     taken.add(connId);
     const acctName = plaidAccountName(acct);
     const currency = (acct.balances?.iso_currency_code || defaults.baseCurrency).toUpperCase();
-    const balance = normalizeMoney(acct.balances?.current ?? 0);
+    const balance = storedMoney(acct.balances?.current ?? 0, currency);
     const prevRaw = isRecord(existing?.rawJson) ? existing.rawJson : {};
     const relinked = Boolean(existing && prevRaw.itemId && prevRaw.itemId !== itemId);
 
@@ -2974,6 +3081,136 @@ function rememberItemAccounts(db: DatabaseClient, itemId: string, accounts: Plai
   }
 }
 
+/** Clears "New accounts available" (#340) on every account of a Plaid login. */
+function clearNewAccountsFlag(db: DatabaseClient, itemId: unknown) {
+  if (!itemId) return;
+  for (const row of db.select().from(bankConnections).all()) {
+    const raw = isRecord(row.rawJson) ? row.rawJson : {};
+    if (raw.provider !== "plaid" || raw.itemId !== itemId || !("newAccountsAvailable" in raw))
+      continue;
+    const { newAccountsAvailable: _n, ...rest } = raw;
+    db.update(bankConnections)
+      .set({ rawJson: rest })
+      .where(eq(bankConnections.sourceId, row.sourceId))
+      .run();
+  }
+}
+
+function plaidConnection(db: DatabaseClient, connectionSourceId: string) {
+  const conn = db
+    .select()
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, connectionSourceId))
+    .get();
+  const raw = isRecord(conn?.rawJson) ? conn.rawJson : {};
+  if (!conn || raw.provider !== "plaid") throw new Error("That account isn't a Plaid connection.");
+  return { conn, raw };
+}
+
+/**
+ * After Plaid's NEW_ACCOUNTS_AVAILABLE (#340) and Link update mode with account selection: fetches
+ * the login's accounts again (/accounts/get), so "Choose accounts" lists the new ones, and clears
+ * the "New accounts available" notice. With `dismiss`, only clears the notice.
+ */
+export async function refreshPlaidItemAccounts(
+  db: DatabaseClient,
+  connectionSourceId: string,
+  opts: { dismiss?: boolean } = {},
+) {
+  const { conn, raw } = plaidConnection(db, connectionSourceId);
+  if (!opts.dismiss) {
+    const creds = await plaidItemCredentials(db, conn);
+    if (!creds) throw new Error("This bank login is no longer connected. Reconnect it first.");
+    const { clientId, secret, baseUrl } = resolvePlaidCreds(db);
+    const data = await plaidPost<{ accounts?: PlaidAccount[] }>(baseUrl, "/accounts/get", {
+      client_id: clientId,
+      secret,
+      access_token: creds.accessToken,
+    });
+    const fresh: PlaidItemAccount[] = (data.accounts ?? []).map((acct) => ({
+      accountId: acct.account_id,
+      name: plaidAccountName(acct),
+      mask: acct.mask ?? null,
+      type: acct.type ?? null,
+      subtype: acct.subtype ?? null,
+      connectionSourceId: null,
+    }));
+    // Accounts listed before but not returned now (no longer shared) stay listed, so imported ones
+    // still show as imported.
+    const known = Array.isArray(raw.itemAccounts) ? (raw.itemAccounts as PlaidItemAccount[]) : [];
+    const ids = new Set(fresh.map((a) => a.accountId));
+    rememberItemAccounts(db, String(raw.itemId ?? ""), [
+      ...fresh,
+      ...known.filter((a) => !ids.has(a.accountId)),
+    ]);
+    markRemovedAtBankLogin(db, raw.itemId, data.accounts ?? []);
+  }
+  clearNewAccountsFlag(db, raw.itemId);
+  return {
+    ...listPlaidItemAccounts(db, connectionSourceId),
+    removedAtBank: removedAtBankLogin(db, raw.itemId),
+  };
+}
+
+/**
+ * Plaid Link update mode with account selection (#340) lets the user untick an account Freshbos
+ * already imports, which takes Freshbos's access to it away (#351). After Link, each imported
+ * account on the login that Plaid no longer returns is marked `removedAtBank`; one that is shared
+ * again is cleared. Banking then offers Disconnect (keep history) or Add it back.
+ */
+function markRemovedAtBankLogin(db: DatabaseClient, itemId: unknown, shared: PlaidAccount[]) {
+  if (!itemId) return;
+  const ids = new Set(shared.map((a) => a.account_id));
+  const persistent = new Set(
+    shared.flatMap((a) => (a.persistent_account_id ? [a.persistent_account_id] : [])),
+  );
+  const now = new Date().toISOString();
+  for (const row of db.select().from(bankConnections).all()) {
+    const raw = isRecord(row.rawJson) ? row.rawJson : {};
+    if (raw.provider !== "plaid" || raw.itemId !== itemId || row.status === UNLINKED_STATUS)
+      continue;
+    const accountId =
+      typeof raw.plaidAccountId === "string" ? raw.plaidAccountId : row.sourceId.slice(6);
+    const stillShared =
+      ids.has(accountId) ||
+      (typeof raw.persistentAccountId === "string" && persistent.has(raw.persistentAccountId));
+    if (stillShared === !raw.removedAtBank) continue;
+    const { removedAtBank: _r, ...rest } = raw;
+    db.update(bankConnections)
+      .set({ rawJson: stillShared ? rest : { ...rest, removedAtBank: now } })
+      .where(eq(bankConnections.sourceId, row.sourceId))
+      .run();
+  }
+}
+
+/** The imported accounts on a Plaid login that were unticked in Plaid Link (#351). */
+function removedAtBankLogin(db: DatabaseClient, itemId: unknown) {
+  if (!itemId) return [];
+  return db
+    .select()
+    .from(bankConnections)
+    .all()
+    .filter((row) => {
+      const raw = isRecord(row.rawJson) ? row.rawJson : {};
+      return (
+        raw.provider === "plaid" &&
+        raw.itemId === itemId &&
+        row.status !== UNLINKED_STATUS &&
+        Boolean(raw.removedAtBank)
+      );
+    })
+    .map((row) => ({
+      sourceId: row.sourceId,
+      institutionName: row.institutionName,
+      accountName: row.accountName,
+      accountMask: row.accountMask,
+    }));
+}
+
+/** Thrown when syncing an account that was unticked in Plaid Link (#351). */
+export const REMOVED_AT_BANK_MESSAGE =
+  "This account was removed from the bank login in Plaid, so it no longer syncs. Add it back, or disconnect it to keep its history.";
+
 /** The accounts on the Plaid login of a connection, and which are imported. */
 export function listPlaidItemAccounts(db: DatabaseClient, connectionSourceId: string) {
   const conn = db
@@ -3069,6 +3306,8 @@ export async function addPlaidItemAccounts(
     await storeBankCredentials(db, connId, "plaid", { accessToken: secret.accessToken });
     added.push(connId);
   }
+  // Accounts were chosen: the "New accounts available" notice (#340) is done.
+  clearNewAccountsFlag(db, raw.itemId);
   if (added.length === 0) return { ok: true, added, newTransactions: 0 };
   // Start the login's history over so the new accounts get theirs.
   for (const row of db.select().from(bankConnections).all()) {
@@ -3105,7 +3344,7 @@ function takeRelinkedDuplicate(
     ? new Set(raw.previousPlaidAccountIds as string[])
     : null;
   if (!previous?.size) return false;
-  const amount = parseMinor(ptx.amount);
+  const amount = parseMinor(ptx.amount, 3);
   const name = normalizeMerchantKey(ptx.name);
   const match = db
     .select()
@@ -3120,7 +3359,7 @@ function takeRelinkedDuplicate(
       return (
         typeof plaid.account_id === "string" &&
         previous.has(plaid.account_id) &&
-        parseMinor(tx.amount ?? 0) === amount &&
+        parseMinor(tx.amount ?? 0, 3) === amount &&
         normalizeMerchantKey(String(plaid.name ?? tx.description ?? "")) === name
       );
     });
@@ -3336,7 +3575,7 @@ async function syncPlaidConnection(
         date: ptx.date,
         description,
         merchant,
-        amount: normalizeMoney(ptx.amount),
+        amount: storedMoney(ptx.amount, currency),
         currencyCode: currency,
         status: matchedExpId ? "imported" : "unmatched",
         matchedExpenseSourceId: matchedExpId,
@@ -3403,4 +3642,10 @@ async function syncPlaidConnection(
     matchedExpenses: allConnTxs.filter((t) => Boolean(t.matchedExpenseSourceId)).length,
     lastSyncedAt,
   };
+}
+
+/** The lock date for a message, in the business's date format (#770). */
+function lockedThrough(db: DatabaseClient): string {
+  const lock = financialLockDate(db);
+  return lock ? businessDate(db, lock) : "the lock date";
 }

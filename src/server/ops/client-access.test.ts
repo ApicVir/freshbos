@@ -8,7 +8,6 @@
  * for, or moved to, a hidden client.
  */
 import { beforeAll, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 type App = ReturnType<typeof createTestApp>;
@@ -73,7 +72,6 @@ const ids = (rows: Array<{ sourceId: string }>) => rows.map((r) => r.sourceId);
 
 beforeAll(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);
@@ -361,6 +359,29 @@ describe("reports and dashboard", () => {
     expect(JSON.stringify(details.json)).not.toContain("Globex");
     expect((await as("admin").request("GET", "/api/reports/profit-loss")).status).toBe(403);
     expect((await as("admin").request("GET", "/api/reports/general-ledger")).status).toBe(403);
+  });
+
+  it("the records behind the whole-business reports are refused too", async () => {
+    // A journal line imported from FreshBooks, on Globex's invoice.
+    t.sqlite
+      .prepare(
+        `INSERT INTO journal_entry_details (source_id, name, description, client_source_id, invoice_source_id, raw_json)
+         VALUES ('jed-globex', 'Globex Ltd.', 'Invoice payment', ?, ?, '{}')`,
+      )
+      .run(globex, globexInvoice);
+    const owner = await as("owner").request("GET", "/api/resources/journalEntryDetails");
+    expect(owner.status).toBe(200);
+    expect(JSON.stringify(owner.json)).toContain(globex);
+    for (const resource of ["journalEntryDetails", "manualJournalEntries", "auditLogs"]) {
+      const res = await as("admin").request("GET", `/api/resources/${resource}`);
+      expect(res.status).toBe(403);
+      expect(JSON.stringify(res.json)).not.toContain(globex);
+    }
+  });
+
+  it("AI review of every expense is refused (it includes hidden clients' expenses)", async () => {
+    expect((await as("admin").request("GET", "/api/expenses/ai/suggestions")).status).toBe(403);
+    expect((await as("owner").request("GET", "/api/expenses/ai/suggestions")).status).toBe(200);
   });
 
   it("the dashboard counts only visible clients' invoices", async () => {

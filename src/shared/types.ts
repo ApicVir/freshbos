@@ -11,7 +11,8 @@ export type FreshBooksBase =
   | "events"
   | "payments"
   | "comments"
-  | "auth";
+  | "auth"
+  | "authBusiness";
 
 export type FreshBooksResource =
   | "users"
@@ -49,12 +50,20 @@ export type EndpointDefinition = {
   base: FreshBooksBase;
   path: string;
   collectionKey?: string;
+  /** Other keys the list has been seen under (older API versions, earlier guesses). */
+  collectionKeyAliases?: string[];
   singleKey?: string;
   scopes: string[];
   includes?: string[];
   filters?: string[];
   actions?: string[];
   supportsPagination: boolean;
+  /** Query parameter names for paging, when they aren't `page` and `per_page`. */
+  pageQuery?: { page: string; perPage: string };
+  /** Query parameters every request sends (e.g. `use_ledger_entries=true`). */
+  query?: Record<string, string | number | boolean>;
+  /** Headers every request sends (e.g. `x-api-version`). */
+  headers?: Record<string, string>;
   exportable: boolean;
   notes?: string;
 };

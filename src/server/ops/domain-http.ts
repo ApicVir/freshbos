@@ -5,6 +5,7 @@
 import type { z } from "zod";
 import { fileResponseHeaders, MAX_UPLOAD_BYTES } from "../file-storage";
 import { ApiError, opResponse, UPLOAD_BODY_LIMIT } from "../rpc";
+import { BodyTooLargeError, readLimitedBytes } from "../request-body";
 import { StatementInput } from "./domain-banking";
 import { TOO_LARGE_ERROR, UploadInput } from "./domain-files";
 import type { DocumentResult } from "./domain-reporting";
@@ -95,29 +96,12 @@ export async function readBodyBytes(
   maxBytes: number,
   tooLarge = "Request body is too large",
 ): Promise<Uint8Array> {
-  if (Number(request.headers.get("content-length") ?? "0") > maxBytes)
-    throw new ApiError(413, tooLarge);
-  if (!request.body) return new Uint8Array();
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      throw new ApiError(413, tooLarge);
-    }
-    chunks.push(value);
+  try {
+    return await readLimitedBytes(request, maxBytes, tooLarge);
+  } catch (err) {
+    if (err instanceof BodyTooLargeError) throw new ApiError(413, err.message);
+    throw err;
   }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.byteLength;
-  }
-  return out;
 }
 
 export function isMultipart(request: Request): boolean {

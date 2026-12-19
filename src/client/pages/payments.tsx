@@ -1,8 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useOpenNewParam } from "../lib/new-document-search";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpDown,
+  BarChart3,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -17,6 +19,7 @@ import {
   Link2,
   Plus,
   Printer,
+  Settings,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -24,40 +27,79 @@ import {
   X,
 } from "lucide-react";
 import {
+  apiGet,
   clientNameMap,
   useCreateResource,
   useDeleteResource,
   useResourceList,
   useUpdateResource,
 } from "../lib/api";
-import type { ClientRow, GenericRow, InvoiceRow, PaymentRow, Raw } from "../lib/api";
+import type {
+  ClientRow,
+  DetailResponse,
+  GenericRow,
+  InvoiceRow,
+  PaymentRow,
+  Raw,
+} from "../lib/api";
 import {
   AmountStatusCell,
   DocumentStatusBanner,
   FolderSubTabs,
   ListTable as DataTable,
+  NarrowRowSummary,
   OnboardingBanner,
   PaperDocumentSheet,
   StackedCell,
 } from "../components/kit";
-import type { ListColumn, FilterField, PaperDocumentData } from "../components/kit";
+import type {
+  ListColumn,
+  FilterField,
+  ListServerQuery,
+  PaperDocumentData,
+} from "../components/kit";
+import type { PaymentListRow } from "../../shared/payment-list";
+import { paymentGatewayInfo, paymentNote } from "../../shared/payment-list";
 import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
-import { DatePicker } from "../components/inputs";
+import { DatePicker, FileButton } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
-import { DecimalField, Field, Modal, TextField } from "../components/form-bits";
+import { useClientsByIds, usePickedClient } from "../lib/client-picker";
+import { ClientPicker, OwedInvoicePicker } from "../components/client-picker";
+import { overpaymentThousandths } from "../lib/payment-overpay";
+import {
+  DecimalField,
+  DialogBox,
+  Field,
+  Modal,
+  ModalBackdrop,
+  TextField,
+} from "../components/form-bits";
 import {
   isOnlinePayment,
+  hasRefundableLeft,
   isStripePayment,
   RefundPaymentModal,
   useCanRefundPayments,
 } from "../components/refund-payment-modal";
 import { useToast } from "../components/toast";
-import { useCanRequest } from "../lib/can";
+import { stripeConvertedFeeNote } from "../../shared/gateway-amounts";
+import { useCanRead, useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, formatDateShort, money } from "../lib/format";
 import { useToday } from "../lib/business";
-import { fromMinor, toMinor } from "../../shared/business";
-import { moneyAmountProblem, QTY_DECIMALS, UNIT_COST_DECIMALS } from "../../shared/money";
+import { thousandthsToAmount } from "../../shared/client-balances";
+import {
+  fromThousandths,
+  settleAmountProblem,
+  settleDecimals,
+  applyCreditAmountProblem,
+  applyCreditDefaultThousandths,
+  moneyDecimals,
+  QTY_DECIMALS,
+  storedMoney,
+  toThousandths,
+  UNIT_COST_DECIMALS,
+} from "../../shared/money";
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
 import { fetchShareLink } from "./documents/share-link";
 import {
@@ -71,37 +113,17 @@ import {
 import { isOverpaymentCreditType } from "../../shared/credits";
 import type { CreditLineDraft } from "./documents/credit-note-lines";
 import { compoundTaxLookup } from "../../shared/document-math";
-import {
-  normalizeOnlineStatus,
-  ONLINE_STATUSES,
-  refundedAmountOf,
-} from "../lib/online-payment-status";
-import type { OnlineStatus } from "../lib/online-payment-status";
+import { ONLINE_STATUSES, parseMaybeJson } from "../../shared/online-payment-list";
+import type { OnlineTx, OnlineTxSummary } from "../../shared/online-payment-list";
 import { DecimalInput } from "../components/decimal-input";
-
-const PAYMENT_METHOD_OPTIONS = [
-  "Check",
-  "Bank Transfer",
-  "Credit Card",
-  "VISA",
-  "MASTERCARD",
-  "AMEX",
-  "PayPal",
-  "Cash",
-  "ACH",
-  "Credit",
-];
-
-const OTHER_INCOME_CATEGORIES = [
-  "Advertising",
-  "Affiliate Income",
-  "Consulting / Workshop",
-  "Sponsorship",
-  "Interest Income",
-  "Refund / Rebate",
-  "Royalties",
-  "General Income",
-];
+import {
+  ImportOtherIncomeCsvModal,
+  OtherIncomeForm,
+  otherIncomeCsvRow,
+  otherIncomeTableVisibility,
+  otherIncomeVisibility,
+} from "./other-income-form";
+import { paymentMethodFilterOptions, paymentMethodOptions } from "./forms";
 
 type PaymentRowExtended = PaymentRow & {
   gateway?: string | null;
@@ -114,44 +136,8 @@ type PaymentRowExtended = PaymentRow & {
   visibilityState?: number | null;
 };
 
-type OnlineOrderRow = {
-  id?: number;
-  sourceId: string;
-  paymentSourceId?: string | null;
-  invoiceSourceId?: string | null;
-  clientSourceId?: string | null;
-  gateway?: string | null;
-  chargeId?: string | null;
-  transactionDate?: string | null;
-  status?: string | null;
-  amount?: string | null;
-  feeAmount?: string | null;
-  netAmount?: string | null;
-  currencyCode?: string | null;
-  cardType?: string | null;
-  rawJson?: Raw;
-};
-
-function parseMaybeJson(val: unknown): Raw | null {
-  if (!val) return null;
-  if (typeof val === "object") return val as Raw;
-  if (typeof val === "string") {
-    try {
-      const parsed = JSON.parse(val);
-      return typeof parsed === "object" && parsed !== null ? (parsed as Raw) : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
 function getPaymentNote(p: PaymentRowExtended): string {
-  if (p.note && String(p.note).trim()) return String(p.note).trim();
-  const raw = parseMaybeJson(p.rawJson);
-  if (raw?.note && String(raw.note).trim()) return String(raw.note).trim();
-  if (raw?.notes && String(raw.notes).trim()) return String(raw.notes).trim();
-  return "";
+  return paymentNote(p);
 }
 
 function getPaymentGatewayInfo(p: PaymentRowExtended): {
@@ -159,26 +145,173 @@ function getPaymentGatewayInfo(p: PaymentRowExtended): {
   gatewayName: string | null;
   chargeId: string | null;
 } {
-  const raw = parseMaybeJson(p.rawJson);
-  const order = parseMaybeJson(p.orderJson) ?? parseMaybeJson(raw?.order);
-  const gateway =
-    p.gateway ||
-    (raw?.gateway ? String(raw.gateway) : null) ||
-    (order || p.orderId ? "Online" : null);
-  const chargeId =
-    (order?.order_number ? String(order.order_number) : null) ||
-    (p.transactionId ? String(p.transactionId) : null) ||
-    (p.orderId ? `Order #${p.orderId}` : null);
-  return {
-    isOnline: Boolean(gateway || order || p.orderId),
-    gatewayName: gateway,
-    chargeId,
-  };
+  return paymentGatewayInfo(p);
+}
+
+/**
+ * Online or entered by hand, for the bar at the start of each payment row. FreshBooks colours
+ * online payments blue and manual ones green; credit applied to an invoice counts as manual.
+ */
+export function paymentOrigin(p: PaymentRowExtended): {
+  kind: "online" | "manual";
+  color: string;
+  label: string;
+} {
+  const online = !p.fromCredit && !p.creditNoteSourceId && getPaymentGatewayInfo(p).isOnline;
+  return online
+    ? { kind: "online", color: "var(--blue)", label: "Online payment" }
+    : { kind: "manual", color: "var(--green)", label: "Manual payment" };
 }
 
 // ============================================================================
 // 1. PAYMENTS PAGE (`/payments`)
 // ============================================================================
+
+/** A page of payments from GET /api/payments/list, each with its client's name and invoice number. */
+type PaymentsPageData = {
+  rows: Array<PaymentRowExtended & { clientName?: string; invoiceNumber?: string | null }>;
+  total: number;
+  currencies: string[];
+  methods?: string[];
+};
+
+const PAYMENT_SORT_KEYS = new Set(["client_invoice", "date", "type_gateway", "amount"]);
+
+function paymentsListUrl(
+  table: ListServerQuery | null,
+  checkout: boolean,
+  opts: { all?: boolean; ignorePaging?: boolean } = {},
+): string {
+  const qs = new URLSearchParams();
+  qs.set("view", table?.view ?? "active");
+  if (table?.search) qs.set("q", table.search);
+  for (const [k, v] of Object.entries(table?.filters ?? {})) if (v) qs.set(k, v);
+  if (checkout) qs.set("checkout", "1");
+  if (table?.sortKey && PAYMENT_SORT_KEYS.has(table.sortKey)) {
+    qs.set("sort", table.sortKey);
+    qs.set("dir", table.sortDir === 1 ? "asc" : "desc");
+  }
+  if (opts.all) qs.set("all", "1");
+  else if (table) {
+    qs.set("offset", String((table.page - 1) * table.pageSize));
+    qs.set("limit", String(table.pageSize));
+  }
+  return `/api/payments/list?${qs.toString()}`;
+}
+
+function usePaymentsPage(table: ListServerQuery | null, checkout: boolean) {
+  return useQuery({
+    // Under ["resources", "payments"], so every payment change refreshes it.
+    queryKey: ["resources", "payments", "page", checkout, table],
+    enabled: table !== null,
+    queryFn: () =>
+      apiGet<{ data: PaymentsPageData }>(paymentsListUrl(table, checkout)).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/**
+ * Every payment matching a table's search and filters (every active one without a table), as the
+ * few fields the server lists (Select all, the CSV export).
+ */
+async function allPayments(
+  table: ListServerQuery | null = null,
+  checkout = false,
+): Promise<Array<PaymentListRow & PaymentRowExtended>> {
+  const res = await apiGet<{ data: { rows: Array<PaymentListRow & PaymentRowExtended> } }>(
+    paymentsListUrl(table, checkout, { all: true }),
+  );
+  return res.data.rows;
+}
+
+type IncomeTabPage = { rows: GenericRow[]; total: number };
+type CreditNotesPageData = IncomeTabPage & { activeCount: number };
+type OtherIncomePageData = IncomeTabPage & {
+  past: Array<{ sourceName: string; categoryName: string | null; date: string | null }>;
+  categories: string[];
+};
+
+const CREDIT_SORT_KEYS = new Set(["client_num", "date_type", "amount"]);
+const OTHER_SORT_KEYS = new Set(["source", "date", "amount"]);
+
+/** GET /api/credit-notes/list or /api/other-income/list for a table's view, search, sort and page. */
+function incomeTabUrl(
+  path: "/api/credit-notes/list" | "/api/other-income/list",
+  table: ListServerQuery | null,
+  opts: { all?: boolean; view?: string } = {},
+): string {
+  const qs = new URLSearchParams();
+  const sorts = path === "/api/credit-notes/list" ? CREDIT_SORT_KEYS : OTHER_SORT_KEYS;
+  qs.set("view", opts.view ?? table?.view ?? "active");
+  if (table?.search) qs.set("q", table.search);
+  if (table?.sortKey && sorts.has(table.sortKey)) {
+    qs.set("sort", table.sortKey);
+    qs.set("dir", table.sortDir === 1 ? "asc" : "desc");
+  }
+  if (opts.all) qs.set("all", "1");
+  else if (table) {
+    qs.set("offset", String((table.page - 1) * table.pageSize));
+    qs.set("limit", String(table.pageSize));
+  }
+  return `${path}?${qs.toString()}`;
+}
+
+/** The Credit Notes tab: one page, filtered and sorted on the server (#492). */
+function useCreditNotesPage(table: ListServerQuery | null) {
+  return useQuery({
+    // Under ["resources", "creditNotes"], so every credit note change refreshes it.
+    queryKey: ["resources", "creditNotes", "page", table],
+    queryFn: () =>
+      apiGet<{ data: CreditNotesPageData }>(incomeTabUrl("/api/credit-notes/list", table)).then(
+        (r) => r.data,
+      ),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** The Other Income tab: one page, filtered and sorted on the server (#492). */
+function useOtherIncomePage(table: ListServerQuery | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ["resources", "otherIncomes", "page", table],
+    enabled,
+    queryFn: () =>
+      apiGet<{ data: OtherIncomePageData }>(incomeTabUrl("/api/other-income/list", table)).then(
+        (r) => r.data,
+      ),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** The credit notes with these ids (the credits payments on screen were applied from). */
+function useCreditNotesByIds(ids: Array<string | null | undefined>) {
+  const wanted = Array.from(new Set(ids.filter((id): id is string => Boolean(id)))).sort();
+  return useQuery({
+    queryKey: ["resources", "creditNotes", "ids", wanted],
+    enabled: wanted.length > 0,
+    queryFn: () =>
+      apiGet<{ data: { rows: GenericRow[] } }>(
+        `/api/credit-notes/list?ids=${encodeURIComponent(wanted.join(","))}`,
+      ).then((r) => r.data.rows),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/**
+ * The active invoices with these numbers (an imported file's), read 200 numbers at a time: never
+ * every invoice (#505).
+ */
+async function fetchInvoicesByNumbers(numbers: string[]): Promise<InvoiceRow[]> {
+  const wanted = Array.from(new Set(numbers.map((n) => n.trim()).filter(Boolean)));
+  const out: InvoiceRow[] = [];
+  for (let i = 0; i < wanted.length; i += 200) {
+    const part = wanted.slice(i, i + 200);
+    const res = await apiGet<{ data: { rows: InvoiceRow[] } }>(
+      `/api/invoices/list?numbers=${encodeURIComponent(JSON.stringify(part))}`,
+    );
+    out.push(...res.data.rows);
+  }
+  return out;
+}
 
 type PaymentsSubTab = "invoice" | "checkout" | "other" | "credit_notes";
 
@@ -188,11 +321,20 @@ export function PaymentsPage() {
   const today = useToday();
   const baseCurrency = useBaseCurrency();
 
-  const paymentsQuery = useResourceList<PaymentRowExtended>("payments");
-  const invoicesQuery = useResourceList<InvoiceRow>("invoices");
-  const clientsQuery = useResourceList<ClientRow>("clients");
-  const otherIncomesQuery = useResourceList<GenericRow>("otherIncomes");
-  const creditNotesQuery = useResourceList<GenericRow>("creditNotes");
+  // The Invoice Payments and Checkout Link Payments lists are filtered, sorted and paged on the
+  // server (src/server/ops/domain-list-pages.ts): never every payment of large books. Each row
+  // comes with its client's name and its invoice's number.
+  const [paymentsTable, setPaymentsTable] = useState<ListServerQuery | null>(null);
+  const [checkoutTable, setCheckoutTable] = useState<ListServerQuery | null>(null);
+  const paymentsQuery = usePaymentsPage(paymentsTable, false);
+  const checkoutPaymentsQuery = usePaymentsPage(checkoutTable, true);
+  // Invoices still owed on (to record a payment against, or apply a credit to), as a few fields.
+  // The invoice picked in the payment form (owed invoices are searched on the server, #492).
+  const [payInvoice, setPayInvoice] = useState<InvoiceRow | null>(null);
+  // The Credit Notes and Other Income tabs, a page at a time from the server (#492).
+  const [creditTable, setCreditTable] = useState<ListServerQuery | null>(null);
+  const [otherTable, setOtherTable] = useState<ListServerQuery | null>(null);
+  const creditNotesQuery = useCreditNotesPage(creditTable);
   const checkoutLinksQuery = useResourceList<GenericRow>("checkoutLinks");
 
   const createPayment = useCreateResource("payments");
@@ -205,24 +347,39 @@ export function PaymentsPage() {
   const canDeleteOtherIncome = can("DELETE", "/api/resources/otherIncomes/x");
   const canDeleteCredits = can("DELETE", "/api/resources/creditNotes/x");
   const canEditCredits = can("PUT", "/api/resources/creditNotes/x");
+  // More Actions → reports and payment settings, for roles that may open them.
+  const canSeeReports = can("GET", "/api/reports/payments-collected");
+  const canSeeSettings = can("PUT", "/api/settings/payments");
   const [refunding, setRefunding] = useState<PaymentRowExtended | null>(null);
 
-  const createOtherIncome = useCreateResource("otherIncomes");
-  const updateOtherIncome = useUpdateResource("otherIncomes");
   const deleteOtherIncome = useDeleteResource("otherIncomes");
+  const updateOtherIncome = useUpdateResource("otherIncomes");
+  const [showOtherImport, setShowOtherImport] = useState(false);
 
   const createCreditNote = useCreateResource("creditNotes");
   const qc = useQueryClient();
   const deleteCreditNote = useDeleteResource("creditNotes");
   const updateCreditNote = useUpdateResource("creditNotes");
 
-  const [tab, setTab] = useState<PaymentsSubTab>("invoice");
+  // ?new=other-income / ?new=credit-note (the dashboard's Create New… menu) opens that form.
+  const newOtherIncome = useOpenNewParam("other-income");
+  const newCreditNote = useOpenNewParam("credit-note");
+  const [tab, setTab] = useState<PaymentsSubTab>(
+    newOtherIncome ? "other" : newCreditNote ? "credit_notes" : "invoice",
+  );
 
   // Inline new-payment / edit-payment entry bar state
   const [inlinePaymentOpen, setInlinePaymentOpen] = useState(false);
   const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
   // The gateway of the online (Stripe, PayPal) payment being edited: only its notes can change.
   const [editingGateway, setEditingGateway] = useState<string | null>(null);
+  // The payment as the edit form loaded it: its version (sent back as `expectedVersion`, so a
+  // stale save is refused instead of undoing someone else's edit) and the fields shown, so only
+  // what was changed is sent (#360).
+  const [editingLoaded, setEditingLoaded] = useState<{
+    version: string | undefined;
+    fields: Record<string, string | null>;
+  } | null>(null);
   const [payClientSourceId, setPayClientSourceId] = useState("");
   const [payInvoiceSourceId, setPayInvoiceSourceId] = useState("");
   const [payDate, setPayDate] = useState(() => today);
@@ -233,20 +390,14 @@ export function PaymentsPage() {
   const [payAmount, setPayAmount] = useState("");
   const [payCurrency, setPayCurrency] = useState(() => defaultCurrency());
 
-  // Inline Other Income entry state
-  const [inlineOtherOpen, setInlineOtherOpen] = useState(false);
-  const [editingOtherId, setEditingOtherId] = useState<string | null>(null);
-  const [otherSource, setOtherSource] = useState("");
-  const [otherCategory, setOtherCategory] = useState("Advertising");
-  const [otherDate, setOtherDate] = useState(() => today);
-  const [otherMethod, setOtherMethod] = useState("Bank Transfer");
-  const [otherAmount, setOtherAmount] = useState("");
-  const [otherCurrency, setOtherCurrency] = useState(() => defaultCurrency());
-  const [otherNote, setOtherNote] = useState("");
+  // Inline Other Income form: null closed, "new", or the entry being edited.
+  const [otherForm, setOtherForm] = useState<GenericRow | "new" | null>(
+    newOtherIncome ? "new" : null,
+  );
 
   // Credit Note modals state
   const [viewingCreditNote, setViewingCreditNote] = useState<GenericRow | null>(null);
-  const [showNewCreditNote, setShowNewCreditNote] = useState(false);
+  const [showNewCreditNote, setShowNewCreditNote] = useState(newCreditNote);
   // A credit note being edited (date, lines, description), as in FreshBooks (QA round 3).
   const [editingCreditNote, setEditingCreditNote] = useState<GenericRow | null>(null);
   const [applyingCreditNote, setApplyingCreditNote] = useState<GenericRow | null>(null);
@@ -254,38 +405,75 @@ export function PaymentsPage() {
   // Import CSV modal state
   const [showImportModal, setShowImportModal] = useState(false);
 
-  const clientNames = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
-  const clientById = useMemo(() => {
-    const m = new Map<string, ClientRow>();
-    for (const c of clientsQuery.data ?? []) m.set(c.sourceId, c);
-    return m;
-  }, [clientsQuery.data]);
+  const otherIncomesQuery = useOtherIncomePage(otherTable, tab === "other" || otherForm !== null);
+  // The clients of the rows on screen only (#492): payments, credits, other income, owed invoices.
+  const screenClients = useClientsByIds([
+    ...(paymentsQuery.data?.rows ?? []).map((p) => p.clientSourceId),
+    ...(checkoutPaymentsQuery.data?.rows ?? []).map((p) => p.clientSourceId),
+    ...(creditNotesQuery.data?.rows ?? []).map((c) => c.clientSourceId),
+    ...(otherIncomesQuery.data?.rows ?? []).map((r) => r.clientSourceId),
+    viewingCreditNote?.clientSourceId,
+    applyingCreditNote?.clientSourceId,
+  ]);
+  const clientNames = useMemo(() => clientNameMap(screenClients.data), [screenClients.data]);
+  const clientById = useMemo(
+    () => new Map((screenClients.data ?? []).map((c) => [c.sourceId, c as ClientRow])),
+    [screenClients.data],
+  );
 
-  const invoiceById = useMemo(() => {
-    const m = new Map<string, InvoiceRow>();
-    for (const inv of invoicesQuery.data ?? []) m.set(inv.sourceId, inv);
-    return m;
-  }, [invoicesQuery.data]);
+  const invoiceById = useMemo(
+    () => new Map(payInvoice ? [[payInvoice.sourceId, payInvoice]] : []),
+    [payInvoice],
+  );
 
   const invoiceNumbers = useMemo(() => {
     const m = new Map<string, string>();
-    for (const i of invoicesQuery.data ?? []) {
-      m.set(i.sourceId, i.invoiceNumber ?? i.sourceId);
-    }
+    for (const p of [
+      ...(paymentsQuery.data?.rows ?? []),
+      ...(checkoutPaymentsQuery.data?.rows ?? []),
+    ])
+      if (p.invoiceSourceId && p.invoiceNumber) m.set(p.invoiceSourceId, p.invoiceNumber);
     return m;
-  }, [invoicesQuery.data]);
+  }, [paymentsQuery.data, checkoutPaymentsQuery.data]);
 
-  const paymentRows = paymentsQuery.data ?? [];
-  const otherIncomeRows = otherIncomesQuery.data ?? [];
-  const creditNoteRows = creditNotesQuery.data ?? [];
+  const paymentRows = paymentsQuery.data?.rows ?? [];
+  const isDeletedPayment = (p: PaymentRowExtended) => Number(p.visibilityState ?? 0) === 1;
+  // A deleted payment comes back with its invoice and credit, or the server says why it can't.
+  /** Restore deleted credit notes (#342): the deleted view lists them, so it offers Restore. */
+  const restoreCreditNotes = async (rows: GenericRow[]) => {
+    const results = await Promise.allSettled(
+      rows.map((r) =>
+        updateCreditNote.mutateAsync({ sourceId: r.sourceId, body: { visibilityState: 0 } }),
+      ),
+    );
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (rejected.length)
+      toast(
+        `Restored ${rows.length - rejected.length} credit note(s); ${rejected.length} failed: ${(rejected[0].reason as Error)?.message ?? ""}`,
+        "error",
+      );
+    else toast(`Restored ${rows.length} credit note(s)`, "success");
+  };
+  const restorePayment = async (p: PaymentRowExtended) => {
+    try {
+      await updatePayment.mutateAsync({ sourceId: p.sourceId, body: { visibilityState: 0 } });
+      toast("Payment restored", "success");
+    } catch (err) {
+      toast(`Could not restore the payment: ${(err as Error).message}`, "error");
+    }
+  };
+  const otherIncomeRows = otherIncomesQuery.data?.rows ?? [];
+  const creditNoteRows = creditNotesQuery.data?.rows ?? [];
   const checkoutLinkRows = checkoutLinksQuery.data ?? [];
 
   // Open inline add payment
   const openInlineAddPayment = () => {
     setEditingPaymentId(null);
+    setEditingLoaded(null);
     setEditingGateway(null);
     // Nothing pre-selected: the user picks the invoice the payment is for.
     setPayInvoiceSourceId("");
+    setPayInvoice(null);
     setPayClientSourceId("");
     setPayDate(today);
     setPayMethod("Check");
@@ -296,28 +484,75 @@ export function PaymentsPage() {
     setInlinePaymentOpen(true);
   };
 
-  // Open inline edit payment
-  const openInlineEditPayment = (p: PaymentRowExtended) => {
+  // Open inline edit payment, from the payment as the server has it now (with its version).
+  const openInlineEditPayment = async (row: PaymentRowExtended) => {
+    let p: PaymentRowExtended = row;
+    let version: string | undefined;
+    try {
+      const detail = await apiGet<DetailResponse<PaymentRowExtended>>(
+        `/api/resources/payments/${encodeURIComponent(row.sourceId)}`,
+      );
+      p = { ...row, ...detail.data };
+      version = detail.version;
+      // The payment's invoice, read on its own: it may be paid or archived (#217, #360).
+      const invoiceId = p.invoiceSourceId;
+      setPayInvoice(
+        invoiceId
+          ? (
+              await apiGet<DetailResponse<InvoiceRow>>(
+                `/api/resources/invoices/${encodeURIComponent(invoiceId)}`,
+              )
+            ).data
+          : null,
+      );
+    } catch (err) {
+      toast(`Could not open payment: ${(err as Error).message}`, "error");
+      return;
+    }
+    const fields = {
+      invoiceSourceId: p.invoiceSourceId ?? "",
+      clientSourceId: p.clientSourceId ?? "",
+      date: p.date ?? today,
+      type: p.type ?? "Check",
+      note: getPaymentNote(p),
+      amount: String(p.amount ?? ""),
+      currencyCode: p.currencyCode || baseCurrency,
+    };
     setEditingPaymentId(p.sourceId);
     setEditingGateway(p.fromCredit ? null : p.gateway?.trim() || null);
-    setPayInvoiceSourceId(p.invoiceSourceId ?? "");
-    setPayClientSourceId(p.clientSourceId ?? "");
-    setPayDate(p.date ?? today);
-    setPayMethod(p.type ?? "Check");
-    setPayNotes(getPaymentNote(p));
-    setPayAmount(String(p.amount ?? ""));
-    setPayCurrency(p.currencyCode || baseCurrency);
+    setEditingLoaded({ version, fields });
+    setPayInvoiceSourceId(fields.invoiceSourceId);
+    setPayClientSourceId(fields.clientSourceId);
+    setPayDate(fields.date);
+    setPayMethod(fields.type);
+    setPayNotes(fields.note);
+    setPayAmount(fields.amount);
+    setPayCurrency(fields.currencyCode);
     setInlinePaymentOpen(true);
   };
 
-  const handleSelectInvoiceForPayment = (invSourceId: string) => {
+  /** Only the fields the edit changed, so a save never writes back values it didn't touch. */
+  const changedFields = (body: Record<string, string | null>) => {
+    const loaded = editingLoaded?.fields ?? {};
+    const same = (key: string, value: string | null) => {
+      const before = loaded[key] ?? null;
+      if (key === "amount")
+        return before !== null && value !== null && toThousandths(before) === toThousandths(value);
+      if (key === "currencyCode")
+        return (before ?? "").toUpperCase() === (value ?? "").toUpperCase();
+      return (before || null) === (value || null);
+    };
+    return Object.fromEntries(Object.entries(body).filter(([key, value]) => !same(key, value)));
+  };
+
+  const handleSelectInvoiceForPayment = (invSourceId: string, inv?: InvoiceRow) => {
     setPayInvoiceSourceId(invSourceId);
-    const inv = invoiceById.get(invSourceId);
+    setPayInvoice(inv ?? null);
     if (inv) {
       if (inv.clientSourceId) setPayClientSourceId(inv.clientSourceId);
       if (inv.currencyCode) setPayCurrency(inv.currencyCode);
-      const dueCents = toMinor(inv.outstanding ?? 0);
-      if (!editingPaymentId) setPayAmount(dueCents > 0 ? fromMinor(dueCents).toFixed(2) : "");
+      const dueCents = toThousandths(inv.outstanding ?? 0);
+      if (!editingPaymentId) setPayAmount(dueCents > 0 ? fromThousandths(dueCents) : "");
     }
   };
 
@@ -325,7 +560,11 @@ export function PaymentsPage() {
     if (editingPaymentId && editingGateway) {
       // An online payment is what the gateway took: only its notes change (refund to give money back).
       try {
-        await updatePayment.mutateAsync({ sourceId: editingPaymentId, body: { note: payNotes } });
+        await updatePayment.mutateAsync({
+          sourceId: editingPaymentId,
+          body: { note: payNotes },
+          expectedVersion: editingLoaded?.version,
+        });
         toast("Payment notes updated", "success");
       } catch (err) {
         toast(`Could not save payment: ${(err as Error).message}`, "error");
@@ -340,14 +579,18 @@ export function PaymentsPage() {
       toast("Please enter a payment amount greater than zero", "error");
       return;
     }
-    const problem = moneyAmountProblem(parsed);
+    // A pre-#459 fraction in JPY or UGX can be paid when it is exactly what's owed (#508).
+    const problem = settleAmountProblem(parsed, payCurrency, [
+      payInvoiceSourceId ? invoiceById.get(payInvoiceSourceId)?.outstanding : null,
+      editingLoaded?.fields.amount ?? null,
+    ]);
     if (problem) {
       toast(problem, "error");
       return;
     }
     // Integer cents for comparisons and the stored amount: no float drift.
-    const amtCents = toMinor(parsed);
-    const amount = fromMinor(amtCents).toFixed(2);
+    const amtCents = toThousandths(parsed);
+    const amount = fromThousandths(amtCents);
     const inv = payInvoiceSourceId ? invoiceById.get(payInvoiceSourceId) : undefined;
     if (!inv) {
       toast("Choose the invoice this payment is for", "error");
@@ -359,28 +602,42 @@ export function PaymentsPage() {
       toast(`This invoice is in ${invCurrency}; record the payment in ${invCurrency}`, "error");
       return;
     }
-    const outstandingCents = toMinor(inv.outstanding ?? 0);
-    if (!editingPaymentId && amtCents > outstandingCents) {
+    const { owedThousandths: outstandingCents, extraThousandths } = overpaymentThousandths({
+      amount,
+      invoiceSourceId: inv.sourceId,
+      invoiceOutstanding: inv.outstanding,
+      editing:
+        editingPaymentId && editingLoaded
+          ? {
+              invoiceSourceId: editingLoaded.fields.invoiceSourceId ?? null,
+              amount: editingLoaded.fields.amount ?? null,
+            }
+          : null,
+    });
+    if (extraThousandths > 0) {
       const ok = window.confirm(
-        `${money(amount, invCurrency)} is more than the ${money(fromMinor(outstandingCents), invCurrency)} still owed on this invoice. Record it anyway? The extra ${money(fromMinor(amtCents - outstandingCents), invCurrency)} becomes credit for the client.`,
+        `${money(amount, invCurrency)} is more than the ${money(thousandthsToAmount(outstandingCents), invCurrency)} still owed on this invoice. Record it anyway? The extra ${money(thousandthsToAmount(extraThousandths), invCurrency)} becomes credit for the client.`,
       );
       if (!ok) return;
     }
 
     try {
       if (editingPaymentId) {
-        await updatePayment.mutateAsync({
-          sourceId: editingPaymentId,
-          body: {
-            invoiceSourceId: inv.sourceId,
-            clientSourceId: effectiveClientId || null,
-            date: payDate,
-            type: payMethod,
-            note: payNotes,
-            amount,
-            currencyCode: invCurrency,
-          },
+        const changes = changedFields({
+          invoiceSourceId: inv.sourceId,
+          clientSourceId: effectiveClientId || null,
+          date: payDate,
+          type: payMethod,
+          note: payNotes,
+          amount,
+          currencyCode: invCurrency,
         });
+        if (Object.keys(changes).length > 0)
+          await updatePayment.mutateAsync({
+            sourceId: editingPaymentId,
+            body: changes,
+            expectedVersion: editingLoaded?.version,
+          });
         toast("Invoice payment updated", "success");
       } else {
         await createPayment.mutateAsync({
@@ -406,9 +663,14 @@ export function PaymentsPage() {
   // Invoice Payments table columns
   // "Overpayment #0000008" or "Credit Note #0000004": the kind and number of the credit a payment
   // was applied from.
+  const paymentCredits = useCreditNotesByIds(
+    [...(paymentsQuery.data?.rows ?? []), ...(checkoutPaymentsQuery.data?.rows ?? [])].map(
+      (p) => (p as { creditNoteSourceId?: string | null }).creditNoteSourceId,
+    ),
+  );
   const creditById = useMemo(
-    () => new Map(creditNoteRows.map((c) => [c.sourceId, c])),
-    [creditNoteRows],
+    () => new Map((paymentCredits.data ?? []).map((c) => [c.sourceId, c])),
+    [paymentCredits.data],
   );
   const creditSourceLabel = (creditSourceId: string | null | undefined) => {
     const credit = creditSourceId ? creditById.get(creditSourceId) : undefined;
@@ -426,38 +688,45 @@ export function PaymentsPage() {
         const invNum = p.invoiceSourceId
           ? (invoiceNumbers.get(p.invoiceSourceId) ?? p.invoiceSourceId)
           : null;
+        const origin = paymentOrigin(p);
         return (
           <StackedCell
-            accentBarColor="var(--ui-navy)"
+            accentBarColor={origin.color}
+            accentBarLabel={origin.label}
             primary={clientName}
             secondary={
-              invNum ? (
-                <button
-                  type="button"
-                  style={{
-                    border: 0,
-                    background: "transparent",
-                    padding: 0,
-                    color: "var(--accent)",
-                    cursor: "pointer",
-                    fontSize: 12.5,
-                    fontWeight: 500,
-                  }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (p.invoiceSourceId) {
-                      navigate({
-                        to: "/invoices/$invoiceId",
-                        params: (prev) => ({ ...prev, invoiceId: p.invoiceSourceId! }),
-                      });
-                    }
-                  }}
-                >
-                  {invNum}
-                </button>
-              ) : (
-                "—"
-              )
+              <>
+                {invNum ? (
+                  <button
+                    type="button"
+                    style={{
+                      border: 0,
+                      background: "transparent",
+                      padding: 0,
+                      color: "var(--accent)",
+                      cursor: "pointer",
+                      fontSize: 12.5,
+                      fontWeight: 500,
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (p.invoiceSourceId) {
+                        navigate({
+                          to: "/invoices/$invoiceId",
+                          params: (prev) => ({ ...prev, invoiceId: p.invoiceSourceId! }),
+                        });
+                      }
+                    }}
+                  >
+                    {invNum}
+                  </button>
+                ) : (
+                  "—"
+                )}
+                <NarrowRowSummary>
+                  <span>{money(p.amount, p.currencyCode || baseCurrency)}</span>
+                </NarrowRowSummary>
+              </>
             }
           />
         );
@@ -557,7 +826,10 @@ export function PaymentsPage() {
       key: "method",
       label: "Payment Method",
       type: "select",
-      options: PAYMENT_METHOD_OPTIONS,
+      options: paymentMethodFilterOptions(
+        paymentsQuery.data?.methods,
+        paymentsTable?.filters?.method,
+      ),
       match: (row: PaymentRowExtended, val: string) =>
         (row.type ?? "").toLowerCase() === val.toLowerCase(),
     },
@@ -565,7 +837,7 @@ export function PaymentsPage() {
       key: "currency",
       label: "Currency",
       type: "select",
-      options: currencyOptions(baseCurrency, ...paymentRows.map((p) => p.currencyCode)),
+      options: currencyOptions(baseCurrency, ...(paymentsQuery.data?.currencies ?? [])),
       match: (row: PaymentRowExtended, val: string) =>
         (row.currencyCode || baseCurrency).toUpperCase() === val.toUpperCase(),
     },
@@ -583,45 +855,7 @@ export function PaymentsPage() {
     },
   ];
 
-  // Other Income handlers & columns
-  const handleSaveOtherIncome = async () => {
-    const amt = parseAmount(otherAmount);
-    if (!otherSource.trim() || amt === null || amt <= 0) {
-      toast("Please enter an income source and an amount greater than zero", "error");
-      return;
-    }
-    const payload = {
-      title: otherSource.trim(),
-      sourceName: otherSource.trim(),
-      categoryName: otherCategory,
-      type: otherMethod,
-      paymentType: otherMethod,
-      issueDate: otherDate,
-      date: otherDate,
-      amount: fromMinor(toMinor(amt)).toFixed(2),
-      currencyCode: otherCurrency,
-      note: otherNote.trim(),
-      status: "received",
-    };
-    try {
-      if (editingOtherId) {
-        await updateOtherIncome.mutateAsync({ sourceId: editingOtherId, body: payload });
-        toast("Other income updated", "success");
-      } else {
-        await createOtherIncome.mutateAsync(payload);
-        toast("Other income recorded", "success");
-      }
-    } catch (err) {
-      toast(`Could not save income: ${(err as Error).message}`, "error");
-      return;
-    }
-    setInlineOtherOpen(false);
-    setEditingOtherId(null);
-    setOtherSource("");
-    setOtherAmount("");
-    setOtherNote("");
-  };
-
+  // Other Income columns
   const otherIncomeColumns: ListColumn<GenericRow>[] = [
     {
       key: "source",
@@ -631,8 +865,21 @@ export function PaymentsPage() {
       render: (r) => {
         const raw = parseMaybeJson(r.rawJson);
         const src = r.title || String(raw?.sourceName ?? raw?.source_name ?? "Other Income");
-        const cat = String(raw?.categoryName ?? raw?.category_name ?? "General Income");
-        return <StackedCell accentBarColor="var(--green)" primary={src} secondary={cat} />;
+        const cat = String(
+          (r as { categoryName?: string | null }).categoryName ??
+            raw?.categoryName ??
+            raw?.category_name ??
+            "General Income",
+        );
+        const clientId = (r as { clientSourceId?: string | null }).clientSourceId;
+        const client = clientId ? clientNames.get(clientId) : null;
+        return (
+          <StackedCell
+            accentBarColor="var(--green)"
+            primary={src}
+            secondary={client ? `${cat} · ${client}` : cat}
+          />
+        );
       },
     },
     {
@@ -748,7 +995,7 @@ export function PaymentsPage() {
             status={bal.label}
             subtext={
               bal.label === "Partially Applied"
-                ? `${money(fromMinor(bal.remainingCents), r.currencyCode || baseCurrency)} remaining`
+                ? `${money(thousandthsToAmount(bal.remainingCents), r.currencyCode || baseCurrency)} remaining`
                 : undefined
             }
           />
@@ -756,18 +1003,6 @@ export function PaymentsPage() {
       },
     },
   ];
-
-  // Checkout Link Payments filtered list
-  const checkoutLinkPaymentRows = useMemo(() => {
-    return paymentRows.filter((p) => {
-      const raw = parseMaybeJson(p.rawJson);
-      return Boolean(
-        raw?.checkoutLinkId ||
-        raw?.checkout_link_id ||
-        (p.note && p.note.toLowerCase().includes("checkout link")),
-      );
-    });
-  }, [paymentRows]);
 
   return (
     <>
@@ -782,32 +1017,37 @@ export function PaymentsPage() {
           <Dropdown label="More Actions">
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
+                // Every active payment, as the few fields the export writes.
+                const active = await allPayments();
                 exportCsv(
                   "invoice-payments",
-                  paymentRows.map((p) => ({
+                  active.map((p) => ({
                     date: p.date,
-                    client: clientNames.get(p.clientSourceId ?? "") ?? "",
-                    invoiceNumber:
-                      invoiceNumbers.get(p.invoiceSourceId ?? "") ?? p.invoiceSourceId ?? "",
+                    client: p.clientName,
+                    invoiceNumber: p.invoiceNumber ?? p.invoiceSourceId ?? "",
                     method: p.type ?? "",
-                    gateway: getPaymentGatewayInfo(p).gatewayName ?? "",
-                    notes: getPaymentNote(p),
+                    gateway: p.gatewayName,
+                    notes: p.note,
                     amount: p.amount,
                     currency: p.currencyCode ?? "",
                   })),
                 );
-                toast(`Exported ${paymentRows.length} invoice payments to CSV`, "success");
+                toast(`Exported ${active.length} invoice payments to CSV`, "success");
               }}
             >
               <Download size={15} /> Export Invoice Payments (CSV)
             </button>
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
+                // Every active credit note (not just the page on screen).
+                const every = await apiGet<{ data: { rows: GenericRow[] } }>(
+                  incomeTabUrl("/api/credit-notes/list", null, { all: true }),
+                ).then((r) => r.data.rows);
                 exportCsv(
                   "credit-notes",
-                  creditNoteRows.map((c) => {
+                  every.map((c) => {
                     const raw = parseMaybeJson(c.rawJson);
                     return {
                       creditNumber: c.sourceNumber ?? raw?.credit_number ?? c.sourceId,
@@ -828,6 +1068,85 @@ export function PaymentsPage() {
             <button type="button" onClick={() => setShowImportModal(true)}>
               <Upload size={15} /> Import Payments (CSV)
             </button>
+            <button
+              type="button"
+              onClick={async () => {
+                // Every active and archived entry (deleted ones aren't exported).
+                const [active, archived] = await Promise.all(
+                  ["active", "archived"].map((view) =>
+                    apiGet<{ data: { rows: GenericRow[] } }>(
+                      incomeTabUrl("/api/other-income/list", null, { all: true, view }),
+                    ).then((r) => r.data.rows),
+                  ),
+                );
+                const rows = [...active, ...archived];
+                const names = new Map(
+                  rows.map((r) => [String(r.clientSourceId ?? ""), String(r.clientName ?? "")]),
+                );
+                exportCsv(
+                  "other-income",
+                  rows.map((r) => otherIncomeCsvRow(r, names)),
+                );
+                toast(`Exported ${rows.length} other income entries to CSV`, "success");
+              }}
+            >
+              <Download size={15} /> Export Other Income (CSV)
+            </button>
+            <button type="button" onClick={() => setShowOtherImport(true)}>
+              <Upload size={15} /> Import Other Income (CSV)
+            </button>
+            {canSeeReports ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate({
+                      to: "/reports/$reportId",
+                      params: (prev) => ({ ...prev, reportId: "payments-collected" }),
+                    })
+                  }
+                >
+                  <BarChart3 size={15} /> Payments Collected Report
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate({
+                      to: "/reports/$reportId",
+                      params: (prev) => ({ ...prev, reportId: "online-payments" }),
+                    })
+                  }
+                >
+                  <BarChart3 size={15} /> Online Payments Report
+                </button>
+              </>
+            ) : null}
+            {canSeeSettings ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate({
+                      to: "/settings/$section",
+                      params: (prev) => ({ ...prev, section: "payments" }),
+                    })
+                  }
+                >
+                  <Settings size={15} /> Online Payment Settings
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate({
+                      to: "/settings/$section",
+                      params: (prev) => ({ ...prev, section: "recurring-templates" }),
+                    })
+                  }
+                >
+                  <Settings size={15} /> Auto-apply Credit Setting
+                </button>
+              </>
+            ) : null}
           </Dropdown>
         }
       />
@@ -867,7 +1186,11 @@ export function PaymentsPage() {
           { value: "invoice", label: "Invoice Payments" },
           { value: "checkout", label: "Checkout Link Payments" },
           { value: "other", label: "Other Income" },
-          { value: "credit_notes", label: "Credit Notes", count: creditNoteRows.length },
+          {
+            value: "credit_notes",
+            label: "Credit Notes",
+            count: creditNotesQuery.data?.activeCount ?? 0,
+          },
         ]}
       />
 
@@ -882,14 +1205,10 @@ export function PaymentsPage() {
           quickAddTitle="Add a new payment"
           searchPlaceholder="Search"
           filterFields={paymentFilterFields}
-          filterPredicate={(p, q) => {
-            const client = clientNames.get(p.clientSourceId ?? "") ?? "";
-            const inv = invoiceNumbers.get(p.invoiceSourceId ?? "") ?? p.invoiceSourceId ?? "";
-            const note = getPaymentNote(p);
-            const gw = getPaymentGatewayInfo(p).gatewayName ?? "";
-            return [client, inv, p.type ?? "", note, gw, p.amount ?? "", p.currencyCode ?? ""].some(
-              (v) => v.toLowerCase().includes(q),
-            );
+          server={{
+            total: paymentsQuery.data?.total ?? 0,
+            onQueryChange: setPaymentsTable,
+            selectAll: () => allPayments(paymentsTable, false),
           }}
           noticeBanner={
             inlinePaymentOpen ? (
@@ -944,59 +1263,35 @@ export function PaymentsPage() {
                   }}
                 >
                   <div className="field">
-                    <label>Client / Invoice</label>
-                    <select
-                      className="select"
+                    <label htmlFor="pay-invoice">Client / Invoice</label>
+                    <OwedInvoicePicker
+                      id="pay-invoice"
                       value={payInvoiceSourceId}
+                      selected={payInvoice ?? undefined}
                       disabled={Boolean(editingGateway)}
-                      onChange={(e) => handleSelectInvoiceForPayment(e.target.value)}
-                    >
-                      <option value="">
-                        {(invoicesQuery.data ?? []).length === 0
-                          ? "No invoices yet: create one first"
-                          : "Select Invoice…"}
-                      </option>
-                      {/* Open invoices first (by client), then paid ones (needed when editing older payments). */}
-                      {[...(invoicesQuery.data ?? [])]
-                        .filter(
-                          (inv) =>
-                            Number(inv.visibilityState ?? 0) === 0 ||
-                            inv.sourceId === payInvoiceSourceId,
-                        )
-                        .sort((a, b) => {
-                          const ao = toMinor(a.outstanding ?? 0) > 0 ? 0 : 1;
-                          const bo = toMinor(b.outstanding ?? 0) > 0 ? 0 : 1;
-                          if (ao !== bo) return ao - bo;
-                          const an = clientNames.get(a.clientSourceId ?? "") ?? "";
-                          const bn = clientNames.get(b.clientSourceId ?? "") ?? "";
-                          return (
-                            an.localeCompare(bn) ||
-                            String(b.createDate ?? "").localeCompare(String(a.createDate ?? ""))
-                          );
-                        })
-                        .map((inv) => {
-                          const cName = clientNames.get(inv.clientSourceId ?? "") ?? "Client";
-                          const dueCents = toMinor(inv.outstanding ?? 0);
-                          return (
-                            <option key={inv.sourceId} value={inv.sourceId}>
-                              {cName}: #{inv.invoiceNumber ?? inv.sourceId} (
-                              {dueCents > 0
-                                ? `${money(fromMinor(dueCents), inv.currencyCode || undefined)} due`
-                                : `${money(inv.amount, inv.currencyCode || undefined)}, paid`}
-                              )
-                            </option>
-                          );
-                        })}
-                    </select>
+                      placeholder="Select Invoice…"
+                      label={(inv) => {
+                        const dueCents = toThousandths(inv.outstanding ?? 0);
+                        const name =
+                          (inv as { clientName?: string }).clientName ||
+                          clientNames.get(inv.clientSourceId ?? "") ||
+                          "Client";
+                        return `${name}: #${inv.invoiceNumber ?? inv.sourceId} (${
+                          dueCents > 0
+                            ? `${money(thousandthsToAmount(dueCents), inv.currencyCode || undefined)} due`
+                            : `${money(inv.amount, inv.currencyCode || undefined)}, paid`
+                        })`;
+                      }}
+                      onChange={(id, inv) => handleSelectInvoiceForPayment(id, inv)}
+                    />
                   </div>
                   <div className="field">
                     <label>Payment Date</label>
-                    <input
-                      type="date"
-                      className="input"
+                    <DatePicker
+                      aria-label="Payment Date"
                       value={payDate}
                       disabled={Boolean(editingGateway)}
-                      onChange={(e) => setPayDate(e.target.value)}
+                      onChange={(v) => setPayDate(v)}
                     />
                   </div>
                   <div className="field">
@@ -1007,13 +1302,9 @@ export function PaymentsPage() {
                       disabled={Boolean(editingGateway)}
                       onChange={(e) => setPayMethod(e.target.value)}
                     >
-                      {/* A stored method that isn't in the list (Credit Card, an imported one) shows as itself. */}
-                      {(PAYMENT_METHOD_OPTIONS.includes(payMethod)
-                        ? PAYMENT_METHOD_OPTIONS
-                        : [payMethod, ...PAYMENT_METHOD_OPTIONS]
-                      ).map((m) => (
-                        <option key={m} value={m}>
-                          {m}
+                      {paymentMethodOptions(editingLoaded?.fields.type ?? payMethod).map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
                         </option>
                       ))}
                     </select>
@@ -1032,10 +1323,17 @@ export function PaymentsPage() {
                     <label>Amount ({payCurrency})</label>
                     <div style={{ display: "flex", gap: 4 }}>
                       <DecimalInput
+                        currency={payCurrency}
                         className="input"
                         aria-label={`Amount (${payCurrency})`}
                         style={{ textAlign: "right", flex: 1 }}
-                        placeholder="0.00"
+                        maxDecimals={settleDecimals(payCurrency, [
+                          payInvoiceSourceId
+                            ? invoiceById.get(payInvoiceSourceId)?.outstanding
+                            : null,
+                          editingLoaded?.fields.amount ?? null,
+                        ])}
+                        placeholder={moneyDecimals(payCurrency) === 0 ? "0" : "0.00"}
                         value={payAmount}
                         disabled={Boolean(editingGateway)}
                         onValueChange={(_, text) => setPayAmount(text)}
@@ -1108,12 +1406,16 @@ export function PaymentsPage() {
                 params: (prev) => ({ ...prev, invoiceId: p.invoiceSourceId! }),
               });
             } else {
-              openInlineEditPayment(p);
+              void openInlineEditPayment(p);
             }
           }}
-          onEditRow={(p) => openInlineEditPayment(p)}
+          onEditRow={(p) =>
+            isDeletedPayment(p)
+              ? toast("Restore this payment to edit it", "default")
+              : void openInlineEditPayment(p)
+          }
           // Online (Stripe, PayPal) payments can only be refunded, never deleted (FreshBooks).
-          canDeleteRow={(p) => !isOnlinePayment(p)}
+          canDeleteRow={(p) => !isOnlinePayment(p) && !isDeletedPayment(p)}
           onDeleteRow={
             !canDeletePayments
               ? undefined
@@ -1155,9 +1457,15 @@ export function PaymentsPage() {
           }
           moreRowActions={[
             {
+              label: "Restore",
+              onClick: (p) => void restorePayment(p),
+              isVisible: (p) => isDeletedPayment(p),
+            },
+            {
               label: "Refund",
               onClick: (p) => setRefunding(p),
-              isVisible: (p) => canRefund && isStripePayment(p) && Number(p.amount) > 0,
+              isVisible: (p) =>
+                canRefund && !isDeletedPayment(p) && isStripePayment(p) && hasRefundableLeft(p),
             },
             {
               label: "View Invoice",
@@ -1175,6 +1483,8 @@ export function PaymentsPage() {
             },
           ]}
           loading={paymentsQuery.isLoading}
+          loadError={paymentsQuery.data ? undefined : paymentsQuery.error}
+          onRetry={() => void paymentsQuery.refetch()}
           resourceLabel="Invoice Payments"
         />
       )}
@@ -1215,12 +1525,19 @@ export function PaymentsPage() {
 
           <DataTable<PaymentRowExtended>
             title="All Checkout Link Payments"
-            rows={checkoutLinkPaymentRows}
+            rows={checkoutPaymentsQuery.data?.rows ?? []}
             columns={paymentColumns}
             rowKey={(p) => p.sourceId}
             onQuickAdd={() => navigate({ to: "/checkout-links" })}
             quickAddTitle="Create a Checkout Link"
-            loading={paymentsQuery.isLoading}
+            loading={checkoutPaymentsQuery.isLoading}
+            loadError={checkoutPaymentsQuery.data ? undefined : checkoutPaymentsQuery.error}
+            onRetry={() => void checkoutPaymentsQuery.refetch()}
+            server={{
+              total: checkoutPaymentsQuery.data?.total ?? 0,
+              onQueryChange: setCheckoutTable,
+              selectAll: () => allPayments(checkoutTable, true),
+            }}
             emptyMessage="No checkout link payments recorded yet. Create a Checkout Link to start collecting payments."
             resourceLabel="Checkout Link Payments"
           />
@@ -1234,179 +1551,87 @@ export function PaymentsPage() {
           rows={otherIncomeRows}
           columns={otherIncomeColumns}
           rowKey={(r) => r.sourceId}
-          onQuickAdd={() => {
-            setEditingOtherId(null);
-            setOtherSource("");
-            setOtherCategory("Advertising");
-            setOtherDate(today);
-            setOtherMethod("Bank Transfer");
-            setOtherAmount("");
-            setOtherCurrency(baseCurrency);
-            setOtherNote("");
-            setInlineOtherOpen(true);
+          server={{
+            total: otherIncomesQuery.data?.total ?? 0,
+            onQueryChange: setOtherTable,
+            selectAll: () =>
+              apiGet<{ data: { rows: GenericRow[] } }>(
+                incomeTabUrl("/api/other-income/list", otherTable, { all: true }),
+              ).then((r) => r.data.rows),
           }}
+          onQuickAdd={() => setOtherForm("new")}
           quickAddTitle="Record Other Income"
           noticeBanner={
-            inlineOtherOpen ? (
-              <div
-                className="card pad"
-                style={{
-                  background: "#f8fafc",
-                  border: "2px solid var(--ui-green)",
-                  borderRadius: 8,
-                  padding: "14px 16px",
-                  marginBottom: 8,
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    marginBottom: 10,
-                  }}
-                >
-                  <strong style={{ color: "var(--ui-navy)", fontSize: 13.5 }}>
-                    {editingOtherId ? "Edit Other Income" : "Record New Other Income"}
-                  </strong>
-                  <button
-                    type="button"
-                    className="btn ghost sm"
-                    onClick={() => setInlineOtherOpen(false)}
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1.3fr 1.1fr 0.9fr 0.9fr 1.2fr 1.1fr auto",
-                    gap: 10,
-                    alignItems: "end",
-                  }}
-                >
-                  <div className="field">
-                    <label>Source</label>
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="e.g. Ad revenue, Affiliate…"
-                      value={otherSource}
-                      onChange={(e) => setOtherSource(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Category</label>
-                    <select
-                      className="select"
-                      value={otherCategory}
-                      onChange={(e) => setOtherCategory(e.target.value)}
-                    >
-                      {OTHER_INCOME_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label>Date</label>
-                    <input
-                      type="date"
-                      className="input"
-                      value={otherDate}
-                      onChange={(e) => setOtherDate(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Payment Method</label>
-                    <select
-                      className="select"
-                      value={otherMethod}
-                      onChange={(e) => setOtherMethod(e.target.value)}
-                    >
-                      {PAYMENT_METHOD_OPTIONS.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label>Notes</label>
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="Internal notes…"
-                      value={otherNote}
-                      onChange={(e) => setOtherNote(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Amount ({otherCurrency})</label>
-                    <div style={{ display: "flex", gap: 4 }}>
-                      <DecimalInput
-                        className="input"
-                        aria-label={`Amount (${otherCurrency})`}
-                        style={{ textAlign: "right", flex: 1 }}
-                        placeholder="0.00"
-                        value={otherAmount}
-                        onValueChange={(_, text) => setOtherAmount(text)}
-                      />
-                      <select
-                        className="select"
-                        style={{ width: 70, padding: "0 4px" }}
-                        value={otherCurrency}
-                        onChange={(e) => setOtherCurrency(e.target.value)}
-                      >
-                        {currencyOptions(otherCurrency, baseCurrency).map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <button
-                      type="button"
-                      className="btn primary sm"
-                      style={{ height: 36, padding: "0 14px" }}
-                      disabled={createOtherIncome.isPending || updateOtherIncome.isPending}
-                      onClick={handleSaveOtherIncome}
-                    >
-                      <Check size={14} /> Save
-                    </button>
-                    <button
-                      type="button"
-                      className="btn sm"
-                      style={{ height: 36 }}
-                      onClick={() => setInlineOtherOpen(false)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              </div>
+            otherForm ? (
+              <OtherIncomeForm
+                key={otherForm === "new" ? "new" : otherForm.sourceId}
+                row={otherForm === "new" ? null : otherForm}
+                past={otherIncomesQuery.data?.past ?? []}
+                pastCategories={otherIncomesQuery.data?.categories ?? []}
+                onClose={() => setOtherForm(null)}
+              />
             ) : undefined
           }
-          onEditRow={(r) => {
-            const raw = parseMaybeJson(r.rawJson);
-            setEditingOtherId(r.sourceId);
-            setOtherSource(r.title ?? String(raw?.sourceName ?? ""));
-            setOtherCategory(String(raw?.categoryName ?? "Advertising"));
-            setOtherDate(r.issueDate ?? String(raw?.date ?? today));
-            setOtherMethod(r.type ?? String(raw?.paymentType ?? "Bank Transfer"));
-            setOtherAmount(String(r.amount ?? ""));
-            setOtherCurrency(r.currencyCode || baseCurrency);
-            setOtherNote(String(raw?.note ?? ""));
-            setInlineOtherOpen(true);
+          onEditRow={(r) => setOtherForm(r)}
+          getVisibilityState={otherIncomeTableVisibility}
+          onArchiveRow={async (r) => {
+            const archived = otherIncomeVisibility(r) !== 0;
+            try {
+              await updateOtherIncome.mutateAsync({
+                sourceId: r.sourceId,
+                body: { visibilityState: archived ? 0 : 2 },
+              });
+              toast(
+                archived
+                  ? "Other income restored"
+                  : "Other income archived. Find it under View Archived Other Income.",
+                "success",
+              );
+            } catch (err) {
+              toast(`Could not update income entry: ${(err as Error).message}`, "error");
+            }
           }}
+          onBulkArchive={async (rows) => {
+            const results = await Promise.allSettled(
+              rows.map((r) =>
+                updateOtherIncome.mutateAsync({
+                  sourceId: r.sourceId,
+                  body: { visibilityState: 2 },
+                }),
+              ),
+            );
+            const failed = results.filter((r) => r.status === "rejected").length;
+            if (failed)
+              toast(`Archived ${rows.length - failed} entries; ${failed} failed`, "error");
+            else toast(`Archived ${rows.length} entries`, "success");
+          }}
+          moreRowActions={[
+            {
+              label: "Restore",
+              isVisible: (r) => otherIncomeVisibility(r) !== 0,
+              onClick: async (r) => {
+                try {
+                  await updateOtherIncome.mutateAsync({
+                    sourceId: r.sourceId,
+                    body: { visibilityState: 0 },
+                  });
+                  toast("Other income restored", "success");
+                } catch (err) {
+                  toast(`Could not restore income entry: ${(err as Error).message}`, "error");
+                }
+              },
+            },
+          ]}
           onDeleteRow={
             !canDeleteOtherIncome
               ? undefined
               : async (r) => {
-                  if (!window.confirm("Delete this income entry? This cannot be undone.")) return;
+                  if (
+                    !window.confirm(
+                      "Delete this income entry? You can restore it from the deleted other income list.",
+                    )
+                  )
+                    return;
                   try {
                     await deleteOtherIncome.mutateAsync(r.sourceId);
                     toast("Other income entry deleted", "success");
@@ -1415,13 +1640,15 @@ export function PaymentsPage() {
                   }
                 }
           }
+          canDeleteRow={(r) => otherIncomeVisibility(r) !== 1}
+          confirmDelete={false}
           onBulkDelete={
             !canDeleteOtherIncome
               ? undefined
               : async (rows) => {
                   if (
                     !window.confirm(
-                      `Delete ${rows.length} income entr${rows.length === 1 ? "y" : "ies"}? This cannot be undone.`,
+                      `Delete ${rows.length} income entr${rows.length === 1 ? "y" : "ies"}? You can restore them from the deleted other income list.`,
                     )
                   )
                     return;
@@ -1435,6 +1662,8 @@ export function PaymentsPage() {
                 }
           }
           loading={otherIncomesQuery.isLoading}
+          loadError={otherIncomesQuery.data ? undefined : otherIncomesQuery.error}
+          onRetry={() => void otherIncomesQuery.refetch()}
           emptyMessage="No other income recorded yet. Click [+] above to log non-invoice income."
           resourceLabel="Other Income"
         />
@@ -1447,6 +1676,14 @@ export function PaymentsPage() {
           rows={creditNoteRows}
           columns={creditNoteColumns}
           rowKey={(r) => r.sourceId}
+          server={{
+            total: creditNotesQuery.data?.total ?? 0,
+            onQueryChange: setCreditTable,
+            selectAll: () =>
+              apiGet<{ data: { rows: GenericRow[] } }>(
+                incomeTabUrl("/api/credit-notes/list", creditTable, { all: true }),
+              ).then((r) => r.data.rows),
+          }}
           onQuickAdd={() => setShowNewCreditNote(true)}
           quickAddTitle="New Credit Note"
           onRowClick={(r) => setViewingCreditNote(r)}
@@ -1464,7 +1701,7 @@ export function PaymentsPage() {
               : async (r) => {
                   if (
                     !window.confirm(
-                      "Delete this credit note permanently? Credit already applied to invoices stays recorded as payments.",
+                      "Delete this credit note? Credit already applied to invoices stays recorded as payments. You can restore it from the deleted view.",
                     )
                   )
                     return;
@@ -1480,7 +1717,12 @@ export function PaymentsPage() {
             !canDeleteCredits
               ? undefined
               : async (rows) => {
-                  if (!window.confirm(`Delete ${rows.length} credit note(s) permanently?`)) return;
+                  if (
+                    !window.confirm(
+                      `Delete ${rows.length} credit note(s)? You can restore them from the deleted view.`,
+                    )
+                  )
+                    return;
                   const results = await Promise.allSettled(
                     rows.map((r) => deleteCreditNote.mutateAsync(r.sourceId)),
                   );
@@ -1493,6 +1735,8 @@ export function PaymentsPage() {
                   else toast(`Deleted ${rows.length} credit note(s)`, "success");
                 }
           }
+          onRestoreRow={canEditCredits ? (r) => void restoreCreditNotes([r]) : undefined}
+          onBulkRestore={canEditCredits ? (rows) => void restoreCreditNotes(rows) : undefined}
           moreRowActions={[
             {
               label: "View Credit Note Sheet",
@@ -1506,6 +1750,8 @@ export function PaymentsPage() {
             },
           ]}
           loading={creditNotesQuery.isLoading}
+          loadError={creditNotesQuery.data ? undefined : creditNotesQuery.error}
+          onRetry={() => void creditNotesQuery.refetch()}
           emptyMessage="No credit notes found."
           resourceLabel="Credit Notes"
         />
@@ -1529,7 +1775,6 @@ export function PaymentsPage() {
       {editingCreditNote && (
         <NewCreditNoteModal
           existing={editingCreditNote}
-          clients={clientsQuery.data ?? []}
           onClose={() => setEditingCreditNote(null)}
           onSave={async (payload) => {
             try {
@@ -1550,7 +1795,6 @@ export function PaymentsPage() {
       {/* Modal: New Credit Note */}
       {showNewCreditNote && (
         <NewCreditNoteModal
-          clients={clientsQuery.data ?? []}
           onClose={() => setShowNewCreditNote(false)}
           onSave={async (payload) => {
             try {
@@ -1569,7 +1813,6 @@ export function PaymentsPage() {
       {applyingCreditNote && (
         <ApplyCreditToInvoiceModal
           creditNote={applyingCreditNote}
-          invoices={invoicesQuery.data ?? []}
           clientNames={clientNames}
           onClose={() => setApplyingCreditNote(null)}
           onApply={async ({ invoiceSourceId, clientSourceId, amount, currencyCode, date }) => {
@@ -1615,15 +1858,16 @@ export function PaymentsPage() {
           onDone={() => {
             setRefunding(null);
             void paymentsQuery.refetch();
-            void invoicesQuery.refetch();
           }}
         />
       ) : null}
 
+      {showOtherImport && <ImportOtherIncomeCsvModal onClose={() => setShowOtherImport(false)} />}
+
       {/* Modal: Import Payments CSV */}
       {showImportModal && (
         <ImportPaymentsCsvModal
-          invoices={invoicesQuery.data ?? []}
+          findInvoices={fetchInvoicesByNumbers}
           onClose={() => setShowImportModal(false)}
           onImport={async (items) => {
             let ok = 0;
@@ -1658,7 +1902,7 @@ function creditNoteBalance(r: GenericRow): {
   label: "Active" | "Partially Applied" | "Applied";
 } {
   const raw = parseMaybeJson(r.rawJson) ?? {};
-  const totalCents = toMinor(
+  const totalCents = toThousandths(
     (r.amount ?? (raw.amount as Raw | undefined)?.amount ?? 0) as string | number,
   );
   const cols = r as unknown as { remainingAmount?: string | null; balance?: string | null };
@@ -1666,7 +1910,7 @@ function creditNoteBalance(r: GenericRow): {
   const remainingCents =
     stored === null || stored === undefined || stored === ""
       ? totalCents
-      : Math.max(0, toMinor(stored as string | number));
+      : Math.max(0, toThousandths(stored as string | number));
   const label =
     remainingCents <= 0 && totalCents > 0
       ? "Applied"
@@ -1737,9 +1981,10 @@ function CreditNotePreviewModal({
   };
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div
-        className="modal"
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
+      <DialogBox
+        onClose={onClose}
+
         style={{
           width: 920,
           maxWidth: "calc(100vw - 32px)",
@@ -1775,7 +2020,7 @@ function CreditNotePreviewModal({
                   return l === "Applied" ? "paid" : l === "Partially Applied" ? "partial" : "sent";
                 })()}
                 message={`Credit Note #${cnNumber} (${cType}): ${money(amt, currency)} total credit, ${money(
-                  fromMinor(creditNoteBalance(creditNote).remainingCents),
+                  thousandthsToAmount(creditNoteBalance(creditNote).remainingCents),
                   currency,
                 )} remaining`}
                 actionLabel="Apply to Invoice"
@@ -1784,22 +2029,20 @@ function CreditNotePreviewModal({
             }
           />
         </div>
-      </div>
-    </div>
+      </DialogBox>
+    </ModalBackdrop>
   );
 }
 
 // ---------- New Credit Note Modal ----------
 function NewCreditNoteModal({
   existing,
-  clients,
   onClose,
   onSave,
   saving,
 }: {
   /** Edit this credit note instead of making a new one: its client, number and currency stay. */
   existing?: GenericRow | null;
-  clients: ClientRow[];
   onClose: () => void;
   onSave: (body: Record<string, unknown>) => Promise<void>;
   saving: boolean;
@@ -1859,7 +2102,7 @@ function NewCreditNoteModal({
     setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   const [notifyClient, setNotifyClient] = useState(false);
 
-  const selectedClient = clients.find((c) => c.sourceId === clientSourceId);
+  const selectedClient = usePickedClient(clientSourceId || undefined);
   const clientDisplay =
     selectedClient?.organization ||
     [selectedClient?.firstName, selectedClient?.lastName].filter(Boolean).join(" ") ||
@@ -1906,7 +2149,7 @@ function NewCreditNoteModal({
                       currency_code: currencyCode,
                       // The server works out the amount and the taxes from the lines.
                       lines: creditDraftToApiLines(lines, currencyCode),
-                      amount: totals.total.toFixed(2),
+                      amount: storedMoney(totals.total, currencyCode),
                       description: description || "Credit Note",
                       notes,
                       status: "created",
@@ -1924,28 +2167,14 @@ function NewCreditNoteModal({
     >
       <div className="form-grid">
         <Field label="Client" required>
-          {clients.length === 0 && (
-            <div className="muted" style={{ fontSize: 12.5, marginBottom: 4 }}>
-              Add a client first: credit notes always belong to a client.
-            </div>
-          )}
-          <select
-            className="select"
+          <ClientPicker
             value={clientSourceId}
             disabled={editing}
-            onChange={(e) => {
-              setClientSourceId(e.target.value);
-              const cl = clients.find((c) => c.sourceId === e.target.value);
+            onChange={(id, cl) => {
+              setClientSourceId(id);
               if (cl?.currencyCode) setCurrencyCode(cl.currencyCode);
             }}
-          >
-            <option value="">Select a client…</option>
-            {clients.map((c) => (
-              <option key={c.sourceId} value={c.sourceId}>
-                {c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email}
-              </option>
-            ))}
-          </select>
+          />
         </Field>
         {editing ? (
           <Field label="Credit Note Number">
@@ -1959,7 +2188,9 @@ function NewCreditNoteModal({
             placeholder="Assigned automatically"
           />
         )}
-        <TextField label="Issue Date" type="date" value={issueDate} onChange={setIssueDate} />
+        <Field label="Issue Date">
+          <DatePicker value={issueDate} onChange={setIssueDate} />
+        </Field>
         <Field label="Credit Type">
           <select
             className="select"
@@ -2059,6 +2290,7 @@ function NewCreditNoteModal({
                 onChange={(e) => updateLine(l.id, { name: e.target.value })}
               />
               <DecimalInput
+                currency={currencyCode}
                 className="input"
                 allowNegative
                 maxDecimals={UNIT_COST_DECIMALS}
@@ -2153,13 +2385,11 @@ function NewCreditNoteModal({
 // ---------- Apply Credit Note to Invoice Modal ----------
 function ApplyCreditToInvoiceModal({
   creditNote,
-  invoices,
   clientNames,
   onClose,
   onApply,
 }: {
   creditNote: GenericRow;
-  invoices: InvoiceRow[];
   clientNames: Map<string, string>;
   onClose: () => void;
   onApply: (args: {
@@ -2177,10 +2407,10 @@ function ApplyCreditToInvoiceModal({
   const cnNumber = creditNote.sourceNumber || String(raw.credit_number ?? creditNote.sourceId);
   const currency = (creditNote.currencyCode || defaultCurrency()).toUpperCase();
   const { remainingCents } = creditNoteBalance(creditNote);
-  const invoiceOutstandingCents = (i: InvoiceRow) =>
+  const invoiceOutstandingThousandths = (i: InvoiceRow) =>
     Math.max(
       0,
-      toMinor(
+      toThousandths(
         (i.outstanding ?? (i.rawJson?.outstanding as Raw | undefined)?.amount ?? i.amount ?? 0) as
           | string
           | number,
@@ -2188,34 +2418,75 @@ function ApplyCreditToInvoiceModal({
     );
   // Only the credit's own client's open invoices in the same currency: never another client's,
   // and never a currency the credit can't pay without conversion.
+  // Read from the server for this client and currency only (#492).
+  const owedQuery = useQuery({
+    queryKey: ["resources", "invoices", "owed", creditNote.clientSourceId, currency],
+    enabled: Boolean(creditNote.clientSourceId),
+    queryFn: () =>
+      apiGet<{ data: { rows: InvoiceRow[] } }>(
+        `/api/invoices/list?${new URLSearchParams({
+          all: "1",
+          owed: "1",
+          client: creditNote.clientSourceId ?? "",
+          currency,
+        })}`,
+      ).then((r) => r.data.rows),
+  });
+  const invoices = owedQuery.data;
   const matchingInvoices = useMemo(
     () =>
-      invoices.filter(
+      (invoices ?? []).filter(
         (i) =>
           Boolean(creditNote.clientSourceId) &&
           i.clientSourceId === creditNote.clientSourceId &&
           String(i.currencyCode || defaultCurrency()).toUpperCase() === currency &&
-          invoiceOutstandingCents(i) > 0 &&
+          invoiceOutstandingThousandths(i) > 0 &&
           Number(i.visibilityState ?? 0) === 0,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [invoices, creditNote.clientSourceId, currency],
   );
 
-  const [invoiceId, setInvoiceId] = useState(matchingInvoices[0]?.sourceId ?? "");
+  const [pickedId, setInvoiceId] = useState("");
+  const invoiceId = pickedId || matchingInvoices[0]?.sourceId || "";
   const selectedInv = matchingInvoices.find((i) => i.sourceId === invoiceId);
   const maxCents = selectedInv
-    ? Math.min(remainingCents, invoiceOutstandingCents(selectedInv))
+    ? Math.min(remainingCents, invoiceOutstandingThousandths(selectedInv))
     : remainingCents;
-  const [amount, setAmount] = useState(() => fromMinor(maxCents).toFixed(2));
+  // Apply Credit's default (#508): the most both allow, cut to a whole amount in JPY, UGX or ISK when
+  // the full amount would move a pre-#459 fraction from one side to the other.
+  const defaultFor = (inv: InvoiceRow | undefined) =>
+    inv
+      ? applyCreditDefaultThousandths(
+          currency,
+          fromThousandths(remainingCents),
+          fromThousandths(invoiceOutstandingThousandths(inv)),
+        )
+      : remainingCents;
+  const [amount, setAmount] = useState(() => fromThousandths(defaultFor(selectedInv)));
+  // Once the invoices arrive: at most what the first one owes.
+  const amountSeeded = useRef(false);
+  useEffect(() => {
+    if (amountSeeded.current || !selectedInv) return;
+    amountSeeded.current = true;
+    setAmount(fromThousandths(defaultFor(selectedInv)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedInv]);
   const [saving, setSaving] = useState(false);
-  const amountCents = /^\s*\d*\.?\d+\s*$/.test(amount) ? toMinor(amount) : Number.NaN;
+  const amountCents = /^\s*\d*\.?\d+\s*$/.test(amount) ? toThousandths(amount) : Number.NaN;
   const amountError =
     !Number.isFinite(amountCents) || amountCents <= 0
       ? "Enter an amount greater than zero."
       : amountCents > maxCents
-        ? `You can apply at most ${money(fromMinor(maxCents), currency)} (the smaller of the remaining credit and the invoice balance).`
-        : null;
+        ? `You can apply at most ${money(thousandthsToAmount(maxCents), currency)} (the smaller of the remaining credit and the invoice balance).`
+        : selectedInv
+          ? applyCreditAmountProblem(
+              amount,
+              currency,
+              fromThousandths(remainingCents),
+              fromThousandths(invoiceOutstandingThousandths(selectedInv)),
+            )
+          : null;
 
   return (
     <Modal
@@ -2237,7 +2508,7 @@ function ApplyCreditToInvoiceModal({
                 await onApply({
                   invoiceSourceId: selectedInv.sourceId,
                   clientSourceId: selectedInv.clientSourceId ?? creditNote.clientSourceId,
-                  amount: fromMinor(amountCents).toFixed(2),
+                  amount: fromThousandths(amountCents),
                   currencyCode: currency,
                   date: date || today,
                 });
@@ -2253,11 +2524,13 @@ function ApplyCreditToInvoiceModal({
     >
       <div className="notice mb">
         Applying credit from <strong>Credit Note #{cnNumber}</strong>:{" "}
-        {money(fromMinor(remainingCents), currency)} of {money(creditNote.amount, currency)}{" "}
-        remaining.
+        {money(thousandthsToAmount(remainingCents), currency)} of{" "}
+        {money(creditNote.amount, currency)} remaining.
       </div>
       {remainingCents <= 0 ? (
         <EmptyState message="This credit note has been fully applied." />
+      ) : owedQuery.isLoading ? (
+        <div className="muted">Loading invoices…</div>
       ) : matchingInvoices.length === 0 ? (
         <EmptyState
           message={`This client has no open ${currency} invoices to apply the credit to.`}
@@ -2271,23 +2544,21 @@ function ApplyCreditToInvoiceModal({
               onChange={(e) => {
                 setInvoiceId(e.target.value);
                 const inv = matchingInvoices.find((i) => i.sourceId === e.target.value);
-                if (inv)
-                  setAmount(
-                    fromMinor(Math.min(remainingCents, invoiceOutstandingCents(inv))).toFixed(2),
-                  );
+                if (inv) setAmount(fromThousandths(defaultFor(inv)));
               }}
             >
               {matchingInvoices.map((inv) => (
                 <option key={inv.sourceId} value={inv.sourceId}>
                   #{inv.invoiceNumber ?? inv.sourceId}:{" "}
                   {clientNames.get(inv.clientSourceId ?? "") ?? "Client"} (
-                  {money(fromMinor(invoiceOutstandingCents(inv)), currency)} due)
+                  {money(thousandthsToAmount(invoiceOutstandingThousandths(inv)), currency)} due)
                 </option>
               ))}
             </select>
           </Field>
           <DecimalField
             label={`Amount to Apply (${currency})`}
+            currency={currency}
             value={amount}
             onChange={setAmount}
           />
@@ -2307,11 +2578,12 @@ function ApplyCreditToInvoiceModal({
 
 // ---------- Import Payments CSV Modal ----------
 function ImportPaymentsCsvModal({
-  invoices,
+  findInvoices,
   onClose,
   onImport,
 }: {
-  invoices: InvoiceRow[];
+  /** The invoices with these numbers (the file's), looked up on the server. */
+  findInvoices: (numbers: string[]) => Promise<InvoiceRow[]>;
   onClose: () => void;
   onImport: (rows: Array<Record<string, unknown>>) => Promise<void>;
 }) {
@@ -2337,6 +2609,15 @@ function ImportPaymentsCsvModal({
       setErrors([`Couldn't read "${file.name}": ${e instanceof Error ? e.message : String(e)}`]);
       return;
     }
+    const numberCols = ["invoice", "invoice number", "invoice #", "invoice_number"];
+    let invoices: InvoiceRow[];
+    try {
+      invoices = await findInvoices(parsed.map((r) => col(r, ...numberCols)));
+    } catch (e) {
+      setRows([]);
+      setErrors([`Couldn't match the invoices: ${e instanceof Error ? e.message : String(e)}`]);
+      return;
+    }
     const byNumber = new Map<string, InvoiceRow>();
     for (const inv of invoices) {
       if (inv.invoiceNumber) byNumber.set(inv.invoiceNumber.trim().toLowerCase(), inv);
@@ -2346,7 +2627,7 @@ function ImportPaymentsCsvModal({
     const ready: Array<Record<string, unknown>> = [];
     parsed.forEach((r, idx) => {
       const line = idx + 2;
-      const invNum = col(r, "invoice", "invoice number", "invoice #", "invoice_number");
+      const invNum = col(r, ...numberCols);
       const date = col(r, "date", "payment date");
       const amountText = col(r, "amount");
       const method = col(r, "method", "type", "payment method");
@@ -2370,7 +2651,7 @@ function ImportPaymentsCsvModal({
           clientSourceId: inv.clientSourceId ?? null,
           date,
           type: method || "Other",
-          amount: fromMinor(toMinor(amount)).toFixed(2),
+          amount: fromThousandths(toThousandths(amount)),
           currencyCode: invCurrency,
           note,
         });
@@ -2413,7 +2694,11 @@ function ImportPaymentsCsvModal({
         Each payment is matched to an existing invoice by its number; dates use{" "}
         <code>YYYY-MM-DD</code>.
       </p>
-      <input type="file" accept=".csv,text/csv" onChange={(e) => handleFile(e.target.files?.[0])} />
+      <FileButton
+        accept=".csv,text/csv"
+        text="Choose CSV file"
+        onFile={(f) => void handleFile(f)}
+      />
       {errors.length > 0 && (
         <ul
           style={{
@@ -2442,26 +2727,22 @@ function ImportPaymentsCsvModal({
 // 2. ONLINE PAYMENTS PAGE (`/online-payments`)
 // ============================================================================
 
-function str(v: unknown): string | null {
-  if (v === null || v === undefined) return null;
-  const s = String(v).trim();
-  return s ? s : null;
-}
-
-type OnlineTx = OnlineOrderRow & {
-  normalizedStatus: OnlineStatus;
-  /** What was refunded, when the payment was refunded in full or in part. */
-  refundedAmount: string | null;
+type OnlinePaymentsData = {
+  rows: OnlineTx[];
+  total: number;
+  summary: OnlineTxSummary;
 };
+
+function onlinePaymentsUrl(params: Record<string, string | number | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params))
+    if (v !== undefined && v !== "") qs.set(k, String(v));
+  return `/api/online-payments/list?${qs.toString()}`;
+}
 
 export function OnlinePaymentsPage() {
   const navigate = useNavigate();
   const toast = useToast();
-
-  const onlineOrdersQuery = useResourceList<OnlineOrderRow>("onlinePaymentOrders");
-  const paymentsQuery = useResourceList<PaymentRowExtended>("payments");
-  const clientsQuery = useResourceList<ClientRow>("clients");
-  const invoicesQuery = useResourceList<InvoiceRow>("invoices");
 
   const [statusFilter, setStatusFilter] = useState<(typeof ONLINE_STATUSES)[number]>("All");
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
@@ -2474,164 +2755,65 @@ export function OnlinePaymentsPage() {
   const [pageSize, setPageSize] = useState(30);
   const [selectedTx, setSelectedTx] = useState<OnlineTx | null>(null);
 
-  const clientNames = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
-  const invoiceNumbers = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const i of invoicesQuery.data ?? []) {
-      m.set(i.sourceId, i.invoiceNumber ?? i.sourceId);
-    }
-    return m;
-  }, [invoicesQuery.data]);
-
-  // Online transactions: stored gateway orders, plus recorded payments that carry gateway data.
-  // Only values that were actually stored are shown; nothing is estimated or defaulted.
-  const allTransactions = useMemo<OnlineTx[]>(() => {
-    const directOrders = onlineOrdersQuery.data ?? [];
-    if (directOrders.length > 0) {
-      return directOrders.map((o) => {
-        const raw = parseMaybeJson(o.rawJson);
-        return {
-          ...o,
-          gateway: str(o.gateway),
-          chargeId: str(o.chargeId),
-          feeAmount: str(o.feeAmount),
-          netAmount: str(o.netAmount),
-          cardType: str(o.cardType) ?? str(raw?.card_type) ?? str(raw?.brand),
-          currencyCode: str(o.currencyCode),
-          normalizedStatus: normalizeOnlineStatus(o.status, "Unknown"),
-          refundedAmount: refundedAmountOf(raw),
-        };
-      });
-    }
-
-    const fromPayments: OnlineTx[] = [];
-    for (const p of paymentsQuery.data ?? []) {
-      const raw = parseMaybeJson(p.rawJson);
-      const order = parseMaybeJson(p.orderJson) ?? parseMaybeJson(raw?.order);
-      const gateway = str(p.gateway) ?? str(raw?.gateway);
-      if (!gateway && !p.orderId && !order) continue;
-      const fee = str(order?.fee) ?? str(raw?.fee);
-      fromPayments.push({
-        sourceId: String(p.orderId ?? order?.orderid ?? p.sourceId),
-        paymentSourceId: p.sourceId,
-        invoiceSourceId: p.invoiceSourceId,
-        clientSourceId: p.clientSourceId,
-        gateway,
-        chargeId: str(order?.order_number) ?? str(p.transactionId),
-        transactionDate: p.date ?? str(order?.created_at)?.slice(0, 10) ?? null,
-        status: str(order?.status),
-        // A recorded payment means the money was received.
-        normalizedStatus: normalizeOnlineStatus(order?.status, "Succeeded"),
-        refundedAmount: null,
-        amount: p.amount,
-        feeAmount: fee,
-        netAmount: null,
-        currencyCode: str(p.currencyCode),
-        cardType: str(order?.card_type) ?? str(raw?.card_type),
-        rawJson: (order ?? raw ?? {}) as Raw,
-      });
-    }
-    return fromPayments;
-  }, [onlineOrdersQuery.data, paymentsQuery.data]);
-
-  const statusCounts = useMemo(() => {
-    const counts: Record<string, number> = { All: allTransactions.length };
-    for (const tx of allTransactions)
-      counts[tx.normalizedStatus] = (counts[tx.normalizedStatus] ?? 0) + 1;
-    return counts;
-  }, [allTransactions]);
-
-  const currenciesPresent = useMemo(
-    () =>
-      Array.from(
-        new Set(allTransactions.map((tx) => tx.currencyCode).filter(Boolean) as string[]),
-      ).sort(),
-    [allTransactions],
-  );
-
-  const filteredTransactions = useMemo(() => {
-    return allTransactions
-      .filter((tx) => {
-        if (statusFilter !== "All" && tx.normalizedStatus !== statusFilter) return false;
-        if (currencyFilter && tx.currencyCode !== currencyFilter) return false;
-        if (clientQuery.trim()) {
-          const q = clientQuery.trim().toLowerCase();
-          const cName = (clientNames.get(tx.clientSourceId ?? "") ?? "").toLowerCase();
-          const invNum = (
-            invoiceNumbers.get(tx.invoiceSourceId ?? "") ??
-            tx.invoiceSourceId ??
-            ""
-          ).toLowerCase();
-          const chId = (tx.chargeId ?? "").toLowerCase();
-          if (!cName.includes(q) && !invNum.includes(q) && !chId.includes(q)) return false;
-        }
-        if (dateFrom && (tx.transactionDate ?? "") < dateFrom) return false;
-        if (dateTo && (tx.transactionDate ?? "") > dateTo) return false;
-        return true;
-      })
-      .sort((a, b) => {
-        const da = a.transactionDate ?? "";
-        const db = b.transactionDate ?? "";
-        return sortAsc ? da.localeCompare(db) : db.localeCompare(da);
-      });
-  }, [
-    allTransactions,
-    statusFilter,
-    currencyFilter,
-    clientQuery,
-    dateFrom,
-    dateTo,
-    sortAsc,
-    clientNames,
-    invoiceNumbers,
-  ]);
-
-  const totalCount = filteredTransactions.length;
+  // Matched to clients and invoices, filtered, sorted and paged on the server
+  // (src/server/ops/domain-list-pages.ts): never every payment, client and invoice (#488).
+  const filters = {
+    status: statusFilter === "All" ? undefined : statusFilter,
+    currency: currencyFilter || undefined,
+    q: clientQuery.trim() || undefined,
+    dateFrom: dateFrom || undefined,
+    dateTo: dateTo || undefined,
+    dir: sortAsc ? "asc" : undefined,
+  };
+  const canRead = useCanRead();
+  const listQuery = useQuery({
+    // Under ["resources", "payments"], so a payment change refreshes it.
+    queryKey: ["resources", "payments", "online", filters, page, pageSize],
+    enabled: canRead("/api/online-payments/list"),
+    queryFn: () =>
+      apiGet<{ data: OnlinePaymentsData }>(
+        onlinePaymentsUrl({ ...filters, offset: (page - 1) * pageSize, limit: pageSize }),
+      ).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+  const summary: OnlineTxSummary = listQuery.data?.summary ?? {
+    count: 0,
+    statusCounts: {},
+    currencies: [],
+    gateways: [],
+    totals: [],
+  };
+  const statusCounts = summary.statusCounts;
+  const currenciesPresent = summary.currencies;
+  const gateways = summary.gateways;
+  const totalCount = listQuery.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
   const safePage = Math.min(page, pageCount);
   const startIdx = (safePage - 1) * pageSize;
-  const pageRows = filteredTransactions.slice(startIdx, startIdx + pageSize);
-
-  // Collected totals per currency (succeeded transactions only), summed in cents.
-  const totalsByCurrency = useMemo(() => {
-    const m = new Map<string, { grossCents: number; feeCents: number; hasFees: boolean }>();
-    for (const tx of allTransactions) {
-      if (tx.normalizedStatus !== "Succeeded") continue;
-      const cur = tx.currencyCode ?? "";
-      const prev = m.get(cur) ?? { grossCents: 0, feeCents: 0, hasFees: false };
-      prev.grossCents += toMinor(tx.amount);
-      if (tx.feeAmount !== null && tx.feeAmount !== undefined) {
-        prev.feeCents += toMinor(tx.feeAmount);
-        prev.hasFees = true;
-      }
-      m.set(cur, prev);
-    }
-    return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [allTransactions]);
-
-  const gateways = useMemo(
-    () => Array.from(new Set(allTransactions.map((tx) => tx.gateway).filter(Boolean) as string[])),
-    [allTransactions],
-  );
+  const pageRows = listQuery.data?.rows ?? [];
 
   return (
     <>
       <PageHeader
         title="Online Payments"
         actions={
-          allTransactions.length > 0 ? (
+          summary.count > 0 ? (
             <button
               type="button"
               className="btn"
               style={{ fontWeight: 700, padding: "8px 18px", borderColor: "var(--ui-navy)" }}
-              onClick={() => {
+              onClick={async () => {
+                // Every matching transaction, read when exporting.
+                const every = await apiGet<{ data: { rows: OnlineTx[] } }>(
+                  onlinePaymentsUrl({ ...filters, all: 1 }),
+                ).then((r) => r.data.rows);
                 exportCsv(
                   "online-payments",
-                  filteredTransactions.map((tx) => ({
+                  every.map((tx) => ({
                     transactionDate: tx.transactionDate,
-                    client: clientNames.get(tx.clientSourceId ?? "") ?? "",
+                    client: tx.clientName,
                     invoice: tx.invoiceSourceId
-                      ? `Invoice #${invoiceNumbers.get(tx.invoiceSourceId) ?? tx.invoiceSourceId}`
+                      ? `Invoice #${tx.invoiceNumber ?? tx.invoiceSourceId}`
                       : "",
                     gateway: tx.gateway ?? "",
                     cardType: tx.cardType ?? "",
@@ -2643,10 +2825,7 @@ export function OnlinePaymentsPage() {
                     currency: tx.currencyCode ?? "",
                   })),
                 );
-                toast(
-                  `Exported ${filteredTransactions.length} online transactions to CSV`,
-                  "success",
-                );
+                toast(`Exported ${every.length} online transactions to CSV`, "success");
               }}
             >
               Export CSV
@@ -2685,33 +2864,33 @@ export function OnlinePaymentsPage() {
             </div>
             <div>
               <div style={{ fontWeight: 700, fontSize: 15, color: "var(--ui-navy)" }}>
-                {allTransactions.length === 0
+                {summary.count === 0
                   ? "No online payments yet"
                   : gateways.length > 0
                     ? `Online payments via ${gateways.join(", ")}`
                     : "Online payments"}
               </div>
               <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
-                {allTransactions.length === 0
+                {summary.count === 0
                   ? "When Stripe is configured in Settings, clients can pay invoices online and the payments show up here."
-                  : `${allTransactions.length} online transaction${allTransactions.length === 1 ? "" : "s"} recorded`}
+                  : `${summary.count} online transaction${summary.count === 1 ? "" : "s"} recorded`}
               </div>
             </div>
           </div>
 
-          {totalsByCurrency.length > 0 && (
+          {summary.totals.length > 0 && (
             <div style={{ display: "flex", alignItems: "center", gap: 32, flexWrap: "wrap" }}>
-              {totalsByCurrency.map(([cur, t]) => (
+              {summary.totals.map(({ currency: cur, ...t }) => (
                 <div key={cur || "unknown"}>
                   <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
                     Total Collected{cur ? ` (${cur})` : ""}
                   </div>
                   <div style={{ fontSize: 22, fontWeight: 700, color: "var(--ui-navy)" }}>
-                    {money(fromMinor(t.grossCents), cur || undefined)}
+                    {money(t.gross, cur || undefined)}
                   </div>
                   {t.hasFees && (
                     <div className="muted" style={{ fontSize: 12 }}>
-                      Fees recorded: {money(fromMinor(t.feeCents), cur || undefined)}
+                      Fees recorded: {money(t.fees, cur || undefined)}
                     </div>
                   )}
                 </div>
@@ -2826,24 +3005,22 @@ export function OnlinePaymentsPage() {
               </div>
               <div className="field">
                 <label>Transaction Date From</label>
-                <input
-                  type="date"
-                  className="input"
+                <DatePicker
+                  aria-label="Transaction Date From"
                   value={dateFrom}
-                  onChange={(e) => {
-                    setDateFrom(e.target.value);
+                  onChange={(v) => {
+                    setDateFrom(v);
                     setPage(1);
                   }}
                 />
               </div>
               <div className="field">
                 <label>Transaction Date To</label>
-                <input
-                  type="date"
-                  className="input"
+                <DatePicker
+                  aria-label="Transaction Date To"
                   value={dateTo}
-                  onChange={(e) => {
-                    setDateTo(e.target.value);
+                  onChange={(v) => {
+                    setDateTo(v);
                     setPage(1);
                   }}
                 />
@@ -2874,12 +3051,12 @@ export function OnlinePaymentsPage() {
           </div>
         )}
 
-        {paymentsQuery.isLoading || onlineOrdersQuery.isLoading ? (
+        {listQuery.isLoading ? (
           <Loading />
         ) : pageRows.length === 0 ? (
           <EmptyState
             message={
-              allTransactions.length === 0
+              summary.count === 0
                 ? "No online payments yet."
                 : `No ${statusFilter === "All" ? "" : `${statusFilter.toLowerCase()} `}online transactions match these filters.`
             }
@@ -2889,10 +3066,17 @@ export function OnlinePaymentsPage() {
             <table className="tbl">
               <thead>
                 <tr>
-                  <th className="sortable" onClick={() => setSortAsc((v) => !v)}>
-                    <span className="th-active">
-                      Transaction Date <span className="arrow">{sortAsc ? "▲" : "▼"}</span>
-                    </span>
+                  <th className="sortable" aria-sort={sortAsc ? "ascending" : "descending"}>
+                    <button
+                      type="button"
+                      className="th-sort th-active"
+                      onClick={() => setSortAsc((v) => !v)}
+                    >
+                      Transaction Date{" "}
+                      <span className="arrow" aria-hidden="true">
+                        {sortAsc ? "▲" : "▼"}
+                      </span>
+                    </button>
                   </th>
                   <th>Client</th>
                   <th>Source</th>
@@ -2903,9 +3087,9 @@ export function OnlinePaymentsPage() {
               </thead>
               <tbody>
                 {pageRows.map((tx) => {
-                  const clientName = clientNames.get(tx.clientSourceId ?? "") ?? "—";
+                  const clientName = tx.clientName || "—";
                   const invNum = tx.invoiceSourceId
-                    ? (invoiceNumbers.get(tx.invoiceSourceId) ?? tx.invoiceSourceId)
+                    ? (tx.invoiceNumber ?? tx.invoiceSourceId)
                     : null;
                   const cur = tx.currencyCode ?? undefined;
                   const sourceSub = [tx.cardType, tx.gateway].filter(Boolean).join(" · ");
@@ -2956,8 +3140,13 @@ export function OnlinePaymentsPage() {
                       <td>
                         <StatusBadge status={tx.normalizedStatus} />
                       </td>
-                      <td style={{ color: "var(--text-muted)" }}>
-                        {tx.feeAmount ? money(tx.feeAmount, cur) : "—"}
+                      <td
+                        style={{ color: "var(--text-muted)" }}
+                        title={stripeConvertedFeeNote(parseMaybeJson(tx.rawJson), cur) ?? undefined}
+                      >
+                        {tx.feeAmount
+                          ? `${stripeConvertedFeeNote(parseMaybeJson(tx.rawJson), cur) ? "≈ " : ""}${money(tx.feeAmount, cur)}`
+                          : "—"}
                       </td>
                       <td className="num">
                         <span style={{ fontWeight: 600, color: "var(--ui-navy)" }}>
@@ -2987,6 +3176,7 @@ export function OnlinePaymentsPage() {
               <span style={{ marginRight: 8 }}>Items per page:</span>
               <select
                 className="select"
+                aria-label="Items per page"
                 style={{ height: 32 }}
                 value={pageSize}
                 onChange={(e) => {
@@ -3003,6 +3193,7 @@ export function OnlinePaymentsPage() {
               <button
                 type="button"
                 className="page-btn"
+                aria-label="Previous page"
                 disabled={safePage <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
@@ -3014,6 +3205,7 @@ export function OnlinePaymentsPage() {
               <button
                 type="button"
                 className="page-btn"
+                aria-label="Next page"
                 disabled={safePage >= pageCount}
                 onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
               >
@@ -3057,11 +3249,11 @@ export function OnlinePaymentsPage() {
             <dt>Transaction Date</dt>
             <dd>{formatDate(selectedTx.transactionDate)}</dd>
             <dt>Client</dt>
-            <dd>{clientNames.get(selectedTx.clientSourceId ?? "") ?? "—"}</dd>
+            <dd>{selectedTx.clientName || "—"}</dd>
             <dt>Source</dt>
             <dd>
               {selectedTx.invoiceSourceId
-                ? `Invoice #${invoiceNumbers.get(selectedTx.invoiceSourceId) ?? selectedTx.invoiceSourceId}`
+                ? `Invoice #${selectedTx.invoiceNumber ?? selectedTx.invoiceSourceId}`
                 : "—"}
             </dd>
             <dt>Gateway & Card</dt>
@@ -3076,8 +3268,19 @@ export function OnlinePaymentsPage() {
             <dt>Processing Fee</dt>
             <dd>
               {selectedTx.feeAmount
-                ? money(selectedTx.feeAmount, selectedTx.currencyCode ?? undefined)
+                ? `${stripeConvertedFeeNote(parseMaybeJson(selectedTx.rawJson), selectedTx.currencyCode) ? "≈ " : ""}${money(selectedTx.feeAmount, selectedTx.currencyCode ?? undefined)}`
                 : "—"}
+              {stripeConvertedFeeNote(
+                parseMaybeJson(selectedTx.rawJson),
+                selectedTx.currencyCode,
+              ) && (
+                <div className="cell-sub">
+                  {stripeConvertedFeeNote(
+                    parseMaybeJson(selectedTx.rawJson),
+                    selectedTx.currencyCode,
+                  )}
+                </div>
+              )}
             </dd>
             <dt>Net Amount</dt>
             <dd style={{ color: "var(--ui-green)", fontWeight: 700 }}>
@@ -3122,7 +3325,10 @@ export function CheckoutLinksPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const baseCurrency = useBaseCurrency();
-  const checkoutLinksQuery = useResourceList<CheckoutLinkRow>("checkoutLinks");
+  // Archived and deleted links too, for the archived and deleted views (#342).
+  const checkoutLinksQuery = useResourceList<CheckoutLinkRow>("checkoutLinks", undefined, {
+    list: { includeArchived: true, includeDeleted: true },
+  });
   const createCheckoutLink = useCreateResource("checkoutLinks");
   const updateCheckoutLink = useUpdateResource("checkoutLinks");
   const deleteCheckoutLink = useDeleteResource("checkoutLinks");
@@ -3132,6 +3338,19 @@ export function CheckoutLinksPage() {
   const [editingLink, setEditingLink] = useState<CheckoutLinkRow | null>(null);
 
   const rows = checkoutLinksQuery.data ?? [];
+  const canEditLinks = useCanRequest()("PUT", "/api/resources/checkoutLinks/x");
+  /** Archive (visibilityState 2) or restore (0) links. An archived link's page stops taking payments. */
+  const setLinksVisibility = async (list: CheckoutLinkRow[], visibilityState: 0 | 2) => {
+    const verb = visibilityState === 0 ? "Restored" : "Archived";
+    const results = await Promise.allSettled(
+      list.map((r) =>
+        updateCheckoutLink.mutateAsync({ sourceId: r.sourceId, body: { visibilityState } }),
+      ),
+    );
+    const failed = results.filter((x) => x.status === "rejected").length;
+    if (failed) toast(`${verb} ${list.length - failed} link(s); ${failed} failed`, "error");
+    else toast(`${verb} ${list.length} link(s)`, "success");
+  };
 
   const getSlugValue = (link: CheckoutLinkRow) => {
     const raw = parseMaybeJson(link.rawJson);
@@ -3347,6 +3566,10 @@ export function CheckoutLinksPage() {
           setEditingLink(r);
           setShowNewModal(true);
         }}
+        onArchiveRow={canEditLinks ? (r) => void setLinksVisibility([r], 2) : undefined}
+        onBulkArchive={canEditLinks ? (list) => void setLinksVisibility(list, 2) : undefined}
+        onRestoreRow={canEditLinks ? (r) => void setLinksVisibility([r], 0) : undefined}
+        onBulkRestore={canEditLinks ? (list) => void setLinksVisibility(list, 0) : undefined}
         onDeleteRow={
           !canDeleteLinks
             ? undefined
@@ -3397,6 +3620,8 @@ export function CheckoutLinksPage() {
           },
         ]}
         loading={checkoutLinksQuery.isLoading}
+        loadError={checkoutLinksQuery.data ? undefined : checkoutLinksQuery.error}
+        onRetry={() => void checkoutLinksQuery.refetch()}
         emptyMessage="No checkout links yet. Click 'New Checkout Link' or [+] to create your first payment link."
         resourceLabel="Checkout Links"
       />
@@ -3467,7 +3692,7 @@ function CheckoutLinkModal({
     crypto.getRandomValues(bytes);
     return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   });
-  const parsedAmount = /^\s*\d*\.?\d+\s*$/.test(amount) ? toMinor(amount) : 0;
+  const parsedAmount = /^\s*\d*\.?\d+\s*$/.test(amount) ? toThousandths(amount) : 0;
 
   const slug = useMemo(() => {
     if (initial?.urlSlug) return initial.urlSlug;
@@ -3501,7 +3726,7 @@ function CheckoutLinkModal({
                 title: name.trim(),
                 name: name.trim(),
                 description: description.trim(),
-                amount: fromMinor(parsedAmount).toFixed(2),
+                amount: fromThousandths(parsedAmount),
                 currencyCode,
                 ...(initial ? {} : { urlSlug: slug }),
                 active,
@@ -3524,6 +3749,7 @@ function CheckoutLinkModal({
         />
         <Field label="Amount" required>
           <DecimalInput
+            currency={currencyCode}
             className="input"
             value={amount}
             onValueChange={(_, text) => setAmount(text)}

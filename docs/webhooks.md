@@ -35,13 +35,23 @@ Each record type has a `create`, `update` and `delete` event, named the way Fres
 | Bill payments       | `bill_payment.create`, `bill_payment.update`, `bill_payment.delete` |
 | Vendors             | `bill_vendor.create`, `bill_vendor.update`, `bill_vendor.delete`    |
 
+Agreements send their signing steps instead:
+
+| Event                 | Sent when                                                                             |
+| --------------------- | ------------------------------------------------------------------------------------- |
+| `agreement.signed`    | A signer signs (once per signer)                                                      |
+| `agreement.declined`  | A signer declines. `data.signers[].declineReason` has the reason they gave            |
+| `agreement.completed` | Every signer has signed (and the countersignature is in), and the signed PDF is ready |
+
+An agreement's `data` is the agreement without its text (fetch it from `/api/agreements/:id`) and its signers' names, emails, statuses and decline reasons. Signature images, IP addresses and signing links aren't sent.
+
 Some things send more than one event:
 
 - An online payment sends `payment.create` and `invoice.update` (the invoice's balance changed). A refund sends `payment.update` and `invoice.update`.
 - Converting an estimate sends `estimate.update` and `invoice.create`. Invoices made by recurring templates, retainers and billed time send `invoice.create`.
 - Sending, marking sent, archiving or restoring a record sends its `update` event.
 
-Through the API, a webhook's `events` list also takes `invoice` (all three invoice events, as in FreshBooks) and `*` (every event).
+Through the API, a webhook's `events` list also takes `invoice` (all three invoice events, as in FreshBooks), `agreement` (the three agreement events) and `*` (every event).
 
 ## What's sent
 

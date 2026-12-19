@@ -5,9 +5,12 @@
  * compound tax beside a primary tax is charged on the subtotal plus the primary tax
  * (taxesOnAmountMinor in document-math).
  *
- * All sums are done in integer cents so the subtotal plus the taxes always equals the total.
+ * All sums are done in integer minor units of the currency (cents; fils for KWD and the other
+ * three-decimal currencies, #481) so the subtotal plus the taxes always equals the total. Without a
+ * currency the amounts are in cents, as before.
  */
 import { fromMinor, toMinor } from "./business";
+import { formatMinor, moneyScale } from "./money";
 import { lineCompounding, taxesOnAmountMinor } from "./document-math";
 
 export type ExpenseTaxLine = {
@@ -29,12 +32,15 @@ function rateOf(t: ExpenseTaxLine): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-function cents(v: string | number | null | undefined): number {
-  return toMinor(v ?? 0);
+type Currency = string | null | undefined;
+
+function cents(v: string | number | null | undefined, currency?: Currency): number {
+  return toMinor(v ?? 0, moneyScale(currency));
 }
 
-function fixed(minor: number): string {
-  return fromMinor(minor).toFixed(2);
+function fixed(minor: number, currency?: Currency): string {
+  const scale = moneyScale(currency);
+  return scale === 2 ? fromMinor(minor).toFixed(2) : formatMinor(minor, scale);
 }
 
 /** Each tax's amount on `subtotalMinor`: from its rate, or its own amount when it has none. */
@@ -42,13 +48,14 @@ function amountsOn(
   subtotalMinor: number,
   taxes: readonly ExpenseTaxLine[],
   isCompound: IsCompound,
+  currency?: Currency,
 ): number[] {
   const byRate = taxesOnAmountMinor(
     subtotalMinor,
     taxes.map((t) => ({ name: t.name, percent: t.percent })),
     isCompound,
   );
-  return taxes.map((t, i) => (rateOf(t) > 0 ? byRate[i] : cents(t.amount)));
+  return taxes.map((t, i) => (rateOf(t) > 0 ? byRate[i] : cents(t.amount, currency)));
 }
 
 /**
@@ -60,16 +67,17 @@ export function expenseTaxesOnSubtotal<T extends ExpenseTaxLine>(
   subtotal: string | number | null | undefined,
   taxes: readonly T[],
   isCompound: IsCompound = noCompound,
+  currency?: Currency,
 ): Array<ExpenseTaxResult<T>> {
-  const minor = amountsOn(cents(subtotal), taxes, isCompound);
+  const minor = amountsOn(cents(subtotal, currency), taxes, isCompound, currency);
   return taxes.map((t, i) => ({
     ...t,
     amount:
       rateOf(t) > 0
-        ? fixed(minor[i])
+        ? fixed(minor[i], currency)
         : typeof t.amount === "string"
           ? t.amount
-          : fixed(cents(t.amount)),
+          : fixed(cents(t.amount, currency), currency),
   }));
 }
 
@@ -77,10 +85,15 @@ export function expenseTaxesOnSubtotal<T extends ExpenseTaxLine>(
 export function expenseTotals(
   subtotal: string | number | null | undefined,
   taxes: readonly ExpenseTaxLine[],
+  currency?: Currency,
 ): { subtotal: string; tax: string; total: string } {
-  const taxMinor = taxes.reduce((sum, t) => sum + cents(t.amount), 0);
-  const subMinor = cents(subtotal);
-  return { subtotal: fixed(subMinor), tax: fixed(taxMinor), total: fixed(subMinor + taxMinor) };
+  const taxMinor = taxes.reduce((sum, t) => sum + cents(t.amount, currency), 0);
+  const subMinor = cents(subtotal, currency);
+  return {
+    subtotal: fixed(subMinor, currency),
+    tax: fixed(taxMinor, currency),
+    total: fixed(subMinor + taxMinor, currency),
+  };
 }
 
 /**
@@ -95,9 +108,13 @@ export function splitExpenseTotal<T extends ExpenseTaxLine>(
   total: string | number | null | undefined,
   taxes: readonly T[],
   isCompound: IsCompound = noCompound,
+  currency?: Currency,
 ): { subtotal: string; tax: string; total: string; taxes: Array<ExpenseTaxResult<T>> } {
-  const totalMinor = cents(total);
-  const fixedMinor = taxes.reduce((sum, t) => (rateOf(t) > 0 ? sum : sum + cents(t.amount)), 0);
+  const totalMinor = cents(total, currency);
+  const fixedMinor = taxes.reduce(
+    (sum, t) => (rateOf(t) > 0 ? sum : sum + cents(t.amount, currency)),
+    0,
+  );
   const rates = taxes.map((t) => rateOf(t) / 100);
   const { compounded, swap } = lineCompounding(
     { taxName1: taxes[0]?.name, taxName2: taxes[1]?.name },
@@ -116,10 +133,10 @@ export function splitExpenseTotal<T extends ExpenseTaxLine>(
     minor[primaryAt] = backOut(totalMinor - minor[compoundAt], rateOf(taxes[primaryAt]));
     const taxMinor = minor[0] + minor[1];
     return {
-      subtotal: fixed(totalMinor - taxMinor),
-      tax: fixed(taxMinor),
-      total: fixed(totalMinor),
-      taxes: taxes.map((t, i) => ({ ...t, amount: fixed(minor[i]) })),
+      subtotal: fixed(totalMinor - taxMinor, currency),
+      tax: fixed(taxMinor, currency),
+      total: fixed(totalMinor, currency),
+      taxes: taxes.map((t, i) => ({ ...t, amount: fixed(minor[i], currency) })),
     };
   }
   const factor =
@@ -127,13 +144,13 @@ export function splitExpenseTotal<T extends ExpenseTaxLine>(
       ? (1 + rates[0]) * (1 + rates[1])
       : 1 + rates.reduce((a, b) => a + b, 0);
   const baseMinor = Math.round((totalMinor - fixedMinor) / factor);
-  const minor = amountsOn(baseMinor, taxes, isCompound);
+  const minor = amountsOn(baseMinor, taxes, isCompound, currency);
   const taxMinor = minor.reduce((a, b) => a + b, 0);
   return {
-    subtotal: fixed(totalMinor - taxMinor),
-    tax: fixed(taxMinor),
-    total: fixed(totalMinor),
-    taxes: taxes.map((t, i) => ({ ...t, amount: fixed(minor[i]) })),
+    subtotal: fixed(totalMinor - taxMinor, currency),
+    tax: fixed(taxMinor, currency),
+    total: fixed(totalMinor, currency),
+    taxes: taxes.map((t, i) => ({ ...t, amount: fixed(minor[i], currency) })),
   };
 }
 
@@ -147,11 +164,13 @@ export function expenseTaxesForEntry<T extends ExpenseTaxLine>(
   taxes: readonly T[],
   includesTax: boolean,
   isCompound: IsCompound = noCompound,
+  currency?: Currency,
 ): Array<ExpenseTaxResult<T>> {
-  if (!(cents(entered) > 0)) return taxes.map((t) => ({ ...t, amount: String(t.amount ?? "") }));
+  if (!(cents(entered, currency) > 0))
+    return taxes.map((t) => ({ ...t, amount: String(t.amount ?? "") }));
   return includesTax
-    ? splitExpenseTotal(entered, taxes, isCompound).taxes
-    : expenseTaxesOnSubtotal(entered, taxes, isCompound);
+    ? splitExpenseTotal(entered, taxes, isCompound, currency).taxes
+    : expenseTaxesOnSubtotal(entered, taxes, isCompound, currency);
 }
 
 /**
@@ -162,9 +181,14 @@ export function expenseEntryTotals(
   entered: string | number | null | undefined,
   taxes: readonly ExpenseTaxLine[],
   includesTax: boolean,
+  currency?: Currency,
 ): { subtotal: string; tax: string; total: string } {
-  if (!includesTax) return expenseTotals(entered, taxes);
-  const taxMinor = taxes.reduce((sum, t) => sum + cents(t.amount), 0);
-  const totalMinor = cents(entered);
-  return { subtotal: fixed(totalMinor - taxMinor), tax: fixed(taxMinor), total: fixed(totalMinor) };
+  if (!includesTax) return expenseTotals(entered, taxes, currency);
+  const taxMinor = taxes.reduce((sum, t) => sum + cents(t.amount, currency), 0);
+  const totalMinor = cents(entered, currency);
+  return {
+    subtotal: fixed(totalMinor - taxMinor, currency),
+    tax: fixed(taxMinor, currency),
+    total: fixed(totalMinor, currency),
+  };
 }

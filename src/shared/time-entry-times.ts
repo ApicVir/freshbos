@@ -7,6 +7,8 @@
  * https://support.freshbooks.com/hc/en-us/articles/225525527
  */
 
+import { invalidDateMessage, isRealIsoDay } from "./iso-date";
+
 /** Settings → Time Tracking → "Track time as". */
 export const TIME_ENTRY_FORMATS = ["duration", "startEnd"] as const;
 export type TimeEntryFormat = (typeof TIME_ENTRY_FORMATS)[number];
@@ -90,6 +92,7 @@ export function startEndToEntry(
   end: unknown,
 ): { startedAt: string; duration: number } | { error: string } {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { error: "Date must be YYYY-MM-DD" };
+  if (!isRealIsoDay(date)) return { error: invalidDateMessage(date) };
   const s = parseClockTime(start);
   const e = parseClockTime(end);
   if (s === null) return { error: "Enter a start time, like 9:00 or 9:00 AM" };

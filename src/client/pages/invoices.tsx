@@ -1,8 +1,13 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { tabUrl } from "../lib/tab-business";
+import { LinkedAgreements } from "../components/linked-agreements";
 import { paymentHistoryEntries } from "../lib/payment-history";
 import type { PaymentForHistory } from "../lib/payment-history";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useEmailRequest } from "../lib/email-request";
+import { ThankYouModal } from "../components/thank-you-modal";
+import { useOpenNewParam } from "../lib/new-document-search";
 import {
   Archive,
   Ban,
@@ -24,6 +29,7 @@ import {
   Link2,
   Mail,
   Pause,
+  Pencil,
   MessageSquare,
   Play,
   Plus,
@@ -48,11 +54,14 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import type { ClientRow, GenericRow, InvoiceRow, PaymentRow, Raw } from "../lib/api";
+import { fetchClientNames, useClientsByIds, useClientsNamed } from "../lib/client-picker";
+import { ClientPicker } from "../components/client-picker";
 import { Dropdown, Loading, StatusBadge } from "../components/ui";
-import { DatePicker } from "../components/inputs";
+import { DatePicker, FileButton } from "../components/inputs";
 import {
   DocumentStatusBanner,
   ListTable as DataTable,
+  NarrowRowSummary,
   OnboardingBanner,
   PaperDocumentSheet,
   useDocumentTaxNumbers,
@@ -62,10 +71,30 @@ import {
   assertEmailDelivered,
   emailErrorMessage,
 } from "../components/kit";
-import type { BulkAction, ListColumn, RowAction } from "../components/kit";
+import type {
+  BulkAction,
+  BulkSelection,
+  ListColumn,
+  ListServerQuery,
+  RowAction,
+} from "../components/kit";
 import { duplicatedScheduleFields, invoiceScheduleRows } from "./documents/schedule";
+import { paymentPrefill } from "./documents/payment-prefill";
 import { buildZip } from "../../shared/zip";
-import { moneyAmountProblem, normalizeMoney } from "../../shared/money";
+import { depositSettingsOf, invoiceListStatus } from "../../shared/invoice-list";
+import {
+  moneyAmountProblem,
+  applyCreditAmountProblem,
+  applyCreditDefaultThousandths,
+  fromThousandths,
+  settleAmountText,
+  roundMoney,
+  settleDecimals,
+  storedMoney,
+  currencyMinor,
+  formatCurrencyMinor,
+  roundMinorToCurrency,
+} from "../../shared/money";
 import {
   AssignProjectModal,
   CURRENCIES,
@@ -78,12 +107,13 @@ import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import {
   isOnlinePayment,
+  hasRefundableLeft,
   isStripePayment,
   refundedLabel,
   RefundPaymentModal,
   useCanRefundPayments,
 } from "../components/refund-payment-modal";
-import { AutoPayBar } from "./saved-card";
+import { AutoPayBar, PayPalHoldBar } from "./saved-card";
 import {
   ChargeCardMenuItem,
   ChargeCardModal,
@@ -92,7 +122,12 @@ import {
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { DocumentComments } from "./documents/comments";
 import { fetchShareLink } from "./documents/share-link";
-import { BulkMarkPaidModal, ExportInvoicesModal } from "./documents/invoice-list-modals";
+import {
+  BulkAddPaymentsModal,
+  bulkPaymentsSummary,
+  BulkMarkPaidModal,
+  ExportInvoicesModal,
+} from "./documents/invoice-list-modals";
 import {
   MAX_MARK_PAID,
   MAX_PRINT,
@@ -106,6 +141,7 @@ import {
   invoicesPrintUrl,
   isDraftInvoice,
   sharedClient,
+  invoiceDescription,
   invoiceHasBilledWork,
   invoicesForExport,
   markSentMessage,
@@ -113,6 +149,7 @@ import {
 import { canSendReminder, sendInvoiceReminder } from "./documents/reminders";
 import { normalizeRemindersSettings } from "../../shared/late-payments";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
+import type { AllMatchingInvoices } from "./documents/lifecycle";
 import type { HiddenView } from "./documents/lifecycle";
 import { generateNowMessage } from "./documents/generate-now";
 import type { GenerateNowResult } from "./documents/generate-now";
@@ -120,6 +157,7 @@ import {
   copiedDocumentFields,
   copiedInvoiceSettings,
   copyLines,
+  depositStillDue,
   invoiceDeposit,
   documentStyle,
 } from "./documents/line-taxes";
@@ -129,7 +167,9 @@ import { frequencyLabel } from "./recurring-schedule";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
 import {
   documentAuditEvents,
+  historyDate,
   emailHistoryText,
+  createdAmount,
   recordChangeEvents,
   sortHistory,
   useCurrentUserName,
@@ -146,7 +186,8 @@ import {
   totalsByCurrency,
 } from "./documents/locale";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
-import { defaultCurrency, formatDate, money } from "../lib/format";
+import { defaultCurrency, formatDate, money, moneyWithCode } from "../lib/format";
+import { markInvoicePaid, recordBulkPayment } from "../lib/mark-paid";
 import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
 import {
   AGING_RANGES,
@@ -157,6 +198,7 @@ import {
 import { daysOverdue, receivableBalance, summarizeReceivables } from "../../shared/receivables";
 import type { InvoiceBucket, InvoiceListSearch } from "../lib/invoice-search";
 import { DecimalInput } from "../components/decimal-input";
+import { DialogBox, ModalBackdrop } from "../components/form-bits";
 
 // Only statuses displayStatus() can actually return.
 const INVOICE_STATUSES = [
@@ -171,7 +213,7 @@ const INVOICE_STATUSES = [
 ];
 
 function moneyCode(val: unknown, currency = defaultCurrency()): string {
-  return `${money(amt(val), currency)} ${currency}`;
+  return moneyWithCode(amt(val), currency);
 }
 
 /** Downloads the invoices' PDFs: one PDF for one invoice, else a ZIP of them. */
@@ -223,41 +265,9 @@ function duplicateDueDate(inv: InvoiceRow, today: string): string {
  * The invoice's status, lowercased. A deleted invoice's status is "deleted"; the status it had
  * (and gets back on restore) is kept in v3Status, so the deleted list shows Draft, Sent…
  */
-function statusBeforeDeletion(inv: InvoiceRow): string {
-  const s = (inv.status ?? "").toLowerCase();
-  if (s !== "deleted") return s;
-  const row = inv as InvoiceRow & { v3Status?: string | null; displayStatus?: string | null };
-  return String(row.v3Status || row.displayStatus || "sent").toLowerCase();
-}
-
-/** Whether the invoice asks for a deposit and the payments so far cover it. */
-function depositPaid(inv: InvoiceRow): boolean {
-  const total = Number(inv.amount ?? 0);
-  const paid = Math.max(0, total - Number(inv.outstanding ?? total));
-  return invoiceDeposit((inv.rawJson ?? {}) as Raw, total, paid).depositStatus === "paid";
-}
-
+/** The status the list shows (src/shared/invoice-list.ts, which the server's list uses too). */
 export function displayStatus(inv: InvoiceRow, today: string): string {
-  const ps = (inv.paymentStatus ?? "").toLowerCase();
-  if (ps === "paid" || ps === "auto-paid") return "Paid";
-  // A partly paid invoice past its due date is overdue (as on the Clients page and the dashboard).
-  if (ps === "partial" || ps === "partially paid") {
-    const due = Number(inv.outstanding ?? 0);
-    if (due > 0 && daysOverdue(inv, today) > 0) return "Overdue";
-    // FreshBooks moves an invoice from Sent to Deposit Paid once its deposit is paid in full.
-    return depositPaid(inv) ? "Deposit Paid" : "Partially Paid";
-  }
-  const s = statusBeforeDeletion(inv);
-  if (s === "paid") return "Paid";
-  if (s === "draft") return "Draft";
-  const out = Number(inv.outstanding ?? inv.amount ?? 0);
-  if (out <= 0 && Number(inv.amount ?? 0) > 0) return "Paid";
-  // The receivables rule (src/shared/receivables.ts daysOverdue), shared with the Overdue filter,
-  // the dashboard and Accounts Aging: no due date means due on the issue date (due on receipt).
-  if (out > 0 && daysOverdue(inv, today) > 0) return "Overdue";
-  if (s === "viewed") return "Viewed";
-  if (s === "sent") return "Sent";
-  return out > 0 ? "Outstanding" : "Paid";
+  return invoiceListStatus(inv, today, depositSettingsOf((inv.rawJson ?? {}) as Raw));
 }
 
 /** The status badge on invoice lists (Invoices, and a client's Invoices tab): Paid, Partially Paid, Draft, Viewed, Overdue or Sent. */
@@ -271,26 +281,70 @@ export function invoiceBadgeLabel(inv: InvoiceRow, today: string): string {
   return st === "Overdue" ? "Overdue" : "Sent";
 }
 
-function invoiceDescription(inv: InvoiceRow): string {
-  const raw = (inv.rawJson ?? {}) as Raw;
-  if (typeof raw.description === "string" && raw.description.trim()) {
-    return raw.description.trim();
+type InvoiceListParams = {
+  view: "active" | "archived" | "deleted";
+  status?: string;
+  client?: string;
+  template?: string;
+  currency?: string;
+  from?: string;
+  to?: string;
+  bucket?: string;
+  aging?: string;
+  kpiCurrency: string;
+};
+
+/** What GET /api/invoices/list answers (src/server/ops/domain-list-pages.ts). */
+type InvoicesPageData = {
+  rows: InvoiceRow[];
+  total: number;
+  totals: { currency: string; overdue: number; outstanding: number; draft: number };
+  currencies: string[];
+  recent: InvoiceRow[];
+};
+
+const INVOICE_SORT_KEYS: Record<string, string> = {
+  client: "client",
+  dates: "dates",
+  amount: "amount",
+};
+
+function invoicesListUrl(
+  params: InvoiceListParams,
+  table: ListServerQuery | null,
+  opts: { all?: boolean } = {},
+): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
+  if (table?.search) qs.set("q", table.search);
+  const sort = table?.sortKey ? INVOICE_SORT_KEYS[table.sortKey] : undefined;
+  if (sort) {
+    qs.set("sort", sort);
+    qs.set("dir", table?.sortDir === 1 ? "asc" : "desc");
   }
-  const lines = (raw.lines as Raw[] | undefined) ?? [];
-  for (const l of lines) {
-    const desc = String(l.description ?? "").trim();
-    const name = String(l.name ?? "").trim();
-    if (desc) return desc;
-    if (name) return name;
+  if (opts.all) qs.set("all", "1");
+  else if (table) {
+    qs.set("offset", String((table.page - 1) * table.pageSize));
+    qs.set("limit", String(table.pageSize));
   }
-  return "";
+  return `/api/invoices/list?${qs.toString()}`;
+}
+
+/** One page of the Invoices list, its cards and recent invoices, from the server. */
+function useInvoicesPage(params: InvoiceListParams, table: ListServerQuery | null) {
+  return useQuery({
+    // Under ["resources", "invoices"], so every invoice change refreshes it.
+    queryKey: ["resources", "invoices", "page", params, table],
+    enabled: table !== null,
+    queryFn: () =>
+      apiGet<{ data: InvoicesPageData }>(invoicesListUrl(params, table)).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
 }
 
 export function InvoicesPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const invoices = useResourceList<InvoiceRow>("invoices");
-  const clients = useResourceList<ClientRow>("clients");
   const createInvoice = useCreateResource<InvoiceRow>("invoices");
   const updateInvoice = useUpdateResource("invoices");
   const toast = useToast();
@@ -298,13 +352,6 @@ export function InvoicesPage() {
   const business = useBusinessProfile();
   const lifecycle = useDocumentLifecycle("invoices");
   const run = useRunAction();
-  // The archived or deleted list (FreshBooks: deleted documents can be viewed and restored), or null for the active one.
-  const [hiddenView, setHiddenView] = useState<HiddenView | null>(null);
-  const showArchived = hiddenView !== null;
-  const archived = useArchivedDocuments<InvoiceRow>("invoices", hiddenView);
-  // Always loaded: archived unpaid invoices are still owed, so they count in the KPIs.
-  const archivedForKpis = useArchivedDocuments<InvoiceRow>("invoices", "archived");
-
   // Filters live in the URL (validated by the route's validateSearch), so they can be linked to.
   const search = useSearch({ from: "/invoices" });
   const setSearch = (patch: Partial<InvoiceListSearch>) =>
@@ -318,6 +365,16 @@ export function InvoicesPage() {
       },
       replace: true,
     });
+  // The archived or deleted list (FreshBooks: deleted documents can be viewed and restored), or
+  // null for the active one. In the URL too, so Back and a link keep it.
+  const hiddenView: HiddenView | null = search.view ?? null;
+  const showArchived = hiddenView !== null;
+  const setHiddenView = (view: HiddenView | null) => setSearch({ view: view ?? undefined });
+  // The table's search, sort, page and page size (ListTable `urlState`).
+  const tableUrlState = useMemo(
+    () => ({ q: search.q, sort: search.sort, dir: search.dir, page: search.page, per: search.per }),
+    [search.q, search.sort, search.dir, search.page, search.per],
+  );
 
   // Empty until the user picks one, so the business currency applies once the profile has loaded.
   const kpiCurrency = (search.currency || business.currency || defaultCurrency()).toUpperCase();
@@ -340,7 +397,8 @@ export function InvoicesPage() {
     clientSourceId?: string | null;
   }>("recurringProfiles", templateFilter || undefined);
   const setClientFilter = (client: string) => setSearch({ client: client || undefined });
-  const [currencyFilter, setCurrencyFilter] = useState("");
+  const currencyFilter = search.cur ?? "";
+  const setCurrencyFilter = (cur: string) => setSearch({ cur: cur || undefined });
   const dateFrom = search.from ?? "";
   const setDateFrom = (from: string) => setSearch({ from: from || undefined });
   const dateTo = search.to ?? "";
@@ -350,125 +408,91 @@ export function InvoicesPage() {
   const [paymentModalInv, setPaymentModalInv] = useState<InvoiceRow | null>(null);
   const [showExport, setShowExport] = useState(false);
   const [bulkPaid, setBulkPaid] = useState<{ rows: InvoiceRow[]; clear: () => void } | null>(null);
+  const [bulkPayments, setBulkPayments] = useState<{
+    rows: InvoiceRow[];
+    clear: () => void;
+  } | null>(null);
   const [bulkAssign, setBulkAssign] = useState<{ rows: InvoiceRow[]; clear: () => void } | null>(
     null,
   );
   const [emailModalInv, setEmailModalInv] = useState<InvoiceRow | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
 
-  const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
-  const clientMap = useMemo(() => {
-    const m = new Map<string, ClientRow>();
-    for (const c of clients.data ?? []) m.set(c.sourceId, c);
-    return m;
-  }, [clients.data]);
-
-  const allRows = invoices.data ?? [];
-  const activeRows = useMemo(
-    () => allRows.filter((i) => (i.visibilityState ?? 0) === 0),
-    [allRows],
-  );
-  // Currencies offered in the KPI/filters: the business currency plus every currency actually used.
-  const usedCurrencies = useMemo(() => {
-    const set = new Set<string>([business.currency.toUpperCase()]);
-    for (const i of allRows) if (i.currencyCode) set.add(i.currencyCode.toUpperCase());
-    return [...set].sort();
-  }, [allRows, business.currency]);
-
-  // Archived invoices that are still owed: they count in Outstanding and Overdue (FreshBooks:
-  // archived items leave the list but still count in reports), and show when those are clicked.
-  const archivedOwed = useMemo(
-    () => (archivedForKpis.data ?? []).filter((i) => receivableBalance(i) > 0),
-    [archivedForKpis.data],
-  );
-
-  // Currency-scoped KPI calculations (strictly scoped to kpiCurrency!). Outstanding and Overdue
-  // use the receivables rule shared with the dashboard and Accounts Aging.
-  const kpiTotals = useMemo(() => {
-    const owed = summarizeReceivables([...activeRows, ...archivedOwed], {
-      currency: kpiCurrency,
-      asOf: today,
-      defaultCurrency: defaultCurrency(),
-    });
-    let draft = 0;
-    for (const inv of activeRows) {
-      const cur = (inv.currencyCode ?? defaultCurrency()).toUpperCase();
-      if (cur !== kpiCurrency.toUpperCase()) continue;
-      if (displayStatus(inv, today) === "Draft") draft += Number(inv.amount ?? 0);
-    }
-    return { overdue: owed.overdue, outstanding: owed.total, draft };
-  }, [activeRows, archivedOwed, kpiCurrency, today]);
-
-  const filtered = useMemo(() => {
-    const owedFilter = kpiBucketFilter === "overdue" || kpiBucketFilter === "outstanding";
-    const pool = owedFilter || agingFilter ? [...allRows, ...archivedOwed] : allRows;
-    return pool.filter((inv) => {
-      const cur = (inv.currencyCode ?? defaultCurrency()).toUpperCase();
-      const st = displayStatus(inv, today);
-      const owed = receivableBalance(inv) > 0;
-      const late = daysOverdue(inv, today);
-
-      // KPI bucket click filter
-      if (kpiBucketFilter) {
-        if (cur !== kpiCurrency.toUpperCase()) return false;
-        if (kpiBucketFilter === "overdue" && !(owed && late > 0)) return false;
-        if (kpiBucketFilter === "outstanding" && !owed) return false;
-        if (kpiBucketFilter === "draft" && st !== "Draft") return false;
-      }
-
-      // Aging filter (dashboard aging widget): outstanding invoices this many days past due.
-      if (agingFilter) {
-        if (cur !== kpiCurrency.toUpperCase()) return false;
-        if (!owed || agingRangeFor(late) !== agingFilter) return false;
-      }
-
-      if (statusFilter) {
-        const rawSt = (inv.status ?? "").toLowerCase();
-        if (
-          st.toLowerCase() !== statusFilter.toLowerCase() &&
-          rawSt !== statusFilter.toLowerCase()
-        ) {
-          return false;
-        }
-      }
-      if (clientFilter && inv.clientSourceId !== clientFilter) return false;
-      // "View invoices from this template" (the server says which template made each invoice).
-      if (templateFilter && invoicesFromTemplate([inv], templateFilter).length === 0) return false;
-      if (currencyFilter && cur !== currencyFilter.toUpperCase()) return false;
-      if (dateFrom && (inv.createDate ?? "") < dateFrom) return false;
-      if (dateTo && (inv.createDate ?? "") > dateTo) return false;
-
-      return true;
-    });
-  }, [
-    allRows,
-    archivedOwed,
-    kpiBucketFilter,
-    agingFilter,
+  // The list is filtered, sorted and paged on the server (src/server/ops/domain-list-pages.ts),
+  // with the same rules (src/shared/invoice-list.ts): never every invoice of large books.
+  const [tableQuery, setTableQuery] = useState<ListServerQuery | null>(null);
+  const listFilters: InvoiceListParams = {
+    view: hiddenView ?? "active",
+    status: statusFilter || undefined,
+    client: clientFilter || undefined,
+    template: templateFilter || undefined,
+    currency: currencyFilter || undefined,
+    from: dateFrom || undefined,
+    to: dateTo || undefined,
+    bucket: kpiBucketFilter || undefined,
+    aging: agingFilter || undefined,
     kpiCurrency,
-    statusFilter,
-    clientFilter,
-    templateFilter,
-    currencyFilter,
-    dateFrom,
-    dateTo,
-    today,
-  ]);
-
-  // The template filter applies to the archived and deleted lists too.
-  const archivedFiltered = invoicesFromTemplate(archived.data ?? [], templateFilter || undefined);
-
-  const recent = useMemo(
-    () =>
-      [...activeRows]
-        .sort((a, b) =>
-          (b.createDate ?? b.updatedAt ?? "").localeCompare(a.createDate ?? a.updatedAt ?? ""),
-        )
-        .slice(0, 4),
-    [activeRows],
+  };
+  const invoicesPage = useInvoicesPage(listFilters, tableQuery);
+  const pageData = invoicesPage.data;
+  // Currencies offered in the KPI/filters: the business currency plus every currency actually used.
+  const usedCurrencies = pageData?.currencies ?? [business.currency.toUpperCase()];
+  const kpiTotals = pageData?.totals ?? { overdue: 0, outstanding: 0, draft: 0 };
+  // A failed load shows a dash, never $0: zeros would read as "no invoices" (#523).
+  const kpiMoney = (n: number) =>
+    !pageData && invoicesPage.isError ? "—" : formatMoneyWhole(n, kpiCurrency, business.locale);
+  const recent = pageData?.recent ?? [];
+  const pageRows = pageData?.rows ?? [];
+  // The clients of the invoices on screen only (#492).
+  const screenClients = useClientsByIds(
+    [...pageRows, ...recent, ...(bulkPayments?.rows ?? []), emailModalInv].map(
+      (i) => i?.clientSourceId,
+    ),
   );
+  const names = useMemo(() => clientNameMap(screenClients.data), [screenClients.data]);
+  const clientMap = useMemo(
+    () => new Map((screenClients.data ?? []).map((c) => [c.sourceId, c as ClientRow])),
+    [screenClients.data],
+  );
+  /** Every invoice matching the filters, as the few fields the list keeps (select all, export). */
+  const allMatching = (
+    view: "active" | "archived" | "deleted" = "active",
+    filters: InvoiceListParams = listFilters,
+    table: ListServerQuery | null = tableQuery,
+  ) =>
+    apiGet<{ data: { rows: InvoiceRow[] } }>(
+      invoicesListUrl({ ...filters, view }, table, { all: true }),
+    ).then((r) => r.data.rows);
+  /**
+   * "Every matching invoice" for POST /api/invoices/bulk: the list's filters as GET
+   * /api/invoices/list takes them (the server matches them again), the count, the ones unticked.
+   */
+  const allMatchingBody = (selection: BulkSelection): AllMatchingInvoices | undefined => {
+    if (!selection.allMatching) return undefined;
+    const qs = new URLSearchParams(
+      invoicesListUrl(selection.filters as InvoiceListParams, {
+        ...selection.query,
+        page: 1,
+        pageSize: 1,
+      }).split("?")[1],
+    );
+    const filters: Record<string, unknown> = {};
+    for (const [k, v] of qs) if (k !== "offset" && k !== "limit") filters[k] = v;
+    return { filters, total: selection.total, excluded: selection.excluded };
+  };
 
-  const duplicate = (i: InvoiceRow) =>
+  // One copy per click: a second click (or a double click) while the first is saving does nothing.
+  const [duplicating, setDuplicating] = useState(false);
+  const duplicate = async (i: InvoiceRow) => {
+    if (duplicating) return;
+    setDuplicating(true);
+    try {
+      await duplicateInvoice(i);
+    } finally {
+      setDuplicating(false);
+    }
+  };
+  const duplicateInvoice = (i: InvoiceRow) =>
     run(async () => {
       const raw = (i.rawJson ?? {}) as Raw;
       const lines = copyLines(raw.lines);
@@ -694,6 +718,24 @@ export function InvoicesPage() {
       },
     },
     {
+      // FreshBooks' bulk payments: one date, type and notes for all (or each its own), and an
+      // amount per invoice starting at its balance.
+      label: "Add Payments",
+      icon: <CreditCard size={13} />,
+      onClick: (selectedRows, clearSelection) => {
+        const unpaid = selectedRows.filter((inv) => Number(inv.outstanding ?? inv.amount ?? 0) > 0);
+        if (unpaid.length === 0) {
+          toast("The selected invoices have nothing outstanding", "default");
+          return;
+        }
+        if (unpaid.length > MAX_MARK_PAID) {
+          toast(`Add payments to up to ${MAX_MARK_PAID} invoices at once`, "default");
+          return;
+        }
+        setBulkPayments({ rows: unpaid, clear: clearSelection });
+      },
+    },
+    {
       // FreshBooks: Bulk Actions → Print, up to 50 invoices.
       label: "Print",
       icon: <Printer size={13} />,
@@ -729,8 +771,13 @@ export function InvoicesPage() {
           {
             label: "Restore",
             icon: <RotateCcw size={13} />,
-            onClick: async (selectedRows: InvoiceRow[], clearSelection: () => void) => {
-              if (await lifecycle.restore(selectedRows)) clearSelection();
+            onClick: async (
+              selectedRows: InvoiceRow[],
+              clearSelection: () => void,
+              selection: BulkSelection,
+            ) => {
+              if (await lifecycle.restore(selectedRows, allMatchingBody(selection)))
+                clearSelection();
             },
           },
         ]
@@ -738,8 +785,13 @@ export function InvoicesPage() {
           {
             label: "Archive",
             icon: <Archive size={13} />,
-            onClick: async (selectedRows: InvoiceRow[], clearSelection: () => void) => {
-              if (await lifecycle.archive(selectedRows)) clearSelection();
+            onClick: async (
+              selectedRows: InvoiceRow[],
+              clearSelection: () => void,
+              selection: BulkSelection,
+            ) => {
+              if (await lifecycle.archive(selectedRows, allMatchingBody(selection)))
+                clearSelection();
             },
           },
         ]),
@@ -747,8 +799,8 @@ export function InvoicesPage() {
       label: "Delete",
       icon: <Trash2 size={13} />,
       danger: true,
-      onClick: async (selectedRows, clearSelection) => {
-        if (await lifecycle.remove(selectedRows)) clearSelection();
+      onClick: async (selectedRows, clearSelection, selection) => {
+        if (await lifecycle.remove(selectedRows, allMatchingBody(selection))) clearSelection();
       },
     },
   ];
@@ -781,6 +833,10 @@ export function InvoicesPage() {
                 </span>
               )}
             </div>
+            <NarrowRowSummary>
+              <span>{moneyCode(i.amount, i.currencyCode ?? defaultCurrency())}</span>
+              <StatusBadge status={invoiceBadgeLabel(i, today)} />
+            </NarrowRowSummary>
           </div>
         );
       },
@@ -930,7 +986,6 @@ export function InvoicesPage() {
                     fontWeight: 700,
                     fontSize: 13,
                     cursor: "pointer",
-                    outline: "none",
                   }}
                 >
                   {usedCurrencies.map((c) => (
@@ -970,7 +1025,7 @@ export function InvoicesPage() {
                     overflowWrap: "anywhere",
                   }}
                 >
-                  {formatMoneyWhole(kpiTotals.overdue, kpiCurrency, business.locale)}
+                  {kpiMoney(kpiTotals.overdue)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>overdue</div>
               </button>
@@ -995,7 +1050,7 @@ export function InvoicesPage() {
                     overflowWrap: "anywhere",
                   }}
                 >
-                  {formatMoneyWhole(kpiTotals.outstanding, kpiCurrency, business.locale)}
+                  {kpiMoney(kpiTotals.outstanding)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>
                   total outstanding
@@ -1022,7 +1077,7 @@ export function InvoicesPage() {
                     overflowWrap: "anywhere",
                   }}
                 >
-                  {formatMoneyWhole(kpiTotals.draft, kpiCurrency, business.locale)}
+                  {kpiMoney(kpiTotals.draft)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>in draft</div>
               </button>
@@ -1123,11 +1178,47 @@ export function InvoicesPage() {
                   : "All Invoices"
             }
             onQuickAdd={() => navigate({ to: "/invoices/new" })}
-            rows={showArchived ? archivedFiltered : filtered}
+            rows={pageRows}
             columns={columns}
             rowKey={(i) => i.sourceId}
-            loading={showArchived ? archived.isLoading : invoices.isLoading}
-            emptyMessage={hiddenView ? `No ${hiddenView} invoices.` : undefined}
+            loading={invoicesPage.isLoading}
+            loadError={pageData ? undefined : invoicesPage.error}
+            onRetry={() => void invoicesPage.refetch()}
+            server={{
+              total: pageData?.total ?? 0,
+              onQueryChange: setTableQuery,
+              selectAll: () => allMatching(hiddenView ?? "active"),
+              // A filter change is a new list: Select all no longer applies (QA R6 bug 1). The
+              // cards' currency as the URL has it: the business currency arriving isn't a change.
+              filters: { ...listFilters, kpiCurrency: search.currency },
+            }}
+            urlState={{
+              values: tableUrlState,
+              onChange: (next) =>
+                setSearch({
+                  q: next.q,
+                  sort: next.sort,
+                  dir: next.dir,
+                  page: next.page,
+                  per: next.per,
+                }),
+            }}
+            emptyMessage={
+              hiddenView
+                ? `No ${hiddenView} invoices.`
+                : tableQuery?.search ||
+                    Object.entries(tableQuery?.filters ?? {}).some(([, v]) => v) ||
+                    statusFilter ||
+                    clientFilter ||
+                    templateFilter ||
+                    currencyFilter ||
+                    dateFrom ||
+                    dateTo ||
+                    kpiBucketFilter ||
+                    agingFilter
+                  ? undefined
+                  : "No invoices yet. Click + to create your first invoice."
+            }
             onRowClick={(i) =>
               navigate({
                 to: "/invoices/$invoiceId",
@@ -1141,16 +1232,6 @@ export function InvoicesPage() {
                 : bulkActions
             }
             searchPlaceholder="Search"
-            filterPredicate={(inv, q) => {
-              const clientName = names.get(inv.clientSourceId ?? "") ?? "";
-              const num = inv.invoiceNumber ?? inv.sourceId ?? "";
-              const desc = invoiceDescription(inv);
-              const st = displayStatus(inv, today);
-              const cur = inv.currencyCode ?? defaultCurrency();
-              return [clientName, num, desc, st, cur, String(inv.amount ?? "")].some((v) =>
-                v.toLowerCase().includes(q.toLowerCase()),
-              );
-            }}
             advancedSearchContent={
               <div>
                 <div
@@ -1158,8 +1239,9 @@ export function InvoicesPage() {
                   style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}
                 >
                   <div className="field">
-                    <label>Status</label>
+                    <label htmlFor="invoice-adv-status">Status</label>
                     <select
+                      id="invoice-adv-status"
                       className="select"
                       value={statusFilter}
                       onChange={(e) => setStatusFilter(e.target.value)}
@@ -1173,25 +1255,19 @@ export function InvoicesPage() {
                     </select>
                   </div>
                   <div className="field">
-                    <label>Client</label>
-                    <select
-                      className="select"
+                    <label htmlFor="invoice-client-filter">Client</label>
+                    <ClientPicker
+                      id="invoice-client-filter"
+                      includeArchived
                       value={clientFilter}
-                      onChange={(e) => setClientFilter(e.target.value)}
-                    >
-                      <option value="">All Clients</option>
-                      {(clients.data ?? []).map((c) => (
-                        <option key={c.sourceId} value={c.sourceId}>
-                          {c.organization ||
-                            [c.firstName, c.lastName].filter(Boolean).join(" ") ||
-                            c.sourceId}
-                        </option>
-                      ))}
-                    </select>
+                      options={[{ value: "", label: "All Clients" }]}
+                      onChange={(v) => setClientFilter(v)}
+                    />
                   </div>
                   <div className="field">
-                    <label>Currency</label>
+                    <label htmlFor="invoice-adv-currency">Currency</label>
                     <select
+                      id="invoice-adv-currency"
                       className="select"
                       value={currencyFilter}
                       onChange={(e) => setCurrencyFilter(e.target.value)}
@@ -1206,20 +1282,18 @@ export function InvoicesPage() {
                   </div>
                   <div className="field">
                     <label>Issued Date From</label>
-                    <input
-                      type="date"
-                      className="input"
+                    <DatePicker
+                      aria-label="Issued Date From"
                       value={dateFrom}
-                      onChange={(e) => setDateFrom(e.target.value)}
+                      onChange={(v) => setDateFrom(v)}
                     />
                   </div>
                   <div className="field">
                     <label>Issued Date To</label>
-                    <input
-                      type="date"
-                      className="input"
+                    <DatePicker
+                      aria-label="Issued Date To"
                       value={dateTo}
-                      onChange={(e) => setDateTo(e.target.value)}
+                      onChange={(v) => setDateTo(v)}
                     />
                   </div>
                 </div>
@@ -1228,8 +1302,8 @@ export function InvoicesPage() {
                     type="button"
                     className="btn"
                     onClick={() => {
-                      setCurrencyFilter("");
                       setSearch({
+                        cur: undefined,
                         status: undefined,
                         client: undefined,
                         from: undefined,
@@ -1306,16 +1380,22 @@ export function InvoicesPage() {
           currencies={usedCurrencies}
           defaultCurrency={business.currency}
           onClose={() => setShowExport(false)}
-          onExport={(opts) => {
-            const rows = filterExport(invoicesForExport(activeRows, archivedForKpis.data ?? []), {
+          onExport={async (opts) => {
+            const everyFilter = { kpiCurrency, view: "active" as const };
+            const [active, archivedRows] = await Promise.all([
+              allMatching("active", everyFilter, null),
+              allMatching("archived", everyFilter, null),
+            ]);
+            const rows = filterExport(invoicesForExport(active, archivedRows), {
               ...opts,
               defaultCurrency: defaultCurrency(),
             });
+            const exportNames = await fetchClientNames(rows.map((r) => r.invoice.clientSourceId));
             exportCsv(
               `invoices-${opts.currency}-${opts.from}-to-${opts.to}`,
               rows.map(({ invoice: i, archived: isArchived }) => ({
                 number: i.invoiceNumber,
-                client: names.get(i.clientSourceId ?? "") ?? "",
+                client: exportNames.get(i.clientSourceId ?? "") ?? "",
                 description: invoiceDescription(i),
                 issued: i.createDate,
                 due: i.dueDate,
@@ -1341,20 +1421,22 @@ export function InvoicesPage() {
           onConfirm={async ({ date, method }) => {
             const unpaid = bulkPaid.rows;
             let done = 0;
+            let alreadyPaid = 0;
             try {
               for (const inv of unpaid) {
-                await apiSend("/api/resources/payments", "POST", {
-                  invoiceSourceId: inv.sourceId,
-                  clientSourceId: inv.clientSourceId,
-                  amount: Number(inv.outstanding ?? inv.amount ?? 0).toFixed(2),
-                  currencyCode: inv.currencyCode || undefined,
+                // What each invoice owes now, not what the list loaded (#360).
+                const result = await markInvoicePaid(apiSend, inv, {
                   date,
                   type: method,
                   note: "Marked as paid",
                 });
-                done++;
+                if (result.status === "paid") done++;
+                else alreadyPaid++;
               }
-              toast(`Recorded payments for ${done} invoice(s)`, "success");
+              toast(
+                `Recorded payments for ${done} invoice(s)${alreadyPaid ? `; ${alreadyPaid} already paid` : ""}`,
+                "success",
+              );
               bulkPaid.clear();
             } catch (err) {
               toast(
@@ -1365,6 +1447,64 @@ export function InvoicesPage() {
             setBulkPaid(null);
             qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
             qc.invalidateQueries({ queryKey: ["resources", "payments"] });
+          }}
+        />
+      )}
+
+      {bulkPayments && (
+        <BulkAddPaymentsModal
+          today={today}
+          rows={bulkPayments.rows.map((i) => {
+            const raw = (i.rawJson ?? {}) as Raw;
+            return {
+              sourceId: i.sourceId,
+              label: `Invoice ${i.invoiceNumber ?? i.sourceId}`,
+              clientName:
+                names.get(i.clientSourceId ?? "") ||
+                (raw.current_organization as string) ||
+                (raw.organization as string) ||
+                "—",
+              currencyCode: i.currencyCode ?? defaultCurrency(),
+              outstanding: String(i.outstanding ?? i.amount ?? "0"),
+              issueDate: i.createDate,
+            };
+          })}
+          onClose={() => setBulkPayments(null)}
+          onConfirm={async ({ entries, sendClientNotification }) => {
+            const byId = new Map(bulkPayments.rows.map((r) => [r.sourceId, r]));
+            const paid: string[] = [];
+            const skipped: string[] = [];
+            const moved: string[] = [];
+            const failed: string[] = [];
+            // Every row is tried, and the toast names what happened to each (#427): one invoice
+            // that fails (deleted since the list loaded, say) doesn't stop the others.
+            for (const entry of entries) {
+              const inv = byId.get(entry.sourceId)!;
+              const label = inv.invoiceNumber ?? inv.sourceId;
+              try {
+                const result = await recordBulkPayment(apiSend, inv, {
+                  ...entry,
+                  sendClientNotification,
+                });
+                if (result.status === "paid") paid.push(label);
+                else if (result.status === "already_paid") skipped.push(label);
+                else
+                  moved.push(
+                    `${label} (now ${money(result.outstanding, inv.currencyCode ?? defaultCurrency())})`,
+                  );
+              } catch (err) {
+                failed.push(`${label} (${errorMessage(err)})`);
+              }
+            }
+            toast(
+              bulkPaymentsSummary({ paid, skipped, moved, failed }),
+              moved.length || failed.length ? "error" : "success",
+            );
+            if (!moved.length && !failed.length) bulkPayments.clear();
+            setBulkPayments(null);
+            qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+            qc.invalidateQueries({ queryKey: ["resources", "payments"] });
+            qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
           }}
         />
       )}
@@ -1412,6 +1552,14 @@ export function InvoicesPage() {
           clientSourceId={paymentModalInv.clientSourceId}
           currency={paymentModalInv.currencyCode ?? defaultCurrency()}
           outstanding={Number(paymentModalInv.outstanding ?? paymentModalInv.amount ?? 0)}
+          prefill={paymentPrefill({
+            rawJson: paymentModalInv.rawJson,
+            lines: mapRawLinesToPaperLines((paymentModalInv.rawJson ?? {}) as Raw),
+            amount: paymentModalInv.amount,
+            outstanding: paymentModalInv.outstanding,
+            today,
+            currency: paymentModalInv.currencyCode,
+          })}
           onClose={() => {
             setPaymentModalInv(null);
             qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
@@ -1459,7 +1607,6 @@ export function InvoicesPage() {
       {/* CSV Import Modal */}
       {showImportModal && (
         <ImportInvoicesCsvModal
-          clients={clients.data ?? []}
           onClose={() => setShowImportModal(false)}
           onImported={() => {
             setShowImportModal(false);
@@ -1508,11 +1655,9 @@ function guessColumn(headers: string[], aliases: string[]): string {
 }
 
 function ImportInvoicesCsvModal({
-  clients,
   onClose,
   onImported,
 }: {
-  clients: ClientRow[];
   onClose: () => void;
   onImported: () => void;
 }) {
@@ -1527,6 +1672,15 @@ function ImportInvoicesCsvModal({
   const headers = useMemo(() => (parsed[0] ? Object.keys(parsed[0]) : []), [parsed]);
   const columnFor = (key: string) =>
     mapping[key] ?? guessColumn(headers, CSV_COLUMNS.find((c) => c.key === key)?.aliases ?? []);
+  // Only the clients the file names, matched on the server (#492).
+  const clientColumn = columnFor("client");
+  const namedClients = useClientsNamed(
+    useMemo(
+      () => (clientColumn ? parsed.map((r) => r[clientColumn] ?? "") : []),
+      [parsed, clientColumn],
+    ),
+  );
+  const clients = useMemo(() => namedClients.data ?? [], [namedClients.data]);
 
   const rows: CsvImportRow[] = useMemo(() => {
     const lc = (v: string) => v.trim().toLowerCase();
@@ -1539,8 +1693,23 @@ function ImportInvoicesCsvModal({
       const rawAmount = get("amount")
         .replaceAll(/[^\d.,-]/g, "")
         .replaceAll(/,(?=\d{3}(\D|$))/g, "");
-      const amount = Number(rawAmount.replace(",", "."));
+      const parsedAmount = Number(rawAmount.replace(",", "."));
       const currency = (get("currency") || defaultCurrency()).toUpperCase();
+      // Rounded to what the currency keeps (whole yen, KWD fils), as the expense import does: the
+      // server refuses a rate with more decimals than a typed one may have (#717).
+      let amount = parsedAmount;
+      if (Number.isFinite(parsedAmount) && /^[A-Z]{3}$/.test(currency)) {
+        try {
+          amount = Number(
+            formatCurrencyMinor(
+              roundMinorToCurrency(currencyMinor(parsedAmount, currency), currency),
+              currency,
+            ),
+          );
+        } catch {
+          amount = parsedAmount;
+        }
+      }
       const dueDate = get("dueDate");
       const matches = clientName
         ? clients.filter(
@@ -1584,7 +1753,7 @@ function ImportInvoicesCsvModal({
 
   const handleImport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (validRows.length === 0 || missingRequired.length > 0) return;
+    if (namedClients.isFetching || validRows.length === 0 || missingRequired.length > 0) return;
     if (
       invalidRows.length > 0 &&
       !window.confirm(
@@ -1627,8 +1796,8 @@ function ImportInvoicesCsvModal({
   const importing = progress !== null;
 
   return (
-    <div className="modal-backdrop" onClick={importing ? undefined : onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 760 }}>
+    <ModalBackdrop className="modal-backdrop" onClose={importing ? undefined : onClose}>
+      <DialogBox onClose={importing ? () => {} : onClose} style={{ maxWidth: 760 }}>
         <div className="modal-head">
           <h3>Import Invoices from CSV</h3>
           <button
@@ -1636,7 +1805,7 @@ function ImportInvoicesCsvModal({
             className="icon-x"
             onClick={onClose}
             disabled={importing}
-            aria-label="Close modal"
+            aria-label="Close"
           >
             <X size={18} />
           </button>
@@ -1682,13 +1851,14 @@ function ImportInvoicesCsvModal({
                 Each row becomes a draft invoice for an existing client.
               </p>
               <div className="field" style={{ marginBottom: 12 }}>
-                <label>Upload CSV File</label>
-                <input
-                  type="file"
+                <label htmlFor="invoice-import-file" id="invoice-import-file-label">
+                  Upload CSV File
+                </label>
+                <FileButton
+                  id="invoice-import-file"
+                  labelledBy="invoice-import-file-label"
                   accept=".csv,text/csv"
-                  className="input"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
+                  onFile={(file) => {
                     if (!file) return;
                     readFileText(file)
                       .then((text) => {
@@ -1803,7 +1973,12 @@ function ImportInvoicesCsvModal({
               <button
                 type="submit"
                 className="btn primary"
-                disabled={importing || validRows.length === 0 || missingRequired.length > 0}
+                disabled={
+                  importing ||
+                  namedClients.isFetching ||
+                  validRows.length === 0 ||
+                  missingRequired.length > 0
+                }
               >
                 {progress
                   ? `Importing ${progress.done} of ${progress.total}…`
@@ -1812,8 +1987,8 @@ function ImportInvoicesCsvModal({
             </div>
           </form>
         )}
-      </div>
-    </div>
+      </DialogBox>
+    </ModalBackdrop>
   );
 }
 
@@ -1828,27 +2003,46 @@ export function InvoiceDetailPage() {
   const qc = useQueryClient();
 
   const { data, isLoading, error } = useResource<InvoiceRow>("invoices", invoiceId);
-  // Archived invoices too: an archived unpaid invoice is still owed (src/shared/receivables.ts).
+  // This client's invoices (for what they owe overall), archived too: an archived unpaid invoice is
+  // still owed (src/shared/receivables.ts). Only theirs and only this invoice's payments, never
+  // every record of large books.
   const allInvoices = useResourceList<InvoiceRow>("invoices", undefined, {
-    list: { includeArchived: true },
+    enabled: Boolean(data?.data?.clientSourceId),
+    list: { includeArchived: true, clientSourceId: data?.data?.clientSourceId ?? undefined },
   });
-  const payments = useResourceList<PaymentRow>("payments");
+  const payments = useResourceList<PaymentRow>("payments", undefined, {
+    list: { invoiceSourceId: invoiceId },
+  });
   const deletePayment = useDeleteResource("payments");
   const canRefund = useCanRefundPayments();
   const [refunding, setRefunding] = useState<PaymentRow | null>(null);
-  const clients = useResourceList<ClientRow>("clients");
-  const creditNotes = useResourceList<GenericRow>("creditNotes");
-  const auditLogs = useResourceList<GenericRow>("auditLogs");
+  const [editingPayment, setEditingPayment] = useState<PaymentRow | null>(null);
+  // Only this invoice's client, their credits, and this invoice's emails and audit entries: never
+  // every record of large books (#488).
+  const invoiceClientId = data?.data?.clientSourceId ?? undefined;
+  const clientDetail = useResource<ClientRow>("clients", invoiceClientId);
+  const clients = { data: clientDetail.data?.data ? [clientDetail.data.data] : [] };
+  const creditNotes = useResourceList<GenericRow>("creditNotes", undefined, {
+    enabled: Boolean(invoiceClientId),
+    list: { clientSourceId: invoiceClientId },
+  });
+  const auditLogs = useResourceList<GenericRow>("auditLogs", undefined, {
+    list: { entitySourceId: invoiceId },
+  });
   // Audited edits, deletions and restores, with the values before and after (#171).
   const recordChanges = useRecordChanges("invoices", invoiceId, data ?? null);
-  const sentEmails = useResourceList<GenericRow>("sentEmails");
+  const sentEmails = useResourceList<GenericRow>("sentEmails", undefined, {
+    list: { entitySourceId: invoiceId },
+  });
   const createAuditLog = useCreateResource<GenericRow>("auditLogs");
   const currentUserName = useCurrentUserName();
   const today = useToday();
+  const { timezone } = useBusinessProfile();
   const lifecycle = useDocumentLifecycle("invoices");
   const run = useRunAction();
   const updateInvoice = useUpdateResource("invoices");
   const dupInvoice = useCreateResource<InvoiceRow>("invoices");
+  const duplicating = useRef(false);
   const attachments = useDocumentAttachments("invoice", invoiceId);
 
   const [showPayment, setShowPayment] = useState(false);
@@ -1861,10 +2055,16 @@ export function InvoiceDetailPage() {
   const canCreateInvoice = canRequest("POST", "/api/resources/invoices");
   // Remove Payment: not for roles without Delete Records, and never for an online payment (refund it).
   const canDeletePayments = canRequest("DELETE", "/api/resources/payments/x");
+  const canEditPayments = canRequest("PUT", "/api/resources/payments/x");
   const canCreateTemplate = canRequest("POST", "/api/resources/recurringProfiles");
   const canDeleteInvoice = canRequest("DELETE", `/api/resources/invoices/${invoiceId}`);
   const [showApplyCredit, setShowApplyCredit] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
+  // A notification's "Follow-up" or "Send a thank you" (#570) opens the email dialog.
+  const [emailRequest, clearEmailRequest] = useEmailRequest(Boolean(data?.data));
+  useEffect(() => {
+    if (emailRequest?.kind === "send") setShowEmail(true);
+  }, [emailRequest]);
   const [showAssign, setShowAssign] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(true);
   const [commentText, setCommentText] = useState("");
@@ -1906,9 +2106,10 @@ export function InvoiceDetailPage() {
   const amountPaid =
     inv.paidAmount != null
       ? Number(inv.paidAmount)
-      : Math.max(0, Math.round((totalAmount - amountDue) * 100) / 100);
+      : Math.max(0, roundMoney(totalAmount - amountDue, inv.currencyCode));
   // Payments above the total become the client's Overpayment credit (FreshBooks behaviour).
-  const overpaidBy = Math.max(0, Math.round((amountPaid - totalAmount) * 100) / 100);
+  // Rounded to the currency's minor unit: a KWD fils over the total counts (#601).
+  const overpaidBy = Math.max(0, roundMoney(amountPaid - totalAmount, inv.currencyCode));
   const overpaymentCredit = overpaymentCreditFor(creditNotes.data ?? [], inv.sourceId);
 
   // Client outstanding invoices summary banner
@@ -1952,7 +2153,7 @@ export function InvoiceDetailPage() {
       ? `This invoice is overdue by ${daysOverdue} ${daysOverdue === 1 ? "day" : "days"}.`
       : rawDisp === "viewed"
         ? raw.last_viewed_at || raw.viewedAt || raw.viewed_at
-          ? `Viewed by client on ${formatDate(String(raw.last_viewed_at ?? raw.viewedAt ?? raw.viewed_at).slice(0, 10))}.`
+          ? `Viewed by client on ${historyDate(String(raw.last_viewed_at ?? raw.viewedAt ?? raw.viewed_at), timezone)}.`
           : "Viewed by client."
         : st === "Paid"
           ? "This invoice has been paid in full."
@@ -2024,7 +2225,17 @@ export function InvoiceDetailPage() {
       search: { preset: "allTime", record: `invoices:${inv.sourceId}` },
     });
 
-  const duplicate = () =>
+  // One copy per click: a second click (or a double click) while the first is saving does nothing.
+  const duplicate = async () => {
+    if (duplicating.current) return;
+    duplicating.current = true;
+    try {
+      await duplicateInvoice();
+    } finally {
+      duplicating.current = false;
+    }
+  };
+  const duplicateInvoice = () =>
     run(async () => {
       const r = await dupInvoice.mutateAsync({
         clientSourceId: inv.clientSourceId,
@@ -2081,7 +2292,7 @@ export function InvoiceDetailPage() {
 
   const downloadPdf = () => {
     const a = document.createElement("a");
-    a.href = `/api/invoices/${encodeURIComponent(inv.sourceId)}/pdf?download=1`;
+    a.href = tabUrl(`/api/invoices/${encodeURIComponent(inv.sourceId)}/pdf?download=1`);
     a.download = `Invoice-${inv.invoiceNumber ?? inv.sourceId}.pdf`;
     document.body.appendChild(a);
     a.click();
@@ -2099,7 +2310,7 @@ export function InvoiceDetailPage() {
     });
     if (!badDebt) {
       toast(
-        "This invoice has part paid with lines taxed differently, or a fixed discount. Edit it and add negative Bad Debt lines instead.",
+        "This invoice is partly paid and has lines taxed differently, or a fixed discount. Edit it and add negative Bad Debt lines instead.",
         "default",
       );
       return;
@@ -2146,67 +2357,73 @@ export function InvoiceDetailPage() {
   };
 
   // History: only real events for this invoice (creation, recorded payments, its own audit logs).
-  const historyItems = sortHistory([
-    ...(inv.createDate
-      ? [
-          {
-            sortKey: inv.createDate,
-            date: formatDate(inv.createDate),
-            actor: "",
-            text: `Invoice ${inv.invoiceNumber ?? inv.sourceId} created for ${moneyCode(totalAmount, currency)}`,
-          },
-        ]
-      : []),
-    // Each payment at what was charged, and each refund of it as its own entry.
-    ...invPayments.flatMap((p) =>
-      paymentHistoryEntries(p as PaymentForHistory).map((h) => ({
-        sortKey: h.at ?? h.date,
-        date: formatDate(h.date),
-        actor: "",
-        text:
-          h.kind === "payment"
-            ? `Payment of ${moneyCode(h.amount, p.currencyCode ?? currency)} recorded (${h.detail ?? "Payment"})`
-            : `Refund of ${moneyCode(h.amount, p.currencyCode ?? currency)}${h.detail ? ` (${h.detail})` : ""}`,
-      })),
-    ),
-    ...recordChangeEvents(recordChanges),
-    ...documentAuditEvents(auditLogs.data, "invoice", inv.sourceId),
-    // Emails sent for this invoice (Send by Email), and a manual "Mark as Sent".
-    ...(sentEmails.data ?? [])
-      .map((e) => e as unknown as Raw)
-      .filter((e) => e.entityType === "invoice" && String(e.entitySourceId ?? "") === inv.sourceId)
-      .map((e) => ({
-        sortKey: String(e.sentAt ?? ""),
-        date: formatDate(String(e.sentAt ?? "").slice(0, 10)),
-        actor: "",
-        text: emailHistoryText({
-          type: (e.rawJson as Raw | undefined)?.type,
-          status: e.status,
-          toEmail: e.toEmail,
-        }),
-      })),
-    // A late fee added by the reminders scheduler (src/server/reminders).
-    ...(raw.late_fee_applied && typeof raw.late_fee_applied === "object"
-      ? [
-          {
-            sortKey: String((raw.late_fee_applied as Raw).at ?? ""),
-            date: formatDate(String((raw.late_fee_applied as Raw).date ?? "")),
-            actor: "",
-            text: `Late fee of ${moneyCode(Number((raw.late_fee_applied as Raw).amount ?? 0), currency)} added`,
-          },
-        ]
-      : []),
-    ...(raw.marked_sent_at
-      ? [
-          {
-            sortKey: String(raw.marked_sent_at),
-            date: formatDate(String(raw.marked_sent_at).slice(0, 10)),
-            actor: "",
-            text: "Marked as sent",
-          },
-        ]
-      : []),
-  ]);
+  const historyItems = sortHistory(
+    [
+      ...(inv.createDate
+        ? [
+            {
+              sortKey: inv.createDate,
+              date: formatDate(inv.createDate),
+              actor: "",
+              text: `Invoice ${inv.invoiceNumber ?? inv.sourceId} created for ${moneyCode(createdAmount(recordChanges, totalAmount), currency)}`,
+            },
+          ]
+        : []),
+      // Each payment at what was charged, and each refund of it as its own entry.
+      ...invPayments.flatMap((p) =>
+        paymentHistoryEntries(p as PaymentForHistory, timezone).map((h) => ({
+          sortKey: h.at ?? h.date,
+          date: formatDate(h.date),
+          actor: "",
+          text:
+            h.kind === "payment"
+              ? `Payment of ${moneyCode(h.amount, p.currencyCode ?? currency)} recorded (${h.detail ?? "Payment"})`
+              : `Refund of ${moneyCode(h.amount, p.currencyCode ?? currency)}${h.detail ? ` (${h.detail})` : ""}`,
+        })),
+      ),
+      ...recordChangeEvents(recordChanges),
+      ...documentAuditEvents(auditLogs.data, "invoice", inv.sourceId, timezone),
+      // Emails sent for this invoice (Send by Email), and a manual "Mark as Sent".
+      ...(sentEmails.data ?? [])
+        .map((e) => e as unknown as Raw)
+        .filter(
+          (e) => e.entityType === "invoice" && String(e.entitySourceId ?? "") === inv.sourceId,
+        )
+        .map((e) => ({
+          sortKey: String(e.sentAt ?? ""),
+          date: historyDate(String(e.sentAt ?? ""), timezone),
+          actor: "",
+          text: emailHistoryText({
+            type: (e.rawJson as Raw | undefined)?.type,
+            status: e.status,
+            toEmail: e.toEmail,
+            ccEmail: e.ccEmail,
+          }),
+        })),
+      // A late fee added by the reminders scheduler (src/server/reminders).
+      ...(raw.late_fee_applied && typeof raw.late_fee_applied === "object"
+        ? [
+            {
+              sortKey: String((raw.late_fee_applied as Raw).at ?? ""),
+              date: formatDate(String((raw.late_fee_applied as Raw).date ?? "")),
+              actor: "",
+              text: `Late fee of ${moneyCode(Number((raw.late_fee_applied as Raw).amount ?? 0), currency)} added`,
+            },
+          ]
+        : []),
+      ...(raw.marked_sent_at
+        ? [
+            {
+              sortKey: String(raw.marked_sent_at),
+              date: historyDate(String(raw.marked_sent_at), timezone),
+              actor: "",
+              text: "Marked as sent",
+            },
+          ]
+        : []),
+    ],
+    timezone,
+  );
 
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2262,7 +2479,10 @@ export function InvoiceDetailPage() {
         </h1>
 
         {isDeleted ? (
-          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div
+            className="actions"
+            style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}
+          >
             <Dropdown label="More Actions">
               <button onClick={duplicate}>
                 <Copy size={15} /> Duplicate
@@ -2284,7 +2504,10 @@ export function InvoiceDetailPage() {
             </button>
           </div>
         ) : (
-          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div
+            className="actions"
+            style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}
+          >
             <Dropdown label="More Actions">
               {canCreateInvoice && (
                 <button onClick={duplicate}>
@@ -2459,6 +2682,7 @@ export function InvoiceDetailPage() {
       </div>
 
       <AutoPayBar invoiceSourceId={inv.sourceId} />
+      <PayPalHoldBar invoiceSourceId={inv.sourceId} />
 
       {/* Client Outstanding Invoices Info Alert Banner */}
       {clientOutstandingInvoices.length > 0 && (
@@ -2535,6 +2759,7 @@ export function InvoiceDetailPage() {
               amount: inv.amount,
               outstanding: inv.outstanding,
               today,
+              currency: inv.currencyCode,
             }),
             amountPaid,
             amountDue,
@@ -2545,6 +2770,16 @@ export function InvoiceDetailPage() {
         />
       </div>
 
+      <LinkedAgreements
+        filter={{ invoiceSourceId: inv.sourceId }}
+        note={(r) =>
+          r.onSignedSendInvoice && r.status === "completed"
+            ? "this invoice was sent when it was signed"
+            : r.onSignedSendInvoice
+              ? "this invoice is sent when it's signed"
+              : null
+        }
+      />
       <DocumentAttachments kind="invoice" sourceId={inv.sourceId} />
       <DocumentComments kind="invoice" sourceId={inv.sourceId} />
 
@@ -2614,7 +2849,9 @@ export function InvoiceDetailPage() {
                   <th>Type / Method</th>
                   <th>Notes</th>
                   <th className="num">Amount</th>
-                  <th style={{ width: 60 }} />
+                  <th style={{ width: 60 }}>
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -2641,7 +2878,18 @@ export function InvoiceDetailPage() {
                         {moneyCode(p.amount, p.currencyCode ?? currency)}
                       </td>
                       <td className="num" style={{ whiteSpace: "nowrap" }}>
-                        {canRefund && isStripePayment(p) && Number(p.amount) > 0 ? (
+                        {canEditPayments ? (
+                          <button
+                            type="button"
+                            className="btn ghost sm"
+                            title={isOnlinePayment(p) ? "Edit notes" : "Edit Payment"}
+                            aria-label="Edit Payment"
+                            onClick={() => setEditingPayment(p)}
+                          >
+                            <Pencil size={14} />
+                          </button>
+                        ) : null}
+                        {canRefund && isStripePayment(p) && hasRefundableLeft(p) ? (
                           <button
                             type="button"
                             className="btn ghost sm"
@@ -2709,34 +2957,38 @@ export function InvoiceDetailPage() {
 
       {/* Collapsible History and Comments Section */}
       <section id="invoice-history-section" className="card" style={{ marginBottom: 40 }}>
-        <div
-          className="card-head"
-          onClick={() => setHistoryOpen((v) => !v)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            cursor: "pointer",
-            userSelect: "none",
-          }}
-        >
-          <h2 style={{ margin: 0, fontSize: 18, display: "flex", alignItems: "center", gap: 8 }}>
-            {historyOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
-            History and Comments ({historyItems.length})
-          </h2>
-          <span className="muted" style={{ fontSize: 12 }}>
-            {historyOpen ? "Hide" : "Show"}
-          </span>
-        </div>
+        {/* A real button (WCAG 4.1.2): it says whether the section is open. */}
+        <h2 className="card-head" style={{ margin: 0, fontSize: 18 }}>
+          <button
+            type="button"
+            className="section-toggle"
+            aria-expanded={historyOpen}
+            aria-controls="invoice-history-body"
+            onClick={() => setHistoryOpen((v) => !v)}
+          >
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {historyOpen ? (
+                <ChevronDown size={18} aria-hidden="true" />
+              ) : (
+                <ChevronRight size={18} aria-hidden="true" />
+              )}
+              History and Comments ({historyItems.length})
+            </span>
+            <span className="muted" style={{ fontSize: 12, fontWeight: 400 }} aria-hidden="true">
+              {historyOpen ? "Hide" : "Show"}
+            </span>
+          </button>
+        </h2>
 
         {historyOpen && (
-          <div style={{ padding: "16px 24px 24px" }}>
+          <div id="invoice-history-body" style={{ padding: "16px 24px 24px" }}>
             <form
               onSubmit={handleAddComment}
               style={{ display: "flex", gap: 10, marginBottom: 20 }}
             >
               <input
                 className="input"
+                aria-label="Comment"
                 placeholder="Write a comment or note on this invoice..."
                 value={commentText}
                 onChange={(e) => setCommentText(e.target.value)}
@@ -2787,12 +3039,41 @@ export function InvoiceDetailPage() {
           clientSourceId={inv.clientSourceId}
           currency={currency}
           outstanding={amountDue}
+          prefill={paymentPrefill({
+            rawJson: raw,
+            lines: paperLines,
+            amount: totalAmount,
+            outstanding: amountDue,
+            today,
+            currency,
+          })}
           onClose={() => {
             setShowPayment(false);
             refresh();
           }}
         />
       )}
+
+      {editingPayment ? (
+        <PaymentModal
+          invoiceSourceId={inv.sourceId}
+          clientSourceId={inv.clientSourceId}
+          currency={editingPayment.currencyCode ?? currency}
+          outstanding={amountDue}
+          payment={{
+            ...editingPayment,
+            note: String(
+              (editingPayment as unknown as Raw).note ??
+                ((editingPayment.rawJson ?? {}) as Raw).note ??
+                "",
+            ),
+          }}
+          onClose={() => {
+            setEditingPayment(null);
+            refresh();
+          }}
+        />
+      ) : null}
 
       {showApplyCredit && (
         <ApplyCreditModal
@@ -2801,6 +3082,7 @@ export function InvoiceDetailPage() {
           amountPaid={amountPaid}
           totalAmount={totalAmount}
           creditNotes={creditNotes.data ?? []}
+          creditsLoading={creditNotes.isLoading}
           onClose={() => setShowApplyCredit(false)}
           onApplied={() => {
             setShowApplyCredit(false);
@@ -2809,9 +3091,16 @@ export function InvoiceDetailPage() {
         />
       )}
 
+      {emailRequest?.kind === "thanks" ? (
+        <ThankYouModal paymentSourceId={emailRequest.paymentSourceId} onClose={clearEmailRequest} />
+      ) : null}
+
       <FbSendEmailModal
         open={showEmail}
-        onClose={() => setShowEmail(false)}
+        onClose={() => {
+          setShowEmail(false);
+          clearEmailRequest();
+        }}
         documentType="Invoice"
         documentNumber={inv.invoiceNumber ?? inv.sourceId}
         recipientEmail={paperClient?.email || ""}
@@ -2821,6 +3110,7 @@ export function InvoiceDetailPage() {
         amountFormatted={moneyCode(amountDue, currency)}
         amount={amountDue}
         currencyCode={currency}
+        depositDue={depositStillDue(invoiceDeposit(raw, totalAmount, amountPaid), amountPaid)}
         attachmentCount={attachments.data?.length ?? 0}
         onSent={async ({ to, cc, subject, message, attachPdf, includeAttachments }) => {
           const sendRes = await postResourceAction("invoices", inv.sourceId, "send_by_email", {
@@ -2855,6 +3145,7 @@ function ApplyCreditModal({
   amountPaid,
   totalAmount,
   creditNotes,
+  creditsLoading = false,
   onClose,
   onApplied,
 }: {
@@ -2863,6 +3154,8 @@ function ApplyCreditModal({
   amountPaid: number;
   totalAmount: number;
   creditNotes: GenericRow[];
+  /** The client's credits are still loading: say so rather than "no credit". */
+  creditsLoading?: boolean;
   onClose: () => void;
   onApplied: () => void;
 }) {
@@ -2889,15 +3182,42 @@ function ApplyCreditModal({
   const [selectedCreditId, setSelectedCreditId] = useState(clientCredits[0]?.sourceId ?? "");
   const selected = clientCredits.find((c) => c.sourceId === selectedCreditId);
   const maxApplicable = Math.min(amountDue, selected ? remainingOf(selected) : 0);
-  const [creditAmount, setCreditAmount] = useState(
-    maxApplicable > 0 ? maxApplicable.toFixed(2) : "",
-  );
+  const creditCurrency = invoice.currencyCode || defaultCurrency();
+  // The most the invoice can take, cut to a whole amount when it would move a pre-#459 fraction (#508).
+  const defaultAmount = (credit: GenericRow | undefined) => {
+    const start = applyCreditDefaultThousandths(
+      creditCurrency,
+      credit ? remainingOf(credit) : 0,
+      amountDue,
+    );
+    return start > 0 ? settleAmountText(fromThousandths(start), creditCurrency) : "";
+  };
+  const [creditAmount, setCreditAmount] = useState(() => defaultAmount(selected));
+  // Opened before the credits loaded (R5 bug 3): the select shows the first credit, so pick it and
+  // fill in its amount when they arrive, as if the modal had opened with them.
+  const firstCredit = clientCredits[0];
+  useEffect(() => {
+    if (!firstCredit || clientCredits.some((c) => c.sourceId === selectedCreditId)) return;
+    setSelectedCreditId(firstCredit.sourceId);
+    setCreditAmount((current) => current || defaultAmount(firstCredit));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstCredit?.sourceId, selectedCreditId]);
 
   const handleApply = async (e: React.FormEvent) => {
     e.preventDefault();
     const applied = Number(creditAmount);
-    if (!selected || inFlight.current) return;
-    const problem = moneyAmountProblem(creditAmount);
+    if (inFlight.current) return;
+    if (!selected) {
+      toast("Choose a credit to apply", "error");
+      return;
+    }
+    // A pre-#459 JPY or UGX fraction can be applied only when it leaves both sides whole (#508).
+    const problem = applyCreditAmountProblem(
+      creditAmount,
+      creditCurrency,
+      remainingOf(selected),
+      amountDue,
+    );
     if (problem) {
       toast(problem, "error");
       return;
@@ -2920,7 +3240,7 @@ function ApplyCreditModal({
       // recomputes the invoice.
       await postResourceAction("invoices", invoice.sourceId, "apply_credit", {
         creditNoteSourceId: selected.sourceId,
-        amount: applied.toFixed(2),
+        amount: storedMoney(applied, creditCurrency),
         date: applyDate || today,
         requestId: requestId.current,
       });
@@ -2938,11 +3258,11 @@ function ApplyCreditModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
+    <ModalBackdrop className="modal-backdrop" onClose={onClose}>
+      <DialogBox onClose={onClose} style={{ maxWidth: 460 }}>
         <div className="modal-head">
           <h3>Apply Credit to Invoice {invoice.invoiceNumber ?? invoice.sourceId}</h3>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -2950,7 +3270,9 @@ function ApplyCreditModal({
           <>
             <div className="modal-body">
               <p className="muted" style={{ margin: 0 }}>
-                This client has no credit with a remaining balance in {invoice.currencyCode}.
+                {creditsLoading
+                  ? "Loading the client's credits…"
+                  : `This client has no credit with a remaining balance in ${invoice.currencyCode}.`}
               </p>
             </div>
             <div className="modal-foot">
@@ -2971,9 +3293,9 @@ function ApplyCreditModal({
                     value={selectedCreditId}
                     onChange={(e) => {
                       setSelectedCreditId(e.target.value);
-                      const next = clientCredits.find((c) => c.sourceId === e.target.value);
-                      const max = Math.min(amountDue, next ? remainingOf(next) : 0);
-                      setCreditAmount(max > 0 ? max.toFixed(2) : "");
+                      setCreditAmount(
+                        defaultAmount(clientCredits.find((c) => c.sourceId === e.target.value)),
+                      );
                     }}
                   >
                     {clientCredits.map((c) => (
@@ -2989,15 +3311,20 @@ function ApplyCreditModal({
                     Amount to apply ({invoice.currencyCode})
                   </label>
                   <DecimalInput
+                    currency={creditCurrency}
                     id="apply-credit-amount"
                     className="input"
+                    maxDecimals={settleDecimals(creditCurrency, [
+                      amountDue,
+                      selected ? remainingOf(selected) : null,
+                    ])}
                     value={creditAmount}
                     onValueChange={(_, text) => setCreditAmount(text)}
                   />
                 </div>
                 <div className="field full">
                   <label>Date Applied</label>
-                  <DatePicker value={applyDate} onChange={setApplyDate} />
+                  <DatePicker aria-label="Date Applied" value={applyDate} onChange={setApplyDate} />
                 </div>
               </div>
             </div>
@@ -3011,8 +3338,8 @@ function ApplyCreditModal({
             </div>
           </form>
         )}
-      </div>
-    </div>
+      </DialogBox>
+    </ModalBackdrop>
   );
 }
 
@@ -3096,7 +3423,6 @@ export function RecurringTemplatesPage() {
   const archivedTemplates = useResourceList<RecurringProfileRow>("recurringProfiles", undefined, {
     list: { visibilityState: 2 },
   });
-  const clients = useResourceList<ClientRow>("clients");
   const updateTemplate = useUpdateResource("recurringProfiles");
   const deleteTemplate = useDeleteResource("recurringProfiles");
 
@@ -3111,7 +3437,22 @@ export function RecurringTemplatesPage() {
   const today = useToday();
   const run = useRunAction();
 
-  const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
+  // The templates' clients only (#492).
+  const templateClients = useClientsByIds(
+    [...(templates.data ?? []), ...(archivedTemplates.data ?? [])].map((r) => r.clientSourceId),
+  );
+  const names = useMemo(() => clientNameMap(templateClients.data), [templateClients.data]);
+  // A deleted client's templates are stopped until the client is restored (#342, #691).
+  const deletedClients = useMemo(
+    () =>
+      new Set(
+        (templateClients.data ?? [])
+          .filter((c) => Number(c.visibilityState ?? 0) === 1)
+          .map((c) => c.sourceId),
+      ),
+    [templateClients.data],
+  );
+  const clientDeleted = (r: RecurringProfileRow) => deletedClients.has(r.clientSourceId ?? "");
   const rows = templates.data ?? [];
   const billing = useMemo(
     () => [...(view === "active" ? rows : []), ...(archivedTemplates.data ?? [])],
@@ -3123,7 +3464,9 @@ export function RecurringTemplatesPage() {
     () =>
       [
         ...sumByCurrency(
-          billing.filter((r) => String(r.status ?? "Active").toLowerCase() === "active"),
+          billing.filter(
+            (r) => String(r.status ?? "Active").toLowerCase() === "active" && !clientDeleted(r),
+          ),
           (r) =>
             r.currencyCode ?? ((r.rawJson as Raw)?.currency_code as string) ?? business.currency,
           (r) => Number(r.amount ?? 0),
@@ -3131,7 +3474,7 @@ export function RecurringTemplatesPage() {
       ].sort((a, b) =>
         a[0] === business.currency ? -1 : b[0] === business.currency ? 1 : a[0].localeCompare(b[0]),
       ),
-    [billing, business.currency],
+    [billing, business.currency, deletedClients],
   );
 
   // A resumed or restored template picks up at its next date on or after today: the dates it
@@ -3179,7 +3522,9 @@ export function RecurringTemplatesPage() {
       qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
       toast(
         status === "Paused"
-          ? "Recurring template paused."
+          ? // A failed AutoPay charge on an invoice it already issued is still retried: that invoice
+            // is owed (#766). Said here, so pausing isn't taken to stop it.
+            "Recurring template paused. No new invoices are made; an automatic payment retry already scheduled for an invoice it issued still runs, as that invoice is owed."
           : `Recurring template resumed.${nextInvoiceNote(res.data)}`,
         "success",
       );
@@ -3216,7 +3561,7 @@ export function RecurringTemplatesPage() {
                 className="cell-sub"
                 title="Archived templates still bill while Active, as in FreshBooks"
               >
-                Archived in FreshBooks
+                Archived
               </div>
             ) : null}
           </div>
@@ -3228,18 +3573,21 @@ export function RecurringTemplatesPage() {
       header: "Last Issued / Next Issue Date",
       width: "20%",
       render: (r: RecurringProfileRow) => {
-        const next = /^completed$/i.test(r.status ?? "") ? null : templateNextDate(r);
+        const next =
+          /^completed$/i.test(r.status ?? "") || clientDeleted(r) ? null : templateNextDate(r);
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <div className="cell-main">
               {r.lastIssueDate ? formatDate(r.lastIssueDate) : "Not issued yet"}
             </div>
             <div className="cell-sub">
-              {next
-                ? `Next: ${formatDate(next)}`
-                : /^completed$/i.test(r.status ?? "")
-                  ? "No more invoices"
-                  : "Next: not set"}
+              {clientDeleted(r)
+                ? "Stopped: the client was deleted"
+                : next
+                  ? `Next: ${formatDate(next)}`
+                  : /^completed$/i.test(r.status ?? "")
+                    ? "No more invoices"
+                    : "Next: not set"}
             </div>
           </div>
         );
@@ -3279,7 +3627,7 @@ export function RecurringTemplatesPage() {
             {moneyCode(r.amount ?? 0, r.currencyCode ?? defaultCurrency())}
           </div>
           <div className="cell-sub">
-            <StatusBadge status={templateStatusLabel(r.status)} />
+            <StatusBadge status={clientDeleted(r) ? "Stopped" : templateStatusLabel(r.status)} />
           </div>
         </div>
       ),
@@ -3502,6 +3850,8 @@ export function RecurringTemplatesPage() {
 interface RetainerRow {
   sourceId: string;
   clientSourceId?: string | null;
+  /** 0 active, 1 deleted, 2 archived. */
+  visibilityState?: number | null;
   status?: string | null;
   amount?: string | null;
   currencyCode?: string | null;
@@ -3584,16 +3934,34 @@ export function RetainersPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
-  const retainers = useResourceList<RetainerRow>("retainers");
-  const clients = useResourceList<ClientRow>("clients");
+  // Archived and deleted retainers too, for the archived and deleted views (#342).
+  const retainers = useResourceList<RetainerRow>("retainers", undefined, {
+    list: { includeArchived: true, includeDeleted: true },
+  });
   const createRetainer = useCreateResource<RetainerRow>("retainers");
   const deleteRetainer = useDeleteResource("retainers");
+  const updateRetainer = useUpdateResource("retainers");
+  /** Archive (visibilityState 2) or restore (0) retainers. Archived ones keep billing, as in FreshBooks. */
+  const setRetainersVisibility = async (list: RetainerRow[], visibilityState: 0 | 2) => {
+    const verb = visibilityState === 0 ? "Restored" : "Archived";
+    const results = await Promise.allSettled(
+      list.map((r) =>
+        updateRetainer.mutateAsync({ sourceId: r.sourceId, body: { visibilityState } }),
+      ),
+    );
+    const failed = results.filter((x) => x.status === "rejected").length;
+    if (failed) toast(`${verb} ${list.length - failed} retainer(s); ${failed} failed`, "error");
+    else toast(`${verb} ${list.length} retainer(s)`, "success");
+  };
   const run = useRunAction();
 
-  const [showModal, setShowModal] = useState(false);
+  // ?new=retainer (the dashboard's Create New… menu) opens New Retainer.
+  const [showModal, setShowModal] = useState(useOpenNewParam("retainer"));
   const [usageFor, setUsageFor] = useState<string | null>(null);
 
-  const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
+  // The retainers' clients only (#492).
+  const retainerClients = useClientsByIds((retainers.data ?? []).map((r) => r.clientSourceId));
+  const names = useMemo(() => clientNameMap(retainerClients.data), [retainerClients.data]);
   const rows = retainers.data ?? [];
 
   const columns: ListColumn<RetainerRow>[] = [
@@ -3784,8 +4152,17 @@ export function RetainersPage() {
         }}
         emptyMessage="No retainers yet. Click + to create a retainer."
         onRowClick={(r) => setUsageFor(r.sourceId)}
+        onArchiveRow={(r) => void setRetainersVisibility([r], 2)}
+        onBulkArchive={(list) => void setRetainersVisibility(list, 2)}
+        onRestoreRow={(r) => void setRetainersVisibility([r], 0)}
+        onBulkRestore={(list) => void setRetainersVisibility(list, 0)}
         onDeleteRow={(r) => {
-          if (!window.confirm("Delete this retainer?")) return;
+          if (
+            !window.confirm(
+              "Delete this retainer? It stops invoicing. You can restore it from the deleted view.",
+            )
+          )
+            return;
           deleteRetainer.mutate(r.sourceId, {
             onSuccess: () => toast("Retainer deleted", "success"),
             onError: (err) =>
@@ -3801,6 +4178,7 @@ export function RetainersPage() {
           {
             label: "Generate Retainer Invoice",
             icon: <Play size={14} />,
+            isVisible: (r) => Number(r.visibilityState ?? 0) !== 1,
             onClick: (r) =>
               run(async () => {
                 // The server bills the next period (fee, included hours, excess rate) and moves the
@@ -3861,7 +4239,6 @@ export function RetainersPage() {
 
       {showModal && (
         <NewRetainerModal
-          clients={clients.data ?? []}
           onClose={() => setShowModal(false)}
           onSave={(payload) =>
             run(async () => {
@@ -3916,8 +4293,8 @@ function RetainerUsageModal({
     }, "Couldn't invoice the excess hours");
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 860 }}>
+    <ModalBackdrop className="modal-backdrop" onClose={onClose}>
+      <DialogBox onClose={onClose} style={{ maxWidth: 860 }}>
         <div className="modal-head">
           <h3>
             {data?.title || "Retainer"}
@@ -4023,17 +4400,15 @@ function RetainerUsageModal({
             Close
           </button>
         </div>
-      </div>
-    </div>
+      </DialogBox>
+    </ModalBackdrop>
   );
 }
 
 function NewRetainerModal({
-  clients,
   onClose,
   onSave,
 }: {
-  clients: ClientRow[];
   onClose: () => void;
   onSave: (payload: Raw) => Promise<void>;
 }) {
@@ -4048,23 +4423,28 @@ function NewRetainerModal({
   const [description, setDescription] = useState("");
   const [sendEmail, setSendEmail] = useState(false);
   const [numberOfInvoices, setNumberOfInvoices] = useState("");
-  // No more than 2 decimals, like every other amount (src/shared/money.ts).
-  const amountProblem = amount.trim() ? moneyAmountProblem(amount.trim()) : null;
+  // No more decimals than the currency keeps (3 for KWD), like every other amount (src/shared/money.ts).
+  const amountProblem = amount.trim() ? moneyAmountProblem(amount.trim(), currencyCode) : null;
 
-  const selectedClient = clients.find((c) => c.sourceId === clientSourceId);
+  const [selectedClient, setSelectedClient] = useState<ClientRow | undefined>();
+  const [clientMissing, setClientMissing] = useState(false);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
+    <ModalBackdrop className="modal-backdrop" onClose={onClose}>
+      <DialogBox onClose={onClose} style={{ maxWidth: 520 }}>
         <div className="modal-head">
           <h3>New Retainer</h3>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (!clientSourceId) {
+              setClientMissing(true);
+              return;
+            }
             if (amountProblem) return;
             await onSave({
               clientSourceId,
@@ -4076,7 +4456,7 @@ function NewRetainerModal({
               frequency,
               monthlyHours: monthlyHours ? Number(monthlyHours) : null,
               excessRate: excessRate ? Number(excessRate) : null,
-              amount: normalizeMoney(amount.trim() || 0),
+              amount: storedMoney(amount.trim() || 0, currencyCode),
               currencyCode,
               description,
               status: "Active",
@@ -4088,32 +4468,29 @@ function NewRetainerModal({
           <div className="modal-body">
             <div className="form-grid">
               <div className="field full">
-                <label>Client *</label>
-                <select
-                  aria-label="Client"
-                  className="select"
+                <label htmlFor="retainer-client">Client *</label>
+                <ClientPicker
+                  id="retainer-client"
                   value={clientSourceId}
-                  onChange={(e) => setClientSourceId(e.target.value)}
-                  required
-                >
-                  <option value="">— Select Client —</option>
-                  {clients.map((c) => (
-                    <option key={c.sourceId} value={c.sourceId}>
-                      {c.organization ||
-                        [c.firstName, c.lastName].filter(Boolean).join(" ") ||
-                        c.sourceId}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="— Select Client —"
+                  onChange={(id, c) => {
+                    setClientSourceId(id);
+                    setSelectedClient(c);
+                    setClientMissing(false);
+                  }}
+                />
+                {clientMissing && (
+                  <div className="field-error" role="alert">
+                    Choose a client.
+                  </div>
+                )}
               </div>
               <div className="field">
                 <label>Start Date</label>
-                <input
+                <DatePicker
                   aria-label="Start Date"
-                  type="date"
-                  className="input"
                   value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  onChange={(v) => setStartDate(v)}
                 />
               </div>
               <div className="field">
@@ -4168,6 +4545,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Excess Hourly Rate</label>
                 <DecimalInput
+                  currency={currencyCode}
                   aria-label="Excess Hourly Rate"
                   className="input"
                   value={excessRate}
@@ -4177,6 +4555,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Retainer Fee Amount</label>
                 <DecimalInput
+                  currency={currencyCode}
                   aria-label="Retainer Fee Amount"
                   className="input"
                   value={amount}
@@ -4225,7 +4604,7 @@ function NewRetainerModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogBox>
+    </ModalBackdrop>
   );
 }

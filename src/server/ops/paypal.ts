@@ -21,6 +21,9 @@
  *   back from is captured when the invoice is next opened, or by the Durable Object alarm, so a
  *   webhook that isn't subscribed (or never arrives) can't leave money approved and not taken.
  */
+import { sessionOf } from "./domain-shared";
+import { assertVisible } from "./record-scope";
+import { settleTypedCharge } from "../payments/virtual-terminal";
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -42,7 +45,8 @@ import {
 } from "../paypal";
 import type { PayPalCapture, PayPalConfig, PayPalOrder } from "../paypal";
 import { createTypedResource, inTransaction } from "../repositories/resources";
-import { recordGatewayInvoicePayment } from "../payments/unapplied-payment";
+import { recordGatewayInvoicePayment, recordTip } from "../payments/unapplied-payment";
+import { recordFeeExpenses } from "../payments/fee-expenses";
 import { settlePriorCheckout } from "../payments/checkout-reconcile";
 import { expireStripeCheckoutSession } from "../stripe";
 import { recordStripeEventOnce } from "../services/auth-store";
@@ -50,6 +54,7 @@ import { getBusinessProfile } from "../settings-store";
 import { InvoiceCheckoutInput, oneAtATime, resolveInvoicePayAmount } from "./public";
 import {
   findInvoiceByToken,
+  assertPayPalCurrency,
   getPayPalCheckoutConfig,
   getPayPalConfig,
   getStripeConfig,
@@ -69,6 +74,12 @@ export const PAYPAL_WEBHOOK_MAX_BYTES = 512 * 1024;
 
 type OrderNote = {
   id: string;
+  /**
+   * The invoice part of the charge (#535). PayPal takes HUF and TWD in whole units, so a full
+   * balance of 100.50 is charged 101: the 0.50 above it is Card Rounding income, not a credit.
+   * Missing on orders made before: chargeMinor - tipMinor.
+   */
+  amountMinor?: number;
   tipMinor: number;
   chargeMinor: number;
   at: string;
@@ -78,11 +89,18 @@ type OrderNote = {
   viewed_check_at?: number;
   /** Nothing more to do: captured and recorded, voided, expired, or not capturable. */
   settled?: boolean;
+  /**
+   * A capture was asked for and PayPal's answer was lost (#659): it may have taken the money, so the
+   * invoice can't be paid or charged another way until PayPal says (the return page, the webhook, or
+   * the reconcile step reading the order back). paypalCaptureUnknown in ../payments/saved-cards.ts.
+   */
+  capturing?: boolean;
 };
 
 /** What capturing and recording a PayPal order needs: an op's context, or the alarm's. */
 export type PayPalRecorder = Pick<OpContext, "db" | "sqlite"> & {
-  services: Pick<OpContext["services"], "recordEvent">;
+  /** The env and database too: Stripe's settings, to cancel a Charge Card PaymentIntent (#632). */
+  services: Pick<OpContext["services"], "recordEvent" | "db" | "env" | "scheduleAlarm">;
 };
 
 function paypalOrdersOf(inv: Pick<InvoiceRow, "rawJson">): OrderNote[] {
@@ -92,6 +110,11 @@ function paypalOrdersOf(inv: Pick<InvoiceRow, "rawJson">): OrderNote[] {
         (o): o is OrderNote => isRecord(o) && typeof o.id === "string",
       )
     : [];
+}
+
+/** What an order pays on the invoice: the charge without the tip and the rounding (#535). */
+function orderInvoiceMinor(note: OrderNote): number {
+  return typeof note.amountMinor === "number" ? note.amountMinor : note.chargeMinor - note.tipMinor;
 }
 
 /** The order the client was last sent to PayPal with: the only one Freshbos captures. */
@@ -131,12 +154,19 @@ export const invoicePayPal = defineOp({
         code: "payment_unavailable",
         paymentInstructions: paymentInstructions(ctx, found.terms),
       });
-    return oneAtATime(found.sourceId, async () => {
+    return oneAtATime(ctx.db, found.sourceId, async () => {
       const inv = findInvoiceByToken(ctx, input.token);
       if (!inv) throw new OpError(404, "Invoice not found");
       if (!isInvoicePayable(inv))
         throw new OpError(409, "This invoice cannot be paid online.", { code: "not_payable" });
-      const { tipMinor, chargeMinor } = resolveInvoicePayAmount(ctx, inv, input);
+      // PayPal doesn't take every currency (KWD, UGX): say so, rather than PayPal's 502.
+      assertPayPalCurrency(inv.currencyCode || getBusinessProfile(ctx.db).currency);
+      const { amountMinor, tipMinor, chargeMinor } = resolveInvoicePayAmount(
+        ctx,
+        inv,
+        input,
+        "paypal",
+      );
       // A Stripe Checkout the client opened before switching to PayPal: never let both be paid.
       await closeStripeCheckout(ctx, inv);
       const profile = getBusinessProfile(ctx.db);
@@ -171,6 +201,7 @@ export const invoicePayPal = defineOp({
         ...paypalOrdersOf({ rawJson: raw }).filter((o) => o.id !== order.id),
         {
           id: order.id,
+          amountMinor,
           tipMinor,
           chargeMinor,
           at: new Date().toISOString(),
@@ -189,6 +220,37 @@ export const invoicePayPal = defineOp({
   },
 });
 
+/** Cancels the invoice's open typed-card Charge Card PaymentIntent, or refuses (409) the PayPal payment. */
+async function cancelTypedCharge(ctx: PayPalRecorder, invoiceSourceId: string): Promise<void> {
+  const stripe = getStripeConfig(ctx.services);
+  if (!stripe) return;
+  let typed: Awaited<ReturnType<typeof settleTypedCharge>>;
+  try {
+    typed = await settleTypedCharge(
+      { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent, stripe },
+      invoiceSourceId,
+    );
+  } catch {
+    throw new OpError(502, "Online payment is unavailable right now. Please try again shortly.", {
+      code: "payment_unavailable",
+    });
+  }
+  if (typed === "recorded")
+    throw new OpError(
+      409,
+      "A payment was just recorded. Refresh the page to see what's still due.",
+      {
+        code: "payment_recorded",
+      },
+    );
+  if (typed === "clearing")
+    throw new OpError(
+      409,
+      "A payment for this invoice is already in progress. Refresh the page later to see it.",
+      { code: "payment_in_progress" },
+    );
+}
+
 /**
  * Expires the invoice's open Stripe Checkout, or refuses when one was completed and its payment is
  * still being recorded (a bank debit clearing).
@@ -197,7 +259,11 @@ async function closeStripeCheckout(ctx: OpContext, inv: InvoiceRow): Promise<voi
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
   const sessionId = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
   const stripe = getStripeConfig(ctx);
-  if (!sessionId || !stripe) return;
+  if (!stripe) return;
+  // A Charge Card PaymentIntent staff left open for a typed card: canceled, so it can't be paid too
+  // (#558). One that went through first is recorded now.
+  await cancelTypedCharge(ctx, inv.sourceId);
+  if (!sessionId) return;
   try {
     // One paid while its webhook was missed is recorded now (checkout-reconcile.ts).
     const settled = await settlePriorCheckout(ctx, stripe, sessionId);
@@ -242,7 +308,9 @@ export const invoicePayPalCapture = defineOp({
     if (!inv) throw new OpError(404, "Invoice not found");
     const paypal = getPayPalConfig(ctx);
     if (!paypal) throw new OpError(501, "PayPal is not available for this invoice.");
-    return oneAtATime(inv.sourceId, () => captureForInvoice(ctx, paypal, inv.sourceId, orderId));
+    return oneAtATime(ctx.db, inv.sourceId, () =>
+      captureForInvoice(ctx, paypal, inv.sourceId, orderId),
+    );
   },
 });
 
@@ -278,15 +346,42 @@ async function captureForInvoice(
       throw new OpError(409, "This PayPal payment was replaced by a newer one. Please pay again.", {
         code: "stale_order",
       });
-    if (!isInvoicePayable(inv) || note.chargeMinor - note.tipMinor > invoiceOutstandingMinor(inv))
+    // A capture of this same order whose answer was lost is finished, not refused (#659): it holds
+    // the invoice itself, and PayPal-Request-Id makes asking again the same capture.
+    const payable = note.capturing
+      ? isInvoicePayable(inv, { ignorePayPal: true })
+      : isInvoicePayable(inv);
+    if (!payable || orderInvoiceMinor(note) > invoiceOutstandingMinor(inv))
       throw new OpError(409, "This invoice has already been paid.", { code: "not_payable" });
+    // A Charge Card PaymentIntent staff opened for a typed card after this order was made: canceled
+    // in Stripe before PayPal takes the money, so staff's confirm fails (#632). One that went through
+    // first is recorded now, and this order isn't captured (an approved order costs nothing).
+    await cancelTypedCharge(ctx, inv.sourceId);
   }
+  // Held from here until PayPal says what the capture did (#659): its answer may be lost.
+  updateOrderNote(ctx, invoiceSourceId, orderId, { capturing: true });
   let order: PayPalOrder;
   try {
-    order = await capturePayPalOrder(paypal, orderId);
+    order = await captureKnowingly(paypal, orderId);
   } catch (err) {
-    throw paypalFailure(err);
+    if (isPayPalRefusal(err)) {
+      // PayPal refused it: nothing was captured.
+      updateOrderNote(ctx, invoiceSourceId, orderId, { capturing: false });
+      throw paypalFailure(err);
+    }
+    // Still unknown: the invoice stays held; the reconcile step reads the order back soon.
+    updateOrderNote(ctx, invoiceSourceId, orderId, {
+      check_at: Date.now() + PAYPAL_UNKNOWN_CHECK_MS,
+    });
+    await ctx.services.scheduleAlarm?.(Date.now() + PAYPAL_UNKNOWN_CHECK_MS);
+    throw new OpError(
+      502,
+      "PayPal didn't answer, so it's not known yet whether this payment went through. Refresh the page in a few minutes to see it.",
+      { code: "payment_in_progress" },
+    );
   }
+  if (!order.captures.some((c) => c.status === "PENDING"))
+    updateOrderNote(ctx, invoiceSourceId, orderId, { capturing: false });
   if (order.customId && order.customId !== invoiceSourceId)
     throw new OpError(409, "This PayPal payment isn't for this invoice.");
   let recorded = 0;
@@ -311,13 +406,48 @@ async function captureForInvoice(
   };
 }
 
+/** PayPal answered no (not its own error, a conflict or rate limiting, which say nothing). */
+function isPayPalRefusal(err: unknown): err is PayPalError {
+  return err instanceof PayPalError && err.status < 500 && err.status !== 409 && err.status !== 429;
+}
+
+/** A capture whose answer is lost is looked at again this soon. */
+const PAYPAL_UNKNOWN_CHECK_MS = 5 * 60 * 1000;
+
+/**
+ * Captures, asking again with the same PayPal-Request-Id when the answer is lost (a timeout or a
+ * network error), then reading the order back. Throws PayPalError when PayPal refused the capture,
+ * anything else when it's still not known what happened.
+ */
+async function captureKnowingly(paypal: PayPalConfig, orderId: string): Promise<PayPalOrder> {
+  for (let tries = 0; tries < 2; tries++) {
+    try {
+      return await capturePayPalOrder(paypal, orderId);
+    } catch (err) {
+      if (isPayPalRefusal(err)) throw err;
+    }
+  }
+  // Read it back: captured means done; otherwise still not known (a capture may be in flight).
+  const order = await getPayPalOrder(paypal, orderId);
+  if (order.status === "COMPLETED") return order;
+  throw new Error("PayPal's capture answer was lost");
+}
+
 /**
  * Records a completed PayPal capture as a payment on its invoice, once. Returns false when it was
  * recorded before, or doesn't belong to an invoice here.
  */
 export function recordPayPalCapture(ctx: PayPalRecorder, capture: PayPalCapture): boolean {
+  const recorded = recordPayPalCaptureOnce(ctx, capture);
+  // PayPal said what the capture did: the order no longer holds the invoice (#659).
+  if (capture.customId && capture.orderId)
+    updateOrderNote(ctx, capture.customId, capture.orderId, { capturing: false });
+  return recorded;
+}
+
+function recordPayPalCaptureOnce(ctx: PayPalRecorder, capture: PayPalCapture): boolean {
   const { db, sqlite, services } = ctx;
-  return inTransaction(db, () => {
+  const recorded = inTransaction(db, () => {
     const inv = loadInvoice(ctx, capture.customId);
     // A capture for something else on the merchant's PayPal account.
     if (!inv) return false;
@@ -330,22 +460,17 @@ export function recordPayPalCapture(ctx: PayPalRecorder, capture: PayPalCapture)
     const currency = capture.currency || (inv.currencyCode ?? profile.currency).toUpperCase();
     const note = paypalOrdersOf(inv).find((o) => o.id === capture.orderId);
     // A tip isn't part of the invoice: Other Income in the Tips category, like Stripe.
-    const tipMinor = Math.min(capture.amountMinor, Math.max(0, note?.tipMinor ?? 0));
     const audit = trackAutomaticChanges(db);
     audit.watch("invoices", inv.sourceId);
-    if (tipMinor > 0) {
-      const tip = createTypedResource(db, "otherIncomes", {
-        categoryName: "Tips",
-        paymentType: "PayPal",
-        sourceName:
-          inv.organization || [inv.firstName, inv.lastName].filter(Boolean).join(" ") || "Client",
-        date: today,
-        amount: formatMinor(tipMinor),
-        currencyCode: currency,
-        note: `Tip with invoice ${inv.invoiceNumber ?? inv.sourceId} (PayPal ${capture.id})`,
-      }) as Record<string, unknown> | undefined;
-      audit.created("otherIncomes", tip?.sourceId);
-    }
+    const tipMinor = recordTip(db, services.recordEvent, "paypal", {
+      inv,
+      tipMinor: Math.min(capture.amountMinor, Math.max(0, note?.tipMinor ?? 0)),
+      currency,
+      date: today,
+      gateway: "PayPal",
+      transactionId: capture.id,
+      onCreated: (id) => audit.created("otherIncomes", id),
+    });
     const amountMinor = capture.amountMinor - tipMinor;
     const recorded = recordGatewayInvoicePayment(db, services.recordEvent, "paypal", {
       inv,
@@ -379,6 +504,8 @@ export function recordPayPalCapture(ctx: PayPalRecorder, capture: PayPalCapture)
       .onConflictDoNothing()
       .run();
     audit.created("payments", payment.sourceId);
+    // HUF or TWD charged in whole units above a balance with cents: Card Rounding income (#535).
+    if (recorded.rounding) audit.created("otherIncomes", recorded.rounding.sourceId);
     audit.record(services.recordEvent, "PayPal", "paypal");
     services.recordEvent("invoice.paid", "paypal", {
       invoiceSourceId: inv.sourceId,
@@ -391,6 +518,9 @@ export function recordPayPalCapture(ctx: PayPalRecorder, capture: PayPalCapture)
     });
     return true;
   });
+  // PayPal sends its fee with the capture, so it is known now.
+  if (recorded) recordFeeExpenses(db, services.recordEvent);
+  return recorded;
 }
 
 // ---------------------------------------------------------------------------
@@ -464,7 +594,7 @@ export async function reconcilePayPalOrder(
   const note = inv ? currentOrder(inv) : null;
   if (!inv || !note || note.settled || orderRecorded(ctx, note.id)) return "settled";
   const settle = () => {
-    updateOrderNote(ctx, invoiceSourceId, note.id, { settled: true });
+    updateOrderNote(ctx, invoiceSourceId, note.id, { settled: true, capturing: false });
     return "settled" as const;
   };
   const later = (ms = PAYPAL_RECHECK_MS) => {
@@ -482,7 +612,7 @@ export async function reconcilePayPalOrder(
   if (order.customId && order.customId !== invoiceSourceId) return settle();
   if (order.status === "APPROVED") {
     try {
-      const res = await oneAtATime(invoiceSourceId, () =>
+      const res = await oneAtATime(ctx.db, invoiceSourceId, () =>
         captureForInvoice(ctx, paypal, invoiceSourceId, note.id),
       );
       ctx.services.recordEvent("paypal.order_reconciled", "paypal-reconcile", {
@@ -697,7 +827,7 @@ async function handleWebhookEvent(
     if (!orderId || !inv || currentOrder(inv)?.id !== orderId)
       return { ok: true as const, ignored: true };
     try {
-      const res = await oneAtATime(inv.sourceId, () =>
+      const res = await oneAtATime(ctx.db, inv.sourceId, () =>
         captureForInvoice(ctx, paypal, inv.sourceId, orderId),
       );
       return { ok: true as const, status: res.status };
@@ -779,3 +909,60 @@ async function refundEvent(
     return { ok: true as const, ignored: true };
   }
 }
+
+export const PayPalHoldInput = z.object({ sourceId: z.string().min(1).max(200) });
+
+function requireOwnerOrAdmin(ctx: OpContext) {
+  const role = sessionOf(ctx).member.role;
+  if (role !== "owner" && role !== "admin")
+    throw new OpError(403, "Only owners and admins can release a PayPal hold");
+}
+
+function heldOrder(ctx: OpContext, sourceId: string) {
+  const inv = loadInvoice(ctx, sourceId);
+  if (!inv || inv.visibilityState === 1) throw new OpError(404, "Invoice not found");
+  assertVisible(ctx, "invoices", inv);
+  const note = currentOrder(inv);
+  return { inv, note: note?.capturing === true && !note.settled ? note : null };
+}
+
+/**
+ * GET /api/invoices/:sourceId/charge/paypal-hold: whether a PayPal capture whose answer was lost
+ * holds the invoice (#659), and whether PayPal is still set up to confirm it.
+ */
+export const paypalHold = defineOp({
+  access: "session",
+  input: PayPalHoldInput,
+  run: (ctx, { sourceId }) => {
+    requireOwnerOrAdmin(ctx);
+    const { note } = heldOrder(ctx, sourceId);
+    return {
+      ok: true as const,
+      data: note
+        ? { held: true, orderId: note.id, paypalConfigured: Boolean(getPayPalConfig(ctx)) }
+        : { held: false, orderId: null, paypalConfigured: Boolean(getPayPalConfig(ctx)) },
+    };
+  },
+});
+
+/**
+ * POST /api/invoices/:sourceId/charge/paypal-hold: the owner releases the hold after checking the
+ * order in PayPal themselves (#659): needed when PayPal's credentials were removed, so the reconcile
+ * step can't ask PayPal. A capture that did go through must then be recorded by hand.
+ */
+export const releasePayPalHold = defineOp({
+  access: "session",
+  input: PayPalHoldInput,
+  run: (ctx, { sourceId }) => {
+    requireOwnerOrAdmin(ctx);
+    const { inv, note } = heldOrder(ctx, sourceId);
+    if (!note) return { ok: true as const, released: false };
+    updateOrderNote(ctx, inv.sourceId, note.id, { capturing: false, settled: true });
+    ctx.services.recordEvent("paypal.hold_released", "domain-api", {
+      userSourceId: sessionOf(ctx).userSourceId,
+      invoiceSourceId: inv.sourceId,
+      orderId: note.id,
+    });
+    return { ok: true as const, released: true };
+  },
+});

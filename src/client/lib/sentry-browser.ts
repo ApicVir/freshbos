@@ -48,6 +48,7 @@ export function initBrowserSentry(config: ErrorTrackingConfig): void {
     tracePropagationTargets: [/^\/api\//],
     initialScope: { tags: { runtime: "browser" } },
     beforeSend: (event) => scrubEvent(event),
+    beforeSendTransaction: (event) => scrubEvent(event),
     beforeSendSpan: (span) => scrubSpan(span),
     beforeBreadcrumb: (crumb) => scrubBreadcrumb(crumb),
   });

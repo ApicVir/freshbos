@@ -1,7 +1,6 @@
 // Statement periods are checked: real YYYY-MM-DD dates, start on or before end (400 otherwise).
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { statementPeriodProblem } from "../shared/client-statement";
-import { resetRateLimit } from "./services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -30,7 +29,6 @@ describe("statement period", () => {
 
   it("answers 400 from the statement API", async () => {
     t = createTestApp();
-    resetRateLimit("setup-ip:unknown");
     expect(
       (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER }))
         .status,

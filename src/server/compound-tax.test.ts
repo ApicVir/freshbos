@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
-import { resetRateLimit } from "./services/auth-store";
+import { readablePdf } from "./pdf-test-text";
 
 let app: ReturnType<typeof createTestApp>;
 
@@ -16,7 +16,6 @@ async function api(method: string, path: string, body?: unknown) {
 }
 
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: {
@@ -228,8 +227,7 @@ it("prints each tax's registration number and the client's tax ID on the invoice
     });
     expect(res.status).toBe(200);
     // PDF text strings escape their brackets: "GST \(5%\)".
-    return Buffer.from(await res.arrayBuffer())
-      .toString("latin1")
+    return readablePdf(new Uint8Array(await res.arrayBuffer()))
       .replaceAll(String.raw`\(`, "(")
       .replaceAll(String.raw`\)`, ")");
   };

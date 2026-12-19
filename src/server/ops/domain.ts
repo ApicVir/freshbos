@@ -2,9 +2,20 @@
  * The domain ops (resources, dashboard, reports, documents, expenses, files, banking, emails,
  * notifications, apps), registered in ./index.ts with one spread.
  */
+import * as listPages from "./domain-list-pages";
+import * as documentListPages from "./domain-list-pages-documents";
+import * as documentNumbers from "./document-numbers";
+import * as clientListPages from "./domain-list-pages-clients";
+import * as pickers from "./domain-pickers";
+import * as incomeListPages from "./domain-list-pages-income";
+import * as dashboardWidgets from "./domain-dashboard-widgets";
+import * as dashboardLayout from "./dashboard-layout";
+import * as dashboardRevenueExpenses from "./dashboard-revenue-expenses";
 import * as activity from "./domain-activity";
+import * as paypal from "./paypal";
 import * as ai from "./domain-ai";
 import * as banking from "./domain-banking";
+import * as bankingList from "./domain-banking-list";
 import * as attachments from "./document-attachments";
 import * as expenses from "./domain-expenses";
 import * as expenseBillPayment from "./expense-bill-payment";
@@ -17,6 +28,7 @@ import * as reconciliation from "./domain-reconciliation";
 import * as reporting from "./domain-reporting";
 import * as resources from "./domain-resources";
 import * as paymentRefunds from "./payment-refunds";
+import * as paymentThankYou from "./payment-thank-you";
 import * as savedCards from "./saved-cards";
 import * as taxPayments from "./domain-tax-payments";
 import * as virtualTerminal from "./virtual-terminal";
@@ -31,6 +43,28 @@ export const domainOps = {
   "resources.history": resources.history,
 
   "dashboard.summary": reporting.dashboard,
+  "invoices.listPage": listPages.invoicesPage,
+  "invoices.bulk": listPages.bulkInvoices,
+  "payments.listPage": listPages.paymentsPage,
+  "onlinePayments.listPage": listPages.onlinePaymentsPage,
+  "expenses.listPage": listPages.expensesPage,
+  "timeEntries.listPage": listPages.timeEntriesPage,
+  "estimates.listPage": documentListPages.estimatesPage,
+  "estimates.recent": documentListPages.estimatesRecent,
+  "estimates.nextNumber": documentNumbers.nextEstimateNumber,
+  "invoices.nextNumber": documentNumbers.nextInvoiceNumber,
+  "bills.listPage": documentListPages.billsPage,
+  "bills.vendorBills": documentListPages.vendorBills,
+  "clients.listPage": clientListPages.clientsPage,
+  "clients.pick": pickers.pickClients,
+  "creditNotes.listPage": incomeListPages.creditNotesPage,
+  "otherIncome.listPage": incomeListPages.otherIncomePage,
+  "dashboard.widgets": dashboardWidgets.dashboardWidgets,
+  "dashboard.unbilledTime": reporting.dashboardUnbilledTime,
+  "dashboard.layout": dashboardLayout.getDashboardLayout,
+  "dashboard.saveLayout": dashboardLayout.saveDashboardLayout,
+  "dashboard.resetLayout": dashboardLayout.resetDashboardLayout,
+  "dashboard.revenueExpenses": dashboardRevenueExpenses.dashboardRevenueExpenses,
   "reports.run": reporting.report,
   "documents.invoice": reporting.invoiceDocument,
   "documents.invoicesPrint": reporting.invoicesPrintDocument,
@@ -44,15 +78,23 @@ export const domainOps = {
   "invoices.chargeInfo": virtualTerminal.info,
   "invoices.chargeCard": virtualTerminal.create,
   "invoices.chargeConfirm": virtualTerminal.confirm,
+  "invoices.chargeCheckPending": virtualTerminal.checkPending,
+  "invoices.paypalHold": paypal.paypalHold,
+  "invoices.releasePayPalHold": paypal.releasePayPalHold,
 
   "payments.refundInfo": paymentRefunds.get,
   "payments.refund": paymentRefunds.create,
+  "payments.thankYouInfo": paymentThankYou.info,
+  "payments.thankYou": paymentThankYou.send,
 
   "emails.list": activity.listEmails,
   "emails.templates": activity.emailTemplates,
   "emails.send": activity.sendEmailOp,
   "notifications.list": activity.listNotifications,
   "notifications.markRead": activity.markRead,
+  "notifications.markSeen": activity.markSeen,
+  "notifications.preferences": activity.getPreferences,
+  "notifications.updatePreferences": activity.updatePreferences,
 
   "expenses.list": expenses.list,
   "expenses.duplicates": expenses.duplicates,
@@ -70,6 +112,7 @@ export const domainOps = {
   "expenses.bulkUpdate": expenses.bulkUpdate,
   "expenses.markAsBillPayment": expenseBillPayment.markAsBillPayment,
   "expenses.exportReceipts": expenses.exportReceipts,
+  "expenses.exportReceiptFile": expenses.exportReceiptFile,
   "expenses.mileage.list": mileage.list,
   "expenses.mileage.get": mileage.get,
   "expenses.mileage.create": mileage.create,
@@ -89,22 +132,29 @@ export const domainOps = {
   "files.upload": files.upload,
   "files.get": files.get,
   "files.content": files.content,
+  "files.locate": files.locate,
   "files.link": files.link,
   "files.delete": files.remove,
 
   "attachments.list": attachments.list,
   "attachments.upload": attachments.upload,
   "attachments.content": attachments.content,
+  "attachments.locate": attachments.locate,
+  "attachments.projectUploadStart": attachments.projectUploadStart,
+  "attachments.projectUploadFinish": attachments.projectUploadFinish,
   "attachments.delete": attachments.remove,
   "bills.uploadDocument": attachments.uploadBillDocument,
   "bills.attachDocument": attachments.attachBillDocument,
 
   "banking.sync": banking.sync,
+  "banking.transactionsPage": bankingList.bankTransactionsPage,
   "banking.disconnect": banking.disconnect,
+  "banking.createLedgerAccount": banking.createLedgerAccount,
   "banking.removalPreview": banking.removalPreview,
   "banking.removeConnection": banking.removeConnection,
   "banking.plaidItemAccounts": banking.plaidItemAccounts,
   "banking.addPlaidAccounts": banking.addPlaidAccounts,
+  "banking.newPlaidAccounts": banking.newPlaidAccounts,
   "banking.parsePreview": banking.parsePreview,
   "banking.importStatement": banking.importStatement,
   "banking.simplefinConnect": banking.simplefinConnect,
@@ -122,11 +172,13 @@ export const domainOps = {
   "banking.reconciliations.delete": reconciliation.remove,
   "banking.transactions.matchCandidates": reconciliation.matchCandidates,
   "banking.transactions.match": reconciliation.match,
+  "banking.transactions.matchSeveral": reconciliation.matchSeveral,
   "banking.transactions.unmatch": reconciliation.unmatch,
   "banking.transactions.transfer": reconciliation.transfer,
   "banking.transferSuggestions": reconciliation.transferSuggestions,
   "banking.transactions.createExpense": reconciliation.createExpense,
   "banking.transactions.expenseSuggestion": reconciliation.expenseSuggestion,
+  "banking.transactions.aiCategory": reconciliation.aiCategory,
   "banking.transactions.createIncome": reconciliation.createIncome,
 
   "taxPayments.list": taxPayments.list,

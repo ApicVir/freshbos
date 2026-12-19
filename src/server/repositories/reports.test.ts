@@ -515,7 +515,7 @@ describe("chart of accounts and manual journal entries", () => {
     seed(db);
     const bs = runReport(db, "balance-sheet", { asOf: "2023-12-31" });
     expect(bs.period.end).toBe("2023-12-31");
-    expect(bs.dateRangeLabel).toBe("As of Dec 31, 2023");
+    expect(bs.dateRangeLabel).toBe("As of 12/31/2023");
     const pl = runReport(db, "profit-loss", { start: "2024-01-01", end: "2024-12-31" });
     expect(pl.dateRangeLabel?.startsWith("For ")).toBe(true);
   });

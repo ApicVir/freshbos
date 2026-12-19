@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { migrateDatabase } from "../db/migrations";
-import { importDomainRecord } from "./index";
+import { importDomainRecord, otherIncomeCategoryLabel } from "./index";
 
 let sqlite: Database.Database | undefined;
 afterEach(() => {
@@ -38,5 +38,15 @@ describe("importing other income", () => {
     ).toEqual([
       { source_id: "1", category_name: "Interest", amount: "3.50", currency_code: "EUR" },
     ]);
+  });
+
+  it("shows FreshBooks' category keys as the labels its screens use (R5)", () => {
+    expect(otherIncomeCategoryLabel("online_sales")).toBe("Online Sales");
+    expect(otherIncomeCategoryLabel("in_person_sales")).toBe("In-Person Sales");
+    expect(otherIncomeCategoryLabel("advertising")).toBe("Advertising & Affiliate Income");
+    expect(otherIncomeCategoryLabel("rentals")).toBe("Rental Income");
+    expect(otherIncomeCategoryLabel("gift_cards")).toBe("Gift Cards");
+    expect(otherIncomeCategoryLabel("Interest")).toBe("Interest");
+    expect(otherIncomeCategoryLabel("")).toBeNull();
   });
 });

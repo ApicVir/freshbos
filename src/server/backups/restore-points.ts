@@ -11,6 +11,11 @@
  *   the old and new schema versions (src/server/runtime/database-do.ts).
  * - Before a backup file is restored from Settings → Backups, another one.
  * - A restore records the bookmark it returned, as an "undo" point.
+ * - "Restore to a moment" (Settings → Backups) asks Cloudflare for the bookmark nearest any time
+ *   in the last 30 days (`ctx.storage.getBookmarkForTime()`) and restores that the same way.
+ *
+ * Only this business's Durable Object is restored: the login directory (members' sign-in data,
+ * another object) is never rolled back, like every restore point.
  *
  * The `restore_points` table is created at start-up, before migrations run (not by a migration),
  * so the restore point for the first migration can be saved. It isn't part of backups: bookmarks
@@ -20,6 +25,7 @@
  * PITR isn't available in local development (there's no durable change log): there, and in tests
  * without a fake, no restore points are made and restores answer 501.
  */
+import { perDatabase } from "../runtime/per-database";
 import type { MigratableDatabase } from "../../db/migrations";
 import { schemaStatus } from "../../db/migrations";
 import { APP_NAME } from "../../shared/app-info";
@@ -27,6 +33,8 @@ import { APP_NAME } from "../../shared/app-info";
 export type PitrStorage = {
   getCurrentBookmark(): Promise<string>;
   onNextSessionRestoreBookmark(bookmark: string): Promise<string>;
+  /** A bookmark for about that moment, which must be within the last 30 days. */
+  getBookmarkForTime?(timestamp: number | Date): Promise<string>;
 };
 
 /** Cloudflare keeps 30 days of history: older bookmarks can't be restored. */
@@ -34,14 +42,19 @@ export const PITR_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const RESTORE_POINTS_TABLE = "restore_points";
 
-let pitr: PitrStorage | null = null;
+/** The PITR API of each database's Durable Object storage (perDatabase, keyed by its sqlite handle). */
+const pitrOf = perDatabase<{ pitr: PitrStorage | null }>(() => ({ pitr: null }));
 
 /**
- * The Durable Object's storage (`ctx.storage`), when it has the PITR API. Process-wide, like the
- * other runtime bindings: this isolate only ever hosts the one database object.
+ * The Durable Object's storage (`ctx.storage`) for this database, when it has the PITR API. Kept
+ * with the database, not the isolate: several Durable Objects can share one isolate, and a restore
+ * point must be taken from (and restored to) this database's own object.
  */
-export function configurePitr(storage: Partial<PitrStorage> | null | undefined): void {
-  pitr =
+export function configurePitr(
+  sqlite: object,
+  storage: Partial<PitrStorage> | null | undefined,
+): void {
+  pitrOf(sqlite).pitr =
     storage &&
     typeof storage.getCurrentBookmark === "function" &&
     typeof storage.onNextSessionRestoreBookmark === "function"
@@ -49,8 +62,12 @@ export function configurePitr(storage: Partial<PitrStorage> | null | undefined):
       : null;
 }
 
-export function pitrConfigured(): boolean {
-  return pitr !== null;
+function pitrFor(sqlite: object | null | undefined): PitrStorage | null {
+  return sqlite ? pitrOf(sqlite).pitr : null;
+}
+
+export function pitrConfigured(sqlite: object | null | undefined): boolean {
+  return pitrFor(sqlite) !== null;
 }
 
 export class PitrUnavailableError extends Error {
@@ -231,7 +248,8 @@ export function isRestorable(point: Pick<RestorePoint, "createdAt">, now = Date.
   return Number.isFinite(at) && now - at < PITR_WINDOW_MS;
 }
 
-async function currentBookmark(): Promise<string | null> {
+async function currentBookmark(sqlite: object): Promise<string | null> {
+  const pitr = pitrFor(sqlite);
   if (!pitr) return null;
   try {
     return await pitr.getCurrentBookmark();
@@ -261,7 +279,7 @@ export async function createUpdateRestorePoint(
     // not one of a half-updated database (#116).
     const existing = updateRestorePoint(sqlite);
     if (existing) return existing;
-    const bookmark = await currentBookmark();
+    const bookmark = await currentBookmark(sqlite);
     if (!bookmark) return null;
     const point = recordRestorePoint(sqlite, {
       bookmark,
@@ -290,7 +308,7 @@ export async function createRestorePoint(
   appVersion: string,
 ): Promise<RestorePoint | null> {
   ensureRestorePointsTable(sqlite);
-  const bookmark = await currentBookmark();
+  const bookmark = await currentBookmark(sqlite);
   if (!bookmark) return null;
   const { current } = schemaStatus(sqlite);
   return recordRestorePoint(sqlite, {
@@ -302,6 +320,33 @@ export async function createRestorePoint(
     note,
     createdAt: new Date().toISOString(),
   });
+}
+
+/** What a restore goes back to: a saved restore point, or a moment picked in Settings → Backups. */
+export type RestoreTarget =
+  | RestorePoint
+  | { id: null; kind: "moment"; bookmark: string; createdAt: string };
+
+function isPitrUnavailable(err: unknown): boolean {
+  // workerd in local development: "storage back-end does not implement point-in-time recovery".
+  return /point-in-time recovery/i.test(err instanceof Error ? err.message : "");
+}
+
+/**
+ * The bookmark Cloudflare has for about `at` (`ctx.storage.getBookmarkForTime`). `at` must be in
+ * the last 30 days; the caller checks. Throws PitrUnavailableError without PITR.
+ */
+export async function bookmarkForTime(sqlite: object, at: Date): Promise<RestoreTarget> {
+  const pitr = pitrFor(sqlite);
+  if (!pitr || typeof pitr.getBookmarkForTime !== "function") throw new PitrUnavailableError();
+  let bookmark: string;
+  try {
+    bookmark = await pitr.getBookmarkForTime(at.getTime());
+  } catch (err) {
+    if (isPitrUnavailable(err)) throw new PitrUnavailableError();
+    throw err;
+  }
+  return { id: null, kind: "moment", bookmark, createdAt: at.toISOString() };
 }
 
 /** What a restore carries over to the restarted object, whose database no longer has it. */
@@ -320,9 +365,10 @@ export type RestoreCarry = {
  */
 export async function scheduleRestore(
   sqlite: MigratableDatabase,
-  point: RestorePoint,
+  point: RestoreTarget,
   details: { appVersion: string; by: string | null; reason: string },
 ): Promise<RestoreCarry> {
+  const pitr = pitrFor(sqlite);
   if (!pitr) throw new PitrUnavailableError();
   const points = listRestorePoints(sqlite, 100);
   const { current } = schemaStatus(sqlite);
@@ -330,15 +376,12 @@ export async function scheduleRestore(
   try {
     undoBookmark = await pitr.onNextSessionRestoreBookmark(point.bookmark);
   } catch (err) {
-    // workerd in local development: "storage back-end does not implement point-in-time recovery".
-    if (/point-in-time recovery/i.test(err instanceof Error ? err.message : "")) {
-      throw new PitrUnavailableError();
-    }
+    if (isPitrUnavailable(err)) throw new PitrUnavailableError();
     throw err;
   }
   const at = new Date().toISOString();
   console.warn(
-    `[${APP_NAME}] Restoring the database to restore point ${point.id} (${point.createdAt}). To undo it, restore bookmark ${undoBookmark}.`,
+    `[${APP_NAME}] Restoring the database to ${point.id === null ? "the moment" : `restore point ${point.id}`} (${point.createdAt}). To undo it, restore bookmark ${undoBookmark}.`,
   );
   return {
     points,
@@ -351,16 +394,22 @@ export async function scheduleRestore(
       note: `Undo the restore of ${at.slice(0, 16).replace("T", " ")} UTC (to ${point.createdAt.slice(0, 16).replace("T", " ")} UTC)`,
       createdAt: at,
     },
-    event: {
-      type: "backup.restore_point_restored",
-      payload: {
-        restorePointId: point.id,
-        restorePointKind: point.kind,
-        restorePointCreatedAt: point.createdAt,
-        reason: details.reason,
-        userSourceId: details.by,
-      },
-    },
+    event:
+      point.id === null
+        ? {
+            type: "backup.restored_to_moment",
+            payload: { moment: point.createdAt, reason: details.reason, userSourceId: details.by },
+          }
+        : {
+            type: "backup.restore_point_restored",
+            payload: {
+              restorePointId: point.id,
+              restorePointKind: point.kind,
+              restorePointCreatedAt: point.createdAt,
+              reason: details.reason,
+              userSourceId: details.by,
+            },
+          },
   };
 }
 

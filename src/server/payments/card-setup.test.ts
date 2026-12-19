@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTeamMemberRecord } from "../services/auth-service";
-import { createSession, resetRateLimit, SESSION_COOKIE_NAME } from "../services/auth-store";
+import { createSession, resetDurableRateLimit, SESSION_COOKIE_NAME } from "../services/auth-store";
 import {
   CLIENT_PORTAL_COOKIE_NAME,
   createClientPortalSession,
@@ -109,6 +109,7 @@ function fakeStripe() {
           id: cs[1],
           object: "checkout.session",
           mode: "setup",
+          url: s.status === "open" ? `https://checkout.stripe.com/c/${cs[1]}` : null,
           status: s.status,
           expires_at: s.expires_at,
           metadata,
@@ -241,7 +242,7 @@ async function setup(opts: { stripe?: boolean } = {}) {
       { email: `${role}@example.com`, firstName: role, role },
       { status: "Active" },
     );
-    return `${SESSION_COOKIE_NAME}=${encodeURIComponent(createSession(t.sqlite, member.userSourceId).token)}`;
+    return t.sessionCookie(member.userSourceId);
   };
   const events = () => t.db.select().from(schema.appEvents).all();
   const deps = { db: t.db, sqlite: t.sqlite, recordEvent: () => undefined, stripe: STRIPE };
@@ -303,10 +304,64 @@ describe("Add a payment method in the client account", () => {
     expect([...p.keys()].some((k) => k.startsWith("line_items"))).toBe(false);
     expect(stripe.calls.some((c) => c.path === "/v1/payment_intents")).toBe(false);
 
-    // A second setup reuses the customer.
-    expect((await s.call("POST", "/api/portal/card-setup", {}, s.acme)).status).toBe(200);
+    // Clicking again while that page is still open goes back to the same page.
+    const again = await s.call("POST", "/api/portal/card-setup", {}, s.acme);
+    expect(again.json.url).toBe("https://checkout.stripe.com/c/cs_setup_1");
+    expect(stripe.sessions.size).toBe(1);
+    // Once Stripe has closed it, a new setup reuses the customer.
+    stripe.sessions.get("cs_setup_1")!.status = "expired";
+    expect((await s.call("POST", "/api/portal/card-setup", {}, s.acme)).json.url).toBe(
+      "https://checkout.stripe.com/c/cs_setup_2",
+    );
     expect(stripe.calls.filter((c) => c.path === "/v1/customers")).toHaveLength(1);
     expect(stripe.sessions.get("cs_setup_2")!.params.get("customer")).toBe("cus_1");
+  });
+
+  it("answers several clicks at once with one Checkout and one Stripe customer", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const results = await Promise.all(
+      [1, 2, 3].map(() => s.call("POST", "/api/portal/card-setup", {}, s.acme)),
+    );
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(new Set(results.map((r) => r.json.url))).toEqual(
+      new Set(["https://checkout.stripe.com/c/cs_setup_1"]),
+    );
+    expect(stripe.calls.filter((c) => c.path === "/v1/customers")).toHaveLength(1);
+    expect(stripe.sessions.size).toBe(1);
+    expect(s.t.db.select().from(schema.stripeCardSetups).all()).toHaveLength(1);
+  });
+
+  it("sends the browser's request id to Stripe, so a retried click gets the same page", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const res = await s.call(
+      "POST",
+      "/api/portal/card-setup",
+      { requestId: "0b7c3c1e-4a2f-4d8e-9a51-2f1f0c6d7e80" },
+      s.acme,
+    );
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    const create = stripe.calls.find(
+      (c) => c.method === "POST" && c.path === "/v1/checkout/sessions",
+    )!;
+    expect(create.headers.get("Idempotency-Key")).toBe(
+      "freshbos-card-setup-c-acme-0b7c3c1e-4a2f-4d8e-9a51-2f1f0c6d7e80",
+    );
+    const bad = await s.call("POST", "/api/portal/card-setup", { requestId: "x y" }, s.acme);
+    expect(bad.status).toBe(400);
+  });
+
+  it("says Stripe couldn't be reached with a 503 the client sees, not a 502 Cloudflare replaces", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    stripe.setDown(true);
+    const res = await s.call("POST", "/api/portal/card-setup", {}, s.acme);
+    expect(res.status).toBe(503);
+    expect(res.json).toMatchObject({
+      code: "payment_unavailable",
+      error: "The secure payment page couldn't be opened. Please try again later.",
+    });
   });
 
   it("is for the account holder only, signed in, with Stripe set up", async () => {
@@ -362,6 +417,30 @@ describe("Add a payment method in the client account", () => {
     s.t.setCookie(s.staffCookie);
     const staff = await s.t.request("GET", "/api/clients/c-acme/saved-card");
     expect(staff.json.data).toMatchObject({ label: "Visa ending 4242", expMonth: 4 });
+  });
+
+  it("names the client in the owner's notifications", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    await s.call("POST", "/api/portal/card-setup", {}, s.acme);
+    const intentId = stripe.complete("cs_setup_1", VISA);
+    await s.webhook(sessionCompleted("cs_setup_1", intentId));
+    s.t.setCookie(s.staffCookie);
+    const notes = (await s.t.request("GET", "/api/notifications")).json.data as Array<{
+      type: string;
+      title: string;
+      message: string;
+      linkUrl: string;
+    }>;
+    const started = notes.find((n) => n.type === "clients.card_setup_started");
+    expect(started).toMatchObject({
+      title: "Acme Inc. started adding a payment method",
+      linkUrl: "/clients/c-acme",
+    });
+    expect(notes.find((n) => n.type === "clients.card_saved")).toMatchObject({
+      message: "Acme Inc.: Visa ending 4242",
+      linkUrl: "/clients/c-acme",
+    });
   });
 
   it("replaces the method on file and removes the old one from Stripe", async () => {
@@ -492,13 +571,16 @@ describe("Missed setup webhooks", () => {
     const s = await setup();
     const stripe = fakeStripe();
     await s.call("POST", "/api/portal/card-setup", {}, s.acme);
+    // The client left Stripe's page until it expired, then started again.
+    stripe.sessions.get("cs_setup_1")!.status = "expired";
     await s.call("POST", "/api/portal/card-setup", {}, s.acme);
     const now = Date.now();
     const due = cardSetupPendingAt(s.t.db, now)!;
     expect(due).toBeGreaterThan(now + 59 * 60 * 1000);
     // Nothing is due yet.
+    const before = stripe.calls.length;
     await runCardSetupReconcileStep(s.deps, { now });
-    expect(stripe.calls.filter((c) => c.path.startsWith("/v1/checkout/sessions/"))).toHaveLength(0);
+    expect(stripe.calls).toHaveLength(before);
 
     stripe.complete("cs_setup_2", VISA);
     stripe.sessions.get("cs_setup_1")!.status = "expired";
@@ -547,7 +629,7 @@ describe("Request card details", () => {
     const s = await setup();
     const stripe = fakeStripe();
     const sent = captureEmail(s.t);
-    resetRateLimit("portal-link-email:ap@acme.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:ap@acme.example.com");
     s.t.setCookie(s.staffCookie);
     const res = await s.t.request("POST", "/api/clients/c-acme/card-request");
     expect(res.status, JSON.stringify(res.json)).toBe(200);
@@ -587,6 +669,116 @@ describe("Request card details", () => {
     expect(stripe.sessions.size).toBe(1);
   });
 
+  it("sends one email for a double-click, and at most one a minute", async () => {
+    const s = await setup();
+    fakeStripe();
+    const sent = captureEmail(s.t);
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:ap@acme.example.com");
+    s.t.setCookie(s.staffCookie);
+    const clicks = await Promise.all(
+      [1, 2, 3].map(() => s.t.request("POST", "/api/clients/c-acme/card-request")),
+    );
+    expect(clicks.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(sent).toHaveLength(1);
+    expect(clicks.filter((r) => r.json.alreadySent === false)).toHaveLength(1);
+    // Every answer names the one request that went out.
+    expect(new Set(clicks.map((r) => r.json.requestedAt)).size).toBe(1);
+
+    const soon = await s.t.request("POST", "/api/clients/c-acme/card-request");
+    expect(soon.json).toMatchObject({ ok: true, alreadySent: true, email: "ap@acme.example.com" });
+    expect(sent).toHaveLength(1);
+    // Its link still works: no newer request replaced it.
+    const token = decodeURIComponent(sent[0].text.match(/#token=(\S+)/)![1]);
+    const verify = await s.t.app.request("https://books.example.com/api/portal/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": nextIp() },
+      body: JSON.stringify({ token }),
+    });
+    expect(verify.status).toBe(200);
+
+    // A minute later, asking again sends a new email.
+    s.t.db
+      .update(schema.sentEmails)
+      .set({ sentAt: new Date(Date.now() - 61_000).toISOString() })
+      .where(eq(schema.sentEmails.clientSourceId, "c-acme"))
+      .run();
+    const later = await s.t.request("POST", "/api/clients/c-acme/card-request");
+    expect(later.json.alreadySent).toBe(false);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("asks to update the payment details when a card is already on file (#377)", async () => {
+    const s = await setup();
+    fakeStripe();
+    const sent = captureEmail(s.t);
+    storeSavedCard(s.t.db, "c-acme", {
+      customerId: "cus_acme",
+      paymentMethodId: "pm_acme",
+      brand: "visa",
+      last4: "4242",
+      expMonth: 1,
+      expYear: 2027,
+    });
+    storeSavedCard(s.t.db, "c-globex", {
+      customerId: "cus_globex",
+      paymentMethodId: "pm_globex",
+      brand: "visa",
+      last4: "1881",
+      expMonth: 1,
+      expYear: 2027,
+    });
+    s.t.db
+      .update(schema.clients)
+      .set({ language: "fr" })
+      .where(eq(schema.clients.sourceId, "c-globex"))
+      .run();
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:ap@acme.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:billing@globex.example.com");
+    s.t.setCookie(s.staffCookie);
+    expect((await s.t.request("POST", "/api/clients/c-acme/card-request")).status).toBe(200);
+    expect(sent[0].subject).toBe(`${TEST_BUSINESS.name} asks you to update your payment details`);
+    expect(sent[0].text).toContain("update the card or bank account on file");
+    expect(sent[0].text).toContain("Update your payment details with this link.");
+    expect(sent[0].text).not.toContain("add a card");
+    expect(sent[0].text).toMatch(/\/portal\?card=add#token=/);
+
+    // In the client's language too.
+    expect((await s.t.request("POST", "/api/clients/c-globex/card-request")).status).toBe(200);
+    expect(sent[1].subject).toBe(
+      `${TEST_BUSINESS.name} vous demande de mettre à jour vos informations de paiement`,
+    );
+  });
+
+  it("gives a custom template the method on file as {{saved_method}}, or leaves its line out", async () => {
+    const s = await setup();
+    fakeStripe();
+    const sent = captureEmail(s.t);
+    writeSettingsSection(s.t.db, "emails", {
+      templates: {
+        card_request: {
+          subject: "Payment details for {{company_name}}",
+          body: "Hi {{client_first_name}},\n\nOn file: {{saved_method}}\n\n{{sign_in_link}}",
+        },
+      },
+    });
+    storeSavedCard(s.t.db, "c-acme", {
+      customerId: "cus_acme",
+      paymentMethodId: "pm_acme",
+      brand: "visa",
+      last4: "4242",
+      expMonth: 1,
+      expYear: 2027,
+    });
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:ap@acme.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:billing@globex.example.com");
+    s.t.setCookie(s.staffCookie);
+    expect((await s.t.request("POST", "/api/clients/c-acme/card-request")).status).toBe(200);
+    expect(sent[0].text).toContain("On file: Visa ending 4242");
+    expect((await s.t.request("POST", "/api/clients/c-globex/card-request")).status).toBe(200);
+    expect(sent[1].text).not.toContain("On file");
+    expect(sent[1].text).toMatch(/\/portal\?card=add#token=/);
+  });
+
   it("is in the client's language", async () => {
     const s = await setup();
     fakeStripe();
@@ -596,7 +788,7 @@ describe("Request card details", () => {
       .set({ language: "fr" })
       .where(eq(schema.clients.sourceId, "c-globex"))
       .run();
-    resetRateLimit("portal-link-email:billing@globex.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:billing@globex.example.com");
     s.t.setCookie(s.staffCookie);
     const res = await s.t.request("POST", "/api/clients/c-globex/card-request");
     expect(res.status, JSON.stringify(res.json)).toBe(200);

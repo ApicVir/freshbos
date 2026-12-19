@@ -3,9 +3,10 @@
  * in-memory database of a test app, with that app's session cookie. Used by the ported API tests.
  */
 import type { DatabaseClient } from "../../db/client";
+import { createTestDirectory } from "../directory/test-directory";
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import { createServices } from "../app-context";
-import type { RuntimeEnv } from "../app-context";
+import type { AppServices, RuntimeEnv } from "../app-context";
 import type { FileStorage } from "../file-storage";
 import { executeOp } from "./execute";
 import type { OpName } from "./index";
@@ -15,6 +16,8 @@ export type OpTestTarget = {
   sqlite: SqliteDatabase;
   storage: FileStorage;
   getCookie(): string;
+  /** The test app's services: the ops sign in with its directory. */
+  services?: Pick<AppServices, "directory">;
 };
 
 export const TEST_RUNTIME_ENV: RuntimeEnv = {
@@ -41,6 +44,7 @@ export type OpCallResult = {
  */
 export function opCaller(target: OpTestTarget, env: Partial<RuntimeEnv> = {}) {
   const services = createServices({
+    directory: target.services?.directory ?? createTestDirectory().client,
     db: target.db,
     sqlite: target.sqlite as never,
     storage: target.storage,

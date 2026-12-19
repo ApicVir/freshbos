@@ -113,9 +113,16 @@ describe("with SENTRY_DSN", () => {
         user: { email: "jane@example.com" },
       },
       {},
-    ) as { message?: string; user?: unknown };
+    ) as { message?: string; user?: unknown; sdk?: unknown };
     expect(sent.message).toBe("Charge for [email]");
-    expect(sent.user).toBeUndefined();
+    expect(sent.user).toEqual({ ip_address: null, geo: {} });
+    expect(sent.sdk).toMatchObject({ settings: { infer_ip: "never" } });
+    const transaction = options.beforeSendTransaction?.(
+      { type: "transaction", transaction: "invoices.list" },
+      {},
+    ) as { user?: unknown; sdk?: unknown };
+    expect(transaction.user).toEqual({ ip_address: null, geo: {} });
+    expect(transaction.sdk).toMatchObject({ settings: { infer_ip: "never" } });
   });
 
   it("puts an escaped config in the browser meta tag", () => {

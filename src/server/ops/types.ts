@@ -22,6 +22,13 @@ export type RequestMeta = {
   forwardedProto: string | null;
   /** CF-Connecting-IP (or "unknown"). Used for rate limiting. */
   clientIp: string;
+  /**
+   * The business the Worker routed the request to (src/server/business-routing.ts), when it named
+   * one. The business Durable Object refuses a request meant for another business.
+   */
+  businessId?: string | null;
+  /** The Durable Object name the Worker routed to: the object keeps it and refuses another. */
+  doName?: string;
 };
 
 /**
@@ -30,6 +37,7 @@ export type RequestMeta = {
  * - "session": a signed-in, active team member whose role may use `request.method` + path
  *              (the RBAC table in checkApiEndpointPermission).
  * - "admin":   `Authorization: Bearer <ADMIN_SEED_TOKEN>`; 404 when no token is configured.
+ *              Ops marked `backupToken: true` (the export ops) also take `Bearer <BACKUP_TOKEN>`.
  */
 export type OpAccess = "public" | "session" | "admin";
 
@@ -50,13 +58,26 @@ export type OpContext = {
   /** Append a response header (e.g. Set-Cookie). */
   appendHeader(name: string, value: string): void;
   /** Create a session for `member` and set the session cookie. Returns the token. */
-  startSession(member: TeamMemberRecord): string;
-  setSessionCookie(token: string): void;
+  /**
+   * Who signed in, even when they aren't (yet) a member here: a new business they created, or an
+   * invitation they're accepting (#290). Null without a valid sign-in.
+   */
+  principalUserId: string | null;
+  /** Starts a browser session for the member (sets the cookie). Returns the session token. */
+  startSession(member: TeamMemberRecord): Promise<string>;
+  /** Sets the session cookie to a signed value from the directory. */
+  setSessionCookie(signed: string): void;
   clearSessionCookie(): void;
 };
 
 export type OpDefinition<TInput, TOutput> = {
   access: OpAccess;
+  /**
+   * Admin ops only: `Authorization: Bearer <BACKUP_TOKEN>` works too. Only the read-only export
+   * ops (`pnpm run backup`) set this, so a scheduled backup job never holds a token that can
+   * restore over the database or set passwords.
+   */
+  backupToken?: boolean;
   /** Validates the input inside the DO (the trust boundary). Omit for ops without input. */
   input?: ZodType<TInput, any>;
   run: (ctx: OpContext, input: TInput) => TOutput | Promise<TOutput>;

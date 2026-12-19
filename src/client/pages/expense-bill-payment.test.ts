@@ -17,7 +17,7 @@ const bill = (over: Record<string, unknown>) =>
   }) as unknown as GenericRow;
 
 describe("billsToPay", () => {
-  it("offers open bills in the expenses' currency, their vendor first", () => {
+  it("offers only the expenses' vendor's open bills in their currency", () => {
     const names = new Map([
       ["v1", "Paper Co"],
       ["v2", "Example Supplier"],
@@ -35,7 +35,29 @@ describe("billsToPay", () => {
       "CAD",
       "Example Supplier",
     );
-    expect(out.map((b) => b.id)).toEqual(["b", "a"]);
-    expect(out[0].sameVendor).toBe(true);
+    // Paper Co's bill "a" isn't offered for Example Supplier's expenses (round-4 QA).
+    expect(out.map((b) => b.id)).toEqual(["b"]);
+  });
+
+  it("matches the vendor by exact name, ignoring case and spaces, and never a blank vendor", () => {
+    const names = new Map([["v1", "Paper  Co"]]);
+    expect(billsToPay([bill({})], names, "CAD", " paper co").map((b) => b.id)).toEqual(["b1"]);
+    expect(billsToPay([bill({})], names, "CAD", "Paper Company")).toEqual([]);
+    expect(billsToPay([bill({})], names, "CAD", "")).toEqual([]);
+  });
+
+  it("with anyVendor, offers every vendor's open bills, the receipt's vendor's first", () => {
+    const names = new Map([
+      ["v1", "Paper Co"],
+      ["v2", "Example Supplier"],
+    ]);
+    const bills = [bill({ sourceId: "a" }), bill({ sourceId: "b", vendorSourceId: "v2" })];
+    const out = billsToPay(bills, names, "CAD", "Example Supplier", { anyVendor: true });
+    expect(out.map((b) => [b.id, b.sameVendor])).toEqual([
+      ["b", true],
+      ["a", false],
+    ]);
+    // A receipt that names no vendor still finds the open bills.
+    expect(billsToPay(bills, names, "CAD", "", { anyVendor: true })).toHaveLength(2);
   });
 });

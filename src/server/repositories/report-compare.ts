@@ -6,7 +6,11 @@
  * Pure helpers: picking the comparison period, and merging two Profit and Loss reports into one
  * with a column per period, the change and the percent change. Money math is in integer minor units.
  */
-import { fromMinor, toMinor } from "../../shared/business";
+import { fromMinor as fromMinorAt, toMinor as toMinorAt } from "../../shared/business";
+
+// In thousandths: exact for every stored amount, cents or fils (#460).
+const toMinor = (v: number): number => toMinorAt(v, 3);
+const fromMinor = (m: number): number => fromMinorAt(m, 3);
 
 export const COMPARE_MODES = ["previous-period", "previous-year"] as const;
 export type CompareMode = (typeof COMPARE_MODES)[number];

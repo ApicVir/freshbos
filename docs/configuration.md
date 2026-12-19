@@ -31,6 +31,7 @@ logs (`pnpm exec cf observability tail --worker freshbos`).
 | `FRESHBOS_ENCRYPTION_KEY`                                         | secret | Optional, 32+ characters. An older, separate key for bank credentials; when unset they use `SETTINGS_ENCRYPTION_KEY`                                                                                                                                                                        |
 | `SETUP_TOKEN`                                                     | secret | 12+ characters. The first-run setup wizard asks for it. Without it, a deployed Worker asks for a one-time code printed to its log (`pnpm exec cf observability tail --worker freshbos`)                                                                                                     |
 | `ADMIN_SEED_TOKEN`                                                | secret | 16+ characters. Enables `/api/admin/*`, used to load an imported database. Those endpoints don't exist without it                                                                                                                                                                           |
+| `BACKUP_TOKEN`                                                    | secret | 16+ characters. Works only for `/api/admin/export` (`pnpm run backup`), so a [scheduled backup](deploy-cloudflare.md#scheduled-backups) can't restore, seed or set passwords                                                                                                                |
 | `SENTRY_DSN`                                                      | var    | Optional [error tracking](#error-tracking-sentry) with your own Sentry project. Off when unset                                                                                                                                                                                              |
 | `SENTRY_SAMPLE_RATE`, `SENTRY_TRACES_SAMPLE_RATE`                 | var    | Share of errors (default `1`) and of requests traced (default `0`, no tracing) sent to Sentry, from `0` to `1`                                                                                                                                                                              |
 
@@ -60,6 +61,14 @@ Choose a provider in Settings → Email (or with `EMAIL_PROVIDER`).
 
 Without any email configuration, sending is disabled and the app says so;
 nothing is marked as sent.
+
+Several businesses: email is set up per business. Someone who already has a
+login and is invited to another business confirms their sign-in email before
+they can accept, with a link the inviting business emails them. Until that
+business has email set up, they can't accept: the invite says so to the owner
+(with a link to Settings → Email), and Accept tells the person to ask the owner
+to set up email. People whose email is already confirmed aren't affected. See
+[multiple-businesses.md](multiple-businesses.md).
 
 ### Email templates
 
@@ -93,20 +102,37 @@ these events:
 | `setup_intent.succeeded`                   | A card or bank account added without paying, once Stripe has set it up (a bank account verified by micro-deposits days later)   |
 | `setup_intent.setup_failed`                | A bank account added without paying that couldn't be verified                                                                   |
 | `checkout.session.async_payment_succeeded` | "Pay now" payments that clear later (bank debits)                                                                               |
+| `checkout.session.async_payment_failed`    | A "Pay now" bank debit that failed later: the owners and admins are told                                                        |
 | `payment_intent.succeeded`                 | Saved cards and bank accounts charged for recurring invoices (bank debits clear later)                                          |
-| `payment_intent.payment_failed`            | An automatic charge that failed after Stripe accepted it (starts the retry)                                                     |
+| `payment_intent.payment_failed`            | An automatic charge that failed after Stripe accepted it (starts the retry), and a card declined at "Pay now" (owners are told) |
 | `payment_method.detached`                  | A saved card removed in Stripe, so Freshbos stops charging it                                                                   |
 | `mandate.updated`                          | A client revoked a bank debit mandate, so Freshbos stops debiting the account                                                   |
 | `charge.refunded`                          | Refunds, including ones made in the Stripe dashboard                                                                            |
 | `refund.updated`                           | A refund that finishes, or fails, after it was started                                                                          |
+| `charge.updated`                           | Stripe's processing fee on a payment, for Fee and Net in Online Payments                                                        |
+| `account.updated`                          | Optional: re-reads the currencies your Stripe account can charge (otherwise read once a day)                                    |
+
+Freshbos reads the currencies your Stripe account can charge (its country's supported payment
+currencies) when Stripe is set up and once a day. Clients aren't offered card payment for invoices
+in a currency outside that list ("Online payment isn't available for KWD invoices…"), AutoPay and
+Charge card don't try them, and Settings → Payments lists the currencies of open invoices and
+clients it can't charge. Until the list has been read, nothing is blocked.
 
 In development, forward the same events with the Stripe CLI (use the signing
 secret it prints as `STRIPE_WEBHOOK_SECRET`):
 
 ```sh
 stripe listen --forward-to localhost:5173/api/webhooks/stripe --events \
-  checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.succeeded,payment_intent.payment_failed,payment_method.detached,mandate.updated,setup_intent.succeeded,setup_intent.setup_failed,charge.refunded,refund.updated
+  checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,payment_intent.succeeded,payment_intent.payment_failed,payment_method.detached,mandate.updated,setup_intent.succeeded,setup_intent.setup_failed,charge.refunded,refund.updated,charge.updated,account.updated
 ```
+
+To try payments without a Stripe account, run the fake Stripe the end-to-end tests use,
+`node scripts/mock-stripe.mjs --webhook-url=http://localhost:5173/api/webhooks/stripe` (port 4392;
+its header lists what it answers), and point a
+development server at it in `.dev.vars` with `STRIPE_API_BASE_URL=http://localhost:4392`,
+`STRIPE_SECRET_KEY=sk_test_mock` and `STRIPE_WEBHOOK_SECRET=whsec_e2e_mock_stripe`.
+`STRIPE_API_BASE_URL` is refused unless `ENVIRONMENT=development`: a production Worker always talks
+to `https://api.stripe.com`.
 
 If a "Pay now" webhook is missed (the endpoint was down, the signing secret was
 wrong, or `stripe listen` stopped in development), the invoice isn't left
@@ -119,13 +145,40 @@ no longer holds the invoice. Only a bank debit that is still clearing does.
 A standard secret key (`sk_live_…`) can do everything. With a restricted key
 (`rk_live_…`), give it **Write** on Checkout Sessions, Customers,
 PaymentIntents, PaymentMethods, SetupIntents and Refunds, and **Read** on Charges (a saved
-bank account's mandate is read from its payment's charge). "Pay now" alone needs
-only Checkout Sessions.
+bank account's mandate is read from its payment's charge) and Balance (Stripe's
+fee on each payment). "Pay now" alone needs only Checkout Sessions.
+
+Stripe's processing fee is read from each payment's balance transaction after the
+payment is recorded (and from `charge.updated`), so Online Payments shows Fee and
+Net for Stripe payments as it does for PayPal. Stripe payments recorded in the
+last 90 days without a fee are filled in the background, a few at a time. A fee
+already set is never changed. When your Stripe account settles in another
+currency than the payment's (a EUR payment on a USD account), no fee is filled,
+since Stripe's fee isn't in the payment's currency.
+
+Settings → Payment Options → Processing Fees records each Stripe or PayPal fee as
+an expense, from a date you choose. It is off until you switch it on.
 
 Owners and admins can refund a Stripe payment, in full or in part, from the
 invoice's payments or the Payments list (**Refund**). The payment's amount drops
 by what was refunded and the invoice goes back to Partially Paid, Sent or
 Overdue, as in FreshBooks.
+
+A partial refund has to be an amount the gateway can refund exactly: Stripe
+refunds KWD, BHD, JOD, OMR and TND in steps of 0.010 and UGX and ISK in whole
+units, and PayPal refunds HUF and TWD in whole units. Other amounts are refused
+before anything is sent. A full refund always returns what was charged. When a
+charge was rounded up to the gateway's step (a KWD 24.696 balance charged
+24.700), the extra was booked as Card Rounding income; a refund comes off the
+payment first, and once it goes past the payment (a full refund) the Card
+Rounding income drops to 0 too, as the client got it back.
+
+A tip works the same way. A USD 100.00 invoice paid with a 10.00 tip is
+charged 110.00 and recorded as a 100.00 payment plus 10.00 of Tips income. A
+refund comes off the payment first, then any Card Rounding, then the tip: a
+partial refund of 30.00 leaves the tip booked, and a full refund drops the Tips
+income to 0.00 as well. A tip in locked books or a finished reconciliation
+blocks a refund that would reach it, before anything is sent.
 
 Saved cards and bank accounts stay in Stripe. Freshbos keeps Stripe's customer
 and payment method IDs, plus the card brand and expiry or the bank's name, the
@@ -142,13 +195,23 @@ file before any invoice, for AutoPay (and Retry payment) to charge:
   **Update payment method**). That opens Stripe Checkout in setup mode: Stripe
   collects the details and nothing is charged. The new method becomes the
   client's method for AutoPay, and the one it replaces is removed from Stripe.
-  Invited team members see the method but can't change it.
+  Clicking again while that Stripe page is still open (within 30 minutes) goes back
+  to the same page instead of starting another. Invited team members see the
+  method but can't change it.
 - Owners and admins click **Request card details** on the client's page, or on a
   recurring template with AutoPay on. The client is emailed a one-time link (7
   days) that signs them in to their client account at **Add a payment method**.
   The email is the **Payment details request** template in Settings → Email,
   translated into the client's language; the link is left out of the copy kept in
-  Sent Emails.
+  Sent Emails. When the client already has a card or bank account on file the
+  button reads **Ask for new card details**, and the built-in text asks them to
+  update it rather than add one. A customised template is sent as written for
+  both: use `{{saved_method}}` ("Visa ending 4242") for the method on file; a line
+  with it is left out on a first request. Each new link replaces the one before, so at most one request is
+  emailed per client a minute: clicking again sooner doesn't send another.
+- A card saved any other way (paying an invoice online while AutoPay is on, or
+  **Charge Card** with **Save this card**) also replaces the saved one, and the
+  old one is removed from Stripe.
 - Checkout offers what you turned on in the Stripe dashboard for the client's
   currency: cards, and bank accounts (ACH, Canadian PAD, SEPA Direct Debit) under a
   mandate the client accepts on Stripe's page. Without bank debits turned on it's
@@ -264,9 +327,17 @@ there is no built-in DSN, so no error from any install ever reaches the Freshbos
 
 ### Set it up
 
-1. In Sentry, create a project (platform: **Cloudflare Workers** or **JavaScript**). In the project's
-   settings, under **Security & Privacy**, turn on **Prevent Storing of IP Addresses** (Freshbos never
-   sends them, this makes sure).
+1. In Sentry, create a project (platform: **Cloudflare Workers** or **JavaScript**). Then, in the
+   project's settings under **Security & Privacy**, add two server-side layers. Freshbos already sends
+   no IP address and no location (see [What's sent](#whats-sent)); these make Sentry drop them on its
+   side too, whatever an SDK sends:
+   - turn on **Prevent Storing of IP Addresses**. It removes IP addresses, but **not** the location:
+     Sentry looks the city and country up from the IP before it drops it
+     ([Sentry docs: Geographic Information](https://docs.sentry.io/security-legal-pii/scrubbing/server-side-scrubbing/#geographic-information)).
+   - under **Advanced Data Scrubbing**, add the rule **Remove** · **Anything** · from
+     `$user.geo.**`. This is the setting that removes the location
+     ([Sentry docs: Advanced Data Scrubbing](https://docs.sentry.io/security-legal-pii/scrubbing/advanced-datascrubbing/)).
+
 2. Copy its DSN: **Project Settings → Client Keys (DSN)**. A DSN is public by design (the browser needs
    it), so it can be a plain variable or a secret:
 
@@ -321,7 +392,15 @@ What's never sent:
 
 - request and response bodies, cookies, query strings and every other header (`Authorization`,
   `Cookie`, `CF-Connecting-IP`, `Referer`, `User-Agent`…),
-- the user: no id, email, name or IP address (the SDKs are set never to infer one),
+- the user: no id, email, name, IP address or location. Each event and transaction carries
+  `user: { ip_address: null, geo: {} }` and `sdk.settings.infer_ip: "never"`. `infer_ip: "never"`
+  stops Sentry from storing the IP address of the connection the event arrived on (see Sentry's
+  [event SDK settings](https://develop.sentry.dev/sdk/data-model/event-payloads/sdk/)), but on its own
+  Sentry still looks up a city, region and country from that IP. The empty `geo` stops that: Sentry's
+  ingestion (Relay) skips the lookup when an event already has a `user.geo`, and drops the empty
+  object, so the stored event has no user at all
+  ([Relay source](https://github.com/getsentry/relay/blob/master/relay-event-normalization/src/client_ip.rs)).
+  The `$user.geo.**` scrubbing rule in [Set it up](#set-it-up) is the server-side backstop,
 - local variables in stack frames, console arguments and database query parameters,
 - email addresses, money amounts (`$1,250.00`, `CAD 45.50`, `99.95`) and long account-like numbers in
   error messages and breadcrumbs: they're replaced with `[email]`, `[amount]` and `[number]` before the

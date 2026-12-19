@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  invoiceDescription,
   apiLineFromPaper,
   badDebtLines,
   remindersScheduleText,
@@ -267,5 +268,19 @@ describe("Send Reminder's offer of automatic reminders", () => {
     expect(remindersScheduleText([r(3, "before"), r(0), r(7), r(9, "after", false)])).toBe(
       "on the due date, 3 days before the due date, 7 days after the due date",
     );
+  });
+});
+
+describe("invoiceDescription", () => {
+  it("reads the invoice's own description, then its first line", () => {
+    expect(invoiceDescription({ rawJson: { description: " Website " } })).toBe("Website");
+    expect(
+      invoiceDescription({ rawJson: { lines: [{ name: "", description: "" }, { name: "Logo" }] } }),
+    ).toBe("Logo");
+  });
+
+  it("uses the server's description for a Select all / export row without rawJson", () => {
+    expect(invoiceDescription({ description: "Acme retainer" })).toBe("Acme retainer");
+    expect(invoiceDescription({})).toBe("");
   });
 });

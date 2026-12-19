@@ -8,6 +8,9 @@
  */
 import { eq } from "drizzle-orm";
 import { documentAddress } from "../../shared/address";
+import { todayISO } from "../../shared/business";
+import { checkoutLinkTotalsMinor } from "../../shared/checkout-link-pricing";
+import { paypalSupportsCurrency } from "../../shared/currencies";
 import {
   checkoutLinks,
   clients,
@@ -17,16 +20,28 @@ import {
   invoices,
   taxes,
 } from "../../db/schema";
-import { formatMinor, parseMinor, percentOfMinor } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  formatMinor,
+  moneyAmountProblem,
+  parseMinor,
+} from "../../shared/money";
 import type { AppServices } from "../app-context";
-import { stringOrNull } from "../app-helpers";
-import { isSavedChargePending } from "../payments/saved-cards";
+import { isRecord, stringOrNull } from "../app-helpers";
+import { isSavedChargePending, paypalCaptureUnknown } from "../payments/saved-cards";
 import { rateLimit, resolvePublicToken } from "../services/auth-store";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import { documentBrandFrom, taxRegistrationNumbers } from "../../shared/document-style";
 import type { PayPalConfig } from "../paypal";
+import { STRIPE_API_BASE, stripeApiBase } from "../stripe";
 import type { StripeConfig } from "../stripe";
 import { OpError } from "./types";
+import {
+  CURRENCY_UNSUPPORTED,
+  currencyUnsupportedMessage,
+  stripeCanCharge,
+} from "../payments/stripe-currencies";
 import type { OpContext } from "./types";
 
 export type InvoiceRow = typeof invoices.$inferSelect;
@@ -42,8 +57,17 @@ export function toNumber(minor: number): number {
   return Number(formatMinor(minor));
 }
 
-export function sumMinor(values: Array<string | number | null | undefined>): number {
-  return values.reduce<number>((sum, v) => sum + parseMinor(v), 0);
+/** Minor units at a currency's scale (moneyScale: thousandths for KWD) back to a number. */
+export function currencyNumber(minor: number, currency: string | null | undefined): number {
+  return Number(formatCurrencyMinor(minor, currency));
+}
+
+/** The sum of amounts in minor units: cents, or at a currency's scale when one is given (thousandths for KWD). */
+export function sumMinor(
+  values: Array<string | number | null | undefined>,
+  currency?: string | null,
+): number {
+  return values.reduce<number>((sum, v) => sum + currencyMinor(v, currency), 0);
 }
 
 /** A money amount as a 2-decimal string, computed in integer minor units. */
@@ -67,7 +91,9 @@ export function getStripeConfig(services: Pick<AppServices, "db" | "env">): Stri
   if (!secretKey) return null;
   const webhookSecret =
     services.env.stripeWebhookSecret ?? stringOrNull(settings.payments?.stripeWebhookSecret);
-  return { secretKey, webhookSecret };
+  // A development server may talk to a fake Stripe (STRIPE_API_BASE_URL); production never does.
+  const apiBase = stripeApiBase(services.env);
+  return { secretKey, webhookSecret, ...(apiBase !== STRIPE_API_BASE ? { apiBase } : {}) };
 }
 
 const PUBLISHABLE_KEY = /^pk_(live|test)_[A-Za-z0-9]+$/;
@@ -178,6 +204,68 @@ export function getStripeCheckoutConfig(
 }
 
 /**
+ * Refuses a Stripe payment in a currency the connected account can't charge (#461), before Stripe is
+ * asked: 409 `currency_unsupported`. A currency list that isn't known lets it through.
+ */
+export function assertStripeCurrency(
+  ctx: Pick<OpContext, "db">,
+  stripe: StripeConfig | null,
+  currency: string,
+): void {
+  const code = currency.toUpperCase();
+  if (!stripeCanCharge(ctx.db, stripe, code))
+    throw new OpError(409, currencyUnsupportedMessage(code), {
+      code: CURRENCY_UNSUPPORTED,
+      currency: code,
+    });
+}
+
+/**
+ * Refuses a PayPal payment in a currency PayPal doesn't take (KWD, UGX, …), before PayPal is asked:
+ * 409 `currency_unsupported`, not PayPal's 502 that reads as "try again later".
+ */
+export function assertPayPalCurrency(currency: string): void {
+  const code = currency.toUpperCase();
+  if (!paypalSupportsCurrency(code))
+    throw new OpError(409, currencyUnsupportedMessage(code), {
+      code: CURRENCY_UNSUPPORTED,
+      currency: code,
+    });
+}
+
+export type OnlinePaymentProviders = {
+  /** Stripe is set up and can charge the currency (as far as is known). */
+  stripe: boolean;
+  /** PayPal is set up and takes the currency. */
+  paypal: boolean;
+  /**
+   * A payment provider is set up but none can take this currency: the client is told to pay another
+   * way, and no Pay button, Pay now link or saved card is offered.
+   */
+  currencyUnsupported: boolean;
+};
+
+/**
+ * Which providers can take a payment in a currency: the one check behind every pay surface (the
+ * invoice page, the email's Pay now link, the client portal). Stripe's account list (#461/#477) and
+ * PayPal's currency list.
+ */
+export function onlinePaymentProviders(
+  services: Pick<AppServices, "db" | "env">,
+  currency: string,
+): OnlinePaymentProviders {
+  const stripeConfig = getStripeCheckoutConfig(services);
+  const paypalOn = Boolean(getPayPalCheckoutConfig(services));
+  const stripe = Boolean(stripeConfig) && stripeCanCharge(services.db, stripeConfig, currency);
+  const paypal = paypalOn && paypalSupportsCurrency(currency);
+  return {
+    stripe,
+    paypal,
+    currencyUnsupported: (Boolean(stripeConfig) || paypalOn) && !stripe && !paypal,
+  };
+}
+
+/**
  * Base URL for links people open in a browser (share links, Stripe redirects): APP_URL when it is
  * configured, otherwise the origin the request came in on (the Worker serves the app and the API
  * from the same origin).
@@ -194,11 +282,11 @@ export function publicBase(ctx: Pick<OpContext, "env" | "request">): string {
 
 /** Per-IP rate limit for public endpoints. Throws 429. */
 export function publicRateLimit(
-  ctx: Pick<OpContext, "request">,
+  ctx: Pick<OpContext, "request" | "sqlite">,
   bucket: string,
   limit = 120,
 ): void {
-  if (!rateLimit(`public:${bucket}:${ctx.request.clientIp}`, limit, 60 * 1000))
+  if (!rateLimit(ctx.sqlite, `public:${bucket}:${ctx.request.clientIp}`, limit, 60 * 1000))
     throw new OpError(429, "Too many requests");
 }
 
@@ -226,6 +314,10 @@ export function publicBusiness(services: Pick<AppServices, "db">) {
     logoUrl: brand.showLogo ? p.logoUrl : "",
     currency: p.currency,
     locale: p.locale,
+    // Settings → Business → Date Format: the portal writes dates as the business's documents do.
+    dateFormat: p.dateFormat,
+    // "Today" for due and overdue on the client's pages is the business's day, as on the server.
+    timezone: p.timezone,
     accentColor: brand.accentColor,
   };
 }
@@ -255,16 +347,29 @@ export function lineDto(l: LineRow) {
   };
 }
 
-export function totalsFor(lines: LineRow[], discountTotal: string | null, total: string | null) {
-  const subtotalMinor = sumMinor(lines.map((l) => l.amount));
-  const taxMinor = sumMinor(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
-  const discountMinor = parseMinor(discountTotal);
-  const totalMinor = Number(total) ? parseMinor(total) : subtotalMinor + taxMinor - discountMinor;
+export function totalsFor(
+  lines: LineRow[],
+  discountTotal: string | null,
+  total: string | null,
+  currency?: string | null,
+) {
+  const subtotalMinor = sumMinor(
+    lines.map((l) => l.amount),
+    currency,
+  );
+  const taxMinor = sumMinor(
+    lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]),
+    currency,
+  );
+  const discountMinor = currencyMinor(discountTotal, currency);
+  const totalMinor = Number(total)
+    ? currencyMinor(total, currency)
+    : subtotalMinor + taxMinor - discountMinor;
   return {
-    subtotal: formatMinor(subtotalMinor),
-    taxTotal: formatMinor(taxMinor),
-    discountTotal: formatMinor(discountMinor),
-    total: formatMinor(totalMinor),
+    subtotal: formatCurrencyMinor(subtotalMinor, currency),
+    taxTotal: formatCurrencyMinor(taxMinor, currency),
+    discountTotal: formatCurrencyMinor(discountMinor, currency),
+    total: formatCurrencyMinor(totalMinor, currency),
   };
 }
 
@@ -308,25 +413,33 @@ export function isInvoiceSent(inv: InvoiceRow): boolean {
   return [inv.status, inv.displayStatus, inv.v3Status].some((s) => lc(s) === "sent");
 }
 
-/** Outstanding balance in minor units. */
+/** Outstanding balance in minor units at the invoice currency's scale (thousandths for KWD, moneyScale). */
 export function invoiceOutstandingMinor(inv: InvoiceRow): number {
+  const c = inv.currencyCode;
   if (
     inv.outstanding !== null &&
     inv.outstanding !== "" &&
     Number.isFinite(Number(inv.outstanding))
   )
-    return parseMinor(inv.outstanding);
-  return parseMinor(inv.amount) - parseMinor(inv.paidAmount ?? 0);
+    return currencyMinor(inv.outstanding, c);
+  return currencyMinor(inv.amount, c) - currencyMinor(inv.paidAmount ?? 0, c);
 }
 
-export function isInvoicePayable(inv: InvoiceRow): boolean {
-  if ((inv.visibilityState ?? 0) !== 0) return false;
+export function isInvoicePayable(
+  inv: InvoiceRow,
+  /** Finishing the PayPal capture that holds the invoice itself (src/server/ops/paypal.ts). */
+  opts: { ignorePayPal?: boolean } = {},
+): boolean {
+  // Deleted invoices can't be paid; archived ones are still owed and can be paid online (#217, #344).
+  if (inv.visibilityState === 1) return false;
   if (isInvoiceDraft(inv)) return false;
   if ([inv.v3Status, inv.paymentStatus, inv.displayStatus].some((s) => lc(s) === "paid"))
     return false;
   // The saved card is being charged (auto-bill, or staff with Charge Card); Stripe's webhook will
   // record the payment.
   if (isSavedChargePending(inv)) return false;
+  // A PayPal capture whose answer was lost may have taken the money (#659).
+  if (!opts.ignorePayPal && paypalCaptureUnknown(inv)) return false;
   // Online payments turned off for this invoice (its settings panel): the client pays another way.
   if (!invoiceOnlinePaymentsEnabled(inv)) return false;
   return invoiceOutstandingMinor(inv) > 0;
@@ -342,8 +455,34 @@ export function invoiceOnlinePaymentsEnabled(inv: Pick<InvoiceRow, "rawJson">): 
   );
 }
 
-export function isEstimateAcceptable(est: EstimateRow): boolean {
+/** An estimate's Valid Until day (YYYY-MM-DD, kept as rawJson.dueDate since #509), or null. */
+export function estimateValidUntil(est: Pick<EstimateRow, "rawJson">): string | null {
+  const raw = isRecord(est.rawJson) ? est.rawJson : {};
+  const value = typeof raw.dueDate === "string" ? raw.dueDate.slice(0, 10) : "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+}
+
+/**
+ * True once an open estimate's Valid Until day has passed in the business's timezone. It is still
+ * valid on the day itself; after that the client can no longer accept it (FreshBooks: an expired
+ * estimate can't be accepted, the business sends an updated one).
+ */
+export function isEstimateExpired(
+  services: Pick<AppServices, "db">,
+  est: Pick<EstimateRow, "rawJson">,
+  now: Date = new Date(),
+): boolean {
+  const validUntil = estimateValidUntil(est);
+  if (!validUntil) return false;
+  return todayISO(getBusinessProfile(services.db).timezone || "UTC", now) > validUntil;
+}
+
+export function isEstimateAcceptable(
+  est: EstimateRow,
+  services?: Pick<AppServices, "db">,
+): boolean {
   if (est.accepted || est.invoiced) return false;
+  if (services && isEstimateExpired(services, est)) return false;
   if ((est.visibilityState ?? 0) !== 0) return false;
   const statuses = [est.status, est.uiStatus, est.displayStatus, est.v3Status].map(lc);
   if (statuses.some((s) => ["accepted", "declined", "invoiced", "draft"].includes(s))) return false;
@@ -388,7 +527,8 @@ export function findPublicCheckoutLink(
   if (!link && slug.length >= 16) {
     link = services.db.select().from(checkoutLinks).where(eq(checkoutLinks.urlSlug, slug)).get();
   }
-  if (!link || link.visibilityState === 1 || link.active === false) return null;
+  // Deleted or archived links stop taking payments (#342); restoring one brings its page back.
+  if (!link || (link.visibilityState ?? 0) !== 0 || link.active === false) return null;
   return link;
 }
 
@@ -413,29 +553,49 @@ export function checkoutLinkPricing(
   const requested = Number.isFinite(fixed) && fixed > 0 ? fixed : Number(body.amount);
   if (!Number.isFinite(requested) || requested <= 0 || requested > MAX_AMOUNT)
     throw new OpError(400, "Enter an amount greater than 0");
-  const baseMinor = parseMinor(requested);
-  let tipMinor = 0;
+  const currency = (link.currencyCode || getBusinessProfile(services.db).currency).toUpperCase();
+  // An amount the payer typed with more decimals than the currency keeps is refused, not rounded (#717).
+  if (
+    !(Number.isFinite(fixed) && fixed > 0) &&
+    (typeof body.amount === "string" || typeof body.amount === "number")
+  ) {
+    const problem = moneyAmountProblem(body.amount, currency);
+    if (problem) throw new OpError(400, problem);
+  }
+  let tip: number = 0;
   if (
     settings["payment-options"]?.allowTips &&
     body.tipAmount !== undefined &&
     body.tipAmount !== null &&
     body.tipAmount !== ""
   ) {
-    const tip = Number(body.tipAmount);
-    if (!Number.isFinite(tip) || tip < 0 || tip > MAX_AMOUNT)
-      throw new OpError(400, "Invalid tip amount");
-    tipMinor = parseMinor(tip);
+    tip = Number(body.tipAmount);
+    if (!Number.isFinite(tip) || tip < 0) throw new OpError(400, "Invalid tip amount");
+    if (typeof body.tipAmount === "string" || typeof body.tipAmount === "number") {
+      const problem = moneyAmountProblem(body.tipAmount, currency);
+      if (problem) throw new OpError(400, problem, { code: "invalid_tip" });
+    }
+    if (tip > MAX_AMOUNT)
+      throw new OpError(400, `Enter a tip up to ${MAX_AMOUNT.toLocaleString("en-US")}.`, {
+        code: "tip_too_large",
+      });
   }
   const tax = taxFor(services, link.taxSourceId);
-  const taxMinor = percentOfMinor(baseMinor, tax.rate);
-  const currency = (link.currencyCode || getBusinessProfile(services.db).currency).toUpperCase();
+  // The same sums the checkout page shows (shared/checkout-link-pricing.ts).
+  const { baseMinor, taxMinor, cardTipMinor, chargeMinor } = checkoutLinkTotalsMinor(
+    requested,
+    tax.rate,
+    tip,
+    currency,
+  );
   return {
-    base: toNumber(baseMinor),
-    tip: toNumber(tipMinor),
+    base: currencyNumber(baseMinor, currency),
+    // The tip takes the rounding to what Stripe can charge (KWD in 0.010s; #523).
+    tip: currencyNumber(cardTipMinor, currency),
     taxRate: tax.rate,
     taxName: tax.name,
-    taxAmount: toNumber(taxMinor),
-    total: toNumber(baseMinor + taxMinor + tipMinor),
+    taxAmount: currencyNumber(taxMinor, currency),
+    total: currencyNumber(chargeMinor, currency),
     currency,
   };
 }
@@ -456,10 +616,17 @@ export function checkoutFailure(
   err: unknown,
   where: Record<string, unknown> = {},
 ): OpError {
-  ctx.services.recordEvent("stripe.checkout_failed", "public-portal", {
-    ...where,
-    message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
-  });
+  const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+  ctx.services.recordEvent("stripe.checkout_failed", "public-portal", { ...where, message });
+  console.warn("[Freshbos] Stripe Checkout couldn't be started:", message);
+  // Below Stripe's smallest charge (in the currency, or once converted to the account's): a larger
+  // amount works, trying again later never will (#764).
+  if (isRecord(err) && (err as { code?: unknown }).code === "amount_too_small")
+    return new OpError(
+      400,
+      "This amount is below the smallest amount that can be paid online by card. Please pay a larger amount.",
+      { code: "amount_too_small" },
+    );
   return new OpError(502, "Online payment couldn't be started. Please try again later.", {
     code: "payment_unavailable",
   });

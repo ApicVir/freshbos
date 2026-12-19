@@ -1,6 +1,9 @@
 import { useMemo, useRef, useState } from "react";
+import { useEstimateWording } from "../lib/estimate-wording";
 import type { ChangeEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { EmailSetupNeededNotice } from "../components/email-setup-notice";
+import { useOpenNewParam } from "../lib/new-document-search";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
@@ -9,6 +12,7 @@ import {
   FileSpreadsheet,
   Plus,
   RotateCcw,
+  Send,
   ShieldCheck,
   Trash2,
   Upload,
@@ -21,26 +25,37 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import type { GenericRow, Raw } from "../lib/api";
-import { Dropdown, PageHeader, StatusBadge } from "../components/ui";
-import { Field, Modal, TextField } from "../components/form-bits";
+import { useClientSearch, useClientsByIds } from "../lib/client-picker";
+import { useDebouncedValue } from "../lib/use-debounced-value";
+import {
+  Dropdown,
+  PageHeader,
+  StatusBadge,
+  onTabListKeyDown,
+  useMenuDismiss,
+} from "../components/ui";
+import { DecimalField, Field, Modal, TextField, focusFirstInvalid } from "../components/form-bits";
 import { MoneyInput, Select, Toggle } from "../components/inputs";
 import type { Option } from "../components/inputs";
 import { ListTable as RecordTable, OnboardingBanner, SegmentedPillSwitch } from "../components/kit";
 import type { BulkAction, ListColumn } from "../components/kit";
 import { useToast } from "../components/toast";
-import { exportCsv } from "../lib/csv";
+import { exportCsv, parseCsvRecords, readFileText } from "../lib/csv";
+import { planItemImport, unknownItemCsvHeaders } from "../lib/item-csv";
+import type { ImportedItem } from "../lib/item-csv";
 import { defaultCurrency, defaultLocale, initials, money } from "../lib/format";
 import { useBusinessProfile } from "../lib/business";
 import { useSession } from "../lib/session";
 import { fromMinor, toMinor } from "../../shared/business";
-import { hourlyRateProblem, parseLocalizedAmount } from "../../shared/money";
+import { hourlyRateProblem, parseLocalizedAmount, storedMoney } from "../../shared/money";
 import { permissionOverrides, ROLE_DEFINITIONS } from "../../shared/roles";
 import type { RoleName } from "../../shared/roles";
 import { DEFAULT_CLIENT_ACCESS, normalizeClientAccess } from "../../shared/client-access";
 import type { ClientAccess } from "../../shared/client-access";
 import { teamMemberEditAccess } from "../../shared/team-access";
 import type { TeamMemberEditAccess } from "../../shared/team-access";
-import { currencyOptions } from "./settings/options";
+import { currencyOptions, isValidEmail } from "./settings/options";
+import { stopForRefusedAmount } from "../lib/refused-amount";
 export { SettingsPage } from "./settings";
 export { BankingPage } from "./misc/banking";
 export { AppsPage } from "./misc/apps";
@@ -48,6 +63,25 @@ export { AppsPage } from "./misc/apps";
 // ============================================================================
 // Helpers
 // ============================================================================
+
+/**
+ * The "apply the new rate to existing projects" choice on a member's profile (#559, #728). A member
+ * who had no rate is frozen at "no rate" on their projects (billed at the project rate), so it says so.
+ */
+export function applyRatesLabel({
+  projects,
+  hadNoRate,
+}: {
+  projects: number;
+  hadNoRate: boolean;
+}): string {
+  const where = projects === 1 ? "their 1 existing project" : `their ${projects} existing projects`;
+  const reprice =
+    "Their time there that isn't invoiced yet is re-priced; time already on an invoice keeps its rate.";
+  return hadNoRate
+    ? `Also use the new rate on ${where}. Without this they keep no rate there and are billed at the project's rate. ${reprice}`
+    : `Also apply the new rate to ${where}. ${reprice}`;
+}
 
 function parseNum(v: unknown): number {
   if (v == null) return 0;
@@ -85,9 +119,9 @@ function getVisState(row: Record<string, any>): number {
   return Number(v) || 0;
 }
 
-/** Normalize a money amount to a 2-decimal string via integer cents (no float drift). */
-function moneyString(v: unknown): string {
-  return fromMinor(toMinor(parseNum(v))).toFixed(2);
+/** Normalize a money amount to the currency's decimals (2, or 3 for KWD, #460), with no float drift. */
+function moneyString(v: unknown, currency: string | null | undefined): string {
+  return storedMoney(parseNum(v), currency || defaultCurrency());
 }
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -139,6 +173,7 @@ export function ItemsPage() {
   const [tab, setTab] = useState<"items" | "services">("items");
   const [statusFilter, setStatusFilter] = useState<"all" | "archived" | "deleted">("all");
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const createMenuMenuRef = useMenuDismiss(createMenuOpen, () => setCreateMenuOpen(false));
   const [showImportModal, setShowImportModal] = useState(false);
   const [serviceModalState, setServiceModalState] = useState<{
     mode: "create" | "edit";
@@ -314,6 +349,14 @@ export function ItemsPage() {
   };
 
   const allItems = itemsQuery.data ?? [];
+  // Names Import Items treats as already there (archived count too; deleted ones don't).
+  const importExistingNames = useMemo(
+    () =>
+      (itemsQuery.data ?? [])
+        .filter((r) => getVisState(r) !== VIS_DELETED)
+        .map((r) => String(r.name ?? r.title ?? "")),
+    [itemsQuery.data],
+  );
   const allServices = servicesQuery.data ?? [];
 
   const itemCounts = useMemo(() => {
@@ -394,7 +437,7 @@ export function ItemsPage() {
         qty: info.stock === "—" ? "1" : info.stock,
         tax1: row.tax1SourceId ?? null,
         tax2: row.tax2SourceId ?? null,
-        amount: moneyString(info.rate),
+        amount: moneyString(info.rate, info.currency),
         currencyCode: info.currency,
         vis_state: VIS_ACTIVE,
       });
@@ -448,7 +491,7 @@ export function ItemsPage() {
         description: info.description,
         billable: info.billable,
         tax1: info.tax1,
-        rate: moneyString(info.rate),
+        rate: moneyString(info.rate, info.currency),
         currencyCode: info.currency,
       });
       toast(`Duplicated service "${info.name}"`, "success");
@@ -733,7 +776,7 @@ export function ItemsPage() {
             description: info.description,
             sku: info.sku,
             current_stock: info.stock === "—" ? "" : info.stock,
-            rate: moneyString(info.rate),
+            rate: moneyString(info.rate, info.currency),
             currency: info.currency,
             taxes: info.taxesText === "—" ? "" : info.taxesText,
           };
@@ -749,7 +792,7 @@ export function ItemsPage() {
             name: info.name,
             description: info.description,
             billable: info.billable ? "Yes" : "No",
-            hourly_rate: moneyString(info.rate),
+            hourly_rate: moneyString(info.rate, info.currency),
             currency: info.currency,
             taxes: info.taxesText === "—" ? "" : info.taxesText,
           };
@@ -776,7 +819,7 @@ export function ItemsPage() {
               </button>
             </Dropdown>
 
-            <div className="dropdown">
+            <div ref={createMenuMenuRef} className="dropdown">
               <div className="btn-split">
                 <button
                   type="button"
@@ -785,12 +828,13 @@ export function ItemsPage() {
                     else setServiceModalState({ mode: "create" });
                   }}
                 >
-                  Create New ...
+                  Create New…
                 </button>
                 <button
                   type="button"
                   className="split-caret"
                   aria-label="Create New options"
+                  aria-expanded={createMenuOpen}
                   onClick={() => setCreateMenuOpen((v) => !v)}
                 >
                   <ChevronDown size={15} />
@@ -834,6 +878,7 @@ export function ItemsPage() {
       <div
         role="tablist"
         aria-label="Filter items by status"
+        onKeyDown={onTabListKeyDown}
         style={{
           display: "flex",
           alignItems: "center",
@@ -849,6 +894,7 @@ export function ItemsPage() {
           type="button"
           role="tab"
           aria-selected={statusFilter === "all"}
+          tabIndex={statusFilter === "all" ? 0 : -1}
           onClick={() => setStatusFilter("all")}
           style={{
             border: 0,
@@ -867,6 +913,7 @@ export function ItemsPage() {
           type="button"
           role="tab"
           aria-selected={statusFilter === "archived"}
+          tabIndex={statusFilter === "archived" ? 0 : -1}
           onClick={() => setStatusFilter("archived")}
           style={{
             border: 0,
@@ -962,6 +1009,8 @@ export function ItemsPage() {
             showArchivedToggle={false}
             pageSizeDefault={30}
             loading={itemsQuery.isLoading}
+            loadError={itemsQuery.data ? undefined : itemsQuery.error}
+            onRetry={() => void itemsQuery.refetch()}
             emptyMessage={
               statusFilter === "archived"
                 ? "No archived items found."
@@ -998,7 +1047,7 @@ export function ItemsPage() {
               setServiceModalState({
                 mode: "edit",
                 service: s,
-                currentRate: moneyString(info.rate),
+                currentRate: moneyString(info.rate, info.currency),
                 currentCurrency: info.currency,
                 rateSourceId: info.rateSourceId,
               });
@@ -1028,7 +1077,7 @@ export function ItemsPage() {
               setServiceModalState({
                 mode: "edit",
                 service: s,
-                currentRate: moneyString(info.rate),
+                currentRate: moneyString(info.rate, info.currency),
                 currentCurrency: info.currency,
                 rateSourceId: info.rateSourceId,
               });
@@ -1056,6 +1105,8 @@ export function ItemsPage() {
             showArchivedToggle={false}
             pageSizeDefault={30}
             loading={servicesQuery.isLoading}
+            loadError={servicesQuery.data ? undefined : servicesQuery.error}
+            onRetry={() => void servicesQuery.refetch()}
             emptyMessage={
               statusFilter === "archived"
                 ? "No archived services found."
@@ -1082,33 +1133,40 @@ export function ItemsPage() {
       {/* Import Items CSV Modal */}
       {showImportModal && (
         <ImportItemsCsvModal
+          existingNames={importExistingNames}
           onClose={() => setShowImportModal(false)}
-          onImport={async (rows) => {
+          onImport={async (items, duplicates, ignored) => {
+            // Every row was checked first (planItemImport); create them in order and say how far it got.
             let imported = 0;
-            const errors: string[] = [];
-            for (const row of rows) {
-              try {
+            try {
+              for (const row of items) {
                 await createItem.mutateAsync({
                   name: row.name,
                   title: row.name,
+                  type: "item",
                   description: row.description,
                   sku: row.sku,
-                  inventory: row.stock || null,
-                  qty: row.stock || "1",
-                  amount: moneyString(row.rate),
-                  currencyCode: row.currency || defaultCurrency(),
+                  ...(row.stock === null
+                    ? { trackInventory: false }
+                    : { trackInventory: true, inventory: row.stock }),
+                  amount: row.rate,
+                  unit_cost: { amount: row.rate, code: row.currency },
+                  currencyCode: row.currency,
                   vis_state: VIS_ACTIVE,
                 });
                 imported++;
-              } catch (e) {
-                errors.push(`${row.name}: ${errMsg(e)}`);
               }
-            }
-            if (imported) toast(`Imported ${imported} item(s) from CSV`, "success");
-            if (errors.length) {
-              toast(`${errors.length} row(s) failed. First error: ${errors[0]}`, "error");
+            } catch (e) {
+              toast(
+                `Imported ${imported} of ${items.length} items, then stopped: ${errMsg(e)}. Importing the same file again skips the ones already created.`,
+                "error",
+              );
               return;
             }
+            toast(
+              `Imported ${imported} item${imported === 1 ? "" : "s"}${duplicates ? `; skipped ${duplicates} already in your list` : ""}${ignored.length ? `. Ignored column${ignored.length === 1 ? "" : "s"}: ${ignored.join(", ")}` : ""}`,
+              ignored.length ? "default" : "success",
+            );
             setShowImportModal(false);
           }}
         />
@@ -1128,7 +1186,7 @@ export function ItemsPage() {
           }))}
           onClose={() => setServiceModalState(null)}
           onSave={async (values) => {
-            const rate = moneyString(values.rate);
+            const rate = moneyString(values.rate, values.currency);
             try {
               if (serviceModalState.mode === "create") {
                 // The server assigns the id and creates the service's rate in the same call.
@@ -1264,7 +1322,10 @@ function ServiceFormModal({
         <Field label="Hourly Rate">
           <MoneyInput value={rate} onChange={setRate} currency={currency} />
         </Field>
-        <Field label="Currency">
+        <Field
+          label="Currency"
+          hint={`The rate values time billed in ${currency} only. Rates aren't converted: time for a client billed in another currency isn't billed at it, so give that client's project its own rate.`}
+        >
           <Select
             value={currency}
             options={currencyOptions(currency)}
@@ -1292,54 +1353,49 @@ function ServiceFormModal({
 }
 
 function ImportItemsCsvModal({
+  existingNames,
   onClose,
   onImport,
 }: {
+  existingNames: string[];
   onClose: () => void;
-  onImport: (
-    rows: Array<{
-      name: string;
-      description: string;
-      sku: string;
-      stock: string;
-      rate: string;
-      currency: string;
-    }>,
-  ) => Promise<void>;
+  onImport: (items: ImportedItem[], duplicates: number, ignored: string[]) => Promise<void>;
 }) {
+  const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [csvText, setCsvText] = useState("");
   const [importing, setImporting] = useState(false);
 
-  const parsedRows = useMemo(() => {
-    const lines = csvText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length <= 1) return [];
-    return lines.slice(1).map((line) => {
-      const cols = line
-        .split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/)
-        .map((c) => c.replaceAll(/^"|"$/g, "").trim());
+  // Read by header names with the shared CSV parser, and check every row before anything is created (#685).
+  const parsed = useMemo(() => {
+    if (!csvText.trim()) return { items: [], problems: [], duplicates: 0, ignored: [] as string[] };
+    try {
+      const { rows, lines } = parseCsvRecords(csvText);
       return {
-        name: cols[0] || "Imported Item",
-        description: cols[1] || "",
-        sku: cols[2] || "",
-        stock: cols[3] || "",
-        rate: cols[4] || "0.00",
-        currency: cols[5] || defaultCurrency(),
+        ...planItemImport(rows, {
+          lines,
+          existingNames,
+          defaultCurrency: defaultCurrency(),
+          locale: defaultLocale(),
+        }),
+        ignored: unknownItemCsvHeaders(Object.keys(rows[0] ?? {})),
       };
-    });
-  }, [csvText]);
+    } catch (e) {
+      return { items: [], problems: [errMsg(e)], duplicates: 0, ignored: [] as string[] };
+    }
+  }, [csvText, existingNames]);
+  const parsedRows = parsed.items;
+  const blocked = parsed.problems.length > 0;
 
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") setCsvText(reader.result);
-    };
-    reader.readAsText(file);
+    try {
+      setCsvText(await readFileText(file));
+    } catch (err) {
+      toast(`Couldn't read "${file.name}": ${errMsg(err)}`, "error");
+    }
   };
 
   return (
@@ -1354,11 +1410,11 @@ function ImportItemsCsvModal({
           <button
             type="button"
             className="btn primary"
-            disabled={importing || parsedRows.length === 0}
+            disabled={importing || blocked || parsedRows.length === 0}
             onClick={async () => {
               setImporting(true);
               try {
-                await onImport(parsedRows);
+                await onImport(parsedRows, parsed.duplicates, parsed.ignored);
               } finally {
                 setImporting(false);
               }
@@ -1433,12 +1489,35 @@ function ImportItemsCsvModal({
           />
         </Field>
 
-        {parsedRows.length > 0 && (
+        {blocked && (
+          <div role="alert" style={{ fontSize: 12.5, color: "var(--danger, #b91c1c)" }}>
+            <strong>
+              Fix {parsed.problems.length} problem{parsed.problems.length === 1 ? "" : "s"} in the
+              CSV; nothing will be imported until every row is valid.
+            </strong>
+            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+              {parsed.problems.slice(0, 20).map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+              {parsed.problems.length > 20 && <li>…and {parsed.problems.length - 20} more</li>}
+            </ul>
+          </div>
+        )}
+        {!blocked && (parsed.duplicates > 0 || parsed.ignored.length > 0) && (
+          <div className="muted" style={{ fontSize: 12.5 }}>
+            {parsed.duplicates > 0 &&
+              `${parsed.duplicates} row${parsed.duplicates === 1 ? "" : "s"} skipped: an item with that name already exists. `}
+            {parsed.ignored.length > 0 &&
+              `Ignored column${parsed.ignored.length === 1 ? "" : "s"}: ${parsed.ignored.join(", ")}.`}
+          </div>
+        )}
+
+        {!blocked && parsedRows.length > 0 && (
           <div>
             <div
               style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)", marginBottom: 6 }}
             >
-              Preview ({parsedRows.length} items ready to import)
+              Preview ({parsedRows.length} item{parsedRows.length === 1 ? "" : "s"} ready to import)
             </div>
             <div style={{ border: "1px solid var(--border)", borderRadius: 6, overflow: "hidden" }}>
               <table className="tbl">
@@ -1499,7 +1578,12 @@ type TeamMemberRow = {
   level: number;
   email: string;
   phone?: string;
+  address?: string;
   billableRate: number;
+  /** Cost Rate (#560): owners and admins only; 0 for everyone else. */
+  costRate: number;
+  /** Weekly Capacity in hours (#560). */
+  capacityHours: number;
   status: string;
   avatarBg: string;
   avatarColor: string;
@@ -1513,6 +1597,11 @@ type TeamMemberRow = {
   clientAccess: ClientAccess;
   /** Projects they're on (Projects → Team). Employees and contractors see only these. */
   assignedProjectIds: string[];
+  /**
+   * The projects a profile rate change keeps the old rate on: assigned, or with time they logged
+   * (sent to team editors only, #728).
+   */
+  rateProjectIds: string[];
   rawJson?: Raw;
 };
 
@@ -1595,7 +1684,15 @@ function getAvatarStyle(seed: string) {
   return AVATAR_PALETTES[Math.abs(h) % AVATAR_PALETTES.length];
 }
 
-type InviteResult = { inviteUrl?: string; emailSent?: boolean; emailError?: string | null };
+type InviteResult = {
+  inviteUrl?: string;
+  emailSent?: boolean;
+  emailError?: string | null;
+  /** The person already has a login: the link is the sign-in page, not a set-password link. */
+  existingAccount?: boolean;
+  /** They can't accept until email is set up here (see EmailSetupNeededNotice). */
+  emailSetupNeeded?: boolean;
+};
 
 /** Shows an invite link the admin can copy when the invite email couldn't be sent. */
 function InviteLinkModal({
@@ -1635,8 +1732,11 @@ function InviteLinkModal({
         {invite.emailError
           ? `The invite email wasn't sent: ${invite.emailError}`
           : "The invite email wasn't sent."}{" "}
-        Share this link with {name} yourself. It works once and expires in 7 days.
+        {invite.existingAccount
+          ? `Share this link with ${name} yourself: they sign in and accept from the business menu.`
+          : `Share this link with ${name} yourself. It works once and expires in 7 days.`}
       </p>
+      {invite.emailSetupNeeded ? <EmailSetupNeededNotice name={name} /> : null}
       <input
         className="input"
         readOnly
@@ -1649,6 +1749,7 @@ function InviteLinkModal({
 }
 
 export function TeamMembersPage() {
+  const wording = useEstimateWording();
   const toast = useToast();
   const qc = useQueryClient();
   const { state: session } = useSession();
@@ -1667,11 +1768,13 @@ export function TeamMembersPage() {
     },
   });
 
+  // ?new=team-member (the dashboard's Create New… menu) opens the invite form.
+  const openInvite = useOpenNewParam("team-member");
   const [modalState, setModalState] = useState<{
     mode: "create" | "edit";
     member?: TeamMemberRow;
     initialTab?: "profile" | "permissions";
-  } | null>(null);
+  } | null>(openInvite ? { mode: "create" } : null);
   const [rolesModalOpen, setRolesModalOpen] = useState(false);
   const [defaultAccessOpen, setDefaultAccessOpen] = useState(false);
   // Settings → Team: the Client Access new members get when they accept their invite.
@@ -1744,7 +1847,10 @@ export function TeamMembersPage() {
         level: Number(m.level ?? m.permissions?.level ?? preset.level),
         email: String(m.email || ""),
         phone: String(m.phone || ""),
+        address: String(m.address || ""),
         billableRate: parseNum(m.billableRate ?? 0),
+        costRate: parseNum(m.costRate ?? 0),
+        capacityHours: parseNum(m.capacityHours ?? 0),
         status: String(m.status || "Active"),
         avatarBg: style.bg,
         avatarColor: style.color,
@@ -1763,6 +1869,7 @@ export function TeamMembersPage() {
         assignedProjectIds: Array.isArray(m.assignedProjectIds)
           ? m.assignedProjectIds.map(String)
           : [],
+        rateProjectIds: Array.isArray(m.rateProjectIds) ? m.rateProjectIds.map(String) : [],
         rawJson: m.rawJson,
       };
     });
@@ -1784,11 +1891,17 @@ export function TeamMembersPage() {
     role: string;
     jobTitle: string;
     billableRate: string;
+    costRate: string;
+    capacityHours: string;
+    applyRatesToExistingProjects: boolean;
     status: string;
     modules: Record<string, boolean>;
     capabilities: Record<string, boolean>;
     clientAccess: ClientAccess;
     assignedProjectIds: string[];
+    phone: string;
+    address: string;
+    message: string;
   }) => {
     const fullName = `${values.firstName} ${values.lastName}`.trim();
     const roleKey = (ROLE_PRESETS[values.role] ?? ROLE_PRESETS.Employee).key;
@@ -1812,9 +1925,25 @@ export function TeamMembersPage() {
       lastName: values.lastName.trim(),
       name: fullName,
       email: values.email.trim(),
+      phone: values.phone.trim(),
+      address: values.address.trim(),
+      ...(modalState?.mode === "create" && values.message.trim()
+        ? { message: values.message.trim() }
+        : {}),
       role: roleKey,
       jobTitle: values.jobTitle.trim(),
-      billableRate: parseNum(values.billableRate),
+      // Sent only when it changed on an edit: an unchanged rate from before v0.7.2 can have 3
+      // decimals (#680), and the server keeps the saved rate when none is sent.
+      ...(!existing || parseNum(values.billableRate) !== existing.billableRate
+        ? { billableRate: parseNum(values.billableRate) }
+        : {}),
+      // Cost rates are for owners and admins: sent only when it changed (others never see it).
+      ...(parseNum(values.costRate) !== (existing?.costRate ?? 0)
+        ? { costRate: parseNum(values.costRate) }
+        : {}),
+      capacityHours: parseNum(values.capacityHours),
+      // Rate changes apply to new projects only unless the editor chose otherwise (#559).
+      ...(values.applyRatesToExistingProjects ? { applyRatesToExistingProjects: true } : {}),
       ...(modalState?.mode === "create" ? {} : { status: values.status || "Active" }),
       // Invites without changes carry no custom set; edits send it only when access changed
       // (null puts the member back on their role's defaults).
@@ -1832,6 +1961,12 @@ export function TeamMembersPage() {
         : {}),
     };
 
+    // Nothing is saved while a rate field refuses its text (#717).
+    const refused = stopForRefusedAmount();
+    if (refused) {
+      toast(refused, "error");
+      return;
+    }
     try {
       if (modalState?.mode === "create") {
         const resp = await fetch("/api/team-members", {
@@ -1921,12 +2056,17 @@ export function TeamMembersPage() {
     member.status === "Active" &&
     teamMembers.filter((m) => m.role === "Owner" && m.status === "Active").length <= 1;
 
-  const handleArchiveMember = async (member: TeamMemberRow) => {
-    if (isLastActiveOwner(member)) {
+  /**
+   * Archive, or restore (and undelete), one member. Each action does only what it says: Archive on a
+   * selection that included archived members used to restore them (#342).
+   */
+  const setMemberArchived = async (member: TeamMemberRow, archive: boolean) => {
+    if ((member.visibilityState !== 0) === archive) return;
+    if (archive && isLastActiveOwner(member)) {
       toast("The only active Owner cannot be archived", "error");
       return;
     }
-    const nextVis = member.visibilityState === 0 ? 1 : 0;
+    const nextVis = archive ? 1 : 0;
     const nextStatus = nextVis === 0 ? "Active" : "Archived";
     const resp = await fetch(`/api/team-members/${encodeURIComponent(member.sourceId)}`, {
       method: "PUT",
@@ -1947,11 +2087,24 @@ export function TeamMembersPage() {
     await refreshTeamQueries();
     toast(
       nextVis === 0
-        ? `Restored ${member.fullName}`
+        ? member.status === "Deleted"
+          ? `Undeleted ${member.fullName}. Resend their invite so they can set a new password.`
+          : `Restored ${member.fullName}`
         : `Archived ${member.fullName}. Their recurring expenses are paused.`,
       "success",
     );
   };
+  // One stray click shouldn't archive a member: ask first, as Delete does (#763).
+  const handleArchiveMember = (member: TeamMemberRow) => {
+    if (
+      !window.confirm(
+        `Archive ${member.fullName || member.email}? The recurring expenses they set up are paused. You can restore them from the Archived view.`,
+      )
+    )
+      return;
+    return setMemberArchived(member, true);
+  };
+  const handleRestoreMember = (member: TeamMemberRow) => setMemberArchived(member, false);
 
   const handleDeleteMember = async (member: TeamMemberRow) => {
     if (isLastActiveOwner(member)) {
@@ -1960,7 +2113,7 @@ export function TeamMembersPage() {
     }
     if (
       !window.confirm(
-        `Remove ${member.fullName} from this business? They will no longer be able to sign in, and the recurring expenses they set up are deleted (the expenses already created stay). Archive them instead to keep those, paused.`,
+        `Delete ${member.fullName}? They can no longer sign in: their password, sessions and API tokens are removed, and the recurring expenses they set up are deleted (the expenses already created stay). Their time, expenses and name stay on your records, and you can undelete them from the deleted view (they'll need a new invite). Archive them instead to keep their recurring expenses, paused.`,
       )
     )
       return;
@@ -1977,7 +2130,7 @@ export function TeamMembersPage() {
       return;
     }
     await refreshTeamQueries();
-    toast(`Removed ${member.fullName}`, "success");
+    toast(`Deleted ${member.fullName}. You can undelete them from the deleted view.`, "success");
   };
 
   const columns: ListColumn<TeamMemberRow>[] = [
@@ -2234,13 +2387,29 @@ export function TeamMembersPage() {
             key: "status",
             label: "Status",
             type: "select",
-            options: ["Active", "Suspended", "Archived"],
+            options: ["Active", "Invited", "Suspended", "Archived"],
             match: (m, val) => m.status.toLowerCase() === val.toLowerCase(),
           },
         ]}
         onEditRow={(m) => setModalState({ mode: "edit", member: m })}
         onArchiveRow={canEditTeam ? handleArchiveMember : undefined}
+        onRestoreRow={canEditTeam ? handleRestoreMember : undefined}
         onDeleteRow={canDeleteTeam ? handleDeleteMember : undefined}
+        canDeleteRow={(m) => m.status !== "Deleted"}
+        moreRowActions={[
+          {
+            label: "Resend Invite",
+            icon: <Send size={14} />,
+            isVisible: (m) => canInvite && m.status === "Invited" && !m.hasPassword,
+            onClick: (m) => void handleResendInvite(m),
+          },
+          {
+            label: "Undelete",
+            icon: <RotateCcw size={14} />,
+            isVisible: (m) => canEditTeam && m.status === "Deleted",
+            onClick: (m) => void handleRestoreMember(m),
+          },
+        ]}
         resourceLabel="Team Members"
         getVisibilityState={(m) => m.visibilityState}
         showArchivedToggle={true}
@@ -2294,8 +2463,8 @@ export function TeamMembersPage() {
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             {Object.values(ROLE_PRESETS).map((preset) => {
-              const enabledModules = MODULE_LABELS.filter((m) => preset.modules[m.key]).map(
-                (m) => m.label,
+              const enabledModules = MODULE_LABELS.filter((m) => preset.modules[m.key]).map((m) =>
+                wording(m.label),
               );
               return (
                 <div
@@ -2371,24 +2540,25 @@ function ClientAccessPicker({
   value: ClientAccess;
   onChange: (next: ClientAccess) => void;
 }) {
-  const clientsQuery = useResourceList<GenericRow>("clients");
   const [search, setSearch] = useState("");
-  const clientRows = useMemo(
-    () =>
-      (clientsQuery.data ?? [])
-        .map((c) => {
-          const r = c as Raw;
-          const name =
-            String(r.organization ?? "").trim() ||
-            [r.firstName, r.lastName].filter(Boolean).join(" ").trim() ||
-            String(r.email ?? "") ||
-            String(r.sourceId);
-          return { id: String(r.sourceId), name };
-        })
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    [clientsQuery.data],
-  );
-  const shown = clientRows.filter((c) => c.name.toLowerCase().includes(search.toLowerCase()));
+  // The ticked clients, and the clients a search finds on the server: never every client (#492).
+  const found = useClientSearch(useDebouncedValue(search, 200), {
+    limit: 50,
+    includeArchived: true,
+  });
+  const ticked = useClientsByIds(value.clientIds);
+  const clientsQuery = { isLoading: found.isLoading || ticked.isLoading };
+  const shown = useMemo(() => {
+    const byId = new Map<string, { id: string; name: string }>();
+    const q = search.trim().toLowerCase();
+    for (const c of ticked.data ?? [])
+      if (!q || c.name.toLowerCase().includes(q))
+        byId.set(c.sourceId, { id: c.sourceId, name: c.name });
+    const rest = (found.data ?? [])
+      .filter((c) => !byId.has(c.sourceId))
+      .map((c) => ({ id: c.sourceId, name: c.name }));
+    return [...Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name)), ...rest];
+  }, [ticked.data, found.data, search]);
   const picked = new Set(value.clientIds);
   const toggle = (id: string, on: boolean) =>
     onChange({
@@ -2546,6 +2716,15 @@ function ProjectAssignmentPicker({
   );
   const shown = rows.filter((p) => p.name.toLowerCase().includes(search.toLowerCase()));
   const picked = new Set(value);
+  const allShownPicked = shown.length > 0 && shown.every((p) => picked.has(p.id));
+  const toggleAllShown = () => {
+    const shownIds = new Set(shown.map((p) => p.id));
+    onChange(
+      allShownPicked
+        ? value.filter((id) => !shownIds.has(id))
+        : [...value, ...shown.map((p) => p.id).filter((id) => !picked.has(id))],
+    );
+  };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <p className="muted" style={{ margin: 0, fontSize: 13 }}>
@@ -2575,21 +2754,41 @@ function ProjectAssignmentPicker({
         ) : shown.length === 0 ? (
           <span className="muted">No projects found.</span>
         ) : (
-          shown.map((p) => (
+          [
             <label
-              key={p.id}
-              style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}
+              key="__all"
+              style={{
+                display: "flex",
+                gap: 8,
+                alignItems: "center",
+                fontSize: 13,
+                fontWeight: 600,
+                borderBottom: "1px solid var(--border)",
+                paddingBottom: 6,
+              }}
             >
-              <input
-                type="checkbox"
-                checked={picked.has(p.id)}
-                onChange={(e) =>
-                  onChange(e.target.checked ? [...value, p.id] : value.filter((id) => id !== p.id))
-                }
-              />
-              <span>{p.name}</span>
-            </label>
-          ))
+              <input type="checkbox" checked={allShownPicked} onChange={toggleAllShown} />
+              <span>Select All Projects</span>
+            </label>,
+          ].concat(
+            shown.map((p) => (
+              <label
+                key={p.id}
+                style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}
+              >
+                <input
+                  type="checkbox"
+                  checked={picked.has(p.id)}
+                  onChange={(e) =>
+                    onChange(
+                      e.target.checked ? [...value, p.id] : value.filter((id) => id !== p.id),
+                    )
+                  }
+                />
+                <span>{p.name}</span>
+              </label>
+            )),
+          )
         )}
       </div>
       <div className="muted" style={{ fontSize: 12.5 }}>
@@ -2626,13 +2825,21 @@ function TeamMemberFormModal({
     role: string;
     jobTitle: string;
     billableRate: string;
+    costRate: string;
+    capacityHours: string;
+    applyRatesToExistingProjects: boolean;
     status: string;
     modules: Record<string, boolean>;
     capabilities: Record<string, boolean>;
     clientAccess: ClientAccess;
     assignedProjectIds: string[];
+    phone: string;
+    address: string;
+    /** Invites only: a personal message added to the invite email. */
+    message: string;
   }) => Promise<void>;
 }) {
+  const wording = useEstimateWording();
   const toast = useToast();
   const { state: session } = useSession();
   const [activeTab, setActiveTab] = useState<"profile" | "permissions" | "clients" | "projects">(
@@ -2645,10 +2852,16 @@ function TeamMemberFormModal({
     member?.clientAccess ?? defaultClientAccess,
   );
   const isSelf = Boolean(member && session?.user?.id === member.userSourceId);
+  // A set-up login's name and email are the person's own, changed in My Account (#753).
+  const ownDetails = mode === "edit" && Boolean(member?.hasPassword);
   const [firstName, setFirstName] = useState(member?.firstName ?? "");
   const [lastName, setLastName] = useState(member?.lastName ?? "");
   const [username, setUsername] = useState(member?.username ?? "");
   const [email, setEmail] = useState(member?.email ?? "");
+  const [phone, setPhone] = useState(member?.phone ?? "");
+  const [address, setAddress] = useState(member?.address ?? "");
+  const [message, setMessage] = useState("");
+  const [errors, setErrors] = useState<{ firstName?: string; email?: string }>({});
   const { currency: businessCurrency } = useBusinessProfile();
   const [role, setRole] = useState(member?.role ?? "Employee");
   const [status, setStatus] = useState(member?.status ?? "Active");
@@ -2658,6 +2871,24 @@ function TeamMemberFormModal({
   const [billableRate, setBillableRate] = useState(
     member?.billableRate ? String(member.billableRate) : "",
   );
+  const [costRate, setCostRate] = useState(member?.costRate ? String(member.costRate) : "");
+  const [capacityHours, setCapacityHours] = useState(
+    member?.capacityHours ? String(member.capacityHours) : "",
+  );
+  const [applyRatesToExistingProjects, setApplyRatesToExistingProjects] = useState(false);
+  // Cost rates are for owners and admins (members who edit the team), as in FreshBooks.
+  const seesCostRates = session?.permissions?.capabilities?.canEditTeamRoles === true;
+  const amountOf = (v: string) => Number(parseLocalizedAmount(v, defaultLocale()) ?? v) || 0;
+  // The projects a rate change keeps the old rate on: assigned, or with time they logged (#728).
+  const existingRateProjects = new Set([
+    ...(member?.assignedProjectIds ?? []),
+    ...(member?.rateProjectIds ?? []),
+  ]).size;
+  const ratesChanged =
+    mode === "edit" &&
+    Boolean(member) &&
+    (amountOf(billableRate) !== (member?.billableRate ?? 0) ||
+      (seesCostRates && amountOf(costRate) !== (member?.costRate ?? 0)));
 
   const initialPreset = ROLE_PRESETS[member?.role ?? "Employee"] || ROLE_PRESETS.Employee;
   const [modules, setModules] = useState<Record<string, boolean>>(() => ({
@@ -2705,6 +2936,12 @@ function TeamMemberFormModal({
       : []),
     { value: "Active", label: "Active", sublabel: "Can sign in and access permitted modules" },
     { value: "Suspended", label: "Suspended", sublabel: "Sign-in and API access blocked" },
+    ...(member?.status === "Archived"
+      ? [{ value: "Archived", label: "Archived", sublabel: "Signed out; restore to bring back" }]
+      : []),
+    ...(member?.status === "Deleted"
+      ? [{ value: "Deleted", label: "Deleted", sublabel: "Undelete to bring them back" }]
+      : []),
   ];
 
   const handleRoleChange = (nextRole: string) => {
@@ -2722,20 +2959,45 @@ function TeamMemberFormModal({
   };
 
   const handleSubmit = async () => {
-    if (!firstName.trim()) {
-      toast("First Name is required", "error");
+    const found = {
+      firstName: firstName.trim() ? undefined : "First Name is required",
+      email: !email.trim()
+        ? "Email is required"
+        : isValidEmail(email)
+          ? undefined
+          : "Enter a valid email address",
+    };
+    setErrors(found);
+    const first = found.firstName ?? found.email;
+    if (first) {
+      toast(first, "error");
+      // The fields are on the Profile tab: show it, then move focus to the first one to fix.
+      setActiveTab("profile");
+      focusFirstInvalid();
       return;
     }
-    if (!email.trim()) {
-      toast("Email is required", "error");
+    // A rate left as saved isn't checked: one from before v0.7.2 can have 3 decimals (#680).
+    const rateIssue =
+      member && amountOf(billableRate) === member.billableRate
+        ? null
+        : hourlyRateProblem(
+            parseLocalizedAmount(billableRate, defaultLocale()) ?? billableRate,
+            "the billable rate",
+          );
+    const costIssue =
+      member && amountOf(costRate) === member.costRate
+        ? null
+        : hourlyRateProblem(
+            parseLocalizedAmount(costRate, defaultLocale()) ?? costRate,
+            "the cost rate",
+          );
+    if (rateIssue || costIssue) {
+      toast(rateIssue || costIssue || "", "error");
       return;
     }
-    const rateIssue = hourlyRateProblem(
-      parseLocalizedAmount(billableRate, defaultLocale()) ?? billableRate,
-      "the billable rate",
-    );
-    if (rateIssue) {
-      toast(rateIssue, "error");
+    const capacity = Number(capacityHours.trim() || 0);
+    if (!Number.isFinite(capacity) || capacity < 0 || capacity > 168) {
+      toast("Capacity must be between 0 and 168 hours a week", "error");
       return;
     }
     const resolvedUsername =
@@ -2752,11 +3014,17 @@ function TeamMemberFormModal({
         role,
         jobTitle: jobTitle.trim(),
         billableRate,
+        costRate: seesCostRates ? costRate : String(member?.costRate ?? 0),
+        capacityHours,
+        applyRatesToExistingProjects: ratesChanged && applyRatesToExistingProjects,
         status,
         modules,
         capabilities,
         clientAccess,
         assignedProjectIds,
+        phone,
+        address,
+        message,
       });
     } finally {
       setSaving(false);
@@ -2865,7 +3133,16 @@ function TeamMemberFormModal({
               value={firstName}
               onChange={setFirstName}
               required
+              error={errors.firstName}
               placeholder="e.g. Sarah"
+              disabled={ownDetails}
+              hint={
+                ownDetails
+                  ? isSelf
+                    ? "Change your name and email in My Account."
+                    : "They change their name and email in My Account."
+                  : undefined
+              }
             />
             <TextField
               label="Last Name"
@@ -2873,6 +3150,7 @@ function TeamMemberFormModal({
               onChange={setLastName}
               required
               placeholder="e.g. Jenkins"
+              disabled={ownDetails}
             />
             <TextField
               label="Username"
@@ -2886,13 +3164,44 @@ function TeamMemberFormModal({
               onChange={setEmail}
               type="email"
               required
+              error={errors.email}
               placeholder="sarah@example.com"
+              disabled={ownDetails}
             />
+            <TextField
+              label="Phone"
+              value={phone}
+              onChange={setPhone}
+              type="tel"
+              placeholder="e.g. 555-0100"
+            />
+            <Field label="Home Address" full>
+              <textarea
+                className="input"
+                rows={2}
+                maxLength={500}
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder="Street, city, region, postal code"
+              />
+            </Field>
             {mode === "create" ? (
-              <p className="muted" style={{ gridColumn: "1 / -1", margin: 0, fontSize: 13 }}>
-                They'll get an email with a link to set their own password. If email isn't set up,
-                you'll get a link to share with them instead.
-              </p>
+              <>
+                <p className="muted" style={{ gridColumn: "1 / -1", margin: 0, fontSize: 13 }}>
+                  They'll get an email with a link to set their own password. If email isn't set up,
+                  you'll get a link to share with them instead.
+                </p>
+                <Field label="Personal Message (optional)" full>
+                  <textarea
+                    className="input"
+                    rows={3}
+                    maxLength={2000}
+                    value={message}
+                    onChange={(e) => setMessage(e.target.value)}
+                    placeholder="Added to the invite email"
+                  />
+                </Field>
+              </>
             ) : member && onAccountAction ? (
               <Field label="Sign-in">
                 {member.hasPassword ? (
@@ -2924,13 +3233,49 @@ function TeamMemberFormModal({
                 <Select value={role} options={ROLE_OPTIONS} onChange={handleRoleChange} />
               </Field>
             </fieldset>
-            <Field label={`Billable Rate (${businessCurrency} per hour, optional)`}>
+            <Field
+              label={`Billable Rate (${businessCurrency} per hour, optional)`}
+              hint={`Used on projects billed at "Team member rates", for time billed in ${businessCurrency}: rates aren't converted, so set a project's rate in its client's currency in the project's Team Rates. Copied to each project they join: a change applies to new projects moving forward.`}
+            >
               <MoneyInput
                 value={billableRate}
                 onChange={setBillableRate}
                 currency={businessCurrency}
               />
             </Field>
+            {seesCostRates ? (
+              <Field
+                label={`Cost Rate (${businessCurrency} per hour, optional)`}
+                hint="What this team member costs you per hour. Project Profitability subtracts their logged hours at this rate as labour cost. Only owners and admins see it."
+              >
+                <MoneyInput value={costRate} onChange={setCostRate} currency={businessCurrency} />
+              </Field>
+            ) : null}
+            <DecimalField
+              label="Capacity (hours per week, optional)"
+              value={capacityHours}
+              onChange={setCapacityHours}
+              placeholder="e.g. 40"
+              maxDecimals={2}
+              maxIntegerDigits={3}
+            />
+            {ratesChanged && existingRateProjects > 0 ? (
+              <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={applyRatesToExistingProjects}
+                  onChange={(e) => setApplyRatesToExistingProjects(e.target.checked)}
+                />
+                <span>
+                  {applyRatesLabel({
+                    projects: existingRateProjects,
+                    hadNoRate:
+                      amountOf(billableRate) !== (member?.billableRate ?? 0) &&
+                      !(member?.billableRate ?? 0),
+                  })}
+                </span>
+              </label>
+            ) : null}
             <TextField
               label="Job Title"
               value={jobTitle}
@@ -3003,7 +3348,7 @@ function TeamMemberFormModal({
                         setModules((prev) => ({ ...prev, [mod.key]: e.target.checked }))
                       }
                     />
-                    <span>{mod.label}</span>
+                    <span>{wording(mod.label)}</span>
                   </label>
                 ))}
               </div>

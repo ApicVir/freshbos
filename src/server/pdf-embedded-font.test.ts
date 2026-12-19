@@ -2,9 +2,15 @@
 // PDF fonts can't draw Greek or Cyrillic, and their portal and default emails are in their language.
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { clients, invoices } from "../db/schema";
-import { getOrCreatePublicToken, resetRateLimit } from "./services/auth-store";
-import { parseTrueType } from "./services/pdf-font";
-import { generateClientStatementPdfBuffer, generateInvoicePdfBuffer } from "./services/pdf-service";
+import { getOrCreatePublicToken } from "./services/auth-store";
+import { readFile } from "node:fs/promises";
+import { parseTrueType, setPdfFontSource, standardFont } from "./services/pdf-font";
+import {
+  generateClientStatementPdfBuffer,
+  generateInvoicePdfBuffer,
+  pdfWithFonts,
+  STANDARD_WIDTHS,
+} from "./services/pdf-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -18,7 +24,6 @@ async function setup() {
   t = createTestApp({
     vars: { EMAIL_PROVIDER: "resend", EMAIL_API_KEY: "re_test", EMAIL_FROM: "billing@example.com" },
   });
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);
@@ -159,7 +164,7 @@ describe("Greek and Russian clients", () => {
     expect(text).toContain("Σχεδιασμός ιστοσελίδας");
     expect(text).toContain("ΤΙΜΟΛΟΓΙΟ ΑΡ. 0051");
     expect(text).toContain("ΧΡΕΩΣΗ ΠΡΟΣ");
-    expect(text).toContain("4 Απρ 2026");
+    expect(text).toContain("05/03/2026");
     expect(text).toContain("Πληρωτέο ποσό (EUR)");
     expect(text).toContain("Μερικό σύνολο");
     expect(text).toMatch(/1\.234,50\s€/u);
@@ -189,7 +194,7 @@ describe("Greek and Russian clients", () => {
     expect(statement.text).toContain("Счёт № 0052");
   });
 
-  it("keeps the standard fonts (nothing embedded) for Western European documents", async () => {
+  it("uses the small WinAnsi font (not Noto Sans) for Western European documents", async () => {
     const { t } = await setup();
     t.db
       .insert(clients)
@@ -213,8 +218,12 @@ describe("Greek and Russian clients", () => {
         rawJson: { lines: [{ name: "Conseil", qty: 1, unit_cost: "10.00", amount: "10.00" }] },
       })
       .run();
-    const { text, fonts } = extractText(generateInvoicePdfBuffer(t.db, "53")!);
-    expect(fonts).toEqual(["Helvetica", "Helvetica-Bold"]);
+    const { text, fonts, missing } = extractText(generateInvoicePdfBuffer(t.db, "53")!);
+    expect(fonts).toEqual([
+      expect.stringMatching(/^[A-Z]{6}\+FreshbosPDFSans$/),
+      expect.stringMatching(/^[A-Z]{6}\+FreshbosPDFSans-Bold$/),
+    ]);
+    expect(missing).toEqual([]);
     expect(text).toContain("Société Générale");
   });
 
@@ -372,10 +381,219 @@ describe("emoji in PDF text", () => {
       })(),
       "62",
     )!;
+    expect(pdf.toString("latin1")).not.toContain("NotoSans");
+    const { text } = extractText(pdf);
+    expect(text).toContain("Acme Inc. \u00a9 2026");
+    expect(text).toContain("Design work");
+    expect(text).not.toMatch(/Acme \?|Design \?/);
+  });
+});
+
+describe("embedded WinAnsi fonts (#464, #452)", () => {
+  const advance = (family: "sans" | "serif" | "mono", bold: boolean, ch: string) => {
+    const font = standardFont(family, bold);
+    const gid = font.cmap.get(ch.codePointAt(0)!);
+    return gid === undefined ? null : Math.round((font.advances[gid] * 1000) / font.unitsPerEm);
+  };
+
+  it("have Helvetica's, Times' and Courier's advance widths, so the layout doesn't change", () => {
+    for (const family of ["sans", "serif", "mono"] as const) {
+      for (const bold of [false, true]) {
+        const widths = Array.from({ length: 95 }, (_, i) =>
+          advance(family, bold, String.fromCharCode(32 + i)),
+        );
+        expect(widths, `${family} ${bold ? "bold" : "regular"}`).toEqual([
+          ...STANDARD_WIDTHS[family][bold ? 1 : 0],
+        ]);
+      }
+    }
+  });
+
+  it("draw every WinAnsiEncoding character, the euro sign inside its advance", () => {
+    const winAnsi = [
+      ...Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)),
+      ...Array.from({ length: 96 }, (_, i) => String.fromCharCode(0xa0 + i)),
+      ..."€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ".split(""),
+    ];
+    for (const family of ["sans", "serif", "mono"] as const) {
+      for (const bold of [false, true]) {
+        const font = standardFont(family, bold);
+        expect(winAnsi.filter((ch) => !font.cmap.has(ch.codePointAt(0)!))).toEqual([]);
+        // #452: the euro sign's outline ends inside its advance, so it can't run into the next word.
+        const gid = font.cmap.get(0x20ac)!;
+        const glyf = font.tables.get("glyf")!.offset + font.loca[gid];
+        const xMax = ((font.bytes[glyf + 6] << 24) >> 16) | font.bytes[glyf + 7];
+        expect(xMax).toBeLessThanOrEqual(font.advances[gid]);
+        expect(advance(family, bold, "€")).toBe(
+          family === "mono" ? 600 : family === "sans" ? 556 : 500,
+        );
+      }
+    }
+  });
+
+  it("embeds a few KB of font in a one-page EUR invoice and draws its euro signs with their width", async () => {
+    const { t } = await setup();
+    t.db
+      .insert(clients)
+      .values({ sourceId: "eur-client", organization: "Acme GmbH", language: "en", rawJson: {} })
+      .run();
+    t.db
+      .insert(invoices)
+      .values({
+        sourceId: "70",
+        invoiceNumber: "0070",
+        clientSourceId: "eur-client",
+        status: "sent",
+        currencyCode: "EUR",
+        amount: "999.99",
+        createDate: "2026-03-05",
+        rawJson: {
+          lines: [{ name: "€€€ every month", qty: 1, unit_cost: "999.99", amount: "999.99" }],
+        },
+      })
+      .run();
+    const pdf = generateInvoicePdfBuffer(t.db, "70")!;
+    const { text, fonts, missing } = extractText(pdf);
+    expect(missing).toEqual([]);
+    expect(fonts.every((name) => /^[A-Z]{6}\+FreshbosPDFSans(-Bold)?$/.test(name))).toBe(true);
+    expect(text).toContain("€€€ every month");
+    expect(pdf.length).toBeLessThan(30_000);
+    // The CIDFont's /W gives the euro sign the same 556 the layout used.
     const raw = pdf.toString("latin1");
-    expect(raw).not.toContain("NotoSans");
-    expect(raw).toContain("(Acme Inc. \u00a9 2026)");
-    expect(raw).toContain("(Design work)");
-    expect(raw).not.toMatch(/\(Acme \?|Design \?/);
+    const cmap = /beginbfchar\n([\s\S]*?)\nendbfchar/.exec(raw)![1];
+    const euroCid = Number.parseInt(/<([0-9A-F]{4})> <20AC>/.exec(cmap)![1], 16);
+    const w = /\/W \[1 \[([\d ]+)\]\]/.exec(raw)![1].split(" ").map(Number);
+    expect(w[euroCid - 1]).toBe(556);
+  });
+});
+
+describe("Japanese, Chinese and Korean text (CJK fallback fonts)", () => {
+  afterEach(() => setPdfFontSource(null));
+
+  /** The fonts as the Worker reads them: static assets from public/pdf-fonts. */
+  function fontsFromDisk() {
+    const read: string[] = [];
+    setPdfFontSource(async (path) => {
+      read.push(path);
+      return new Uint8Array(await readFile(new URL(`../../public${path}`, import.meta.url)));
+    });
+    return read;
+  }
+
+  async function cjkInvoice() {
+    const { t } = await setup();
+    t.db
+      .insert(clients)
+      .values({
+        sourceId: "jp-client",
+        organization: "Acme 株式会社",
+        currencyCode: "JPY",
+        rawJson: {},
+      })
+      .run();
+    t.db
+      .insert(invoices)
+      .values({
+        sourceId: "80",
+        invoiceNumber: "0080",
+        clientSourceId: "jp-client",
+        status: "sent",
+        currencyCode: "JPY",
+        amount: "3000",
+        createDate: "2026-03-05",
+        rawJson: {
+          lines: [
+            { name: "Design 設計", qty: 1, unit_cost: "1000", amount: "1000" },
+            { name: "Web 设计", qty: 1, unit_cost: "1000", amount: "1000" },
+            { name: "웹 디자인", qty: 1, unit_cost: "1000", amount: "1000" },
+          ],
+        },
+      })
+      .run();
+    return t;
+  }
+
+  it("prints Japanese, simplified Chinese and Korean text with the CJK fonts", async () => {
+    const t = await cjkInvoice();
+    const read = fontsFromDisk();
+    const pdf = (await pdfWithFonts(() => generateInvoicePdfBuffer(t.db, "80")))!;
+    const { text, fonts, missing } = extractText(pdf);
+    expect(missing).toEqual([]);
+    expect(text).toContain("Acme 株式会社");
+    expect(text).toContain("Design 設計");
+    expect(text).toContain("Web 设计");
+    expect(text).toContain("웹 디자인");
+    expect(text).not.toContain("?");
+    // One embedded font per weight: Noto Sans with the CJK glyphs added to its subset.
+    expect(fonts.every((name) => /^[A-Z]{6}\+NotoSans-(Regular|Bold)$/.test(name))).toBe(true);
+    expect([...read].sort()).toEqual([
+      "/pdf-fonts/noto-sans-jp.ttf.gz",
+      "/pdf-fonts/noto-sans-kr.ttf.gz",
+      "/pdf-fonts/noto-sans-sc.ttf.gz",
+    ]);
+    // A subset: a few KB of glyphs, not the 2 MB fonts.
+    expect(pdf.length).toBeLessThan(80_000);
+    // Read once per isolate.
+    await pdfWithFonts(() => generateInvoicePdfBuffer(t.db, "80"));
+    expect(read).toHaveLength(3);
+  });
+
+  it("draws emoji with the emoji fallback font, a sequence as its base emoji (#779)", async () => {
+    const { t } = await setup();
+    t.db
+      .insert(clients)
+      .values({ sourceId: "e-client", organization: "Acme 🚀 Launch", rawJson: {} })
+      .run();
+    t.db
+      .insert(invoices)
+      .values({
+        sourceId: "81",
+        invoiceNumber: "0081",
+        clientSourceId: "e-client",
+        status: "sent",
+        currencyCode: "USD",
+        amount: "10.00",
+        createDate: "2026-03-05",
+        rawJson: {
+          lines: [
+            { name: "Maple 🍁 Studio 👩🏽‍💻 ✅ 🇬🇷 © 2026", qty: 1, unit_cost: "10", amount: "10" },
+          ],
+        },
+      })
+      .run();
+    const read = fontsFromDisk();
+    const pdf = (await pdfWithFonts(() => generateInvoicePdfBuffer(t.db, "81")))!;
+    const { text, fonts, missing } = extractText(pdf);
+    expect(missing).toEqual([]);
+    expect(text).toContain("Acme 🚀 Launch");
+    // ZWJ sequence and skin tone: the base emoji; flag letters: left out.
+    expect(text).toContain("Maple 🍁 Studio 👩 ✅ © 2026");
+    const codes = Array.from(text, (ch) => ch.codePointAt(0)!);
+    const isMark = (cp: number) =>
+      (cp >= 0x1f1e6 && cp <= 0x1f1ff) ||
+      (cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+      cp === 0x200d ||
+      cp === 0xfe0f;
+    expect(codes.filter(isMark)).toEqual([]);
+    expect(fonts.every((name) => /^[A-Z]{6}\+NotoSans-(Regular|Bold)$/.test(name))).toBe(true);
+    expect(read).toEqual(["/pdf-fonts/noto-emoji.ttf.gz"]);
+    expect(pdf.length).toBeLessThan(80_000);
+
+    // Without the font, the emoji are left out as before.
+    setPdfFontSource(async () => null);
+    const without = extractText((await pdfWithFonts(() => generateInvoicePdfBuffer(t.db, "81")))!);
+    expect(without.missing).toEqual([]);
+    expect(without.text).toContain("Acme Launch");
+  });
+
+  it("prints a visible ? for CJK text when the fonts aren't available, instead of dropping it", async () => {
+    const t = await cjkInvoice();
+    setPdfFontSource(async () => null);
+    const pdf = (await pdfWithFonts(() => generateInvoicePdfBuffer(t.db, "80")))!;
+    const { text } = extractText(pdf);
+    expect(text).toContain("Acme ????");
+    expect(text).toContain("Design ??");
+    // The synchronous render alone (no fonts loaded) does the same.
+    expect(extractText(generateInvoicePdfBuffer(t.db, "80")!).text).toContain("Acme ????");
   });
 });

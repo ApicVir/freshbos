@@ -1,5 +1,7 @@
+import { sql } from "drizzle-orm";
 import {
   blob,
+  customType,
   index,
   integer,
   primaryKey,
@@ -8,6 +10,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
 
 export const sourceExports = sqliteTable("source_exports", {
   id: text("id").primaryKey(),
@@ -220,70 +223,92 @@ export const clientContacts = sqliteTable(
   }),
 );
 
-export const sentEmails = sqliteTable("sent_emails", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  sourceId: text("source_id").unique(),
-  clientSourceId: text("client_source_id"),
-  entityType: text("entity_type"),
-  entitySourceId: text("entity_source_id"),
-  toEmail: text("to_email"),
-  ccEmail: text("cc_email"),
-  subject: text("subject"),
-  body: text("body"),
-  status: text("status"),
-  sentAt: text("sent_at"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-});
+export const sentEmails = sqliteTable(
+  "sent_emails",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").unique(),
+    clientSourceId: text("client_source_id"),
+    entityType: text("entity_type"),
+    entitySourceId: text("entity_source_id"),
+    toEmail: text("to_email"),
+    ccEmail: text("cc_email"),
+    subject: text("subject"),
+    body: text("body"),
+    status: text("status"),
+    sentAt: text("sent_at"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({
+    entityIdx: index("sent_emails_entity_idx").on(table.entityType, table.entitySourceId),
+    // The "not viewed after a week" alerts (migration 51, #570).
+    sentAtIdx: index("sent_emails_sent_at_idx").on(table.sentAt),
+  }),
+);
 
-export const invoices = sqliteTable("invoices", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  sourceId: text("source_id").notNull().unique(),
-  clientSourceId: text("client_source_id"),
-  invoiceNumber: text("invoice_number"),
-  status: text("status"),
-  displayStatus: text("display_status"),
-  v3Status: text("v3_status"),
-  paymentStatus: text("payment_status"),
-  description: text("description"),
-  notes: text("notes"),
-  terms: text("terms"),
-  poNumber: text("po_number"),
-  discountValue: text("discount_value"),
-  discountTotal: text("discount_total"),
-  depositAmount: text("deposit_amount"),
-  depositPercentage: text("deposit_percentage"),
-  depositStatus: text("deposit_status"),
-  currencyCode: text("currency_code"),
-  amount: text("amount"),
-  paidAmount: text("paid_amount"),
-  netPaidAmount: text("net_paid_amount"),
-  outstanding: text("outstanding"),
-  createDate: text("create_date"),
-  dueDate: text("due_date"),
-  datePaid: text("date_paid"),
-  estimateSourceId: text("estimate_source_id"),
-  sentId: text("sent_id"),
-  parentId: text("parent_id"),
-  autobillStatus: text("autobill_status"),
-  street: text("street"),
-  street2: text("street2"),
-  city: text("city"),
-  province: text("province"),
-  code: text("code"),
-  country: text("country"),
-  organization: text("organization"),
-  firstName: text("first_name"),
-  lastName: text("last_name"),
-  vatName: text("vat_name"),
-  vatNumber: text("vat_number"),
-  presentationJson: text("presentation_json", { mode: "json" }),
-  lateFeeJson: text("late_fee_json", { mode: "json" }),
-  lateRemindersJson: text("late_reminders_json", { mode: "json" }),
-  contactsJson: text("contacts_json", { mode: "json" }),
-  updatedAt: text("updated_at"),
-  visibilityState: integer("visibility_state"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-});
+export const invoices = sqliteTable(
+  "invoices",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    clientSourceId: text("client_source_id"),
+    invoiceNumber: text("invoice_number"),
+    status: text("status"),
+    displayStatus: text("display_status"),
+    v3Status: text("v3_status"),
+    paymentStatus: text("payment_status"),
+    description: text("description"),
+    notes: text("notes"),
+    terms: text("terms"),
+    poNumber: text("po_number"),
+    discountValue: text("discount_value"),
+    discountTotal: text("discount_total"),
+    depositAmount: text("deposit_amount"),
+    depositPercentage: text("deposit_percentage"),
+    depositStatus: text("deposit_status"),
+    currencyCode: text("currency_code"),
+    amount: text("amount"),
+    paidAmount: text("paid_amount"),
+    netPaidAmount: text("net_paid_amount"),
+    outstanding: text("outstanding"),
+    createDate: text("create_date"),
+    dueDate: text("due_date"),
+    datePaid: text("date_paid"),
+    estimateSourceId: text("estimate_source_id"),
+    sentId: text("sent_id"),
+    parentId: text("parent_id"),
+    autobillStatus: text("autobill_status"),
+    street: text("street"),
+    street2: text("street2"),
+    city: text("city"),
+    province: text("province"),
+    code: text("code"),
+    country: text("country"),
+    organization: text("organization"),
+    firstName: text("first_name"),
+    lastName: text("last_name"),
+    vatName: text("vat_name"),
+    vatNumber: text("vat_number"),
+    presentationJson: text("presentation_json", { mode: "json" }),
+    lateFeeJson: text("late_fee_json", { mode: "json" }),
+    lateRemindersJson: text("late_reminders_json", { mode: "json" }),
+    contactsJson: text("contacts_json", { mode: "json" }),
+    updatedAt: text("updated_at"),
+    visibilityState: integer("visibility_state"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({
+    clientIdx: index("invoices_client_idx").on(table.clientSourceId),
+    createDateIdx: index("invoices_create_date_idx").on(table.createDate),
+    numberIdx: index("invoices_number_idx").on(table.invoiceNumber),
+    // The "now overdue" alerts (migration 51, #570).
+    dueDateIdx: index("invoices_due_date_idx").on(table.dueDate),
+    // Only the invoices that may have a reminder or late fee on (migration 48, #534).
+    remindersIdx: index("invoices_reminders_idx")
+      .on(table.dueDate)
+      .where(sql.raw(INVOICE_REMINDERS_WHERE_SQL)),
+  }),
+);
 
 export const invoiceLines = sqliteTable(
   "invoice_lines",
@@ -388,7 +413,11 @@ export const estimates = sqliteTable(
     /** The project the estimate was converted to or assigned to (migration 19). */
     projectSourceId: text("project_source_id"),
   },
-  (table) => ({ projectIdx: index("estimates_project_idx").on(table.projectSourceId) }),
+  (table) => ({
+    clientIdx: index("estimates_client_idx").on(table.clientSourceId),
+    projectIdx: index("estimates_project_idx").on(table.projectSourceId),
+    numberIdx: index("estimates_number_idx").on(table.estimateNumber),
+  }),
 );
 
 export const estimateLines = sqliteTable(
@@ -422,29 +451,37 @@ export const estimateLines = sqliteTable(
   }),
 );
 
-export const payments = sqliteTable("payments", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  sourceId: text("source_id").notNull().unique(),
-  invoiceSourceId: text("invoice_source_id"),
-  clientSourceId: text("client_source_id"),
-  type: text("type"),
-  gateway: text("gateway"),
-  note: text("note"),
-  creditNoteSourceId: text("credit_note_source_id"),
-  fromCredit: integer("from_credit", { mode: "boolean" }),
-  orderId: text("order_id"),
-  transactionId: text("transaction_id"),
-  bulkPaymentId: text("bulk_payment_id"),
-  overpaymentId: text("overpayment_id"),
-  sendClientNotification: integer("send_client_notification", { mode: "boolean" }),
-  orderJson: text("order_json", { mode: "json" }),
-  currencyCode: text("currency_code"),
-  amount: text("amount"),
-  date: text("date"),
-  updatedAt: text("updated_at"),
-  visibilityState: integer("visibility_state"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-});
+export const payments = sqliteTable(
+  "payments",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    invoiceSourceId: text("invoice_source_id"),
+    clientSourceId: text("client_source_id"),
+    type: text("type"),
+    gateway: text("gateway"),
+    note: text("note"),
+    creditNoteSourceId: text("credit_note_source_id"),
+    fromCredit: integer("from_credit", { mode: "boolean" }),
+    orderId: text("order_id"),
+    transactionId: text("transaction_id"),
+    bulkPaymentId: text("bulk_payment_id"),
+    overpaymentId: text("overpayment_id"),
+    sendClientNotification: integer("send_client_notification", { mode: "boolean" }),
+    orderJson: text("order_json", { mode: "json" }),
+    currencyCode: text("currency_code"),
+    amount: text("amount"),
+    date: text("date"),
+    updatedAt: text("updated_at"),
+    visibilityState: integer("visibility_state"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({
+    invoiceIdx: index("payments_invoice_idx").on(table.invoiceSourceId),
+    clientIdx: index("payments_client_idx").on(table.clientSourceId),
+    dateIdx: index("payments_date_idx").on(table.date),
+  }),
+);
 
 export const onlinePaymentOrders = sqliteTable("online_payment_orders", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -494,6 +531,8 @@ export const otherIncomes = sqliteTable("other_incomes", {
   visibilityState: integer("visibility_state"),
   updatedAt: text("updated_at"),
   rawJson: text("raw_json", { mode: "json" }).notNull(),
+  /** The client it was received from (FreshBooks' "Assign to Client"), if any. Migration 41. */
+  clientSourceId: text("client_source_id"),
 });
 
 export const expenseCategories = sqliteTable("expense_categories", {
@@ -556,7 +595,15 @@ export const expenses = sqliteTable(
     rawJson: text("raw_json", { mode: "json" }).notNull(),
   },
   // profile_source_id: the recurring expense (FreshBooks expense profile) that created it.
-  (table) => ({ profileIdx: index("expenses_profile_idx").on(table.profileSourceId) }),
+  (table) => ({
+    dateIdx: index("expenses_date_idx").on(table.date),
+    clientIdx: index("expenses_client_idx").on(table.clientSourceId),
+    categoryIdx: index("expenses_category_idx").on(table.categorySourceId),
+    projectIdx: index("expenses_project_idx").on(table.projectSourceId),
+    invoiceIdx: index("expenses_invoice_idx").on(table.invoiceSourceId),
+    transactionIdx: index("expenses_transaction_idx").on(table.transactionSourceId),
+    profileIdx: index("expenses_profile_idx").on(table.profileSourceId),
+  }),
 );
 
 export const expenseTaxes = sqliteTable(
@@ -592,15 +639,19 @@ export const files = sqliteTable("files", {
   rawJson: text("raw_json", { mode: "json" }).notNull(),
 });
 
-export const expenseAttachments = sqliteTable("expense_attachments", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  sourceId: text("source_id").notNull().unique(),
-  expenseSourceId: text("expense_source_id").notNull(),
-  fileSourceId: text("file_source_id"),
-  mediaType: text("media_type"),
-  jwt: text("jwt"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-});
+export const expenseAttachments = sqliteTable(
+  "expense_attachments",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    expenseSourceId: text("expense_source_id").notNull(),
+    fileSourceId: text("file_source_id"),
+    mediaType: text("media_type"),
+    jwt: text("jwt"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({ expenseIdx: index("expense_attachments_expense_idx").on(table.expenseSourceId) }),
+);
 
 export const fileLinks = sqliteTable(
   "file_links",
@@ -697,6 +748,33 @@ export const projectServices = sqliteTable(
   }),
 );
 
+/**
+ * A team member's rates on one project (migration 50, #559/#578). The billable rate is copied from
+ * the member's profile rate when they join the project, so a later profile change applies to new
+ * projects only (FreshBooks); the project's Team rates edit it for that project. The cost rate
+ * (what the member costs on this project) feeds Project Profitability before the profile cost rate.
+ * Null = use the member's profile rate.
+ */
+export const projectMemberRates = sqliteTable(
+  "project_member_rates",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectSourceId: text("project_source_id").notNull(),
+    userSourceId: text("user_source_id").notNull(),
+    billableRate: real("billable_rate"),
+    costRate: real("cost_rate"),
+    updatedAt: text("updated_at"),
+    /** The billable rate's currency (migration 55, #756); null = the business's base currency. */
+    currencyCode: text("currency_code"),
+  },
+  (table) => ({
+    projectUserUnique: uniqueIndex("project_member_rates_project_user_unique").on(
+      table.projectSourceId,
+      table.userSourceId,
+    ),
+  }),
+);
+
 export const services = sqliteTable("services", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   sourceId: text("source_id").notNull().unique(),
@@ -732,31 +810,40 @@ export const tasks = sqliteTable("tasks", {
   rawJson: text("raw_json", { mode: "json" }).notNull(),
 });
 
-export const timeEntries = sqliteTable("time_entries", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  sourceId: text("source_id").notNull().unique(),
-  businessSourceId: text("business_source_id"),
-  identitySourceId: text("identity_source_id"),
-  clientSourceId: text("client_source_id"),
-  projectSourceId: text("project_source_id"),
-  serviceSourceId: text("service_source_id"),
-  taskSourceId: text("task_source_id"),
-  invoiceSourceId: text("invoice_source_id"),
-  startedAt: text("started_at"),
-  localStartedAt: text("local_started_at"),
-  createdAt: text("created_at"),
-  duration: integer("duration"),
-  note: text("note"),
-  billable: integer("billable", { mode: "boolean" }),
-  billed: integer("billed", { mode: "boolean" }),
-  isLogged: integer("is_logged", { mode: "boolean" }),
-  activeTimer: integer("active_timer", { mode: "boolean" }),
-  pendingClient: text("pending_client"),
-  pendingProject: text("pending_project"),
-  pendingTask: text("pending_task"),
-  retainerId: text("retainer_id"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-});
+export const timeEntries = sqliteTable(
+  "time_entries",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    businessSourceId: text("business_source_id"),
+    identitySourceId: text("identity_source_id"),
+    clientSourceId: text("client_source_id"),
+    projectSourceId: text("project_source_id"),
+    serviceSourceId: text("service_source_id"),
+    taskSourceId: text("task_source_id"),
+    invoiceSourceId: text("invoice_source_id"),
+    startedAt: text("started_at"),
+    localStartedAt: text("local_started_at"),
+    createdAt: text("created_at"),
+    duration: integer("duration"),
+    note: text("note"),
+    billable: integer("billable", { mode: "boolean" }),
+    billed: integer("billed", { mode: "boolean" }),
+    isLogged: integer("is_logged", { mode: "boolean" }),
+    activeTimer: integer("active_timer", { mode: "boolean" }),
+    pendingClient: text("pending_client"),
+    pendingProject: text("pending_project"),
+    pendingTask: text("pending_task"),
+    retainerId: text("retainer_id"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({
+    projectIdx: index("time_entries_project_idx").on(table.projectSourceId),
+    clientIdx: index("time_entries_client_idx").on(table.clientSourceId),
+    invoiceIdx: index("time_entries_invoice_idx").on(table.invoiceSourceId),
+    startedIdx: index("time_entries_started_idx").on(table.startedAt),
+  }),
+);
 
 export const billVendors = sqliteTable("bill_vendors", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -768,70 +855,86 @@ export const billVendors = sqliteTable("bill_vendors", {
   rawJson: text("raw_json", { mode: "json" }).notNull(),
 });
 
-export const bills = sqliteTable("bills", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  sourceId: text("source_id").notNull().unique(),
-  vendorSourceId: text("vendor_source_id"),
-  billNumber: text("bill_number"),
-  issueDate: text("issue_date"),
-  dueDate: text("due_date"),
-  amount: text("amount"),
-  paidAmount: text("paid_amount"),
-  outstandingAmount: text("outstanding_amount"),
-  currencyCode: text("currency_code"),
-  status: text("status"),
-  notes: text("notes"),
-  visibilityState: integer("visibility_state"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-});
+export const bills = sqliteTable(
+  "bills",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    vendorSourceId: text("vendor_source_id"),
+    billNumber: text("bill_number"),
+    issueDate: text("issue_date"),
+    dueDate: text("due_date"),
+    amount: text("amount"),
+    paidAmount: text("paid_amount"),
+    outstandingAmount: text("outstanding_amount"),
+    currencyCode: text("currency_code"),
+    status: text("status"),
+    notes: text("notes"),
+    visibilityState: integer("visibility_state"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({ vendorIdx: index("bills_vendor_idx").on(table.vendorSourceId) }),
+);
 
-export const billLines = sqliteTable("bill_lines", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  billSourceId: text("bill_source_id").notNull(),
-  sourceId: text("source_id"),
-  description: text("description"),
-  amount: text("amount"),
-  currencyCode: text("currency_code"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-});
+export const billLines = sqliteTable(
+  "bill_lines",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    billSourceId: text("bill_source_id").notNull(),
+    sourceId: text("source_id"),
+    description: text("description"),
+    amount: text("amount"),
+    currencyCode: text("currency_code"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({ billIdx: index("bill_lines_bill_idx").on(table.billSourceId) }),
+);
 
-export const billPayments = sqliteTable("bill_payments", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  sourceId: text("source_id").notNull().unique(),
-  billSourceId: text("bill_source_id"),
-  vendorSourceId: text("vendor_source_id"),
-  amount: text("amount"),
-  currencyCode: text("currency_code"),
-  date: text("date"),
-  type: text("type"),
-  note: text("note"),
-  visibilityState: integer("visibility_state"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-});
+export const billPayments = sqliteTable(
+  "bill_payments",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    billSourceId: text("bill_source_id"),
+    vendorSourceId: text("vendor_source_id"),
+    amount: text("amount"),
+    currencyCode: text("currency_code"),
+    date: text("date"),
+    type: text("type"),
+    note: text("note"),
+    visibilityState: integer("visibility_state"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({ billIdx: index("bill_payments_bill_idx").on(table.billSourceId) }),
+);
 
-export const creditNotes = sqliteTable("credit_notes", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  sourceId: text("source_id").notNull().unique(),
-  clientSourceId: text("client_source_id"),
-  creditNumber: text("credit_number"),
-  creditType: text("credit_type"),
-  description: text("description"),
-  notes: text("notes"),
-  terms: text("terms"),
-  amount: text("amount"),
-  paidAmount: text("paid_amount"),
-  remainingAmount: text("remaining_amount"),
-  currencyCode: text("currency_code"),
-  date: text("date"),
-  status: text("status"),
-  displayStatus: text("display_status"),
-  v3Status: text("v3_status"),
-  lastOrderStatus: text("last_order_status"),
-  extArchive: integer("ext_archive"),
-  linesJson: text("lines_json", { mode: "json" }),
-  visibilityState: integer("visibility_state"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-});
+export const creditNotes = sqliteTable(
+  "credit_notes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    clientSourceId: text("client_source_id"),
+    creditNumber: text("credit_number"),
+    creditType: text("credit_type"),
+    description: text("description"),
+    notes: text("notes"),
+    terms: text("terms"),
+    amount: text("amount"),
+    paidAmount: text("paid_amount"),
+    remainingAmount: text("remaining_amount"),
+    currencyCode: text("currency_code"),
+    date: text("date"),
+    status: text("status"),
+    displayStatus: text("display_status"),
+    v3Status: text("v3_status"),
+    lastOrderStatus: text("last_order_status"),
+    extArchive: integer("ext_archive"),
+    linesJson: text("lines_json", { mode: "json" }),
+    visibilityState: integer("visibility_state"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({ clientIdx: index("credit_notes_client_idx").on(table.clientSourceId) }),
+);
 
 export const creditNoteLines = sqliteTable(
   "credit_note_lines",
@@ -1017,6 +1120,8 @@ export const bankConnections = sqliteTable("bank_connections", {
   status: text("status"),
   lastSyncedAt: text("last_synced_at"),
   rawJson: text("raw_json", { mode: "json" }).notNull(),
+  /** The ledger account its matched transactions move to; null leaves them in the Cash account. */
+  accountSourceId: text("account_source_id"),
 });
 
 /**
@@ -1125,7 +1230,37 @@ export const recurringRuns = sqliteTable(
     invoiceSourceId: text("invoice_source_id"),
     createdAt: text("created_at").notNull(),
   },
-  (table) => ({ pk: primaryKey({ columns: [table.profileSourceId, table.issueDate] }) }),
+  (table) => ({
+    invoiceIdx: index("recurring_runs_invoice_idx").on(table.invoiceSourceId),
+    pk: primaryKey({ columns: [table.profileSourceId, table.issueDate] }),
+  }),
+);
+
+/**
+ * Recurring template history (#635): one row each time a template's MRR-relevant state changed
+ * (started, amount / frequency / currency changed, paused, resumed, stopped), with that state from
+ * `event_date`. Append-only (src/server/recurring/mrr-history.ts); migration 53.
+ */
+export const recurringProfileEvents = sqliteTable(
+  "recurring_profile_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    profileSourceId: text("profile_source_id").notNull(),
+    eventDate: text("event_date").notNull(),
+    kind: text("kind").notNull(),
+    active: integer("active").notNull(),
+    status: text("status"),
+    amount: text("amount"),
+    frequency: text("frequency"),
+    currencyCode: text("currency_code"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    profileIdx: index("recurring_profile_events_profile_idx").on(
+      table.profileSourceId,
+      table.eventDate,
+    ),
+  }),
 );
 
 /** Uploaded files kept in the database when there's no R2 bucket (src/server/storage/sqlite-file-storage.ts). */
@@ -1442,6 +1577,27 @@ export const bankTransactionMatches = sqliteTable(
 );
 
 /**
+ * The records of a bank transaction matched to several (match_type "multiple",
+ * src/server/repositories/bank-match-records.ts). A record is in one match at most. Migration 54.
+ */
+export const bankTransactionMatchRecords = sqliteTable(
+  "bank_transaction_match_records",
+  {
+    matchType: text("match_type").notNull(),
+    matchSourceId: text("match_source_id").notNull(),
+    bankTransactionSourceId: text("bank_transaction_source_id")
+      .notNull()
+      .references(() => bankTransactionMatches.bankTransactionSourceId, { onDelete: "cascade" }),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.matchType, table.matchSourceId] }),
+    transactionIdx: index("bank_transaction_match_records_transaction_idx").on(
+      table.bankTransactionSourceId,
+    ),
+  }),
+);
+
+/**
  * One statement period of one bank account (src/server/services/reconciliation-service.ts).
  * Balances are minor units. `status` is "in_progress" or "completed"; a completed one locks its items.
  */
@@ -1515,19 +1671,29 @@ export const schemaMigrations = sqliteTable("schema_migrations", {
   appliedAt: text("applied_at").notNull(),
 });
 
-export const bankTransactions = sqliteTable("bank_transactions", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  sourceId: text("source_id").notNull().unique(),
-  bankConnectionSourceId: text("bank_connection_source_id"),
-  date: text("date"),
-  description: text("description"),
-  merchant: text("merchant"),
-  amount: text("amount"),
-  currencyCode: text("currency_code"),
-  status: text("status"),
-  matchedExpenseSourceId: text("matched_expense_source_id"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-});
+export const bankTransactions = sqliteTable(
+  "bank_transactions",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    bankConnectionSourceId: text("bank_connection_source_id"),
+    date: text("date"),
+    description: text("description"),
+    merchant: text("merchant"),
+    amount: text("amount"),
+    currencyCode: text("currency_code"),
+    status: text("status"),
+    matchedExpenseSourceId: text("matched_expense_source_id"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({
+    connectionIdx: index("bank_transactions_connection_idx").on(
+      table.bankConnectionSourceId,
+      table.date,
+    ),
+    expenseIdx: index("bank_transactions_expense_idx").on(table.matchedExpenseSourceId),
+  }),
+);
 
 export const genericResources = sqliteTable(
   "generic_resources",
@@ -1589,13 +1755,17 @@ export const businessResources = sqliteTable(
   }),
 );
 
-export const appEvents = sqliteTable("app_events", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  type: text("type").notNull(),
-  source: text("source").notNull(),
-  payloadJson: text("payload_json", { mode: "json" }).notNull(),
-  receivedAt: text("received_at").notNull(),
-});
+export const appEvents = sqliteTable(
+  "app_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    type: text("type").notNull(),
+    source: text("source").notNull(),
+    payloadJson: text("payload_json", { mode: "json" }).notNull(),
+    receivedAt: text("received_at").notNull(),
+  },
+  (table) => ({ receivedIdx: index("app_events_received_idx").on(table.receivedAt) }),
+);
 
 /** One row per retainer period (src/server/recurring/retainers.ts), with the terms it started with. */
 export const retainerPeriods = sqliteTable(
@@ -1633,6 +1803,8 @@ export const documentComments = sqliteTable(
     /** Plain text, never HTML. */
     body: text("body").notNull(),
     createdAt: text("created_at").notNull(),
+    /** A reply: the post it answers (project discussions, #608). Null for a post. */
+    parentSourceId: text("parent_source_id"),
   },
   (table) => ({
     entityIdx: index("document_comments_entity_idx").on(
@@ -1659,6 +1831,11 @@ export const clientPortalMembers = sqliteTable(
     invitedBy: text("invited_by"),
     createdAt: text("created_at").notNull(),
     lastSignInAt: text("last_sign_in_at"),
+    /**
+     * "full" (everything the account holder sees except managing the team and the saved card) or
+     * "documents" (received invoices and estimates only, #555). Migration 49.
+     */
+    access: text("access").notNull().default("full"),
   },
   (table) => ({
     clientEmailIdx: uniqueIndex("client_portal_members_client_email_idx").on(
@@ -1676,6 +1853,18 @@ export const clientPortalMembers = sqliteTable(
 
 const ms = (name: string) => integer(name, { mode: "timestamp_ms" });
 const flag = (name: string) => integer(name, { mode: "boolean" });
+/**
+ * oauth_client.dpop_bound_access_tokens, always read and written as false. /api/mcp takes Bearer
+ * tokens only (#510), and Better Auth demands a DPoP proof at the token endpoint for a client with
+ * this flag, a proof Freshbos strips. So a flag stored before #511 or copied from a Client ID
+ * Metadata Document would leave the client unable to get a token (#522). Migration 47 clears the
+ * old flags.
+ */
+const neverDpopBound = customType<{ data: boolean; driverData: number }>({
+  dataType: () => "integer",
+  toDriver: () => 0,
+  fromDriver: () => false,
+});
 
 export const baUser = sqliteTable("auth_user", {
   id: text("id").primaryKey(),
@@ -1805,7 +1994,7 @@ export const baOauthClient = sqliteTable(
     grantTypes: text("grant_types"),
     responseTypes: text("response_types"),
     requirePKCE: flag("require_pkce"),
-    dpopBoundAccessTokens: flag("dpop_bound_access_tokens").default(false),
+    dpopBoundAccessTokens: neverDpopBound("dpop_bound_access_tokens").default(false),
     referenceId: text("reference_id"),
     metadata: text("metadata"),
   },
@@ -2019,3 +2208,124 @@ export const periodCloses = sqliteTable("period_closes", {
   settingsJson: text("settings_json", { mode: "json" }).notNull(),
   createdAt: text("created_at").notNull(),
 });
+
+/** Agreement templates (#361): reusable agreement text with merge fields ({{client.name}}). */
+export const agreementTemplates = sqliteTable("agreement_templates", {
+  sourceId: text("source_id").primaryKey(),
+  name: text("name").notNull(),
+  title: text("title").notNull(),
+  bodyHtml: text("body_html").notNull(),
+  createdBy: text("created_by"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  deletedAt: text("deleted_at"),
+});
+
+/**
+ * Agreements clients e-sign (#361, src/server/agreements). `bodyHtml` is the text with merge fields;
+ * sending fills them in and freezes the result as `contentHtml`, with its SHA-256 (`contentHash`).
+ */
+export const agreements = sqliteTable(
+  "agreements",
+  {
+    sourceId: text("source_id").primaryKey(),
+    agreementNumber: text("agreement_number").notNull(),
+    title: text("title").notNull(),
+    bodyHtml: text("body_html").notNull(),
+    contentHtml: text("content_html"),
+    contentHash: text("content_hash"),
+    /** draft, sent, awaiting_countersign, completed, declined, voided or expired. */
+    status: text("status").notNull(),
+    language: text("language"),
+    templateSourceId: text("template_source_id"),
+    clientSourceId: text("client_source_id"),
+    projectSourceId: text("project_source_id"),
+    estimateSourceId: text("estimate_source_id"),
+    recurringProfileSourceId: text("recurring_profile_source_id"),
+    invoiceSourceId: text("invoice_source_id"),
+    onSignedSendInvoice: integer("on_signed_send_invoice", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    onSignedActivateRecurring: integer("on_signed_activate_recurring", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    amount: text("amount"),
+    currencyCode: text("currency_code"),
+    effectiveDate: text("effective_date"),
+    expiresOn: text("expires_on"),
+    /** Signers sign one after another, in their order. */
+    signingOrder: integer("signing_order", { mode: "boolean" }).notNull().default(false),
+    requiresCountersign: integer("requires_countersign", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    /** Days between reminders to signers who haven't signed; null: no reminders. */
+    reminderDays: integer("reminder_days"),
+    countersignJson: text("countersign_json", { mode: "json" }),
+    sentAt: text("sent_at"),
+    completedAt: text("completed_at"),
+    declinedAt: text("declined_at"),
+    voidedAt: text("voided_at"),
+    voidReason: text("void_reason"),
+    expiredAt: text("expired_at"),
+    signedPdfKey: text("signed_pdf_key"),
+    signedPdfHash: text("signed_pdf_hash"),
+    onSignedResult: text("on_signed_result", { mode: "json" }),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    deletedAt: text("deleted_at"),
+  },
+  (table) => ({
+    clientIdx: index("agreements_client_idx").on(table.clientSourceId),
+    statusIdx: index("agreements_status_idx").on(table.status),
+  }),
+);
+
+/** The people who sign an agreement, in signing order. */
+export const agreementSigners = sqliteTable(
+  "agreement_signers",
+  {
+    sourceId: text("source_id").primaryKey(),
+    agreementSourceId: text("agreement_source_id").notNull(),
+    position: integer("position").notNull(),
+    name: text("name").notNull(),
+    email: text("email").notNull(),
+    clientContactSourceId: text("client_contact_source_id"),
+    /** pending (not sent yet), waiting (an earlier signer first), sent, viewed, signed or declined. */
+    status: text("status").notNull(),
+    /** { type: "typed", text } or { type: "drawn", text, image } (a PNG data URL). */
+    signatureJson: text("signature_json", { mode: "json" }),
+    signedAt: text("signed_at"),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    declineReason: text("decline_reason"),
+    sentAt: text("sent_at"),
+    viewedAt: text("viewed_at"),
+    remindedAt: text("reminded_at"),
+    reminderCount: integer("reminder_count").notNull().default(0),
+  },
+  (table) => ({
+    agreementIdx: index("agreement_signers_agreement_idx").on(table.agreementSourceId),
+  }),
+);
+
+/** What happened to an agreement, append-only: the signed PDF's audit trail page. */
+export const agreementEvents = sqliteTable(
+  "agreement_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    agreementSourceId: text("agreement_source_id").notNull(),
+    signerSourceId: text("signer_source_id"),
+    action: text("action").notNull(),
+    actor: text("actor"),
+    email: text("email"),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    detail: text("detail"),
+    contentHash: text("content_hash"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    agreementIdx: index("agreement_events_agreement_idx").on(table.agreementSourceId, table.id),
+  }),
+);

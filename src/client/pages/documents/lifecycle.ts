@@ -56,6 +56,51 @@ export function useArchivedDocuments<T>(resource: LifecycleResource, view: Hidde
   });
 }
 
+/**
+ * "Every invoice the list matches" for POST /api/invoices/bulk: the list's filters, how many
+ * matched, and the ones unticked since. The server matches the list again and refuses if it changed.
+ */
+export type AllMatchingInvoices = {
+  filters: Record<string, unknown>;
+  total: number;
+  excluded: string[];
+};
+
+type BulkAnswer = {
+  done: number;
+  skipped: number;
+  failed: Array<{ sourceId: string; invoiceNumber: string | null; error: string }>;
+};
+
+/** What a bulk archive, restore or delete did, for its toast. */
+export function bulkResultMessage(
+  action: "archive" | "restore" | "delete",
+  answer: BulkAnswer,
+  /** The invoice's name ("invoice 0000012") when only one was asked for. */
+  single?: string,
+): { message: string; ok: boolean } {
+  const past = { archive: "Archived", restore: "Restored", delete: "Deleted" }[action];
+  const already = {
+    archive: "already archived",
+    restore: "already active",
+    delete: "already deleted",
+  }[action];
+  const parts = [
+    `${past} ${single && answer.done === 1 ? single : plural(answer.done, "invoice")}`,
+  ];
+  if (answer.skipped) parts.push(`${answer.skipped} ${already}`);
+  if (answer.failed.length) {
+    const first = answer.failed[0];
+    parts.push(
+      `${answer.failed.length} failed (${first.invoiceNumber ?? first.sourceId}: ${first.error})`,
+    );
+  }
+  return {
+    message: parts.join("; "),
+    ok: answer.done > 0 && answer.failed.length === 0,
+  };
+}
+
 export function useDocumentLifecycle(resource: LifecycleResource) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -65,6 +110,39 @@ export function useDocumentLifecycle(resource: LifecycleResource) {
     qc.invalidateQueries({ queryKey: ["resources", resource] });
     qc.invalidateQueries({ queryKey: ["resource", resource] });
     qc.invalidateQueries({ queryKey: ["dashboard"] });
+  };
+
+  /**
+   * Invoices change through POST /api/invoices/bulk, which says how many really changed (a restore
+   * of an active invoice changes nothing) and, for "every matching invoice", checks the list first.
+   */
+  const bulkInvoices = async (
+    action: "archive" | "restore" | "delete",
+    rows: DocRow[],
+    all?: AllMatchingInvoices,
+  ): Promise<boolean> => {
+    try {
+      const answer = await apiSend<BulkAnswer>(
+        "/api/invoices/bulk",
+        "POST",
+        all ? { action, allMatching: all } : { action, sourceIds: rows.map((r) => r.sourceId) },
+      );
+      const { message, ok } = bulkResultMessage(
+        action,
+        answer,
+        rows.length === 1 && !all ? docName(resource, rows[0]) : undefined,
+      );
+      toast(
+        ok && action === "archive" ? `${message}. Use "View archived" to restore.` : message,
+        ok ? "success" : answer.failed.length ? "error" : "default",
+      );
+      return ok;
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), "error");
+      return false;
+    } finally {
+      refresh();
+    }
   };
 
   const setVisibility = async (rows: DocRow[], visibilityState: number) => {
@@ -85,7 +163,7 @@ export function useDocumentLifecycle(resource: LifecycleResource) {
   };
 
   /** Archive after confirmation. Resolves true when every row was archived. */
-  const archive = async (rows: DocRow[]): Promise<boolean> => {
+  const archive = async (rows: DocRow[], all?: AllMatchingInvoices): Promise<boolean> => {
     if (rows.length === 0) return false;
     const what = rows.length === 1 ? docName(resource, rows[0]) : plural(rows.length, label);
     if (
@@ -94,6 +172,7 @@ export function useDocumentLifecycle(resource: LifecycleResource) {
       )
     )
       return false;
+    if (resource === "invoices") return bulkInvoices("archive", rows, all);
     const { done, error } = await setVisibility(rows, 2);
     if (error) {
       toast(`Archived ${done} of ${rows.length}, then failed: ${error}`, "error");
@@ -104,8 +183,9 @@ export function useDocumentLifecycle(resource: LifecycleResource) {
   };
 
   /** Restore archived or deleted documents. The server's restore puts a deleted one back as it was. */
-  const restore = async (rows: DocRow[]): Promise<boolean> => {
+  const restore = async (rows: DocRow[], all?: AllMatchingInvoices): Promise<boolean> => {
     if (rows.length === 0) return false;
+    if (resource === "invoices") return bulkInvoices("restore", rows, all);
     let done = 0;
     let error: string | null = null;
     try {
@@ -134,7 +214,7 @@ export function useDocumentLifecycle(resource: LifecycleResource) {
   };
 
   /** Delete after confirmation. Invoices with payments are refused (archive them instead). */
-  const remove = async (rows: DocRow[]): Promise<boolean> => {
+  const remove = async (rows: DocRow[], all?: AllMatchingInvoices): Promise<boolean> => {
     if (rows.length === 0) return false;
     const blocked = resource === "invoices" ? rows.filter(hasRecordedPayments) : [];
     if (blocked.length > 0) {
@@ -153,6 +233,7 @@ export function useDocumentLifecycle(resource: LifecycleResource) {
       )
     )
       return false;
+    if (resource === "invoices") return bulkInvoices("delete", rows, all);
     let done = 0;
     try {
       for (const row of rows) {

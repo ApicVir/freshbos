@@ -1,37 +1,54 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { setTabBusiness } from "../lib/tab-business";
 import type { FormEvent, ReactNode } from "react";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { LogoMark } from "../components/Logo";
-import { apiSend, errorMessage } from "../lib/api";
+import { ApiError, apiGet, apiSend, errorMessage } from "../lib/api";
+import { usePageTitle } from "../lib/page-title";
 import { passwordProblem, MIN_PASSWORD_LENGTH } from "../lib/session";
 
 /** Centered card layout shared by the login, password-reset and onboarding screens. */
 export function AuthLayout({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   return (
     <div className="auth-page">
-      <div className={`auth-card${wide ? " wide" : ""}`}>
+      <main className={`auth-card${wide ? " wide" : ""}`}>
         <div className="auth-brand">
           <LogoMark size={36} />
           <span className="auth-brand-name">{APP_NAME}</span>
         </div>
         {children}
-      </div>
-      <div className="auth-footer">
+      </main>
+      <footer className="auth-footer">
         <a href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer">
           Feedback & bug reports
         </a>
-      </div>
+      </footer>
     </div>
   );
 }
 
-export function FormError({ message }: { message: string | null }) {
+/**
+ * A form-wide error (role="alert", so it's announced). Give it an `id` and point the fields it's
+ * about at it (`aria-invalid` + `aria-describedby`, see `invalidProps`): when it appears, focus
+ * moves to the first of those fields (WCAG 3.3.1).
+ */
+export function FormError({ message, id }: { message: string | null; id?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!message) return;
+    ref.current?.closest("form")?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [message]);
   if (!message) return null;
   return (
-    <div className="auth-error" role="alert">
+    <div className="auth-error" role="alert" id={id} ref={ref}>
       {message}
     </div>
   );
+}
+
+/** Marks a field as one a FormError is about. */
+export function invalidProps(error: string | null, errorId: string) {
+  return error ? { "aria-invalid": true as const, "aria-describedby": errorId } : {};
 }
 
 function readResetToken(): string | null {
@@ -49,6 +66,16 @@ export function LoginScreen({ onAuthenticated }: { onAuthenticated: () => Promis
   const [mode, setMode] = useState<"login" | "forgot" | "reset">(() =>
     readResetToken() ? "reset" : "login",
   );
+  // The tab says which screen this is, not "Sign in" for all of them (#523).
+  usePageTitle(
+    mode === "forgot"
+      ? "Reset password"
+      : mode === "reset"
+        ? isInviteLink()
+          ? "Set your password"
+          : "Choose a new password"
+        : "Sign in",
+  );
   return (
     <AuthLayout>
       {mode === "login" ? (
@@ -59,6 +86,10 @@ export function LoginScreen({ onAuthenticated }: { onAuthenticated: () => Promis
         <ResetPasswordForm
           token={readResetToken() ?? ""}
           invite={isInviteLink()}
+          onForgot={() => {
+            window.history.replaceState(null, "", "/login");
+            setMode("forgot");
+          }}
           onSignedIn={async () => {
             // The server signs the member in when they set their password: go straight into the app.
             window.history.replaceState(null, "", "/");
@@ -108,11 +139,14 @@ function LoginForm({
     }
     setSubmitting(true);
     try {
-      const res = await apiSend<{ twoFactorRequired?: boolean }>("/api/auth/login", "POST", {
-        identifier: identifier.trim(),
-        password,
-      });
+      const res = await apiSend<{ twoFactorRequired?: boolean; switchBusiness?: string }>(
+        "/api/auth/login",
+        "POST",
+        { identifier: identifier.trim(), password },
+      );
       setPassword("");
+      // Signed in to the business they used last (they aren't a member of this one, #290).
+      if (res.switchBusiness) setTabBusiness(res.switchBusiness);
       if (res.twoFactorRequired) {
         setNeedsSecondFactor(true);
         return;
@@ -128,11 +162,12 @@ function LoginForm({
   return (
     <form onSubmit={handleSubmit} className="auth-form" noValidate>
       <h1 className="auth-title">Sign in</h1>
-      <FormError message={error} />
+      <FormError message={error} id="login-error" />
       <div className="field">
         <label htmlFor="login-identifier">Email or username</label>
         <input
           id="login-identifier"
+          {...invalidProps(error, "login-error")}
           className="input"
           autoComplete="username"
           autoFocus
@@ -150,6 +185,7 @@ function LoginForm({
         </div>
         <input
           id="login-password"
+          {...invalidProps(error, "login-error")}
           type="password"
           className="input"
           autoComplete="current-password"
@@ -218,11 +254,12 @@ function TwoFactorForm({
           ? "Enter one of the backup codes you saved when you turned on two-factor authentication. Each code works once."
           : "Enter the 6-digit code from your authenticator app."}
       </p>
-      <FormError message={error} />
+      <FormError message={error} id="login-code-error" />
       <div className="field">
         <label htmlFor="login-code">{useBackupCode ? "Backup code" : "Code"}</label>
         <input
           id="login-code"
+          {...invalidProps(error, "login-code-error")}
           className="input"
           autoComplete="one-time-code"
           inputMode={useBackupCode ? "text" : "numeric"}
@@ -310,11 +347,12 @@ function ForgotPasswordForm({ onBack }: { onBack: () => void }) {
       <p className="muted" style={{ marginTop: 0 }}>
         Enter your account email and we'll send you a reset link.
       </p>
-      <FormError message={error} />
+      <FormError message={error} id="forgot-error" />
       <div className="field">
         <label htmlFor="forgot-email">Email</label>
         <input
           id="forgot-email"
+          {...invalidProps(error, "forgot-error")}
           type="email"
           className="input"
           autoComplete="email"
@@ -334,17 +372,48 @@ function ForgotPasswordForm({ onBack }: { onBack: () => void }) {
   );
 }
 
+/** What GET /api/auth/reset-password says about a link: still usable, used up or expired, or unknown. */
+export type ResetLinkState = "checking" | "valid" | "invalid" | "unknown";
+
+/** A 400 from the check means the link is used or expired; anything else (offline, 5xx) is unknown. */
+export function resetLinkStateFromError(err: unknown): ResetLinkState {
+  return err instanceof ApiError && err.status === 400 ? "invalid" : "unknown";
+}
+
 function ResetPasswordForm({
   token,
   invite,
   onDone,
+  onForgot,
   onSignedIn,
 }: {
   token: string;
   invite: boolean;
   onDone: () => void;
+  onForgot: () => void;
   onSignedIn: () => Promise<void>;
 }) {
+  // Check the link when the page opens, so a used or expired one says so straight away instead of
+  // after a new password has been typed (#523).
+  const [linkState, setLinkState] = useState<ResetLinkState>(token ? "checking" : "invalid");
+  // The business that invited them (#749), when the link names one they belong to.
+  const [businessName, setBusinessName] = useState("");
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    apiGet<{ valid?: boolean; business?: string }>(
+      `/api/auth/reset-password?token=${encodeURIComponent(token)}`,
+    )
+      .then((r) => {
+        if (!live) return;
+        setBusinessName(typeof r.business === "string" ? r.business : "");
+        setLinkState(r.valid === false ? "invalid" : "valid");
+      })
+      .catch((err) => live && setLinkState(resetLinkStateFromError(err)));
+    return () => {
+      live = false;
+    };
+  }, [token]);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -384,6 +453,33 @@ function ResetPasswordForm({
     }
   };
 
+  if (linkState === "checking") {
+    return (
+      <div className="auth-form" aria-busy="true">
+        <p className="muted">Checking your link…</p>
+      </div>
+    );
+  }
+
+  if (linkState === "invalid") {
+    return (
+      <div className="auth-form">
+        <h1 className="auth-title">This link is invalid or has expired</h1>
+        <p className="muted" style={{ marginTop: 0 }}>
+          {invite
+            ? "It may have been used already. Ask the person who invited you to send a new one, or request a password reset link for your email."
+            : "Each link works once and expires after a short time. Request a new one with your email."}
+        </p>
+        <button type="button" className="btn primary auth-submit" onClick={onForgot}>
+          Request a new reset link
+        </button>
+        <button type="button" className="link-btn" onClick={onDone}>
+          Back to sign in
+        </button>
+      </div>
+    );
+  }
+
   if (done) {
     return (
       <div className="auth-form">
@@ -405,14 +501,23 @@ function ResetPasswordForm({
       <h1 className="auth-title">{invite ? "Set your password" : "Choose a new password"}</h1>
       {invite ? (
         <p className="muted" style={{ marginTop: 0 }}>
-          You've been invited to {APP_NAME}. Choose a password to finish setting up your account.
+          You've been invited to{" "}
+          {businessName ? (
+            <>
+              join <strong>{businessName}</strong> on {APP_NAME}
+            </>
+          ) : (
+            APP_NAME
+          )}
+          . Choose a password to finish setting up your account.
         </p>
       ) : null}
-      <FormError message={error} />
+      <FormError message={error} id="reset-error" />
       <div className="field">
         <label htmlFor="reset-password">{invite ? "Password" : "New password"}</label>
         <input
           id="reset-password"
+          {...invalidProps(error, "reset-error")}
           type="password"
           className="input"
           autoComplete="new-password"
@@ -428,6 +533,7 @@ function ResetPasswordForm({
         </label>
         <input
           id="reset-confirm"
+          {...invalidProps(error, "reset-error")}
           type="password"
           className="input"
           autoComplete="new-password"

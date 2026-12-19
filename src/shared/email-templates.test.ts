@@ -77,6 +77,7 @@ describe("built-in client emails", () => {
       "refund",
       "comment_reply",
       "portal_invite",
+      "project_invite",
       "card_request",
     ] as const;
     for (const kind of kinds) {

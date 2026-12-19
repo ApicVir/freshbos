@@ -190,10 +190,21 @@ export function revokeClientPortalSession(sqlite: SqlLike, token: string | null 
     .run(nowIso(), sha256Hex(token));
 }
 
+/**
+ * The client portal cookie's name for a business: business #1 keeps `freshbos_client_portal`;
+ * another business adds its id, since one person can be a client of two businesses.
+ */
+export function clientPortalCookieName(businessId: string | null): string {
+  return businessId ? `${CLIENT_PORTAL_COOKIE_NAME}_${businessId}` : CLIENT_PORTAL_COOKIE_NAME;
+}
+
 /** Reads the client portal cookie (exact name; the staff cookie is never accepted). */
-export function parseClientPortalCookie(cookie: string | null | undefined): string | null {
+export function parseClientPortalCookie(
+  cookie: string | null | undefined,
+  name = CLIENT_PORTAL_COOKIE_NAME,
+): string | null {
   if (!cookie) return null;
-  const match = cookie.match(/(?:^|;\s*)freshbos_client_portal=([^;]+)/);
+  const match = cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
   if (!match?.[1]) return null;
   try {
     return decodeURIComponent(match[1].trim());

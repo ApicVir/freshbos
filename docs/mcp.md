@@ -47,6 +47,8 @@ Claude connects to your server from Anthropic's infrastructure, so your Freshbos
 
 That's it. The connector then works in Claude Desktop and the Claude mobile apps too (connectors are added on the web). You'll find the connection under **AI Assistants → Connected apps**, where you can disconnect it at any time.
 
+**Several businesses:** each business has its own MCP endpoint. Your first business uses `/api/mcp` (not `/api/mcp/<its id>`, which answers 404), and another business uses `/api/mcp/<business id>`. The sign-in screen names the business you're connecting. Add one connector per business. **AI Assistants** shows each business's address. A connector's sign-in works only for the business it was added for.
+
 Claude Code can sign in the same way: `claude mcp add --transport http freshbos https://your-freshbos.workers.dev/api/mcp`, then run `/mcp` in Claude Code and choose **Authenticate**.
 
 ### How it works
@@ -60,6 +62,13 @@ Sign-in for MCP clients uses [Better Auth](https://www.better-auth.com)'s OAuth 
 - Access tokens are short-lived JWTs bound to `https://<host>/api/mcp`, and only work there. Refresh tokens rotate on every use (a retry within 30 seconds gets the same answer; a later replay is refused).
 - Scopes: `mcp:read` and `mcp:write`. A connection approved as read-only has no `mcp:write` and can't use write tools.
 - A token acts as the member who approved it, with their role and module permissions, exactly like a personal access token. Disconnecting the app, or suspending the member, stops its tokens at once.
+- Grants: `authorization_code` and `refresh_token` only. Tokens are plain Bearer tokens: DPoP isn't offered, and a client that sends a DPoP proof gets an unbound Bearer token (`token_type: "Bearer"`). The discovery documents list only what's served.
+
+### Limits
+
+- A JSON-RPC batch holds at most 20 messages; a larger one gets a JSON-RPC `Invalid Request` error (-32600) and none of it runs. Current MCP clients send one message per request.
+- Each member can send 120 messages a minute to `/api/mcp`, across all their tokens and connected apps (each message of a batch counts). Past that, requests get `429` with a `Retry-After` header.
+- Requests with no token or a bad one are limited per IP address: after 30 in a minute, the next ones from that address get `429` with a `Retry-After` header instead of `401`. Only failed requests count, so a member's own traffic never uses this up, and a valid token still works from that address. For a limit enforced before requests reach the Worker, add a Cloudflare rate-limiting rule: see [Rate-limit `/api/mcp` at Cloudflare](deploy-cloudflare.md#optional-rate-limit-apimcp-at-cloudflare).
 
 ## Personal access tokens
 

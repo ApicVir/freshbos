@@ -54,9 +54,63 @@ export class PublicFetchError extends Error {
   }
 }
 
+const PAGE_BUSINESS_KEY = "freshbos.pageBusiness";
+
+/**
+ * The business a client-facing page (the client portal, a checkout link) was opened for: a link to
+ * a business other than #1 carries `?business=<id>` (#290). Kept for the tab, so the page's later
+ * requests go to the same business. Null: business #1.
+ */
+export function pageBusiness(): string | null {
+  if (typeof window === "undefined") return null;
+  const fromUrl = new URLSearchParams(window.location.search).get("business");
+  try {
+    if (fromUrl && /^biz_[a-f0-9]{10}$/.test(fromUrl)) {
+      window.sessionStorage.setItem(PAGE_BUSINESS_KEY, fromUrl);
+      return fromUrl;
+    }
+    return window.sessionStorage.getItem(PAGE_BUSINESS_KEY);
+  } catch {
+    return fromUrl;
+  }
+}
+
+/**
+ * The business of the page being shown (#751). A public document link (`/view/invoice/<token>`,
+ * `/view/estimate/<token>`, `/sign/<token>`) names it in its token, `<businessId>.<random>`, and a
+ * token without that prefix is business #1's (whatever an earlier page of the tab was for). Other
+ * client pages use pageBusiness.
+ */
+export function shownBusiness(pathname = window.location.pathname): string | null {
+  const tokenPage = /^\/(?:view\/(?:invoice|estimate)|sign)\/([^/?#]+)/.exec(pathname);
+  if (!tokenPage) return pageBusiness();
+  let token = tokenPage[1]!;
+  try {
+    token = decodeURIComponent(token);
+  } catch {
+    return null;
+  }
+  const prefix = token.slice(0, Math.max(0, token.indexOf(".")));
+  return /^biz_[a-f0-9]{10}$/.test(prefix) ? prefix : null;
+}
+
+/** The client portal of the page's business: `/portal`, or `/portal?business=<id>` (#751). */
+export function clientPortalHref(): string {
+  if (typeof window === "undefined") return "/portal";
+  const business = shownBusiness();
+  return business ? `/portal?business=${encodeURIComponent(business)}` : "/portal";
+}
+
+/** `url` with `?business=` for a page of a business other than #1 (see pageBusiness). */
+export function withPageBusiness(url: string): string {
+  const business = pageBusiness();
+  if (!business) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}business=${encodeURIComponent(business)}`;
+}
+
 /** GET a public endpoint. Throws PublicFetchError with the HTTP status on failure. */
 export async function publicGet<T>(url: string): Promise<T> {
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
+  const res = await fetch(withPageBusiness(url), { headers: { Accept: "application/json" } });
   const body = (await res.json().catch(() => ({}))) as Raw & { error?: string };
   if (!res.ok)
     throw new PublicFetchError(res.status, body.error || `Request failed (${res.status})`, body);
@@ -68,7 +122,7 @@ export async function publicPost<T = Raw>(
   url: string,
   body: unknown,
 ): Promise<{ ok: boolean; status: number; data: T & { error?: string } }> {
-  const res = await fetch(url, {
+  const res = await fetch(withPageBusiness(url), {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(body ?? {}),
@@ -84,7 +138,11 @@ export function businessToCompany(b: unknown): PaperCompanyInfo {
   const locale = str(r.locale);
   const currency = str(r.currency);
   if (locale || currency)
-    setFormatDefaults({ locale: locale || undefined, currency: currency || undefined });
+    setFormatDefaults({
+      locale: locale || undefined,
+      currency: currency || undefined,
+      dateFormat: str(r.dateFormat),
+    });
   const city = str(r.city);
   const province = str(r.province);
   const postal = str(r.postalCode ?? r.postal_code ?? r.code);
@@ -253,6 +311,7 @@ const CLIENT_ERROR_KEYS: Record<string, DocumentStringKey> = {
   mixed_currency: "portalOneCurrency",
   payment_unavailable: "payError",
   rate_limited: "tooManyAttempts",
+  no_saved_method: "payError",
 };
 
 /**
@@ -262,6 +321,14 @@ const CLIENT_ERROR_KEYS: Record<string, DocumentStringKey> = {
 export function clientPayError(t: Translate, res: { status: number; data: object }): string {
   if (res.status === 429) return t("tooManyAttempts");
   const code = (res.data as { code?: unknown }).code;
+  // The Stripe account can't charge the invoice's currency (#461).
+  const currency = (res.data as { currency?: unknown }).currency;
+  if (code === "currency_unsupported" && typeof currency === "string")
+    return t("cardCurrencyUnavailable", { currency });
+  // A tip above the most a client can add says what that is (#701).
+  const max = (res.data as { max?: unknown }).max;
+  if (code === "tip_too_large" && typeof max === "string")
+    return t("enterTipUpTo", { max: Number(max).toLocaleString() });
   const key = typeof code === "string" ? CLIENT_ERROR_KEYS[code] : undefined;
   return t(key ?? "payError");
 }

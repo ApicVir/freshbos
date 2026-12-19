@@ -4,6 +4,7 @@ import {
   DOCUMENT_LANGUAGES,
   DOCUMENT_LANGUAGE_NAMES,
   DOCUMENT_STRINGS,
+  defaultClientEmail,
   defaultDocumentEmail,
   documentEmailAmount,
   documentTranslator,
@@ -129,6 +130,8 @@ describe("resolveDocumentLocale", () => {
     expect(resolveDocumentLocale({ clientLanguage: "en", businessLocale: "en-GB" })).toEqual({
       language: "en",
       locale: "en-GB",
+      // An English (UK) account says Quote for Estimate (#514).
+      quotes: true,
     });
   });
 
@@ -166,6 +169,19 @@ describe("defaultDocumentEmail", () => {
     expect(fr.message).toBe(
       "Bonjour Jane,\n\nVeuillez trouver votre facture 0042.\nMontant dû : 100,00 €\n\nMerci de votre confiance !\n\nCordialement,\nAcme Inc.",
     );
+  });
+
+  it("says the deposit due under the amount due on an invoice", () => {
+    const en = defaultDocumentEmail({
+      language: "en",
+      kind: "invoice",
+      number: "0042",
+      amount: "$1,000.00 USD",
+      deposit: "$300.00 USD",
+    });
+    expect(en.message).toContain("Amount Due: $1,000.00 USD\nDeposit Due: $300.00 USD\n");
+    const est = defaultDocumentEmail({ kind: "estimate", amount: "$1.00", deposit: "$1.00" });
+    expect(est.message).not.toContain("Deposit");
   });
 
   it("writes the built-in email in Greek and Russian", () => {
@@ -245,5 +261,32 @@ describe("proposalSectionTitle", () => {
     expect(
       proposalSectionTitle({ title: "Overview", type: "overview" }, documentTranslator("en")),
     ).toBe("Overview");
+  });
+});
+
+describe("Receipt for one payment of several invoices (#766)", () => {
+  it("is plural to the end, in every language", () => {
+    for (const language of DOCUMENT_LANGUAGES) {
+      const many = defaultClientEmail({
+        language,
+        kind: "payment_receipt",
+        paidInFull: true,
+        manyInvoices: true,
+      });
+      const one = defaultClientEmail({ language, kind: "payment_receipt", paidInFull: true });
+      const t = DOCUMENT_STRINGS[language];
+      expect(many.body).toContain(t.receiptPaidInFullMany);
+      expect(many.body).toContain(t.receiptViewMany.replace("{link}", "{{link}}"));
+      expect(one.body).toContain(t.receiptPaidInFull);
+    }
+    const en = defaultClientEmail({
+      language: "en",
+      kind: "payment_receipt",
+      paidInFull: true,
+      manyInvoices: true,
+    });
+    expect(en.body).toContain("These invoices are now paid in full.");
+    expect(en.body).toContain("View your invoices: {{link}}");
+    expect(en.body).not.toContain("The invoice is now paid in full.");
   });
 });

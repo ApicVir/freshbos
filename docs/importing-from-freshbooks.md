@@ -30,14 +30,33 @@ To see which FreshBooks features Freshbos has, and which are still missing, see
 - Projects, tasks and time entries
 - Bills, bill payments and vendors
 - Other income
-- The chart of accounts and journal entry details
+- Manual journal entries. Each line goes to the Freshbos account with the same
+  account number, else the same name, and a sub-account to the sub-account of
+  that name. A FreshBooks account Freshbos doesn't have is added to your chart
+  of accounts. FreshBooks' chart of accounts is also kept for reference.
+- Team members, without access: they get no password and no invite email, and
+  keep their FreshBooks role (admin, manager, employee, accountant or
+  contractor). Send each one an invite from Team Members when they should sign
+  in. People who are no longer active in FreshBooks come in archived. You (the
+  owner running the import) and anyone already on your team aren't added again.
+  This needs the `user:teams:read` scope. A FreshBooks app without it skips team
+  members and says so.
 - FreshBooks reports (invoice details, manual journal entries, payments collected, profit and loss,
   tax summary, trial balance), kept for reference
 - Your business details and logo, used only to fill settings that are still
   empty in Freshbos
 
+Not imported: **retainers**. FreshBooks' API has no endpoint that lists them.
+Clients only say that they have one (`has_retainer`, `retainer_id`). Set them
+up again in Freshbos under Clients → client → Set Up Retainer.
+
 Every record keeps its raw FreshBooks JSON in the `source_records` table.
 Passwords, payment gateway credentials and email settings are never imported.
+
+**Saved cards** can't come through the FreshBooks API. If you used FreshBooks
+Payments, Stripe can copy your clients' saved cards into your own Stripe account,
+and Freshbos links them to your clients. Your clients don't have to enter them
+again. See [Moving saved cards from FreshBooks Payments](moving-saved-cards-from-freshbooks.md).
 
 ## Before you start
 
@@ -148,11 +167,42 @@ every record is matched on its FreshBooks ID.
   replace previously imported records with what is in FreshBooks now.
 
 In both modes, records you created in Freshbos are never changed or deleted.
+
+A re-run also picks up what was **deleted in FreshBooks** since an earlier
+import. FreshBooks' lists leave deleted records out, so for invoices, payments,
+expenses, credits, other income, bills and bill payments the import also asks
+for the deleted ones (`search[vis_state]=1`). Each one that an earlier import
+brought in is marked deleted in Freshbos too, so it leaves the books and the
+lists, and the import summary lists it under **Deleted in FreshBooks**. Balances
+that depended on it (an invoice whose payment was deleted, the client's totals)
+are worked out again. A deleted record is kept, and listed in the summary, when:
+
+- it is dated on or before the lock date, so the closed period stays as it is;
+- something you made in Freshbos uses it: a payment you recorded on the invoice,
+  a credit you applied, a bill payment you recorded, or a bank transaction you
+  matched to it. Delete it in Freshbos yourself if it should go.
+
+This happens in both modes. The check is skipped for a kind of record when the
+run already rewrote every record imported earlier, so a first import makes no
+extra calls.
 If a FreshBooks record happens to have the same ID as a record you created in
 Freshbos, that FreshBooks record is not imported and the import lists it in
 its messages.
 
 Receipts that were already downloaded are not downloaded again.
+
+The import respects the lock date (Settings → Accounting → Lock Date): it never
+adds or changes what a transaction dated on or before it posts. A FreshBooks
+record that would (a new payment back-dated into a closed period, an invoice
+whose amount changed) is not imported and is listed in the summary. That
+includes corrections made in Freshbos: with "Overwrite records imported earlier"
+ticked, a locked record you changed here keeps your version rather than going
+back to FreshBooks' copy, and a record deleted in FreshBooks stays when deleting
+it would change the closed period. A locked record whose posting is unchanged can
+still be refreshed (its status, notes or balance after a later payment).
+
+The starter expense categories a new Freshbos business gets are merged into
+FreshBooks' categories of the same name, so they don't appear twice.
 
 ## Disconnecting
 
@@ -164,10 +214,15 @@ access.
 
 ## Trying the import without a FreshBooks account (development)
 
-`scripts/mock-freshbooks.mjs` is a small fake FreshBooks API with fictional
-data: an OAuth consent page, the token endpoint, users/me with two businesses,
-paged clients and invoices (with one rate limit), a payment and an expense with
-a receipt. Point the in-app import at it with `FRESHBOOKS_API_BASE_URL`, which
+`scripts/mock-freshbooks.mjs` is a fake FreshBooks API with a fictional
+business, shaped like the real API: an OAuth consent page, the token endpoint,
+and paged clients, invoices (two taxes, compound tax, discounts, deposits,
+partial payments, credits), estimates, recurring templates, Stripe and PayPal
+payments, expenses with receipts, bills, bill payments, vendors, other income,
+projects, services and time, manual journal entries, the chart of accounts and
+team members, in two currencies (with one rate limit). It is the same data the importer's end-to-end
+test imports (`src/server/freshbooks/fake-freshbooks.ts`). `--per-page=N`
+changes the page size, `--deleted` also lists deleted records. Point the in-app import at it with `FRESHBOOKS_API_BASE_URL`, which
 is honoured only when `ENVIRONMENT=development` (production always talks to
 FreshBooks):
 
@@ -179,7 +234,7 @@ pnpm run dev
 
 In Settings → Import from FreshBooks, use Client ID `mock-client-id` and
 Client Secret `mock-client-secret`, click **Connect FreshBooks**, then
-**Authorize** on the mock's page. Pick a business and start the import.
+**Authorize** on the mock's page, then start the import.
 
 ## Command-line import (advanced/offline)
 
@@ -215,6 +270,10 @@ passes the keys set in `.dev.vars` to it.
 
    The export refreshes an expired token and retries rate-limited requests by
    itself.
+
+   `freshbooks:import` keeps to the lock date the same way the in-app import
+   does: a record that would change the books on or before it is left out and
+   listed in the output, including with `--mode=refresh`.
 
 5. Load the result into your Worker. Set the same `ADMIN_SEED_TOKEN` on the
    Worker (`pnpm exec cf workers secrets update ADMIN_SEED_TOKEN --type secret_text`)

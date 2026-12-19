@@ -24,8 +24,9 @@ import {
 } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { seesAllProjects } from "../../shared/roles";
-import { getBusinessProfile } from "../settings-store";
-import { formatMinor, parseMinor } from "../../shared/money";
+import { getBusinessProfile, readSettings } from "../settings-store";
+import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
+import { quoteWording, usesQuotes } from "../../shared/document-i18n";
 import { asClientError, isRecord, stringOrNull } from "./domain-shared";
 import {
   assertVisible,
@@ -35,6 +36,7 @@ import {
   scopeWriteBody,
 } from "./record-scope";
 import {
+  flatProjectBalance,
   flatProjectsWithoutTime,
   inTimeInvoiceRange,
   timeInvoiceRange,
@@ -117,12 +119,17 @@ type EstimateWithLines = typeof estimates.$inferSelect & {
   discountTotal?: string | null;
 };
 
-/** The estimate's amount before taxes (lines less discount): what a flat-rate project is billed. */
+/**
+ * The estimate's amount before taxes (lines less discount): what a flat-rate project is billed.
+ * `discountTotal` is stored as a negative amount (-100.00), so take its absolute value off.
+ */
 function estimateSubtotal(est: EstimateWithLines): string {
   const lines = Array.isArray(est.lines) ? est.lines : [];
   const minor =
-    lines.reduce((sum, l) => sum + parseMinor(l.amount ?? 0), 0) - parseMinor(est.discountTotal);
-  return formatMinor(Math.max(0, minor));
+    lines.reduce((sum, l) => sum + currencyMinor(l.amount ?? 0, est.currencyCode), 0) -
+    Math.abs(currencyMinor(est.discountTotal, est.currencyCode));
+  // In the estimate's currency's minor units: a KWD estimate keeps its fils (#460).
+  return formatCurrencyMinor(Math.max(0, minor), est.currencyCode);
 }
 
 /** The business's services named on the estimate's lines (case and spacing ignored). */
@@ -154,7 +161,7 @@ function estimateServices(ctx: OpContext, est: EstimateWithLines) {
 
 /** Adds services to a project (the rows the project's Services tab and time tracking read). */
 function addProjectServices(
-  ctx: OpContext,
+  ctx: Pick<OpContext, "db">,
   projectSourceId: string,
   found: Array<typeof services.$inferSelect>,
 ): void {
@@ -210,6 +217,85 @@ function addProjectServices(
 }
 
 /**
+ * The services a project uses (FreshBooks: Projects → project → Services, add or remove services;
+ * Settings → Time Tracking → default services that new projects start with). `serviceIds` in a
+ * project create or update body replaces the project's services. Each must be a service that exists
+ * and isn't deleted. Returns null when the body doesn't send `serviceIds`, else the checked ids.
+ */
+export function takeProjectServiceIds(
+  ctx: Pick<OpContext, "db">,
+  body: Record<string, unknown>,
+): Array<typeof services.$inferSelect> | null {
+  const sent = body.serviceIds ?? body.service_ids;
+  delete body.serviceIds;
+  delete body.service_ids;
+  if (sent === undefined) return null;
+  if (sent !== null && !Array.isArray(sent))
+    throw new OpError(400, "serviceIds must be a list of service ids");
+  const ids = [...new Set((sent ?? []).map((v) => String(v ?? "").trim()).filter(Boolean))];
+  if (ids.length > 500) throw new OpError(400, "A project can have up to 500 services");
+  return ids.map((id) => {
+    const svc = liveService(ctx, id);
+    if (!svc) throw new OpError(400, `Service ${id} doesn't exist or was deleted`);
+    return svc;
+  });
+}
+
+function liveService(ctx: Pick<OpContext, "db">, id: string) {
+  const svc = ctx.db.select().from(services).where(eq(services.sourceId, id)).get();
+  return svc && Number(svc.visibilityState ?? 0) !== 1 ? svc : null;
+}
+
+/** Settings → Time Tracking → Default services for new projects (existing, not deleted). */
+export function defaultProjectServices(
+  ctx: Pick<OpContext, "db">,
+): Array<typeof services.$inferSelect> {
+  const tt = (readSettings(ctx.db) as Record<string, unknown>)["time-tracking"];
+  const ids =
+    isRecord(tt) && Array.isArray(tt.defaultProjectServiceIds) ? tt.defaultProjectServiceIds : [];
+  return [...new Set(ids.map(String))]
+    .map((id) => liveService(ctx, id))
+    .filter((s): s is typeof services.$inferSelect => Boolean(s));
+}
+
+/**
+ * Makes `found` the project's services: rows for services no longer picked are removed, new ones
+ * added, and the project's services list (rawJson.services, services_json) follows.
+ */
+export function setProjectServices(
+  ctx: Pick<OpContext, "db">,
+  projectSourceId: string,
+  found: Array<typeof services.$inferSelect>,
+): void {
+  const project = ctx.db
+    .select()
+    .from(projects)
+    .where(eq(projects.sourceId, projectSourceId))
+    .get();
+  if (!project) return;
+  const keep = new Set(found.map((s) => s.sourceId));
+  const rows = ctx.db
+    .select()
+    .from(projectServices)
+    .where(eq(projectServices.projectSourceId, projectSourceId))
+    .all();
+  for (const row of rows) {
+    if (!keep.has(row.serviceSourceId))
+      ctx.db.delete(projectServices).where(eq(projectServices.id, row.id)).run();
+  }
+  const raw = isRecord(project.rawJson) ? project.rawJson : {};
+  const list = (
+    Array.isArray(raw.services) ? (raw.services as Array<Record<string, unknown>>) : []
+  ).filter((s) => keep.has(String(s.id)));
+  ctx.db
+    .update(projects)
+    .set({ servicesJson: list, rawJson: { ...raw, services: list } })
+    .where(eq(projects.sourceId, projectSourceId))
+    .run();
+  addProjectServices(ctx, projectSourceId, found);
+}
+
+/**
  * Estimates → More Actions → Convert to Project (FreshBooks: choose hourly or flat rate, then
  * Create Project; the estimate's services are assigned to the project), or Assign to Project when
  * `projectSourceId` names an existing project of the estimate's client. The estimate is linked to
@@ -221,10 +307,12 @@ export async function convertEstimateToProject(
   body: Record<string, unknown>,
 ) {
   const est = getResource(ctx.db, "estimates", estimateSourceId) as EstimateWithLines | undefined;
-  if (!est || (est.visibilityState ?? 0) === 1) throw new OpError(404, "Estimate not found");
+  // An English (UK) account says Quote for Estimate (#514, #583).
+  const w = usesQuotes(getBusinessProfile(ctx.db).locale) ? quoteWording : (text: string) => text;
+  if (!est || (est.visibilityState ?? 0) === 1) throw new OpError(404, w("Estimate not found"));
   const clientSourceId = est.clientSourceId;
   if (!clientSourceId)
-    throw new OpError(400, "Add a client to the estimate before converting it to a project");
+    throw new OpError(400, w("Add a client to the estimate before converting it to a project"));
   const number = est.estimateNumber || est.sourceId;
   const targetId = stringOrNull(body.projectSourceId);
 
@@ -237,7 +325,7 @@ export async function convertEstimateToProject(
     if (linked && !projectIsDeleted(linked))
       throw new OpError(
         409,
-        `Estimate ${number} is already part of project ${linked.title ?? ""}`.trim(),
+        `${w("Estimate")} ${number} is already part of project ${linked.title ?? ""}`.trim(),
         {
           code: "already_converted",
           projectSourceId: linked.sourceId,
@@ -258,7 +346,7 @@ export async function convertEstimateToProject(
         assertVisible(ctx, "projects", existing);
         scopeWriteBody(ctx, "projects", {}, existing);
         if (existing.clientSourceId !== clientSourceId)
-          throw new OpError(400, "Choose a project for the estimate's client");
+          throw new OpError(400, w("Choose a project for the estimate's client"));
         id = targetId;
       } else {
         const flat = ["flat_rate", "fixed_price", "flat"].includes(
@@ -269,7 +357,8 @@ export async function convertEstimateToProject(
           ?.trim()
           .slice(0, 200);
         const createBody: Record<string, unknown> = {
-          title: stringOrNull(body.title)?.slice(0, 200) || firstLine || `Estimate ${number}`,
+          title:
+            stringOrNull(body.title)?.slice(0, 200) || firstLine || `${w("Estimate")} ${number}`,
           description: est.description ?? "",
           clientSourceId,
           projectType: flat ? "fixed_price" : "hourly_rate",
@@ -367,10 +456,18 @@ export function projectInvoiceBody(
       `SELECT e.*, c.category AS category_name
        FROM expenses e
        LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
-       WHERE e.project_source_id = ?
+       WHERE e.project_source_id = ?${
+         // Not an expense left with another client (a project moved between currencies, #660):
+         // that client bills it, and this invoice couldn't.
+         project?.clientSourceId
+           ? " AND (e.client_source_id IS NULL OR e.client_source_id = ?)"
+           : ""
+       }
        ORDER BY e.date, e.id`,
     )
-    .all(projectSourceId) as ProjectExpenseRow[];
+    .all(
+      ...(project?.clientSourceId ? [projectSourceId, project.clientSourceId] : [projectSourceId]),
+    ) as ProjectExpenseRow[];
   const { lines, otherCurrency } = billableExpenseLines(rows, projectSourceId, currency);
   out.extraLines = lines;
   return { body: out, expensesAdded: lines.length, expensesOtherCurrency: otherCurrency };
@@ -613,8 +710,8 @@ export function unbilledByClient(
   // Flat-rate projects with a price and no unbilled time still bill their price once (#242).
   for (const proj of flatProjectsWithoutTime(ctx.db)) {
     if (!proj.clientSourceId || !allow(proj.clientSourceId)) continue;
-    const amount = Number(proj.fixedPriceAmount ?? proj.flatRate) || 0;
     const c = clientEntry(proj.clientSourceId);
+    const amount = flatProjectBalance(proj, c.currencyCode);
     const p = projectEntry(c, proj.sourceId);
     p.amount = addMoney(p.amount, amount);
     c.amount = addMoney(c.amount, amount);
@@ -640,7 +737,7 @@ export function unbilledByClient(
       c.expensesOtherCurrency += 1;
       continue;
     }
-    const amount = expenseBilledAmount(e);
+    const amount = expenseBilledAmount(e, c.currencyCode);
     const p = projectEntry(c, e.project_source_id ? String(e.project_source_id) : null);
     p.expenseCount += 1;
     p.expenseAmount = addMoney(p.expenseAmount, amount);

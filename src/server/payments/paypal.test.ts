@@ -6,7 +6,7 @@ import { clearPayPalTokens } from "../paypal";
 import { paypalReconcilePendingAt, runPayPalReconcileStep } from "../ops/paypal";
 import { getPayPalConfig } from "../ops/public-shared";
 import { createTypedResource } from "../repositories/resources";
-import { getOrCreatePublicToken, resetRateLimit } from "../services/auth-store";
+import { getOrCreatePublicToken } from "../services/auth-store";
 import {
   completeReconciliation,
   matchBankTransaction,
@@ -162,8 +162,6 @@ function fakePayPal(
 }
 
 async function setup(opts: { stripe?: boolean } = {}) {
-  resetRateLimit("setup-ip:unknown");
-  resetRateLimit("public:checkout:unknown");
   const t = createTestApp(
     opts.stripe ? { stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" } : {},
   );
@@ -230,6 +228,64 @@ async function setup(opts: { stripe?: boolean } = {}) {
 }
 
 describe("PayPal", () => {
+  it("isn't offered for a currency PayPal doesn't take (KWD, UGX), and says so instead of a 502", async () => {
+    const s = await setup({ stripe: true });
+    const paypal = fakePayPal();
+    const inv = (currencyCode: string, unitCost: string) =>
+      String(
+        (
+          createTypedResource(s.t.db, "invoices", {
+            clientSourceId: s.client.sourceId,
+            currencyCode,
+            status: "sent",
+            createDate: "2027-01-01",
+            dueDate: "2027-01-31",
+            lines: [{ name: "Consulting", qty: 1, unitCost }],
+          }) as Record<string, unknown>
+        ).sourceId,
+      );
+    // UGX: Stripe can take it, PayPal can't, so only the card is offered.
+    const ugx = s.portal(inv("UGX", "3618869"));
+    expect((await ugx.get()).json.data.onlinePayment).toMatchObject({
+      available: true,
+      providers: ["stripe"],
+      cardUnavailable: null,
+    });
+    const refused = await ugx.pay();
+    expect(refused.status).toBe(409);
+    expect(refused.json).toMatchObject({ code: "currency_unsupported", currency: "UGX" });
+    expect(paypal.posts("/v2/checkout/orders")).toHaveLength(0);
+  });
+
+  it("offers nothing for a KWD invoice when PayPal is the only provider, and tells the client why", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    const id = String(
+      (
+        createTypedResource(s.t.db, "invoices", {
+          clientSourceId: s.client.sourceId,
+          currencyCode: "KWD",
+          status: "sent",
+          createDate: "2027-01-01",
+          dueDate: "2027-01-31",
+          lines: [{ name: "Consulting", qty: 1, unitCost: "38.982" }],
+        }) as Record<string, unknown>
+      ).sourceId,
+    );
+    const p = s.portal(id);
+    const view = (await p.get()).json.data;
+    expect(view.onlinePayment).toMatchObject({
+      available: false,
+      providers: [],
+      cardUnavailable: { code: "currency_unsupported", currency: "KWD" },
+    });
+    expect(view.checkoutEnabled).toBe(false);
+    const refused = await p.pay();
+    expect(refused.status).toBe(409);
+    expect(refused.json.code).toBe("currency_unsupported");
+    expect(paypal.posts("/v2/checkout/orders")).toHaveLength(0);
+  });
+
   it("keeps the PayPal secret write-only and encrypted like the Stripe key", async () => {
     const s = await setup();
     fakePayPal();
@@ -310,6 +366,17 @@ describe("PayPal", () => {
     expect(paypal.posts(/\/capture$/)).toHaveLength(2);
   });
 
+  it("adds PayPal's fee as an expense when the business records them", async () => {
+    const s = await setup();
+    fakePayPal();
+    writeSettingsSection(s.t.db, "payment-options", { feeExpensesFrom: "2000-01-01" });
+    const p = s.portal(s.sentInvoice(100));
+    await p.pay();
+    for (let i = 0; i < 2; i++) expect((await p.capture("ORDER1")).status).toBe(200);
+    const recorded = s.t.db.select().from(schema.expenses).all();
+    expect(recorded.map((e) => [e.vendor, e.amount])).toEqual([["PayPal", "3.20"]]);
+  });
+
   it("records a tip as Other Income and the rest against the invoice", async () => {
     const s = await setup();
     fakePayPal();
@@ -338,6 +405,61 @@ describe("PayPal", () => {
       String(r.cells[0]).startsWith("audit."),
     );
     expect(report.map((r) => r.cells[2])).toEqual(["PayPal", "PayPal", "PayPal"]);
+  });
+
+  it("gives the tip back on a full refund, after the payment (#548)", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    writeSettingsSection(s.t.db, "payment-options", { allowTips: true });
+    const inv = s.sentInvoice(100);
+    const p = s.portal(inv);
+    expect((await p.pay({ tipAmount: "10.00" })).status).toBe(200);
+    expect((await p.capture("ORDER1")).status).toBe(200);
+    const tips = () =>
+      s.t.db
+        .select()
+        .from(schema.otherIncomes)
+        .all()
+        .map((i) => [i.categoryName, i.amount]);
+    expect(tips()).toEqual([["Tips", "10.00"]]);
+    const path = `/api/payments/${s.payments(inv)[0].sourceId}/refund`;
+    expect((await s.t.request("GET", path)).json.data).toMatchObject({ refundable: "110.00" });
+
+    // A partial refund comes off the payment; the tip stays.
+    expect((await s.t.request("POST", path, { amount: "40.00" })).status).toBe(200);
+    expect(s.payments(inv)[0].amount).toBe("60.00");
+    expect(tips()).toEqual([["Tips", "10.00"]]);
+
+    // The rest (70.00): the payment drops to 0 and the 10.00 tip goes back to the client.
+    const full = await s.t.request("POST", path, {});
+    expect(full.status, JSON.stringify(full.json)).toBe(200);
+    expect(JSON.parse(paypal.posts(/\/refund$/)[1].body).amount).toEqual({
+      currency_code: "USD",
+      value: "70.00",
+    });
+    expect(s.payments(inv)[0].amount).toBe("0.00");
+    expect(s.invoice(inv)).toMatchObject({ outstanding: "100.00" });
+    expect(tips()).toEqual([["Tips", "0.00"]]);
+    const tip = s.t.db.select().from(schema.otherIncomes).get()!;
+    expect((tip.rawJson as Record<string, any>).tip).toMatchObject({
+      gateway: "PayPal",
+      transaction_id: "CAPORDER1",
+      original_amount: "10.00",
+      refunded_amount: "10.00",
+    });
+
+    // PayPal's webhook for the same refund, delivered twice, changes nothing.
+    const refund = paypal.orders.get("ORDER1")!.refunds[1];
+    for (const id of ["WH-EVT-TIP-REFUND", "WH-EVT-TIP-REFUND-2"]) {
+      const hook = await s.webhook({
+        id,
+        event_type: "PAYMENT.CAPTURE.REFUNDED",
+        resource: refund,
+      });
+      expect(hook.status).toBe(200);
+    }
+    expect(s.payments(inv)[0].amount).toBe("0.00");
+    expect(tips()).toEqual([["Tips", "0.00"]]);
   });
 
   it("never captures an order that was replaced, or one for an invoice that's been paid", async () => {
@@ -774,5 +896,265 @@ describe("PayPal", () => {
     const p = s.portal(inv);
     expect((await p.get()).json.data.onlinePayment).toMatchObject({ available: false });
     expect((await p.pay()).status).toBe(501);
+  });
+});
+
+// PayPal takes HUF and TWD in whole units while Freshbos keeps cents (#535): the same rules as
+// Stripe's charge steps (#523). A full balance is charged rounded up, the excess booked as Card
+// Rounding income; a tip takes the rounding; a partial amount between whole units is refused.
+describe("PayPal whole-unit currencies (HUF, TWD)", () => {
+  const foreignInvoice = (
+    s: Awaited<ReturnType<typeof setup>>,
+    currencyCode: string,
+    unitCost: string,
+    rawJson?: Record<string, unknown>,
+  ) => {
+    const id = String(
+      (
+        createTypedResource(s.t.db, "invoices", {
+          clientSourceId: s.client.sourceId,
+          currencyCode,
+          status: "sent",
+          createDate: "2027-01-01",
+          dueDate: "2027-01-31",
+          lines: [{ name: "Consulting", qty: 1, unitCost }],
+        }) as Record<string, unknown>
+      ).sourceId,
+    );
+    if (rawJson) {
+      const raw = (s.invoice(id).rawJson ?? {}) as Record<string, unknown>;
+      s.t.db
+        .update(schema.invoices)
+        .set({ rawJson: { ...raw, ...rawJson } })
+        .where(eq(schema.invoices.sourceId, id))
+        .run();
+    }
+    return id;
+  };
+  const orderValue = (paypal: ReturnType<typeof fakePayPal>, n: number) =>
+    JSON.parse(paypal.posts("/v2/checkout/orders")[n].body).purchase_units[0].amount;
+  const incomes = (s: Awaited<ReturnType<typeof setup>>) =>
+    s.t.db.select().from(schema.otherIncomes).all();
+  const credits = (s: Awaited<ReturnType<typeof setup>>) =>
+    s.t.db.select().from(schema.creditNotes).all();
+
+  it("charges a HUF 100.50 balance as 101 and books the 0.50 as Card Rounding, not a credit", async () => {
+    const s = await setup({ stripe: true });
+    const paypal = fakePayPal();
+    const inv = foreignInvoice(s, "HUF", "100.50");
+    const p = s.portal(inv);
+    const page = (await p.get()).json.data;
+    expect(page.paymentOptions.paypalChargeNote).toBe(
+      "PayPal payments in HUF are charged in steps of 1: paying 100.50 HUF with PayPal charges 101.00 HUF.",
+    );
+    // Stripe charges HUF in cents: no note for the card.
+    expect(page.paymentOptions.cardChargeNote).toBeNull();
+
+    expect((await p.pay()).status).toBe(200);
+    expect(orderValue(paypal, 0)).toEqual({ currency_code: "HUF", value: "101" });
+    const captured = await p.capture("ORDER1");
+    expect(captured.status, JSON.stringify(captured.json)).toBe(200);
+    expect(s.payments(inv).map((x) => x.amount)).toEqual(["100.50"]);
+    expect(s.invoice(inv)).toMatchObject({ outstanding: "0.00" });
+    expect(incomes(s)).toEqual([
+      expect.objectContaining({
+        categoryName: "Card Rounding",
+        amount: "0.50",
+        currencyCode: "HUF",
+        paymentType: "PayPal",
+      }),
+    ]);
+    expect(credits(s)).toHaveLength(0);
+    // The webhook for the same capture changes nothing.
+    const again = await s.webhook({
+      id: "WH-EVT-HUF",
+      event_type: "PAYMENT.CAPTURE.COMPLETED",
+      resource: {
+        id: "CAPORDER1",
+        status: "COMPLETED",
+        custom_id: inv,
+        amount: { currency_code: "HUF", value: "101" },
+        supplementary_data: { related_ids: { order_id: "ORDER1" } },
+      },
+    });
+    expect(again.status).toBe(200);
+    expect(s.payments(inv)).toHaveLength(1);
+    expect(incomes(s)).toHaveLength(1);
+  });
+
+  it("refunds HUF in whole units only, and a full refund gives back the Card Rounding (#546)", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    const inv = foreignInvoice(s, "HUF", "100.50");
+    const p = s.portal(inv);
+    expect((await p.pay()).status).toBe(200);
+    expect((await p.capture("ORDER1")).status).toBe(200);
+    const path = `/api/payments/${s.payments(inv)[0].sourceId}/refund`;
+    expect((await s.t.request("GET", path)).json.data).toMatchObject({ refundable: "101.00" });
+
+    // PayPal can't refund HUF 10.50: refused here, not sent for PayPal to reject.
+    const refused = await s.t.request("POST", path, { amount: "10.50" });
+    expect(refused.status).toBe(400);
+    expect(refused.json).toMatchObject({
+      code: "invalid_amount",
+      error:
+        "PayPal refunds HUF in steps of 1: enter an amount in those steps, or refund the full payment.",
+    });
+    expect(paypal.posts(/\/refund$/)).toHaveLength(0);
+
+    // Whole units: refunded off the invoice part, the rounding untouched.
+    const partial = await s.t.request("POST", path, { amount: "10" });
+    expect(partial.status, JSON.stringify(partial.json)).toBe(200);
+    expect(JSON.parse(paypal.posts(/\/refund$/)[0].body).amount).toEqual({
+      currency_code: "HUF",
+      value: "10",
+    });
+    expect(s.payments(inv)[0].amount).toBe("90.50");
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Card Rounding", "0.50"]]);
+
+    // The rest is the 91 PayPal still holds: the 0.50 above the invoice goes back to the client too.
+    const full = await s.t.request("POST", path, {});
+    expect(full.status, JSON.stringify(full.json)).toBe(200);
+    expect(JSON.parse(paypal.posts(/\/refund$/)[1].body).amount).toEqual({
+      currency_code: "HUF",
+      value: "91",
+    });
+    expect(s.payments(inv)[0].amount).toBe("0.00");
+    expect(s.invoice(inv)).toMatchObject({ outstanding: "100.50" });
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Card Rounding", "0.00"]]);
+
+    // PayPal's webhook for the same refund changes nothing.
+    const refund = paypal.orders.get("ORDER1")!.refunds[1];
+    const hook = await s.webhook({
+      id: "WH-EVT-HUF-REFUND",
+      event_type: "PAYMENT.CAPTURE.REFUNDED",
+      resource: refund,
+    });
+    expect(hook.status).toBe(200);
+    expect(s.payments(inv)[0].amount).toBe("0.00");
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Card Rounding", "0.00"]]);
+  });
+
+  it("records a capture that arrives only by webhook the same way", async () => {
+    const s = await setup();
+    fakePayPal();
+    const inv = foreignInvoice(s, "TWD", "250.40");
+    const p = s.portal(inv);
+    expect((await p.pay()).status).toBe(200);
+    const res = await s.webhook({
+      id: "WH-EVT-TWD",
+      event_type: "PAYMENT.CAPTURE.COMPLETED",
+      resource: {
+        id: "CAPTWD1",
+        status: "COMPLETED",
+        custom_id: inv,
+        amount: { currency_code: "TWD", value: "251" },
+        supplementary_data: { related_ids: { order_id: "ORDER1" } },
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(s.payments(inv).map((x) => x.amount)).toEqual(["250.40"]);
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Card Rounding", "0.60"]]);
+    expect(credits(s)).toHaveLength(0);
+  });
+
+  it("lets a tip take the rounding, so the invoice is paid exactly", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    writeSettingsSection(s.t.db, "payment-options", { allowTips: true });
+    const inv = foreignInvoice(s, "HUF", "100.50");
+    const p = s.portal(inv);
+    expect((await p.pay({ tipAmount: "5.25" })).status).toBe(200);
+    // 100.50 + 5.25 = 105.75, charged 106: the tip is 5.50.
+    expect(orderValue(paypal, 0)).toEqual({ currency_code: "HUF", value: "106" });
+    expect((await p.capture("ORDER1")).status).toBe(200);
+    expect(s.payments(inv).map((x) => x.amount)).toEqual(["100.50"]);
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Tips", "5.50"]]);
+    expect(credits(s)).toHaveLength(0);
+  });
+
+  it("refuses a partial amount between whole units, and offers the deposit rounded up", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    writeSettingsSection(s.t.db, "payment-options", { allowPartial: true });
+    const inv = foreignInvoice(s, "HUF", "100.50", { depositPercent: 50 });
+    const p = s.portal(inv);
+    // 50% of 100.50 is 50.25: offered as 51, which PayPal can charge.
+    expect((await p.get()).json.data.paymentOptions.deposit.due).toBe("51.00");
+    const refused = await p.pay({ amount: "60.50" });
+    expect(refused.status).toBe(400);
+    expect(refused.json).toMatchObject({ code: "invalid_amount" });
+    expect(String(refused.json.error)).toContain(
+      "PayPal payments in HUF are charged in steps of 1",
+    );
+    expect(paypal.posts("/v2/checkout/orders")).toHaveLength(0);
+
+    expect((await p.pay({ amount: "51" })).status).toBe(200);
+    expect(orderValue(paypal, 0)).toEqual({ currency_code: "HUF", value: "51" });
+    expect((await p.capture("ORDER1")).status).toBe(200);
+    expect(s.payments(inv).map((x) => x.amount)).toEqual(["51.00"]);
+    expect(incomes(s)).toHaveLength(0);
+    // The 49.50 left is charged 50 and closes the invoice.
+    expect((await p.pay()).status).toBe(200);
+    expect(orderValue(paypal, 1)).toEqual({ currency_code: "HUF", value: "50" });
+    expect((await p.capture("ORDER2")).status).toBe(200);
+    expect(s.invoice(inv)).toMatchObject({ outstanding: "0.00" });
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Card Rounding", "0.50"]]);
+    expect(credits(s)).toHaveLength(0);
+  });
+
+  it("refuses a balance below one whole unit instead of charging 1 and leaving a credit", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    const inv = foreignInvoice(s, "HUF", "100.50");
+    await s.t.request("POST", "/api/resources/payments", {
+      invoiceSourceId: inv,
+      amount: 100,
+      date: "2027-01-05",
+      type: "Check",
+    });
+    const refused = await s.portal(inv).pay();
+    expect(refused.status).toBe(409);
+    expect(refused.json).toMatchObject({ code: "below_card_minimum" });
+    expect(paypal.posts("/v2/checkout/orders")).toHaveLength(0);
+  });
+
+  // A JPY balance with a fraction (from before #459) charged by an order made before such balances
+  // were refused: the 0.50 above it is booked as Card Rounding, not refused as a fraction of a yen,
+  // so the capture is recorded instead of the webhook failing (#523).
+  it("records a webhook capture of ¥8,766 on a ¥8,765.50 balance, the 0.50 as Card Rounding", async () => {
+    const s = await setup();
+    fakePayPal();
+    s.t.db
+      .insert(schema.invoices)
+      .values({
+        sourceId: "jpy1",
+        invoiceNumber: "JPY1",
+        clientSourceId: s.client.sourceId,
+        status: "sent",
+        currencyCode: "JPY",
+        createDate: "2027-01-01",
+        amount: "8765.50",
+        outstanding: "8765.50",
+        paidAmount: "0",
+        rawJson: {},
+      })
+      .run();
+    const res = await s.webhook({
+      id: "WH-EVT-JPY",
+      event_type: "PAYMENT.CAPTURE.COMPLETED",
+      resource: {
+        id: "CAPJPY1",
+        status: "COMPLETED",
+        custom_id: "jpy1",
+        amount: { currency_code: "JPY", value: "8766" },
+        supplementary_data: { related_ids: { order_id: "ORDERJPY" } },
+      },
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(s.payments("jpy1").map((x) => x.amount)).toEqual(["8765.50"]);
+    expect(s.invoice("jpy1")).toMatchObject({ outstanding: "0.00" });
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Card Rounding", "0.50"]]);
+    expect(credits(s)).toHaveLength(0);
   });
 });

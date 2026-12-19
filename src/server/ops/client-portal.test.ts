@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
-import { getOrCreatePublicToken, resetRateLimit } from "../services/auth-store";
+import { getOrCreatePublicToken } from "../services/auth-store";
 import { CLIENT_PORTAL_COOKIE_NAME } from "../services/client-portal-store";
 import { configureEmailBinding } from "../services/email-service";
 import { TEST_OWNER } from "../test-utils";
@@ -286,6 +286,7 @@ describe("client portal documents", () => {
         currencyCode: "USD",
         type: "Check",
         invoiceNumber: "A-002",
+        refunded: null,
       },
     ]);
     expect(data.credits.map((c: any) => [c.creditNumber, c.remaining])).toEqual([

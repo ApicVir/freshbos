@@ -26,17 +26,20 @@
  * queued here in the same way. Push follows each event's switch but not "all email notifications",
  * and needs no email setup.
  */
-import { and, asc, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, lte } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
 import {
   clients,
   creditNotes,
+  agreements,
+  agreementSigners,
   documentComments,
   estimates,
   invoices,
   notificationEmails,
   payments,
   projects,
+  recurringProfiles,
   retainers,
 } from "../../db/schema";
 import { creditRefunds } from "../../shared/credits";
@@ -50,6 +53,7 @@ import {
 } from "../../shared/email-templates";
 import type { EmailTemplateId } from "../../shared/email-templates";
 import { portalUrlFor } from "../services/document-assets";
+import { portalPath } from "../business-context";
 import { clientDocumentLocale } from "../document-locale";
 import { APP_NAME } from "../../shared/app-info";
 import { localDateTimeISO } from "../../shared/business";
@@ -64,8 +68,17 @@ import {
 } from "../services/email-service";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
 import { cardLabel, getSavedCard } from "../payments/saved-cards";
+import { chargeExtrasFor } from "../payments/refunds";
+import { fromThousandths, toThousandths } from "../../shared/money";
 import { isBankMethodType } from "../stripe";
 import { hasPushSubscriptions, queueOwnerPushes } from "./push";
+import { listDocumentAttachments } from "../repositories/files";
+import { readAllUserPreferences } from "./preferences";
+import { canSeeProject, clientAllowed, recordScopeFor } from "../services/record-scope";
+import type { RecordScope } from "../services/record-scope";
+import { ALL_MODULE_KEYS } from "../services/auth-service";
+import type { ModuleKey } from "../services/auth-service";
+import { moduleAllows } from "./event-modules";
 import type { OwnerPush } from "./push";
 
 /** Settings → Notifications. Stored in the `notifications` settings section. */
@@ -74,11 +87,27 @@ export type NotificationSettings = {
   invoicePaid: boolean;
   paymentFailed: boolean;
   estimateAccepted: boolean;
+  /** A client signs or declines an agreement, or it needs the countersignature (#407). */
+  agreementActivity: boolean;
   recurringInvoiceSent: boolean;
   invoiceDeliveryFailed: boolean;
   invoiceViewed: boolean;
+  /** A client comments on an invoice. */
   clientComment: boolean;
+  /** A client comments on an estimate (unset: follows `clientComment`, the one switch before #353). */
+  estimateComment: boolean;
+  /** A client posts in a project or shares a project file (unset: follows `clientComment`). */
+  projectComment: boolean;
   bankConnectionBroken: boolean;
+  /** A client hasn't viewed an invoice or estimate a week after it was sent (#570). */
+  notViewed: boolean;
+  /** An invoice becomes overdue with a balance left (#570). */
+  invoiceOverdue: boolean;
+  /**
+   * Team members (any role): you're added to a project, or someone posts in a project you're on
+   * (#571). Each member's own switch.
+   */
+  projectActivity: boolean;
   clientPaymentReceipt: boolean;
   /** Email the client when an automatic payment fails (and when it will be tried again). */
   clientPaymentFailed: boolean;
@@ -88,8 +117,57 @@ export type NotificationSettings = {
 /** Owner notifications: each is also behind the `enabled` master switch. */
 type OwnerSetting = Exclude<
   keyof NotificationSettings,
-  "enabled" | "clientPaymentReceipt" | "clientPaymentFailed" | "clientRefund"
+  "enabled" | "clientPaymentReceipt" | "clientPaymentFailed" | "clientRefund" | "projectActivity"
 >;
+
+/** The emails to clients: business-wide, not anyone's own switch. */
+const CLIENT_KEYS = new Set<keyof NotificationSettings>([
+  "clientPaymentReceipt",
+  "clientPaymentFailed",
+  "clientRefund",
+]);
+
+/** The switches each owner and admin sets for themselves (#569): all but the emails to clients. */
+export const PERSONAL_NOTIFICATION_KEYS = (
+  [
+    "enabled",
+    "invoicePaid",
+    "paymentFailed",
+    "estimateAccepted",
+    "agreementActivity",
+    "recurringInvoiceSent",
+    "invoiceDeliveryFailed",
+    "invoiceViewed",
+    "notViewed",
+    "invoiceOverdue",
+    "clientComment",
+    "estimateComment",
+    "projectComment",
+    "bankConnectionBroken",
+    "projectActivity",
+  ] as const
+).filter((k) => !CLIENT_KEYS.has(k));
+
+/** The switches every other team member has: their projects (#571), and all emails on or off. */
+export const TEAM_NOTIFICATION_KEYS = ["enabled", "projectActivity"] as const;
+
+/**
+ * A member's own switches: what they set, else the business-wide value. The estimate and project
+ * comment switches follow the member's own invoice comment switch until set, as the business ones do.
+ */
+export function userNotificationSettings(
+  business: NotificationSettings,
+  stored: Record<string, boolean>,
+): NotificationSettings {
+  const out = { ...business };
+  for (const key of PERSONAL_NOTIFICATION_KEYS)
+    if (typeof stored[key] === "boolean") out[key] = stored[key];
+  if (typeof stored.estimateComment !== "boolean" && typeof stored.clientComment === "boolean")
+    out.estimateComment = stored.clientComment;
+  if (typeof stored.projectComment !== "boolean" && typeof stored.clientComment === "boolean")
+    out.projectComment = stored.clientComment;
+  return out;
+}
 
 export const MAX_ATTEMPTS = 3;
 /** First retry after a delivery error; doubles for each further attempt. */
@@ -127,11 +205,18 @@ export function readNotificationSettings(db: DatabaseClient): NotificationSettin
     invoicePaid: on("invoicePaid", true),
     paymentFailed: on("paymentFailed", true),
     estimateAccepted: on("estimateAccepted", true),
+    agreementActivity: on("agreementActivity", true),
     recurringInvoiceSent: on("recurringInvoiceSent", true),
     invoiceDeliveryFailed: on("invoiceDeliveryFailed", true),
     invoiceViewed: on("invoiceViewed", false),
     clientComment: on("clientComment", true),
+    // One switch covered every comment before #353: an install that turned it off keeps them all off.
+    estimateComment: on("estimateComment", on("clientComment", true)),
+    projectComment: on("projectComment", on("clientComment", true)),
     bankConnectionBroken: on("bankConnectionBroken", true),
+    notViewed: on("notViewed", true),
+    invoiceOverdue: on("invoiceOverdue", true),
+    projectActivity: on("projectActivity", true),
     clientPaymentReceipt: on("clientPaymentReceipt", true),
     clientPaymentFailed: on("clientPaymentFailed", true),
     clientRefund: on("clientRefund", true),
@@ -145,15 +230,22 @@ export function readNotificationSettings(db: DatabaseClient): NotificationSettin
 /** The events that can send a notification email. Everything else is ignored cheaply. */
 const NOTIFYING_EVENTS = new Set([
   "invoice.paid",
+  "invoices.paid_together",
   "checkout_link.paid",
   "payments.create",
   "payments.recorded_as_credit",
   "invoice.autobill_failed",
   "invoice.autobill_retrying",
   "invoice.card_charge_failed",
+  "client_portal.saved_method_charge_failed",
   "estimate.accepted",
+  "agreements.signed",
+  "agreements.declined",
+  "agreements.awaiting_countersign",
+  "agreements.completed",
   "recurring.invoice_sent",
   "recurring.send_failed",
+  "recurring.error",
   "invoice.viewed",
   "document.comment_added",
   "creditNotes.create",
@@ -161,6 +253,11 @@ const NOTIFYING_EVENTS = new Set([
   "payments.refunded",
   "banking.connection_broken",
   "project.client_file_added",
+  "project.member_added",
+  "invoice.not_viewed",
+  "estimate.not_viewed",
+  "invoice.overdue",
+  "invoice.online_payment_declined",
 ]);
 
 /**
@@ -216,45 +313,123 @@ export function queueNotificationEmails(
 /** The "paymentFailed" switch, as Settings → Notifications names it. */
 const PAYMENT_FAILED_SETTING = "A payment with a saved card or bank account is declined";
 
+/** Someone who may get owner or team notifications, with their own switches (#569). */
+type Recipient = {
+  /** Null for the business address used when no owner account has one. */
+  userSourceId: string | null;
+  email: string;
+  firstName: string;
+  /** An active owner or admin: gets the owner notifications. */
+  admin: boolean;
+  assignedProjectIds: string[];
+  settings: NotificationSettings;
+  /** What they may see: Client Access and their projects (src/server/services/record-scope.ts). */
+  scope: RecordScope;
+  /** Their role's modules: an event their bell hides isn't emailed or pushed either. */
+  modules: Partial<Record<ModuleKey, boolean>>;
+};
+
 type Context = {
   deps: Deps;
   /** Every settings section, for the email templates. */
   all: Record<string, any>;
+  /** The business-wide switches (the client emails, and anyone's switch they never set). */
   settings: NotificationSettings;
   businessName: string;
   signature: string;
   money: (amount: unknown, currency: unknown) => string;
   appLink: (path: string) => string | null;
-  owners: Array<{ email: string; firstName: string }>;
+  /** The client portal of this business (`?business=` for a business other than #1, #751). */
+  portalLink: () => string | null;
+  /** Active team members with an email address, each with their own switches. */
+  members: Recipient[];
   /** Owner notifications as push messages, collected while the emails are built. */
   pushes: OwnerPush[];
+  /** The event being told, for the module check (none for a draft such as the thank-you). */
+  event: { type: string; payload: Record<string, unknown> } | null;
   /** The business's IANA timezone ("" for UTC): client email dates are its calendar days. */
   timeZone: string;
+  /** Settings → Business → Date Format ("" is Automatic), for dates in client emails. */
+  dateFormat: string;
 };
 
-function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
+/** The business address (no member account) has every module, as the owner. */
+const ALL_MODULES: Partial<Record<ModuleKey, boolean>> = Object.fromEntries(
+  ALL_MODULE_KEYS.map((k) => [k, true]),
+);
+
+/** The business address (no member account): sees everything, as the owner. */
+const UNSCOPED: RecordScope = {
+  expenses: "all",
+  timeEntries: "all",
+  projects: "all",
+  projectsReadOnly: false,
+  clients: "all",
+  ownerIds: new Set(),
+  userSourceId: "",
+  assignedProjectIds: new Set(),
+  clientAccess: null,
+  managedProjectIds: new Set(),
+};
+
+function contextFor(deps: Deps, pushes: OwnerPush[], event: Context["event"] = null): Context {
   const profile = getBusinessProfile(deps.db);
   const all = readSettings(deps.db) as Record<string, any>;
   const base = text(deps.appUrl).replace(/\/+$/, "");
-  const owners = listTeamMembers(deps.db)
-    .filter((m) => m.role === "owner" && m.status === "Active")
-    .map((m) => ({ email: parseAddress(m.email) ?? "", firstName: m.firstName }))
+  const settings = readNotificationSettings(deps.db);
+  const own = readAllUserPreferences(deps.sqlite);
+  // The projects each member manages: they see those as if assigned.
+  const managed = new Map<string, string[]>();
+  for (const p of deps.db
+    .select({ sourceId: projects.sourceId, manager: projects.projectManagerId })
+    .from(projects)
+    .where(isNotNull(projects.projectManagerId))
+    .all()) {
+    const list = managed.get(p.manager!) ?? [];
+    list.push(p.sourceId);
+    managed.set(p.manager!, list);
+  }
+  const members: Recipient[] = listTeamMembers(deps.db)
+    .filter((m) => m.status === "Active")
+    .map((m) => ({
+      scope: recordScopeFor(m, [], managed.get(m.userSourceId) ?? []),
+      modules: m.permissions.modules,
+      userSourceId: m.userSourceId,
+      email: parseAddress(m.email) ?? "",
+      firstName: m.firstName,
+      admin: m.role === "owner" || m.role === "admin",
+      assignedProjectIds: m.assignedProjectIds,
+      settings: userNotificationSettings(settings, own.get(m.userSourceId) ?? {}),
+    }))
     .filter((m) => m.email);
   // No owner account with an address (an import, a legacy install): the business address.
   const businessEmail = parseAddress(profile.email);
-  if (!owners.length && businessEmail) owners.push({ email: businessEmail, firstName: "" });
+  if (!members.some((m) => m.admin) && businessEmail)
+    members.push({
+      userSourceId: null,
+      email: businessEmail,
+      firstName: "",
+      admin: true,
+      assignedProjectIds: [],
+      settings,
+      scope: UNSCOPED,
+      modules: ALL_MODULES,
+    });
   return {
     deps,
     all,
-    settings: readNotificationSettings(deps.db),
+    settings,
     businessName: profile.name || APP_NAME,
     signature: text(all.emails?.emailSignature),
     money: (amount, currency) =>
       formatMoney(Number(amount) || 0, text(currency) || profile.currency, profile.locale),
     appLink: (path) => (base ? `${base}${path}` : null),
-    owners,
+    portalLink: () => (base ? `${base}${portalPath(deps.sqlite)}` : null),
+    members,
     pushes,
+    event,
     timeZone: profile.timezone,
+    dateFormat: profile.dateFormat,
   };
 }
 
@@ -282,9 +457,9 @@ function loadClient(db: DatabaseClient, sourceId: string | null | undefined) {
 }
 
 /**
- * Owner emails, one per active owner, when the master switch and the event's own switch are on.
- * The same notification is also collected as a push message (`push`: the in-app path and a one-line
- * summary) when the event's own switch is on.
+ * Owner emails, one per active owner and admin whose own switch for it is on (and their "all email
+ * notifications" switch). The same notification is also collected as a push message (`push`: the
+ * in-app path and a one-line summary) for the devices of each of them whose switch is on (#569).
  */
 function toOwners(
   ctx: Context,
@@ -292,22 +467,83 @@ function toOwners(
   key: string,
   push: { path: string; summary: string },
   build: (owner: { firstName: string }) => Omit<QueuedEmail, "dedupeKey" | "recipient" | "toEmail">,
+  /** An owner not to email: the one who did it (e.g. countersigned last). */
+  except?: string | null,
 ): QueuedEmail[] {
-  if (!ctx.settings[setting]) return [];
-  const emails = ctx.settings.enabled ? ctx.owners.map((owner) => build(owner)) : [];
-  const sample = emails[0] ?? build({ firstName: "" });
-  ctx.pushes.push({
+  return toRecipients(
+    ctx,
+    ctx.members.filter((m) => m.admin),
+    setting,
     key,
-    kind: sample.kind,
-    title: sample.subject,
-    body: push.summary,
-    url: push.path,
-  });
+    push,
+    build,
+    except,
+  );
+}
+
+/**
+ * Team notifications (#571): emails and pushes to the given members, by their own "projectActivity"
+ * switch. Same dedupe keys as the owners' emails, so a member who is also an admin hears once.
+ */
+function toTeam(
+  ctx: Context,
+  projectSourceId: string,
+  userSourceIds: Iterable<string>,
+  key: string,
+  push: { path: string; summary: string },
+  build: (owner: { firstName: string }) => Omit<QueuedEmail, "dedupeKey" | "recipient" | "toEmail">,
+): QueuedEmail[] {
+  const ids = new Set(userSourceIds);
+  return toRecipients(
+    ctx,
+    // Only members who can open the project (assigned or managing it, or seeing every project).
+    ctx.members.filter(
+      (m) => m.userSourceId && ids.has(m.userSourceId) && canSeeProject(m.scope, projectSourceId),
+    ),
+    "projectActivity",
+    key,
+    push,
+    build,
+  );
+}
+
+function toRecipients(
+  ctx: Context,
+  candidates: Recipient[],
+  setting: keyof NotificationSettings,
+  key: string,
+  push: { path: string; summary: string },
+  build: (owner: { firstName: string }) => Omit<QueuedEmail, "dedupeKey" | "recipient" | "toEmail">,
+  except?: string | null,
+): QueuedEmail[] {
+  const sample = build({ firstName: "" });
+  // Client Access (Team → member): nobody hears about a client they can't see, as in their bell.
+  const client = sample.clientSourceId ?? null;
+  const wanting = candidates.filter(
+    (m) =>
+      m.settings[setting] &&
+      clientAllowed(m.scope, client) &&
+      (!ctx.event || moduleAllows(m.modules, ctx.event.type, ctx.event.payload)) &&
+      (!except || m.email.toLowerCase() !== except.toLowerCase()),
+  );
+  if (!wanting.length) return [];
+  const emailed = wanting.filter((m) => m.settings.enabled);
+  const emails = emailed.map((m) => build(m));
+  const userSourceIds = wanting.map((m) => m.userSourceId).filter((id): id is string => !!id);
+  if (userSourceIds.length)
+    ctx.pushes.push({
+      key,
+      kind: sample.kind,
+      title: sample.subject,
+      body: push.summary,
+      url: push.path,
+      userSourceIds,
+    });
   return emails.map((email, i) => ({
     ...email,
-    dedupeKey: `owner:${key}:${ctx.owners[i].email.toLowerCase()}`,
+    dedupeKey: `owner:${key}:${emailed[i].email.toLowerCase()}`,
     recipient: "owner" as const,
-    toEmail: ctx.owners[i].email,
+    toEmail: emailed[i].email,
   }));
 }
 
@@ -332,12 +568,15 @@ function buildMessages(
   p: Record<string, unknown>,
   pushes: OwnerPush[],
 ): QueuedEmail[] {
-  const ctx = contextFor(deps, pushes);
+  const ctx = contextFor(deps, pushes, { type, payload: p });
   const { db } = deps;
 
   if (type === "invoice.paid" || type === "checkout_link.paid" || type === "payments.create") {
+    // One charge for several invoices: told once, by invoices.paid_together (#721).
+    if (type === "invoice.paid" && text(p.sharedCharge)) return [];
     return paymentMessages(ctx, type, p);
   }
+  if (type === "invoices.paid_together") return sharedPaymentMessages(ctx, p);
 
   if (type === "payments.recorded_as_credit") {
     // An online payment for an invoice that was deleted (or can't take it) became client credit
@@ -355,10 +594,10 @@ function buildMessages(
     const out: QueuedEmail[] = [];
     const clientEmail = parseAddress(text(client?.email));
     if (client && clientEmail && ctx.settings.clientPaymentReceipt) {
-      const { language, locale } = clientDocumentLocale(db, client.sourceId);
+      const { language, locale, quotes } = clientDocumentLocale(db, client.sourceId);
       const email = composeClientEmail(ctx, "payment_receipt", {
         client,
-        builtIn: defaultClientEmail({ language, kind: "payment_receipt", asCredit: true }),
+        builtIn: defaultClientEmail({ language, quotes, kind: "payment_receipt", asCredit: true }),
         vars: {
           invoice_number: number,
           amount_paid: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
@@ -413,7 +652,15 @@ function buildMessages(
 
   if (type === "invoice.card_charge_failed") {
     // Declines staff saw in the Charge Card modal email no one; a bank debit that fails days later does.
-    return p.later === true ? cardChargeFailureMessages(ctx, p) : [];
+    if (p.later === true) return cardChargeFailureMessages(ctx, p);
+    // A client's own charge in the portal, declined there and then: the owner hears (#696).
+    if (typeof p.portalEmail === "string")
+      return portalChargeDeclinedMessages(ctx, { ...p, invoiceSourceIds: [p.invoiceSourceId] });
+    return [];
+  }
+
+  if (type === "client_portal.saved_method_charge_failed") {
+    return portalChargeDeclinedMessages(ctx, p);
   }
 
   if (type === "estimate.accepted") {
@@ -451,6 +698,8 @@ function buildMessages(
       }),
     );
   }
+
+  if (type.startsWith("agreements.")) return agreementMessages(ctx, type, p);
 
   if (type === "recurring.invoice_sent" || type === "recurring.send_failed") {
     const inv = loadInvoice(db, p.invoiceSourceId);
@@ -528,12 +777,18 @@ function buildMessages(
     );
   }
 
+  if (type === "recurring.error") return recurringErrorMessages(ctx, p);
   if (type === "document.comment_added") return commentMessages(ctx, p);
   if (type === "creditNotes.create") return creditMessages(ctx, p);
   if (type === "payments.refunded" || type === "creditNotes.refund_credit")
     return refundMessages(ctx, type, p);
   if (type === "banking.connection_broken") return bankConnectionMessages(ctx, p);
   if (type === "project.client_file_added") return clientFileMessages(ctx, p);
+  if (type === "project.member_added") return memberAddedMessages(ctx, p);
+  if (type === "invoice.not_viewed" || type === "estimate.not_viewed")
+    return notViewedMessages(ctx, type, p);
+  if (type === "invoice.overdue") return overdueMessages(ctx, p);
+  if (type === "invoice.online_payment_declined") return declinedMessages(ctx, p);
 
   if (type === "invoice.viewed") {
     const inv = loadInvoice(db, p.invoiceSourceId);
@@ -566,6 +821,302 @@ function buildMessages(
   return [];
 }
 
+const PROJECT_ACTIVITY_SETTING =
+  "You're added to a project, or someone posts in a project you're on";
+
+/** The members on a project: those it's assigned to, and its manager. */
+function projectTeam(ctx: Context, project: typeof projects.$inferSelect): Set<string> {
+  const ids = new Set<string>();
+  for (const m of ctx.members)
+    if (m.userSourceId && m.assignedProjectIds.includes(project.sourceId)) ids.add(m.userSourceId);
+  if (project.projectManagerId) ids.add(project.projectManagerId);
+  return ids;
+}
+
+/** "[Person] added you to the project [Project]" (FreshBooks, #571): to that member only. */
+function memberAddedMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const id = text(p.projectSourceId);
+  const recipient = text(p.recipientUserSourceId);
+  const project = id ? db.select().from(projects).where(eq(projects.sourceId, id)).get() : null;
+  if (!project || !recipient) return [];
+  const title = project.title || project.sourceId;
+  const who = text(p.actorName) || "Someone";
+  const path = `/projects/${project.sourceId}`;
+  const link = ctx.appLink(path);
+  return toTeam(
+    ctx,
+    project.sourceId,
+    [recipient],
+    `member_added:${project.sourceId}:${recipient}:${new Date().toISOString().slice(0, 10)}`,
+    { path, summary: `${who} added you to the project ${title}.` },
+    (member) => ({
+      kind: "project_member_added",
+      entityType: "notification",
+      entitySourceId: project.sourceId,
+      clientSourceId: project.clientSourceId,
+      subject: `${who} added you to the project ${title}`,
+      body: ownerBody(
+        ctx,
+        member,
+        [
+          `${who} added you to the project ${title}.`,
+          ...(link ? ["", `Open the project: ${link}`] : []),
+        ],
+        PROJECT_ACTIVITY_SETTING,
+      ),
+    }),
+  );
+}
+
+/** The document a not-viewed or overdue alert is about. */
+function alertDocument(ctx: Context, kind: "invoice" | "estimate", id: unknown) {
+  const { db } = ctx.deps;
+  const doc =
+    kind === "invoice"
+      ? loadInvoice(db, id)
+      : text(id)
+        ? db
+            .select()
+            .from(estimates)
+            .where(eq(estimates.sourceId, text(id)))
+            .get()
+        : undefined;
+  if (!doc) return null;
+  const number =
+    (kind === "invoice"
+      ? (doc as typeof invoices.$inferSelect).invoiceNumber
+      : (doc as typeof estimates.$inferSelect).estimateNumber) || doc.sourceId;
+  return {
+    doc,
+    number,
+    who: clientName(loadClient(db, doc.clientSourceId), doc.organization),
+    path: `/${kind}s/${doc.sourceId}`,
+  };
+}
+
+/** "[Client] still hasn't viewed the invoice you sent last week" (FreshBooks, #570). */
+function notViewedMessages(ctx: Context, type: string, p: Record<string, unknown>): QueuedEmail[] {
+  const kind = type === "invoice.not_viewed" ? "invoice" : "estimate";
+  const found = alertDocument(ctx, kind, p[`${kind}SourceId`]);
+  if (!found) return [];
+  const { doc, number, who, path } = found;
+  const link = ctx.appLink(path);
+  const amount = ctx.money(doc.amount, doc.currencyCode);
+  return toOwners(
+    ctx,
+    "notViewed",
+    `not_viewed:${kind}:${doc.sourceId}:${text(p.sentAt)}`,
+    {
+      path,
+      summary: `${kind === "invoice" ? "Invoice" : "Estimate"} ${number} (${amount}). Follow up?`,
+    },
+    (owner) => ({
+      kind: `${kind}_not_viewed`,
+      entityType: "notification",
+      entitySourceId: doc.sourceId,
+      clientSourceId: doc.clientSourceId,
+      subject: `${who} still hasn't viewed the ${kind} you sent last week`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `${who} hasn't opened ${kind} ${number} (${amount}) since you sent it a week ago.`,
+          ...(link ? ["", `Follow up from the ${kind}: ${ctx.appLink(`${path}?email=send`)}`] : []),
+        ],
+        "A client hasn't viewed an invoice or estimate a week after it was sent",
+      ),
+    }),
+  );
+}
+
+/** "[Client] is now late to pay invoice [number] ([amount])" (FreshBooks, #570). */
+function overdueMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const found = alertDocument(ctx, "invoice", p.invoiceSourceId);
+  if (!found) return [];
+  const { doc, number, who, path } = found;
+  const inv = doc as typeof invoices.$inferSelect;
+  const amount = ctx.money(inv.outstanding ?? inv.amount, inv.currencyCode);
+  const link = ctx.appLink(path);
+  return toOwners(
+    ctx,
+    "invoiceOverdue",
+    `overdue:${inv.sourceId}:${text(p.dueDate)}`,
+    { path, summary: `${amount} was due ${text(p.dueDate) || "yesterday"}.` },
+    (owner) => ({
+      kind: "invoice_overdue",
+      entityType: "notification",
+      entitySourceId: inv.sourceId,
+      clientSourceId: inv.clientSourceId,
+      subject: `${who} is now late to pay invoice ${number} (${amount})`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `Invoice ${number} for ${who} was due ${text(p.dueDate)}, and ${amount} is still owed.`,
+          ...(link ? ["", `Follow up from the invoice: ${ctx.appLink(`${path}?email=send`)}`] : []),
+        ],
+        "An invoice is overdue",
+      ),
+    }),
+  );
+}
+
+/**
+ * A client's online payment (Stripe Checkout) was declined (FreshBooks, #572): "[Client] has
+ * attempted to process a payment of [amount] on invoice [number]. This payment was declined."
+ */
+/**
+ * Stripe's decline text in plain words for the owner's email (#766): its developer wording ("This
+ * payment requires authentication. If the customer is off session, ask them to return to your
+ * application…") is replaced; anything else is kept.
+ */
+export function plainPaymentReason(message: string): string {
+  if (/requires authentication|authentication_required|off session/i.test(message))
+    return "The client's bank wants them to confirm this payment themselves, so it wasn't charged.";
+  return message;
+}
+
+function declinedMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const found = alertDocument(ctx, "invoice", p.invoiceSourceId);
+  if (!found) return [];
+  const { doc, number, who, path } = found;
+  const amount = ctx.money(p.amount, text(p.currencyCode) || doc.currencyCode);
+  const reason = plainPaymentReason(text(p.message));
+  const link = ctx.appLink(path);
+  return toOwners(
+    ctx,
+    "paymentFailed",
+    `online_declined:${text(p.stripeEventId) || text(p.paymentIntentId)}`,
+    { path, summary: `${who} tried to pay ${amount}. ${reason || "The payment was declined."}` },
+    (owner) => ({
+      kind: "online_payment_declined",
+      entityType: "notification",
+      entitySourceId: doc.sourceId,
+      clientSourceId: doc.clientSourceId,
+      subject: `${who}'s payment for invoice ${number} was declined`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `${who} has attempted to process a payment of ${amount} on invoice ${number}. This payment was declined.`,
+          ...(reason ? ["", `The payment provider said: ${reason}`] : []),
+          ...(link ? ["", `View the invoice: ${link}`] : []),
+        ],
+        PAYMENT_FAILED_SETTING,
+      ),
+    }),
+  );
+}
+
+/** The "agreementActivity" switch, as Settings → Notifications names it. */
+const AGREEMENT_SETTING = "An agreement is signed, declined or needs your countersignature";
+
+/**
+ * Agreements (#361): the owners hear when a client signs (each signer, while others are still to
+ * sign), declines (with the reason), when the business's countersignature is needed, and when every
+ * signature is in. Like FreshBooks' "client accepted your estimate/proposal" notification, these
+ * follow one switch in Settings → Notifications and go out as push notifications too.
+ */
+function agreementMessages(ctx: Context, type: string, p: Record<string, unknown>): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const id = text(p.sourceId);
+  const row = id ? db.select().from(agreements).where(eq(agreements.sourceId, id)).get() : null;
+  if (!row) return [];
+  const who = clientName(loadClient(db, row.clientSourceId), null);
+  const number = row.agreementNumber || row.sourceId;
+  const what = `agreement ${number}${row.title ? ` ("${row.title}")` : ""}`;
+  const path = `/agreements/${row.sourceId}`;
+  const link = ctx.appLink(path);
+  const signer = text(p.signer);
+  const signers = db
+    .select()
+    .from(agreementSigners)
+    .where(eq(agreementSigners.agreementSourceId, row.sourceId))
+    .all();
+  const waiting = signers.filter((s) => s.status !== "signed").length;
+
+  let kind: string;
+  let key: string;
+  let subject: string;
+  let lines: string[];
+  let summary: string;
+  if (type === "agreements.signed") {
+    // The last signature is followed by "completed" or "awaiting_countersign": that one says it.
+    if (waiting === 0) return [];
+    const by = signer || who;
+    kind = "agreement_signed";
+    key = `agreement_signed:${row.sourceId}:${text(p.signerSourceId) || signer}`;
+    subject = `${by} signed ${what}`;
+    summary = `${by} signed ${what}. ${waiting} more ${waiting === 1 ? "signature is" : "signatures are"} needed.`;
+    lines = [
+      `${by} signed ${what} for ${who}.`,
+      `${waiting} more ${waiting === 1 ? "signer has" : "signers have"} still to sign.`,
+    ];
+  } else if (type === "agreements.declined") {
+    const by = signer || who;
+    const reason = text(p.reason);
+    kind = "agreement_declined";
+    key = `agreement_declined:${row.sourceId}`;
+    subject = `${by} declined ${what}`;
+    summary = reason
+      ? `${by} declined ${what}: ${reason.slice(0, 120)}`
+      : `${by} declined ${what}.`;
+    lines = [
+      `${by} declined ${what} for ${who}.`,
+      ...(reason
+        ? ["", "Their reason:", ...reason.split("\n").map((l) => `> ${l}`)]
+        : ["", "They didn't give a reason."]),
+    ];
+  } else if (type === "agreements.awaiting_countersign") {
+    kind = "agreement_awaiting_countersign";
+    key = `agreement_countersign:${row.sourceId}`;
+    subject = `${what[0].toUpperCase()}${what.slice(1)} needs your countersignature`;
+    summary = `${who} signed ${what}. Countersign it to complete it.`;
+    lines = [
+      `Everyone at ${who} signed ${what}. It's waiting for your countersignature.`,
+      "",
+      "An owner or admin can countersign it from the agreement's page.",
+    ];
+  } else if (type === "agreements.completed") {
+    kind = "agreement_completed";
+    key = `agreement_completed:${row.sourceId}`;
+    subject = `${what[0].toUpperCase()}${what.slice(1)} is signed`;
+    summary = `${what[0].toUpperCase()}${what.slice(1)} with ${who} is fully signed.`;
+    lines = [
+      `${what[0].toUpperCase()}${what.slice(1)} with ${who} has every signature. The signed PDF is attached to the agreement.`,
+    ];
+  } else {
+    return [];
+  }
+  return toOwners(
+    ctx,
+    "agreementActivity",
+    key,
+    { path, summary },
+    (owner) => ({
+      kind,
+      entityType: "notification",
+      entitySourceId: row.sourceId,
+      clientSourceId: row.clientSourceId,
+      subject,
+      body: ownerBody(
+        ctx,
+        owner,
+        [...lines, ...(link ? ["", `View the agreement: ${link}`] : [])],
+        AGREEMENT_SETTING,
+      ),
+    }),
+    // Countersigning completed it: the owner who did that isn't told it's signed.
+    type === "agreements.completed" ? text(p.countersignerEmail) || null : null,
+  );
+}
+
+/** The comment switches, as Settings → Notifications names them. */
+const INVOICE_COMMENT_SETTING = "A client comments on an invoice";
+const ESTIMATE_COMMENT_SETTING = "A client comments on an estimate";
+const PROJECT_COMMENT_SETTING = "A client posts in a project or shares a project file";
+
 /**
  * A new comment on an invoice or estimate: a client's goes to the owners (Settings → Notifications
  * → "A client comments"), the team's reply goes to the client, in the client's language.
@@ -597,7 +1148,8 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
       path: `/${kind}s/${doc.sourceId}`,
       summary: comment.body.replaceAll(/\s+/g, " ").slice(0, 160),
     };
-    return toOwners(ctx, "clientComment", `comment:${comment.sourceId}`, push, (owner) => ({
+    const setting = kind === "estimate" ? "estimateComment" : "clientComment";
+    return toOwners(ctx, setting, `comment:${comment.sourceId}`, push, (owner) => ({
       kind: "client_comment",
       entityType: "notification",
       entitySourceId: doc.sourceId,
@@ -612,7 +1164,7 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
           ...comment.body.split("\n").map((line) => `> ${line}`),
           ...(link ? ["", `Reply from the ${kind}: ${link}`] : []),
         ],
-        "A client comments on an invoice, estimate or project, or shares a project file",
+        kind === "estimate" ? ESTIMATE_COMMENT_SETTING : INVOICE_COMMENT_SETTING,
       ),
     }));
   }
@@ -620,12 +1172,17 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
   // The team replied: tell the client.
   const clientEmail = parseAddress(text(client?.email));
   if (!clientEmail) return [];
-  const { language } = clientDocumentLocale(db, doc.clientSourceId);
-  const t = documentTranslator(language);
+  const { language, quotes } = clientDocumentLocale(db, doc.clientSourceId);
+  const t = documentTranslator(language, { quotes });
   const name = text(client?.firstName);
   const email = composeClientEmail(ctx, "comment_reply", {
     client,
-    builtIn: defaultClientEmail({ language, kind: "comment_reply", hasName: Boolean(name) }),
+    builtIn: defaultClientEmail({
+      language,
+      quotes,
+      kind: "comment_reply",
+      hasName: Boolean(name),
+    }),
     vars: {
       document: t(kind === "invoice" ? "invoice" : "estimate"),
       document_number: number,
@@ -659,18 +1216,20 @@ function shareLinkMarker(kind: "invoice" | "estimate", sourceId: string): string
 const SHARE_LINK_MARKER = /\[\[freshbos-share-link:(invoice|estimate):([^\]\s]+)\]\]/g;
 
 /** What was sent (with the real share links) and what Sent Emails keeps (without them). */
-export function resolveShareLinks(body: string): { sent: string; stored: string } {
+export function resolveShareLinks(
+  db: DatabaseClient,
+  body: string,
+): { sent: string; stored: string } {
   if (!body.includes("[[freshbos-share-link:")) return { sent: body, stored: body };
   return {
     sent: body.replaceAll(
       SHARE_LINK_MARKER,
-      (_m, kind: "invoice" | "estimate", id: string) => portalUrlFor(kind, id) ?? "",
+      (_m, kind: "invoice" | "estimate", id: string) => portalUrlFor(db, kind, id) ?? "",
     ),
     stored: body.replaceAll(SHARE_LINK_MARKER, "[link to view online, not stored]"),
   };
 }
 
-/** "Jan 5, 2027" in the client's locale (calendar dates: no timezone shift). */
 /**
  * A date for a client email. A moment (an ISO timestamp, or "now") is the business's calendar day in
  * its timezone, not UTC's: a payment at 19:47 in New York on Dec 18 is "Dec 18", not "Dec 19".
@@ -680,7 +1239,7 @@ function clientDate(ctx: Context, iso: string | null | undefined, locale: string
   const day = /^\d{4}-\d{2}-\d{2}T/.test(iso)
     ? localDateTimeISO(iso, ctx.timeZone || "UTC").slice(0, 10)
     : iso;
-  return formatEmailDate(day, locale);
+  return formatEmailDate(day, locale, ctx.dateFormat);
 }
 
 /**
@@ -707,7 +1266,7 @@ function composeClientEmail(
     client_first_name: text(opts.client?.firstName) || (who === "Your client" ? "" : who),
     company_name: ctx.businessName,
     business_name: ctx.businessName,
-    account_link: ctx.appLink("/portal") ?? "",
+    account_link: ctx.portalLink() ?? "",
     ...opts.vars,
     signature: tpl.effectiveSignature || (custom ? "" : ctx.businessName),
   };
@@ -736,12 +1295,13 @@ function creditMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[]
   const client = loadClient(db, credit.clientSourceId);
   const clientEmail = parseAddress(text(client?.email));
   if (!client || !clientEmail) return [];
-  const { language, locale } = clientDocumentLocale(db, client.sourceId);
+  const { language, locale, quotes } = clientDocumentLocale(db, client.sourceId);
   const currency = credit.currencyCode || getBusinessProfile(db).currency;
   const email = composeClientEmail(ctx, "credit_issued", {
     client,
     builtIn: defaultClientEmail({
       language,
+      quotes,
       kind: "credit_issued",
       hasName: Boolean(text(client.firstName) || clientName(client) !== "Your client"),
       hasNumber: Boolean(credit.creditNumber),
@@ -785,7 +1345,7 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
     const client = loadClient(db, inv?.clientSourceId ?? payment?.clientSourceId);
     const clientEmail = parseAddress(text(client?.email));
     if (!client || !clientEmail || !text(p.refundId)) return [];
-    const { language, locale } = clientDocumentLocale(db, client.sourceId);
+    const { language, locale, quotes } = clientDocumentLocale(db, client.sourceId);
     const refund = isRecord(payment?.rawJson)
       ? ((payment.rawJson.stripe_refunds as Array<Record<string, unknown>> | undefined) ?? []).find(
           (r) => r.id === p.refundId,
@@ -793,11 +1353,15 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
       : undefined;
     const email = composeClientEmail(ctx, "refund", {
       client,
-      builtIn: defaultClientEmail({ language, kind: "refund", refundOf: "invoice" }),
+      builtIn: defaultClientEmail({ language, quotes, kind: "refund", refundOf: "invoice" }),
       vars: {
         refund_amount: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
         refund_date: clientDate(ctx, text(refund?.date) || new Date().toISOString(), locale),
-        invoice_number: text(inv?.invoiceNumber) || text(p.invoiceNumber),
+        // One charge for several invoices refunded in Stripe's dashboard: all of them (#766).
+        invoice_number:
+          Array.isArray(p.sharedChargeInvoices) && p.sharedChargeInvoices.length > 1
+            ? p.sharedChargeInvoices.map(String).join(", ")
+            : text(inv?.invoiceNumber) || text(p.invoiceNumber),
         credit_number: "",
       },
     });
@@ -825,11 +1389,11 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
   const client = loadClient(db, credit.clientSourceId);
   const clientEmail = parseAddress(text(client?.email));
   if (!client || !clientEmail) return [];
-  const { language, locale } = clientDocumentLocale(db, client.sourceId);
+  const { language, locale, quotes } = clientDocumentLocale(db, client.sourceId);
   const currency = credit.currencyCode || getBusinessProfile(db).currency;
   const email = composeClientEmail(ctx, "refund", {
     client,
-    builtIn: defaultClientEmail({ language, kind: "refund", refundOf: "credit" }),
+    builtIn: defaultClientEmail({ language, quotes, kind: "refund", refundOf: "credit" }),
     vars: {
       refund_amount: formatMoney(Number(refund.amount) || 0, currency, locale),
       refund_date: clientDate(ctx, refund.date, locale),
@@ -917,46 +1481,116 @@ function projectCommentMessages(
   if (!project) return [];
   const title = project.title || project.sourceId;
   const client = loadClient(db, project.clientSourceId);
+  // Files shared with the post: named in the email (they're downloaded from the project).
+  const names = listDocumentAttachments(db, "project", project.sourceId)
+    .filter((a) => a.commentSourceId === comment.sourceId)
+    .map((a) => a.filename);
+  const quoted = comment.body ? comment.body.split("\n").map((line) => `> ${line}`) : [];
+
+  // A reply to a post (#608): "[Person] commented on your post in [Project]" goes to the post's
+  // author only (a team member, by their own switch; a client gets the comment reply email).
+  const parent = comment.parentSourceId
+    ? (db
+        .select()
+        .from(documentComments)
+        .where(eq(documentComments.sourceId, comment.parentSourceId))
+        .get() ?? null)
+    : null;
+
+  // "[Person] posted a new message in [Project]" (FreshBooks, #571): the project's team, by each
+  // member's own switch, but not whoever wrote it. Same dedupe keys as the owners' emails below.
+  const path = `/projects/${project.sourceId}`;
+  const team = parent
+    ? new Set(parent.authorType === "staff" && parent.userSourceId ? [parent.userSourceId] : [])
+    : projectTeam(ctx, project);
+  if (comment.userSourceId) team.delete(comment.userSourceId);
+  const poster =
+    comment.authorType === "client" ? clientName(client, comment.authorName) : comment.authorName;
+  const teamLink = ctx.appLink(path);
+  // After the owners' (same keys): an admin on the project gets the owner email, once.
+  const teamEmails = () =>
+    toTeam(
+      ctx,
+      project.sourceId,
+      team,
+      `comment:${comment.sourceId}`,
+      { path, summary: (comment.body || names.join(", ")).replaceAll(/\s+/g, " ").slice(0, 160) },
+      (member) => ({
+        kind: "project_post",
+        entityType: "notification",
+        entitySourceId: project.sourceId,
+        clientSourceId: project.clientSourceId,
+        subject: parent
+          ? `${poster || "Someone"} commented on your post in ${title}`
+          : `${poster || "Someone"} posted a new message in ${title}`,
+        body: ownerBody(
+          ctx,
+          member,
+          [
+            parent
+              ? `${poster || "Someone"} commented on your post in project ${title}:`
+              : `${poster || "Someone"} ${quoted.length ? "wrote" : "shared files"} in project ${title}:`,
+            "",
+            ...quoted,
+            ...(names.length ? [...(quoted.length ? [""] : []), `Files: ${names.join(", ")}`] : []),
+            ...(teamLink ? ["", `Reply from the project: ${teamLink}`] : []),
+          ],
+          PROJECT_ACTIVITY_SETTING,
+        ),
+      }),
+    );
 
   if (comment.authorType === "client") {
     const who = clientName(client, comment.authorName);
     const link = ctx.appLink(`/projects/${project.sourceId}`);
     const push = {
       path: `/projects/${project.sourceId}`,
-      summary: comment.body.replaceAll(/\s+/g, " ").slice(0, 160),
+      summary: (comment.body || names.join(", ")).replaceAll(/\s+/g, " ").slice(0, 160),
     };
-    return toOwners(ctx, "clientComment", `comment:${comment.sourceId}`, push, (owner) => ({
-      kind: "client_comment",
-      entityType: "notification",
-      entitySourceId: project.sourceId,
-      clientSourceId: project.clientSourceId,
-      subject: `${who} posted in project ${title}`,
-      body: ownerBody(
-        ctx,
-        owner,
-        [
-          `${who}${comment.authorEmail ? ` (${comment.authorEmail})` : ""} wrote in project ${title}:`,
-          "",
-          ...comment.body.split("\n").map((line) => `> ${line}`),
-          ...(link ? ["", `Reply from the project: ${link}`] : []),
-        ],
-        "A client comments on an invoice, estimate or project, or shares a project file",
-      ),
-    }));
+    const owners = toOwners(
+      ctx,
+      "projectComment",
+      `comment:${comment.sourceId}`,
+      push,
+      (owner) => ({
+        kind: "client_comment",
+        entityType: "notification",
+        entitySourceId: project.sourceId,
+        clientSourceId: project.clientSourceId,
+        subject: `${who} posted in project ${title}`,
+        body: ownerBody(
+          ctx,
+          owner,
+          [
+            `${who}${comment.authorEmail ? ` (${comment.authorEmail})` : ""} ${quoted.length ? "wrote" : "shared files"} in project ${title}:`,
+            "",
+            ...quoted,
+            ...(names.length ? [...(quoted.length ? [""] : []), `Files: ${names.join(", ")}`] : []),
+            ...(link ? ["", `Reply from the project: ${link}`] : []),
+          ],
+          PROJECT_COMMENT_SETTING,
+        ),
+      }),
+    );
+    return [...owners, ...teamEmails()];
   }
 
-  // The team posted: tell the client, if they were invited to the project.
-  if (!project.clientAccess || project.internal) return [];
+  // The team posted: tell the project's team, and the client if they were invited to the project.
+  // A reply goes to the client only when it answers the client's own post.
+  const toTeamMembers = teamEmails();
+  if (!project.clientAccess || project.internal) return toTeamMembers;
+  if (parent && parent.authorType !== "client") return toTeamMembers;
   const clientEmail = parseAddress(text(client?.email));
-  if (!clientEmail) return [];
+  if (!clientEmail) return toTeamMembers;
   // The comment reply template (Settings → Email), with the project name as {{project}}. The link
   // is the client account sign-in page: projects have no share link.
-  const { language } = clientDocumentLocale(db, project.clientSourceId);
-  const t = documentTranslator(language);
+  const { language, quotes } = clientDocumentLocale(db, project.clientSourceId);
+  const t = documentTranslator(language, { quotes });
   const email = composeClientEmail(ctx, "comment_reply", {
     client,
     builtIn: defaultClientEmail({
       language,
+      quotes,
       kind: "comment_reply",
       hasName: Boolean(text(client?.firstName)),
       project: true,
@@ -965,11 +1599,14 @@ function projectCommentMessages(
       document: t("project").toLocaleLowerCase(language),
       document_number: title,
       project: title,
-      comment: comment.body,
-      link: ctx.appLink("/portal") ?? "",
+      comment: [comment.body, names.length ? t("postFilesLine", { names: names.join(", ") }) : ""]
+        .filter(Boolean)
+        .join("\n\n"),
+      link: ctx.portalLink() ?? "",
     },
   });
   return [
+    ...toTeamMembers,
     {
       dedupeKey: `client:comment:${comment.sourceId}`,
       kind: "comment_reply",
@@ -981,6 +1618,53 @@ function projectCommentMessages(
       ...email,
     },
   ];
+}
+
+/**
+ * A recurring template's invoice couldn't be created (src/server/recurring/recurring.ts): the
+ * alarm tries again each day, so the owners hear once per issue date, under "An invoice couldn't be
+ * delivered" (FreshBooks' "An invoice couldn't be delivered successfully"), by email and push.
+ */
+function recurringErrorMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const id = text(p.profileSourceId);
+  if (!id) return [];
+  const profile = db
+    .select()
+    .from(recurringProfiles)
+    .where(eq(recurringProfiles.sourceId, id))
+    .get();
+  const label = text(p.label) || text(profile?.profileNumber) || "a client";
+  const path = `/recurring-templates/${id}/edit`;
+  const link = ctx.appLink(path);
+  const reason = text(p.message) || "The invoice couldn't be created.";
+  const push = { path, summary: reason.slice(0, 160) };
+  return toOwners(
+    ctx,
+    "invoiceDeliveryFailed",
+    `recurring_error:${id}:${text(profile?.nextDate) || "unknown"}`,
+    push,
+    (owner) => ({
+      kind: "recurring_error",
+      entityType: "notification",
+      entitySourceId: id,
+      clientSourceId: profile?.clientSourceId ?? null,
+      subject: `A recurring invoice for ${label} couldn't be created`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `The recurring template for ${label} couldn't create its invoice${profile?.nextDate ? ` dated ${profile.nextDate}` : ""}.`,
+          "",
+          reason,
+          "",
+          "It will be tried again tomorrow, or as soon as the template is saved.",
+          ...(link ? ["", `Open the template: ${link}`] : []),
+        ],
+        "An invoice couldn't be delivered",
+      ),
+    }),
+  );
 }
 
 /** An invited client shared a file on a project: tell the owners (same setting as comments). */
@@ -996,7 +1680,7 @@ function clientFileMessages(ctx: Context, p: Record<string, unknown>): QueuedEma
   const filename = text(p.filename) || "a file";
   const link = ctx.appLink(`/projects/${project.sourceId}`);
   const push = { path: `/projects/${project.sourceId}`, summary: filename };
-  return toOwners(ctx, "clientComment", `client_file:${text(p.fileSourceId)}`, push, (owner) => ({
+  return toOwners(ctx, "projectComment", `client_file:${text(p.fileSourceId)}`, push, (owner) => ({
     kind: "client_file",
     entityType: "notification",
     entitySourceId: project.sourceId,
@@ -1009,7 +1693,7 @@ function clientFileMessages(ctx: Context, p: Record<string, unknown>): QueuedEma
         `${who}${p.authorEmail ? ` (${text(p.authorEmail)})` : ""} shared ${filename} in project ${title}.`,
         ...(link ? ["", `See the project's files: ${link}`] : []),
       ],
-      "A client comments on an invoice, estimate or project, or shares a project file",
+      PROJECT_COMMENT_SETTING,
     ),
   }));
 }
@@ -1034,7 +1718,7 @@ function autoBillFailureMessages(
   const money = ctx.money(inv.outstanding ?? inv.amount, inv.currencyCode);
   const attempt = Number(p.attempt) || 1;
   const bank = p.method === "bank";
-  const reason = text(p.message);
+  const reason = plainPaymentReason(text(p.message));
   const retrying = type === "invoice.autobill_retrying";
   // A template that saves invoices as drafts: the client hasn't been sent the invoice, so they get
   // no pay link for it; the owner is told to send it (FreshBooks only bills invoices it sends).
@@ -1045,9 +1729,13 @@ function autoBillFailureMessages(
   // the client isn't told then.
   if (!retrying || draft) {
     const link = ctx.appLink(`/invoices/${inv.sourceId}`);
+    // Stripe didn't answer: the charge is being confirmed, and may well have gone through (#659).
+    const unknown = p.unknown === true;
     const push = {
       path: `/invoices/${inv.sourceId}`,
-      summary: `The automatic ${bank ? "debit" : "charge"} of ${money} didn't go through.`,
+      summary: unknown
+        ? `The automatic ${bank ? "debit" : "charge"} of ${money} is being confirmed with Stripe.`
+        : `The automatic ${bank ? "debit" : "charge"} of ${money} didn't go through.`,
     };
     out.push(
       ...toOwners(
@@ -1060,22 +1748,31 @@ function autoBillFailureMessages(
           entityType: "notification",
           entitySourceId: inv.sourceId,
           clientSourceId: inv.clientSourceId,
-          subject: `${who} has had an unsuccessful payment on invoice ${number}`,
+          subject: unknown
+            ? `The automatic payment on invoice ${number} is being confirmed`
+            : `${who} has had an unsuccessful payment on invoice ${number}`,
           body: ownerBody(
             ctx,
             owner,
-            [
-              `The automatic ${bank ? "debit" : "charge"} for invoice ${number} (${money}) didn't go through${retrying ? `. It will be tried again within 24 hours` : attempt > 1 ? `, and it won't be tried again automatically` : ""}.`,
-              "",
-              reason || "The saved card wasn't charged.",
-              "",
-              draft
-                ? "The invoice is still a draft, so the client wasn't emailed about it. Send them the invoice so they can pay it online, or use Retry payment on the invoice."
-                : p.attempted === true
-                  ? "The invoice is declined and still unpaid. The client can pay it with the invoice's link, or use Retry payment on the invoice."
-                  : "The invoice is still unpaid. The client can pay it with the invoice's link.",
-              ...(link ? ["", `View the invoice: ${link}`] : []),
-            ],
+            unknown
+              ? [
+                  `The automatic ${bank ? "debit" : "charge"} for invoice ${number} (${money}) is being confirmed with Stripe. Stripe didn't answer, so it's not known yet whether ${bank ? "the account was debited" : "the card was charged"}; it may well have gone through.`,
+                  "",
+                  "Freshbos checks with Stripe again shortly and records the payment if it went through. Until then the invoice's pay link is off and it isn't charged again. You can also check the payment in Stripe, then use Check with Stripe in Charge Card on the invoice.",
+                  ...(link ? ["", `View the invoice: ${link}`] : []),
+                ]
+              : [
+                  `The automatic ${bank ? "debit" : "charge"} for invoice ${number} (${money}) didn't go through${retrying ? `. It will be tried again within 24 hours` : attempt > 1 ? `, and it won't be tried again automatically` : ""}.`,
+                  "",
+                  reason || "The saved card wasn't charged.",
+                  "",
+                  draft
+                    ? "The invoice is still a draft, so the client wasn't emailed about it. Send them the invoice so they can pay it online, or use Retry payment on the invoice."
+                    : p.attempted === true
+                      ? "The invoice is declined and still unpaid. The client can pay it with the invoice's link, or use Retry payment on the invoice."
+                      : "The invoice is still unpaid. The client can pay it with the invoice's link.",
+                  ...(link ? ["", `View the invoice: ${link}`] : []),
+                ],
             PAYMENT_FAILED_SETTING,
           ),
         }),
@@ -1107,6 +1804,9 @@ function autoBillFailureMessages(
  */
 function cardChargeFailureMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
   const { db } = ctx.deps;
+  // One debit that paid several invoices in the client portal (#604): one notice listing them (#620).
+  const ids = Array.isArray(p.invoiceSourceIds) ? p.invoiceSourceIds.map(String) : [];
+  if (ids.length > 1) return sharedChargeFailureMessages(ctx, p, ids);
   const inv = loadInvoice(db, p.invoiceSourceId);
   if (!inv) return [];
   const client = loadClient(db, inv.clientSourceId);
@@ -1115,7 +1815,7 @@ function cardChargeFailureMessages(ctx: Context, p: Record<string, unknown>): Qu
   const bank = p.method === "bank";
   const card = text(p.card);
   const amount = ctx.money(text(p.amount) || inv.outstanding || inv.amount, inv.currencyCode);
-  const reason = text(p.message);
+  const reason = plainPaymentReason(text(p.message));
   const key = text(p.paymentIntentId) || inv.sourceId;
   const path = `/invoices/${inv.sourceId}`;
   const link = ctx.appLink(path);
@@ -1162,6 +1862,132 @@ function cardChargeFailureMessages(ctx: Context, p: Record<string, unknown>): Qu
   return out;
 }
 
+/**
+ * A saved bank debit the client started in the portal for several invoices that failed later: one
+ * email to each owner and one to the client, listing every invoice, instead of one per invoice (#620).
+ */
+function sharedChargeFailureMessages(
+  ctx: Context,
+  p: Record<string, unknown>,
+  ids: string[],
+): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const rows = ids.map((id) => loadInvoice(db, id)).filter((r): r is InvoiceRow => Boolean(r));
+  if (!rows.length) return [];
+  const first = rows[0];
+  const client = loadClient(db, first.clientSourceId);
+  const who = clientName(client, first.organization);
+  const list = rows.map((r) => r.invoiceNumber || r.sourceId).join(", ");
+  const bank = p.method === "bank";
+  const card = text(p.card);
+  const amount = ctx.money(text(p.amount), first.currencyCode);
+  const reason = plainPaymentReason(text(p.message));
+  const key = text(p.paymentIntentId) || ids.join(",");
+  const what = bank ? "debit" : "charge";
+  const email = clientFailedPaymentEmail(ctx, first, client, {
+    card,
+    bank,
+    code: "",
+    reason,
+    dedupeKey: `client:card_charge_failed:${key}`,
+    many: { numbers: list, rows },
+  });
+  const path = first.clientSourceId ? `/clients/${first.clientSourceId}` : "/invoices";
+  const out = toOwners(
+    ctx,
+    "paymentFailed",
+    `card_charge_failed:${key}`,
+    {
+      path,
+      summary: `The ${what} of ${amount}${card ? ` from ${card}` : ""} for invoices ${list} didn't go through.`,
+    },
+    (owner) => ({
+      kind: "payment_failed",
+      entityType: "notification",
+      entitySourceId: first.sourceId,
+      clientSourceId: first.clientSourceId,
+      subject: `${who} has had an unsuccessful payment on invoices ${list}`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `The ${amount} ${what}${card ? ` from ${card}` : ""} that ${who} started in the client portal for ${rows.length} invoices didn't go through:`,
+          "",
+          ...rows.map((r) => {
+            const link = ctx.appLink(`/invoices/${r.sourceId}`);
+            return `- Invoice ${r.invoiceNumber || r.sourceId}${link ? `: ${link}` : ""}`;
+          }),
+          "",
+          reason || "The payment failed.",
+          "",
+          email
+            ? "The invoices are still unpaid. The client was emailed to pay them another way."
+            : "The invoices are still unpaid. The client can pay them in their client account, or you can charge them with Charge Card.",
+        ],
+        PAYMENT_FAILED_SETTING,
+      ),
+    }),
+  );
+  if (email) out.push(email);
+  return out;
+}
+
+/**
+ * A saved card or bank account the client charged in the portal was declined there and then (#696):
+ * the client saw it on the page, so only the owners hear, with the amount, card and invoices, as for
+ * a debit that fails later (#620).
+ */
+function portalChargeDeclinedMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const ids = Array.isArray(p.invoiceSourceIds) ? p.invoiceSourceIds.map(String) : [];
+  const rows = ids.map((id) => loadInvoice(db, id)).filter((r): r is InvoiceRow => Boolean(r));
+  if (!rows.length) return [];
+  const first = rows[0];
+  const who = clientName(loadClient(db, first.clientSourceId), first.organization);
+  const list = rows.map((r) => r.invoiceNumber || r.sourceId).join(", ");
+  const many = rows.length > 1;
+  const card = text(p.card);
+  const what = p.method === "bank" ? "debit" : "charge";
+  const amount = ctx.money(text(p.amount), first.currencyCode);
+  const reason = plainPaymentReason(text(p.message));
+  const key = text(p.paymentIntentId) || `${ids.join(",")}:${Date.now()}`;
+  const path =
+    many && first.clientSourceId
+      ? `/clients/${first.clientSourceId}`
+      : `/invoices/${first.sourceId}`;
+  const summary = `The ${amount} ${what}${card ? ` from ${card}` : ""} for invoice${many ? "s" : ""} ${list} didn't go through.`;
+  return toOwners(
+    ctx,
+    "paymentFailed",
+    `portal_charge_declined:${key}`,
+    { path, summary },
+    (owner) => ({
+      kind: "payment_failed",
+      entityType: "notification",
+      entitySourceId: first.sourceId,
+      clientSourceId: first.clientSourceId,
+      subject: `${who} has had an unsuccessful payment on invoice${many ? "s" : ""} ${list}`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `${who} tried to pay in the client portal. ${summary}`,
+          "",
+          ...rows.map((r) => {
+            const link = ctx.appLink(`/invoices/${r.sourceId}`);
+            return `- Invoice ${r.invoiceNumber || r.sourceId}${link ? `: ${link}` : ""}`;
+          }),
+          "",
+          reason || "The payment was declined.",
+          "",
+          `The invoice${many ? "s are" : " is"} still unpaid. The client can pay another way in their client account.`,
+        ],
+        PAYMENT_FAILED_SETTING,
+      ),
+    }),
+  );
+}
+
 type InvoiceRow = NonNullable<ReturnType<typeof loadInvoice>>;
 type ClientRow = ReturnType<typeof loadClient>;
 
@@ -1181,22 +2007,28 @@ function clientFailedPaymentEmail(
     reason: string;
     retryAt?: string | null;
     dedupeKey: string;
+    /** Several invoices paid by one charge (#620): listed, their total due, the client account link. */
+    many?: { numbers: string; rows: InvoiceRow[] };
   },
 ): QueuedEmail | null {
   const { db } = ctx.deps;
   const clientEmail = parseAddress(text(client?.email));
   if (!clientEmail || !ctx.settings.clientPaymentFailed) return null;
   const retrying = f.retryAt !== undefined;
-  const number = inv.invoiceNumber || inv.sourceId;
-  const { language, locale } = clientDocumentLocale(db, client?.sourceId);
-  const t = documentTranslator(language);
+  const number = f.many?.numbers ?? (inv.invoiceNumber || inv.sourceId);
+  const due = (f.many?.rows ?? [inv]).reduce(
+    (sum, r) => sum + (Number(r.outstanding ?? r.amount) || 0),
+    0,
+  );
+  const { language, locale, quotes } = clientDocumentLocale(db, client?.sourceId);
+  const t = documentTranslator(language, { quotes });
   // "Visa ending 4242" in the client's words, while the method charged is still the saved one.
   const saved = getSavedCard(db, client?.sourceId);
   const method =
     saved && cardLabel(saved) === f.card
       ? isBankMethodType(saved.methodType)
         ? saved.last4
-          ? t("cardEnding", { brand: t("bankAccount"), last4: saved.last4 })
+          ? t("bankAccountEnding", { last4: saved.last4 })
           : t("bankAccount")
         : t("cardEnding", {
             brand: saved.brand
@@ -1208,22 +2040,32 @@ function clientFailedPaymentEmail(
   const retryDate = retrying ? clientDate(ctx, f.retryAt ?? null, locale) : "";
   const email = composeClientEmail(ctx, "payment_failed", {
     client,
-    builtIn: defaultClientEmail({ language, kind: "payment_failed" }),
+    builtIn: defaultClientEmail({ language, quotes, kind: "payment_failed" }),
     vars: {
       invoice_number: number,
       amount_due: formatMoney(
-        Number(inv.outstanding ?? inv.amount) || 0,
+        due,
         text(inv.currencyCode) || getBusinessProfile(db).currency,
         locale,
       ),
       payment_method: method,
       // Written to the client: "Your bank needs you to confirm…", not the owner's wording.
-      reason: f.code === "authentication_required" ? t("paymentFailedConfirmReason") : f.reason,
+      reason:
+        f.code === "authentication_required"
+          ? t("paymentFailedConfirmReason")
+          : f.code === "mandate_missing"
+            ? t("paymentFailedMandateReason")
+            : f.reason,
       retry_date: retryDate,
       next_step: retrying
         ? t("paymentFailedRetry", { method, date: retryDate })
         : t("paymentFailedDeclined"),
-      link: ctx.appLink("") ? shareLinkMarker("invoice", inv.sourceId) : "",
+      // Several invoices: the client account, where they're all listed to pay.
+      link: f.many
+        ? (ctx.portalLink() ?? "")
+        : ctx.appLink("")
+          ? shareLinkMarker("invoice", inv.sourceId)
+          : "",
     },
   });
   return {
@@ -1258,7 +2100,23 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
   const who = clientName(client, inv.organization || text(p.customerName));
   const number = inv.invoiceNumber || inv.sourceId;
   const currency = payment?.currencyCode || text(p.currencyCode) || inv.currencyCode;
-  const amount = ctx.money(payment?.amount ?? p.amount, currency);
+  // What the client was charged (#703): the payment plus the tip and card rounding its charge
+  // booked beside it (a $50.10 payment with a $7.77 tip was a $57.87 charge).
+  const extras = online && payment ? chargeExtrasFor(db, payment.sourceId) : null;
+  const paidMinor =
+    toThousandths(payment?.amount ?? (p.amount as string | undefined)) +
+    (extras ? extras.tipMinor + extras.roundingMinor : 0);
+  const paid = fromThousandths(paidMinor);
+  const amount = ctx.money(paid, currency);
+  const ownerExtras = extras
+    ? [
+        extras.tipMinor > 0 ? `a ${ctx.money(fromThousandths(extras.tipMinor), currency)} tip` : "",
+        extras.roundingMinor > 0
+          ? `${ctx.money(fromThousandths(extras.roundingMinor), currency)} of card rounding`
+          : "",
+      ].filter(Boolean)
+    : [];
+  const including = ownerExtras.length ? `, including ${ownerExtras.join(" and ")}` : "";
   const outstandingNum = Number(inv.outstanding ?? 0);
   const balanceLine =
     outstandingNum > 0
@@ -1297,8 +2155,8 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
             owner,
             [
               autoBill
-                ? `${who}'s saved ${bankDebit ? "bank account was debited" : "card was charged"} ${amount} for invoice ${number}.`
-                : `${who} paid ${amount} online for invoice ${number}.`,
+                ? `${who}'s saved ${bankDebit ? "bank account was debited" : "card was charged"} ${amount} for invoice ${number}${including}.`
+                : `${who} paid ${amount} online for invoice ${number}${including}.`,
               balanceLine,
               ...(link ? ["", `View the invoice: ${link}`] : []),
             ],
@@ -1312,11 +2170,13 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
   const clientEmail = parseAddress(text(client?.email));
   if (clientEmail && (!online || ctx.settings.clientPaymentReceipt)) {
     // In the client's language and number format, from the payment receipt template.
-    const { language, locale } = clientDocumentLocale(db, client?.sourceId);
+    const { language, locale, quotes } = clientDocumentLocale(db, client?.sourceId);
+    const t = documentTranslator(language);
     const email = composeClientEmail(ctx, "payment_receipt", {
       client,
       builtIn: defaultClientEmail({
         language,
+        quotes,
         kind: "payment_receipt",
         autoBill,
         bankDebit,
@@ -1324,7 +2184,31 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
       }),
       vars: {
         invoice_number: number,
-        amount_paid: formatMoney(Number(payment?.amount ?? p.amount) || 0, text(currency), locale),
+        amount_paid: formatMoney(Number(paid) || 0, text(currency), locale),
+        payment_breakdown: extras
+          ? [
+              extras.tipMinor > 0
+                ? t("receiptIncludesTip", {
+                    amount: formatMoney(
+                      Number(fromThousandths(extras.tipMinor)),
+                      text(currency),
+                      locale,
+                    ),
+                  })
+                : "",
+              extras.roundingMinor > 0
+                ? t("receiptIncludesRounding", {
+                    amount: formatMoney(
+                      Number(fromThousandths(extras.roundingMinor)),
+                      text(currency),
+                      locale,
+                    ),
+                  })
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : "",
         payment_date: clientDate(ctx, payment?.date || new Date().toISOString(), locale),
         amount_outstanding: formatMoney(
           Math.max(0, outstandingNum),
@@ -1342,6 +2226,103 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
       clientSourceId: client?.sourceId ?? null,
       entityType: "invoice",
       entitySourceId: inv.sourceId,
+      ...email,
+    });
+  }
+  return out;
+}
+
+/**
+ * Several invoices paid with one charge in the client portal (#721): one owner email and one client
+ * receipt for the charge, listing each invoice and what it was paid, instead of one of each per
+ * invoice. Keyed by the charge, so a retried webhook queues nothing new.
+ */
+function sharedPaymentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const list = Array.isArray(p.invoices) ? p.invoices.filter(isRecord) : [];
+  const paid = list.flatMap((x) => {
+    const inv = loadInvoice(db, x.invoiceSourceId);
+    return inv ? [{ inv, amount: text(x.amount) }] : [];
+  });
+  if (paid.length === 0) return [];
+  const first = paid[0].inv;
+  const client = loadClient(db, text(p.clientSourceId) || first.clientSourceId);
+  const who = clientName(client, first.organization);
+  const currency = text(p.currencyCode) || first.currencyCode;
+  const numbers = paid.map(({ inv }) => inv.invoiceNumber || inv.sourceId);
+  const listed = numbers.join(", ");
+  const amount = ctx.money(text(p.amount), currency);
+  const outstanding = paid.reduce((sum, { inv }) => sum + (Number(inv.outstanding ?? 0) || 0), 0);
+  const key = text(p.chargeRef) || paid.map(({ inv }) => inv.sourceId).join(",");
+  const path = client ? `/clients/${client.sourceId}` : "/invoices";
+  const link = ctx.appLink(path);
+  const out = toOwners(
+    ctx,
+    "invoicePaid",
+    `payment:charge:${key}`,
+    { path, summary: `Paid online: ${amount} for invoices ${listed}.` },
+    (owner) => ({
+      kind: "payment_received",
+      entityType: "notification",
+      entitySourceId: first.sourceId,
+      clientSourceId: client?.sourceId ?? first.clientSourceId,
+      subject:
+        outstanding > 0
+          ? `${who} made a payment on invoices ${listed}`
+          : `${who} has paid invoices ${listed}`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `${who} paid ${amount} online for ${paid.length} invoices:`,
+          ...paid.map(({ inv, amount: a }) => {
+            const left = Number(inv.outstanding ?? 0);
+            return `- Invoice ${inv.invoiceNumber || inv.sourceId}: ${ctx.money(a, currency)}${left > 0 ? ` (${ctx.money(left, inv.currencyCode)} outstanding)` : " (paid in full)"}`;
+          }),
+          ...(link ? ["", `View the client: ${link}`] : []),
+        ],
+        "An online payment is received",
+      ),
+    }),
+  );
+
+  const clientEmail = parseAddress(text(client?.email));
+  if (client && clientEmail && ctx.settings.clientPaymentReceipt) {
+    const { language, locale, quotes } = clientDocumentLocale(db, client.sourceId);
+    const t = documentTranslator(language, { quotes });
+    const email = composeClientEmail(ctx, "payment_receipt", {
+      client,
+      builtIn: defaultClientEmail({
+        language,
+        quotes,
+        kind: "payment_receipt",
+        paidInFull: outstanding <= 0,
+        manyInvoices: paid.length > 1,
+      }),
+      vars: {
+        invoice_number: listed,
+        amount_paid: formatMoney(Number(text(p.amount)) || 0, text(currency), locale),
+        // Each invoice and what of the charge paid it.
+        payment_breakdown: paid
+          .map(
+            ({ inv, amount: a }) =>
+              `${t("invoiceNo", { number: inv.invoiceNumber || inv.sourceId })}: ${formatMoney(Number(a) || 0, text(currency), locale)}`,
+          )
+          .join("\n"),
+        payment_date: clientDate(ctx, new Date().toISOString(), locale),
+        amount_outstanding: formatMoney(Math.max(0, outstanding), text(currency), locale),
+        // Several invoices: the client account, where they're all listed.
+        link: ctx.portalLink() ?? "",
+      },
+    });
+    out.push({
+      dedupeKey: `client:payment:charge:${key}`,
+      kind: "payment_receipt",
+      recipient: "client",
+      toEmail: clientEmail,
+      clientSourceId: client.sourceId,
+      entityType: "invoice",
+      entitySourceId: first.sourceId,
       ...email,
     });
   }
@@ -1430,7 +2411,7 @@ export async function deliverNotificationEmails(
           .run();
       try {
         // Share links go into the email but not into Sent Emails.
-        const links = resolveShareLinks(row.body);
+        const links = resolveShareLinks(db, row.body);
         const sent = await sendEmail(db, {
           toEmail: row.toEmail,
           subject: row.subject,
@@ -1476,4 +2457,109 @@ export async function deliverNotificationEmails(
 export function listNotificationEmails(db: DatabaseClient, statuses?: string[]) {
   const q = db.select().from(notificationEmails);
   return (statuses?.length ? q.where(inArray(notificationEmails.status, statuses)) : q).all();
+}
+
+// ---------------------------------------------------------------------------
+// "Send a thank you" (#629)
+// ---------------------------------------------------------------------------
+
+/** Where the thank-you's invoice link goes; filled in when it is sent, never stored. */
+export const THANK_YOU_LINK_FIELD = "{{link}}";
+
+/**
+ * The "Send a thank you" email for a payment, from the payment thank-you template (Settings →
+ * Email → Email templates): the business's own text, or the built-in text in the client's
+ * language. The invoice link stays as {{link}} (see sendPaymentThankYou). Null when the payment
+ * or its invoice is gone.
+ */
+export function paymentThankYouDraft(
+  deps: Deps,
+  paymentSourceId: string,
+): {
+  toEmail: string;
+  subject: string;
+  body: string;
+  clientSourceId: string | null;
+  invoiceSourceId: string;
+  /** Nothing is left of the payment: it was refunded in full (#699). */
+  refundedInFull: boolean;
+} | null {
+  const { db } = deps;
+  const payment = db.select().from(payments).where(eq(payments.sourceId, paymentSourceId)).get();
+  const inv = payment?.invoiceSourceId ? loadInvoice(db, payment.invoiceSourceId) : undefined;
+  if (!payment || !inv) return null;
+  const ctx = contextFor(deps, []);
+  const client = loadClient(db, payment.clientSourceId ?? inv.clientSourceId);
+  const { language, locale, quotes } = clientDocumentLocale(db, client?.sourceId);
+  const currency = text(payment.currencyCode) || text(inv.currencyCode);
+  const email = composeClientEmail(ctx, "payment_thank_you", {
+    client,
+    builtIn: defaultClientEmail({
+      language,
+      quotes,
+      kind: "payment_thank_you",
+      hasName: Boolean(text(client?.firstName)),
+    }),
+    vars: {
+      invoice_number: inv.invoiceNumber || inv.sourceId,
+      amount_paid: formatMoney(Number(payment.amount) || 0, currency, locale),
+      payment_date: clientDate(ctx, payment.date || "", locale),
+      amount_outstanding: formatMoney(
+        Math.max(0, Number(inv.outstanding ?? 0) || 0),
+        text(inv.currencyCode) || currency,
+        locale,
+      ),
+      // Without APP_URL there's no link, and its line is left out.
+      link: ctx.appLink("") ? THANK_YOU_LINK_FIELD : "",
+    },
+  });
+  return {
+    toEmail: parseAddress(text(client?.email)) ?? "",
+    subject: email.subject,
+    body: email.body,
+    clientSourceId: client?.sourceId ?? inv.clientSourceId ?? null,
+    invoiceSourceId: inv.sourceId,
+    refundedInFull: !(Number(payment.amount) > 0) && paymentRefundsOf(payment.rawJson),
+  };
+}
+
+/** True when the payment had refunds recorded (an online payment's refunds, refunds.ts). */
+function paymentRefundsOf(rawJson: unknown): boolean {
+  return (
+    isRecord(rawJson) && Array.isArray(rawJson.stripe_refunds) && rawJson.stripe_refunds.length > 0
+  );
+}
+
+/**
+ * Sends a thank-you for a payment now: no PDF, filed in Sent Emails under the payment, the
+ * invoice's share link put in for the client and left out of the stored copy.
+ */
+export async function sendPaymentThankYou(
+  deps: Deps,
+  input: {
+    paymentSourceId: string;
+    invoiceSourceId: string;
+    clientSourceId: string | null;
+    to: string;
+    cc?: string | null;
+    subject: string;
+    body: string;
+  },
+) {
+  const links = resolveShareLinks(
+    deps.db,
+    input.body.replaceAll(THANK_YOU_LINK_FIELD, shareLinkMarker("invoice", input.invoiceSourceId)),
+  );
+  return sendEmail(deps.db, {
+    toEmail: input.to,
+    ccEmail: input.cc ?? null,
+    subject: input.subject,
+    body: links.sent,
+    storedBody: links.stored,
+    clientSourceId: input.clientSourceId,
+    entityType: "payment",
+    entitySourceId: input.paymentSourceId,
+    kind: "payment_thank_you",
+    attachPdf: false,
+  });
 }

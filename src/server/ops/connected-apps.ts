@@ -9,6 +9,7 @@
  */
 import { z } from "zod";
 import { MCP_WRITE_SCOPE } from "../auth/better-auth";
+import type { SqlLike } from "../services/auth-store";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -47,19 +48,24 @@ function hostOf(uri: string | undefined): string {
 
 const iso = (ms: number | null) => (ms ? new Date(Number(ms)).toISOString() : null);
 
-function requireBrowserSession(ctx: OpContext) {
+export function requireBrowserSession(ctx: OpContext) {
   const auth = ctx.session!;
   if (auth.apiTokenId || auth.oauthGrantId)
     throw new OpError(403, "Connected apps can only be managed from a signed-in session");
   return auth;
 }
 
-export function listConnectedApps(ctx: OpContext, userSourceId: string): ConnectedApp[] {
-  const rows = ctx.sqlite
+/** The member's connected apps, from an identity database (the directory's). */
+export function listConnectedAppsIn(sqlite: SqlLike, userSourceId: string): ConnectedApp[] {
+  const rows = sqlite
     .prepare(
       `SELECT c.id, c.client_id, c.scopes, c.created_at, o.name, o.redirect_uris,
-         (SELECT MAX(r.created_at) FROM oauth_refresh_token r
-            WHERE r.user_id = c.user_id AND r.client_id = c.client_id) AS last_used_at,
+         MAX(
+           COALESCE((SELECT MAX(r.created_at) FROM oauth_refresh_token r
+             WHERE r.user_id = c.user_id AND r.client_id = c.client_id), 0),
+           COALESCE((SELECT u.last_used_at FROM oauth_app_usage u
+             WHERE u.user_id = c.user_id AND u.client_id = c.client_id), 0)
+         ) AS last_used_at,
          (SELECT MAX(r.expires_at) FROM oauth_refresh_token r
             WHERE r.user_id = c.user_id AND r.client_id = c.client_id AND r.revoked IS NULL) AS expires_at
        FROM oauth_consent c JOIN oauth_client o ON o.client_id = c.client_id
@@ -88,12 +94,41 @@ export function listConnectedApps(ctx: OpContext, userSourceId: string): Connect
   }));
 }
 
+/** Records that a connected app's token was used (at most once a minute per app, #755). */
+export function markAppUsed(sqlite: SqlLike, userSourceId: string, clientId: string): void {
+  const now = Date.now();
+  sqlite
+    .prepare(
+      `INSERT INTO oauth_app_usage (user_id, client_id, last_used_at) VALUES (?, ?, ?)
+       ON CONFLICT(user_id, client_id) DO UPDATE SET last_used_at = excluded.last_used_at
+       WHERE oauth_app_usage.last_used_at < excluded.last_used_at - 60000`,
+    )
+    .run(userSourceId, clientId, now);
+}
+
+/** Deletes the member's consent for an app and revokes its tokens, which stops it at once. */
+export function disconnectAppIn(sqlite: SqlLike, userSourceId: string, clientId: string): void {
+  const now = Date.now();
+  sqlite
+    .prepare("DELETE FROM oauth_consent WHERE user_id = ? AND client_id = ?")
+    .run(userSourceId, clientId);
+  sqlite
+    .prepare("DELETE FROM oauth_app_usage WHERE user_id = ? AND client_id = ?")
+    .run(userSourceId, clientId);
+  for (const table of ["oauth_access_token", "oauth_refresh_token"])
+    sqlite
+      .prepare(
+        `UPDATE ${table} SET revoked = ? WHERE user_id = ? AND client_id = ? AND revoked IS NULL`,
+      )
+      .run(now, userSourceId, clientId);
+}
+
 /** GET /api/auth/connected-apps */
 export const list = defineOp({
   access: "session",
-  run: (ctx) => {
+  run: async (ctx) => {
     const auth = requireBrowserSession(ctx);
-    return { data: listConnectedApps(ctx, auth.userSourceId) };
+    return { data: await ctx.services.identity.listConnectedApps(auth.userSourceId) };
   },
 });
 
@@ -101,25 +136,13 @@ export const list = defineOp({
 export const revoke = defineOp({
   access: "session",
   input: z.object({ id: z.string().min(1).max(100) }),
-  run: (ctx, { id }) => {
+  run: async (ctx, { id }) => {
     const auth = requireBrowserSession(ctx);
-    const consent = ctx.sqlite
-      .prepare("SELECT client_id FROM oauth_consent WHERE id = ? AND user_id = ?")
-      .get(id, auth.userSourceId) as { client_id?: string } | undefined;
-    if (!consent?.client_id) throw new OpError(404, "Connected app not found");
-    const now = Date.now();
-    ctx.sqlite
-      .prepare("DELETE FROM oauth_consent WHERE user_id = ? AND client_id = ?")
-      .run(auth.userSourceId, consent.client_id);
-    for (const table of ["oauth_access_token", "oauth_refresh_token"])
-      ctx.sqlite
-        .prepare(
-          `UPDATE ${table} SET revoked = ? WHERE user_id = ? AND client_id = ? AND revoked IS NULL`,
-        )
-        .run(now, auth.userSourceId, consent.client_id);
+    const clientId = await ctx.services.identity.disconnectConsent(auth.userSourceId, id);
+    if (!clientId) throw new OpError(404, "Connected app not found");
     ctx.services.recordEvent("auth.oauth.revoke", "auth-api", {
       userSourceId: auth.userSourceId,
-      clientId: consent.client_id,
+      clientId,
     });
     return { ok: true as const };
   },

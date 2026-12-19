@@ -62,7 +62,7 @@ export function RecentCardsSection({
   return (
     <section className={`ui-recent-sec ${className}`.trim()}>
       <div className="ui-recent-head">
-        <h3>{title}</h3>
+        <h2>{title}</h2>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           {rightAction}
           {allowHide && (
@@ -310,7 +310,7 @@ export function RecentReceiptCard({
             >
               <CategoryIcon category={category} />
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {category || "Uncategorized"}
+                {category || "Uncategorized Expenses"}
               </span>
             </div>
             <div className="ui-doc-client" style={{ fontSize: 14, marginTop: 8 }} title={merchant}>

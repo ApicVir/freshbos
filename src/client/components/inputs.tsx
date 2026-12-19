@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { moneyDecimals } from "../../shared/money";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Calendar as CalIcon } from "lucide-react";
+import { Check, ChevronDown, Upload } from "lucide-react";
 import { defaultCurrency, defaultLocale } from "../lib/format";
 import { DecimalInput } from "./decimal-input";
 
-function useOutside(open: boolean, close: () => void) {
+export function useOutside(open: boolean, close: () => void) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -24,7 +25,7 @@ export type Option = { value: string; label: string; group?: string; sublabel?: 
  * ArrowDown/ArrowUp/Enter/Space open the list from the trigger; inside it, arrows/Home/End move,
  * Enter picks, Escape or Tab closes. Focus returns to the trigger after a pick or Escape.
  */
-function useListboxKeys<T>({
+export function useListboxKeys<T>({
   open,
   setOpen,
   items,
@@ -112,7 +113,7 @@ function useListboxKeys<T>({
 }
 
 let listboxCounter = 0;
-function useListboxId() {
+export function useListboxId() {
   const [id] = useState(() => `lb-${++listboxCounter}`);
   return id;
 }
@@ -402,6 +403,80 @@ export function Toggle({
   );
 }
 
+// ---------------- File button ----------------
+/**
+ * A file picker that looks like the app's buttons (the bank-statement import's): a hidden file input
+ * opened by a "Choose file" button, with the chosen file's name beside it unless the form shows it
+ * itself (`showName={false}`, with `describedBy` naming that note). A file dropped on it is a pick too.
+ */
+export function FileButton({
+  id,
+  accept,
+  onFile,
+  text = "Choose file",
+  showName = true,
+  labelledBy,
+  describedBy,
+}: {
+  id?: string;
+  accept: string;
+  onFile: (file: File | undefined) => void;
+  text?: string;
+  showName?: boolean;
+  /** The visible label's id: the button is named by it and its own text (WCAG 2.5.3, label in name). */
+  labelledBy?: string;
+  describedBy?: string;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const ownId = useId();
+  const buttonId = id ?? ownId;
+  const nameId = `${ownId}-name`;
+  const [name, setName] = useState("");
+  function pick(file: File | undefined) {
+    setName(file?.name ?? "");
+    onFile(file);
+  }
+  return (
+    <div
+      style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}
+      // Without this, a file dropped here opens in the tab in place of the page and the form is lost.
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const file = e.dataTransfer.files[0];
+        if (file) pick(file);
+      }}
+    >
+      <input
+        ref={input}
+        type="file"
+        accept={accept}
+        hidden
+        onChange={(e) => {
+          pick(e.target.files?.[0]);
+          // Cleared, so choosing the same file again still fires change.
+          e.target.value = "";
+        }}
+      />
+      <button
+        id={buttonId}
+        type="button"
+        className="btn sm"
+        aria-labelledby={labelledBy ? `${labelledBy} ${buttonId}` : undefined}
+        aria-describedby={showName ? nameId : describedBy}
+        onClick={() => input.current?.click()}
+      >
+        <Upload size={14} aria-hidden="true" /> {text}
+      </button>
+      {showName ? (
+        <span id={nameId} className="muted" style={{ fontSize: 12.5, overflowWrap: "anywhere" }}>
+          {name || "No file chosen"}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 // ---------------- Money input ----------------
 /**
  * The symbol shown in a money field: the short one ("$") for the business's own currency, and an
@@ -429,18 +504,22 @@ export function currencySymbol(
 /**
  * A money amount with the currency symbol in front: a DecimalInput (no "e" notation, no scroll-wheel
  * changes) capped at 999,999,999.99 like the server (src/shared/money.ts moneyAmountProblem).
- * Positive only unless `allowNegative` (an opening balance, a statement balance).
+ * Positive only unless `allowNegative` (an opening balance, a statement balance). Takes the decimals
+ * the currency keeps unless `maxDecimals` says otherwise (a unit price): none in JPY or UGX.
+ * Left, the amount is formatted after the symbol ("1,234.50"); focused, it is a plain number (#663).
  */
 export function MoneyInput({
   value,
   onChange,
   currency,
-  placeholder = "0.00",
+  placeholder,
   allowNegative,
-  maxDecimals = 2,
+  maxDecimals,
   ariaLabel,
   id,
   disabled,
+  keepRefusedPaste,
+  onRefusedChange,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -451,7 +530,12 @@ export function MoneyInput({
   ariaLabel?: string;
   id?: string;
   disabled?: boolean;
+  /** See DecimalInput: a pasted 75.555 stays in the field, refused (#701). */
+  keepRefusedPaste?: boolean;
+  onRefusedChange?: (reason: string | null) => void;
 }) {
+  const code = currency || defaultCurrency();
+  const decimals = maxDecimals ?? moneyDecimals(code);
   return (
     <div className="money-input">
       <span className="cur">{currencySymbol(currency || defaultCurrency())}</span>
@@ -460,9 +544,13 @@ export function MoneyInput({
         aria-label={ariaLabel}
         disabled={disabled}
         allowNegative={allowNegative}
-        maxDecimals={maxDecimals}
+        maxDecimals={decimals}
+        currency={code}
+        hideCurrencySymbol
         value={value}
-        placeholder={placeholder}
+        placeholder={placeholder ?? (decimals === 0 ? "0" : "0.00")}
+        keepRefusedPaste={keepRefusedPaste}
+        onRefusedChange={onRefusedChange}
         onValueChange={(_, text) => onChange(text)}
       />
     </div>
@@ -470,218 +558,5 @@ export function MoneyInput({
 }
 
 // ---------------- Date picker ----------------
-/** First day of the week for a locale (0 = Sunday … 6 = Saturday), from Intl week info when the browser has it. */
-function weekStartFor(locale: string): number {
-  try {
-    const loc = new Intl.Locale(locale) as Intl.Locale & {
-      getWeekInfo?: () => { firstDay: number };
-      weekInfo?: { firstDay: number };
-    };
-    const info = loc.getWeekInfo?.() ?? loc.weekInfo;
-    if (info?.firstDay) return info.firstDay % 7; // Intl uses 1 = Monday … 7 = Sunday
-  } catch {
-    // fall through
-  }
-  // No week info (older Firefox): Sunday-start regions are the minority, so only use Sunday for them.
-  const region = (() => {
-    try {
-      return new Intl.Locale(locale).maximize().region ?? "";
-    } catch {
-      return "";
-    }
-  })();
-  return ["US", "CA", "MX", "BR", "JP", "KR", "TW", "IL", "PH", "ZA", "SA", "IN", "AU"].includes(
-    region,
-  )
-    ? 0
-    : 1;
-}
-
-function weekdayLabels(locale: string, weekStart: number): string[] {
-  // 2023-01-01 was a Sunday.
-  const fmtDay = new Intl.DateTimeFormat(locale, { weekday: "narrow" });
-  return Array.from({ length: 7 }, (_, i) =>
-    fmtDay.format(new Date(2023, 0, 1 + ((weekStart + i) % 7))),
-  );
-}
-
-function fmt(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-function display(d: Date) {
-  return d.toLocaleDateString(defaultLocale(), { month: "short", day: "numeric", year: "numeric" });
-}
-
-/** A typed date (YYYY-MM-DD, or YYYY/MM/DD) as YYYY-MM-DD when it is a real calendar date, else null. */
-export function parseTypedDate(text: string): string | null {
-  const m = text.trim().match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
-  if (!m) return null;
-  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const dt = new Date(y, mo - 1, d);
-  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
-  return fmt(dt);
-}
-
-export function DatePicker({
-  value,
-  onChange,
-  placeholder = "Select a date",
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useOutside(open, () => setOpen(false));
-  const selected = value ? new Date(`${value}T00:00:00`) : null;
-  const [view, setView] = useState(() => (selected ? new Date(selected) : new Date()));
-
-  const locale = defaultLocale();
-  const weekStart = useMemo(() => weekStartFor(locale), [locale]);
-  const dow = useMemo(() => weekdayLabels(locale, weekStart), [locale, weekStart]);
-  const year = view.getFullYear();
-  const month = view.getMonth();
-  const first = new Date(year, month, 1);
-  const monthNames = useMemo(
-    () =>
-      Array.from({ length: 12 }, (_, i) =>
-        new Date(2023, i, 1).toLocaleDateString(locale, { month: "long" }),
-      ),
-    [locale],
-  );
-  // Month and year menus jump straight to any date (a lock date years back is two picks, not
-  // dozens of "previous month" clicks); the text box takes a typed date.
-  const thisYear = new Date().getFullYear();
-  const years: number[] = [];
-  for (let y = Math.min(year, thisYear - 30); y <= Math.max(year, thisYear + 10); y++)
-    years.push(y);
-  const [typed, setTyped] = useState("");
-  const commitTyped = () => {
-    const parsed = parseTypedDate(typed);
-    if (!parsed) return false;
-    onChange(parsed);
-    setView(new Date(`${parsed}T00:00:00`));
-    setTyped("");
-    setOpen(false);
-    return true;
-  };
-  const startDow = (first.getDay() - weekStart + 7) % 7;
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const todayStr = fmt(new Date());
-
-  const cells: Array<{ d: Date; muted: boolean }> = [];
-  for (let i = 0; i < startDow; i++)
-    cells.push({ d: new Date(year, month, i - startDow + 1), muted: true });
-  for (let i = 1; i <= daysInMonth; i++) cells.push({ d: new Date(year, month, i), muted: false });
-  while (cells.length % 7 !== 0)
-    cells.push({
-      d: new Date(year, month + 1, cells.length - startDow - daysInMonth + 1),
-      muted: true,
-    });
-
-  return (
-    <div className="ctl" ref={ref}>
-      <button
-        type="button"
-        className={`ctl-trigger ${open ? "open" : ""}`}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <CalIcon size={15} style={{ color: "var(--text-faint)" }} />
-        <span className={`val ${selected ? "" : "placeholder"}`}>
-          {selected ? display(selected) : placeholder}
-        </span>
-        <ChevronDown size={16} className="chev" />
-      </button>
-      {open && (
-        <div className="ctl-pop" style={{ overflow: "visible", maxHeight: "none" }}>
-          <div className="cal">
-            <div className="cal-head">
-              <button
-                type="button"
-                className="cal-nav"
-                aria-label="Previous month"
-                onClick={() => setView(new Date(year, month - 1, 1))}
-              >
-                <ChevronLeft size={16} />
-              </button>
-              <span className="m" aria-live="polite">
-                <select
-                  className="cal-select"
-                  aria-label="Month"
-                  value={month}
-                  onChange={(e) => setView(new Date(year, Number(e.target.value), 1))}
-                >
-                  {monthNames.map((name, i) => (
-                    <option key={name} value={i}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="cal-select"
-                  aria-label="Year"
-                  value={year}
-                  onChange={(e) => setView(new Date(Number(e.target.value), month, 1))}
-                >
-                  {years.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </select>
-              </span>
-              <button
-                type="button"
-                className="cal-nav"
-                aria-label="Next month"
-                onClick={() => setView(new Date(year, month + 1, 1))}
-              >
-                <ChevronRight size={16} />
-              </button>
-            </div>
-            <input
-              className="input cal-typed"
-              aria-label="Type a date (YYYY-MM-DD)"
-              placeholder="Type a date: YYYY-MM-DD"
-              value={typed}
-              onChange={(e) => {
-                setTyped(e.target.value);
-                const parsed = parseTypedDate(e.target.value);
-                if (parsed) setView(new Date(`${parsed}T00:00:00`));
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  commitTyped();
-                }
-              }}
-            />
-            <div className="cal-grid">
-              {dow.map((d, i) => (
-                <div key={i} className="cal-dow">
-                  {d}
-                </div>
-              ))}
-              {cells.map((c, i) => {
-                const ds = fmt(c.d);
-                return (
-                  <button
-                    type="button"
-                    key={i}
-                    className={`cal-day ${c.muted ? "muted" : ""} ${ds === todayStr ? "today" : ""} ${ds === value ? "sel" : ""}`}
-                    onClick={() => {
-                      onChange(ds);
-                      setOpen(false);
-                    }}
-                  >
-                    {c.d.getDate()}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
+// The shared date field lives in date-input.tsx (#504).
+export { CalendarButton, DatePicker, parseTypedDate } from "./date-input";

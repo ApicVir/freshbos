@@ -18,13 +18,16 @@ import { EmptyState, Loading } from "../components/ui";
 import { exportCsv } from "../lib/csv";
 import { isAsOfReport, usesAccountingMethod } from "./reporting/report-modes";
 import { reportRangeError } from "../lib/report-search";
-import type { ReportCompare, ReportSearch } from "../lib/report-search";
+import type { ReportCompare, ReportPaymentFor, ReportSearch } from "../lib/report-search";
 import { useToast } from "../components/toast";
-import { defaultLocale, money } from "../lib/format";
+import { defaultLocale, formatDateText, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { usePageTitle } from "../lib/page-title";
 import { NotFoundScreen } from "../components/route-status";
 import { fiscalYearLabel, fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
+import { moneyDecimals } from "../../shared/money";
+import { DialogBox } from "../components/form-bits";
+import { DatePicker } from "../components/date-input";
 
 type ReportColumn = {
   key: string;
@@ -60,6 +63,10 @@ type Report = {
   rows: ReportRow[];
   footnotes?: string[];
   summaryCards?: Array<{ label: string; value: string | number; isMoney?: boolean }>;
+  /** Audit Log: the cursor of the next (older) page, when there is one. */
+  nextCursor?: string;
+  /** Time Entry Details: the team members it can be filtered to (#588). */
+  teamMembers?: Array<{ value: string; label: string; status: string }>;
   generatedAt: string;
 };
 
@@ -565,8 +572,13 @@ export function ReportsPage() {
         </h1>
       </div>
 
-      {/* Favorite Reports 4 Clipboard Cards Strip */}
-      <section style={{ marginBottom: 32 }}>
+      {/* Favorite Reports 4 Clipboard Cards Strip. On a phone the empty placeholders are hidden
+          (and the whole strip when nothing is a favourite), so the report list comes first (#523). */}
+      <section
+        className="report-favs"
+        data-empty={favReports.length === 0 ? "true" : undefined}
+        style={{ marginBottom: 32 }}
+      >
         <h2
           style={{
             fontSize: 16,
@@ -589,9 +601,6 @@ export function ReportsPage() {
               <div
                 key={slot.id}
                 onClick={() => go(slot.id)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && go(slot.id)}
                 style={{
                   width: 170,
                   height: 210,
@@ -633,7 +642,7 @@ export function ReportsPage() {
                     right: 8,
                     background: "none",
                     border: 0,
-                    padding: 4,
+                    padding: 6,
                     cursor: "pointer",
                     color: "#3b82f6",
                   }}
@@ -679,7 +688,16 @@ export function ReportsPage() {
                     marginBottom: "auto",
                   }}
                 >
-                  {slot.title}
+                  <button
+                    type="button"
+                    className="report-card-link"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      go(slot.id);
+                    }}
+                  >
+                    {slot.title}
+                  </button>
                 </div>
 
                 {/* Subtle bottom skeleton bars */}
@@ -710,6 +728,7 @@ export function ReportsPage() {
             ) : (
               <div
                 key={`empty-slot-${idx}`}
+                className="report-fav-empty"
                 style={{
                   width: 170,
                   height: 210,
@@ -807,22 +826,13 @@ export function ReportsPage() {
           >
             {cat.group}
           </h2>
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(2, minmax(0, 360px))",
-              gap: 14,
-            }}
-          >
+          <div className="report-list-grid">
             {cat.reports.map((r) => {
               const isFav = favorites.includes(r.id);
               return (
                 <div
                   key={r.id}
                   onClick={() => go(r.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && go(r.id)}
                   style={{
                     background: "#ffffff",
                     border: "1px solid #cbd5e1",
@@ -859,7 +869,16 @@ export function ReportsPage() {
                         lineHeight: 1.3,
                       }}
                     >
-                      {r.title}
+                      <button
+                        type="button"
+                        className="report-card-link"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          go(r.id);
+                        }}
+                      >
+                        {r.title}
+                      </button>
                     </div>
                     <div
                       style={{
@@ -882,7 +901,7 @@ export function ReportsPage() {
                       right: 8,
                       background: "none",
                       border: 0,
-                      padding: 4,
+                      padding: 6,
                       cursor: "pointer",
                       color: isFav ? "#3b82f6" : "#64748b",
                     }}
@@ -933,34 +952,42 @@ function currencyLabel(code: string): string {
   }
 }
 
+/** Report amounts show 2 decimals, or 3 for KWD and the other three-decimal currencies (#460). */
+function reportDecimals(currency?: string | null): number {
+  return Math.max(2, moneyDecimals(currency));
+}
+
 /**
- * Formats a number with 2 decimal places (without currency symbol) for regular report line rows.
+ * Formats a number with 2 decimal places (3 for KWD), without currency symbol, for regular report
+ * line rows.
  */
-function formatNumber2(value: number | string): string {
+function formatNumber2(value: number | string, currency?: string | null): string {
   const num = typeof value === "string" ? Number(value) : value;
   if (!Number.isFinite(num)) return String(value);
+  const d = reportDecimals(currency);
   return new Intl.NumberFormat(defaultLocale(), {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: d,
+    maximumFractionDigits: d,
   }).format(num);
 }
 
 /**
- * Formats a currency value with 2 decimal places (e.g. `$12,345.67`, `$0.00`).
+ * Formats a currency value with 2 decimal places (e.g. `$12,345.67`, `$0.00`), or 3 for KWD.
  */
 function formatMoney2(value: number | string, currency: string): string {
   const num = typeof value === "string" ? Number(value) : value;
   if (!Number.isFinite(num)) return String(value);
+  const d = reportDecimals(currency);
   let formatted: string;
   try {
     formatted = new Intl.NumberFormat(defaultLocale(), {
       style: "currency",
       currency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
+      minimumFractionDigits: d,
+      maximumFractionDigits: d,
     }).format(num);
   } catch {
-    formatted = `${num.toFixed(2)} ${currency}`;
+    formatted = `${num.toFixed(d)} ${currency}`;
     return formatted;
   }
   return formatted;
@@ -1063,6 +1090,17 @@ function ReportDetailView() {
   const appliedAccount = reportId === "general-ledger" ? (search.account ?? "") : "";
   // Audit Log only: one record's changes, when opened from an invoice's View Audit Log.
   const appliedRecord = reportId === "audit-log" ? (search.record ?? "") : "";
+  // Time Entry Details and Project Profitability only: one project, from its Reports tab.
+  const appliedProject =
+    reportId === "time-entry-details" || reportId === "project-profitability"
+      ? (search.project ?? "")
+      : "";
+  // Payments Collected only: invoice payments or other income (FreshBooks' "Payment For").
+  const appliedPaymentFor: ReportPaymentFor | "" =
+    reportId === "payments-collected" ? (search.paymentFor ?? "") : "";
+  // Time Entry Details only: one team member's time, deleted members included (#588).
+  const isTimeEntryReport = reportId === "time-entry-details" || reportId === "time-entry";
+  const appliedTeamMember = isTimeEntryReport ? (search.teamMember ?? "") : "";
 
   const applySearch = (next: ReportSearch) =>
     navigate({ to: "/reports/$reportId", params: { reportId }, search: next });
@@ -1075,6 +1113,8 @@ function ReportDetailView() {
   const [draftMethod, setDraftMethod] = useState<"accrual" | "cash">(appliedMethod);
   const [draftCurrency, setDraftCurrency] = useState(appliedCurrency);
   const [draftCompare, setDraftCompare] = useState<ReportCompare | "">(appliedCompare);
+  const [draftPaymentFor, setDraftPaymentFor] = useState<ReportPaymentFor | "">(appliedPaymentFor);
+  const [draftTeamMember, setDraftTeamMember] = useState(appliedTeamMember);
   const draftError = asOfMode
     ? reportRangeError(draftEnd, draftEnd)
     : reportRangeError(draftStart, draftEnd);
@@ -1089,6 +1129,8 @@ function ReportDetailView() {
       setDraftMethod(appliedMethod);
       setDraftCurrency(appliedCurrency);
       setDraftCompare(appliedCompare);
+      setDraftPaymentFor(appliedPaymentFor);
+      setDraftTeamMember(appliedTeamMember);
     }
     setDrawerOpenState(next);
   };
@@ -1113,6 +1155,8 @@ function ReportDetailView() {
     setDraftMethod("accrual");
     setDraftCurrency("");
     setDraftCompare("");
+    setDraftPaymentFor("");
+    setDraftTeamMember("");
     applySearch({});
     toast("Report settings reset to defaults", "success");
   };
@@ -1134,14 +1178,47 @@ function ReportDetailView() {
     if (draftMethod === "cash") next.method = "cash";
     if (draftCurrency) next.currency = draftCurrency;
     if (draftCompare && reportId === "profit-loss") next.compare = draftCompare;
+    if (draftPaymentFor && reportId === "payments-collected") next.paymentFor = draftPaymentFor;
+    if (draftTeamMember && isTimeEntryReport) next.teamMember = draftTeamMember;
     if (appliedAccount) next.account = appliedAccount;
     if (appliedRecord) next.record = appliedRecord;
+    if (appliedProject) next.project = appliedProject;
     applySearch(next);
     setDrawerOpenState(false);
     toast(
       `Applied ${draftCurrency || profile.currency} (${draftMethod === "cash" ? "Cash" : "Accrual"})`,
       "success",
     );
+  };
+
+  const reportQuery = () => {
+    const qs = new URLSearchParams(
+      asOfMode
+        ? { asOf: appliedEnd, end: appliedEnd, method: appliedMethod }
+        : { start: appliedStart, end: appliedEnd, method: appliedMethod },
+    );
+    if (appliedCurrency) qs.set("currency", appliedCurrency);
+    if (appliedCompare) qs.set("compare", appliedCompare);
+    if (appliedAccount) qs.set("account", appliedAccount);
+    if (appliedRecord) qs.set("record", appliedRecord);
+    if (appliedProject) qs.set("project", appliedProject);
+    if (appliedPaymentFor) qs.set("paymentFor", appliedPaymentFor);
+    if (appliedTeamMember) qs.set("teamMember", appliedTeamMember);
+    return qs;
+  };
+  const reportKey = `${reportId}?${reportQuery().toString()}`;
+  // Audit Log: the cursors of the pages opened with "Older events" (the last is the page shown).
+  // Other settings start again from the newest page.
+  const [auditPages, setAuditPages] = useState<{ key: string; cursors: string[] }>({
+    key: reportKey,
+    cursors: [],
+  });
+  const auditCursors = auditPages.key === reportKey ? auditPages.cursors : [];
+  const auditCursor = auditCursors.at(-1) ?? "";
+  const fetchReport = (cursor: string) => {
+    const qs = reportQuery();
+    if (cursor) qs.set("cursor", cursor);
+    return apiGet<Report>(`/api/reports/${reportId}?${qs.toString()}`);
   };
 
   const { data, isLoading } = useQuery({
@@ -1155,19 +1232,12 @@ function ReportDetailView() {
       appliedCompare,
       appliedAccount,
       appliedRecord,
+      appliedProject,
+      appliedPaymentFor,
+      appliedTeamMember,
+      auditCursor,
     ],
-    queryFn: () => {
-      const qs = new URLSearchParams(
-        asOfMode
-          ? { asOf: appliedEnd, end: appliedEnd, method: appliedMethod }
-          : { start: appliedStart, end: appliedEnd, method: appliedMethod },
-      );
-      if (appliedCurrency) qs.set("currency", appliedCurrency);
-      if (appliedCompare) qs.set("compare", appliedCompare);
-      if (appliedAccount) qs.set("account", appliedAccount);
-      if (appliedRecord) qs.set("record", appliedRecord);
-      return apiGet<Report>(`/api/reports/${reportId}?${qs.toString()}`);
-    },
+    queryFn: () => fetchReport(auditCursor),
   });
 
   const cur = data?.currency || appliedCurrency || profile.currency;
@@ -1185,15 +1255,32 @@ function ReportDetailView() {
     reportId === "recurring-revenue";
   const isSheetExpanded = expanded || isWideReport;
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     setMoreActionsOpen(false);
     if (!data) return;
+    // Audit Log: every event of the period, not just the page on screen.
+    let rows = data.rows;
+    if (data.nextCursor || auditCursor) {
+      rows = [];
+      let cursor = "";
+      try {
+        for (let page = 0; page < 1000; page++) {
+          const next = await fetchReport(cursor);
+          rows.push(...next.rows);
+          if (!next.nextCursor) break;
+          cursor = next.nextCursor;
+        }
+      } catch (err) {
+        toast(err instanceof Error ? err.message : "The export failed", "error");
+        return;
+      }
+    }
     // Keep the grouping (client, account, category...) by carrying each section label
     // into a "Group" column instead of dropping section rows.
     // One pass, so each row gets the section above it (not the last section of the report).
     let group = "";
     const csvRows: Array<Record<string, string | number>> = [];
-    for (const r of data.rows) {
+    for (const r of rows) {
       if (r.kind === "section") {
         group = r.label;
         if (!r.cells.some((c) => c !== "" && c !== null && c !== undefined)) continue;
@@ -1239,10 +1326,13 @@ function ReportDetailView() {
         return formatMoney2(cell, cur);
       }
       if (isProfitLoss) {
-        return formatNumber2(cell);
+        return formatNumber2(cell, cur);
       }
       return money(cell, cur);
     }
+
+    // A date column (Issue Date, Due Date, Date): the business's date format (#692).
+    if (typeof cell === "string") return formatDateText(cell);
 
     return String(cell);
   };
@@ -1345,7 +1435,7 @@ function ReportDetailView() {
                   >
                     <button
                       type="button"
-                      onClick={handleExportCsv}
+                      onClick={() => void handleExportCsv()}
                       style={{
                         width: "100%",
                         display: "flex",
@@ -1436,12 +1526,13 @@ function ReportDetailView() {
           transition: "max-width 0.2s ease",
         }}
       >
-        {/* Paper Header */}
+        {/* Paper Header: the pills wrap under the title on phones (#686). */}
         <div
           style={{
             display: "flex",
             alignItems: "flex-start",
             justifyContent: "space-between",
+            flexWrap: "wrap",
             gap: 16,
             marginBottom: 28,
           }}
@@ -1489,13 +1580,27 @@ function ReportDetailView() {
                 </button>
               </div>
             ) : null}
+            {appliedProject ? (
+              <div className="no-print" style={{ fontSize: 13 }}>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={() => applySearch({ ...search, project: undefined })}
+                >
+                  Show all projects
+                </button>
+              </div>
+            ) : null}
             <div style={{ fontSize: 14, color: "#475569", lineHeight: 1.45 }}>
               {data?.dateRangeLabel ??
                 (asOfMode ? `As of ${appliedEnd}` : `For ${appliedStart} - ${appliedEnd}`)}
             </div>
           </div>
 
-          <div className="no-print" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div
+            className="no-print"
+            style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}
+          >
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
@@ -1524,7 +1629,7 @@ function ReportDetailView() {
               type="button"
               onClick={() => setExpanded((e) => !e)}
               style={{
-                background: "#7c8b9e",
+                background: "var(--text-muted)",
                 color: "#ffffff",
                 border: 0,
                 borderRadius: 999,
@@ -1551,6 +1656,10 @@ function ReportDetailView() {
         ) : (
           <div
             className="report-table-scroll"
+            // Scrolls sideways on narrow screens, so keyboard users can focus it and use the arrows.
+            tabIndex={0}
+            role="region"
+            aria-label={`${data.title ?? def.title} table`}
             style={{
               overflowX: "auto",
               borderBottom: "1px solid #e2e8f0",
@@ -1588,7 +1697,9 @@ function ReportDetailView() {
                           zIndex: idx === 0 ? 1 : undefined,
                         }}
                       >
-                        {col.label}
+                        {col.label || (
+                          <span className="sr-only">{idx === 0 ? "Account" : "Column"}</span>
+                        )}
                       </th>
                     );
                   })}
@@ -1653,7 +1764,8 @@ function ReportDetailView() {
                           {row.icon === "cogs" && (
                             <FileText size={12} style={{ color: "#475569", flexShrink: 0 }} />
                           )}
-                          <span>{row.label}</span>
+                          {/* A General Ledger row's date, in the business's date format (#761). */}
+                          <span>{formatDateText(row.label)}</span>
                         </span>
                       </td>
 
@@ -1689,7 +1801,7 @@ function ReportDetailView() {
                               fontWeight: isSubtotal || isTotal || row.badgeCells ? 700 : 400,
                               fontSize: compact ? 11.5 : isTotal ? 13.5 : 13,
                               color: isGreenMargin
-                                ? "#2b8a00"
+                                ? "var(--ui-green)"
                                 : isPositiveClickable
                                   ? "var(--accent)"
                                   : "var(--text)",
@@ -1707,6 +1819,34 @@ function ReportDetailView() {
               </tbody>
             </table>
           </div>
+        )}
+
+        {/* Audit Log paging: newest first, a page of events at a time */}
+        {reportId === "audit-log" && (data?.nextCursor || auditCursors.length > 0) && (
+          <nav
+            aria-label="Audit Log pages"
+            style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 16 }}
+          >
+            <button
+              type="button"
+              className="btn sm"
+              disabled={auditCursors.length === 0}
+              onClick={() => setAuditPages({ key: reportKey, cursors: auditCursors.slice(0, -1) })}
+            >
+              ← Newer events
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={!data?.nextCursor}
+              onClick={() =>
+                data?.nextCursor &&
+                setAuditPages({ key: reportKey, cursors: [...auditCursors, data.nextCursor] })
+              }
+            >
+              Older events →
+            </button>
+          </nav>
         )}
 
         {/* Footnotes at the bottom of the paper sheet */}
@@ -1750,7 +1890,9 @@ function ReportDetailView() {
             }}
             onClick={() => setDrawerOpen(false)}
           />
-          <aside
+          <DialogBox
+            className=""
+            onClose={() => setDrawerOpen(false)}
             aria-label="Report Settings"
             style={{
               position: "fixed",
@@ -1846,12 +1988,10 @@ function ReportDetailView() {
                   >
                     As of
                   </label>
-                  <input
+                  <DatePicker
                     id="report-as-of"
-                    type="date"
-                    className="input"
                     value={draftEnd}
-                    onChange={(e) => setDraftEnd(e.target.value)}
+                    onChange={(v) => setDraftEnd(v)}
                     style={{ width: "100%" }}
                   />
                   <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>
@@ -1909,13 +2049,12 @@ function ReportDetailView() {
                       >
                         Start Date
                       </label>
-                      <input
-                        type="date"
-                        className="input"
+                      <DatePicker
+                        aria-label="Start Date"
                         value={draftStart}
-                        onChange={(e) => {
+                        onChange={(v) => {
                           setDraftPreset("custom");
-                          setDraftStart(e.target.value);
+                          setDraftStart(v);
                         }}
                       />
                     </div>
@@ -1930,13 +2069,12 @@ function ReportDetailView() {
                       >
                         End Date
                       </label>
-                      <input
-                        type="date"
-                        className="input"
+                      <DatePicker
+                        aria-label="End Date"
                         value={draftEnd}
-                        onChange={(e) => {
+                        onChange={(v) => {
                           setDraftPreset("custom");
-                          setDraftEnd(e.target.value);
+                          setDraftEnd(v);
                         }}
                       />
                     </div>
@@ -2060,6 +2198,66 @@ function ReportDetailView() {
                 </div>
               )}
 
+              {/* Payment For (Payments Collected only) */}
+              {reportId === "payments-collected" && (
+                <div>
+                  <label
+                    htmlFor="report-payment-for"
+                    style={{
+                      display: "block",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: "var(--text)",
+                      marginBottom: 6,
+                    }}
+                  >
+                    Payment For
+                  </label>
+                  <select
+                    id="report-payment-for"
+                    className="input"
+                    value={draftPaymentFor}
+                    onChange={(e) => setDraftPaymentFor(e.target.value as ReportPaymentFor | "")}
+                    style={{ width: "100%" }}
+                  >
+                    <option value="">All Payments</option>
+                    <option value="invoice">Invoices</option>
+                    <option value="other-income">Other Income</option>
+                  </select>
+                </div>
+              )}
+
+              {isTimeEntryReport && (
+                <div>
+                  <label
+                    htmlFor="report-team-member"
+                    style={{
+                      display: "block",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: "var(--text)",
+                      marginBottom: 6,
+                    }}
+                  >
+                    Team Member
+                  </label>
+                  <select
+                    id="report-team-member"
+                    className="input"
+                    value={draftTeamMember}
+                    onChange={(e) => setDraftTeamMember(e.target.value)}
+                    style={{ width: "100%" }}
+                  >
+                    <option value="">All Team Members</option>
+                    {(data?.teamMembers ?? []).map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {/* Currency Selector */}
               <div>
                 <label
@@ -2120,7 +2318,7 @@ function ReportDetailView() {
                 Apply
               </button>
             </div>
-          </aside>
+          </DialogBox>
         </>
       )}
     </div>

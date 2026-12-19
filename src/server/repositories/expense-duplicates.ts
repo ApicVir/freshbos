@@ -9,9 +9,13 @@
  * Queries take a fixed number of parameters (src/db/sql-lists.ts: Durable Object SQLite allows 100).
  */
 import { and, eq, gte, isNull, lte } from "drizzle-orm";
+import { fromThousandths, toThousandths } from "../../shared/money";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
-import { bankTransactions, expenses } from "../../db/schema";
-import { toMinor } from "../../shared/business";
+import { expenses } from "../../db/schema";
+import { toMinor as toMinorAt } from "../../shared/business";
+
+/** Amounts are compared in thousandths: exact for cents and for KWD's fils (#460). */
+const toMinor = (v: number | string | null | undefined): number => toMinorAt(v, 3);
 import {
   findDuplicateGroups,
   findDuplicatesOf,
@@ -26,6 +30,7 @@ import type {
 } from "../../shared/expense-duplicates";
 import { JSON_LIST_SQL, jsonListParam } from "../../db/sql-lists";
 import { readSettings } from "../settings-store";
+import { transactionsMatchedTo } from "./bank-match-records";
 import { loadReportBusinessInfo } from "./business-info";
 
 /** SQL limiting rows to the member's own (record-scope.ts), or null for everything. */
@@ -76,6 +81,11 @@ export function fileHash(sqlite: SqliteDatabase, fileSourceId: string | null | u
   return row?.sha256 || null;
 }
 
+/** Whether expense `e` is matched to a bank transaction, on its own or as one of several records. */
+const BANK_MATCHED_SQL = `(EXISTS (SELECT 1 FROM bank_transactions bt WHERE bt.matched_expense_source_id = e.source_id)
+         OR EXISTS (SELECT 1 FROM bank_transaction_match_records r
+           WHERE r.match_type = 'expense' AND r.match_source_id = e.source_id))`;
+
 const EXPENSE_HASHES_SQL = `(SELECT group_concat(f.sha256) FROM expense_attachments ea
   JOIN files f ON f.source_id = ea.file_source_id
   WHERE ea.expense_source_id = e.source_id AND f.sha256 IS NOT NULL)`;
@@ -123,7 +133,7 @@ export function findExpenseDuplicates(
     .prepare(
       `SELECT e.source_id, e.date, e.amount, COALESCE(e.currency_code, ?) AS currency_code, e.vendor,
          e.transaction_source_id,
-         EXISTS (SELECT 1 FROM bank_transactions bt WHERE bt.matched_expense_source_id = e.source_id) AS bank_matched,
+         ${BANK_MATCHED_SQL} AS bank_matched,
          ${EXPENSE_HASHES_SQL} AS hashes
        FROM expenses e
        WHERE COALESCE(e.visibility_state, 0) = 0
@@ -168,7 +178,7 @@ export function findExpenseDuplicates(
       reasons: [],
       kind: "expense",
       date: r.date,
-      amount: Number(r.amount ?? 0).toFixed(2),
+      amount: fromThousandths(toThousandths(r.amount ?? 0)),
       currencyCode,
       vendor: r.vendor,
       fromBank,
@@ -240,7 +250,7 @@ function loadDraftPool(
       reasons: [],
       kind: "draft",
       date,
-      amount: Number(fields.amount ?? 0).toFixed(2),
+      amount: fromThousandths(toThousandths(Number(fields.amount ?? 0))),
       currencyCode,
       vendor,
       fromBank: false,
@@ -286,7 +296,7 @@ export function findImportDuplicates(
     .prepare(
       `SELECT e.source_id, e.date, e.amount, COALESCE(e.currency_code, ?) AS currency_code, e.vendor,
          e.transaction_source_id,
-         EXISTS (SELECT 1 FROM bank_transactions bt WHERE bt.matched_expense_source_id = e.source_id) AS bank_matched,
+         ${BANK_MATCHED_SQL} AS bank_matched,
          NULL AS hashes
        FROM expenses e
        WHERE COALESCE(e.visibility_state, 0) = 0
@@ -321,7 +331,7 @@ export function findImportDuplicates(
       reasons: [],
       kind: "expense",
       date: r.date,
-      amount: Number(r.amount ?? 0).toFixed(2),
+      amount: fromThousandths(toThousandths(r.amount ?? 0)),
       currencyCode,
       vendor: r.vendor,
       fromBank: Boolean(r.transaction_source_id),
@@ -429,11 +439,7 @@ export function lookalikeManualExpense(
         (e.visibilityState ?? 0) === 0 &&
         toMinor(e.amount ?? 0) === amountMinor &&
         (e.currencyCode || base).toUpperCase() === currency &&
-        !db
-          .select({ id: bankTransactions.id })
-          .from(bankTransactions)
-          .where(eq(bankTransactions.matchedExpenseSourceId, e.sourceId))
-          .get(),
+        transactionsMatchedTo(db, "expense", e.sourceId).length === 0,
     );
   const [best] = findDuplicatesOf(
     { date: tx.date, amountMinor, currency, vendor: tx.merchant },
@@ -452,6 +458,6 @@ export function lookalikeManualExpense(
     ...best,
     vendor: row.vendor,
     date: row.date,
-    amount: Number(row.amount ?? 0).toFixed(2),
+    amount: fromThousandths(toThousandths(row.amount ?? 0)),
   };
 }

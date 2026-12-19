@@ -33,10 +33,11 @@ import {
   deleteTypedResource,
   inTransaction,
   updateTypedResource,
+  withStoredAmounts,
 } from "../repositories/resources";
 import { readSettings, writeSettingsSection } from "../settings-store";
 import { newId } from "../webhooks/webhooks";
-import { actorOf, asClientError, PathId, sessionOf } from "./domain-shared";
+import { actorOf, asClientError, isoDateField, PathId, sessionOf } from "./domain-shared";
 import { assertClientRefsVisible, scopedExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -95,10 +96,7 @@ const idField = z
   .transform((v) => (v ? v : null));
 
 export const TripWriteSchema = z.object({
-  date: z
-    .string()
-    .trim()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD"),
+  date: isoDateField("date must be YYYY-MM-DD"),
   /** In the rate's unit: km for the CRA tables, miles for HMRC and IRS, either for a custom rate. */
   distance: z.union([z.string().trim().max(20), z.number()]),
   /** A rate table id (CA, CA-territories, UK, US) or "custom". */
@@ -314,11 +312,10 @@ export const create = defineOp({
           id: null,
           staff: actor.userSourceId,
         });
-        const expense = createTypedResource(
-          ctx.db,
-          "expenses",
-          expenseBody(input, valued, categorySourceId),
-          { actor },
+        const expense = withStoredAmounts(() =>
+          createTypedResource(ctx.db, "expenses", expenseBody(input, valued, categorySourceId), {
+            actor,
+          }),
         ) as Record<string, unknown> | undefined;
         const expenseSourceId = expense ? String(expense.sourceId) : null;
         // Settings → Accounting → Lock Date: a trip dated in the locked period is rolled back.
@@ -400,13 +397,17 @@ export const update = defineOp({
         let expenseSourceId: string;
         let created = false;
         if (linked) {
-          updateTypedResource(ctx.db, "expenses", linked.source_id, expBody);
+          withStoredAmounts(() =>
+            updateTypedResource(ctx.db, "expenses", linked.source_id, expBody),
+          );
           expenseSourceId = linked.source_id;
         } else {
           // The trip's expense was deleted from Expenses: saving the trip records it again.
-          const expense = createTypedResource(ctx.db, "expenses", expBody, {
-            actor: actorOf(ctx),
-          }) as Record<string, unknown>;
+          const expense = withStoredAmounts(() =>
+            createTypedResource(ctx.db, "expenses", expBody, {
+              actor: actorOf(ctx),
+            }),
+          ) as Record<string, unknown>;
           expenseSourceId = String(expense.sourceId);
           created = true;
         }

@@ -27,6 +27,7 @@ import {
 import {
   createSession,
   ensureAuthTables,
+  ensureAuthUser,
   getSession,
   revokeUserSessions,
   setPassword,
@@ -78,6 +79,7 @@ describe("auth-store", () => {
   it("creates, looks up and revokes server-side sessions", () => {
     const { db, sqlite: s } = setup();
     db.insert(users).values({ sourceId: "user-1", email: "c@example.com", rawJson: {} }).run();
+    ensureAuthUser(s, "user-1");
     const { token } = createSession(s, "user-1");
     expect(token.length).toBeGreaterThan(30);
     expect(getSession(s, token)?.userSourceId).toBe("user-1");
@@ -255,8 +257,8 @@ describe("auth-service", () => {
     expect(updated.permissions.modules.reports).toBe(true);
 
     deleteTeamMemberRecord(db, employee.userSourceId);
-    expect(findTeamMemberByIdentifier(db, "lee@example.com")).toBeNull();
-    expect(listTeamMembers(db).length).toBe(3);
+    expect(findTeamMemberByIdentifier(db, "lee@example.com")?.member.status).toBe("Deleted");
+    expect(listTeamMembers(db).filter((m) => m.status !== "Deleted").length).toBe(3);
   });
 
   it("denies unlisted endpoints and identity tables by default", () => {

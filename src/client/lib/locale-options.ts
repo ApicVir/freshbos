@@ -1,6 +1,8 @@
 // Option lists for country / currency / timezone / locale pickers, derived from the
 // browser's Intl data so no region is privileged. Defaults come from the browser.
 
+import { CURRENCY_CODES } from "../../shared/currencies";
+
 const COUNTRY_CODES =
   "AD AE AF AG AI AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BW BY BZ " +
   "CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR " +
@@ -74,27 +76,6 @@ const COUNTRY_CURRENCY: Record<string, string> = {
   EG: "EGP",
 };
 
-const FALLBACK_CURRENCIES = [
-  "AUD",
-  "BRL",
-  "CAD",
-  "CHF",
-  "CNY",
-  "DKK",
-  "EUR",
-  "GBP",
-  "HKD",
-  "INR",
-  "JPY",
-  "MXN",
-  "NOK",
-  "NZD",
-  "SEK",
-  "SGD",
-  "USD",
-  "ZAR",
-];
-
 type IntlWithSupported = typeof Intl & { supportedValuesOf?: (key: string) => string[] };
 
 function supported(key: string): string[] {
@@ -119,8 +100,8 @@ export function countryOptions(displayLocale?: string): Option[] {
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
+/** Every currency Freshbos offers: the one currency table (src/shared/currencies.ts), not the browser's list. */
 export function currencyOptions(displayLocale?: string): Option[] {
-  const codes = supported("currency");
   let names: Intl.DisplayNames | null = null;
   try {
     names = new Intl.DisplayNames(displayLocale ? [displayLocale] : undefined, {
@@ -129,7 +110,7 @@ export function currencyOptions(displayLocale?: string): Option[] {
   } catch {
     names = null;
   }
-  return (codes.length ? codes : FALLBACK_CURRENCIES).map((code) => ({
+  return CURRENCY_CODES.map((code) => ({
     value: code,
     label: `${code} — ${names?.of(code) ?? code}`,
   }));

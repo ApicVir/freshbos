@@ -218,7 +218,7 @@ export const ROLE_DEFINITIONS: Record<RoleName, RolePermissionSet> = {
     label: "Employee",
     level: 30,
     description:
-      "Standard team member: can track time, view and manage assigned projects, log expenses and upload receipts, and view assigned clients.",
+      "Standard team member: can track time on and view assigned projects, log expenses and upload receipts, and view assigned clients.",
     modules: {
       dashboard: false,
       clients: true,

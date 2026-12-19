@@ -7,7 +7,6 @@
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { eq } from "drizzle-orm";
 import { createTestApp, TEST_OWNER } from "./test-utils";
-import { resetRateLimit } from "./services/auth-store";
 import { runReport } from "./repositories/reports";
 import { bankTransactions, expenses } from "../db/schema";
 
@@ -15,7 +14,6 @@ let app: ReturnType<typeof createTestApp>;
 const nov = "2026-11-30",
   dec = "2026-12-01";
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp(
     {},
     {
@@ -155,7 +153,7 @@ it("a mixed-date import keeps locked rows unmatched, says so, and converts the o
   expect(r.json.createdExpensesCount).toBe(1);
   expect(r.json.lockedPeriodCount).toBe(2);
   expect(r.json.warning).toMatch(/2 rows inside the lock date were imported without creating/);
-  expect(r.json.warning).toMatch(/because your books are locked through \d{4}-\d{2}-\d{2}\./);
+  expect(r.json.warning).toMatch(/because your books are locked through \S+\./);
   const rows = bankRows().sort((a, b) => String(a.date).localeCompare(String(b.date)));
   expect(rows.map((t) => [t.date, t.status, Boolean(t.matchedExpenseSourceId)])).toEqual([
     ["2026-11-29", "unmatched", false],

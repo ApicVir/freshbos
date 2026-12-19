@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { formatDate, formatDateTime } from "../lib/format";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard, Landmark, RotateCw, Send } from "lucide-react";
 import { useToast } from "../components/toast";
@@ -25,8 +26,7 @@ function cardName(brand: string, last4: string): string {
 }
 
 function shortDate(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { dateStyle: "medium" });
+  return formatDate(iso);
 }
 
 /**
@@ -48,6 +48,9 @@ export function SavedCardBar({
   const can = useCanRequest();
   const [removing, setRemoving] = useState(false);
   const [requesting, setRequesting] = useState(false);
+  // Set the moment a click starts: a second click in the same tick, before React re-renders the
+  // disabled button, would otherwise send a second request (and a second email).
+  const busy = useRef(false);
   const path = `/api/clients/${encodeURIComponent(clientSourceId)}/saved-card`;
   const requestPath = `/api/clients/${encodeURIComponent(clientSourceId)}/card-request`;
   const canRead = can("GET", path);
@@ -64,14 +67,22 @@ export function SavedCardBar({
   const canRequestCard =
     autoBill.stripeReady && Boolean(cardRequest?.hasEmail) && can("POST", requestPath);
   const requestCard = async () => {
+    if (busy.current) return;
+    busy.current = true;
     setRequesting(true);
     try {
-      const res = await apiSend<{ email: string }>(requestPath, "POST", {});
+      const res = await apiSend<{ email: string; alreadySent?: boolean }>(requestPath, "POST", {});
       await qc.invalidateQueries({ queryKey: ["saved-card", clientSourceId] });
-      toast(`Card details requested from ${res.email}`, "success");
+      toast(
+        res.alreadySent
+          ? `Card details were just requested from ${res.email}. Wait a minute to send another email.`
+          : `Card details requested from ${res.email}`,
+        "success",
+      );
     } catch (err) {
       toast(errorMessage(err, "Couldn't send the request"), "error");
     } finally {
+      busy.current = false;
       setRequesting(false);
     }
   };
@@ -121,6 +132,8 @@ export function SavedCardBar({
       )
     )
       return;
+    if (busy.current) return;
+    busy.current = true;
     setRemoving(true);
     try {
       await apiSend(path, "DELETE");
@@ -129,6 +142,7 @@ export function SavedCardBar({
     } catch (err) {
       toast(errorMessage(err, "Couldn't remove the card"), "error");
     } finally {
+      busy.current = false;
       setRemoving(false);
     }
   };
@@ -228,9 +242,8 @@ export function AutoPayBar({ invoiceSourceId }: { invoiceSourceId: string }) {
   if (!canRead || !state || state.status === "paid") return null;
   const what =
     state.paymentMethod || (state.method === "bank" ? "The saved bank account" : "The saved card");
-  const when = state.retryAt
-    ? new Date(state.retryAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
-    : null;
+  // In the business's date format, with the time of day (#761).
+  const when = state.retryAt ? formatDateTime(state.retryAt) : null;
   let text: string;
   if (state.status === "pending") {
     text =
@@ -277,6 +290,63 @@ export function AutoPayBar({ invoiceSourceId }: { invoiceSourceId: string }) {
       {state.canRetry && can("POST", path) ? (
         <button type="button" className="btn sm" onClick={retry} disabled={retrying}>
           <RotateCw size={14} aria-hidden /> {retrying ? "Retrying…" : "Retry payment"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * A PayPal payment whose capture answer was lost holds the invoice until PayPal says what happened
+ * (#659). Freshbos asks PayPal again itself; if PayPal was removed from Settings it can't, so owners
+ * and admins can release the hold after checking the order in PayPal.
+ */
+export function PayPalHoldBar({ invoiceSourceId }: { invoiceSourceId: string }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const can = useCanRequest();
+  const [releasing, setReleasing] = useState(false);
+  const path = `/api/invoices/${encodeURIComponent(invoiceSourceId)}/charge/paypal-hold`;
+  const canRead = can("GET", path);
+  const q = useQuery({
+    enabled: canRead,
+    queryKey: ["paypal-hold", invoiceSourceId],
+    queryFn: () =>
+      apiGet<{ data: { held: boolean; orderId: string | null; paypalConfigured: boolean } }>(path),
+  });
+  const state = q.data?.data;
+  if (!canRead || !state?.held) return null;
+  const release = async () => {
+    if (
+      !window.confirm(
+        `Check PayPal first: open order ${state.orderId} in your PayPal account. If it was captured, the client paid: record that payment on this invoice yourself. Release the hold, so the invoice can be paid or charged again?`,
+      )
+    )
+      return;
+    setReleasing(true);
+    try {
+      await apiSend(path, "POST", {});
+      toast("PayPal hold released", "success");
+    } catch (err) {
+      toast(errorMessage(err, "Couldn't release the hold"), "error");
+    } finally {
+      setReleasing(false);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["paypal-hold", invoiceSourceId] }),
+        qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] }),
+      ]);
+    }
+  };
+  return (
+    <div className="saved-card-bar" role="status" style={{ marginBottom: 14 }}>
+      <span>
+        {state.paypalConfigured
+          ? "A PayPal payment for this invoice is being confirmed with PayPal. It can't be paid or charged another way until then."
+          : "A PayPal payment for this invoice couldn't be confirmed, and PayPal is no longer set up in Settings → Payments, so Freshbos can't ask PayPal about it."}
+      </span>
+      {can("POST", path) ? (
+        <button type="button" className="btn sm" onClick={release} disabled={releasing}>
+          {releasing ? "Releasing…" : "Release hold"}
         </button>
       ) : null}
     </div>

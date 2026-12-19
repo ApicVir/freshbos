@@ -2,7 +2,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { PaperDocumentEditor, PaperDocumentSheet, switchDepositMode } from "./PaperDocument";
+import {
+  moveItem,
+  PaperDocumentEditor,
+  PaperDocumentSheet,
+  switchDepositMode,
+  trackSave,
+} from "./PaperDocument";
 import { mapClientRowToPaperClient } from "../../pages/forms";
 import { defaultLateFee } from "../../../shared/late-payments";
 import type { PaperDocumentData } from "./PaperDocument";
@@ -36,7 +42,7 @@ describe("PaperDocumentSheet language", () => {
     expect(html).toContain("Numéro de facture");
     expect(html).toContain("Montant dû (EUR)");
     expect(html).toContain("Sous-total");
-    expect(html).toContain("4 avr. 2026");
+    expect(html).toContain("05/03/2026");
     expect(html).toMatch(/1\s234,50\s€/u);
     expect(html).not.toContain("Billed To");
   });
@@ -100,6 +106,56 @@ describe("PaperDocumentEditor late-payment settings", () => {
   });
 });
 
+describe("PaperDocumentEditor lines", () => {
+  const twoLines = [
+    { id: "a", name: "Design", rate: 100, qty: 1 },
+    { id: "b", name: "Hosting", rate: 20, qty: 1 },
+  ];
+  const renderEditor = (linesLockedReason?: string) =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <PaperDocumentEditor
+          type="estimate"
+          mode="edit"
+          initialData={{ client: { organization: "Acme Inc." }, lines: twoLines }}
+          linesLockedReason={linesLockedReason}
+          onCancel={() => {}}
+          onSaveDraft={() => {}}
+          onSend={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+  it("gives each line a keyboard-usable reorder handle (#518)", () => {
+    const html = renderEditor();
+    expect(html).toContain('aria-label="Reorder line 1 (Design)"');
+    expect(html).toContain('aria-label="Reorder line 2 (Hosting)"');
+    expect(html).toContain("Press the Up or Down arrow to move the line.");
+    expect(html).toContain('draggable="true"');
+    expect(html).not.toMatch(/<fieldset[^>]*disabled/);
+  });
+
+  it("makes a converted estimate's lines, discount and deposit read-only, saying why (#528)", () => {
+    const html = renderEditor("This estimate was converted to an invoice.");
+    expect(html).toMatch(/<fieldset[^>]*disabled/);
+    expect(html).toContain('aria-describedby="ui-paper-lines-locked"');
+    expect(html).toContain("This estimate was converted to an invoice.");
+    expect(html).toContain('draggable="false"');
+    // Add a Line and Add a Discount are inside the disabled fieldset; Notes are not.
+    const fieldset = html.slice(html.indexOf("<fieldset"), html.indexOf("</fieldset>"));
+    expect(fieldset).toContain("+ Add a Line");
+    expect(fieldset).toContain("Add a Discount");
+    expect(fieldset).not.toContain("Notes");
+  });
+});
+
+describe("moveItem", () => {
+  it("moves an item up or down, keeping the rest in order", () => {
+    expect(moveItem(["a", "b", "c"], 2, 0)).toEqual(["c", "a", "b"]);
+    expect(moveItem(["a", "b", "c"], 0, 1)).toEqual(["b", "a", "c"]);
+  });
+});
+
 describe("mapClientRowToPaperClient", () => {
   it("carries the client's currency and late-payment settings to the editor", () => {
     const c = mapClientRowToPaperClient({
@@ -158,5 +214,34 @@ describe("switchDepositMode", () => {
     expect(switchDepositMode(flat, "percent")).toEqual({ mode: "percent", percent: 25, flat: 100 });
     // A value already typed for the new type wins.
     expect(switchDepositMode({ ...pct, flat: 50 }, "amount").flat).toBe(50);
+  });
+});
+
+describe("trackSave (unsaved changes, follow-up on #540)", () => {
+  it("counts the document as saved while a save runs and after it succeeds", async () => {
+    const saved = { current: "a" as string | null };
+    let during: string | null = null;
+    await trackSave(saved, "b", () => {
+      during = saved.current;
+    });
+    expect(during).toBe("b");
+    expect(saved.current).toBe("b");
+  });
+
+  it("keeps the changes unsaved when the save fails and the handler returns false", async () => {
+    const saved = { current: "a" as string | null };
+    // The page's handler caught a 500, showed "Couldn't save the invoice" and stayed.
+    await trackSave(saved, "b", async () => false);
+    expect(saved.current).toBe("a");
+  });
+
+  it("keeps the changes unsaved when the save throws", async () => {
+    const saved = { current: null as string | null };
+    await expect(
+      trackSave(saved, "b", async () => {
+        throw new Error("500");
+      }),
+    ).rejects.toThrow("500");
+    expect(saved.current).toBeNull();
   });
 });

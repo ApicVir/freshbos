@@ -4,7 +4,9 @@
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
-import { MCP_PROTOCOL_VERSION } from "./server";
+import { INVOICE_ACTIONS, MCP_MAX_BATCH, MCP_PROTOCOL_VERSION } from "./server";
+import { MCP_RATE_LIMIT } from "../ops/mcp";
+import { MCP_UNAUTHENTICATED_LIMIT } from "../ops/execute";
 import { APP_VERSION } from "../../shared/version";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -181,6 +183,91 @@ describe("MCP server (/api/mcp)", () => {
     expect(getRes.status).toBe(405);
   });
 
+  it("refuses a JSON-RPC batch over the cap without running any of it", async () => {
+    const app = await setupOwner();
+    const { token } = (await app.request("POST", "/api/auth/tokens", { name: "MCP Client" })).json;
+    const ping = (id: number) => ({ jsonrpc: "2.0", id, method: "ping" });
+
+    const atCap = await mcpPost(
+      app,
+      Array.from({ length: MCP_MAX_BATCH }, (_, i) => ping(i)),
+      token,
+    );
+    expect(atCap.status).toBe(200);
+    expect(atCap.json).toHaveLength(MCP_MAX_BATCH);
+
+    const tooMany = await mcpPost(
+      app,
+      Array.from({ length: MCP_MAX_BATCH + 1 }, (_, i) => ({
+        jsonrpc: "2.0",
+        id: i,
+        method: "tools/call",
+        params: { name: "create_client", arguments: { organization: `Acme ${i}` } },
+      })),
+      token,
+    );
+    expect(tooMany.status).toBe(200);
+    expect(tooMany.json).toMatchObject({ jsonrpc: "2.0", id: null, error: { code: -32600 } });
+    expect(tooMany.json.error.message).toContain(String(MCP_MAX_BATCH));
+    const clients = await app.request("GET", "/api/clients");
+    expect(JSON.stringify(clients.json)).not.toContain("Acme 0");
+  });
+
+  it("rate limits unauthenticated and bad-token MCP requests per IP, not members", async () => {
+    const app = await setupOwner();
+    const { token } = (await app.request("POST", "/api/auth/tokens", { name: "Mine" })).json;
+    const ping = { jsonrpc: "2.0", id: 1, method: "ping" };
+    const from = (ip: string, auth?: string) =>
+      app.request("POST", "/api/mcp", ping, {
+        Cookie: "",
+        "cf-connecting-ip": ip,
+        ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
+      });
+
+    // A member's own requests from the address don't use up the unauthenticated allowance.
+    for (let i = 0; i < 5; i++) expect((await from("203.0.113.7", token)).status).toBe(200);
+
+    for (let i = 0; i < MCP_UNAUTHENTICATED_LIMIT; i++) {
+      const res = await from("203.0.113.7", i % 2 ? "fbos_not-a-real-token" : undefined);
+      expect(res.status).toBe(401);
+    }
+    const over = await from("203.0.113.7", "fbos_not-a-real-token");
+    expect(over.status).toBe(429);
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await from("203.0.113.7")).status).toBe(429);
+
+    // A valid token still works from that address, and other addresses aren't affected.
+    expect((await from("203.0.113.7", token)).status).toBe(200);
+    expect((await from("198.51.100.9")).status).toBe(401);
+  });
+
+  it("rate limits each member's MCP messages, counting every message of a batch", async () => {
+    const app = await setupOwner();
+    const first = (await app.request("POST", "/api/auth/tokens", { name: "One" })).json.token;
+    const second = (await app.request("POST", "/api/auth/tokens", { name: "Two" })).json.token;
+    const ping = (id: number) => ({ jsonrpc: "2.0", id, method: "ping" });
+    const batch = Array.from({ length: MCP_MAX_BATCH }, (_, i) => ping(i));
+
+    // Fill the window with batches, one message short of the limit.
+    let sent = 0;
+    while (sent + MCP_MAX_BATCH < MCP_RATE_LIMIT) {
+      expect((await mcpPost(app, batch, first)).status).toBe(200);
+      sent += MCP_MAX_BATCH;
+    }
+    while (sent < MCP_RATE_LIMIT - 1) {
+      expect((await mcpPost(app, ping(sent), first)).status).toBe(200);
+      sent += 1;
+    }
+    // A batch of two goes over the limit (from another token of the same member).
+    const over = await mcpPost(app, [ping(1), ping(2)], second);
+    expect(over.status).toBe(429);
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(over.json.error).toContain("Too many MCP requests");
+
+    // Refused messages count too, so a client that keeps retrying stays limited.
+    expect((await mcpPost(app, ping(1), second)).status).toBe(429);
+  });
+
   it("executes business, client, invoice, expense, and report tools end-to-end", async () => {
     const app = await setupOwner();
     const { token } = (await app.request("POST", "/api/auth/tokens", { name: "Full Access" })).json;
@@ -275,6 +362,19 @@ describe("MCP server (/api/mcp)", () => {
     expect(listed).toMatchObject({ sourceId: expenseId, vendor: "Cloud Hosting" });
     expect(Object.keys(listed).filter((k) => k.includes("_"))).toEqual([]);
     expect(typeof listed.rawJson).toBe("object");
+    // List tools return a page (100 rows unless asked), not every row of large books.
+    const insertMany = app.sqlite.transaction(() => {
+      for (let i = 0; i < 120; i += 1)
+        app.sqlite
+          .prepare(
+            "INSERT INTO expenses (source_id, vendor, amount, currency_code, date, raw_json) VALUES (?, 'Paper & Co.', '1.00', 'USD', '2026-05-01', '{}')",
+          )
+          .run(`bulk-exp-${i}`);
+    });
+    insertMany();
+    expect((await call("list_expenses")).data).toHaveLength(100);
+    expect((await call("list_expenses", { limit: 5, offset: 1 })).data).toHaveLength(5);
+    expect((await call("list_expenses", { limit: 5000 })).data).toHaveLength(121);
     const single = (await call("get_expense", { sourceId: expenseId })).data;
     expect(single.expense).toMatchObject({ sourceId: expenseId, currencyCode: "USD" });
     expect(Array.isArray((await call("find_duplicate_expenses")).data ?? [])).toBe(true);
@@ -309,6 +409,41 @@ describe("MCP server (/api/mcp)", () => {
       token,
     );
     expect(blocked.json.result.isError).toBe(true);
+  });
+
+  it("lists only invoice actions that exist (#360)", async () => {
+    const app = await setupOwner();
+    const { token } = (await app.request("POST", "/api/auth/tokens", { name: "Full Access" })).json;
+    const listRes = await mcpPost(app, { jsonrpc: "2.0", id: 1, method: "tools/list" }, token);
+    const tool = listRes.json.result.tools.find(
+      (x: { name: string }) => x.name === "invoice_action",
+    );
+    expect(tool.inputSchema.properties.action.enum).toEqual([...INVOICE_ACTIONS]);
+    expect(tool.description).toContain("create_payment");
+    expect(tool.description).not.toMatch(/mark-sent|record-payment/);
+    const invoice = (
+      await app.request("POST", "/api/resources/invoices", {
+        status: "draft",
+        lines: [{ name: "Consulting", qty: 1, unitCost: 100 }],
+      })
+    ).json.data;
+    // Every listed action is one the server knows (no "Unknown action").
+    for (const action of INVOICE_ACTIONS) {
+      // These need email or credit setup.
+      if (action === "send_by_email" || action === "apply_credit" || action === "send_reminder")
+        continue;
+      const res = await mcpPost(
+        app,
+        {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "invoice_action", arguments: { sourceId: invoice.sourceId, action } },
+        },
+        token,
+      );
+      expect(res.json.result.content[0].text, action).not.toContain("Unknown action");
+    }
   });
 
   it("enforces read-only tokens and role-based permissions in MCP", async () => {

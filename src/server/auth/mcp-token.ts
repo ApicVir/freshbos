@@ -6,9 +6,9 @@
  * off its access tokens at once rather than when they expire.
  */
 import { requireMcpAuth } from "@better-auth/mcp";
-import type { AppServices } from "../app-context";
 import { MCP_WRITE_SCOPE } from "./better-auth";
 import { authFor } from "./handler";
+import type { AuthStoreDeps } from "./handler";
 
 export type McpGrant = {
   userSourceId: string;
@@ -35,9 +35,11 @@ function parseScopes(value: unknown): string[] {
 
 /** Verifies an MCP access token for `origin`. Null when it isn't valid for this server. */
 export async function verifyMcpAccessToken(
-  services: AppServices,
+  services: AuthStoreDeps,
   origin: string,
   token: string,
+  /** The MCP endpoint the token was presented at: `/api/mcp` or `/api/mcp/<businessId>`. */
+  path = "/api/mcp",
 ): Promise<McpGrant | null> {
   if (!looksLikeJwt(token)) return null;
   const auth = authFor(services, origin);
@@ -48,10 +50,10 @@ export async function verifyMcpAccessToken(
       claims = verified as Record<string, unknown>;
       return new Response(null, { status: 204 });
     },
-    { resource: `${origin}/api/mcp` },
+    { resource: `${origin}${path}` },
   );
   const res = await check(
-    new Request(`${origin}/api/mcp`, {
+    new Request(`${origin}${path}`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
     }),

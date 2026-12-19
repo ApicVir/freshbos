@@ -53,6 +53,9 @@ const MATRIX: Array<[string, string, string]> = [
   ["POST", "/api/mcp", ALL],
   ["GET", "/api/notifications", ALL],
   ["POST", "/api/notifications/mark-read", ALL],
+  ["POST", "/api/notifications/seen", ALL],
+  ["GET", "/api/notifications/preferences", ALL],
+  ["PUT", "/api/notifications/preferences", ALL],
   ["GET", "/api/team-members/roles", ALL],
   ["GET", "/api/business-profile", ALL],
   ["GET", "/api/businesses", ALL],
@@ -98,7 +101,7 @@ const MATRIX: Array<[string, string, string]> = [
   ["GET", "/api/settings", "owner admin"],
   ["PUT", "/api/settings/emails", "owner admin"],
   ["PUT", "/api/business-profile", "owner admin"],
-  ["POST", "/api/businesses", "owner admin"],
+  ["POST", "/api/businesses", ALL],
 
   // Reports.
   ["GET", "/api/reports/profit-loss", "owner admin manager accountant"],

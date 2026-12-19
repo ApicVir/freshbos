@@ -15,11 +15,13 @@ import {
   updateTeamMemberRecord,
 } from "../services/auth-service";
 import type { TeamMemberRecord } from "../services/auth-service";
-import { rateLimit, revokeUserSessions, setPassword } from "../services/auth-store";
+import { durableRateLimit, rateLimit, markHasPassword } from "../services/auth-store";
 import { isValidCurrency, isValidTimezone, writeSettingsSection } from "../settings-store";
 import type { AppServices } from "../app-context";
 import { buildSessionPayload, computeNeedsSetup, hasAnyUser, toSessionUser } from "./session";
+import { perDatabase } from "../runtime/per-database";
 import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 const FIFTEEN_MIN = 15 * 60 * 1000;
 
@@ -54,11 +56,14 @@ export type SetupInput = z.input<typeof SetupInput>;
  * first, so setup needs proof that you run it:
  * - SETUP_TOKEN set: the wizard asks for that secret.
  * - Otherwise in production: a one-time setup code printed to the Worker log (`pnpm exec cf observability tail --worker <worker name>`).
- *   It lives in the Durable Object instance's memory and is re-printed after a restart.
+ *   It lives in the Durable Object instance's memory, with its database (perDatabase), and is
+ *   re-printed after a restart.
  * - Development, or a request to localhost: no code.
  * An install with users but no owner who can sign in (e.g. a seeded import) always needs a code.
  */
-let setupCode: string | null = null;
+const setupCodeOf = perDatabase<{ code: string | null }>(() => ({ code: null }));
+/** A setup in progress (per database): a second one waits for nothing and is refused. */
+const setupRunningOf = perDatabase<{ on: boolean }>(() => ({ on: false }));
 
 type SetupGate = { kind: "token"; secret: string } | { kind: "code" } | null;
 
@@ -84,13 +89,14 @@ function isLoopbackRequest(url: string | undefined): boolean {
 }
 
 /** Prints a one-time setup code to the log when setup needs one (DO start-up and every status check). */
-export function prepareSetupCode(services: AppServices): void {
-  if (!computeNeedsSetup(services)) {
-    setupCode = null;
+export async function prepareSetupCode(services: AppServices): Promise<void> {
+  const setupCode = setupCodeOf(services.sqlite);
+  if (!(await computeNeedsSetup(services))) {
+    setupCode.code = null;
     return;
   }
-  if (protectionFor(services) === "code" && !setupCode) {
-    setupCode = printOneTimeCode(
+  if (protectionFor(services) === "code" && !setupCode.code) {
+    setupCode.code = printOneTimeCode(
       (code) =>
         `Setup is not finished. Enter this one-time setup code in the setup wizard to create the owner account: ${code}`,
     );
@@ -120,10 +126,10 @@ function setupGate(services: AppServices, requestUrl: string | undefined): Setup
 
 export const setupStatus = defineOp({
   access: "public",
-  run: ({ services, request }) => {
+  run: async ({ services, request }) => {
     // Re-check on every call: users can appear after start-up (e.g. seeding an import).
-    prepareSetupCode(services);
-    const needsSetup = computeNeedsSetup(services);
+    await prepareSetupCode(services);
+    const needsSetup = await computeNeedsSetup(services);
     const gate = needsSetup ? setupGate(services, request.url) : null;
     return {
       needsSetup,
@@ -137,20 +143,37 @@ export const setupStatus = defineOp({
 export const completeSetup = defineOp({
   access: "public",
   input: SetupInput,
-  run: (ctx, input) => {
+  run: async (ctx, input) => {
+    const { sqlite, services } = ctx;
+    // One setup at a time: the directory calls below let another request in between.
+    const running = setupRunningOf(sqlite);
+    if (running.on) throw new OpError(409, "Setup is already running.");
+    running.on = true;
+    try {
+      return await completeSetupRun(ctx, input);
+    } finally {
+      running.on = false;
+    }
+  },
+});
+
+async function completeSetupRun(ctx: OpContext, input: z.infer<typeof SetupInput>) {
+  {
     const { db, sqlite, services } = ctx;
-    if (!computeNeedsSetup(services)) throw new OpError(409, "Setup has already been completed.");
-    prepareSetupCode(services);
-    if (!rateLimit(`setup-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN)) {
+    if (!(await computeNeedsSetup(services)))
+      throw new OpError(409, "Setup has already been completed.");
+    await prepareSetupCode(services);
+    if (!durableRateLimit(sqlite, `setup-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN).allowed) {
       throw new OpError(429, "Too many attempts. Try again later.");
     }
     const gate = setupGate(services, ctx.request.url);
     if (gate?.kind === "token" && !safeEqual(String(input.setupCode ?? "").trim(), gate.secret)) {
       throw new OpError(403, "Enter the SETUP_TOKEN secret you set on the server.");
     }
+    const code = setupCodeOf(sqlite).code;
     if (
       gate?.kind === "code" &&
-      (!setupCode || !safeEqual(String(input.setupCode ?? "").trim(), setupCode))
+      (!code || !safeEqual(String(input.setupCode ?? "").trim(), code))
     ) {
       throw new OpError(
         403,
@@ -160,87 +183,106 @@ export const completeSetup = defineOp({
     const policy = validatePasswordPolicy(input.owner.password);
     if (!policy.ok) throw new OpError(400, policy.error);
 
-    // Business: reuse an imported business row if there is one, otherwise create one.
-    let biz = getPrimaryBusiness(db);
-    if (!biz) {
-      const sourceId = `biz-${crypto.randomUUID()}`;
-      db.insert(businesses)
-        .values({
-          sourceId,
-          businessUuid: crypto.randomUUID(),
-          name: input.business.name,
-          defaultCurrencyCode: input.business.currency,
-          timezone: input.business.timezone,
-          country: input.business.country,
-          addressStreet: input.business.address1 ?? null,
-          addressCity: input.business.city ?? null,
-          addressProvince: input.business.province ?? null,
-          addressPostalCode: input.business.postalCode ?? null,
-          addressCountry: input.business.country,
-          phoneNumber: input.business.phone ?? null,
-          updatedAt: new Date().toISOString(),
-          rawJson: { createdBy: "setup" },
-        })
-        .run();
-      biz = { sourceId, accountId: null, name: input.business.name };
-    }
-    writeSettingsSection(db, "business", {
-      businessSourceId: biz.sourceId,
-      name: input.business.name,
-      // `||`: an empty business email from an API client falls back to the owner's, like a missing one.
-      email: input.business.email || input.owner.email,
-      businessPhone: input.business.phone ?? "",
-      country: input.business.country,
-      address1: input.business.address1 ?? "",
-      address2: input.business.address2 ?? "",
-      city: input.business.city ?? "",
-      province: input.business.province ?? "",
-      postalCode: input.business.postalCode ?? "",
-      timezone: input.business.timezone,
-      locale: input.business.locale ?? "",
+    const owner = establishBusiness(db, input);
+    await services.identity.setPassword(owner.userSourceId, policy.password, {
+      revokeSessions: true,
     });
-    writeSettingsSection(db, "finance", {
-      defaultCurrency: input.business.currency,
-      baseCurrencyCode: input.business.currency,
-      taxNumber: input.business.taxNumber ?? "",
-    });
-    ensureDefaultExpenseCategories(db);
-
-    // Owner: attach to an existing (e.g. imported) user with the same email, or create one.
-    const existing = findLoginMember(db, input.owner.email);
-    let owner: TeamMemberRecord;
-    if (existing) {
-      owner = updateTeamMemberRecord(db, existing.userSourceId, {
-        firstName: input.owner.firstName,
-        lastName: input.owner.lastName,
-        role: "owner",
-        status: "Active",
-        timezone: input.business.timezone,
-      });
-    } else {
-      owner = createTeamMemberRecord(
-        db,
-        {
-          firstName: input.owner.firstName,
-          lastName: input.owner.lastName,
-          email: input.owner.email,
-          role: "owner",
-          timezone: input.business.timezone,
-          language: input.business.locale?.split("-")[0],
-        },
-        { status: "Active", allowOwner: true },
-      );
-    }
-    setPassword(sqlite, owner.userSourceId, policy.password);
-    revokeUserSessions(sqlite, owner.userSourceId);
-    setupCode = null;
+    markHasPassword(sqlite, owner.userSourceId);
+    setupCodeOf(sqlite).code = null;
     const fresh = getTeamMemberByUserId(db, owner.userSourceId)!;
-    ctx.startSession(fresh);
+    await ctx.startSession(fresh);
     services.recordEvent("setup.completed", "auth-api", { userSourceId: owner.userSourceId });
     return {
-      ...buildSessionPayload(services, fresh),
+      ...(await buildSessionPayload(services, fresh)),
       ok: true as const,
       user: toSessionUser(services, fresh),
     };
+  }
+}
+
+/**
+ * The business and its owner, from first-run setup's answers: an imported business row and a user
+ * with the owner's email are reused. `userSourceId`: the owner already has a login (a business
+ * created by someone signed in to another one, #290), so their member record takes that id.
+ */
+export function establishBusiness(
+  db: OpContext["db"],
+  input: {
+    business: z.infer<typeof SetupInput>["business"];
+    owner: { firstName: string; lastName: string; email: string };
   },
-});
+  opts: { userSourceId?: string } = {},
+): TeamMemberRecord {
+  // Business: reuse an imported business row if there is one, otherwise create one.
+  let biz = getPrimaryBusiness(db);
+  if (!biz) {
+    const sourceId = `biz-${crypto.randomUUID()}`;
+    db.insert(businesses)
+      .values({
+        sourceId,
+        businessUuid: crypto.randomUUID(),
+        name: input.business.name,
+        defaultCurrencyCode: input.business.currency,
+        timezone: input.business.timezone,
+        country: input.business.country,
+        addressStreet: input.business.address1 ?? null,
+        addressCity: input.business.city ?? null,
+        addressProvince: input.business.province ?? null,
+        addressPostalCode: input.business.postalCode ?? null,
+        addressCountry: input.business.country,
+        phoneNumber: input.business.phone ?? null,
+        updatedAt: new Date().toISOString(),
+        rawJson: { createdBy: "setup" },
+      })
+      .run();
+    biz = { sourceId, accountId: null, name: input.business.name };
+  }
+  writeSettingsSection(db, "business", {
+    businessSourceId: biz.sourceId,
+    name: input.business.name,
+    // `||`: an empty business email from an API client falls back to the owner's, like a missing one.
+    email: input.business.email || input.owner.email,
+    businessPhone: input.business.phone ?? "",
+    country: input.business.country,
+    address1: input.business.address1 ?? "",
+    address2: input.business.address2 ?? "",
+    city: input.business.city ?? "",
+    province: input.business.province ?? "",
+    postalCode: input.business.postalCode ?? "",
+    timezone: input.business.timezone,
+    locale: input.business.locale ?? "",
+  });
+  writeSettingsSection(db, "finance", {
+    defaultCurrency: input.business.currency,
+    baseCurrencyCode: input.business.currency,
+    taxNumber: input.business.taxNumber ?? "",
+  });
+  ensureDefaultExpenseCategories(db);
+
+  // Owner: attach to an existing (e.g. imported) user with the same email, or create one.
+  const existing = findLoginMember(db, input.owner.email);
+  let owner: TeamMemberRecord;
+  if (existing) {
+    owner = updateTeamMemberRecord(db, existing.userSourceId, {
+      firstName: input.owner.firstName,
+      lastName: input.owner.lastName,
+      role: "owner",
+      status: "Active",
+      timezone: input.business.timezone,
+    });
+  } else {
+    owner = createTeamMemberRecord(
+      db,
+      {
+        firstName: input.owner.firstName,
+        lastName: input.owner.lastName,
+        email: input.owner.email,
+        role: "owner",
+        timezone: input.business.timezone,
+        language: input.business.locale?.split("-")[0],
+      },
+      { status: "Active", allowOwner: true, userSourceId: opts.userSourceId },
+    );
+  }
+  return owner;
+}

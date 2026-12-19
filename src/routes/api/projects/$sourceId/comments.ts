@@ -9,11 +9,16 @@ export const Route = createFileRoute("/api/projects/$sourceId/comments")({
       GET: ({ request, params }) =>
         callDb(request, "comments.list", { kind: "project", sourceId: params.sourceId }),
       POST: async ({ request, params }) => {
-        const body = await readJson(request, StaffCommentInput.pick({ body: true }));
+        const body = await readJson(
+          request,
+          StaffCommentInput.pick({ body: true, fileSourceIds: true, parentSourceId: true }),
+        );
         return callDb(request, "comments.create", {
           kind: "project",
           sourceId: params.sourceId,
           body: body.body,
+          fileSourceIds: body.fileSourceIds,
+          parentSourceId: body.parentSourceId,
         });
       },
     }),

@@ -5,26 +5,39 @@
  * here, inside the Durable Object, against the webhook secret (Worker secret or Settings → Payments).
  *
  * Events: checkout.session.completed / async_payment_succeeded (Checkout payments, and saving the
- * card or bank account for auto-bill clients), payment_intent.succeeded / payment_failed (auto-bill
+ * card or bank account for auto-bill clients), a declined Checkout payment (payment_intent.payment_failed,
+ * checkout.session.async_payment_failed: the owners are told, #572), payment_intent.succeeded / payment_failed (auto-bill
  * charges of a saved card or bank account; a bank debit settles days later), payment_method.detached
  * (a card removed in Stripe), mandate.updated (a client revoked a bank debit mandate),
  * checkout.session.completed in setup mode / setup_intent.succeeded / setup_intent.setup_failed (a
  * card or bank account saved without a payment: src/server/payments/card-setup.ts), and charge.refunded /
  * refund.created / refund.updated / refund.failed (refunds, including ones made in the Stripe
- * dashboard: see src/server/payments/refunds.ts).
+ * dashboard: see src/server/payments/refunds.ts), and charge.updated (Stripe's fee on a payment, once
+ * its balance transaction is ready: see src/server/payments/stripe-fees.ts).
  */
+import {
+  PORTAL_SAVED_KIND,
+  recordPortalSavedFailure,
+  recordPortalSavedPayment,
+} from "../payments/portal-saved-multi";
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { checkoutLinks, clients, invoices, onlinePaymentOrders, payments } from "../../db/schema";
 import { todayISO } from "../../shared/business";
-import { formatMinor, parseMinor } from "../../shared/money";
-import { recordGatewayInvoicePayment } from "../payments/unapplied-payment";
+import { currencyMinor, formatCurrencyMinor, fromThousandths } from "../../shared/money";
+import {
+  recordGatewayInvoicePayment,
+  recordTip,
+  tryRecordCardRounding,
+} from "../payments/unapplied-payment";
+import { stripeChargeStepMinor } from "../../shared/gateway-amounts";
 import { isRecord, stringOrNull } from "../app-helpers";
 import {
   autoBillStateOf,
   cancelScheduledRetries,
   cardLabel,
+  detachReplacedMethod,
   forgetMandate,
   forgetPaymentMethod,
   paymentTypeFor,
@@ -32,9 +45,12 @@ import {
   setAutoBillState,
   storeSavedCard,
 } from "../payments/saved-cards";
+import type { SavedCardRow } from "../payments/saved-cards";
 import {
   applyStripeRefunds,
+  applySharedChargeRefunds,
   isSharedCharge,
+  sharedChargeOrders,
   stripeOrderForPaymentIntent,
 } from "../payments/refunds";
 import {
@@ -42,8 +58,10 @@ import {
   recordVirtualTerminalPayment,
   VIRTUAL_TERMINAL_KIND,
 } from "../payments/virtual-terminal";
+import { recordFeeExpenses } from "../payments/fee-expenses";
+import { stripeFeeFromCharge } from "../payments/stripe-fees";
 import { CARD_SETUP_KIND, markSetupIntentFailed, settleSetupIntent } from "../payments/card-setup";
-import { createTypedResource, inTransaction } from "../repositories/resources";
+import { createTypedResource, inTransaction, withStoredAmounts } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import {
@@ -58,7 +76,8 @@ import {
 } from "../stripe";
 import type { SavedCardDetails, StripeConfig, StripeRefund } from "../stripe";
 import { PORTAL_CHECKOUT_KIND, recordPortalInvoicesPayment } from "./client-portal-pay";
-import { getStripeConfig, sumMinor, taxFor, toNumber } from "./public-shared";
+import { currencyNumber, getStripeConfig, sumMinor, taxFor } from "./public-shared";
+import { refreshStripeAccountCurrencies } from "../payments/stripe-currencies";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 import { logWebhook, webhookOutcome } from "./webhook-log";
@@ -125,11 +144,19 @@ async function handleWebhook(
     throw new OpError(400, "Invalid JSON");
   }
   const type = String(event.type ?? "");
-  if (type === "payment_intent.succeeded" || type === "payment_intent.payment_failed") {
-    const intent = event.data?.object ?? {};
-    if (intent.metadata?.freshbos_kind === VIRTUAL_TERMINAL_KIND)
-      return virtualTerminalEvent(ctx, stripe, type, intent);
-    return autoBillEvent(ctx, type, String(event.id ?? ""), intent);
+  if (type === "account.updated") {
+    // The account's country (and so the currencies it can charge) may have changed (#461).
+    await refreshStripeAccountCurrencies(db, stripe);
+    return { ok: true as const };
+  }
+  if (type === "payment_intent.succeeded" || type === "payment_intent.payment_failed")
+    return paymentIntentEvent(ctx, stripe, type, String(event.id ?? ""), event.data?.object ?? {});
+  if (type === "checkout.session.async_payment_failed") {
+    // A bank debit paid at Checkout failed days later (#572).
+    const session = event.data?.object ?? {};
+    if (!isCheckoutKind(session.metadata?.freshbos_kind))
+      return { ok: true as const, ignored: true };
+    return checkoutDeclinedEvent(ctx, String(event.id ?? ""), null, session);
   }
   if (type === "setup_intent.succeeded" || type === "setup_intent.setup_failed")
     return setupIntentEvent(ctx, stripe, type, event.data?.object ?? {}, null);
@@ -147,6 +174,12 @@ async function handleWebhook(
       stringOrNull(session.id),
     );
   }
+  if (type === "charge.updated") {
+    // The charge's balance transaction (Stripe's fee) is ready: fill the fee of the payment it paid.
+    const filled = await stripeFeeFromCharge(db, stripe, event.data?.object ?? {});
+    if (filled) recordFeeExpenses(db, services.recordEvent);
+    return { ok: true as const, ...(filled ? { feesFilled: filled } : { ignored: true }) };
+  }
   if (REFUND_EVENTS.has(type)) return refundEvent(ctx, stripe, type, event.data?.object ?? {});
   if (type === "payment_method.detached") {
     const paymentMethodId = stringOrNull(event.data?.object?.id);
@@ -158,7 +191,11 @@ async function handleWebhook(
     const mandate = event.data?.object ?? {};
     const mandateId = stringOrNull(mandate.id);
     if (!mandateId || mandate.status !== "inactive") return { ok: true as const, ignored: true };
-    const removed = forgetMandate(db, mandateId);
+    const removed = forgetMandate(
+      db,
+      mandateId,
+      typeof mandate.payment_method === "string" ? mandate.payment_method : null,
+    );
     if (removed)
       services.recordEvent("clients.card_removed", "stripe-webhook", {
         clientSourceId: removed.clientSourceId,
@@ -177,6 +214,36 @@ async function handleWebhook(
     id: event.id ? String(event.id) : null,
     type,
   });
+}
+
+/** What recording a PaymentIntent's outcome needs: an op's context, or the alarm's. */
+export type IntentRecorder = Pick<OpContext, "db" | "sqlite" | "services">;
+
+/**
+ * payment_intent.succeeded / payment_failed: from Stripe's webhook, or from the alarm reading a
+ * saved-method charge whose answer was lost (../payments/saved-charge-reconcile.ts, #659).
+ */
+export async function paymentIntentEvent(
+  ctx: IntentRecorder,
+  stripe: StripeConfig,
+  type: "payment_intent.succeeded" | "payment_intent.payment_failed",
+  eventId: string,
+  intent: Record<string, any>,
+) {
+  if (intent.metadata?.freshbos_kind === VIRTUAL_TERMINAL_KIND)
+    return virtualTerminalEvent(ctx, stripe, type, intent);
+  if (intent.metadata?.freshbos_kind === PORTAL_SAVED_KIND) {
+    // Several invoices paid together with the saved method in the client portal (#604).
+    const deps = { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent };
+    const done =
+      type === "payment_intent.succeeded"
+        ? recordPortalSavedPayment(deps, intent, "stripe-webhook")
+        : recordPortalSavedFailure(deps, intent, "stripe-webhook");
+    return { ok: true as const, ...(done ? {} : { ignored: true }) };
+  }
+  if (type === "payment_intent.payment_failed" && isCheckoutKind(intent.metadata?.freshbos_kind))
+    return checkoutDeclinedEvent(ctx, eventId, intent, null);
+  return autoBillEvent(ctx, type, eventId, intent);
 }
 
 /**
@@ -249,9 +316,12 @@ export async function recordCheckoutSession(
   const profile = getBusinessProfile(db);
   const meta = isRecord(session.metadata) ? session.metadata : {};
   const currency = String(session.currency ?? "").toUpperCase() || profile.currency;
-  const amountMinor = parseMinor(fromStripeAmount(Number(session.amount_total ?? 0), currency));
-  const amount = toNumber(amountMinor);
-  const amountText = formatMinor(amountMinor);
+  const amountMinor = currencyMinor(
+    fromStripeAmount(Number(session.amount_total ?? 0), currency),
+    currency,
+  );
+  const amount = currencyNumber(amountMinor, currency);
+  const amountText = formatCurrencyMinor(amountMinor, currency);
   const chargeRef = String(session.payment_intent ?? sessionId);
   const today = todayISO(profile.timezone);
 
@@ -293,9 +363,26 @@ export async function recordCheckoutSession(
       ? await cardSavedBySession(ctx, stripe, session)
       : null;
 
+  // A card saved with the payment replaces the client's saved one, which is then detached in Stripe.
+  let replaced: { clientSourceId: string; card: SavedCardRow } | null = null;
+  const onReplaced = (clientSourceId: string, card: SavedCardRow) => {
+    replaced = { clientSourceId, card };
+  };
+  const detachReplaced = async () => {
+    const r = replaced as { clientSourceId: string; card: SavedCardRow } | null;
+    if (r)
+      await detachReplacedMethod(
+        stripe,
+        services.recordEvent,
+        "stripe-webhook",
+        r.clientSourceId,
+        r.card,
+      );
+  };
+
   if (kind === PORTAL_CHECKOUT_KIND) {
     // Several invoices paid together in the client portal: one payment per invoice, all or none.
-    return inTransaction(db, () => {
+    const result = inTransaction(db, () => {
       if (!recordStripeEventOnce(sqlite, eventKey, type))
         return { ok: true as const, duplicate: true };
       return recordPortalInvoicesPayment(ctx, {
@@ -304,13 +391,16 @@ export async function recordCheckoutSession(
         currency,
         amountMinor,
         savedCard,
+        onReplaced,
       });
     });
+    await detachReplaced();
+    return result;
   }
 
   // The marker and everything recorded for the payment commit together: when any step fails nothing is
   // kept, so Stripe's retry records the payment once instead of finding a payment without its marker.
-  return inTransaction(db, () => {
+  const result = inTransaction(db, () => {
     if (!recordStripeEventOnce(sqlite, eventKey, type))
       return { ok: true as const, duplicate: true };
     if (kind === "invoice") {
@@ -324,23 +414,20 @@ export async function recordCheckoutSession(
       audit.watch("invoices", inv.sourceId);
       // A tip (Settings → Payment Options) isn't part of the invoice: it's recorded as Other Income
       // in the Tips category, and the rest pays the invoice.
-      const tipMinor = Math.min(
-        amountMinor,
-        Math.max(0, parseMinor(meta.tip_amount as string | undefined)),
-      );
-      if (tipMinor > 0) {
-        const tip = createTypedResource(db, "otherIncomes", {
-          categoryName: "Tips",
-          paymentType: "Credit Card",
-          sourceName:
-            inv.organization || [inv.firstName, inv.lastName].filter(Boolean).join(" ") || "Client",
-          date: today,
-          amount: formatMinor(tipMinor),
-          currencyCode: currency,
-          note: `Tip with invoice ${inv.invoiceNumber ?? inv.sourceId} (Stripe ${chargeRef})`,
-        }) as Record<string, unknown> | undefined;
-        audit.created("otherIncomes", tip?.sourceId);
-      }
+      // Booked as it arrived (a KWD 0.004 tip too, #523); if it can't be, it stays with the payment
+      // (the client's credit) rather than losing the charge.
+      const tipMinor = recordTip(db, services.recordEvent, "stripe-webhook", {
+        inv,
+        tipMinor: Math.min(
+          amountMinor,
+          Math.max(0, currencyMinor(meta.tip_amount as string | undefined, currency)),
+        ),
+        currency,
+        date: today,
+        gateway: "Stripe",
+        transactionId: chargeRef,
+        onCreated: (id) => audit.created("otherIncomes", id),
+      });
       const recorded = recordGatewayInvoicePayment(db, services.recordEvent, "stripe-webhook", {
         inv,
         amountMinor: amountMinor - tipMinor,
@@ -352,10 +439,12 @@ export async function recordCheckoutSession(
         note: `Paid online (Stripe ${chargeRef})`,
       });
       if (savedCard && inv.clientSourceId) {
-        storeSavedCard(db, inv.clientSourceId, savedCard);
+        const previous = storeSavedCard(db, inv.clientSourceId, savedCard);
+        if (previous) onReplaced(inv.clientSourceId, previous);
         services.recordEvent("clients.card_saved", "stripe-webhook", {
           clientSourceId: inv.clientSourceId,
           card: cardLabel(savedCard),
+          ...(previous ? { replaced: cardLabel(previous) } : {}),
         });
       }
       // The invoice was deleted (or can't take it): the money is the client's credit, the owner is
@@ -366,6 +455,7 @@ export async function recordCheckoutSession(
       }
       const payment = recorded.payment;
       audit.created("payments", payment.sourceId);
+      if (recorded.rounding) audit.created("otherIncomes", recorded.rounding.sourceId);
       recordOrder(String(payment.sourceId), inv.sourceId, inv.clientSourceId);
       audit.record(services.recordEvent, "Stripe", "stripe-webhook");
       services.recordEvent("invoice.paid", "stripe-webhook", {
@@ -417,10 +507,13 @@ export async function recordCheckoutSession(
       }
       const clientSourceId = clientRow?.sourceId ?? null;
       const baseAmount =
-        parseMinor(meta.base_amount as string | undefined) > 0
-          ? toNumber(parseMinor(meta.base_amount as string))
+        currencyMinor(meta.base_amount as string | undefined, currency) > 0
+          ? currencyNumber(currencyMinor(meta.base_amount as string, currency), currency)
           : amount;
-      const tipAmount = Math.max(0, toNumber(parseMinor(meta.tip_amount as string | undefined)));
+      const tipAmount = Math.max(
+        0,
+        currencyNumber(currencyMinor(meta.tip_amount as string | undefined, currency), currency),
+      );
       const tax = taxFor(ctx, link.taxSourceId);
       const lines: Array<Record<string, unknown>> = [
         {
@@ -433,25 +526,57 @@ export async function recordCheckoutSession(
         },
       ];
       if (tipAmount > 0) lines.push({ name: "Tip", description: "", qty: 1, unitCost: tipAmount });
-      const invoice = createTypedResource(db, "invoices", {
-        clientSourceId,
-        organization: clientRow?.organization || fullName,
-        firstName: clientRow?.firstName || firstName || "",
-        lastName: clientRow?.lastName || rest.join(" "),
-        createDate: today,
-        dueDate: today,
-        currencyCode: currency,
-        status: "sent",
-        description: link.name || "Online payment",
-        lines,
-      }) as Record<string, unknown>;
+      const invoice = withStoredAmounts(() =>
+        createTypedResource(db, "invoices", {
+          clientSourceId,
+          organization: clientRow?.organization || fullName,
+          firstName: clientRow?.firstName || firstName || "",
+          lastName: clientRow?.lastName || rest.join(" "),
+          createDate: today,
+          dueDate: today,
+          currencyCode: currency,
+          status: "sent",
+          description: link.name || "Online payment",
+          lines,
+        }),
+      ) as Record<string, unknown>;
       const invoiceSourceId = String(invoice.sourceId);
       const audit = trackAutomaticChanges(db);
       audit.created("invoices", invoiceSourceId);
+      // Stripe charges KWD in 0.010s: a 11.083 total is charged 11.090. The invoice is paid its total
+      // and the fils above it are Card Rounding income, not a credit (#523).
+      const invoiceMinor = currencyMinor(invoice.amount as string | undefined, currency);
+      const roundingMinor =
+        invoiceMinor > 0 &&
+        amountMinor > invoiceMinor &&
+        amountMinor - invoiceMinor < stripeChargeStepMinor(currency)
+          ? amountMinor - invoiceMinor
+          : 0;
+      let bookedRoundingMinor = 0;
+      if (roundingMinor > 0) {
+        // If the rounding can't be booked, the payment is still recorded in full (the client's credit).
+        const rounding = tryRecordCardRounding(db, services.recordEvent, "stripe-webhook", {
+          inv: {
+            sourceId: invoiceSourceId,
+            invoiceNumber: stringOrNull(invoice.invoiceNumber),
+            organization: clientRow?.organization || fullName,
+            firstName: null,
+            lastName: null,
+          },
+          amountMinor: roundingMinor,
+          currency,
+          date: today,
+          transactionId: chargeRef,
+        });
+        if (rounding) {
+          bookedRoundingMinor = roundingMinor;
+          audit.created("otherIncomes", rounding.sourceId);
+        }
+      }
       const payment = createTypedResource(db, "payments", {
         invoiceSourceId,
         clientSourceId,
-        amount,
+        amount: bookedRoundingMinor > 0 ? currencyNumber(invoiceMinor, currency) : amount,
         currencyCode: currency,
         date: today,
         type: "Credit Card",
@@ -463,7 +588,10 @@ export async function recordCheckoutSession(
       recordOrder(String(payment.sourceId), invoiceSourceId, clientSourceId);
       audit.record(services.recordEvent, "Stripe", "stripe-webhook");
       const nextCount = (link.paymentsCount ?? 0) + 1;
-      const nextCollected = formatMinor(sumMinor([link.totalCollected, amountText]));
+      const nextCollected = formatCurrencyMinor(
+        sumMinor([link.totalCollected, amountText], currency),
+        currency,
+      );
       const linkRaw = isRecord(link.rawJson) ? link.rawJson : {};
       db.update(checkoutLinks)
         .set({
@@ -484,6 +612,8 @@ export async function recordCheckoutSession(
     }
     return { ok: true as const };
   });
+  await detachReplaced();
+  return result;
 }
 
 /** The card a Checkout payment saved for auto-bill. A failed lookup never fails the payment. */
@@ -511,7 +641,7 @@ async function cardSavedBySession(
  * A saved bank account debited from Charge card can fail days later: that clears its pending state.
  */
 async function virtualTerminalEvent(
-  ctx: OpContext,
+  ctx: IntentRecorder,
   stripe: StripeConfig,
   type: string,
   intent: Record<string, any>,
@@ -534,8 +664,8 @@ async function virtualTerminalEvent(
       full = intent;
     }
   }
-  const recorded = recordVirtualTerminalPayment(
-    { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent },
+  const recorded = await recordVirtualTerminalPayment(
+    { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent, stripe },
     { ...intent, ...full, metadata: intent.metadata, status: intent.status },
     savedMethodFromPaymentIntent(full),
     "stripe-webhook",
@@ -543,8 +673,93 @@ async function virtualTerminalEvent(
   return { ok: true as const, ...(recorded ? {} : { duplicate: true }) };
 }
 
+/** A Checkout session for invoices: one invoice, or several from the client portal. */
+function isCheckoutKind(kind: unknown): boolean {
+  return kind === "invoice" || kind === PORTAL_CHECKOUT_KIND;
+}
+
+/** The invoices a Checkout session's metadata pays: `invoice_source_id`, or the portal's `inv_N`. */
+function checkoutInvoiceIds(meta: Record<string, unknown>): string[] {
+  if (meta.freshbos_kind === "invoice") {
+    const id = stringOrNull(meta.invoice_source_id);
+    return id ? [id] : [];
+  }
+  const out: string[] = [];
+  for (let i = 0; i < 50; i++) {
+    const v = stringOrNull(meta[`inv_${i}`]);
+    if (!v) break;
+    const id = v.slice(v.indexOf(":") + 1);
+    if (id) out.push(id);
+  }
+  return out;
+}
+
+/**
+ * A client's online payment at Stripe Checkout was declined (#572): a card declined on the
+ * Checkout page (`payment_intent.payment_failed`, one per attempt), or a bank debit that failed
+ * later (`checkout.session.async_payment_failed`). Records `invoice.online_payment_declined`, which
+ * tells the owners (FreshBooks: "[Client] has attempted to process a payment of [amount] on invoice
+ * [number]. This payment was declined."). Once per Stripe event.
+ */
+function checkoutDeclinedEvent(
+  ctx: IntentRecorder,
+  eventId: string,
+  intent: Record<string, any> | null,
+  session: Record<string, any> | null,
+) {
+  const { db, sqlite, services } = ctx;
+  const source = (intent ?? session)!;
+  const meta = isRecord(source.metadata) ? source.metadata : {};
+  // A bank debit's failure is told by checkout.session.async_payment_failed; its PaymentIntent
+  // event would say it twice.
+  const methodType =
+    stringOrNull(intent?.last_payment_error?.payment_method?.type) ??
+    stringOrNull(intent?.payment_method_types?.[0]);
+  if (intent && isBankMethodType(methodType)) return { ok: true as const, ignored: true };
+  if (!eventId) throw new OpError(400, "Missing event id");
+  const ids = checkoutInvoiceIds(meta);
+  const inv = ids.length
+    ? db.select().from(invoices).where(eq(invoices.sourceId, ids[0])).get()
+    : undefined;
+  // The invoice was deleted since: acknowledge, or Stripe retries for days.
+  if (!inv) return { ok: true as const, ignored: true };
+  const currency = String(source.currency ?? "").toUpperCase() || inv.currencyCode || "USD";
+  const amountMinor = currencyMinor(
+    fromStripeAmount(Number(intent ? intent.amount : session!.amount_total) || 0, currency),
+    currency,
+  );
+  const message = intent
+    ? String(intent.last_payment_error?.message ?? "The card was declined.").slice(0, 300)
+    : "The bank payment failed.";
+  return inTransaction(db, () => {
+    if (!recordStripeEventOnce(sqlite, `declined:${eventId}`, "online_payment_declined"))
+      return { ok: true as const, duplicate: true };
+    services.recordEvent("invoice.online_payment_declined", "stripe-webhook", {
+      invoiceSourceId: inv.sourceId,
+      invoiceNumber: inv.invoiceNumber,
+      ...(ids.length > 1 ? { invoiceCount: ids.length } : {}),
+      clientSourceId: inv.clientSourceId,
+      organization: inv.organization,
+      amount: formatCurrencyMinor(amountMinor, currency),
+      currencyCode: currency,
+      message,
+      stripeEventId: eventId,
+      paymentIntentId: stringOrNull(intent?.id ?? session?.payment_intent),
+      code:
+        stringOrNull(intent?.last_payment_error?.decline_code) ??
+        stringOrNull(intent?.last_payment_error?.code),
+    });
+    return { ok: true as const, declined: true };
+  });
+}
+
 /** payment_intent.succeeded / payment_failed for a saved card charged by auto-bill. */
-function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Record<string, any>) {
+function autoBillEvent(
+  ctx: IntentRecorder,
+  type: string,
+  eventId: string,
+  intent: Record<string, any>,
+) {
   const { db, sqlite, services } = ctx;
   const meta = isRecord(intent.metadata) ? intent.metadata : {};
   // Checkout payments also send payment_intent events; those are recorded from the session.
@@ -608,10 +823,11 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
       return { ok: true as const, duplicate: true };
     const profile = getBusinessProfile(db);
     const currency = String(intent.currency ?? "").toUpperCase() || profile.currency;
-    const amountMinor = parseMinor(
+    const amountMinor = currencyMinor(
       fromStripeAmount(Number(intent.amount_received ?? intent.amount ?? 0), currency),
+      currency,
     );
-    const amountText = formatMinor(amountMinor);
+    const amountText = formatCurrencyMinor(amountMinor, currency);
     const today = todayISO(profile.timezone);
     const audit = trackAutomaticChanges(db);
     audit.watch("invoices", inv.sourceId);
@@ -655,6 +871,7 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
     setAutoBillState(db, inv.sourceId, { status: "paid", paymentIntentId });
     cancelScheduledRetries(db, inv.sourceId);
     audit.created("payments", payment.sourceId);
+    if (recorded.rounding) audit.created("otherIncomes", recorded.rounding.sourceId);
     audit.record(services.recordEvent, "Stripe", "stripe-webhook");
     services.recordEvent("invoice.paid", "stripe-webhook", {
       invoiceSourceId: inv.sourceId,
@@ -708,18 +925,8 @@ async function refundEvent(
     ? db.select().from(payments).where(eq(payments.sourceId, order.paymentSourceId)).get()
     : undefined;
   if (!order || !payment) return { ok: true as const, ignored: true };
-  if (isSharedCharge(order)) {
-    // One charge paid several invoices: Stripe's refund doesn't say which. Tell the owner once
-    // per refund (charge.refunded; the refund.* events for the same refund say nothing new).
-    if (type !== "charge.refunded") return { ok: true as const, ignored: true };
-    services.recordEvent("payments.refund_not_applied", "stripe-webhook", {
-      paymentSourceId: payment.sourceId,
-      invoiceSourceId: payment.invoiceSourceId,
-      message:
-        "A refund was made in Stripe for a payment that covered several invoices. Record it by editing those invoices' payments.",
-    });
-    return { ok: true as const, ignored: true };
-  }
+  if (isSharedCharge(order))
+    return sharedChargeRefundEvent(ctx, stripe, type, paymentIntentId, payment);
 
   let incoming = fromEvent;
   let authoritative = false;
@@ -753,6 +960,51 @@ async function refundEvent(
       invoiceSourceId: payment.invoiceSourceId,
       invoiceNumber: inv?.invoiceNumber ?? null,
       organization: inv?.organization ?? null,
+      message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+    });
+    return { ok: true as const, ignored: true };
+  }
+}
+
+/**
+ * A refund of a charge that paid several invoices (#698): Stripe's full list of the charge's refunds
+ * is shared out across the invoices' payments (src/server/payments/refunds.ts). Needs the list, so a
+ * refund isn't placed twice: when Stripe can't be read the webhook is retried.
+ */
+async function sharedChargeRefundEvent(
+  ctx: OpContext,
+  stripe: StripeConfig,
+  type: string,
+  paymentIntentId: string,
+  payment: typeof payments.$inferSelect,
+) {
+  const { db, services } = ctx;
+  let incoming: StripeRefund[];
+  try {
+    incoming = await listStripeRefunds(stripe, paymentIntentId);
+  } catch (err) {
+    throw new OpError(502, err instanceof Error ? err.message : "Couldn't read the refunds");
+  }
+  try {
+    const { newlyRefunded, unplacedMinor } = applySharedChargeRefunds(db, services.recordEvent, {
+      orders: sharedChargeOrders(db, paymentIntentId),
+      incoming,
+      authoritative: true,
+      source: "stripe",
+      actor: "stripe-webhook",
+    });
+    // Told once per refund (charge.refunded; the refund.* events for it say nothing new).
+    if (unplacedMinor > 0 && type === "charge.refunded")
+      services.recordEvent("payments.refund_not_applied", "stripe-webhook", {
+        paymentSourceId: payment.sourceId,
+        invoiceSourceId: payment.invoiceSourceId,
+        message: `A refund made in Stripe is ${fromThousandths(unplacedMinor)} ${String(payment.currencyCode ?? "").toUpperCase()} more than is left of the invoices' payments it covered. Check the client's credit.`,
+      });
+    return { ok: true as const, refunded: newlyRefunded.length };
+  } catch (err) {
+    services.recordEvent("payments.refund_not_applied", "stripe-webhook", {
+      paymentSourceId: payment.sourceId,
+      invoiceSourceId: payment.invoiceSourceId,
       message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
     });
     return { ok: true as const, ignored: true };

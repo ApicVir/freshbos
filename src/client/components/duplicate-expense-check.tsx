@@ -14,9 +14,11 @@ import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { duplicateHeadline } from "../../shared/expense-duplicates";
 import { toMinor } from "../../shared/business";
-import { apiSend } from "../lib/api";
+import { ApiError, apiSend } from "../lib/api";
+import { reportClientError } from "../lib/error-tracking";
 import { formatDate, money } from "../lib/format";
 import { Modal } from "./form-bits";
+import { useToast } from "./toast";
 
 /** One look-alike, as /api/expenses/duplicates/check returns it. */
 export type DuplicateHit = {
@@ -40,7 +42,7 @@ export function duplicateHitHeadline(hit: DuplicateHit): string {
     {
       vendor: hit.vendor,
       date: hit.date,
-      amountMinor: toMinor(hit.amount),
+      amountMinor: toMinor(hit.amount, 3),
       currency: hit.currencyCode,
     },
     { money: (n, c) => money(n, c), date: (d) => formatDate(d) },
@@ -52,8 +54,23 @@ export function duplicateReasonsText(reasons: string[]): string {
   return reasons.join(" · ");
 }
 
+/**
+ * Why the duplicate check failed. "invalid": the server refused the body (a 4xx), which is a bug in
+ * the form that sent it, so it is logged and reported, never passed off as "no duplicates".
+ * "unavailable": offline or a server error; saving goes on with a warning.
+ */
+export function duplicateCheckFailure(err: unknown): "invalid" | "unavailable" {
+  return err instanceof ApiError && err.status >= 400 && err.status < 500
+    ? "invalid"
+    : "unavailable";
+}
+
+export const DUPLICATE_CHECK_FAILED_MESSAGE =
+  "Couldn't check for duplicate expenses, so this was saved without the check.";
+
 export function useDuplicateExpenseCheck() {
   const navigate = useNavigate();
+  const toast = useToast();
   const [pending, setPending] = useState<{
     hits: DuplicateHit[];
     allowMatch: boolean;
@@ -69,7 +86,8 @@ export function useDuplicateExpenseCheck() {
   /**
    * Checks `body` (the expense as it would be POSTed; add `receiptFileSourceId`, `draftSourceId`,
    * `excludeSourceId` or `onlyUnmatchedManual`). Resolves "save" straight away when nothing looks
-   * like it, or when the check itself fails (it never blocks saving).
+   * like it. A failed check never blocks saving, but it is never silent either: a refused body is
+   * logged and reported, and either kind of failure shows a warning.
    */
   async function check(
     body: Record<string, unknown>,
@@ -83,7 +101,12 @@ export function useDuplicateExpenseCheck() {
         body,
       );
       hits = res.data ?? [];
-    } catch {
+    } catch (err) {
+      if (duplicateCheckFailure(err) === "invalid") {
+        console.error("The duplicate expense check refused the expense body", err, body);
+        reportClientError(err, { area: "expense-duplicate-check" });
+      }
+      toast(DUPLICATE_CHECK_FAILED_MESSAGE);
       return "save";
     }
     if (!hits.length) return "save";

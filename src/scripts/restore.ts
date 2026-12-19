@@ -12,6 +12,7 @@
  * `pnpm exec cf r2 objects put <key> --bucket-name <bucket> --file files/<key>` (same keys).
  */
 import { readFile } from "node:fs/promises";
+import { businessHeaders } from "./lib/business";
 import { parseBackupSql, restoreBackup } from "./lib/backup-file";
 
 function arg(name: string): string | undefined {
@@ -41,7 +42,11 @@ async function main() {
   const post = async (body: unknown) => {
     const res = await fetch(`${base}/api/admin/restore`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        ...businessHeaders(),
+      },
       body: JSON.stringify(body),
     });
     const text = await res.text();

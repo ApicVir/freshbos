@@ -571,6 +571,54 @@ describe("retrying failed automatic charges", () => {
     expect(s.state(inv).status).toBe("failed");
   });
 
+  it("doesn't retry a bank account Stripe has no mandate for (#658)", async () => {
+    const s = await setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          {
+            error: {
+              type: "invalid_request_error",
+              message:
+                "This PaymentIntent requires a mandate, but no existing mandate was found. Collect mandate acceptance from the customer and try again, providing acceptance data in the mandate_data parameter.",
+            },
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    s.saveMethod("us_bank_account");
+    const inv = s.sentInvoice(100);
+    expect(await s.charge(inv)).toMatchObject({ status: "failed", retrying: false });
+    expect(s.retryRows(inv)).toHaveLength(0);
+    expect(s.state(inv)).toMatchObject({ status: "failed" });
+    expect(String(s.state(inv).message)).toContain("no debit authorization");
+    // The client is told in their own words what to do, not the owner's instructions.
+    await s.deliver();
+    const toClient = s.sends.find((m) => m.subject === "Failed Payment to Acme Inc.");
+    expect(toClient?.text).toContain(
+      "Your bank account needs to be authorized again before it can be debited. Please add it again from your client account.",
+    );
+    expect(toClient?.text).not.toContain("Ask the client");
+    // The account can't be debited until the client adds it again: it's no longer saved, so the next
+    // recurring invoice doesn't try it (or email about it) again.
+    expect(getSavedCard(s.t.db, s.client.sourceId)).toBeNull();
+    const calls = vi.mocked(fetch).mock.calls.length;
+    const sent = s.sends.length;
+    const next = s.sentInvoice(100);
+    expect(await s.charge(next)).toMatchObject({ status: "skipped" });
+    expect(vi.mocked(fetch).mock.calls.length).toBe(calls);
+    await s.deliver();
+    // No Failed Payment email to the client; the owner gets the usual "no saved card" notice, as
+    // after a revoked mandate.
+    const after = s.sends.slice(sent);
+    expect(after.map((m) => m.subject)).toEqual([
+      "Globex has had an unsuccessful payment on invoice 0000002",
+    ]);
+    expect(after[0].text).toContain("no saved card or bank account");
+  });
+
   it("never charges a retry when the invoice was paid meanwhile", async () => {
     const s = await setup();
     const stripe = fakeStripe({ charges: ["decline"] });
@@ -601,6 +649,50 @@ describe("retrying failed automatic charges", () => {
     await s.retries(later(AUTOBILL_RETRY_DELAY_MS + 1000));
     expect(stripe.charges()).toHaveLength(1);
     expect(s.state(inv)).toMatchObject({ status: "pending", paymentIntentId: "pi_1" });
+  });
+
+  it("retries an archived invoice (still owed), but not a deleted one (#342)", async () => {
+    const s = await setup();
+    const stripe = fakeStripe({ charges: ["decline", "succeed"] });
+    s.saveMethod("card");
+    const inv = s.sentInvoice(100);
+    await s.charge(inv);
+    s.t.db
+      .update(schema.invoices)
+      .set({ visibilityState: 2 })
+      .where(eq(schema.invoices.sourceId, inv))
+      .run();
+    await s.retries(later(AUTOBILL_RETRY_DELAY_MS + 1000));
+    expect(stripe.charges()).toHaveLength(2);
+
+    const s2 = await setup();
+    const stripe2 = fakeStripe({ charges: ["decline"] });
+    s2.saveMethod("card");
+    const inv2 = s2.sentInvoice(100);
+    await s2.charge(inv2);
+    s2.t.db
+      .update(schema.invoices)
+      .set({ visibilityState: 1 })
+      .where(eq(schema.invoices.sourceId, inv2))
+      .run();
+    await s2.retries(later(AUTOBILL_RETRY_DELAY_MS + 1000));
+    expect(stripe2.charges()).toHaveLength(1);
+    expect(s2.retryRows(inv2)[0]).toMatchObject({ status: "skipped" });
+  });
+
+  it("never charges a retry once the invoice's client was deleted (#342)", async () => {
+    const s = await setup();
+    const stripe = fakeStripe({ charges: ["decline", "succeed"] });
+    s.saveMethod("card");
+    const inv = s.sentInvoice(100);
+    await s.charge(inv);
+    expect(s.retryRows(inv)).toHaveLength(1);
+    const del = await s.t.request("DELETE", `/api/resources/clients/${s.client.sourceId}`);
+    expect(del.status).toBe(200);
+    await s.retries(later(AUTOBILL_RETRY_DELAY_MS + 1000));
+    expect(stripe.charges()).toHaveLength(1);
+    expect(s.retryRows(inv)[0]).toMatchObject({ status: "skipped" });
+    expect(s.payments(inv)).toHaveLength(0);
   });
 
   it("closes a Checkout the client left open before retrying, and stops when the client already paid", async () => {
@@ -721,7 +813,10 @@ describe("retrying failed automatic charges", () => {
       role: "manager",
     });
     expect(invited.status).toBe(201);
-    const token = new URL(invited.json.inviteUrl).searchParams.get("reset");
+    // The link was emailed, so it isn't in the answer: read it from the email.
+    expect(invited.json.inviteUrl).toBeUndefined();
+    const link = /\/login\?reset=([^&\s]+)/.exec(s.sends.at(-1)!.text)!;
+    const token = decodeURIComponent(link[1]!);
     s.t.setCookie("");
     expect(
       (

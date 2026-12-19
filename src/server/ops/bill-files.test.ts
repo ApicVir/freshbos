@@ -6,7 +6,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 import { configureAiBinding } from "../ai/decider";
 import type { WorkersAiBinding } from "../ai/decider";
-import { createSession, resetRateLimit } from "../services/auth-store";
+import { createSession } from "../services/auth-store";
 import { createTeamMemberRecord } from "../services/auth-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -38,7 +38,7 @@ function member(email: string, modules: Record<string, boolean>) {
     },
     { status: "Active" },
   );
-  return `freshbos_session=${createSession(t.sqlite as never, m.userSourceId).token}`;
+  return t.sessionCookie(m.userSourceId);
 }
 
 const uploadBill = (cookie: string) =>
@@ -49,7 +49,6 @@ const uploadBill = (cookie: string) =>
 
 beforeAll(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

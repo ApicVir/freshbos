@@ -6,11 +6,14 @@
  * Re-imports are idempotent: every write is an upsert keyed on the FreshBooks source id. Records
  * created in Freshbos (source ids starting with "local-") are never touched.
  */
+import { foldSeededExpenseCategory } from "./expenses";
+import { journalEntryDate } from "./journal-and-team";
 import { importDomainRecord, normalizeEstimateStatus, normalizeInvoiceStatus } from "./index";
 import { decodeJwtPayload, isRecord, money, numberOrNull, sourceId, stringOrNull } from "./context";
 import type { ImportContext, ImportIdentity, JsonRecord } from "./context";
 import type { SqliteDatabase } from "../db/d1-adapter";
 import { countryToCode } from "../shared/countries";
+import { lockedPostingsFingerprint } from "../server/repositories/reports";
 
 /**
  * - merge (default): add records that are new in FreshBooks; previously imported records are left
@@ -52,12 +55,112 @@ const LOCALLY_CREATED_TABLES: Record<string, string> = {
  * - skipped: imported before and left alone (merge mode).
  * - conflicts: NOT imported because a record created in Freshbos already uses that id. Importing
  *   it would overwrite the local record, so it is reported instead.
+ * - locked: NOT imported because it would add or change a posting dated on or before the lock date
+ *   (Settings → Accounting → Lock Date), like any other change to a closed period (#211).
+ * - failed: NOT imported because writing it failed; the message says why. The rest of the batch
+ *   is still imported.
  */
-export type BatchResult = { imported: number; skipped: number; conflicts: string[] };
+export type BatchResult = {
+  imported: number;
+  skipped: number;
+  conflicts: string[];
+  locked?: string[];
+  failed?: Array<{ id: string; message: string }>;
+};
+
+/**
+ * The date that puts each FreshBooks transaction in a period, and the fields that decide its
+ * posting. A refresh may still update a locked record's status or balance (a later payment), but
+ * not what it posts.
+ */
+const TRANSACTION_POSTING: Record<string, { date: (raw: JsonRecord) => unknown; keys: string[] }> =
+  {
+    invoices: {
+      date: (r) => r.create_date ?? r.date,
+      keys: ["create_date", "amount", "currency_code", "customerid", "discount_value", "vis_state"],
+    },
+    payments: {
+      date: (r) => r.date,
+      keys: ["date", "amount", "invoiceid", "from_credit", "creditid", "vis_state"],
+    },
+    expenses: {
+      date: (r) => r.date,
+      keys: ["date", "amount", "categoryid", "taxAmount1", "taxAmount2", "vis_state"],
+    },
+    otherIncomes: { date: (r) => r.date, keys: ["date", "amount", "taxes", "vis_state"] },
+    otherIncome: { date: (r) => r.date, keys: ["date", "amount", "taxes", "vis_state"] },
+    creditNotes: {
+      date: (r) => r.create_date ?? r.date,
+      keys: ["create_date", "amount", "credit_type", "vis_state"],
+    },
+    bills: {
+      date: (r) => r.issue_date ?? r.date,
+      keys: ["issue_date", "total_amount", "amount", "vis_state"],
+    },
+    billPayments: {
+      date: (r) => r.paid_date ?? r.date,
+      keys: ["paid_date", "date", "amount", "billid", "vis_state"],
+    },
+    manualJournalEntries: {
+      date: (r) => journalEntryDate(r.userEnteredDate),
+      keys: ["userEnteredDate", "details", "vis_state"],
+    },
+  };
+
+/** Line fields that decide a posting (amounts and taxes), for documents with lines. */
+const LINE_POSTING_KEYS = [
+  "amount",
+  "qty",
+  "taxName1",
+  "taxAmount1",
+  "taxName2",
+  "taxAmount2",
+  "compounded_tax",
+  "categoryid",
+  "tax_amount1",
+  "tax_amount2",
+  "total_amount",
+];
+
+function postingFingerprint(endpointId: string, raw: JsonRecord): string {
+  const spec = TRANSACTION_POSTING[endpointId];
+  if (!spec) return "";
+  const pick = (obj: JsonRecord, keys: string[]) =>
+    keys.map((k) => JSON.stringify(obj[k] ?? null)).join("|");
+  const lines = (Array.isArray(raw.lines) ? raw.lines : [])
+    .filter(isRecord)
+    .map((l) => pick(l, LINE_POSTING_KEYS));
+  return `${pick(raw, spec.keys)}#${lines.join(";")}`;
+}
+
+/**
+ * The lock date (YYYY-MM-DD) from Settings → Accounting, or null. Read from the stored settings
+ * the same way src/server/repositories/lock-date.ts does, without the server's database client.
+ */
+export function importLockDate(sqlite: SqliteDatabase): string | null {
+  const row = sqlite.prepare("SELECT raw_json AS raw FROM business_settings LIMIT 1").get() as
+    | { raw: string | null }
+    | undefined;
+  let parsed: unknown = null;
+  try {
+    parsed = row?.raw ? JSON.parse(row.raw) : null;
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed)) return null;
+  const sections = isRecord(parsed.settings) ? parsed.settings : parsed;
+  const accounting = isRecord(sections.accounting) ? sections.accounting : null;
+  const value = String(accounting?.financialLockDate ?? "")
+    .trim()
+    .slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+}
 
 /**
  * Imports one batch of raw records of an endpoint in a single transaction: the raw JSON in
- * `source_records`, the normalized rows (importDomainRecord), and the summary rows.
+ * `source_records`, the normalized rows (importDomainRecord), and the summary rows. When the
+ * batch fails, each record is retried on its own so one bad record doesn't stop the rest; the
+ * ones that still fail are reported in `failed`.
  */
 export function importRecordBatch(
   ctx: ImportContext,
@@ -66,43 +169,313 @@ export function importRecordBatch(
   records: unknown[],
 ): BatchResult {
   const { sqlite } = ctx;
-  const result: BatchResult = { imported: 0, skipped: 0, conflicts: [] };
   // Report snapshots are read-only data from FreshBooks, so they are always refreshed.
   const skipExisting = options.mode === "merge" && !endpointId.startsWith("report:");
-  const alreadyImported = sqlite.prepare(
-    "SELECT 1 FROM source_records WHERE endpoint_id = ? AND source_id = ? LIMIT 1",
+  const previous = sqlite.prepare(
+    "SELECT raw_json AS raw, export_id AS exportId FROM source_records WHERE endpoint_id = ? AND source_id = ? LIMIT 1",
   );
   const localTable = LOCALLY_CREATED_TABLES[endpointId];
   // A row with this id that no import wrote: a record created in Freshbos.
   const locallyCreated = localTable
     ? sqlite.prepare(`SELECT 1 FROM "${localTable}" WHERE source_id = ? LIMIT 1`)
     : null;
-  const run = sqlite.transaction((batch: unknown[]) => {
-    for (const raw of batch) {
-      if (!isRecord(raw)) continue;
-      const id = sourceId(raw);
-      const wasImported = Boolean(alreadyImported.get(endpointId, id));
-      if (skipExisting && wasImported) {
-        result.skipped += 1;
-        continue;
-      }
-      if (!wasImported && locallyCreated?.get(id)) {
-        result.conflicts.push(id);
-        continue;
-      }
-      const meta = { exportId: options.exportId, importedAt: ctx.importedAt };
-      upsertSourceRecord(sqlite, meta, endpointId, raw);
-      importDomainRecord(ctx, endpointId, raw);
-      // importExpense also writes the expense's category. Record it as imported, or the later
-      // expenseCategories step finds the row without a source record and reports it as a conflict.
-      if (endpointId === "expenses" && isRecord(raw.category))
-        upsertSourceRecord(sqlite, meta, "expenseCategories", raw.category);
-      upsertBusinessResource(sqlite, endpointId, raw);
-      if (!NORMALIZED_ONLY.has(endpointId)) upsertGeneric(sqlite, endpointId, raw);
-      result.imported += 1;
+  const posting = TRANSACTION_POSTING[endpointId];
+  const guarded = Boolean(posting) || endpointId === "journalEntryDetails";
+  const lockDate = guarded ? importLockDate(sqlite) : null;
+  // The books on or before the lock date (closedBooksReader). The FreshBooks-side check below
+  // misses changes made here (a corrected amount, a moved date), which a re-import would undo, so
+  // every write is also checked against the closed period itself.
+  const closedBooks = closedBooksReader(ctx, lockDate);
+  const isLocked = (date: unknown) => {
+    const d = stringOrNull(date)?.slice(0, 10);
+    return Boolean(lockDate && d && d <= lockDate);
+  };
+
+  const importOne = (raw: unknown, result: BatchResult) => {
+    if (!isRecord(raw)) return;
+    const id = sourceId(raw);
+    const prev = previous.get(endpointId, id) as
+      | { raw: string | null; exportId: string | null }
+      | undefined;
+    const wasImported = Boolean(prev);
+    if (skipExisting && wasImported) {
+      // Written earlier in this same run (an expense brings its category along): imported now,
+      // not "already imported" before (R5: a first import said 5 were left unchanged).
+      if (prev?.exportId === options.exportId) result.imported += 1;
+      else result.skipped += 1;
+      return;
     }
-  });
-  run(records);
+    // Starter categories a fresh install seeded are not "records created in Freshbos".
+    if (endpointId === "expenseCategories" && !wasImported) foldSeededExpenseCategory(ctx, raw);
+    if (!wasImported && locallyCreated?.get(id)) {
+      result.conflicts.push(id);
+      return;
+    }
+    if (posting && lockDate) {
+      let before: JsonRecord | null = null;
+      try {
+        const parsed: unknown = prev?.raw ? JSON.parse(prev.raw) : null;
+        before = isRecord(parsed) ? parsed : null;
+      } catch {
+        before = null;
+      }
+      const changesPosting =
+        !before || postingFingerprint(endpointId, before) !== postingFingerprint(endpointId, raw);
+      if (
+        changesPosting &&
+        (isLocked(posting.date(raw)) || (before !== null && isLocked(posting.date(before))))
+      ) {
+        (result.locked ??= []).push(id);
+        return;
+      }
+    }
+    const meta = { exportId: options.exportId, importedAt: ctx.importedAt };
+    upsertSourceRecord(sqlite, meta, endpointId, raw);
+    importDomainRecord(ctx, endpointId, raw);
+    // importExpense also writes the expense's category. Record it as imported, or the later
+    // expenseCategories step finds the row without a source record and reports it as a conflict.
+    if (endpointId === "expenses" && isRecord(raw.category))
+      upsertSourceRecord(sqlite, meta, "expenseCategories", raw.category);
+    upsertBusinessResource(sqlite, endpointId, raw);
+    if (!NORMALIZED_ONLY.has(endpointId)) upsertGeneric(sqlite, endpointId, raw);
+    result.imported += 1;
+  };
+
+  const empty = (): BatchResult => ({ imported: 0, skipped: 0, conflicts: [] });
+  try {
+    const result = empty();
+    sqlite.transaction((batch: unknown[]) => {
+      const before = closedBooks?.();
+      for (const raw of batch) importOne(raw, result);
+      if (closedBooks && closedBooks() !== before) throw new ClosedPeriodChanged();
+    })(records);
+    return result;
+  } catch {
+    // One record broke the batch, or changed the closed period (rolled back as a whole): import
+    // them one at a time instead, and keep out the ones that change the books before the lock date.
+    const result = empty();
+    const before = closedBooks?.();
+    for (const raw of records) {
+      const id = isRecord(raw) ? sourceId(raw) : "?";
+      const one = empty();
+      try {
+        sqlite.transaction(() => {
+          importOne(raw, one);
+          if (closedBooks && closedBooks() !== before) throw new ClosedPeriodChanged();
+        })();
+        mergeBatchResult(result, one);
+      } catch (error) {
+        if (error instanceof ClosedPeriodChanged) {
+          (result.locked ??= []).push(id);
+          continue;
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        (result.failed ??= []).push({ id, message: message.split("\n")[0]!.slice(0, 200) });
+      }
+    }
+    return result;
+  }
+}
+
+/**
+ * Reads the books on or before the lock date as a comparable string, or null when there is no lock
+ * date or no database client to read them with. Shared by the in-app import (the Durable Object)
+ * and the command-line importer (src/scripts/import-snapshot.ts), so both roll back a write that
+ * changes the closed period (#211, #472).
+ */
+function closedBooksReader(ctx: ImportContext, lockDate: string | null): (() => string) | null {
+  const { db } = ctx;
+  if (!lockDate || !db) return null;
+  return () => lockedPostingsFingerprint(db, lockDate);
+}
+
+/** Thrown inside an import transaction to roll back a write that changed the closed period. */
+class ClosedPeriodChanged extends Error {
+  constructor() {
+    super("The write changes the books on or before the lock date.");
+    this.name = "ClosedPeriodChanged";
+  }
+}
+
+function mergeBatchResult(into: BatchResult, from: BatchResult) {
+  into.imported += from.imported;
+  into.skipped += from.skipped;
+  into.conflicts.push(...from.conflicts);
+  if (from.locked?.length) (into.locked ??= []).push(...from.locked);
+  if (from.failed?.length) (into.failed ??= []).push(...from.failed);
+}
+
+/**
+ * Transactions a re-run checks for deletions in FreshBooks (#389). FreshBooks' lists return active
+ * and archived records only; deleted ones need `search[vis_state]=1`
+ * (https://www.freshbooks.com/api/active_deleted).
+ */
+export const DELETION_ENDPOINTS = [
+  "invoices",
+  "payments",
+  "expenses",
+  "creditNotes",
+  "otherIncomes",
+  "bills",
+  "billPayments",
+] as const;
+
+/** What a page of deleted FreshBooks records did in Freshbos. */
+export type DeletedBatchResult = {
+  /** Marked deleted here: the FreshBooks copies, for follow-up (balances). */
+  deleted: JsonRecord[];
+  /** Kept: dated on or before the lock date. */
+  locked: string[];
+  /** Kept: used by a record made in Freshbos (a payment, a credit applied, a bank match). */
+  inUse: Array<{ id: string; why: string }>;
+  /** Never imported, or already deleted here. */
+  ignored: number;
+};
+
+/** Bank match types that point at each kind of transaction. */
+const BANK_MATCH_TYPE: Record<string, string> = {
+  payments: "payment",
+  expenses: "expense",
+  otherIncomes: "other_income",
+  billPayments: "bill_payment",
+};
+
+/**
+ * Whether any record of `endpointId` imported before this run might have been deleted since: one
+ * this run didn't write (in refresh mode every record still in FreshBooks is rewritten; in merge
+ * mode skipped ones keep their older export id). False on a first import, so it costs no calls.
+ */
+export function hasEarlierImports(
+  sqlite: SqliteDatabase,
+  endpointId: string,
+  exportId: string,
+): boolean {
+  return Boolean(
+    sqlite
+      .prepare("SELECT 1 FROM source_records WHERE endpoint_id = ? AND export_id != ? LIMIT 1")
+      .get(endpointId, exportId),
+  );
+}
+
+/**
+ * Marks records deleted in FreshBooks since an earlier import as deleted here (vis_state 1, which
+ * the books, lists and reports leave out), by writing FreshBooks' deleted copy like any import.
+ * Only records an import wrote are touched, never records made in Freshbos. A record stays when
+ * deleting it would change a closed period (the lock date) or when something made in Freshbos
+ * uses it: a payment recorded here on the invoice, a credit applied here, a bill payment recorded
+ * here, or a bank transaction matched to it. Applies in both modes: a deleted record has no
+ * Freshbos edits worth keeping in the books.
+ */
+export function importDeletedRecords(
+  ctx: ImportContext,
+  options: { exportId: string },
+  endpointId: string,
+  records: unknown[],
+): DeletedBatchResult {
+  const { sqlite } = ctx;
+  const result: DeletedBatchResult = { deleted: [], locked: [], inUse: [], ignored: 0 };
+  const table = LOCALLY_CREATED_TABLES[endpointId];
+  const posting = TRANSACTION_POSTING[endpointId];
+  if (!table || !posting) {
+    result.ignored = records.length;
+    return result;
+  }
+  const previous = sqlite.prepare(
+    "SELECT raw_json AS raw FROM source_records WHERE endpoint_id = ? AND source_id = ? LIMIT 1",
+  );
+  const current = sqlite.prepare(
+    `SELECT visibility_state AS vis FROM "${table}" WHERE source_id = ? LIMIT 1`,
+  );
+  // A child row no import wrote: made in Freshbos.
+  const localChild = (childTable: string, childEndpoint: string, column: string) =>
+    sqlite.prepare(
+      `SELECT c.source_id AS id FROM "${childTable}" c
+        WHERE c.${column} = ? AND COALESCE(c.visibility_state, 0) != 1
+          AND NOT EXISTS (SELECT 1 FROM source_records s
+                           WHERE s.endpoint_id = '${childEndpoint}' AND s.source_id = c.source_id)
+        LIMIT 1`,
+    );
+  const usedBy: Array<{ check: ReturnType<SqliteDatabase["prepare"]>; why: string }> = [];
+  if (endpointId === "invoices")
+    usedBy.push({
+      check: localChild("payments", "payments", "invoice_source_id"),
+      why: "a payment recorded in Freshbos",
+    });
+  if (endpointId === "creditNotes")
+    usedBy.push({
+      check: localChild("payments", "payments", "credit_note_source_id"),
+      why: "a credit applied in Freshbos",
+    });
+  if (endpointId === "bills")
+    usedBy.push({
+      check: localChild("bill_payments", "billPayments", "bill_source_id"),
+      why: "a bill payment recorded in Freshbos",
+    });
+  const matchType = BANK_MATCH_TYPE[endpointId];
+  if (matchType)
+    usedBy.push({
+      check: sqlite.prepare(
+        `SELECT 1 FROM (SELECT ? AS id) c WHERE EXISTS (SELECT 1 FROM bank_transaction_matches
+                                 WHERE match_type = '${matchType}' AND match_source_id = c.id)
+                OR EXISTS (SELECT 1 FROM bank_transaction_match_records
+                            WHERE match_type = '${matchType}' AND match_source_id = c.id)`,
+      ),
+      why: "a bank transaction matched in Freshbos",
+    });
+
+  const lockDate = importLockDate(sqlite);
+  const isLocked = (date: unknown) => {
+    const d = stringOrNull(date)?.slice(0, 10);
+    return Boolean(lockDate && d && d <= lockDate);
+  };
+  const closedBooks = closedBooksReader(ctx, lockDate);
+  const meta = { exportId: options.exportId, importedAt: ctx.importedAt };
+
+  for (const raw of records) {
+    if (!isRecord(raw) || numberOrNull(raw.vis_state) !== 1) {
+      result.ignored += 1;
+      continue;
+    }
+    const id = sourceId(raw);
+    const prev = previous.get(endpointId, id) as { raw: string | null } | undefined;
+    const row = current.get(id) as { vis: number | null } | undefined;
+    if (!prev || !row || row.vis === 1) {
+      result.ignored += 1;
+      continue;
+    }
+    let before: JsonRecord | null = null;
+    try {
+      const parsed: unknown = prev.raw ? JSON.parse(prev.raw) : null;
+      before = isRecord(parsed) ? parsed : null;
+    } catch {
+      before = null;
+    }
+    if (isLocked(posting.date(raw)) || (before && isLocked(posting.date(before)))) {
+      result.locked.push(id);
+      continue;
+    }
+    const use = usedBy.find((u) => u.check.get(id));
+    if (use) {
+      result.inUse.push({ id, why: use.why });
+      continue;
+    }
+    // FreshBooks' dates can differ from this copy's (a date corrected here): check the books too.
+    const booksBefore = closedBooks?.();
+    try {
+      sqlite.transaction(() => {
+        upsertSourceRecord(sqlite, meta, endpointId, raw);
+        importDomainRecord(ctx, endpointId, raw);
+        upsertBusinessResource(sqlite, endpointId, raw);
+        if (!NORMALIZED_ONLY.has(endpointId)) upsertGeneric(sqlite, endpointId, raw);
+        if (closedBooks && closedBooks() !== booksBefore) throw new ClosedPeriodChanged();
+      })();
+    } catch (error) {
+      if (!(error instanceof ClosedPeriodChanged)) throw error;
+      result.locked.push(id);
+      continue;
+    }
+    result.deleted.push(raw);
+  }
   return result;
 }
 

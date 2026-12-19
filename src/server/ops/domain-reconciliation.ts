@@ -13,14 +13,22 @@ import {
   getReconciliation,
   listReconciliations,
   MATCH_TYPES,
+  RECORD_MATCH_TYPES,
   matchBankTransaction,
+  matchBankTransactionToSeveral,
   setCleared,
   startReconciliation,
   suggestExpenseForTransaction,
   undoReconciliation,
   updateReconciliation,
 } from "../services/reconciliation-service";
-import { recordTransfer, suggestTransfers, unmatchWithTransferPair } from "../banking/transfers";
+import {
+  recordTransfer,
+  suggestTransfers,
+  transferCandidates,
+  unmatchWithTransferPair,
+} from "../banking/transfers";
+import { aiCategoryForBankTransaction } from "../ai/bank-category";
 import { actorOf, asClientError, PathId } from "./domain-shared";
 import { defineOp } from "./types";
 
@@ -123,13 +131,28 @@ export const TransactionIdInput = z.object({ transactionId: PathId });
 
 export const matchCandidates = defineOp({
   access: "session",
-  input: TransactionIdInput,
-  run: (ctx, { transactionId }) => asClientError(() => findMatchCandidates(ctx.db, transactionId)),
+  input: TransactionIdInput.extend({
+    several: z.boolean().optional(),
+    search: z.string().max(200).optional(),
+  }),
+  run: (ctx, { transactionId, several, search }) =>
+    asClientError(() => {
+      const result = findMatchCandidates(ctx.db, transactionId, { several, search });
+      if (several) return result;
+      // The other side of a transfer in another of your accounts comes first (#339); matching one
+      // posts to …/transfer, which records both sides.
+      return {
+        ...result,
+        candidates: [...transferCandidates(ctx.db, transactionId), ...result.candidates],
+      };
+    }),
 });
 
 export const MatchBody = z.object({
   type: z.enum(MATCH_TYPES),
   sourceId: z.string().max(300).nullable().optional(),
+  /** An expense refund's category (FreshBooks asks for one); left out: Uncategorized Expenses. */
+  categorySourceId: z.string().max(300).nullable().optional(),
 });
 
 export const match = defineOp({
@@ -141,6 +164,30 @@ export const match = defineOp({
       transactionId,
       type: body.type,
       sourceId: body.sourceId ?? null,
+    });
+    return result;
+  },
+});
+
+export const MatchSeveralBody = z.object({
+  records: z
+    .array(z.object({ type: z.enum(RECORD_MATCH_TYPES), sourceId: z.string().min(1).max(300) }))
+    .min(2, "Choose at least two records to match")
+    .max(500),
+});
+
+/** Matches a transaction to several records that add up to it (a payout less its fees). */
+export const matchSeveral = defineOp({
+  access: "session",
+  input: TransactionIdInput.extend({ body: MatchSeveralBody }),
+  run: async (ctx, { transactionId, body }) => {
+    const result = await asClientError(() =>
+      matchBankTransactionToSeveral(ctx.db, transactionId, body.records),
+    );
+    ctx.services.recordEvent("banking.transaction.match", "reconciliation", {
+      transactionId,
+      type: "multiple",
+      records: body.records,
     });
     return result;
   },
@@ -228,6 +275,15 @@ export const expenseSuggestion = defineOp({
   input: TransactionIdInput,
   run: async (ctx, { transactionId }) => ({
     data: await asClientError(() => suggestExpenseForTransaction(ctx.db, transactionId)),
+  }),
+});
+
+/** The AI's category for an unmatched charge (Create expense dialog), cached on the transaction. */
+export const aiCategory = defineOp({
+  access: "session",
+  input: TransactionIdInput,
+  run: async (ctx, { transactionId }) => ({
+    data: await asClientError(() => aiCategoryForBankTransaction(ctx.db, transactionId)),
   }),
 });
 

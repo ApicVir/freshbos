@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { migrateDatabase, MIGRATIONS } from "../../db/migrations";
 import { LINK_REMOVED, storedEmailBody } from "../../shared/account-emails";
 import { writeSettingsSection } from "../settings-store";
-import { resetRateLimit } from "../services/auth-store";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -24,9 +23,6 @@ const SECRET = /reset=|#token=/;
 async function setup() {
   const deferred: Promise<unknown>[] = [];
   t = createTestApp({}, { defer: (p) => void deferred.push(p) });
-  resetRateLimit("setup-ip:unknown");
-  resetRateLimit(`forgot-id:${TEST_OWNER.email}`);
-  resetRateLimit("forgot-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);
@@ -42,7 +38,7 @@ async function setup() {
   return { t, owner: t.getCookie(), sent, deferred };
 }
 
-async function join(app: App, role: string, email: string) {
+async function join(app: App, sent: Array<{ text: string }>, role: string, email: string) {
   const res = await app.request("POST", "/api/team-members", {
     firstName: "Casey",
     lastName: role,
@@ -52,7 +48,10 @@ async function join(app: App, role: string, email: string) {
   expect(res.status).toBe(201);
   const before = app.getCookie();
   app.setCookie("");
-  const token = new URL(res.json.inviteUrl).searchParams.get("reset");
+  // Emailed, so not in the answer: the link is in the invite email (Sent Emails keeps it out).
+  expect(res.json.inviteUrl).toBeUndefined();
+  const link = /\/login\?reset=([^&\s]+)/.exec(sent.at(-1)!.text)!;
+  const token = decodeURIComponent(link[1]!);
   const done = await app.request("POST", "/api/auth/reset-password", {
     token,
     password: `pw-${crypto.randomUUID()}`,
@@ -66,8 +65,8 @@ async function join(app: App, role: string, email: string) {
 describe("account emails in Sent Emails", () => {
   it("are stored without their one-time link, and only owners see them", async () => {
     const { t, owner, sent, deferred } = await setup();
-    const manager = await join(t, "manager", "manager@example.com");
-    const accountant = await join(t, "accountant", "accountant@example.com");
+    const manager = await join(t, sent, "manager", "manager@example.com");
+    const accountant = await join(t, sent, "accountant", "accountant@example.com");
 
     // An admin invite that hasn't been accepted, a reset sent by the owner, and the owner's own
     // Forgot password: each emails a link that would sign someone in.

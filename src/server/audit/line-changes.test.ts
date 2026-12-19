@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { NO_TRACKED_CHANGES } from "../../shared/audit-changes";
 import { billAuditLines } from "../repositories/bill-tax";
 import { runReport } from "../repositories/reports";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_OWNER } from "../test-utils";
 
 let app: ReturnType<typeof createTestApp>;
@@ -28,7 +27,6 @@ const updates = async (resource: string, id: unknown) =>
   (await history(resource, id)).filter((h) => h.action === "update");
 
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   const setup = await app.request("POST", "/api/setup", {
     business: {
@@ -244,6 +242,7 @@ describe("documents with lines", () => {
       const profile = await api("POST", "recurringProfiles", {
         clientSourceId: client.sourceId,
         createDate: "2026-11-01",
+        nextDate: "2999-01-01",
         frequency: "m",
         currencyCode: "CAD",
         lines: docLines(index),

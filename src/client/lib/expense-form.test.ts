@@ -19,6 +19,12 @@ describe("validateNewExpenseSearch", () => {
     for (const v of [undefined, false, 0, "0", "", "yes"])
       expect(validateNewExpenseSearch({ recurring: v })).toEqual({});
   });
+
+  it("keeps the project a project's New Expense opens it for (#343)", () => {
+    expect(validateNewExpenseSearch({ projectId: 12 })).toEqual({ projectId: "12" });
+    expect(validateNewExpenseSearch({ projectId: '"7"' })).toEqual({ projectId: "7" });
+    expect(validateNewExpenseSearch({ projectId: "" })).toEqual({});
+  });
 });
 
 const projects = [

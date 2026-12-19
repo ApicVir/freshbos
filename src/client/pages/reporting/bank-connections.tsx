@@ -1,13 +1,15 @@
 // Real bank connections (from the bank_connections table), shared by the Dashboard and Accounting hub.
 import { Link } from "@tanstack/react-router";
 import type { GenericRow } from "../../lib/api";
-import { defaultLocale } from "../../lib/format";
+import { defaultLocale, formatDate } from "../../lib/format";
 
 export type BankConnectionRow = GenericRow & {
   institutionName?: string | null;
   accountName?: string | null;
   accountMask?: string | null;
   accountType?: string | null;
+  /** The account in the chart of accounts its transactions post to; null for the Cash account. */
+  accountSourceId?: string | null;
   lastSyncedAt?: string | null;
 };
 
@@ -37,7 +39,7 @@ export function relativeTime(iso: string | null | undefined, now: Date = new Dat
     }
     return rtf.format(0, "minute");
   } catch {
-    return new Date(iso).toLocaleDateString();
+    return formatDate(iso);
   }
 }
 

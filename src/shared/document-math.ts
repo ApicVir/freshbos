@@ -9,8 +9,13 @@
  *    `discountable: false` (a late fee) is left out of the discount: the fee is charged as set;
  *  - tax is worked out and rounded per line and per tax, half away from zero (the second tax can compound);
  *  - the total is subtotal − discount + tax.
+ *
+ * In a whole-unit currency (JPY, KRW, UGX, ISK: src/shared/money.ts moneyDecimals) "the cent" is the
+ * whole unit: each line, the discount and each tax round to whole units, so the total is always an
+ * amount that can be charged exactly (1,234 UGX + 18% is 1,456, never 1,456.12). Amounts stay in
+ * cents (multiples of 100), so storage and the rest of the books don't change.
  */
-import { lineAmountMinor, parseMinor } from "./money";
+import { lineAmountMinor, minorStep, moneyDecimals, parseMinor } from "./money";
 import type { MoneyInput } from "./money";
 
 export type DocumentMathLine = {
@@ -113,32 +118,47 @@ export function documentLineBasesMinor(
 
 export function computeDocumentMath(
   lines: DocumentMathLine[],
-  opts: { discountPercent?: MoneyInput; discountAmount?: MoneyInput } = {},
+  opts: {
+    discountPercent?: MoneyInput;
+    discountAmount?: MoneyInput;
+    /** The document's currency: a whole-unit one (JPY) rounds every amount to whole units. */
+    currency?: string | null;
+  } = {},
 ): DocumentMath {
-  const lineMinor = lines.map((l) => lineAmountMinor(l.qty, l.unitCost));
+  // Work in the currency's smallest amount (`step` cents: 1, or 100 for JPY), then back to cents.
+  const step = minorStep(opts.currency);
+  const lineUnits = lines.map((l) =>
+    lineAmountMinor(l.qty, l.unitCost, moneyDecimals(opts.currency)),
+  );
+  const lineMinor = lineUnits.map((u) => u * step);
   const subtotalMinor = lineMinor.reduce((a, b) => a + b, 0);
 
   // The discount is worked out on, and spread over, the lines it applies to (not a late fee).
   const canDiscount = lines.map((l) => l.discountable !== false);
-  const discountableMinor = lineMinor.reduce((a, m, i) => (canDiscount[i] ? a + m : a), 0);
+  const discountableUnits = lineUnits.reduce((a, u, i) => (canDiscount[i] ? a + u : a), 0);
   const discountRate = finite(opts.discountPercent);
-  const explicitMinor = Math.abs(parseMinor(opts.discountAmount ?? 0));
-  const discountMinor = Math.min(
-    Math.max(0, discountableMinor),
-    discountRate > 0 ? Math.round((discountableMinor * discountRate) / 100) : explicitMinor,
+  const explicitUnits = Math.abs(
+    parseMinor(opts.discountAmount ?? 0, moneyDecimals(opts.currency)),
   );
+  const discountUnits = Math.min(
+    Math.max(0, discountableUnits),
+    discountRate > 0 ? Math.round((discountableUnits * discountRate) / 100) : explicitUnits,
+  );
+  const discountMinor = discountUnits * step;
 
-  const lineDiscountMinor = spreadDiscountMinor(lineMinor, discountMinor, canDiscount);
+  const lineDiscountMinor = spreadDiscountMinor(lineUnits, discountUnits, canDiscount).map(
+    (u) => u * step,
+  );
   const lineBaseMinor = lineMinor.map((m, i) => m - lineDiscountMinor[i]);
 
   const tax1Minor: number[] = [];
   const tax2Minor: number[] = [];
   lines.forEach((l, i) => {
-    const taxable = lineBaseMinor[i];
+    const taxable = lineBaseMinor[i] / step;
     const t1 = lineTaxMinor(taxable, finite(l.taxRate1));
     const t2 = lineTaxMinor(l.compoundedTax ? taxable + t1 : taxable, finite(l.taxRate2));
-    tax1Minor.push(t1);
-    tax2Minor.push(t2);
+    tax1Minor.push(t1 * step);
+    tax2Minor.push(t2 * step);
   });
   const taxMinor = [...tax1Minor, ...tax2Minor].reduce((a, b) => a + b, 0);
 

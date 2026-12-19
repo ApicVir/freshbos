@@ -18,7 +18,6 @@ import {
   testAiCategorizer,
 } from "./categorize";
 import { configureAiBinding, setWorkersAiLocalOnly } from "./decider";
-import { resetRateLimit } from "../services/auth-store";
 import { TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import type { WorkersAiBinding } from "./decider";
 
@@ -174,7 +173,6 @@ describe("AI categorization settings", () => {
 describe("Workers AI status (Settings → AI)", () => {
   async function ownerStatus() {
     const t = setup();
-    resetRateLimit("setup-ip:unknown");
     const res = await t.request("POST", "/api/setup", {
       business: TEST_BUSINESS,
       owner: TEST_OWNER,

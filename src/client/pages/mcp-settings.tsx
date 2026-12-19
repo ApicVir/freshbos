@@ -7,6 +7,7 @@
  * Every member may use it (the API lets every role manage their own tokens), so the sidebar links
  * to it for everyone.
  */
+import { formatDate as formatBusinessDay } from "../lib/format";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
@@ -25,7 +26,7 @@ import { APP_NAME } from "../../shared/app-info";
 import { MCP_EXAMPLE_PROMPTS, TOKEN_PLACEHOLDER, mcpClientGuides } from "../../shared/mcp-connect";
 import type { McpClientGuide } from "../../shared/mcp-connect";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
-import { Loading } from "../components/ui";
+import { Loading, onTabListKeyDown } from "../components/ui";
 import { useToast } from "../components/toast";
 import { useSession } from "../lib/session";
 import { DecimalInput } from "../components/decimal-input";
@@ -121,11 +122,7 @@ function CopyBox({ value, multiline = false }: { value: string; multiline?: bool
 }
 
 function formatDate(iso: string | null): string {
-  if (!iso) return "Never";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  return iso ? formatBusinessDay(iso) : "Never";
 }
 
 export function McpSettingsPage() {
@@ -147,7 +144,10 @@ export function McpSettingsPage() {
 
   const tokensQuery = useQuery({
     queryKey: TOKENS_KEY,
-    queryFn: () => apiGet<{ data: ApiTokenRecord[]; mcpUrl?: string | null }>("/api/auth/tokens"),
+    queryFn: () =>
+      apiGet<{ data: ApiTokenRecord[]; mcpUrl?: string | null; mcpPath?: string }>(
+        "/api/auth/tokens",
+      ),
   });
 
   const appsQuery = useQuery({
@@ -171,7 +171,9 @@ export function McpSettingsPage() {
   };
 
   // APP_URL when the server has one, else the address this page was opened at.
-  const mcpUrl = tokensQuery.data?.mcpUrl || `${window.location.origin}/api/mcp`;
+  const mcpUrl =
+    tokensQuery.data?.mcpUrl ||
+    `${window.location.origin}${tokensQuery.data?.mcpPath ?? "/api/mcp"}`;
   const guides = mcpClientGuides(mcpUrl, newToken?.token ?? TOKEN_PLACEHOLDER);
 
   const handleCreate = async (e: FormEvent) => {
@@ -456,6 +458,7 @@ export function McpSettingsPage() {
                   className="btn btn-secondary"
                   onClick={() => handleRevoke(t)}
                   disabled={revokingId === t.id}
+                  aria-label={`Revoke ${t.name}`}
                   style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                 >
                   <Trash2 size={13} /> {revokingId === t.id ? "Revoking..." : "Revoke"}
@@ -497,6 +500,7 @@ function ConnectGuides({ guides }: { guides: McpClientGuide[] }) {
         className="tabs"
         role="tablist"
         aria-label="AI assistant"
+        onKeyDown={onTabListKeyDown}
         style={{ flexWrap: "wrap", marginBottom: 0 }}
       >
         {guides.map((g) => (
@@ -506,6 +510,7 @@ function ConnectGuides({ guides }: { guides: McpClientGuide[] }) {
             role="tab"
             id={`mcp-tab-${g.id}`}
             aria-selected={g.id === active.id}
+            tabIndex={g.id === active.id ? 0 : -1}
             aria-controls="mcp-tab-panel"
             className={`tab ${g.id === active.id ? "active" : ""}`}
             style={{ padding: "8px 12px" }}

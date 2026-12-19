@@ -32,6 +32,14 @@ import {
 } from "../repositories/files";
 import type { AttachmentOwnerKind, DocumentAttachment } from "../repositories/files";
 import { storeUpload } from "./domain-files";
+import {
+  finishProjectUpload,
+  MAX_PROJECT_FILES,
+  ProjectUploadFinishFields,
+  ProjectUploadStartFields,
+  startProjectUpload,
+} from "./project-file-uploads";
+import type { StoredFileLocation } from "./project-file-uploads";
 import { asClientError, PathId } from "./domain-shared";
 import { assertVisible, canSeeClient, scopeWriteBody } from "./record-scope";
 import { defineOp, OpError } from "./types";
@@ -47,8 +55,7 @@ export const AttachmentUploadInput = DocumentRefInput.extend({
 
 /** Most files one document can carry: keeps emails and the portal list a sensible size. */
 export const MAX_DOCUMENT_ATTACHMENTS = 20;
-/** Most files one project can hold. */
-export const MAX_PROJECT_FILES = 200;
+export { MAX_PROJECT_FILES };
 
 const LABEL: Record<AttachmentOwnerKind, string> = {
   invoice: "Invoice",
@@ -66,6 +73,8 @@ export type AttachmentDto = {
   uploadedAt: string | null;
   /** Uploaded by the client from their client account (project files). */
   fromClient: boolean;
+  /** The discussion post it was shared with (project files), if any. */
+  commentId: string | null;
 };
 
 export function attachmentDto(a: DocumentAttachment): AttachmentDto {
@@ -76,6 +85,7 @@ export function attachmentDto(a: DocumentAttachment): AttachmentDto {
     byteLength: a.byteLength,
     uploadedAt: a.uploadedAt,
     fromClient: Boolean(a.uploadedByClient),
+    commentId: a.commentSourceId,
   };
 }
 
@@ -140,6 +150,25 @@ export async function readDocumentAttachment(
   return { bytes: await readAll(obj.body), mediaType: found.mediaType, filename: found.filename };
 }
 
+/** Where one of a document's attachments is stored (no bytes), or a 404. */
+export function locateDocumentAttachment(
+  ctx: { db: OpContext["db"] },
+  kind: AttachmentOwnerKind,
+  documentSourceId: string,
+  fileSourceId: string,
+): StoredFileLocation {
+  const found = listDocumentAttachments(ctx.db, kind, documentSourceId).find(
+    (a) => a.fileSourceId === fileSourceId,
+  );
+  if (!found?.localPath) throw new OpError(404, "Attachment not found");
+  return {
+    key: found.localPath,
+    mediaType: found.mediaType,
+    filename: found.filename,
+    byteLength: found.byteLength,
+  };
+}
+
 /** Every attachment of a document with its bytes, for sending with the email. */
 export async function loadDocumentAttachments(
   ctx: { db: OpContext["db"]; storage: FileStorage },
@@ -180,13 +209,18 @@ export const upload = defineOp({
           : `${kind === "bill" ? "A bill" : `An ${kind}`} can have at most ${max} attachments. Remove one first.`,
       );
     }
-    const file = await storeUpload(ctx, {
-      filename,
-      bytes,
-      entityType: kind,
-      entitySourceId: sourceId,
-      relation: DOCUMENT_ATTACHMENT_RELATION,
-    });
+    const file = await storeUpload(
+      ctx,
+      {
+        filename,
+        bytes,
+        entityType: kind,
+        entitySourceId: sourceId,
+        relation: DOCUMENT_ATTACHMENT_RELATION,
+      },
+      {},
+      { projectFile: kind === "project" },
+    );
     ctx.services.recordEvent(`${kind}.attachment_added`, "domain-api", {
       [`${kind}SourceId`]: sourceId,
       fileSourceId: file.sourceId,
@@ -206,6 +240,57 @@ export const content = defineOp({
   run: (ctx, { kind, sourceId, fileSourceId }) => {
     requireDocument(ctx, kind, sourceId);
     return readDocumentAttachment(ctx, kind, sourceId, fileSourceId);
+  },
+});
+
+/**
+ * Where an attachment is stored, for the route to stream it from R2 (a project file can be bigger
+ * than one Durable Object call may return). Same checks as `content`.
+ */
+export const locate = defineOp({
+  access: "session",
+  input: AttachmentRefInput,
+  run: (ctx, { kind, sourceId, fileSourceId }) => {
+    requireDocument(ctx, kind, sourceId);
+    return locateDocumentAttachment(ctx, kind, sourceId, fileSourceId);
+  },
+});
+
+const ProjectRefInput = z.object({ sourceId: PathId });
+
+/**
+ * POST /api/projects/:id/files with the raw file as the body (src/server/project-file-upload.ts),
+ * step 1: may this member add a file here, and is it a size and type a project takes? Answers the
+ * storage key to stream it to.
+ */
+export const projectUploadStart = defineOp({
+  access: "session",
+  input: ProjectRefInput.merge(ProjectUploadStartFields),
+  run: (ctx, { sourceId, ...input }) => {
+    requireDocument(ctx, "project", sourceId, true);
+    return startProjectUpload(ctx, sourceId, input);
+  },
+});
+
+/** Step 2, once the bytes are in storage: records the file on the project. */
+export const projectUploadFinish = defineOp({
+  access: "session",
+  input: ProjectRefInput.merge(ProjectUploadFinishFields),
+  run: async (ctx, { sourceId, ...input }) => {
+    requireDocument(ctx, "project", sourceId, true);
+    const fileSourceId = await finishProjectUpload(ctx, sourceId, input);
+    ctx.services.recordEvent("project.attachment_added", "domain-api", {
+      // Who added it, so they aren't notified about their own upload (#696).
+      userSourceId: ctx.session?.userSourceId ?? null,
+      projectSourceId: sourceId,
+      fileSourceId,
+      filename: input.filename,
+    });
+    ctx.setStatus(201);
+    const added = listDocumentAttachments(ctx.db, "project", sourceId).find(
+      (a) => a.fileSourceId === fileSourceId,
+    );
+    return { ok: true as const, data: added ? attachmentDto(added) : null };
   },
 });
 

@@ -3,8 +3,8 @@
  *
  * The books are derived from the transactions each time a report runs, so a transaction's posting
  * depends on settings as well as on the transaction: a tax's Recoverable setting and account, an
- * expense category's account, COGS flag, name and parent, the chart of accounts (role defaults) and
- * the business-wide recoverable default. The lock date stops the transactions of a closed period
+ * expense category's account, COGS flag, name and parent, a bank account's ledger account, the chart
+ * of accounts (role defaults) and the business-wide recoverable default. The lock date stops the transactions of a closed period
  * from changing; this stops those settings from changing them too.
  *
  * When the books are locked (or the lock date moves forward), the settings of that moment are
@@ -19,7 +19,12 @@
 import { asc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { periodCloses } from "../../db/schema";
-import { loadCategorySettings, loadChart, loadTaxSettings } from "./account-mapping";
+import {
+  loadBankAccountSettings,
+  loadCategorySettings,
+  loadChart,
+  loadTaxSettings,
+} from "./account-mapping";
 import type { PostingSettings } from "./account-mapping";
 import { loadBusinessTaxRecoverable } from "./business-info";
 import { financialLockDate } from "./lock-date";
@@ -31,6 +36,8 @@ export function capturePostingSettings(db: DatabaseClient): PostingSettings {
     taxes: loadTaxSettings(db),
     categories: loadCategorySettings(db),
     chart: loadChart(db),
+    bankAccounts: loadBankAccountSettings(db),
+    prepaymentsAsCash: true,
   };
 }
 
@@ -38,8 +45,11 @@ export function capturePostingSettings(db: DatabaseClient): PostingSettings {
  * Brings `period_closes` in line with the lock date: records today's settings for newly locked
  * dates, trims closes past a lock date that moved back, and removes them all when the books are
  * unlocked. Call it after the lock date changes; it does nothing when nothing changed.
+ *
+ * `atStartup`: the dates were locked by an older version (the start-up backfill), so they keep
+ * the posting rules of that version too: prepayment credits stay a sales reduction (#390).
  */
-export function syncPeriodCloses(db: DatabaseClient): void {
+export function syncPeriodCloses(db: DatabaseClient, opts: { atStartup?: boolean } = {}): void {
   const lock = financialLockDate(db);
   const rows = db
     .select({ id: periodCloses.id, through: periodCloses.throughDate })
@@ -64,7 +74,10 @@ export function syncPeriodCloses(db: DatabaseClient): void {
     db.insert(periodCloses)
       .values({
         throughDate: lock,
-        settingsJson: capturePostingSettings(db),
+        settingsJson: {
+          ...capturePostingSettings(db),
+          prepaymentsAsCash: !opts.atStartup,
+        },
         createdAt: new Date().toISOString(),
       })
       .run();

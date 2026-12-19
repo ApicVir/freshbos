@@ -16,6 +16,7 @@ import {
   exchangePlaidPublicToken,
   addPlaidItemAccounts,
   listPlaidItemAccounts,
+  refreshPlaidItemAccounts,
   getExpenseCategorizerStats,
   parseAndImportBankStatement,
   parseStatementRaw,
@@ -23,13 +24,21 @@ import {
   runExpenseCategorizer,
 } from "../services/banking-service";
 import { syncAndTrackHealth } from "../banking/bank-refresh";
+import { createBankLedgerAccount } from "../banking/ledger-account";
 import {
   disconnectBankConnection,
   isFeedConnection,
   planBankConnectionRemoval,
   removeBankConnection,
 } from "../banking/connection-removal";
-import { asClientError, PathId, sessionOf, stringOrNull } from "./domain-shared";
+import {
+  asClientError,
+  isoDateField,
+  PathId,
+  requirePermission,
+  sessionOf,
+  stringOrNull,
+} from "./domain-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -47,11 +56,7 @@ function requireLiveBankingAccess(ctx: OpContext) {
 }
 
 /** "Start importing from" (#286): a YYYY-MM-DD date, or null for everything the bank sends. */
-const ImportFrom = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a YYYY-MM-DD date")
-  .nullable()
-  .optional();
+const ImportFrom = isoDateField("Use a YYYY-MM-DD date").nullable().optional();
 
 export const SyncBody = z.object({
   /** After Plaid Link update mode: put a Disconnected account back on its login first. */
@@ -99,6 +104,21 @@ export const disconnect = defineOp({
       providerRevoked: result.revocation.providerRevoked,
     });
     return { ok: true as const, data: result.connection, ...result.revocation };
+  },
+});
+
+/** Adds an account for a bank account or credit card to the chart of accounts, and posts it there. */
+export const createLedgerAccount = defineOp({
+  access: "session",
+  input: ConnectionInput,
+  run: async (ctx, { sourceId }) => {
+    requirePermission(ctx, "POST", "/api/resources/journalEntryAccounts");
+    const connection = await asClientError(() => createBankLedgerAccount(ctx.db, sourceId));
+    ctx.services.recordEvent("banking.create_ledger_account", "banking-service", {
+      sourceId,
+      userSourceId: ctx.session?.userSourceId ?? null,
+    });
+    return { ok: true as const, data: connection };
   },
 });
 
@@ -230,6 +250,8 @@ export const PlaidLinkTokenInput = z.object({
   connectionSourceId: z.string().max(300).optional(),
   /** A new login asks Plaid for enough history to reach this date. */
   importFrom: ImportFrom,
+  /** Update mode with account selection, to share new accounts (#340). */
+  accountSelection: z.boolean().optional(),
 });
 
 export const plaidLinkToken = defineOp({
@@ -241,6 +263,7 @@ export const plaidLinkToken = defineOp({
       createPlaidLinkToken(ctx.db, {
         connectionSourceId: body?.connectionSourceId,
         importFrom: body?.importFrom,
+        accountSelection: body?.accountSelection,
       }),
     );
   },
@@ -253,6 +276,27 @@ export const plaidItemAccounts = defineOp({
   run: async (ctx, { sourceId }) => {
     requireLiveBankingAccess(ctx);
     const data = await asClientError(() => listPlaidItemAccounts(ctx.db, sourceId));
+    return { ok: true as const, data, ...data };
+  },
+});
+
+export const NewPlaidAccountsBody = z.object({
+  /** Only hide the notice, without fetching the accounts. */
+  dismiss: z.boolean().optional(),
+});
+
+/**
+ * After Plaid's NEW_ACCOUNTS_AVAILABLE (#340): fetches the login's accounts again (after Link
+ * update mode with account selection) and clears "New accounts available", or only dismisses it.
+ */
+export const newPlaidAccounts = defineOp({
+  access: "session",
+  input: z.object({ sourceId: PathId, body: NewPlaidAccountsBody }),
+  run: async (ctx, { sourceId, body }) => {
+    requireLiveBankingAccess(ctx);
+    const data = await asClientError(() =>
+      refreshPlaidItemAccounts(ctx.db, sourceId, { dismiss: body.dismiss }),
+    );
     return { ok: true as const, data, ...data };
   },
 });

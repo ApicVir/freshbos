@@ -1,10 +1,11 @@
 // The Create expense dialog for a bank transaction (Banking and Reconcile), like FreshBooks'
 // categorize-transaction step: category (pre-filled with the Auto-Categorizer's suggestion), vendor,
 // tax, client/billable and notes. Saving creates the expense and matches it to the transaction.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { apiGet, apiSend, clientNameMap, errorMessage, useResourceList } from "../../lib/api";
-import type { ClientRow, GenericRow, Raw } from "../../lib/api";
+import { apiGet, apiSend, errorMessage, useResourceList } from "../../lib/api";
+import type { GenericRow, Raw } from "../../lib/api";
+import { ClientPicker } from "../../components/client-picker";
 import { Field, Modal } from "../../components/form-bits";
 import { money } from "../../lib/format";
 import { expenseProjectsForClient } from "../../lib/expense-form";
@@ -12,11 +13,13 @@ import {
   bankExpensePayload,
   bankExpenseProblem,
   initialBankExpenseValues,
+  shouldPrefillAiCategory,
   suggestionSourceLabel,
   taxKey,
 } from "./bank-expense";
-import type { BankExpenseSuggestion, BankExpenseValues } from "./bank-expense";
+import type { BankAiCategory, BankExpenseSuggestion, BankExpenseValues } from "./bank-expense";
 import { DecimalInput } from "../../components/decimal-input";
+import { foldUncategorized, UNCATEGORIZED_LABEL } from "../../../shared/uncategorized";
 
 export type CreatedBankExpense = {
   expenseSourceId: string;
@@ -85,9 +88,28 @@ function BankExpenseForm({
   const set = <K extends keyof BankExpenseValues>(k: K, value: BankExpenseValues[K]) =>
     setV((s) => ({ ...s, [k]: value }));
 
+  // The AI's pick, when AI categorization is on (#288): asked after the dialog opens, cached server-side.
+  const ai = useQuery({
+    queryKey: ["banking", "ai-category", suggestion.transactionSourceId],
+    queryFn: async () =>
+      (
+        await apiGet<{ data: BankAiCategory }>(
+          `/api/banking/transactions/${encodeURIComponent(suggestion.transactionSourceId)}/ai-category`,
+        )
+      ).data,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const prefilled = useRef(false);
+  useEffect(() => {
+    if (prefilled.current || !ai.data) return;
+    prefilled.current = true;
+    if (shouldPrefillAiCategory(suggestion, ai.data, v.categorySourceId))
+      setV((s) => ({ ...s, categorySourceId: ai.data!.categorySourceId! }));
+  }, [ai.data, suggestion, v.categorySourceId]);
+
   const categories = useResourceList<GenericRow>("expenseCategories");
   const taxes = useResourceList<GenericRow>("taxes");
-  const clients = useResourceList<ClientRow>("clients");
   const projects = useResourceList<GenericRow>("projects");
 
   const categoryOptions = useMemo(
@@ -101,6 +123,14 @@ function BankExpenseForm({
         .sort((a, b) => a.label.localeCompare(b.label)),
     [categories.data],
   );
+  // Uncategorized Expenses is listed once (#430), whichever Uncategorized category it is.
+  const picker = foldUncategorized(
+    categoryOptions,
+    (o) => o.label,
+    (o) => o.value,
+    v.categorySourceId,
+  );
+  const uncategorizedValue = picker.uncategorizedValue || picker.canonicalId;
   const taxOptions = useMemo(() => {
     const seen = new Set<string>();
     const out: Array<{ value: string; label: string }> = [];
@@ -120,16 +150,14 @@ function BankExpenseForm({
     }
     return out;
   }, [taxes.data, v.tax]);
-  const clientOptions = useMemo(
-    () => Array.from(clientNameMap(clients.data).entries()),
-    [clients.data],
-  );
   const projectOptions = useMemo(
     () => expenseProjectsForClient(projects.data ?? [], v.clientSourceId, v.projectSourceId),
     [projects.data, v.clientSourceId, v.projectSourceId],
   );
 
   const sourceLabel = suggestion.suggested ? suggestionSourceLabel(suggestion.source) : "";
+  const aiPick = ai.data?.available && ai.data.categorySourceId ? ai.data : null;
+  const aiChosen = Boolean(aiPick && v.categorySourceId === aiPick.categorySourceId);
   const save = async () => {
     const problem = bankExpenseProblem(v);
     if (problem) {
@@ -158,7 +186,13 @@ function BankExpenseForm({
           label="Category"
           required
           full
-          hint={sourceLabel ? `Suggested ${sourceLabel}.` : undefined}
+          hint={
+            aiChosen && !(sourceLabel && suggestion.categorySourceId === v.categorySourceId)
+              ? "Suggested by AI."
+              : sourceLabel
+                ? `Suggested ${sourceLabel}.`
+                : undefined
+          }
         >
           <select
             className="select"
@@ -166,13 +200,58 @@ function BankExpenseForm({
             onChange={(e) => set("categorySourceId", e.target.value)}
           >
             <option value="">Choose a category…</option>
-            {categoryOptions.map((o) => (
+            {uncategorizedValue ? (
+              <option value={uncategorizedValue}>{UNCATEGORIZED_LABEL}</option>
+            ) : null}
+            {picker.items.map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
               </option>
             ))}
           </select>
         </Field>
+        {ai.isLoading ? (
+          <div className="muted" style={{ gridColumn: "1 / -1", fontSize: 12.5 }}>
+            Asking the AI for a category…
+          </div>
+        ) : aiPick ? (
+          <div
+            style={{
+              gridColumn: "1 / -1",
+              fontSize: 12.5,
+              background: "#f8fafc",
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              padding: "8px 10px",
+              display: "flex",
+              gap: 8,
+              alignItems: "flex-start",
+              justifyContent: "space-between",
+            }}
+          >
+            <span>
+              <strong>AI suggests {aiPick.categoryName}</strong>
+              {aiPick.reason ? <span className="muted"> — {aiPick.reason}</span> : null}
+            </span>
+            {aiChosen ? null : (
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => set("categorySourceId", aiPick.categorySourceId!)}
+              >
+                Use it
+              </button>
+            )}
+          </div>
+        ) : ai.data?.available && ai.data.message ? (
+          <div className="muted" style={{ gridColumn: "1 / -1", fontSize: 12.5 }}>
+            {ai.data.message}
+          </div>
+        ) : ai.data?.available && ai.data.reason ? (
+          <div className="muted" style={{ gridColumn: "1 / -1", fontSize: 12.5 }}>
+            AI: {ai.data.reason}
+          </div>
+        ) : null}
         <Field label="Vendor">
           <input
             className="input"
@@ -191,25 +270,18 @@ function BankExpenseForm({
           </select>
         </Field>
         <Field label="Client">
-          <select
-            className="select"
+          <ClientPicker
             value={v.clientSourceId}
-            onChange={(e) =>
+            options={[{ value: "", label: "No client" }]}
+            onChange={(id) =>
               setV((s) => ({
                 ...s,
-                clientSourceId: e.target.value,
+                clientSourceId: id,
                 projectSourceId: "",
-                billable: e.target.value ? s.billable : false,
+                billable: id ? s.billable : false,
               }))
             }
-          >
-            <option value="">No client</option>
-            {clientOptions.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
+          />
         </Field>
         <Field label="Project">
           <select

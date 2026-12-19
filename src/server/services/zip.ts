@@ -2,7 +2,8 @@
  * A minimal ZIP writer for the Workers runtime: files are stored, not compressed (PDFs are already
  * compressed), with CRC-32 checksums and UTF-8 names. No Node APIs and no dependencies, so it runs
  * the same in the Worker and in tests. Used for the client portal's "download several documents"
- * (src/server/ops/client-portal-download.ts).
+ * (src/server/ops/client-portal-download.ts) and the expense receipts export, both streamed with
+ * createZipStream so the archive never has to fit in one Durable Object result.
  *
  * Format: PKWARE APPNOTE 6.3.x, sections 4.3.7 (local file header), 4.3.12 (central directory) and
  * 4.3.16 (end of central directory). No ZIP64, so the archive must stay under 4 GiB and 65,535
@@ -43,53 +44,57 @@ const MAX_U32 = 0xffffffff;
 /** General purpose flag bit 11: the file name is UTF-8. */
 const UTF8_FLAG = 0x0800;
 
-/** Builds a stored (uncompressed) ZIP archive of `entries`. Names must be unique. */
-export function createZip(entries: ZipEntry[]): Uint8Array {
-  if (entries.length > 0xffff) throw new Error("Too many files for a ZIP archive");
-  const encoder = new TextEncoder();
-  const names = new Set<string>();
-  const prepared = entries.map((entry) => {
-    const name = entry.name.replaceAll("\\", "/").replace(/^\/+/, "");
-    if (!name || names.has(name)) throw new Error(`Duplicate or empty ZIP entry name: ${name}`);
-    names.add(name);
-    return {
-      name: encoder.encode(name),
-      data: entry.data,
-      crc: crc32(entry.data),
-      stamp: dosDateTime(entry.modified ?? new Date()),
-    };
-  });
+type Prepared = {
+  name: Uint8Array;
+  size: number;
+  crc: number;
+  stamp: { time: number; date: number };
+};
 
-  const localSize = prepared.reduce((sum, e) => sum + 30 + e.name.length + e.data.length, 0);
-  const centralSize = prepared.reduce((sum, e) => sum + 46 + e.name.length, 0);
-  const total = localSize + centralSize + 22;
-  if (total > MAX_U32) throw new Error("ZIP archive too large");
+function prepare(entry: ZipEntry, names: Set<string>, encoder: TextEncoder): Prepared {
+  const name = entry.name.replaceAll("\\", "/").replace(/^\/+/, "");
+  if (!name || names.has(name)) throw new Error(`Duplicate or empty ZIP entry name: ${name}`);
+  names.add(name);
+  if (entry.data.byteLength > MAX_U32) throw new Error("ZIP entry too large");
+  return {
+    name: encoder.encode(name),
+    size: entry.data.byteLength,
+    crc: crc32(entry.data),
+    stamp: dosDateTime(entry.modified ?? new Date()),
+  };
+}
 
-  const out = new Uint8Array(total);
+/** The local file header (APPNOTE 4.3.7), name included. */
+function localHeader(e: Prepared): Uint8Array {
+  const out = new Uint8Array(30 + e.name.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, 0x04034b50, true); // local file header signature
+  view.setUint16(4, 20, true); // version needed: 2.0
+  view.setUint16(6, UTF8_FLAG, true);
+  view.setUint16(8, 0, true); // method: stored
+  view.setUint16(10, e.stamp.time, true);
+  view.setUint16(12, e.stamp.date, true);
+  view.setUint32(14, e.crc, true);
+  view.setUint32(18, e.size, true); // compressed size
+  view.setUint32(22, e.size, true); // uncompressed size
+  view.setUint16(26, e.name.length, true);
+  view.setUint16(28, 0, true); // extra field length
+  out.set(e.name, 30);
+  return out;
+}
+
+/** The central directory (APPNOTE 4.3.12) and end of central directory record (4.3.16). */
+function centralDirectory(
+  entries: Prepared[],
+  offsets: number[],
+  centralStart: number,
+): Uint8Array {
+  const centralSize = entries.reduce((sum, e) => sum + 46 + e.name.length, 0);
+  if (centralStart + centralSize + 22 > MAX_U32) throw new Error("ZIP archive too large");
+  const out = new Uint8Array(centralSize + 22);
   const view = new DataView(out.buffer);
   let offset = 0;
-  const offsets: number[] = [];
-
-  for (const e of prepared) {
-    offsets.push(offset);
-    view.setUint32(offset, 0x04034b50, true); // local file header signature
-    view.setUint16(offset + 4, 20, true); // version needed: 2.0
-    view.setUint16(offset + 6, UTF8_FLAG, true);
-    view.setUint16(offset + 8, 0, true); // method: stored
-    view.setUint16(offset + 10, e.stamp.time, true);
-    view.setUint16(offset + 12, e.stamp.date, true);
-    view.setUint32(offset + 14, e.crc, true);
-    view.setUint32(offset + 18, e.data.length, true); // compressed size
-    view.setUint32(offset + 22, e.data.length, true); // uncompressed size
-    view.setUint16(offset + 26, e.name.length, true);
-    view.setUint16(offset + 28, 0, true); // extra field length
-    out.set(e.name, offset + 30);
-    out.set(e.data, offset + 30 + e.name.length);
-    offset += 30 + e.name.length + e.data.length;
-  }
-
-  const centralStart = offset;
-  prepared.forEach((e, i) => {
+  entries.forEach((e, i) => {
     view.setUint32(offset, 0x02014b50, true); // central directory signature
     view.setUint16(offset + 4, 20, true); // version made by
     view.setUint16(offset + 6, 20, true); // version needed
@@ -98,8 +103,8 @@ export function createZip(entries: ZipEntry[]): Uint8Array {
     view.setUint16(offset + 12, e.stamp.time, true);
     view.setUint16(offset + 14, e.stamp.date, true);
     view.setUint32(offset + 16, e.crc, true);
-    view.setUint32(offset + 20, e.data.length, true);
-    view.setUint32(offset + 24, e.data.length, true);
+    view.setUint32(offset + 20, e.size, true);
+    view.setUint32(offset + 24, e.size, true);
     view.setUint16(offset + 28, e.name.length, true);
     view.setUint16(offset + 30, 0, true); // extra
     view.setUint16(offset + 32, 0, true); // comment
@@ -110,16 +115,87 @@ export function createZip(entries: ZipEntry[]): Uint8Array {
     out.set(e.name, offset + 46);
     offset += 46 + e.name.length;
   });
-
   view.setUint32(offset, 0x06054b50, true); // end of central directory
   view.setUint16(offset + 4, 0, true);
   view.setUint16(offset + 6, 0, true);
-  view.setUint16(offset + 8, prepared.length, true);
-  view.setUint16(offset + 10, prepared.length, true);
-  view.setUint32(offset + 12, offset - centralStart, true);
+  view.setUint16(offset + 8, entries.length, true);
+  view.setUint16(offset + 10, entries.length, true);
+  view.setUint32(offset + 12, centralSize, true);
   view.setUint32(offset + 16, centralStart, true);
   view.setUint16(offset + 20, 0, true); // comment length
   return out;
+}
+
+/** Builds a stored (uncompressed) ZIP archive of `entries` in memory. Names must be unique. */
+export function createZip(entries: ZipEntry[]): Uint8Array {
+  if (entries.length > 0xffff) throw new Error("Too many files for a ZIP archive");
+  const encoder = new TextEncoder();
+  const names = new Set<string>();
+  const prepared = entries.map((entry) => prepare(entry, names, encoder));
+  const parts: Uint8Array[] = [];
+  const offsets: number[] = [];
+  let offset = 0;
+  prepared.forEach((e, i) => {
+    offsets.push(offset);
+    const header = localHeader(e);
+    parts.push(header, entries[i].data);
+    offset += header.length + e.size;
+  });
+  if (offset > MAX_U32) throw new Error("ZIP archive too large");
+  parts.push(centralDirectory(prepared, offsets, offset));
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Streams a stored ZIP archive: entries are pulled one at a time from `entries` (each one read in
+ * full, so its CRC-32 goes in the local header and every unzip tool can read it), written out, and
+ * dropped. Only one file is held in memory, so the archive can be far larger than one Durable
+ * Object result (32 MiB) or the Worker's memory. A failing entry errors the stream.
+ */
+export function createZipStream(
+  entries: AsyncIterable<ZipEntry> | Iterable<ZipEntry>,
+): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  const names = new Set<string>();
+  const prepared: Prepared[] = [];
+  const offsets: number[] = [];
+  let offset = 0;
+  const iterator =
+    Symbol.asyncIterator in entries
+      ? (entries as AsyncIterable<ZipEntry>)[Symbol.asyncIterator]()
+      : (entries as Iterable<ZipEntry>)[Symbol.iterator]();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const next = await iterator.next();
+        if (next.done) {
+          controller.enqueue(centralDirectory(prepared, offsets, offset));
+          controller.close();
+          return;
+        }
+        if (prepared.length >= 0xffff) throw new Error("Too many files for a ZIP archive");
+        const e = prepare(next.value, names, encoder);
+        const header = localHeader(e);
+        if (offset + header.length + e.size > MAX_U32) throw new Error("ZIP archive too large");
+        prepared.push(e);
+        offsets.push(offset);
+        offset += header.length + e.size;
+        controller.enqueue(header);
+        if (e.size > 0) controller.enqueue(next.value.data);
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+    async cancel() {
+      await iterator.return?.();
+    },
+  });
 }
 
 /**

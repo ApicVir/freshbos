@@ -26,15 +26,18 @@
  * like FreshBooks): credit the client has (credit notes, overpayments) is applied to each new invoice
  * before it is charged or sent, so the client is only billed for what's left.
  */
+import { paymentTermsDaysFor } from "../repositories/payment-terms";
 import { trackAutomaticChanges } from "../audit/record-changes";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { clients, recurringProfiles } from "../../db/schema";
 import { autoBillInvoice } from "../payments/saved-cards";
+import { oneAtATime } from "../payments/charge-lock";
 import type { AutoBillResult } from "../payments/saved-cards";
 import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
 import { isDateLocked } from "../repositories/lock-date";
 import { addLockedSkip } from "./locked-skips";
+import { recordRecurringHistory } from "./mrr-history";
 import type { LockedSkip } from "./locked-skips";
 import {
   createTypedResource,
@@ -42,7 +45,9 @@ import {
   executeResourceAction,
   getResource,
   unbilledTimeLinesForClient,
+  withStoredAmounts,
 } from "../repositories/resources";
+import { fromThousandths, toThousandths } from "../../shared/money";
 import { unbilledExpenseLines } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { clientDocumentLocale } from "../document-locale";
@@ -269,7 +274,31 @@ export function claimRun(
   return (res.changes ?? 0) > 0;
 }
 
-function isActive(p: Profile): boolean {
+/**
+ * Source ids of deleted clients (visibility_state 1). A deleted client's templates and retainers are
+ * stopped (#342): nothing is issued, emailed or charged to them. Archived clients still bill, as their
+ * archived templates do in FreshBooks.
+ */
+export function deletedClientIds(db: DatabaseClient): Set<string> {
+  return new Set(
+    db
+      .all<{ id: string }>(sql`SELECT source_id AS id FROM clients WHERE visibility_state = 1`)
+      .map((r) => r.id),
+  );
+}
+
+/** Why a client can't be billed by a template or retainer, or null when it can. */
+export function clientBillingBlock(db: DatabaseClient, clientSourceId: string): string | null {
+  const row = db.get<{ v: number | null }>(
+    sql`SELECT visibility_state AS v FROM clients WHERE source_id = ${clientSourceId}`,
+  );
+  if (!row) return "no longer exists";
+  if (Number(row.v ?? 0) === 1) return "was deleted. Restore the client to invoice them again";
+  return null;
+}
+
+function isActive(p: Profile, deletedClients?: Set<string>): boolean {
+  if (p.clientSourceId && deletedClients?.has(p.clientSourceId)) return false;
   // Deleted templates never run. Archived ones still do, as in FreshBooks ("Active and archived
   // recurring templates will continue to generate"); imported ones arrive Paused anyway.
   if ((p.visibilityState ?? 0) === 1) return false;
@@ -283,11 +312,12 @@ export function dueProfiles(
   db: DatabaseClient,
   today = businessToday(loadReportBusinessInfo(db)),
 ): Profile[] {
+  const deletedClients = deletedClientIds(db);
   return db
     .select()
     .from(recurringProfiles)
     .all()
-    .filter((p) => isActive(p) && p.nextDate! <= today && !failedToday(p, today));
+    .filter((p) => isActive(p, deletedClients) && p.nextDate! <= today && !failedToday(p, today));
 }
 
 /**
@@ -297,8 +327,9 @@ export function dueProfiles(
 export function recurringPendingAt(db: DatabaseClient, now = Date.now()): number | null {
   let earliest: string | null = null;
   const today = businessToday(loadReportBusinessInfo(db));
+  const deletedClients = deletedClientIds(db);
   for (const p of db.select().from(recurringProfiles).all()) {
-    if (!isActive(p)) continue;
+    if (!isActive(p, deletedClients)) continue;
     // A date that failed today is tried again tomorrow.
     const date = failedToday(p, today) ? addDays(today, 1) : p.nextDate!;
     if (!earliest || date < earliest) earliest = date;
@@ -308,11 +339,18 @@ export function recurringPendingAt(db: DatabaseClient, now = Date.now()): number
 
 /** Epoch ms of 06:00 on `date` in `timeZone`. */
 export function zonedMorning(date: string, timeZone: string): number {
+  return zonedTime(date, timeZone, 6);
+}
+
+/**
+ * Epoch ms of `hour`:00 on `date` (YYYY-MM-DD) in `timeZone`, e.g. local midnight with hour 0.
+ * Falls back to UTC for an unknown timezone.
+ */
+export function zonedTime(date: string, timeZone: string, hour: number): number {
   const p = parseISO(date)!;
-  const guess = Date.UTC(p.y, p.m - 1, p.d, 6, 0, 0);
+  const wanted = Date.UTC(p.y, p.m - 1, p.d, hour, 0, 0);
   try {
-    // The zone's offset at that moment: format the UTC guess in the zone and compare.
-    const parts = new Intl.DateTimeFormat("en-US", {
+    const fmt = new Intl.DateTimeFormat("en-US", {
       timeZone,
       hourCycle: "h23",
       year: "numeric",
@@ -320,12 +358,18 @@ export function zonedMorning(date: string, timeZone: string): number {
       day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
-    }).formatToParts(new Date(guess));
-    const get = (t: string) => Number(parts.find((x) => x.type === t)?.value);
-    const asIfUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"));
-    return guess - (asIfUtc - guess);
+    });
+    // The zone's offset at a moment: format it in the zone and compare with UTC.
+    const offsetAt = (t: number) => {
+      const parts = fmt.formatToParts(new Date(t));
+      const get = (k: string) => Number(parts.find((x) => x.type === k)?.value);
+      return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute")) - t;
+    };
+    const first = wanted - offsetAt(wanted);
+    // Again at the first answer, in case a daylight-saving change falls in between.
+    return wanted - offsetAt(first);
   } catch {
-    return guess;
+    return wanted;
   }
 }
 
@@ -381,17 +425,21 @@ export async function applyClientCredits(
       {},
     )) as { ok: boolean; payment?: Record<string, unknown> };
     if (!res.ok) break;
-    const amount = Math.round(Number(res.payment?.amount ?? 0) * 100);
+    // In thousandths: exact for a three-decimal currency's fils too.
+    const amount = toThousandths(String(res.payment?.amount ?? 0));
     if (!(amount > 0)) break;
     appliedMinor += amount;
   }
-  return appliedMinor / 100;
+  return appliedMinor / 1000;
 }
 
-function dueOffsetDays(profile: Profile): number {
+/** The template's own due offset, else its client's payment terms or the business's (#735). */
+function dueOffsetDays(db: DatabaseClient, profile: Profile): number {
   const raw = isRecord(profile.rawJson) ? profile.rawJson : {};
   const n = Number(raw.due_offset_days ?? raw.dueOffsetDays);
-  return Number.isFinite(n) && n >= 0 && n <= 365 ? Math.round(n) : 30;
+  return Number.isFinite(n) && n >= 0 && n <= 365
+    ? Math.round(n)
+    : paymentTermsDaysFor(db, profile.clientSourceId);
 }
 
 function templateLines(profile: Profile, issueDate: string, locale: string) {
@@ -611,26 +659,28 @@ function createIssuedInvoice(
   fill: (v: string | null) => string | null,
   unbilled: Array<Record<string, unknown>>,
 ): Record<string, unknown> | undefined {
-  return createTypedResource(deps.db, "invoices", {
-    clientSourceId: profile.clientSourceId,
-    currencyCode: profile.currencyCode,
-    createDate: issueDate,
-    dueDate: addDays(issueDate, dueOffsetDays(profile)),
-    status: "draft",
-    lines: [...templateLines(profile, issueDate, locale), ...unbilled],
-    ...discountCopied(profile),
-    notes: fill(profile.notes),
-    terms: fill(profile.terms),
-    // FreshBooks fills placeholders wherever they're typed, the PO number included.
-    poNumber: fill(profile.poNumber),
-    description: fill(profile.description),
-    presentation: profile.presentationJson ?? undefined,
-    recurringProfileSourceId: profile.sourceId,
-    // A template with online payments turned off makes invoices without them (and without AutoPay).
-    ...(isRecord(profile.rawJson) && profile.rawJson.onlinePaymentsEnabled === false
-      ? { onlinePaymentsEnabled: false }
-      : {}),
-  }) as Record<string, unknown> | undefined;
+  return withStoredAmounts(() =>
+    createTypedResource(deps.db, "invoices", {
+      clientSourceId: profile.clientSourceId,
+      currencyCode: profile.currencyCode,
+      createDate: issueDate,
+      dueDate: addDays(issueDate, dueOffsetDays(deps.db, profile)),
+      status: "draft",
+      lines: [...templateLines(profile, issueDate, locale), ...unbilled],
+      ...discountCopied(profile),
+      notes: fill(profile.notes),
+      terms: fill(profile.terms),
+      // FreshBooks fills placeholders wherever they're typed, the PO number included.
+      poNumber: fill(profile.poNumber),
+      description: fill(profile.description),
+      presentation: profile.presentationJson ?? undefined,
+      recurringProfileSourceId: profile.sourceId,
+      // A template with online payments turned off makes invoices without them (and without AutoPay).
+      ...(isRecord(profile.rawJson) && profile.rawJson.onlinePaymentsEnabled === false
+        ? { onlinePaymentsEnabled: false }
+        : {}),
+    }),
+  ) as Record<string, unknown> | undefined;
 }
 
 /** Who the audit trail names for what the schedule does. */
@@ -667,7 +717,8 @@ export async function deliverIssuedInvoice(
   if (opts.clientSourceId && autoApplyCreditsEnabled(deps.db)) {
     const applied = await applyClientCredits(deps.db, invoiceSourceId);
     if (applied > 0) {
-      result.creditApplied = applied.toFixed(2);
+      // To the fils for KWD (#460).
+      result.creditApplied = fromThousandths(toThousandths(applied));
       opts.recordEvent?.("recurring.credit_applied", "recurring", {
         ...source,
         invoiceSourceId,
@@ -677,12 +728,15 @@ export async function deliverIssuedInvoice(
   }
 
   if (opts.autoBill) {
-    result.autoBill = await autoBillInvoice(deps.db, deps.stripe ?? null, invoiceSourceId, {
-      recurringProfileSourceId: opts.recurringProfileSourceId,
-      recordEvent: opts.recordEvent,
-      // Not emailed: a failed charge mustn't send the client a pay link for a draft.
-      invoiceDraft: !opts.send,
-    });
+    // Held like every other charge on the invoice (src/server/payments/charge-lock.ts).
+    result.autoBill = await oneAtATime(deps.db, invoiceSourceId, () =>
+      autoBillInvoice(deps.db, deps.stripe ?? null, invoiceSourceId, {
+        recurringProfileSourceId: opts.recurringProfileSourceId,
+        recordEvent: opts.recordEvent,
+        // Not emailed: a failed charge mustn't send the client a pay link for a draft.
+        invoiceDraft: !opts.send,
+      }),
+    );
   }
   if (!opts.send) {
     // A charged invoice has been issued: it isn't a draft waiting for review.
@@ -801,6 +855,8 @@ export async function runProfile(
     })
     .where(and(eq(recurringProfiles.sourceId, profile.sourceId)))
     .run();
+  // A template that issued its last invoice stops counting toward MRR (#635).
+  if (finished) recordRecurringHistory(deps.db, [profile.sourceId], today);
   if (failed) throw failed.error;
   return results;
 }
@@ -840,7 +896,10 @@ function profileLabel(deps: Deps, profile: Profile): string {
 export async function runRecurringStep(
   deps: Deps & { recordEvent: RecordEvent; lockedSkips?: LockedSkip[] },
 ): Promise<number | null> {
-  for (const profile of dueProfiles(deps.db)) {
+  // A batch of templates per alarm (each may issue, email and charge several invoices), so many
+  // due on one day never run past the Durable Object's CPU limit: the rest go a second later.
+  const due = dueProfiles(deps.db);
+  for (const profile of due.slice(0, RECURRING_PROFILES_PER_RUN)) {
     try {
       const results = await runProfile(deps, profile, {
         recordEvent: deps.recordEvent,
@@ -863,8 +922,12 @@ export async function runRecurringStep(
       });
     }
   }
+  if (due.length > RECURRING_PROFILES_PER_RUN) return Date.now() + 1_000;
   return recurringPendingAt(deps.db);
 }
+
+/** Recurring templates one alarm runs. */
+export const RECURRING_PROFILES_PER_RUN = 25;
 
 /** A template the scheduler bills: Active and not deleted (archived ones still bill, as in FreshBooks). */
 function running(p: { status?: unknown; visibilityState?: unknown }): boolean {
@@ -903,6 +966,19 @@ export function resumeTemplateSchedule(
   // Bounded: a daily schedule stopped for decades is still a few thousand steps.
   for (let i = 0; next && next < today && i < 40_000; i++)
     next = nextIssueDate(next, p.frequency, anchorDay);
+  // A date already issued (today's invoice went out before the template was paused or deleted) isn't
+  // issued again: the scheduler would skip it, so the template's next date is the one after it.
+  const issued = (date: string) =>
+    Boolean(
+      db.get<{ n: number }>(
+        sql`SELECT 1 AS n FROM recurring_runs WHERE profile_source_id = ${profileSourceId} AND issue_date = ${date}`,
+      ),
+    );
+  for (let i = 0; next && issued(next) && i < 1_000; i++) {
+    const after = nextIssueDate(next, p.frequency, anchorDay);
+    if (!after || after === next) break;
+    next = after;
+  }
   if (!next || next === p.nextDate) return null;
   db.update(recurringProfiles)
     .set({
@@ -913,6 +989,42 @@ export function resumeTemplateSchedule(
     .where(eq(recurringProfiles.sourceId, profileSourceId))
     .run();
   return next;
+}
+
+/**
+ * A deleted client restored: their templates pick up from today, as a restored template does (#325),
+ * without billing the dates missed while the client was deleted (#342).
+ */
+export function resumeClientTemplates(db: DatabaseClient, clientSourceId: string): void {
+  const rows = db
+    .select()
+    .from(recurringProfiles)
+    .where(eq(recurringProfiles.clientSourceId, clientSourceId))
+    .all();
+  for (const p of rows) {
+    if (!running(p)) continue;
+    resumeTemplateSchedule(db, p.sourceId, { ...p, visibilityState: 1 });
+  }
+}
+
+/** The invoice a template already issued for a date, and whether it went out (not a draft). */
+function alreadyIssuedToday(
+  sqlite: SqliteDatabase,
+  profileSourceId: string,
+  issueDate: string,
+): { invoiceSourceId: string; sent: boolean } | undefined {
+  const row = sqlite
+    .prepare(
+      `SELECT r.invoice_source_id AS id, COALESCE(i.v3_status, i.status) AS status FROM recurring_runs r
+       JOIN invoices i ON i.source_id = r.invoice_source_id
+       WHERE r.profile_source_id = ? AND r.issue_date = ?`,
+    )
+    .get(profileSourceId, issueDate) as { id?: string | null; status?: string | null } | undefined;
+  if (!row?.id) return undefined;
+  return {
+    invoiceSourceId: String(row.id),
+    sent: (row.status ?? "draft").toLowerCase() !== "draft",
+  };
 }
 
 /** "Generate now": issues the next invoice of a template immediately (dated today) and advances it. */
@@ -927,11 +1039,11 @@ export async function generateNow(
     .where(eq(recurringProfiles.sourceId, profileSourceId))
     .get();
   if (!profile) throw Object.assign(new Error("Recurring template not found"), { status: 404 });
-  if (
-    profile.clientSourceId &&
-    !deps.db.select().from(clients).where(eq(clients.sourceId, profile.clientSourceId)).get()
-  ) {
-    throw Object.assign(new Error("This template's client no longer exists"), { status: 400 });
+  const clientBlock = profile.clientSourceId
+    ? clientBillingBlock(deps.db, profile.clientSourceId)
+    : null;
+  if (clientBlock) {
+    throw Object.assign(new Error(`This template's client ${clientBlock}.`), { status: 400 });
   }
   const today = businessToday(loadReportBusinessInfo(deps.db));
   const settings = readSettings(deps.db) as Record<string, unknown>;
@@ -949,6 +1061,9 @@ export async function generateNow(
   if (result.skipped)
     throw Object.assign(new Error("An invoice was already issued from this template today"), {
       status: 409,
+      // Which invoice: the scheduler can issue today's invoice of a new template between its save and
+      // the editor's "issue it now" (#574), and the editor then opens that invoice instead.
+      details: alreadyIssuedToday(deps.sqlite, profileSourceId, today),
     });
   // Counts as one of the template's invoices. When the next issue date is today, this is that run,
   // so the schedule moves on to the next date. When it is already past (a template dated in the past,
@@ -975,6 +1090,7 @@ export async function generateNow(
     })
     .where(eq(recurringProfiles.sourceId, profileSourceId))
     .run();
+  if (finished) recordRecurringHistory(deps.db, [profileSourceId], today);
   return result;
 }
 

@@ -6,6 +6,7 @@
  */
 import Database from "better-sqlite3";
 import { assertSqlParameterLimit } from "./db/sql-parameter-limit";
+import { CHARGE_RETRY_BACKOFF_MS } from "./server/stripe";
 
 const proto = Database.prototype as unknown as {
   prepare: (source: string) => unknown;
@@ -19,3 +20,7 @@ if (!proto.__freshbosParameterLimit) {
   };
   proto.__freshbosParameterLimit = true;
 }
+
+// A saved-method charge whose answer is lost is asked again after a pause (src/server/stripe.ts):
+// no pauses in tests.
+CHARGE_RETRY_BACKOFF_MS.fill(0);

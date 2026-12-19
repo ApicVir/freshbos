@@ -61,6 +61,15 @@ export function invoiceDeposit(
   return status === "none" ? deposit : { ...deposit, depositStatus: status };
 }
 
+/** What is left to pay of an invoice's deposit (invoiceDeposit), or 0 when it is paid or there is none. */
+export function depositStillDue(
+  deposit: ReturnType<typeof invoiceDeposit>,
+  amountPaid: number,
+): number {
+  if (!deposit.depositAmount || deposit.depositStatus === "paid") return 0;
+  return Math.max(0, Math.round((deposit.depositAmount - amountPaid) * 100) / 100);
+}
+
 const FONTS = ["sans", "serif", "classic", "mono"] as const;
 const TEMPLATES = ["modern", "classic", "simple"] as const;
 
@@ -105,11 +114,27 @@ export function copyLine(l: Raw): Raw {
   };
 }
 
-/** A document's stored lines, for a duplicate. A late fee is left out: it was charged for the original
- *  being paid late, and the copy gets its own if it is paid late. */
+/** A negative "Bad Debt" line, added by Mark as Bad Debt to write the unpaid amount off. */
+export function isBadDebtLine(l: Raw): boolean {
+  const name = String(l.name ?? "")
+    .trim()
+    .toLowerCase();
+  const amount = rate(l.qty ?? l.quantity ?? 1) * rate(l.unit_cost ?? l.unitCost ?? l.rate ?? 0);
+  return name === "bad debt" && amount < 0;
+}
+
+/**
+ * A document's stored lines, for a duplicate. A late fee is left out: it was charged for the original
+ * being paid late, and the copy gets its own if it is paid late. So are Bad Debt lines: they wrote
+ * off what the original's client didn't pay, and a copy of them would make the new invoice's total
+ * negative. The copy bills the work only.
+ */
 export function copyLines(lines: unknown): Raw[] {
   return (Array.isArray(lines) ? (lines as unknown[]) : [])
-    .filter((l): l is Raw => typeof l === "object" && l !== null && !isLateFeeLine(l))
+    .filter(
+      (l): l is Raw =>
+        typeof l === "object" && l !== null && !isLateFeeLine(l) && !isBadDebtLine(l as Raw),
+    )
     .map(copyLine);
 }
 

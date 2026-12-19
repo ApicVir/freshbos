@@ -4,6 +4,7 @@ import {
   bankExpenseProblem,
   hasCategorySuggestion,
   initialBankExpenseValues,
+  shouldPrefillAiCategory,
   suggestionSourceLabel,
 } from "./bank-expense";
 
@@ -59,9 +60,34 @@ describe("Create expense dialog", () => {
     expect(hasCategorySuggestion({ categoryName: "Uncategorized", reviewReason: null })).toBe(
       false,
     );
+    expect(
+      hasCategorySuggestion({ categoryName: "Uncategorized Expenses", reviewReason: null }),
+    ).toBe(false);
     expect(hasCategorySuggestion({ categoryName: "", reviewReason: null })).toBe(false);
     expect(hasCategorySuggestion({ categoryName: "Travel", reviewReason: "transfer" })).toBe(false);
     expect(suggestionSourceLabel("plaid:TRAVEL")).toBe("from the bank's category");
     expect(suggestionSourceLabel("none")).toBe("");
+  });
+});
+
+describe("AI category in the Create expense dialog (#288)", () => {
+  const ai = {
+    available: true,
+    categorySourceId: "cat-9",
+    categoryName: "Travel",
+    probability: 0.93,
+    model: "@cf/cloudflare/clef",
+    confident: true,
+    reason: "93% sure",
+    cached: false,
+  };
+  it("pre-fills only a confident pick when the rules found nothing and nothing was chosen", () => {
+    expect(shouldPrefillAiCategory({ suggested: false }, ai, "")).toBe(true);
+    expect(shouldPrefillAiCategory({ suggested: true }, ai, "")).toBe(false);
+    expect(shouldPrefillAiCategory({ suggested: false }, ai, "cat-1")).toBe(false);
+    expect(shouldPrefillAiCategory({ suggested: false }, { ...ai, confident: false }, "")).toBe(
+      false,
+    );
+    expect(shouldPrefillAiCategory({ suggested: false }, undefined, "")).toBe(false);
   });
 });

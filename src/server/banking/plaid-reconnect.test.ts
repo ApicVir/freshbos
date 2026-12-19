@@ -10,10 +10,11 @@ import {
   createPlaidLinkToken,
   exchangePlaidPublicToken,
   listPlaidItemAccounts,
+  refreshPlaidItemAccounts,
   relinkPlaidConnection,
   syncBankConnection,
 } from "../services/banking-service";
-import { isCreditAccount } from "../services/reconciliation-service";
+import { isCreditAccount } from "../../shared/bank-account-kind";
 import { disconnectBankConnection, planBankConnectionRemoval } from "./connection-removal";
 
 let sqlite: Database.Database;
@@ -111,7 +112,8 @@ function fakePlaid() {
       return Response.json({ error_code: "NOT_FOUND" }, { status: 404 });
     }),
   );
-  return requests;
+  // The bank's accounts, so a test can open a new one (NEW_ACCOUNTS_AVAILABLE).
+  return Object.assign(requests, { accounts });
 }
 
 describe("choosing accounts", () => {
@@ -238,6 +240,139 @@ describe("reconnecting one disconnected account on a shared login", () => {
     const token = await createPlaidLinkToken(db, { connectionSourceId: "plaid-chk-item1" });
     expect(token.updateMode).toBe(false);
     expect(await relinkPlaidConnection(db, "plaid-chk-item1")).toBe(false);
+  });
+});
+
+describe("new accounts at the bank (#340)", () => {
+  const flagged = () =>
+    all(
+      "SELECT source_id AS id FROM bank_connections WHERE json_extract(raw_json, '$.newAccountsAvailable') IS NOT NULL ORDER BY source_id",
+    ).map((r) => r.id);
+  const flag = () =>
+    sqlite
+      .prepare(
+        "UPDATE bank_connections SET raw_json = json_set(raw_json, '$.newAccountsAvailable', '2026-12-18T00:00:00Z')",
+      )
+      .run();
+
+  it("opens Link update mode with account selection, lists the new account and clears the notice", async () => {
+    const plaid = fakePlaid();
+    await exchangePlaidPublicToken(db, { publicToken: "public-1" });
+    const token = await createPlaidLinkToken(db, {
+      connectionSourceId: "plaid-chk-item1",
+      accountSelection: true,
+    });
+    expect(token.updateMode).toBe(true);
+    const sent = plaid.filter((r) => r.path === "/link/token/create").at(-1)!.body;
+    expect(sent).toMatchObject({
+      access_token: "access-1",
+      update: { account_selection_enabled: true },
+    });
+    expect(sent.products).toBeUndefined();
+    // A plain reconnect doesn't ask for account selection.
+    await createPlaidLinkToken(db, { connectionSourceId: "plaid-chk-item1" });
+    expect(
+      plaid.filter((r) => r.path === "/link/token/create").at(-1)!.body.update,
+    ).toBeUndefined();
+
+    // The user opened a savings account and shared it in Link.
+    flag();
+    plaid.accounts.push({
+      key: "sav",
+      name: "Plaid Saving",
+      mask: "1111",
+      type: "depository",
+      subtype: "savings",
+    });
+    const listed = await refreshPlaidItemAccounts(db, "plaid-chk-item1");
+    expect(listed.accounts.filter((a) => !a.connectionSourceId).map((a) => a.name)).toEqual([
+      "Plaid Mortgage",
+      "Plaid IRA",
+      "Plaid Saving",
+    ]);
+    expect(flagged()).toEqual([]);
+    const added = await addPlaidItemAccounts(db, "plaid-chk-item1", ["sav-item1"]);
+    expect(added.added).toEqual(["plaid-sav-item1"]);
+  });
+
+  it("clears the notice when accounts are added or it is dismissed", async () => {
+    fakePlaid();
+    await exchangePlaidPublicToken(db, { publicToken: "public-1" });
+    flag();
+    expect(flagged()).toEqual(["plaid-cc-item1", "plaid-chk-item1"]);
+    await refreshPlaidItemAccounts(db, "plaid-cc-item1", { dismiss: true });
+    expect(flagged()).toEqual([]);
+    flag();
+    await addPlaidItemAccounts(db, "plaid-chk-item1", ["mtg-item1"]);
+    expect(flagged()).toEqual([]);
+  });
+
+  it("needs a connected login to choose accounts in Link", async () => {
+    fakePlaid();
+    await exchangePlaidPublicToken(db, { publicToken: "public-1" });
+    await disconnectBankConnection(db, "plaid-chk-item1");
+    await disconnectBankConnection(db, "plaid-cc-item1");
+    await expect(
+      createPlaidLinkToken(db, { connectionSourceId: "plaid-chk-item1", accountSelection: true }),
+    ).rejects.toThrow(/Reconnect it first/);
+  });
+});
+
+describe("unticking an imported account in Plaid Link (#351)", () => {
+  const removedFlags = () =>
+    all(
+      "SELECT source_id AS id FROM bank_connections WHERE json_extract(raw_json, '$.removedAtBank') IS NOT NULL ORDER BY source_id",
+    ).map((r) => r.id);
+
+  it("marks it Removed at the bank login, stops syncing it clearly, and clears when shared again", async () => {
+    const plaid = fakePlaid();
+    await exchangePlaidPublicToken(db, { publicToken: "public-1" });
+    // The user unticked the credit card in Link's account selection.
+    const card = plaid.accounts.splice(1, 1)[0]!;
+    const listed = await refreshPlaidItemAccounts(db, "plaid-chk-item1");
+    expect(listed.removedAtBank.map((a) => a.sourceId)).toEqual(["plaid-cc-item1"]);
+    expect(removedFlags()).toEqual(["plaid-cc-item1"]);
+    // It stays imported (history kept) and is not shown as a generic failure.
+    expect(listed.accounts.find((a) => a.accountId === "cc-item1")?.connectionSourceId).toBe(
+      "plaid-cc-item1",
+    );
+    await expect(syncBankConnection(db, "plaid-cc-item1")).rejects.toMatchObject({
+      message: expect.stringMatching(/removed from the bank login/),
+      status: 409,
+    });
+    const status = () =>
+      (
+        sqlite
+          .prepare("SELECT status FROM bank_connections WHERE source_id = 'plaid-cc-item1'")
+          .get() as {
+          status: string;
+        }
+      ).status;
+    expect(status()).toBe("connected");
+    // The other account still syncs.
+    await expect(syncBankConnection(db, "plaid-chk-item1")).resolves.toMatchObject({ ok: true });
+
+    // Add it back: shared again in Link.
+    plaid.accounts.splice(1, 0, card);
+    const again = await refreshPlaidItemAccounts(db, "plaid-chk-item1");
+    expect(again.removedAtBank).toEqual([]);
+    expect(removedFlags()).toEqual([]);
+  });
+
+  it("Disconnect (keep history) clears the mark", async () => {
+    const plaid = fakePlaid();
+    await exchangePlaidPublicToken(db, { publicToken: "public-1" });
+    plaid.accounts.splice(1, 1);
+    await refreshPlaidItemAccounts(db, "plaid-chk-item1");
+    await disconnectBankConnection(db, "plaid-cc-item1");
+    expect(removedFlags()).toEqual([]);
+    expect(
+      count(
+        "SELECT COUNT(*) AS n FROM bank_transactions WHERE bank_connection_source_id = 'plaid-cc-item1'",
+      ),
+    ).toBe(1);
+    // The login stays: the checking account keeps its access.
+    expect(plaid.some((r) => r.path === "/item/remove")).toBe(false);
   });
 });
 

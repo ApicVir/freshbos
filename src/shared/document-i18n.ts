@@ -7,10 +7,12 @@
  * changes what that client sees. Words the business typed (notes, terms, line items, saved email
  * templates) are never translated.
  *
- * Languages: the FreshBooks client languages. The PDF draws Latin text with the standard PDF fonts and
+ * Languages: the FreshBooks client languages. The PDF draws Latin text with embedded WinAnsi fonts and
  * embeds Noto Sans for Greek, Cyrillic and Latin Extended letters (src/server/services/pdf-font.ts).
  * English is the source; every other language must have every key (a test checks).
  */
+
+import { moneyFractionDigits } from "./money";
 
 export const DOCUMENT_LANGUAGES = [
   "en",
@@ -68,6 +70,7 @@ const EN = {
   // Totals
   subtotal: "Subtotal",
   discount: "Discount",
+  discountPercent: "Discount ({percent}%)",
   tax: "Tax",
   total: "Total",
   amountDue: "Amount Due",
@@ -110,6 +113,7 @@ const EN = {
   appliedToInvoice: "Applied to invoice #{number}",
   paymentReceived: "Payment received",
   noActivity: "No activity in this period.",
+  imageNotShown: "Image not shown in this PDF",
   openingBalance: "Opening Balance",
   overpaymentCreditNo: "Overpayment credit #{number}",
   creditRefundNo: "Refund of credit #{number}",
@@ -118,6 +122,7 @@ const EN = {
   downloadPdf: "Download PDF",
   // Client portal: invoices
   payAmount: "Pay {amount}",
+  payNoAmount: "Pay",
   payWith: "Pay with",
   payByCard: "Card or bank account",
   openingCheckout: "Opening secure checkout…",
@@ -136,6 +141,8 @@ const EN = {
   autoBillDebiting:
     "Your saved bank account ({card}) is being debited automatically. Bank payments take a few business days to clear; this page will show the invoice as paid once they do.",
   howToPay: "How to pay",
+  cardCurrencyUnavailable:
+    "Online payment isn't available for {currency} invoices. Contact the business to pay another way.",
   seePaymentTerms: "See the payment terms at the bottom of this invoice.",
   contactSender: "Questions? Contact {name}.",
   contactSenderAt: "Questions? Contact {name}:",
@@ -158,7 +165,10 @@ const EN = {
   addTip: "Add a tip (optional)",
   enterAmountBetween: "Enter an amount between {min} and {max}.",
   enterValidTip: "Enter a tip of 0 or more.",
+  enterTipUpTo: "Enter a tip up to {max}.",
   payFullOrPart: "You can pay the full {amount} or part of it.",
+  payWholePartNote:
+    "You can pay {amount} online. The remaining {fraction} can't be paid online: the business will settle it with you.",
   // Client portal: estimates and proposals
   reviewAndAccept: "Review & accept",
   acceptedOn: "Accepted on {date}.",
@@ -168,6 +178,8 @@ const EN = {
   cannotAcceptOnline:
     "This document can't be accepted online right now. Please contact {name} if you have questions.",
   acceptAndSign: "Accept and sign",
+  documentExpired:
+    "This document expired on {date} and can no longer be accepted. Please contact {name} for an updated one.",
   signIntro:
     "Type your full name to sign. Your name, the date and time, and your IP address are recorded with your acceptance.",
   yourFullName: "Your full name",
@@ -207,7 +219,14 @@ const EN = {
   portalFullOption: "Full balance {amount}",
   savedCard: "Saved card",
   cardEnding: "{brand} ending {last4}",
+  payWithSaved: "Pay with {method}",
+  payingWithSaved: "Paying with {method}…",
+  savedPaySucceeded: "Thank you! {amount} was paid with {method}.",
+  savedPayProcessing:
+    "Your payment of {amount} from {method} is processing. It can take a few business days to clear.",
+  savedPayDeclined: "{method} was declined. Try paying with another card.",
   bankAccount: "Bank account",
+  bankAccountEnding: "Bank account ending {last4}",
   cardExpires: "Expires {date}",
   savedCardAutoBill: "Your recurring invoices are charged to this card automatically.",
   savedCardNoAutoBill:
@@ -233,6 +252,11 @@ const EN = {
     "{business} would like you to add a card or bank account for automatic payments of your invoices. You enter it on Stripe's secure payment page, and nothing is charged now.",
   cardRequestLink:
     "Add your payment details with this link. It signs you in to your client account, works once and expires in 7 days:",
+  cardUpdateSubject: "{business} asks you to update your payment details",
+  cardUpdateIntro:
+    "{business} would like you to update the card or bank account on file for automatic payments of your invoices. You enter the new one on Stripe's secure payment page, it replaces the one on file, and nothing is charged now.",
+  cardUpdateLink:
+    "Update your payment details with this link. It signs you in to your client account, works once and expires in 7 days:",
   portalEmailFooter:
     "See all your invoices, estimates and payments from {business} in your client account:",
   emailPayNowLink: "Pay now: view and pay invoice {number} online at",
@@ -272,6 +296,7 @@ const EN = {
   paymentsTab: "Payments",
   creditsTab: "Credits",
   outstanding: "Outstanding",
+  actions: "Actions",
   badgePaid: "Paid",
   badgeOverdue: "Overdue",
   badgePartial: "Partial",
@@ -281,6 +306,7 @@ const EN = {
   noInvoicesYet: "No invoices yet.",
   noEstimatesYet: "No estimates yet.",
   noPaymentsYet: "No payments yet.",
+  paymentRefunded: "Refunded {amount}",
   noCredits: "No credits.",
   method: "Method",
   credit: "Credit",
@@ -299,10 +325,27 @@ const EN = {
   commentError: "Your comment couldn't be sent. Please try again.",
   commentTooLong: "Comments can be up to {max} characters.",
   commentYou: "You",
+  commentReply: "Reply",
+  commentReplyPlaceholder: "Write a reply…",
+  commentReplyCancel: "Cancel",
   commentEmailSubject: "{business} replied about {document} {number}",
   commentEmailIntro: "{business} replied to your comment on {document} {number}:",
   commentEmailView: "View the conversation and reply:",
   projectsTab: "Projects",
+  agreementsTab: "Agreements",
+  agreementTitle: "Agreement",
+  noAgreementsYet: "No agreements yet.",
+  agreementToSign: "Ready to sign",
+  agreementWaiting: "Waiting for signatures",
+  agreementAwaitingCountersign: "Waiting for countersignature",
+  agreementCompleted: "Completed",
+  agreementCancelled: "Cancelled",
+  agreementExpired: "Expired",
+  agreementReviewAndSign: "Review & sign",
+  agreementSignedPdf: "Signed PDF",
+  backToAccount: "Back to your account",
+  agreementViewOnly:
+    "You can read this agreement here. Only the people it was sent to can sign it.",
   project: "Project",
   noProjectsYet: "No projects yet.",
   projectDiscussion: "Discussion",
@@ -311,14 +354,21 @@ const EN = {
   noProjectFiles: "No files yet.",
   projectAddFile: "Add a file",
   projectUploading: "Uploading…",
-  projectFileHint: "PDF or image, up to 10 MB",
-  projectFileTooLarge: "{name} is too large (max 10 MB).",
-  projectFileError: "{name} couldn't be uploaded. Use a PDF or image up to 10 MB.",
+  projectFileHint: "PDF, image, document, spreadsheet or ZIP, up to 50 MB",
+  projectAttachFiles: "Attach files",
+  postFilesLine: "Files: {names}",
+  projectFileTooLarge: "{name} is too large (max 50 MB).",
+  projectFileError:
+    "{name} couldn't be uploaded. Use a PDF, image, document, spreadsheet or ZIP up to 50 MB.",
   projectRemoveFile: "Remove",
   projectRemoveFileConfirm: "Remove {name}?",
   projectFileFromYou: "Shared by you",
   projectFileRemoveError: "The file couldn't be removed. Please try again.",
   projectCommentEmailSubject: "{business} posted in project {project}",
+  projectInviteSubject: "{business} invited you to the project {project}",
+  projectInviteIntro:
+    "{business} has invited you to the project {project} in your client account. You can follow the project there, read and post in its discussion, and share files.",
+  projectInviteLink: "Open the project with this link. It works once and expires in 7 days:",
   projectCommentEmailIntro: "{business} posted in project {project}:",
   projectCommentEmailView: "Sign in to your client account to see the project and reply:",
   paymentInProgress:
@@ -330,9 +380,9 @@ const EN = {
   tooManyAttempts: "Too many attempts. Please wait a minute and try again.",
   portalSignInSubject: "Sign in to your {business} client account",
   portalSignInIntro:
-    "Use this link to sign in to your {business} client account, where you can see all your invoices, estimates and payments:",
+    "Use this link to sign in to your {business} client account, where you can see all your invoices, estimates, payments and agreements:",
   portalSignInIntroMany:
-    "Use one of these links to sign in to your {business} client account, where you can see all your invoices, estimates and payments:",
+    "Use one of these links to sign in to your {business} client account, where you can see all your invoices, estimates, payments and agreements:",
   portalSignInExpiry:
     "The link works once and expires in 15 minutes. If you didn't ask for it, you can ignore this email.",
   signInToSeeAll: "Sign in to see all your documents",
@@ -359,6 +409,14 @@ const EN = {
   teamRemove: "Remove",
   teamRemoveConfirm: "Remove {email}? They will no longer be able to sign in to this account.",
   teamRemoveError: "Couldn't remove this person. Please try again.",
+  teamAccessLabel: "Access",
+  teamAccessFull: "Full access",
+  teamAccessDocuments: "Invoices and estimates only",
+  teamMessageLabel: "Personal message (optional)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} invited you to the {client} client account with {business}, where you can see invoices and estimates.",
+  portalTeamInviteMessage: "A message from {inviter}:",
+  portalLimitedAccessNote: "You can see this account's invoices and estimates.",
   portalTeamInviteSubject: "You're invited to the {client} account with {business}",
   portalTeamInviteIntro:
     "{inviter} invited you to the {client} client account with {business}, where you can see invoices and estimates and pay invoices online.",
@@ -402,6 +460,8 @@ const EN = {
     "Please pay the invoice online, with a different card or bank account if you need to.",
   paymentFailedView: "View and pay the invoice: {link}",
   receiptSubject: "{business} has received your payment for invoice {number}",
+  receiptSubjectMany: "{business} has received your payment for invoices {number}",
+  receiptLineMany: "Thank you for your payment of {amount} for invoices {number} on {date}.",
   receiptAutoSubject: "{business} charged your credit card for invoice {number}",
   receiptBankSubject: "{business} debited your bank account for invoice {number}",
   receiptBankLine:
@@ -412,10 +472,19 @@ const EN = {
   receiptBalance: "Amount outstanding: {amount}",
   receiptPaidInFull: "The invoice is now paid in full.",
   receiptView: "View the invoice: {link}",
+  receiptPaidInFullMany: "These invoices are now paid in full.",
+  receiptViewMany: "View your invoices: {link}",
+  receiptIncludesTip: "This includes a tip of {amount}.",
+  receiptIncludesRounding: "This includes {amount} of card rounding.",
+  thankYouSubject: "Thank you for your payment, from {business}",
+  thankYouLine:
+    "Thank you for your payment of {amount} for invoice {number} on {date}. We appreciate your business.",
   receiptAsCredit:
     "The invoice was withdrawn before your payment arrived, so the payment was added to your account as a credit of {amount}. It will be applied to your future invoices.",
   paymentFailedConfirmReason:
     "Your bank needs you to confirm this payment, so it couldn't be charged automatically.",
+  paymentFailedMandateReason:
+    "Your bank account needs to be authorized again before it can be debited. Please add it again from your client account.",
   creditSubject: "{business} has issued you a credit of {amount}",
   creditLine: "{business} has issued you a credit of {amount} on {date}.",
   creditNumberLine: "Credit number: {number}",
@@ -465,6 +534,7 @@ const FR: Dictionary = {
   noLineItems: "Aucune ligne.",
   subtotal: "Sous-total",
   discount: "Remise",
+  discountPercent: "Remise ({percent}%)",
   tax: "Taxe",
   total: "Total",
   amountDue: "Montant dû",
@@ -504,12 +574,14 @@ const FR: Dictionary = {
   appliedToInvoice: "Appliqué à la facture n° {number}",
   paymentReceived: "Paiement reçu",
   noActivity: "Aucune activité sur cette période.",
+  imageNotShown: "Image non affichée dans ce PDF",
   openingBalance: "Solde d'ouverture",
   overpaymentCreditNo: "Crédit de trop-perçu n° {number}",
   creditRefundNo: "Remboursement du crédit n° {number}",
   print: "Imprimer",
   downloadPdf: "Télécharger le PDF",
   payAmount: "Payer {amount}",
+  payNoAmount: "Payer",
   payWith: "Payer par",
   payByCard: "Carte ou compte bancaire",
   openingCheckout: "Ouverture du paiement sécurisé…",
@@ -528,6 +600,8 @@ const FR: Dictionary = {
   autoBillDebiting:
     "Votre compte bancaire enregistré ({card}) est débité automatiquement. Les paiements bancaires prennent quelques jours ouvrables ; cette page indiquera la facture comme payée une fois le paiement reçu.",
   howToPay: "Comment payer",
+  cardCurrencyUnavailable:
+    "Le paiement en ligne n'est pas disponible pour les factures en {currency}. Contactez l'entreprise pour payer autrement.",
   seePaymentTerms: "Consultez les conditions de paiement au bas de cette facture.",
   contactSender: "Des questions ? Contactez {name}.",
   contactSenderAt: "Des questions ? Contactez {name} :",
@@ -550,7 +624,10 @@ const FR: Dictionary = {
   addTip: "Ajouter un pourboire (facultatif)",
   enterAmountBetween: "Saisissez un montant entre {min} et {max}.",
   enterValidTip: "Saisissez un pourboire de 0 ou plus.",
+  enterTipUpTo: "Saisissez un pourboire de {max} au maximum.",
   payFullOrPart: "Vous pouvez payer la totalité de {amount} ou une partie.",
+  payWholePartNote:
+    "Vous pouvez payer {amount} en ligne. Les {fraction} restants ne peuvent pas être payés en ligne : l'entreprise les réglera avec vous.",
   reviewAndAccept: "Examiner et accepter",
   acceptedOn: "Accepté le {date}.",
   acceptedByOn: "Accepté par {name} le {date}.",
@@ -559,6 +636,8 @@ const FR: Dictionary = {
   cannotAcceptOnline:
     "Ce document ne peut pas être accepté en ligne pour le moment. Pour toute question, contactez {name}.",
   acceptAndSign: "Accepter et signer",
+  documentExpired:
+    "Ce document a expiré le {date} et ne peut plus être accepté. Contactez {name} pour en obtenir une version à jour.",
   signIntro:
     "Saisissez votre nom complet pour signer. Votre nom, la date et l'heure ainsi que votre adresse IP sont enregistrés avec votre acceptation.",
   yourFullName: "Votre nom complet",
@@ -597,7 +676,14 @@ const FR: Dictionary = {
   portalFullOption: "Solde total {amount}",
   savedCard: "Carte enregistrée",
   cardEnding: "{brand} se terminant par {last4}",
+  payWithSaved: "Payer avec {method}",
+  payingWithSaved: "Paiement avec {method}…",
+  savedPaySucceeded: "Merci ! {amount} a été payé avec {method}.",
+  savedPayProcessing:
+    "Votre paiement de {amount} depuis {method} est en cours de traitement. Il peut prendre quelques jours ouvrables.",
+  savedPayDeclined: "{method} a été refusé. Essayez de payer avec une autre carte.",
   bankAccount: "Compte bancaire",
+  bankAccountEnding: "Compte bancaire se terminant par {last4}",
   cardExpires: "Expire le {date}",
   savedCardAutoBill: "Vos factures récurrentes sont débitées automatiquement sur cette carte.",
   savedCardNoAutoBill:
@@ -625,6 +711,11 @@ const FR: Dictionary = {
     "{business} souhaite que vous ajoutiez une carte ou un compte bancaire pour le paiement automatique de vos factures. Vous le saisissez sur la page de paiement sécurisée de Stripe, et rien n'est débité maintenant.",
   cardRequestLink:
     "Ajoutez vos informations de paiement avec ce lien. Il vous connecte à votre espace client, ne fonctionne qu'une fois et expire dans 7 jours :",
+  cardUpdateSubject: "{business} vous demande de mettre à jour vos informations de paiement",
+  cardUpdateIntro:
+    "{business} souhaite que vous mettiez à jour la carte ou le compte bancaire enregistré pour le paiement automatique de vos factures. Vous saisissez le nouveau sur la page de paiement sécurisée de Stripe, il remplace celui enregistré, et rien n'est débité maintenant.",
+  cardUpdateLink:
+    "Mettez à jour vos informations de paiement avec ce lien. Il vous connecte à votre espace client, ne fonctionne qu'une fois et expire dans 7 jours :",
   portalEmailFooter:
     "Retrouvez toutes vos factures, devis et paiements de {business} dans votre espace client :",
   emailPayNowLink: "Payer maintenant : consultez et réglez la facture {number} en ligne sur",
@@ -665,6 +756,7 @@ const FR: Dictionary = {
   paymentsTab: "Paiements",
   creditsTab: "Avoirs",
   outstanding: "Impayé",
+  actions: "Actions",
   badgePaid: "Payée",
   badgeOverdue: "En retard",
   badgePartial: "Partielle",
@@ -674,6 +766,7 @@ const FR: Dictionary = {
   noInvoicesYet: "Aucune facture pour le moment.",
   noEstimatesYet: "Aucun devis pour le moment.",
   noPaymentsYet: "Aucun paiement pour le moment.",
+  paymentRefunded: "Remboursé : {amount}",
   noCredits: "Aucun avoir.",
   method: "Mode",
   credit: "Avoir",
@@ -692,10 +785,27 @@ const FR: Dictionary = {
   commentError: "Votre commentaire n'a pas pu être envoyé. Veuillez réessayer.",
   commentTooLong: "Les commentaires peuvent contenir jusqu'à {max} caractères.",
   commentYou: "Vous",
+  commentReply: "Répondre",
+  commentReplyPlaceholder: "Écrivez une réponse…",
+  commentReplyCancel: "Annuler",
   commentEmailSubject: "{business} a répondu au sujet de {document} {number}",
   commentEmailIntro: "{business} a répondu à votre commentaire sur {document} {number} :",
   commentEmailView: "Voir la conversation et répondre :",
   projectsTab: "Projets",
+  agreementsTab: "Contrats",
+  agreementTitle: "Contrat",
+  noAgreementsYet: "Aucun contrat pour le moment.",
+  agreementToSign: "Prêt à signer",
+  agreementWaiting: "En attente de signatures",
+  agreementAwaitingCountersign: "En attente de contre-signature",
+  agreementCompleted: "Terminé",
+  agreementCancelled: "Annulé",
+  agreementExpired: "Expiré",
+  agreementReviewAndSign: "Consulter et signer",
+  agreementSignedPdf: "PDF signé",
+  backToAccount: "Retour à votre compte",
+  agreementViewOnly:
+    "Vous pouvez lire ce contrat ici. Seules les personnes à qui il a été envoyé peuvent le signer.",
   project: "Projet",
   noProjectsYet: "Aucun projet pour le moment.",
   projectDiscussion: "Discussion",
@@ -705,14 +815,22 @@ const FR: Dictionary = {
   noProjectFiles: "Aucun fichier pour le moment.",
   projectAddFile: "Ajouter un fichier",
   projectUploading: "Envoi…",
-  projectFileHint: "PDF ou image, 10 Mo maximum",
-  projectFileTooLarge: "{name} est trop volumineux (10 Mo maximum).",
-  projectFileError: "{name} n'a pas pu être envoyé. Utilisez un PDF ou une image de 10 Mo maximum.",
+  projectFileHint: "PDF, image, document, tableur ou ZIP, 50 Mo maximum",
+  projectAttachFiles: "Joindre des fichiers",
+  postFilesLine: "Fichiers : {names}",
+  projectFileTooLarge: "{name} est trop volumineux (50 Mo maximum).",
+  projectFileError:
+    "{name} n'a pas pu être envoyé. Utilisez un PDF, une image, un document, un tableur ou un ZIP de 50 Mo maximum.",
   projectRemoveFile: "Supprimer",
   projectRemoveFileConfirm: "Supprimer {name} ?",
   projectFileFromYou: "Partagé par vous",
   projectFileRemoveError: "Le fichier n'a pas pu être supprimé. Veuillez réessayer.",
   projectCommentEmailSubject: "{business} a publié dans le projet {project}",
+  projectInviteSubject: "{business} vous a invité au projet {project}",
+  projectInviteIntro:
+    "{business} vous a invité au projet {project} dans votre espace client. Vous pourrez y suivre le projet, lire et publier dans sa discussion et partager des fichiers.",
+  projectInviteLink:
+    "Ouvrez le projet avec ce lien. Il ne fonctionne qu'une fois et expire dans 7 jours :",
   projectCommentEmailIntro: "{business} a publié dans le projet {project} :",
   projectCommentEmailView: "Connectez-vous à votre compte client pour voir le projet et répondre :",
   paymentInProgress:
@@ -726,9 +844,9 @@ const FR: Dictionary = {
   tooManyAttempts: "Trop de tentatives. Patientez une minute et réessayez.",
   portalSignInSubject: "Connectez-vous à votre espace client {business}",
   portalSignInIntro:
-    "Utilisez ce lien pour vous connecter à votre espace client {business}, où vous retrouvez toutes vos factures, devis et paiements :",
+    "Utilisez ce lien pour vous connecter à votre espace client {business}, où vous retrouvez toutes vos factures, devis, paiements et contrats :",
   portalSignInIntroMany:
-    "Utilisez l'un de ces liens pour vous connecter à votre espace client {business}, où vous retrouvez toutes vos factures, devis et paiements :",
+    "Utilisez l'un de ces liens pour vous connecter à votre espace client {business}, où vous retrouvez toutes vos factures, devis, paiements et contrats :",
   portalSignInExpiry:
     "Le lien ne fonctionne qu'une fois et expire dans 15 minutes. Si vous ne l'avez pas demandé, ignorez cet e-mail.",
   signInToSeeAll: "Connectez-vous pour voir tous vos documents",
@@ -756,6 +874,14 @@ const FR: Dictionary = {
   teamRemove: "Retirer",
   teamRemoveConfirm: "Retirer {email} ? Cette personne ne pourra plus se connecter à ce compte.",
   teamRemoveError: "Impossible de retirer cette personne. Veuillez réessayer.",
+  teamAccessLabel: "Accès",
+  teamAccessFull: "Accès complet",
+  teamAccessDocuments: "Factures et devis uniquement",
+  teamMessageLabel: "Message personnel (facultatif)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} vous a invité sur le compte client {client} chez {business}, où vous pouvez consulter les factures et les devis.",
+  portalTeamInviteMessage: "Un message de {inviter} :",
+  portalLimitedAccessNote: "Vous pouvez consulter les factures et les devis de ce compte.",
   portalTeamInviteSubject: "Invitation à l'espace {client} chez {business}",
   portalTeamInviteIntro:
     "{inviter} vous a invité à l'espace client {client} chez {business}, où vous pouvez consulter les factures et devis et payer les factures en ligne.",
@@ -799,6 +925,8 @@ const FR: Dictionary = {
     "Veuillez payer la facture en ligne, avec une autre carte ou un autre compte bancaire si nécessaire.",
   paymentFailedView: "Consulter et payer la facture : {link}",
   receiptSubject: "{business} a bien reçu votre paiement pour la facture {number}",
+  receiptSubjectMany: "{business} a bien reçu votre paiement pour les factures {number}",
+  receiptLineMany: "Merci pour votre paiement de {amount} pour les factures {number} le {date}.",
   receiptAutoSubject: "{business} a débité votre carte de crédit pour la facture {number}",
   receiptBankSubject: "{business} a prélevé votre compte bancaire pour la facture {number}",
   receiptBankLine:
@@ -809,10 +937,19 @@ const FR: Dictionary = {
   receiptBalance: "Montant restant dû : {amount}",
   receiptPaidInFull: "La facture est maintenant entièrement payée.",
   receiptView: "Voir la facture : {link}",
+  receiptPaidInFullMany: "Ces factures sont maintenant entièrement payées.",
+  receiptViewMany: "Voir vos factures : {link}",
+  receiptIncludesTip: "Ce montant comprend un pourboire de {amount}.",
+  receiptIncludesRounding: "Ce montant comprend {amount} d'arrondi de carte.",
+  thankYouSubject: "Merci pour votre paiement, de la part de {business}",
+  thankYouLine:
+    "Merci pour votre paiement de {amount} pour la facture {number} le {date}. Nous apprécions votre confiance.",
   receiptAsCredit:
     "La facture a été retirée avant l'arrivée de votre paiement : celui-ci a donc été ajouté à votre compte sous forme de crédit de {amount}. Il sera appliqué à vos prochaines factures.",
   paymentFailedConfirmReason:
     "Votre banque doit confirmer ce paiement avec vous, il n'a donc pas pu être prélevé automatiquement.",
+  paymentFailedMandateReason:
+    "Votre compte bancaire doit être autorisé à nouveau avant de pouvoir être prélevé. Veuillez l'ajouter à nouveau depuis votre espace client.",
   creditSubject: "{business} vous a accordé un crédit de {amount}",
   creditLine: "{business} vous a accordé un crédit de {amount} le {date}.",
   creditNumberLine: "Numéro de crédit : {number}",
@@ -860,6 +997,7 @@ const ES: Dictionary = {
   noLineItems: "No hay conceptos.",
   subtotal: "Subtotal",
   discount: "Descuento",
+  discountPercent: "Descuento ({percent}%)",
   tax: "Impuesto",
   total: "Total",
   amountDue: "Importe adeudado",
@@ -899,12 +1037,14 @@ const ES: Dictionary = {
   appliedToInvoice: "Aplicado a la factura n.º {number}",
   paymentReceived: "Pago recibido",
   noActivity: "No hay movimientos en este periodo.",
+  imageNotShown: "Imagen no mostrada en este PDF",
   openingBalance: "Saldo inicial",
   overpaymentCreditNo: "Crédito por sobrepago n.º {number}",
   creditRefundNo: "Reembolso del crédito n.º {number}",
   print: "Imprimir",
   downloadPdf: "Descargar PDF",
   payAmount: "Pagar {amount}",
+  payNoAmount: "Pagar",
   payWith: "Pagar con",
   payByCard: "Tarjeta o cuenta bancaria",
   openingCheckout: "Abriendo el pago seguro…",
@@ -923,6 +1063,8 @@ const ES: Dictionary = {
   autoBillDebiting:
     "Se está cargando automáticamente en su cuenta bancaria guardada ({card}). Los pagos bancarios tardan unos días hábiles; esta página mostrará la factura como pagada cuando se complete el pago.",
   howToPay: "Cómo pagar",
+  cardCurrencyUnavailable:
+    "El pago en línea no está disponible para facturas en {currency}. Contacte a la empresa para pagar de otra forma.",
   seePaymentTerms: "Consulte las condiciones de pago al final de esta factura.",
   contactSender: "¿Preguntas? Póngase en contacto con {name}.",
   contactSenderAt: "¿Preguntas? Póngase en contacto con {name}:",
@@ -944,7 +1086,10 @@ const ES: Dictionary = {
   addTip: "Añadir una propina (opcional)",
   enterAmountBetween: "Introduzca un importe entre {min} y {max}.",
   enterValidTip: "Introduzca una propina de 0 o más.",
+  enterTipUpTo: "Introduzca una propina de hasta {max}.",
   payFullOrPart: "Puede pagar el total de {amount} o una parte.",
+  payWholePartNote:
+    "Puede pagar {amount} en línea. Los {fraction} restantes no se pueden pagar en línea: la empresa los liquidará con usted.",
   reviewAndAccept: "Revisar y aceptar",
   acceptedOn: "Aceptado el {date}.",
   acceptedByOn: "Aceptado por {name} el {date}.",
@@ -953,6 +1098,8 @@ const ES: Dictionary = {
   cannotAcceptOnline:
     "Este documento no se puede aceptar en línea en este momento. Si tiene preguntas, póngase en contacto con {name}.",
   acceptAndSign: "Aceptar y firmar",
+  documentExpired:
+    "Este documento venció el {date} y ya no se puede aceptar. Póngase en contacto con {name} para obtener uno actualizado.",
   signIntro:
     "Escriba su nombre completo para firmar. Su nombre, la fecha y la hora, y su dirección IP se registran con su aceptación.",
   yourFullName: "Su nombre completo",
@@ -990,7 +1137,14 @@ const ES: Dictionary = {
   portalFullOption: "Saldo total {amount}",
   savedCard: "Tarjeta guardada",
   cardEnding: "{brand} terminada en {last4}",
+  payWithSaved: "Pagar con {method}",
+  payingWithSaved: "Pagando con {method}…",
+  savedPaySucceeded: "¡Gracias! Se pagaron {amount} con {method}.",
+  savedPayProcessing:
+    "Su pago de {amount} desde {method} se está procesando. Puede tardar unos días hábiles.",
+  savedPayDeclined: "{method} fue rechazada. Intente pagar con otra tarjeta.",
   bankAccount: "Cuenta bancaria",
+  bankAccountEnding: "Cuenta bancaria terminada en {last4}",
   cardExpires: "Caduca el {date}",
   savedCardAutoBill: "Sus facturas recurrentes se cargan automáticamente a esta tarjeta.",
   savedCardNoAutoBill:
@@ -1017,6 +1171,11 @@ const ES: Dictionary = {
     "{business} quiere que añada una tarjeta o cuenta bancaria para el pago automático de sus facturas. Los introduce en la página de pago segura de Stripe y no se cobra nada ahora.",
   cardRequestLink:
     "Añada sus datos de pago con este enlace. Inicia sesión en su cuenta de cliente, funciona una sola vez y caduca en 7 días:",
+  cardUpdateSubject: "{business} le pide que actualice sus datos de pago",
+  cardUpdateIntro:
+    "{business} quiere que actualice la tarjeta o cuenta bancaria registrada para el pago automático de sus facturas. Introduce la nueva en la página de pago segura de Stripe, sustituye a la registrada y no se cobra nada ahora.",
+  cardUpdateLink:
+    "Actualice sus datos de pago con este enlace. Inicia sesión en su cuenta de cliente, funciona una sola vez y caduca en 7 días:",
   portalEmailFooter:
     "Vea todas sus facturas, presupuestos y pagos de {business} en su cuenta de cliente:",
   emailPayNowLink: "Pagar ahora: vea y pague la factura {number} en línea en",
@@ -1056,6 +1215,7 @@ const ES: Dictionary = {
   paymentsTab: "Pagos",
   creditsTab: "Abonos",
   outstanding: "Pendiente",
+  actions: "Acciones",
   badgePaid: "Pagada",
   badgeOverdue: "Vencida",
   badgePartial: "Parcial",
@@ -1065,6 +1225,7 @@ const ES: Dictionary = {
   noInvoicesYet: "Aún no hay facturas.",
   noEstimatesYet: "Aún no hay presupuestos.",
   noPaymentsYet: "Aún no hay pagos.",
+  paymentRefunded: "Reembolsado: {amount}",
   noCredits: "No hay abonos.",
   method: "Método",
   credit: "Abono",
@@ -1083,10 +1244,27 @@ const ES: Dictionary = {
   commentError: "No se pudo enviar su comentario. Inténtelo de nuevo.",
   commentTooLong: "Los comentarios pueden tener hasta {max} caracteres.",
   commentYou: "Usted",
+  commentReply: "Responder",
+  commentReplyPlaceholder: "Escriba una respuesta…",
+  commentReplyCancel: "Cancelar",
   commentEmailSubject: "{business} ha respondido sobre {document} {number}",
   commentEmailIntro: "{business} ha respondido a su comentario sobre {document} {number}:",
   commentEmailView: "Vea la conversación y responda:",
   projectsTab: "Proyectos",
+  agreementsTab: "Acuerdos",
+  agreementTitle: "Acuerdo",
+  noAgreementsYet: "Aún no hay acuerdos.",
+  agreementToSign: "Listo para firmar",
+  agreementWaiting: "Esperando firmas",
+  agreementAwaitingCountersign: "Esperando la contrafirma",
+  agreementCompleted: "Completado",
+  agreementCancelled: "Cancelado",
+  agreementExpired: "Vencido",
+  agreementReviewAndSign: "Revisar y firmar",
+  agreementSignedPdf: "PDF firmado",
+  backToAccount: "Volver a su cuenta",
+  agreementViewOnly:
+    "Puede leer este acuerdo aquí. Solo las personas a las que se envió pueden firmarlo.",
   project: "Proyecto",
   noProjectsYet: "Aún no hay proyectos.",
   projectDiscussion: "Conversación",
@@ -1096,14 +1274,21 @@ const ES: Dictionary = {
   noProjectFiles: "Aún no hay archivos.",
   projectAddFile: "Añadir un archivo",
   projectUploading: "Subiendo…",
-  projectFileHint: "PDF o imagen, hasta 10 MB",
-  projectFileTooLarge: "{name} es demasiado grande (máximo 10 MB).",
-  projectFileError: "No se pudo subir {name}. Use un PDF o una imagen de hasta 10 MB.",
+  projectFileHint: "PDF, imagen, documento, hoja de cálculo o ZIP, hasta 50 MB",
+  projectAttachFiles: "Adjuntar archivos",
+  postFilesLine: "Archivos: {names}",
+  projectFileTooLarge: "{name} es demasiado grande (máximo 50 MB).",
+  projectFileError:
+    "No se pudo subir {name}. Use un PDF, imagen, documento, hoja de cálculo o ZIP de hasta 50 MB.",
   projectRemoveFile: "Eliminar",
   projectRemoveFileConfirm: "¿Eliminar {name}?",
   projectFileFromYou: "Compartido por usted",
   projectFileRemoveError: "No se pudo eliminar el archivo. Inténtelo de nuevo.",
   projectCommentEmailSubject: "{business} publicó en el proyecto {project}",
+  projectInviteSubject: "{business} le ha invitado al proyecto {project}",
+  projectInviteIntro:
+    "{business} le ha invitado al proyecto {project} en su cuenta de cliente. Allí puede seguir el proyecto, leer y publicar en su conversación y compartir archivos.",
+  projectInviteLink: "Abra el proyecto con este enlace. Funciona una sola vez y caduca en 7 días:",
   projectCommentEmailIntro: "{business} publicó en el proyecto {project}:",
   projectCommentEmailView:
     "Inicie sesión en su cuenta de cliente para ver el proyecto y responder:",
@@ -1117,9 +1302,9 @@ const ES: Dictionary = {
   tooManyAttempts: "Demasiados intentos. Espere un minuto e inténtelo de nuevo.",
   portalSignInSubject: "Inicie sesión en su cuenta de cliente de {business}",
   portalSignInIntro:
-    "Use este enlace para iniciar sesión en su cuenta de cliente de {business}, donde puede ver todas sus facturas, presupuestos y pagos:",
+    "Use este enlace para iniciar sesión en su cuenta de cliente de {business}, donde puede ver todas sus facturas, presupuestos, pagos y acuerdos:",
   portalSignInIntroMany:
-    "Use uno de estos enlaces para iniciar sesión en su cuenta de cliente de {business}, donde puede ver todas sus facturas, presupuestos y pagos:",
+    "Use uno de estos enlaces para iniciar sesión en su cuenta de cliente de {business}, donde puede ver todas sus facturas, presupuestos, pagos y acuerdos:",
   portalSignInExpiry:
     "El enlace funciona una vez y caduca en 15 minutos. Si no lo ha solicitado, puede ignorar este correo.",
   signInToSeeAll: "Inicie sesión para ver todos sus documentos",
@@ -1147,6 +1332,14 @@ const ES: Dictionary = {
   teamRemove: "Quitar",
   teamRemoveConfirm: "¿Quitar a {email}? Ya no podrá iniciar sesión en esta cuenta.",
   teamRemoveError: "No se pudo quitar a esta persona. Inténtelo de nuevo.",
+  teamAccessLabel: "Acceso",
+  teamAccessFull: "Acceso completo",
+  teamAccessDocuments: "Solo facturas y presupuestos",
+  teamMessageLabel: "Mensaje personal (opcional)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} te invitó a la cuenta de cliente {client} con {business}, donde puedes ver facturas y presupuestos.",
+  portalTeamInviteMessage: "Un mensaje de {inviter}:",
+  portalLimitedAccessNote: "Puedes ver las facturas y los presupuestos de esta cuenta.",
   portalTeamInviteSubject: "Invitación a la cuenta de {client} con {business}",
   portalTeamInviteIntro:
     "{inviter} le ha invitado a la cuenta de cliente de {client} con {business}, donde puede ver facturas y presupuestos y pagar facturas en línea.",
@@ -1189,6 +1382,8 @@ const ES: Dictionary = {
     "Pague la factura en línea, con otra tarjeta o cuenta bancaria si es necesario.",
   paymentFailedView: "Ver y pagar la factura: {link}",
   receiptSubject: "{business} ha recibido su pago de la factura {number}",
+  receiptSubjectMany: "{business} ha recibido su pago de las facturas {number}",
+  receiptLineMany: "Gracias por su pago de {amount} de las facturas {number} el {date}.",
   receiptAutoSubject: "{business} ha cargado su tarjeta de crédito por la factura {number}",
   receiptBankSubject: "{business} cargó su cuenta bancaria por la factura {number}",
   receiptBankLine:
@@ -1199,10 +1394,19 @@ const ES: Dictionary = {
   receiptBalance: "Importe pendiente: {amount}",
   receiptPaidInFull: "La factura ya está pagada en su totalidad.",
   receiptView: "Ver la factura: {link}",
+  receiptPaidInFullMany: "Estas facturas ya están pagadas en su totalidad.",
+  receiptViewMany: "Ver sus facturas: {link}",
+  receiptIncludesTip: "Este importe incluye una propina de {amount}.",
+  receiptIncludesRounding: "Este importe incluye {amount} de redondeo de la tarjeta.",
+  thankYouSubject: "Gracias por su pago, de parte de {business}",
+  thankYouLine:
+    "Gracias por su pago de {amount} de la factura {number} el {date}. Agradecemos su confianza.",
   receiptAsCredit:
     "La factura se retiró antes de que llegara su pago, así que el pago se añadió a su cuenta como un crédito de {amount}. Se aplicará a sus próximas facturas.",
   paymentFailedConfirmReason:
     "Su banco necesita que confirme este pago, por lo que no se pudo cobrar automáticamente.",
+  paymentFailedMandateReason:
+    "Su cuenta bancaria debe autorizarse de nuevo antes de poder cargarla. Vuelva a añadirla desde su cuenta de cliente.",
   creditSubject: "{business} le ha concedido un crédito de {amount}",
   creditLine: "{business} le ha concedido un crédito de {amount} el {date}.",
   creditNumberLine: "Número de crédito: {number}",
@@ -1249,6 +1453,7 @@ const DE: Dictionary = {
   noLineItems: "Keine Positionen.",
   subtotal: "Zwischensumme",
   discount: "Rabatt",
+  discountPercent: "Rabatt ({percent}%)",
   tax: "Steuer",
   total: "Gesamtbetrag",
   amountDue: "Fälliger Betrag",
@@ -1288,12 +1493,14 @@ const DE: Dictionary = {
   appliedToInvoice: "Verrechnet mit Rechnung Nr. {number}",
   paymentReceived: "Zahlung erhalten",
   noActivity: "Keine Buchungen in diesem Zeitraum.",
+  imageNotShown: "Bild in diesem PDF nicht dargestellt",
   openingBalance: "Anfangssaldo",
   overpaymentCreditNo: "Guthaben aus Überzahlung Nr. {number}",
   creditRefundNo: "Erstattung des Guthabens Nr. {number}",
   print: "Drucken",
   downloadPdf: "PDF herunterladen",
   payAmount: "{amount} bezahlen",
+  payNoAmount: "Bezahlen",
   payWith: "Bezahlen mit",
   payByCard: "Karte oder Bankkonto",
   openingCheckout: "Sichere Zahlung wird geöffnet…",
@@ -1313,6 +1520,8 @@ const DE: Dictionary = {
   autoBillDebiting:
     "Ihr gespeichertes Bankkonto ({card}) wird automatisch belastet. Bankzahlungen brauchen einige Werktage; diese Seite zeigt die Rechnung als bezahlt, sobald die Zahlung eingegangen ist.",
   howToPay: "So bezahlen Sie",
+  cardCurrencyUnavailable:
+    "Online-Zahlung ist für Rechnungen in {currency} nicht verfügbar. Wenden Sie sich an das Unternehmen, um anders zu bezahlen.",
   seePaymentTerms: "Die Zahlungsbedingungen finden Sie am Ende dieser Rechnung.",
   contactSender: "Fragen? Wenden Sie sich an {name}.",
   contactSenderAt: "Fragen? Wenden Sie sich an {name}:",
@@ -1336,7 +1545,10 @@ const DE: Dictionary = {
   addTip: "Trinkgeld hinzufügen (optional)",
   enterAmountBetween: "Geben Sie einen Betrag zwischen {min} und {max} ein.",
   enterValidTip: "Geben Sie ein Trinkgeld von 0 oder mehr ein.",
+  enterTipUpTo: "Geben Sie ein Trinkgeld von höchstens {max} ein.",
   payFullOrPart: "Sie können den vollen Betrag von {amount} oder einen Teil davon zahlen.",
+  payWholePartNote:
+    "Sie können {amount} online bezahlen. Die restlichen {fraction} können nicht online bezahlt werden: Das Unternehmen klärt sie mit Ihnen.",
   reviewAndAccept: "Prüfen und annehmen",
   acceptedOn: "Angenommen am {date}.",
   acceptedByOn: "Angenommen von {name} am {date}.",
@@ -1346,6 +1558,8 @@ const DE: Dictionary = {
   cannotAcceptOnline:
     "Dieses Dokument kann derzeit nicht online angenommen werden. Bei Fragen wenden Sie sich bitte an {name}.",
   acceptAndSign: "Annehmen und unterschreiben",
+  documentExpired:
+    "Dieses Dokument ist am {date} abgelaufen und kann nicht mehr angenommen werden. Bitte wenden Sie sich für ein aktuelles Dokument an {name}.",
   signIntro:
     "Geben Sie zum Unterschreiben Ihren vollständigen Namen ein. Ihr Name, Datum und Uhrzeit sowie Ihre IP-Adresse werden mit Ihrer Annahme gespeichert.",
   yourFullName: "Ihr vollständiger Name",
@@ -1385,7 +1599,14 @@ const DE: Dictionary = {
   portalFullOption: "Gesamter Restbetrag {amount}",
   savedCard: "Gespeicherte Karte",
   cardEnding: "{brand} mit Endziffern {last4}",
+  payWithSaved: "Mit {method} bezahlen",
+  payingWithSaved: "Zahlung mit {method}…",
+  savedPaySucceeded: "Vielen Dank! {amount} wurde mit {method} bezahlt.",
+  savedPayProcessing:
+    "Ihre Zahlung von {amount} über {method} wird bearbeitet. Das kann einige Werktage dauern.",
+  savedPayDeclined: "{method} wurde abgelehnt. Bitte zahlen Sie mit einer anderen Karte.",
   bankAccount: "Bankkonto",
+  bankAccountEnding: "Bankkonto mit Endziffern {last4}",
   cardExpires: "Gültig bis {date}",
   savedCardAutoBill:
     "Ihre wiederkehrenden Rechnungen werden automatisch über diese Karte abgerechnet.",
@@ -1414,6 +1635,11 @@ const DE: Dictionary = {
     "{business} möchte, dass Sie eine Karte oder ein Bankkonto für die automatische Zahlung Ihrer Rechnungen hinzufügen. Sie geben die Daten auf der sicheren Zahlungsseite von Stripe ein, und jetzt wird nichts belastet.",
   cardRequestLink:
     "Fügen Sie Ihre Zahlungsdaten über diesen Link hinzu. Er meldet Sie in Ihrem Kundenkonto an, funktioniert einmal und läuft in 7 Tagen ab:",
+  cardUpdateSubject: "{business} bittet Sie, Ihre Zahlungsdaten zu aktualisieren",
+  cardUpdateIntro:
+    "{business} möchte, dass Sie die hinterlegte Karte oder das hinterlegte Bankkonto für die automatische Zahlung Ihrer Rechnungen aktualisieren. Sie geben die neuen Daten auf der sicheren Zahlungsseite von Stripe ein, sie ersetzen die hinterlegten, und jetzt wird nichts belastet.",
+  cardUpdateLink:
+    "Aktualisieren Sie Ihre Zahlungsdaten über diesen Link. Er meldet Sie in Ihrem Kundenkonto an, funktioniert einmal und läuft in 7 Tagen ab:",
   portalEmailFooter:
     "Alle Ihre Rechnungen, Angebote und Zahlungen von {business} finden Sie in Ihrem Kundenkonto:",
   emailPayNowLink: "Jetzt bezahlen: Rechnung {number} online ansehen und bezahlen unter",
@@ -1455,6 +1681,7 @@ const DE: Dictionary = {
   paymentsTab: "Zahlungen",
   creditsTab: "Gutschriften",
   outstanding: "Offen",
+  actions: "Aktionen",
   badgePaid: "Bezahlt",
   badgeOverdue: "Überfällig",
   badgePartial: "Teilweise bezahlt",
@@ -1464,6 +1691,7 @@ const DE: Dictionary = {
   noInvoicesYet: "Noch keine Rechnungen.",
   noEstimatesYet: "Noch keine Angebote.",
   noPaymentsYet: "Noch keine Zahlungen.",
+  paymentRefunded: "Erstattet: {amount}",
   noCredits: "Keine Gutschriften.",
   method: "Methode",
   credit: "Gutschrift",
@@ -1482,10 +1710,27 @@ const DE: Dictionary = {
   commentError: "Ihr Kommentar konnte nicht gesendet werden. Bitte versuchen Sie es erneut.",
   commentTooLong: "Kommentare dürfen höchstens {max} Zeichen lang sein.",
   commentYou: "Sie",
+  commentReply: "Antworten",
+  commentReplyPlaceholder: "Antwort schreiben…",
+  commentReplyCancel: "Abbrechen",
   commentEmailSubject: "{business} hat zu {document} {number} geantwortet",
   commentEmailIntro: "{business} hat auf Ihren Kommentar zu {document} {number} geantwortet:",
   commentEmailView: "Unterhaltung ansehen und antworten:",
   projectsTab: "Projekte",
+  agreementsTab: "Vereinbarungen",
+  agreementTitle: "Vereinbarung",
+  noAgreementsYet: "Noch keine Vereinbarungen.",
+  agreementToSign: "Bereit zur Unterschrift",
+  agreementWaiting: "Warten auf Unterschriften",
+  agreementAwaitingCountersign: "Warten auf Gegenzeichnung",
+  agreementCompleted: "Abgeschlossen",
+  agreementCancelled: "Storniert",
+  agreementExpired: "Abgelaufen",
+  agreementReviewAndSign: "Prüfen und unterschreiben",
+  agreementSignedPdf: "Unterschriebenes PDF",
+  backToAccount: "Zurück zu Ihrem Konto",
+  agreementViewOnly:
+    "Sie können diese Vereinbarung hier lesen. Nur die Personen, an die sie gesendet wurde, können sie unterschreiben.",
   project: "Projekt",
   noProjectsYet: "Noch keine Projekte.",
   projectDiscussion: "Diskussion",
@@ -1495,15 +1740,22 @@ const DE: Dictionary = {
   noProjectFiles: "Noch keine Dateien.",
   projectAddFile: "Datei hinzufügen",
   projectUploading: "Wird hochgeladen…",
-  projectFileHint: "PDF oder Bild, bis 10 MB",
-  projectFileTooLarge: "{name} ist zu groß (max. 10 MB).",
+  projectFileHint: "PDF, Bild, Dokument, Tabelle oder ZIP, bis 50 MB",
+  projectAttachFiles: "Dateien anhängen",
+  postFilesLine: "Dateien: {names}",
+  projectFileTooLarge: "{name} ist zu groß (max. 50 MB).",
   projectFileError:
-    "{name} konnte nicht hochgeladen werden. Verwenden Sie ein PDF oder Bild bis 10 MB.",
+    "{name} konnte nicht hochgeladen werden. Verwenden Sie ein PDF, Bild, Dokument, eine Tabelle oder ein ZIP bis 50 MB.",
   projectRemoveFile: "Entfernen",
   projectRemoveFileConfirm: "{name} entfernen?",
   projectFileFromYou: "Von Ihnen geteilt",
   projectFileRemoveError: "Die Datei konnte nicht entfernt werden. Bitte versuchen Sie es erneut.",
   projectCommentEmailSubject: "{business} hat im Projekt {project} geschrieben",
+  projectInviteSubject: "{business} hat Sie zum Projekt {project} eingeladen",
+  projectInviteIntro:
+    "{business} hat Sie in Ihrem Kundenkonto zum Projekt {project} eingeladen. Dort können Sie das Projekt verfolgen, in der Diskussion lesen und schreiben und Dateien teilen.",
+  projectInviteLink:
+    "Öffnen Sie das Projekt mit diesem Link. Er funktioniert einmal und läuft in 7 Tagen ab:",
   projectCommentEmailIntro: "{business} hat im Projekt {project} geschrieben:",
   projectCommentEmailView:
     "Melden Sie sich in Ihrem Kundenkonto an, um das Projekt zu sehen und zu antworten:",
@@ -1518,9 +1770,9 @@ const DE: Dictionary = {
   tooManyAttempts: "Zu viele Versuche. Bitte warten Sie einen Moment und versuchen Sie es erneut.",
   portalSignInSubject: "Anmeldung in Ihrem Kundenkonto bei {business}",
   portalSignInIntro:
-    "Melden Sie sich mit diesem Link in Ihrem Kundenkonto bei {business} an. Dort sehen Sie alle Ihre Rechnungen, Angebote und Zahlungen:",
+    "Melden Sie sich mit diesem Link in Ihrem Kundenkonto bei {business} an. Dort sehen Sie alle Ihre Rechnungen, Angebote, Zahlungen und Vereinbarungen:",
   portalSignInIntroMany:
-    "Melden Sie sich mit einem dieser Links in Ihrem Kundenkonto bei {business} an. Dort sehen Sie alle Ihre Rechnungen, Angebote und Zahlungen:",
+    "Melden Sie sich mit einem dieser Links in Ihrem Kundenkonto bei {business} an. Dort sehen Sie alle Ihre Rechnungen, Angebote, Zahlungen und Vereinbarungen:",
   portalSignInExpiry:
     "Der Link funktioniert einmal und läuft in 15 Minuten ab. Wenn Sie ihn nicht angefordert haben, können Sie diese E-Mail ignorieren.",
   signInToSeeAll: "Anmelden, um alle Ihre Dokumente zu sehen",
@@ -1550,6 +1802,14 @@ const DE: Dictionary = {
   teamRemoveConfirm:
     "{email} entfernen? Diese Person kann sich dann nicht mehr bei diesem Konto anmelden.",
   teamRemoveError: "Diese Person konnte nicht entfernt werden. Bitte versuchen Sie es erneut.",
+  teamAccessLabel: "Zugriff",
+  teamAccessFull: "Vollzugriff",
+  teamAccessDocuments: "Nur Rechnungen und Angebote",
+  teamMessageLabel: "Persönliche Nachricht (optional)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} hat Sie zum Kundenkonto {client} bei {business} eingeladen, in dem Sie Rechnungen und Angebote einsehen können.",
+  portalTeamInviteMessage: "Eine Nachricht von {inviter}:",
+  portalLimitedAccessNote: "Sie können die Rechnungen und Angebote dieses Kontos einsehen.",
   portalTeamInviteSubject: "Einladung zum Konto von {client} bei {business}",
   portalTeamInviteIntro:
     "{inviter} hat Sie zum Kundenkonto von {client} bei {business} eingeladen. Dort sehen Sie Rechnungen und Angebote und können Rechnungen online bezahlen.",
@@ -1593,6 +1853,9 @@ const DE: Dictionary = {
     "Bitte bezahlen Sie die Rechnung online, bei Bedarf mit einer anderen Karte oder einem anderen Bankkonto.",
   paymentFailedView: "Rechnung ansehen und bezahlen: {link}",
   receiptSubject: "{business} hat Ihre Zahlung für Rechnung {number} erhalten",
+  receiptSubjectMany: "{business} hat Ihre Zahlung für die Rechnungen {number} erhalten",
+  receiptLineMany:
+    "Vielen Dank für Ihre Zahlung von {amount} für die Rechnungen {number} am {date}.",
   receiptAutoSubject: "{business} hat Ihre Kreditkarte für Rechnung {number} belastet",
   receiptBankSubject: "{business} hat Ihr Bankkonto für Rechnung {number} belastet",
   receiptBankLine:
@@ -1603,10 +1866,19 @@ const DE: Dictionary = {
   receiptBalance: "Offener Betrag: {amount}",
   receiptPaidInFull: "Die Rechnung ist jetzt vollständig bezahlt.",
   receiptView: "Rechnung ansehen: {link}",
+  receiptPaidInFullMany: "Diese Rechnungen sind jetzt vollständig bezahlt.",
+  receiptViewMany: "Ihre Rechnungen ansehen: {link}",
+  receiptIncludesTip: "Darin ist ein Trinkgeld von {amount} enthalten.",
+  receiptIncludesRounding: "Darin sind {amount} Kartenrundung enthalten.",
+  thankYouSubject: "Vielen Dank für Ihre Zahlung, von {business}",
+  thankYouLine:
+    "Vielen Dank für Ihre Zahlung von {amount} für Rechnung {number} am {date}. Wir schätzen die Zusammenarbeit mit Ihnen.",
   receiptAsCredit:
     "Die Rechnung wurde zurückgezogen, bevor Ihre Zahlung einging. Die Zahlung wurde Ihrem Konto daher als Guthaben von {amount} gutgeschrieben und wird mit Ihren nächsten Rechnungen verrechnet.",
   paymentFailedConfirmReason:
     "Ihre Bank möchte, dass Sie diese Zahlung bestätigen, daher konnte sie nicht automatisch abgebucht werden.",
+  paymentFailedMandateReason:
+    "Ihr Bankkonto muss erneut autorisiert werden, bevor es belastet werden kann. Bitte fügen Sie es in Ihrem Kundenkonto erneut hinzu.",
   creditSubject: "{business} hat Ihnen eine Gutschrift über {amount} ausgestellt",
   creditLine: "{business} hat Ihnen am {date} eine Gutschrift über {amount} ausgestellt.",
   creditNumberLine: "Gutschriftsnummer: {number}",
@@ -1653,6 +1925,7 @@ const IT: Dictionary = {
   noLineItems: "Nessuna voce.",
   subtotal: "Subtotale",
   discount: "Sconto",
+  discountPercent: "Sconto ({percent}%)",
   tax: "Imposta",
   total: "Totale",
   amountDue: "Importo dovuto",
@@ -1692,12 +1965,14 @@ const IT: Dictionary = {
   appliedToInvoice: "Applicato alla fattura n. {number}",
   paymentReceived: "Pagamento ricevuto",
   noActivity: "Nessun movimento in questo periodo.",
+  imageNotShown: "Immagine non mostrata in questo PDF",
   openingBalance: "Saldo iniziale",
   overpaymentCreditNo: "Credito da pagamento in eccesso n. {number}",
   creditRefundNo: "Rimborso del credito n. {number}",
   print: "Stampa",
   downloadPdf: "Scarica PDF",
   payAmount: "Paga {amount}",
+  payNoAmount: "Paga",
   payWith: "Paga con",
   payByCard: "Carta o conto bancario",
   openingCheckout: "Apertura del pagamento sicuro…",
@@ -1716,6 +1991,8 @@ const IT: Dictionary = {
   autoBillDebiting:
     "Il suo conto bancario salvato ({card}) viene addebitato automaticamente. I pagamenti bancari richiedono alcuni giorni lavorativi; questa pagina mostrerà la fattura come pagata una volta ricevuto il pagamento.",
   howToPay: "Come pagare",
+  cardCurrencyUnavailable:
+    "Il pagamento online non è disponibile per le fatture in {currency}. Contatta l'azienda per pagare in un altro modo.",
   seePaymentTerms: "Consulta le condizioni di pagamento in fondo a questa fattura.",
   contactSender: "Domande? Contatta {name}.",
   contactSenderAt: "Domande? Contatta {name}:",
@@ -1738,7 +2015,10 @@ const IT: Dictionary = {
   addTip: "Aggiungi una mancia (facoltativa)",
   enterAmountBetween: "Inserisci un importo tra {min} e {max}.",
   enterValidTip: "Inserisci una mancia di 0 o più.",
+  enterTipUpTo: "Inserisci una mancia fino a {max}.",
   payFullOrPart: "Puoi pagare l'intero importo di {amount} o una parte.",
+  payWholePartNote:
+    "Puoi pagare {amount} online. I {fraction} rimanenti non si possono pagare online: l'azienda li regolerà con te.",
   reviewAndAccept: "Esamina e accetta",
   acceptedOn: "Accettato il {date}.",
   acceptedByOn: "Accettato da {name} il {date}.",
@@ -1747,6 +2027,8 @@ const IT: Dictionary = {
   cannotAcceptOnline:
     "Al momento questo documento non può essere accettato online. Per domande, contatta {name}.",
   acceptAndSign: "Accetta e firma",
+  documentExpired:
+    "Questo documento è scaduto il {date} e non può più essere accettato. Contatta {name} per riceverne uno aggiornato.",
   signIntro:
     "Digita il tuo nome completo per firmare. Il tuo nome, la data e l'ora e il tuo indirizzo IP vengono registrati con la tua accettazione.",
   yourFullName: "Il tuo nome completo",
@@ -1785,7 +2067,14 @@ const IT: Dictionary = {
   portalFullOption: "Saldo totale {amount}",
   savedCard: "Carta salvata",
   cardEnding: "{brand} che termina con {last4}",
+  payWithSaved: "Paga con {method}",
+  payingWithSaved: "Pagamento con {method}…",
+  savedPaySucceeded: "Grazie! {amount} è stato pagato con {method}.",
+  savedPayProcessing:
+    "Il pagamento di {amount} da {method} è in elaborazione. Può richiedere alcuni giorni lavorativi.",
+  savedPayDeclined: "{method} è stata rifiutata. Prova a pagare con un'altra carta.",
   bankAccount: "Conto bancario",
+  bankAccountEnding: "Conto bancario che termina con {last4}",
   cardExpires: "Scade il {date}",
   savedCardAutoBill:
     "Le tue fatture ricorrenti vengono addebitate automaticamente su questa carta.",
@@ -1813,6 +2102,11 @@ const IT: Dictionary = {
     "{business} vorrebbe che aggiungessi una carta o un conto bancario per il pagamento automatico delle tue fatture. Li inserisci nella pagina di pagamento sicura di Stripe e ora non viene addebitato nulla.",
   cardRequestLink:
     "Aggiungi i tuoi dati di pagamento con questo link. Ti fa accedere al tuo account cliente, funziona una sola volta e scade tra 7 giorni:",
+  cardUpdateSubject: "{business} ti chiede di aggiornare i tuoi dati di pagamento",
+  cardUpdateIntro:
+    "{business} vorrebbe che aggiornassi la carta o il conto bancario registrato per il pagamento automatico delle tue fatture. Inserisci quelli nuovi nella pagina di pagamento sicura di Stripe, sostituiscono quelli registrati e ora non viene addebitato nulla.",
+  cardUpdateLink:
+    "Aggiorna i tuoi dati di pagamento con questo link. Ti fa accedere al tuo account cliente, funziona una sola volta e scade tra 7 giorni:",
   portalEmailFooter:
     "Vedi tutte le tue fatture, i preventivi e i pagamenti di {business} nel tuo account cliente:",
   emailPayNowLink: "Paga ora: visualizza e paga la fattura {number} online su",
@@ -1853,6 +2147,7 @@ const IT: Dictionary = {
   paymentsTab: "Pagamenti",
   creditsTab: "Note di credito",
   outstanding: "Da pagare",
+  actions: "Azioni",
   badgePaid: "Pagata",
   badgeOverdue: "Scaduta",
   badgePartial: "Parziale",
@@ -1862,6 +2157,7 @@ const IT: Dictionary = {
   noInvoicesYet: "Nessuna fattura per ora.",
   noEstimatesYet: "Nessun preventivo per ora.",
   noPaymentsYet: "Nessun pagamento per ora.",
+  paymentRefunded: "Rimborsato: {amount}",
   noCredits: "Nessuna nota di credito.",
   method: "Metodo",
   credit: "Nota di credito",
@@ -1880,10 +2176,27 @@ const IT: Dictionary = {
   commentError: "Impossibile inviare il commento. Riprova.",
   commentTooLong: "I commenti possono avere al massimo {max} caratteri.",
   commentYou: "Tu",
+  commentReply: "Rispondi",
+  commentReplyPlaceholder: "Scrivi una risposta…",
+  commentReplyCancel: "Annulla",
   commentEmailSubject: "{business} ha risposto su {document} {number}",
   commentEmailIntro: "{business} ha risposto al tuo commento su {document} {number}:",
   commentEmailView: "Vedi la conversazione e rispondi:",
   projectsTab: "Progetti",
+  agreementsTab: "Accordi",
+  agreementTitle: "Accordo",
+  noAgreementsYet: "Nessun accordo per ora.",
+  agreementToSign: "Pronto da firmare",
+  agreementWaiting: "In attesa delle firme",
+  agreementAwaitingCountersign: "In attesa della controfirma",
+  agreementCompleted: "Completato",
+  agreementCancelled: "Annullato",
+  agreementExpired: "Scaduto",
+  agreementReviewAndSign: "Leggi e firma",
+  agreementSignedPdf: "PDF firmato",
+  backToAccount: "Torna al tuo account",
+  agreementViewOnly:
+    "Puoi leggere questo accordo qui. Solo le persone a cui è stato inviato possono firmarlo.",
   project: "Progetto",
   noProjectsYet: "Nessun progetto per ora.",
   projectDiscussion: "Discussione",
@@ -1892,14 +2205,22 @@ const IT: Dictionary = {
   noProjectFiles: "Nessun file per ora.",
   projectAddFile: "Aggiungi un file",
   projectUploading: "Caricamento…",
-  projectFileHint: "PDF o immagine, fino a 10 MB",
-  projectFileTooLarge: "{name} è troppo grande (massimo 10 MB).",
-  projectFileError: "Impossibile caricare {name}. Usa un PDF o un'immagine fino a 10 MB.",
+  projectFileHint: "PDF, immagine, documento, foglio di calcolo o ZIP, fino a 50 MB",
+  projectAttachFiles: "Allega file",
+  postFilesLine: "File: {names}",
+  projectFileTooLarge: "{name} è troppo grande (massimo 50 MB).",
+  projectFileError:
+    "Impossibile caricare {name}. Usa un PDF, un'immagine, un documento, un foglio di calcolo o uno ZIP fino a 50 MB.",
   projectRemoveFile: "Rimuovi",
   projectRemoveFileConfirm: "Rimuovere {name}?",
   projectFileFromYou: "Condiviso da te",
   projectFileRemoveError: "Impossibile rimuovere il file. Riprova.",
   projectCommentEmailSubject: "{business} ha scritto nel progetto {project}",
+  projectInviteSubject: "{business} ti ha invitato al progetto {project}",
+  projectInviteIntro:
+    "{business} ti ha invitato al progetto {project} nel tuo account cliente. Lì puoi seguire il progetto, leggere e scrivere nella discussione e condividere file.",
+  projectInviteLink:
+    "Apri il progetto con questo link. Funziona una sola volta e scade tra 7 giorni:",
   projectCommentEmailIntro: "{business} ha scritto nel progetto {project}:",
   projectCommentEmailView: "Accedi al tuo account cliente per vedere il progetto e rispondere:",
   paymentInProgress:
@@ -1912,9 +2233,9 @@ const IT: Dictionary = {
   tooManyAttempts: "Troppi tentativi. Attendi un minuto e riprova.",
   portalSignInSubject: "Accedi al tuo account cliente di {business}",
   portalSignInIntro:
-    "Usa questo link per accedere al tuo account cliente di {business}, dove puoi vedere tutte le fatture, i preventivi e i pagamenti:",
+    "Usa questo link per accedere al tuo account cliente di {business}, dove puoi vedere tutte le fatture, i preventivi, i pagamenti e i contratti:",
   portalSignInIntroMany:
-    "Usa uno di questi link per accedere al tuo account cliente di {business}, dove puoi vedere tutte le fatture, i preventivi e i pagamenti:",
+    "Usa uno di questi link per accedere al tuo account cliente di {business}, dove puoi vedere tutte le fatture, i preventivi, i pagamenti e i contratti:",
   portalSignInExpiry:
     "Il link funziona una volta e scade tra 15 minuti. Se non l'hai richiesto, ignora questa email.",
   signInToSeeAll: "Accedi per vedere tutti i tuoi documenti",
@@ -1941,6 +2262,14 @@ const IT: Dictionary = {
   teamRemove: "Rimuovi",
   teamRemoveConfirm: "Rimuovere {email}? Non potrà più accedere a questo account.",
   teamRemoveError: "Impossibile rimuovere questa persona. Riprova.",
+  teamAccessLabel: "Accesso",
+  teamAccessFull: "Accesso completo",
+  teamAccessDocuments: "Solo fatture e preventivi",
+  teamMessageLabel: "Messaggio personale (facoltativo)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} ti ha invitato all'account cliente {client} presso {business}, dove puoi vedere fatture e preventivi.",
+  portalTeamInviteMessage: "Un messaggio da {inviter}:",
+  portalLimitedAccessNote: "Puoi vedere le fatture e i preventivi di questo account.",
   portalTeamInviteSubject: "Invito all'account di {client} presso {business}",
   portalTeamInviteIntro:
     "{inviter} ti ha invitato all'account cliente di {client} presso {business}, dove puoi vedere fatture e preventivi e pagare le fatture online.",
@@ -1984,6 +2313,8 @@ const IT: Dictionary = {
     "Paghi la fattura online, con un'altra carta o un altro conto bancario se necessario.",
   paymentFailedView: "Visualizza e paga la fattura: {link}",
   receiptSubject: "{business} ha ricevuto il tuo pagamento per la fattura {number}",
+  receiptSubjectMany: "{business} ha ricevuto il tuo pagamento per le fatture {number}",
+  receiptLineMany: "Grazie per il pagamento di {amount} per le fatture {number} il {date}.",
   receiptAutoSubject: "{business} ha addebitato la tua carta di credito per la fattura {number}",
   receiptBankSubject: "{business} ha addebitato il suo conto bancario per la fattura {number}",
   receiptBankLine:
@@ -1994,10 +2325,19 @@ const IT: Dictionary = {
   receiptBalance: "Importo da pagare: {amount}",
   receiptPaidInFull: "La fattura è ora interamente pagata.",
   receiptView: "Visualizza la fattura: {link}",
+  receiptPaidInFullMany: "Queste fatture sono ora interamente pagate.",
+  receiptViewMany: "Visualizza le tue fatture: {link}",
+  receiptIncludesTip: "L'importo include una mancia di {amount}.",
+  receiptIncludesRounding: "L'importo include {amount} di arrotondamento della carta.",
+  thankYouSubject: "Grazie per il pagamento, da {business}",
+  thankYouLine:
+    "Grazie per il pagamento di {amount} per la fattura {number} del {date}. Apprezziamo la sua fiducia.",
   receiptAsCredit:
     "La fattura è stata ritirata prima dell'arrivo del suo pagamento, quindi il pagamento è stato aggiunto al suo conto come credito di {amount}. Verrà applicato alle sue prossime fatture.",
   paymentFailedConfirmReason:
     "La sua banca chiede di confermare questo pagamento, quindi non è stato possibile addebitarlo automaticamente.",
+  paymentFailedMandateReason:
+    "Il suo conto bancario deve essere autorizzato di nuovo prima di poter essere addebitato. Lo aggiunga di nuovo dal suo account cliente.",
   creditSubject: "{business} ti ha concesso un credito di {amount}",
   creditLine: "{business} ti ha concesso un credito di {amount} il {date}.",
   creditNumberLine: "Numero del credito: {number}",
@@ -2045,6 +2385,7 @@ const NL: Dictionary = {
   noLineItems: "Geen regels.",
   subtotal: "Subtotaal",
   discount: "Korting",
+  discountPercent: "Korting ({percent}%)",
   tax: "Belasting",
   total: "Totaal",
   amountDue: "Te betalen",
@@ -2084,12 +2425,14 @@ const NL: Dictionary = {
   appliedToInvoice: "Verrekend met factuur nr. {number}",
   paymentReceived: "Betaling ontvangen",
   noActivity: "Geen activiteit in deze periode.",
+  imageNotShown: "Afbeelding niet weergegeven in deze pdf",
   openingBalance: "Beginsaldo",
   overpaymentCreditNo: "Tegoed uit te veel betaald nr. {number}",
   creditRefundNo: "Terugbetaling van tegoed nr. {number}",
   print: "Afdrukken",
   downloadPdf: "PDF downloaden",
   payAmount: "{amount} betalen",
+  payNoAmount: "Betalen",
   payWith: "Betalen met",
   payByCard: "Kaart of bankrekening",
   openingCheckout: "Beveiligde betaling wordt geopend…",
@@ -2108,6 +2451,8 @@ const NL: Dictionary = {
   autoBillDebiting:
     "Uw opgeslagen bankrekening ({card}) wordt automatisch afgeschreven. Bankbetalingen duren enkele werkdagen; deze pagina toont de factuur als betaald zodra de betaling is ontvangen.",
   howToPay: "Zo betaalt u",
+  cardCurrencyUnavailable:
+    "Online betalen is niet beschikbaar voor facturen in {currency}. Neem contact op met het bedrijf om op een andere manier te betalen.",
   seePaymentTerms: "Zie de betalingsvoorwaarden onderaan deze factuur.",
   contactSender: "Vragen? Neem contact op met {name}.",
   contactSenderAt: "Vragen? Neem contact op met {name}:",
@@ -2131,7 +2476,10 @@ const NL: Dictionary = {
   addTip: "Fooi toevoegen (optioneel)",
   enterAmountBetween: "Voer een bedrag in tussen {min} en {max}.",
   enterValidTip: "Voer een fooi van 0 of meer in.",
+  enterTipUpTo: "Voer een fooi van maximaal {max} in.",
   payFullOrPart: "U kunt het volledige bedrag van {amount} betalen of een deel ervan.",
+  payWholePartNote:
+    "U kunt {amount} online betalen. De resterende {fraction} kan niet online worden betaald: het bedrijf regelt dit met u.",
   reviewAndAccept: "Bekijken en accepteren",
   acceptedOn: "Geaccepteerd op {date}.",
   acceptedByOn: "Geaccepteerd door {name} op {date}.",
@@ -2140,6 +2488,8 @@ const NL: Dictionary = {
   cannotAcceptOnline:
     "Dit document kan op dit moment niet online worden geaccepteerd. Neem bij vragen contact op met {name}.",
   acceptAndSign: "Accepteren en ondertekenen",
+  documentExpired:
+    "Dit document is verlopen op {date} en kan niet meer worden geaccepteerd. Neem contact op met {name} voor een bijgewerkte versie.",
   signIntro:
     "Typ uw volledige naam om te ondertekenen. Uw naam, de datum en tijd en uw IP-adres worden bij uw acceptatie vastgelegd.",
   yourFullName: "Uw volledige naam",
@@ -2179,7 +2529,14 @@ const NL: Dictionary = {
   portalFullOption: "Volledig saldo {amount}",
   savedCard: "Opgeslagen kaart",
   cardEnding: "{brand} eindigend op {last4}",
+  payWithSaved: "Betalen met {method}",
+  payingWithSaved: "Betalen met {method}…",
+  savedPaySucceeded: "Bedankt! {amount} is betaald met {method}.",
+  savedPayProcessing:
+    "Uw betaling van {amount} via {method} wordt verwerkt. Dit kan enkele werkdagen duren.",
+  savedPayDeclined: "{method} is geweigerd. Probeer te betalen met een andere kaart.",
   bankAccount: "Bankrekening",
+  bankAccountEnding: "Bankrekening eindigend op {last4}",
   cardExpires: "Verloopt {date}",
   savedCardAutoBill: "Uw terugkerende facturen worden automatisch van deze kaart afgeschreven.",
   savedCardNoAutoBill:
@@ -2207,6 +2564,11 @@ const NL: Dictionary = {
     "{business} vraagt u een kaart of bankrekening toe te voegen voor automatische betaling van uw facturen. U voert die in op de beveiligde betaalpagina van Stripe, en er wordt nu niets afgeschreven.",
   cardRequestLink:
     "Voeg uw betaalgegevens toe met deze link. Hij logt u in op uw klantaccount, werkt één keer en verloopt over 7 dagen:",
+  cardUpdateSubject: "{business} vraagt u uw betaalgegevens bij te werken",
+  cardUpdateIntro:
+    "{business} vraagt u de opgeslagen kaart of bankrekening voor automatische betaling van uw facturen bij te werken. U voert de nieuwe in op de beveiligde betaalpagina van Stripe, die vervangt de opgeslagen, en er wordt nu niets afgeschreven.",
+  cardUpdateLink:
+    "Werk uw betaalgegevens bij met deze link. Hij logt u in op uw klantaccount, werkt één keer en verloopt over 7 dagen:",
   portalEmailFooter:
     "Bekijk al uw facturen, offertes en betalingen van {business} in uw klantaccount:",
   emailPayNowLink: "Nu betalen: bekijk en betaal factuur {number} online op",
@@ -2245,6 +2607,7 @@ const NL: Dictionary = {
   paymentsTab: "Betalingen",
   creditsTab: "Creditnota's",
   outstanding: "Openstaand",
+  actions: "Acties",
   badgePaid: "Betaald",
   badgeOverdue: "Achterstallig",
   badgePartial: "Gedeeltelijk",
@@ -2254,6 +2617,7 @@ const NL: Dictionary = {
   noInvoicesYet: "Nog geen facturen.",
   noEstimatesYet: "Nog geen offertes.",
   noPaymentsYet: "Nog geen betalingen.",
+  paymentRefunded: "Terugbetaald: {amount}",
   noCredits: "Geen creditnota's.",
   method: "Methode",
   credit: "Creditnota",
@@ -2272,10 +2636,27 @@ const NL: Dictionary = {
   commentError: "Uw opmerking kon niet worden verstuurd. Probeer het opnieuw.",
   commentTooLong: "Opmerkingen mogen maximaal {max} tekens lang zijn.",
   commentYou: "U",
+  commentReply: "Beantwoorden",
+  commentReplyPlaceholder: "Schrijf een antwoord…",
+  commentReplyCancel: "Annuleren",
   commentEmailSubject: "{business} heeft gereageerd op {document} {number}",
   commentEmailIntro: "{business} heeft gereageerd op uw opmerking bij {document} {number}:",
   commentEmailView: "Bekijk het gesprek en reageer:",
   projectsTab: "Projecten",
+  agreementsTab: "Overeenkomsten",
+  agreementTitle: "Overeenkomst",
+  noAgreementsYet: "Nog geen overeenkomsten.",
+  agreementToSign: "Klaar om te ondertekenen",
+  agreementWaiting: "Wacht op handtekeningen",
+  agreementAwaitingCountersign: "Wacht op medeondertekening",
+  agreementCompleted: "Voltooid",
+  agreementCancelled: "Geannuleerd",
+  agreementExpired: "Verlopen",
+  agreementReviewAndSign: "Bekijken en ondertekenen",
+  agreementSignedPdf: "Ondertekende pdf",
+  backToAccount: "Terug naar uw account",
+  agreementViewOnly:
+    "U kunt deze overeenkomst hier lezen. Alleen de mensen naar wie hij is verzonden kunnen hem ondertekenen.",
   project: "Project",
   noProjectsYet: "Nog geen projecten.",
   projectDiscussion: "Discussie",
@@ -2284,14 +2665,21 @@ const NL: Dictionary = {
   noProjectFiles: "Nog geen bestanden.",
   projectAddFile: "Bestand toevoegen",
   projectUploading: "Uploaden…",
-  projectFileHint: "PDF of afbeelding, tot 10 MB",
-  projectFileTooLarge: "{name} is te groot (max. 10 MB).",
-  projectFileError: "{name} kon niet worden geüpload. Gebruik een PDF of afbeelding tot 10 MB.",
+  projectFileHint: "PDF, afbeelding, document, spreadsheet of ZIP, tot 50 MB",
+  projectAttachFiles: "Bestanden bijvoegen",
+  postFilesLine: "Bestanden: {names}",
+  projectFileTooLarge: "{name} is te groot (max. 50 MB).",
+  projectFileError:
+    "{name} kon niet worden geüpload. Gebruik een PDF, afbeelding, document, spreadsheet of ZIP tot 50 MB.",
   projectRemoveFile: "Verwijderen",
   projectRemoveFileConfirm: "{name} verwijderen?",
   projectFileFromYou: "Door u gedeeld",
   projectFileRemoveError: "Het bestand kon niet worden verwijderd. Probeer het opnieuw.",
   projectCommentEmailSubject: "{business} heeft iets geplaatst in project {project}",
+  projectInviteSubject: "{business} heeft u uitgenodigd voor project {project}",
+  projectInviteIntro:
+    "{business} heeft u in uw klantaccount uitgenodigd voor project {project}. Daar kunt u het project volgen, de discussie lezen en erin schrijven, en bestanden delen.",
+  projectInviteLink: "Open het project met deze link. Hij werkt één keer en verloopt over 7 dagen:",
   projectCommentEmailIntro: "{business} heeft iets geplaatst in project {project}:",
   projectCommentEmailView: "Log in op uw klantaccount om het project te bekijken en te reageren:",
   paymentInProgress:
@@ -2304,9 +2692,9 @@ const NL: Dictionary = {
   tooManyAttempts: "Te veel pogingen. Wacht een minuut en probeer het opnieuw.",
   portalSignInSubject: "Log in op uw klantaccount bij {business}",
   portalSignInIntro:
-    "Gebruik deze link om in te loggen op uw klantaccount bij {business}, waar u al uw facturen, offertes en betalingen ziet:",
+    "Gebruik deze link om in te loggen op uw klantaccount bij {business}, waar u al uw facturen, offertes, betalingen en overeenkomsten ziet:",
   portalSignInIntroMany:
-    "Gebruik een van deze links om in te loggen op uw klantaccount bij {business}, waar u al uw facturen, offertes en betalingen ziet:",
+    "Gebruik een van deze links om in te loggen op uw klantaccount bij {business}, waar u al uw facturen, offertes, betalingen en overeenkomsten ziet:",
   portalSignInExpiry:
     "De link werkt één keer en verloopt over 15 minuten. Hebt u hem niet aangevraagd, dan kunt u deze e-mail negeren.",
   signInToSeeAll: "Log in om al uw documenten te zien",
@@ -2333,6 +2721,14 @@ const NL: Dictionary = {
   teamRemove: "Verwijderen",
   teamRemoveConfirm: "{email} verwijderen? Deze persoon kan dan niet meer inloggen op dit account.",
   teamRemoveError: "Deze persoon kon niet worden verwijderd. Probeer het opnieuw.",
+  teamAccessLabel: "Toegang",
+  teamAccessFull: "Volledige toegang",
+  teamAccessDocuments: "Alleen facturen en offertes",
+  teamMessageLabel: "Persoonlijk bericht (optioneel)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} heeft je uitgenodigd voor het klantaccount {client} bij {business}, waar je facturen en offertes kunt bekijken.",
+  portalTeamInviteMessage: "Een bericht van {inviter}:",
+  portalLimitedAccessNote: "Je kunt de facturen en offertes van dit account bekijken.",
   portalTeamInviteSubject: "Uitnodiging voor het account van {client} bij {business}",
   portalTeamInviteIntro:
     "{inviter} heeft u uitgenodigd voor het klantaccount van {client} bij {business}, waar u facturen en offertes kunt zien en facturen online kunt betalen.",
@@ -2375,6 +2771,8 @@ const NL: Dictionary = {
   paymentFailedDeclined: "Betaal de factuur online, zo nodig met een andere kaart of bankrekening.",
   paymentFailedView: "Factuur bekijken en betalen: {link}",
   receiptSubject: "{business} heeft uw betaling voor factuur {number} ontvangen",
+  receiptSubjectMany: "{business} heeft uw betaling voor de facturen {number} ontvangen",
+  receiptLineMany: "Bedankt voor uw betaling van {amount} voor de facturen {number} op {date}.",
   receiptAutoSubject: "{business} heeft uw creditcard belast voor factuur {number}",
   receiptBankSubject: "{business} heeft uw bankrekening afgeschreven voor factuur {number}",
   receiptBankLine:
@@ -2385,10 +2783,19 @@ const NL: Dictionary = {
   receiptBalance: "Openstaand bedrag: {amount}",
   receiptPaidInFull: "De factuur is nu volledig betaald.",
   receiptView: "Bekijk de factuur: {link}",
+  receiptPaidInFullMany: "Deze facturen zijn nu volledig betaald.",
+  receiptViewMany: "Bekijk uw facturen: {link}",
+  receiptIncludesTip: "Dit is inclusief een fooi van {amount}.",
+  receiptIncludesRounding: "Dit is inclusief {amount} kaartafronding.",
+  thankYouSubject: "Bedankt voor uw betaling, van {business}",
+  thankYouLine:
+    "Bedankt voor uw betaling van {amount} voor factuur {number} op {date}. We waarderen uw vertrouwen.",
   receiptAsCredit:
     "De factuur is ingetrokken voordat uw betaling binnenkwam. De betaling is daarom als tegoed van {amount} aan uw account toegevoegd en wordt verrekend met uw volgende facturen.",
   paymentFailedConfirmReason:
     "Uw bank wil dat u deze betaling bevestigt, dus kon deze niet automatisch worden afgeschreven.",
+  paymentFailedMandateReason:
+    "Uw bankrekening moet opnieuw worden gemachtigd voordat er van kan worden afgeschreven. Voeg deze opnieuw toe via uw klantaccount.",
   creditSubject: "{business} heeft u een tegoed van {amount} gegeven",
   creditLine: "{business} heeft u op {date} een tegoed van {amount} gegeven.",
   creditNumberLine: "Tegoednummer: {number}",
@@ -2435,6 +2842,7 @@ const PT: Dictionary = {
   noLineItems: "Nenhum item.",
   subtotal: "Subtotal",
   discount: "Desconto",
+  discountPercent: "Desconto ({percent}%)",
   tax: "Imposto",
   total: "Total",
   amountDue: "Valor devido",
@@ -2474,12 +2882,14 @@ const PT: Dictionary = {
   appliedToInvoice: "Aplicado à fatura n.º {number}",
   paymentReceived: "Pagamento recebido",
   noActivity: "Nenhuma movimentação neste período.",
+  imageNotShown: "Imagem não exibida neste PDF",
   openingBalance: "Saldo inicial",
   overpaymentCreditNo: "Crédito de pagamento em excesso n.º {number}",
   creditRefundNo: "Reembolso do crédito n.º {number}",
   print: "Imprimir",
   downloadPdf: "Baixar PDF",
   payAmount: "Pagar {amount}",
+  payNoAmount: "Pagar",
   payWith: "Pagar com",
   payByCard: "Cartão ou conta bancária",
   openingCheckout: "Abrindo o pagamento seguro…",
@@ -2498,6 +2908,8 @@ const PT: Dictionary = {
   autoBillDebiting:
     "A sua conta bancária guardada ({card}) está a ser debitada automaticamente. Os pagamentos bancários demoram alguns dias úteis; esta página mostrará a fatura como paga assim que o pagamento for recebido.",
   howToPay: "Como pagar",
+  cardCurrencyUnavailable:
+    "O pagamento online não está disponível para faturas em {currency}. Contacte a empresa para pagar de outra forma.",
   seePaymentTerms: "Veja as condições de pagamento no final desta fatura.",
   contactSender: "Dúvidas? Entre em contato com {name}.",
   contactSenderAt: "Dúvidas? Entre em contato com {name}:",
@@ -2519,7 +2931,10 @@ const PT: Dictionary = {
   addTip: "Adicionar gorjeta (opcional)",
   enterAmountBetween: "Introduza um valor entre {min} e {max}.",
   enterValidTip: "Introduza uma gorjeta de 0 ou mais.",
+  enterTipUpTo: "Introduza uma gorjeta até {max}.",
   payFullOrPart: "Pode pagar o total de {amount} ou parte dele.",
+  payWholePartNote:
+    "Pode pagar {amount} online. Os {fraction} restantes não podem ser pagos online: a empresa vai acertá-los consigo.",
   reviewAndAccept: "Revisar e aceitar",
   acceptedOn: "Aceito em {date}.",
   acceptedByOn: "Aceito por {name} em {date}.",
@@ -2528,6 +2943,8 @@ const PT: Dictionary = {
   cannotAcceptOnline:
     "Este documento não pode ser aceito online no momento. Em caso de dúvidas, entre em contato com {name}.",
   acceptAndSign: "Aceitar e assinar",
+  documentExpired:
+    "Este documento expirou em {date} e não pode mais ser aceito. Entre em contato com {name} para receber uma versão atualizada.",
   signIntro:
     "Digite seu nome completo para assinar. Seu nome, a data e a hora e seu endereço IP são registrados com sua aceitação.",
   yourFullName: "Seu nome completo",
@@ -2565,7 +2982,14 @@ const PT: Dictionary = {
   portalFullOption: "Saldo total {amount}",
   savedCard: "Cartão guardado",
   cardEnding: "{brand} terminado em {last4}",
+  payWithSaved: "Pagar com {method}",
+  payingWithSaved: "Pagando com {method}…",
+  savedPaySucceeded: "Obrigado! {amount} foi pago com {method}.",
+  savedPayProcessing:
+    "O seu pagamento de {amount} com {method} está em processamento. Pode levar alguns dias úteis.",
+  savedPayDeclined: "{method} foi recusado. Tente pagar com outro cartão.",
   bankAccount: "Conta bancária",
+  bankAccountEnding: "Conta bancária terminada em {last4}",
   cardExpires: "Expira em {date}",
   savedCardAutoBill: "As suas faturas recorrentes são cobradas automaticamente neste cartão.",
   savedCardNoAutoBill:
@@ -2593,6 +3017,11 @@ const PT: Dictionary = {
     "{business} gostaria que adicionasse um cartão ou conta bancária para o pagamento automático das suas faturas. Introduz os dados na página de pagamento segura da Stripe e nada é cobrado agora.",
   cardRequestLink:
     "Adicione os seus dados de pagamento com este link. Inicia sessão na sua conta de cliente, funciona uma vez e expira em 7 dias:",
+  cardUpdateSubject: "{business} pede que atualize os seus dados de pagamento",
+  cardUpdateIntro:
+    "{business} gostaria que atualizasse o cartão ou conta bancária registado para o pagamento automático das suas faturas. Introduz os novos dados na página de pagamento segura da Stripe, que substituem os registados, e nada é cobrado agora.",
+  cardUpdateLink:
+    "Atualize os seus dados de pagamento com este link. Inicia sessão na sua conta de cliente, funciona uma vez e expira em 7 dias:",
   portalEmailFooter:
     "Veja todas as suas faturas, orçamentos e pagamentos de {business} na sua conta de cliente:",
   emailPayNowLink: "Pagar agora: veja e pague a fatura {number} online em",
@@ -2632,6 +3061,7 @@ const PT: Dictionary = {
   paymentsTab: "Pagamentos",
   creditsTab: "Créditos",
   outstanding: "Em dívida",
+  actions: "Ações",
   badgePaid: "Paga",
   badgeOverdue: "Vencida",
   badgePartial: "Parcial",
@@ -2641,6 +3071,7 @@ const PT: Dictionary = {
   noInvoicesYet: "Ainda sem faturas.",
   noEstimatesYet: "Ainda sem orçamentos.",
   noPaymentsYet: "Ainda sem pagamentos.",
+  paymentRefunded: "Reembolsado: {amount}",
   noCredits: "Sem créditos.",
   method: "Método",
   credit: "Crédito",
@@ -2659,10 +3090,26 @@ const PT: Dictionary = {
   commentError: "Não foi possível enviar o comentário. Tente novamente.",
   commentTooLong: "Os comentários podem ter até {max} caracteres.",
   commentYou: "Você",
+  commentReply: "Responder",
+  commentReplyPlaceholder: "Escreva uma resposta…",
+  commentReplyCancel: "Cancelar",
   commentEmailSubject: "{business} respondeu sobre {document} {number}",
   commentEmailIntro: "{business} respondeu ao seu comentário sobre {document} {number}:",
   commentEmailView: "Veja a conversa e responda:",
   projectsTab: "Projetos",
+  agreementsTab: "Acordos",
+  agreementTitle: "Acordo",
+  noAgreementsYet: "Ainda não há acordos.",
+  agreementToSign: "Pronto para assinar",
+  agreementWaiting: "Aguardando assinaturas",
+  agreementAwaitingCountersign: "Aguardando a contra-assinatura",
+  agreementCompleted: "Concluído",
+  agreementCancelled: "Cancelado",
+  agreementExpired: "Expirado",
+  agreementReviewAndSign: "Rever e assinar",
+  agreementSignedPdf: "PDF assinado",
+  backToAccount: "Voltar à sua conta",
+  agreementViewOnly: "Pode ler este acordo aqui. Só as pessoas a quem foi enviado o podem assinar.",
   project: "Projeto",
   noProjectsYet: "Ainda sem projetos.",
   projectDiscussion: "Discussão",
@@ -2671,14 +3118,21 @@ const PT: Dictionary = {
   noProjectFiles: "Ainda sem arquivos.",
   projectAddFile: "Adicionar um arquivo",
   projectUploading: "Enviando…",
-  projectFileHint: "PDF ou imagem, até 10 MB",
-  projectFileTooLarge: "{name} é grande demais (máximo 10 MB).",
-  projectFileError: "Não foi possível enviar {name}. Use um PDF ou imagem de até 10 MB.",
+  projectFileHint: "PDF, imagem, documento, planilha ou ZIP, até 50 MB",
+  projectAttachFiles: "Anexar arquivos",
+  postFilesLine: "Arquivos: {names}",
+  projectFileTooLarge: "{name} é grande demais (máximo 50 MB).",
+  projectFileError:
+    "Não foi possível enviar {name}. Use um PDF, imagem, documento, planilha ou ZIP de até 50 MB.",
   projectRemoveFile: "Remover",
   projectRemoveFileConfirm: "Remover {name}?",
   projectFileFromYou: "Compartilhado por você",
   projectFileRemoveError: "Não foi possível remover o arquivo. Tente novamente.",
   projectCommentEmailSubject: "{business} publicou no projeto {project}",
+  projectInviteSubject: "{business} convidou-o para o projeto {project}",
+  projectInviteIntro:
+    "{business} convidou-o para o projeto {project} na sua conta de cliente. Aí pode acompanhar o projeto, ler e publicar na discussão e partilhar ficheiros.",
+  projectInviteLink: "Abra o projeto com este link. Funciona uma vez e expira em 7 dias:",
   projectCommentEmailIntro: "{business} publicou no projeto {project}:",
   projectCommentEmailView: "Entre na sua conta de cliente para ver o projeto e responder:",
   paymentInProgress:
@@ -2691,9 +3145,9 @@ const PT: Dictionary = {
   tooManyAttempts: "Demasiadas tentativas. Aguarde um minuto e tente novamente.",
   portalSignInSubject: "Inicie sessão na sua conta de cliente de {business}",
   portalSignInIntro:
-    "Use este link para iniciar sessão na sua conta de cliente de {business}, onde pode ver todas as suas faturas, orçamentos e pagamentos:",
+    "Use este link para iniciar sessão na sua conta de cliente de {business}, onde pode ver todas as suas faturas, orçamentos, pagamentos e contratos:",
   portalSignInIntroMany:
-    "Use um destes links para iniciar sessão na sua conta de cliente de {business}, onde pode ver todas as suas faturas, orçamentos e pagamentos:",
+    "Use um destes links para iniciar sessão na sua conta de cliente de {business}, onde pode ver todas as suas faturas, orçamentos, pagamentos e contratos:",
   portalSignInExpiry:
     "O link funciona uma vez e expira em 15 minutos. Se não o pediu, ignore este email.",
   signInToSeeAll: "Inicie sessão para ver todos os seus documentos",
@@ -2720,6 +3174,14 @@ const PT: Dictionary = {
   teamRemove: "Remover",
   teamRemoveConfirm: "Remover {email}? Deixará de poder iniciar sessão nesta conta.",
   teamRemoveError: "Não foi possível remover esta pessoa. Tente novamente.",
+  teamAccessLabel: "Acesso",
+  teamAccessFull: "Acesso total",
+  teamAccessDocuments: "Apenas faturas e orçamentos",
+  teamMessageLabel: "Mensagem pessoal (opcional)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} convidou-o para a conta de cliente {client} com {business}, onde pode ver faturas e orçamentos.",
+  portalTeamInviteMessage: "Uma mensagem de {inviter}:",
+  portalLimitedAccessNote: "Pode ver as faturas e os orçamentos desta conta.",
   portalTeamInviteSubject: "Convite para a conta de {client} com {business}",
   portalTeamInviteIntro:
     "{inviter} convidou-o para a conta de cliente de {client} com {business}, onde pode ver faturas e orçamentos e pagar faturas online.",
@@ -2761,6 +3223,8 @@ const PT: Dictionary = {
   paymentFailedDeclined: "Pague a fatura online, com outro cartão ou conta bancária se necessário.",
   paymentFailedView: "Ver e pagar a fatura: {link}",
   receiptSubject: "{business} recebeu o seu pagamento da fatura {number}",
+  receiptSubjectMany: "{business} recebeu o seu pagamento das faturas {number}",
+  receiptLineMany: "Obrigado pelo seu pagamento de {amount} das faturas {number} em {date}.",
   receiptAutoSubject: "{business} cobrou o seu cartão de crédito pela fatura {number}",
   receiptBankSubject: "{business} debitou a sua conta bancária pela fatura {number}",
   receiptBankLine:
@@ -2771,10 +3235,19 @@ const PT: Dictionary = {
   receiptBalance: "Valor em dívida: {amount}",
   receiptPaidInFull: "A fatura está agora totalmente paga.",
   receiptView: "Ver a fatura: {link}",
+  receiptPaidInFullMany: "Estas faturas estão agora totalmente pagas.",
+  receiptViewMany: "Ver as suas faturas: {link}",
+  receiptIncludesTip: "Este valor inclui uma gorjeta de {amount}.",
+  receiptIncludesRounding: "Este valor inclui {amount} de arredondamento do cartão.",
+  thankYouSubject: "Obrigado pelo seu pagamento, de {business}",
+  thankYouLine:
+    "Obrigado pelo seu pagamento de {amount} da fatura {number} em {date}. Agradecemos a sua preferência.",
   receiptAsCredit:
     "A fatura foi retirada antes de o seu pagamento chegar, por isso o pagamento foi adicionado à sua conta como um crédito de {amount}. Será aplicado às suas próximas faturas.",
   paymentFailedConfirmReason:
     "O seu banco precisa que confirme este pagamento, por isso não foi possível cobrá-lo automaticamente.",
+  paymentFailedMandateReason:
+    "A sua conta bancária tem de ser autorizada novamente antes de poder ser debitada. Adicione-a novamente na sua conta de cliente.",
   creditSubject: "{business} concedeu-lhe um crédito de {amount}",
   creditLine: "{business} concedeu-lhe um crédito de {amount} em {date}.",
   creditNumberLine: "Número do crédito: {number}",
@@ -2821,6 +3294,7 @@ const SV: Dictionary = {
   noLineItems: "Inga rader.",
   subtotal: "Delsumma",
   discount: "Rabatt",
+  discountPercent: "Rabatt ({percent}%)",
   tax: "Skatt",
   total: "Totalt",
   amountDue: "Att betala",
@@ -2860,12 +3334,14 @@ const SV: Dictionary = {
   appliedToInvoice: "Avräknad mot faktura nr {number}",
   paymentReceived: "Betalning mottagen",
   noActivity: "Ingen aktivitet under perioden.",
+  imageNotShown: "Bilden visas inte i denna PDF",
   openingBalance: "Ingående saldo",
   overpaymentCreditNo: "Tillgodo från överbetalning nr {number}",
   creditRefundNo: "Återbetalning av tillgodo nr {number}",
   print: "Skriv ut",
   downloadPdf: "Ladda ner PDF",
   payAmount: "Betala {amount}",
+  payNoAmount: "Betala",
   payWith: "Betala med",
   payByCard: "Kort eller bankkonto",
   openingCheckout: "Öppnar säker betalning…",
@@ -2884,6 +3360,8 @@ const SV: Dictionary = {
   autoBillDebiting:
     "Ditt sparade bankkonto ({card}) debiteras automatiskt. Bankbetalningar tar några bankdagar; den här sidan visar fakturan som betald när betalningen har kommit in.",
   howToPay: "Så betalar du",
+  cardCurrencyUnavailable:
+    "Onlinebetalning är inte tillgänglig för fakturor i {currency}. Kontakta företaget för att betala på annat sätt.",
   seePaymentTerms: "Se betalningsvillkoren längst ner på fakturan.",
   contactSender: "Frågor? Kontakta {name}.",
   contactSenderAt: "Frågor? Kontakta {name}:",
@@ -2907,7 +3385,10 @@ const SV: Dictionary = {
   addTip: "Lägg till dricks (valfritt)",
   enterAmountBetween: "Ange ett belopp mellan {min} och {max}.",
   enterValidTip: "Ange en dricks på 0 eller mer.",
+  enterTipUpTo: "Ange en dricks på högst {max}.",
   payFullOrPart: "Du kan betala hela beloppet {amount} eller en del av det.",
+  payWholePartNote:
+    "Du kan betala {amount} online. Återstående {fraction} kan inte betalas online: företaget gör upp det med dig.",
   reviewAndAccept: "Granska och godkänn",
   acceptedOn: "Godkänd den {date}.",
   acceptedByOn: "Godkänd av {name} den {date}.",
@@ -2916,6 +3397,8 @@ const SV: Dictionary = {
   cannotAcceptOnline:
     "Dokumentet kan inte godkännas online just nu. Kontakta {name} om du har frågor.",
   acceptAndSign: "Godkänn och signera",
+  documentExpired:
+    "Dokumentet gick ut {date} och kan inte längre godkännas. Kontakta {name} för ett uppdaterat dokument.",
   signIntro:
     "Skriv ditt fullständiga namn för att signera. Ditt namn, datum och tid samt din IP-adress sparas med ditt godkännande.",
   yourFullName: "Ditt fullständiga namn",
@@ -2952,7 +3435,14 @@ const SV: Dictionary = {
   portalFullOption: "Hela saldot {amount}",
   savedCard: "Sparat kort",
   cardEnding: "{brand} som slutar på {last4}",
+  payWithSaved: "Betala med {method}",
+  payingWithSaved: "Betalar med {method}…",
+  savedPaySucceeded: "Tack! {amount} betalades med {method}.",
+  savedPayProcessing:
+    "Din betalning på {amount} från {method} behandlas. Det kan ta några bankdagar.",
+  savedPayDeclined: "{method} nekades. Försök betala med ett annat kort.",
   bankAccount: "Bankkonto",
+  bankAccountEnding: "Bankkonto som slutar på {last4}",
   cardExpires: "Går ut {date}",
   savedCardAutoBill: "Dina återkommande fakturor dras automatiskt från det här kortet.",
   savedCardNoAutoBill:
@@ -2979,6 +3469,11 @@ const SV: Dictionary = {
     "{business} vill att du lägger till ett kort eller bankkonto för automatisk betalning av dina fakturor. Du anger det på Stripes säkra betalningssida, och inget debiteras nu.",
   cardRequestLink:
     "Lägg till dina betalningsuppgifter med den här länken. Den loggar in dig på ditt kundkonto, fungerar en gång och upphör om 7 dagar:",
+  cardUpdateSubject: "{business} ber dig uppdatera dina betalningsuppgifter",
+  cardUpdateIntro:
+    "{business} vill att du uppdaterar det sparade kortet eller bankkontot för automatisk betalning av dina fakturor. Du anger det nya på Stripes säkra betalningssida, det ersätter det sparade, och inget debiteras nu.",
+  cardUpdateLink:
+    "Uppdatera dina betalningsuppgifter med den här länken. Den loggar in dig på ditt kundkonto, fungerar en gång och upphör om 7 dagar:",
   portalEmailFooter:
     "Se alla dina fakturor, offerter och betalningar från {business} i ditt kundkonto:",
   emailPayNowLink: "Betala nu: visa och betala faktura {number} online på",
@@ -3017,6 +3512,7 @@ const SV: Dictionary = {
   paymentsTab: "Betalningar",
   creditsTab: "Krediter",
   outstanding: "Utestående",
+  actions: "Åtgärder",
   badgePaid: "Betald",
   badgeOverdue: "Förfallen",
   badgePartial: "Delvis",
@@ -3026,6 +3522,7 @@ const SV: Dictionary = {
   noInvoicesYet: "Inga fakturor än.",
   noEstimatesYet: "Inga offerter än.",
   noPaymentsYet: "Inga betalningar än.",
+  paymentRefunded: "Återbetalt: {amount}",
   noCredits: "Inga krediter.",
   method: "Metod",
   credit: "Kredit",
@@ -3044,10 +3541,26 @@ const SV: Dictionary = {
   commentError: "Kommentaren kunde inte skickas. Försök igen.",
   commentTooLong: "Kommentarer får vara högst {max} tecken.",
   commentYou: "Du",
+  commentReply: "Svara",
+  commentReplyPlaceholder: "Skriv ett svar…",
+  commentReplyCancel: "Avbryt",
   commentEmailSubject: "{business} har svarat om {document} {number}",
   commentEmailIntro: "{business} har svarat på din kommentar om {document} {number}:",
   commentEmailView: "Se konversationen och svara:",
   projectsTab: "Projekt",
+  agreementsTab: "Avtal",
+  agreementTitle: "Avtal",
+  noAgreementsYet: "Inga avtal ännu.",
+  agreementToSign: "Redo att signera",
+  agreementWaiting: "Väntar på underskrifter",
+  agreementAwaitingCountersign: "Väntar på kontrasignering",
+  agreementCompleted: "Slutfört",
+  agreementCancelled: "Avbrutet",
+  agreementExpired: "Utgånget",
+  agreementReviewAndSign: "Granska och signera",
+  agreementSignedPdf: "Signerad PDF",
+  backToAccount: "Tillbaka till ditt konto",
+  agreementViewOnly: "Du kan läsa avtalet här. Bara de som det skickades till kan signera det.",
   project: "Projekt",
   noProjectsYet: "Inga projekt än.",
   projectDiscussion: "Diskussion",
@@ -3056,14 +3569,22 @@ const SV: Dictionary = {
   noProjectFiles: "Inga filer än.",
   projectAddFile: "Lägg till en fil",
   projectUploading: "Laddar upp…",
-  projectFileHint: "PDF eller bild, högst 10 MB",
-  projectFileTooLarge: "{name} är för stor (högst 10 MB).",
-  projectFileError: "{name} kunde inte laddas upp. Använd en PDF eller bild på högst 10 MB.",
+  projectFileHint: "PDF, bild, dokument, kalkylblad eller ZIP, högst 50 MB",
+  projectAttachFiles: "Bifoga filer",
+  postFilesLine: "Filer: {names}",
+  projectFileTooLarge: "{name} är för stor (högst 50 MB).",
+  projectFileError:
+    "{name} kunde inte laddas upp. Använd en PDF, bild, dokument, kalkylblad eller ZIP på högst 50 MB.",
   projectRemoveFile: "Ta bort",
   projectRemoveFileConfirm: "Ta bort {name}?",
   projectFileFromYou: "Delad av dig",
   projectFileRemoveError: "Filen kunde inte tas bort. Försök igen.",
   projectCommentEmailSubject: "{business} skrev i projektet {project}",
+  projectInviteSubject: "{business} har bjudit in dig till projektet {project}",
+  projectInviteIntro:
+    "{business} har bjudit in dig till projektet {project} i ditt kundkonto. Där kan du följa projektet, läsa och skriva i diskussionen och dela filer.",
+  projectInviteLink:
+    "Öppna projektet med den här länken. Den fungerar en gång och går ut om 7 dagar:",
   projectCommentEmailIntro: "{business} skrev i projektet {project}:",
   projectCommentEmailView: "Logga in på ditt kundkonto för att se projektet och svara:",
   paymentInProgress: "En betalning för fakturan behandlas redan. Uppdatera sidan om några minuter.",
@@ -3075,9 +3596,9 @@ const SV: Dictionary = {
   tooManyAttempts: "För många försök. Vänta en minut och försök igen.",
   portalSignInSubject: "Logga in på ditt kundkonto hos {business}",
   portalSignInIntro:
-    "Använd länken för att logga in på ditt kundkonto hos {business}, där du ser alla dina fakturor, offerter och betalningar:",
+    "Använd länken för att logga in på ditt kundkonto hos {business}, där du ser alla dina fakturor, offerter, betalningar och avtal:",
   portalSignInIntroMany:
-    "Använd en av länkarna för att logga in på ditt kundkonto hos {business}, där du ser alla dina fakturor, offerter och betalningar:",
+    "Använd en av länkarna för att logga in på ditt kundkonto hos {business}, där du ser alla dina fakturor, offerter, betalningar och avtal:",
   portalSignInExpiry:
     "Länken fungerar en gång och går ut om 15 minuter. Om du inte bad om den kan du strunta i mejlet.",
   signInToSeeAll: "Logga in för att se alla dina dokument",
@@ -3104,6 +3625,14 @@ const SV: Dictionary = {
   teamRemove: "Ta bort",
   teamRemoveConfirm: "Ta bort {email}? Personen kan då inte längre logga in på kontot.",
   teamRemoveError: "Personen kunde inte tas bort. Försök igen.",
+  teamAccessLabel: "Åtkomst",
+  teamAccessFull: "Full åtkomst",
+  teamAccessDocuments: "Endast fakturor och offerter",
+  teamMessageLabel: "Personligt meddelande (valfritt)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} har bjudit in dig till kundkontot {client} hos {business}, där du kan se fakturor och offerter.",
+  portalTeamInviteMessage: "Ett meddelande från {inviter}:",
+  portalLimitedAccessNote: "Du kan se kontots fakturor och offerter.",
   portalTeamInviteSubject: "Inbjudan till kontot för {client} hos {business}",
   portalTeamInviteIntro:
     "{inviter} har bjudit in dig till kundkontot för {client} hos {business}, där du kan se fakturor och offerter och betala fakturor online.",
@@ -3147,6 +3676,8 @@ const SV: Dictionary = {
     "Betala fakturan online, med ett annat kort eller bankkonto om det behövs.",
   paymentFailedView: "Visa och betala fakturan: {link}",
   receiptSubject: "{business} har tagit emot din betalning för faktura {number}",
+  receiptSubjectMany: "{business} har tagit emot din betalning för fakturorna {number}",
+  receiptLineMany: "Tack för din betalning på {amount} för fakturorna {number} den {date}.",
   receiptAutoSubject: "{business} har debiterat ditt kreditkort för faktura {number}",
   receiptBankSubject: "{business} har dragit pengar från ditt bankkonto för faktura {number}",
   receiptBankLine:
@@ -3156,10 +3687,19 @@ const SV: Dictionary = {
   receiptBalance: "Utestående belopp: {amount}",
   receiptPaidInFull: "Fakturan är nu helt betald.",
   receiptView: "Visa fakturan: {link}",
+  receiptPaidInFullMany: "Dessa fakturor är nu helt betalda.",
+  receiptViewMany: "Visa dina fakturor: {link}",
+  receiptIncludesTip: "Beloppet inkluderar dricks på {amount}.",
+  receiptIncludesRounding: "Beloppet inkluderar {amount} i kortavrundning.",
+  thankYouSubject: "Tack för din betalning, från {business}",
+  thankYouLine:
+    "Tack för din betalning på {amount} för faktura {number} den {date}. Vi uppskattar ditt förtroende.",
   receiptAsCredit:
     "Fakturan drogs tillbaka innan din betalning kom in, så betalningen har lagts till på ditt konto som en kredit på {amount}. Den dras av från dina kommande fakturor.",
   paymentFailedConfirmReason:
     "Din bank vill att du bekräftar den här betalningen, så den kunde inte dras automatiskt.",
+  paymentFailedMandateReason:
+    "Ditt bankkonto måste godkännas igen innan det kan debiteras. Lägg till det igen från ditt kundkonto.",
   creditSubject: "{business} har gett dig en kredit på {amount}",
   creditLine: "{business} har gett dig en kredit på {amount} den {date}.",
   creditNumberLine: "Kreditnummer: {number}",
@@ -3206,6 +3746,7 @@ const DA: Dictionary = {
   noLineItems: "Ingen linjer.",
   subtotal: "Subtotal",
   discount: "Rabat",
+  discountPercent: "Rabat ({percent}%)",
   tax: "Skat",
   total: "Total",
   amountDue: "Beløb til betaling",
@@ -3245,12 +3786,14 @@ const DA: Dictionary = {
   appliedToInvoice: "Modregnet i faktura nr. {number}",
   paymentReceived: "Betaling modtaget",
   noActivity: "Ingen aktivitet i perioden.",
+  imageNotShown: "Billedet vises ikke i denne PDF",
   openingBalance: "Primosaldo",
   overpaymentCreditNo: "Tilgodehavende fra overbetaling nr. {number}",
   creditRefundNo: "Tilbagebetaling af tilgodehavende nr. {number}",
   print: "Udskriv",
   downloadPdf: "Download PDF",
   payAmount: "Betal {amount}",
+  payNoAmount: "Betal",
   payWith: "Betal med",
   payByCard: "Kort eller bankkonto",
   openingCheckout: "Åbner sikker betaling…",
@@ -3269,6 +3812,8 @@ const DA: Dictionary = {
   autoBillDebiting:
     "Din gemte bankkonto ({card}) bliver trukket automatisk. Bankbetalinger tager et par hverdage; denne side viser fakturaen som betalt, når betalingen er modtaget.",
   howToPay: "Sådan betaler du",
+  cardCurrencyUnavailable:
+    "Onlinebetaling er ikke tilgængelig for fakturaer i {currency}. Kontakt virksomheden for at betale på anden måde.",
   seePaymentTerms: "Se betalingsbetingelserne nederst på fakturaen.",
   contactSender: "Spørgsmål? Kontakt {name}.",
   contactSenderAt: "Spørgsmål? Kontakt {name}:",
@@ -3292,7 +3837,10 @@ const DA: Dictionary = {
   addTip: "Tilføj drikkepenge (valgfrit)",
   enterAmountBetween: "Indtast et beløb mellem {min} og {max}.",
   enterValidTip: "Indtast drikkepenge på 0 eller mere.",
+  enterTipUpTo: "Indtast drikkepenge på højst {max}.",
   payFullOrPart: "Du kan betale hele beløbet på {amount} eller en del af det.",
+  payWholePartNote:
+    "Du kan betale {amount} online. De resterende {fraction} kan ikke betales online: virksomheden afregner dem med dig.",
   reviewAndAccept: "Gennemse og accepter",
   acceptedOn: "Accepteret den {date}.",
   acceptedByOn: "Accepteret af {name} den {date}.",
@@ -3301,6 +3849,8 @@ const DA: Dictionary = {
   cannotAcceptOnline:
     "Dokumentet kan ikke accepteres online lige nu. Kontakt {name}, hvis du har spørgsmål.",
   acceptAndSign: "Accepter og underskriv",
+  documentExpired:
+    "Dokumentet udløb {date} og kan ikke længere accepteres. Kontakt {name} for at få et opdateret dokument.",
   signIntro:
     "Skriv dit fulde navn for at underskrive. Dit navn, dato og klokkeslæt samt din IP-adresse gemmes sammen med din accept.",
   yourFullName: "Dit fulde navn",
@@ -3337,7 +3887,14 @@ const DA: Dictionary = {
   portalFullOption: "Hele saldoen {amount}",
   savedCard: "Gemt kort",
   cardEnding: "{brand} der slutter på {last4}",
+  payWithSaved: "Betal med {method}",
+  payingWithSaved: "Betaler med {method}…",
+  savedPaySucceeded: "Tak! {amount} blev betalt med {method}.",
+  savedPayProcessing:
+    "Din betaling på {amount} fra {method} behandles. Det kan tage et par hverdage.",
+  savedPayDeclined: "{method} blev afvist. Prøv at betale med et andet kort.",
   bankAccount: "Bankkonto",
+  bankAccountEnding: "Bankkonto der slutter på {last4}",
   cardExpires: "Udløber {date}",
   savedCardAutoBill: "Dine tilbagevendende fakturaer trækkes automatisk på dette kort.",
   savedCardNoAutoBill:
@@ -3364,6 +3921,11 @@ const DA: Dictionary = {
     "{business} vil gerne have, at du tilføjer et kort eller en bankkonto til automatisk betaling af dine fakturaer. Du indtaster det på Stripes sikre betalingsside, og der trækkes intet nu.",
   cardRequestLink:
     "Tilføj dine betalingsoplysninger med dette link. Det logger dig ind på din kundekonto, virker én gang og udløber om 7 dage:",
+  cardUpdateSubject: "{business} beder dig opdatere dine betalingsoplysninger",
+  cardUpdateIntro:
+    "{business} vil gerne have, at du opdaterer det gemte kort eller den gemte bankkonto til automatisk betaling af dine fakturaer. Du indtaster det nye på Stripes sikre betalingsside, det erstatter det gemte, og der trækkes intet nu.",
+  cardUpdateLink:
+    "Opdater dine betalingsoplysninger med dette link. Det logger dig ind på din kundekonto, virker én gang og udløber om 7 dage:",
   portalEmailFooter:
     "Se alle dine fakturaer, tilbud og betalinger fra {business} på din kundekonto:",
   emailPayNowLink: "Betal nu: se og betal faktura {number} online på",
@@ -3402,6 +3964,7 @@ const DA: Dictionary = {
   paymentsTab: "Betalinger",
   creditsTab: "Kreditnotaer",
   outstanding: "Udestående",
+  actions: "Handlinger",
   badgePaid: "Betalt",
   badgeOverdue: "Forfalden",
   badgePartial: "Delvis betalt",
@@ -3411,6 +3974,7 @@ const DA: Dictionary = {
   noInvoicesYet: "Ingen fakturaer endnu.",
   noEstimatesYet: "Ingen tilbud endnu.",
   noPaymentsYet: "Ingen betalinger endnu.",
+  paymentRefunded: "Refunderet: {amount}",
   noCredits: "Ingen kreditnotaer.",
   method: "Metode",
   credit: "Kreditnota",
@@ -3429,10 +3993,27 @@ const DA: Dictionary = {
   commentError: "Din kommentar kunne ikke sendes. Prøv igen.",
   commentTooLong: "Kommentarer må højst være på {max} tegn.",
   commentYou: "Dig",
+  commentReply: "Svar",
+  commentReplyPlaceholder: "Skriv et svar…",
+  commentReplyCancel: "Annuller",
   commentEmailSubject: "{business} har svaret på {document} {number}",
   commentEmailIntro: "{business} har svaret på din kommentar til {document} {number}:",
   commentEmailView: "Se samtalen og svar:",
   projectsTab: "Projekter",
+  agreementsTab: "Aftaler",
+  agreementTitle: "Aftale",
+  noAgreementsYet: "Ingen aftaler endnu.",
+  agreementToSign: "Klar til underskrift",
+  agreementWaiting: "Venter på underskrifter",
+  agreementAwaitingCountersign: "Venter på modunderskrift",
+  agreementCompleted: "Fuldført",
+  agreementCancelled: "Annulleret",
+  agreementExpired: "Udløbet",
+  agreementReviewAndSign: "Gennemse og underskriv",
+  agreementSignedPdf: "Underskrevet PDF",
+  backToAccount: "Tilbage til din konto",
+  agreementViewOnly:
+    "Du kan læse aftalen her. Kun de personer, den blev sendt til, kan underskrive den.",
   project: "Projekt",
   noProjectsYet: "Ingen projekter endnu.",
   projectDiscussion: "Diskussion",
@@ -3441,14 +4022,21 @@ const DA: Dictionary = {
   noProjectFiles: "Ingen filer endnu.",
   projectAddFile: "Tilføj en fil",
   projectUploading: "Uploader…",
-  projectFileHint: "PDF eller billede, op til 10 MB",
-  projectFileTooLarge: "{name} er for stor (maks. 10 MB).",
-  projectFileError: "{name} kunne ikke uploades. Brug en PDF eller et billede på op til 10 MB.",
+  projectFileHint: "PDF, billede, dokument, regneark eller ZIP, op til 50 MB",
+  projectAttachFiles: "Vedhæft filer",
+  postFilesLine: "Filer: {names}",
+  projectFileTooLarge: "{name} er for stor (maks. 50 MB).",
+  projectFileError:
+    "{name} kunne ikke uploades. Brug en PDF, et billede, et dokument, et regneark eller en ZIP på op til 50 MB.",
   projectRemoveFile: "Fjern",
   projectRemoveFileConfirm: "Fjern {name}?",
   projectFileFromYou: "Delt af dig",
   projectFileRemoveError: "Filen kunne ikke fjernes. Prøv igen.",
   projectCommentEmailSubject: "{business} skrev i projektet {project}",
+  projectInviteSubject: "{business} har inviteret dig til projektet {project}",
+  projectInviteIntro:
+    "{business} har inviteret dig til projektet {project} i din kundekonto. Der kan du følge projektet, læse og skrive i diskussionen og dele filer.",
+  projectInviteLink: "Åbn projektet med dette link. Det virker én gang og udløber om 7 dage:",
   projectCommentEmailIntro: "{business} skrev i projektet {project}:",
   projectCommentEmailView: "Log ind på din kundekonto for at se projektet og svare:",
   paymentInProgress:
@@ -3461,9 +4049,9 @@ const DA: Dictionary = {
   tooManyAttempts: "For mange forsøg. Vent et øjeblik, og prøv igen.",
   portalSignInSubject: "Log ind på din kundekonto hos {business}",
   portalSignInIntro:
-    "Brug dette link til at logge ind på din kundekonto hos {business}, hvor du kan se alle dine fakturaer, tilbud og betalinger:",
+    "Brug dette link til at logge ind på din kundekonto hos {business}, hvor du kan se alle dine fakturaer, tilbud, betalinger og aftaler:",
   portalSignInIntroMany:
-    "Brug et af disse links til at logge ind på din kundekonto hos {business}, hvor du kan se alle dine fakturaer, tilbud og betalinger:",
+    "Brug et af disse links til at logge ind på din kundekonto hos {business}, hvor du kan se alle dine fakturaer, tilbud, betalinger og aftaler:",
   portalSignInExpiry:
     "Linket virker én gang og udløber om 15 minutter. Hvis du ikke har bedt om det, kan du ignorere denne e-mail.",
   signInToSeeAll: "Log ind for at se alle dine dokumenter",
@@ -3490,6 +4078,14 @@ const DA: Dictionary = {
   teamRemove: "Fjern",
   teamRemoveConfirm: "Fjern {email}? Personen kan derefter ikke længere logge ind på kontoen.",
   teamRemoveError: "Personen kunne ikke fjernes. Prøv igen.",
+  teamAccessLabel: "Adgang",
+  teamAccessFull: "Fuld adgang",
+  teamAccessDocuments: "Kun fakturaer og tilbud",
+  teamMessageLabel: "Personlig besked (valgfri)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} har inviteret dig til kundekontoen {client} hos {business}, hvor du kan se fakturaer og tilbud.",
+  portalTeamInviteMessage: "En besked fra {inviter}:",
+  portalLimitedAccessNote: "Du kan se kontoens fakturaer og tilbud.",
   portalTeamInviteSubject: "Invitation til kontoen for {client} hos {business}",
   portalTeamInviteIntro:
     "{inviter} har inviteret dig til kundekontoen for {client} hos {business}, hvor du kan se fakturaer og tilbud og betale fakturaer online.",
@@ -3532,6 +4128,8 @@ const DA: Dictionary = {
     "Betal venligst fakturaen online, med et andet kort eller en anden bankkonto om nødvendigt.",
   paymentFailedView: "Se og betal fakturaen: {link}",
   receiptSubject: "{business} har modtaget din betaling for faktura {number}",
+  receiptSubjectMany: "{business} har modtaget din betaling for fakturaerne {number}",
+  receiptLineMany: "Tak for din betaling på {amount} for fakturaerne {number} den {date}.",
   receiptAutoSubject: "{business} har trukket beløbet på dit kreditkort for faktura {number}",
   receiptBankSubject: "{business} har trukket beløbet fra din bankkonto for faktura {number}",
   receiptBankLine:
@@ -3541,10 +4139,19 @@ const DA: Dictionary = {
   receiptBalance: "Udestående beløb: {amount}",
   receiptPaidInFull: "Fakturaen er nu betalt fuldt ud.",
   receiptView: "Se fakturaen: {link}",
+  receiptPaidInFullMany: "Disse fakturaer er nu fuldt betalt.",
+  receiptViewMany: "Se dine fakturaer: {link}",
+  receiptIncludesTip: "Beløbet inkluderer drikkepenge på {amount}.",
+  receiptIncludesRounding: "Beløbet inkluderer {amount} i kortafrunding.",
+  thankYouSubject: "Tak for din betaling, fra {business}",
+  thankYouLine:
+    "Tak for din betaling på {amount} for faktura {number} den {date}. Vi sætter pris på samarbejdet.",
   receiptAsCredit:
     "Fakturaen blev trukket tilbage, før din betaling kom ind, så betalingen er tilføjet din konto som en kredit på {amount}. Den bliver modregnet i dine kommende fakturaer.",
   paymentFailedConfirmReason:
     "Din bank vil have dig til at bekræfte denne betaling, så den kunne ikke trækkes automatisk.",
+  paymentFailedMandateReason:
+    "Din bankkonto skal godkendes igen, før der kan trækkes fra den. Tilføj den igen fra din kundekonto.",
   creditSubject: "{business} har givet dig en kredit på {amount}",
   creditLine: "{business} har givet dig en kredit på {amount} den {date}.",
   creditNumberLine: "Kreditnummer: {number}",
@@ -3591,6 +4198,7 @@ const NB: Dictionary = {
   noLineItems: "Ingen linjer.",
   subtotal: "Delsum",
   discount: "Rabatt",
+  discountPercent: "Rabatt ({percent}%)",
   tax: "Avgift",
   total: "Totalt",
   amountDue: "Å betale",
@@ -3630,12 +4238,14 @@ const NB: Dictionary = {
   appliedToInvoice: "Avregnet mot faktura nr. {number}",
   paymentReceived: "Betaling mottatt",
   noActivity: "Ingen aktivitet i perioden.",
+  imageNotShown: "Bildet vises ikke i denne PDF-en",
   openingBalance: "Inngående saldo",
   overpaymentCreditNo: "Tilgode fra overbetaling nr. {number}",
   creditRefundNo: "Tilbakebetaling av tilgode nr. {number}",
   print: "Skriv ut",
   downloadPdf: "Last ned PDF",
   payAmount: "Betal {amount}",
+  payNoAmount: "Betal",
   payWith: "Betal med",
   payByCard: "Kort eller bankkonto",
   openingCheckout: "Åpner sikker betaling…",
@@ -3654,6 +4264,8 @@ const NB: Dictionary = {
   autoBillDebiting:
     "Den lagrede bankkontoen din ({card}) belastes automatisk. Bankbetalinger tar noen virkedager; denne siden viser fakturaen som betalt når betalingen er mottatt.",
   howToPay: "Slik betaler du",
+  cardCurrencyUnavailable:
+    "Nettbetaling er ikke tilgjengelig for fakturaer i {currency}. Kontakt bedriften for å betale på en annen måte.",
   seePaymentTerms: "Se betalingsvilkårene nederst på fakturaen.",
   contactSender: "Spørsmål? Kontakt {name}.",
   contactSenderAt: "Spørsmål? Kontakt {name}:",
@@ -3677,7 +4289,10 @@ const NB: Dictionary = {
   addTip: "Legg til tips (valgfritt)",
   enterAmountBetween: "Skriv inn et beløp mellom {min} og {max}.",
   enterValidTip: "Skriv inn tips på 0 eller mer.",
+  enterTipUpTo: "Skriv inn tips på høyst {max}.",
   payFullOrPart: "Du kan betale hele beløpet på {amount} eller en del av det.",
+  payWholePartNote:
+    "Du kan betale {amount} på nett. De resterende {fraction} kan ikke betales på nett: bedriften gjør opp dette med deg.",
   reviewAndAccept: "Gå gjennom og godta",
   acceptedOn: "Godtatt {date}.",
   acceptedByOn: "Godtatt av {name} {date}.",
@@ -3686,6 +4301,8 @@ const NB: Dictionary = {
   cannotAcceptOnline:
     "Dokumentet kan ikke godtas på nett akkurat nå. Kontakt {name} hvis du har spørsmål.",
   acceptAndSign: "Godta og signer",
+  documentExpired:
+    "Dokumentet utløp {date} og kan ikke lenger godtas. Kontakt {name} for et oppdatert dokument.",
   signIntro:
     "Skriv inn hele navnet ditt for å signere. Navnet ditt, dato og klokkeslett og IP-adressen din lagres sammen med godkjenningen.",
   yourFullName: "Fullt navn",
@@ -3722,7 +4339,14 @@ const NB: Dictionary = {
   portalFullOption: "Hele saldoen {amount}",
   savedCard: "Lagret kort",
   cardEnding: "{brand} som slutter på {last4}",
+  payWithSaved: "Betal med {method}",
+  payingWithSaved: "Betaler med {method}…",
+  savedPaySucceeded: "Takk! {amount} ble betalt med {method}.",
+  savedPayProcessing:
+    "Betalingen din på {amount} fra {method} behandles. Det kan ta noen virkedager.",
+  savedPayDeclined: "{method} ble avvist. Prøv å betale med et annet kort.",
   bankAccount: "Bankkonto",
+  bankAccountEnding: "Bankkonto som slutter på {last4}",
   cardExpires: "Utløper {date}",
   savedCardAutoBill: "De gjentakende fakturaene dine trekkes automatisk fra dette kortet.",
   savedCardNoAutoBill:
@@ -3749,6 +4373,11 @@ const NB: Dictionary = {
     "{business} ønsker at du legger til et kort eller en bankkonto for automatisk betaling av fakturaene dine. Du legger det inn på Stripes sikre betalingsside, og ingenting trekkes nå.",
   cardRequestLink:
     "Legg til betalingsopplysningene dine med denne lenken. Den logger deg inn på kundekontoen din, virker én gang og utløper om 7 dager:",
+  cardUpdateSubject: "{business} ber deg oppdatere betalingsopplysningene dine",
+  cardUpdateIntro:
+    "{business} ønsker at du oppdaterer det lagrede kortet eller den lagrede bankkontoen for automatisk betaling av fakturaene dine. Du legger inn det nye på Stripes sikre betalingsside, det erstatter det lagrede, og ingenting trekkes nå.",
+  cardUpdateLink:
+    "Oppdater betalingsopplysningene dine med denne lenken. Den logger deg inn på kundekontoen din, virker én gang og utløper om 7 dager:",
   portalEmailFooter: "Se alle fakturaer, tilbud og betalinger fra {business} på kundekontoen din:",
   emailPayNowLink: "Betal nå: se og betal faktura {number} på nett på",
   emailViewInvoiceLink: "Se faktura {number} på nett på",
@@ -3786,6 +4415,7 @@ const NB: Dictionary = {
   paymentsTab: "Betalinger",
   creditsTab: "Kreditnotaer",
   outstanding: "Utestående",
+  actions: "Handlinger",
   badgePaid: "Betalt",
   badgeOverdue: "Forfalt",
   badgePartial: "Delvis",
@@ -3795,6 +4425,7 @@ const NB: Dictionary = {
   noInvoicesYet: "Ingen fakturaer ennå.",
   noEstimatesYet: "Ingen tilbud ennå.",
   noPaymentsYet: "Ingen betalinger ennå.",
+  paymentRefunded: "Refundert: {amount}",
   noCredits: "Ingen kreditnotaer.",
   method: "Metode",
   credit: "Kreditnota",
@@ -3813,10 +4444,26 @@ const NB: Dictionary = {
   commentError: "Kommentaren kunne ikke sendes. Prøv igjen.",
   commentTooLong: "Kommentarer kan ha opptil {max} tegn.",
   commentYou: "Deg",
+  commentReply: "Svar",
+  commentReplyPlaceholder: "Skriv et svar…",
+  commentReplyCancel: "Avbryt",
   commentEmailSubject: "{business} har svart om {document} {number}",
   commentEmailIntro: "{business} har svart på kommentaren din om {document} {number}:",
   commentEmailView: "Se samtalen og svar:",
   projectsTab: "Prosjekter",
+  agreementsTab: "Avtaler",
+  agreementTitle: "Avtale",
+  noAgreementsYet: "Ingen avtaler ennå.",
+  agreementToSign: "Klar til signering",
+  agreementWaiting: "Venter på signaturer",
+  agreementAwaitingCountersign: "Venter på kontrasignering",
+  agreementCompleted: "Fullført",
+  agreementCancelled: "Kansellert",
+  agreementExpired: "Utløpt",
+  agreementReviewAndSign: "Les og signer",
+  agreementSignedPdf: "Signert PDF",
+  backToAccount: "Tilbake til kontoen din",
+  agreementViewOnly: "Du kan lese avtalen her. Bare de den ble sendt til, kan signere den.",
   project: "Prosjekt",
   noProjectsYet: "Ingen prosjekter ennå.",
   projectDiscussion: "Diskusjon",
@@ -3825,14 +4472,21 @@ const NB: Dictionary = {
   noProjectFiles: "Ingen filer ennå.",
   projectAddFile: "Legg til en fil",
   projectUploading: "Laster opp…",
-  projectFileHint: "PDF eller bilde, opptil 10 MB",
-  projectFileTooLarge: "{name} er for stor (maks. 10 MB).",
-  projectFileError: "{name} kunne ikke lastes opp. Bruk en PDF eller et bilde på opptil 10 MB.",
+  projectFileHint: "PDF, bilde, dokument, regneark eller ZIP, opptil 50 MB",
+  projectAttachFiles: "Legg ved filer",
+  postFilesLine: "Filer: {names}",
+  projectFileTooLarge: "{name} er for stor (maks. 50 MB).",
+  projectFileError:
+    "{name} kunne ikke lastes opp. Bruk en PDF, et bilde, et dokument, et regneark eller en ZIP på opptil 50 MB.",
   projectRemoveFile: "Fjern",
   projectRemoveFileConfirm: "Fjerne {name}?",
   projectFileFromYou: "Delt av deg",
   projectFileRemoveError: "Filen kunne ikke fjernes. Prøv igjen.",
   projectCommentEmailSubject: "{business} skrev i prosjektet {project}",
+  projectInviteSubject: "{business} har invitert deg til prosjektet {project}",
+  projectInviteIntro:
+    "{business} har invitert deg til prosjektet {project} i kundekontoen din. Der kan du følge prosjektet, lese og skrive i diskusjonen og dele filer.",
+  projectInviteLink: "Åpne prosjektet med denne lenken. Den virker én gang og utløper om 7 dager:",
   projectCommentEmailIntro: "{business} skrev i prosjektet {project}:",
   projectCommentEmailView: "Logg inn på kundekontoen din for å se prosjektet og svare:",
   paymentInProgress:
@@ -3845,9 +4499,9 @@ const NB: Dictionary = {
   tooManyAttempts: "For mange forsøk. Vent et øyeblikk og prøv igjen.",
   portalSignInSubject: "Logg inn på kundekontoen din hos {business}",
   portalSignInIntro:
-    "Bruk denne lenken for å logge inn på kundekontoen din hos {business}, der du ser alle fakturaer, tilbud og betalinger:",
+    "Bruk denne lenken for å logge inn på kundekontoen din hos {business}, der du ser alle fakturaer, tilbud, betalinger og avtaler:",
   portalSignInIntroMany:
-    "Bruk en av disse lenkene for å logge inn på kundekontoen din hos {business}, der du ser alle fakturaer, tilbud og betalinger:",
+    "Bruk en av disse lenkene for å logge inn på kundekontoen din hos {business}, der du ser alle fakturaer, tilbud, betalinger og avtaler:",
   portalSignInExpiry:
     "Lenken virker én gang og utløper om 15 minutter. Hvis du ikke ba om den, kan du se bort fra denne e-posten.",
   signInToSeeAll: "Logg inn for å se alle dokumentene dine",
@@ -3874,6 +4528,14 @@ const NB: Dictionary = {
   teamRemove: "Fjern",
   teamRemoveConfirm: "Fjerne {email}? Personen kan da ikke lenger logge inn på kontoen.",
   teamRemoveError: "Personen kunne ikke fjernes. Prøv igjen.",
+  teamAccessLabel: "Tilgang",
+  teamAccessFull: "Full tilgang",
+  teamAccessDocuments: "Bare fakturaer og tilbud",
+  teamMessageLabel: "Personlig melding (valgfritt)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} har invitert deg til kundekontoen {client} hos {business}, der du kan se fakturaer og tilbud.",
+  portalTeamInviteMessage: "En melding fra {inviter}:",
+  portalLimitedAccessNote: "Du kan se kontoens fakturaer og tilbud.",
   portalTeamInviteSubject: "Invitasjon til kontoen for {client} hos {business}",
   portalTeamInviteIntro:
     "{inviter} har invitert deg til kundekontoen for {client} hos {business}, der du kan se fakturaer og tilbud og betale fakturaer på nett.",
@@ -3915,6 +4577,8 @@ const NB: Dictionary = {
     "Betal fakturaen på nett, med et annet kort eller en annen bankkonto om nødvendig.",
   paymentFailedView: "Se og betal fakturaen: {link}",
   receiptSubject: "{business} har mottatt betalingen din for faktura {number}",
+  receiptSubjectMany: "{business} har mottatt betalingen din for fakturaene {number}",
+  receiptLineMany: "Takk for betalingen på {amount} for fakturaene {number} den {date}.",
   receiptAutoSubject: "{business} har belastet kredittkortet ditt for faktura {number}",
   receiptBankSubject: "{business} har belastet bankkontoen din for faktura {number}",
   receiptBankLine:
@@ -3925,10 +4589,19 @@ const NB: Dictionary = {
   receiptBalance: "Utestående beløp: {amount}",
   receiptPaidInFull: "Fakturaen er nå betalt i sin helhet.",
   receiptView: "Se fakturaen: {link}",
+  receiptPaidInFullMany: "Disse fakturaene er nå fullt betalt.",
+  receiptViewMany: "Se fakturaene dine: {link}",
+  receiptIncludesTip: "Beløpet inkluderer tips på {amount}.",
+  receiptIncludesRounding: "Beløpet inkluderer {amount} i kortavrunding.",
+  thankYouSubject: "Takk for betalingen, fra {business}",
+  thankYouLine:
+    "Takk for betalingen på {amount} for faktura {number} den {date}. Vi setter pris på samarbeidet.",
   receiptAsCredit:
     "Fakturaen ble trukket tilbake før betalingen din kom inn, så betalingen er lagt til kontoen din som en kreditt på {amount}. Den blir trukket fra dine neste fakturaer.",
   paymentFailedConfirmReason:
     "Banken din vil at du skal bekrefte denne betalingen, så den kunne ikke trekkes automatisk.",
+  paymentFailedMandateReason:
+    "Bankkontoen din må godkjennes på nytt før den kan belastes. Legg den til på nytt fra kundekontoen din.",
   creditSubject: "{business} har gitt deg en kreditt på {amount}",
   creditLine: "{business} har gitt deg en kreditt på {amount} den {date}.",
   creditNumberLine: "Kredittnummer: {number}",
@@ -3975,6 +4648,7 @@ const HR: Dictionary = {
   noLineItems: "Nema stavki.",
   subtotal: "Međuzbroj",
   discount: "Popust",
+  discountPercent: "Popust ({percent}%)",
   tax: "Porez",
   total: "Ukupno",
   amountDue: "Iznos za plaćanje",
@@ -4014,12 +4688,14 @@ const HR: Dictionary = {
   appliedToInvoice: "Primijenjeno na račun br. {number}",
   paymentReceived: "Primljena uplata",
   noActivity: "Nema prometa u ovom razdoblju.",
+  imageNotShown: "Slika nije prikazana u ovom PDF-u",
   openingBalance: "Početno stanje",
   overpaymentCreditNo: "Preplata br. {number}",
   creditRefundNo: "Povrat odobrenja br. {number}",
   print: "Ispis",
   downloadPdf: "Preuzmi PDF",
   payAmount: "Plati {amount}",
+  payNoAmount: "Plati",
   payWith: "Plati putem",
   payByCard: "Kartica ili bankovni račun",
   openingCheckout: "Otvaranje sigurnog plaćanja…",
@@ -4038,6 +4714,8 @@ const HR: Dictionary = {
   autoBillDebiting:
     "Vaš spremljeni bankovni račun ({card}) automatski se tereti. Bankovna plaćanja traju nekoliko radnih dana; ova će stranica prikazati račun kao plaćen kada plaćanje bude zaprimljeno.",
   howToPay: "Kako platiti",
+  cardCurrencyUnavailable:
+    "Online plaćanje nije dostupno za račune u valuti {currency}. Obratite se tvrtki kako biste platili na drugi način.",
   seePaymentTerms: "Uvjete plaćanja pogledajte na dnu ovog računa.",
   contactSender: "Imate pitanja? Obratite se: {name}.",
   contactSenderAt: "Imate pitanja? Obratite se: {name},",
@@ -4061,7 +4739,10 @@ const HR: Dictionary = {
   addTip: "Dodaj napojnicu (neobavezno)",
   enterAmountBetween: "Unesite iznos između {min} i {max}.",
   enterValidTip: "Unesite napojnicu od 0 ili više.",
+  enterTipUpTo: "Unesite napojnicu do {max}.",
   payFullOrPart: "Možete platiti cijeli iznos od {amount} ili njegov dio.",
+  payWholePartNote:
+    "Možete platiti {amount} online. Preostalih {fraction} ne može se platiti online: tvrtka će to riješiti s vama.",
   reviewAndAccept: "Pregledaj i prihvati",
   acceptedOn: "Prihvaćeno {date}.",
   acceptedByOn: "Prihvaćeno {date} (potpisnik: {name}).",
@@ -4071,6 +4752,8 @@ const HR: Dictionary = {
   cannotAcceptOnline:
     "Ovaj dokument trenutačno nije moguće prihvatiti online. Ako imate pitanja, obratite se: {name}.",
   acceptAndSign: "Prihvati i potpiši",
+  documentExpired:
+    "Ovaj dokument istekao je {date} i više se ne može prihvatiti. Za ažuriranu verziju obratite se: {name}.",
   signIntro:
     "Za potpis upišite svoje puno ime. Uz vaše prihvaćanje bilježe se vaše ime, datum i vrijeme te vaša IP adresa.",
   yourFullName: "Vaše puno ime",
@@ -4108,7 +4791,14 @@ const HR: Dictionary = {
   portalFullOption: "Cijeli iznos {amount}",
   savedCard: "Spremljena kartica",
   cardEnding: "{brand} koja završava na {last4}",
+  payWithSaved: "Plati s {method}",
+  payingWithSaved: "Plaćanje s {method}…",
+  savedPaySucceeded: "Hvala! {amount} plaćeno je s {method}.",
+  savedPayProcessing:
+    "Vaše plaćanje od {amount} s {method} se obrađuje. Može potrajati nekoliko radnih dana.",
+  savedPayDeclined: "{method} je odbijena. Pokušajte platiti drugom karticom.",
   bankAccount: "Bankovni račun",
+  bankAccountEnding: "Bankovni račun koji završava na {last4}",
   cardExpires: "Vrijedi do {date}",
   savedCardAutoBill: "Vaši ponavljajući računi automatski se naplaćuju s ove kartice.",
   savedCardNoAutoBill:
@@ -4135,6 +4825,11 @@ const HR: Dictionary = {
     "{business} želi da dodate karticu ili bankovni račun za automatsko plaćanje vaših računa. Podatke unosite na Stripeovoj sigurnoj stranici za plaćanje i sada se ništa ne naplaćuje.",
   cardRequestLink:
     "Dodajte svoje podatke za plaćanje putem ove poveznice. Prijavljuje vas u vaš klijentski račun, radi jednom i istječe za 7 dana:",
+  cardUpdateSubject: "{business} traži da ažurirate svoje podatke za plaćanje",
+  cardUpdateIntro:
+    "{business} želi da ažurirate spremljenu karticu ili bankovni račun za automatsko plaćanje vaših računa. Nove podatke unosite na Stripeovoj sigurnoj stranici za plaćanje, oni zamjenjuju spremljene i sada se ništa ne naplaćuje.",
+  cardUpdateLink:
+    "Ažurirajte svoje podatke za plaćanje putem ove poveznice. Prijavljuje vas u vaš klijentski račun, radi jednom i istječe za 7 dana:",
   portalEmailFooter:
     "Sve svoje račune, ponude i uplate od {business} pogledajte u svom klijentskom računu:",
   emailPayNowLink: "Platite sada: pogledajte i platite račun {number} online na",
@@ -4174,6 +4869,7 @@ const HR: Dictionary = {
   paymentsTab: "Uplate",
   creditsTab: "Odobrenja",
   outstanding: "Neplaćeno",
+  actions: "Radnje",
   badgePaid: "Plaćeno",
   badgeOverdue: "Dospjelo",
   badgePartial: "Djelomično",
@@ -4183,6 +4879,7 @@ const HR: Dictionary = {
   noInvoicesYet: "Još nema računa.",
   noEstimatesYet: "Još nema ponuda.",
   noPaymentsYet: "Još nema uplata.",
+  paymentRefunded: "Povrat: {amount}",
   noCredits: "Nema odobrenja.",
   method: "Način",
   credit: "Odobrenje",
@@ -4201,10 +4898,27 @@ const HR: Dictionary = {
   commentError: "Komentar nije poslan. Pokušajte ponovno.",
   commentTooLong: "Komentar može imati najviše {max} znakova.",
   commentYou: "Vi",
+  commentReply: "Odgovori",
+  commentReplyPlaceholder: "Napišite odgovor…",
+  commentReplyCancel: "Odustani",
   commentEmailSubject: "Odgovor od {business}: {document} {number}",
   commentEmailIntro: "Odgovor od {business} na vaš komentar na {document} {number}:",
   commentEmailView: "Pogledajte razgovor i odgovorite:",
   projectsTab: "Projekti",
+  agreementsTab: "Ugovori",
+  agreementTitle: "Ugovor",
+  noAgreementsYet: "Još nema ugovora.",
+  agreementToSign: "Spremno za potpis",
+  agreementWaiting: "Čeka potpise",
+  agreementAwaitingCountersign: "Čeka supotpis",
+  agreementCompleted: "Dovršeno",
+  agreementCancelled: "Otkazano",
+  agreementExpired: "Isteklo",
+  agreementReviewAndSign: "Pregledaj i potpiši",
+  agreementSignedPdf: "Potpisani PDF",
+  backToAccount: "Natrag na vaš račun",
+  agreementViewOnly:
+    "Ovaj ugovor možete pročitati ovdje. Potpisati ga mogu samo osobe kojima je poslan.",
   project: "Projekt",
   noProjectsYet: "Još nema projekata.",
   projectDiscussion: "Rasprava",
@@ -4213,14 +4927,21 @@ const HR: Dictionary = {
   noProjectFiles: "Još nema datoteka.",
   projectAddFile: "Dodaj datoteku",
   projectUploading: "Prijenos…",
-  projectFileHint: "PDF ili slika, do 10 MB",
-  projectFileTooLarge: "{name} je prevelika (najviše 10 MB).",
-  projectFileError: "{name} nije moguće prenijeti. Koristite PDF ili sliku do 10 MB.",
+  projectFileHint: "PDF, slika, dokument, proračunska tablica ili ZIP, do 50 MB",
+  projectAttachFiles: "Priloži datoteke",
+  postFilesLine: "Datoteke: {names}",
+  projectFileTooLarge: "{name} je prevelika (najviše 50 MB).",
+  projectFileError:
+    "{name} nije moguće prenijeti. Koristite PDF, sliku, dokument, proračunsku tablicu ili ZIP do 50 MB.",
   projectRemoveFile: "Ukloni",
   projectRemoveFileConfirm: "Ukloniti {name}?",
   projectFileFromYou: "Podijelili ste vi",
   projectFileRemoveError: "Datoteku nije moguće ukloniti. Pokušajte ponovno.",
   projectCommentEmailSubject: "{business} je objavio u projektu {project}",
+  projectInviteSubject: "{business}: pozvani ste na projekt {project}",
+  projectInviteIntro:
+    "{business}: pozvani ste na projekt {project} u svom klijentskom računu. Tamo možete pratiti projekt, čitati i pisati u raspravi te dijeliti datoteke.",
+  projectInviteLink: "Otvorite projekt ovom poveznicom. Radi jednom i istječe za 7 dana:",
   projectCommentEmailIntro: "{business} je objavio u projektu {project}:",
   projectCommentEmailView:
     "Prijavite se u svoj klijentski račun da biste vidjeli projekt i odgovorili:",
@@ -4233,9 +4954,9 @@ const HR: Dictionary = {
   tooManyAttempts: "Previše pokušaja. Pričekajte minutu i pokušajte ponovno.",
   portalSignInSubject: "Prijavite se u svoj klijentski račun kod {business}",
   portalSignInIntro:
-    "Ovom poveznicom prijavite se u svoj klijentski račun kod {business}, gdje vidite sve svoje račune, ponude i uplate:",
+    "Ovom poveznicom prijavite se u svoj klijentski račun kod {business}, gdje vidite sve svoje račune, ponude, uplate i ugovore:",
   portalSignInIntroMany:
-    "Jednom od ovih poveznica prijavite se u svoj klijentski račun kod {business}, gdje vidite sve svoje račune, ponude i uplate:",
+    "Jednom od ovih poveznica prijavite se u svoj klijentski račun kod {business}, gdje vidite sve svoje račune, ponude, uplate i ugovore:",
   portalSignInExpiry:
     "Poveznica radi jednom i istječe za 15 minuta. Ako je niste zatražili, zanemarite ovu poruku.",
   signInToSeeAll: "Prijavite se kako biste vidjeli sve svoje dokumente",
@@ -4263,6 +4984,14 @@ const HR: Dictionary = {
   teamRemove: "Ukloni",
   teamRemoveConfirm: "Ukloniti {email}? Ta se osoba više neće moći prijaviti na ovaj račun.",
   teamRemoveError: "Osobu nije moguće ukloniti. Pokušajte ponovno.",
+  teamAccessLabel: "Pristup",
+  teamAccessFull: "Puni pristup",
+  teamAccessDocuments: "Samo računi i ponude",
+  teamMessageLabel: "Osobna poruka (nije obavezno)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} vas je pozvao na klijentski račun {client} kod {business}, gdje možete vidjeti račune i ponude.",
+  portalTeamInviteMessage: "Poruka od {inviter}:",
+  portalLimitedAccessNote: "Možete vidjeti račune i ponude ovog računa.",
   portalTeamInviteSubject: "Pozivnica za račun klijenta {client} kod {business}",
   portalTeamInviteIntro:
     "{inviter} vas je pozvao na klijentski račun {client} kod {business}, gdje možete vidjeti račune i ponude te platiti račune online.",
@@ -4305,6 +5034,8 @@ const HR: Dictionary = {
     "Platite račun online, prema potrebi drugom karticom ili bankovnim računom.",
   paymentFailedView: "Pregledajte i platite račun: {link}",
   receiptSubject: "{business} je primio vašu uplatu za račun {number}",
+  receiptSubjectMany: "{business} je primio vašu uplatu za račune {number}",
+  receiptLineMany: "Hvala vam na uplati od {amount} za račune {number} dana {date}.",
   receiptAutoSubject: "{business} je teretio vašu kreditnu karticu za račun {number}",
   receiptBankSubject: "{business} je teretio vaš bankovni račun za račun {number}",
   receiptBankLine:
@@ -4315,10 +5046,19 @@ const HR: Dictionary = {
   receiptBalance: "Preostali iznos: {amount}",
   receiptPaidInFull: "Račun je sada u potpunosti plaćen.",
   receiptView: "Pogledajte račun: {link}",
+  receiptPaidInFullMany: "Ovi računi su sada u cijelosti plaćeni.",
+  receiptViewMany: "Pogledajte svoje račune: {link}",
+  receiptIncludesTip: "Iznos uključuje napojnicu od {amount}.",
+  receiptIncludesRounding: "Iznos uključuje {amount} zaokruživanja kartice.",
+  thankYouSubject: "Hvala na uplati, {business}",
+  thankYouLine:
+    "Hvala na uplati od {amount} za račun {number} dana {date}. Cijenimo vaše povjerenje.",
   receiptAsCredit:
     "Račun je povučen prije nego što je vaše plaćanje stiglo, pa je plaćanje dodano na vaš račun kao kredit od {amount}. Primijenit će se na vaše buduće račune.",
   paymentFailedConfirmReason:
     "Vaša banka traži da potvrdite ovo plaćanje, pa ga nije bilo moguće automatski naplatiti.",
+  paymentFailedMandateReason:
+    "Vaš bankovni račun mora se ponovno odobriti prije nego što se može teretiti. Ponovno ga dodajte u svom klijentskom računu.",
   creditSubject: "{business} vam je odobrio kredit od {amount}",
   creditLine: "{business} vam je dana {date} odobrio kredit od {amount}.",
   creditNumberLine: "Broj kredita: {number}",
@@ -4365,6 +5105,7 @@ const ET: Dictionary = {
   noLineItems: "Ridu pole.",
   subtotal: "Vahesumma",
   discount: "Allahindlus",
+  discountPercent: "Allahindlus ({percent}%)",
   tax: "Maks",
   total: "Kokku",
   amountDue: "Tasumisele kuuluv summa",
@@ -4404,12 +5145,14 @@ const ET: Dictionary = {
   appliedToInvoice: "Arvestatud arvele nr {number}",
   paymentReceived: "Makse laekunud",
   noActivity: "Sel perioodil tehinguid ei olnud.",
+  imageNotShown: "Pilti selles PDF-is ei kuvata",
   openingBalance: "Algsaldo",
   overpaymentCreditNo: "Ettemaksu krediit nr {number}",
   creditRefundNo: "Krediidi tagastus nr {number}",
   print: "Prindi",
   downloadPdf: "Laadi PDF alla",
   payAmount: "Maksa {amount}",
+  payNoAmount: "Maksa",
   payWith: "Maksa",
   payByCard: "Kaart või pangakonto",
   openingCheckout: "Turvalise makse avamine…",
@@ -4428,6 +5171,8 @@ const ET: Dictionary = {
   autoBillDebiting:
     "Teie salvestatud pangakontolt ({card}) võetakse makse automaatselt. Pangamaksed võtavad mõne tööpäeva; see leht näitab arvet tasutuna, kui makse on laekunud.",
   howToPay: "Kuidas maksta",
+  cardCurrencyUnavailable:
+    "Veebimakse ei ole {currency} arvete puhul saadaval. Võtke muul viisil maksmiseks ettevõttega ühendust.",
   seePaymentTerms: "Maksetingimused leiate selle arve lõpust.",
   contactSender: "Küsimusi? Võtke ühendust: {name}.",
   contactSenderAt: "Küsimusi? Võtke ühendust: {name},",
@@ -4450,7 +5195,10 @@ const ET: Dictionary = {
   addTip: "Lisa jootraha (valikuline)",
   enterAmountBetween: "Sisestage summa vahemikus {min} kuni {max}.",
   enterValidTip: "Sisestage jootraha 0 või rohkem.",
+  enterTipUpTo: "Sisestage jootraha kuni {max}.",
   payFullOrPart: "Võite tasuda kogu summa {amount} või osa sellest.",
+  payWholePartNote:
+    "Saate maksta {amount} veebis. Ülejäänud {fraction} ei saa veebis maksta: ettevõte lahendab selle teiega.",
   reviewAndAccept: "Vaata üle ja kinnita",
   acceptedOn: "Kinnitatud {date}.",
   acceptedByOn: "Kinnitanud {name}, {date}.",
@@ -4459,6 +5207,8 @@ const ET: Dictionary = {
   cannotAcceptOnline:
     "Seda dokumenti ei saa praegu veebis kinnitada. Küsimuste korral võtke ühendust: {name}.",
   acceptAndSign: "Kinnita ja allkirjasta",
+  documentExpired:
+    "Selle dokumendi kehtivus lõppes {date} ja seda ei saa enam kinnitada. Uuendatud dokumendi saamiseks võtke ühendust: {name}.",
   signIntro:
     "Allkirjastamiseks sisestage oma täisnimi. Koos kinnitusega salvestatakse teie nimi, kuupäev ja kellaaeg ning IP-aadress.",
   yourFullName: "Teie täisnimi",
@@ -4495,7 +5245,14 @@ const ET: Dictionary = {
   portalFullOption: "Kogu jääk {amount}",
   savedCard: "Salvestatud kaart",
   cardEnding: "{brand}, mis lõpeb numbritega {last4}",
+  payWithSaved: "Maksa: {method}",
+  payingWithSaved: "Makse: {method}…",
+  savedPaySucceeded: "Aitäh! {amount} maksti: {method}.",
+  savedPayProcessing:
+    "Teie makse {amount} ({method}) on töötlemisel. See võib võtta mõne tööpäeva.",
+  savedPayDeclined: "{method} lükati tagasi. Proovige maksta teise kaardiga.",
   bankAccount: "Pangakonto",
+  bankAccountEnding: "Pangakonto, mis lõpeb numbritega {last4}",
   cardExpires: "Aegub {date}",
   savedCardAutoBill: "Sinu korduvad arved võetakse sellelt kaardilt automaatselt.",
   savedCardNoAutoBill:
@@ -4521,6 +5278,11 @@ const ET: Dictionary = {
     "{business} soovib, et lisaksid kaardi või pangakonto oma arvete automaatseks tasumiseks. Sisestad selle Stripe'i turvalisel maksele lehel ja praegu midagi ei võeta.",
   cardRequestLink:
     "Lisa oma makseandmed selle lingi kaudu. See logib sind kliendikontole sisse, töötab üks kord ja aegub 7 päeva pärast:",
+  cardUpdateSubject: "{business} palub sul makseandmeid uuendada",
+  cardUpdateIntro:
+    "{business} soovib, et uuendaksid salvestatud kaarti või pangakontot oma arvete automaatseks tasumiseks. Sisestad uue Stripe'i turvalisel maksele lehel, see asendab salvestatu ja praegu midagi ei võeta.",
+  cardUpdateLink:
+    "Uuenda oma makseandmeid selle lingi kaudu. See logib sind kliendikontole sisse, töötab üks kord ja aegub 7 päeva pärast:",
   portalEmailFooter:
     "Kõiki oma arveid, pakkumisi ja makseid ettevõttelt {business} näed oma kliendikontol:",
   emailPayNowLink: "Maksa kohe: vaata ja maksa arve {number} veebis aadressil",
@@ -4559,6 +5321,7 @@ const ET: Dictionary = {
   paymentsTab: "Maksed",
   creditsTab: "Kreeditarved",
   outstanding: "Tasumata",
+  actions: "Toimingud",
   badgePaid: "Tasutud",
   badgeOverdue: "Tähtaeg ületatud",
   badgePartial: "Osaliselt",
@@ -4568,6 +5331,7 @@ const ET: Dictionary = {
   noInvoicesYet: "Arveid veel pole.",
   noEstimatesYet: "Pakkumisi veel pole.",
   noPaymentsYet: "Makseid veel pole.",
+  paymentRefunded: "Tagastatud: {amount}",
   noCredits: "Kreeditarveid pole.",
   method: "Viis",
   credit: "Kreeditarve",
@@ -4586,10 +5350,27 @@ const ET: Dictionary = {
   commentError: "Kommentaari ei õnnestunud saata. Proovi uuesti.",
   commentTooLong: "Kommentaar võib olla kuni {max} tähemärki.",
   commentYou: "Sina",
+  commentReply: "Vasta",
+  commentReplyPlaceholder: "Kirjuta vastus…",
+  commentReplyCancel: "Tühista",
   commentEmailSubject: "{business} vastas: {document} {number}",
   commentEmailIntro: "{business} vastas sinu kommentaarile ({document} {number}):",
   commentEmailView: "Vaata vestlust ja vasta:",
   projectsTab: "Projektid",
+  agreementsTab: "Lepingud",
+  agreementTitle: "Leping",
+  noAgreementsYet: "Lepinguid veel pole.",
+  agreementToSign: "Valmis allkirjastamiseks",
+  agreementWaiting: "Ootab allkirju",
+  agreementAwaitingCountersign: "Ootab kaasallkirja",
+  agreementCompleted: "Lõpetatud",
+  agreementCancelled: "Tühistatud",
+  agreementExpired: "Aegunud",
+  agreementReviewAndSign: "Vaata üle ja allkirjasta",
+  agreementSignedPdf: "Allkirjastatud PDF",
+  backToAccount: "Tagasi oma kontole",
+  agreementViewOnly:
+    "Saate seda lepingut siin lugeda. Allkirjastada saavad ainult need, kellele see saadeti.",
   project: "Projekt",
   noProjectsYet: "Projekte veel pole.",
   projectDiscussion: "Arutelu",
@@ -4599,14 +5380,21 @@ const ET: Dictionary = {
   noProjectFiles: "Faile veel pole.",
   projectAddFile: "Lisa fail",
   projectUploading: "Üleslaadimine…",
-  projectFileHint: "PDF või pilt, kuni 10 MB",
-  projectFileTooLarge: "{name} on liiga suur (kuni 10 MB).",
-  projectFileError: "Faili {name} ei saanud üles laadida. Kasuta kuni 10 MB PDF-i või pilti.",
+  projectFileHint: "PDF, pilt, dokument, arvutustabel või ZIP, kuni 50 MB",
+  projectAttachFiles: "Lisa failid",
+  postFilesLine: "Failid: {names}",
+  projectFileTooLarge: "{name} on liiga suur (kuni 50 MB).",
+  projectFileError:
+    "Faili {name} ei saanud üles laadida. Kasuta kuni 50 MB PDF-i, pilti, dokumenti, arvutustabelit või ZIP-i.",
   projectRemoveFile: "Eemalda",
   projectRemoveFileConfirm: "Kas eemaldada {name}?",
   projectFileFromYou: "Sinu jagatud",
   projectFileRemoveError: "Faili ei saanud eemaldada. Proovi uuesti.",
   projectCommentEmailSubject: "{business} postitas projekti {project}",
+  projectInviteSubject: "{business} kutsus sind projekti {project}",
+  projectInviteIntro:
+    "{business} kutsus sind sinu kliendikontos projekti {project}. Seal saad projekti jälgida, arutelu lugeda ja sinna kirjutada ning faile jagada.",
+  projectInviteLink: "Ava projekt selle lingiga. See töötab ühe korra ja aegub 7 päeva pärast:",
   projectCommentEmailIntro: "{business} postitas projekti {project}:",
   projectCommentEmailView: "Logi oma kliendikontole sisse, et projekti näha ja vastata:",
   paymentInProgress: "Selle arve makset juba töödeldakse. Värskenda lehte mõne minuti pärast.",
@@ -4618,9 +5406,9 @@ const ET: Dictionary = {
   tooManyAttempts: "Liiga palju katseid. Oota hetk ja proovi uuesti.",
   portalSignInSubject: "Logi sisse oma kliendikontole ettevõttes {business}",
   portalSignInIntro:
-    "Kasuta seda linki, et logida sisse oma kliendikontole ettevõttes {business}, kus näed kõiki oma arveid, pakkumisi ja makseid:",
+    "Kasuta seda linki, et logida sisse oma kliendikontole ettevõttes {business}, kus näed kõiki oma arveid, pakkumisi, makseid ja lepinguid:",
   portalSignInIntroMany:
-    "Kasuta üht neist linkidest, et logida sisse oma kliendikontole ettevõttes {business}, kus näed kõiki oma arveid, pakkumisi ja makseid:",
+    "Kasuta üht neist linkidest, et logida sisse oma kliendikontole ettevõttes {business}, kus näed kõiki oma arveid, pakkumisi, makseid ja lepinguid:",
   portalSignInExpiry:
     "Link töötab ühe korra ja aegub 15 minuti pärast. Kui sa seda ei küsinud, võid selle e-kirja eirata.",
   signInToSeeAll: "Logi sisse, et näha kõiki oma dokumente",
@@ -4647,6 +5435,14 @@ const ET: Dictionary = {
   teamRemove: "Eemalda",
   teamRemoveConfirm: "Eemaldada {email}? Ta ei saa enam sellele kontole sisse logida.",
   teamRemoveError: "Inimest ei õnnestunud eemaldada. Proovige uuesti.",
+  teamAccessLabel: "Juurdepääs",
+  teamAccessFull: "Täielik juurdepääs",
+  teamAccessDocuments: "Ainult arved ja hinnapakkumised",
+  teamMessageLabel: "Isiklik sõnum (valikuline)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} kutsus teid kliendikontole {client} ettevõttes {business}, kus saate vaadata arveid ja hinnapakkumisi.",
+  portalTeamInviteMessage: "Sõnum saatjalt {inviter}:",
+  portalLimitedAccessNote: "Näete selle konto arveid ja hinnapakkumisi.",
   portalTeamInviteSubject: "Kutse kliendi {client} kontole ettevõttes {business}",
   portalTeamInviteIntro:
     "{inviter} kutsus teid kliendi {client} kontole ettevõttes {business}, kus näete arveid ja pakkumisi ning saate arveid veebis tasuda.",
@@ -4686,6 +5482,8 @@ const ET: Dictionary = {
   paymentFailedDeclined: "Palun tasuge arve veebis, vajaduse korral teise kaardi või pangakontoga.",
   paymentFailedView: "Vaata ja tasu arve: {link}",
   receiptSubject: "{business} sai teie makse arve {number} eest",
+  receiptSubjectMany: "{business} sai teie makse arvete {number} eest",
+  receiptLineMany: "Täname teid makse {amount} eest arvete {number} alusel kuupäeval {date}.",
   receiptAutoSubject: "{business} debiteeris teie krediitkaarti arve {number} eest",
   receiptBankSubject: "{business} võttis arve {number} eest makse teie pangakontolt",
   receiptBankLine: "Teie salvestatud pangakontolt võeti {date} arve {number} eest {amount}. Aitäh!",
@@ -4694,10 +5492,19 @@ const ET: Dictionary = {
   receiptBalance: "Tasumata summa: {amount}",
   receiptPaidInFull: "Arve on nüüd täielikult tasutud.",
   receiptView: "Vaata arvet: {link}",
+  receiptPaidInFullMany: "Need arved on nüüd täielikult tasutud.",
+  receiptViewMany: "Vaadake oma arveid: {link}",
+  receiptIncludesTip: "Summa sisaldab {amount} jootraha.",
+  receiptIncludesRounding: "Summa sisaldab {amount} kaardi ümardust.",
+  thankYouSubject: "Täname makse eest, {business}",
+  thankYouLine:
+    "Täname teid {amount} makse eest arve {number} eest kuupäeval {date}. Hindame teie usaldust.",
   receiptAsCredit:
     "Arve võeti tagasi enne teie makse saabumist, seega lisati makse teie kontole krediidina summas {amount}. See arvestatakse teie järgmiste arvete tasumisel.",
   paymentFailedConfirmReason:
     "Teie pank soovib, et kinnitaksite selle makse, seega ei saanud seda automaatselt võtta.",
+  paymentFailedMandateReason:
+    "Teie pangakonto tuleb enne debiteerimist uuesti volitada. Lisage see uuesti oma kliendikontol.",
   creditSubject: "{business} andis teile krediiti summas {amount}",
   creditLine: "{business} andis teile {date} krediiti summas {amount}.",
   creditNumberLine: "Krediidi number: {number}",
@@ -4742,6 +5549,7 @@ const EL: Dictionary = {
   noLineItems: "Δεν υπάρχουν είδη.",
   subtotal: "Μερικό σύνολο",
   discount: "Έκπτωση",
+  discountPercent: "Έκπτωση ({percent}%)",
   tax: "Φόρος",
   total: "Σύνολο",
   amountDue: "Πληρωτέο ποσό",
@@ -4781,12 +5589,14 @@ const EL: Dictionary = {
   appliedToInvoice: "Συμψηφίστηκε με το τιμολόγιο αρ. {number}",
   paymentReceived: "Ελήφθη πληρωμή",
   noActivity: "Δεν υπάρχουν κινήσεις σε αυτή την περίοδο.",
+  imageNotShown: "Η εικόνα δεν εμφανίζεται σε αυτό το PDF",
   openingBalance: "Υπόλοιπο έναρξης",
   overpaymentCreditNo: "Πίστωση υπερπληρωμής αρ. {number}",
   creditRefundNo: "Επιστροφή πίστωσης αρ. {number}",
   print: "Εκτύπωση",
   downloadPdf: "Λήψη PDF",
   payAmount: "Πληρωμή {amount}",
+  payNoAmount: "Πληρωμή",
   payWith: "Πληρωμή με",
   payByCard: "Κάρτα ή τραπεζικός λογαριασμός",
   openingCheckout: "Άνοιγμα ασφαλούς πληρωμής…",
@@ -4805,6 +5615,8 @@ const EL: Dictionary = {
   autoBillDebiting:
     "Ο αποθηκευμένος τραπεζικός σας λογαριασμός ({card}) χρεώνεται αυτόματα. Οι τραπεζικές πληρωμές χρειάζονται μερικές εργάσιμες ημέρες· αυτή η σελίδα θα δείξει το τιμολόγιο ως εξοφλημένο μόλις ολοκληρωθεί η πληρωμή.",
   howToPay: "Τρόπος πληρωμής",
+  cardCurrencyUnavailable:
+    "Η ηλεκτρονική πληρωμή δεν είναι διαθέσιμη για τιμολόγια σε {currency}. Επικοινωνήστε με την επιχείρηση για να πληρώσετε με άλλο τρόπο.",
   seePaymentTerms: "Δείτε τους όρους πληρωμής στο κάτω μέρος του τιμολογίου.",
   contactSender: "Ερωτήσεις; Επικοινωνία: {name}.",
   contactSenderAt: "Ερωτήσεις; Επικοινωνία: {name},",
@@ -4828,7 +5640,10 @@ const EL: Dictionary = {
   addTip: "Προσθήκη φιλοδωρήματος (προαιρετικό)",
   enterAmountBetween: "Εισαγάγετε ποσό από {min} έως {max}.",
   enterValidTip: "Εισαγάγετε φιλοδώρημα 0 ή μεγαλύτερο.",
+  enterTipUpTo: "Εισαγάγετε φιλοδώρημα έως {max}.",
   payFullOrPart: "Μπορείτε να πληρώσετε ολόκληρο το ποσό των {amount} ή μέρος του.",
+  payWholePartNote:
+    "Μπορείτε να πληρώσετε {amount} online. Το υπόλοιπο {fraction} δεν μπορεί να πληρωθεί online: η επιχείρηση θα το διευθετήσει μαζί σας.",
   reviewAndAccept: "Έλεγχος και αποδοχή",
   acceptedOn: "Έγινε αποδεκτό στις {date}.",
   acceptedByOn: "Αποδοχή από {name} στις {date}.",
@@ -4838,6 +5653,8 @@ const EL: Dictionary = {
   cannotAcceptOnline:
     "Αυτό το έγγραφο δεν μπορεί να γίνει αποδεκτό ηλεκτρονικά αυτή τη στιγμή. Για ερωτήσεις, επικοινωνία: {name}.",
   acceptAndSign: "Αποδοχή και υπογραφή",
+  documentExpired:
+    "Αυτό το έγγραφο έληξε στις {date} και δεν μπορεί πλέον να γίνει αποδεκτό. Για ενημερωμένο έγγραφο, επικοινωνία: {name}.",
   signIntro:
     "Πληκτρολογήστε το ονοματεπώνυμό σας για να υπογράψετε. Μαζί με την αποδοχή σας καταγράφονται το όνομά σας, η ημερομηνία και η ώρα, καθώς και η διεύθυνση IP σας.",
   yourFullName: "Το ονοματεπώνυμό σας",
@@ -4876,7 +5693,14 @@ const EL: Dictionary = {
   portalFullOption: "Ολόκληρο το υπόλοιπο {amount}",
   savedCard: "Αποθηκευμένη κάρτα",
   cardEnding: "{brand} που λήγει σε {last4}",
+  payWithSaved: "Πληρωμή με {method}",
+  payingWithSaved: "Πληρωμή με {method}…",
+  savedPaySucceeded: "Ευχαριστούμε! Πληρώθηκαν {amount} με {method}.",
+  savedPayProcessing:
+    "Η πληρωμή σας {amount} από {method} βρίσκεται σε επεξεργασία. Μπορεί να χρειαστούν λίγες εργάσιμες ημέρες.",
+  savedPayDeclined: "Η {method} απορρίφθηκε. Δοκιμάστε να πληρώσετε με άλλη κάρτα.",
   bankAccount: "Τραπεζικός λογαριασμός",
+  bankAccountEnding: "Τραπεζικός λογαριασμός που τελειώνει σε {last4}",
   cardExpires: "Λήγει {date}",
   savedCardAutoBill: "Τα επαναλαμβανόμενα τιμολόγιά σας χρεώνονται αυτόματα σε αυτή την κάρτα.",
   savedCardNoAutoBill:
@@ -4904,6 +5728,11 @@ const EL: Dictionary = {
     "Η {business} θα ήθελε να προσθέσετε μια κάρτα ή έναν τραπεζικό λογαριασμό για την αυτόματη πληρωμή των τιμολογίων σας. Τα εισάγετε στην ασφαλή σελίδα πληρωμής της Stripe και δεν χρεώνεται τίποτα τώρα.",
   cardRequestLink:
     "Προσθέστε τα στοιχεία πληρωμής σας με αυτόν τον σύνδεσμο. Σας συνδέει στον λογαριασμό πελάτη σας, λειτουργεί μία φορά και λήγει σε 7 ημέρες:",
+  cardUpdateSubject: "Η {business} σας ζητά να ενημερώσετε τα στοιχεία πληρωμής σας",
+  cardUpdateIntro:
+    "Η {business} θα ήθελε να ενημερώσετε την αποθηκευμένη κάρτα ή τον αποθηκευμένο τραπεζικό λογαριασμό για την αυτόματη πληρωμή των τιμολογίων σας. Εισάγετε τα νέα στοιχεία στην ασφαλή σελίδα πληρωμής της Stripe, αντικαθιστούν τα αποθηκευμένα και δεν χρεώνεται τίποτα τώρα.",
+  cardUpdateLink:
+    "Ενημερώστε τα στοιχεία πληρωμής σας με αυτόν τον σύνδεσμο. Σας συνδέει στον λογαριασμό πελάτη σας, λειτουργεί μία φορά και λήγει σε 7 ημέρες:",
   portalEmailFooter:
     "Δείτε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας από {business} στον λογαριασμό πελάτη σας:",
   emailPayNowLink: "Πληρωμή τώρα: δείτε και πληρώστε το τιμολόγιο {number} online στο",
@@ -4944,6 +5773,7 @@ const EL: Dictionary = {
   paymentsTab: "Πληρωμές",
   creditsTab: "Πιστωτικά",
   outstanding: "Εκκρεμεί",
+  actions: "Ενέργειες",
   badgePaid: "Εξοφλήθηκε",
   badgeOverdue: "Εκπρόθεσμο",
   badgePartial: "Μερικώς",
@@ -4953,6 +5783,7 @@ const EL: Dictionary = {
   noInvoicesYet: "Δεν υπάρχουν ακόμα τιμολόγια.",
   noEstimatesYet: "Δεν υπάρχουν ακόμα προσφορές.",
   noPaymentsYet: "Δεν υπάρχουν ακόμα πληρωμές.",
+  paymentRefunded: "Επιστροφή: {amount}",
   noCredits: "Δεν υπάρχουν πιστωτικά.",
   method: "Τρόπος",
   credit: "Πιστωτικό",
@@ -4971,10 +5802,27 @@ const EL: Dictionary = {
   commentError: "Δεν ήταν δυνατή η αποστολή του σχολίου. Δοκιμάστε ξανά.",
   commentTooLong: "Τα σχόλια μπορούν να έχουν έως {max} χαρακτήρες.",
   commentYou: "Εσείς",
+  commentReply: "Απάντηση",
+  commentReplyPlaceholder: "Γράψτε μια απάντηση…",
+  commentReplyCancel: "Ακύρωση",
   commentEmailSubject: "Απάντηση από {business}: {document} {number}",
   commentEmailIntro: "Απάντηση από {business} στο σχόλιό σας για {document} {number}:",
   commentEmailView: "Δείτε τη συζήτηση και απαντήστε:",
   projectsTab: "Έργα",
+  agreementsTab: "Συμφωνίες",
+  agreementTitle: "Συμφωνία",
+  noAgreementsYet: "Δεν υπάρχουν ακόμη συμφωνίες.",
+  agreementToSign: "Έτοιμο για υπογραφή",
+  agreementWaiting: "Αναμονή υπογραφών",
+  agreementAwaitingCountersign: "Αναμονή προσυπογραφής",
+  agreementCompleted: "Ολοκληρώθηκε",
+  agreementCancelled: "Ακυρώθηκε",
+  agreementExpired: "Έληξε",
+  agreementReviewAndSign: "Έλεγχος και υπογραφή",
+  agreementSignedPdf: "Υπογεγραμμένο PDF",
+  backToAccount: "Πίσω στον λογαριασμό σας",
+  agreementViewOnly:
+    "Μπορείτε να διαβάσετε αυτή τη συμφωνία εδώ. Μόνο όσοι την έλαβαν μπορούν να την υπογράψουν.",
   project: "Έργο",
   noProjectsYet: "Δεν υπάρχουν ακόμα έργα.",
   projectDiscussion: "Συζήτηση",
@@ -4983,15 +5831,22 @@ const EL: Dictionary = {
   noProjectFiles: "Δεν υπάρχουν ακόμα αρχεία.",
   projectAddFile: "Προσθήκη αρχείου",
   projectUploading: "Μεταφόρτωση…",
-  projectFileHint: "PDF ή εικόνα, έως 10 MB",
-  projectFileTooLarge: "Το {name} είναι πολύ μεγάλο (έως 10 MB).",
+  projectFileHint: "PDF, εικόνα, έγγραφο, υπολογιστικό φύλλο ή ZIP, έως 50 MB",
+  projectAttachFiles: "Επισύναψη αρχείων",
+  postFilesLine: "Αρχεία: {names}",
+  projectFileTooLarge: "Το {name} είναι πολύ μεγάλο (έως 50 MB).",
   projectFileError:
-    "Δεν ήταν δυνατή η μεταφόρτωση του {name}. Χρησιμοποιήστε PDF ή εικόνα έως 10 MB.",
+    "Δεν ήταν δυνατή η μεταφόρτωση του {name}. Χρησιμοποιήστε PDF, εικόνα, έγγραφο, υπολογιστικό φύλλο ή ZIP έως 50 MB.",
   projectRemoveFile: "Αφαίρεση",
   projectRemoveFileConfirm: "Αφαίρεση του {name};",
   projectFileFromYou: "Κοινοποιήθηκε από εσάς",
   projectFileRemoveError: "Δεν ήταν δυνατή η αφαίρεση του αρχείου. Δοκιμάστε ξανά.",
   projectCommentEmailSubject: "Η {business} δημοσίευσε στο έργο {project}",
+  projectInviteSubject: "Η {business} σας προσκάλεσε στο έργο {project}",
+  projectInviteIntro:
+    "Η {business} σας προσκάλεσε στο έργο {project} στον λογαριασμό πελάτη σας. Εκεί μπορείτε να παρακολουθείτε το έργο, να διαβάζετε και να γράφετε στη συζήτηση και να μοιράζεστε αρχεία.",
+  projectInviteLink:
+    "Ανοίξτε το έργο με αυτόν τον σύνδεσμο. Λειτουργεί μία φορά και λήγει σε 7 ημέρες:",
   projectCommentEmailIntro: "Η {business} δημοσίευσε στο έργο {project}:",
   projectCommentEmailView:
     "Συνδεθείτε στον λογαριασμό πελάτη σας για να δείτε το έργο και να απαντήσετε:",
@@ -5006,9 +5861,9 @@ const EL: Dictionary = {
   tooManyAttempts: "Πάρα πολλές προσπάθειες. Περιμένετε ένα λεπτό και δοκιμάστε ξανά.",
   portalSignInSubject: "Σύνδεση στον λογαριασμό πελάτη σας – {business}",
   portalSignInIntro:
-    "Χρησιμοποιήστε αυτόν τον σύνδεσμο για να συνδεθείτε στον λογαριασμό πελάτη σας ({business}), όπου βλέπετε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας:",
+    "Χρησιμοποιήστε αυτόν τον σύνδεσμο για να συνδεθείτε στον λογαριασμό πελάτη σας ({business}), όπου βλέπετε όλα τα τιμολόγια, τις προσφορές, τις πληρωμές και τις συμφωνίες σας:",
   portalSignInIntroMany:
-    "Χρησιμοποιήστε έναν από αυτούς τους συνδέσμους για να συνδεθείτε στον λογαριασμό πελάτη σας ({business}), όπου βλέπετε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας:",
+    "Χρησιμοποιήστε έναν από αυτούς τους συνδέσμους για να συνδεθείτε στον λογαριασμό πελάτη σας ({business}), όπου βλέπετε όλα τα τιμολόγια, τις προσφορές, τις πληρωμές και τις συμφωνίες σας:",
   portalSignInExpiry:
     "Ο σύνδεσμος λειτουργεί μία φορά και λήγει σε 15 λεπτά. Αν δεν τον ζητήσατε, αγνοήστε αυτό το email.",
   signInToSeeAll: "Συνδεθείτε για να δείτε όλα τα έγγραφά σας",
@@ -5037,6 +5892,15 @@ const EL: Dictionary = {
   teamRemoveConfirm:
     "Αφαίρεση του {email}; Δεν θα μπορεί πλέον να συνδεθεί σε αυτόν τον λογαριασμό.",
   teamRemoveError: "Δεν ήταν δυνατή η αφαίρεση αυτού του ατόμου. Δοκιμάστε ξανά.",
+  teamAccessLabel: "Πρόσβαση",
+  teamAccessFull: "Πλήρης πρόσβαση",
+  teamAccessDocuments: "Μόνο τιμολόγια και προσφορές",
+  teamMessageLabel: "Προσωπικό μήνυμα (προαιρετικό)",
+  portalTeamInviteIntroDocuments:
+    "Ο/Η {inviter} σας προσκάλεσε στον λογαριασμό πελάτη {client} στην {business}, όπου μπορείτε να βλέπετε τιμολόγια και προσφορές.",
+  portalTeamInviteMessage: "Ένα μήνυμα από {inviter}:",
+  portalLimitedAccessNote:
+    "Μπορείτε να βλέπετε τα τιμολόγια και τις προσφορές αυτού του λογαριασμού.",
   portalTeamInviteSubject: "Πρόσκληση στον λογαριασμό {client} στην {business}",
   portalTeamInviteIntro:
     "Ο/Η {inviter} σας προσκάλεσε στον λογαριασμό πελάτη {client} στην {business}, όπου μπορείτε να βλέπετε τιμολόγια και προσφορές και να πληρώνετε τιμολόγια online.",
@@ -5080,6 +5944,9 @@ const EL: Dictionary = {
     "Πληρώστε το τιμολόγιο online, με άλλη κάρτα ή τραπεζικό λογαριασμό αν χρειάζεται.",
   paymentFailedView: "Δείτε και πληρώστε το τιμολόγιο: {link}",
   receiptSubject: "Η {business} έλαβε την πληρωμή σας για το τιμολόγιο {number}",
+  receiptSubjectMany: "Η {business} έλαβε την πληρωμή σας για τα τιμολόγια {number}",
+  receiptLineMany:
+    "Σας ευχαριστούμε για την πληρωμή {amount} για τα τιμολόγια {number} στις {date}.",
   receiptAutoSubject: "Η {business} χρέωσε την πιστωτική σας κάρτα για το τιμολόγιο {number}",
   receiptBankSubject: "Η {business} χρέωσε τον τραπεζικό σας λογαριασμό για το τιμολόγιο {number}",
   receiptBankLine:
@@ -5090,10 +5957,19 @@ const EL: Dictionary = {
   receiptBalance: "Υπόλοιπο προς πληρωμή: {amount}",
   receiptPaidInFull: "Το τιμολόγιο έχει πλέον εξοφληθεί πλήρως.",
   receiptView: "Δείτε το τιμολόγιο: {link}",
+  receiptPaidInFullMany: "Αυτά τα τιμολόγια έχουν πλέον εξοφληθεί πλήρως.",
+  receiptViewMany: "Δείτε τα τιμολόγιά σας: {link}",
+  receiptIncludesTip: "Το ποσό περιλαμβάνει φιλοδώρημα {amount}.",
+  receiptIncludesRounding: "Το ποσό περιλαμβάνει στρογγυλοποίηση κάρτας {amount}.",
+  thankYouSubject: "Σας ευχαριστούμε για την πληρωμή σας, από {business}",
+  thankYouLine:
+    "Σας ευχαριστούμε για την πληρωμή σας ύψους {amount} για το τιμολόγιο {number} στις {date}. Εκτιμούμε τη συνεργασία μας.",
   receiptAsCredit:
     "Το τιμολόγιο αποσύρθηκε πριν φτάσει η πληρωμή σας, οπότε η πληρωμή προστέθηκε στον λογαριασμό σας ως πίστωση ύψους {amount}. Θα χρησιμοποιηθεί στα επόμενα τιμολόγιά σας.",
   paymentFailedConfirmReason:
     "Η τράπεζά σας ζητά να επιβεβαιώσετε αυτή την πληρωμή, γι' αυτό δεν ήταν δυνατή η αυτόματη χρέωση.",
+  paymentFailedMandateReason:
+    "Ο τραπεζικός σας λογαριασμός πρέπει να εγκριθεί ξανά πριν χρεωθεί. Προσθέστε τον ξανά από τον λογαριασμό πελάτη σας.",
   creditSubject: "Η {business} σας χορήγησε πίστωση {amount}",
   creditLine: "Η {business} σας χορήγησε πίστωση {amount} στις {date}.",
   creditNumberLine: "Αριθμός πίστωσης: {number}",
@@ -5141,6 +6017,7 @@ const RO: Dictionary = {
   noLineItems: "Nicio poziție.",
   subtotal: "Subtotal",
   discount: "Reducere",
+  discountPercent: "Reducere ({percent}%)",
   tax: "Taxă",
   total: "Total",
   amountDue: "Sumă de plată",
@@ -5180,12 +6057,14 @@ const RO: Dictionary = {
   appliedToInvoice: "Aplicat facturii nr. {number}",
   paymentReceived: "Plată primită",
   noActivity: "Nicio activitate în această perioadă.",
+  imageNotShown: "Imaginea nu este afișată în acest PDF",
   openingBalance: "Sold inițial",
   overpaymentCreditNo: "Credit din plată în plus nr. {number}",
   creditRefundNo: "Rambursarea creditului nr. {number}",
   print: "Tipărește",
   downloadPdf: "Descarcă PDF",
   payAmount: "Plătește {amount}",
+  payNoAmount: "Plătește",
   payWith: "Plătiți cu",
   payByCard: "Card sau cont bancar",
   openingCheckout: "Se deschide plata securizată…",
@@ -5204,6 +6083,8 @@ const RO: Dictionary = {
   autoBillDebiting:
     "Contul bancar salvat ({card}) este debitat automat. Plățile bancare durează câteva zile lucrătoare; această pagină va afișa factura ca plătită după primirea plății.",
   howToPay: "Cum plătiți",
+  cardCurrencyUnavailable:
+    "Plata online nu este disponibilă pentru facturile în {currency}. Contactați firma pentru a plăti în alt mod.",
   seePaymentTerms: "Consultați condițiile de plată din partea de jos a acestei facturi.",
   contactSender: "Întrebări? Contactați {name}.",
   contactSenderAt: "Întrebări? Contactați {name}:",
@@ -5225,7 +6106,10 @@ const RO: Dictionary = {
   addTip: "Adaugă bacșiș (opțional)",
   enterAmountBetween: "Introduceți o sumă între {min} și {max}.",
   enterValidTip: "Introduceți un bacșiș de 0 sau mai mult.",
+  enterTipUpTo: "Introduceți un bacșiș de cel mult {max}.",
   payFullOrPart: "Puteți plăti întreaga sumă de {amount} sau doar o parte din ea.",
+  payWholePartNote:
+    "Puteți plăti {amount} online. Restul de {fraction} nu poate fi plătit online: firma îl va regla cu dvs.",
   reviewAndAccept: "Verifică și acceptă",
   acceptedOn: "Acceptat pe {date}.",
   acceptedByOn: "Acceptat de {name} pe {date}.",
@@ -5235,6 +6119,8 @@ const RO: Dictionary = {
   cannotAcceptOnline:
     "Acest document nu poate fi acceptat online momentan. Dacă aveți întrebări, contactați {name}.",
   acceptAndSign: "Acceptă și semnează",
+  documentExpired:
+    "Acest document a expirat la {date} și nu mai poate fi acceptat. Contactați {name} pentru o versiune actualizată.",
   signIntro:
     "Introduceți numele complet pentru a semna. Numele, data și ora, precum și adresa IP sunt înregistrate odată cu acceptarea.",
   yourFullName: "Numele dvs. complet",
@@ -5272,7 +6158,14 @@ const RO: Dictionary = {
   portalFullOption: "Sold integral {amount}",
   savedCard: "Card salvat",
   cardEnding: "{brand} care se termină în {last4}",
+  payWithSaved: "Plătiți cu {method}",
+  payingWithSaved: "Se plătește cu {method}…",
+  savedPaySucceeded: "Vă mulțumim! {amount} a fost plătit cu {method}.",
+  savedPayProcessing:
+    "Plata dvs. de {amount} din {method} este în curs de procesare. Poate dura câteva zile lucrătoare.",
+  savedPayDeclined: "{method} a fost refuzat. Încercați să plătiți cu alt card.",
   bankAccount: "Cont bancar",
+  bankAccountEnding: "Cont bancar care se termină în {last4}",
   cardExpires: "Expiră {date}",
   savedCardAutoBill: "Facturile recurente vă sunt debitate automat de pe acest card.",
   savedCardNoAutoBill:
@@ -5300,6 +6193,11 @@ const RO: Dictionary = {
     "{business} dorește să adăugați un card sau un cont bancar pentru plata automată a facturilor dvs. Le introduceți pe pagina de plată securizată Stripe și acum nu se debitează nimic.",
   cardRequestLink:
     "Adăugați datele de plată folosind acest link. Vă conectează la contul de client, funcționează o singură dată și expiră în 7 zile:",
+  cardUpdateSubject: "{business} vă solicită să actualizați datele de plată",
+  cardUpdateIntro:
+    "{business} dorește să actualizați cardul sau contul bancar salvat pentru plata automată a facturilor dvs. Introduceți datele noi pe pagina de plată securizată Stripe, acestea le înlocuiesc pe cele salvate, iar acum nu se debitează nimic.",
+  cardUpdateLink:
+    "Actualizați datele de plată folosind acest link. Vă conectează la contul de client, funcționează o singură dată și expiră în 7 zile:",
   portalEmailFooter:
     "Vedeți toate facturile, ofertele și plățile de la {business} în contul dumneavoastră de client:",
   emailPayNowLink: "Plătiți acum: vedeți și plătiți factura {number} online la",
@@ -5338,6 +6236,7 @@ const RO: Dictionary = {
   paymentsTab: "Plăți",
   creditsTab: "Credite",
   outstanding: "Restant",
+  actions: "Acțiuni",
   badgePaid: "Plătită",
   badgeOverdue: "Restantă",
   badgePartial: "Parțial",
@@ -5347,6 +6246,7 @@ const RO: Dictionary = {
   noInvoicesYet: "Nicio factură încă.",
   noEstimatesYet: "Nicio ofertă încă.",
   noPaymentsYet: "Nicio plată încă.",
+  paymentRefunded: "Rambursat: {amount}",
   noCredits: "Niciun credit.",
   method: "Metodă",
   credit: "Credit",
@@ -5365,11 +6265,28 @@ const RO: Dictionary = {
   commentError: "Comentariul nu a putut fi trimis. Încercați din nou.",
   commentTooLong: "Comentariile pot avea cel mult {max} caractere.",
   commentYou: "Dumneavoastră",
+  commentReply: "Răspundeți",
+  commentReplyPlaceholder: "Scrieți un răspuns…",
+  commentReplyCancel: "Anulați",
   commentEmailSubject: "{business} a răspuns despre {document} {number}",
   commentEmailIntro:
     "{business} a răspuns la comentariul dumneavoastră despre {document} {number}:",
   commentEmailView: "Vedeți conversația și răspundeți:",
   projectsTab: "Proiecte",
+  agreementsTab: "Contracte",
+  agreementTitle: "Contract",
+  noAgreementsYet: "Încă nu există contracte.",
+  agreementToSign: "Gata de semnat",
+  agreementWaiting: "Se așteaptă semnăturile",
+  agreementAwaitingCountersign: "Se așteaptă contrasemnătura",
+  agreementCompleted: "Finalizat",
+  agreementCancelled: "Anulat",
+  agreementExpired: "Expirat",
+  agreementReviewAndSign: "Citește și semnează",
+  agreementSignedPdf: "PDF semnat",
+  backToAccount: "Înapoi la contul dvs.",
+  agreementViewOnly:
+    "Puteți citi acest contract aici. Doar persoanele cărora le-a fost trimis îl pot semna.",
   project: "Proiect",
   noProjectsYet: "Niciun proiect încă.",
   projectDiscussion: "Discuție",
@@ -5379,15 +6296,22 @@ const RO: Dictionary = {
   noProjectFiles: "Niciun fișier încă.",
   projectAddFile: "Adăugați un fișier",
   projectUploading: "Se încarcă…",
-  projectFileHint: "PDF sau imagine, până la 10 MB",
-  projectFileTooLarge: "{name} este prea mare (maximum 10 MB).",
+  projectFileHint: "PDF, imagine, document, foaie de calcul sau ZIP, până la 50 MB",
+  projectAttachFiles: "Atașați fișiere",
+  postFilesLine: "Fișiere: {names}",
+  projectFileTooLarge: "{name} este prea mare (maximum 50 MB).",
   projectFileError:
-    "{name} nu a putut fi încărcat. Folosiți un PDF sau o imagine de până la 10 MB.",
+    "{name} nu a putut fi încărcat. Folosiți un PDF, o imagine, un document, o foaie de calcul sau un ZIP de până la 50 MB.",
   projectRemoveFile: "Eliminați",
   projectRemoveFileConfirm: "Eliminați {name}?",
   projectFileFromYou: "Partajat de dvs.",
   projectFileRemoveError: "Fișierul nu a putut fi eliminat. Încercați din nou.",
   projectCommentEmailSubject: "{business} a publicat în proiectul {project}",
+  projectInviteSubject: "{business} v-a invitat în proiectul {project}",
+  projectInviteIntro:
+    "{business} v-a invitat în proiectul {project} din contul dvs. de client. Acolo puteți urmări proiectul, citi și scrie în discuție și partaja fișiere.",
+  projectInviteLink:
+    "Deschideți proiectul cu acest link. Funcționează o singură dată și expiră în 7 zile:",
   projectCommentEmailIntro: "{business} a publicat în proiectul {project}:",
   projectCommentEmailView:
     "Conectați-vă la contul de client pentru a vedea proiectul și a răspunde:",
@@ -5401,9 +6325,9 @@ const RO: Dictionary = {
   tooManyAttempts: "Prea multe încercări. Așteptați un minut și încercați din nou.",
   portalSignInSubject: "Conectați-vă la contul de client {business}",
   portalSignInIntro:
-    "Folosiți acest link pentru a vă conecta la contul de client {business}, unde vedeți toate facturile, ofertele și plățile:",
+    "Folosiți acest link pentru a vă conecta la contul de client {business}, unde vedeți toate facturile, ofertele, plățile și contractele:",
   portalSignInIntroMany:
-    "Folosiți unul dintre aceste linkuri pentru a vă conecta la contul de client {business}, unde vedeți toate facturile, ofertele și plățile:",
+    "Folosiți unul dintre aceste linkuri pentru a vă conecta la contul de client {business}, unde vedeți toate facturile, ofertele, plățile și contractele:",
   portalSignInExpiry:
     "Linkul funcționează o singură dată și expiră în 15 minute. Dacă nu l-ați cerut, ignorați acest e-mail.",
   signInToSeeAll: "Conectați-vă pentru a vedea toate documentele",
@@ -5431,6 +6355,14 @@ const RO: Dictionary = {
   teamRemove: "Eliminați",
   teamRemoveConfirm: "Eliminați {email}? Persoana nu se va mai putea conecta la acest cont.",
   teamRemoveError: "Persoana nu a putut fi eliminată. Încercați din nou.",
+  teamAccessLabel: "Acces",
+  teamAccessFull: "Acces complet",
+  teamAccessDocuments: "Doar facturi și oferte",
+  teamMessageLabel: "Mesaj personal (opțional)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} v-a invitat în contul de client {client} la {business}, unde puteți vedea facturi și oferte.",
+  portalTeamInviteMessage: "Un mesaj de la {inviter}:",
+  portalLimitedAccessNote: "Puteți vedea facturile și ofertele acestui cont.",
   portalTeamInviteSubject: "Invitație la contul {client} la {business}",
   portalTeamInviteIntro:
     "{inviter} v-a invitat în contul de client {client} la {business}, unde puteți vedea facturi și oferte și puteți plăti facturi online.",
@@ -5475,6 +6407,8 @@ const RO: Dictionary = {
     "Vă rugăm să plătiți factura online, cu alt card sau alt cont bancar dacă este nevoie.",
   paymentFailedView: "Vizualizați și plătiți factura: {link}",
   receiptSubject: "{business} a primit plata dvs. pentru factura {number}",
+  receiptSubjectMany: "{business} a primit plata dvs. pentru facturile {number}",
+  receiptLineMany: "Vă mulțumim pentru plata de {amount} pentru facturile {number} din {date}.",
   receiptAutoSubject: "{business} v-a debitat cardul de credit pentru factura {number}",
   receiptBankSubject: "{business} v-a debitat contul bancar pentru factura {number}",
   receiptBankLine:
@@ -5485,10 +6419,19 @@ const RO: Dictionary = {
   receiptBalance: "Sumă de plată rămasă: {amount}",
   receiptPaidInFull: "Factura este acum plătită integral.",
   receiptView: "Vedeți factura: {link}",
+  receiptPaidInFullMany: "Aceste facturi sunt acum plătite integral.",
+  receiptViewMany: "Vizualizați facturile dvs.: {link}",
+  receiptIncludesTip: "Suma include un bacșiș de {amount}.",
+  receiptIncludesRounding: "Suma include {amount} rotunjire de card.",
+  thankYouSubject: "Vă mulțumim pentru plată, din partea {business}",
+  thankYouLine:
+    "Vă mulțumim pentru plata de {amount} pentru factura {number} din {date}. Apreciem încrederea dumneavoastră.",
   receiptAsCredit:
     "Factura a fost retrasă înainte de sosirea plății dvs., așa că plata a fost adăugată în contul dvs. ca un credit de {amount}. Va fi aplicat facturilor dvs. viitoare.",
   paymentFailedConfirmReason:
     "Banca dvs. vă cere să confirmați această plată, așa că nu a putut fi încasată automat.",
+  paymentFailedMandateReason:
+    "Contul dvs. bancar trebuie autorizat din nou înainte de a putea fi debitat. Adăugați-l din nou din contul dvs. de client.",
   creditSubject: "{business} v-a acordat un credit de {amount}",
   creditLine: "{business} v-a acordat un credit de {amount} pe {date}.",
   creditNumberLine: "Număr credit: {number}",
@@ -5535,6 +6478,7 @@ const RU: Dictionary = {
   noLineItems: "Нет позиций.",
   subtotal: "Промежуточный итог",
   discount: "Скидка",
+  discountPercent: "Скидка ({percent}%)",
   tax: "Налог",
   total: "Итого",
   amountDue: "К оплате",
@@ -5574,12 +6518,14 @@ const RU: Dictionary = {
   appliedToInvoice: "Зачтено в счёт № {number}",
   paymentReceived: "Платёж получен",
   noActivity: "За этот период операций нет.",
+  imageNotShown: "Изображение не показано в этом PDF",
   openingBalance: "Начальное сальдо",
   overpaymentCreditNo: "Переплата № {number}",
   creditRefundNo: "Возврат кредита № {number}",
   print: "Печать",
   downloadPdf: "Скачать PDF",
   payAmount: "Оплатить {amount}",
+  payNoAmount: "Оплатить",
   payWith: "Способ оплаты",
   payByCard: "Карта или банковский счёт",
   openingCheckout: "Открываем защищённую оплату…",
@@ -5598,6 +6544,8 @@ const RU: Dictionary = {
   autoBillDebiting:
     "С вашего сохранённого банковского счёта ({card}) автоматически списывается оплата. Банковские платежи занимают несколько рабочих дней; эта страница покажет счёт оплаченным, когда платёж поступит.",
   howToPay: "Как оплатить",
+  cardCurrencyUnavailable:
+    "Онлайн-оплата недоступна для счетов в {currency}. Свяжитесь с компанией, чтобы оплатить другим способом.",
   seePaymentTerms: "Условия оплаты указаны в конце этого счёта.",
   contactSender: "Есть вопросы? Обращайтесь: {name}.",
   contactSenderAt: "Есть вопросы? Обращайтесь: {name},",
@@ -5621,7 +6569,10 @@ const RU: Dictionary = {
   addTip: "Добавить чаевые (необязательно)",
   enterAmountBetween: "Введите сумму от {min} до {max}.",
   enterValidTip: "Введите сумму чаевых от 0.",
+  enterTipUpTo: "Введите чаевые не более {max}.",
   payFullOrPart: "Вы можете оплатить всю сумму {amount} или её часть.",
+  payWholePartNote:
+    "Вы можете оплатить {amount} онлайн. Оставшиеся {fraction} нельзя оплатить онлайн: компания урегулирует это с вами.",
   reviewAndAccept: "Просмотреть и принять",
   acceptedOn: "Принято {date}.",
   acceptedByOn: "Принято {date}, подписант: {name}.",
@@ -5631,6 +6582,8 @@ const RU: Dictionary = {
   cannotAcceptOnline:
     "Сейчас этот документ нельзя принять онлайн. Если у вас есть вопросы, обращайтесь: {name}.",
   acceptAndSign: "Принять и подписать",
+  documentExpired:
+    "Срок действия этого документа истёк {date}, и его больше нельзя принять. Чтобы получить обновлённый документ, обращайтесь: {name}.",
   signIntro:
     "Чтобы подписать, введите своё полное имя. Вместе с вашим согласием сохраняются ваше имя, дата и время, а также ваш IP-адрес.",
   yourFullName: "Ваше полное имя",
@@ -5668,7 +6621,14 @@ const RU: Dictionary = {
   portalFullOption: "Весь остаток {amount}",
   savedCard: "Сохранённая карта",
   cardEnding: "{brand}, оканчивающаяся на {last4}",
+  payWithSaved: "Оплатить: {method}",
+  payingWithSaved: "Оплата: {method}…",
+  savedPaySucceeded: "Спасибо! {amount} оплачено: {method}.",
+  savedPayProcessing:
+    "Ваш платёж {amount} ({method}) обрабатывается. Это может занять несколько рабочих дней.",
+  savedPayDeclined: "{method}: платёж отклонён. Попробуйте оплатить другой картой.",
   bankAccount: "Банковский счёт",
+  bankAccountEnding: "Банковский счёт, оканчивающийся на {last4}",
   cardExpires: "Действует до {date}",
   savedCardAutoBill: "Ваши регулярные счета автоматически списываются с этой карты.",
   savedCardNoAutoBill:
@@ -5695,6 +6655,11 @@ const RU: Dictionary = {
     "{business} просит вас добавить карту или банковский счёт для автоматической оплаты ваших счетов. Вы вводите данные на защищённой странице оплаты Stripe, и сейчас ничего не списывается.",
   cardRequestLink:
     "Добавьте платёжные данные по этой ссылке. Она выполняет вход в ваш клиентский кабинет, работает один раз и действует 7 дней:",
+  cardUpdateSubject: "{business} просит вас обновить платёжные данные",
+  cardUpdateIntro:
+    "{business} просит вас обновить сохранённую карту или банковский счёт для автоматической оплаты ваших счетов. Вы вводите новые данные на защищённой странице оплаты Stripe, они заменяют сохранённые, и сейчас ничего не списывается.",
+  cardUpdateLink:
+    "Обновите платёжные данные по этой ссылке. Она выполняет вход в ваш клиентский кабинет, работает один раз и действует 7 дней:",
   portalEmailFooter:
     "Все ваши счета, сметы и платежи от {business} доступны в вашем личном кабинете клиента:",
   emailPayNowLink: "Оплатить сейчас: посмотрите и оплатите счёт {number} онлайн по ссылке",
@@ -5733,6 +6698,7 @@ const RU: Dictionary = {
   paymentsTab: "Платежи",
   creditsTab: "Кредиты",
   outstanding: "К оплате",
+  actions: "Действия",
   badgePaid: "Оплачен",
   badgeOverdue: "Просрочен",
   badgePartial: "Частично",
@@ -5742,6 +6708,7 @@ const RU: Dictionary = {
   noInvoicesYet: "Счетов пока нет.",
   noEstimatesYet: "Смет пока нет.",
   noPaymentsYet: "Платежей пока нет.",
+  paymentRefunded: "Возвращено: {amount}",
   noCredits: "Кредитов нет.",
   method: "Способ",
   credit: "Кредит",
@@ -5760,10 +6727,27 @@ const RU: Dictionary = {
   commentError: "Не удалось отправить комментарий. Попробуйте ещё раз.",
   commentTooLong: "Комментарий может содержать до {max} символов.",
   commentYou: "Вы",
+  commentReply: "Ответить",
+  commentReplyPlaceholder: "Напишите ответ…",
+  commentReplyCancel: "Отмена",
   commentEmailSubject: "Ответ от {business}: {document} {number}",
   commentEmailIntro: "Ответ от {business} на ваш комментарий к документу {document} {number}:",
   commentEmailView: "Посмотреть переписку и ответить:",
   projectsTab: "Проекты",
+  agreementsTab: "Договоры",
+  agreementTitle: "Договор",
+  noAgreementsYet: "Договоров пока нет.",
+  agreementToSign: "Готов к подписанию",
+  agreementWaiting: "Ожидает подписей",
+  agreementAwaitingCountersign: "Ожидает встречной подписи",
+  agreementCompleted: "Завершён",
+  agreementCancelled: "Отменён",
+  agreementExpired: "Истёк",
+  agreementReviewAndSign: "Просмотреть и подписать",
+  agreementSignedPdf: "Подписанный PDF",
+  backToAccount: "Назад в ваш аккаунт",
+  agreementViewOnly:
+    "Вы можете прочитать этот договор здесь. Подписать его могут только те, кому он был отправлен.",
   project: "Проект",
   noProjectsYet: "Проектов пока нет.",
   projectDiscussion: "Обсуждение",
@@ -5772,14 +6756,21 @@ const RU: Dictionary = {
   noProjectFiles: "Файлов пока нет.",
   projectAddFile: "Добавить файл",
   projectUploading: "Загрузка…",
-  projectFileHint: "PDF или изображение, до 10 МБ",
-  projectFileTooLarge: "Файл {name} слишком большой (максимум 10 МБ).",
-  projectFileError: "Не удалось загрузить {name}. Используйте PDF или изображение до 10 МБ.",
+  projectFileHint: "PDF, изображение, документ, таблица или ZIP, до 50 МБ",
+  projectAttachFiles: "Прикрепить файлы",
+  postFilesLine: "Файлы: {names}",
+  projectFileTooLarge: "Файл {name} слишком большой (максимум 50 МБ).",
+  projectFileError:
+    "Не удалось загрузить {name}. Используйте PDF, изображение, документ, таблицу или ZIP до 50 МБ.",
   projectRemoveFile: "Удалить",
   projectRemoveFileConfirm: "Удалить {name}?",
   projectFileFromYou: "Вы поделились",
   projectFileRemoveError: "Не удалось удалить файл. Попробуйте ещё раз.",
   projectCommentEmailSubject: "{business}: новая запись в проекте {project}",
+  projectInviteSubject: "{business} пригласил вас в проект {project}",
+  projectInviteIntro:
+    "{business} пригласил вас в проект {project} в вашем клиентском кабинете. Там вы можете следить за проектом, читать и писать в обсуждении и делиться файлами.",
+  projectInviteLink: "Откройте проект по этой ссылке. Она работает один раз и действует 7 дней:",
   projectCommentEmailIntro: "{business} написал(а) в проекте {project}:",
   projectCommentEmailView: "Войдите в клиентский аккаунт, чтобы открыть проект и ответить:",
   paymentInProgress:
@@ -5792,9 +6783,9 @@ const RU: Dictionary = {
   tooManyAttempts: "Слишком много попыток. Подождите минуту и попробуйте снова.",
   portalSignInSubject: "Вход в кабинет клиента {business}",
   portalSignInIntro:
-    "Войдите в кабинет клиента {business} по этой ссылке. Там вы увидите все свои счета, сметы и платежи:",
+    "Войдите в кабинет клиента {business} по этой ссылке. Там вы увидите все свои счета, сметы, платежи и договоры:",
   portalSignInIntroMany:
-    "Войдите в кабинет клиента {business} по одной из этих ссылок. Там вы увидите все свои счета, сметы и платежи:",
+    "Войдите в кабинет клиента {business} по одной из этих ссылок. Там вы увидите все свои счета, сметы, платежи и договоры:",
   portalSignInExpiry:
     "Ссылка действует один раз и истекает через 15 минут. Если вы её не запрашивали, просто проигнорируйте письмо.",
   signInToSeeAll: "Войдите, чтобы увидеть все свои документы",
@@ -5821,6 +6812,14 @@ const RU: Dictionary = {
   teamRemove: "Удалить",
   teamRemoveConfirm: "Удалить {email}? Этот человек больше не сможет входить в аккаунт.",
   teamRemoveError: "Не удалось удалить этого человека. Попробуйте ещё раз.",
+  teamAccessLabel: "Доступ",
+  teamAccessFull: "Полный доступ",
+  teamAccessDocuments: "Только счета и сметы",
+  teamMessageLabel: "Личное сообщение (необязательно)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} пригласил(а) вас в клиентский аккаунт {client} в {business}, где можно просматривать счета и сметы.",
+  portalTeamInviteMessage: "Сообщение от {inviter}:",
+  portalLimitedAccessNote: "Вам доступны счета и сметы этого аккаунта.",
   portalTeamInviteSubject: "Приглашение в аккаунт {client} у {business}",
   portalTeamInviteIntro:
     "{inviter} пригласил(а) вас в клиентский аккаунт {client} у {business}, где можно просматривать счета и сметы и оплачивать счета онлайн.",
@@ -5863,6 +6862,8 @@ const RU: Dictionary = {
     "Пожалуйста, оплатите счёт онлайн, при необходимости другой картой или банковским счётом.",
   paymentFailedView: "Просмотреть и оплатить счёт: {link}",
   receiptSubject: "{business} получил(а) ваш платёж по счёту {number}",
+  receiptSubjectMany: "{business} получил(а) ваш платёж по счетам {number}",
+  receiptLineMany: "Спасибо за ваш платёж {amount} по счетам {number} от {date}.",
   receiptAutoSubject: "{business} списал(а) оплату с вашей кредитной карты по счёту {number}",
   receiptBankSubject: "{business} списала оплату с вашего банковского счёта по счёту {number}",
   receiptBankLine:
@@ -5872,10 +6873,19 @@ const RU: Dictionary = {
   receiptBalance: "Остаток к оплате: {amount}",
   receiptPaidInFull: "Счёт полностью оплачен.",
   receiptView: "Посмотреть счёт: {link}",
+  receiptPaidInFullMany: "Эти счета теперь полностью оплачены.",
+  receiptViewMany: "Посмотреть ваши счета: {link}",
+  receiptIncludesTip: "Сумма включает чаевые в размере {amount}.",
+  receiptIncludesRounding: "Сумма включает {amount} округления по карте.",
+  thankYouSubject: "Спасибо за оплату, от {business}",
+  thankYouLine:
+    "Спасибо за оплату {amount} по счёту {number} от {date}. Мы ценим сотрудничество с вами.",
   receiptAsCredit:
     "Счёт был отозван до поступления вашего платежа, поэтому платёж зачислен на ваш счёт как кредит на сумму {amount}. Он будет учтён в ваших следующих счетах.",
   paymentFailedConfirmReason:
     "Ваш банк просит вас подтвердить этот платёж, поэтому его не удалось списать автоматически.",
+  paymentFailedMandateReason:
+    "Ваш банковский счёт нужно авторизовать заново, прежде чем с него можно будет списать оплату. Добавьте его снова в своём клиентском кабинете.",
   creditSubject: "{business} предоставил(а) вам кредит на сумму {amount}",
   creditLine: "{business} предоставил(а) вам кредит на сумму {amount} {date}.",
   creditNumberLine: "Номер кредита: {number}",
@@ -5962,7 +6972,29 @@ export type DocumentLocale = {
   language: DocumentLanguage;
   /** BCP 47 locale used to format the document's dates and numbers. */
   locale: string;
+  /** English that says Quote for Estimate: the account language is English (UK) (see usesQuotes). */
+  quotes?: boolean;
 };
+
+/**
+ * FreshBooks calls Estimates "Quotes" when the account language is English (UK) (#514). Only the
+ * words change: routes, API names and stored values stay "estimate".
+ */
+export function usesQuotes(businessLocale: string | null | undefined): boolean {
+  const { language, region } = localeParts(businessLocale);
+  return language === "en" && region === "GB";
+}
+
+/** English text with Estimate(s) said as Quote(s): "an estimate" → "a quote", "ESTIMATE" → "QUOTE". */
+export function quoteWording(text: string): string {
+  return text
+    .replaceAll(
+      /\b(?:([Aa])n )?([Ee])stimate(s?)\b/g,
+      (_m, a: string | undefined, e: string, s: string) =>
+        `${a ? `${a} ` : ""}${e === "E" ? "Q" : "q"}uote${s}`,
+    )
+    .replaceAll(/\bESTIMATE(S?)\b/g, "QUOTE$1");
+}
 
 /**
  * The language and formatting locale of a document sent to a client: the client's language when it
@@ -5980,13 +7012,14 @@ export function resolveDocumentLocale(opts: {
   const clientLanguage = normalizeDocumentLanguage(opts.clientLanguage);
   const language = clientLanguage ?? normalizeDocumentLanguage(business.language) ?? "en";
   // Same language as the business (or no supported language): keep the business's formatting.
+  const quotes = language === "en" && usesQuotes(opts.businessLocale) ? { quotes: true } : {};
   if (!clientLanguage || normalizeDocumentLanguage(business.language) === clientLanguage) {
-    return { language, locale: businessLocale };
+    return { language, locale: businessLocale, ...quotes };
   }
   const country = String(opts.clientCountry ?? "").trim();
   const region = /^[A-Za-z]{2}$/.test(country) ? country.toUpperCase() : business.region;
   const locale = (region && validLocale(`${clientLanguage}-${region}`)) || clientLanguage;
-  return { language, locale };
+  return { language, locale, ...quotes };
 }
 
 /**
@@ -6005,9 +7038,11 @@ export function documentEmailAmount(opts: {
   const businessLocale = (opts.businessLocale && validLocale(opts.businessLocale)) || "en-US";
   if (locale === businessLocale || !Number.isFinite(opts.amount)) return opts.fallback;
   try {
-    return new Intl.NumberFormat(locale, { style: "currency", currency: opts.currencyCode }).format(
-      opts.amount,
-    );
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: opts.currencyCode,
+      ...moneyFractionDigits(opts.currencyCode),
+    }).format(opts.amount);
   } catch {
     return opts.fallback;
   }
@@ -6015,9 +7050,26 @@ export function documentEmailAmount(opts: {
 
 export type Translate = (key: DocumentStringKey, vars?: Record<string, string | number>) => string;
 
-/** A translator for one language; {placeholders} are filled from `vars`. Unknown languages read English. */
-export function documentTranslator(language: string | null | undefined): Translate {
+/**
+ * A translator for one language; {placeholders} are filled from `vars`. Unknown languages read English.
+ * With `quotes` (a DocumentLocale of an English (UK) account), English says Quote for Estimate.
+ */
+export function documentTranslator(
+  language: string | null | undefined,
+  wording?: { quotes?: boolean } | null,
+): Translate {
   const lang = normalizeDocumentLanguage(language) ?? "en";
+  const translate = baseTranslator(lang);
+  if (lang !== "en" || !wording?.quotes) return translate;
+  return (key, vars) => quoteWording(translate(key, vars));
+}
+
+/** The translator for a document's resolved locale (its language, and Quote wording when it has it). */
+export function localeTranslator(locale: Partial<DocumentLocale> | null | undefined): Translate {
+  return documentTranslator(locale?.language, locale);
+}
+
+function baseTranslator(lang: DocumentLanguage): Translate {
   const dict = DOCUMENT_STRINGS[lang];
   return (key, vars) => {
     let template = dict[key] ?? EN[key];
@@ -6096,13 +7148,17 @@ const AMOUNT_LABEL: Record<DocumentEmailKind, DocumentStringKey> = {
  */
 export function defaultDocumentEmail(opts: {
   language?: string | null;
+  /** English (UK) accounts say Quote for Estimate (DocumentLocale.quotes). */
+  quotes?: boolean;
   kind: DocumentEmailKind;
   number?: string;
   amount?: string;
+  /** An invoice's deposit still to pay, formatted: a "Deposit Due" line under the amount. */
+  deposit?: string;
   businessName?: string;
   recipientName?: string;
 }): { subject: string; message: string } {
-  const t = documentTranslator(opts.language);
+  const t = documentTranslator(opts.language, opts);
   const number = opts.number ?? "";
   const business = (opts.businessName ?? "").trim();
   const docName = t(DOCUMENT_NAME[opts.kind]);
@@ -6117,10 +7173,14 @@ export function defaultDocumentEmail(opts: {
   const amount = opts.amount
     ? `\n${t("emailAmountLine", { label: t(AMOUNT_LABEL[opts.kind]), amount: opts.amount })}`
     : "";
+  const deposit =
+    opts.deposit && opts.kind === "invoice"
+      ? `\n${t("emailAmountLine", { label: t("depositDue"), amount: opts.deposit })}`
+      : "";
   const signature = business ? `\n\n${t("emailRegards")}\n${business}` : "";
   return {
     subject,
-    message: `${greeting}\n\n${line}${amount}\n\n${t("emailThanks")}${signature}`,
+    message: `${greeting}\n\n${line}${amount}${deposit}\n\n${t("emailThanks")}${signature}`,
   };
 }
 
@@ -6179,11 +7239,13 @@ export function reminderDueStatus(language: string | null | undefined, days: num
 
 export type ClientEmailKind =
   | "payment_receipt"
+  | "payment_thank_you"
   | "payment_failed"
   | "credit_issued"
   | "refund"
   | "comment_reply"
   | "portal_invite"
+  | "project_invite"
   | "card_request";
 
 /**
@@ -6194,6 +7256,8 @@ export type ClientEmailKind =
  */
 export function defaultClientEmail(opts: {
   language?: string | null;
+  /** English (UK) accounts say Quote for Estimate (DocumentLocale.quotes). */
+  quotes?: boolean;
   kind: ClientEmailKind;
   /** Without a contact name the greeting has none ("Hello,"). */
   hasName?: boolean;
@@ -6205,14 +7269,18 @@ export function defaultClientEmail(opts: {
   paidInFull?: boolean;
   /** Receipts: the invoice was withdrawn, so the payment became the client's credit. */
   asCredit?: boolean;
+  /** Receipts: one payment for several invoices (#721). */
+  manyInvoices?: boolean;
   /** Refunds: of a payment on an invoice, or of a credit. */
   refundOf?: "invoice" | "credit";
   /** Credits: the credit has a number. */
   hasNumber?: boolean;
   /** Comment replies: a post in a project discussion, not a comment on an invoice or estimate. */
   project?: boolean;
+  /** Card requests: the client already has a card or bank account on file, so they're asked to update it. */
+  hasSavedMethod?: boolean;
 }): { subject: string; body: string } {
-  const t = documentTranslator(opts.language);
+  const t = documentTranslator(opts.language, opts);
   const business = "{{company_name}}";
   const greeting =
     opts.hasName === false
@@ -6237,7 +7305,9 @@ export function defaultClientEmail(opts: {
             ? opts.bankDebit
               ? "receiptBankSubject"
               : "receiptAutoSubject"
-            : "receiptSubject",
+            : opts.manyInvoices
+              ? "receiptSubjectMany"
+              : "receiptSubject",
           vars,
         ),
         body: lines(
@@ -6246,17 +7316,36 @@ export function defaultClientEmail(opts: {
               ? opts.bankDebit
                 ? "receiptBankLine"
                 : "receiptAutoLine"
-              : "receiptLine",
+              : opts.manyInvoices
+                ? "receiptLineMany"
+                : "receiptLine",
             vars,
           ),
+          // The tip or card rounding in what was charged (#703); the line is left out without one.
+          "{{payment_breakdown}}",
           opts.asCredit
             ? t("receiptAsCredit", { amount: "{{amount_paid}}" })
             : opts.paidInFull
-              ? t("receiptPaidInFull")
+              ? t(opts.manyInvoices ? "receiptPaidInFullMany" : "receiptPaidInFull")
               : t("receiptBalance", { amount: "{{amount_outstanding}}" }),
           "",
-          opts.asCredit ? account : t("receiptView", { link: "{{link}}" }),
+          opts.asCredit
+            ? account
+            : t(opts.manyInvoices ? "receiptViewMany" : "receiptView", { link: "{{link}}" }),
         ),
+      };
+    }
+    case "payment_thank_you": {
+      // "Send a thank you" on a payment notification (#629).
+      const vars = {
+        business,
+        number: "{{invoice_number}}",
+        amount: "{{amount_paid}}",
+        date: "{{payment_date}}",
+      };
+      return {
+        subject: t("thankYouSubject", vars),
+        body: lines(t("thankYouLine", vars), "", t("receiptView", { link: "{{link}}" })),
       };
     }
     case "payment_failed": {
@@ -6336,17 +7425,32 @@ export function defaultClientEmail(opts: {
         ),
       };
     }
-    case "card_request":
+    case "card_request": {
+      const update = opts.hasSavedMethod === true;
       return {
-        subject: t("cardRequestSubject", { business }),
+        subject: t(update ? "cardUpdateSubject" : "cardRequestSubject", { business }),
         body: lines(
-          t("cardRequestIntro", { business }),
+          t(update ? "cardUpdateIntro" : "cardRequestIntro", { business }),
           "",
-          `${t("cardRequestLink")}\n{{sign_in_link}}`,
+          `${t(update ? "cardUpdateLink" : "cardRequestLink")}\n{{sign_in_link}}`,
           "",
           `${t("portalInviteLater")}\n{{account_link}}`,
         ),
       };
+    }
+    case "project_invite": {
+      const vars = { business, project: "{{project}}" };
+      return {
+        subject: t("projectInviteSubject", vars),
+        body: lines(
+          t("projectInviteIntro", vars),
+          "",
+          `${t("projectInviteLink")}\n{{sign_in_link}}`,
+          "",
+          `${t("portalInviteLater")}\n{{account_link}}`,
+        ),
+      };
+    }
     case "portal_invite":
       return {
         subject: t("portalInviteSubject", { business }),
@@ -6359,4 +7463,13 @@ export function defaultClientEmail(opts: {
         ),
       };
   }
+}
+
+/**
+ * The discount row's label: "Discount (7%)" for a percent discount, "Discount" otherwise. Shared by
+ * the in-app view, the portal, the printable page and the PDFs so they all read the same.
+ */
+export function discountLabel(T: Translate, percent: unknown): string {
+  const n = Number(percent);
+  return Number.isFinite(n) && n > 0 ? T("discountPercent", { percent: String(n) }) : T("discount");
 }

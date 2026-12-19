@@ -129,10 +129,113 @@ export function fiscalYearStartOf(date: string, startMonth = 1, startDay = 1): s
 
 const SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/**
+ * Where the business's fiscal year starts: the month (1-12) and day (1 unless the year end isn't a
+ * month end, e.g. December 31 for a December 30 year end). Every fiscal period (the reports'
+ * default period, the dashboard's years and charts) comes from this, so they always agree.
+ */
+export type FiscalStart = { month: number; day: number };
+
+/** The fiscal start of a business profile (BusinessProfile, ReportBusinessInfo). */
+export function fiscalStartOf(info: {
+  fiscalYearStartMonth?: number | null;
+  fiscalYearStartDay?: number | null;
+}): FiscalStart {
+  const month = Number(info.fiscalYearStartMonth);
+  const day = Number(info.fiscalYearStartDay);
+  return {
+    month: month >= 1 && month <= 12 ? month : 1,
+    day: day >= 1 && day <= 31 ? Math.floor(day) : 1,
+  };
+}
+
+/** The fiscal year (by the year it starts in) containing `date`, and its first and last day. */
+export function fiscalPeriod(
+  date: string,
+  start: FiscalStart,
+): { year: number; start: string; end: string } {
+  const year = fiscalYearOf(date, start.month, start.day);
+  return { year, ...fiscalYearRange(year, start.month, start.day) };
+}
+
+/** Fiscal year `year`'s first and last day. */
+export function fiscalYearDates(year: number | string, start: FiscalStart) {
+  return fiscalYearRange(year, start.month, start.day);
+}
+
+const iso = (y: number, m: number, d: number) => {
+  // Month m (1-based, may run past 12) of year y, day d clamped to that month's last day.
+  const first = new Date(Date.UTC(y, m - 1, 1));
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return `${first.getUTCFullYear()}-${pad(first.getUTCMonth() + 1)}-${pad(Math.min(d, last))}`;
+};
+const dayBefore = (date: string) => {
+  const t = Date.parse(`${date}T00:00:00Z`) - 86_400_000;
+  return new Date(t).toISOString().slice(0, 10);
+};
+
+export type MonthBucket = {
+  /** YYYY-MM of the month it is named after. */
+  key: string;
+  /** "Jan" … "Dec". */
+  label: string;
+  year: number;
+  month: number;
+  /** First and last day (YYYY-MM-DD). */
+  start: string;
+  end: string;
+};
+
+/**
+ * The months of a period, for a report's monthly columns: from `start`, a month at a time on
+ * `start`'s day of the month (calendar months when it is the 1st). A fiscal year that starts on
+ * December 31 has twelve months, December 31 – January 30 ("Jan") to December 1 – 30 ("Dec"); each
+ * is named after the calendar month most of its days are in. Null for less than two months or more
+ * than twelve.
+ */
+export function periodMonths(start: string, end: string): MonthBucket[] | null {
+  const buckets = monthBuckets(start, end, 12);
+  return buckets && buckets.length >= 2 ? buckets : null;
+}
+
+/**
+ * The months of any period, as periodMonths lays them out (a month at a time on `start`'s day), up
+ * to `limit` of them: null when the period is longer (or the dates are invalid). The dashboard's
+ * charts use it for periods longer than a year (#565).
+ */
+export function monthBuckets(start: string, end: string, limit = 120): MonthBucket[] | null {
+  const [sy, sm, sd] = start.split("-").map(Number);
+  if (!sy || !sm || !sd || !end || end < start) return null;
+  const buckets: MonthBucket[] = [];
+  for (let i = 0; i <= limit; i++) {
+    const from = iso(sy, sm + i, sd);
+    if (from > end) break;
+    if (i === limit) return null;
+    const next = iso(sy, sm + i + 1, sd);
+    const to = next > end ? end : dayBefore(next);
+    const named = sd <= 16 ? from : dayBefore(next);
+    const year = Number(named.slice(0, 4));
+    const month = Number(named.slice(5, 7));
+    buckets.push({
+      key: named.slice(0, 7),
+      label: SHORT[month - 1],
+      year,
+      month,
+      start: from,
+      end: to,
+    });
+  }
+  return buckets;
+}
+
 /** The twelve month labels of a fiscal year in order ("Jul", "Aug", ... "Jun"). */
-export function fiscalMonthLabels(startMonth = 1): string[] {
+export function fiscalMonthLabels(startMonth = 1, startDay = 1): string[] {
   const sm = startMonth >= 1 && startMonth <= 12 ? startMonth : 1;
-  return Array.from({ length: 12 }, (_, i) => SHORT[(sm - 1 + i) % 12]);
+  const range = fiscalYearRange(2001, sm, startDay);
+  return (
+    periodMonths(range.start, range.end)?.map((b) => b.label) ??
+    Array.from({ length: 12 }, (_, i) => SHORT[(sm - 1 + i) % 12])
+  );
 }
 
 /** Short name of fiscal year `year`: "2026" for a calendar fiscal year, otherwise "2026–27". */

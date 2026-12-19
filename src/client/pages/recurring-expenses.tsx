@@ -94,7 +94,7 @@ export function RecurringExpensesPage() {
       render: (r) => (
         <div style={{ minWidth: 0 }}>
           <div className="ui-cell-primary">{r.vendor || "—"}</div>
-          <div className="ui-cell-sub">{r.categoryName || "Uncategorized"}</div>
+          <div className="ui-cell-sub">{r.categoryName || "Uncategorized Expenses"}</div>
           {r.staffName ? <div className="ui-cell-sub">{r.staffName}</div> : null}
         </div>
       ),
@@ -207,6 +207,8 @@ export function RecurringExpensesPage() {
         columns={columns}
         rowKey={(r) => r.sourceId}
         loading={list.isLoading}
+        loadError={list.data ? undefined : list.error}
+        onRetry={() => void list.refetch()}
         onRowClick={edit}
         onEditRow={edit}
         onQuickAdd={() => navigate({ to: "/expenses/new", search: { recurring: true } })}

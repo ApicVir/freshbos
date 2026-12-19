@@ -38,6 +38,18 @@ type ResourceProgress = {
   imported: number;
   skipped: number;
   conflicts?: number;
+  locked?: number;
+  failed?: number;
+  /** Deleted in FreshBooks since an earlier import, and marked deleted here. */
+  deleted?: { count: number; ids: string[] };
+  /** Deleted in FreshBooks, but kept here because something made in Freshbos uses it. */
+  inUse?: number;
+  notImported?: Array<{
+    reason: "conflict" | "locked" | "failed" | "in_use";
+    message: string;
+    count: number;
+    ids: string[];
+  }>;
   error?: string;
 };
 
@@ -663,6 +675,119 @@ function ImportControls({
   );
 }
 
+function notImportedCount(r: ResourceProgress): number {
+  return (r.conflicts ?? 0) + (r.locked ?? 0) + (r.failed ?? 0) + (r.inUse ?? 0);
+}
+
+const NOT_IMPORTED_LABEL = {
+  conflict: "Kept your record",
+  locked: "Lock date",
+  failed: "Could not be saved",
+  in_use: "Used in Freshbos",
+} as const;
+
+/**
+ * What the import brought in and what it left out, once it has stopped: a count per kind of
+ * record, the resources FreshBooks refused (with its reason), and the records not imported (with
+ * the reason and their FreshBooks ids) so nothing is silently missing.
+ */
+function ImportSummary({ job }: { job: Job }) {
+  const imported = job.progress.resources.filter((r) => r.fetched > 0 || r.imported > 0);
+  const skippedResources = job.progress.resources.filter((r) => r.status === "skipped");
+  const notImported = job.progress.resources.flatMap((r) =>
+    (r.notImported ?? []).map((n) => ({ ...n, resource: r.label })),
+  );
+  const deleted = job.progress.resources.filter((r) => r.deleted?.count);
+  const files = job.progress.files;
+  const missing = notImported.reduce((n, x) => n + x.count, 0) + files.failed;
+  return (
+    <section aria-label="Import summary" style={{ display: "grid", gap: 10 }}>
+      <h3 style={{ margin: 0, fontSize: 15 }}>
+        {job.status === "completed" ? "Import summary" : "Imported so far"}
+      </h3>
+      <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+        {job.totals.imported} record{job.totals.imported === 1 ? "" : "s"} imported
+        {job.totals.skipped ? `, ${job.totals.skipped} already imported and left unchanged` : ""}
+        {missing ? `, ${missing} not imported (see below)` : ", nothing left out"}.
+      </p>
+      {imported.length ? (
+        <ul
+          style={{
+            margin: 0,
+            paddingLeft: 18,
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+            gap: "2px 16px",
+            fontSize: 13.5,
+          }}
+        >
+          {imported.map((r) => (
+            <li key={r.id}>
+              {r.label}: <strong>{r.imported + r.skipped}</strong>
+              {notImportedCount(r) ? (
+                <span className="muted"> ({notImportedCount(r)} not imported)</span>
+              ) : null}
+            </li>
+          ))}
+          {files.downloaded || files.failed ? (
+            <li>
+              Receipts and logo: <strong>{files.downloaded}</strong>
+              {files.failed ? <span className="muted"> ({files.failed} failed)</span> : null}
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+      {deleted.length ? (
+        <div className="notice" style={{ display: "grid", gap: 6 }}>
+          <strong>Deleted in FreshBooks</strong>
+          <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4, fontSize: 13 }}>
+            {deleted.map((r) => (
+              <li key={r.id}>
+                {r.label}: {r.deleted!.count} deleted in FreshBooks since an earlier import, so
+                marked deleted here too.{" "}
+                <span className="muted">
+                  FreshBooks id{r.deleted!.ids.length === 1 ? "" : "s"}: {r.deleted!.ids.join(", ")}
+                  {r.deleted!.count > r.deleted!.ids.length ? ", …" : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {job.status === "completed" ? (
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+          Retainers aren&apos;t imported: FreshBooks&apos; API doesn&apos;t list them. Set them up
+          again from each client&apos;s page. Team members come in without access: invite them from
+          Team Members.
+        </p>
+      ) : null}
+      {notImported.length || skippedResources.length ? (
+        <div className="notice warn" style={{ display: "grid", gap: 6 }}>
+          <strong>Skipped, and why</strong>
+          <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4, fontSize: 13 }}>
+            {notImported.map((n) => (
+              <li key={`${n.resource}-${n.reason}-${n.message}`}>
+                {n.resource}: {n.count} {n.reason === "in_use" ? "kept" : "not imported"} (
+                {NOT_IMPORTED_LABEL[n.reason]}). {n.message}{" "}
+                <span className="muted">
+                  FreshBooks id{n.ids.length === 1 ? "" : "s"}: {n.ids.join(", ")}
+                  {n.count > n.ids.length ? ", …" : ""}
+                </span>
+              </li>
+            ))}
+            {skippedResources.map((r) => (
+              <li key={r.id}>
+                {r.label}: not available from FreshBooks for this account.{" "}
+                {r.error ? <span className="muted">{r.error}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function JobProgressView({ job }: { job: Job }) {
   const status = JOB_STATUS_LABEL[job.status];
   const percent =
@@ -719,7 +844,7 @@ function JobProgressView({ job }: { job: Job }) {
         <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
           {ACTIVE.has(job.status) && job.step.label
             ? `Step ${job.step.index + 1} of ${job.step.total}: ${job.step.label}${job.step.page > 1 ? `, page ${job.step.page}` : ""}`
-            : `${job.totals.imported} records imported, ${job.totals.skipped} already imported and left unchanged.`}
+            : null}
         </div>
         {job.status === "waiting" && job.nextRunAt ? (
           <div className="muted" style={{ fontSize: 13 }}>
@@ -741,6 +866,8 @@ function JobProgressView({ job }: { job: Job }) {
         ) : null}
       </div>
 
+      {ACTIVE.has(job.status) ? null : <ImportSummary job={job} />}
+
       <div className="table-wrap">
         <table className="tbl">
           <thead>
@@ -751,6 +878,7 @@ function JobProgressView({ job }: { job: Job }) {
               <th style={{ textAlign: "right" }}>From FreshBooks</th>
               <th style={{ textAlign: "right" }}>Imported</th>
               <th style={{ textAlign: "right" }}>Unchanged</th>
+              <th style={{ textAlign: "right" }}>Not imported</th>
             </tr>
           </thead>
           <tbody>
@@ -768,6 +896,7 @@ function JobProgressView({ job }: { job: Job }) {
                 <td style={{ textAlign: "right" }}>{r.fetched}</td>
                 <td style={{ textAlign: "right" }}>{r.imported}</td>
                 <td style={{ textAlign: "right" }}>{r.skipped}</td>
+                <td style={{ textAlign: "right" }}>{notImportedCount(r) || ""}</td>
               </tr>
             ))}
             {files.total !== null || files.downloaded > 0 ? (
@@ -783,9 +912,8 @@ function JobProgressView({ job }: { job: Job }) {
                 <td />
                 <td style={{ textAlign: "right" }}>{files.total ?? ""}</td>
                 <td style={{ textAlign: "right" }}>{files.downloaded}</td>
-                <td style={{ textAlign: "right" }}>
-                  {files.failed ? `${files.failed} failed` : ""}
-                </td>
+                <td />
+                <td style={{ textAlign: "right" }}>{files.failed || ""}</td>
               </tr>
             ) : null}
           </tbody>

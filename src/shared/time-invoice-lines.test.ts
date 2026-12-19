@@ -30,6 +30,14 @@ const serviceRateTime = [
 ];
 
 describe("timeInvoiceLines", () => {
+  it("writes dates in the line text with the business's date format (#692)", () => {
+    const dmy = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+    const simple = timeInvoiceLines("simple", [entry({})], "USD", dmy);
+    expect(simple[0].description).toBe("1 time entry on 02/11/2026");
+    const detailed = timeInvoiceLines("detailed", [entry({})], "USD", dmy);
+    expect(detailed[0].description).toBe("Logged time on 02/11/2026");
+  });
+
   it("detailed: one line per entry at its own rate", () => {
     const lines = timeInvoiceLines("detailed", serviceRateTime);
     expect(lines.map((l) => [l.name, l.qty, l.unitCost, l.amount])).toEqual([
@@ -116,8 +124,23 @@ describe("timeInvoiceLines", () => {
 describe("blendedUnitCost", () => {
   it("finds a 4-decimal rate that reproduces the amount", () => {
     expect(blendedUnitCost(2, 26000)).toBe(130);
+    // A minute of 6-decimal hours (#763): 0.016667 h × 50 = 0.83.
+    expect(blendedUnitCost(0.016667, 83)).not.toBeNull();
     const u = blendedUnitCost(3, 10000)!;
     expect(lineAmountMinor(3, u)).toBe(10000);
+  });
+
+  it("uses as few decimals as give the amount: ¥70.7, not ¥70.6667 (#763)", () => {
+    // 1 h × ¥70 + 2 h × ¥71 = ¥212 over 3 h.
+    expect(blendedUnitCost(3, 212, 0)).toBe(70.7);
+    expect(blendedUnitCost(2, 213, 0)).toBe(106.5);
+    expect(blendedUnitCost(4, 400, 0)).toBe(100);
+    const lines = timeInvoiceLines(
+      "simple",
+      [entry({ sourceId: "1", hours: 1, rate: 70 }), entry({ sourceId: "2", hours: 2, rate: 71 })],
+      "JPY",
+    );
+    expect([lines[0].qty, lines[0].unitCost, lines[0].amount]).toEqual([3, 70.7, 212]);
   });
 
   it("returns null when no 4-decimal rate fits, and for zero hours", () => {

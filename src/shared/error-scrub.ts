@@ -118,6 +118,30 @@ function scrubException(value: unknown): unknown {
 }
 
 /**
+ * Tells Sentry's ingestion (Relay) not to fill in the user's IP address, and the geo location it
+ * derives from it, from the connection the event arrived on. Without it, an event with no
+ * `user.ip_address` from a JavaScript SDK falls under the "legacy" rule and gets the sender's IP
+ * inferred: https://develop.sentry.dev/sdk/data-model/event-payloads/sdk/ (`settings.infer_ip`), and
+ * https://docs.sentry.io/platforms/javascript/guides/cloudflare/data-management/data-collected/
+ * ("If you set `ip_address: null`, the IP address won't be inferred").
+ */
+export const NO_IP_INFERENCE = { infer_ip: "never" } as const;
+
+/**
+ * The user sent with every event: no id, email, name or IP address, and an empty `geo`.
+ *
+ * `infer_ip: "never"` stops Relay from storing the connection's IP as `user.ip_address`, but it
+ * still looks the connection's IP up in its City database and fills in `user.geo` (country, city,
+ * region). Relay skips that lookup only when the event already has a `user.geo`: "SDK `infer_ip:
+ * "never"` disables user IP backfill but still permits connection IP lookups" and "Skip City lookup
+ * when `user.geo` is supplied" (getsentry/relay, relay-event-normalization/src/client_ip.rs). An
+ * empty object counts as supplied and is dropped before storage, so the stored event has no user
+ * and no location. Sentry's own docs say the project's "Prevent Storing of IP Addresses" setting
+ * doesn't stop this: https://docs.sentry.io/security-legal-pii/scrubbing/server-side-scrubbing/#geographic-information
+ */
+export const ANONYMOUS_USER = { ip_address: null, geo: {} } as const;
+
+/**
  * Removes personal and financial data from an event (error or transaction) before it's sent:
  * request bodies, cookies, query strings and headers outside SAFE_HEADERS, the user (email, IP, id),
  * the server name, stack-frame variables, and emails, money amounts and long numbers in messages,
@@ -126,7 +150,14 @@ function scrubException(value: unknown): unknown {
  */
 export function scrubEvent<T extends object>(event: T): T {
   const out: Fields = { ...(event as Fields) };
-  delete out.user;
+  // No id, email or name, an explicit null IP plus infer_ip "never" so Sentry doesn't add one from
+  // the connection, and an empty geo so it doesn't look up a location from it (ANONYMOUS_USER).
+  out.user = { ip_address: null, geo: {} };
+  const sdk = isFields(out.sdk) ? out.sdk : {};
+  out.sdk = {
+    ...sdk,
+    settings: { ...(isFields(sdk.settings) ? sdk.settings : {}), ...NO_IP_INFERENCE },
+  };
   delete out.server_name;
   if (isFields(out.request)) {
     const req = out.request;

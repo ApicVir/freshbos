@@ -7,7 +7,6 @@ import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTypedResource } from "../repositories/resources";
-import { resetRateLimit } from "../services/auth-store";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import {
@@ -317,7 +316,6 @@ describe("recurring expenses API", () => {
 
   beforeAll(async () => {
     t = createTestApp();
-    resetRateLimit("setup-ip:unknown");
     expect(
       (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER }))
         .status,
@@ -552,7 +550,6 @@ describe("when a team member leaves", () => {
 
   beforeAll(async () => {
     t = createTestApp();
-    resetRateLimit("setup-ip:unknown");
     expect(
       (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER }))
         .status,

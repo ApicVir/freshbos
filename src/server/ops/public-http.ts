@@ -4,9 +4,8 @@
  */
 import { pdfResponse } from "../app-helpers";
 import { fileResponseHeaders } from "../file-storage";
-import { ApiError, callOp, opResponse } from "../rpc";
-import { createZip } from "../services/zip";
-import type { PortalDownloadFile } from "./client-portal-download";
+import { callOp, opResponse } from "../rpc";
+import { readLimitedText } from "../request-body";
 import type { BinaryResult } from "./public";
 import type { OpResult } from "./types";
 import { STRIPE_WEBHOOK_MAX_BYTES } from "./stripe";
@@ -17,29 +16,6 @@ import { PLAID_WEBHOOK_MAX_BYTES } from "../banking/plaid-webhook";
 export function pdfOpResponse(result: OpResult<BinaryResult>): Response {
   if (!result.ok) return opResponse(result);
   return pdfResponse(result.data.bytes, result.data.filename);
-}
-
-/**
- * Packs the PDFs of a portal download into one ZIP, here in the Worker, and sends it as an
- * attachment (nosniff, never cached).
- */
-export function zipOpResponse(
-  result: OpResult<{ files: PortalDownloadFile[]; filenamePrefix?: string }>,
-): Response {
-  if (!result.ok) return opResponse(result);
-  const zip = createZip(result.data.files.map((f) => ({ name: f.name, data: f.bytes })));
-  const day = new Date().toISOString().slice(0, 10);
-  const prefix = (result.data.filenamePrefix ?? "Documents").replaceAll(/[^A-Za-z0-9-]/g, "");
-  return new Response(zip as unknown as BodyInit, {
-    status: 200,
-    headers: {
-      "Content-Type": "application/zip",
-      "Content-Length": String(zip.byteLength),
-      "Content-Disposition": `attachment; filename="${prefix}-${day}.zip"`,
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
 }
 
 /**
@@ -72,10 +48,7 @@ export function imageOpResponse(result: OpResult<BinaryResult>): Response {
 
 /** Reads the Stripe webhook's raw body (needed for the signature) and hands it to the op. */
 export async function stripeWebhook(request: Request): Promise<Response> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > STRIPE_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
-  const rawBody = await request.text();
-  if (rawBody.length > STRIPE_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
+  const rawBody = await readLimitedText(request, STRIPE_WEBHOOK_MAX_BYTES, "Payload too large");
   return opResponse(
     await callOp(request, "stripe.webhook", {
       rawBody,
@@ -86,10 +59,7 @@ export async function stripeWebhook(request: Request): Promise<Response> {
 
 /** POST /api/webhooks/plaid: the raw body and the Plaid-Verification JWT, verified in the op. */
 export async function plaidWebhook(request: Request): Promise<Response> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > PLAID_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
-  const rawBody = await request.text();
-  if (rawBody.length > PLAID_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
+  const rawBody = await readLimitedText(request, PLAID_WEBHOOK_MAX_BYTES, "Payload too large");
   return opResponse(
     await callOp(request, "plaid.webhook", {
       rawBody,
@@ -100,10 +70,7 @@ export async function plaidWebhook(request: Request): Promise<Response> {
 
 /** POST /api/webhooks/paypal: the raw body and PayPal's transmission headers, verified in the op. */
 export async function paypalWebhook(request: Request): Promise<Response> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > PAYPAL_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
-  const rawBody = await request.text();
-  if (rawBody.length > PAYPAL_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
+  const rawBody = await readLimitedText(request, PAYPAL_WEBHOOK_MAX_BYTES, "Payload too large");
   const h = (name: string) => request.headers.get(name);
   return opResponse(
     await callOp(request, "paypal.webhook", {

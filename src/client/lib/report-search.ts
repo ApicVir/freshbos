@@ -26,7 +26,16 @@ export type ReportSearch = {
   account?: string;
   /** Audit Log: one record's changes, as "<resource>:<sourceId>" (an invoice's View Audit Log). */
   record?: string;
+  /** Payments Collected: invoice payments or other income only (FreshBooks' "Payment For"). */
+  paymentFor?: ReportPaymentFor;
+  /** Time Entry Details: one team member's time (their user id), deleted members included. */
+  teamMember?: string;
+  /** Time Entry Details and Project Profitability: one project (a project's Reports tab). */
+  project?: string;
 };
+
+export const REPORT_PAYMENT_FOR = ["invoice", "other-income"] as const;
+export type ReportPaymentFor = (typeof REPORT_PAYMENT_FOR)[number];
 
 export const REPORT_COMPARE = ["previous-period", "previous-year"] as const;
 export type ReportCompare = (typeof REPORT_COMPARE)[number];
@@ -76,6 +85,13 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   if (account && /^[\w:.-]+$/.test(account)) out.account = account;
   const record = str(search.record, 100);
   if (record && /^[A-Za-z]+:[\w.-]+$/.test(record)) out.record = record;
+  const paymentFor = str(search.paymentFor);
+  if (paymentFor && (REPORT_PAYMENT_FOR as readonly string[]).includes(paymentFor))
+    out.paymentFor = paymentFor as ReportPaymentFor;
+  const teamMember = str(search.teamMember, 200);
+  if (teamMember && /^[\w.@:-]+$/.test(teamMember)) out.teamMember = teamMember;
+  const project = str(search.project, 100);
+  if (project && /^[\w.-]+$/.test(project)) out.project = project;
   return out;
 }
 

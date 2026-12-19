@@ -2,12 +2,24 @@
 // their invoices, estimates, payments and credits. Public page: it only calls /api/portal/*, which
 // authenticates the client with its own cookie (never a team member session). Each document opens
 // on its existing share page, where it can be paid or accepted.
-import { useEffect, useState } from "react";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  fromThousandths,
+  moneyDecimals,
+  toThousandths,
+} from "../../shared/money";
+import { stripeCardCharge, stripeChargeStepMinor } from "../../shared/gateway-amounts";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { todayISO } from "../../shared/business";
-import { documentTranslator, normalizeDocumentLanguage } from "../../shared/document-i18n";
+import {
+  documentTranslator,
+  normalizeDocumentLanguage,
+  usesQuotes,
+} from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
-import { Loading } from "../components/ui";
+import { Loading, onTabListKeyDown } from "../components/ui";
 import { formatDate, money } from "../lib/format";
 import {
   PublicFetchError,
@@ -17,8 +29,15 @@ import {
 } from "./documents/portal-data";
 import type { Raw } from "./documents/portal-data";
 import { PortalShell } from "./public-portal";
+import { queryClient } from "../app/query-client";
 import { ClientComments } from "./documents/client-comments";
-import { clientPayError } from "./documents/portal-data";
+import {
+  MAX_PROJECT_FILE_BYTES,
+  PROJECT_FILE_ACCEPT,
+  uploadProjectFile,
+} from "../../shared/project-files";
+import { clientPayError, withPageBusiness } from "./documents/portal-data";
+import { payWithSavedMethod, savedMethodName, useSavedMethod } from "./documents/saved-method-pay";
 import { DecimalInput } from "../components/decimal-input";
 
 type Money = { currencyCode: string; amount: string };
@@ -59,6 +78,8 @@ type PortalPayment = {
   currencyCode: string;
   type: string;
   invoiceNumber: string;
+  /** What was refunded of it (#699), or null. */
+  refunded?: string | null;
 };
 type PortalCredit = {
   creditNumber: string;
@@ -89,7 +110,7 @@ type PortalDocuments = {
   client: { name: string; currencyCode?: string };
   business: Raw;
   onlinePayment: boolean;
-  documentLocale?: { language: string; locale: string };
+  documentLocale?: { language: string; locale: string; quotes?: boolean };
   totals: { outstanding: Money[]; credit: Money[] };
   invoices: PortalInvoice[];
   estimates: PortalEstimate[];
@@ -98,11 +119,27 @@ type PortalDocuments = {
   /** Projects the client was invited to (older servers don't send it). */
   projects?: PortalProject[];
 };
+/** An agreement sent to the client (GET /api/portal/agreements). */
+type PortalAgreement = {
+  id: string;
+  number: string;
+  title: string;
+  status: string;
+  sentAt: string | null;
+  completedAt: string | null;
+  /** The signed-in address is one of its signers (null: read only). */
+  you: { status: string; signedAt: string | null } | null;
+  /** Waiting for the signed-in address's signature now. */
+  awaitingYou: boolean;
+  hasSignedPdf: boolean;
+};
 type SessionPayload = {
   authenticated: boolean;
   client?: { name: string; email: string };
   /** The client's own address or a contact the business added; invited team members can't manage the team. */
   canManageTeam?: boolean;
+  /** "documents": an invited team member who sees invoices and estimates only (#555). */
+  access?: "full" | "documents";
   business?: Raw;
   error?: string;
 };
@@ -114,10 +151,29 @@ function readLinkToken(): string | null {
   return new URLSearchParams(hash).get("token");
 }
 
-/** Drops the link's token; a "Request card details" link keeps `?card=add` for after sign-in. */
+/**
+ * Drops the link's token; a "Request card details" link keeps `?card=add`, and a project invite
+ * keeps `?project=<id>` (#554), for after sign-in.
+ */
 function clearLinkToken() {
-  const card = new URLSearchParams(window.location.search).get("card");
-  window.history.replaceState(null, "", card === "add" ? "/portal?card=add" : "/portal");
+  const params = new URLSearchParams(window.location.search);
+  const project = readProjectParam();
+  window.history.replaceState(
+    null,
+    "",
+    params.get("card") === "add"
+      ? "/portal?card=add"
+      : project
+        ? `/portal?project=${encodeURIComponent(project)}`
+        : "/portal",
+  );
+}
+
+/** `?project=<id>`: a project invite's link opens that project once signed in (#554). */
+function readProjectParam(): string | null {
+  if (typeof window === "undefined") return null;
+  const v = new URLSearchParams(window.location.search).get("project");
+  return v && v.length <= 200 ? v : null;
 }
 
 /**
@@ -130,9 +186,8 @@ function signedOutTranslator(business?: Raw): Translate {
       ? []
       : [...(navigator.languages ?? []), navigator.language].map(normalizeDocumentLanguage);
   const businessLocale = typeof business?.locale === "string" ? business.locale : null;
-  return documentTranslator(
-    fromBrowser.find(Boolean) ?? normalizeDocumentLanguage(businessLocale) ?? "en",
-  );
+  const language = fromBrowser.find(Boolean) ?? normalizeDocumentLanguage(businessLocale) ?? "en";
+  return documentTranslator(language, { quotes: usesQuotes(businessLocale) });
 }
 
 export function ClientPortalPage() {
@@ -200,6 +255,7 @@ export function ClientPortalPage() {
       onSignedOut={loadSession}
       fallbackT={t}
       canManageTeam={session.canManageTeam !== false}
+      limited={session.access === "documents"}
     />
   );
 }
@@ -251,7 +307,7 @@ function RequestLinkForm({ t }: { t: Translate }) {
   if (state === "sent") {
     return (
       <Card narrow>
-        <h2 style={{ marginTop: 0 }}>{t("checkYourEmail")}</h2>
+        <h1 style={{ marginTop: 0, fontSize: 24 }}>{t("checkYourEmail")}</h1>
         <p className="muted">{t("signInLinkSent")}</p>
         <button type="button" className="link-btn" onClick={() => setState("idle")}>
           {t("useDifferentAddress")}
@@ -263,7 +319,7 @@ function RequestLinkForm({ t }: { t: Translate }) {
   return (
     <Card narrow>
       <form onSubmit={submit} noValidate>
-        <h2 style={{ marginTop: 0 }}>{t("signInTitle")}</h2>
+        <h1 style={{ marginTop: 0, fontSize: 24 }}>{t("signInTitle")}</h1>
         <p className="muted" style={{ marginTop: 0 }}>
           {t("signInIntro")}
         </p>
@@ -332,7 +388,7 @@ function ConfirmLink({
     <Card narrow>
       {state === "failed" ? (
         <>
-          <h2 style={{ marginTop: 0 }}>{t("linkDidntWork")}</h2>
+          <h1 style={{ marginTop: 0, fontSize: 24 }}>{t("linkDidntWork")}</h1>
           <p className="muted">{error}</p>
           <button type="button" className="btn primary" onClick={onCancel}>
             {t("requestNewLink")}
@@ -340,7 +396,7 @@ function ConfirmLink({
         </>
       ) : (
         <>
-          <h2 style={{ marginTop: 0 }}>{t("signInTitle")}</h2>
+          <h1 style={{ marginTop: 0, fontSize: 24 }}>{t("signInTitle")}</h1>
           <p className="muted">{t("continueToAccount")}</p>
           <button
             type="button"
@@ -357,7 +413,7 @@ function ConfirmLink({
   );
 }
 
-type Tab = "invoices" | "estimates" | "payments" | "credits" | "team" | "projects";
+type Tab = "invoices" | "estimates" | "payments" | "credits" | "team" | "projects" | "agreements";
 
 type CommentTarget = { kind: "invoice" | "estimate"; token: string; number: string };
 
@@ -365,35 +421,61 @@ function Dashboard({
   onSignedOut,
   fallbackT,
   canManageTeam,
+  limited,
 }: {
   onSignedOut: () => Promise<void>;
   fallbackT: Translate;
   canManageTeam: boolean;
+  /** Invoices and estimates only (#555): no payments, credits, team, projects, agreements or card. */
+  limited: boolean;
 }) {
   const [docs, setDocs] = useState<PortalDocuments | null>(null);
+  const [agreements, setAgreements] = useState<PortalAgreement[]>([]);
   const [error, setError] = useState(false);
   const [commentsFor, setCommentsFor] = useState<CommentTarget | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("invoices");
   const [checkoutResult] = useState(() => readCheckoutResult());
+  const [linkedProject] = useState(() => readProjectParam());
 
-  useEffect(() => {
-    if (checkoutResult) window.history.replaceState(null, "", "/portal");
+  const loadDocs = (first = false) =>
     publicGet<{ data: PortalDocuments }>("/api/portal/documents")
-      .then((res) => setDocs(res.data))
+      .then((res) => {
+        setDocs(res.data);
+        // A project invite's link: open that project (only one the client was invited to).
+        if (first && linkedProject && res.data.projects?.some((p) => p.id === linkedProject)) {
+          setTab("projects");
+          setProjectId(linkedProject);
+        }
+      })
       .catch((err) => {
         if (err instanceof PublicFetchError && err.status === 401) void onSignedOut();
         else setError(true);
       });
+
+  useEffect(() => {
+    if (checkoutResult || linkedProject) window.history.replaceState(null, "", "/portal");
+    void loadDocs(true);
+    // Agreements sent to the client (#408); the tab shows when there are any.
+    if (limited) return;
+    publicGet<{ data: PortalAgreement[] }>("/api/portal/agreements")
+      .then((res) => setAgreements(res.data))
+      .catch(() => undefined);
   }, []);
 
   const signOut = async () => {
     await publicPost("/api/portal/logout", {}).catch(() => undefined);
+    // Forget everything this client's session loaded (an agreement page kept in the query cache),
+    // and load the sign-in page afresh, so Back on a shared computer can't show their documents.
+    queryClient.clear();
+    window.location.replace("/portal");
     await onSignedOut();
   };
 
   const company = businessToCompany(docs?.business);
-  const t = docs ? documentTranslator(docs.documentLocale?.language) : fallbackT;
+  const t = docs
+    ? documentTranslator(docs.documentLocale?.language, docs.documentLocale)
+    : fallbackT;
   const locale = docs?.documentLocale?.locale;
   const actions = (
     <button type="button" className="btn" onClick={signOut}>
@@ -405,7 +487,7 @@ function Dashboard({
     return (
       <PortalShell company={company} actions={actions}>
         <Card narrow>
-          <h2 style={{ marginTop: 0 }}>{t("accountLoadError")}</h2>
+          <h1 style={{ marginTop: 0, fontSize: 24 }}>{t("accountLoadError")}</h1>
           <p className="muted">{t("accountLoadErrorDetail")}</p>
         </Card>
       </PortalShell>
@@ -416,11 +498,18 @@ function Dashboard({
   const tabs: Array<[Tab, string, number | null]> = [
     ["invoices", t("invoicesTab"), docs.invoices.length],
     ["estimates", t("estimatesTab"), docs.estimates.length],
-    ["payments", t("paymentsTab"), docs.payments.length],
-    ["credits", t("creditsTab"), docs.credits.length],
-    ["team", t("teamTab"), null],
+    ...(limited
+      ? []
+      : ([
+          ["payments", t("paymentsTab"), docs.payments.length],
+          ["credits", t("creditsTab"), docs.credits.length],
+          ["team", t("teamTab"), null],
+        ] as Array<[Tab, string, number | null]>)),
     ...(docs.projects?.length
       ? [["projects", t("projectsTab"), docs.projects.length] as [Tab, string, number]]
+      : []),
+    ...(agreements.length
+      ? [["agreements", t("agreementsTab"), agreements.length] as [Tab, string, number]]
       : []),
   ];
   const openedProject = docs.projects?.find((p) => p.id === projectId) ?? null;
@@ -442,6 +531,7 @@ function Dashboard({
       <h1 style={{ margin: "0 0 4px", fontSize: 22, color: "#0f172a" }}>{docs.client.name}</h1>
       <p className="muted" style={{ margin: "0 0 16px" }}>
         {t("yourDocumentsFrom", { business: company.name || t("theSender") })}
+        {limited ? ` ${t("portalLimitedAccessNote")}` : null}
       </p>
       {checkoutResult ? (
         <div
@@ -469,20 +559,28 @@ function Dashboard({
           locale={locale}
           currencyCode={docs.client.currencyCode}
         />
-        <Stat
-          label={t("availableCredit")}
-          values={docs.totals.credit}
-          locale={locale}
-          currencyCode={docs.client.currencyCode}
-        />
+        {limited ? null : (
+          <Stat
+            label={t("availableCredit")}
+            values={docs.totals.credit}
+            locale={locale}
+            currencyCode={docs.client.currencyCode}
+          />
+        )}
       </div>
-      <div className="tabs portal-tabs" role="tablist" style={{ marginBottom: 12 }}>
+      <div
+        className="tabs portal-tabs"
+        role="tablist"
+        onKeyDown={onTabListKeyDown}
+        style={{ marginBottom: 12 }}
+      >
         {tabs.map(([key, label, count]) => (
           <button
             key={key}
             type="button"
             role="tab"
             aria-selected={tab === key}
+            tabIndex={tab === key ? 0 : -1}
             className={`tab${tab === key ? " active" : ""}`}
             onClick={() => {
               setTab(key);
@@ -499,9 +597,11 @@ function Dashboard({
             <InvoiceTable
               rows={docs.invoices}
               onlinePayment={docs.onlinePayment}
+              timezone={typeof docs.business?.timezone === "string" ? docs.business.timezone : ""}
               t={t}
               locale={locale}
               onComments={openComments}
+              onPaid={() => void loadDocs()}
             />
           ) : null}
           {tab === "estimates" ? (
@@ -517,6 +617,7 @@ function Dashboard({
               canManage={canManageTeam}
             />
           ) : null}
+          {tab === "agreements" ? <AgreementTable rows={agreements} t={t} locale={locale} /> : null}
           {tab === "projects" ? (
             <ProjectList
               rows={docs.projects ?? []}
@@ -550,18 +651,22 @@ function Dashboard({
             t={t}
             locale={locale}
             business={company.name || t("theSender")}
-            listUrl={`/api/portal/comments?kind=${commentsFor.kind}&token=${encodeURIComponent(commentsFor.token)}`}
-            postUrl="/api/portal/comments"
+            listUrl={withPageBusiness(
+              `/api/portal/comments?kind=${commentsFor.kind}&token=${encodeURIComponent(commentsFor.token)}`,
+            )}
+            postUrl={withPageBusiness("/api/portal/comments")}
             extraBody={{ kind: commentsFor.kind, token: commentsFor.token }}
           />
         </div>
       ) : null}
-      <SavedCardSection
-        t={t}
-        locale={locale}
-        canRemove={canManageTeam}
-        business={company.name || t("theSender")}
-      />
+      {limited ? null : (
+        <SavedCardSection
+          t={t}
+          locale={locale}
+          canRemove={canManageTeam}
+          business={company.name || t("theSender")}
+        />
+      )}
     </PortalShell>
   );
 }
@@ -643,8 +748,9 @@ function readCheckoutResult(): "success" | "cancelled" | null {
 }
 
 /** Amounts in minor units, so sums are exact. */
-const toMinor = (v: string) => Math.round(Number(v) * 100);
-const fromMinor = (m: number) => (m / 100).toFixed(2);
+// Exact for every amount Freshbos keeps (KWD has 3 decimals).
+const toMinor = (v: string) => toThousandths(v || "0");
+const fromMinor = (m: number) => fromThousandths(m);
 
 /**
  * The invoice list, with checkboxes to pay several outstanding invoices in one Checkout (FreshBooks:
@@ -654,17 +760,23 @@ const fromMinor = (m: number) => (m / 100).toFixed(2);
 function InvoiceTable({
   rows,
   onlinePayment,
+  timezone,
   t,
   locale,
   onComments,
+  onPaid,
 }: {
   rows: PortalInvoice[];
   onlinePayment: boolean;
+  /** The business's timezone: an invoice is overdue from the business's next day, as on the invoice link. */
+  timezone: string;
   t: Translate;
   locale?: string;
   onComments: (target: CommentTarget) => void;
+  /** A payment with the saved method went through: the list is read again. */
+  onPaid: () => void;
 }) {
-  const today = todayISO();
+  const today = todayISO(timezone || "UTC");
   const payableRows = onlinePayment ? rows.filter((r) => r.payable) : [];
   const canPay = payableRows.length > 0;
   // Every invoice can be selected to download; payable ones can also be paid together.
@@ -672,17 +784,36 @@ function InvoiceTable({
   // token -> amount to pay
   const [selected, setSelected] = useState<Record<string, string>>({});
   const [paying, setPaying] = useState(false);
+  const [payingSaved, setPayingSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [savedVersion, setSavedVersion] = useState(0);
 
   const chosen = payableRows.filter((r) => r.token in selected);
   const currencies = [...new Set(chosen.map((r) => r.currencyCode))];
   const mixed = currencies.length > 1;
-  const totalMinor = chosen.reduce((sum, r) => sum + toMinor(selected[r.token] || "0"), 0);
+  // What Stripe charges: each invoice's amount rounded up to one it can charge (KWD in 0.010s; #523).
+  const totalMinor = chosen.reduce(
+    (sum, r) =>
+      sum +
+      toThousandths(
+        formatCurrencyMinor(
+          stripeCardCharge(
+            currencyMinor(selected[r.token] || "0", r.currencyCode),
+            0,
+            r.currencyCode,
+          ).chargeMinor,
+          r.currencyCode,
+        ),
+      ),
+    0,
+  );
   const selectedRows = rows.filter((r) => r.token in selected);
   const allSelected = canSelect && selectedRows.length === rows.length;
 
   const toggle = (inv: PortalInvoice, on: boolean) => {
     setError(null);
+    setNotice(null);
     setSelected((prev) => {
       const next = { ...prev };
       if (on) next[inv.token] = inv.outstanding;
@@ -699,6 +830,13 @@ function InvoiceTable({
     if (amount === outstanding && amount > 0) return false;
     if (inv.payment?.depositDue && amount === toMinor(inv.payment.depositDue)) return false;
     if (inv.payment?.installmentDue && amount === toMinor(inv.payment.installmentDue)) return false;
+    // A partial card payment is in the steps Stripe charges (KWD 0.010).
+    if (
+      currencyMinor(selected[inv.token] || "0", inv.currencyCode) %
+        stripeChargeStepMinor(inv.currencyCode) !==
+      0
+    )
+      return true;
     return !(
       inv.payment?.allowPartial &&
       amount >= toMinor(inv.payment.minimum) &&
@@ -725,14 +863,48 @@ function InvoiceTable({
     setPaying(false);
   };
 
+  // The account holder's saved card or bank account pays the selection in one charge (#553, #604),
+  // when the server says it can pay these (theirs, payable, a currency the method takes; one
+  // currency, so asking about the first is enough).
+  const savedTarget = chosen.length > 0 && !mixed && !chosen.some(invalid) ? chosen[0] : null;
+  const savedTakes = useSavedMethod(Boolean(savedTarget), savedTarget?.token, savedVersion);
+
+  const payWithSaved = async () => {
+    if (!savedTarget || !savedTakes) return;
+    setError(null);
+    setNotice(null);
+    setPayingSaved(true);
+    const outcome = await payWithSavedMethod(t, savedTakes, {
+      invoices: chosen.map((r) => ({ token: r.token, amount: selected[r.token] })),
+      formatAmount: (amount) => money(amount, savedTarget.currencyCode, locale),
+    });
+    setPayingSaved(false);
+    if (outcome.kind === "confirm") {
+      // The bank wants the cardholder to confirm: Checkout asks them.
+      await pay();
+      return;
+    }
+    if (outcome.kind === "error") {
+      setError(outcome.message);
+      setSavedVersion((v) => v + 1);
+      return;
+    }
+    setNotice(outcome.message);
+    setSelected({});
+    setSavedVersion((v) => v + 1);
+    onPaid();
+  };
+
   const amountControl = (inv: PortalInvoice) => {
     if (!(inv.token in selected) || !inv.payment) return null;
     const value = selected[inv.token];
     if (inv.payment.allowPartial) {
       return (
         <DecimalInput
+          currency={inv.currencyCode}
           className="input"
           aria-label={`${t("amountToPay")} (${inv.invoiceNumber})`}
+          maxDecimals={moneyDecimals(inv.currencyCode)}
           value={value}
           onValueChange={(_, text) => setAmount(inv.token, text)}
           style={{ width: 120, marginTop: 4, textAlign: "right" }}
@@ -794,6 +966,18 @@ function InvoiceTable({
                           amount: mixed ? "" : money(fromMinor(totalMinor), currencies[0], locale),
                         })}
                   </button>
+                  {savedTarget && savedTakes ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={paying || payingSaved}
+                      onClick={payWithSaved}
+                    >
+                      {payingSaved
+                        ? t("payingWithSaved", { method: savedMethodName(t, savedTakes) })
+                        : t("payWithSaved", { method: savedMethodName(t, savedTakes) })}
+                    </button>
+                  ) : null}
                 </>
               ) : null}
               <DownloadButton t={t} invoices={selectedRows.map((r) => r.token)} />
@@ -807,6 +991,11 @@ function InvoiceTable({
           {error ? (
             <div role="alert" style={{ color: "#b42318", marginTop: 8 }}>
               {error}
+            </div>
+          ) : null}
+          {notice ? (
+            <div role="status" style={{ color: "#067647", marginTop: 8 }}>
+              {notice}
             </div>
           ) : null}
         </div>
@@ -837,7 +1026,9 @@ function InvoiceTable({
             <th>{t("status")}</th>
             <th style={{ textAlign: "right" }}>{t("total")}</th>
             <th style={{ textAlign: "right" }}>{t("outstanding")}</th>
-            <th />
+            <th>
+              <span className="sr-only">{t("actions")}</span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -937,24 +1128,29 @@ function SavedCardSection({
   business: string;
 }) {
   const [card, setCard] = useState<SavedCardPayload | null>(null);
-  const [state, setState] = useState<"idle" | "removing" | "removed" | "opening">("idle");
+  const [state, setState] = useState<"idle" | "removing" | "opening">("idle");
+  // Set the moment a click starts, so a second click in the same tick (before React re-renders the
+  // disabled button) does nothing.
+  const busy = useRef(false);
+  const [removed, setRemoved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [param] = useState(() => readCardParam());
   const [setupStatus, setSetupStatus] = useState<CardSetupStatus["status"] | null>(null);
 
+  const load = () =>
+    publicGet<SavedCardPayload>("/api/portal/saved-card")
+      .then((res) => {
+        setCard(res);
+        // Opened from "Request card details": bring the section into view once it's shown.
+        if (param === "add")
+          requestAnimationFrame(() =>
+            document.getElementById("portal-payment-method")?.scrollIntoView({ block: "center" }),
+          );
+      })
+      .catch(() => setCard(null));
+
   useEffect(() => {
     if (param) window.history.replaceState(null, "", "/portal");
-    const load = () =>
-      publicGet<SavedCardPayload>("/api/portal/saved-card")
-        .then((res) => {
-          setCard(res);
-          // Opened from "Request card details": bring the section into view once it's shown.
-          if (param === "add")
-            requestAnimationFrame(() =>
-              document.getElementById("portal-payment-method")?.scrollIntoView({ block: "center" }),
-            );
-        })
-        .catch(() => setCard(null));
     if (param === "saved") {
       // Back from Stripe: recorded now if its webhook hasn't arrived yet.
       publicGet<CardSetupStatus>("/api/portal/card-setup")
@@ -966,20 +1162,24 @@ function SavedCardSection({
     }
   }, []);
 
-  if (state === "removed") {
-    return (
+  if (!card || (!card.data && !card.canAdd)) {
+    return removed ? (
       <div className="card pad" role="status" style={{ marginTop: 16 }}>
         {t("cardRemoved")}
       </div>
-    );
+    ) : null;
   }
-  if (!card || (!card.data && !card.canAdd)) return null;
 
   const addOrUpdate = async () => {
+    if (busy.current) return;
+    busy.current = true;
     setError(null);
     setState("opening");
     try {
-      const res = await publicPost<{ url?: string }>("/api/portal/card-setup", {});
+      // One id per click: if the request is retried, Stripe hands back the same page.
+      const res = await publicPost<{ url?: string }>("/api/portal/card-setup", {
+        requestId: crypto.randomUUID(),
+      });
       if (res.ok && res.data.url) {
         window.location.assign(res.data.url);
         return;
@@ -987,28 +1187,36 @@ function SavedCardSection({
     } catch {
       // shown below
     }
+    busy.current = false;
     setError(t("addPaymentMethodError"));
     setState("idle");
   };
 
   const remove = async () => {
+    if (busy.current) return;
     if (!window.confirm(t("removeCardConfirm"))) return;
+    busy.current = true;
     setError(null);
     setState("removing");
     try {
-      const res = await fetch("/api/portal/saved-card", {
+      const res = await fetch(withPageBusiness("/api/portal/saved-card"), {
         method: "DELETE",
         headers: { Accept: "application/json" },
       });
       if (res.ok) {
-        setState("removed");
+        // Show "Add a payment method" again straight away, under the notice.
+        setRemoved(true);
+        setSetupStatus(null);
+        await load();
         return;
       }
+      setError(t("removeCardError"));
     } catch {
-      // shown below
+      setError(t("removeCardError"));
+    } finally {
+      busy.current = false;
+      setState("idle");
     }
-    setError(t("removeCardError"));
-    setState("idle");
   };
 
   let name = "";
@@ -1021,7 +1229,11 @@ function SavedCardSection({
         : brand && brand !== "card"
           ? brand.charAt(0).toUpperCase() + brand.slice(1)
           : "";
-    name = last4 ? t("cardEnding", { brand: brandName || "Card", last4 }) : brandName;
+    name = !last4
+      ? brandName
+      : card.data.kind === "bank"
+        ? t("bankAccountEnding", { last4 })
+        : t("cardEnding", { brand: brandName || "Card", last4 });
     if (expMonth && expYear) {
       const date = new Date(Date.UTC(expYear, expMonth - 1, 1));
       expires = t("cardExpires", {
@@ -1035,13 +1247,15 @@ function SavedCardSection({
   }
   const verifying = setupStatus === "verifying" || (setupStatus !== "saved" && card.verifying);
   const notice =
-    setupStatus === "saved"
-      ? t("paymentMethodSaved")
-      : verifying
-        ? t("paymentMethodVerifying")
-        : param === "add" && card.canAdd
-          ? t("paymentMethodRequested", { business })
-          : null;
+    removed && !card.data
+      ? t("cardRemoved")
+      : setupStatus === "saved"
+        ? t("paymentMethodSaved")
+        : verifying
+          ? t("paymentMethodVerifying")
+          : param === "add" && card.canAdd
+            ? t("paymentMethodRequested", { business })
+            : null;
 
   return (
     <div
@@ -1103,6 +1317,79 @@ function SavedCardSection({
   );
 }
 
+function agreementBadge(a: PortalAgreement, t: Translate): { label: string; tone: string } {
+  if (a.status === "completed") return { label: t("agreementCompleted"), tone: "green" };
+  if (a.status === "declined") return { label: t("statusDeclined"), tone: "red" };
+  if (a.status === "voided") return { label: t("agreementCancelled"), tone: "gray" };
+  if (a.status === "expired") return { label: t("agreementExpired"), tone: "gray" };
+  if (a.status === "awaiting_countersign")
+    return { label: t("agreementAwaitingCountersign"), tone: "amber" };
+  if (a.awaitingYou) return { label: t("agreementToSign"), tone: "blue" };
+  return { label: t("agreementWaiting"), tone: "amber" };
+}
+
+/** The agreements sent to the client: each opens in the portal, where its signer signs it. */
+function AgreementTable({
+  rows,
+  t,
+  locale,
+}: {
+  rows: PortalAgreement[];
+  t: Translate;
+  locale?: string;
+}) {
+  return (
+    <table className="tbl">
+      <thead>
+        <tr>
+          <th>{t("agreementTitle")}</th>
+          <th>{t("date")}</th>
+          <th>{t("status")}</th>
+          <th>
+            <span className="sr-only">{t("actions")}</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.length === 0 ? <Empty cols={4}>{t("noAgreementsYet")}</Empty> : null}
+        {rows.map((a) => {
+          const badge = agreementBadge(a, t);
+          const href = `/portal/agreements/${encodeURIComponent(a.id)}`;
+          return (
+            <tr key={a.id}>
+              <td>
+                <strong>{a.title}</strong>
+                <div className="muted" style={{ fontSize: 12.5 }}>
+                  {a.number}
+                </div>
+              </td>
+              <td>{a.sentAt ? formatDate(a.sentAt.slice(0, 10), locale) : "—"}</td>
+              <td>
+                <span className={`badge ${badge.tone}`}>{badge.label}</span>
+              </td>
+              <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                {a.hasSignedPdf ? (
+                  <a
+                    className="btn"
+                    href={withPageBusiness(
+                      `/api/portal/agreements/${encodeURIComponent(a.id)}/pdf`,
+                    )}
+                  >
+                    {t("agreementSignedPdf")}
+                  </a>
+                ) : null}{" "}
+                <a className={`btn${a.awaitingYou ? " primary" : ""}`} href={href}>
+                  {a.awaitingYou ? t("agreementReviewAndSign") : t("view")}
+                </a>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 function EstimateTable({
   rows,
   t,
@@ -1155,7 +1442,9 @@ function EstimateTable({
             <th>{t("date")}</th>
             <th>{t("status")}</th>
             <th style={{ textAlign: "right" }}>{t("total")}</th>
-            <th />
+            <th>
+              <span className="sr-only">{t("actions")}</span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -1225,7 +1514,9 @@ function ProjectList({
           <th>{t("project")}</th>
           <th>{t("dueDate")}</th>
           <th>{t("projectFiles")}</th>
-          <th />
+          <th>
+            <span className="sr-only">{t("actions")}</span>
+          </th>
         </tr>
       </thead>
       <tbody>
@@ -1265,28 +1556,41 @@ function ProjectPanel({
   const [error, setError] = useState<string | null>(null);
   useEffect(() => setFiles(project.files), [project]);
 
+  /** Uploads one file to the project; `forPost` when it goes with a discussion post. */
+  const sendFile = async (
+    file: File,
+    forPost: boolean,
+  ): Promise<{ file?: PortalProjectFile; error?: string }> => {
+    if (file.size > MAX_PROJECT_FILE_BYTES)
+      return { error: t("projectFileTooLarge", { name: file.name }) };
+    try {
+      const res = await uploadProjectFile(
+        withPageBusiness(`${base}/files${forPost ? "?forPost=1" : ""}`),
+        file,
+      );
+      const json = (await res.json().catch(() => ({}))) as {
+        data?: PortalProjectFile[];
+        file?: PortalProjectFile | null;
+      };
+      if (res.ok && json.data) {
+        setFiles(json.data);
+        return json.file ? { file: json.file } : {};
+      }
+      if (res.status === 429) return { error: t("tooManyAttempts") };
+      if (res.status === 413) return { error: t("projectFileTooLarge", { name: file.name }) };
+      return { error: t("projectFileError", { name: file.name }) };
+    } catch {
+      return { error: t("projectFileError", { name: file.name }) };
+    }
+  };
+
   const upload = async (list: FileList | null) => {
     if (!list?.length) return;
     setBusy(true);
     setError(null);
     for (const file of Array.from(list)) {
-      if (file.size > PROJECT_FILE_MAX_BYTES) {
-        setError(t("projectFileTooLarge", { name: file.name }));
-        continue;
-      }
-      const form = new FormData();
-      form.append("file", file);
-      try {
-        const res = await fetch(`${base}/files`, { method: "POST", body: form });
-        const json = (await res.json().catch(() => ({}))) as { data?: PortalProjectFile[] };
-        if (res.ok && json.data) setFiles(json.data);
-        else
-          setError(
-            res.status === 429 ? t("tooManyAttempts") : t("projectFileError", { name: file.name }),
-          );
-      } catch {
-        setError(t("projectFileError", { name: file.name }));
-      }
+      const res = await sendFile(file, false);
+      if (res.error) setError(res.error);
     }
     setBusy(false);
   };
@@ -1295,9 +1599,12 @@ function ProjectPanel({
     if (!window.confirm(t("projectRemoveFileConfirm", { name: f.filename }))) return;
     setError(null);
     try {
-      const res = await fetch(`${base}/files/${encodeURIComponent(f.fileSourceId)}`, {
-        method: "DELETE",
-      });
+      const res = await fetch(
+        withPageBusiness(`${base}/files/${encodeURIComponent(f.fileSourceId)}`),
+        {
+          method: "DELETE",
+        },
+      );
       const json = (await res.json().catch(() => ({}))) as { data?: PortalProjectFile[] };
       if (res.ok && json.data) setFiles(json.data);
       else setError(t("projectFileRemoveError"));
@@ -1329,7 +1636,7 @@ function ProjectPanel({
             {files.map((f) => (
               <li key={f.fileSourceId} style={{ padding: "6px 0" }}>
                 <a
-                  href={`${base}/files/${encodeURIComponent(f.fileSourceId)}`}
+                  href={withPageBusiness(`${base}/files/${encodeURIComponent(f.fileSourceId)}`)}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
@@ -1370,7 +1677,7 @@ function ProjectPanel({
               multiple
               hidden
               disabled={busy}
-              accept="application/pdf,image/png,image/jpeg,image/gif,image/webp,image/heic"
+              accept={PROJECT_FILE_ACCEPT}
               onChange={(e) => {
                 void upload(e.target.files);
                 e.target.value = "";
@@ -1394,15 +1701,16 @@ function ProjectPanel({
         business={business}
         title={t("projectDiscussion")}
         intro={t("projectDiscussionIntro", { business })}
-        listUrl={`${base}/comments`}
-        postUrl={`${base}/comments`}
+        listUrl={withPageBusiness(`${base}/comments`)}
+        postUrl={withPageBusiness(`${base}/comments`)}
+        attach={{
+          upload: (file) => sendFile(file, true),
+          fileUrl: (id) => withPageBusiness(`${base}/files/${encodeURIComponent(id)}`),
+        }}
       />
     </>
   );
 }
-
-/** Same limit as every other upload (src/server/file-storage.ts). */
-const PROJECT_FILE_MAX_BYTES = 10 * 1024 * 1024;
 
 function formatSize(bytes: number, locale?: string): string {
   const fmt = (n: number) =>
@@ -1438,7 +1746,14 @@ function PaymentTable({
             <td>{formatDate(p.date, locale)}</td>
             <td>{p.invoiceNumber || "—"}</td>
             <td>{p.type || "—"}</td>
-            <td style={{ textAlign: "right" }}>{money(p.amount, p.currencyCode, locale)}</td>
+            <td style={{ textAlign: "right" }}>
+              {money(p.amount, p.currencyCode, locale)}
+              {p.refunded ? (
+                <div className="muted small">
+                  {t("paymentRefunded", { amount: money(p.refunded, p.currencyCode, locale) })}
+                </div>
+              ) : null}
+            </td>
           </tr>
         ))}
       </tbody>
@@ -1492,7 +1807,7 @@ function DownloadButton({
   const download = async () => {
     setState("working");
     try {
-      const res = await fetch("/api/portal/download", {
+      const res = await fetch(withPageBusiness("/api/portal/download"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/zip" },
         body: JSON.stringify({ invoices, estimates }),
@@ -1535,7 +1850,11 @@ type TeamMember = {
   email: string;
   invitedAt: string;
   lastSignInAt: string | null;
+  access?: "full" | "documents";
 };
+
+/** The longest personal message on an invite (MAX_INVITE_MESSAGE in client-portal-team.ts). */
+const MAX_INVITE_MESSAGE = 500;
 
 /**
  * The client's own team (FreshBooks: My Team → Invite → Employee in a client account): people the
@@ -1555,6 +1874,8 @@ function TeamSection({
   const [members, setMembers] = useState<TeamMember[] | null>(null);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
+  const [access, setAccess] = useState<"full" | "documents">("full");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
 
@@ -1579,10 +1900,14 @@ function TeamSection({
       const res = await publicPost<{ code?: string }>("/api/portal/team", {
         email: address,
         name: name.trim() || null,
+        access,
+        message: note.trim() || null,
       });
       if (res.ok) {
         setEmail("");
         setName("");
+        setNote("");
+        setAccess("full");
         setMessage({ tone: "ok", text: t("teamInviteSent", { email: address }) });
         await load();
       } else {
@@ -1611,10 +1936,13 @@ function TeamSection({
     if (!window.confirm(t("teamRemoveConfirm", { email: member.email }))) return;
     setMessage(null);
     try {
-      const res = await fetch(`/api/portal/team/${encodeURIComponent(member.id)}`, {
-        method: "DELETE",
-        headers: { Accept: "application/json" },
-      });
+      const res = await fetch(
+        withPageBusiness(`/api/portal/team/${encodeURIComponent(member.id)}`),
+        {
+          method: "DELETE",
+          headers: { Accept: "application/json" },
+        },
+      );
       if (!res.ok) throw new Error(String(res.status));
       await load();
     } catch {
@@ -1653,6 +1981,29 @@ function TeamSection({
               onChange={(e) => setName(e.target.value)}
             />
           </div>
+          <div className="field" style={{ minWidth: 200 }}>
+            <label htmlFor="team-access">{t("teamAccessLabel")}</label>
+            <select
+              id="team-access"
+              className="input"
+              value={access}
+              onChange={(e) => setAccess(e.target.value === "documents" ? "documents" : "full")}
+            >
+              <option value="full">{t("teamAccessFull")}</option>
+              <option value="documents">{t("teamAccessDocuments")}</option>
+            </select>
+          </div>
+          <div className="field" style={{ flexBasis: "100%" }}>
+            <label htmlFor="team-message">{t("teamMessageLabel")}</label>
+            <textarea
+              id="team-message"
+              className="input"
+              rows={3}
+              maxLength={MAX_INVITE_MESSAGE}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </div>
           <button type="submit" className="btn primary" disabled={busy}>
             {busy ? t("sending") : t("teamInvite")}
           </button>
@@ -1680,6 +2031,9 @@ function TeamSection({
                 <td>
                   {m.name ? <strong>{m.name} </strong> : null}
                   <span className={m.name ? "muted" : undefined}>{m.email}</span>
+                </td>
+                <td className="muted">
+                  {m.access === "documents" ? t("teamAccessDocuments") : t("teamAccessFull")}
                 </td>
                 <td className="muted">
                   {m.lastSignInAt

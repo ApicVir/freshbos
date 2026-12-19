@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Calendar,
   CheckCircle2,
@@ -19,14 +19,16 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  apiGet,
   apiSend,
-  clientNameMap,
   useCreateResource,
   useDeleteResource,
   useResourceList,
   useUpdateResource,
 } from "../lib/api";
-import type { ClientRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
+import type { GenericRow, InvoiceRow, Raw } from "../lib/api";
+import { useClientNames } from "../lib/client-picker";
+import { ClientPicker } from "../components/client-picker";
 import {
   ListTable as DataTable,
   OnboardingBanner,
@@ -34,8 +36,10 @@ import {
   StackedCell,
   openFloatingTimer,
 } from "../components/kit";
-import type { ListColumn } from "../components/kit";
-import { Loading, StatusBadge } from "../components/ui";
+import type { ListColumn, ListServerQuery } from "../components/kit";
+import { dayTimeTotals } from "../../shared/time-entry-list";
+import type { TimeEntryListRow } from "../../shared/time-entry-list";
+import { LoadError, Loading, StatusBadge, useMenuDismiss } from "../components/ui";
 import { useToast } from "../components/toast";
 import { exportCsv } from "../lib/csv";
 import { defaultLocale, formatDate, formatDuration } from "../lib/format";
@@ -64,6 +68,8 @@ import {
   startEndToEntry,
 } from "../../shared/time-entry-times";
 import { isFlatRateProject } from "../../shared/time-rates";
+import { servicesForProject } from "./ops/project-services";
+import { CalendarButton, DatePicker } from "../components/date-input";
 
 type ViewMode = "Day" | "Week" | "Month" | "All";
 
@@ -176,12 +182,16 @@ function entryDurationSec(e: GenericRow): number {
   return Number(entryCols(e).duration ?? r.duration ?? e.amount ?? 0) || 0;
 }
 
+/**
+ * "H:MM", to the nearest minute, so a day's cells and the week or month total they add up to agree
+ * (cutting the seconds showed 72:58 of cells under a 72:59 total). Time under a minute that was
+ * logged shows as 0:01, never 0:00.
+ */
 function formatHMM(seconds: number): string {
   const sec = Math.max(0, Math.round(seconds));
-  // Under a minute: don't show 0:00 for time that was logged.
-  if (sec > 0 && sec < 60) return `0:00:${String(sec).padStart(2, "0")}`;
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
+  const minutes = sec > 0 ? Math.max(1, Math.round(sec / 60)) : 0;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
   return `${h}:${String(m).padStart(2, "0")}`;
 }
 
@@ -251,14 +261,151 @@ function entryName(e: GenericRow, key: "projectName" | "clientName"): string | n
   return typeof v === "string" && v ? v : null;
 }
 
+/** The days a calendar can show around `date`: its month, and a week either side. */
+function calendarWindow(date: string): { from: string; to: string } {
+  const d = parseISODate(date);
+  const first = new Date(d.getFullYear(), d.getMonth(), 1);
+  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+  first.setDate(first.getDate() - 7);
+  last.setDate(last.getDate() + 7);
+  return { from: toISODate(first), to: toISODate(last) };
+}
+
+type TimeEntriesSummary = {
+  latestDate: string | null;
+  latestBefore: string | null;
+  memberIds: string[];
+  hasEntries: boolean;
+};
+
+function timeEntriesUrl(params: Record<string, string | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+  return `/api/time-entries/list?${qs.toString()}`;
+}
+
+/** Every entry from `from` to `to`, whole (the member's only when `member` is set). */
+function fetchTimeEntriesWindow(
+  range: { from: string; to: string },
+  member: string,
+): Promise<GenericRow[]> {
+  return apiGet<{ data: { rows: GenericRow[] } }>(
+    timeEntriesUrl({ window: "1", from: range.from, to: range.to, member }),
+  ).then((r) => r.data.rows);
+}
+
+function useTimeEntriesWindow(range: { from: string; to: string }, member: string) {
+  return useQuery({
+    // Under ["resources", "timeEntries"], so every time entry change refreshes it.
+    queryKey: ["resources", "timeEntries", "window", range, member],
+    queryFn: () => fetchTimeEntriesWindow(range, member),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/**
+ * True when the calendar views' entries failed to load and none are shown (#540). Entries already
+ * on screen stay when a later refresh fails.
+ */
+export function windowLoadFailed(query: {
+  data?: unknown;
+  isError: boolean;
+  isPlaceholderData?: boolean;
+}): boolean {
+  return query.isError && (!query.data || query.isPlaceholderData === true);
+}
+
+/**
+ * True while the window's entries are loading, retries included: a failing load is retried twice
+ * before it gives up, and until then the views say they're loading rather than show an empty day and
+ * 0:00 totals (#660). That's also when the entries shown are the previous window's (placeholder
+ * data, kept while another window loads): they don't cover the day picked.
+ */
+export function windowLoading(query: {
+  data?: unknown;
+  isError: boolean;
+  isPlaceholderData?: boolean;
+}): boolean {
+  return !query.isError && (!query.data || query.isPlaceholderData === true);
+}
+
+function fetchTimeEntriesSummary(
+  member: string,
+  opts: { latestBefore?: string } = {},
+): Promise<TimeEntriesSummary> {
+  return apiGet<{ data: TimeEntriesSummary }>(
+    timeEntriesUrl({ member, limit: "1", latestBefore: opts.latestBefore }),
+  ).then((r) => r.data);
+}
+
+function useTimeEntriesSummary(member: string) {
+  return useQuery({
+    queryKey: ["resources", "timeEntries", "summary", member],
+    queryFn: () => fetchTimeEntriesSummary(member),
+  });
+}
+
+const TIME_SORT_KEYS = new Set(["date", "clientProject", "serviceNote", "durationStatus"]);
+
+function timeTableParams(member: string, table: ListServerQuery | null) {
+  return {
+    member,
+    q: table?.search,
+    status: table?.filters.status,
+    project: table?.filters.project,
+    ...(table?.sortKey && TIME_SORT_KEYS.has(table.sortKey)
+      ? { sort: table.sortKey, dir: table.sortDir === 1 ? "asc" : "desc" }
+      : {}),
+  };
+}
+
+function useTimeEntriesPage(member: string, table: ListServerQuery | null) {
+  return useQuery({
+    queryKey: ["resources", "timeEntries", "page", member, table],
+    enabled: table !== null,
+    queryFn: () =>
+      apiGet<{ data: TimeEntriesSummary & { rows: GenericRow[]; total: number } }>(
+        timeEntriesUrl({
+          ...timeTableParams(member, table),
+          offset: String(((table?.page ?? 1) - 1) * (table?.pageSize ?? 30)),
+          limit: String(table?.pageSize ?? 30),
+        }),
+      ).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** Every matching entry, as the few fields the server lists (Select all, the CSV export). */
+function fetchAllTimeEntries(
+  member: string,
+  table: ListServerQuery | null = null,
+): Promise<TimeEntryListRow[]> {
+  return apiGet<{ data: { rows: TimeEntryListRow[] } }>(
+    timeEntriesUrl({ ...timeTableParams(member, table), all: "1" }),
+  ).then((r) => r.data.rows);
+}
+
+/** A listed entry (a few fields) as the row bulk actions take. */
+function listRowAsEntry(r: TimeEntryListRow): GenericRow {
+  return {
+    sourceId: r.sourceId,
+    identitySourceId: r.identitySourceId,
+    clientSourceId: r.clientSourceId,
+    projectSourceId: r.projectSourceId,
+    serviceSourceId: r.serviceSourceId,
+    note: r.note,
+    duration: r.duration,
+    billed: r.billed,
+    billable: r.billable,
+    startedAt: r.date,
+  } as unknown as GenericRow;
+}
+
 export function TimeTrackingPage() {
   const navigate = useNavigate();
   const toast = useToast();
-  const dateInputRef = useRef<HTMLInputElement>(null);
 
-  const entriesQuery = useResourceList<GenericRow>("timeEntries");
   const projectsQuery = useResourceList<GenericRow>("projects");
-  const clientsQuery = useResourceList<ClientRow>("clients");
   const servicesQuery = useResourceList<GenericRow>("services");
   const retainersQuery = useResourceList<GenericRow>("retainers");
 
@@ -290,7 +437,22 @@ export function TimeTrackingPage() {
   );
   /** "" = all team members, otherwise a user/identity source id. */
   const [memberFilter, setMemberFilter] = useState<string>("");
+  // Entries come from the server, never every entry of large books: the calendars read the days
+  // around the selected date, the All list a page at a time, and a summary says the latest day.
+  const windowRange = useMemo(() => calendarWindow(selectedDate), [selectedDate]);
+  const entriesQuery = useTimeEntriesWindow(windowRange, memberFilter);
+  const summaryQuery = useTimeEntriesSummary(memberFilter);
+  // The Day, Week and Month views show the failed load with Retry, like the All tab, instead of an
+  // empty day and 0:00 totals (#540).
+  const windowFailed = windowLoadFailed(entriesQuery);
+  const windowPending = windowLoading(entriesQuery);
+  const retryWindow = () => void entriesQuery.refetch();
+  /** A total, or "—" while the entries it adds up are loading or couldn't be loaded. */
+  const totalText = (sec: number) => (windowFailed || windowPending ? "—" : formatHMM(sec));
+  const [allTable, setAllTable] = useState<ListServerQuery | null>(null);
+  const listQuery = useTimeEntriesPage(memberFilter, allTable);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
+  const moreActionsMenuRef = useMenuDismiss(moreActionsOpen, () => setMoreActionsOpen(false));
 
   // Inline "+ New Entry" form in Day/Month view. "Log Time" from a client's page
   // (?clientId=) opens it with that client.
@@ -325,20 +487,31 @@ export function TimeTrackingPage() {
   const [addRowClientId, setAddRowClientId] = useState("");
   const [addRowServiceId, setAddRowServiceId] = useState("");
 
-  // Generate Invoice Modal state
-  const [showGenerateModal, setShowGenerateModal] = useState(false);
+  // Generate Invoice Modal state. The dashboard's Unbilled Time card links here with
+  // ?generate=1 to open it straight away (#352).
+  const routeSearch = useSearch({ strict: false }) as Record<string, unknown>;
+  const generateParam = routeSearch.generate;
+  // ?generate=1&clientId=…: the modal opens with that client picked (#565).
+  const generateClientId =
+    typeof routeSearch.clientId === "string" ? routeSearch.clientId : undefined;
+  const canInvoiceAtOpen = useSession().state?.permissions.modules.invoices === true;
+  const [showGenerateModal, setShowGenerateModal] = useState(
+    () =>
+      canInvoiceAtOpen && (generateParam === 1 || generateParam === "1" || generateParam === true),
+  );
   /** Entries picked in the All view: the modal bills exactly these. */
   const [genSelectedIds, setGenSelectedIds] = useState<string[] | null>(null);
   const [copyingWeek, setCopyingWeek] = useState(false);
 
-  const cMap = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
-  const clientNameOf = useCallback((id: string) => cMap.get(id) ?? "", [cMap]);
-  const sortedClients = useMemo(
-    () =>
-      [...(clientsQuery.data ?? [])].sort((a, b) =>
-        (cMap.get(a.sourceId) ?? "").localeCompare(cMap.get(b.sourceId) ?? ""),
-      ),
-    [clientsQuery.data, cMap],
+  // The names of the clients on screen only (the pickers search clients on the server, #492).
+  const cMap = useClientNames(
+    useMemo(
+      () =>
+        [...(entriesQuery.data ?? []), ...(listQuery.data?.rows ?? [])].map((e) =>
+          String((e as Raw).clientSourceId ?? (e as Raw).projectClientSourceId ?? ""),
+        ),
+      [entriesQuery.data, listQuery.data],
+    ),
   );
 
   const projectMap = useMemo(() => {
@@ -357,6 +530,7 @@ export function TimeTrackingPage() {
     return m;
   }, [servicesQuery.data]);
 
+  // The days around the selected date (the member's only, when one is picked).
   const allEntries = useMemo(() => entriesQuery.data ?? [], [entriesQuery.data]);
 
   const resolveMemberName = (e: GenericRow): string => {
@@ -373,6 +547,7 @@ export function TimeTrackingPage() {
       const id = entryIdentityId(e);
       if (id && !ids.get(id)) ids.set(id, e.memberName);
     }
+    for (const id of summaryQuery.data?.memberIds ?? []) if (!ids.has(id)) ids.set(id, undefined);
     return Array.from(ids)
       .map(([id, serverName]) => ({
         id,
@@ -380,7 +555,14 @@ export function TimeTrackingPage() {
       }))
       .map((m) => ({ ...m, name: m.name || `User ${m.id}` }))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [allEntries, timeLog.members, userNames, currentUser.id, currentUser.name]);
+  }, [
+    allEntries,
+    summaryQuery.data?.memberIds,
+    timeLog.members,
+    userNames,
+    currentUser.id,
+    currentUser.name,
+  ]);
 
   // New entries go to the member picked in "Hours Logged By" (as in FreshBooks), else to you.
   const defaultMemberId =
@@ -394,14 +576,7 @@ export function TimeTrackingPage() {
     return allEntries.filter((e) => entryIdentityId(e) === memberFilter);
   }, [allEntries, memberFilter]);
 
-  const latestEntryDate = useMemo(() => {
-    let max = "";
-    for (const e of filteredByMember) {
-      const iso = entryDateISO(e);
-      if (iso && iso > max) max = iso;
-    }
-    return max;
-  }, [filteredByMember]);
+  const latestEntryDate = summaryQuery.data?.latestDate ?? "";
 
   // Map ISO date -> entries on that day
   const entriesByDate = useMemo(() => {
@@ -415,6 +590,8 @@ export function TimeTrackingPage() {
     }
     return map;
   }, [filteredByMember]);
+
+  const projectById = (pid: string) => (pid ? projectMap.get(pid) : undefined);
 
   const projectClientId = (pid: string): string => {
     const proj = projectMap.get(pid);
@@ -645,12 +822,19 @@ export function TimeTrackingPage() {
 
   /** Timer on a logged entry (FreshBooks: "Start Timer Today" / "Resume Timer on [Day]"). */
   const [playMenuFor, setPlayMenuFor] = useState<string | null>(null);
+  // Only one row's menu is open at a time, so the open row's wrapper takes this ref: Escape
+  // closes it and refocuses its button, arrow keys move between its items.
+  const playMenuRef = useMenuDismiss<HTMLSpanElement>(playMenuFor !== null, () =>
+    setPlayMenuFor(null),
+  );
   const canResume = (e: GenericRow) => !entryIsBilled(e) && rightsOf(e).canEdit;
   const timerFromEntry = (e: GenericRow, resume: boolean) => {
     setPlayMenuFor(null);
+    const projectId = entryProjectId(e);
     const preset = {
-      clientSourceId: entryClientId(e),
-      projectSourceId: entryProjectId(e),
+      // The project's client now, if it moved since this time was logged (#682).
+      clientSourceId: (projectId && projectClientId(projectId)) || entryClientId(e),
+      projectSourceId: projectId,
       serviceSourceId: entryServiceId(e),
       note: entryNote(e),
       billable: entryIsBillable(e),
@@ -680,7 +864,9 @@ export function TimeTrackingPage() {
   };
 
   const handleSaveEditedEntry = async () => {
-    const entry = allEntries.find((e) => e.sourceId === editingEntryId);
+    const entry = [...allEntries, ...(listQuery.data?.rows ?? [])].find(
+      (e) => e.sourceId === editingEntryId,
+    );
     if (!entry) return cancelEditEntry();
     // Start and end times: only sent when changed, so an untouched entry keeps its exact duration.
     const spanChanged = startEndMode && `${newStart}-${newEnd}` !== editStartEnd;
@@ -771,30 +957,24 @@ export function TimeTrackingPage() {
         />
       ) : null}
       <div className="field">
-        <label>Client</label>
-        <select
-          className="select"
+        <label htmlFor="time-entry-client">Client</label>
+        <ClientPicker
+          id="time-entry-client"
           value={newClientId}
-          onChange={(e) => {
-            const cid = e.target.value;
+          options={[{ value: "", label: internalLabel }]}
+          onChange={(cid) => {
             setNewClientId(cid);
             // A project of another client no longer fits.
             const keepProject = !(cid && newProjectId && projectClientId(newProjectId) !== cid);
             if (!keepProject) setNewProjectId("");
             setNewBillable(defaultBillable(cid, keepProject ? newProjectId : ""));
           }}
-        >
-          <option value="">{internalLabel}</option>
-          {sortedClients.map((c) => (
-            <option key={c.sourceId} value={c.sourceId}>
-              {c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email}
-            </option>
-          ))}
-        </select>
+        />
       </div>
       <div className="field">
-        <label>Project</label>
+        <label htmlFor="time-entry-project">Project</label>
         <select
+          id="time-entry-project"
           className="select"
           value={newProjectId}
           onChange={(e) => {
@@ -811,8 +991,9 @@ export function TimeTrackingPage() {
         </select>
       </div>
       <div className="field">
-        <label>Service</label>
+        <label htmlFor="time-entry-service">Service</label>
         <select
+          id="time-entry-service"
           className="select"
           value={newServiceId}
           onChange={(e) => setNewServiceId(e.target.value)}
@@ -820,7 +1001,11 @@ export function TimeTrackingPage() {
           <option value="">
             {(servicesQuery.data ?? []).length === 0 ? "No services yet" : "No service"}
           </option>
-          {(servicesQuery.data ?? []).map((s) => (
+          {servicesForProject(
+            servicesQuery.data ?? [],
+            projectById(newProjectId),
+            newServiceId,
+          ).map((s) => (
             <option key={s.sourceId} value={s.sourceId}>
               {s.title ?? s.sourceId}
             </option>
@@ -828,8 +1013,9 @@ export function TimeTrackingPage() {
         </select>
       </div>
       <div className="field">
-        <label>Note</label>
+        <label htmlFor="time-entry-note">Note</label>
         <input
+          id="time-entry-note"
           className="input"
           placeholder="Add a note…"
           value={newNote}
@@ -839,13 +1025,7 @@ export function TimeTrackingPage() {
       {editingEntryId ? (
         <div className="field">
           <label htmlFor="time-entry-date">Date</label>
-          <input
-            id="time-entry-date"
-            type="date"
-            className="input"
-            value={editDate}
-            onChange={(e) => setEditDate(e.target.value)}
-          />
+          <DatePicker id="time-entry-date" value={editDate} onChange={(v) => setEditDate(v)} />
         </div>
       ) : null}
       {startEndMode ? (
@@ -873,8 +1053,9 @@ export function TimeTrackingPage() {
         </>
       ) : (
         <div className="field">
-          <label>Time (H:MM)</label>
+          <label htmlFor="time-entry-duration">Time (H:MM)</label>
           <input
+            id="time-entry-duration"
             className="input"
             value={newDuration}
             onChange={(e) => setNewDuration(e.target.value)}
@@ -944,24 +1125,24 @@ export function TimeTrackingPage() {
     </div>
   );
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
+    // Every entry (the member's, when one is picked), as the few fields the server lists.
+    const every = await fetchAllTimeEntries(memberFilter);
     exportCsv(
       "time-entries",
-      filteredByMember.map((e) => {
-        return {
-          date: entryDateISO(e),
-          teamMember: resolveMemberName(e),
-          client: resolveClientName(e),
-          project: resolveProjectName(e),
-          service: resolveServiceName(e),
-          note: entryNote(e),
-          durationHMM: formatHMM(entryDurationSec(e)),
-          hoursDecimal: (entryDurationSec(e) / 3600).toFixed(2),
-          status: entryIsBilled(e) ? "Billed" : entryIsBillable(e) ? "Unbilled" : "Non-Billable",
-        };
-      }),
+      every.map((e) => ({
+        date: e.date,
+        teamMember: memberDisplayName(userNames, currentUser, e.identitySourceId, undefined),
+        client: e.clientName || internalLabel,
+        project: e.projectName,
+        service: e.serviceName,
+        note: e.note,
+        durationHMM: formatHMM(e.duration),
+        hoursDecimal: (e.duration / 3600).toFixed(2),
+        status: e.billed ? "Billed" : e.billable ? "Unbilled" : "Non-Billable",
+      })),
     );
-    toast(`Exported ${filteredByMember.length} time entries to CSV`, "success");
+    toast(`Exported ${every.length} time entries to CSV`, "success");
   };
 
   // ---------- Week Matrix Rows ----------
@@ -1135,20 +1316,23 @@ export function TimeTrackingPage() {
    * FreshBooks: "Copy over all rows from the most recent timesheet": the rows (client, project,
    * service) of the latest earlier week with time, even weeks ago, added here blank to fill in.
    */
-  const handleCopyLastTimesheetRows = () => {
+  const handleCopyLastTimesheetRows = async () => {
     const thisWeek = weekDays[0].iso;
-    let latest = "";
-    for (const e of filteredByMember) {
-      const d = entryDateISO(e);
-      if (d && d < thisWeek && d > latest) latest = d;
-    }
+    // The member's latest day with time before this week, and that week's entries (the server).
+    const latest =
+      (await fetchTimeEntriesSummary(memberFilter, { latestBefore: thisWeek })).latestBefore ?? "";
     if (!latest) {
       toast("There's no earlier timesheet to copy rows from", "error");
       return;
     }
-    const days = new Set(getWeekDays(latest, weekStart).map((d) => d.iso));
+    const weekOf = getWeekDays(latest, weekStart);
+    const days = new Set(weekOf.map((d) => d.iso));
     const rows = new Map<string, { projectId: string; clientId: string; serviceId: string }>();
-    for (const e of filteredByMember) {
+    const weekEntries = await fetchTimeEntriesWindow(
+      { from: weekOf[0].iso, to: weekOf[weekOf.length - 1].iso },
+      memberFilter,
+    );
+    for (const e of weekEntries) {
       if (!days.has(entryDateISO(e))) continue;
       const row = {
         projectId: entryProjectId(e),
@@ -1199,15 +1383,13 @@ export function TimeTrackingPage() {
       cur.setDate(gridStart.getDate() + i);
       const iso = toISODate(cur);
       const list = entriesByDate.get(iso) ?? [];
-      let totalSec = 0;
-      let billedSec = 0;
-      let unbilledSec = 0;
-      for (const e of list) {
-        const d = entryDurationSec(e);
-        totalSec += d;
-        if (entryIsBilled(e)) billedSec += d;
-        else unbilledSec += d;
-      }
+      const { totalSec, billedSec, unbilledSec } = dayTimeTotals(
+        list.map((e) => ({
+          seconds: entryDurationSec(e),
+          billed: entryIsBilled(e),
+          billable: entryIsBillable(e),
+        })),
+      );
       cells.push({
         iso,
         dayNum: cur.getDate(),
@@ -1246,7 +1428,9 @@ export function TimeTrackingPage() {
       header: "Client",
       subHeader: "Project",
       sortable: true,
-      sortValue: (e) => resolveProjectName(e).toLowerCase(),
+      // Client, then project, as the server sorts it (sortTimeEntryList).
+      sortValue: (e) =>
+        `${resolveClientName(e).toLowerCase()}\u0000${resolveProjectName(e).toLowerCase()}`,
       render: (e) => (
         <StackedCell primary={resolveClientName(e)} secondary={resolveProjectName(e)} primaryHref />
       ),
@@ -1341,7 +1525,7 @@ export function TimeTrackingPage() {
           <h1>Time Tracking</h1>
         </div>
         <div className="actions" style={{ gap: 16 }}>
-          <div className="dropdown" style={{ position: "relative" }}>
+          <div ref={moreActionsMenuRef} className="dropdown" style={{ position: "relative" }}>
             <button
               type="button"
               style={{
@@ -1355,6 +1539,7 @@ export function TimeTrackingPage() {
                 gap: 6,
                 cursor: "pointer",
               }}
+              aria-expanded={moreActionsOpen}
               onClick={() => setMoreActionsOpen((v) => !v)}
             >
               <span>More Actions</span>
@@ -1468,36 +1653,13 @@ export function TimeTrackingPage() {
                   : formatDayLabel(selectedDate)}
             </span>
 
-            <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
-              <button
-                type="button"
-                className="icon-btn"
-                title="Choose a Date"
-                onClick={() =>
-                  dateInputRef.current?.showPicker
-                    ? dateInputRef.current.showPicker()
-                    : dateInputRef.current?.focus()
-                }
-              >
-                <Calendar size={16} />
-              </button>
-              <input
-                ref={dateInputRef}
-                type="date"
-                value={selectedDate}
-                onChange={(e) => {
-                  if (e.target.value) setSelectedDate(e.target.value);
-                }}
-                style={{
-                  position: "absolute",
-                  opacity: 0,
-                  width: 1,
-                  height: 1,
-                  pointerEvents: "none",
-                }}
-                aria-label="Choose a date"
-              />
-            </div>
+            <CalendarButton
+              className="icon-btn"
+              iconSize={16}
+              label="Choose a date"
+              value={selectedDate}
+              onChange={setSelectedDate}
+            />
 
             <button type="button" className="btn sm" onClick={() => setSelectedDate(today)}>
               Today
@@ -1527,6 +1689,7 @@ export function TimeTrackingPage() {
               </label>
               <select
                 className="select"
+                aria-label="Hours logged by"
                 value={memberFilter}
                 onChange={(e) => setMemberFilter(e.target.value)}
               >
@@ -1651,7 +1814,7 @@ export function TimeTrackingPage() {
                 fontWeight: 500,
               }}
             >
-              Total: {formatHMM(weekTotalSec)}
+              Total: {totalText(weekTotalSec)}
             </div>
           </div>
 
@@ -1717,15 +1880,17 @@ export function TimeTrackingPage() {
             })}
 
           {/* Day Entries List */}
-          {dayEntries.length === 0 && !showInlineNew && (
+          {windowFailed && <LoadError what="time entries" onRetry={retryWindow} />}
+          {windowPending && <Loading />}
+          {!windowFailed && !windowPending && dayEntries.length === 0 && !showInlineNew && (
             <p className="muted" style={{ padding: "14px 12px", margin: 0 }}>
-              {allEntries.length === 0
+              {summaryQuery.data?.hasEntries === false
                 ? "You haven't tracked any time yet. Click “New Entry” to log time, or start the timer."
                 : `No time logged on ${formatDayLabel(selectedDate)}.`}
             </p>
           )}
           {dayEntries.length > 0 && (
-            <table className="tbl">
+            <table className="tbl tt-day-entries">
               <tbody>
                 {dayEntries.map((e) => {
                   const dur = entryDurationSec(e);
@@ -1808,10 +1973,19 @@ export function TimeTrackingPage() {
                               }
                             />
                           </div>
-                          <span style={{ position: "relative", display: "inline-flex" }}>
+                          <span
+                            style={{ position: "relative", display: "inline-flex" }}
+                            ref={playMenuFor === e.sourceId ? playMenuRef : undefined}
+                          >
                             <button
                               type="button"
                               className="btn ghost sm"
+                              aria-expanded={
+                                // Older unbilled time opens a menu (Start Today / Resume).
+                                canResume(e) && entryDateISO(e) !== today
+                                  ? playMenuFor === e.sourceId
+                                  : undefined
+                              }
                               title={
                                 entryDateISO(e) === today && canResume(e)
                                   ? "Resume Timer"
@@ -1899,7 +2073,7 @@ export function TimeTrackingPage() {
               marginTop: 4,
             }}
           >
-            Daily Total: {formatHMM(dayTotalSec)}
+            Daily Total: {totalText(dayTotalSec)}
           </div>
 
           <div className="ui-share-feedback" style={{ marginTop: 40 }}>
@@ -1957,28 +2131,22 @@ export function TimeTrackingPage() {
               }}
             >
               <div className="field">
-                <label>Client</label>
-                <select
-                  className="select"
+                <label htmlFor="add-row-client">Client</label>
+                <ClientPicker
+                  id="add-row-client"
                   value={addRowClientId}
-                  onChange={(e) => {
-                    const cid = e.target.value;
+                  options={[{ value: "", label: internalLabel }]}
+                  onChange={(cid) => {
                     setAddRowClientId(cid);
                     if (cid && addRowProjectId && projectClientId(addRowProjectId) !== cid)
                       setAddRowProjectId("");
                   }}
-                >
-                  <option value="">{internalLabel}</option>
-                  {sortedClients.map((c) => (
-                    <option key={c.sourceId} value={c.sourceId}>
-                      {cMap.get(c.sourceId)}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
               <div className="field">
-                <label>Project</label>
+                <label htmlFor="add-row-project">Project</label>
                 <select
+                  id="add-row-project"
                   className="select"
                   value={addRowProjectId}
                   onChange={(e) => {
@@ -1996,14 +2164,19 @@ export function TimeTrackingPage() {
                 </select>
               </div>
               <div className="field">
-                <label>Service</label>
+                <label htmlFor="add-row-service">Service</label>
                 <select
+                  id="add-row-service"
                   className="select"
                   value={addRowServiceId}
                   onChange={(e) => setAddRowServiceId(e.target.value)}
                 >
                   <option value="">No service</option>
-                  {(servicesQuery.data ?? []).map((sv) => (
+                  {servicesForProject(
+                    servicesQuery.data ?? [],
+                    projectById(addRowProjectId),
+                    addRowServiceId,
+                  ).map((sv) => (
                     <option key={sv.sourceId} value={sv.sourceId}>
                       {sv.title ?? sv.sourceId}
                     </option>
@@ -2041,6 +2214,9 @@ export function TimeTrackingPage() {
             </div>
           )}
 
+          {/* Outside the wide table, so it shows in full on a phone (#660). */}
+          {windowFailed && <LoadError what="time entries" onRetry={retryWindow} />}
+          {windowPending && <Loading />}
           <div className="table-wrap">
             <table className="tbl">
               <thead>
@@ -2059,7 +2235,7 @@ export function TimeTrackingPage() {
                 </tr>
               </thead>
               <tbody>
-                {weekMatrixRows.length === 0 && (
+                {!windowFailed && !windowPending && weekMatrixRows.length === 0 && (
                   <tr>
                     <td colSpan={9} className="muted" style={{ padding: 18, textAlign: "center" }}>
                       No time logged this week. Use “Add Row” to pick a client, project and service,
@@ -2167,7 +2343,7 @@ export function TimeTrackingPage() {
                         className="num"
                         style={{ padding: "12px", fontVariantNumeric: "tabular-nums" }}
                       >
-                        {formatHMM(colSec)}
+                        {totalText(colSec)}
                       </td>
                     );
                   })}
@@ -2179,7 +2355,7 @@ export function TimeTrackingPage() {
                       fontVariantNumeric: "tabular-nums",
                     }}
                   >
-                    {formatHMM(weekTotalSec)}
+                    {totalText(weekTotalSec)}
                   </td>
                 </tr>
               </tfoot>
@@ -2191,6 +2367,8 @@ export function TimeTrackingPage() {
       {/* ==================== 3. MONTH VIEW ==================== */}
       {view === "Month" && (
         <section>
+          {windowFailed && <LoadError what="time entries" onRetry={retryWindow} />}
+          {windowPending && <Loading />}
           <div className="card" style={{ overflow: "hidden", marginBottom: 18 }}>
             <div
               style={{
@@ -2352,7 +2530,7 @@ export function TimeTrackingPage() {
                 color: "var(--ui-navy)",
               }}
             >
-              Monthly Total: {formatHMM(monthCalendar.monthTotalSec)}
+              Monthly Total: {totalText(monthCalendar.monthTotalSec)}
             </div>
           </div>
 
@@ -2367,7 +2545,7 @@ export function TimeTrackingPage() {
               }}
             >
               <h3 style={{ margin: 0 }}>
-                Entries for {formatDayLabel(selectedDate)} ({formatHMM(dayTotalSec)})
+                Entries for {formatDayLabel(selectedDate)} ({totalText(dayTotalSec)})
               </h3>
               <div style={{ display: "flex", gap: 8 }}>
                 <button type="button" className="btn sm" onClick={toggleInlineNew}>
@@ -2428,7 +2606,8 @@ export function TimeTrackingPage() {
                   })}
                 </tbody>
               </table>
-            ) : (
+            ) : windowFailed || windowPending ? null : (
+              // A failed load is shown above with Retry, not as an empty day (#540).
               <p className="muted" style={{ margin: 0 }}>
                 No entries logged on {formatDayLabel(selectedDate)}. Click “New Entry” to add one.
               </p>
@@ -2442,9 +2621,18 @@ export function TimeTrackingPage() {
         <DataTable
           title="All Time Entries"
           resourceLabel="Time Entries"
-          rows={filteredByMember}
+          // Time entries are never archived, and Delete removes them for good (#342).
+          showArchivedToggle={false}
+          rows={listQuery.data?.rows ?? []}
           columns={allColumns}
           rowKey={(e) => e.sourceId}
+          server={{
+            total: listQuery.data?.total ?? 0,
+            onQueryChange: setAllTable,
+            filters: { member: memberFilter },
+            selectAll: async () =>
+              (await fetchAllTimeEntries(memberFilter, allTable)).map(listRowAsEntry),
+          }}
           onRowClick={startEditEntry}
           onEditRow={(e) => startEditEntry(e)}
           searchPlaceholder="Search note, client, or project"
@@ -2454,15 +2642,6 @@ export function TimeTrackingPage() {
               setView("Day");
               setShowInlineNew(true);
             },
-          }}
-          filterPredicate={(e, q) => {
-            return [
-              resolveClientName(e),
-              resolveProjectName(e),
-              resolveServiceName(e),
-              entryNote(e),
-              entryDateISO(e),
-            ].some((s) => s.toLowerCase().includes(q));
           }}
           filterFields={[
             {
@@ -2636,7 +2815,9 @@ export function TimeTrackingPage() {
                 }
               : undefined
           }
-          loading={entriesQuery.isLoading}
+          loading={listQuery.isLoading}
+          loadError={listQuery.data ? undefined : listQuery.error}
+          onRetry={() => void listQuery.refetch()}
           emptyMessage="No time entries yet. Log time from Day view or start the timer."
         />
       )}
@@ -2647,10 +2828,9 @@ export function TimeTrackingPage() {
             setShowGenerateModal(false);
             setGenSelectedIds(null);
           }}
-          clients={clientsQuery.data ?? []}
-          clientName={clientNameOf}
           baseCurrency={baseCurrency}
           selectedIds={genSelectedIds}
+          clientId={generateClientId}
           refreshKey={entriesQuery.dataUpdatedAt}
         />
       )}

@@ -1,25 +1,35 @@
 // Bank Reconciliation (/banking/reconcile and /banking/reconcile/:id): per bank account and statement
 // period, enter the statement's ending balance, tick off the transactions that cleared, match each to
 // a record in the books, and finish when the difference is zero. Server: reconciliation-service.ts.
+import { storedMoney } from "../../../shared/money";
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Landmark, Printer, RotateCcw } from "lucide-react";
-import { apiGet, apiSend, errorMessage } from "../../lib/api";
+import { apiGet, apiSend, errorMessage, useResourceList } from "../../lib/api";
+import type { GenericRow } from "../../lib/api";
+import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../../shared/uncategorized";
 import { PageHeader, StatusBadge } from "../../components/ui";
 import { Field, Modal } from "../../components/form-bits";
-import { MoneyInput } from "../../components/inputs";
+import { DatePicker, MoneyInput } from "../../components/inputs";
 import { useToast } from "../../components/toast";
 import { formatDate, money } from "../../lib/format";
 import { useCanRequest } from "../../lib/can";
 import { BankExpenseDialog } from "./BankExpenseDialog";
+import { MatchSeveralModal } from "./match-several";
 import { useDuplicateExpenseCheck } from "../../components/duplicate-expense-check";
 
 // ---------------------------------------------------------------------------
 // API types (src/server/services/reconciliation-service.ts)
 // ---------------------------------------------------------------------------
 
-type Match = { type: string; sourceId: string | null; label: string };
+type Match = {
+  type: string;
+  sourceId: string | null;
+  label: string;
+  /** Matched to several records. */
+  records?: Array<{ type: string; sourceId: string; label: string }>;
+};
 
 type Account = {
   sourceId: string;
@@ -29,6 +39,9 @@ type Account = {
   accountType: string;
   currencyCode: string;
   creditAccount: boolean;
+  /** Set on the Accounting page (#757): the first reconciliation starts from it. */
+  openingBalance?: string | null;
+  openingBalanceDate?: string | null;
 };
 
 type Summary = {
@@ -69,7 +82,7 @@ type ListResponse = {
   reconciliations: Array<Header & { summary: Summary }>;
 };
 
-type Tx = {
+export type Tx = {
   sourceId: string;
   date: string;
   merchant: string;
@@ -314,8 +327,8 @@ function StartModal({
   const first = account.lastReconciledDate === null;
   const [endDate, setEndDate] = useState("");
   const [ending, setEnding] = useState("");
-  const [startDate, setStartDate] = useState("");
-  const [opening, setOpening] = useState("");
+  const [startDate, setStartDate] = useState(account.openingBalanceDate ?? "");
+  const [opening, setOpening] = useState(account.openingBalance ?? "");
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
@@ -692,6 +705,7 @@ export function ReconciliationDetailPage({ reconciliationId }: { reconciliationI
             await qc.invalidateQueries({ queryKey: key });
             await qc.invalidateQueries({ queryKey: ["resources", "bankTransactions"] });
             await qc.invalidateQueries({ queryKey: ["expenses"] });
+            await qc.invalidateQueries({ queryKey: ["bank-tx-candidates"] });
             toast(message, "success");
           }}
         />
@@ -713,12 +727,7 @@ function DateField({
 }) {
   return (
     <Field label={label} required={required}>
-      <input
-        className="input"
-        type="date"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
+      <DatePicker value={value} onChange={(v) => onChange(v)} />
     </Field>
   );
 }
@@ -764,7 +773,17 @@ function Figure({ label, value, tone }: { label: string; value: string; tone?: "
   );
 }
 
-type Candidate = { type: string; sourceId: string; date: string; label: string; amount: string };
+export type Candidate = {
+  type: string;
+  sourceId: string;
+  date: string;
+  label: string;
+  amount: string;
+  /** Money coming into the account (records only). */
+  moneyIn?: boolean;
+  /** Transfer candidates (#339): the pair Banking would suggest. */
+  suggested?: boolean;
+};
 
 const MARKS: Array<{ type: string; label: string }> = [
   { type: "transfer", label: "Transfer" },
@@ -790,6 +809,17 @@ function MatchModal({
     queryFn: () => apiGet<{ candidates: Candidate[] }>(`${txUrl}/match`),
   });
   const [busy, setBusy] = useState(false);
+  // An expense refund lowers an expense category (FreshBooks asks which); blank: Uncategorized.
+  const categoriesQuery = useResourceList<GenericRow & { category?: string | null }>(
+    "expenseCategories",
+  );
+  const refundCategories = (categoriesQuery.data ?? [])
+    .map((c) => ({ id: String(c.sourceId), name: String(c.category ?? c.title ?? "").trim() }))
+    .filter((c) => c.name && !isUncategorizedName(c.name))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const currentRefundCategory =
+    tx.match?.type === "expense_refund" ? (tx.match.sourceId ?? "") : "";
+  const [refundCategory, setRefundCategory] = useState(currentRefundCategory);
 
   const send = async (path: string, body: unknown, message: string) => {
     setBusy(true);
@@ -808,6 +838,10 @@ function MatchModal({
   };
 
   const amount = Number(tx.amount);
+  // The other side of a transfer in another of your accounts (#339) is listed apart from records.
+  const all = q.data?.candidates ?? [];
+  const transfers = all.filter((c) => c.type === "transfer");
+  const records = all.filter((c) => c.type !== "transfer");
   // "Add as new expense" opens the Create expense dialog in place of this one, after the duplicate
   // check (#301): an expense entered by hand for the same spending is offered as the match instead.
   const [creatingExpense, setCreatingExpense] = useState(false);
@@ -816,7 +850,7 @@ function MatchModal({
     const decision = await duplicates.check(
       {
         vendor: tx.merchant,
-        amount: Math.abs(amount).toFixed(2),
+        amount: storedMoney(Math.abs(amount), tx.currencyCode || undefined),
         currencyCode: tx.currencyCode || undefined,
         date: tx.date,
         taxInclusive: true,
@@ -832,7 +866,19 @@ function MatchModal({
         "Matched to the expense",
       );
   };
+  const [matchingSeveral, setMatchingSeveral] = useState(false);
   if (duplicates.dialog) return <>{duplicates.dialog}</>;
+  if (matchingSeveral)
+    return (
+      <MatchSeveralModal
+        tx={tx}
+        busy={busy}
+        onBack={() => setMatchingSeveral(false)}
+        onMatch={(records) =>
+          void send(`${txUrl}/match-several`, { records }, `Matched to ${records.length} records`)
+        }
+      />
+    );
   if (creatingExpense)
     return (
       <BankExpenseDialog
@@ -868,10 +914,21 @@ function MatchModal({
         {money(Math.abs(amount), tx.currencyCode)}
         {tx.match ? ` · Now: ${tx.match.label}` : ""}
       </p>
+      {tx.match?.records ? (
+        <ul
+          aria-label="Matched records"
+          className="muted"
+          style={{ margin: "0 0 12px", paddingLeft: 18, fontSize: 13 }}
+        >
+          {tx.match.records.map((r) => (
+            <li key={`${r.type}-${r.sourceId}`}>{r.label}</li>
+          ))}
+        </ul>
+      ) : null}
       <h4 style={{ margin: "8px 0" }}>Records with the same amount</h4>
       {q.isLoading ? (
         <div className="muted">Looking for records…</div>
-      ) : (q.data?.candidates ?? []).length === 0 ? (
+      ) : records.length === 0 ? (
         <div className="muted" style={{ fontSize: 13 }}>
           No unmatched{" "}
           {amount < 0
@@ -885,7 +942,7 @@ function MatchModal({
       ) : (
         <table className="tbl" style={{ width: "100%" }}>
           <tbody>
-            {(q.data?.candidates ?? []).map((c) => (
+            {records.map((c) => (
               <tr key={`${c.type}-${c.sourceId}`}>
                 <td>{formatDate(c.date)}</td>
                 <td>{c.label}</td>
@@ -907,6 +964,21 @@ function MatchModal({
           </tbody>
         </table>
       )}
+      {amount !== 0 ? (
+        <p style={{ margin: "12px 0 0", fontSize: 13 }}>
+          <button
+            type="button"
+            className="btn sm"
+            disabled={busy}
+            onClick={() => setMatchingSeveral(true)}
+          >
+            Match several records…
+          </button>{" "}
+          <span className="muted">
+            For a payout less its fees, or one deposit of several payments.
+          </span>
+        </p>
+      ) : null}
       {amount !== 0 && !tx.match ? (
         <>
           <h4 style={{ margin: "16px 0 8px" }}>Or record it</h4>
@@ -935,21 +1007,90 @@ function MatchModal({
           </div>
         </>
       ) : null}
+      {transfers.length > 0 ? (
+        <>
+          <h4 style={{ margin: "16px 0 8px" }}>Transfer between your accounts</h4>
+          <table className="tbl" style={{ width: "100%" }}>
+            <tbody>
+              {transfers.map((c) => (
+                <tr key={`transfer-${c.sourceId}`}>
+                  <td>{formatDate(c.date)}</td>
+                  <td>
+                    {c.label}
+                    {c.suggested ? (
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        {" "}
+                        · Suggested
+                      </span>
+                    ) : null}
+                  </td>
+                  <td style={{ textAlign: "right" }}>{money(c.amount, tx.currencyCode)}</td>
+                  <td style={{ textAlign: "right" }}>
+                    <button
+                      type="button"
+                      className="btn sm primary"
+                      disabled={busy}
+                      onClick={() =>
+                        send(
+                          `${txUrl}/transfer`,
+                          { counterpartSourceId: c.sourceId },
+                          "Recorded both sides of the transfer",
+                        )
+                      }
+                    >
+                      Match
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      ) : null}
       <h4 style={{ margin: "16px 0 8px" }}>Or mark it as</h4>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        {MARKS.filter((m) => m.type !== "expense_refund" || amount < 0).map((m) => (
-          <button
-            key={m.type}
-            type="button"
-            className="btn sm"
-            disabled={busy || tx.match?.type === m.type}
-            onClick={() =>
-              send(`${txUrl}/match`, { type: m.type }, `Marked as ${m.label.toLowerCase()}`)
-            }
+      {amount < 0 ? (
+        <div className="field" style={{ marginBottom: 8, maxWidth: 320 }}>
+          <label htmlFor="expense-refund-category">Expense refund category</label>
+          <select
+            id="expense-refund-category"
+            className="select"
+            value={refundCategory}
+            onChange={(e) => setRefundCategory(e.target.value)}
           >
-            {m.label}
-          </button>
-        ))}
+            <option value="">{UNCATEGORIZED_LABEL}</option>
+            {refundCategories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {MARKS.filter((m) => m.type !== "expense_refund" || amount < 0).map((m) => {
+          const isRefund = m.type === "expense_refund";
+          const unchanged =
+            tx.match?.type === m.type && (!isRefund || refundCategory === currentRefundCategory);
+          return (
+            <button
+              key={m.type}
+              type="button"
+              className="btn sm"
+              disabled={busy || unchanged}
+              onClick={() =>
+                send(
+                  `${txUrl}/match`,
+                  isRefund
+                    ? { type: m.type, categorySourceId: refundCategory || null }
+                    : { type: m.type },
+                  `Marked as ${m.label.toLowerCase()}`,
+                )
+              }
+            >
+              {m.label}
+            </button>
+          );
+        })}
       </div>
     </Modal>
   );

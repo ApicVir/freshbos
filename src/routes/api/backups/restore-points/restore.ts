@@ -25,7 +25,7 @@ export const Route = createFileRoute("/api/backups/restore-points/restore")({
           await readJson(request, RestorePointInput),
         );
         if (!result.ok) return opResponse(result);
-        await restartWithRestore(result.data.carry);
+        await restartWithRestore(request, result.data.carry);
         return jsonResponse({ ok: true, restorePointId: result.data.restorePointId });
       },
     }),

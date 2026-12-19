@@ -57,9 +57,7 @@ async function setup() {
       { email: `${role}@example.com`, firstName: role, role },
       { status: "Active" },
     );
-    t.setCookie(
-      `${SESSION_COOKIE_NAME}=${encodeURIComponent(createSession(t.sqlite, member.userSourceId).token)}`,
-    );
+    t.setCookie(t.sessionCookie(member.userSourceId));
   };
   return { t, raw, upload, signInAs };
 }
@@ -71,7 +69,7 @@ describe("invoice and estimate attachments", () => {
     expect(res.status).toBe(201);
     const added = ((await res.json()) as any).data;
     expect(added).toMatchObject({
-      filename: "Scope_of_work.pdf",
+      filename: "Scope of work.pdf",
       mediaType: "application/pdf",
       byteLength: PDF.byteLength,
     });
@@ -81,7 +79,7 @@ describe("invoice and estimate attachments", () => {
     const listed = await t.request("GET", "/api/invoices/inv-1/attachments");
     expect(listed.status).toBe(200);
     expect(listed.json.data.map((a: any) => a.filename)).toEqual([
-      "Scope_of_work.pdf",
+      "Scope of work.pdf",
       "photo.png",
     ]);
     // Another invoice has none.

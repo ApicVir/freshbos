@@ -23,15 +23,17 @@ import {
   useResourceList,
   useUpdateResource,
 } from "../../lib/api";
-import { Modal } from "../../components/form-bits";
+import { DialogBox, Modal, ModalBackdrop } from "../../components/form-bits";
 import type { GenericRow } from "../../lib/api";
 import { FolderSubTabs, StackedCell } from "../../components/kit";
-import { EmptyState, Loading } from "../../components/ui";
+import { EmptyState, Loading, useMenuDismiss } from "../../components/ui";
 import { useToast } from "../../components/toast";
 import { exportCsv } from "../../lib/csv";
 import { money, titleCase } from "../../lib/format";
 import { fiscalYearStartOf } from "../../../shared/fiscal-year";
+import { fromThousandths, storedMoney, toThousandths } from "../../../shared/money";
 import { useBusinessProfile, useToday } from "../../lib/business";
+import { DatePicker } from "../../components/date-input";
 
 export type AccountType = "asset" | "liability" | "equity" | "income" | "expense";
 const ACCOUNT_TYPES: AccountType[] = ["asset", "liability", "equity", "income", "expense"];
@@ -128,6 +130,9 @@ export function parseAccounts(rows: AccountApiRow[] | undefined): ParsedAccount[
     .sort((a, b) => a.accountNumber.localeCompare(b.accountNumber, undefined, { numeric: true }));
 }
 
+/** The posting role of the account payments and expenses post to (ROLE_LABELS in account-mapping.ts). */
+const CASH_ROLE = "Cash (payments, expenses)";
+
 /** "6000-6150" style number of a sub-account. */
 export const subAccountNumber = (account: ParsedAccount, sub: ParsedSubAccount) =>
   [account.accountNumber, sub.number].filter(Boolean).join("-");
@@ -165,6 +170,45 @@ export function useAccountMappingOptions(type: "expense" | "liability", role: st
       ]),
     ];
   }, [accounts.data, type, role]);
+}
+
+/**
+ * Accounts bank accounts and credit cards can post to, as select options: for a bank account the
+ * other cash accounts and the sub-accounts of them all, for a card or loan the liability accounts.
+ * The first option, "", is the default Cash account. Empty when the user can't read the chart of
+ * accounts.
+ */
+export function useBankAccountOptions() {
+  const accounts = useResourceList<AccountApiRow>("journalEntryAccounts");
+  return useMemo(() => {
+    const parsed = parseAccounts(accounts.data).filter((a) => !a.archived);
+    if (parsed.length === 0) return { bank: [], credit: [] };
+    const isDefault = (a: ParsedAccount) => a.defaultFor.includes(CASH_ROLE);
+    const fallback = parsed.find(isDefault);
+    const first = {
+      value: "",
+      label: fallback ? `${fallback.accountNumber} ${fallback.accountName}`.trim() : "1000 Cash",
+    };
+    const choices = (list: ParsedAccount[]) =>
+      list.flatMap((a) => [
+        ...(isDefault(a)
+          ? []
+          : [{ value: a.sourceId, label: `${a.accountNumber} ${a.accountName}`.trim() }]),
+        ...a.subAccounts
+          .filter((sub) => !sub.archived)
+          .map((sub) => ({
+            value: `sub:${sub.sourceId}`,
+            label: `${subAccountNumber(a, sub)} ${sub.name} (${a.accountName})`,
+          })),
+      ]);
+    return {
+      bank: [
+        first,
+        ...choices(parsed.filter((a) => isDefault(a) || a.alsoFits.includes(CASH_ROLE))),
+      ],
+      credit: [first, ...choices(parsed.filter((a) => a.accountType === "liability"))],
+    };
+  }, [accounts.data]);
 }
 
 /** Pull the most useful message out of an apiSend error ("400 Bad Request: {"error":"..."}"). */
@@ -229,7 +273,9 @@ export function ChartOfAccountsPage() {
   const [showArchived, setShowArchived] = useState(false);
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreMenuRef = useMenuDismiss(moreOpen, () => setMoreOpen(false));
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersMenuRef = useMenuDismiss(filtersOpen, () => setFiltersOpen(false));
   const [currencySel, setCurrencySel] = useState("");
   const [asOfSel, setAsOfSel] = useState("");
   const asOf = asOfSel || today;
@@ -388,20 +434,21 @@ export function ChartOfAccountsPage() {
     const flat: Array<Record<string, unknown>> = [];
     for (const a of filteredAccounts) {
       // The account's own balance, without its sub-accounts (listed on their own rows), so the
-      // balance column adds up. The total with sub-accounts is in its own column.
+      // balance column adds up. The total with sub-accounts is in its own column. In thousandths,
+      // written in the currency's decimals: a KWD business keeps its fils (#460).
       const subTotal = a.subAccounts.reduce(
-        (sum, sub) => sum + Math.round((balances.bySub.get(sub.sourceId) ?? 0) * 100),
+        (sum, sub) => sum + toThousandths(balances.bySub.get(sub.sourceId) ?? 0),
         0,
       );
-      const total = Math.round(balanceOf(a) * 100);
+      const total = toThousandths(balanceOf(a));
       flat.push({
         level: "Account",
         accountNumber: a.accountNumber,
         accountName: a.accountName,
         parentAccount: "",
         accountType: titleCase(a.accountType),
-        balance: ((total - subTotal) / 100).toFixed(2),
-        balanceWithSubAccounts: (total / 100).toFixed(2),
+        balance: storedMoney(fromThousandths(total - subTotal), currency),
+        balanceWithSubAccounts: storedMoney(fromThousandths(total), currency),
         currency,
       });
       for (const s of a.subAccounts) {
@@ -411,7 +458,7 @@ export function ChartOfAccountsPage() {
           accountName: s.name,
           parentAccount: a.accountName,
           accountType: titleCase(a.accountType),
-          balance: (balances.bySub.get(s.sourceId) ?? 0).toFixed(2),
+          balance: storedMoney(balances.bySub.get(s.sourceId) ?? 0, currency),
           balanceWithSubAccounts: "",
           currency,
         });
@@ -428,11 +475,12 @@ export function ChartOfAccountsPage() {
           <h1>Chart of Accounts</h1>
         </div>
         <div className="actions">
-          <div className="dropdown" style={{ position: "relative" }}>
+          <div ref={moreMenuRef} className="dropdown" style={{ position: "relative" }}>
             <button
               type="button"
               className="btn"
               style={{ fontWeight: 700 }}
+              aria-expanded={moreOpen}
               onClick={() => setMoreOpen((v) => !v)}
             >
               <span>More Actions</span>
@@ -502,7 +550,7 @@ export function ChartOfAccountsPage() {
           )}
         </div>
 
-        <div style={{ position: "relative" }}>
+        <div ref={filtersMenuRef} style={{ position: "relative" }}>
           <button
             type="button"
             className="btn sm"
@@ -513,6 +561,7 @@ export function ChartOfAccountsPage() {
               borderColor: "#6b7c93",
               fontWeight: 500,
             }}
+            aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen((v) => !v)}
           >
             <SlidersHorizontal size={14} />
@@ -540,11 +589,10 @@ export function ChartOfAccountsPage() {
               </div>
               <div className="field" style={{ marginBottom: 12 }}>
                 <label>Balances as of</label>
-                <input
-                  type="date"
-                  className="input"
+                <DatePicker
+                  aria-label="Balances as of"
                   value={asOf}
-                  onChange={(e) => setAsOfSel(e.target.value)}
+                  onChange={(v) => setAsOfSel(v)}
                 />
               </div>
               <button
@@ -584,7 +632,9 @@ export function ChartOfAccountsPage() {
                 <th className="num" style={{ width: "18%" }}>
                   Balance
                 </th>
-                <th style={{ width: "6%" }} aria-label="Actions" />
+                <th style={{ width: "6%" }}>
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -700,7 +750,7 @@ export function ChartOfAccountsPage() {
       )}
 
       {showNewModal && (
-        <div
+        <ModalBackdrop
           style={{
             position: "fixed",
             inset: 0,
@@ -709,12 +759,12 @@ export function ChartOfAccountsPage() {
             placeItems: "center",
             zIndex: 100,
           }}
-          onClick={() => setShowNewModal(false)}
+          onClose={() => setShowNewModal(false)}
         >
-          <div
+          <DialogBox
             className="card pad"
+            onClose={() => setShowNewModal(false)}
             style={{ width: 480, maxWidth: "calc(100vw - 32px)" }}
-            onClick={(e) => e.stopPropagation()}
           >
             <div
               style={{
@@ -798,8 +848,8 @@ export function ChartOfAccountsPage() {
                 {saving ? "Saving…" : "Save Account"}
               </button>
             </div>
-          </div>
-        </div>
+          </DialogBox>
+        </ModalBackdrop>
       )}
     </>
   );

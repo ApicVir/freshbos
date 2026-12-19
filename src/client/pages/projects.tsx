@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { useEstimateWording } from "../lib/estimate-wording";
+import { LinkedAgreements } from "../components/linked-agreements";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -24,7 +26,8 @@ import {
   useResourceList,
   useUpdateResource,
 } from "../lib/api";
-import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
+import type { EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
+import { useClientsByIds, usePickedClient } from "../lib/client-picker";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { DocumentComments } from "./documents/comments";
 import {
@@ -34,11 +37,11 @@ import {
   StackedCell,
 } from "../components/kit";
 import type { ListColumn } from "../components/kit";
-import { EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
+import { EmptyState, Loading, PageHeader, StatusBadge, useMenuDismiss } from "../components/ui";
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { formatDate, formatDuration, money, titleCase } from "../lib/format";
-import { useToday } from "../lib/business";
+import { useBusinessProfile, useToday } from "../lib/business";
 import { GenerateInvoiceModal, useCanReviewTimeInvoice } from "./ops/generate-invoice-modal";
 import {
   memberDisplayName,
@@ -52,6 +55,12 @@ import {
 } from "./ops/shared";
 import { TeamMemberSelect } from "./ops/team-member-select";
 import { ProjectTeamModal } from "./ops/project-team-modal";
+import {
+  ProjectTeamRatesModal,
+  ServiceBudgetsModal,
+  useProjectTeamRates,
+} from "./ops/project-rates-modals";
+import { projectServiceBudgets } from "../../shared/project-settings";
 import { useSession } from "../lib/session";
 import {
   entryDate,
@@ -62,7 +71,7 @@ import {
   entryProjectId,
   entrySeconds,
   entryServiceId,
-  projectBilledAmount,
+  projectBilledByCurrency,
   projectBudgetSeconds,
   projectClientId,
   projectDescription,
@@ -75,6 +84,15 @@ import {
   projectManagerId,
   useProjectInvoicing,
 } from "./ops/projects";
+import { DialogBox, ModalBackdrop } from "../components/form-bits";
+import { expenseBilledAmount, isUnbilledBillableExpense } from "../../shared/project-expenses";
+import type { ProjectExpenseRow } from "../../shared/project-expenses";
+import { addMoney } from "../../shared/business";
+import { DatePicker } from "../components/date-input";
+import { projectServiceIds, servicesForProject, timeByService } from "./ops/project-services";
+import { HoursLoggedChart } from "./ops/project-hours-chart";
+import { invoiceBadgeLabel } from "./invoices";
+import { ProjectReports } from "./ops/project-reports";
 
 function projRaw(p: GenericRow): Raw {
   return (p.rawJson ?? {}) as Raw;
@@ -112,71 +130,45 @@ function billingMethodLabel(method: string): string {
 }
 
 /** Hours to 2 decimals (54h 30m = 54.5), not rounded to whole hours. */
+/** Whole days from one YYYY-MM-DD to another (negative when `to` is earlier). */
+function daysBetween(from: string, to: string): number {
+  const a = Date.parse(`${from}T00:00:00Z`);
+  const b = Date.parse(`${to}T00:00:00Z`);
+  return Math.round((b - a) / 86_400_000);
+}
+
 function hoursOf(seconds: number): number {
   return Math.round((seconds / 3600) * 100) / 100;
 }
 
-function computeProjectStatsMap(
-  projects: GenericRow[],
-  timeEntries: GenericRow[],
-): Map<string, ProjectStats> {
+/**
+ * Each project's hours and billing, from the totals the server sends with the project (#492: one
+ * grouped query instead of every time entry).
+ */
+function computeProjectStatsMap(projects: GenericRow[]): Map<string, ProjectStats> {
   const map = new Map<string, ProjectStats>();
-
   for (const p of projects) {
+    const t = p as {
+      loggedSeconds?: number;
+      billedSeconds?: number;
+      unbilledLoggedSeconds?: number;
+      entryCount?: number;
+      unbilledAmount?: number;
+    };
     const budgetSec = projectBudgetSeconds(p);
+    const logged = Number(t.loggedSeconds ?? 0) || projectLoggedSeconds(p);
     map.set(String(p.sourceId), {
-      loggedSeconds: 0,
-      loggedHours: 0,
+      loggedSeconds: logged,
+      loggedHours: hoursOf(logged),
       budgetSeconds: budgetSec,
       budgetHours: budgetSec > 0 ? hoursOf(budgetSec) : null,
-      unbilledSeconds: 0,
-      unbilledAmount: 0,
-      billedSeconds: 0,
-      entryCount: 0,
+      unbilledSeconds: Number(t.unbilledLoggedSeconds ?? 0) || 0,
+      // Valued on the server with the shared rate rule (src/shared/time-rates.ts), like the dashboard.
+      unbilledAmount: Number(t.unbilledAmount ?? 0) || 0,
+      billedSeconds: Number(t.billedSeconds ?? 0) || 0,
+      entryCount: Number(t.entryCount ?? 0) || 0,
     });
   }
-
-  for (const t of timeEntries) {
-    const pid = entryProjectId(t);
-    if (!pid) continue;
-    let st = map.get(pid);
-    if (!st) {
-      st = {
-        loggedSeconds: 0,
-        loggedHours: 0,
-        budgetSeconds: 0,
-        budgetHours: null,
-        unbilledSeconds: 0,
-        unbilledAmount: 0,
-        billedSeconds: 0,
-        entryCount: 0,
-      };
-      map.set(pid, st);
-    }
-    const dur = entrySeconds(t);
-    st.loggedSeconds += dur;
-    st.entryCount += 1;
-
-    const isBilled = entryIsBilled(t);
-    const isBillable = entryIsBillable(t);
-    if (isBilled) {
-      st.billedSeconds += dur;
-    } else if (isBillable) {
-      st.unbilledSeconds += dur;
-    }
-  }
-
-  for (const p of projects) {
-    const st = map.get(String(p.sourceId));
-    if (!st) continue;
-    if (st.loggedSeconds === 0 && projectLoggedSeconds(p) > 0) {
-      st.loggedSeconds = projectLoggedSeconds(p);
-    }
-    st.loggedHours = hoursOf(st.loggedSeconds);
-    // Valued on the server with the shared rate rule (src/shared/time-rates.ts), like the dashboard.
-    st.unbilledAmount = Number((p as { unbilledAmount?: number }).unbilledAmount ?? 0) || 0;
-  }
-
   return map;
 }
 
@@ -184,6 +176,14 @@ function computeProjectStatsMap(
 function projectTableVisibility(p: GenericRow): number {
   const v = Number((p as { visibilityState?: number | null }).visibilityState ?? 0);
   return v === 2 ? 1 : v === 1 ? 2 : 0;
+}
+
+/** The project's billing status in words: "Partially Billed", not "partially_billed" (#684). */
+export function billedStatusLabel(status: unknown): string {
+  const s = String(status ?? "").toLowerCase();
+  if (s === "billed") return "Billed";
+  if (s === "partially_billed") return "Partially Billed";
+  return "Unbilled";
 }
 
 function HoursProgressBar({ stats }: { stats: ProjectStats }) {
@@ -216,7 +216,9 @@ function HoursProgressBar({ stats }: { stats: ProjectStats }) {
         )}
       </div>
       <div style={{ fontSize: 12.5, color: "var(--text-muted)", lineHeight: 1.2 }}>
-        {hasBudget ? `${loggedHours} of ${budgetHours} hours` : `${loggedHours} hours`}
+        {hasBudget
+          ? `${loggedHours} of ${budgetHours} ${budgetHours === 1 ? "hour" : "hours"}`
+          : `${loggedHours} ${loggedHours === 1 ? "hour" : "hours"}`}
       </div>
     </div>
   );
@@ -229,12 +231,11 @@ export function ProjectsPage() {
   const canList = useCanRequest();
   const canAddProject = canList("POST", "/api/resources/projects");
   const canCreateInvoices = canList("POST", "/api/resources/invoices");
+  const canManageTeamMembers = canList("POST", "/api/team-members");
   // Archived and deleted projects too, for the archived/deleted views (the table filters by visibility).
   const projects = useResourceList<GenericRow>("projects", undefined, {
     list: { includeArchived: true, includeDeleted: true },
   });
-  const clients = useResourceList<ClientRow>("clients");
-  const timeEntries = useResourceList<GenericRow>("timeEntries");
   const services = useResourceList<GenericRow>("services");
   // Generate Invoice opens the review (date range, projects, expenses, format) for this project.
   const canReviewInvoice = useCanReviewTimeInvoice();
@@ -250,7 +251,6 @@ export function ProjectsPage() {
   const timeLog = useTimeLogMembers();
   const userNames = useUserNameMap();
   const invoicing = useProjectInvoicing({
-    clients: clients.data,
     services: services.data,
     baseCurrency,
     today,
@@ -258,7 +258,9 @@ export function ProjectsPage() {
   });
 
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const createMenuMenuRef = useMenuDismiss(createMenuOpen, () => setCreateMenuOpen(false));
   const [dateFilterOpen, setDateFilterOpen] = useState(false);
+  const dateFilterMenuRef = useMenuDismiss(dateFilterOpen, () => setDateFilterOpen(false));
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [logTimeProject, setLogTimeProject] = useState<GenericRow | null>(null);
@@ -269,12 +271,15 @@ export function ProjectsPage() {
   const [logMemberId, setLogMemberId] = useState("");
   const [logBillable, setLogBillable] = useState(true);
 
-  const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
-  const rows = projects.data ?? [];
-  const statsMap = useMemo(
-    () => computeProjectStatsMap(rows, timeEntries.data ?? []),
-    [rows, timeEntries.data],
+  const rows = useMemo(() => projects.data ?? [], [projects.data]);
+  // The projects' clients only (names and currencies), never every client (#492).
+  const projectClients = useClientsByIds(useMemo(() => rows.map(projectClientId), [rows]));
+  const clientById = useMemo(
+    () => new Map((projectClients.data ?? []).map((c) => [c.sourceId, c])),
+    [projectClients.data],
   );
+  const names = useMemo(() => clientNameMap(projectClients.data), [projectClients.data]);
+  const statsMap = useMemo(() => computeProjectStatsMap(rows), [rows]);
 
   const clientName = (p: GenericRow) => {
     if (projectIsInternal(p)) return internalLabel;
@@ -317,6 +322,7 @@ export function ProjectsPage() {
         rateAmount: projectHourlyRate(p) || undefined,
         budget: projectBudgetSeconds(p) || undefined,
         dueDate: projectDueDate(p) || undefined,
+        serviceIds: projectServiceIds(p),
       });
       toast(`Duplicated "${p.title}"`, "success");
     } catch (err) {
@@ -356,10 +362,7 @@ export function ProjectsPage() {
       setReviewProject(p);
       return;
     }
-    const entries = (timeEntries.data ?? []).filter(
-      (t) => entryProjectId(t) === String(p.sourceId),
-    );
-    const id = await invoicing.generate(p, entries);
+    const id = await invoicing.generate(p);
     if (!id) return;
     if (canList("GET", `/api/resources/invoices/${id}`)) {
       navigate({ to: "/invoices/$invoiceId", params: (pp) => ({ ...pp, invoiceId: id }) });
@@ -374,6 +377,8 @@ export function ProjectsPage() {
     setLogServiceId("");
     setLogNote("");
     setLogMemberId(currentUser.id);
+    // Time on a flat-rate project starts Non-Billable: the flat price bills the project (#305, #343).
+    setLogBillable(!projectIsFlatRate(p));
     setLogTimeProject(p);
   };
 
@@ -476,7 +481,7 @@ export function ProjectsPage() {
             <div style={{ fontWeight: 500, color: "var(--ui-navy)", fontSize: 14 }}>
               {formatDuration(unbilledSec)}
               {unbilledAmt > 0
-                ? ` (${money(unbilledAmt, (clients.data ?? []).find((c) => c.sourceId === projectClientId(p))?.currencyCode || baseCurrency)})`
+                ? ` (${money(unbilledAmt, clientById.get(projectClientId(p))?.currencyCode || baseCurrency)})`
                 : ""}
             </div>
           </div>
@@ -504,15 +509,20 @@ export function ProjectsPage() {
         </div>
         <div className="actions">
           {canAddProject && (
-            <div className="dropdown" style={{ position: "relative" }}>
+            <div ref={createMenuMenuRef} className="dropdown" style={{ position: "relative" }}>
               <div className="btn-split">
-                <button type="button" onClick={() => setCreateMenuOpen((v) => !v)}>
-                  Create New ...
+                <button
+                  type="button"
+                  aria-expanded={createMenuOpen}
+                  onClick={() => setCreateMenuOpen((v) => !v)}
+                >
+                  Create New…
                 </button>
                 <button
                   type="button"
                   className="split-caret"
                   aria-label="Project type options"
+                  aria-expanded={createMenuOpen}
                   onClick={() => setCreateMenuOpen((v) => !v)}
                 >
                   <ChevronDown size={16} />
@@ -560,35 +570,50 @@ export function ProjectsPage() {
         </div>
       </div>
 
-      <OnboardingBanner
-        storageKey="projects-v1"
-        headline="Scope Projects, Track Time and Get Paid Accurately"
-        columns={[
-          {
-            illustration: "project-flask",
-            title: "Get Started with Projects",
-            description: "Set the budget for the project and track time against it.",
-            ctaLabel: "Create a Project",
-            onCtaClick: () => navigate({ to: "/projects/new" }),
-          },
-          {
-            illustration: "project-team",
-            title: "Assign a Project Manager",
-            description:
-              "Bring your team on board and choose who's responsible for keeping an eye on project progress.",
-            ctaLabel: "Manage Team",
-            onCtaClick: () => navigate({ to: "/team-members" }),
-          },
-          {
-            illustration: "project-bill",
-            title: "Easily Bill Your Client",
-            description:
-              "Create invoices in a few clicks to bill your client for time and expenses",
-            ctaLabel: "Invoice Tracked Time",
-            onCtaClick: () => navigate({ to: "/time-tracking" }),
-          },
-        ]}
-      />
+      {canAddProject || canManageTeamMembers || canCreateInvoices ? (
+        <OnboardingBanner
+          storageKey="projects-v1"
+          headline="Scope Projects, Track Time and Get Paid Accurately"
+          // Only the steps this role can take (#758).
+          columns={[
+            ...(canAddProject
+              ? [
+                  {
+                    illustration: "project-flask" as const,
+                    title: "Get Started with Projects",
+                    description: "Set the budget for the project and track time against it.",
+                    ctaLabel: "Create a Project",
+                    onCtaClick: () => navigate({ to: "/projects/new" }),
+                  },
+                ]
+              : []),
+            ...(canManageTeamMembers
+              ? [
+                  {
+                    illustration: "project-team" as const,
+                    title: "Assign a Project Manager",
+                    description:
+                      "Bring your team on board and choose who's responsible for keeping an eye on project progress.",
+                    ctaLabel: "Manage Team",
+                    onCtaClick: () => navigate({ to: "/team-members" }),
+                  },
+                ]
+              : []),
+            ...(canCreateInvoices
+              ? [
+                  {
+                    illustration: "project-bill" as const,
+                    title: "Easily Bill Your Client",
+                    description:
+                      "Create invoices in a few clicks to bill your client for time and expenses",
+                    ctaLabel: "Invoice Tracked Time",
+                    onCtaClick: () => navigate({ to: "/time-tracking" }),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      ) : null}
 
       <DataTable
         title="All Projects"
@@ -604,7 +629,7 @@ export function ProjectsPage() {
         }
         searchPlaceholder="Search"
         headerRightExtra={
-          <div style={{ position: "relative" }}>
+          <div ref={dateFilterMenuRef} style={{ position: "relative" }}>
             <button
               type="button"
               className="btn sm"
@@ -616,6 +641,7 @@ export function ProjectsPage() {
                 background: dateFrom || dateTo ? "var(--accent-soft)" : "#fff",
                 color: dateFrom || dateTo ? "var(--accent)" : "var(--text)",
               }}
+              aria-expanded={dateFilterOpen}
               onClick={() => setDateFilterOpen((v) => !v)}
               title="Choose a Date Range"
             >
@@ -637,21 +663,15 @@ export function ProjectsPage() {
                 </div>
                 <div className="field" style={{ marginBottom: 8 }}>
                   <label>Start Date</label>
-                  <input
-                    type="date"
-                    className="input"
+                  <DatePicker
+                    aria-label="Start Date"
                     value={dateFrom}
-                    onChange={(e) => setDateFrom(e.target.value)}
+                    onChange={(v) => setDateFrom(v)}
                   />
                 </div>
                 <div className="field" style={{ marginBottom: 12 }}>
                   <label>End Date</label>
-                  <input
-                    type="date"
-                    className="input"
-                    value={dateTo}
-                    onChange={(e) => setDateTo(e.target.value)}
-                  />
+                  <DatePicker aria-label="End Date" value={dateTo} onChange={(v) => setDateTo(v)} />
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                   <button
@@ -707,52 +727,72 @@ export function ProjectsPage() {
             },
           },
         ]}
-        onEditRow={(p) =>
-          navigate({
-            to: "/projects/$projectId/edit",
-            params: (pp) => ({ ...pp, projectId: p.sourceId }),
-          })
+        // Employees and contractors view their projects and track time; editing, archiving and
+        // deleting are for roles that see every project (#681).
+        onEditRow={
+          canAddProject
+            ? (p) =>
+                navigate({
+                  to: "/projects/$projectId/edit",
+                  params: (pp) => ({ ...pp, projectId: p.sourceId }),
+                })
+            : undefined
         }
-        onDuplicateRow={duplicateProject}
-        onArchiveRow={archiveProject}
-        onDeleteRow={async (p) => {
-          if (
-            !window.confirm(
-              `Delete project "${p.title ?? "Untitled"}"? You can restore it later from the deleted view.`,
-            )
-          )
-            return;
-          try {
-            await delProject.mutateAsync(p.sourceId);
-            toast(`Deleted "${p.title}"`, "success");
-          } catch (err) {
-            toast(
-              `Could not delete project: ${err instanceof Error ? err.message : String(err)}`,
-              "error",
-            );
-          }
-        }}
-        onBulkDelete={async (rows) => {
-          if (
-            !window.confirm(
-              `Delete ${rows.length} project(s)? You can restore them later from the deleted view.`,
-            )
-          )
-            return;
-          const results = await Promise.allSettled(
-            rows.map((p) => delProject.mutateAsync(p.sourceId)),
-          );
-          const failed = results.filter((r) => r.status === "rejected").length;
-          if (failed)
-            toast(`Deleted ${rows.length - failed} project(s); ${failed} failed`, "error");
-          else toast(`Deleted ${rows.length} project(s)`, "success");
-        }}
+        onDuplicateRow={canAddProject ? duplicateProject : undefined}
+        onArchiveRow={canAddProject ? archiveProject : undefined}
+        onDeleteRow={
+          canAddProject
+            ? async (p) => {
+                if (
+                  !window.confirm(
+                    `Delete project "${p.title ?? "Untitled"}"? You can restore it later from the deleted view.`,
+                  )
+                )
+                  return;
+                try {
+                  await delProject.mutateAsync(p.sourceId);
+                  toast(`Deleted "${p.title}"`, "success");
+                } catch (err) {
+                  toast(
+                    `Could not delete project: ${err instanceof Error ? err.message : String(err)}`,
+                    "error",
+                  );
+                }
+              }
+            : undefined
+        }
+        onBulkDelete={
+          canAddProject
+            ? async (rows) => {
+                if (
+                  !window.confirm(
+                    `Delete ${rows.length} project(s)? You can restore them later from the deleted view.`,
+                  )
+                )
+                  return;
+                const results = await Promise.allSettled(
+                  rows.map((p) => delProject.mutateAsync(p.sourceId)),
+                );
+                const failed = results.filter((r) => r.status === "rejected").length;
+                if (failed)
+                  toast(`Deleted ${rows.length - failed} project(s); ${failed} failed`, "error");
+                else toast(`Deleted ${rows.length} project(s)`, "success");
+              }
+            : undefined
+        }
         getVisibilityState={projectTableVisibility}
+        onBulkRestore={
+          canAddProject
+            ? async (rows) => {
+                for (const p of rows) await restoreProject(p);
+              }
+            : undefined
+        }
         moreRowActions={[
           {
             label: "Restore",
             icon: <RotateCcw size={14} />,
-            isVisible: (p) => projectTableVisibility(p) !== 0,
+            isVisible: (p) => canAddProject && projectTableVisibility(p) !== 0,
             onClick: restoreProject,
           },
           {
@@ -772,12 +812,14 @@ export function ProjectsPage() {
           },
         ]}
         loading={projects.isLoading}
+        loadError={projects.data ? undefined : projects.error}
+        onRetry={() => void projects.refetch()}
         emptyMessage="No projects yet. Use “Create New” to start your first project."
       />
 
       {/* Quick Log Time Modal */}
       {logTimeProject && (
-        <div
+        <ModalBackdrop
           style={{
             position: "fixed",
             inset: 0,
@@ -786,12 +828,12 @@ export function ProjectsPage() {
             placeItems: "center",
             zIndex: 100,
           }}
-          onClick={() => setLogTimeProject(null)}
+          onClose={() => setLogTimeProject(null)}
         >
-          <div
+          <DialogBox
             className="card pad"
+            onClose={() => setLogTimeProject(null)}
             style={{ width: 460, maxWidth: "calc(100vw - 32px)" }}
-            onClick={(e) => e.stopPropagation()}
           >
             <div
               style={{
@@ -809,16 +851,12 @@ export function ProjectsPage() {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
               <div className="field">
                 <label>Date</label>
-                <input
-                  type="date"
-                  className="input"
-                  value={logDate}
-                  onChange={(e) => setLogDate(e.target.value)}
-                />
+                <DatePicker aria-label="Date" value={logDate} onChange={(v) => setLogDate(v)} />
               </div>
               <div className="field">
-                <label>Duration (H:MM)</label>
+                <label htmlFor="project-log-duration">Duration</label>
                 <input
+                  id="project-log-duration"
                   className="input"
                   value={logDuration}
                   onChange={(e) => setLogDuration(e.target.value)}
@@ -836,8 +874,9 @@ export function ProjectsPage() {
                 />
               ) : null}
               <div className="field" style={{ gridColumn: "1 / -1" }}>
-                <label>Service</label>
+                <label htmlFor="project-log-service">Service</label>
                 <select
+                  id="project-log-service"
                   className="select"
                   value={logServiceId}
                   onChange={(e) => setLogServiceId(e.target.value)}
@@ -845,16 +884,19 @@ export function ProjectsPage() {
                   <option value="">
                     {(services.data ?? []).length === 0 ? "No services yet" : "No service"}
                   </option>
-                  {(services.data ?? []).map((s) => (
-                    <option key={s.sourceId} value={s.sourceId}>
-                      {s.title ?? s.sourceId}
-                    </option>
-                  ))}
+                  {servicesForProject(services.data ?? [], logTimeProject, logServiceId).map(
+                    (s) => (
+                      <option key={s.sourceId} value={s.sourceId}>
+                        {s.title ?? s.sourceId}
+                      </option>
+                    ),
+                  )}
                 </select>
               </div>
               <div className="field" style={{ gridColumn: "1 / -1" }}>
-                <label>Note</label>
+                <label htmlFor="project-log-note">Note</label>
                 <textarea
+                  id="project-log-note"
                   className="input"
                   style={{ height: 72, padding: 10 }}
                   placeholder="What did you work on?"
@@ -894,38 +936,74 @@ export function ProjectsPage() {
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+          </DialogBox>
+        </ModalBackdrop>
       )}
       {reviewProject && (
         <GenerateInvoiceModal
           onClose={() => setReviewProject(null)}
-          clients={clients.data ?? []}
-          clientName={(id) => names.get(id) ?? ""}
           baseCurrency={baseCurrency}
           project={{
             sourceId: String(reviewProject.sourceId),
             title: reviewProject.title ?? "",
             clientSourceId: projectClientId(reviewProject),
           }}
-          refreshKey={timeEntries.dataUpdatedAt}
+          refreshKey={projects.dataUpdatedAt}
         />
       )}
     </>
   );
 }
 
+type ServiceAmount = { unbilledAmount: number; unratedSeconds: number; billedAmount: number };
+
+/** Services & Rates → Amount: the service's unbilled amount, with what was billed under it. */
+function ServiceAmountCell({
+  amount,
+  flat,
+  unbilledSeconds,
+  currency,
+}: {
+  amount: ServiceAmount | undefined;
+  flat: boolean;
+  unbilledSeconds: number;
+  currency: string;
+}) {
+  const billed = amount?.billedAmount ?? 0;
+  const unbilled = flat
+    ? "Flat rate"
+    : (amount?.unratedSeconds ?? 0) > 0 && !(amount?.unbilledAmount ?? 0)
+      ? "Rate not set"
+      : unbilledSeconds > 0 || (amount?.unbilledAmount ?? 0) > 0
+        ? `${money(amount?.unbilledAmount ?? 0, currency)} unbilled`
+        : "—";
+  return (
+    <StackedCell
+      primary={<span style={{ fontWeight: 600 }}>{unbilled}</span>}
+      secondary={billed > 0 ? `${money(billed, currency)} billed` : undefined}
+    />
+  );
+}
+
 export function ProjectDetailPage() {
+  const w = useEstimateWording();
   const { projectId } = useParams({ from: "/projects/$projectId" });
   const navigate = useNavigate();
   const toast = useToast();
   const { data, isLoading } = useResource<GenericRow>("projects", projectId);
-  const clients = useResourceList<ClientRow>("clients");
-  const timeEntries = useResourceList<GenericRow>("timeEntries");
-  const invoices = useResourceList<InvoiceRow>("invoices");
-  const expenses = useExpenses();
+  // Only this project's records (#492).
+  const timeEntries = useResourceList<GenericRow>("timeEntries", undefined, {
+    list: { projectSourceId: projectId },
+  });
+  const invoices = useResourceList<InvoiceRow>("invoices", undefined, {
+    list: { projectSourceId: projectId },
+  });
+  const expenses = useExpenses({ projectSourceId: projectId });
   const servicesList = useResourceList<GenericRow>("services");
-  const estimates = useResourceList<EstimateRow>("estimates");
+  const estimates = useResourceList<EstimateRow>("estimates", undefined, {
+    list: { projectSourceId: projectId },
+  });
+  const projectClient = usePickedClient(data?.data ? projectClientId(data.data) : undefined);
   const projectFiles = useDocumentAttachments("project", projectId);
   const can = useCanRequest();
   const canReviewInvoice = useCanReviewTimeInvoice();
@@ -934,6 +1012,9 @@ export function ProjectDetailPage() {
   const createTimeEntry = useCreateResource("timeEntries");
   const deleteTimeEntry = useDeleteResource("timeEntries");
   const mayDeleteEntry = useMayDeleteTimeEntry();
+  const createProject = useCreateResource("projects");
+  const updateProject = useUpdateResource("projects");
+  const delProject = useDeleteResource("projects");
   const today = useToday();
   const baseCurrency = useBaseCurrency();
   const internalLabel = useInternalLabel();
@@ -941,7 +1022,6 @@ export function ProjectDetailPage() {
   const timeLog = useTimeLogMembers();
   const userNames = useUserNameMap();
   const invoicing = useProjectInvoicing({
-    clients: clients.data,
     services: servicesList.data,
     baseCurrency,
     today,
@@ -949,23 +1029,29 @@ export function ProjectDetailPage() {
   });
 
   const [activeTab, setActiveTab] = useState<
-    "time" | "services" | "invoices" | "estimates" | "expenses" | "files" | "discussion"
+    "time" | "services" | "invoices" | "estimates" | "expenses" | "files" | "discussion" | "reports"
   >("time");
+  // Services & Rates → a service's row opens the project's time for that service only.
+  const [serviceFilter, setServiceFilter] = useState<string | null>(null);
+  const weekStart = useBusinessProfile().timeWeekStart ?? 0;
   const [showNewEntry, setShowNewEntry] = useState(false);
   const [newDate, setNewDate] = useState("");
   const [newMemberId, setNewMemberId] = useState("");
   const [showTeamModal, setShowTeamModal] = useState(false);
+  const [showRatesModal, setShowRatesModal] = useState(false);
+  const [showBudgetsModal, setShowBudgetsModal] = useState(false);
   // Assigning team members edits their team member records: owners and admins.
   const sessionPerms = useSession().state?.permissions;
   const canManageTeam =
     sessionPerms?.modules.teamMembers === true &&
     sessionPerms.capabilities.canEditTeamRoles === true;
+  // Team rates in another currency than the project bills in aren't used (#756): say so.
+  const teamRates = useProjectTeamRates(projectId, canManageTeam);
+  const foreignRates = (teamRates.data?.rows ?? []).filter((r) => r.billableCurrencyMismatch);
   const [newServiceId, setNewServiceId] = useState("");
   const [newNote, setNewNote] = useState("");
   const [newDuration, setNewDuration] = useState("");
   const [newBillable, setNewBillable] = useState(true);
-
-  const cMap = useMemo(() => clientNameMap(clients.data), [clients.data]);
 
   const serviceNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -981,12 +1067,11 @@ export function ProjectDetailPage() {
   const project = data.data;
   const r = projRaw(project);
   const clientId = projectClientId(project);
-  const clientRow = (clients.data ?? []).find((c) => c.sourceId === clientId);
-  const currency = clientRow?.currencyCode || baseCurrency;
+  const currency = projectClient?.currencyCode || baseCurrency;
   const resolvedClientName =
     projectIsInternal(project) || !clientId
       ? internalLabel
-      : (cMap.get(clientId) ?? (project.clientName || "Unknown client"));
+      : (projectClient?.name ?? (project.clientName || "Unknown client"));
   const pmId = projectManagerId(project);
   // The project manager and the members assigned to the project, names only (sent by the server).
   const projectTeam = Array.isArray(project.team) ? project.team : [];
@@ -1000,7 +1085,7 @@ export function ProjectDetailPage() {
     (t) => entryProjectId(t) === effectiveProjectId,
   );
 
-  const statsMap = computeProjectStatsMap([project], projTimes);
+  const statsMap = computeProjectStatsMap([project]);
   const stats = statsMap.get(String(project.sourceId)) ?? {
     loggedSeconds: 0,
     loggedHours: 0,
@@ -1012,14 +1097,51 @@ export function ProjectDetailPage() {
     entryCount: 0,
   };
 
+  const serviceBudgets = projectServiceBudgets(project);
+  // The project's own services (FreshBooks: added on the project), else every service.
+  const pickedServiceIds = projectServiceIds(project);
+  const rawServiceById = new Map(
+    (Array.isArray(r.services) ? (r.services as Array<Record<string, unknown>>) : []).map((s) => [
+      String(s.id),
+      s,
+    ]),
+  );
   const projectServices: Array<{ id: number | string; name: string; billable?: boolean }> =
-    Array.isArray(r.services) && r.services.length > 0
-      ? (r.services as Array<{ id: number | string; name: string; billable?: boolean }>)
-      : (servicesList.data ?? []).map((s) => ({
+    pickedServiceIds.length > 0
+      ? pickedServiceIds.map((id) => ({
+          id,
+          name:
+            serviceNameById.get(id) ||
+            String(rawServiceById.get(id)?.name ?? "") ||
+            `Service ${id}`,
+          billable: rawServiceById.get(id)?.billable !== false,
+        }))
+      : servicesForProject(servicesList.data ?? [], project).map((s) => ({
           id: s.sourceId,
           name: s.title ?? s.sourceId,
           billable: true,
         }));
+  const serviceTime = timeByService(projTimes);
+  // Each service's unbilled and billed amounts, valued on the server (#609).
+  const serviceAmounts = ((project as unknown as { serviceAmounts?: unknown }).serviceAmounts ??
+    {}) as Record<string, ServiceAmount>;
+  const shownTimes =
+    serviceFilter === null
+      ? projTimes
+      : projTimes.filter((t) => entryServiceId(t) === serviceFilter);
+  const serviceFilterName =
+    serviceFilter === null
+      ? ""
+      : serviceFilter === ""
+        ? "No service"
+        : (serviceNameById.get(serviceFilter) ?? `Service ${serviceFilter}`);
+  // Members who see only their assigned projects (employees, contractors) view them and track
+  // time; their settings are for owners, admins, managers and the project's own manager (#681).
+  const changesSettings =
+    can("POST", "/api/resources/projects") || (!!currentUser.id && pmId === currentUser.id);
+  const canEditServices =
+    changesSettings &&
+    can("PUT", `/api/resources/projects/${String(project.sourceId || projectId)}`);
 
   // Only invoices billed from this project's time (or explicitly linked to the project).
   const projInvoiceIds = new Set(
@@ -1048,7 +1170,8 @@ export function ProjectDetailPage() {
     return Boolean(effectiveProjectId) && String(pid ?? "") === effectiveProjectId;
   });
 
-  const billedAmount = projectBilledAmount(project);
+  // Each invoice in its own currency (#682), the project's currency first.
+  const billedByCurrency = projectBilledByCurrency(project, currency);
   const isFlatRate = projectIsFlatRate(project);
   const rateOrPrice = isFlatRate ? projectFixedPrice(project) : projectHourlyRate(project);
   const billingMethod = String(
@@ -1058,6 +1181,82 @@ export function ProjectDetailPage() {
   );
   const description = projectDescription(project);
   const dueDate = projectDueDate(project);
+  // Archived (2) and deleted (1) projects take no new time (#343): restore them first.
+  const visibility = projectTableVisibility(project);
+  const canEditProject =
+    changesSettings && can("PUT", `/api/resources/projects/${effectiveProjectId}`);
+  const canDeleteProject =
+    changesSettings && can("DELETE", `/api/resources/projects/${effectiveProjectId}`);
+  const canDuplicateProject = can("POST", "/api/resources/projects");
+
+  const openExpense = (exp: ExpenseRow) => {
+    const id = String(exp.sourceId ?? exp.source_id ?? "");
+    if (id) navigate({ to: "/expenses/$expenseId", params: (pp) => ({ ...pp, expenseId: id }) });
+  };
+
+  // Duplicate, Archive / Restore and Delete on the project itself, as on the Projects list (#343).
+  const duplicateThisProject = async () => {
+    try {
+      const copy = (await createProject.mutateAsync({
+        title: `${project.title ?? "Project"} (Copy)`,
+        description,
+        clientSourceId: projectIsInternal(project) ? null : clientId || null,
+        internal: projectIsInternal(project),
+        projectType: isFlatRate ? "fixed_price" : "hourly_rate",
+        billingMethod:
+          (project as unknown as { billingMethod?: string | null }).billingMethod ?? undefined,
+        fixedPriceAmount: projectFixedPrice(project) || undefined,
+        rateAmount: projectHourlyRate(project) || undefined,
+        budget: projectBudgetSeconds(project) || undefined,
+        dueDate: dueDate || undefined,
+        // The server copies the expense markup, service budgets, team and team rates (#615).
+        duplicateOf: effectiveProjectId,
+        serviceIds: projectServiceIds(project),
+      })) as { data?: { sourceId?: string } } | undefined;
+      toast(`Duplicated "${project.title}"`, "success");
+      // Opens the copy, so it's clear the click worked (#684).
+      const copyId = copy?.data?.sourceId;
+      if (copyId)
+        navigate({
+          to: "/projects/$projectId",
+          params: (pp) => ({ ...pp, projectId: String(copyId) }),
+        });
+    } catch (err) {
+      toast(
+        `Could not duplicate project: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+  };
+  const setProjectVisibility = async (visibilityState: 0 | 2) => {
+    try {
+      await updateProject.mutateAsync({ sourceId: effectiveProjectId, body: { visibilityState } });
+      toast(`${visibilityState === 0 ? "Restored" : "Archived"} "${project.title}"`, "success");
+    } catch (err) {
+      toast(
+        `Could not ${visibilityState === 0 ? "restore" : "archive"} project: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+  };
+  const deleteThisProject = async () => {
+    if (
+      !window.confirm(
+        `Delete project "${project.title ?? "Untitled"}"? You can restore it later from the deleted view.`,
+      )
+    )
+      return;
+    try {
+      await delProject.mutateAsync(effectiveProjectId);
+      toast(`Deleted "${project.title}"`, "success");
+      navigate({ to: "/projects" });
+    } catch (err) {
+      toast(
+        `Could not delete project: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+  };
 
   const handleAddInlineTime = async () => {
     const sec = parseDurationInput(newDuration);
@@ -1108,6 +1307,30 @@ export function ProjectDetailPage() {
     }
   };
 
+  // FreshBooks' overview: unbilled expenses and the days until the project is due (#343).
+  const unbilledExpenseRows = projExpenses.filter(
+    (e) =>
+      isUnbilledBillableExpense(e as unknown as ProjectExpenseRow) &&
+      String(e.currency_code || e.currencyCode || currency).toUpperCase() ===
+        currency.toUpperCase(),
+  );
+  const unbilledExpenseTotal = unbilledExpenseRows.reduce(
+    (sum, e) => addMoney(sum, expenseBilledAmount(e as unknown as ProjectExpenseRow, currency)),
+    0,
+  );
+  // Reports → Profitability: the project's expenses in its currency (as billed to the client).
+  const projExpensesInCurrency = projExpenses.filter(
+    (e) =>
+      String(e.currency_code || e.currencyCode || currency).toUpperCase() ===
+      currency.toUpperCase(),
+  );
+  const projExpenseTotal = projExpensesInCurrency.reduce(
+    (sum, e) => addMoney(sum, Number(e.amount ?? 0) || 0),
+    0,
+  );
+  const projExpenseCount = projExpensesInCurrency.length;
+  const daysUntilDue = dueDate ? daysBetween(today, String(dueDate).slice(0, 10)) : null;
+
   const hasBudget = stats.budgetHours !== null && stats.budgetHours > 0;
   const overBudget = hasBudget && stats.loggedHours > (stats.budgetHours ?? 0);
 
@@ -1127,29 +1350,76 @@ export function ProjectDetailPage() {
         }
         actions={
           <>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setActiveTab("time");
-                setNewDate((d) => d || today);
-                setShowNewEntry(true);
-              }}
-            >
-              <Clock size={15} /> Log Time
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() =>
-                navigate({
-                  to: "/projects/$projectId/edit",
-                  params: (p) => ({ ...p, projectId }),
-                })
-              }
-            >
-              <Edit2 size={15} /> Edit Project
-            </button>
+            {visibility === 0 ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setActiveTab("time");
+                  setNewDate((d) => d || today);
+                  // Flat-rate time starts Non-Billable: the flat price bills the project (#343).
+                  if (!showNewEntry) setNewBillable(!isFlatRate);
+                  setShowNewEntry(true);
+                }}
+              >
+                <Clock size={15} /> Log Time
+              </button>
+            ) : null}
+            {canDuplicateProject ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={duplicateThisProject}
+                disabled={createProject.isPending}
+              >
+                Duplicate
+              </button>
+            ) : null}
+            {canEditProject ? (
+              visibility === 0 ? (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void setProjectVisibility(2)}
+                  disabled={updateProject.isPending}
+                >
+                  Archive
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void setProjectVisibility(0)}
+                  disabled={updateProject.isPending}
+                >
+                  <RotateCcw size={15} /> Restore
+                </button>
+              )
+            ) : null}
+            {canDeleteProject && visibility !== 1 ? (
+              <button
+                type="button"
+                className="btn danger"
+                onClick={() => void deleteThisProject()}
+                disabled={delProject.isPending}
+              >
+                <Trash2 size={15} /> Delete
+              </button>
+            ) : null}
+            {canEditProject ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  navigate({
+                    to: "/projects/$projectId/edit",
+                    params: (p) => ({ ...p, projectId }),
+                  })
+                }
+              >
+                <Edit2 size={15} /> Edit Project
+              </button>
+            ) : null}
             {canInvoice ? (
               <button
                 type="button"
@@ -1194,15 +1464,21 @@ export function ProjectDetailPage() {
             {isFlatRate ? "Flat rate" : `${money(stats.unbilledAmount, currency)} unbilled`} ·{" "}
             {formatDuration(stats.billedSeconds)} billed
           </div>
+          <div className="detail" style={{ marginTop: 2 }}>
+            Unbilled expenses: {money(unbilledExpenseTotal, currency)}
+            {unbilledExpenseRows.length ? ` (${unbilledExpenseRows.length})` : ""}
+          </div>
         </div>
 
         <div className="card stat-card">
           <div className="label">Billed Amount</div>
           <div className="value" style={{ fontSize: 22, marginTop: 6 }}>
-            {money(billedAmount, currency)}
+            {billedByCurrency.length
+              ? billedByCurrency.map((b) => money(b.amount, b.currency)).join(" + ")
+              : money(0, currency)}
           </div>
           <div style={{ marginTop: 8 }}>
-            <StatusBadge status={String(r.billed_status ?? "Active")} />
+            <StatusBadge status={billedStatusLabel(r.billed_status)} />
           </div>
         </div>
 
@@ -1227,7 +1503,17 @@ export function ProjectDetailPage() {
             style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 6 }}
           >
             <User size={13} /> {managerName ? `${managerName} · ` : ""}
-            {dueDate ? `Due ${formatDate(dueDate)}` : "Ongoing"}
+            {dueDate
+              ? `Due ${formatDate(dueDate)}${
+                  daysUntilDue === null || Number.isNaN(daysUntilDue)
+                    ? ""
+                    : daysUntilDue > 0
+                      ? ` · ${daysUntilDue} day${daysUntilDue === 1 ? "" : "s"} left`
+                      : daysUntilDue === 0
+                        ? " · due today"
+                        : ` · ${-daysUntilDue} day${daysUntilDue === -1 ? "" : "s"} overdue`
+                }`
+              : "Ongoing"}
           </div>
         </div>
       </div>
@@ -1243,11 +1529,16 @@ export function ProjectDetailPage() {
               marginBottom: 6,
             }}
           >
-            <h3 style={{ margin: 0 }}>Team</h3>
+            <h2 style={{ margin: 0, fontSize: 17 }}>Team</h2>
             {canManageTeam ? (
-              <button type="button" className="btn sm" onClick={() => setShowTeamModal(true)}>
-                <Users size={14} /> Manage Team
-              </button>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button type="button" className="btn sm" onClick={() => setShowRatesModal(true)}>
+                  Team Rates
+                </button>
+                <button type="button" className="btn sm" onClick={() => setShowTeamModal(true)}>
+                  <Users size={14} /> Manage Team
+                </button>
+              </div>
             ) : null}
           </div>
           <p className="muted" style={{ margin: 0 }}>
@@ -1255,7 +1546,48 @@ export function ProjectDetailPage() {
               ? projectTeam.map((m) => m.name).join(", ")
               : "No team members on this project yet."}
           </p>
+          {foreignRates.length ? (
+            <p
+              role="alert"
+              style={{ margin: "6px 0 0", fontSize: 13, color: "var(--danger, #b91c1c)" }}
+            >
+              {foreignRates.map((r) => r.name).join(", ")}
+              {foreignRates.length === 1 ? " has a rate" : " have rates"} in{" "}
+              {foreignRates[0].billableCurrency}, but this project bills in{" "}
+              {teamRates.data?.currency}. Rates aren&apos;t converted, so{" "}
+              {foreignRates.length === 1 ? "it isn't" : "they aren't"} used: set{" "}
+              {foreignRates.length === 1 ? "it" : "them"} in Team Rates.
+            </p>
+          ) : null}
         </section>
+      ) : null}
+      {showRatesModal ? (
+        <ProjectTeamRatesModal
+          projectId={String(project.sourceId)}
+          projectTitle={project.title ?? "Project"}
+          currency={baseCurrency}
+          onClose={() => setShowRatesModal(false)}
+        />
+      ) : null}
+      {showBudgetsModal ? (
+        <ServiceBudgetsModal
+          project={project}
+          services={projectServices.map((s) => ({ id: String(s.id), name: s.name }))}
+          saving={updateProject.isPending}
+          onClose={() => setShowBudgetsModal(false)}
+          onSave={async (serviceBudgets) => {
+            try {
+              await updateProject.mutateAsync({
+                sourceId: effectiveProjectId,
+                body: { serviceBudgets },
+              });
+              toast("Service budgets saved", "success");
+              setShowBudgetsModal(false);
+            } catch (err) {
+              toast(err instanceof Error ? err.message : "Service budgets not saved", "error");
+            }
+          }}
+        />
       ) : null}
       {showTeamModal ? (
         <ProjectTeamModal
@@ -1266,14 +1598,22 @@ export function ProjectDetailPage() {
         />
       ) : null}
 
+      <HoursLoggedChart entries={projTimes} weekStart={weekStart} />
+
       {description ? (
         <section className="card pad mb">
-          <h3 style={{ marginTop: 0, marginBottom: 6 }}>Project Description</h3>
+          <h2 style={{ marginTop: 0, marginBottom: 6, fontSize: 17 }}>Project Description</h2>
           <p className="muted" style={{ margin: 0 }}>
             {description}
           </p>
         </section>
       ) : null}
+
+      {/* The agreements linked to this project (#478); nothing for members without Estimates. */}
+      <LinkedAgreements
+        filter={{ projectSourceId: effectiveProjectId }}
+        style={{ marginTop: 0, marginBottom: 18 }}
+      />
 
       <FolderSubTabs
         value={activeTab}
@@ -1283,33 +1623,40 @@ export function ProjectDetailPage() {
           { value: "services", label: "Services & Rates", count: projectServices.length },
           { value: "invoices", label: "Invoices", count: projInvoices.length },
           ...(showEstimates
-            ? [{ value: "estimates" as const, label: "Estimates", count: projEstimates.length }]
+            ? [{ value: "estimates" as const, label: w("Estimates"), count: projEstimates.length }]
             : []),
           { value: "expenses", label: "Expenses", count: projExpenses.length },
           { value: "files", label: "Files", count: projectFiles.data?.length ?? 0 },
           { value: "discussion", label: "Discussion" },
+          { value: "reports", label: "Reports" },
         ]}
       />
 
       {activeTab === "time" && (
         <section className="card">
           <div className="card-head">
-            <h2>Time Entries ({projTimes.length})</h2>
-            <div className="actions">
-              <button
-                type="button"
-                className="btn sm primary"
-                onClick={() => {
-                  setNewDate((d) => d || today);
-                  setShowNewEntry((v) => !v);
-                }}
-              >
-                <Plus size={14} /> New Time Entry
-              </button>
-            </div>
+            <h2>
+              Time Entries ({shownTimes.length})
+              {serviceFilter !== null ? ` · ${serviceFilterName}` : ""}
+            </h2>
+            {visibility === 0 ? (
+              <div className="actions">
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  onClick={() => {
+                    setNewDate((d) => d || today);
+                    if (!showNewEntry) setNewBillable(!isFlatRate);
+                    setShowNewEntry((v) => !v);
+                  }}
+                >
+                  <Plus size={14} /> New Time Entry
+                </button>
+              </div>
+            ) : null}
           </div>
 
-          {showNewEntry && (
+          {showNewEntry && visibility === 0 && (
             <div
               style={{
                 padding: 16,
@@ -1332,16 +1679,12 @@ export function ProjectDetailPage() {
               ) : null}
               <div className="field">
                 <label>Date</label>
-                <input
-                  type="date"
-                  className="input"
-                  value={newDate}
-                  onChange={(e) => setNewDate(e.target.value)}
-                />
+                <DatePicker aria-label="Date" value={newDate} onChange={(v) => setNewDate(v)} />
               </div>
               <div className="field">
-                <label>Service</label>
+                <label htmlFor="project-new-entry-service">Service</label>
                 <select
+                  id="project-new-entry-service"
                   className="select"
                   value={newServiceId}
                   onChange={(e) => setNewServiceId(e.target.value)}
@@ -1355,8 +1698,9 @@ export function ProjectDetailPage() {
                 </select>
               </div>
               <div className="field">
-                <label>Note</label>
+                <label htmlFor="project-new-entry-note">Note</label>
                 <input
+                  id="project-new-entry-note"
                   className="input"
                   placeholder="Add a description of your work…"
                   value={newNote}
@@ -1364,8 +1708,9 @@ export function ProjectDetailPage() {
                 />
               </div>
               <div className="field">
-                <label>Duration (H:MM)</label>
+                <label htmlFor="project-new-entry-duration">Duration</label>
                 <input
+                  id="project-new-entry-duration"
                   className="input"
                   value={newDuration}
                   onChange={(e) => setNewDuration(e.target.value)}
@@ -1411,7 +1756,26 @@ export function ProjectDetailPage() {
             </div>
           )}
 
-          {projTimes.length ? (
+          {serviceFilter !== null ? (
+            <div
+              role="status"
+              style={{
+                padding: "8px 16px",
+                display: "flex",
+                gap: 8,
+                alignItems: "center",
+                borderBottom: "1px solid var(--border)",
+                fontSize: 13,
+              }}
+            >
+              Showing time logged to {serviceFilterName} only.
+              <button type="button" className="btn sm ghost" onClick={() => setServiceFilter(null)}>
+                Show all time
+              </button>
+            </div>
+          ) : null}
+
+          {shownTimes.length ? (
             <div className="table-wrap">
               <table className="tbl">
                 <thead>
@@ -1420,11 +1784,13 @@ export function ProjectDetailPage() {
                     <th>Service / Note</th>
                     <th className="num">Duration</th>
                     <th>Status</th>
-                    <th style={{ width: 60 }} />
+                    <th style={{ width: 60 }}>
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {projTimes.map((t) => {
+                  {shownTimes.map((t) => {
                     const tr = (t.rawJson ?? {}) as Raw;
                     const sid = entryServiceId(t);
                     const svcName =
@@ -1496,35 +1862,129 @@ export function ProjectDetailPage() {
         <section className="card">
           <div className="card-head">
             <h2>Project Services & Rates ({projectServices.length})</h2>
+            {(canEditProject && projectServices.length) || (canEditServices && visibility !== 1) ? (
+              <div className="actions">
+                {canEditProject && projectServices.length ? (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => setShowBudgetsModal(true)}
+                  >
+                    Set Hour Budgets
+                  </button>
+                ) : null}
+                {canEditServices && visibility !== 1 ? (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() =>
+                      navigate({
+                        to: "/projects/$projectId/edit",
+                        params: (p) => ({ ...p, projectId }),
+                      })
+                    }
+                  >
+                    <Edit2 size={14} /> Add or Remove Services
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
+          {pickedServiceIds.length === 0 ? (
+            <p className="muted" style={{ padding: "0 16px", margin: "0 0 8px", fontSize: 13 }}>
+              No services picked for this project, so time can be logged to any service.
+            </p>
+          ) : null}
           <div className="table-wrap">
             <table className="tbl">
               <thead>
                 <tr>
-                  <th>Service Name</th>
-                  <th>Service ID</th>
-                  <th>Billable</th>
-                  <th className="num">Hours Logged</th>
+                  <th scope="col">Service Name</th>
+                  <th scope="col">Billable</th>
+                  <th scope="col" className="num">
+                    Hours Logged
+                  </th>
+                  <th scope="col" className="num">
+                    Unbilled Hours
+                  </th>
+                  <th scope="col" className="num">
+                    Amount
+                  </th>
+                  <th scope="col">
+                    <span className="sr-only">Time entries</span>
+                  </th>
+                  <th scope="col" className="num">
+                    Budget
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {projectServices.map((svc) => {
-                  const svcSec = projTimes.reduce(
-                    (acc, t) =>
-                      entryServiceId(t) === String(svc.id) ? acc + entrySeconds(t) : acc,
-                    0,
-                  );
+                {[
+                  ...projectServices,
+                  // Time logged to no service, or to a service no longer on the project.
+                  ...[...serviceTime.keys()]
+                    .filter((id) => !projectServices.some((svc) => String(svc.id) === id))
+                    .map((id) => ({
+                      id,
+                      name: id ? (serviceNameById.get(id) ?? `Service ${id}`) : "No service",
+                      billable: undefined as boolean | undefined,
+                    })),
+                ].map((svc) => {
+                  const id = String(svc.id);
+                  const t = serviceTime.get(id);
                   return (
-                    <tr key={String(svc.id)} style={{ cursor: "default" }}>
+                    <tr key={id || "none"} style={{ cursor: "default" }}>
                       <td className="cell-main">{svc.name}</td>
-                      <td className="muted">#{svc.id}</td>
                       <td>
-                        <StatusBadge
-                          status={svc.billable !== false ? "Billable" : "Non-Billable"}
-                        />
+                        {svc.billable === undefined ? (
+                          <span className="muted">—</span>
+                        ) : (
+                          <StatusBadge
+                            status={svc.billable !== false ? "Billable" : "Non-Billable"}
+                          />
+                        )}
                       </td>
                       <td className="num" style={{ fontWeight: 600 }}>
-                        {formatDuration(svcSec)}
+                        {formatDuration(t?.loggedSeconds ?? 0)}
+                      </td>
+                      <td className="num">{formatDuration(t?.unbilledSeconds ?? 0)}</td>
+                      <td className="num">
+                        <ServiceAmountCell
+                          amount={serviceAmounts[id]}
+                          flat={isFlatRate}
+                          unbilledSeconds={t?.unbilledSeconds ?? 0}
+                          currency={currency}
+                        />
+                      </td>
+                      <td className="num">
+                        {t?.entries ? (
+                          <button
+                            type="button"
+                            className="btn sm ghost"
+                            onClick={() => {
+                              setServiceFilter(id);
+                              setActiveTab("time");
+                            }}
+                          >
+                            View {t.entries} time entr{t.entries === 1 ? "y" : "ies"}
+                            <span className="sr-only"> for {svc.name}</span>
+                          </button>
+                        ) : null}
+                      </td>
+                      <td className="num">
+                        {serviceBudgets[String(svc.id)] ? (
+                          <span
+                            style={
+                              (t?.loggedSeconds ?? 0) / 3600 > serviceBudgets[String(svc.id)]
+                                ? { color: "var(--danger, #b91c1c)", fontWeight: 600 }
+                                : undefined
+                            }
+                          >
+                            {hoursOf(t?.loggedSeconds ?? 0)} of {serviceBudgets[String(svc.id)]} hrs
+                          </span>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -1577,7 +2037,8 @@ export function ProjectDetailPage() {
                       <td className="cell-main">{inv.invoiceNumber ?? inv.sourceId}</td>
                       <td>{formatDate(inv.createDate)}</td>
                       <td>
-                        <StatusBadge status={inv.paymentStatus ?? inv.status ?? "Draft"} />
+                        {/* As on the Invoices list: Draft, Sent, Viewed, Overdue, Paid (#684). */}
+                        <StatusBadge status={invoiceBadgeLabel(inv, today)} />
                       </td>
                       <td className="num" style={{ fontWeight: 600 }}>
                         {money(inv.amount, inv.currencyCode || undefined)}
@@ -1596,14 +2057,16 @@ export function ProjectDetailPage() {
       {activeTab === "estimates" && (
         <section className="card">
           <div className="card-head">
-            <h2>Estimates ({projEstimates.length})</h2>
+            <h2>
+              {w("Estimates")} ({projEstimates.length})
+            </h2>
           </div>
           {projEstimates.length ? (
             <div className="table-wrap">
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>Estimate</th>
+                    <th>{w("Estimate")}</th>
                     <th>Date</th>
                     <th>Status</th>
                     <th className="num">Amount</th>
@@ -1634,9 +2097,32 @@ export function ProjectDetailPage() {
               </table>
             </div>
           ) : (
-            <EmptyState message="No estimates yet. Convert an estimate to this project from the estimate's More Actions menu." />
+            <EmptyState
+              message={w(
+                "No estimates yet. Convert an estimate to this project from the estimate's More Actions menu.",
+              )}
+            />
           )}
         </section>
+      )}
+
+      {activeTab === "reports" && (
+        <ProjectReports
+          projectId={effectiveProjectId}
+          entries={projTimes}
+          memberName={(id, t) => memberDisplayName(userNames, currentUser, id, t.memberName)}
+          serviceName={(id, t) =>
+            id
+              ? String(((t.rawJson ?? {}) as Raw).service_name ?? "") ||
+                serviceNameById.get(id) ||
+                `Service ${id}`
+              : "No service"
+          }
+          currency={currency}
+          billedByCurrency={billedByCurrency}
+          expenseTotal={projExpenseTotal}
+          expenseCount={projExpenseCount}
+        />
       )}
 
       {activeTab === "files" && (
@@ -1659,7 +2145,15 @@ export function ProjectDetailPage() {
               <button
                 type="button"
                 className="btn sm primary"
-                onClick={() => navigate({ to: "/expenses/new" })}
+                onClick={() =>
+                  navigate({
+                    to: "/expenses/new",
+                    search: {
+                      projectId: effectiveProjectId,
+                      ...(clientId && !projectIsInternal(project) ? { clientId } : {}),
+                    },
+                  })
+                }
               >
                 <Plus size={14} /> New Expense
               </button>
@@ -1680,7 +2174,13 @@ export function ProjectDetailPage() {
                   {projExpenses.map((exp, idx) => (
                     <tr
                       key={exp.sourceId ?? exp.source_id ?? String(idx)}
-                      style={{ cursor: "default" }}
+                      className="clickable"
+                      style={{ cursor: "pointer" }}
+                      tabIndex={0}
+                      onClick={() => openExpense(exp)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") openExpense(exp);
+                      }}
                     >
                       <td>{formatDate(exp.date)}</td>
                       <td>
@@ -1706,8 +2206,6 @@ export function ProjectDetailPage() {
       {reviewOpen && clientId && (
         <GenerateInvoiceModal
           onClose={() => setReviewOpen(false)}
-          clients={clients.data ?? []}
-          clientName={(id) => cMap.get(id) ?? ""}
           baseCurrency={baseCurrency}
           project={{
             sourceId: String(project.sourceId),

@@ -5,7 +5,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { importDomainRecord } from "../../importers";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_OWNER } from "../test-utils";
 import { runReport } from "./reports";
 
@@ -36,7 +35,6 @@ type Bill = {
 let vendor: { sourceId: string };
 
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: {
@@ -350,6 +348,118 @@ function importBill(raw: Record<string, unknown>) {
   );
   return api("GET", "resources/bills/901") as Promise<Bill>;
 }
+
+describe("bill category identity", () => {
+  const name = "Supplies";
+  const line = { category: name, amount: "100.00", description: "Parts" };
+  const rename = async () => {
+    const cat = await api("POST", "resources/expenseCategories", { category: name, isCogs: true });
+    const bill = await importBill({
+      category: name,
+      lines: [{ ...line, categoryid: cat.sourceId, amount: money("100.00") }],
+      status: "unpaid",
+      amount: money("100.00"),
+      total_amount: money("100.00"),
+      tax_amount: money("0.00"),
+      paid: money("0.00"),
+      outstanding: money("100.00"),
+    });
+    await api("PUT", "resources/expenseCategories/" + cat.sourceId, {
+      category: "Direct materials",
+    });
+    return { bill, id: cat.sourceId as string };
+  };
+
+  function costs() {
+    const pl = runReport(app.db, "profit-loss", {
+      start: "2026-11-01",
+      end: "2026-11-30",
+      asOf: "2026-11-30",
+      currency: "CAD",
+      method: "accrual",
+    });
+    return ["Cost of Goods Sold", "Total Expenses", "Net Profit (CAD)"].map((label) =>
+      Number(pl.summaryCards?.find((c) => c.label === label)?.value),
+    );
+  }
+
+  it("keeps a renamed category on a name-only line save and an amount-only edit", async () => {
+    const { bill, id } = await rename();
+    expect(costs()).toEqual([100, 0, -100]);
+    for (const body of [{ lines: [line] }, { amount: "100.00" }]) {
+      expect((await edit(bill, body)).status).toBe(200);
+      expect(costs()).toEqual([100, 0, -100]);
+      expect((await get(bill)).rawJson.lines[0]!.categoryid).toBe(id);
+    }
+  });
+
+  it("lets a caller deliberately replace and then clear a category", async () => {
+    const { bill, id } = await rename();
+    const other = await api("POST", "resources/expenseCategories", {
+      category: name,
+      isCogs: false,
+    });
+    expect((await edit(bill, { lines: [line] })).status).toBe(409);
+    expect((await edit(bill, { lines: [{ ...line, categorySourceId: id }] })).status).toBe(200);
+    expect(costs()).toEqual([100, 0, -100]);
+    expect(
+      (await edit(bill, { lines: [{ ...line, categorySourceId: other.sourceId }] })).status,
+    ).toBe(200);
+    expect(costs()).toEqual([0, 100, -100]);
+    expect((await get(bill)).rawJson.lines[0]!.categoryid).toBe(other.sourceId);
+    expect((await edit(bill, { category: null })).status).toBe(200);
+    expect((await get(bill)).rawJson.lines[0]!.categoryid).toBeUndefined();
+  });
+
+  it("keeps an omitted category, rejects an unknown ID and accepts an explicit change by name", async () => {
+    const { bill, id } = await rename();
+    expect((await edit(bill, { lines: [{ amount: "100.00" }] })).status).toBe(200);
+    expect((await edit(bill, { categorySourceId: "unknown" })).status).toBe(400);
+    expect((await edit(bill, { categoryid: id, categorySourceId: "different" })).status).toBe(400);
+    expect((await get(bill)).rawJson.lines[0]!.categoryid).toBe(id);
+    expect(costs()).toEqual([100, 0, -100]);
+    expect((await edit(bill, { lines: [{ ...line, category: "Overhead" }] })).status).toBe(200);
+    expect(costs()).toEqual([0, 100, -100]);
+  });
+
+  it("refuses ambiguous names instead of assigning IDs by line position", async () => {
+    const b = await importBill({
+      lines: [
+        { ...line, categoryid: 7 },
+        { ...line, categoryid: 8 },
+      ],
+    });
+    const response = await edit(b, { lines: [line, line] });
+    expect(response.status).toBe(409);
+    expect(response.json.error).toContain("categorySourceId");
+    expect(response.json.code).toBe("bill_category_required");
+    const missing = await edit(b, { lines: [{ amount: "100.00" }, { amount: "100.00" }] });
+    expect(missing.status).toBe(409);
+    expect(missing.json.code).toBe("bill_category_required");
+    expect((await get(b)).rawJson.lines.map((l) => l.categoryid)).toEqual([7, 8]);
+    expect(
+      (
+        await edit(b, {
+          lines: [
+            { ...line, categorySourceId: "8" },
+            { ...line, categorySourceId: "7" },
+          ],
+        })
+      ).status,
+    ).toBe(200);
+    expect((await get(b)).rawJson.lines.map((l) => l.categoryid)).toEqual(["8", "7"]);
+  });
+
+  it("binds a new bill to an existing category so renaming alone leaves costs alone", async () => {
+    const cat = await api("POST", "resources/expenseCategories", { category: name, isCogs: true });
+    await newBill({ lines: [line] });
+    expect(costs()).toEqual([100, 0, -100]);
+    await api("PUT", "resources/expenseCategories/" + cat.sourceId, {
+      category: "Direct materials",
+    });
+    expect(costs()).toEqual([100, 0, -100]);
+  });
+});
 
 describe("bills imported from FreshBooks", () => {
   it("keeps each line's quantity and unit cost when edited", async () => {

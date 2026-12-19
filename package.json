@@ -1,6 +1,6 @@
 {
   "name": "freshbos",
-  "version": "0.5.2",
+  "version": "0.7.3",
   "private": true,
   "description": "Open-source, self-hosted invoicing and accounting for small businesses. Import from FreshBooks.",
   "keywords": [],
@@ -19,6 +19,7 @@
     "fmt": "vp fmt",
     "test": "vp test run",
     "smoke": "node scripts/smoke.mjs",
+    "e2e": "playwright test -c e2e",
     "size": "node scripts/check-worker-size.mjs",
     "db:migrate": "vpx src/scripts/migrate.ts",
     "auth:set-password": "vpx src/scripts/set-password.ts",
@@ -35,6 +36,9 @@
     "restore": "vpx src/scripts/restore.ts",
     "cf:export-seed": "vpx src/scripts/export-d1-seed.ts",
     "seed:demo": "node scripts/seed-demo.mjs",
+    "seed:scale": "node scripts/seed-scale.mjs",
+    "bench:scale": "node scripts/bench-scale.mjs",
+    "bench:memory": "vpx src/scripts/bench-memory.ts",
     "prepare": "vp config && cf workers types"
   },
   "dependencies": {
@@ -57,6 +61,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.2",
+    "jpeg-js": "0.4.4",
     "lucide-react": "^1.17.0",
     "postal-mime": "^4.2.1",
     "react": "^19.2.7",
@@ -66,8 +71,10 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@cloudflare/oxlint-config": "^0.3.0",
     "@cloudflare/vite-plugin": "^2.1.1",
+    "@playwright/test": "1.66.1",
     "@sentry/bundler-plugins": "11.28.0",
     "@tanstack/virtual-file-routes": "^1.162.0",
     "@types/better-sqlite3": "^7.6.13",

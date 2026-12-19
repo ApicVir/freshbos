@@ -5,8 +5,11 @@ import { Trash2, Users, X } from "lucide-react";
 import { useToast } from "../components/toast";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import type { ClientRow } from "../lib/api";
+import { useClientsByIds } from "../lib/client-picker";
+import { ClientPicker } from "../components/client-picker";
 import { useCanRequest } from "../lib/can";
 import { formatDate } from "../lib/format";
+import { DialogBox, ModalBackdrop } from "../components/form-bits";
 
 function displayName(c: ClientRow): string {
   return (
@@ -38,15 +41,12 @@ type MergeResult = {
  * the kept client and the duplicate is deleted (src/server/ops/client-merge.ts).
  */
 export function MergeClientsModal({
-  clients,
   keepId,
   duplicateId,
   lockKeep,
   onClose,
   onMerged,
 }: {
-  /** The clients to choose from (active and archived). */
-  clients: ClientRow[];
   keepId?: string;
   duplicateId?: string;
   /** On a client's page: the client being viewed is always the one kept. */
@@ -56,15 +56,16 @@ export function MergeClientsModal({
 }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const choices = clients
-    .filter((c) => c.visibilityState !== 1)
-    .sort((a, b) => displayName(a).localeCompare(displayName(b)));
   const [keep, setKeep] = useState(keepId ?? "");
   const [dup, setDup] = useState(duplicateId ?? "");
   const [confirmed, setConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
-  const keepRow = choices.find((c) => c.sourceId === keep);
-  const dupRow = choices.find((c) => c.sourceId === dup);
+  // The two chosen clients, read by id (the pickers search active and archived clients, #492).
+  const chosen = useClientsByIds([keep, dup]).data ?? [];
+  const live = (id: string) =>
+    id ? chosen.find((c) => c.sourceId === id && c.visibilityState !== 1) : undefined;
+  const keepRow = live(keep);
+  const dupRow = keep !== dup ? live(dup) : undefined;
 
   const submit = async () => {
     if (!keepRow || !dupRow) return;
@@ -92,34 +93,26 @@ export function MergeClientsModal({
     exclude: string,
     disabled?: boolean,
   ) => (
-    <select
+    <ClientPicker
       id={id}
-      className="select"
+      includeArchived
       value={value}
       disabled={disabled}
-      onChange={(e) => {
-        onChange(e.target.value);
+      placeholder="Choose a client…"
+      onChange={(v) => {
+        // The same client on both sides is no merge: keep the other side empty instead.
+        onChange(v === exclude ? "" : v);
         setConfirmed(false);
       }}
-    >
-      <option value="">Choose a client…</option>
-      {choices
-        .filter((c) => c.sourceId !== exclude)
-        .map((c) => (
-          <option key={c.sourceId} value={c.sourceId}>
-            {displayName(c)}
-            {c.email ? ` (${c.email})` : ""}
-          </option>
-        ))}
-    </select>
+    />
   );
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ width: 520 }} role="dialog" aria-label="Merge clients">
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
+      <DialogBox onClose={onClose} style={{ width: 520 }} aria-label="Merge clients">
         <div className="modal-head">
           <h3>Merge Clients</h3>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -190,8 +183,8 @@ export function MergeClientsModal({
             {saving ? "Merging…" : "Merge Clients"}
           </button>
         </div>
-      </div>
-    </div>
+      </DialogBox>
+    </ModalBackdrop>
   );
 }
 
@@ -201,6 +194,8 @@ type PortalMember = {
   email: string;
   invitedAt: string;
   lastSignInAt: string | null;
+  /** "documents": invoices and estimates only (#555). */
+  access?: "full" | "documents";
 };
 
 /**
@@ -229,7 +224,8 @@ export function PortalTeamPanel({ clientSourceId }: { clientSourceId: string }) 
       </h3>
       <p className="muted" style={{ margin: "0 0 8px" }}>
         People the client invited to their client account. They sign in with their own email and see
-        this client's invoices and estimates.
+        this client's invoices and estimates, and with full access also its payments, credits and
+        projects.
       </p>
       {members.length === 0 ? (
         <p className="muted" style={{ margin: 0 }}>
@@ -241,9 +237,12 @@ export function PortalTeamPanel({ clientSourceId }: { clientSourceId: string }) 
             <tr>
               <th>Name</th>
               <th>Email</th>
+              <th>Access</th>
               <th>Invited</th>
               <th>Last sign-in</th>
-              <th aria-label="Actions" />
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -251,6 +250,7 @@ export function PortalTeamPanel({ clientSourceId }: { clientSourceId: string }) 
               <tr key={m.id}>
                 <td>{m.name || "—"}</td>
                 <td>{m.email}</td>
+                <td>{m.access === "documents" ? "Invoices and estimates only" : "Full access"}</td>
                 <td>{formatDate(m.invitedAt)}</td>
                 <td>{m.lastSignInAt ? formatDate(m.lastSignInAt) : "Not yet"}</td>
                 <td style={{ textAlign: "right" }}>

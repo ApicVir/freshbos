@@ -4,8 +4,10 @@
  * database (src/server/test-utils.ts).
  */
 import { syncPeriodCloses } from "./repositories/period-closes";
+import { reroundOpenWholeUnitInvoices } from "./repositories/whole-unit-reround";
 import type { DatabaseClient, SqliteDatabase } from "../db/d1-adapter";
-import { appEvents } from "../db/schema";
+import { eq } from "drizzle-orm";
+import { appEvents, invoices } from "../db/schema";
 import { APP_NAME } from "../shared/app-info";
 import type { FileStorage } from "./file-storage";
 import { queueNotificationEmails } from "./notifications/notification-emails";
@@ -15,6 +17,9 @@ import type { TeamMemberRecord } from "./services/auth-service";
 import { ensureAuthTables, pruneAppEvents, purgeExpiredAuthRows } from "./services/auth-store";
 import { sealStoredSecrets } from "./settings-store";
 import { configureDocumentAssets } from "./services/document-assets";
+import { createIdentity } from "./directory/identity";
+import type { Identity } from "./directory/identity";
+import type { DirectoryClient } from "./directory/service";
 
 /** Prune `app_events` and expired auth rows every this many event inserts (and once at startup). */
 const PRUNE_EVERY_INSERTS = 500;
@@ -31,6 +36,11 @@ export type RuntimeEnv = {
   /** STRIPE_PUBLISHABLE_KEY (validated pk_live_/pk_test_), preferred over Settings → Payments. */
   stripePublishableKey: string | null;
   /**
+   * STRIPE_API_BASE_URL's origin (development only: a fake Stripe for end-to-end tests). Null uses
+   * https://api.stripe.com, which production always does (stripe.ts stripeApiBase).
+   */
+  stripeApiBase?: string | null;
+  /**
    * Raw env vars/secrets for runtimes without `process.env` (the Worker passes its bindings here).
    * Used for optional integrations such as email (SMTP_*, EMAIL_PROVIDER, EMAIL_API_KEY).
    */
@@ -46,6 +56,16 @@ export type RuntimeEnv = {
   /** SETUP_TOKEN, when set. */
   setupToken?: string | null;
 };
+
+/**
+ * The runtime settings of one business. Stripe keys from the environment (STRIPE_SECRET_KEY,
+ * STRIPE_WEBHOOK_SECRET, STRIPE_PUBLISHABLE_KEY) are business #1's only: another business connects
+ * its own Stripe account in Settings → Payments (#290).
+ */
+export function businessRuntimeEnv(env: RuntimeEnv, primary: boolean): RuntimeEnv {
+  if (primary) return env;
+  return { ...env, stripeSecretKey: null, stripeWebhookSecret: null, stripePublishableKey: null };
+}
 
 export type AuthInfo = {
   userSourceId: string;
@@ -76,10 +96,19 @@ export type AppDeps = {
    * `ctx.waitUntil`; tests may collect the promises. See `runAfterResponse`.
    */
   defer?: (task: Promise<unknown>) => void;
+  /**
+   * The directory (src/server/directory): sign-in identity and memberships, in its own Durable
+   * Object. Tests pass an in-process one (src/server/directory/test-directory.ts).
+   */
+  directory: DirectoryClient;
+  /** This business's Durable Object name, as the directory knows it (default "primary"). */
+  businessDoName?: string;
 };
 
 export type AppServices = AppDeps & {
   recordEvent: (type: string, source: string, payload: Record<string, unknown>) => void;
+  /** This business's sign-in calls to the directory (src/server/directory/identity.ts). */
+  identity: Identity;
 };
 
 /**
@@ -92,7 +121,17 @@ export function prepareDatabase(deps: Pick<AppDeps, "db" | "sqlite" | "env">): v
   pruneAppEvents(deps.sqlite, { retentionDays: deps.env.eventRetentionDays });
   if (isEncryptionEnabled()) sealStoredSecrets(deps.db);
   // Books locked before period closes existed (#170): record today's settings for the locked dates.
-  syncPeriodCloses(deps.db);
+  syncPeriodCloses(deps.db, { atStartup: true });
+  // Open JPY/UGX invoices made before whole-unit rounding (#459) are re-rounded, so Checkout can
+  // charge them exactly. Never blocks startup.
+  try {
+    reroundOpenWholeUnitInvoices(deps.db);
+  } catch (err) {
+    console.warn(
+      `[${APP_NAME}] Whole-unit re-rounding failed:`,
+      err instanceof Error ? err.message : err,
+    );
+  }
 }
 
 /**
@@ -113,10 +152,34 @@ export function runAfterResponse(
   services.defer?.(promise);
 }
 
+/**
+ * A payment's event keeps the invoice's balance right after it, so the bell can say "Partial payment
+ * received" or "paid in full" later, when the balance has moved on (#353).
+ */
+function withInvoiceBalance(
+  db: DatabaseClient,
+  type: string,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  if (type !== "invoice.paid" || payload.invoiceOutstanding !== undefined) return payload;
+  const id = typeof payload.invoiceSourceId === "string" ? payload.invoiceSourceId : null;
+  if (!id) return payload;
+  try {
+    const inv = db
+      .select({ outstanding: invoices.outstanding })
+      .from(invoices)
+      .where(eq(invoices.sourceId, id))
+      .get();
+    return inv ? { ...payload, invoiceOutstanding: inv.outstanding ?? "0" } : payload;
+  } catch {
+    return payload;
+  }
+}
+
 export function createServices(deps: AppDeps): AppServices {
   let insertsSincePrune = 0;
   // Logo bytes for PDFs and portal links in document emails.
-  configureDocumentAssets({
+  configureDocumentAssets(deps.db, {
     storage: deps.storage,
     sqlite: deps.sqlite,
     appUrl: deps.env.appUrl,
@@ -124,10 +187,21 @@ export function createServices(deps: AppDeps): AppServices {
   });
   return {
     ...deps,
+    identity: createIdentity({
+      db: deps.db,
+      sqlite: deps.sqlite,
+      directory: deps.directory,
+      doName: deps.businessDoName,
+    }),
     recordEvent(type, source, payload) {
       deps.db
         .insert(appEvents)
-        .values({ type, source, payloadJson: payload, receivedAt: new Date().toISOString() })
+        .values({
+          type,
+          source,
+          payloadJson: withInvoiceBalance(deps.db, type, payload),
+          receivedAt: new Date().toISOString(),
+        })
         .run();
       // Notification emails go into an outbox with the event (same transaction); the Durable Object
       // alarm sends them. Never throws.

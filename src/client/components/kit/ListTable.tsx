@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useMediaQuery } from "../../lib/use-media-query";
+import type { CSSProperties, ReactNode } from "react";
 import {
   Archive,
   CheckCircle2,
@@ -19,10 +20,24 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { EmptyState, Loading, StatusBadge } from "../ui";
+import { DatePicker } from "../date-input";
+import { EmptyState, LoadError, Loading, StatusBadge, useMenuDismiss } from "../ui";
 import { defaultCurrency, money } from "../../lib/format";
 import { useToast } from "../toast";
+import { useDebouncedValue } from "../../lib/use-debounced-value";
 import { FEEDBACK_URL } from "../../../shared/app-info";
+import {
+  allMatchingSelection,
+  emptySelection,
+  isSelected,
+  selectedCount,
+  selectedRowsOf,
+  staleSelectionMessage,
+  toggleRows,
+} from "./list-selection";
+import type { ServerSelection } from "./list-selection";
+import { listUrlStateKey, toListUrlState } from "./list-url-state";
+import type { ListUrlState } from "./list-url-state";
 
 /** Primitive top-level values of a row (rawJson and nested objects excluded), lower-cased for matching. */
 function rowSearchText(row: unknown): string {
@@ -42,16 +57,22 @@ export function StackedCell({
   secondary,
   primaryHref,
   accentBarColor,
+  accentBarLabel,
 }: {
   primary: ReactNode;
   secondary?: ReactNode;
   primaryHref?: boolean;
   accentBarColor?: string;
+  /** What the bar's colour means, for screen readers and as a tooltip. */
+  accentBarLabel?: string;
 }) {
   return (
     <div style={{ display: "flex", alignItems: "stretch", gap: 10 }}>
       {accentBarColor && (
         <span
+          {...(accentBarLabel
+            ? { role: "img", "aria-label": accentBarLabel, title: accentBarLabel }
+            : { "aria-hidden": true })}
           style={{
             width: 3,
             borderRadius: 2,
@@ -136,13 +157,78 @@ export type RowAction<T> = {
   isVisible?: (row: T) => boolean;
 };
 
+/**
+ * How the rows of a bulk action were chosen. With `allMatching`, they are every row the server
+ * matched ("Select all N matching") except `excluded`: an action the server runs itself can send
+ * this, so the server resolves the same list again and refuses if it no longer has `total` rows.
+ */
+export type BulkSelection =
+  | { allMatching: false }
+  | {
+      allMatching: true;
+      /** The page's filters (ListServerMode.filters) when Select all was chosen. */
+      filters: Record<string, unknown> | undefined;
+      /** The table's search, sort and view when Select all was chosen. */
+      query: Omit<ListServerQuery, "page" | "pageSize">;
+      /** How many rows matched. */
+      total: number;
+      /** Keys of the rows unticked since. */
+      excluded: string[];
+    };
+
 export type BulkAction<T> = {
   label: string;
   icon?: ReactNode;
   danger?: boolean;
-  onClick: (selectedRows: T[], clearSelection: () => void) => void;
+  onClick: (selectedRows: T[], clearSelection: () => void, selection: BulkSelection) => void;
   /** Show the action only for these selections (e.g. Edit and Duplicate for one row). */
   isVisible?: (selectedRows: T[]) => boolean;
+};
+
+/**
+ * A stored visibilityState (the server's and FreshBooks' vis_state: 0 active, 1 deleted, 2 archived)
+ * as the table's view: 0 active, 1 archived, 2 deleted. Reading it unmapped showed deleted rows
+ * under "archived" and archived ones under "deleted" (R5 payments bug 5).
+ */
+export function tableVisibility(stored: unknown): number {
+  const v = Number(stored) || 0;
+  return v === 1 ? 2 : v === 2 ? 1 : v;
+}
+
+/** "Currency" → "Currencies", "Status" → "Statuses", "Type" → "Types" (the All option of a filter). */
+export function pluralLabel(label: string): string {
+  if (/[^aeiou]y$/i.test(label)) return `${label.slice(0, -1)}ies`;
+  if (/(s|x|z|ch|sh)$/i.test(label)) return `${label}es`;
+  return `${label}s`;
+}
+
+/** What a server-paged table asks for (ListTableProps.server). */
+export type ListServerQuery = {
+  search: string;
+  sortKey: string | null;
+  sortDir: 1 | -1;
+  page: number;
+  pageSize: number;
+  /** The Advanced Search fields (filterFields) that have a value. */
+  filters: Record<string, string>;
+  /** The Archived / Deleted toggle. */
+  view: "active" | "archived" | "deleted";
+};
+
+/**
+ * A table whose rows the server filters, sorts and pages (large books): `rows` is the current
+ * page, `total` every matching row. The table reports its search, sort and page through
+ * `onQueryChange`, and "Select all N matching" asks `selectAll` for every matching row.
+ */
+export type ListServerMode<T> = {
+  total: number;
+  onQueryChange: (query: ListServerQuery) => void;
+  selectAll?: () => Promise<T[]>;
+  /**
+   * The page's own filters (status, client, dates, a card…), besides the table's search and
+   * Advanced Search. A change is a new list: the selection is cleared and paging starts again.
+   */
+  filters?: Record<string, unknown>;
 };
 
 export interface ListTableProps<T> {
@@ -171,6 +257,8 @@ export interface ListTableProps<T> {
   bulkActions?: BulkAction<T>[];
   onBulkArchive?: (rows: T[]) => void;
   onBulkDelete?: (rows: T[]) => void;
+  /** Restore archived or deleted rows: offered for a selection with any (#342). */
+  onBulkRestore?: (rows: T[]) => void;
   onBulkMarkPaid?: (rows: T[]) => void;
   onBulkMarkSent?: (rows: T[]) => void;
   /** Floating hover action pill on rows */
@@ -178,6 +266,8 @@ export interface ListTableProps<T> {
   onDuplicateRow?: (row: T) => void;
   onAddPaymentRow?: (row: T) => void;
   onArchiveRow?: (row: T) => void;
+  /** Restore an archived or deleted row: the row's Restore in place of Archive. */
+  onRestoreRow?: (row: T) => void;
   onDeleteRow?: (row: T) => void;
   /** Rows that can't be deleted (an online payment) get no Delete action, alone or in a selection. */
   canDeleteRow?: (row: T) => boolean;
@@ -185,15 +275,55 @@ export interface ListTableProps<T> {
   moreRowActions?: RowAction<T>[];
   /** Archived & Deleted toggle + Feedback footer */
   resourceLabel?: string;
+  /**
+   * The row's view in the table's own terms: 0 active, 1 archived, 2 deleted. Without it, the row's
+   * stored visibilityState is read in the server's (FreshBooks') terms, 1 deleted and 2 archived
+   * (tableVisibility).
+   */
   getVisibilityState?: (row: T) => number | null | undefined;
   showArchivedToggle?: boolean;
   showShareFeedback?: boolean;
   pageSizeDefault?: number;
   loading?: boolean;
+  /**
+   * The rows failed to load: show "Couldn't load" with Retry in place of the empty state, so a
+   * failed request never looks like an empty list.
+   */
+  loadError?: unknown;
+  onRetry?: () => void;
   emptyMessage?: string;
-  /** Ask before deleting rows (default true). Turn off only when the handler confirms itself. */
+  /**
+   * Ask before deleting rows (default false): every delete handler asks itself, with the record's
+   * name and whether it can be restored, so the table asking too meant two dialogs (#523).
+   */
   confirmDelete?: boolean;
+  /** Rows filtered, sorted and paged by the server (see ListServerMode). */
+  server?: ListServerMode<T>;
+  /** The column sorted first (newest first), when it isn't the first sortable one. */
+  defaultSortKey?: string;
+  /**
+   * Keep the search, sort, page and page size in the URL (list-url-state.ts): `values` are the
+   * URL's, `onChange` gets the table's whenever they change (write them with `replace`).
+   */
+  urlState?: { values: ListUrlState; onChange: (next: ListUrlState) => void };
 }
+
+/** How long list search waits after the last keystroke before asking the server. */
+export const SEARCH_DEBOUNCE_MS = 250;
+
+/**
+ * The row Delete confirmation. Lists with a "deleted" view keep deleted rows there to restore
+ * (#523): say so rather than "can't be undone".
+ */
+export function deleteConfirmMessage(count: number, restorable: boolean): string {
+  const what = count === 1 ? "this item" : `${count} items`;
+  return restorable
+    ? `Delete ${what}? You can restore ${count === 1 ? "it" : "them"} from the deleted view.`
+    : `Delete ${what}? This can't be undone.`;
+}
+
+/** Narrow touch screens, where a list's last cell is past the right edge (styles.css uses the same). */
+const NARROW_TOUCH_QUERY = "(hover: none) and (max-width: 640px)";
 
 export function ListTable<T>({
   title,
@@ -216,12 +346,14 @@ export function ListTable<T>({
   bulkActions,
   onBulkArchive,
   onBulkDelete,
+  onBulkRestore,
   onBulkMarkPaid,
   onBulkMarkSent,
   onEditRow,
   onDuplicateRow,
   onAddPaymentRow,
   onArchiveRow,
+  onRestoreRow,
   onDeleteRow,
   canDeleteRow,
   onSendEmailRow,
@@ -232,24 +364,90 @@ export function ListTable<T>({
   showShareFeedback = false,
   pageSizeDefault = 30,
   loading = false,
+  loadError,
+  onRetry,
   emptyMessage = "No matching records found.",
-  confirmDelete = true,
+  confirmDelete = false,
+  server,
+  defaultSortKey,
+  urlState,
 }: ListTableProps<T>) {
   const toast = useToast();
-  const [search, setSearch] = useState("");
+  const rowIdBase = useId();
+  const firstSortableKey = defaultSortKey ?? columns.find((c) => c.sortable)?.key ?? null;
+  const initialUrl = urlState?.values ?? {};
+  const [search, setSearch] = useState(initialUrl.q ?? "");
   const [advOpen, setAdvOpen] = useState(false);
   const [draftFilters, setDraftFilters] = useState<Record<string, string>>({});
   const [appliedFilters, setAppliedFilters] = useState<Record<string, string>>({});
-  const [sortKey, setSortKey] = useState<string | null>(() => {
-    const firstSortable = columns.find((c) => c.sortable);
-    return firstSortable?.key ?? null;
-  });
-  const [sortDir, setSortDir] = useState<1 | -1>(-1);
+  const [sortKey, setSortKey] = useState<string | null>(() =>
+    initialUrl.sort && columns.some((c) => c.sortable && c.key === initialUrl.sort)
+      ? initialUrl.sort
+      : firstSortableKey,
+  );
+  const [sortDir, setSortDir] = useState<1 | -1>(initialUrl.dir === "asc" ? 1 : -1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [openMoreRowKey, setOpenMoreRowKey] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<"active" | "archived" | "deleted">("active");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(pageSizeDefault);
+  // On narrow touch screens the last cell is off to the right, so the row's action pill goes under
+  // the first cell instead, next to the amount and status (#542). Same query as styles.css.
+  const pillInFirstCell = useMediaQuery(NARROW_TOUCH_QUERY);
+  const [bulkMoreOpen, setBulkMoreOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<"active" | "archived" | "deleted">(
+    initialUrl.view ?? "active",
+  );
+  const [page, setPage] = useState(initialUrl.page ?? 1);
+  const [pageSize, setPageSize] = useState(initialUrl.per ?? pageSizeDefault);
+
+  // URL state: report the table's search, sort and paging, and follow the URL when it changes
+  // from outside (Back, a link to the same page with other params).
+  const onUrlChange = urlState?.onChange;
+  const tableUrlKey = listUrlStateKey(
+    toListUrlState(
+      { search, sortKey, sortDir, page, pageSize, view: viewMode },
+      { sortKey: firstSortableKey, pageSize: pageSizeDefault },
+    ),
+  );
+  const urlKey = urlState ? listUrlStateKey(urlState.values) : null;
+  // What the table last had in step with the URL, and what it has sent that the URL may not show
+  // yet (typing runs ahead of the router): those coming back are not changes from outside.
+  const syncedKey = useRef(urlKey);
+  const sentKeys = useRef<string[]>([]);
+  useEffect(() => {
+    if (urlKey === null) return;
+    const sent = sentKeys.current.indexOf(urlKey);
+    if (sent >= 0) {
+      sentKeys.current = sentKeys.current.slice(sent + 1);
+      return;
+    }
+    if (urlKey === syncedKey.current) return;
+    syncedKey.current = urlKey;
+    sentKeys.current = [];
+    if (urlKey === tableUrlKey) return;
+    const v = urlState!.values;
+    setSearch(v.q ?? "");
+    setSortKey(
+      v.sort && columns.some((c) => c.sortable && c.key === v.sort) ? v.sort : firstSortableKey,
+    );
+    setSortDir(v.dir === "asc" ? 1 : -1);
+    setPage(v.page ?? 1);
+    setPageSize(v.per ?? pageSizeDefault);
+    setViewMode(v.view ?? "active");
+    // Only when the URL changes: the table's own changes go the other way.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlKey]);
+  useEffect(() => {
+    if (!onUrlChange || tableUrlKey === syncedKey.current) return;
+    syncedKey.current = tableUrlKey;
+    sentKeys.current = [...sentKeys.current.slice(-20), tableUrlKey];
+    onUrlChange(
+      toListUrlState(
+        { search, sortKey, sortDir, page, pageSize, view: viewMode },
+        { sortKey: firstSortableKey, pageSize: pageSizeDefault },
+      ),
+    );
+    // tableUrlKey covers every value read here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tableUrlKey, onUrlChange]);
 
   const defaultVisibilityExtractor = (row: any): number => {
     if (getVisibilityState) {
@@ -262,11 +460,56 @@ export function ListTable<T>({
       row?.rawJson?.vis_state ??
       row?.rawJson?.visibility_state ??
       0;
-    return Number(v) || 0;
+    return tableVisibility(v);
   };
+
+  // Server mode: the server filters, sorts and pages; tell it what this table asks for.
+  const onQueryChange = server?.onQueryChange;
+  // Typing asks the server once the typing pauses, not once per keystroke (#523); clearing the
+  // box shows the whole list straight away.
+  const typedSearch = useDebouncedValue(search.trim(), SEARCH_DEBOUNCE_MS);
+  const serverSearch = search.trim() === "" ? "" : typedSearch;
+  const filtersKey = JSON.stringify(
+    Object.fromEntries(Object.entries(appliedFilters).filter(([, v]) => Boolean(v))),
+  );
+  useEffect(() => {
+    onQueryChange?.({
+      search: serverSearch,
+      sortKey,
+      sortDir,
+      page,
+      pageSize,
+      filters: JSON.parse(filtersKey) as Record<string, string>,
+      view: viewMode,
+    });
+  }, [onQueryChange, serverSearch, sortKey, sortDir, page, pageSize, filtersKey, viewMode]);
+  // Server mode: some rows (from any page), or every matching row except those unticked since.
+  const [selection, setSelection] = useState<ServerSelection<T>>(emptySelection);
+  const [selectingAll, setSelectingAll] = useState(false);
+  // What the list was when Select all was chosen (sent with bulk actions on every matching row).
+  const allSnapshot = useRef<Extract<BulkSelection, { allMatching: true }> | null>(null);
+  const pageFiltersKey = JSON.stringify(server?.filters ?? null);
+  const queryKey = JSON.stringify([search.trim(), sortKey, sortDir, filtersKey, viewMode]);
+  const listKey = `${queryKey}|${pageFiltersKey}`;
+  const lastListKey = useRef(listKey);
+  const lastPageFiltersKey = useRef(pageFiltersKey);
+  useEffect(() => {
+    // A new search, sort or filter is a new list: what was selected no longer applies.
+    if (lastListKey.current === listKey) return;
+    lastListKey.current = listKey;
+    setSelectedIds(new Set());
+    setSelection(emptySelection());
+    allSnapshot.current = null;
+    // The page's own filters changed (the table resets paging itself for its search and sort).
+    if (lastPageFiltersKey.current !== pageFiltersKey) {
+      lastPageFiltersKey.current = pageFiltersKey;
+      setPage(1);
+    }
+  }, [listKey, pageFiltersKey]);
 
   // Filter by active / archived / deleted visibilityState, search text, and advanced filters
   const filteredRows = useMemo(() => {
+    if (server) return rows;
     const q = search.trim().toLowerCase();
     return rows.filter((row) => {
       const vis = defaultVisibilityExtractor(row);
@@ -314,7 +557,7 @@ export function ListTable<T>({
 
   // Sort rows
   const sortedRows = useMemo(() => {
-    if (!sortKey) return filteredRows;
+    if (server || !sortKey) return filteredRows;
     const col = columns.find((c) => c.key === sortKey);
     if (!col?.sortValue) return filteredRows;
     return [...filteredRows].sort((a, b) => {
@@ -326,16 +569,32 @@ export function ListTable<T>({
     });
   }, [filteredRows, sortKey, sortDir, columns]);
 
-  const total = sortedRows.length;
+  const total = server ? server.total : sortedRows.length;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(page, pageCount);
   const startIdx = (safePage - 1) * pageSize;
-  const pageRows = sortedRows.slice(startIdx, startIdx + pageSize);
+  const pageRows = server ? sortedRows : sortedRows.slice(startIdx, startIdx + pageSize);
+  // Fewer rows than the page asked for (a filter changed): back to the last page there is. Not
+  // before the server has answered (a total of 0), so a link to page 3 stays on page 3.
+  useEffect(() => {
+    if (server && !loading && total > 0 && page > pageCount) setPage(pageCount);
+  }, [server, loading, total, page, pageCount]);
 
   const pageRowKeys = pageRows.map((r, i) => rowKey(r, startIdx + i));
-  const allPageSelected = pageRowKeys.length > 0 && pageRowKeys.every((k) => selectedIds.has(k));
+  const isRowSelected = (k: string) => (server ? isSelected(selection, k) : selectedIds.has(k));
+  const allPageSelected = pageRowKeys.length > 0 && pageRowKeys.every(isRowSelected);
+  const allMatching = server ? selection.kind === "all" : false;
+  // The key of a row in the Select all answer (rowKey takes the row's index as a fallback only).
+  const keyOfMatching = (r: T) => rowKey(r, 0);
+
+  /** Server mode keeps the selected rows themselves: they may be on another page. */
+  const toggleServerRows = (keys: string[], on: boolean) => {
+    const byKey = new Map(pageRowKeys.map((k, i) => [k, pageRows[i]]));
+    setSelection((prev) => toggleRows(prev, keys, on, byKey));
+  };
 
   const toggleSelectAllPage = () => {
+    if (server) return toggleServerRows(pageRowKeys, !allPageSelected);
     const next = new Set(selectedIds);
     if (allPageSelected) {
       for (const k of pageRowKeys) next.delete(k);
@@ -346,18 +605,83 @@ export function ListTable<T>({
   };
 
   const toggleSelectRow = (k: string) => {
+    if (server) return toggleServerRows([k], !isSelected(selection, k));
     const next = new Set(selectedIds);
     if (next.has(k)) next.delete(k);
     else next.add(k);
     setSelectedIds(next);
   };
 
-  const selectedRows = useMemo(
-    () => sortedRows.filter((r, i) => selectedIds.has(rowKey(r, i))),
-    [sortedRows, selectedIds, rowKey],
-  );
+  const selectedRows = useMemo(() => {
+    if (!server) return sortedRows.filter((r, i) => selectedIds.has(rowKey(r, i)));
+    return selectedRowsOf(selection, (r) => rowKey(r, 0));
+  }, [server, sortedRows, selectedIds, rowKey, selection]);
+  const selectedTotal = server ? selectedCount(selection) : selectedRows.length;
 
-  const clearSelection = () => setSelectedIds(new Set());
+  const clearSelection = () => {
+    setSelectedIds(new Set());
+    setSelection(emptySelection());
+    allSnapshot.current = null;
+  };
+
+  /** "Select all N matching": every row the server matched, not only this page. */
+  const selectAllMatching = async () => {
+    if (!server?.selectAll) return;
+    setSelectingAll(true);
+    const startedFor = listKey;
+    try {
+      const all = await server.selectAll();
+      // The list changed while the answer was on its way: it isn't this list's rows.
+      if (lastListKey.current !== startedFor) return;
+      setSelection(allMatchingSelection(all, keyOfMatching));
+      allSnapshot.current = {
+        allMatching: true,
+        filters: server.filters,
+        query: {
+          search: search.trim(),
+          sortKey,
+          sortDir,
+          filters: JSON.parse(filtersKey) as Record<string, string>,
+          view: viewMode,
+        },
+        total: all.length,
+        excluded: [],
+      };
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Couldn't select every row", "error");
+    } finally {
+      setSelectingAll(false);
+    }
+  };
+
+  /**
+   * Run a bulk action on the selected rows. On "every matching row", the server is asked for the
+   * list again first: if it changed, nothing runs (bulk actions never reach rows no longer listed).
+   */
+  const runBulk = async (fn: (rows: T[], selection: BulkSelection) => unknown) => {
+    if (!server || selection.kind !== "all" || !allSnapshot.current) {
+      return fn(selectedRows, { allMatching: false });
+    }
+    const current = selection;
+    const snapshot = { ...allSnapshot.current, excluded: [...current.excluded] };
+    let fresh: T[];
+    try {
+      fresh = server.selectAll ? await server.selectAll() : current.rows;
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Couldn't check the selection", "error");
+      return;
+    }
+    const stale = staleSelectionMessage(current.keys, fresh.map(keyOfMatching));
+    if (stale) {
+      toast(stale, "error");
+      clearSelection();
+      return;
+    }
+    return fn(
+      fresh.filter((r) => !current.excluded.has(keyOfMatching(r))),
+      snapshot,
+    );
+  };
 
   /** Run a (possibly async) handler and surface failures instead of leaving an unhandled rejection. */
   const runSafely = (fn: () => unknown) => {
@@ -374,15 +698,14 @@ export function ListTable<T>({
   };
 
   const confirmed = (count: number) =>
-    !confirmDelete ||
-    window.confirm(
-      count === 1
-        ? "Delete this item? This can't be undone."
-        : `Delete ${count} items? This can't be undone.`,
-    );
+    !confirmDelete || window.confirm(deleteConfirmMessage(count, showArchivedToggle));
 
+  // A deleted row is restored, not deleted again; an archived or deleted one isn't archived (#342).
   const deletable = (row: T) =>
-    Boolean(onDeleteRow || onBulkDelete) && (!canDeleteRow || canDeleteRow(row));
+    Boolean(onDeleteRow || onBulkDelete) &&
+    defaultVisibilityExtractor(row) !== 2 &&
+    (!canDeleteRow || canDeleteRow(row));
+  const isActiveRow = (row: T) => defaultVisibilityExtractor(row) === 0;
 
   const deleteOne = (row: T) => {
     if (!onDeleteRow || !confirmed(1)) return;
@@ -390,6 +713,90 @@ export function ListTable<T>({
   };
 
   const canArchive = Boolean(onBulkArchive || onArchiveRow);
+  const canRestore = Boolean(onBulkRestore || onRestoreRow);
+
+  /** The bulk bar's actions for this selection, in order: the page's own or the default set. */
+  const bulkBarActions = (): BulkBarAction[] => {
+    if (bulkActions) {
+      return pinRestore(
+        bulkActions.filter((ba) => !ba.isVisible || ba.isVisible(selectedRows)),
+      ).map((ba) => ({
+        key: `page:${ba.label}`,
+        label: ba.label,
+        icon: ba.icon,
+        danger: ba.danger,
+      }));
+    }
+    const items: BulkBarAction[] = [];
+    if (onEditRow && selectedRows.length === 1)
+      items.push({ key: "edit", label: "Edit", icon: <Edit2 size={13} /> });
+    if (onBulkMarkPaid)
+      items.push({ key: "mark-paid", label: "Mark as Paid", icon: <CheckCircle2 size={13} /> });
+    if (onBulkMarkSent)
+      items.push({ key: "mark-sent", label: "Mark as Sent", icon: <Send size={13} /> });
+    // Archive only active rows, Restore archived or deleted ones (#342).
+    if (canArchive && selectedRows.some(isActiveRow))
+      items.push({ key: "archive", label: "Archive", icon: <Archive size={13} /> });
+    if (canRestore && selectedRows.some((r) => !isActiveRow(r)))
+      items.push({ key: "restore", label: "Restore", icon: <RotateCcw size={13} /> });
+    if ((onBulkDelete || onDeleteRow) && selectedRows.every(deletable))
+      items.push({ key: "delete", label: "Delete", icon: <Trash2 size={13} />, danger: true });
+    return items;
+  };
+
+  /** Run a bulk bar action picked from the bar or its "More" menu. */
+  const runBulkBarAction = (key: string) => {
+    if (key.startsWith("page:")) {
+      const ba = bulkActions?.find((a) => `page:${a.label}` === key);
+      if (ba) runSafely(() => runBulk((rows, sel) => ba.onClick(rows, clearSelection, sel)));
+      return;
+    }
+    if (key === "edit" && onEditRow) {
+      onEditRow(selectedRows[0]);
+      clearSelection();
+    } else if (key === "mark-paid" && onBulkMarkPaid) {
+      runSafely(() =>
+        runBulk((rows) => {
+          onBulkMarkPaid(rows);
+          clearSelection();
+        }),
+      );
+    } else if (key === "mark-sent" && onBulkMarkSent) {
+      runSafely(() =>
+        runBulk((rows) => {
+          onBulkMarkSent(rows);
+          clearSelection();
+        }),
+      );
+    } else if (key === "archive") {
+      runSafely(() =>
+        runBulk((selected) => {
+          const rowsToArchive = selected.filter(isActiveRow);
+          if (onBulkArchive) runSafely(() => onBulkArchive(rowsToArchive));
+          else if (onArchiveRow) rowsToArchive.forEach((r) => runSafely(() => onArchiveRow(r)));
+          clearSelection();
+        }),
+      );
+    } else if (key === "restore") {
+      runSafely(() =>
+        runBulk((selected) => {
+          const rowsToRestore = selected.filter((r) => !isActiveRow(r));
+          if (onBulkRestore) runSafely(() => onBulkRestore(rowsToRestore));
+          else if (onRestoreRow) rowsToRestore.forEach((r) => runSafely(() => onRestoreRow(r)));
+          clearSelection();
+        }),
+      );
+    } else if (key === "delete") {
+      if (!confirmed(selectedTotal)) return;
+      runSafely(() =>
+        runBulk((rowsToDelete) => {
+          if (onBulkDelete) runSafely(() => onBulkDelete(rowsToDelete));
+          else if (onDeleteRow) rowsToDelete.forEach((r) => runSafely(() => onDeleteRow(r)));
+          clearSelection();
+        }),
+      );
+    }
+  };
 
   // Currency filter options come from the records themselves (plus the business currency), never a fixed list.
   const rowCurrencies = useMemo(() => {
@@ -410,6 +817,7 @@ export function ListTable<T>({
     onDuplicateRow ||
     onAddPaymentRow ||
     onArchiveRow ||
+    onRestoreRow ||
     onDeleteRow ||
     onSendEmailRow ||
     (moreRowActions && moreRowActions.length > 0),
@@ -631,16 +1039,17 @@ export function ListTable<T>({
                   ]
                 ).map((field) => (
                   <div className="field" key={field.key}>
-                    <label>{field.label}</label>
+                    <label htmlFor={`${rowIdBase}-adv-${field.key}`}>{field.label}</label>
                     {field.type === "select" || field.options ? (
                       <select
+                        id={`${rowIdBase}-adv-${field.key}`}
                         className="select"
                         value={draftFilters[field.key] ?? ""}
                         onChange={(e) =>
                           setDraftFilters((prev) => ({ ...prev, [field.key]: e.target.value }))
                         }
                       >
-                        <option value="">All {field.label}s</option>
+                        <option value="">All {pluralLabel(field.label)}</option>
                         {(field.options ?? []).map((opt) => {
                           const o = typeof opt === "string" ? { value: opt, label: opt } : opt;
                           return (
@@ -650,10 +1059,17 @@ export function ListTable<T>({
                           );
                         })}
                       </select>
+                    ) : field.type === "date" ? (
+                      <DatePicker
+                        aria-label={field.label}
+                        value={draftFilters[field.key] ?? ""}
+                        onChange={(v) => setDraftFilters((prev) => ({ ...prev, [field.key]: v }))}
+                      />
                     ) : (
                       <input
+                        id={`${rowIdBase}-adv-${field.key}`}
                         className="input"
-                        type={field.type === "date" ? "date" : "text"}
+                        aria-label={field.label}
                         placeholder={field.placeholder ?? `Filter by ${field.label.toLowerCase()}…`}
                         value={draftFilters[field.key] ?? ""}
                         onChange={(e) =>
@@ -695,94 +1111,75 @@ export function ListTable<T>({
       )}
 
       {/* Contextual Bulk Action Bar when rows are selected */}
-      {selectable && selectedRows.length > 0 && (
+      {selectable && selectedTotal > 0 && (
         <div className="ui-bulk-bar">
-          <span className="ui-bulk-count">Selected: {selectedRows.length}</span>
-          {bulkActions ? (
-            bulkActions
-              .filter((ba) => !ba.isVisible || ba.isVisible(selectedRows))
-              .map((ba) => (
-                <button
-                  key={ba.label}
-                  type="button"
-                  className={`btn sm ${ba.danger ? "danger" : ""}`}
-                  onClick={() => ba.onClick(selectedRows, clearSelection)}
-                >
-                  {ba.icon}
-                  {ba.label}
-                </button>
-              ))
-          ) : (
-            <>
-              {onEditRow && selectedRows.length === 1 && (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => {
-                    onEditRow(selectedRows[0]);
-                    clearSelection();
-                  }}
-                >
-                  <Edit2 size={13} /> Edit
-                </button>
-              )}
-              {onBulkMarkPaid && (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => {
-                    onBulkMarkPaid(selectedRows);
-                    clearSelection();
-                  }}
-                >
-                  <CheckCircle2 size={13} /> Mark as Paid
-                </button>
-              )}
-              {onBulkMarkSent && (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => {
-                    onBulkMarkSent(selectedRows);
-                    clearSelection();
-                  }}
-                >
-                  <Send size={13} /> Mark as Sent
-                </button>
-              )}
-              {canArchive && (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => {
-                    const rowsToArchive = selectedRows;
-                    if (onBulkArchive) runSafely(() => onBulkArchive(rowsToArchive));
-                    else if (onArchiveRow)
-                      rowsToArchive.forEach((r) => runSafely(() => onArchiveRow(r)));
-                    clearSelection();
-                  }}
-                >
-                  <Archive size={13} /> Archive
-                </button>
-              )}
-              {(onBulkDelete || onDeleteRow) && selectedRows.every(deletable) && (
-                <button
-                  type="button"
-                  className="btn sm danger"
-                  onClick={() => {
-                    const rowsToDelete = selectedRows;
-                    if (!confirmed(rowsToDelete.length)) return;
-                    if (onBulkDelete) runSafely(() => onBulkDelete(rowsToDelete));
-                    else if (onDeleteRow)
-                      rowsToDelete.forEach((r) => runSafely(() => onDeleteRow(r)));
-                    clearSelection();
-                  }}
-                >
-                  <Trash2 size={13} /> Delete
-                </button>
-              )}
-            </>
+          <span className="ui-bulk-count" role="status">
+            Selected: {selectedTotal.toLocaleString()}
+            {allMatching && selection.kind === "all" && selection.excluded.size > 0 && (
+              <span className="muted" style={{ fontWeight: 400 }}>
+                {" "}
+                (all {selection.keys.size.toLocaleString()} matching except{" "}
+                {selection.excluded.size.toLocaleString()})
+              </span>
+            )}
+          </span>
+          {server?.selectAll && !allMatching && allPageSelected && total > selectedTotal && (
+            <button
+              type="button"
+              className="btn sm ghost"
+              disabled={selectingAll}
+              onClick={() => void selectAllMatching()}
+            >
+              {selectingAll ? "Selecting…" : `Select all ${total.toLocaleString()} matching`}
+            </button>
           )}
+          {(() => {
+            const { inline, overflow } = splitBulkActions(bulkBarActions());
+            const renderInline = (item: BulkBarAction) => (
+              <button
+                key={item.key}
+                type="button"
+                className={`btn sm ${item.danger ? "danger" : ""}`}
+                onClick={() => runBulkBarAction(item.key)}
+              >
+                {item.icon}
+                {item.label}
+              </button>
+            );
+            return (
+              <>
+                {inline.map(renderInline)}
+                {overflow.length > 0 && (
+                  <MoreMenu
+                    open={bulkMoreOpen}
+                    onToggle={() => setBulkMoreOpen((o) => !o)}
+                    onClose={() => setBulkMoreOpen(false)}
+                    label="More Bulk Actions"
+                    triggerClassName="btn sm"
+                    triggerContent={
+                      <>
+                        <MoreHorizontal size={13} aria-hidden="true" /> More
+                      </>
+                    }
+                    menuStyle={{ left: 0, right: "auto" }}
+                  >
+                    {overflow.map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        role="menuitem"
+                        style={item.danger ? { color: "var(--red)" } : undefined}
+                        onClick={() => runBulkBarAction(item.key)}
+                      >
+                        {item.icon}
+                        {item.label}
+                      </button>
+                    ))}
+                  </MoreMenu>
+                )}
+              </>
+            );
+          })()}
           <button
             type="button"
             className="btn ghost sm"
@@ -824,21 +1221,39 @@ export function ListTable<T>({
                     key={c.key}
                     style={c.width ? { width: c.width } : undefined}
                     className={`${c.num ? "num" : ""} ${c.sortable ? "sortable" : ""}`}
-                    onClick={() => {
-                      if (!c.sortable) return;
-                      if (sortKey === c.key) setSortDir((d) => (d === 1 ? -1 : 1));
-                      else {
-                        setSortKey(c.key);
-                        setSortDir(-1);
-                      }
-                    }}
+                    aria-sort={
+                      c.sortable
+                        ? isSorted
+                          ? sortDir === 1
+                            ? "ascending"
+                            : "descending"
+                          : "none"
+                        : undefined
+                    }
                   >
-                    <span className={isSorted ? "th-active" : ""}>
-                      {cleanHeader}
-                      {c.sortable && isSorted && (
-                        <span className="arrow">{sortDir === 1 ? "▲" : "▼"}</span>
-                      )}
-                    </span>
+                    {c.sortable ? (
+                      // A real button, so the sort can be changed from the keyboard (#523).
+                      <button
+                        type="button"
+                        className={`th-sort${isSorted ? " th-active" : ""}`}
+                        onClick={() => {
+                          if (sortKey === c.key) setSortDir((d) => (d === 1 ? -1 : 1));
+                          else {
+                            setSortKey(c.key);
+                            setSortDir(-1);
+                          }
+                        }}
+                      >
+                        {cleanHeader}
+                        {isSorted && (
+                          <span className="arrow" aria-hidden="true">
+                            {sortDir === 1 ? "▲" : "▼"}
+                          </span>
+                        )}
+                      </button>
+                    ) : (
+                      <span>{cleanHeader}</span>
+                    )}
                     {cleanSub && (
                       <>
                         {" / "}
@@ -880,7 +1295,116 @@ export function ListTable<T>({
             <tbody>
               {pageRows.map((row, idx) => {
                 const rk = rowKey(row, startIdx + idx);
-                const isSel = selectedIds.has(rk);
+                const isSel = isRowSelected(rk);
+                // The row's action pill: over the last cell (on hover on wide screens), or under the
+                // first cell on narrow touch screens. Only ever one, so Tab, screen readers and
+                // tests meet one set of buttons.
+                const rowPill = (placement: "first" | "last") => (
+                  <div
+                    className={`ui-row-hover-pill ui-row-hover-pill-${placement}`}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {onEditRow && (
+                      <button
+                        type="button"
+                        className="ui-row-hover-btn"
+                        title="Edit"
+                        onClick={() => onEditRow(row)}
+                      >
+                        <Edit2 />
+                      </button>
+                    )}
+                    {onDuplicateRow && (
+                      <button
+                        type="button"
+                        className="ui-row-hover-btn"
+                        title="Duplicate"
+                        onClick={() => onDuplicateRow(row)}
+                      >
+                        <Copy />
+                      </button>
+                    )}
+                    {onAddPaymentRow && (
+                      <button
+                        type="button"
+                        className="ui-row-hover-btn"
+                        title="Add Payment"
+                        onClick={() => onAddPaymentRow(row)}
+                      >
+                        <DollarSign />
+                      </button>
+                    )}
+                    {onArchiveRow && isActiveRow(row) && (
+                      <button
+                        type="button"
+                        className="ui-row-hover-btn"
+                        title="Archive"
+                        onClick={() => onArchiveRow(row)}
+                      >
+                        <Archive />
+                      </button>
+                    )}
+                    {onRestoreRow && !isActiveRow(row) && (
+                      <button
+                        type="button"
+                        className="ui-row-hover-btn"
+                        title="Restore"
+                        onClick={() => onRestoreRow(row)}
+                      >
+                        <RotateCcw />
+                      </button>
+                    )}
+                    {onDeleteRow && deletable(row) && !moreRowActions && !onSendEmailRow && (
+                      <button
+                        type="button"
+                        className="ui-row-hover-btn"
+                        title="Delete"
+                        onClick={() => deleteOne(row)}
+                      >
+                        <Trash2 />
+                      </button>
+                    )}
+                    {(moreRowActions ||
+                      onSendEmailRow ||
+                      (onDeleteRow && (moreRowActions || onSendEmailRow))) && (
+                      <MoreMenu
+                        open={openMoreRowKey === rk}
+                        onToggle={() => setOpenMoreRowKey((k) => (k === rk ? null : rk))}
+                        onClose={() => setOpenMoreRowKey((k) => (k === rk ? null : k))}
+                      >
+                        {onSendEmailRow && (
+                          <button type="button" role="menuitem" onClick={() => onSendEmailRow(row)}>
+                            <Send size={14} /> Send by Email
+                          </button>
+                        )}
+                        {(moreRowActions ?? [])
+                          .filter((act) => !act.isVisible || act.isVisible(row))
+                          .map((act) => (
+                            <button
+                              key={act.label}
+                              type="button"
+                              role="menuitem"
+                              style={act.danger ? { color: "var(--red)" } : undefined}
+                              onClick={() => act.onClick(row)}
+                            >
+                              {act.icon}
+                              {act.label}
+                            </button>
+                          ))}
+                        {onDeleteRow && deletable(row) && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            style={{ color: "var(--red)" }}
+                            onClick={() => deleteOne(row)}
+                          >
+                            <Trash2 size={14} /> Delete
+                          </button>
+                        )}
+                      </MoreMenu>
+                    )}
+                  </div>
+                );
                 return (
                   <tr
                     key={rk}
@@ -903,119 +1427,40 @@ export function ListTable<T>({
                     )}
                     {columns.map((c, colIdx) => {
                       const isLastCol = colIdx === columns.length - 1;
+                      // Keyboard users open the row with a real button in its first cell: hidden
+                      // until focused, named "Open" plus that cell's text.
+                      const openControl = colIdx === 0 && onRowClick;
+                      const openId = `${rowIdBase}-open-${idx}`;
                       return (
                         <td
                           key={c.key}
                           style={c.width ? { width: c.width } : undefined}
-                          className={`${c.num ? "num" : ""} ${isLastCol && hasRowHoverActions ? "ui-row-hover-cell" : ""}`}
+                          className={`${c.num ? "num" : ""} ${isLastCol && hasRowHoverActions ? "ui-row-hover-cell" : ""} ${openControl ? "ui-row-open-cell" : ""}`}
                         >
-                          {c.render(row)}
-                          {isLastCol && hasRowHoverActions && (
-                            <div className="ui-row-hover-pill" onClick={(e) => e.stopPropagation()}>
-                              {onEditRow && (
-                                <button
-                                  type="button"
-                                  className="ui-row-hover-btn"
-                                  title="Edit"
-                                  onClick={() => onEditRow(row)}
-                                >
-                                  <Edit2 />
-                                </button>
-                              )}
-                              {onDuplicateRow && (
-                                <button
-                                  type="button"
-                                  className="ui-row-hover-btn"
-                                  title="Duplicate"
-                                  onClick={() => onDuplicateRow(row)}
-                                >
-                                  <Copy />
-                                </button>
-                              )}
-                              {onAddPaymentRow && (
-                                <button
-                                  type="button"
-                                  className="ui-row-hover-btn"
-                                  title="Add Payment"
-                                  onClick={() => onAddPaymentRow(row)}
-                                >
-                                  <DollarSign />
-                                </button>
-                              )}
-                              {onArchiveRow && (
-                                <button
-                                  type="button"
-                                  className="ui-row-hover-btn"
-                                  title="Archive"
-                                  onClick={() => onArchiveRow(row)}
-                                >
-                                  <Archive />
-                                </button>
-                              )}
-                              {onDeleteRow &&
-                                deletable(row) &&
-                                !moreRowActions &&
-                                !onSendEmailRow && (
-                                  <button
-                                    type="button"
-                                    className="ui-row-hover-btn"
-                                    title="Delete"
-                                    onClick={() => deleteOne(row)}
-                                  >
-                                    <Trash2 />
-                                  </button>
-                                )}
-                              {(moreRowActions ||
-                                onSendEmailRow ||
-                                (onDeleteRow && (moreRowActions || onSendEmailRow))) && (
-                                <div style={{ position: "relative" }}>
-                                  <button
-                                    type="button"
-                                    className="ui-row-hover-btn"
-                                    title="More Actions"
-                                    onClick={() => setOpenMoreRowKey((k) => (k === rk ? null : rk))}
-                                  >
-                                    <MoreHorizontal />
-                                  </button>
-                                  {openMoreRowKey === rk && (
-                                    <div
-                                      className="menu"
-                                      style={{ right: 0, top: "calc(100% + 4px)", minWidth: 180 }}
-                                      onClick={() => setOpenMoreRowKey(null)}
-                                    >
-                                      {onSendEmailRow && (
-                                        <button type="button" onClick={() => onSendEmailRow(row)}>
-                                          <Send size={14} /> Send by Email
-                                        </button>
-                                      )}
-                                      {(moreRowActions ?? [])
-                                        .filter((act) => !act.isVisible || act.isVisible(row))
-                                        .map((act) => (
-                                          <button
-                                            key={act.label}
-                                            type="button"
-                                            style={act.danger ? { color: "var(--red)" } : undefined}
-                                            onClick={() => act.onClick(row)}
-                                          >
-                                            {act.icon}
-                                            {act.label}
-                                          </button>
-                                        ))}
-                                      {onDeleteRow && deletable(row) && (
-                                        <button
-                                          type="button"
-                                          style={{ color: "var(--red)" }}
-                                          onClick={() => deleteOne(row)}
-                                        >
-                                          <Trash2 size={14} /> Delete
-                                        </button>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
+                          {openControl ? (
+                            <>
+                              <button
+                                type="button"
+                                className="ui-row-open"
+                                id={openId}
+                                aria-labelledby={`${openId} ${openId}-label`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onRowClick(row);
+                                }}
+                              >
+                                Open
+                              </button>
+                              <span id={`${openId}-label`} style={{ display: "contents" }}>
+                                {c.render(row)}
+                              </span>
+                            </>
+                          ) : (
+                            c.render(row)
                           )}
+                          {hasRowHoverActions &&
+                            (pillInFirstCell ? colIdx === 0 : isLastCol) &&
+                            rowPill(pillInFirstCell ? "first" : "last")}
                         </td>
                       );
                     })}
@@ -1027,7 +1472,10 @@ export function ListTable<T>({
         </table>
 
         {loading && <Loading />}
-        {!loading && pageRows.length === 0 && <EmptyState message={emptyMessage} />}
+        {!loading && pageRows.length === 0 && loadError ? (
+          <LoadError what={effectiveResourceLabel.toLowerCase()} onRetry={onRetry} />
+        ) : null}
+        {!loading && pageRows.length === 0 && !loadError && <EmptyState message={emptyMessage} />}
       </div>
 
       {/* Pagination Footer (1-30 of 610 with page-range select dropdown) */}
@@ -1069,6 +1517,7 @@ export function ListTable<T>({
               </span>
               <select
                 className="select"
+                aria-label="Items per page"
                 style={{ height: 30, padding: "0 8px" }}
                 value={pageSize}
                 onChange={(e) => {
@@ -1163,5 +1612,94 @@ export function ListTable<T>({
         </div>
       )}
     </section>
+  );
+}
+
+/** One action in the bulk bar: a button, or an item in its "More" menu. */
+export type BulkBarAction = {
+  key: string;
+  label: string;
+  icon?: ReactNode;
+  danger?: boolean;
+};
+
+/** How many bulk actions stay in view before the rest go into the "More" menu. */
+export const BULK_BAR_INLINE = 4;
+
+/**
+ * Keep the bulk bar to a few buttons, as FreshBooks does, so nothing runs off the edge (#346):
+ * with more than `max + 1` actions, the first `max` stay in view and the rest go into "More". The
+ * danger action (Delete) is always last, in the menu when there is one.
+ */
+export function splitBulkActions<A>(
+  items: A[],
+  max: number = BULK_BAR_INLINE,
+): { inline: A[]; overflow: A[] } {
+  if (items.length <= max + 1) return { inline: items, overflow: [] };
+  return { inline: items.slice(0, max), overflow: items.slice(max) };
+}
+
+/**
+ * Restore comes first: in an archived or deleted view it's the action you came for, so it never
+ * hides in the "More" menu.
+ */
+export function pinRestore<A extends { label: string }>(items: A[]): A[] {
+  return [
+    ...items.filter((a) => a.label === "Restore"),
+    ...items.filter((a) => a.label !== "Restore"),
+  ];
+}
+
+/**
+ * A "More Actions" menu (WAI-ARIA menu button), on a row's hover pill or the bulk bar: the trigger
+ * says whether it's open (aria-expanded), focus goes to the first item, arrow keys and Home / End
+ * move between the items, Escape or picking an item closes it and puts focus back on the trigger,
+ * and a click outside or Tab out of it closes it (useMenuDismiss).
+ */
+function MoreMenu({
+  open,
+  onToggle,
+  onClose,
+  children,
+  label = "More Actions",
+  triggerClassName = "ui-row-hover-btn",
+  triggerContent = <MoreHorizontal aria-hidden="true" />,
+  menuStyle,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+  children: ReactNode;
+  label?: string;
+  triggerClassName?: string;
+  triggerContent?: ReactNode;
+  menuStyle?: CSSProperties;
+}) {
+  const ref = useMenuDismiss(open, onClose);
+  return (
+    <div style={{ position: "relative" }} ref={ref}>
+      <button
+        type="button"
+        className={triggerClassName}
+        title={label}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={onToggle}
+      >
+        {triggerContent}
+      </button>
+      {open && (
+        <div
+          className="menu"
+          role="menu"
+          aria-label={label}
+          style={{ right: 0, top: "calc(100% + 4px)", minWidth: 180, ...menuStyle }}
+          onClick={onClose}
+        >
+          {children}
+        </div>
+      )}
+    </div>
   );
 }

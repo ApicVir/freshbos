@@ -3,6 +3,7 @@
  * other devices that get them, remove one, and send a test push. The events are the owner
  * notifications in Settings → Notifications (src/server/notifications/push.ts).
  */
+import { useEstimateWording } from "../lib/estimate-wording";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
@@ -34,6 +35,7 @@ const UNSUPPORTED: Record<string, string> = {
 };
 
 export function PushSettings() {
+  const w = useEstimateWording();
   const toast = useToast();
   const qc = useQueryClient();
   const status = useQuery({
@@ -109,8 +111,10 @@ export function PushSettings() {
       <h4 className="modal-section-title">Push notifications</h4>
       <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
         {status.data?.receivesEvents === false
-          ? "Get notifications on this phone or computer. Payment and client notifications go to the account owner."
-          : "Get a notification on your phone or computer when a client pays, an automatic charge fails, an estimate is accepted, a recurring invoice goes out or a client comments. Choose which in Settings → Notifications."}
+          ? "Get a notification on this phone or computer when you're added to a project or someone posts in one of your projects. Payment and client notifications go to owners and admins."
+          : w(
+              "Get a notification on your phone or computer when a client pays, an automatic charge fails, an estimate is accepted, a recurring invoice goes out or a client comments. Choose which in Settings → Notifications (your own switches).",
+            )}
       </p>
       {error ? (
         <div className="auth-error" role="alert">

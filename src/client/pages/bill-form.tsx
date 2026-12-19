@@ -5,6 +5,7 @@
  * rate × qty and tax), notes and attached documents. A saved bill opens in the same form to edit it.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { tabUrl } from "../lib/tab-business";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
@@ -18,6 +19,7 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import type { GenericRow } from "../lib/api";
+import { FileButton } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { useToday } from "../lib/business";
 import { money } from "../lib/format";
@@ -35,7 +37,14 @@ import type { BillLineDraft, BillTaxOption } from "./bill-lines";
 import { documentRef, OriginalDocument } from "./document-inbox";
 import type { InboxItem } from "./document-inbox";
 import { DecimalInput } from "../components/decimal-input";
-import { QTY_DECIMALS, UNIT_COST_DECIMALS } from "../../shared/money";
+import {
+  formatCurrencyMinor,
+  moneyScale,
+  QTY_DECIMALS,
+  storedMoney,
+  UNIT_COST_DECIMALS,
+} from "../../shared/money";
+import { DatePicker } from "../components/date-input";
 
 type Json = Record<string, unknown>;
 
@@ -134,7 +143,9 @@ export function BillDocuments({
         {list.map((d) => (
           <li key={d.fileSourceId}>
             <a
-              href={`/api/bills/${encodeURIComponent(billSourceId)}/files/${encodeURIComponent(d.fileSourceId)}`}
+              href={tabUrl(
+                `/api/bills/${encodeURIComponent(billSourceId)}/files/${encodeURIComponent(d.fileSourceId)}`,
+              )}
               target="_blank"
               rel="noreferrer"
             >
@@ -160,8 +171,11 @@ export function BillDocuments({
 export type BillFormApi = {
   /** The form's fields, to put in a page or a dialog. */
   fields: ReactNode;
-  save: () => Promise<void>;
+  /** Resolves true once saved, false when nothing was saved. */
+  save: () => Promise<boolean>;
   saving: boolean;
+  /** What was entered, for the unsaved-changes prompt (#539). */
+  values: Record<string, unknown>;
 };
 
 /**
@@ -245,22 +259,30 @@ export function useBillForm({
   const initialLines = useMemo(
     () =>
       bill
-        ? billLinesFromRaw(rawOf(bill), (bill as Json).amount as string | null, taxes)
+        ? billLinesFromRaw(
+            rawOf(bill),
+            (bill as Json).amount as string | null,
+            taxes,
+            categoriesQuery.data,
+          )
         : [blankBillLine()],
-    [bill, taxes],
+    [bill, taxes, categoriesQuery.data],
   );
   const lines = linesState ?? initialLines;
   const updateLine = (key: string, patch: Partial<BillLineDraft>) =>
     setLines(lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   const [fileId, setFileId] = useState<string | null>(null);
-  const [fileName, setFileName] = useState("");
   const [scanning, setScanning] = useState(Boolean(inboxItem));
   const [scanNote, setScanNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const cur = currency || baseCurrency;
-  const totals = billTotalsMinor(lines, taxes);
+  // In the bill currency's minor units: fils for KWD and the other three-decimal currencies (#601).
+  const scale = moneyScale(cur);
+  const totals = billTotalsMinor(lines, taxes, cur);
+  const major = (minor: number) => fromMinor(minor, scale);
+  const zeroText = formatCurrencyMinor(0, cur);
 
   function pickVendor(name: string) {
     setVendorName(name);
@@ -290,7 +312,6 @@ export function useBillForm({
   // receipt scanning's provider (Settings → AI) to fill in the form, and attached to the bill.
   async function pickFile(f: File | null) {
     setFileId(null);
-    setFileName(f?.name ?? "");
     setScanNote(null);
     if (!f) return;
     setScanning(true);
@@ -328,16 +349,18 @@ export function useBillForm({
       if (r.currency) setCurrency(r.currency);
       if (r.total) {
         // A line takes the amount before tax plus the tax: back the tax out of the total.
-        const totalCents = toMinor(Number(r.total));
-        const taxCents = r.tax ? toMinor(Number(r.tax)) : 0;
+        // In thousandths, then the scanned currency's decimals: KWD keeps its fils (#460).
+        const scanCurrency = r.currency || cur;
+        const totalMills = toMinor(Number(r.total), 3);
+        const taxMills = r.tax ? toMinor(Number(r.tax), 3) : 0;
         const first = lines[0] ?? blankBillLine();
         setLines([
           {
             ...first,
-            rate: fromMinor(totalCents - taxCents).toFixed(2),
+            rate: storedMoney(fromMinor(totalMills - taxMills, 3), scanCurrency),
             quantity: "1",
             taxName: "",
-            taxAmount: taxCents ? fromMinor(taxCents).toFixed(2) : "",
+            taxAmount: taxMills ? storedMoney(fromMinor(taxMills, 3), scanCurrency) : "",
             taxName2: "",
             taxAmount2: "",
           },
@@ -356,18 +379,19 @@ export function useBillForm({
     }
   }
 
-  async function save() {
-    if (saving) return;
+  /** Resolves true once the bill is saved, false when it wasn't (the unsaved-changes guard, #645). */
+  async function save(): Promise<boolean> {
+    if (saving) return false;
     const name = vendorName.trim();
     if (!name) {
       toast("Choose or type the vendor for this bill", "error");
-      return;
+      return false;
     }
     if (dueDate < issueDate) {
       toast("The due date can't be before the issue date", "error");
-      return;
+      return false;
     }
-    const body = billLinesBody(lines);
+    const body = billLinesBody(lines, editing);
     if (
       body.some(
         (l) =>
@@ -378,11 +402,11 @@ export function useBillForm({
       )
     ) {
       toast("Each line's rate and quantity must be numbers", "error");
-      return;
+      return false;
     }
     if (totals.total <= 0) {
       toast("Enter a bill amount greater than zero", "error");
-      return;
+      return false;
     }
     setSaving(true);
     try {
@@ -441,7 +465,7 @@ export function useBillForm({
               `${label} for ${name} with this date and amount is already saved. Save a second bill anyway?`,
             )
           )
-            return;
+            return false;
           created = await create({ force: true });
         }
         savedId = String(created.data?.sourceId ?? "");
@@ -469,14 +493,17 @@ export function useBillForm({
         "success",
       );
       onSaved(savedId);
+      return true;
     } catch (err) {
       toast(`Could not save the bill: ${(err as Error).message}`, "error");
+      return false;
     } finally {
       setSaving(false);
     }
   }
 
-  const paidCents = bill ? toMinor(Number(cols.paidAmount ?? 0)) : 0;
+  // In the same minor units as the totals, so a KWD bill's paid check counts the fils (#601).
+  const paidCents = bill ? toMinor(Number(cols.paidAmount ?? 0), scale) : 0;
 
   const fields = (
     <div className="bill-form">
@@ -484,17 +511,15 @@ export function useBillForm({
         <OriginalDocument item={inboxItem} />
       ) : (
         <div className="field">
-          <label htmlFor="bill-file">
+          <label htmlFor="bill-file" id="bill-file-label">
             {editing ? "Attach a document (PDF or photo)" : "Upload a bill (PDF or photo)"}
           </label>
-          <input
+          <FileButton
             id="bill-file"
-            type="file"
+            labelledBy="bill-file-label"
             accept={RECEIPT_ACCEPT}
-            className="input"
-            onChange={(e) => void pickFile(e.target.files?.[0] ?? null)}
+            onFile={(f) => void pickFile(f ?? null)}
           />
-          {fileName && !scanning && !scanNote ? <div className="field-hint">{fileName}</div> : null}
         </div>
       )}
       {scanning ? (
@@ -539,23 +564,11 @@ export function useBillForm({
         </div>
         <div className="field">
           <label htmlFor="bill-issue-date">Issue Date</label>
-          <input
-            id="bill-issue-date"
-            type="date"
-            className="input"
-            value={issueDate}
-            onChange={(e) => setIssueDate(e.target.value)}
-          />
+          <DatePicker id="bill-issue-date" value={issueDate} onChange={(v) => setIssueDate(v)} />
         </div>
         <div className="field">
           <label htmlFor="bill-due-date">Due Date</label>
-          <input
-            id="bill-due-date"
-            type="date"
-            className="input"
-            value={dueDate}
-            onChange={(e) => setDueDate(e.target.value)}
-          />
+          <DatePicker id="bill-due-date" value={dueDate} onChange={(v) => setDueDate(v)} />
         </div>
         <div className="field">
           <label htmlFor="bill-currency">Currency</label>
@@ -596,8 +609,8 @@ export function useBillForm({
           const n = lines.length > 1 ? ` (line ${i + 1})` : "";
           // What each tax comes to at its rate (shown as the placeholder when none is typed).
           const autoTax = [
-            billLineTaxesMinor({ ...l, taxAmount: "" }, taxes)[0],
-            billLineTaxesMinor({ ...l, taxAmount2: "" }, taxes)[1],
+            billLineTaxesMinor({ ...l, taxAmount: "" }, taxes, cur)[0],
+            billLineTaxesMinor({ ...l, taxAmount2: "" }, taxes, cur)[1],
           ];
           const choicesWith = (name: string) =>
             name && !taxes.some((t) => t.name === name)
@@ -628,7 +641,8 @@ export function useBillForm({
                 className="input num"
                 maxDecimals={UNIT_COST_DECIMALS}
                 aria-label={`Rate${n}`}
-                placeholder="0.00"
+                currency={cur}
+                placeholder={zeroText}
                 value={l.rate}
                 onValueChange={(_, text) => updateLine(l.key, { rate: text })}
               />
@@ -641,7 +655,7 @@ export function useBillForm({
                 onValueChange={(_, text) => updateLine(l.key, { quantity: text })}
               />
               <output className="num bill-line-amount" aria-label={`Amount${n}`}>
-                {money(fromMinor(billLineAmountMinor(l)), cur)}
+                {money(major(billLineAmountMinor(l, cur)), cur)}
               </output>
               <div className="bill-line-taxes">
                 <select
@@ -688,7 +702,8 @@ export function useBillForm({
                 <DecimalInput
                   className="input num"
                   aria-label={`Tax amount${n}`}
-                  placeholder={autoTax[0] ? fromMinor(autoTax[0]).toFixed(2) : "0.00"}
+                  currency={cur}
+                  placeholder={autoTax[0] ? formatCurrencyMinor(autoTax[0], cur) : zeroText}
                   value={l.taxAmount}
                   onValueChange={(_, text) => updateLine(l.key, { taxAmount: text })}
                 />
@@ -696,7 +711,8 @@ export function useBillForm({
                   <DecimalInput
                     className="input num"
                     aria-label={`Second tax amount${n}`}
-                    placeholder={autoTax[1] ? fromMinor(autoTax[1]).toFixed(2) : "0.00"}
+                    currency={cur}
+                    placeholder={autoTax[1] ? formatCurrencyMinor(autoTax[1], cur) : zeroText}
                     value={l.taxAmount2}
                     onValueChange={(_, text) => updateLine(l.key, { taxAmount2: text })}
                   />
@@ -725,22 +741,22 @@ export function useBillForm({
         </div>
         <div className="bill-totals">
           <span>Subtotal</span>
-          <strong>{money(fromMinor(totals.subtotal), cur)}</strong>
+          <strong>{money(major(totals.subtotal), cur)}</strong>
           <span>Tax</span>
-          <strong>{money(fromMinor(totals.tax), cur)}</strong>
+          <strong>{money(major(totals.tax), cur)}</strong>
           <span>Total</span>
-          <strong className="grand">{money(fromMinor(totals.total), cur)}</strong>
+          <strong className="grand">{money(major(totals.total), cur)}</strong>
           {paidCents > 0 ? (
             <>
               <span>Paid</span>
-              <strong>{money(fromMinor(paidCents), cur)}</strong>
+              <strong>{money(major(paidCents), cur)}</strong>
             </>
           ) : null}
         </div>
         {paidCents > 0 && totals.total < paidCents ? (
           <div className="notice" role="alert">
-            The total can't be less than the {money(fromMinor(paidCents), cur)} already paid. Delete
-            a payment first.
+            The total can't be less than the {money(major(paidCents), cur)} already paid. Delete a
+            payment first.
           </div>
         ) : null}
       </div>
@@ -758,5 +774,16 @@ export function useBillForm({
     </div>
   );
 
-  return { fields, save, saving: saving || scanning };
+  // What the person entered, for the unsaved-changes prompt (#539).
+  const values = {
+    vendorInput,
+    billNumber,
+    issueDateInput,
+    dueDateInput,
+    currency,
+    notes,
+    linesState,
+    fileId,
+  };
+  return { fields, save, saving: saving || scanning, values };
 }

@@ -1,8 +1,8 @@
 # API architecture
 
 Freshbos is one Cloudflare Worker built with TanStack Start. The web app and
-the API are both Start routes; the data lives in one SQLite-backed Durable
-Object.
+the API are both Start routes. The books live in one SQLite-backed Durable
+Object. Sign-in identity lives in a second one, the directory.
 
 ```
 browser ──HTTP──▶ Worker (src/server.ts, TanStack Start)
@@ -14,7 +14,56 @@ browser ──HTTP──▶ Worker (src/server.ts, TanStack Start)
                          executeOp(): session → access/RBAC → zod input → op.run(ctx, input)
                          ops registry: src/server/ops/index.ts
                          repositories/services (synchronous SQLite via src/db/d1-adapter.ts)
+                                         │  who is this? (only when a credential was sent)
+                                         ▼  Workers RPC
+                     FreshbosDirectoryDO.invoke(method, args)   src/server/directory/directory-do.ts
+                         users, passwords, two-factor, sessions, personal access tokens,
+                         OAuth (connected apps), businesses and memberships
 ```
+
+The directory answers who a request is and whether they belong to the business.
+The business decides what its member may do: role, module permissions and
+own-records scoping. A request runs only when both agree. The business object
+drives every exchange through `services.identity`
+(`src/server/directory/identity.ts`), and the Worker never calls the directory
+itself. Better Auth (`/api/auth/*`, two-factor, the OAuth provider for MCP) runs
+in the directory. The business records the audit events it returns.
+
+Each business has its own database object. Business #1 lives in `primary`, and
+another business lives in `business:<id>`. `src/server/business-routing.ts`
+picks the object from the request:
+
+- **Public links:** the token's prefix (`<business id>.<random>`).
+- **Checkout links and the client portal:** `?business=`.
+- **Staff requests:** the `X-Freshbos-Business` header, then `?business=`, then
+  the `freshbos_business` cookie.
+- **Nothing named:** business #1. Every link made before there were several
+  businesses still works.
+
+An unknown id answers 404. The exception is the `freshbos_business` cookie, which only
+remembers the business opened last: if that business is gone, or the person no longer belongs to
+it, the cookie is ignored and cleared, and the request goes to business #1. Signing in, the
+session check and signing out always answer, whatever business a tab names. Business #1 can be
+named by its own id too; `GET /api/businesses` gives it as `businessId`. The object checks the id again. Someone signed in who
+isn't a member of that business gets 403. Another business's R2 objects live
+under `b/<business id>/` (`businessBucketKey` in `src/server/file-storage.ts`).
+
+Someone who already has a login is invited without a second one: the invitation
+waits in their business menu. Accepting it needs a confirmed sign-in email. If
+theirs isn't confirmed yet, Accept emails them a link, sent with the inviting
+business's email settings, and they accept again after opening it. A business
+with no email set up can't send that link, so the check stays and both sides are
+told: the owner sees "needs email set up" with a link to Settings → Email when
+inviting, and the person's Accept says the install can't send email yet and to
+ask the owner to set it up (`email_not_configured`). Someone whose email is
+already confirmed (from a password reset email, or confirmed before) can accept
+without email.
+
+On its first start, a business copies the sign-in data that older versions kept
+in its own database to the directory, keeping every id, so nobody is signed out
+and connected apps keep working. Its own identity tables are then left as they
+were, for a rollback. A backup download writes the directory's current data
+into them first, so backup files stay complete.
 
 Why this shape:
 
@@ -151,6 +200,25 @@ need the database (e.g. `/api/admin/seed-r2/$`), use `env.FILES` from
 `cloudflare:workers` in the route handler, and serve stored files with
 `fileResponseHeaders()` from `src/server/file-storage.ts`.
 
+One RPC argument or result is capped at 32 MiB. Anything that can grow past
+that must not come back from one op call:
+
+- Long lists: stream them with `callDbList` (pages of `LIST_PAGE_ROWS`). An op
+  that drops rows after paging (permissions) answers `nextOffset`.
+- ZIP downloads: the op returns only the list of entries; the route reads each
+  file from `env.FILES` (or makes one small op call per file or PDF) and
+  streams the archive with `zipDownloadResponse()` from
+  `src/server/zip-download.ts` (Export Expense Receipts, the portal's bulk
+  download).
+- Big files (project files go up to 50 MB): the route streams them. Uploads
+  send the raw file as the body; the route reads the first bytes, asks a
+  `…UploadStart` op for a storage key (access, size, type), streams the body
+  into `env.FILES` with its declared length, then calls `…UploadFinish`, which
+  checks the stored size and records the file. Downloads ask a `…locate` op
+  (access check, storage key) and stream the object from `env.FILES`, falling
+  back to the bytes op for files kept in the database. See
+  `src/server/project-file-upload.ts`.
+
 ## Cross-cutting rules and where they live
 
 | Rule                                                                                                                                     | Where                                                                              |
@@ -166,6 +234,8 @@ Better Auth's endpoints (`/api/auth/two-factor/*`, the OAuth consent) also check
 
 Changes made with a personal access token or over MCP are marked in Reports → Audit Log (`Jane Doe (via API token "…")`, `(via MCP: <app>)`): `executeOp` adds `via` to the events an op records.
 
+No per-business state in module variables. Cloudflare can run several Durable Objects in one isolate, and they share its module globals. Anything that belongs to one database (its storage, a cached report, a setup code, a charge in flight) is kept with the database handle through `perDatabase()` (`src/server/runtime/per-database.ts`), or passed in. `src/server/module-state.test.ts` fails on new module-level mutable state that isn't on its allowlist, and `src/server/shared-isolate.test.ts` runs two businesses side by side.
+
 ## Testing routes in Node
 
 `createTestApp()` (`src/server/test-utils.ts`) gives a test its own in-memory
@@ -175,7 +245,8 @@ session cookie between calls. Requests go through the real route files:
 (static segments, then `$param`, then the `$` splat, like the router), runs the
 route's `apiHandlers` handler, and mocks `cloudflare:workers` so that
 `callDb` runs `executeOp` in-process, with a structured clone on each side to
-match Workers RPC. Use it for anything that depends on the HTTP layer (CSRF,
+match Workers RPC, and the 32 MiB RPC size limit enforced (tests can lower it
+with `backend.rpcLimitBytes`). Use it for anything that depends on the HTTP layer (CSRF,
 status codes, headers, cookies); test pure op logic with `executeOp` directly
 (`src/server/ops/execute.test.ts`).
 

@@ -28,8 +28,11 @@
  * than sent or charged, so turning the feature on, or importing old overdue invoices, never sends a
  * burst of reminders or back-dates fees.
  */
+import { formatBusinessDate } from "../../shared/field-date-format";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { INVOICE_REMINDERS_WHERE_SQL } from "../../db/invoice-reminders-index";
+import { inJsonArray } from "../../db/sql-lists";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { clients, invoiceAutomationRuns, invoices, sentEmails } from "../../db/schema";
 import {
@@ -52,13 +55,20 @@ import {
   documentTranslator,
   reminderDueStatus,
 } from "../../shared/document-i18n";
-import { formatMinor, parseMinor } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  fromThousandths,
+  moneyFractionDigits,
+  roundMinorToCurrency,
+  toThousandths,
+} from "../../shared/money";
 import { clientDocumentLocale } from "../document-locale";
-import { zonedMorning } from "../recurring/recurring";
+import { deletedClientIds, zonedMorning } from "../recurring/recurring";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
-import { getResource, updateTypedResource } from "../repositories/resources";
-import { readSettings } from "../settings-store";
+import { getResource, updateTypedResource, withStoredAmounts } from "../repositories/resources";
+import { getBusinessProfile, readSettings } from "../settings-store";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import { sendEmail } from "../services/email-service";
 import { appendSignature, resolveEmailTemplate, usesField } from "../../shared/email-templates";
@@ -93,19 +103,105 @@ export type StepResult = {
 // Which invoices, and what is due
 // ---------------------------------------------------------------------------
 
-function isOpen(inv: InvoiceRow): boolean {
-  if ((inv.visibilityState ?? 0) !== 0) return false;
+type OpenFields = Pick<
+  InvoiceRow,
+  | "visibilityState"
+  | "displayStatus"
+  | "v3Status"
+  | "status"
+  | "paymentStatus"
+  | "outstanding"
+  | "amount"
+  | "dueDate"
+> &
+  // The whole row's rawJson, or just its draft_until_paid flag (openInvoices' first pass).
+  ({ rawJson: unknown } | { draftUntilPaid: unknown });
+
+/**
+ * A draft: by status, or one that shows as sent only because a payment was recorded on it
+ * (`draft_until_paid`). The client was never sent it, so it gets no reminders (#427).
+ */
+function isDraft(inv: OpenFields): boolean {
   if (inv.displayStatus === "draft" || inv.v3Status === "draft" || inv.status === "draft")
-    return false;
+    return true;
+  if ("draftUntilPaid" in inv)
+    return Number(inv.draftUntilPaid) === 1 || inv.draftUntilPaid === true;
+  const raw = inv.rawJson as Record<string, unknown> | null;
+  return Boolean(raw && typeof raw === "object" && raw.draft_until_paid === true);
+}
+
+/** The invoice's client was deleted: no reminders or late fees go to them (#342). */
+function clientDeleted(db: DatabaseClient, clientSourceId: string | null | undefined): boolean {
+  if (!clientSourceId) return false;
+  const row = db
+    .select({ v: clients.visibilityState })
+    .from(clients)
+    .where(eq(clients.sourceId, clientSourceId))
+    .get();
+  return Number(row?.v ?? 0) === 1;
+}
+
+function isOpen(inv: OpenFields): boolean {
+  if ((inv.visibilityState ?? 0) !== 0) return false;
+  if (isDraft(inv)) return false;
   if (inv.paymentStatus === "paid") return false;
-  if (parseMinor(inv.outstanding ?? inv.amount) <= 0) return false;
+  if (toThousandths(inv.outstanding ?? inv.amount) <= 0) return false;
   return isIsoDate(inv.dueDate);
 }
 
-/** Unpaid, sent invoices (not drafts, not archived or deleted) with a due date. */
+/**
+ * Unpaid, sent invoices (not drafts, not archived or deleted) with a due date and a reminder or late
+ * fee switched on: the only ones with steps to plan. Runs after every change (remindersPendingAt), so
+ * a first pass reads only the few columns that decide it, from a partial index that holds just the
+ * invoices that may have one on (#534); whole rows are loaded for those left.
+ */
 function openInvoices(db: DatabaseClient): InvoiceRow[] {
-  return db.select().from(invoices).all().filter(isOpen);
+  // A deleted client gets no reminders or late fees (#342): only their restore brings them back.
+  const deletedClients = deletedClientIds(db);
+  const ids = db
+    .select({
+      sourceId: invoices.sourceId,
+      clientSourceId: invoices.clientSourceId,
+      visibilityState: invoices.visibilityState,
+      displayStatus: invoices.displayStatus,
+      v3Status: invoices.v3Status,
+      status: invoices.status,
+      paymentStatus: invoices.paymentStatus,
+      outstanding: invoices.outstanding,
+      amount: invoices.amount,
+      dueDate: invoices.dueDate,
+      lateRemindersJson: invoices.lateRemindersJson,
+      lateFeeJson: invoices.lateFeeJson,
+      draftUntilPaid: sql<unknown>`json_extract(${invoices.rawJson}, '$.draft_until_paid')`,
+    })
+    .from(invoices)
+    // Word for word the WHERE of invoices_reminders_idx (migration 48), so SQLite reads that small
+    // index instead of every invoice (#534).
+    .where(sql.raw(INVOICE_REMINDERS_WHERE_SQL))
+    .all()
+    .filter(
+      (inv) =>
+        isOpen(inv) &&
+        !(inv.clientSourceId && deletedClients.has(inv.clientSourceId)) &&
+        ((normalizeReminders(inv.lateRemindersJson) ?? []).some((r) => r.enabled) ||
+          lateFeeOn(normalizeLateFee(inv.lateFeeJson))),
+    )
+    .map((inv) => inv.sourceId);
+  const out: InvoiceRow[] = [];
+  for (let i = 0; i < ids.length; i += OPEN_INVOICE_BATCH)
+    out.push(
+      ...db
+        .select()
+        .from(invoices)
+        .where(inJsonArray(invoices.sourceId, ids.slice(i, i + OPEN_INVOICE_BATCH)))
+        .orderBy(invoices.id)
+        .all(),
+    );
+  return out;
 }
+
+/** Whole invoice rows read per statement in openInvoices. */
+const OPEN_INVOICE_BATCH = 500;
 
 type Planned = {
   kind: StepKind;
@@ -200,10 +296,19 @@ function stepsFor(db: DatabaseClient, inv: InvoiceRow, today?: string): Planned[
   );
 }
 
-function claimedKeys(sqlite: SqliteDatabase): Set<string> {
-  const rows = sqlite
-    .prepare("SELECT invoice_source_id, kind, step, due_date FROM invoice_automation_runs")
-    .all() as Array<{ invoice_source_id: string; kind: string; step: number; due_date: string }>;
+/** The steps already claimed: every invoice's, or one invoice's (through the table's unique index). */
+function claimedKeys(sqlite: SqliteDatabase, invoiceSourceId?: string): Set<string> {
+  const rows = (
+    invoiceSourceId
+      ? sqlite
+          .prepare(
+            "SELECT invoice_source_id, kind, step, due_date FROM invoice_automation_runs WHERE invoice_source_id = ?",
+          )
+          .all(invoiceSourceId)
+      : sqlite
+          .prepare("SELECT invoice_source_id, kind, step, due_date FROM invoice_automation_runs")
+          .all()
+  ) as Array<{ invoice_source_id: string; kind: string; step: number; due_date: string }>;
   return new Set(rows.map((r) => key(r.invoice_source_id, r.kind, r.step, r.due_date)));
 }
 
@@ -307,8 +412,8 @@ export async function runInvoiceSteps(
     deps.db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
 
   let inv = load();
-  if (!inv || !isOpen(inv)) return results;
-  const claimed = claimedKeys(deps.sqlite);
+  if (!inv || !isOpen(inv) || clientDeleted(deps.db, inv.clientSourceId)) return results;
+  const claimed = claimedKeys(deps.sqlite, invoiceSourceId);
   const isClaimed = (p: Planned) => claimed.has(key(inv!.sourceId, p.kind, p.step, p.claimDate));
   const record = (p: Planned, status: StepStatus, detail?: string) =>
     results.push({
@@ -367,7 +472,7 @@ export async function runInvoiceSteps(
   // payment schedule that's per installment, so each installment still owed gets its own reminder even
   // when another's falls on the same day (FreshBooks sends each reminder for each scheduled payment).
   inv = load();
-  if (!inv || !isOpen(inv)) return results;
+  if (!inv || !isOpen(inv) || clientDeleted(deps.db, inv.clientSourceId)) return results;
   const reminders = due
     .filter((s) => s.kind === "reminder")
     .sort(
@@ -417,7 +522,17 @@ export async function runInvoiceSteps(
 export async function runRemindersStep(
   deps: ReminderDeps & { recordEvent: RecordEvent; today?: string },
 ): Promise<number | null> {
-  for (const inv of openInvoices(deps.db)) {
+  // Only invoices with a step due and not yet claimed (runInvoiceSteps does nothing for the others),
+  // a batch per alarm so a big import of overdue invoices, or many reminders due on one day, never
+  // runs past the Durable Object's CPU limit: the rest go in the next alarm, a second later.
+  const today = deps.today ?? businessToday(loadReportBusinessInfo(deps.db));
+  const claimed = claimedKeys(deps.sqlite);
+  const due = openInvoices(deps.db).filter((inv) =>
+    stepsFor(deps.db, inv, today).some(
+      (p) => p.date <= today && !claimed.has(key(inv.sourceId, p.kind, p.step, p.claimDate)),
+    ),
+  );
+  for (const inv of due.slice(0, REMINDER_INVOICES_PER_RUN)) {
     try {
       await runInvoiceSteps(deps, inv.sourceId, {
         today: deps.today,
@@ -430,8 +545,12 @@ export async function runRemindersStep(
       });
     }
   }
+  if (due.length > REMINDER_INVOICES_PER_RUN) return Date.now() + 1_000;
   return remindersPendingAt(deps.db, deps.sqlite);
 }
+
+/** Invoices whose reminders or late fees one alarm handles (each may send an email). */
+export const REMINDER_INVOICES_PER_RUN = 50;
 
 function errorText(err: unknown): string {
   return (err instanceof Error ? err.message : String(err)).slice(0, 300);
@@ -469,37 +588,40 @@ function applyLateFee(
     ? (current.lines as Array<Record<string, unknown>>)
     : [];
   const amounts = {
-    totalMinor: parseMinor(inv.amount),
-    outstandingMinor: parseMinor(inv.outstanding ?? inv.amount),
+    totalMinor: currencyMinor(inv.amount, inv.currencyCode),
+    outstandingMinor: currencyMinor(inv.outstanding ?? inv.amount, inv.currencyCode),
   };
-  const minor = lateFeeMinor(fee, amounts);
-  if (minor <= 0) throw new Error("The late fee works out to nothing");
-  const amount = formatMinor(minor);
   const currency = inv.currencyCode || loadReportBusinessInfo(db).baseCurrency;
+  // Whole units in JPY or UGX, fils in KWD, like the rest of the invoice (src/shared/money.ts moneyDecimals).
+  const minor = roundMinorToCurrency(lateFeeMinor(fee, amounts, currency), currency);
+  if (minor <= 0) throw new Error("The late fee works out to nothing");
+  const amount = formatCurrencyMinor(minor, currency);
   const tax1 = Number(fee.first_tax_percent) > 0;
   const tax2 = Number(fee.second_tax_percent) > 0;
   const raw = (inv.rawJson ?? {}) as Record<string, unknown>;
   // In the client's language, with amounts in their formatting, like the rest of the invoice.
   const { language, locale } = clientDocumentLocale(db, inv.clientSourceId);
   const t = documentTranslator(language);
-  updateTypedResource(db, "invoices", inv.sourceId, {
-    lines: [
-      ...lines,
-      {
-        name: t("lateFeeName"),
-        description: lateFeeDescription(fee, amounts, currency, language, locale),
-        qty: 1,
-        unitCost: amount,
-        taxName1: tax1 ? (fee.first_tax_name ?? "Tax") : null,
-        taxPercent1: tax1 ? fee.first_tax_percent : 0,
-        taxName2: tax2 ? (fee.second_tax_name ?? "Tax") : null,
-        taxPercent2: tax2 ? fee.second_tax_percent : 0,
-        compoundedTax: tax2 && fee.compounded_taxes,
-        // Known as the late fee by this mark, not by its (translated) name.
-        lateFee: true,
-      },
-    ],
-  });
+  withStoredAmounts(() =>
+    updateTypedResource(db, "invoices", inv.sourceId, {
+      lines: [
+        ...lines,
+        {
+          name: t("lateFeeName"),
+          description: lateFeeDescription(fee, amounts, currency, language, locale),
+          qty: 1,
+          unitCost: amount,
+          taxName1: tax1 ? (fee.first_tax_name ?? "Tax") : null,
+          taxPercent1: tax1 ? fee.first_tax_percent : 0,
+          taxName2: tax2 ? (fee.second_tax_name ?? "Tax") : null,
+          taxPercent2: tax2 ? fee.second_tax_percent : 0,
+          compoundedTax: tax2 && fee.compounded_taxes,
+          // Known as the late fee by this mark, not by its (translated) name.
+          lateFee: true,
+        },
+      ],
+    }),
+  );
   // For the invoice history.
   const after = db.select().from(invoices).where(eq(invoices.sourceId, inv.sourceId)).get();
   const afterRaw = (after?.rawJson ?? raw) as Record<string, unknown>;
@@ -541,7 +663,7 @@ export function lateFeeDescription(
   }
   return t(
     fee.calculation_type === "total" ? "lateFeePercentOfTotal" : "lateFeePercentOfOutstanding",
-    { percent, amount: formatMoney(formatMinor(base), currency, locale) },
+    { percent, amount: formatMoney(formatCurrencyMinor(base, currency), currency, locale) },
   );
 }
 
@@ -551,20 +673,19 @@ export function lateFeeDescription(
 
 function formatMoney(amount: string, currency: string, locale: string): string {
   try {
-    return new Intl.NumberFormat(locale, { style: "currency", currency }).format(Number(amount));
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency,
+      ...moneyFractionDigits(currency),
+    }).format(Number(amount));
   } catch {
     return `${currency} ${amount}`;
   }
 }
 
-function formatDate(date: string, locale: string): string {
-  try {
-    return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(
-      new Date(`${date}T00:00:00Z`),
-    );
-  } catch {
-    return date;
-  }
+/** A due date in the business's date format (Settings → Business → Date Format, #586). */
+function formatDate(date: string, locale: string, dateFormat: string): string {
+  return formatBusinessDate(date, locale, dateFormat);
 }
 
 /** "is due in 3 days", "is due today", "is 5 days overdue" (FreshBooks' reminder wording). */
@@ -647,6 +768,7 @@ export function composeReminder(
     "";
   // The client's language and formatting (FreshBooks parity), as for the invoice email.
   const { language, locale } = clientDocumentLocale(deps.db, inv.clientSourceId);
+  const { dateFormat } = getBusinessProfile(deps.db);
   const currency = inv.currencyCode || loadReportBusinessInfo(deps.db).baseCurrency;
   const link = deps.appUrl
     ? `${deps.appUrl.replace(/\/$/, "")}/view/invoice/${getOrCreatePublicToken(deps.sqlite, "invoice", inv.sourceId)}`
@@ -660,7 +782,7 @@ export function composeReminder(
     : null;
   const dueDate = inst?.dueDate ?? inv.dueDate!;
   const amountDue = inst
-    ? formatMinor(inst.dueMinor)
+    ? formatCurrencyMinor(inst.dueMinor, currency)
     : normalizeAmount(inv.outstanding ?? inv.amount);
   const overdue = dueDate < opts.today;
   const days = daysBetween(opts.today, dueDate);
@@ -672,7 +794,7 @@ export function composeReminder(
     business_name: company,
     amount_due: formatMoney(amountDue, currency, locale),
     invoice_total: formatMoney(normalizeAmount(inv.amount), currency, locale),
-    due_date: formatDate(dueDate, locale),
+    due_date: formatDate(dueDate, locale, dateFormat),
     due_status: dueStatus(dueDate, opts.today),
     invoice_state: overdue ? "overdue" : "unpaid",
     days_overdue: String(Math.max(0, daysBetween(dueDate, opts.today))),
@@ -683,7 +805,7 @@ export function composeReminder(
         ? documentTranslator("en")("reminderInstallmentLine", {
             n: inst.position,
             count: schedule.installments.length,
-            date: formatDate(dueDate, locale),
+            date: formatDate(dueDate, locale, dateFormat),
           })
         : "",
   };
@@ -699,7 +821,7 @@ export function composeReminder(
         ? t("reminderInstallmentLine", {
             n: inst.position,
             count: schedule.installments.length,
-            date: formatDate(dueDate, locale),
+            date: formatDate(dueDate, locale, dateFormat),
           })
         : "",
   };
@@ -729,7 +851,7 @@ export function composeReminder(
 }
 
 function normalizeAmount(v: string | null): string {
-  return formatMinor(parseMinor(v));
+  return fromThousandths(toThousandths(v));
 }
 
 /**
@@ -799,14 +921,13 @@ export async function sendReminderNow(
   const inv = deps.db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
   if (!inv) throw Object.assign(new Error("Invoice not found"), { status: 404 });
   if (!isOpen(inv)) {
-    const why =
-      inv.displayStatus === "draft" || inv.v3Status === "draft"
-        ? "it's a draft: send it first"
-        : (inv.visibilityState ?? 0) !== 0
-          ? "it's archived or deleted"
-          : !isIsoDate(inv.dueDate)
-            ? "it has no due date"
-            : "nothing is owing on it";
+    const why = isDraft(inv)
+      ? "it's a draft: send it first"
+      : (inv.visibilityState ?? 0) !== 0
+        ? "it's archived or deleted"
+        : !isIsoDate(inv.dueDate)
+          ? "it has no due date"
+          : "nothing is owing on it";
     throw Object.assign(new Error(`No reminder sent for this invoice: ${why}`), { status: 400 });
   }
   const today = businessToday(loadReportBusinessInfo(deps.db));

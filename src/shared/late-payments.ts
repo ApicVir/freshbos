@@ -14,7 +14,7 @@
  */
 import { computeDocumentMath } from "./document-math";
 import type { DocumentMathLine } from "./document-math";
-import { parseMinor, percentOfMinor } from "./money";
+import { moneyAmountProblem, moneyScale, parseMinor, percentOfMinor } from "./money";
 
 export const MAX_REMINDERS = 3;
 export const MAX_REMINDER_DAYS = 365;
@@ -65,12 +65,13 @@ function isLateFeeName(name: unknown): boolean {
  */
 export function lateFeeLinesMinor(
   lines: ReadonlyArray<DocumentMathLine & { lateFee?: boolean }>,
+  currency?: string | null,
 ): number {
   const fees = lines.filter((l) => l.lateFee);
   if (!fees.length) return 0;
   return computeDocumentMath(
     fees.map((l) => ({ ...l, discountable: false })),
-    {},
+    { currency },
   ).totalMinor;
 }
 
@@ -265,6 +266,21 @@ export function normalizeLateFee(input: unknown): LateFee | null {
   };
 }
 
+/**
+ * Why a flat late fee can't be saved in `currency` (#804): more decimals than the currency keeps
+ * ("10.005" USD, "1.5" JPY), so it's refused rather than rounded when it's added to an invoice.
+ * Null for a percent fee, no fee, or a fee that fits.
+ */
+export function lateFeeProblem(input: unknown, currency?: string | null): string | null {
+  const fee = parseJson(input);
+  if (!isRecord(fee) || String(fee.type ?? "").toLowerCase() !== "flat") return null;
+  const value = fee.value;
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  if (value === "" || !(Number(value) > 0)) return null;
+  const problem = moneyAmountProblem(value, currency);
+  return problem ? `Late fee: ${problem}` : null;
+}
+
 /** Settings → Reminders, filled in with defaults and validated. */
 export function normalizeRemindersSettings(input: unknown): RemindersSettings {
   const s = isRecord(input) ? input : {};
@@ -345,8 +361,10 @@ export function describeReminder(r: Pick<LateReminder, "delay" | "when">): strin
 export function lateFeeMinor(
   fee: Pick<LateFee, "type" | "calculation_type" | "value">,
   amounts: { totalMinor: number; outstandingMinor: number },
+  /** The invoice's currency: amounts are at its scale (thousandths for KWD, moneyScale). */
+  currency?: string | null,
 ): number {
-  if (fee.type === "flat") return Math.max(0, parseMinor(fee.value));
+  if (fee.type === "flat") return Math.max(0, parseMinor(fee.value, moneyScale(currency)));
   const base = fee.calculation_type === "total" ? amounts.totalMinor : amounts.outstandingMinor;
   return Math.max(0, percentOfMinor(Math.max(0, base), fee.value));
 }

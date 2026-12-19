@@ -8,13 +8,16 @@
  * Sales Taxes, and the total to Accounts Payable. Which taxes are recoverable, and the tax lines
  * the ledger and the Sales Tax Summary share, come from src/server/repositories/tax-lines.ts.
  */
+import { billLineCategory } from "../../shared/bill-category";
+import type { BillLineCategory } from "../../shared/bill-category";
 import type { DatabaseClient } from "../../db/client";
 import { billPayments, bills } from "../../db/schema";
-import { parseMinor, percentOfMinor } from "../../shared/money";
+import { moneyScale, parseMinor, percentOfMinor } from "../../shared/money";
 import type { TaxRules } from "./account-mapping";
 import { allocateCash } from "./cash-allocation";
 import type { CashDocument, CashEntry, CashStep } from "./cash-allocation";
 
+export type { BillLineCategory };
 export type BillTax = { name: string; percent: string | null; amountMinor: number };
 
 type JsonRecord = Record<string, unknown>;
@@ -22,12 +25,25 @@ type JsonRecord = Record<string, unknown>;
 const isRecord = (v: unknown): v is JsonRecord =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** A FreshBooks money value (`{ amount, code }`), a decimal string or a number, in minor units. */
-function moneyMinor(value: unknown): number {
+/**
+ * A FreshBooks money value (`{ amount, code }`), a decimal string or a number, in minor units of
+ * its currency (moneyScale: cents, or fils for KWD and the other three-decimal currencies, #481).
+ */
+function moneyMinor(value: unknown, currency?: string | null): number {
   const v = isRecord(value) ? value.amount : value;
   if (v === undefined || v === null || v === "") return 0;
-  const minor = parseMinor(typeof v === "number" ? String(v) : (v as string));
+  const minor = parseMinor(typeof v === "number" ? String(v) : (v as string), moneyScale(currency));
   return Number.isFinite(minor) ? minor : 0;
+}
+
+/** A bill's currency from its stored raw JSON (`currency_code`, else its amount's `code`). */
+function rawCurrency(raw: JsonRecord): string | null {
+  const code =
+    raw.currency_code ??
+    raw.currencyCode ??
+    (isRecord(raw.amount) ? raw.amount.code : null) ??
+    (isRecord(raw.total_amount) ? raw.total_amount.code : null);
+  return typeof code === "string" && code ? code : null;
 }
 
 function text(value: unknown): string | null {
@@ -53,11 +69,12 @@ function asRecord(raw: unknown): JsonRecord {
  * The taxes on a bill, by tax name, from its lines (FreshBooks' shape). A bill with a tax total
  * but no named line taxes keeps that total as one unnamed "Tax".
  */
-export function billTaxes(rawJson: unknown): BillTax[] {
+export function billTaxes(rawJson: unknown, currency?: string | null): BillTax[] {
   const raw = asRecord(rawJson);
+  const cur = currency ?? rawCurrency(raw);
   const byName = new Map<string, BillTax>();
   const add = (name: unknown, percent: unknown, amount: unknown) => {
-    const minor = moneyMinor(amount);
+    const minor = moneyMinor(amount, cur);
     if (minor === 0) return;
     const key = text(name) ?? "Tax";
     const prev = byName.get(key);
@@ -78,8 +95,50 @@ export function billTaxes(rawJson: unknown): BillTax[] {
   return [...byName.values()];
 }
 
-/** The category a bill line names: FreshBooks' `categoryid` and/or `category` (a name or an object). */
-export type BillLineCategory = { sourceId: string | null; name: string | null };
+/**
+ * Per-tax bases from the same slots as billTaxes. Keep ambiguous or incomplete splits unknown.
+ * A compound second tax (`compounded_tax`, lineCompounding in src/shared/document-math.ts) is
+ * charged on the line plus the first tax, so that is its base.
+ */
+export function billTaxBases(
+  rawJson: unknown,
+  currency?: string | null,
+): Map<string, number | null> {
+  const bases = new Map<string, number | null>();
+  const raw = asRecord(rawJson);
+  const { lines } = raw;
+  if (!Array.isArray(lines)) return bases;
+  const cur = currency ?? rawCurrency(raw);
+  const moneyMinorIn = (v: unknown) => moneyMinor(v, cur);
+  for (const l of lines.filter(isRecord)) {
+    const net = moneyMinorIn(l.amount ?? l.subtotal);
+    const seen = new Set<string>();
+    const compounded = Boolean(l.compounded_tax ?? l.compoundedTax);
+    for (const i of [1, 2]) {
+      const name = text(l[`tax_name${i}`] ?? l[`taxName${i}`]);
+      if (!name) continue;
+      const rate = text(l[`tax_percent${i}`] ?? l[`taxPercent${i}`]);
+      const amount = l[`tax_amount${i}`] ?? l[`taxAmount${i}`];
+      const base = i === 2 && compounded ? net + moneyMinorIn(l.tax_amount1 ?? l.taxAmount1) : net;
+      const prior = bases.get(name);
+      if (
+        prior === null ||
+        seen.has(name) ||
+        !net ||
+        !rate ||
+        !(Number(rate) > 0) ||
+        amount == null ||
+        percentOfMinor(base, rate) !== moneyMinorIn(amount)
+      ) {
+        bases.set(name, null);
+      } else {
+        bases.set(name, (prior ?? 0) + base);
+      }
+      seen.add(name);
+    }
+  }
+  return bases;
+}
 
 export type BillCostLine = {
   category: BillLineCategory;
@@ -87,15 +146,6 @@ export type BillCostLine = {
   /** The line's share of the bill's cost (its amount plus the tax that isn't recoverable). */
   costMinor: number;
 };
-
-function billLineCategory(l: JsonRecord): BillLineCategory {
-  const cat = l.category;
-  const obj = isRecord(cat) ? cat : {};
-  return {
-    sourceId: text(l.categoryid ?? l.category_id ?? l.categorySourceId ?? obj.categoryid ?? obj.id),
-    name: isRecord(cat) ? text(obj.category ?? obj.name) : text(cat),
-  };
-}
 
 /**
  * A bill's cost split over its lines (#204): each line's amount plus its taxes that aren't
@@ -107,13 +157,15 @@ export function billCostLines(
   rawJson: unknown,
   costMinor: number,
   recoverable: (taxName: string) => boolean,
+  currency?: string | null,
 ): BillCostLine[] {
   const raw = asRecord(rawJson);
+  const cur = currency ?? rawCurrency(raw);
   const lines = Array.isArray(raw.lines) ? raw.lines.filter(isRecord) : [];
   const out: BillCostLine[] = lines.map((l) => {
-    let minor = moneyMinor(l.amount ?? l.subtotal);
+    let minor = moneyMinor(l.amount ?? l.subtotal, cur);
     for (const i of [1, 2]) {
-      const tax = moneyMinor(l[`tax_amount${i}`] ?? l[`taxAmount${i}`]);
+      const tax = moneyMinor(l[`tax_amount${i}`] ?? l[`taxAmount${i}`], cur);
       if (tax !== 0 && !recoverable(text(l[`tax_name${i}`] ?? l[`taxName${i}`]) ?? "Tax"))
         minor += tax;
     }
@@ -143,6 +195,8 @@ export function billAuditLines(rawJson: unknown): JsonRecord[] {
     const category = billLineCategory(l);
     return {
       category: category.name ?? category.sourceId,
+      // The ledger resolves the ID first. A name can stay the same when the ID changes.
+      categorySourceId: category.sourceId,
       description: text(l.description),
       quantity: text(l.quantity ?? l.qty),
       unitCostAmount: money(l.unit_cost ?? l.unitCost),
@@ -157,9 +211,9 @@ export function billAuditLines(rawJson: unknown): JsonRecord[] {
   });
 }
 
-/** The bill's total tax, in minor units. */
-export function billTaxMinor(rawJson: unknown): number {
-  return billTaxes(rawJson).reduce((s, t) => s + t.amountMinor, 0);
+/** The bill's total tax, in minor units of its currency. */
+export function billTaxMinor(rawJson: unknown, currency?: string | null): number {
+  return billTaxes(rawJson, currency).reduce((s, t) => s + t.amountMinor, 0);
 }
 
 export type ConfiguredTax = { name: string | null; amount: string | null };
@@ -294,7 +348,8 @@ function billsById(db: DatabaseClient): Map<string, BillRow> {
 
 /**
  * Cash-basis allocation of bill payments (#160, #172, #233). Each bill's payments, in date order,
- * share out its cost (total less recoverable tax) and its recoverable tax in whole cents
+ * share out its cost (total less recoverable tax) and its recoverable tax in whole minor units of
+ * the bill's currency (cents, or fils for KWD, #481)
  * (src/server/repositories/cash-allocation.ts), so a payment counts only its cost as an expense
  * and a fully paid bill carries exactly its cost and tax. Tax that isn't recoverable (the tax's
  * own Recoverable setting, else the business-wide one) is part of the cost.
@@ -315,8 +370,10 @@ export function allocateBillCash(
   const totals = new Map<string, { grossMinor: number; netMinor: number }>();
   for (const b of db.select().from(bills).all()) {
     billRows.set(b.sourceId, b);
-    const grossMinor = parseMinor(b.amount);
-    const recoverableMinor = billTaxes(b.rawJson)
+    // In the bill's currency's minor units (#481); its payments are in the same currency.
+    const currency = b.currencyCode || baseCurrency;
+    const grossMinor = parseMinor(b.amount, moneyScale(currency));
+    const recoverableMinor = billTaxes(b.rawJson, currency)
       .filter((t) => rules.recoverable(t.name, b.issueDate))
       .reduce((s, t) => s + t.amountMinor, 0);
     totals.set(b.sourceId, { grossMinor, netMinor: grossMinor - recoverableMinor });
@@ -325,7 +382,11 @@ export function allocateBillCash(
   const byPayment = new Map<string, CashStep>();
   for (const p of db.select().from(billPayments).all()) {
     if (p.visibilityState === 1) continue;
-    const entry = { id: p.sourceId, date: day(p.date), amountMinor: parseMinor(p.amount) };
+    const entry = {
+      id: p.sourceId,
+      date: day(p.date),
+      amountMinor: parseMinor(p.amount, moneyScale(p.currencyCode || baseCurrency)),
+    };
     if (!Number.isFinite(entry.amountMinor)) entry.amountMinor = 0;
     const bill = p.billSourceId ? billRows.get(p.billSourceId) : undefined;
     if (!bill || billPaymentProblem(p, bill, baseCurrency) !== null) {
@@ -465,7 +526,10 @@ function paidMinorByBill(
     if (billPaymentProblem(p, rows.get(p.billSourceId), baseCurrency) !== null) continue;
     const d = day(p.date);
     if (d > end) continue;
-    paid.set(p.billSourceId, (paid.get(p.billSourceId) ?? 0) + parseMinor(p.amount));
+    paid.set(
+      p.billSourceId,
+      (paid.get(p.billSourceId) ?? 0) + parseMinor(p.amount, moneyScale(currency)),
+    );
   }
   return paid;
 }
@@ -485,7 +549,8 @@ export function billsOutstandingAsOf(
   const out: Array<{ bill: typeof bills.$inferSelect; outstandingMinor: number }> = [];
   for (const b of postedBills(db, currency, baseCurrency)) {
     if (day(b.issueDate) > asOf) continue;
-    const outstandingMinor = parseMinor(b.amount) - (paid.get(b.sourceId) ?? 0);
+    const outstandingMinor =
+      parseMinor(b.amount, moneyScale(currency)) - (paid.get(b.sourceId) ?? 0);
     if (outstandingMinor > 0) out.push({ bill: b, outstandingMinor });
   }
   return out;

@@ -9,6 +9,8 @@ export { OnboardingIllustration as OnboardingCardIllustration } from "./Onboardi
 
 export * from "./RecentCards";
 export * from "./ListTable";
+export * from "./list-url-state";
 export * from "./PaperDocument";
 export * from "./SendEmailModal";
 export * from "./FloatingTimer";
+export * from "./NarrowRowSummary";

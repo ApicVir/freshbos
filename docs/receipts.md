@@ -10,7 +10,7 @@ Open **Expenses → Document inbox** (`/uploads`) to review uploaded files, phot
 - **Unpaid bill** creates a supplier bill with the original attached.
 - **Bill payment** records money already paid toward an existing bill. Choose the bill, amount, date and method. A partial payment reduces the balance. Both the original bill and proof of payment stay on that bill.
 
-The last two actions require access to Bills. Saving removes the document from **To review**. **All files** includes filed documents and imports. If a save fails, the document stays available for review.
+The last two actions require access to Bills. Saving removes the document from **To review**. **All files** includes filed documents and imports. If a save fails, the document stays available for review. With [more than one business](multiple-businesses.md), each business has its own inbox: a receipt emailed to `receipts+<business id>@` lands in that business's.
 
 ## Receipt scanning
 
@@ -68,6 +68,8 @@ Nothing needs adding to `cloudflare.config.ts` for the Worker to receive mail: t
 
 To check it, send a receipt from your own sign-in address. A rejected message bounces with the reason; accepted ones show up in the **Document inbox** within a few seconds. **Email → Email Routing → Activity log** in the dashboard shows each message and whether the Worker handled or rejected it.
 
+With more than one business on the install, `receipts+<business id>@books.example.com` sends receipts to that business. The plain address goes to the first business. This needs [subaddressing](https://developers.cloudflare.com/email-routing/setup/email-routing-addresses/#subaddressing) turned on in Email Routing. Mail to `receipts+` anything that isn't a business id is refused.
+
 ### Local development
 
 `pnpm run dev` can simulate incoming mail: open [Local Explorer](https://developers.cloudflare.com/workers/local-development/local-explorer/) at `/cdn-cgi/local/explorer` and send a test email under **Email Routing**, or post a raw message (an `.eml` file with an attachment) to the local email endpoint. DMARC isn't checked in development, because the simulated message has no `Authentication-Results` header.
@@ -87,6 +89,7 @@ The `From:` header of the message must be a team member of your local install. W
 - `POST /api/expenses/scan-receipt` `{ fileSourceId }`: reads an uploaded file (from `POST /api/files/upload`) and returns `{ scanned: true, fields: { vendor, date, total, tax, taxName, currency }, category }`, or `{ scanned: false, reason }`. Nothing is saved.
 - `POST /api/bills/uploads` (multipart `file`): stores a vendor's bill to scan, not yet attached to a bill. Returns `{ data: { sourceId } }`.
 - `POST /api/bills/scan` `{ fileSourceId }`: reads a bill uploaded with `POST /api/bills/uploads` and returns `{ scanned: true, fields: { vendor, billNumber, date, dueDate, total, tax, taxName, currency } }`, or `{ scanned: false, reason }`. Nothing is saved. Users with both Expenses and Bills can also scan an unfiled document in their inbox. Unrelated attachments still return 404.
+- `GET /api/bills/vendors?open=1&currency=CAD`: every vendor's open bills in that currency, for paying one from the inbox (`?vendorName=` narrows it to one vendor).
 - `POST /api/bills/:id/files/:fileSourceId` attaches that upload to the saved bill. `GET /api/bills/:id/files` lists a bill's documents, `GET` and `DELETE /api/bills/:id/files/:fileSourceId` open and remove one, and `POST /api/bills/:id/files` uploads one straight to the bill.
 
 Bill documents follow the Bills permission: a role with Bills but not Expenses can upload, scan, view and remove them, and a role without Bills can't open them, even through `/api/files`.

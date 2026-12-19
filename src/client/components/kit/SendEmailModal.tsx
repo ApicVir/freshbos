@@ -1,16 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, Mail, Paperclip, Send, X } from "lucide-react";
 import { useToast } from "../toast";
 import { useBusinessProfile } from "../../lib/business";
 import { apiGet } from "../../lib/api";
+import { money, moneyWithCode } from "../../lib/format";
 import { useSession } from "../../lib/session";
 import {
   defaultDocumentEmail,
   documentEmailAmount,
+  quoteWording,
   resolveDocumentLocale,
+  usesQuotes,
 } from "../../../shared/document-i18n";
 import type { DocumentEmailKind } from "../../../shared/document-i18n";
+import { DialogBox, ModalBackdrop } from "../form-bits";
 
 /** Email defaults from Settings → Email (GET /api/emails/templates). */
 type EmailTemplates = {
@@ -49,6 +53,8 @@ export interface SendEmailModalProps {
   /** The amount and currency behind `amountFormatted`: the built-in message formats them the way the client reads numbers. */
   amount?: number | string | null;
   currencyCode?: string | null;
+  /** An invoice's deposit still to pay: the built-in message says it under the amount due. */
+  depositDue?: number | null;
   /** The client's language: the built-in subject and message are written in it (FreshBooks parity). */
   language?: string | null;
   defaultSubject?: string;
@@ -141,6 +147,32 @@ export function clientEmailContacts(
   return out;
 }
 
+/** The kinds of sent email that delivered a document (an invoice, estimate or proposal). */
+const DOCUMENT_EMAIL_TYPES = new Set(["invoice", "estimate", "proposal"]);
+
+/**
+ * The client's secondary contacts that got the last invoice, estimate or proposal sent to them, as
+ * they got it (To or Cc). FreshBooks pre-checks the primary contact "along with any secondary contacts
+ * you've sent to on a recent invoice, estimate or proposal" (#520). `contacts` is from
+ * clientEmailContacts (the primary first); `emails` are the client's sent emails, newest first.
+ */
+export function recentContactRecipients(
+  contacts: Array<{ email: string }>,
+  emails: Array<Record<string, unknown>>,
+): { to: string[]; cc: string[] } {
+  const last = emails.find((e) =>
+    DOCUMENT_EMAIL_TYPES.has(String(e.entityType ?? e.entity_type ?? "").toLowerCase()),
+  );
+  if (!last) return { to: [], cc: [] };
+  const sentTo = String(last.toEmail ?? last.to_email ?? "");
+  const sentCc = String(last.ccEmail ?? last.cc_email ?? "");
+  const secondary = contacts.slice(1).map((c) => c.email);
+  return {
+    to: secondary.filter((e) => hasAddress(sentTo, e)),
+    cc: secondary.filter((e) => !hasAddress(sentTo, e) && hasAddress(sentCc, e)),
+  };
+}
+
 function addressList(value: string): string[] {
   return value
     .split(/[,;]/)
@@ -181,6 +213,7 @@ export function SendEmailModal({
   amountFormatted = "",
   amount,
   currencyCode,
+  depositDue,
   language,
   defaultSubject,
   defaultMessage,
@@ -227,10 +260,31 @@ export function SendEmailModal({
     meta: { silentError: true },
   });
   const contacts = contactsQuery.data ?? [];
+  // The client's latest sent emails: the secondary contacts that got the last document start ticked.
+  const recentEmailsQuery = useQuery({
+    queryKey: ["resources", "sentEmails", "recent-recipients", clientSourceId],
+    queryFn: async () =>
+      (
+        await apiGet<{ data?: Array<Record<string, unknown>> }>(
+          `/api/resources/sentEmails?clientSourceId=${encodeURIComponent(clientSourceId ?? "")}&limit=20`,
+        )
+      ).data ?? [],
+    enabled: open && Boolean(clientSourceId),
+    staleTime: 30_000,
+    meta: { silentError: true },
+  });
+  const recentRecipients = recentContactRecipients(contacts, recentEmailsQuery.data ?? []);
+  const recentKey = `${recentRecipients.to.join(",")}|${recentRecipients.cc.join(",")}`;
+  // The client's language, or the business's when the client has none.
+  const docLocale = resolveDocumentLocale({
+    clientLanguage: language,
+    businessLocale: business.locale,
+  });
+  // "Quote" for an estimate when the account language is English (UK) (#514).
+  const docName = usesQuotes(business.locale) ? quoteWording(documentType) : documentType;
   const builtIn = defaultDocumentEmail({
-    // The client's language, or the business's when the client has none.
-    language: resolveDocumentLocale({ clientLanguage: language, businessLocale: business.locale })
-      .language,
+    language: docLocale.language,
+    quotes: docLocale.quotes,
     kind: EMAIL_KINDS[documentType] ?? "invoice",
     number: documentNumber,
     amount:
@@ -243,6 +297,16 @@ export function SendEmailModal({
             fallback: amountFormatted,
           })
         : amountFormatted,
+    deposit:
+      depositDue && depositDue > 0 && currencyCode
+        ? documentEmailAmount({
+            amount: depositDue,
+            currencyCode,
+            clientLanguage: language,
+            businessLocale: business.locale,
+            fallback: moneyWithCode(depositDue, currencyCode),
+          })
+        : undefined,
     businessName,
     recipientName,
   });
@@ -273,11 +337,18 @@ export function SendEmailModal({
     )?.trim();
     return signature && !base.includes(signature) ? `${base}\n\n${signature}` : base;
   };
-  const initialCc = () => (templates?.ccSelf && selfEmail ? selfEmail : "");
+  const initialTo = () =>
+    recentRecipients.to.reduce((list, email) => toggleAddress(list, email, true), recipientEmail);
+  const initialCc = () =>
+    recentRecipients.cc.reduce(
+      (list, email) => toggleAddress(list, email, true),
+      templates?.ccSelf && selfEmail ? selfEmail : "",
+    );
   const initialAttachPdf = () => templates?.attachPdf ?? true;
 
-  const [to, setTo] = useState(recipientEmail);
+  const [to, setTo] = useState(initialTo);
   const [cc, setCc] = useState(initialCc);
+  const fieldId = useId();
   const [subject, setSubject] = useState(initialSubject);
   const [message, setMessage] = useState(initialMessage);
   const [attachPdf, setAttachPdf] = useState(initialAttachPdf);
@@ -290,7 +361,7 @@ export function SendEmailModal({
   // captured on first render (before the client or business profile loaded) never stick.
   useEffect(() => {
     if (!open) return;
-    setTo(recipientEmail);
+    setTo(initialTo());
     setCc(initialCc());
     setSubject(initialSubject());
     setMessage(initialMessage());
@@ -313,6 +384,7 @@ export function SendEmailModal({
     businessName,
     templates,
     selfEmail,
+    recentKey,
   ]);
 
   if (!open) return null;
@@ -374,7 +446,7 @@ export function SendEmailModal({
       await qc.invalidateQueries({ queryKey: ["emails"] });
 
       toast(
-        `${documentType}${documentNumber ? ` ${documentNumber}` : ""} sent to ${to.trim()}`,
+        `${docName}${documentNumber ? ` ${documentNumber}` : ""} sent to ${to.trim()}`,
         "success",
       );
 
@@ -395,19 +467,16 @@ export function SendEmailModal({
   };
 
   return (
-    <div
-      className="modal-overlay"
-      onMouseDown={(e) => e.target === e.currentTarget && handleClose()}
-    >
-      <div className="modal" style={{ width: 540 }}>
+    <ModalBackdrop className="modal-overlay" onClose={handleClose}>
+      <DialogBox onClose={handleClose} style={{ width: 540 }}>
         <div className="modal-head">
           <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
             <Mail size={18} style={{ color: "var(--accent)" }} />
             <h3>
-              Send {documentType} {documentNumber}
+              Send {docName} {documentNumber}
             </h3>
           </div>
-          <button type="button" className="icon-x" onClick={handleClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={handleClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -566,8 +635,11 @@ export function SendEmailModal({
               ) : null}
 
               <div className="field">
-                <label className="req">To</label>
+                <label htmlFor={`${fieldId}-to`} className="req">
+                  To
+                </label>
                 <input
+                  id={`${fieldId}-to`}
                   className="input"
                   type="text"
                   required
@@ -578,8 +650,9 @@ export function SendEmailModal({
               </div>
 
               <div className="field">
-                <label>Cc</label>
+                <label htmlFor={`${fieldId}-cc`}>Cc</label>
                 <input
+                  id={`${fieldId}-cc`}
                   className="input"
                   type="text"
                   placeholder="accounting@example.com"
@@ -589,8 +662,11 @@ export function SendEmailModal({
               </div>
 
               <div className="field">
-                <label className="req">Subject</label>
+                <label htmlFor={`${fieldId}-subject`} className="req">
+                  Subject
+                </label>
                 <input
+                  id={`${fieldId}-subject`}
                   className="input"
                   type="text"
                   required
@@ -600,8 +676,9 @@ export function SendEmailModal({
               </div>
 
               <div className="field">
-                <label>Personal Message</label>
+                <label htmlFor={`${fieldId}-message`}>Personal Message</label>
                 <textarea
+                  id={`${fieldId}-message`}
                   className="input"
                   style={{ minHeight: 120 }}
                   value={message}
@@ -635,7 +712,7 @@ export function SendEmailModal({
                   onChange={(e) => setAttachPdf(e.target.checked)}
                 />
                 <Paperclip size={15} style={{ color: "var(--text-muted)" }} />
-                <span>Attach {documentType} as a PDF</span>
+                <span>Attach {docName} as a PDF</span>
               </label>
               {attachmentCount ? (
                 <label
@@ -673,12 +750,12 @@ export function SendEmailModal({
               </button>
               <button type="submit" className="btn primary" disabled={sending}>
                 <Send size={15} />
-                {sending ? "Sending…" : `Send ${documentType}`}
+                {sending ? "Sending…" : `Send ${docName}`}
               </button>
             </div>
           </form>
         )}
-      </div>
-    </div>
+      </DialogBox>
+    </ModalBackdrop>
   );
 }

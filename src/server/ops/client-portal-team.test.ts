@@ -3,12 +3,14 @@
  * documents at once (client-portal-download.ts).
  */
 import { describe, expect, it } from "vite-plus/test";
+import * as schema from "../../db/schema";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { resolveMemberPermissions } from "../services/auth-service";
 import type { RoleName } from "../services/auth-service";
-import { resetRateLimit } from "../services/auth-store";
+import { resetDurableRateLimit } from "../services/auth-store";
 import { readStoredZip } from "../services/zip";
 import { setup } from "./client-portal-test-setup";
+import { cleanInviteMessage, MAX_INVITE_MESSAGE } from "./client-portal-team";
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
@@ -55,7 +57,7 @@ describe("client portal team", () => {
     expect(logged[0].body).not.toMatch(/#token=/);
 
     // They can ask for a new sign-in link later, like any client address.
-    resetRateLimit("portal-link-email:lee@acme.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:lee@acme.example.com");
     const again = await s.signIn("lee@acme.example.com");
     expect((await again.call("GET", "/api/portal/session")).json.client.email).toBe(
       "lee@acme.example.com",
@@ -150,6 +152,236 @@ describe("client portal team", () => {
     s.gate.hold = null;
     expect(res.status).toBe(502);
     expect((await holder.call("GET", "/api/portal/team")).json.data).toEqual([]);
+  });
+});
+
+/** The holder invites kim@acme with invoices-and-estimates-only access (#555); Kim signs in. */
+async function inviteLimited(s: Setup, message?: string) {
+  const holder = await s.signIn("ap@acme.example.com");
+  const res = await holder.call("POST", "/api/portal/team", {
+    email: "kim@acme.example.com",
+    name: "Kim",
+    access: "documents",
+    ...(message !== undefined ? { message } : {}),
+  });
+  expect(res.status, JSON.stringify(res.json)).toBe(200);
+  expect(res.json.data).toMatchObject({ email: "kim@acme.example.com", access: "documents" });
+  const mail = s.sent.at(-1)!;
+  const [token] = s.tokensIn(mail);
+  const kim = s.browser();
+  const verify = await kim.call("POST", "/api/portal/verify", { token });
+  expect(verify.status, JSON.stringify(verify.json)).toBe(200);
+  expect(verify.json).toMatchObject({ authenticated: true, access: "documents" });
+  return { holder, kim, mail, memberId: res.json.data.id as string };
+}
+
+/** A project shared with Acme, so the full-access answers below are real ones. */
+function shareProject(s: Setup) {
+  s.t.db
+    .insert(schema.projects)
+    .values({
+      sourceId: "proj-acme",
+      clientSourceId: "c-acme",
+      title: "Brand refresh",
+      clientAccess: true,
+      rawJson: {},
+    } as typeof schema.projects.$inferInsert)
+    .run();
+}
+
+async function uploadAs(s: Setup, cookie: string) {
+  const form = new FormData();
+  form.append("file", new File([new TextEncoder().encode("%PDF-1.4\n%%EOF\n")], "brief.pdf"));
+  const res = await s.t.app.request(
+    "https://books.example.com/api/portal/projects/proj-acme/files",
+    {
+      method: "POST",
+      headers: { Cookie: cookie, "CF-Connecting-IP": "10.7.0.1" },
+      body: form,
+    },
+  );
+  return { status: res.status, json: (await res.json().catch(() => ({}))) as any };
+}
+
+/** Every portal route outside invoices and estimates, with a body each accepts. */
+const FULL_ONLY: Array<[method: string, path: string, body?: unknown]> = [
+  ["GET", "/api/portal/team"],
+  ["POST", "/api/portal/team", { email: "pat@acme.example.com" }],
+  ["DELETE", "/api/portal/team/cpm-nope"],
+  ["GET", "/api/portal/saved-card"],
+  ["DELETE", "/api/portal/saved-card"],
+  ["GET", "/api/portal/card-setup"],
+  ["POST", "/api/portal/card-setup", {}],
+  ["POST", "/api/portal/checkout", { invoices: [{ token: "tok-nope" }] }],
+  ["GET", "/api/portal/agreements"],
+  ["GET", "/api/portal/agreements/agr-nope"],
+  ["GET", "/api/portal/agreements/agr-nope/pdf"],
+  ["GET", "/api/portal/agreements/agr-nope/images/file-nope"],
+  ["POST", "/api/portal/agreements/agr-nope/viewed"],
+  ["POST", "/api/portal/agreements/agr-nope/decline", {}],
+  ["GET", "/api/portal/projects/proj-acme/comments"],
+  ["POST", "/api/portal/projects/proj-acme/comments", { body: "Hello" }],
+  ["GET", "/api/portal/projects/proj-acme/files/file-nope"],
+  ["DELETE", "/api/portal/projects/proj-acme/files/file-nope"],
+];
+
+describe("client portal team: invoices and estimates only (#555)", () => {
+  it("a limited member sees invoices and estimates, without payments, credits, projects or paying", async () => {
+    const s = await setup();
+    shareProject(s);
+    const { kim } = await inviteLimited(s);
+    const docs = await kim.call("GET", "/api/portal/documents");
+    expect(docs.status).toBe(200);
+    const data = docs.json.data;
+    expect(data.invoices.map((i: any) => i.invoiceNumber).sort()).toEqual(["A-001", "A-002"]);
+    expect(data.estimates.length).toBeGreaterThan(0);
+    expect(data.payments).toEqual([]);
+    expect(data.credits).toEqual([]);
+    expect(data.totals.credit).toEqual([]);
+    expect(data.projects).toEqual([]);
+    expect(data.onlinePayment).toBe(false);
+    expect(data.invoices.every((i: any) => i.payable === false)).toBe(true);
+
+    // The full-access holder still sees everything.
+    const holder = await s.signIn("ap@acme.example.com");
+    const all = (await holder.call("GET", "/api/portal/documents")).json.data;
+    expect(all.payments.length).toBeGreaterThan(0);
+    expect(all.credits.length).toBeGreaterThan(0);
+    expect(all.projects.map((p: any) => p.id)).toEqual(["proj-acme"]);
+  });
+
+  it("refuses every other portal route to a limited member, and lets full access through", async () => {
+    const s = await setup();
+    shareProject(s);
+    const { kim } = await inviteLimited(s);
+    const { lee } = await inviteLee(s);
+    for (const [method, path, body] of FULL_ONLY) {
+      const res = await kim.call(method, path, body);
+      expect(res.status, `${method} ${path}`).toBe(403);
+      expect(res.json.code, `${method} ${path}`).toBe("limited_access");
+      // A full-access member is not refused for their access level (holder-only checks aside).
+      const full = await lee.call(method, path, body);
+      expect(full.json.code, `${method} ${path} (full)`).not.toBe("limited_access");
+    }
+    const upload = await uploadAs(s, kim.cookie);
+    expect(upload.status).toBe(403);
+    expect(upload.json.code).toBe("limited_access");
+    expect((await uploadAs(s, lee.cookie)).status).toBe(201);
+    // A big file streamed to R2 (#556): refused before anything is stored.
+    const puts: string[] = [];
+    s.t.backend.bindings = {
+      FILES: {
+        put: async (key: string) => void puts.push(key),
+        get: async () => null,
+        delete: async () => undefined,
+      },
+    };
+    const pdf = new TextEncoder().encode("%PDF-1.4\n%%EOF\n");
+    const raw = await s.t.app.request(
+      "https://books.example.com/api/portal/projects/proj-acme/files",
+      {
+        method: "POST",
+        headers: {
+          Cookie: kim.cookie,
+          "CF-Connecting-IP": "10.7.0.2",
+          "Content-Type": "application/octet-stream",
+          "Content-Length": String(pdf.byteLength),
+          "X-Filename": "brief.pdf",
+        },
+        body: pdf,
+      },
+    );
+    expect(raw.status).toBe(403);
+    expect(((await raw.json()) as any).code).toBe("limited_access");
+    expect(puts).toEqual([]);
+    s.t.backend.bindings = {};
+    // Nothing a limited member asked for was created.
+    expect(
+      s.t.sqlite
+        .prepare("SELECT count(*) AS n FROM client_portal_members WHERE email = ?")
+        .get("pat@acme.example.com"),
+    ).toMatchObject({ n: 0 });
+  });
+
+  it("still lets a limited member comment on and download their invoices and estimates", async () => {
+    const s = await setup();
+    const { kim } = await inviteLimited(s);
+    const docs = (await kim.call("GET", "/api/portal/documents")).json.data;
+    const token = docs.invoices[0].token;
+    const comment = await kim.call("POST", "/api/portal/comments", {
+      kind: "invoice",
+      token,
+      body: "Is this the final amount?",
+    });
+    expect(comment.status, JSON.stringify(comment.json)).toBe(200);
+    expect((await kim.call("GET", `/api/portal/comments?kind=invoice&token=${token}`)).status).toBe(
+      200,
+    );
+    const zip = await s.t.app.request("https://books.example.com/api/portal/download", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: kim.cookie,
+        "CF-Connecting-IP": "10.7.0.2",
+      },
+      body: JSON.stringify({ invoices: [token] }),
+    });
+    expect(zip.status).toBe(200);
+  });
+
+  it("the invite says what a limited member can see, carries the personal message, and staff see the level", async () => {
+    const s = await setup();
+    const { mail } = await inviteLimited(
+      s,
+      "Hi Kim,\n\n\n\nPlease check the March invoices.\u0007",
+    );
+    expect(mail.text).toContain("where you can see invoices and estimates.");
+    expect(mail.text).not.toContain("pay invoices online");
+    expect(mail.text).toContain(
+      "A message from ap@acme.example.com:\nHi Kim,\n\nPlease check the March invoices.\n",
+    );
+    // The email history keeps the message, never the link.
+    const logged = s.t.sqlite
+      .prepare("SELECT body FROM sent_emails WHERE entity_type = 'client_portal_team_invite'")
+      .get() as { body: string };
+    expect(logged.body).toContain("Please check the March invoices.");
+    expect(logged.body).not.toMatch(/#token=/);
+
+    s.t.setCookie(s.staffCookie);
+    const list = await s.t.request("GET", "/api/clients/c-acme/portal-team");
+    expect(list.json.data).toMatchObject([{ email: "kim@acme.example.com", access: "documents" }]);
+  });
+
+  it("defaults to full access, and refuses an unknown level or a long message", async () => {
+    const s = await setup();
+    const { holder, lee } = await inviteLee(s);
+    expect((await lee.call("GET", "/api/portal/session")).json.access).toBe("full");
+    expect((await holder.call("GET", "/api/portal/team")).json.data[0].access).toBe("full");
+    expect(
+      (
+        await holder.call("POST", "/api/portal/team", {
+          email: "x@acme.example.com",
+          access: "admin",
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await holder.call("POST", "/api/portal/team", {
+          email: "x@acme.example.com",
+          message: "a".repeat(MAX_INVITE_MESSAGE + 1),
+        })
+      ).status,
+    ).toBe(400);
+  });
+
+  it("cleans the personal message to short plain text", () => {
+    expect(cleanInviteMessage(null)).toBeNull();
+    expect(cleanInviteMessage("  \n \n")).toBeNull();
+    expect(cleanInviteMessage("Hi\r\nthere\u202E\u0000")).toBe("Hi\nthere");
+    expect(cleanInviteMessage(Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n"))).toBe(
+      Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n"),
+    );
   });
 });
 

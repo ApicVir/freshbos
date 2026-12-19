@@ -9,7 +9,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { eq } from "drizzle-orm";
 import { creditNotes, payments } from "../../db/schema";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_OWNER } from "../test-utils";
 import { allocateCash, cumulativeShareMinor, stepTaxPartsMinor } from "./cash-allocation";
 import type { CashEntry } from "./cash-allocation";
@@ -180,7 +179,6 @@ const create = (what: string, body: unknown) => api("POST", "resources/" + what,
 let client: string;
 let vendor: string;
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: {

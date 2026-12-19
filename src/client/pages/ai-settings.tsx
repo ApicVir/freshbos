@@ -522,7 +522,9 @@ export function AiSettingsPage() {
                 <table className="tbl" style={{ fontSize: 13, textAlign: "left" }}>
                   <thead>
                     <tr>
-                      <th />
+                      <th>
+                        <span className="sr-only">Correct</span>
+                      </th>
                       <th>Merchant</th>
                       <th>Your category</th>
                       <th>Model</th>
@@ -534,9 +536,9 @@ export function AiSettingsPage() {
                       <tr key={idx}>
                         <td>
                           {i.correct ? (
-                            <Check size={14} color="#36a902" />
+                            <Check size={14} color="#2b8400" aria-label="Correct" />
                           ) : (
-                            <X size={14} color="#c0392b" />
+                            <X size={14} color="#c0392b" aria-label="Wrong" />
                           )}
                         </td>
                         <td>{i.vendor}</td>
@@ -824,7 +826,9 @@ export function AiSettingsPage() {
                     <th style={{ textAlign: "right" }}>Amount</th>
                     <th>Category</th>
                     <th style={{ textAlign: "right" }}>Sure</th>
-                    <th />
+                    <th>
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>

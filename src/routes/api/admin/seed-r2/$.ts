@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { requestBucketKey } from "../../../../server/business-routing";
 import { env } from "cloudflare:workers";
 import { inferMediaType } from "../../../../server/app-helpers";
 import { MAX_UPLOAD_BYTES } from "../../../../server/file-storage";
@@ -33,7 +34,8 @@ export const Route = createFileRoute("/api/admin/seed-r2/$")({
             contentType,
             bytes: new Uint8Array(bytes),
           });
-        await files.put(key, bytes, {
+        // The business's own place in R2 (`--business` sends X-Freshbos-Business).
+        await files.put(await requestBucketKey(request, key), bytes, {
           httpMetadata: { contentType, cacheControl: "private, max-age=300" },
         });
         return jsonResponse({ ok: true, key, byteLength: bytes.byteLength, contentType });

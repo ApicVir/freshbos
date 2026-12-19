@@ -1,5 +1,9 @@
 // Pure helpers for the dashboard widgets. No hardcoded currencies, years or scales.
-import { fiscalYearOf, fiscalYearRange } from "../../../shared/fiscal-year";
+import { fiscalPeriod, fiscalYearDates } from "../../../shared/fiscal-year";
+import { resolvePeriod } from "../../../shared/dashboard-period";
+import type { FiscalStart } from "../../../shared/fiscal-year";
+
+const CALENDAR: FiscalStart = { month: 1, day: 1 };
 
 /** Distinct, upper-cased ISO currency codes, always including the base currency first. */
 export function currenciesInUse(
@@ -17,19 +21,19 @@ export function yearsInData(
   currentYear: string,
   ...lists: Array<Array<string | null | undefined>>
 ): string[] {
-  return fiscalYearsInData(currentYear, 1, ...lists);
+  return fiscalYearsInData(currentYear, CALENDAR, ...lists);
 }
 
 /** Fiscal years (by the year they start in, descending) that contain the given ISO dates, always including the current one. */
 export function fiscalYearsInData(
   currentYear: string,
-  startMonth: number,
+  fiscal: FiscalStart,
   ...lists: Array<Array<string | null | undefined>>
 ): string[] {
   const set = new Set<string>([currentYear]);
   for (const list of lists) {
     for (const d of list) {
-      if (d && /^\d{4}-\d{2}/.test(d)) set.add(String(fiscalYearOf(d.slice(0, 10), startMonth)));
+      if (d && /^\d{4}-\d{2}/.test(d)) set.add(String(fiscalPeriod(d.slice(0, 10), fiscal).year));
     }
   }
   return Array.from(set).sort((a, b) => b.localeCompare(a));
@@ -85,40 +89,57 @@ export function daysBetween(a: string, b: string): number {
 }
 
 /** Start/end of a period value: a 4-digit (fiscal) year or "all". */
-export function periodRange(period: string, startMonth = 1): { start: string; end: string } | null {
-  if (/^\d{4}$/.test(period)) return fiscalYearRange(period, startMonth);
+export function periodRange(
+  period: string,
+  fiscal: FiscalStart = CALENDAR,
+): { start: string; end: string } | null {
+  if (/^\d{4}$/.test(period)) return fiscalYearDates(period, fiscal);
   return null;
 }
 
-export function inPeriod(date: string | null | undefined, period: string, startMonth = 1): boolean {
-  const r = periodRange(period, startMonth);
+export function inPeriod(
+  date: string | null | undefined,
+  period: string,
+  fiscal: FiscalStart = CALENDAR,
+): boolean {
+  const r = periodRange(period, fiscal);
   if (!r) return true;
   if (!date) return false;
   const d = date.slice(0, 10);
   return d >= r.start && d <= r.end;
 }
 
-const HIDDEN_WIDGETS_KEY = "freshbos:dashboard:hidden-widgets";
-
-/** Dashboard widget visibility saved in this browser (empty when nothing is saved). */
-export function loadHiddenWidgets(): Record<string, boolean> {
-  try {
-    const raw =
-      typeof localStorage !== "undefined" ? localStorage.getItem(HIDDEN_WIDGETS_KEY) : null;
-    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return Object.fromEntries(
-      Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [k, v === true]),
-    );
-  } catch {
-    return {};
-  }
+/**
+ * GET /api/dashboard/widgets' Spending params for a period (#565): a fiscal year or All Time as
+ * `spendingPeriod`, any other range as `spendingStart`/`spendingEnd`. `key` is the `period` the
+ * server answers with, to tell its answer for this period from an earlier one.
+ */
+export function spendingParams(
+  period: string,
+  today: string,
+  fiscal: FiscalStart,
+): { spendingPeriod?: string; spendingStart?: string; spendingEnd?: string; key: string } {
+  const year = fiscalPeriod(today, fiscal).year;
+  const named =
+    period === "thisYear"
+      ? String(year)
+      : period === "lastYear"
+        ? String(year - 1)
+        : /^(\d{4}|all)$/.test(period)
+          ? period
+          : null;
+  if (named) return { spendingPeriod: named, key: named };
+  const range = resolvePeriod(period, today, fiscal) ?? fiscalYearDates(year, fiscal);
+  return {
+    spendingStart: range.start,
+    spendingEnd: range.end,
+    key: `${range.start}..${range.end}`,
+  };
 }
 
-export function saveHiddenWidgets(hidden: Record<string, boolean>): void {
-  try {
-    localStorage.setItem(HIDDEN_WIDGETS_KEY, JSON.stringify(hidden));
-  } catch {
-    // Storage can be unavailable (private mode, quota); the preference just isn't kept.
-  }
+/** Bank connections with a problem first (FreshBooks lists "connections with issues" first, #568). */
+export function issuesFirst<T extends { status?: string | null }>(rows: T[]): T[] {
+  const bad = (s: string | null | undefined) =>
+    /^(error|disconnected|reauth|login_required)$/i.test(s ?? "");
+  return [...rows.filter((r) => bad(r.status)), ...rows.filter((r) => !bad(r.status))];
 }

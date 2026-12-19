@@ -5,6 +5,8 @@
  * token, and every op is rate limited per client IP. Share-link ops need a session (and pass the
  * same RBAC check as the rest of the API).
  */
+import { oneAtATime } from "../payments/charge-lock";
+import { settleTypedCharge } from "../payments/virtual-terminal";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -29,7 +31,31 @@ import {
 } from "../../shared/deposit";
 import type { PaymentChoices } from "../../shared/deposit";
 import type { InstallmentProgress } from "../../shared/payment-schedule";
-import { formatMinor, parseMinor, parseScaled } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  moneyAmountProblem,
+  moneyDecimals,
+  moneyScale,
+  parseScaled,
+  roundMinorToCurrency,
+  storedMoney,
+} from "../../shared/money";
+import {
+  belowCardStepMessage,
+  cardAmountProblem,
+  chargeStepMinor,
+  gatewayPayments,
+  isStripeChargeable,
+  paypalChargeStepMinor,
+  stripeCardCharge,
+  stripeChargeStepMinor,
+  stripeChargeStepText,
+  MAX_TIP,
+  stripeMinimumChargeMinor,
+} from "../../shared/gateway-amounts";
+import type { ChargeGateway } from "../../shared/gateway-amounts";
+import { paypalSupportsCurrency } from "../../shared/currencies";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { INLINE_SAFE_TYPES } from "../file-storage";
 import {
@@ -43,7 +69,11 @@ import { invoiceLateFeeMinor, invoiceSchedule } from "../repositories/payment-sc
 import type { AttachmentDocumentKind } from "../repositories/files";
 import { getOrCreatePublicToken, resolvePublicToken } from "../services/auth-store";
 import type { PublicEntityType } from "../services/auth-store";
-import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
+import {
+  generateEstimatePdfBuffer,
+  generateInvoicePdfBuffer,
+  pdfWithFonts,
+} from "../services/pdf-service";
 import { clientDocumentLocale } from "../document-locale";
 import { loadDocumentLogo } from "../services/document-assets";
 import {
@@ -66,6 +96,7 @@ import {
   toStripeAmount,
 } from "../stripe";
 import {
+  assertStripeCurrency,
   billTo,
   documentClient,
   checkoutFailure,
@@ -76,23 +107,30 @@ import {
   getPayPalCheckoutConfig,
   getStripeCheckoutConfig,
   invoiceOutstandingMinor,
+  estimateValidUntil,
   isEstimateAcceptable,
+  isEstimateExpired,
   isInvoiceDraft,
   isEstimateSent,
   isInvoicePayable,
   isInvoiceSent,
   lineDto,
-  money2,
+  currencyNumber,
+  onlinePaymentProviders,
   paymentInstructions,
   prefillEmail,
   publicBase,
   publicBusiness,
   publicRateLimit,
   settingsOf,
-  toNumber,
   totalsFor,
 } from "./public-shared";
 import { readDocumentAttachment } from "./document-attachments";
+import {
+  CURRENCY_UNSUPPORTED,
+  currencyUnsupportedMessage,
+  stripeCanCharge,
+} from "../payments/stripe-currencies";
 import { canSeeClient } from "./record-scope";
 import {
   FIRST_CHECK_MS,
@@ -238,9 +276,9 @@ function paidAsCreditFor(ctx: OpContext, token: string) {
   const currency = (credits[0].currencyCode || getBusinessProfile(ctx.db).currency).toUpperCase();
   const amountMinor = credits
     .filter((c) => (c.currencyCode || currency).toUpperCase() === currency)
-    .reduce((sum, c) => sum + parseMinor(c.amount), 0);
+    .reduce((sum, c) => sum + currencyMinor(c.amount, currency), 0);
   return {
-    amount: formatMinor(amountMinor),
+    amount: formatCurrencyMinor(amountMinor, currency),
     currency,
     invoiceNumber: inv.invoiceNumber || null,
     business: getBusinessProfile(ctx.db).name || null,
@@ -282,8 +320,13 @@ export const getInvoice = defineOp({
       .orderBy(asc(payments.id))
       .all();
     const payable = isInvoicePayable(inv);
-    const stripeAvailable = Boolean(getStripeCheckoutConfig(ctx)) && payable;
-    const paypalAvailable = Boolean(getPayPalCheckoutConfig(ctx)) && payable;
+    const invoiceCurrency = (inv.currencyCode || getBusinessProfile(db).currency).toUpperCase();
+    // Only providers that can take this currency are offered (Stripe's account list, #461; PayPal's
+    // currencies). When none can, there's no Pay button, and the client is told why.
+    const providersFor = onlinePaymentProviders(ctx, invoiceCurrency);
+    const currencyUnsupported = payable && providersFor.currencyUnsupported;
+    const stripeAvailable = payable && providersFor.stripe;
+    const paypalAvailable = payable && providersFor.paypal;
     const onlinePaymentAvailable = stripeAvailable || paypalAvailable;
     const choices = invoicePaymentChoices(ctx, inv);
     const schedule = invoiceSchedule(db, inv);
@@ -309,7 +352,7 @@ export const getInvoice = defineOp({
           ...publicDeposit(inv.rawJson, inv),
           amount: inv.amount ?? "0",
           paidAmount: inv.paidAmount ?? "0",
-          outstanding: formatMinor(invoiceOutstandingMinor(inv)),
+          outstanding: formatCurrencyMinor(invoiceOutstandingMinor(inv), inv.currencyCode),
           // The style it's shown with: the editor's choice for this document over Settings → Brand Appearance.
           style: {
             ...resolveDocumentStyle(inv.rawJson, documentBrandFrom(settingsOf(ctx))),
@@ -318,7 +361,7 @@ export const getInvoice = defineOp({
           ...billTo(inv, documentClient(db, inv)),
         },
         lines: lines.map(lineDto),
-        totals: totalsFor(lines, inv.discountTotal, inv.amount),
+        totals: totalsFor(lines, inv.discountTotal, inv.amount, inv.currencyCode),
         payments: invPayments.map((p) => ({
           date: p.date ?? "",
           amount: p.amount ?? "0",
@@ -341,6 +384,14 @@ export const getInvoice = defineOp({
             ...(stripeAvailable ? (["stripe"] as const) : []),
             ...(paypalAvailable ? (["paypal"] as const) : []),
           ],
+          // Why card payment isn't offered when it otherwise would be.
+          cardUnavailable: currencyUnsupported
+            ? {
+                code: CURRENCY_UNSUPPORTED,
+                currency: invoiceCurrency,
+                message: currencyUnsupportedMessage(invoiceCurrency),
+              }
+            : null,
         },
         checkoutEnabled: onlinePaymentAvailable,
         // Settings → Payment Options (tips; partial payments with this invoice's own override), and what the
@@ -348,27 +399,33 @@ export const getInvoice = defineOp({
         paymentOptions: {
           ...invoicePaymentOptions(ctx),
           allowPartialPayments: choices.allowPartial,
-          minimum: formatMinor(choices.minimumMinor),
-          outstanding: formatMinor(choices.outstandingMinor),
+          minimum: formatCurrencyMinor(choices.minimumMinor, inv.currencyCode),
+          outstanding: formatCurrencyMinor(choices.outstandingMinor, inv.currencyCode),
           deposit: publicDepositStatus(choices),
+          // Stripe charges a three-decimal currency (KWD) to 2 decimals: say so when the balance has a third.
+          cardChargeNote: cardChargeNote(choices.outstandingMinor, inv.currencyCode),
+          // PayPal takes HUF and TWD in whole units (#535): the same note for paying with PayPal.
+          paypalChargeNote: paypalAvailable
+            ? cardChargeNote(choices.outstandingMinor, inv.currencyCode, "paypal")
+            : null,
           // A payment schedule's next installment (FreshBooks: the client pays it, or the whole balance).
           installment: choices.installment
             ? {
                 position: choices.installment.position,
                 count: choices.installment.count,
                 dueDate: choices.installment.dueDate,
-                due: formatMinor(choices.installment.dueMinor),
+                due: formatCurrencyMinor(choices.installment.dueMinor, inv.currencyCode),
               }
             : null,
           // The installments still owed on, from the next: the client may tick several to pay at once.
           openInstallments: choices.openInstallments.map((i) => ({
             position: i.position,
             dueDate: i.dueDate,
-            due: formatMinor(i.dueMinor),
+            due: formatCurrencyMinor(i.dueMinor, inv.currencyCode),
           })),
         },
         // The installments and how far each is paid, for the "Payment Schedule" table.
-        paymentSchedule: schedule ? publicSchedule(schedule.installments) : null,
+        paymentSchedule: schedule ? publicSchedule(schedule.installments, inv.currencyCode) : null,
         // "Visa ending 4242" while the saved card is being charged (auto-bill), so the portal can say so.
         autoBillCharging: savedChargePending(inv)?.card ?? null,
         // "bank" while a saved bank account is debited: it takes days to clear.
@@ -390,9 +447,10 @@ export const invoicePdf = defineOp({
     publicRateLimit(ctx, "pdf", 30);
     const inv = findInvoiceByToken(ctx, token);
     if (!inv) throw new OpError(404, "Invoice not found");
-    const bytes = generateInvoicePdfBuffer(ctx.db, inv.sourceId, {
-      logo: await loadDocumentLogo(ctx.db, ctx.storage),
-    });
+    const logo = await loadDocumentLogo(ctx.db, ctx.storage);
+    const bytes = await pdfWithFonts(() =>
+      generateInvoicePdfBuffer(ctx.db, inv.sourceId, { logo }),
+    );
     if (!bytes) throw new OpError(404, "Invoice not found");
     return {
       bytes: new Uint8Array(bytes),
@@ -421,6 +479,9 @@ export const invoiceViewed = defineOp({
     publicRateLimit(ctx, "viewed", 30);
     const inv = findInvoiceByToken(ctx, token);
     if (!inv) throw new OpError(404, "Invoice not found");
+    // Only the client's view counts: a signed-in team member opening the link isn't one, and a paid
+    // invoice stays paid, not "viewed" (#762).
+    if (ctx.session || isInvoicePaid(inv)) return { ok: true as const };
     if (isInvoiceSent(inv)) {
       const rawObj = isRecord(inv.rawJson) ? inv.rawJson : {};
       ctx.db
@@ -447,10 +508,25 @@ export const invoiceViewed = defineOp({
   },
 });
 
+/** Whether the invoice is paid in full: opening it then is no news, and it never goes back to "viewed". */
+function isInvoicePaid(inv: {
+  status: string | null;
+  v3Status: string | null;
+  paymentStatus: string | null;
+}): boolean {
+  return [inv.status, inv.v3Status, inv.paymentStatus].some(
+    (s) => String(s ?? "").toLowerCase() === "paid",
+  );
+}
+
 /** The deposit a document requests (the editor's fields, else a FreshBooks import's), for the share page. */
 function publicDeposit(
   rawJson: unknown,
-  columns: { depositPercentage?: string | null; depositAmount?: string | null } = {},
+  columns: {
+    depositPercentage?: string | null;
+    depositAmount?: string | null;
+    currencyCode?: string | null;
+  } = {},
 ) {
   const raw = isRecord(rawJson) ? rawJson : {};
   const value = (v: unknown) => Number(isRecord(v) ? v.amount : v) || 0;
@@ -463,7 +539,7 @@ function publicDeposit(
   const amount = value(raw.depositAmount ?? raw.deposit_amount ?? columns.depositAmount);
   return {
     depositPercent: percent > 0 ? percent : null,
-    depositAmount: amount > 0 ? amount.toFixed(2) : null,
+    depositAmount: amount > 0 ? storedMoney(amount, columns.currencyCode) : null,
   };
 }
 
@@ -482,57 +558,140 @@ function importedPartialSetting(ctx: OpContext, invoiceSourceId: string): unknow
 /** What a client may pay on this invoice: its balance, the deposit still due, and whether partial payments are on. */
 export function invoicePaymentChoices(ctx: OpContext, inv: InvoiceRow): PaymentChoices {
   // A percentage deposit is of the total without late fees: a late fee never raises the deposit.
-  const totalMinor = parseMinor(inv.amount) - invoiceLateFeeMinor(ctx.db, inv.sourceId);
+  const totalMinor =
+    currencyMinor(inv.amount, inv.currencyCode) - invoiceLateFeeMinor(ctx.db, inv.sourceId);
   // A payment schedule takes the deposit's place: its next installment is what's due now.
   const schedule = invoiceSchedule(ctx.db, inv);
   const deposit = schedule
     ? { amountMinor: 0 }
     : requestedDepositMinor(inv.rawJson, totalMinor, inv);
-  return paymentChoices({
-    outstandingMinor: invoiceOutstandingMinor(inv),
-    paidMinor: parseMinor(inv.paidAmount ?? 0),
-    depositMinor: deposit.amountMinor,
-    installment: schedule?.next
-      ? {
-          dueMinor: schedule.next.dueMinor,
-          position: schedule.next.position,
-          count: schedule.installments.length,
-          dueDate: schedule.next.dueDate,
-        }
-      : null,
-    openInstallments: (schedule?.installments ?? []).map((i) => ({
-      position: i.position,
-      dueDate: i.dueDate,
-      dueMinor: i.dueMinor,
-    })),
-    allowPartial: partialPaymentsAllowed(
-      inv.rawJson,
-      settingsOf(ctx)["payment-options"]?.allowPartial,
-      importedPartialSetting(ctx, inv.sourceId),
+  const currency = (inv.currencyCode || getBusinessProfile(ctx.db).currency).toUpperCase();
+  return chargeableChoices(
+    chargeStepOfChoices(ctx, currency),
+    // Stripe's smallest charge in the currency when Stripe takes it (¥50, not ¥0.50; #764).
+    stripeTakesPayments(ctx) ? stripeMinimumChargeMinor(currency) : 0,
+    paymentChoices({
+      outstandingMinor: invoiceOutstandingMinor(inv),
+      paidMinor: currencyMinor(inv.paidAmount ?? 0, inv.currencyCode),
+      currency: inv.currencyCode,
+      depositMinor: deposit.amountMinor,
+      installment: schedule?.next
+        ? {
+            dueMinor: schedule.next.dueMinor,
+            position: schedule.next.position,
+            count: schedule.installments.length,
+            dueDate: schedule.next.dueDate,
+          }
+        : null,
+      openInstallments: (schedule?.installments ?? []).map((i) => ({
+        position: i.position,
+        dueDate: i.dueDate,
+        dueMinor: i.dueMinor,
+      })),
+      allowPartial: partialPaymentsAllowed(
+        inv.rawJson,
+        settingsOf(ctx)["payment-options"]?.allowPartial,
+        importedPartialSetting(ctx, inv.sourceId),
+      ),
+    }),
+  );
+}
+
+/**
+ * The step the amounts a client is offered are rounded up to: Stripe's (KWD 0.010; JPY, UGX, ISK
+ * whole units), or PayPal's when PayPal can take the invoice (HUF and TWD in whole units, #535). The
+ * steps are powers of ten, so the larger one is chargeable by both.
+ */
+function chargeStepOfChoices(ctx: OpContext, currency: string): number {
+  const stripe = stripeChargeStepMinor(currency);
+  const paypalOffered = paypalSupportsCurrency(currency) && Boolean(getPayPalCheckoutConfig(ctx));
+  return paypalOffered ? Math.max(stripe, paypalChargeStepMinor(currency)) : stripe;
+}
+
+/** Whether Stripe takes this business's card payments (its settings; env keys when there are any). */
+function stripeTakesPayments(
+  ctx: Pick<OpContext, "db"> & Partial<Pick<OpContext, "env">>,
+): boolean {
+  if (ctx.env) return Boolean(getStripeCheckoutConfig(ctx as OpContext));
+  return settingsOf(ctx).payments?.stripe === true;
+}
+
+/**
+ * The deposit, installments and minimum a client is offered, rounded UP to amounts a card can be
+ * charged exactly (#523): a KWD 12.345 deposit is offered as 12.350, which Stripe charges and the
+ * invoice records in full (the balance is then 12.340), so the button, the charge and the books
+ * agree. The same for PayPal's whole HUF and TWD (#535). Never more than the balance. Amounts are
+ * unchanged in currencies both charge exactly.
+ */
+function chargeableChoices(
+  step: number,
+  minimumChargeMinor: number,
+  given: PaymentChoices,
+): PaymentChoices {
+  // A partial amount below what the card gateway charges at all is never offered.
+  const choices: PaymentChoices = {
+    ...given,
+    minimumMinor: Math.min(
+      Math.max(given.minimumMinor, minimumChargeMinor),
+      given.outstandingMinor,
     ),
-  });
+  };
+  if (step === 1) return choices;
+  const up = (minor: number) => Math.min(Math.ceil(minor / step) * step, choices.outstandingMinor);
+  return {
+    ...choices,
+    depositDueMinor: up(choices.depositDueMinor),
+    minimumMinor: up(choices.minimumMinor),
+    installment: choices.installment
+      ? { ...choices.installment, dueMinor: up(choices.installment.dueMinor) }
+      : null,
+    openInstallments: choices.openInstallments.map((i) => ({ ...i, dueMinor: up(i.dueMinor) })),
+  };
+}
+
+/**
+ * Stripe charges a three-decimal currency (KWD, BHD…) only in steps of 0.010, and JPY, UGX and ISK in
+ * whole units. A balance between steps is charged rounded up, so paying it in full settles it, and
+ * the extra fils are recorded as card rounding, not left as a credit (#460, #523). The portal says so
+ * before the client pays. A balance below one step can't be charged at all (#508). Null when the
+ * balance can be charged exactly.
+ */
+export function cardChargeNote(
+  balanceMinor: number,
+  currency: string | null | undefined,
+  gateway: ChargeGateway = "stripe",
+): string | null {
+  if (!currency || balanceMinor <= 0 || isStripeChargeable(balanceMinor, currency, gateway))
+    return null;
+  const code = currency.toUpperCase();
+  const step = stripeChargeStepText(code, gateway);
+  if (balanceMinor < chargeStepMinor(code, gateway) || moneyDecimals(code) === 0)
+    return belowCardStepMessage(balanceMinor, code, gateway);
+  const charged = stripeCardCharge(balanceMinor, 0, code, gateway).chargeMinor;
+  const by = gateway === "paypal" ? "with PayPal" : "by card";
+  return `${gatewayPayments(gateway)} in ${code} are charged in steps of ${step}: paying ${formatCurrencyMinor(balanceMinor, code)} ${code} ${by} charges ${formatCurrencyMinor(charged, code)} ${code}.`;
 }
 
 /** A payment schedule's installments for the portal and the PDF: amounts as decimal strings. */
-export function publicSchedule(installments: InstallmentProgress[]) {
+export function publicSchedule(installments: InstallmentProgress[], currency?: string | null) {
   return installments.map((i) => ({
     position: i.position,
     dueDate: i.dueDate,
-    amount: formatMinor(i.amountMinor),
-    paid: formatMinor(i.paidMinor),
-    due: formatMinor(i.dueMinor),
+    amount: formatCurrencyMinor(i.amountMinor, currency),
+    paid: formatCurrencyMinor(i.paidMinor, currency),
+    due: formatCurrencyMinor(i.dueMinor, currency),
     status: i.status,
   }));
 }
 
 /** The deposit's status for the portal ("due", "partial", "paid"), or null when none is requested. */
 function publicDepositStatus(
-  choices: Pick<PaymentChoices, "depositMinor" | "depositDueMinor" | "depositStatus">,
+  choices: Pick<PaymentChoices, "depositMinor" | "depositDueMinor" | "depositStatus" | "currency">,
 ) {
   if (choices.depositStatus === "none") return null;
   return {
-    amount: formatMinor(choices.depositMinor),
-    due: formatMinor(choices.depositDueMinor),
+    amount: formatCurrencyMinor(choices.depositMinor, choices.currency),
+    due: formatCurrencyMinor(choices.depositDueMinor, choices.currency),
     status: choices.depositStatus,
   };
 }
@@ -558,17 +717,11 @@ export function invoicePaymentOptions(ctx: Pick<OpContext, "db">) {
   };
 }
 
-/** Runs one Pay click at a time per invoice, so a double click or a second tab sees the Checkout the first one made. */
-const checkoutQueue = new Map<string, Promise<unknown>>();
-export function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const next = (checkoutQueue.get(key) ?? Promise.resolve()).then(fn, fn);
-  const done = next.catch(() => undefined);
-  checkoutQueue.set(key, done);
-  void done.then(() => {
-    if (checkoutQueue.get(key) === done) checkoutQueue.delete(key);
-  });
-  return next;
-}
+/**
+ * Runs one Pay click at a time per invoice, so a double click or a second tab sees the Checkout the
+ * first one made; staff's Charge Card and AutoPay wait in the same queue (../payments/charge-lock.ts).
+ */
+export { oneAtATime };
 
 /** POST /api/public/invoices/:token/checkout (and /pay): starts a Stripe Checkout session, or reuses the open one. */
 export const invoiceCheckout = defineOp({
@@ -585,7 +738,7 @@ export const invoiceCheckout = defineOp({
         paymentInstructions: paymentInstructions(ctx, found.terms),
       });
     }
-    return oneAtATime(found.sourceId, () => startInvoiceCheckout(ctx, input, stripe));
+    return oneAtATime(ctx.db, found.sourceId, () => startInvoiceCheckout(ctx, input, stripe));
   },
 });
 
@@ -597,17 +750,23 @@ export function resolveInvoicePayAmount(
   ctx: OpContext,
   inv: InvoiceRow,
   input: { amount?: number | string; tipAmount?: number | string | null },
+  /** The amounts are fitted to what the gateway can charge exactly (stripeCardCharge, #523, #535). */
+  gateway: ChargeGateway = "paypal",
 ): { amountMinor: number; tipMinor: number; chargeMinor: number } {
   const paymentOptions = invoicePaymentOptions(ctx);
   const choices = invoicePaymentChoices(ctx, inv);
   let amountMinor = choices.outstandingMinor;
   if (input.amount !== undefined && input.amount !== "") {
     // The whole balance, the deposit still due, or (partial payments on) an amount from the minimum up.
-    const requested = parseScaled(input.amount);
+    const currency = inv.currencyCode || getBusinessProfile(ctx.db).currency;
+    const requested = parseScaled(input.amount, moneyScale(currency));
     const error =
       requested === null
         ? "Enter the amount to pay."
-        : chosenAmountError(choices, Number(requested));
+        : // Whole units in JPY or UGX: 100,000.50 UGX is refused, not charged as 100,001. KWD keeps 3,
+          // and 10.005 USD is refused, not charged as 10.01 (#717).
+          moneyAmountProblem(input.amount, currency) ||
+          chosenAmountError(choices, Number(requested));
     if (error) throw new OpError(400, error, { code: "invalid_amount" });
     amountMinor = Number(requested);
   }
@@ -620,11 +779,45 @@ export function resolveInvoicePayAmount(
     input.tipAmount !== ""
   ) {
     const tip = Number(input.tipAmount);
-    if (!Number.isFinite(tip) || tip < 0 || tip > 1_000_000)
+    if (!Number.isFinite(tip) || tip < 0)
       throw new OpError(400, "Invalid tip amount", { code: "invalid_tip" });
-    tipMinor = parseMinor(input.tipAmount);
+    // Too large a tip is its own error, so the client is told the most it can add (#701).
+    if (tip > MAX_TIP)
+      throw new OpError(400, `Enter a tip up to ${MAX_TIP.toLocaleString("en-US")}.`, {
+        code: "tip_too_large",
+        max: String(MAX_TIP),
+      });
+    // A tip in JPY or UGX is whole units too, so the charge is one Stripe can take exactly.
+    const tipCurrency = inv.currencyCode || getBusinessProfile(ctx.db).currency;
+    // More decimals than the currency keeps are refused, not rounded (#717).
+    const tipProblem = moneyAmountProblem(input.tipAmount, tipCurrency);
+    if (tipProblem) throw new OpError(400, tipProblem, { code: "invalid_tip" });
+    tipMinor = roundMinorToCurrency(currencyMinor(input.tipAmount, tipCurrency), tipCurrency);
   }
-  return { amountMinor, tipMinor, chargeMinor: amountMinor + tipMinor };
+  return cardPayAmount(ctx, inv, choices, amountMinor, tipMinor, gateway);
+}
+
+/**
+ * A card payment's amounts in a currency Stripe charges in steps (KWD 0.010; JPY, UGX, ISK whole
+ * units; #523, #508), or a PayPal payment's in one PayPal charges in whole units (HUF, TWD; #535). The amount the page showed and sent is what Stripe charges and what the invoice
+ * records: a partial amount must be one Stripe can charge; the balance is charged rounded up, the few
+ * fils above it recorded as card rounding when the payment arrives; a tip takes the rounding of the
+ * total. A balance below one step (a pre-#459 ¥0.50) can't be charged without making a new fraction
+ * of credit, so it is refused and staff settle it with an exact payment.
+ */
+function cardPayAmount(
+  ctx: OpContext,
+  inv: InvoiceRow,
+  choices: PaymentChoices,
+  amountMinor: number,
+  tipMinor: number,
+  gateway: ChargeGateway,
+): { amountMinor: number; tipMinor: number; chargeMinor: number } {
+  const currency = (inv.currencyCode || getBusinessProfile(ctx.db).currency).toUpperCase();
+  const problem = cardAmountProblem(amountMinor, choices.outstandingMinor, currency, gateway);
+  if (problem) throw new OpError(problem.status, problem.message, { code: problem.code });
+  const charge = stripeCardCharge(amountMinor, tipMinor, currency, gateway);
+  return { amountMinor, tipMinor: charge.tipMinor, chargeMinor: charge.chargeMinor };
 }
 
 async function startInvoiceCheckout(
@@ -638,7 +831,8 @@ async function startInvoiceCheckout(
   if (!inv) throw new OpError(404, "Invoice not found");
   if (!isInvoicePayable(inv))
     throw new OpError(409, "This invoice cannot be paid online.", { code: "not_payable" });
-  const { amountMinor, tipMinor, chargeMinor } = resolveInvoicePayAmount(ctx, inv, input);
+  assertStripeCurrency(ctx, stripe, inv.currencyCode || getBusinessProfile(db).currency);
+  const { tipMinor, chargeMinor } = resolveInvoicePayAmount(ctx, inv, input, "stripe");
   const base = publicBase(ctx);
   const profile = getBusinessProfile(db);
   const currency = (inv.currencyCode || profile.currency).toUpperCase();
@@ -650,6 +844,26 @@ async function startInvoiceCheckout(
   // A Checkout made before auto-bill was turned on (or off) doesn't match: make a new one.
   const priorSavesCard = isRecord(raw.stripe_checkout) && raw.stripe_checkout.save_card === true;
   try {
+    // A Charge Card PaymentIntent staff left open for a typed card is canceled first, so it can't be
+    // paid as well as this Checkout (#558). Staff's card that went through first is recorded now.
+    const typed = await settleTypedCharge(
+      { db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent, stripe },
+      inv.sourceId,
+    );
+    if (typed === "clearing")
+      throw new OpError(
+        409,
+        "A payment for this invoice is already in progress. Refresh the page later to see it.",
+        { code: "payment_in_progress" },
+      );
+    if (typed === "recorded") {
+      const now = findInvoiceByToken(ctx, input.token);
+      if (!now || !isInvoicePayable(now))
+        throw new OpError(409, "This invoice has been paid. Refresh the page to see it.", {
+          code: "already_paid",
+        });
+      return await startInvoiceCheckout(ctx, input, stripe);
+    }
     // A Checkout made earlier for this invoice: reuse it if it can still be paid, or expire it before
     // making another. One paid while its webhook was missed is recorded now (checkout-reconcile.ts).
     if (prior) {
@@ -676,7 +890,7 @@ async function startInvoiceCheckout(
           priorSavesCard === saveCard &&
           open.url &&
           open.currency === currency.toLowerCase() &&
-          open.amountTotal === toStripeAmount(toNumber(chargeMinor), currency)
+          open.amountTotal === toStripeAmount(currencyNumber(chargeMinor, currency), currency)
         ) {
           return { ok: true as const, url: open.url, checkoutUrl: open.url };
         }
@@ -684,7 +898,7 @@ async function startInvoiceCheckout(
       }
     }
     const session = await createStripeCheckoutSession(stripe, {
-      amount: toNumber(chargeMinor),
+      amount: currencyNumber(chargeMinor, currency),
       currency,
       productName:
         `Invoice ${inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}${tipMinor > 0 ? " (with tip)" : ""}`.trim(),
@@ -696,7 +910,7 @@ async function startInvoiceCheckout(
       metadata: {
         freshbos_kind: "invoice",
         invoice_source_id: inv.sourceId,
-        ...(tipMinor > 0 ? { tip_amount: formatMinor(tipMinor) } : {}),
+        ...(tipMinor > 0 ? { tip_amount: formatCurrencyMinor(tipMinor, currency) } : {}),
         ...(saveCard ? { save_card: "1" } : {}),
       },
       ...(saveCard
@@ -731,7 +945,11 @@ async function startInvoiceCheckout(
     return { ok: true as const, url: session.url, checkoutUrl: session.url };
   } catch (err) {
     if (err instanceof OpError) throw err;
-    throw checkoutFailure(ctx, err, { invoiceSourceId: inv.sourceId });
+    throw checkoutFailure(ctx, err, {
+      invoiceSourceId: inv.sourceId,
+      invoiceNumber: inv.invoiceNumber,
+      currencyCode: currency,
+    });
   }
 }
 
@@ -765,7 +983,10 @@ export const getEstimate = defineOp({
           estimateNumber: est.estimateNumber ?? "",
           status: est.uiStatus ?? est.displayStatus ?? est.status ?? "",
           accepted: Boolean(est.accepted),
-          acceptable: isEstimateAcceptable(est),
+          acceptable: isEstimateAcceptable(est, ctx),
+          // Valid Until (#509), and whether it has passed (the client can't accept it then).
+          validUntil: estimateValidUntil(est),
+          expired: !est.accepted && !est.invoiced && isEstimateExpired(ctx, est),
           createDate: est.createDate ?? "",
           currencyCode: est.currencyCode ?? getBusinessProfile(db).currency,
           description: est.description ?? "",
@@ -774,7 +995,7 @@ export const getEstimate = defineOp({
           poNumber: est.poNumber ?? "",
           discountValue: est.discountValue ?? "0",
           discountTotal: est.discountTotal ?? "0",
-          ...publicDeposit(est.rawJson),
+          ...publicDeposit(est.rawJson, { currencyCode: est.currencyCode }),
           amount: est.amount ?? "0",
           isProposal: Boolean(est.isProposal),
           // Sanitised again on the way out; images are served by the estimateImage op below.
@@ -789,7 +1010,7 @@ export const getEstimate = defineOp({
           ...billTo(est, documentClient(db, est)),
         },
         lines: lines.map(lineDto),
-        totals: totalsFor(lines, est.discountTotal, est.amount),
+        totals: totalsFor(lines, est.discountTotal, est.amount, est.currencyCode),
         business: publicBusiness(ctx),
         // The deposit the client pays once they accept (FreshBooks: "Deposit Due"), and the invoice it went to.
         deposit,
@@ -819,18 +1040,31 @@ function invoiceFromEstimate(ctx: OpContext, estimateSourceId: string): InvoiceR
 
 /** An estimate's deposit for the portal: what it asks for, its status, and whether the client can pay it now. */
 function estimateDeposit(ctx: OpContext, est: EstimateRow) {
-  const { amountMinor } = requestedDepositMinor(est.rawJson, parseMinor(est.amount));
+  const { amountMinor } = requestedDepositMinor(
+    est.rawJson,
+    currencyMinor(est.amount, est.currencyCode),
+    {
+      currencyCode: est.currencyCode,
+    },
+  );
   if (amountMinor <= 0) return null;
   const accepted = Boolean(est.accepted);
   const inv = invoiceFromEstimate(ctx, est.sourceId);
-  const stripe = Boolean(getStripeCheckoutConfig(ctx));
+  const stripeConfig = getStripeCheckoutConfig(ctx);
+  const stripe =
+    Boolean(stripeConfig) &&
+    stripeCanCharge(
+      ctx.db,
+      stripeConfig,
+      est.currencyCode || inv?.currencyCode || getBusinessProfile(ctx.db).currency,
+    );
   if (inv) {
     // Converted: the invoice holds the deposit and its payments.
     const choices = invoicePaymentChoices(ctx, inv);
     const payable = stripe && isInvoicePayable(inv) && accepted;
     return {
-      amount: formatMinor(choices.depositMinor || amountMinor),
-      due: formatMinor(choices.depositDueMinor),
+      amount: formatCurrencyMinor(choices.depositMinor || amountMinor, est.currencyCode),
+      due: formatCurrencyMinor(choices.depositDueMinor, est.currencyCode),
       status: choices.depositStatus === "none" ? ("due" as const) : choices.depositStatus,
       payable: payable && choices.depositDueMinor > 0,
       // A draft invoice isn't the client's to see yet.
@@ -841,8 +1075,8 @@ function estimateDeposit(ctx: OpContext, est: EstimateRow) {
   }
   const { dueMinor, status } = depositProgress(amountMinor, 0);
   return {
-    amount: formatMinor(amountMinor),
-    due: formatMinor(dueMinor),
+    amount: formatCurrencyMinor(amountMinor, est.currencyCode),
+    due: formatCurrencyMinor(dueMinor, est.currencyCode),
     status,
     // Payable once accepted, while the estimate isn't archived or deleted.
     payable: stripe && accepted && (est.visibilityState ?? 0) === 0,
@@ -875,15 +1109,21 @@ export const estimateCheckout = defineOp({
         paymentInstructions: paymentInstructions(ctx, found.terms),
       });
     }
+    // Before the estimate is converted: a currency Stripe can't charge is refused up front (#461).
+    assertStripeCurrency(ctx, stripe, found.currencyCode || getBusinessProfile(ctx.db).currency);
     // The deposit the share page shows the client: the charge must be exactly that.
     const shown = estimateDeposit(ctx, found);
-    const invoiceToken = await oneAtATime(`estimate:${found.sourceId}`, async () =>
+    const invoiceToken = await oneAtATime(ctx.db, `estimate:${found.sourceId}`, async () =>
       invoiceForEstimatePayment(ctx, input.token),
     );
     const inv = findInvoiceByToken(ctx, invoiceToken);
     if (!inv) throw new OpError(404, "Invoice not found");
     const choices = invoicePaymentChoices(ctx, inv);
-    if (input.pay !== "full" && shown && shown.due !== formatMinor(choices.depositDueMinor)) {
+    if (
+      input.pay !== "full" &&
+      shown &&
+      shown.due !== formatCurrencyMinor(choices.depositDueMinor, inv.currencyCode)
+    ) {
       // The invoice asks for a different deposit than the page showed (it was edited after the estimate
       // was converted): don't charge an amount the client didn't see. The page shows the invoice's now.
       throw new OpError(409, "The deposit has changed. Reload the page to see the amount due.", {
@@ -893,8 +1133,8 @@ export const estimateCheckout = defineOp({
     const amount =
       input.pay === "full" || choices.depositDueMinor <= 0
         ? undefined
-        : formatMinor(choices.depositDueMinor);
-    const result = await oneAtATime(inv.sourceId, () =>
+        : formatCurrencyMinor(choices.depositDueMinor, inv.currencyCode);
+    const result = await oneAtATime(ctx.db, inv.sourceId, () =>
       startInvoiceCheckout(ctx, { token: invoiceToken, amount, email: input.email }, stripe),
     );
     return {
@@ -911,7 +1151,11 @@ async function invoiceForEstimatePayment(ctx: OpContext, token: string): Promise
   if (!est.accepted) throw new OpError(409, "Accept the estimate before paying its deposit.");
   if ((est.visibilityState ?? 0) !== 0)
     throw new OpError(409, "This estimate can no longer be paid online.", { code: "not_payable" });
-  if (requestedDepositMinor(est.rawJson, parseMinor(est.amount)).amountMinor <= 0)
+  if (
+    requestedDepositMinor(est.rawJson, currencyMinor(est.amount, est.currencyCode), {
+      currencyCode: est.currencyCode,
+    }).amountMinor <= 0
+  )
     throw new OpError(409, "This estimate doesn't ask for a deposit.");
   let inv = invoiceFromEstimate(ctx, est.sourceId);
   if (!inv) {
@@ -943,10 +1187,13 @@ export const estimatePdf = defineOp({
     publicRateLimit(ctx, "pdf", 30);
     const est = findEstimateByToken(ctx, token);
     if (!est) throw new OpError(404, "Estimate not found");
-    const bytes = generateEstimatePdfBuffer(ctx.db, est.sourceId, {
+    const options = {
       logo: await loadDocumentLogo(ctx.db, ctx.storage),
       proposalImages: await loadProposalImages(ctx.db, ctx.storage, est.sourceId),
-    });
+    };
+    const bytes = await pdfWithFonts(() =>
+      generateEstimatePdfBuffer(ctx.db, est.sourceId, options),
+    );
     if (!bytes) throw new OpError(404, "Estimate not found");
     return {
       bytes: new Uint8Array(bytes),
@@ -992,7 +1239,10 @@ export const estimateViewed = defineOp({
     publicRateLimit(ctx, "viewed", 30);
     const est = findEstimateByToken(ctx, token);
     if (!est) throw new OpError(404, "Estimate not found");
-    if (!est.accepted && isEstimateSent(est)) {
+    // A signed-in team member opening the client's link isn't the client viewing it (#762).
+    if (ctx.session) return { ok: true as const };
+    // An accepted or converted (invoiced) estimate keeps its status: opening it isn't a new view.
+    if (!est.accepted && !est.invoiced && isEstimateSent(est)) {
       const rawObj = isRecord(est.rawJson) ? est.rawJson : {};
       ctx.db
         .update(estimates)
@@ -1032,6 +1282,12 @@ export const estimateAccept = defineOp({
     publicRateLimit(ctx, "accept", 10);
     const est = findEstimateByToken(ctx, input.token);
     if (!est) throw new OpError(404, "Estimate not found");
+    if (!est.accepted && !est.invoiced && isEstimateExpired(ctx, est))
+      throw new OpError(
+        409,
+        `This estimate expired on ${estimateValidUntil(est)} and can no longer be accepted. Contact the business for an updated one.`,
+        { code: "estimate_expired" },
+      );
     if (!isEstimateAcceptable(est))
       throw new OpError(409, "This estimate can no longer be accepted.");
     const signerName = String(input.signerName ?? input.signatureName ?? "")
@@ -1162,8 +1418,8 @@ export const checkoutLinkCheckout = defineOp({
         metadata: {
           freshbos_kind: "checkout_link",
           checkout_link_source_id: link.sourceId,
-          base_amount: money2(pricing.base),
-          tip_amount: money2(pricing.tip),
+          base_amount: storedMoney(pricing.base, pricing.currency),
+          tip_amount: storedMoney(pricing.tip, pricing.currency),
         },
       });
       return { ok: true as const, url: session.url, checkoutUrl: session.url };

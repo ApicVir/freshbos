@@ -16,7 +16,9 @@
  *   recovery mode (src/server/backups/recovery.ts): every op answers 503 and /recovery can restore
  *   the database to before the update.
  */
+import { booksChanged, enableBooksCache } from "../repositories/request-cache";
 import { baselineAllInventory } from "../repositories/inventory";
+import { refreshAfterFreshBooksDeletions } from "../freshbooks/deleted-records";
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
 import { createWorkerSqliteDatabase, ensureWorkerSchema } from "../../db/d1-adapter";
@@ -32,6 +34,7 @@ import {
   notificationsPendingAt,
 } from "../notifications/notification-emails";
 import { deliverPushNotifications, pushesPendingAt } from "../notifications/push";
+import { documentAlertsPendingAt, runDocumentAlertsStep } from "../notifications/document-alerts";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
 import { deliverWebhooks, webhooksPendingAt } from "../webhooks/webhooks";
 import { retainersPendingAt, runRetainersStep } from "../recurring/retainers";
@@ -44,16 +47,24 @@ import {
   runCheckoutReconcileStep,
 } from "../payments/checkout-reconcile";
 import { cardSetupPendingAt, runCardSetupReconcileStep } from "../payments/card-setup";
+import { runStripeFeeStep, stripeFeesPendingAt } from "../payments/stripe-fees";
 import { bankRefreshPendingAt, runBankRefreshStep } from "../banking/bank-refresh";
+import { agreementsPendingAt, runAgreementsStep } from "../agreements/agreements";
+import {
+  orphanInlineImagesPendingAt,
+  purgeOrphanInlineImages,
+} from "../repositories/inline-image-purge";
 import {
   recurringExpensesPendingAt,
   runRecurringExpensesStep,
 } from "../recurring/recurring-expenses";
-import { createServices, prepareDatabase } from "../app-context";
+import { businessRuntimeEnv, createServices, prepareDatabase } from "../app-context";
 import type { AppServices } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
 import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
-import { handleAuthRequest } from "../auth/handler";
+import { directoryStub } from "../directory/directory-do";
+import { forwardAuthRequest, PRIMARY_DO_NAME } from "../directory/identity";
+import type { DirectoryClient } from "../directory/service";
 import {
   enterRecovery,
   handleRecovery,
@@ -78,8 +89,14 @@ import {
 import type { PitrStorage, RestoreCarry } from "../backups/restore-points";
 import type { SerializedRequest, SerializedResponse } from "../auth/handler";
 import { executeOp } from "../ops/execute";
-import { getPayPalConfig, getStripeCheckoutConfig } from "../ops/public-shared";
+import { getPayPalConfig, getStripeCheckoutConfig, getStripeConfig } from "../ops/public-shared";
+import { runFeeExpensesStep } from "../payments/fee-expenses";
+import { runStripeCurrenciesStep, stripeCurrenciesPendingAt } from "../payments/stripe-currencies";
 import { paypalReconcilePendingAt, runPayPalReconcileStep } from "../ops/paypal";
+import {
+  runSavedChargeReconcileStep,
+  savedChargesPendingAt,
+} from "../payments/saved-charge-reconcile";
 import { prepareSetupCode } from "../ops/setup";
 import { ingestReceiptEmail } from "../receipts/inbox";
 import type { InboundReceiptEmail, IngestResult } from "../receipts/types";
@@ -94,8 +111,12 @@ import type { EmailBinding, SmtpConnector } from "../services/email-service";
 import { createFileStorage } from "../storage/sqlite-file-storage";
 import { scrubUrl } from "../../shared/error-scrub";
 import { tagErrors } from "../observability/sentry";
+import { configurePdfFontAssets } from "../services/pdf-font";
 import { loadRuntimeConfig } from "./env";
 import type { RuntimeConfig, WorkerEnv } from "./env";
+
+/** Key in the object's own storage (not its SQL tables, so a backup never carries it). */
+const STORED_DO_NAME_KEY = "freshbos:doName";
 
 export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private db!: DatabaseClient;
@@ -110,16 +131,16 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     super(ctx, env);
     this.config = loadRuntimeConfig(env);
 
-    // Process-wide runtime settings (this isolate only ever hosts this one object).
+    // Install-wide runtime settings, the same for every object of this Worker (several can share an
+    // isolate and its module globals). Anything of this object's own goes with its database
+    // (src/server/runtime/per-database.ts), set up in start().
     configureSecretKey(this.config.settingsEncryptionKey);
     configureEmailRuntime({ runtime: "worker", env: this.config.vars });
     configureSmtpConnector(connect as unknown as SmtpConnector);
     configureEmailBinding((env as { EMAIL?: unknown }).EMAIL as EmailBinding | undefined);
     configureAiBinding((env as { AI?: unknown }).AI as WorkersAiBinding | undefined);
-    // Local development (workerd) hands out bookmarks but can't restore them: no restore points there.
-    configurePitr(
-      this.config.runtimeEnv.production ? (ctx.storage as unknown as Partial<PitrStorage>) : null,
-    );
+    // The PDF writer's CJK fallback fonts are static assets (public/pdf-fonts).
+    configurePdfFontAssets((env as { ASSETS?: Fetcher }).ASSETS);
     this.hold = r2HoldStore((env as { FILES?: R2Bucket }).FILES);
 
     // No request is delivered until start-up has finished (it awaits the restore point bookmark).
@@ -129,9 +150,22 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   /** Opens the database, saves a restore point and migrates, then starts the services. Never throws. */
   private async start(): Promise<void> {
     try {
+      // Which business this object is, as the Worker first named it (see checkRoute).
+      this.storedDoName =
+        ((await this.ctx.storage.get(STORED_DO_NAME_KEY)) as string | undefined) ?? null;
       const database = createWorkerSqliteDatabase(this.ctx.storage);
       this.db = database.db;
       this.sqlite = database.sqlite;
+      // Local development (workerd) hands out bookmarks but can't restore them: no restore points there.
+      configurePitr(
+        this.sqlite,
+        this.config.runtimeEnv.production
+          ? (this.ctx.storage as unknown as Partial<PitrStorage>)
+          : null,
+      );
+      // Report summaries kept between requests (src/server/repositories/request-cache.ts); a fresh
+      // start (a deploy, a restore) begins with none.
+      enableBooksCache(this.db);
       ensureRestorePointsTable(this.sqlite);
       if (schemaStatus(this.sqlite).pending.length) {
         // A restore from /recovery holds this version back from migrating the restored data again.
@@ -151,6 +185,16 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       // later start-up failure, which isn't the update's.
       markUpdateCompleted(this.sqlite);
       this.startServices();
+      // Register with the directory and, the first time, copy sign-in data there, before any
+      // request is let in. If the directory can't be reached, the first request tries again.
+      try {
+        await this.services.identity.registration();
+      } catch (err) {
+        console.error(`[${APP_NAME}] Couldn't reach the directory at start-up`, err);
+      }
+      await prepareSetupCode(this.services).catch((err) =>
+        console.warn(`[${APP_NAME}] Setup code check failed`, err),
+      );
     } catch (err) {
       this.recovery = enterRecovery(this.sqlite, err, {
         appVersion: APP_VERSION,
@@ -176,12 +220,18 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     this.services = createServices({
       db: this.db,
       sqlite,
-      storage: createFileStorage((this.env as { FILES?: R2Bucket }).FILES, sqlite),
-      env: this.config.runtimeEnv,
+      // A business other than #1 keeps its R2 objects under b/<its id>/ (src/server/file-storage.ts).
+      storage: createFileStorage((this.env as { FILES?: R2Bucket }).FILES, sqlite, async () =>
+        this.doName === PRIMARY_DO_NAME
+          ? null
+          : (await this.services.identity.registration()).businessId,
+      ),
+      env: businessRuntimeEnv(this.config.runtimeEnv, this.doName === PRIMARY_DO_NAME),
       scheduleAlarm: (atMs) => this.scheduleAlarm(atMs),
       defer: (task) => this.ctx.waitUntil(task),
+      directory: this.directory(),
+      businessDoName: this.doName,
     });
-    prepareSetupCode(this.services);
 
     // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
     let pending = earliest(
@@ -190,7 +240,62 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     );
     pending = earliest(earliest(pending, this.webhooksAt()), this.bankRefreshAt());
     pending = earliest(earliest(pending, this.autoBillRetriesAt()), this.checkoutsAt());
+    pending = earliest(earliest(pending, this.agreementsAt()), this.stripeFeesAt());
+    pending = earliest(pending, this.stripeCurrenciesAt());
+    pending = earliest(pending, documentAlertsPendingAt({ db: this.db, sqlite }));
     if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
+  }
+
+  /** The object name the Worker first routed to this object, kept in its own storage. */
+  private storedDoName: string | null = null;
+
+  /**
+   * This object's name: "primary" for business #1, `business:<id>` for another (the directory knows
+   * which business it is). The name the Worker routed by is the source of truth, kept in the
+   * object's storage on its first routed request (checkRoute); before that, `ctx.id.name`, which
+   * Cloudflare gives objects reached with idFromName (but not alarms set before 2026-03-15); else
+   * business #1, the only business older versions ran.
+   */
+  private get doName(): string {
+    return this.storedDoName ?? this.ctx.id.name ?? PRIMARY_DO_NAME;
+  }
+
+  /**
+   * The Worker says which object it meant (`meta.doName`). The first time, that name is kept in the
+   * object's storage; after that a request meant for another object is refused. If this object
+   * started as another name than the Worker's (no name was known yet), it restarts with the right one.
+   */
+  private async checkRoute(doName: string | null | undefined): Promise<OpResult | null> {
+    if (!doName) return null;
+    if (this.storedDoName === doName) return null;
+    const refuse: OpResult = {
+      ok: false,
+      status: 503,
+      error: "This request reached the wrong business. Try again.",
+      headers: [],
+    };
+    if (this.storedDoName) {
+      console.error(`[${APP_NAME}] A request for ${doName} reached ${this.storedDoName}: refused.`);
+      return refuse;
+    }
+    if (this.ctx.id.name && this.ctx.id.name !== doName) {
+      console.error(`[${APP_NAME}] A request for ${doName} reached ${this.ctx.id.name}: refused.`);
+      return refuse;
+    }
+    const startedAs = this.doName;
+    await this.ctx.storage.put(STORED_DO_NAME_KEY, doName);
+    this.storedDoName = doName;
+    if (startedAs !== doName) {
+      // Started with a guessed name: start again as the business the Worker named.
+      this.ctx.abort("Restarting as the business the Worker named");
+      return refuse;
+    }
+    return null;
+  }
+
+  /** The directory Durable Object (sign-in identity). Overridable for tests. */
+  protected directory(): DirectoryClient {
+    return directoryStub();
   }
 
   /** Sets the alarm to `atMs` unless one is already set to fire sooner. */
@@ -271,10 +376,22 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     try {
       return earliest(
         getStripeCheckoutConfig(this.services)
-          ? earliest(checkoutReconcilePendingAt(this.db), cardSetupPendingAt(this.db))
+          ? earliest(
+              earliest(checkoutReconcilePendingAt(this.db), cardSetupPendingAt(this.db)),
+              savedChargesPendingAt(this.db),
+            )
           : null,
         getPayPalConfig(this.services) ? paypalReconcilePendingAt(this.db) : null,
       );
+    } catch {
+      return null;
+    }
+  }
+
+  /** When a recent Stripe payment without its processing fee is next due a look, or null. Never throws. */
+  private stripeFeesAt(): number | null {
+    try {
+      return getStripeCheckoutConfig(this.services) ? stripeFeesPendingAt(this.db) : null;
     } catch {
       return null;
     }
@@ -284,6 +401,33 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private bankRefreshAt(): number | null {
     try {
       return bankRefreshPendingAt(this.db);
+    } catch {
+      return null;
+    }
+  }
+
+  /** When an agreement next expires or a signer is next reminded, or null. Never throws. */
+  private agreementsAt(): number | null {
+    try {
+      return agreementsPendingAt(this.db);
+    } catch {
+      return null;
+    }
+  }
+
+  /** When the Stripe account's currency list is next due a refresh (#461), or null. Never throws. */
+  private stripeCurrenciesAt(): number | null {
+    try {
+      return stripeCurrenciesPendingAt(this.db, getStripeConfig(this.services));
+    } catch {
+      return null;
+    }
+  }
+
+  /** When the next unlinked pasted image passes its grace period, or null. Never throws. */
+  private orphanImagesAt(): number | null {
+    try {
+      return orphanInlineImagesPendingAt(this.sqlite!);
     } catch {
       return null;
     }
@@ -302,6 +446,16 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   async alarm(): Promise<void> {
     if (this.recovery) return;
     tagErrors({ op: "alarm" });
+    // Background work may change the books (recurring invoices, late fees, an import step).
+    booksChanged(this.db);
+    try {
+      await this.runAlarmSteps();
+    } finally {
+      booksChanged(this.db);
+    }
+  }
+
+  private async runAlarmSteps(): Promise<void> {
     const { nextRunAt: importAt } = await runImportStep({
       sqlite: this.sqlite!,
       storage: this.services.storage,
@@ -309,6 +463,9 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       hosts: freshbooksHosts(this.config.runtimeEnv),
       // Imported invoices already took their stock in FreshBooks: record it without changing counts.
       onCompleted: () => baselineAllInventory(this.db),
+      onRecordsDeleted: (endpointId, records) =>
+        refreshAfterFreshBooksDeletions(this.db, endpointId, records),
+      db: this.db,
     });
     let aiAt: number | null = null;
     try {
@@ -405,11 +562,55 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       services: this.services,
       paypal: getPayPalConfig(this.services),
     });
+    // Saved-method charges whose answer was lost and whose webhook never came (#659). Never throws.
+    const savedChargesAt = await runSavedChargeReconcileStep({
+      db: this.db,
+      sqlite: this.sqlite!,
+      services: this.services,
+      stripe: getStripeCheckoutConfig(this.services),
+    });
+    // Stripe's processing fee on recent payments recorded without one (#447). Never throws.
+    const stripeFeesAt = await runStripeFeeStep({
+      db: this.db,
+      stripe: getStripeCheckoutConfig(this.services),
+    });
+    // Those fees as expenses, when the business wants them in its books. Never throws.
+    const feeExpensesAt = runFeeExpensesStep(this.db, this.services.recordEvent);
     // Live bank connections: the daily refresh. A connection that broke queues the owner's email.
     const bankAt = await runBankRefreshStep({
       db: this.db,
       recordEvent: this.services.recordEvent,
       vars: this.config.runtimeEnv.vars,
+    });
+    // Agreements (#361): expire past their sign-by date, and remind signers. Never throws.
+    const agreementsAt = await runAgreementsStep({
+      db: this.db,
+      sqlite: this.sqlite!,
+      storage: this.services.storage,
+      recordEvent: this.services.recordEvent,
+      linkBase: this.config.runtimeEnv.appUrl?.replace(/\/$/, "") ?? null,
+    });
+    // The currencies the Stripe account can charge: read daily (#461). Never throws.
+    const stripeCurrenciesAt = await runStripeCurrenciesStep(
+      this.db,
+      getStripeConfig(this.services),
+    );
+    // Images pasted into proposals whose estimate was never saved, past their grace period.
+    let orphanImagesAt: number | null = null;
+    try {
+      orphanImagesAt = await purgeOrphanInlineImages({
+        db: this.db,
+        sqlite: this.sqlite!,
+        storage: this.services.storage,
+      });
+    } catch {
+      orphanImagesAt = null;
+    }
+    // Once a day: documents not viewed a week after they were sent, invoices now overdue (#570).
+    const alertsAt = runDocumentAlertsStep({
+      db: this.db,
+      sqlite: this.sqlite!,
+      recordEvent: this.services.recordEvent,
     });
     // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
     const emailsAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite! });
@@ -423,23 +624,36 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // Webhooks for every change above (and the ops since the last run).
     const webhooksAt = await deliverWebhooks({ db: this.db, sqlite: this.sqlite! });
     const next = earliest(
-      earliest(earliest(importAt, aiAt), earliest(webhooksAt, bankAt)),
+      earliest(
+        earliest(importAt, aiAt),
+        earliest(
+          earliest(earliest(webhooksAt, bankAt), agreementsAt),
+          earliest(orphanImagesAt, stripeCurrenciesAt),
+        ),
+      ),
       earliest(
         earliest(earliest(recurringAt, recurringExpensesAt), earliest(remindersAt, notifyAt)),
-        earliest(retriesAt, earliest(earliest(checkoutsAt, cardSetupsAt), paypalAt)),
+        earliest(
+          earliest(retriesAt, savedChargesAt),
+          earliest(earliest(checkoutsAt, cardSetupsAt), paypalAt),
+        ),
       ),
     );
-    if (next !== null) await this.ctx.storage.setAlarm(next);
+    const nextWithFees = earliest(earliest(next, earliest(stripeFeesAt, feeExpensesAt)), alertsAt);
+    if (nextWithFees !== null) await this.ctx.storage.setAlarm(nextWithFees);
   }
 
   /** Workers RPC: run one registered op. Never throws; errors come back as `{ ok: false, status }`. */
   async call(op: string, input: unknown, meta: RequestMeta): Promise<OpResult> {
     if (this.recovery) return recoveryOpResult();
+    const misrouted = await this.checkRoute(meta.doName);
+    if (misrouted) return misrouted;
     tagErrors({ op, route: `${meta.method} ${routeOf(meta.url)}` });
     const result = await executeOp(
       {
         services: this.services,
         adminToken: this.config.adminSeedToken,
+        backupToken: this.config.backupToken,
         databaseSize: () => this.ctx.storage.sql.databaseSize,
       },
       op,
@@ -454,9 +668,14 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       // A failed automatic charge (a Stripe webhook) schedules its retry.
       const next = earliest(
         earliest(earliest(this.aiPendingAt(), this.recurringAt()), this.autoBillRetriesAt()),
-        earliest(this.remindersAt(), this.bankRefreshAt()),
+        earliest(
+          earliest(earliest(this.remindersAt(), this.bankRefreshAt()), this.agreementsAt()),
+          this.orphanImagesAt(),
+        ),
       );
-      if (next !== null) await this.scheduleAlarm(next);
+      // A Stripe payment just recorded (a webhook, Charge card): its fee is read from Stripe next.
+      const withFees = earliest(next, this.stripeFeesAt());
+      if (withFees !== null) await this.scheduleAlarm(withFees);
     }
     // Any call can queue a notification email (a webhook, a client opening an invoice): send it soon.
     // Any change can queue a webhook delivery too.
@@ -466,14 +685,21 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   }
 
   /** Better Auth (/api/auth/*, OAuth discovery): runs against this object's database. */
-  async auth(request: SerializedRequest): Promise<SerializedResponse> {
+  async auth(request: SerializedRequest, route?: { doName: string }): Promise<SerializedResponse> {
+    const misrouted = await this.checkRoute(route?.doName);
+    if (misrouted)
+      return {
+        status: misrouted.status,
+        headers: [["content-type", "application/json; charset=utf-8"]],
+        body: JSON.stringify({ ok: false, error: misrouted.ok ? "" : misrouted.error }),
+      };
     if (this.recovery)
       return {
         status: 503,
         headers: [["content-type", "application/json; charset=utf-8"]],
         body: JSON.stringify({ ok: false, recovery: true, error: RECOVERY_MESSAGE }),
       };
-    return handleAuthRequest(this.services, request);
+    return forwardAuthRequest(this.services, request);
   }
 
   /**

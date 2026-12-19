@@ -1,6 +1,8 @@
 // "Create expense" from a bank transaction (Banking and Reconcile): what the dialog starts with and
 // what it sends. The server fills in the transaction's date and amount and matches the two.
 
+import { isUncategorizedName } from "../../../shared/uncategorized";
+
 /** GET /api/banking/transactions/:id/create-expense: the suggestion the dialog starts from. */
 export type BankExpenseSuggestion = {
   transactionSourceId: string;
@@ -17,6 +19,38 @@ export type BankExpenseSuggestion = {
   taxName1: string | null;
   taxPercent1: string | null;
 };
+
+/** GET /api/banking/transactions/:id/ai-category: the AI's pick and why (#288). */
+export type BankAiCategory = {
+  available: boolean;
+  message?: string;
+  skipped?: "history" | "money_in";
+  categorySourceId: string | null;
+  categoryName: string | null;
+  probability: number;
+  model: string | null;
+  confident: boolean;
+  reason: string | null;
+  cached: boolean;
+};
+
+/**
+ * Whether the dialog takes the AI's category as its starting value: only when the rules suggested
+ * nothing, nothing was chosen yet, and the AI is as sure as the owner's auto-apply threshold.
+ */
+export function shouldPrefillAiCategory(
+  suggestion: Pick<BankExpenseSuggestion, "suggested">,
+  ai: BankAiCategory | undefined,
+  currentCategory: string,
+): boolean {
+  return Boolean(
+    ai?.available &&
+    ai.confident &&
+    ai.categorySourceId &&
+    !suggestion.suggested &&
+    !currentCategory,
+  );
+}
 
 export type BankExpenseValues = {
   categorySourceId: string;
@@ -83,9 +117,9 @@ export function bankExpensePayload(v: BankExpenseValues): Record<string, unknown
 
 /**
  * True when Banking can create the expense in one click: the transaction already has a category
- * suggestion (not "Uncategorized") and nothing flagged it for review (a transfer, a card payment).
+ * suggestion (not Uncategorized Expenses) and nothing flagged it for review (a transfer, a card payment).
  */
 export function hasCategorySuggestion(tx: { categoryName: string; reviewReason: string | null }) {
   const name = tx.categoryName.trim();
-  return Boolean(name) && name.toLowerCase() !== "uncategorized" && !tx.reviewReason;
+  return Boolean(name) && !isUncategorizedName(name) && !tx.reviewReason;
 }

@@ -2,8 +2,8 @@
 // See README.md and docs/deploy-cloudflare.md.
 //
 // One Worker serves everything: the web app (TanStack Start) and the API (Start server routes
-// under src/routes/api). Data lives in a single SQLite-backed Durable Object (FreshbosDatabaseDO),
-// so one deployment = one business. Uploaded files (receipts, logos, attachments) go to the R2
+// under src/routes/api). The books live in a SQLite-backed Durable Object (FreshbosDatabaseDO), sign-in
+// identity in another (FreshbosDirectoryDO); one deployment = one business for now. Uploaded files (receipts, logos, attachments) go to the R2
 // bucket below. `cf deploy` creates it when it doesn't exist yet.
 //
 // Plain settings are `bindings.text()` entries in `env`. Secrets never go in this file: set them
@@ -45,6 +45,8 @@
 //   FRESHBOS_REPOSITORY       your copy's GitHub repository, e.g. jane/freshbos, so the update banner links to its
 //                             Update Freshbos pull request (found from the build when unset)
 //   ADMIN_SEED_TOKEN          16+ chars; enables /api/admin/* (seeding a FreshBooks import). 404 when unset.
+//   BACKUP_TOKEN              16+ chars; works only for /api/admin/export (`pnpm run backup`), for scheduled
+//                             backups that shouldn't hold ADMIN_SEED_TOKEN. See docs/deploy-cloudflare.md
 //   SENTRY_DSN                optional error tracking with your own Sentry project (off when unset; no default).
 //                             SENTRY_SAMPLE_RATE (default 1) and SENTRY_TRACES_SAMPLE_RATE (default 0) tune it.
 //                             See docs/configuration.md, "Error tracking (Sentry)"
@@ -73,6 +75,15 @@ function localDevVars(mode: string | undefined): {} {
   );
 }
 
+// End-to-end tests only (e2e/playwright.config.ts): a fake Stripe for the online payment specs.
+const e2eStripe = process.env.FRESHBOS_E2E_STRIPE_API_BASE_URL
+  ? {
+      apiBase: process.env.FRESHBOS_E2E_STRIPE_API_BASE_URL,
+      secretKey: process.env.FRESHBOS_E2E_STRIPE_SECRET_KEY || "sk_test_e2e_mock_stripe",
+      webhookSecret: process.env.FRESHBOS_E2E_STRIPE_WEBHOOK_SECRET || "whsec_e2e_mock_stripe",
+    }
+  : null;
+
 export default defineConfig((ctx) => ({
   worker: {
     name: "freshbos",
@@ -84,8 +95,14 @@ export default defineConfig((ctx) => ({
       enabled: true,
     },
     env: {
-      // `cf dev` runs in development mode without needing a .dev.vars.
-      ENVIRONMENT: bindings.text(ctx.mode === "development" ? "development" : "production"),
+      // `cf dev` runs in development mode without needing a .dev.vars. So does the end-to-end tests'
+      // build when they point Stripe at their fake one (below): STRIPE_API_BASE_URL is development only.
+      ENVIRONMENT: bindings.text(
+        ctx.mode === "development" || e2eStripe ? "development" : "production",
+      ),
+      // Static assets (the client build and public/), read by the PDF writer for its CJK fallback
+      // fonts (public/pdf-fonts, see src/server/services/pdf-font.ts).
+      ASSETS: bindings.assets(),
       FILES: bindings.r2({
         name: "freshbos-receipts",
       }),
@@ -100,12 +117,33 @@ export default defineConfig((ctx) => ({
       // has no local simulator); without it, AI calls fail locally with "needs to be run remotely".
       AI: bindings.ai({ dev: { remote: process.env.FRESHBOS_REMOTE_BINDINGS === "1" } }),
       ...localDevVars(ctx.mode),
+      // End-to-end tests only (e2e/playwright.config.ts): the throwaway test server's address, so
+      // links in emails (client sign-in) work in the production build they run against.
+      ...(process.env.FRESHBOS_E2E_APP_URL
+        ? { APP_URL: bindings.text(process.env.FRESHBOS_E2E_APP_URL) }
+        : {}),
+      // End-to-end tests only: Stripe goes to scripts/mock-stripe.mjs, with test-only keys.
+      ...(e2eStripe
+        ? {
+            STRIPE_API_BASE_URL: bindings.text(e2eStripe.apiBase),
+            STRIPE_SECRET_KEY: bindings.text(e2eStripe.secretKey),
+            STRIPE_WEBHOOK_SECRET: bindings.text(e2eStripe.webhookSecret),
+            // Charge Card needs one; the card field itself (Stripe.js) isn't used by the tests.
+            STRIPE_PUBLISHABLE_KEY: bindings.text("pk_test_e2emockstripe"),
+          }
+        : {}),
     },
     exports: {
       // Replaces Wrangler's `migrations: [{ tag: "v1", new_sqlite_classes: ["FreshbosDatabaseDO"] }]`.
       // src/server/rpc.ts reaches it through `exports` rather than a binding: a binding has to name its
       // Worker, and Workers Builds deploys under the name chosen in the Deploy to Cloudflare setup page.
       FreshbosDatabaseDO: exports.durableObject({
+        storage: "sqlite",
+      }),
+      // Sign-in identity (users, passwords, two-factor, sessions, access tokens, connected apps) and
+      // the businesses people belong to: one per install, reached only from FreshbosDatabaseDO
+      // (src/server/directory). Its data was copied from the database object on the first start.
+      FreshbosDirectoryDO: exports.durableObject({
         storage: "sqlite",
       }),
     },

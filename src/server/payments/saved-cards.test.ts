@@ -10,7 +10,7 @@ import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
 import { STRIPE_API_VERSION } from "../stripe";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
-import { getSavedCard } from "./saved-cards";
+import { getSavedCard, storeSavedCard } from "./saved-cards";
 
 const WEBHOOK_SECRET = "whsec_test";
 let apps: Array<ReturnType<typeof createTestApp>> = [];
@@ -387,6 +387,41 @@ describe("saving a card at Checkout", () => {
     expect(reuse.get("customer")).toBe("cus_1");
     expect(reuse.get("customer_creation")).toBeNull();
   });
+
+  it("detaches the card a newly saved one replaces", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const invoiceId = s.sentInvoice(80);
+    storeSavedCard(s.t.db, s.client.sourceId, {
+      customerId: "cus_1",
+      paymentMethodId: "pm_old",
+      brand: "mastercard",
+      last4: "4444",
+      expMonth: 1,
+      expYear: 2031,
+    });
+    const completed = {
+      id: "evt_cs_replace",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_replace",
+          payment_status: "paid",
+          amount_total: 8000,
+          currency: "usd",
+          payment_intent: "pi_checkout_replace",
+          customer: "cus_1",
+          metadata: { freshbos_kind: "invoice", invoice_source_id: invoiceId, save_card: "1" },
+        },
+      },
+    };
+    expect((await s.webhook(completed)).status).toBe(200);
+    expect(getSavedCard(s.t.db, s.client.sourceId)?.paymentMethodId).toBe("pm_1");
+    expect(stripe.posts("/v1/payment_methods/pm_old/detach")).toHaveLength(1);
+    // A replay saves and detaches nothing more.
+    await s.webhook(completed);
+    expect(stripe.calls.filter((c) => c.path.endsWith("/detach"))).toHaveLength(1);
+  });
 });
 
 describe("auto-bill on recurring invoices", () => {
@@ -498,8 +533,14 @@ describe("auto-bill on recurring invoices", () => {
     expect(s.events("invoice.autobill_retrying")).toHaveLength(1);
     expect(s.events("invoice.autobill_failed")).toHaveLength(0);
 
+    // The retry day is in the business's date format (#761).
+    await s.t.request("PUT", "/api/settings/business", { dateFormat: "dd/mm/yyyy" });
     const notes = await s.t.request("GET", "/api/notifications");
     expect(JSON.stringify(notes.json)).toContain("Automatic payment failed, retrying");
+    const [y, m, d] = String(s.events("invoice.autobill_retrying")[0].retryAt)
+      .slice(0, 10)
+      .split("-");
+    expect(JSON.stringify(notes.json)).toContain(`tried again on ${d}/${m}/${y}.`);
   });
 
   it("tells the owner in plain words when the client's bank wants them to confirm the payment", async () => {
@@ -544,7 +585,10 @@ describe("auto-bill on recurring invoices", () => {
     expect((await s.t.request("GET", `/api/public/invoices/${token}`)).json.data).toMatchObject({
       checkoutEnabled: false,
     });
-    expect(s.events("invoice.autobill_failed")[0].message).toContain("Check the payment in Stripe");
+    expect(s.events("invoice.autobill_failed")[0].message).toContain(
+      "Freshbos is confirming it with Stripe",
+    );
+    expect(s.events("invoice.autobill_failed")[0].unknown).toBe(true);
   });
 
   it("acknowledges an auto-bill event for an invoice that no longer exists", async () => {
@@ -583,7 +627,13 @@ describe("auto-bill on recurring invoices", () => {
     const s = await setup();
     const stripe = fakeStripe();
     s.saveCard();
-    const tpl = await s.template({ autoBill: true, sendEmail: false, nextDate: "2026-11-01" });
+    const tpl = await s.template({ autoBill: true, sendEmail: false });
+    // The schedule fell behind (the Worker was down): the API won't take a past date itself.
+    s.t.db
+      .update(schema.recurringProfiles)
+      .set({ nextDate: "2026-11-01" })
+      .where(eq(schema.recurringProfiles.sourceId, tpl.sourceId))
+      .run();
     const results = await s.run(tpl.sourceId);
     expect(results.map((r) => r.autoBill?.status ?? null)).toEqual([null, null, "charging"]);
     expect(stripe.posts("/v1/payment_intents")).toHaveLength(1);

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { crc32, createZip, readStoredZip } from "./zip";
+import { crc32, createZip, createZipStream, readStoredZip } from "./zip";
 
 const enc = new TextEncoder();
 
@@ -59,5 +59,40 @@ describe("zip", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("streams the same archive as createZip, one entry at a time", async () => {
+    const files = [
+      { name: "one.pdf", data: enc.encode("hello"), modified: new Date("2026-01-02T03:04:06Z") },
+      { name: "two.pdf", data: enc.encode("world"), modified: new Date("2026-01-02T03:04:06Z") },
+      { name: "empty.txt", data: new Uint8Array(), modified: new Date("2026-01-02T03:04:06Z") },
+    ];
+    let pulled = 0;
+    async function* entries() {
+      for (const f of files) {
+        pulled++;
+        yield f;
+      }
+    }
+    const stream = createZipStream(entries());
+    expect(pulled).toBe(0);
+    const streamed = new Uint8Array(await new Response(stream).arrayBuffer());
+    expect([...streamed]).toEqual([...createZip(files)]);
+    expect(readStoredZip(streamed).map((f) => f.name)).toEqual(files.map((f) => f.name));
+  });
+
+  it("errors the stream on a duplicate name or a failing entry", async () => {
+    const dup = createZipStream([
+      { name: "a.pdf", data: new Uint8Array([1]) },
+      { name: "a.pdf", data: new Uint8Array([2]) },
+    ]);
+    await expect(new Response(dup).arrayBuffer()).rejects.toThrow(/Duplicate/);
+    async function* failing() {
+      yield { name: "a.pdf", data: new Uint8Array([1]) };
+      throw new Error("storage went away");
+    }
+    await expect(new Response(createZipStream(failing())).arrayBuffer()).rejects.toThrow(
+      /storage went away/,
+    );
   });
 });

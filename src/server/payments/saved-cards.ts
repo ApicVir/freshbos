@@ -21,7 +21,8 @@
  *   client are emailed and the invoice goes out with the usual pay link. The owner can retry by hand
  *   (Retry payment). See ./autobill-retries.ts.
  */
-import { and, eq } from "drizzle-orm";
+import { stripeCurrencyProblem } from "./stripe-currencies";
+import { and, eq, isNull } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
   autobillRetries,
@@ -30,10 +31,17 @@ import {
   invoices,
   recurringProfiles,
 } from "../../db/schema";
-import { formatMinor, parseMinor } from "../../shared/money";
+import {
+  cardAmountProblem,
+  splitCardStep,
+  stripeCardCharge,
+  wholeStepText,
+} from "../../shared/gateway-amounts";
+import { currencyMinor, formatCurrencyMinor, parseMinor } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import { loadReportBusinessInfo } from "../repositories/business-info";
-import { chargeSavedCard, isBankMethodType } from "../stripe";
+import { inTransaction } from "../repositories/resources";
+import { chargeSavedCardPatiently, detachStripePaymentMethod, isBankMethodType } from "../stripe";
 import type { SavedCardDetails, StripeConfig } from "../stripe";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
@@ -66,12 +74,16 @@ export function padPayerType(
   return client && !(client.organization ?? "").trim() ? "personal" : "business";
 }
 
-/** Saves (or replaces) the client's card. */
+/**
+ * Saves (or replaces) the client's card. Returns the method it replaced, when it was a different one:
+ * pass it to detachReplacedMethod once the transaction is done.
+ */
 export function storeSavedCard(
   db: DatabaseClient,
   clientSourceId: string,
   card: SavedCardDetails,
-): void {
+): SavedCardRow | null {
+  const previous = getSavedCard(db, clientSourceId);
   const now = new Date().toISOString();
   const values = {
     provider: "stripe",
@@ -93,12 +105,60 @@ export function storeSavedCard(
       set: { ...values, createdAt: now },
     })
     .run();
+  return previous && previous.paymentMethodId !== card.paymentMethodId ? previous : null;
+}
+
+/**
+ * Takes the method a new one replaced off the client's Stripe customer, as when it's removed, so no
+ * old card stays attached in Stripe. A failure leaves it attached but unused by Freshbos, and is
+ * logged. Call it after the transaction that saved the new method.
+ */
+export async function detachReplacedMethod(
+  stripe: StripeConfig | null,
+  recordEvent: RecordEvent,
+  actor: string,
+  clientSourceId: string,
+  previous: SavedCardRow | null | undefined,
+): Promise<void> {
+  if (!stripe || !previous) return;
+  try {
+    await detachStripePaymentMethod(stripe, previous.paymentMethodId);
+  } catch (err) {
+    recordEvent("stripe.card_remove_failed", actor, {
+      clientSourceId,
+      message: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+    });
+  }
 }
 
 export function deleteSavedCard(db: DatabaseClient, clientSourceId: string): void {
   db.delete(clientPaymentMethods)
     .where(eq(clientPaymentMethods.clientSourceId, clientSourceId))
     .run();
+}
+
+/**
+ * Forgets a saved bank account Stripe refused to debit because it has no mandate (`mandate_missing`,
+ * #658), as a revoked mandate is forgotten: it can't be debited until the client authorizes it again
+ * by adding it from their client account, so recurring invoices stop trying it (and emailing about it)
+ * and go out with their pay link. Only when that account is still the client's saved method.
+ */
+export function forgetMethodWithoutMandate(
+  db: DatabaseClient,
+  clientSourceId: string | null | undefined,
+  paymentMethodId: string,
+  recordEvent: RecordEvent | undefined,
+  actor: string,
+): SavedCardRow | null {
+  const saved = getSavedCard(db, clientSourceId);
+  if (!saved || saved.paymentMethodId !== paymentMethodId) return null;
+  deleteSavedCard(db, saved.clientSourceId);
+  recordEvent?.("clients.card_removed", actor, {
+    clientSourceId: saved.clientSourceId,
+    card: cardLabel(saved),
+    reason: "mandate_missing",
+  });
+  return saved;
 }
 
 /** Forgets a card that was removed in Stripe (payment_method.detached). */
@@ -108,14 +168,35 @@ export function forgetPaymentMethod(db: DatabaseClient, paymentMethodId: string)
     .run();
 }
 
-/** Forgets a bank account whose mandate the client revoked (mandate.updated, inactive). */
-export function forgetMandate(db: DatabaseClient, mandateId: string): SavedCardRow | null {
+/**
+ * Forgets a bank account whose mandate the client revoked (mandate.updated, inactive). A bank account
+ * linked from Stripe after a copy between accounts (src/server/ops/stripe-card-link.ts) has no mandate
+ * id saved: it's found by the mandate's payment method.
+ */
+export function forgetMandate(
+  db: DatabaseClient,
+  mandateId: string,
+  paymentMethodId?: string | null,
+): SavedCardRow | null {
   const row =
     db
       .select()
       .from(clientPaymentMethods)
       .where(eq(clientPaymentMethods.mandateId, mandateId))
-      .get() ?? null;
+      .get() ??
+    (paymentMethodId
+      ? db
+          .select()
+          .from(clientPaymentMethods)
+          .where(
+            and(
+              eq(clientPaymentMethods.paymentMethodId, paymentMethodId),
+              isNull(clientPaymentMethods.mandateId),
+            ),
+          )
+          .get()
+      : undefined) ??
+    null;
   if (row)
     db.delete(clientPaymentMethods)
       .where(eq(clientPaymentMethods.clientSourceId, row.clientSourceId))
@@ -206,6 +287,10 @@ export type AutoBillState = {
   /** Which charge this is: 1 for the first, 2 for the first retry, ... */
   attempt?: number;
   retryAt?: string | null;
+  /** The Stripe customer charged: where the charge is looked for when its answer was lost (#659). */
+  customerId?: string | null;
+  /** Stripe said it was still making the charge (409): never cleared because it isn't found. */
+  stripeHasIt?: boolean;
   at: string;
 };
 
@@ -234,6 +319,10 @@ export type CardChargeState = {
   method: "card" | "bank";
   amount: string;
   message?: string;
+  /** The Stripe customer charged: where the charge is looked for when its answer was lost (#659). */
+  customerId?: string | null;
+  /** Stripe said it was still making the charge (409): never cleared because it isn't found. */
+  stripeHasIt?: boolean;
   at: string;
 };
 
@@ -271,6 +360,93 @@ export function savedChargePending(inv: {
   const manual = cardChargeStateOf(inv);
   if (manual?.status === "pending") return { card: manual.card, method: manual.method };
   return null;
+}
+
+/**
+ * Claims invoices for one saved-method charge (Charge Card, or the client portal for one invoice or
+ * several): each is read fresh and, when none is already being charged (AutoPay, or another request's
+ * charge), all are marked pending in one transaction, with no await between the check and the mark.
+ * The same request may claim again (a retried request continues its own charge). Returns the first
+ * invoice that is already being charged, or null when every one is now claimed.
+ */
+export function claimSavedCharge(
+  db: DatabaseClient,
+  claims: Array<{ invoiceSourceId: string; state: Omit<CardChargeState, "at"> }>,
+): string | null {
+  return inTransaction(db, () => {
+    for (const { invoiceSourceId, state } of claims) {
+      const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+      if (!inv) continue;
+      const mine = cardChargeStateOf(inv);
+      const sameRequest = mine?.status === "pending" && mine.requestId === state.requestId;
+      if ((savedChargePending(inv) && !sameRequest) || paypalCaptureUnknown(inv))
+        return invoiceSourceId;
+    }
+    for (const { invoiceSourceId, state } of claims) {
+      const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+      const mine = inv ? cardChargeStateOf(inv) : null;
+      // A retried request keeps the PaymentIntent its first try got.
+      const keep =
+        mine?.status === "pending" && mine.requestId === state.requestId
+          ? mine.paymentIntentId
+          : null;
+      setCardChargeState(db, invoiceSourceId, {
+        ...state,
+        paymentIntentId: state.paymentIntentId ?? keep,
+      });
+    }
+    return null;
+  });
+}
+
+/**
+ * Updates the pending Charge Card state of `requestId` (its PaymentIntent, once Stripe answers), or
+ * with null releases it (nothing was charged). Another charge's state, or one already cleared because
+ * the payment was recorded, is left alone.
+ */
+export function updateOwnCardCharge(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+  requestId: string,
+  patch: Partial<Omit<CardChargeState, "at" | "requestId">> | null,
+): void {
+  const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+  const state = inv ? cardChargeStateOf(inv) : null;
+  if (!state || state.status !== "pending" || state.requestId !== requestId) return;
+  setCardChargeState(db, invoiceSourceId, patch ? { ...state, ...patch } : null);
+}
+
+/**
+ * A saved-method charge was recorded (now, or before: a replayed request or a repeated webhook): the
+ * invoice's Charge Card state is done with, so it can be paid or charged again. Only the state of
+ * this charge (its PaymentIntent, or its request before Stripe's answer gave the id) or a failed one
+ * is removed; another charge that is pending keeps its own.
+ */
+export function clearCardChargeFor(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+  paymentIntentId: string,
+  requestId: string | null,
+): void {
+  const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+  const state = inv ? cardChargeStateOf(inv) : null;
+  if (!state) return;
+  const ours =
+    state.status !== "pending" ||
+    state.paymentIntentId === paymentIntentId ||
+    (state.paymentIntentId === null && Boolean(requestId) && state.requestId === requestId);
+  if (ours) setCardChargeState(db, invoiceSourceId, null);
+}
+
+/**
+ * A PayPal capture for the invoice whose answer was lost (src/server/ops/paypal.ts, #659): it may
+ * have taken the money, so nothing else may charge the invoice until PayPal says.
+ */
+export function paypalCaptureUnknown(inv: { rawJson: unknown }): boolean {
+  const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+  const list = Array.isArray(raw.paypal_orders) ? raw.paypal_orders : [];
+  const last = list[list.length - 1];
+  return isRecord(last) && last.capturing === true && last.settled !== true;
 }
 
 /** Whether a saved card or bank account is being charged for the invoice (see savedChargePending). */
@@ -317,8 +493,8 @@ export const AUTOBILL_RETRY_DELAY_MS = 24 * 60 * 60 * 1000;
 /** Charges made automatically per invoice: the first one and one retry. */
 export const AUTOBILL_MAX_AUTOMATIC_ATTEMPTS = 2;
 
-/** Failures a retry can't fix: the client must act (confirm with their bank, pay by link). */
-const NOT_RETRYABLE = new Set(["authentication_required", "network_error"]);
+/** Failures a retry can't fix: the client must act (confirm with their bank, authorize debits again, pay by link). */
+const NOT_RETRYABLE = new Set(["authentication_required", "network_error", "mandate_missing"]);
 
 /**
  * Records a failed charge. While automatic attempts are left (and a retry could help), schedules the
@@ -433,7 +609,17 @@ export function cancelScheduledRetries(db: DatabaseClient, invoiceSourceId: stri
 export type AutoBillResult =
   | { status: "charging"; paymentIntentId: string; card: string }
   | { status: "failed"; message: string; card: string | null; retrying?: boolean }
-  | { status: "skipped"; reason: "stripe-off" | "no-card" | "nothing-due" | "online-off" };
+  | {
+      status: "skipped";
+      reason:
+        | "stripe-off"
+        | "no-card"
+        | "nothing-due"
+        | "online-off"
+        | "currency-unsupported"
+        | "not-chargeable"
+        | "already-charging";
+    };
 
 /** The idempotency key of a charge attempt: the first keeps the key earlier versions used. */
 export function autoBillIdempotencyKey(invoiceSourceId: string, attempt: number): string {
@@ -462,8 +648,13 @@ export async function autoBillInvoice(
   const attempt = Math.max(1, opts.attempt ?? 1);
   const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
   if (!inv) return { status: "skipped", reason: "nothing-due" };
+  // Already being charged (Charge Card, the client portal, or an earlier AutoPay charge still with
+  // Stripe): never a second charge. Read fresh, and nothing below awaits before this charge's own
+  // pending state is set, so no other charge can start in between (#597).
+  if (savedChargePending(inv) || paypalCaptureUnknown(inv))
+    return { status: "skipped", reason: "already-charging" };
   const invoiceDraft = opts.invoiceDraft ?? isDraftInvoice(inv);
-  const notify = (message: string, card: string | null) =>
+  const notify = (message: string, card: string | null, extra: Record<string, unknown> = {}) =>
     opts.recordEvent?.("invoice.autobill_failed", "recurring", {
       invoiceSourceId,
       invoiceNumber: inv.invoiceNumber,
@@ -472,6 +663,7 @@ export async function autoBillInvoice(
       attempt,
       message,
       invoiceDraft,
+      ...extra,
     });
 
   // Online payments turned off for this invoice (its settings panel): no card is charged for it either.
@@ -492,13 +684,42 @@ export async function autoBillInvoice(
   }
   const outstanding =
     inv.outstanding !== null && inv.outstanding !== "" ? inv.outstanding : inv.amount;
-  const amountMinor = parseMinor(outstanding ?? 0);
+  const amountMinor = parseMinor(outstanding ?? 0, 3);
   if (amountMinor <= 0) return { status: "skipped", reason: "nothing-due" };
 
   const label = cardLabel(card);
   const method = isBankMethodType(card.methodType) ? ("bank" as const) : ("card" as const);
   const currency = (inv.currencyCode || loadReportBusinessInfo(db).baseCurrency).toUpperCase();
-  const amount = formatMinor(amountMinor);
+  // The Stripe account can't charge this currency (#461): don't try, and tell the owner why.
+  const currencyProblem = stripeCurrencyProblem(db, stripe, currency);
+  if (currencyProblem) {
+    notify(currencyProblem, label);
+    return { status: "skipped", reason: "currency-unsupported" };
+  }
+  // A balance Stripe can't charge without making a new fraction of credit (¥8,765.50, a pre-#459 ¥0.50,
+  // ISK 99.50) is refused here, like Checkout and the portal (#508, #523): no card is charged, and the
+  // owner settles the fraction with an exact payment.
+  const balanceMinor = currencyMinor(outstanding ?? 0, currency);
+  if (cardAmountProblem(balanceMinor, balanceMinor, currency)) {
+    // A whole-unit fraction (¥8,765.50) is settled by charging the whole units first: a ¥0.50 payment
+    // is refused while more is owed (#545). Below one step (KWD 0.005), recording it settles it.
+    const { wholeMinor, fractionMinor } = splitCardStep(balanceMinor, currency);
+    const next =
+      wholeMinor > 0
+        ? `Charge the whole ${wholeStepText(wholeMinor, currency)} to the card with Charge Card first, then record the ${formatCurrencyMinor(fractionMinor, currency)} ${currency} left as a payment.`
+        : "Record the fraction as a payment, then charge the rest.";
+    notify(
+      `${label}: the ${formatCurrencyMinor(balanceMinor, currency)} ${currency} left on this invoice can't be charged to a card exactly (Stripe charges ${currency} in larger steps), so no card was charged. ${next}`,
+      label,
+    );
+    return { status: "skipped", reason: "not-chargeable" };
+  }
+  // The balance in the currency's own decimals, rounded up to what Stripe can charge (KWD 24.695 →
+  // 24.700), so the charge settles it; the extra fils are Card Rounding income (#523).
+  const amount = formatCurrencyMinor(
+    stripeCardCharge(currencyMinor(outstanding ?? 0, currency), 0, currency).chargeMinor,
+    currency,
+  );
   // Pending before the charge: Stripe's webhook can arrive before its answer to this request.
   setAutoBillState(db, invoiceSourceId, {
     status: "pending",
@@ -507,9 +728,11 @@ export async function autoBillInvoice(
     attempt,
     paymentIntentId: null,
     message: undefined,
+    customerId: card.customerId,
+    stripeHasIt: false,
   });
   const charge = () =>
-    chargeSavedCard(stripe, {
+    chargeSavedCardPatiently(stripe, {
       amount,
       currency,
       customerId: card.customerId,
@@ -530,21 +753,17 @@ export async function autoBillInvoice(
     });
   // Stripe may have charged the card even when its answer didn't arrive. Asking again with the same
   // idempotency key returns that charge (or makes it once), so a lost answer isn't taken for a decline.
-  let result = await charge();
-  for (
-    let tries = 1;
-    tries < 3 && result.outcome === "failed" && result.code === "network_error";
-    tries++
-  ) {
-    result = await charge();
-  }
+  const result = await charge();
   if (result.outcome === "failed" && result.code === "network_error") {
     // Still no answer: the charge may have gone through. Keep the pay link off and let the owner check
     // Stripe; payment_intent.succeeded or payment_failed settles it when it arrives. Never retried
     // automatically, so it can't be charged twice.
     const message =
-      "Stripe couldn't be reached, so it's not known yet whether the card was charged. Check the payment in Stripe before asking the client to pay.";
-    notify(`${label}: ${message}`, label);
+      "Stripe didn't answer, so it's not known yet whether the card was charged. Freshbos is confirming it with Stripe; the invoice's pay link is off until then.";
+    if (result.stripeHasIt)
+      setAutoBillState(db, invoiceSourceId, { status: "pending", stripeHasIt: true });
+    // Being confirmed, not declined (#659): the owner's email says so, and the client isn't emailed.
+    notify(`${label}: ${message}`, label, { unknown: true });
     return { status: "failed", message, card: label };
   }
   if (result.outcome === "started") {
@@ -571,5 +790,13 @@ export async function autoBillInvoice(
     recordEvent: opts.recordEvent,
     invoiceDraft,
   });
+  if (result.code === "mandate_missing")
+    forgetMethodWithoutMandate(
+      db,
+      inv.clientSourceId,
+      card.paymentMethodId,
+      opts.recordEvent,
+      "autobill",
+    );
   return { status: "failed", message, card: label, retrying: next === "retrying" };
 }

@@ -2,9 +2,12 @@
 // every document: the printable HTML, the binary PDF and the client portal.
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { files, invoices } from "../db/schema";
+import encodeJpeg from "jpeg-js/lib/encoder.js";
+import { documentLogoKey, encodePngRgb } from "./services/document-logo";
 import { parseJpeg, parsePng } from "./services/pdf-image";
 import { pdfDisplayText } from "./services/pdf-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
+import { readablePdf } from "./pdf-test-text";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -42,7 +45,7 @@ async function pdfText(path = "/api/invoices/1001/pdf?download=1"): Promise<stri
     headers: { Cookie: t!.getCookie() },
   });
   expect(res.status).toBe(200);
-  return Buffer.from(await res.arrayBuffer()).toString("latin1");
+  return readablePdf(new Uint8Array(await res.arrayBuffer()));
 }
 
 async function htmlView(): Promise<string> {
@@ -149,7 +152,7 @@ describe("Brand Appearance on documents", () => {
   it("uses the template, accent colour and font everywhere; the document's own style wins", async () => {
     await setup();
     const before = await pdfText();
-    expect(before).toContain("/BaseFont /Helvetica");
+    expect(before).toMatch(/\/BaseFont \/[A-Z]{6}\+FreshbosPDFSans /); // Helvetica's metrics
 
     const put = await t!.request("PUT", "/api/settings/brand", {
       template: "Classic",
@@ -160,8 +163,8 @@ describe("Brand Appearance on documents", () => {
     expect(put.status).toBe(200);
 
     const pdf = await pdfText();
-    expect(pdf).toContain("/BaseFont /Times-Roman");
-    expect(pdf).toContain("/BaseFont /Times-Bold");
+    expect(pdf).toMatch(/\/BaseFont \/[A-Z]{6}\+FreshbosPDFSerif /); // Times' metrics
+    expect(pdf).toMatch(/\/BaseFont \/[A-Z]{6}\+FreshbosPDFSerif-Bold /);
     expect(pdf).toContain("0.882 0.114 0.282 rg"); // #e11d48
     const html = await htmlView();
     expect(html).toContain('class="tpl-classic"');
@@ -204,7 +207,7 @@ describe("Brand Appearance on documents", () => {
       templateStyle: "classic",
     });
     const own = await pdfText();
-    expect(own).toContain("/BaseFont /Courier");
+    expect(own).toMatch(/\/BaseFont \/[A-Z]{6}\+FreshbosPDFMono /); // Courier's metrics
     expect(own).toContain("0.051 0.580 0.533 rg"); // #0d9488
   });
 
@@ -221,9 +224,7 @@ describe("Brand Appearance on documents", () => {
     const publicPdf = await t!.app.request(
       `https://books.example.com/api/public/invoices/${share.json.token}/pdf`,
     );
-    expect(Buffer.from(await publicPdf.arrayBuffer()).toString("latin1")).toContain(
-      "/Subtype /Image",
-    );
+    expect(readablePdf(new Uint8Array(await publicPdf.arrayBuffer()))).toContain("/Subtype /Image");
 
     expect((await t!.request("PUT", "/api/settings/brand", { showLogo: false })).status).toBe(200);
     expect(await pdfText()).not.toContain("/Subtype /Image");
@@ -233,6 +234,102 @@ describe("Brand Appearance on documents", () => {
       false,
     );
   });
+
+  it("downscales a large PNG or JPEG logo once for PDFs and keeps the copy in R2 (#536)", async () => {
+    // Noise doesn't compress, so these are about the size of a careless 1 MB logo upload.
+    const noise = (width: number, height: number, channels: number) => {
+      const data = new Uint8Array(width * height * channels);
+      for (let i = 0; i < data.length; i += 65536)
+        crypto.getRandomValues(data.subarray(i, i + 65536));
+      return data;
+    };
+    const png = await encodePngRgb({ width: 600, height: 600, rgb: noise(600, 600, 3) });
+    const jpeg = new Uint8Array(
+      encodeJpeg({ width: 1200, height: 600, data: noise(1200, 600, 4) }, 95).data,
+    );
+    expect(png.length).toBeGreaterThan(1_000_000);
+    expect(jpeg.length).toBeGreaterThan(500_000);
+
+    for (const [bytes, mediaType, size] of [
+      [png, "image/png", "/Width 112 /Height 112"],
+      [jpeg, "image/jpeg", "/Width 224 /Height 112"],
+    ] as const) {
+      await setup();
+      await uploadLogo(bytes, mediaType);
+      const res = await t!.app.request(
+        "https://books.example.com/api/invoices/1001/pdf?download=1",
+        {
+          headers: { Cookie: t!.getCookie() },
+        },
+      );
+      const pdf = new Uint8Array(await res.arrayBuffer());
+      expect(pdf.length).toBeLessThan(300_000);
+      const text = readablePdf(pdf);
+      expect(text).toContain("/Subtype /Image");
+      expect(text).toContain(size);
+      // The copy is stored, so later PDFs (and other Durable Object starts) skip the downscale.
+      const copy = await t!.storage.get(await documentLogoKey("logos/logo"));
+      expect(copy).not.toBeNull();
+      t!.close();
+      t = undefined;
+    }
+
+    // A logo that already fits is embedded as it is, with no copy.
+    await setup();
+    await uploadLogo(await tinyPng());
+    expect(await pdfText()).toContain("/Width 2 /Height 1");
+    expect(await t!.storage.get(await documentLogoKey("logos/logo"))).toBeNull();
+  }, 30_000);
+
+  it("deletes the old logo's document copy when the logo is replaced or removed (#587)", async () => {
+    await setup();
+    const big = () =>
+      encodePngRgb({ width: 400, height: 400, rgb: new Uint8Array(400 * 400 * 3).fill(200) });
+    const addLogo = async (sourceId: string, key: string) => {
+      await t!.storage.put(key, await big(), "image/png");
+      t!.db
+        .insert(files)
+        .values({
+          sourceId,
+          originalFilename: sourceId,
+          localPath: key,
+          mediaType: "image/png",
+          storageStatus: "stored",
+          rawJson: {},
+        })
+        .run();
+      expect(
+        (await t!.request("PUT", "/api/settings/business", { logoFileSourceId: sourceId })).status,
+      ).toBe(200);
+    };
+    const copyOf = async (key: string) => t!.storage.get(await documentLogoKey(key));
+
+    await addLogo("logo-old", "logos/old");
+    await pdfText();
+    expect(await copyOf("logos/old")).not.toBeNull();
+
+    // Replaced: the old copy is gone, and the next PDF makes the new one.
+    await addLogo("logo-new", "logos/new");
+    expect(await copyOf("logos/old")).toBeNull();
+    expect(await copyOf("logos/new")).toBeNull();
+    expect(await pdfText()).toContain("/Width 112 /Height 112");
+    expect(await copyOf("logos/new")).not.toBeNull();
+
+    // Saving other business fields leaves it alone.
+    await t!.request("PUT", "/api/settings/business", { name: "Acme Inc." });
+    expect(await copyOf("logos/new")).not.toBeNull();
+
+    // Removed: its copy goes too.
+    expect(
+      (await t!.request("PUT", "/api/settings/business", { logoFileSourceId: "" })).status,
+    ).toBe(200);
+    expect(await copyOf("logos/new")).toBeNull();
+
+    // Deleting a file that was once the logo also deletes a copy left behind.
+    await t!.storage.put(await documentLogoKey("logos/old"), await big(), "image/png");
+    expect((await t!.request("DELETE", "/api/files/logo-old")).status).toBe(200);
+    expect(await copyOf("logos/old")).toBeNull();
+  }, 30_000);
 
   it("decodes PNG (with transparency flattened on white) and reads JPEG sizes", async () => {
     const png = await parsePng(await tinyPng());

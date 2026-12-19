@@ -3,6 +3,7 @@
 // https://support.freshbooks.com/hc/en-us/articles/4404624622349).
 import { useState } from "react";
 import { Modal } from "../components/form-bits";
+import { DatePicker } from "../components/date-input";
 
 export type ExportPreset =
   | "all"
@@ -69,6 +70,13 @@ export function exportRange(
   }
 }
 
+/** Why a range can't be exported (start after end), or null. Generate Invoice says the same. */
+export function exportRangeError(range: { start?: string; end?: string }): string | null {
+  if (range.start && range.end && range.start > range.end)
+    return "The start date must be on or before the end date";
+  return null;
+}
+
 export type ExportFilter = {
   start?: string;
   end?: string;
@@ -118,7 +126,9 @@ export function ExportExpensesModal({
   const [includeArchived, setIncludeArchived] = useState(true);
   const [busy, setBusy] = useState(false);
   const range = exportRange(preset, today, custom);
+  const rangeError = exportRangeError(range);
   const run = async () => {
+    if (rangeError) return;
     setBusy(true);
     try {
       await onExport({ ...range, currency, includeArchived });
@@ -135,7 +145,12 @@ export function ExportExpensesModal({
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="btn primary" disabled={busy} onClick={() => void run()}>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={busy || rangeError !== null}
+            onClick={() => void run()}
+          >
             {busy ? "Exporting…" : mode === "csv" ? "Export CSV" : "Download ZIP"}
           </button>
         </>
@@ -161,25 +176,26 @@ export function ExportExpensesModal({
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <div className="field">
               <label htmlFor="expense-export-start">From</label>
-              <input
+              <DatePicker
                 id="expense-export-start"
-                className="input"
-                type="date"
                 value={custom.start ?? ""}
-                onChange={(e) => setCustom((c) => ({ ...c, start: e.target.value }))}
+                onChange={(v) => setCustom((c) => ({ ...c, start: v }))}
               />
             </div>
             <div className="field">
               <label htmlFor="expense-export-end">To</label>
-              <input
+              <DatePicker
                 id="expense-export-end"
-                className="input"
-                type="date"
                 value={custom.end ?? ""}
-                onChange={(e) => setCustom((c) => ({ ...c, end: e.target.value }))}
+                onChange={(v) => setCustom((c) => ({ ...c, end: v }))}
               />
             </div>
           </div>
+        )}
+        {rangeError && (
+          <p role="alert" style={{ color: "var(--red, #b91c1c)", fontSize: 12.5, margin: 0 }}>
+            {rangeError}
+          </p>
         )}
         <div className="field">
           <label htmlFor="expense-export-currency">Currency</label>

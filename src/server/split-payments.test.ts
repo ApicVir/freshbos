@@ -4,7 +4,6 @@
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
-import { resetRateLimit } from "./services/auth-store";
 
 let app: ReturnType<typeof createTestApp>;
 const cents = (n: unknown) => {
@@ -22,7 +21,6 @@ async function api(method: string, path: string, body?: unknown) {
 const create = (what: string, body: unknown) => api("POST", "resources/" + what, body);
 let vendor: string, client: string;
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp(
     {},
     {

@@ -154,7 +154,8 @@ describe("reconciliationMath", () => {
 
   it("parses balances exactly, per currency", () => {
     expect(parseBalanceMinor("1,234.56", 2, "x")).toBe(123_456);
-    expect(parseBalanceMinor("1.005", 2, "x")).toBe(101);
+    // More decimals than the currency keeps are refused, not rounded (#717).
+    expectError(() => parseBalanceMinor("1.005", 2, "endingBalance"), 400, /2 decimal places/);
     expect(parseBalanceMinor(-20, 2, "x")).toBe(-2_000);
     expect(parseBalanceMinor("1500", 0, "x")).toBe(1_500);
     expectError(() => parseBalanceMinor("abc", 2, "endingBalance"), 400, /endingBalance/);
@@ -265,7 +266,7 @@ describe("adding unmatched money in as other income", () => {
       date: "2026-03-06",
       currencyCode: "USD",
       sourceName: "Merchant tx-in",
-      categoryName: "General Income",
+      categoryName: "Other",
     });
     expect(getTx("tx-in")).toMatchObject({ status: "matched" });
     expectError(() => createIncomeForTransaction(db, "tx-in"), 409, /already matched/);

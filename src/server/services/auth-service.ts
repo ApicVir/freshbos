@@ -14,7 +14,7 @@ import {
   restrictsClients,
 } from "../../shared/client-access";
 import { readSettings } from "../settings-store";
-import { normalizeHourlyRate } from "../../shared/money";
+import { checkedHourlyRate } from "../../shared/money";
 import type { ClientAccess } from "../../shared/client-access";
 
 export type AppDatabase = ReturnType<typeof createDatabase>["db"];
@@ -165,11 +165,20 @@ export interface TeamMemberRecord {
   fullName: string;
   email: string;
   phone: string;
+  /** Home address (FreshBooks: team member profile → Home Address), free text. */
+  address: string;
   jobTitle: string;
   role: RoleName;
   roleLabel: string;
   level: number;
   billableRate: number;
+  /**
+   * What the member costs per hour (FreshBooks: Cost Rate, "how much you pay your team members"),
+   * subtracted as labour cost in Project Profitability (#560). Only owners and admins see it.
+   */
+  costRate: number;
+  /** Hours a week the member can work (FreshBooks: Capacity), for Team Utilization (#560). */
+  capacityHours: number;
   currencyCode: string;
   status: "Active" | "Invited" | "Suspended" | "Archived" | "Deleted";
   visibilityState: number;
@@ -276,11 +285,14 @@ function buildMemberRecord(
     fullName,
     email,
     phone: String(uRaw.phone ?? mRaw.phone ?? ""),
+    address: String(uRaw.address ?? mRaw.address ?? ""),
     jobTitle: String(mRaw.jobTitle ?? mRaw.job_title ?? uRaw.jobTitle ?? resolvedPerms.roleLabel),
     role,
     roleLabel: resolvedPerms.roleLabel,
     level: resolvedPerms.level,
     billableRate: Number(mRaw.billableRate ?? mRaw.rate ?? uRaw.billableRate ?? 0) || 0,
+    costRate: Number(mRaw.costRate ?? uRaw.costRate ?? 0) || 0,
+    capacityHours: Number(mRaw.capacityHours ?? uRaw.capacityHours ?? 0) || 0,
     currencyCode: String(mRaw.currencyCode ?? ""),
     status,
     visibilityState: vis,
@@ -438,6 +450,21 @@ function cleanString(value: unknown, max = 200): string {
 }
 
 /**
+ * A team-member change the caller got wrong (bad email, duplicate, last owner). Its message is
+ * safe to show; ops turn it into a 4xx. Any other error from these functions is unexpected and
+ * goes through errorToResult (logged, "Internal server error" in production).
+ */
+export class TeamMemberError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 404 = 400,
+  ) {
+    super(message);
+    this.name = "TeamMemberError";
+  }
+}
+
+/**
  * Creates a team member. New members have no password: they set one through a single-use invite link.
  * Owners are created only through first-run setup or `createOwnerAccount`.
  */
@@ -448,16 +475,18 @@ export function createTeamMemberRecord(
     status?: "Active" | "Invited";
     allowOwner?: boolean;
     ceiling?: ResolvedPermissions | null;
+    /** The person's id when they already have a login (another business, #290): one login, one id. */
+    userSourceId?: string;
   } = {},
 ): TeamMemberRecord {
   const email = cleanString(body.email, 254).toLowerCase();
-  if (!isValidEmail(email)) throw new Error("A valid email address is required");
+  if (!isValidEmail(email)) throw new TeamMemberError("A valid email address is required");
   const firstName = cleanString(body.firstName ?? body.first_name, 100);
   const lastName = cleanString(body.lastName ?? body.last_name, 100);
-  if (!firstName) throw new Error("First name is required");
+  if (!firstName) throw new TeamMemberError("First name is required");
 
   const existing = listTeamMembers(db).find((m) => m.email.toLowerCase() === email);
-  if (existing) throw new Error("A team member with that email already exists");
+  if (existing) throw new TeamMemberError("A team member with that email already exists");
 
   const username =
     cleanString(body.username, 64)
@@ -471,7 +500,9 @@ export function createTeamMemberRecord(
     options.ceiling,
   );
   const resolved = resolveMemberPermissions(role, customPermissions);
-  const billableRate = normalizeHourlyRate(body.billableRate ?? body.rate ?? 0);
+  const billableRate = memberRate(body.billableRate ?? body.rate, "the billable rate");
+  const costRate = memberRate(body.costRate, "the cost rate");
+  const capacityHours = normalizeCapacityHours(body.capacityHours);
   const jobTitle = cleanString(body.jobTitle ?? body.job_title, 120) || resolved.roleLabel;
   const status = options.status ?? "Invited";
   const assignedProjectIds = Array.isArray(body.assignedProjectIds)
@@ -482,11 +513,12 @@ export function createTeamMemberRecord(
   // (Settings → Team → Default Client Access, read then, as in FreshBooks).
   const clientAccessPending = status === "Invited" && body.clientAccess === undefined;
   const phone = cleanString(body.phone, 40);
+  const address = cleanString(body.address, 500);
 
   const business = getPrimaryBusiness(db);
   const businessSourceId = business?.sourceId ?? "";
   const accountSourceId = business?.accountId ?? null;
-  const userSourceId = `user-${crypto.randomUUID()}`;
+  const userSourceId = options.userSourceId ?? `user-${crypto.randomUUID()}`;
   const membershipSourceId = `team-${crypto.randomUUID()}`;
 
   db.insert(users)
@@ -506,9 +538,12 @@ export function createTeamMemberRecord(
         last_name: lastName,
         email,
         phone,
+        address,
         role,
         jobTitle,
         billableRate,
+        costRate,
+        capacityHours,
         status,
         vis_state: 0,
         assignedProjectIds,
@@ -537,9 +572,12 @@ export function createTeamMemberRecord(
         name: [firstName, lastName].filter(Boolean).join(" "),
         email,
         phone,
+        address,
         jobTitle,
         role: resolved.roleLabel,
         billableRate,
+        costRate,
+        capacityHours,
         status,
         vis_state: 0,
         visibilityState: 0,
@@ -563,6 +601,25 @@ export function createTeamMemberRecord(
   }
 
   return getTeamMemberByUserId(db, userSourceId)!;
+}
+
+/**
+ * A member's billable or cost rate from a create/update body: blank or 0 is no rate; anything
+ * else must be a plain, non-negative number of at most 2 decimals and 999,999,999.99 (#602 review).
+ */
+function memberRate(value: unknown, label: string, stored?: number): number {
+  // The member's saved rate is accepted unchanged, even with 3 decimals from before v0.7.2 (#680).
+  const checked = checkedHourlyRate(value, label, { stored });
+  if ("error" in checked) throw new TeamMemberError(checked.error);
+  return checked.rate ?? 0;
+}
+
+/** Weekly capacity in hours: 0 to 168, to two decimals (blank or invalid = 0, not set). */
+export function normalizeCapacityHours(value: unknown): number {
+  const n =
+    typeof value === "string" ? Number(value.trim()) : typeof value === "number" ? value : 0;
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(Math.min(n, 168) * 100) / 100;
 }
 
 export type TeamMemberEditor = { member: TeamMemberRecord };
@@ -654,7 +711,7 @@ export function updateTeamMemberRecord(
   options: { ceiling?: ResolvedPermissions | null } = {},
 ): TeamMemberRecord {
   const found = findTeamMemberByIdentifier(db, identifier);
-  if (!found) throw new Error(`Team member '${identifier}' not found`);
+  if (!found) throw new TeamMemberError("Team member not found", 404);
   const { member, userRow } = found;
 
   const uRaw = isRecord(userRow.rawJson) ? { ...userRow.rawJson } : {};
@@ -670,11 +727,11 @@ export function updateTeamMemberRecord(
   let email = member.email;
   if (body.email !== undefined) {
     const next = cleanString(body.email, 254).toLowerCase();
-    if (!isValidEmail(next)) throw new Error("A valid email address is required");
+    if (!isValidEmail(next)) throw new TeamMemberError("A valid email address is required");
     const clash = listTeamMembers(db).find(
       (m) => m.email.toLowerCase() === next && m.userSourceId !== member.userSourceId,
     );
-    if (clash) throw new Error("Another team member already uses that email");
+    if (clash) throw new TeamMemberError("Another team member already uses that email");
     email = next;
   }
   const username =
@@ -690,9 +747,18 @@ export function updateTeamMemberRecord(
       : member.jobTitle;
   const billableRate =
     body.billableRate !== undefined || body.rate !== undefined
-      ? normalizeHourlyRate(body.billableRate ?? body.rate ?? 0)
+      ? memberRate(body.billableRate ?? body.rate, "the billable rate", member.billableRate)
       : member.billableRate;
+  const costRate =
+    body.costRate !== undefined
+      ? memberRate(body.costRate, "the cost rate", member.costRate)
+      : member.costRate;
+  const capacityHours =
+    body.capacityHours !== undefined
+      ? normalizeCapacityHours(body.capacityHours)
+      : member.capacityHours;
   const phone = body.phone !== undefined ? cleanString(body.phone, 40) : member.phone;
+  const address = body.address !== undefined ? cleanString(body.address, 500) : member.address;
 
   const customPermissions =
     body.customPermissions !== undefined
@@ -706,20 +772,27 @@ export function updateTeamMemberRecord(
       ? Number(body.visibilityState) || 0
       : body.vis_state !== undefined
         ? Number(body.vis_state) || 0
-        : body.status === "Archived"
-          ? 1
-          : body.status === "Active"
-            ? 0
-            : member.visibilityState;
+        : body.status === "Deleted"
+          ? 2
+          : body.status === "Archived"
+            ? 1
+            : body.status === "Active" || body.status === "Invited"
+              ? 0
+              : member.visibilityState;
   const allowedStatuses = ["Active", "Invited", "Suspended", "Archived", "Deleted"];
-  const status =
+  let status =
     body.status !== undefined && allowedStatuses.includes(String(body.status))
       ? String(body.status)
       : nextVis === 2
         ? "Deleted"
         : nextVis === 1
           ? "Archived"
-          : member.status;
+          : nextVis === 0 && (member.status === "Deleted" || member.status === "Archived")
+            ? "Active"
+            : member.status;
+  // Deleting removed the member's password, so an undeleted member who hasn't set a new one is
+  // Invited (they sign in again through a fresh invite link), not Active.
+  if (member.status === "Deleted" && status === "Active" && !member.hasPassword) status = "Invited";
 
   const assignedProjectIds = Array.isArray(body.assignedProjectIds)
     ? body.assignedProjectIds.map(String).slice(0, 500)
@@ -736,9 +809,12 @@ export function updateTeamMemberRecord(
     last_name: lastName,
     email,
     phone,
+    address,
     role,
     jobTitle,
     billableRate,
+    costRate,
+    capacityHours,
     status,
     vis_state: nextVis,
     visibilityState: nextVis,
@@ -785,9 +861,12 @@ export function updateTeamMemberRecord(
           name: fullName,
           email,
           phone,
+          address,
           jobTitle,
           role: resolved.roleLabel,
           billableRate,
+          costRate,
+          capacityHours,
           status,
           vis_state: nextVis,
           visibilityState: nextVis,
@@ -841,19 +920,27 @@ export function updateTeamMemberRecord(
   return getTeamMemberByUserId(db, userRow.sourceId)!;
 }
 
+/**
+ * Deletes a member from the team, as FreshBooks does: they can't sign in and leave the active list,
+ * but the member record stays (status Deleted, visibilityState 2) so their name stays on their time,
+ * reports and the audit log, their billable rate keeps valuing their unbilled time, and they can be
+ * undeleted from the deleted view. The caller removes their password, sessions and tokens
+ * (deleteUserAuthData).
+ */
 export function deleteTeamMemberRecord(db: AppDatabase, identifier: string): TeamMemberRecord {
   const found = findTeamMemberByIdentifier(db, identifier);
-  if (!found) throw new Error(`Team member '${identifier}' not found`);
+  if (!found) throw new TeamMemberError("Team member not found", 404);
   const { member, userRow } = found;
   if (isLastActiveOwner(db, member)) {
-    throw new Error("Cannot delete the last owner");
+    throw new TeamMemberError("Cannot delete the last owner");
   }
-  db.delete(memberships).where(eq(memberships.userSourceId, userRow.sourceId)).run();
-  db.delete(permissions)
-    .where(eq(permissions.key, `member:${member.sourceId}`))
-    .run();
-  db.delete(users).where(eq(users.sourceId, userRow.sourceId)).run();
-  return member;
+  updateTeamMemberRecord(db, userRow.sourceId, { status: "Deleted", visibilityState: 2 });
+  const fresh = db.select().from(users).where(eq(users.sourceId, userRow.sourceId)).get();
+  const raw = isRecord(fresh?.rawJson) ? { ...fresh!.rawJson } : {};
+  raw.hasPassword = false;
+  raw.deletedAt = new Date().toISOString();
+  db.update(users).set({ rawJson: raw }).where(eq(users.sourceId, userRow.sourceId)).run();
+  return getTeamMemberByUserId(db, userRow.sourceId) ?? member;
 }
 
 /** Updates `lastLoginAt` on the user (non-secret metadata). */

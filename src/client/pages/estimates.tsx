@@ -1,6 +1,9 @@
-import { useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import type { ListServerQuery } from "../components/kit";
+import { LinkedAgreements } from "../components/linked-agreements";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
+import { useEmailRequest } from "../lib/email-request";
 import {
   Archive,
   ArrowLeft,
@@ -13,6 +16,7 @@ import {
   FilePlus,
   FolderOpen,
   FolderPlus,
+  History,
   Link2,
   MessageSquare,
   Printer,
@@ -21,6 +25,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  apiGet,
   apiSend,
   clientNameMap,
   emailGreetingName,
@@ -30,10 +35,13 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import type { ClientRow, EstimateRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
+import { useClientsByIds } from "../lib/client-picker";
+import { ClientPicker } from "../components/client-picker";
 import { Dropdown, Loading, StatusBadge } from "../components/ui";
 import {
   DocumentStatusBanner,
   ListTable as DataTable,
+  NarrowRowSummary,
   OnboardingBanner,
   PaperDocumentSheet,
   useDocumentTaxNumbers,
@@ -47,8 +55,10 @@ import { useToast } from "../components/toast";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { DocumentComments } from "./documents/comments";
 import { ConvertToProjectModal } from "./documents/convert-to-project";
+import { CreateFromRecentModal, downloadEstimatePdf } from "./documents/recent-estimates";
+import { useEstimateWording } from "../lib/estimate-wording";
 import { fetchShareLink } from "./documents/share-link";
-import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
+import { useDocumentLifecycle } from "./documents/lifecycle";
 import type { HiddenView } from "./documents/lifecycle";
 import {
   copiedDocumentFields,
@@ -59,6 +69,8 @@ import {
 import { storedDocumentTotals } from "./documents/totals";
 import {
   documentAuditEvents,
+  historyDate,
+  createdAmount,
   recordChangeEvents,
   sortHistory,
   useCurrentUserName,
@@ -69,12 +81,19 @@ import {
   isProposalDocument,
   proposalSections as readProposalSections,
 } from "./documents/portal-data";
-import { defaultCurrency, formatDate, money } from "../lib/format";
+import { useBusinessProfile } from "../lib/business";
+import { defaultCurrency, formatDate, money, moneyWithCode } from "../lib/format";
+import { estimateListStatus } from "../../shared/estimate-list";
+import {
+  canMarkEstimateAccepted,
+  canMarkEstimateSent,
+  isConvertedEstimate,
+} from "./documents/estimate-status";
 
 const ESTIMATE_STATUSES = ["Accepted", "Draft", "Invoiced", "Sent", "Viewed", "Declined"];
 
 function moneyCode(val: unknown, currency = defaultCurrency()): string {
-  return `${money(amt(val), currency)} ${currency}`;
+  return moneyWithCode(amt(val), currency);
 }
 
 async function postResourceAction<T = unknown>(
@@ -86,16 +105,14 @@ async function postResourceAction<T = unknown>(
   return apiSend<T>(`/api/resources/${resource}/${sourceId}/actions/${action}`, "POST", body);
 }
 
+/** The status the list shows (src/shared/estimate-list.ts, which the server's list uses too). */
 function displayEstimateStatus(est: EstimateRow): string {
   const raw = (est.rawJson ?? {}) as Raw;
-  // uiStatus keeps the status a deleted estimate had (and gets back on restore).
-  const s = String(est.uiStatus || raw.display_status || est.status || "draft").toLowerCase();
-  if (s === "accepted") return "Accepted";
-  if (s === "invoiced") return "Invoiced";
-  if (s === "viewed") return "Viewed";
-  if (s === "sent") return "Sent";
-  if (s === "declined") return "Declined";
-  return "Draft";
+  return estimateListStatus({
+    uiStatus: est.uiStatus,
+    status: est.status,
+    rawDisplayStatus: raw.display_status,
+  });
 }
 
 function estimateDescription(est: EstimateRow): string {
@@ -113,8 +130,60 @@ function estimateDescription(est: EstimateRow): string {
   return "";
 }
 
+type EstimateListParams = {
+  view: "active" | "archived" | "deleted";
+  status?: string;
+  client?: string;
+  currency?: string;
+  docType?: string;
+};
+
+/** What GET /api/estimates/list answers (src/server/ops/domain-list-pages-documents.ts). */
+type EstimatesPageData = { rows: EstimateRow[]; total: number; recent: EstimateRow[] };
+
+const ESTIMATE_SORT_KEYS: Record<string, string> = {
+  client: "client",
+  date: "date",
+  amount: "amount",
+};
+
+function estimatesListUrl(
+  params: EstimateListParams,
+  table: ListServerQuery | null,
+  opts: { all?: boolean } = {},
+): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
+  if (table?.search) qs.set("q", table.search);
+  const sort = table?.sortKey ? ESTIMATE_SORT_KEYS[table.sortKey] : undefined;
+  if (sort) {
+    qs.set("sort", sort);
+    qs.set("dir", table?.sortDir === 1 ? "asc" : "desc");
+  }
+  if (opts.all) qs.set("all", "1");
+  else if (table) {
+    qs.set("offset", String((table.page - 1) * table.pageSize));
+    qs.set("limit", String(table.pageSize));
+  }
+  return `/api/estimates/list?${qs.toString()}`;
+}
+
+/** One page of the Estimates list and the recent estimates, from the server. */
+function useEstimatesPage(params: EstimateListParams, table: ListServerQuery | null) {
+  return useQuery({
+    // Under ["resources", "estimates"], so every estimate change refreshes it.
+    queryKey: ["resources", "estimates", "page", params, table],
+    enabled: table !== null,
+    queryFn: () =>
+      apiGet<{ data: EstimatesPageData }>(estimatesListUrl(params, table)).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+}
+
 export function EstimatesPage() {
   const navigate = useNavigate();
+  // "Quotes" for an English (UK) account (#514).
+  const w = useEstimateWording();
   const qc = useQueryClient();
   const toast = useToast();
   const run = useRunAction();
@@ -122,15 +191,12 @@ export function EstimatesPage() {
   // Staff can only mark estimates accepted on the client's behalf; that is never a client signature.
   const staffAcceptBody = { onBehalfOfClient: true, actorName: currentUserName || undefined };
 
-  const estimates = useResourceList<EstimateRow>("estimates");
-  const clients = useResourceList<ClientRow>("clients");
   const createEstimate = useCreateResource<EstimateRow>("estimates");
   const updateEstimate = useUpdateResource("estimates");
   const lifecycle = useDocumentLifecycle("estimates");
   // The archived or deleted list (FreshBooks: deleted documents can be viewed and restored), or null for the active one.
   const [hiddenView, setHiddenView] = useState<HiddenView | null>(null);
   const showArchived = hiddenView !== null;
-  const archived = useArchivedDocuments<EstimateRow>("estimates", hiddenView);
 
   // Filters
   const [statusFilter, setStatusFilter] = useState("");
@@ -141,40 +207,29 @@ export function EstimatesPage() {
   // Modals
   const [emailModalEst, setEmailModalEst] = useState<EstimateRow | null>(null);
   const [projectModalEst, setProjectModalEst] = useState<EstimateRow | null>(null);
+  const [fromRecentOpen, setFromRecentOpen] = useState(false);
 
-  const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
-  const clientMap = useMemo(() => {
-    const m = new Map<string, ClientRow>();
-    for (const c of clients.data ?? []) m.set(c.sourceId, c);
-    return m;
-  }, [clients.data]);
-
-  const rows = estimates.data ?? [];
-
-  const filtered = useMemo(() => {
-    return rows.filter((e) => {
-      const st = displayEstimateStatus(e);
-      const cur = (e.currencyCode ?? defaultCurrency()).toUpperCase();
-      const raw = (e.rawJson ?? {}) as Raw;
-      const docType = isProposalDocument(e as unknown as Raw) ? "proposal" : "estimate";
-
-      if (statusFilter && st.toLowerCase() !== statusFilter.toLowerCase()) return false;
-      if (clientFilter && e.clientSourceId !== clientFilter) return false;
-      if (currencyFilter && cur !== currencyFilter.toUpperCase()) return false;
-      if (docTypeFilter && docType !== docTypeFilter) return false;
-
-      return true;
-    });
-  }, [rows, statusFilter, clientFilter, currencyFilter, docTypeFilter]);
-
-  const recent = useMemo(
-    () =>
-      [...rows]
-        .sort((a, b) =>
-          (b.createDate ?? b.updatedAt ?? "").localeCompare(a.createDate ?? a.updatedAt ?? ""),
-        )
-        .slice(0, 4),
-    [rows],
+  // The list is filtered, sorted and paged on the server (src/server/ops/domain-list-pages-documents.ts),
+  // with the same rules (src/shared/estimate-list.ts): never every estimate of large books.
+  const [tableQuery, setTableQuery] = useState<ListServerQuery | null>(null);
+  const listFilters: EstimateListParams = {
+    view: hiddenView ?? "active",
+    status: statusFilter || undefined,
+    client: clientFilter || undefined,
+    currency: currencyFilter || undefined,
+    docType: docTypeFilter || undefined,
+  };
+  const estimatesPage = useEstimatesPage(listFilters, tableQuery);
+  const pageData = estimatesPage.data;
+  const recent = pageData?.recent ?? [];
+  // The clients of the estimates on screen only (#492).
+  const screenClients = useClientsByIds(
+    [...(pageData?.rows ?? []), ...recent, emailModalEst].map((e) => e?.clientSourceId),
+  );
+  const names = useMemo(() => clientNameMap(screenClients.data), [screenClients.data]);
+  const clientMap = useMemo(
+    () => new Map((screenClients.data ?? []).map((c) => [c.sourceId, c as ClientRow])),
+    [screenClients.data],
   );
 
   const duplicate = (e: EstimateRow) =>
@@ -193,14 +248,14 @@ export function EstimatesPage() {
         ...copiedDocumentFields(e, raw),
         documentType: raw.documentType ?? "estimate",
       });
-      toast(`Duplicated Estimate ${e.estimateNumber ?? e.sourceId}`, "success");
+      toast(w(`Duplicated Estimate ${e.estimateNumber ?? e.sourceId}`), "success");
       if (r.data?.sourceId) {
         navigate({
           to: "/estimates/$estimateId",
           params: (p) => ({ ...p, estimateId: r.data.sourceId }),
         });
       }
-    }, "Couldn't duplicate the estimate");
+    }, w("Couldn't duplicate the estimate"));
 
   const convertToInvoice = (e: EstimateRow) =>
     run(async () => {
@@ -211,19 +266,19 @@ export function EstimatesPage() {
       );
       qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
-      toast(`Converted Estimate ${e.estimateNumber ?? e.sourceId} to Invoice`, "success");
+      toast(w(`Converted Estimate ${e.estimateNumber ?? e.sourceId} to Invoice`), "success");
       const newInvId = res?.data?.sourceId;
       if (newInvId) {
         navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: newInvId }) });
       }
-    }, "Couldn't convert the estimate");
+    }, w("Couldn't convert the estimate"));
 
   const markAsAccepted = (e: EstimateRow) =>
     run(async () => {
       await postResourceAction("estimates", e.sourceId, "accept", staffAcceptBody);
       qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
-      toast(`Estimate ${e.estimateNumber ?? e.sourceId} marked as Accepted`, "success");
-    }, "Couldn't mark the estimate as accepted");
+      toast(w(`Estimate ${e.estimateNumber ?? e.sourceId} marked as Accepted`), "success");
+    }, w("Couldn't mark the estimate as accepted"));
 
   const bulkActions: BulkAction<EstimateRow>[] = [
     {
@@ -231,19 +286,27 @@ export function EstimatesPage() {
       icon: <Send size={13} />,
       onClick: async (selectedRows, clearSelection) => {
         let done = 0;
+        // Accepted and converted estimates keep their status (#509).
+        const markable = selectedRows.filter(canMarkEstimateSent);
+        const skipped = selectedRows.length - markable.length;
         try {
-          for (const e of selectedRows) {
+          for (const e of markable) {
             await updateEstimate.mutateAsync({
               sourceId: e.sourceId,
               body: { status: "sent", uiStatus: "sent" },
             });
             done++;
           }
-          toast(`Marked ${selectedRows.length} estimate(s) as sent`, "success");
+          toast(
+            w(
+              `Marked ${markable.length} estimate(s) as sent${skipped ? `; ${skipped} accepted or invoiced left as they are` : ""}`,
+            ),
+            "success",
+          );
           clearSelection();
         } catch (err) {
           toast(
-            `Marked ${done} of ${selectedRows.length} as sent, then failed: ${errorMessage(err)}`,
+            `Marked ${done} of ${markable.length} as sent, then failed: ${errorMessage(err)}`,
             "error",
           );
         }
@@ -255,22 +318,51 @@ export function EstimatesPage() {
       icon: <CheckCircle size={13} />,
       onClick: async (selectedRows, clearSelection) => {
         let done = 0;
+        // Accepted and converted estimates keep their status (#690).
+        const markable = selectedRows.filter(canMarkEstimateAccepted);
+        const skipped = selectedRows.length - markable.length;
         try {
-          for (const e of selectedRows) {
+          for (const e of markable) {
             await postResourceAction("estimates", e.sourceId, "accept", staffAcceptBody);
             done++;
           }
-          toast(`Marked ${selectedRows.length} estimate(s) as accepted`, "success");
+          toast(
+            w(
+              `Marked ${markable.length} estimate(s) as accepted${skipped ? `; ${skipped} accepted or invoiced left as they are` : ""}`,
+            ),
+            "success",
+          );
           clearSelection();
         } catch (err) {
           toast(
-            `Marked ${done} of ${selectedRows.length} as accepted, then failed: ${errorMessage(err)}`,
+            `Marked ${done} of ${markable.length} as accepted, then failed: ${errorMessage(err)}`,
             "error",
           );
         }
         qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
       },
     },
+    // FreshBooks: tick one estimate, then Convert to Project from the checkbox actions (#343).
+    ...(showArchived
+      ? []
+      : [
+          {
+            label: "Convert to Project",
+            icon: <FolderPlus size={13} />,
+            isVisible: (selectedRows: EstimateRow[]) => selectedRows.length === 1,
+            onClick: (selectedRows: EstimateRow[], clearSelection: () => void) => {
+              const e = selectedRows[0];
+              if (!e) return;
+              clearSelection();
+              if (e.projectSourceId)
+                navigate({
+                  to: "/projects/$projectId",
+                  params: (p) => ({ ...p, projectId: String(e.projectSourceId) }),
+                });
+              else setProjectModalEst(e);
+            },
+          },
+        ]),
     ...(showArchived
       ? [
           {
@@ -303,7 +395,7 @@ export function EstimatesPage() {
   const columns: ListColumn<EstimateRow>[] = [
     {
       key: "client",
-      header: "Client / Estimate Number",
+      header: w("Client / Estimate Number"),
       width: "26%",
       sortable: true,
       sortValue: (e: EstimateRow) => names.get(e.clientSourceId ?? "") ?? "",
@@ -324,6 +416,10 @@ export function EstimatesPage() {
               {e.estimateNumber ?? e.sourceId}
               {isProposal ? " · Proposal" : ""}
             </div>
+            <NarrowRowSummary>
+              <span>{moneyCode(e.amount, e.currencyCode ?? defaultCurrency())}</span>
+              <StatusBadge status={displayEstimateStatus(e)} />
+            </NarrowRowSummary>
           </div>
         );
       },
@@ -402,12 +498,12 @@ export function EstimatesPage() {
           marginBottom: 20,
         }}
       >
-        <h1 style={{ margin: 0 }}>Estimates and Proposals</h1>
+        <h1 style={{ margin: 0 }}>{w("Estimates")}</h1>
         <div />
         <div className="actions" style={{ justifySelf: "end" }}>
-          <Dropdown label="Create New...">
+          <Dropdown label="Create New…">
             <button onClick={() => navigate({ to: "/estimates/new" })}>
-              <FilePlus size={15} /> Estimate
+              <FilePlus size={15} /> {w("Estimate")}
             </button>
             <button
               onClick={() =>
@@ -415,6 +511,9 @@ export function EstimatesPage() {
               }
             >
               <FileCheck size={15} /> Proposal
+            </button>
+            <button onClick={() => setFromRecentOpen(true)}>
+              <History size={15} /> Create from Recent…
             </button>
           </Dropdown>
         </div>
@@ -425,18 +524,18 @@ export function EstimatesPage() {
           {/* Dismissible Onboarding Banner */}
           <OnboardingBanner
             storageKey="fb-onboard-estimates"
-            headline="Win More Work with Estimates and Proposals"
+            headline={w("Win More Work with Estimates and Proposals")}
             columns={[
               {
-                title: "Get Going with Estimates",
-                description: "Learn how Estimates and fast approvals get you paid.",
-                ctaLabel: "Create Estimate",
+                title: w("Get Going with Estimates"),
+                description: w("Learn how Estimates and fast approvals get you paid."),
+                ctaLabel: w("Create Estimate"),
                 illustration: "estimate-check",
                 onCtaClick: () => navigate({ to: "/estimates/new" }),
               },
               {
                 title: "One-Click Invoices",
-                description: "Easily turn Estimates into Invoices with just a single click.",
+                description: w("Easily turn Estimates into Invoices with just a single click."),
                 illustration: "estimate-convert",
               },
               {
@@ -493,19 +592,31 @@ export function EstimatesPage() {
 
           {/* All Estimates and Proposals Table */}
           <DataTable<EstimateRow>
-            title={
+            title={w(
               hiddenView === "deleted"
                 ? "Deleted Estimates and Proposals"
                 : hiddenView === "archived"
                   ? "Archived Estimates and Proposals"
-                  : "All Estimates and Proposals"
-            }
+                  : "All Estimates and Proposals",
+            )}
             onQuickAdd={() => navigate({ to: "/estimates/new" })}
-            rows={showArchived ? (archived.data ?? []) : filtered}
+            rows={pageData?.rows ?? []}
             columns={columns}
             rowKey={(e) => e.sourceId}
-            loading={showArchived ? archived.isLoading : estimates.isLoading}
-            emptyMessage={hiddenView ? `No ${hiddenView} estimates or proposals.` : undefined}
+            loading={estimatesPage.isLoading}
+            loadError={estimatesPage.data ? undefined : estimatesPage.error}
+            onRetry={() => void estimatesPage.refetch()}
+            server={{
+              total: pageData?.total ?? 0,
+              onQueryChange: setTableQuery,
+              filters: listFilters,
+              // Every matching estimate, as the few fields the list keeps.
+              selectAll: () =>
+                apiGet<{ data: { rows: EstimateRow[] } }>(
+                  estimatesListUrl(listFilters, tableQuery, { all: true }),
+                ).then((r) => r.data.rows),
+            }}
+            emptyMessage={hiddenView ? w(`No ${hiddenView} estimates or proposals.`) : undefined}
             onRowClick={(e) =>
               navigate({
                 to: "/estimates/$estimateId",
@@ -519,20 +630,6 @@ export function EstimatesPage() {
                 : bulkActions
             }
             searchPlaceholder="Search"
-            filterPredicate={(e, q) => {
-              const raw = (e.rawJson ?? {}) as Raw;
-              const cName =
-                names.get(e.clientSourceId ?? "") ||
-                (raw.current_organization as string) ||
-                (raw.organization as string) ||
-                "";
-              const num = e.estimateNumber ?? e.sourceId ?? "";
-              const desc = estimateDescription(e);
-              const st = displayEstimateStatus(e);
-              return [cName, num, desc, st, String(e.amount ?? "")].some((v) =>
-                v.toLowerCase().includes(q.toLowerCase()),
-              );
-            }}
             advancedSearchContent={
               <div>
                 <div
@@ -540,8 +637,9 @@ export function EstimatesPage() {
                   style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12 }}
                 >
                   <div className="field">
-                    <label>Status</label>
+                    <label htmlFor="estimate-adv-status">Status</label>
                     <select
+                      id="estimate-adv-status"
                       className="select"
                       value={statusFilter}
                       onChange={(e) => setStatusFilter(e.target.value)}
@@ -555,25 +653,19 @@ export function EstimatesPage() {
                     </select>
                   </div>
                   <div className="field">
-                    <label>Client</label>
-                    <select
-                      className="select"
+                    <label htmlFor="estimate-client-filter">Client</label>
+                    <ClientPicker
+                      id="estimate-client-filter"
+                      includeArchived
                       value={clientFilter}
-                      onChange={(e) => setClientFilter(e.target.value)}
-                    >
-                      <option value="">All Clients</option>
-                      {(clients.data ?? []).map((c) => (
-                        <option key={c.sourceId} value={c.sourceId}>
-                          {c.organization ||
-                            [c.firstName, c.lastName].filter(Boolean).join(" ") ||
-                            c.sourceId}
-                        </option>
-                      ))}
-                    </select>
+                      options={[{ value: "", label: "All Clients" }]}
+                      onChange={(v) => setClientFilter(v)}
+                    />
                   </div>
                   <div className="field">
-                    <label>Currency</label>
+                    <label htmlFor="estimate-adv-currency">Currency</label>
                     <select
+                      id="estimate-adv-currency"
                       className="select"
                       value={currencyFilter}
                       onChange={(e) => setCurrencyFilter(e.target.value)}
@@ -587,16 +679,17 @@ export function EstimatesPage() {
                     </select>
                   </div>
                   <div className="field">
-                    <label>Document Type</label>
+                    <label htmlFor="estimate-adv-document-type">Document Type</label>
                     <select
+                      id="estimate-adv-document-type"
                       className="select"
                       value={docTypeFilter}
                       onChange={(e) =>
                         setDocTypeFilter(e.target.value as "" | "estimate" | "proposal")
                       }
                     >
-                      <option value="">Estimates & Proposals</option>
-                      <option value="estimate">Estimates Only</option>
+                      <option value="">{w("Estimates & Proposals")}</option>
+                      <option value="estimate">{w("Estimates Only")}</option>
                       <option value="proposal">Proposals Only</option>
                     </select>
                   </div>
@@ -641,6 +734,7 @@ export function EstimatesPage() {
                       label: "Convert to Invoice",
                       icon: <FilePlus size={14} />,
                       onClick: (e) => convertToInvoice(e),
+                      isVisible: (e) => !isConvertedEstimate(e),
                     },
                     {
                       label: "Convert to Project",
@@ -657,10 +751,16 @@ export function EstimatesPage() {
                       label: "Mark as Accepted",
                       icon: <CheckCircle size={14} />,
                       onClick: (e) => markAsAccepted(e),
+                      isVisible: (e) => canMarkEstimateAccepted(e),
+                    },
+                    {
+                      label: "Download PDF",
+                      icon: <FileDown size={14} />,
+                      onClick: (e) => downloadEstimatePdf(e),
                     },
                   ]
             }
-            resourceLabel="Estimates"
+            resourceLabel={w("Estimates")}
             // Rows are already split into active / archived lists here.
             getVisibilityState={() => 0}
             showArchivedToggle={false}
@@ -671,7 +771,9 @@ export function EstimatesPage() {
               className="btn ghost sm"
               onClick={() => setHiddenView(showArchived ? null : "archived")}
             >
-              {showArchived ? "Back to active estimates" : "View archived estimates and proposals"}
+              {w(
+                showArchived ? "Back to active estimates" : "View archived estimates and proposals",
+              )}
             </button>
             {!showArchived && (
               <button
@@ -679,13 +781,19 @@ export function EstimatesPage() {
                 className="btn ghost sm"
                 onClick={() => setHiddenView("deleted")}
               >
-                View deleted estimates and proposals
+                {w("View deleted estimates and proposals")}
               </button>
             )}
           </div>
         </>
       }
 
+      {fromRecentOpen ? (
+        <CreateFromRecentModal
+          onClose={() => setFromRecentOpen(false)}
+          onPick={(e) => navigate({ to: "/estimates/new", search: { from: e.sourceId } as never })}
+        />
+      ) : null}
       {projectModalEst ? (
         <ConvertToProjectModal
           estimate={projectModalEst}
@@ -735,6 +843,7 @@ export function EstimatesPage() {
  * ========================================================================== */
 
 export function EstimateDetailPage() {
+  const w = useEstimateWording();
   const { estimateId } = useParams({ from: "/estimates/$estimateId" });
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -742,8 +851,12 @@ export function EstimateDetailPage() {
 
   const { data, isLoading, error } = useResource<EstimateRow>("estimates", estimateId);
   const run = useRunAction();
-  const clients = useResourceList<ClientRow>("clients");
-  const auditLogs = useResourceList<GenericRow>("auditLogs");
+  // Only this estimate's client and audit entries, never every record of large books (#488).
+  const clientDetail = useResource<ClientRow>("clients", data?.data?.clientSourceId ?? undefined);
+  const clients = { data: clientDetail.data?.data ? [clientDetail.data.data] : [] };
+  const auditLogs = useResourceList<GenericRow>("auditLogs", undefined, {
+    list: { entitySourceId: estimateId },
+  });
   // Audited edits, deletions and restores, with the values before and after (#171).
   const recordChanges = useRecordChanges("estimates", estimateId, data ?? null);
   const createAuditLog = useCreateResource<GenericRow>("auditLogs");
@@ -753,20 +866,26 @@ export function EstimateDetailPage() {
   const attachments = useDocumentAttachments("estimate", estimateId);
 
   const [showEmail, setShowEmail] = useState(false);
+  // A notification's "Follow-up" (#570) opens the email dialog.
+  const [emailRequest, clearEmailRequest] = useEmailRequest(Boolean(data?.data));
+  useEffect(() => {
+    if (emailRequest?.kind === "send") setShowEmail(true);
+  }, [emailRequest]);
   const [showProject, setShowProject] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(true);
   const [commentText, setCommentText] = useState("");
   const currentUserName = useCurrentUserName();
+  const { timezone } = useBusinessProfile();
 
   const taxNumbers = useDocumentTaxNumbers();
   if (isLoading) return <Loading />;
   if (!data?.data) {
     return (
       <NotFoundState
-        title="Estimate not found"
+        title={w("Estimate not found")}
         error={error}
         onBack={() => navigate({ to: "/estimates" })}
-        backLabel="Back to estimates"
+        backLabel={w("Back to estimates")}
       />
     );
   }
@@ -779,13 +898,23 @@ export function EstimateDetailPage() {
   const isProposal = isProposalDocument(est as unknown as Raw);
   const sections = readProposalSections(est as unknown as Raw);
   const signature = (raw.signature ?? {}) as Raw;
-  const acceptance = ["Accepted", "Invoiced"].includes(displayEstimateStatus(est))
-    ? {
-        name: String(signature.name ?? raw.acceptedBy ?? ""),
-        at: String(signature.acceptedAt ?? raw.acceptedAt ?? est.updatedAt ?? ""),
-        onBehalf: Boolean(raw.acceptedOnBehalfOfClient ?? signature.onBehalfOfClient),
-      }
-    : null;
+  // Accepted, or converted after being accepted: a converted estimate nobody accepted has no
+  // acceptance to show (#690).
+  const acceptance =
+    displayEstimateStatus(est) === "Accepted" ||
+    (displayEstimateStatus(est) === "Invoiced" &&
+      Boolean(
+        (est as unknown as Raw).accepted ||
+        signature.name ||
+        signature.acceptedAt ||
+        raw.acceptedAt,
+      ))
+      ? {
+          name: String(signature.name ?? raw.acceptedBy ?? ""),
+          at: String(signature.acceptedAt ?? raw.acceptedAt ?? est.updatedAt ?? ""),
+          onBehalf: Boolean(raw.acceptedOnBehalfOfClient ?? signature.onBehalfOfClient),
+        }
+      : null;
 
   const clientRow = (clients.data ?? []).find((c) => c.sourceId === est.clientSourceId);
   const paperClient = mapClientRowToPaperClient(clientRow, raw, { issued: true });
@@ -865,14 +994,7 @@ export function EstimateDetailPage() {
     }
   };
 
-  const downloadPdf = () => {
-    const a = document.createElement("a");
-    a.href = `/api/estimates/${encodeURIComponent(est.sourceId)}/pdf?download=1`;
-    a.download = `Estimate-${est.estimateNumber ?? est.sourceId}.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
+  const downloadPdf = () => downloadEstimatePdf(est);
 
   const convertToInvoice = () =>
     run(async () => {
@@ -883,12 +1005,12 @@ export function EstimateDetailPage() {
       );
       qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
-      toast("Estimate converted to invoice", "success");
+      toast(w("Estimate converted to invoice"), "success");
       const id = res?.data?.sourceId;
       if (id) {
         navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: id }) });
       }
-    }, "Couldn't convert the estimate");
+    }, w("Couldn't convert the estimate"));
 
   const duplicate = () =>
     run(async () => {
@@ -903,42 +1025,45 @@ export function EstimateDetailPage() {
         ...copiedDocumentFields(est, raw),
         lines: copyLines(rawLines),
       });
-      toast("Estimate duplicated", "success");
+      toast(w("Estimate duplicated"), "success");
       if (r.data?.sourceId) {
         navigate({
           to: "/estimates/$estimateId",
           params: (p) => ({ ...p, estimateId: r.data.sourceId }),
         });
       }
-    }, "Couldn't duplicate the estimate");
+    }, w("Couldn't duplicate the estimate"));
 
   // History: only real events for this estimate (creation, acceptance, its own audit logs).
-  const historyItems = sortHistory([
-    ...(est.createDate
-      ? [
-          {
-            sortKey: est.createDate,
-            date: formatDate(est.createDate),
-            actor: "",
-            text: `${isProposal ? "Proposal" : "Estimate"} ${est.estimateNumber ?? est.sourceId} created for ${moneyCode(totalAmount, currency)}`,
-          },
-        ]
-      : []),
-    ...(acceptance && acceptance.at
-      ? [
-          {
-            sortKey: acceptance.at,
-            date: formatDate(acceptance.at),
-            actor: acceptance.name,
-            text: acceptance.onBehalf
-              ? `Marked as accepted on behalf of the client`
-              : `${isProposal ? "Proposal" : "Estimate"} accepted and signed`,
-          },
-        ]
-      : []),
-    ...recordChangeEvents(recordChanges),
-    ...documentAuditEvents(auditLogs.data, "estimate", est.sourceId),
-  ]);
+  const historyItems = sortHistory(
+    [
+      ...(est.createDate
+        ? [
+            {
+              sortKey: est.createDate,
+              date: formatDate(est.createDate),
+              actor: "",
+              text: `${isProposal ? "Proposal" : w("Estimate")} ${est.estimateNumber ?? est.sourceId} created for ${moneyCode(createdAmount(recordChanges, totalAmount), currency)}`,
+            },
+          ]
+        : []),
+      ...(acceptance && acceptance.at
+        ? [
+            {
+              sortKey: acceptance.at,
+              date: historyDate(acceptance.at, timezone),
+              actor: acceptance.name,
+              text: acceptance.onBehalf
+                ? `Marked as accepted on behalf of the client`
+                : `${isProposal ? "Proposal" : w("Estimate")} accepted and signed`,
+            },
+          ]
+        : []),
+      ...recordChangeEvents(recordChanges),
+      ...documentAuditEvents(auditLogs.data, "estimate", est.sourceId, timezone),
+    ],
+    timezone,
+  );
 
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -960,7 +1085,7 @@ export function EstimateDetailPage() {
     if (!ok) return;
     setCommentText("");
     refresh();
-    toast("Comment added to estimate history", "success");
+    toast(w("Comment added to estimate history"), "success");
   };
 
   return (
@@ -973,7 +1098,7 @@ export function EstimateDetailPage() {
           onClick={() => navigate({ to: "/estimates" })}
           style={{ fontSize: 14, fontWeight: 600, color: "var(--accent)" }}
         >
-          <ArrowLeft size={15} /> Estimates and Proposals
+          <ArrowLeft size={15} /> {w("Estimates and Proposals")}
         </button>
       </div>
 
@@ -989,11 +1114,14 @@ export function EstimateDetailPage() {
         }}
       >
         <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, color: "#0d1b2a" }}>
-          {isProposal ? "Proposal" : "Estimate"} {est.estimateNumber ?? est.sourceId}
+          {isProposal ? "Proposal" : w("Estimate")} {est.estimateNumber ?? est.sourceId}
         </h1>
 
         {isDeleted ? (
-          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div
+            className="actions"
+            style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}
+          >
             <Dropdown label="More Actions">
               <button onClick={duplicate}>
                 <Copy size={15} /> Duplicate
@@ -1017,7 +1145,10 @@ export function EstimateDetailPage() {
             </button>
           </div>
         ) : (
-          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div
+            className="actions"
+            style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}
+          >
             <Dropdown label="More Actions">
               {!isConverted && (
                 <button onClick={convertToInvoice}>
@@ -1040,12 +1171,17 @@ export function EstimateDetailPage() {
                   <FolderPlus size={15} /> Convert to Project
                 </button>
               )}
-              <button onClick={() => setStatus("accepted", "Marked as accepted")}>
-                <CheckCircle size={15} /> Mark as Accepted
-              </button>
-              <button onClick={() => setStatus("sent", "Marked as sent")}>
-                <Send size={15} /> Mark as Sent
-              </button>
+              {canMarkEstimateAccepted(est) && statusLabel !== "Invoiced" && (
+                <button onClick={() => setStatus("accepted", "Marked as accepted")}>
+                  <CheckCircle size={15} /> Mark as Accepted
+                </button>
+              )}
+              {/* Not once accepted or converted: FreshBooks has no unaccept (#509). */}
+              {canMarkEstimateSent(est) && (
+                <button onClick={() => setStatus("sent", "Marked as sent")}>
+                  <Send size={15} /> Mark as Sent
+                </button>
+              )}
               <button onClick={duplicate}>
                 <Copy size={15} /> Duplicate
               </button>
@@ -1094,7 +1230,7 @@ export function EstimateDetailPage() {
                 <button
                   type="button"
                   className="btn"
-                  title="This estimate has already been converted to an invoice"
+                  title={w("This estimate has already been converted to an invoice")}
                   onClick={() =>
                     navigate({
                       to: "/invoices/$invoiceId",
@@ -1111,7 +1247,7 @@ export function EstimateDetailPage() {
               </button>
             )}
 
-            {statusLabel !== "Accepted" && statusLabel !== "Invoiced" && (
+            {canMarkEstimateAccepted(est) && !isConverted && (
               <button
                 type="button"
                 className="btn"
@@ -1161,7 +1297,7 @@ export function EstimateDetailPage() {
           {isDeleted ? (
             <DocumentStatusBanner
               status="Deleted"
-              message={`This ${isProposal ? "proposal" : "estimate"} has been deleted. It isn't in your lists until you restore it.`}
+              message={`This ${isProposal ? "proposal" : w("estimate")} has been deleted. It isn't in your lists until you restore it.`}
             />
           ) : (
             <DocumentStatusBanner status={statusLabel} />
@@ -1203,6 +1339,36 @@ export function EstimateDetailPage() {
               {acceptance.at ? ` on ${formatDate(acceptance.at)}` : ""}
             </span>
           </div>
+        ) : isConverted ? (
+          // Converted: acceptance no longer applies; the status follows the invoice (#759).
+          <div
+            data-testid="estimate-converted-note"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ fontSize: 13.5, color: "#213343" }}>
+              {`This ${isProposal ? "proposal" : w("estimate")} was converted to an invoice. Its status now follows the invoice.`}
+            </div>
+            {convertedInvoiceId ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  navigate({
+                    to: "/invoices/$invoiceId",
+                    params: (p) => ({ ...p, invoiceId: convertedInvoiceId }),
+                  })
+                }
+              >
+                <FilePlus size={15} /> View Invoice
+              </button>
+            ) : null}
+          </div>
         ) : (
           <div
             style={{
@@ -1221,10 +1387,12 @@ export function EstimateDetailPage() {
             <button
               type="button"
               className="btn"
+              // Wraps on a 320px phone instead of widening the page (#760).
+              style={{ whiteSpace: "normal", maxWidth: "100%" }}
               onClick={async () => {
                 if (
                   !window.confirm(
-                    `Mark this ${isProposal ? "proposal" : "estimate"} as accepted on behalf of ${clientName}? This is recorded as a staff action, not a client signature.`,
+                    `Mark this ${isProposal ? "proposal" : w("estimate")} as accepted on behalf of ${clientName}? This is recorded as a staff action, not a client signature.`,
                   )
                 )
                   return;
@@ -1245,7 +1413,7 @@ export function EstimateDetailPage() {
                   toast("Marked as accepted", "success");
                 } catch (err) {
                   toast(
-                    err instanceof Error ? err.message : "Couldn't update the estimate",
+                    err instanceof Error ? err.message : w("Couldn't update the estimate"),
                     "error",
                   );
                 }
@@ -1265,6 +1433,8 @@ export function EstimateDetailPage() {
             documentNumber: est.estimateNumber ?? est.sourceId,
             status: statusLabel,
             issueDate: est.createDate ?? "",
+            // Valid Until, when one was saved.
+            dueDate: String(raw.dueDate ?? raw.due_date ?? "") || undefined,
             poNumber: (raw.po_number as string) || (raw.poNumber as string) || undefined,
             currencyCode: currency,
             client: paperClient,
@@ -1290,40 +1460,45 @@ export function EstimateDetailPage() {
       {showProject ? (
         <ConvertToProjectModal estimate={est} onClose={() => setShowProject(false)} />
       ) : null}
+      <LinkedAgreements filter={{ estimateSourceId: est.sourceId }} />
       <DocumentAttachments kind="estimate" sourceId={est.sourceId} />
       <DocumentComments kind="estimate" sourceId={est.sourceId} />
 
       {/* Collapsible History and Comments Section showing all imported audit_logs */}
       <section id="estimate-history-section" className="card" style={{ marginBottom: 40 }}>
-        <div
-          className="card-head"
-          onClick={() => setHistoryOpen((v) => !v)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            cursor: "pointer",
-            userSelect: "none",
-          }}
-        >
-          <h2 style={{ margin: 0, fontSize: 18, display: "flex", alignItems: "center", gap: 8 }}>
-            {historyOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
-            History and Comments ({historyItems.length})
-          </h2>
-          <span className="muted" style={{ fontSize: 12 }}>
-            {historyOpen ? "Hide" : "Show"}
-          </span>
-        </div>
+        {/* A real button (WCAG 4.1.2): it says whether the section is open. */}
+        <h2 className="card-head" style={{ margin: 0, fontSize: 18 }}>
+          <button
+            type="button"
+            className="section-toggle"
+            aria-expanded={historyOpen}
+            aria-controls="estimate-history-body"
+            onClick={() => setHistoryOpen((v) => !v)}
+          >
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {historyOpen ? (
+                <ChevronDown size={18} aria-hidden="true" />
+              ) : (
+                <ChevronRight size={18} aria-hidden="true" />
+              )}
+              History and Comments ({historyItems.length})
+            </span>
+            <span className="muted" style={{ fontSize: 12, fontWeight: 400 }} aria-hidden="true">
+              {historyOpen ? "Hide" : "Show"}
+            </span>
+          </button>
+        </h2>
 
         {historyOpen && (
-          <div style={{ padding: "16px 24px 24px" }}>
+          <div id="estimate-history-body" style={{ padding: "16px 24px 24px" }}>
             <form
               onSubmit={handleAddComment}
               style={{ display: "flex", gap: 10, marginBottom: 20 }}
             >
               <input
                 className="input"
-                placeholder="Write a comment or note on this estimate..."
+                aria-label="Comment"
+                placeholder={w("Write a comment or note on this estimate...")}
                 value={commentText}
                 onChange={(e) => setCommentText(e.target.value)}
                 style={{ flex: 1 }}
@@ -1361,7 +1536,10 @@ export function EstimateDetailPage() {
 
       <FbSendEmailModal
         open={showEmail}
-        onClose={() => setShowEmail(false)}
+        onClose={() => {
+          setShowEmail(false);
+          clearEmailRequest();
+        }}
         documentType={isProposal ? "Proposal" : "Estimate"}
         documentNumber={est.estimateNumber ?? est.sourceId}
         recipientEmail={paperClient?.email || ""}

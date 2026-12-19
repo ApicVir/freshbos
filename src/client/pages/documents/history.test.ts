@@ -1,9 +1,57 @@
 import { describe, expect, it } from "vite-plus/test";
-import { emailHistoryText, historySortKey, sortHistory } from "./history";
+import {
+  createdAmount,
+  emailHistoryText,
+  historyDate,
+  historySortKey,
+  sortHistory,
+} from "./history";
+import type { RecordChange } from "./history";
 
 const ev = (sortKey: string, text: string) => ({ sortKey, date: "", actor: "", text });
 
 describe("invoice History", () => {
+  it("lists Cc recipients of a sent email (#704)", () => {
+    expect(
+      emailHistoryText({
+        status: "sent",
+        toEmail: "jane@example.com",
+        ccEmail: "ops@example.com, books@example.com",
+      }),
+    ).toBe("Invoice sent by email to jane@example.com, cc ops@example.com, books@example.com");
+  });
+
+  it("says the amount a document was created for, not its current amount (#704)", () => {
+    const change = (
+      action: RecordChange["action"],
+      changes: RecordChange["changes"],
+    ): RecordChange => ({
+      id: 1,
+      at: "",
+      localAt: "",
+      timeZone: "UTC",
+      type: "invoices",
+      action,
+      actor: "",
+      changes,
+      summary: "",
+    });
+    expect(
+      createdAmount(
+        [
+          change("create", [{ field: "amount", from: null, to: "10.00" }]),
+          change("update", [{ field: "amount", from: "10.00", to: "12.35" }]),
+        ],
+        12.35,
+      ),
+    ).toBe(10);
+    // Created before auditing: the first audited edit says what it was.
+    expect(
+      createdAmount([change("update", [{ field: "amount", from: "8.00", to: "12.35" }])], 12.35),
+    ).toBe(8);
+    expect(createdAmount([], 12.35)).toBe(12.35);
+  });
+
   it("labels each logged email by what it was", () => {
     const to = "jane@example.com";
     expect(emailHistoryText({ type: null, status: "sent", toEmail: to })).toBe(
@@ -50,6 +98,34 @@ describe("invoice History", () => {
       "Payment receipt sent by email",
       "Refund",
       "Refund notice sent by email",
+    ]);
+  });
+
+  it("dates and orders entries in the business's time zone", () => {
+    const tz = "America/Toronto";
+    // Late on Dec 18 in Toronto (03:3x on Dec 19 in UTC): every entry is on Dec 18.
+    expect(historyDate("2026-12-19T03:31:00.000Z", tz)).toBe(historyDate("2026-12-18"));
+    expect(historyDate("2026-12-19 03:31:00", tz)).toBe(historyDate("2026-12-18"));
+    expect(historyDate("2026-12-19T03:31:00.000Z")).toBe(historyDate("2026-12-19"));
+    expect(historySortKey("2026-12-19T03:31:00.000Z", tz)).toBe("2026-12-18T22:31:00");
+
+    const sorted = sortHistory(
+      [
+        ev("2026-12-19T03:36:00.000Z", "Payment receipt sent by email"),
+        ev("2026-12-18", "Invoice created"),
+        ev("2026-12-19T03:31:00.000Z", "Marked as sent"),
+        ev("2026-12-19T03:34:00.000Z", "Payment recorded"),
+        // Recorded later, but its date is the next day: last.
+        ev("2026-12-19", "Payment dated the next day"),
+      ],
+      tz,
+    );
+    expect(sorted.map((e) => e.text)).toEqual([
+      "Invoice created",
+      "Marked as sent",
+      "Payment recorded",
+      "Payment receipt sent by email",
+      "Payment dated the next day",
     ]);
   });
 });

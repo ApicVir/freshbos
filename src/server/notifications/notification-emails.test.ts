@@ -6,7 +6,7 @@ import { runProfile } from "../recurring/recurring";
 import { runRetainer } from "../recurring/retainers";
 import { runReport } from "../repositories/reports";
 import { createTypedResource } from "../repositories/resources";
-import { getOrCreatePublicToken, resetRateLimit } from "../services/auth-store";
+import { getOrCreatePublicToken } from "../services/auth-store";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
@@ -16,6 +16,7 @@ import {
   listNotificationEmails,
   MAX_ATTEMPTS,
   notificationsPendingAt,
+  plainPaymentReason,
 } from "./notification-emails";
 
 const WEBHOOK_SECRET = "whsec_test";
@@ -30,7 +31,6 @@ afterEach(() => {
 type Sent = { to: string[]; subject: string; text: string };
 
 async function setup(opts: { email?: boolean; failSends?: number } = {}) {
-  resetRateLimit("setup-ip:unknown");
   const t = createTestApp({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: WEBHOOK_SECRET });
   apps.push(t);
   expect(
@@ -296,7 +296,7 @@ describe("recorded payments", () => {
     );
     expect(s.sends[0].text).toContain("$25.00");
     // The payment date in the client's date format.
-    expect(s.sends[0].text).toContain("on Jan 5, 2027");
+    expect(s.sends[0].text).toContain("on 01/05/2027");
     expect(s.sends[0].text).toContain("Amount outstanding: $50.00");
   });
 });
@@ -353,12 +353,15 @@ describe("estimates", () => {
 describe("invoice viewed", () => {
   it("is off by default; when on, emails the owner on the first view only", async () => {
     const s = await setup();
-    const view = (id: string) =>
-      s.t.request(
+    // The client opens the link: signed out (a team member's view isn't counted, #762).
+    const view = (id: string) => {
+      s.t.setCookie("");
+      return s.t.request(
         "POST",
         `/api/public/invoices/${getOrCreatePublicToken(s.t.sqlite, "invoice", id)}/viewed`,
         {},
       );
+    };
     expect((await view(s.sentInvoice(100))).status).toBe(200);
     await s.deliver();
     expect(s.sends).toHaveLength(0);
@@ -647,8 +650,8 @@ describe("money for a deleted invoice", () => {
       expect((await s.webhook(s.paidOnline(inv, 10000))).status).toBe(200);
       await s.deliver();
       const receipt = s.sends.find((m) => to(m) === "ap@example.com")!;
-      expect(receipt.text).toContain("Dec 18, 2026");
-      expect(receipt.text).not.toContain("Dec 19");
+      expect(receipt.text).toContain("12/18/2026");
+      expect(receipt.text).not.toContain("12/19/2026");
     } finally {
       vi.useRealTimers();
     }
@@ -712,5 +715,18 @@ describe("money for a deleted invoice", () => {
     );
     expect(applied.status).toBe(200);
     expect(Number(applied.json.data.outstanding)).toBe(0);
+  });
+});
+
+describe("Unsuccessful payment emails in plain words (#766)", () => {
+  it("replaces Stripe's developer text", () => {
+    expect(
+      plainPaymentReason(
+        "This payment requires authentication. If the customer is off session, ask them to return to your application to complete it.",
+      ),
+    ).toBe(
+      "The client's bank wants them to confirm this payment themselves, so it wasn't charged.",
+    );
+    expect(plainPaymentReason("Your card was declined.")).toBe("Your card was declined.");
   });
 });

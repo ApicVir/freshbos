@@ -67,15 +67,28 @@ function setup(opts: { email?: boolean } = {}) {
   const client = any(
     createTypedResource(t.db, "clients", { organization: "Globex", email: "ap@example.com" }),
   );
-  const template = (body: Record<string, unknown>) =>
-    any(
+  // A past next date can't be saved on an Active template (the API refuses it), so a template that
+  // fell behind (the Worker was down on its issue date) is made with a later date and moved back.
+  const template = (body: Record<string, unknown>) => {
+    const { nextDate } = body;
+    const past = typeof nextDate === "string" && nextDate < new Date().toISOString().slice(0, 10);
+    const tpl = any(
       createTypedResource(t.db, "recurringProfiles", {
         clientSourceId: client.sourceId,
         frequency: "m",
         lines: [{ name: "Retainer for ::month:: ::year::", qty: 1, unitCost: 1500 }],
         ...body,
+        ...(past ? { nextDate: "2999-01-01" } : {}),
       }),
     );
+    if (past)
+      t.db
+        .update(schema.recurringProfiles)
+        .set({ nextDate })
+        .where(eq(schema.recurringProfiles.sourceId, tpl.sourceId))
+        .run();
+    return tpl;
+  };
   const deps = { db: t.db, sqlite: t.sqlite };
   const invoices = () =>
     t.db

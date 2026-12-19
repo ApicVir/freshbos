@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Field, TextField } from "../../components/form-bits";
+import { useEstimateWording } from "../../lib/estimate-wording";
 import { defaultClientEmail, defaultDocumentEmail } from "../../../shared/document-i18n";
 import {
   EMAIL_TEMPLATE_TYPES,
@@ -111,7 +112,10 @@ export function EmailTemplatesEditor({
   const type = emailTemplateType(selected);
   const { subject, body } = textOf(form, selected);
   const own = form.templates[selected] ?? EMPTY;
-  const builtIn = builtInTemplate(selected);
+  // In the account's wording: "Quote" for an English (UK) account (#514).
+  const w = useEstimateWording();
+  const english = builtInTemplate(selected);
+  const builtIn = { subject: w(english.subject), body: w(english.body) };
   const update = (patch: Partial<SavedEmailTemplate>) => onChange(withText(form, selected, patch));
   const isReminder = selected === "reminder";
 
@@ -148,7 +152,7 @@ export function EmailTemplatesEditor({
               gap: 8,
             }}
           >
-            <span>{t.label}</span>
+            <span>{w(t.label)}</span>
             {isCustomised(form, t.id) ? (
               <span style={{ fontSize: 11, color: "#556b82", fontWeight: 600 }}>Edited</span>
             ) : null}
@@ -158,8 +162,8 @@ export function EmailTemplatesEditor({
 
       <div style={{ flex: "1 1 380px", display: "flex", flexDirection: "column", gap: 12 }}>
         <div>
-          <div style={{ fontWeight: 700, color: "#18294a", fontSize: 15 }}>{type.label}</div>
-          <div style={{ fontSize: 13, color: "#556b82", marginTop: 2 }}>{type.description}</div>
+          <div style={{ fontWeight: 700, color: "#18294a", fontSize: 15 }}>{w(type.label)}</div>
+          <div style={{ fontSize: 13, color: "#556b82", marginTop: 2 }}>{w(type.description)}</div>
         </div>
 
         {isReminder ? (
@@ -218,7 +222,7 @@ export function EmailTemplatesEditor({
                 Use the built-in text
               </button>
             </div>
-            <div className="email-placeholders" aria-label={`Merge fields for ${type.label}`}>
+            <div className="email-placeholders" aria-label={`Merge fields for ${w(type.label)}`}>
               <div style={{ fontWeight: 600, color: "#18294a", marginBottom: 6 }}>
                 Merge fields, filled in when the email is sent
               </div>
@@ -228,7 +232,7 @@ export function EmailTemplatesEditor({
                     <dt>
                       <code>{`{{${f.name}}}`}</code>
                     </dt>
-                    <dd>{f.description}</dd>
+                    <dd>{w(f.description)}</dd>
                   </div>
                 ))}
               </dl>

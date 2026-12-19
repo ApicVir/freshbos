@@ -1,4 +1,5 @@
 import { EMAIL_PROVIDER_NAMES } from "../../shared/email-providers";
+import { formatBusinessDate } from "../../shared/field-date-format";
 import type { EmailProvider } from "../../shared/email-providers";
 import { desc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
@@ -26,6 +27,7 @@ import {
   generateClientStatementPdfBuffer,
   generateEstimatePdfBuffer,
   generateInvoicePdfBuffer,
+  pdfWithFonts,
 } from "./pdf-service";
 
 export type SendEmailInput = {
@@ -611,7 +613,8 @@ export function documentFileWord(
   clientSourceId: string | null | undefined,
   kind: keyof typeof ENGLISH_FILE_WORD,
 ): string {
-  const t = documentTranslator(clientDocumentLocale(db, clientSourceId).language);
+  const docLocale = clientDocumentLocale(db, clientSourceId);
+  const t = documentTranslator(docLocale.language, docLocale);
   const word = t(kind)
     .normalize("NFD")
     .replaceAll(/[\u0300-\u036f]/g, "")
@@ -629,7 +632,7 @@ async function generatePdfAttachment(
 ): Promise<PdfAttachment | null> {
   const options = { logo: await loadDocumentLogo(db) };
   if (entityType === "invoice" && entitySourceId) {
-    const buffer = generateInvoicePdfBuffer(db, entitySourceId, options);
+    const buffer = await pdfWithFonts(() => generateInvoicePdfBuffer(db, entitySourceId, options));
     const inv = db.select().from(invoices).where(eq(invoices.sourceId, entitySourceId)).get();
     return buffer
       ? {
@@ -639,10 +642,13 @@ async function generatePdfAttachment(
       : null;
   }
   if (entityType === "estimate" && entitySourceId) {
-    const buffer = generateEstimatePdfBuffer(db, entitySourceId, {
+    const estimateOptions = {
       ...options,
-      proposalImages: await loadProposalImages(db, documentStorage(), entitySourceId),
-    });
+      proposalImages: await loadProposalImages(db, documentStorage(db), entitySourceId),
+    };
+    const buffer = await pdfWithFonts(() =>
+      generateEstimatePdfBuffer(db, entitySourceId, estimateOptions),
+    );
     const est = db.select().from(estimates).where(eq(estimates.sourceId, entitySourceId)).get();
     const word = documentFileWord(
       db,
@@ -658,7 +664,9 @@ async function generatePdfAttachment(
     (entitySourceId || clientSourceId)
   ) {
     const targetClientId = clientSourceId || entitySourceId!;
-    const buffer = generateClientStatementPdfBuffer(db, targetClientId, period, options);
+    const buffer = await pdfWithFonts(() =>
+      generateClientStatementPdfBuffer(db, targetClientId, period, options),
+    );
     const suffix = period.end ? `-${period.end}` : "";
     return buffer ? { buffer, filename: `Statement${suffix}.pdf` } : null;
   }
@@ -704,20 +712,12 @@ function fillTemplate(template: string, vars: Record<string, string>): string {
   });
 }
 
-/** "Jan 15, 2026" in the business locale (the date is a calendar date: no timezone shift). */
-export function formatEmailDate(iso: string, locale: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  if (!m) return iso;
-  try {
-    return new Intl.DateTimeFormat(locale || undefined, {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      timeZone: "UTC",
-    }).format(new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))));
-  } catch {
-    return iso.slice(0, 10);
-  }
+/**
+ * A calendar date (no timezone shift) for an email, in the business's date format (Settings →
+ * Business → Date Format, #586); Automatic writes `locale`'s numeric date.
+ */
+export function formatEmailDate(iso: string, locale: string, dateFormat?: unknown): string {
+  return formatBusinessDate(iso, locale || "en-US", dateFormat);
 }
 
 /** Removes leftover {{placeholders}} (from a custom email or an unknown name) and tidies the gaps they leave. */
@@ -792,7 +792,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
           ? ((doc as typeof invoices.$inferSelect).invoiceNumber ?? doc.sourceId)
           : ((doc as typeof estimates.$inferSelect).estimateNumber ?? doc.sourceId);
       // The client-portal link ("View and pay online"), when the app's address is known.
-      const link = portalUrlFor(entityType, doc.sourceId) ?? "";
+      const link = portalUrlFor(db, entityType, doc.sourceId) ?? "";
       const profile = getBusinessProfile(db);
       const currency = doc.currencyCode || profile.currency;
       const outstanding =
@@ -818,13 +818,16 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
           outstanding != null && outstanding !== ""
             ? formatMoney(outstanding, currency, docLocale.locale || profile.locale)
             : "",
-        due_date: dueIso ? formatEmailDate(dueIso, docLocale.locale || profile.locale) : "",
+        due_date: dueIso
+          ? formatEmailDate(dueIso, docLocale.locale || profile.locale, profile.dateFormat)
+          : "",
         link,
       };
       if (!resolvedTo) resolvedTo = str(client?.email);
       // Without a saved template, the built-in text is in the client's language (FreshBooks parity).
       const builtIn = defaultDocumentEmail({
         language: docLocale.language,
+        quotes: docLocale.quotes,
         kind:
           entityType === "invoice"
             ? "invoice"
@@ -848,10 +851,10 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       resolvedBody = fillTemplate(resolvedBody, vars);
       if (link) {
         // In the client's language, like the rest of the built-in text.
-        const linkT = documentTranslator(docLocale.language);
+        const linkT = documentTranslator(docLocale.language, docLocale);
         const linkLine =
           entityType === "invoice"
-            ? onlinePaymentReady(db) &&
+            ? onlinePaymentReady(db, currency) &&
               (doc.rawJson as Record<string, unknown> | null)?.onlinePaymentsEnabled !== false
               ? linkT("emailPayNowLink", { number })
               : linkT("emailViewInvoiceLink", { number })
@@ -860,9 +863,9 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       }
       // Footer: the client account, where the client sees all their documents (FreshBooks: "Log in
       // to view all invoices / estimates / proposals"). The sign-in page, never a sign-in link.
-      const accountUrl = clientAccountUrl();
+      const accountUrl = clientAccountUrl(db);
       if (accountUrl && resolvedBody !== null && !resolvedBody.includes(accountUrl)) {
-        const t = documentTranslator(docLocale.language);
+        const t = documentTranslator(docLocale.language, docLocale);
         const footer = `${t("portalEmailFooter", { business: businessName || APP_NAME })}\n${accountUrl}`;
         resolvedBody = `${resolvedBody.replace(/\s+$/, "")}\n\n--\n${footer}`;
       }
@@ -873,18 +876,23 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
     if (!resolvedTo) resolvedTo = str(client?.email);
     const clientName =
       client?.organization || [client?.firstName, client?.lastName].filter(Boolean).join(" ") || "";
+    const statementProfile = getBusinessProfile(db);
     const locale = resolveDocumentLocale({
       clientLanguage: client?.language,
       clientCountry: client?.pCountry,
-      businessLocale: getBusinessProfile(db).locale,
+      businessLocale: statementProfile.locale,
     }).locale;
     const vars: Record<string, string> = {
       client_name: clientName,
       client_first_name: client?.firstName || clientName,
       company_name: businessName,
       business_name: businessName,
-      start_date: input.periodStart ? formatEmailDate(input.periodStart, locale) : "",
-      end_date: input.periodEnd ? formatEmailDate(input.periodEnd, locale) : "",
+      start_date: input.periodStart
+        ? formatEmailDate(input.periodStart, locale, statementProfile.dateFormat)
+        : "",
+      end_date: input.periodEnd
+        ? formatEmailDate(input.periodEnd, locale, statementProfile.dateFormat)
+        : "",
     };
     if (resolvedSubject) resolvedSubject = fillTemplate(resolvedSubject, vars);
     if (resolvedBody) resolvedBody = fillTemplate(resolvedBody, vars);
@@ -1029,6 +1037,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
 /** Client notification emails, composed in src/server/notifications/notification-emails.ts. */
 const CLIENT_NOTIFICATION_KINDS = new Set([
   "payment_receipt",
+  "payment_thank_you",
   "comment_reply",
   "credit_issued",
   "refund",
@@ -1037,7 +1046,13 @@ const CLIENT_NOTIFICATION_KINDS = new Set([
 /** The template an email follows, for its Reply-To (Settings → Email → Email templates). */
 function templateIdFor(entityType: string, kind: string | null): EmailTemplateId | null {
   if (kind === "reminder") return "reminder";
-  if (kind === "payment_receipt" || kind === "credit_issued" || kind === "refund") return kind;
+  if (
+    kind === "payment_receipt" ||
+    kind === "payment_thank_you" ||
+    kind === "credit_issued" ||
+    kind === "refund"
+  )
+    return kind;
   if (kind === "comment_reply") return "comment_reply";
   if (entityType === "invoice") return "invoice";
   if (entityType === "estimate") return "estimate";
@@ -1118,7 +1133,9 @@ export function buildMimeMessage(opts: {
     textPart,
   ];
   for (const a of attachments) {
-    const safeFilename = safeAttachmentName(a.filename);
+    const plain = safeAttachmentName(a.filename);
+    // A file listed as "spec ünï.txt" (#684): encoded, as mail clients read non-ASCII names.
+    const safeFilename = encodeHeaderWord(plain);
     const mediaType = /^[a-z]+\/[a-z0-9.+-]+$/i.test(a.mediaType)
       ? a.mediaType
       : "application/octet-stream";

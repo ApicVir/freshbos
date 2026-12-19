@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import { defaultChargeChoice, queriesChangedByCharge, savedMethodText } from "./charge-card-modal";
+import {
+  ANOTHER_PAYMENT_STARTED,
+  defaultChargeChoice,
+  PAID_ANOTHER_WAY,
+  queriesChangedByCharge,
+  savedMethodText,
+  typedChargeFailure,
+  typedChargeOutcome,
+  pendingCheckMessage,
+  chargeAmountError,
+} from "./charge-card-modal";
 
 describe("Charge Card", () => {
   it("refreshes the open invoice, not only the lists, after a charge", () => {
@@ -56,5 +66,55 @@ describe("Charge Card with a saved method", () => {
         label: "Bank account ending 6789",
       }),
     ).toBe("Bank account ending 6789");
+  });
+});
+
+describe("Charge Card with a typed card", () => {
+  it("says the invoice was paid another way only when nothing is left to pay (#632, #659)", () => {
+    const raw =
+      "This PaymentIntent's payment_method could not be updated because it has a status of canceled.";
+    expect(typedChargeFailure("canceled", raw, "0.00")).toBe(PAID_ANOTHER_WAY);
+    expect(PAID_ANOTHER_WAY).toMatch(/nothing was charged/);
+    // The client only opened their payment page, or another form started a charge: still owed.
+    expect(typedChargeFailure("canceled", raw, "100.00")).toBe(ANOTHER_PAYMENT_STARTED);
+    expect(ANOTHER_PAYMENT_STARTED).toMatch(/still unpaid/);
+    expect(typedChargeFailure("canceled", raw, null)).toBe(ANOTHER_PAYMENT_STARTED);
+    // A decline is still Stripe's own message.
+    expect(typedChargeFailure("requires_payment_method", "Your card was declined.", "100.00")).toBe(
+      "Your card was declined.",
+    );
+    expect(typedChargeFailure(null, "Your card was declined.")).toBe("Your card was declined.");
+  });
+});
+
+describe("Charge Card after Stripe.js reports an error (#659)", () => {
+  it("closes as charged when the PaymentIntent went through, and keeps the request when unknown", () => {
+    expect(typedChargeOutcome("succeeded")).toBe("charged");
+    expect(typedChargeOutcome("processing")).toBe("processing");
+    expect(typedChargeOutcome("requires_payment_method")).toBe("not_charged");
+    expect(typedChargeOutcome("canceled")).toBe("not_charged");
+    // Freshbos couldn't read it back: not known, so the next click reuses this charge.
+    expect(typedChargeOutcome(null)).toBe("unknown");
+  });
+});
+
+describe("Check with Stripe (#659)", () => {
+  it("says what Stripe found", () => {
+    expect(pendingCheckMessage("recorded")).toMatch(/recorded/);
+    expect(pendingCheckMessage("cleared")).toMatch(/Nothing was charged/);
+    expect(pendingCheckMessage("waiting")).toMatch(/Try again/);
+  });
+});
+
+describe("Charge Card's amount (#764, #766)", () => {
+  it("refuses zero, negatives, too much, three decimals and less than Stripe charges", () => {
+    expect(chargeAmountError("", "33.33", "USD")).toBeNull();
+    expect(chargeAmountError("0", "33.33", "USD")).toBe("Enter an amount greater than zero.");
+    expect(chargeAmountError("-1", "33.33", "USD")).not.toBeNull();
+    expect(chargeAmountError("40", "33.33", "USD")).toMatch(/up to/);
+    expect(chargeAmountError("5.555", "33.33", "USD")).not.toBeNull();
+    expect(chargeAmountError("0.49", "33.33", "USD")).toMatch(/less than/);
+    expect(chargeAmountError("0.50", "33.33", "USD")).toBeNull();
+    expect(chargeAmountError("49", "10000", "JPY")).toMatch(/less than/);
   });
 });

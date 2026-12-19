@@ -15,7 +15,6 @@ import { beforeAll, afterAll, describe, expect, it } from "vite-plus/test";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { recordScopeFor } from "../services/record-scope";
 import { resolveMemberPermissions } from "../services/auth-service";
-import { resetRateLimit } from "../services/auth-store";
 import type { RoleName } from "../services/auth-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
@@ -58,7 +57,6 @@ async function mcp(role: Role, name: string, args: Record<string, unknown>) {
 
 beforeAll(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);
@@ -270,7 +268,9 @@ const CASES: Array<{ name: string; run: (role: Role) => Promise<number>; expect:
           description: role,
         })
       ).status,
-    expect: [200, 200, 200, 403, 200, 403],
+    // Employees view their projects and track time; settings are for roles that see every project
+    // (or the project's manager) (#681).
+    expect: [200, 200, 200, 403, 403, 403],
   },
   {
     name: "log time on a project that isn't assigned",
@@ -775,12 +775,188 @@ describe("time entries on a project", () => {
     );
     expect(moved.status).toBe(200);
     expect(moved.json.data.clientSourceId).toBe(otherClient);
-    // A client named on the entry wins.
+    // Time on a project is the project's client's, even if the entry names another (#682: a
+    // timer started before the project moved to another client).
     const named = await as("owner").request("POST", "/api/resources/timeEntries", {
       projectSourceId: clientProject,
       clientSourceId: otherClient,
       duration: 60,
     });
-    expect(named.json.data.clientSourceId).toBe(otherClient);
+    expect(named.json.data.clientSourceId).toBe(projectClient);
+  });
+});
+
+describe("members without Invoices don't see client balances (#681)", () => {
+  beforeAll(async () => {
+    const inv = await as("owner").request("POST", "/api/resources/invoices", {
+      clientSourceId: projectClient,
+      status: "sent",
+      createDate: "2020-01-01",
+      dueDate: "2020-02-01",
+      lines: [{ name: "Work", qty: 1, unitCost: 300 }],
+    });
+    expect(inv.status, JSON.stringify(inv.json)).toBe(201);
+  });
+
+  const BALANCE_KEYS = [
+    "outstandingBalanceJson",
+    "overdueBalanceJson",
+    "draftBalanceJson",
+    "creditBalanceJson",
+    "grandTotalBalanceJson",
+  ];
+
+  it("leaves the cards, row balances and cached balance columns out for employees", async () => {
+    const page = (await as("employee").request("GET", "/api/clients/list?limit=50")).json.data;
+    expect(page.kpis).toBeNull();
+    const row = page.rows.find((r: Record<string, unknown>) => r.sourceId === projectClient);
+    expect(row).toBeTruthy();
+    expect(row.balances).toBeUndefined();
+    for (const k of BALANCE_KEYS) expect(row[k], k).toBeUndefined();
+    expect(row.rawJson?.outstanding_balance).toBeUndefined();
+    const every = (await as("employee").request("GET", "/api/clients/list?all=1")).json.data;
+    expect(every.rows[0].balances).toBeUndefined();
+
+    const one = (await as("employee").request("GET", `/api/resources/clients/${projectClient}`))
+      .json;
+    for (const k of BALANCE_KEYS) expect(one.data[k], k).toBeUndefined();
+    expect(one.raw?.outstanding_balance).toBeUndefined();
+    const list = (await as("employee").request("GET", "/api/resources/clients")).json.data as Array<
+      Record<string, unknown>
+    >;
+    for (const k of BALANCE_KEYS) expect(list[0][k], k).toBeUndefined();
+  });
+
+  it("still shows them to roles with Invoices", async () => {
+    for (const role of ["owner", "admin", "manager", "accountant"] as const) {
+      const page = (await as(role).request("GET", "/api/clients/list?limit=50")).json.data;
+      expect(page.kpis, role).toMatchObject({ overdue: 300, outstanding: 300 });
+      const row = page.rows.find((r: Record<string, unknown>) => r.sourceId === projectClient);
+      expect(row.balances.outstanding, role).toEqual({ USD: 300000 });
+    }
+  });
+});
+
+describe("project settings are for owners, admins, managers and the project manager (#681)", () => {
+  const put = (role: Role, body: Record<string, unknown>) =>
+    as(role).request("PUT", `/api/resources/projects/${assignedProject}`, body);
+
+  it("refuses an employee or contractor changing an assigned project's rate, billing or archive", async () => {
+    for (const role of ["employee", "contractor"] as const) {
+      expect((await put(role, { rate: 51 })).status, role).toBe(403);
+      expect((await put(role, { billingMethod: "flat_rate" })).status, role).toBe(403);
+      expect(
+        (
+          await as(role).request(
+            "POST",
+            `/api/resources/projects/${assignedProject}/actions/archive`,
+            {},
+          )
+        ).status,
+        role,
+      ).toBe(403);
+      expect(
+        (await as(role).request("DELETE", `/api/resources/projects/${assignedProject}`)).status,
+        role,
+      ).toBe(403);
+      expect(
+        (
+          await as(role).request("POST", "/api/resources/projectServices", {
+            projectSourceId: assignedProject,
+            serviceSourceId: "s1",
+          })
+        ).status,
+        role,
+      ).toBe(403);
+    }
+    const project = (await as("owner").request("GET", `/api/resources/projects/${assignedProject}`))
+      .json.data;
+    expect(Number(project.rate ?? 0)).not.toBe(51);
+    // They still track time on it.
+    expect(
+      (
+        await as("employee").request("POST", "/api/resources/timeEntries", {
+          duration: 600,
+          projectSourceId: clientProject,
+          note: "still tracking",
+        })
+      ).status,
+    ).toBe(201);
+  });
+
+  it("lets owners, admins and managers change it, and an employee who manages the project", async () => {
+    for (const role of ["owner", "admin", "manager"] as const) {
+      expect((await put(role, { rate: 60 })).status, role).toBe(200);
+    }
+    expect((await put("owner", { projectManagerId: memberIds.employee })).status).toBe(200);
+    expect((await put("employee", { rate: 61 })).status).toBe(200);
+    expect((await put("owner", { projectManagerId: null })).status).toBe(200);
+  });
+});
+
+describe("sent emails follow the module of their document and the member's clients", () => {
+  const ids = { invoice: "se-invoice", estimate: "se-estimate", payment: "se-payment" };
+  beforeAll(() => {
+    const insert = t.sqlite.prepare(
+      `INSERT INTO sent_emails (source_id, client_source_id, entity_type, entity_source_id, to_email,
+         subject, body, status, sent_at, raw_json)
+       VALUES (?, ?, ?, 'x', 'jane@example.com', ?, ?, 'sent', '2026-12-01T12:00:00', '{}')`,
+    );
+    insert.run(
+      ids.invoice,
+      projectClient,
+      "invoice",
+      "Invoice 1",
+      "View it: https://books.example.com/view/invoice/inv-token-123",
+    );
+    insert.run(
+      ids.estimate,
+      projectClient,
+      "estimate",
+      "Estimate 1",
+      "View it: https://books.example.com/view/estimate/est-token-456",
+    );
+    insert.run(ids.payment, otherClient, "payment", "Receipt", "Thanks for your payment");
+  });
+
+  const ours = (rows: Array<Record<string, unknown>>) =>
+    rows
+      .filter((r) => Object.values(ids).includes(String(r.sourceId ?? r.id)))
+      .map((r) => String(r.sourceId ?? r.id))
+      .sort((a, b) => a.localeCompare(b));
+
+  const tab = async (role: Role) => {
+    const res = await as(role).request("GET", "/api/clients/list?tab=emails&limit=500");
+    return { status: res.status, rows: (res.json.data?.rows ?? []) as Array<Record<string, any>> };
+  };
+
+  it("hides every email from an employee without Invoices, on every endpoint", async () => {
+    const page = await tab("employee");
+    expect(page.status).toBe(200);
+    expect(ours(page.rows)).toEqual([]);
+    expect((await as("employee").request("GET", "/api/emails")).status).toBe(403);
+    expect((await as("employee").request("GET", "/api/resources/sentEmails")).status).toBe(403);
+    expect((await tab("contractor")).rows).toEqual([]);
+  });
+
+  it("shows owners, admins and managers every email, links intact", async () => {
+    for (const role of ["owner", "admin", "manager"] as const) {
+      const page = await tab(role);
+      expect(ours(page.rows), role).toEqual([ids.estimate, ids.invoice, ids.payment]);
+      expect(page.rows.find((r) => r.id === ids.invoice)?.body, role).toContain("inv-token-123");
+    }
+  });
+
+  it("shows an accountant (Invoices and Payments, no Estimates) only those emails", async () => {
+    const page = await tab("accountant");
+    expect(page.status).toBe(200);
+    expect(ours(page.rows)).toEqual([ids.invoice, ids.payment]);
+    const api = (await as("accountant").request("GET", "/api/emails")).json.data as Array<
+      Record<string, unknown>
+    >;
+    expect(ours(api)).toEqual([ids.invoice, ids.payment]);
+    expect(
+      (await as("accountant").request("GET", `/api/resources/sentEmails/${ids.estimate}`)).status,
+    ).toBe(404);
   });
 });

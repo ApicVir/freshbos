@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import { createTestDirectory } from "../directory/test-directory";
 import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { createServices } from "../app-context";
 import { readSettings } from "../settings-store";
@@ -19,6 +20,7 @@ describe("first-run setup", () => {
     ensureAuthTables(database.sqlite);
     closers.push(() => database.sqlite.close());
     const services = createServices({
+      directory: createTestDirectory().client,
       db: database.db,
       sqlite: database.sqlite,
       storage: createMemoryStorage(),

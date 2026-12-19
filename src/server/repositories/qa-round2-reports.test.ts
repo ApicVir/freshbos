@@ -6,8 +6,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_OWNER } from "../test-utils";
+import { fiscalPeriod, fiscalYearDates } from "../../shared/fiscal-year";
 import { runReport } from "./reports";
 import { createTypedResource, executeResourceAction, updateTypedResource } from "./resources";
 
@@ -25,7 +25,6 @@ async function apiStatus(method: string, path: string, body?: unknown) {
 }
 
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: {
@@ -405,6 +404,46 @@ describe("fiscal year end day (bug 12)", () => {
     expect(earnings("2022-12-31")).toBe(300);
     const profile = (await app.request("GET", "/api/business-profile")).json;
     expect([profile.fiscalYearStartMonth, profile.fiscalYearStartDay]).toEqual([12, 31]);
+  });
+
+  it("the dashboard uses the reports' fiscal year (December 30 year end), monthly columns too", async () => {
+    await api("PUT", "settings/finance", { fiscalYearEnd: "December 30" });
+    await income("2022-06-01", 1000);
+    await income("2022-12-31", 300);
+    const fiscal = { month: 12, day: 31 };
+    // The reports' default period and the dashboard's current year are the same dates.
+    const pl = runReport(app.db, "profit-loss", { currency: "USD" });
+    const widgets = (await app.request("GET", "/api/dashboard/widgets")).json.data;
+    const current = fiscalPeriod(widgets.today, fiscal);
+    expect(widgets.spending.period).toBe(String(current.year));
+    expect(pl.period).toEqual({ start: current.start, end: current.end });
+    expect(pl.period.start.slice(5)).toBe("12-31");
+    expect(pl.period.end.slice(5)).toBe("12-30");
+    // Fiscal year 2021 (Dec 31, 2021 – Dec 30, 2022) and 2022 (from Dec 31, 2022) are offered.
+    expect(widgets.years).toEqual(expect.arrayContaining(["2021", "2022"]));
+    // Twelve monthly columns, Dec 31 counted with January (as the dashboard chart reads them).
+    const y2021 = report("profit-loss", fiscalYearDates(2021, fiscal));
+    expect(y2021.columns.slice(1, 13).map((c) => c.label)).toEqual([
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec",
+    ]);
+    const totalIncome = (r: typeof y2021) => r.rows.find((x) => x.label === "Total Income")!.cells;
+    expect(totalIncome(y2021)[5]).toBe(1000);
+    expect(totalIncome(y2021)[12]).toBe(1000);
+    const y2022 = report("profit-loss", fiscalYearDates(2022, fiscal));
+    expect(totalIncome(y2022)[0]).toBe(300);
+    const dash = (await app.request("GET", "/api/dashboard?year=2021")).json;
+    expect(dash.year).toBe(2021);
   });
 
   it("defaults the P&L to the fiscal year, ending on the year end day", async () => {

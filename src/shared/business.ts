@@ -5,6 +5,7 @@
  */
 import { DEFAULT_DOCUMENT_BRAND } from "./document-style";
 import type { DocumentBrand } from "./document-style";
+import type { DateFormatChoice } from "./field-date-format";
 
 export type BusinessProfile = {
   name: string;
@@ -21,6 +22,11 @@ export type BusinessProfile = {
   currency: string;
   /** BCP 47 locale used for number/date formatting, e.g. "en-US". */
   locale: string;
+  /**
+   * Settings → Business → Date Format: "mm/dd/yyyy", "dd/mm/yyyy" or "yyyy-mm-dd" (FreshBooks'
+   * choices), or "" for Automatic (the locale's numeric date). See shared/field-date-format.ts.
+   */
+  dateFormat: DateFormatChoice;
   /** IANA timezone, e.g. "America/New_York". */
   timezone: string;
   /** Tax / VAT / GST registration number shown on documents. Empty when none. */
@@ -36,11 +42,15 @@ export type BusinessProfile = {
   timeEntryFormat: "duration" | "startEnd";
   /** Settings → Time Tracking → Week starts on: 0 = Sunday … 6 = Saturday. Read-only here. */
   timeWeekStart: number;
+  /** Settings → Time Tracking → Default services new projects start with (service ids). */
+  defaultProjectServiceIds: string[];
   /**
    * Expenses are entered as the receipt's grand total, tax included (FreshBooks), unless the
    * business set finance.expenseAmountsIncludeTax to false. Both expense forms start from it.
    */
   expenseAmountsIncludeTax: boolean;
+  /** Settings → Invoices → Payment terms: days from issue to due for new invoices (#735). */
+  paymentTermsDays: number;
 };
 
 export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
@@ -55,6 +65,7 @@ export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
   country: "",
   currency: "USD",
   locale: "en-US",
+  dateFormat: "",
   timezone: "UTC",
   taxNumber: "",
   logoUrl: "",
@@ -63,7 +74,9 @@ export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
   documentBrand: DEFAULT_DOCUMENT_BRAND,
   timeEntryFormat: "duration",
   timeWeekStart: 0,
+  defaultProjectServiceIds: [],
   expenseAmountsIncludeTax: true,
+  paymentTermsDays: 30,
 };
 
 /** Today's date (YYYY-MM-DD) in the given IANA timezone. Use instead of new Date().toISOString().slice(0,10). */
@@ -121,7 +134,13 @@ export function fromMinor(minor: number, decimals = 2): number {
   return minor / 10 ** decimals;
 }
 
-/** Add decimal money values without float drift. */
+/**
+ * Add decimal money values without float drift, in thousandths: exact for cents, and keeps the
+ * third decimal of KWD and the other three-decimal currencies (#460).
+ */
 export function addMoney(...amounts: Array<number | string | null | undefined>): number {
-  return fromMinor(amounts.reduce<number>((sum, a) => sum + toMinor(a), 0));
+  return fromMinor(
+    amounts.reduce<number>((sum, a) => sum + toMinor(a, 3), 0),
+    3,
+  );
 }

@@ -30,10 +30,25 @@ export const WEBHOOK_RESOURCES = [
 export type WebhookResource = (typeof WEBHOOK_RESOURCES)[number];
 export type WebhookNoun = WebhookResource["noun"];
 
-/** Every event a webhook can subscribe to, e.g. "invoice.create". */
-export const WEBHOOK_EVENT_NAMES: readonly string[] = WEBHOOK_RESOURCES.flatMap((r) =>
-  WEBHOOK_ACTIONS.map((a) => `${r.noun}.${a}`),
-);
+/**
+ * Events that aren't a create, update or delete of a record: an agreement's signing steps (#407).
+ * `agreement` as a subscription is shorthand for all of them.
+ */
+export const WEBHOOK_STEP_EVENTS = [
+  { name: "agreement.signed", noun: "agreement", label: "A signer signs an agreement" },
+  { name: "agreement.declined", noun: "agreement", label: "A signer declines an agreement" },
+  {
+    name: "agreement.completed",
+    noun: "agreement",
+    label: "An agreement has every signature (and the countersignature)",
+  },
+] as const;
+
+/** Every event a webhook can subscribe to, e.g. "invoice.create" or "agreement.signed". */
+export const WEBHOOK_EVENT_NAMES: readonly string[] = [
+  ...WEBHOOK_RESOURCES.flatMap((r) => WEBHOOK_ACTIONS.map((a) => `${r.noun}.${a}`)),
+  ...WEBHOOK_STEP_EVENTS.map((e) => e.name),
+];
 
 /** Sent by **Send test event**. Not subscribable: every webhook gets it when asked. */
 export const WEBHOOK_TEST_EVENT = "webhook.test";
@@ -51,7 +66,7 @@ export function webhookResourceForNoun(noun: string): WebhookResource | undefine
 
 /**
  * Normalises a subscription list: "invoice" (FreshBooks' shorthand for every invoice event) expands
- * to invoice.create, invoice.update and invoice.delete; "*" is every event. Returns the known event
+ * to invoice.create, invoice.update and invoice.delete ("agreement" to the agreement events); "*" is every event. Returns the known event
  * names, sorted, and the entries it didn't recognise.
  */
 export function normalizeWebhookEvents(input: readonly string[]): {
@@ -67,6 +82,8 @@ export function normalizeWebhookEvents(input: readonly string[]): {
       for (const e of WEBHOOK_EVENT_NAMES) out.add(e);
     } else if (BY_NOUN.has(name)) {
       for (const a of WEBHOOK_ACTIONS) out.add(`${name}.${a}`);
+    } else if (WEBHOOK_STEP_EVENTS.some((e) => e.noun === name)) {
+      for (const e of WEBHOOK_STEP_EVENTS) if (e.noun === name) out.add(e.name);
     } else if (WEBHOOK_EVENT_NAMES.includes(name)) {
       out.add(name);
     } else {

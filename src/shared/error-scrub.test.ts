@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  ANONYMOUS_USER,
+  NO_IP_INFERENCE,
   routePattern,
   scrubBreadcrumb,
   scrubEvent,
@@ -65,7 +67,7 @@ describe("scrubEvent", () => {
   const json = JSON.stringify(scrubbed);
 
   it("drops the user, server name, body, cookies, query string and unsafe headers", () => {
-    expect(scrubbed).not.toHaveProperty("user");
+    expect(scrubbed.user).toEqual({ ip_address: null, geo: {} });
     expect(scrubbed).not.toHaveProperty("server_name");
     expect(scrubbed.request).toEqual({
       method: "POST",
@@ -77,6 +79,25 @@ describe("scrubEvent", () => {
     expect(json).not.toContain("203.0.113.9");
     expect(json).not.toContain("Bearer");
     expect(json).not.toContain("4242424242424242");
+  });
+
+  it("tells Sentry never to infer the IP address (and geo) from the connection", () => {
+    expect(scrubbed.user).toEqual({ ip_address: null, geo: {} });
+    expect((scrubbed as { sdk?: unknown }).sdk).toMatchObject({ settings: { infer_ip: "never" } });
+    // Keeps the SDK's own name and settings, and overrides an "auto" setting.
+    const withSdk = scrubEvent({
+      sdk: { name: "sentry.javascript.cloudflare", settings: { infer_ip: "auto", other: 1 } },
+    });
+    expect(withSdk.sdk).toEqual({
+      name: "sentry.javascript.cloudflare",
+      settings: { infer_ip: "never", other: 1 },
+    });
+    // A transaction gets the same marker.
+    const transaction = scrubEvent({ type: "transaction", transaction: "invoices.list" });
+    expect(transaction).toMatchObject({
+      user: ANONYMOUS_USER,
+      sdk: { settings: NO_IP_INFERENCE },
+    });
   });
 
   it("removes emails and money amounts everywhere", () => {

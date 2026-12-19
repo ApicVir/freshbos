@@ -1,5 +1,6 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
+import { proposalSectionFileIds } from "../../shared/rich-text";
 import {
   bills,
   clients,
@@ -172,6 +173,46 @@ export function setExpenseReceipt(
   });
 }
 
+/** The relation of an image shown inside a record's rich text (proposal sections). */
+export const INLINE_IMAGE_RELATION = "inline-image";
+
+/**
+ * Links every image a record's rich text shows to that record (relation `inline-image`), and
+ * drops the links of images it no longer shows. Opening the image then needs the record's own
+ * permission (src/server/ops/domain-files.ts), instead of being an unlinked upload anyone on the
+ * team could open by id. Ids of files that don't exist are ignored.
+ */
+export function syncInlineImageLinks(
+  db: DatabaseClient,
+  entityType: "estimate",
+  entitySourceId: string,
+  sections: unknown,
+): void {
+  const wanted = new Set(proposalSectionFileIds(sections));
+  const current = db
+    .select({ id: fileLinks.id, fileSourceId: fileLinks.fileSourceId })
+    .from(fileLinks)
+    .where(
+      and(
+        eq(fileLinks.entityType, entityType),
+        eq(fileLinks.entitySourceId, entitySourceId),
+        eq(fileLinks.relation, INLINE_IMAGE_RELATION),
+      ),
+    )
+    .all();
+  for (const link of current) {
+    if (wanted.has(link.fileSourceId)) wanted.delete(link.fileSourceId);
+    else db.delete(fileLinks).where(eq(fileLinks.id, link.id)).run();
+  }
+  for (const fileSourceId of wanted) {
+    if (!db.select({ id: files.id }).from(files).where(eq(files.sourceId, fileSourceId)).get())
+      continue;
+    db.insert(fileLinks)
+      .values({ fileSourceId, entityType, entitySourceId, relation: INLINE_IMAGE_RELATION })
+      .run();
+  }
+}
+
 /** Entity types whose files are part of the business setup and can't be deleted from Uploads. */
 const PROTECTED_FILE_ENTITIES = new Set<string>(["logo", "business"]);
 
@@ -240,6 +281,8 @@ export type DocumentAttachment = {
   uploadedByClient: string | null;
   /** The email address they were signed in with. */
   uploadedByEmail: string | null;
+  /** The project discussion post it was shared with, if any. */
+  commentSourceId: string | null;
 };
 
 function rawText(raw: unknown, key: string): string | null {
@@ -276,6 +319,7 @@ export function listDocumentAttachments(
       uploadedAt: file.downloadedAt ?? null,
       uploadedByClient: rawText(file.rawJson, "uploadedByClient"),
       uploadedByEmail: rawText(file.rawJson, "uploadedByEmail"),
+      commentSourceId: rawText(file.rawJson, "commentSourceId"),
     }));
 }
 

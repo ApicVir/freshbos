@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
-import { createSession, resetRateLimit } from "../services/auth-store";
 import { createTeamMemberRecord } from "../services/auth-service";
 import { configureAiBinding } from "../ai/decider";
 import { writeSettingsSection } from "../settings-store";
@@ -12,7 +11,6 @@ const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
 const bill = { amount: "40.00", issueDate: "2026-06-01", status: "unpaid", currencyCode: "CAD" };
 
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   expect(
     (await app.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER }))
@@ -141,9 +139,7 @@ it("requires both permissions to scan or post an inbox upload as a bill", async 
     },
     { status: "Active" },
   );
-  app.setCookie(
-    "freshbos_session=" + createSession(app.sqlite as never, member.userSourceId).token,
-  );
+  app.setCookie(app.sessionCookie(member.userSourceId));
   expect((await scan()).status).toBe(404);
   expect(
     (await app.request("POST", "/api/resources/bills", { ...bill, inboxDocument })).status,
@@ -159,9 +155,7 @@ it("routes an emailed draft once, protects the sender and keeps it pending until
       { email, firstName: "Test", role: "employee" },
       { status: "Active" },
     );
-    app.setCookie(
-      "freshbos_session=" + createSession(app.sqlite as never, member.userSourceId).token,
-    );
+    app.setCookie(app.sessionCookie(member.userSourceId));
   }
   configureAiBinding({
     async run(_model, inputs) {
@@ -234,7 +228,7 @@ it("keeps unfiled receipts private between employees, including when a file ID i
     { email: "clerk@example.com", firstName: "Clerk", role: "employee" },
     { status: "Active" },
   );
-  app.setCookie("freshbos_session=" + createSession(app.sqlite as never, user.userSourceId).token);
+  app.setCookie(app.sessionCookie(user.userSourceId));
   const own = await upload();
   expect((await files()).map((f: { source_id: string }) => f.source_id)).toEqual([
     own.fileSourceId,

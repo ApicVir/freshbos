@@ -3,7 +3,12 @@
  * reason. The refund goes through the gateway; the payment and its invoice update when it confirms.
  */
 import { useEffect, useRef, useState } from "react";
-import { moneyAmountProblem } from "../../shared/money";
+import {
+  chargeStepDecimals,
+  chargeStepMinor,
+  refundAmountProblem,
+} from "../../shared/gateway-amounts";
+import { currencyMinor, formatMinor, moneyAmountProblem, storedMoney } from "../../shared/money";
 import { apiGet, apiSend } from "../lib/api";
 import type { GenericRow } from "../lib/api";
 import { useCanRequest } from "../lib/can";
@@ -66,6 +71,17 @@ export function useCanRefundPayments(): boolean {
   return can("POST", "/api/payments/0/refund");
 }
 
+/**
+ * Whether anything of the payment's charge is left to refund (#699): after a refund of the invoice
+ * part, a tip or Card Rounding can still be (the payment shows 0.00 then). The server has the final say.
+ */
+export function hasRefundableLeft(p: PaymentLike & { amount?: unknown }): boolean {
+  const raw = p.rawJson ?? {};
+  if (raw.original_amount === undefined || raw.original_amount === null)
+    return Number(p.amount ?? 0) > 0;
+  return Number(raw.original_amount) - Number(raw.refunded_amount ?? 0) > 0.0005;
+}
+
 /** "Refunded 25.00 USD" for a payment Stripe refunded, else null. */
 export function refundedLabel(p: PaymentLike, currency: string): string | null {
   const refunded = Number(p.rawJson?.refunded_amount ?? 0);
@@ -74,6 +90,18 @@ export function refundedLabel(p: PaymentLike, currency: string): string | null {
   return original > 0 && refunded >= original
     ? `Refunded in full (${money(refunded, currency)})`
     : `Refunded ${money(refunded, currency)}`;
+}
+
+/**
+ * The refundable amount as the Other Amount field's starting text, in the decimals the gateway
+ * refunds in (KWD 24.70 on Stripe, HUF 101 on PayPal); as stored when it isn't on a step.
+ */
+function stepAmountText(refundable: string, currency: string, gateway: "Stripe" | "PayPal") {
+  const gw = gateway === "PayPal" ? "paypal" : "stripe";
+  const decimals = chargeStepDecimals(currency, gw);
+  const minor = currencyMinor(refundable, currency);
+  const step = chargeStepMinor(currency, gw);
+  return minor % step === 0 ? formatMinor(minor / step, decimals) : refundable;
 }
 
 export function RefundPaymentModal({
@@ -111,7 +139,7 @@ export function RefundPaymentModal({
         const gw = res.gateway === "PayPal" ? "PayPal" : "Stripe";
         setGateway(gw);
         setInfo(res.data);
-        setAmount(res.data.refundable);
+        setAmount(stepAmountText(res.data.refundable, res.data.currencyCode, gw));
         // The earlier attempt did refund: say so, and make a new id for the next refund.
         const pending = pendingRefundRequest(payment.sourceId);
         const made = pending ? res.data.refunds.find((r) => r.requestId === pending) : null;
@@ -133,11 +161,39 @@ export function RefundPaymentModal({
 
   const currency = info?.currencyCode ?? "";
   const refundable = Number(info?.refundable ?? 0);
+  const gw = gateway === "PayPal" ? "paypal" : "stripe";
+  /** Why this Other Amount can't be refunded: the money rules, then the gateway's steps (#546). */
+  const otherAmountProblem = (text: string): string | null => {
+    if (!text || !info) return null;
+    return (
+      moneyAmountProblem(text, currency) ??
+      refundAmountProblem(
+        currencyMinor(text, currency),
+        currencyMinor(info.refundable, currency),
+        currency,
+        gw,
+      )
+    );
+  };
+
+  /** Why the amount chosen can't be refunded, or null: shown as typed, and Refund stays off (#766). */
+  const amountError = (() => {
+    if (!info || mode === "full") return null;
+    const text = amount.trim();
+    if (!text) return "Enter an amount greater than zero";
+    const problem = otherAmountProblem(text);
+    if (problem) return problem;
+    const value = Number(text);
+    if (!(value > 0)) return "Enter an amount greater than zero";
+    if (value > refundable) return `You can refund up to ${money(refundable, currency)}`;
+    return null;
+  })();
 
   const save = async () => {
     if (!info || inFlight.current) return;
-    // The same rules as payments: no more than 2 decimal places (1.005 is refused, not rounded).
-    const problem = mode === "full" ? null : moneyAmountProblem(amount.trim());
+    // The same rules as payments (1.005 is refused, not rounded), and only amounts the gateway can
+    // refund exactly: KWD in 0.010 steps on Stripe, whole HUF and TWD on PayPal (#546).
+    const problem = mode === "full" ? null : otherAmountProblem(amount.trim());
     if (problem) return toast(problem, "error");
     const value = mode === "full" ? refundable : Number(amount) || 0;
     if (!(value > 0)) return toast("Enter an amount greater than zero", "error");
@@ -151,7 +207,7 @@ export function RefundPaymentModal({
         refund: { status: string; amount: string } | null;
         replayed?: boolean;
       }>(path, "POST", {
-        amount: mode === "full" ? null : value.toFixed(2),
+        amount: mode === "full" ? null : storedMoney(amount, currency),
         reason,
         requestId,
       });
@@ -200,7 +256,7 @@ export function RefundPaymentModal({
             type="button"
             className="btn primary"
             onClick={save}
-            disabled={saving || !info || refundable <= 0}
+            disabled={saving || !info || refundable <= 0 || Boolean(amountError)}
           >
             {saving ? "Refunding…" : "Refund"}
           </button>
@@ -266,14 +322,17 @@ export function RefundPaymentModal({
                 <Field
                   label={`Amount (${currency})`}
                   hint={
-                    amount.trim() && moneyAmountProblem(amount.trim()) ? (
-                      <span style={{ color: "var(--red)" }}>
-                        {moneyAmountProblem(amount.trim())}
-                      </span>
+                    amount.trim() && amountError ? (
+                      <span style={{ color: "var(--red)" }}>{amountError}</span>
                     ) : undefined
                   }
                 >
-                  <MoneyInput value={amount} onChange={setAmount} currency={currency} />
+                  <MoneyInput
+                    value={amount}
+                    onChange={setAmount}
+                    currency={currency}
+                    maxDecimals={chargeStepDecimals(currency, gw)}
+                  />
                 </Field>
               ) : null}
               <Field label="Reason">

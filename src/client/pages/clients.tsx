@@ -1,4 +1,6 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEstimateWording } from "../lib/estimate-wording";
+import { LinkedAgreements } from "../components/linked-agreements";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -53,7 +55,7 @@ import {
   SendEmailModal,
   StackedCell,
 } from "../components/kit";
-import type { ListColumn, PaperDocumentData } from "../components/kit";
+import type { ListColumn, ListServerQuery, PaperDocumentData } from "../components/kit";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import {
   endSentence,
@@ -63,9 +65,15 @@ import {
 } from "../../shared/client-statement";
 import type { ClientStatement } from "../../shared/client-statement";
 import { documentTranslator } from "../../shared/document-i18n";
-import { formatMinor } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  moneyDecimals,
+  toThousandths,
+} from "../../shared/money";
 import { invoiceBadgeLabel } from "./invoices";
 import { clientCsvRowToBody, unknownClientCsvHeaders } from "../lib/client-csv";
+import { fetchClientsNamed } from "../lib/client-picker";
 import { clientCsvRow } from "../lib/client-csv";
 import { ClientCreditBar, ClientCreditsPanel } from "./client-credits";
 import { SavedCardBar } from "./saved-card";
@@ -85,7 +93,6 @@ import {
   moneyCompact,
 } from "../lib/format";
 import { useToday } from "../lib/business";
-import { fromMinor, toMinor } from "../../shared/business";
 import {
   currencyOptions,
   memberDisplayName,
@@ -100,24 +107,107 @@ import {
   invoiceIsDraft,
   invoiceIsOverdue,
   invoiceIsPaid,
-  invoiceOutstandingCents,
-  sumCents,
+  invoiceOutstandingThousandths,
+  sumThousandths,
+  thousandthsToAmount,
 } from "./ops/clients";
 import type { ClientBalances } from "./ops/clients";
+import { balancesFromJson } from "../../shared/client-list";
+import type { ClientBalancesJson, SentEmailListRow } from "../../shared/client-list";
 import { expenseBilledAmount, isUnbilledBillableExpense } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { DecimalInput } from "../components/decimal-input";
+import { DialogBox, ModalBackdrop } from "../components/form-bits";
+import { DatePicker } from "../components/date-input";
 
 type CurrencyCode = string;
 
-/** All clients including archived (server vis_state 2) and deleted (1). Shares the resources cache key. */
-function useAllClients() {
+/** The Clients list's own filters (the Advanced Search and the cards' currency). */
+type ClientListParams = {
+  company?: string;
+  contact?: string;
+  email?: string;
+  currency?: string;
+  balanceStatus?: string;
+  kpiCurrency: string;
+};
+
+/** A client row as GET /api/clients/list sends it: with its balances (src/shared/client-list.ts). */
+type ListedClient = ClientRow & { balances?: ClientBalancesJson };
+
+/** What GET /api/clients/list answers (src/server/ops/domain-list-pages-clients.ts). */
+type ClientsPageData = {
+  rows: ListedClient[];
+  total: number;
+  invoiceCounts: Record<string, number>;
+  /** Null for members without Invoices: they don't see clients' balances (#681). */
+  kpis: { currency: string; overdue: number; outstanding: number; draft: number } | null;
+  balanceCurrencies: string[];
+  clientCurrencies: string[];
+  recent: ListedClient[];
+};
+
+const DEFAULT_QUERY: ListServerQuery = {
+  search: "",
+  sortKey: null,
+  sortDir: -1,
+  page: 1,
+  pageSize: 30,
+  filters: {},
+  view: "active",
+};
+
+function clientsListUrl(
+  params: Partial<ClientListParams> & { tab?: "emails" },
+  table: ListServerQuery | null,
+  opts: { all?: boolean; full?: boolean } = {},
+): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
+  if (table?.view && table.view !== "active") qs.set("view", table.view);
+  if (table?.search) qs.set("q", table.search);
+  if (table?.sortKey) {
+    qs.set("sort", table.sortKey);
+    qs.set("dir", table.sortDir === 1 ? "asc" : "desc");
+  }
+  if (opts.all) {
+    qs.set("all", "1");
+    if (opts.full) qs.set("full", "1");
+  } else if (table) {
+    qs.set("offset", String((table.page - 1) * table.pageSize));
+    qs.set("limit", String(table.pageSize));
+  }
+  return `/api/clients/list?${qs.toString()}`;
+}
+
+/** The client row without its listed balances (what Export Clients writes). */
+function withoutBalances(c: ListedClient): ClientRow {
+  const { balances: _balances, ...row } = c;
+  return row;
+}
+
+/** One page of the Clients list, its cards and recent clients, from the server. */
+function useClientsPage(params: ClientListParams, table: ListServerQuery | null) {
   return useQuery({
-    queryKey: ["resources", "clients", "__all"],
+    // Under ["resources", "clients"], so every client change refreshes it.
+    queryKey: ["resources", "clients", "page", params, table],
+    enabled: table !== null,
     queryFn: () =>
-      apiGet<{ data: ClientRow[] }>("/api/resources/clients?visibilityState=all").then(
-        (r) => r.data,
-      ),
+      apiGet<{ data: ClientsPageData }>(clientsListUrl(params, table)).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** One page of the Sent Emails tab (the first page until the tab is opened, for its count). */
+function useClientEmailsPage(table: ListServerQuery | null, enabled = true) {
+  return useQuery({
+    enabled,
+    queryKey: ["resources", "sentEmails", "clients-page", table],
+    queryFn: () =>
+      apiGet<{ data: { rows: Array<SentEmailListRow & { body: string }>; total: number } }>(
+        clientsListUrl({ tab: "emails" }, table ?? DEFAULT_QUERY),
+      ).then((r) => r.data),
+    placeholderData: (previous) => previous,
   });
 }
 
@@ -130,12 +220,15 @@ function tableVisibility(c: ClientRow): number {
 }
 
 /** Format a per-currency cents map, e.g. "$1,200.00 + €40.00". */
-function formatCurrencyCents(m: Map<string, number> | undefined, fallbackCurrency: string): string {
+function formatCurrencyThousandths(
+  m: Map<string, number> | undefined,
+  fallbackCurrency: string,
+): string {
   const entries = Array.from(m?.entries() ?? []).filter(([, c]) => c !== 0);
   if (entries.length === 0) return money(0, fallbackCurrency);
   return entries
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([cur, cents]) => money(fromMinor(cents), cur))
+    .map(([cur, thousandths]) => money(thousandthsToAmount(thousandths), cur))
     .join(" + ");
 }
 
@@ -195,17 +288,9 @@ type SentEmailItem = {
 };
 
 export function ClientsPage() {
+  const w = useEstimateWording();
   const navigate = useNavigate();
   const toast = useToast();
-
-  const { data: clientsData, isLoading } = useAllClients();
-  // Archived invoices too: an archived unpaid invoice is still owed (src/shared/receivables.ts).
-  const invoicesQuery = useResourceList<InvoiceRow>("invoices", undefined, {
-    list: { includeArchived: true },
-  });
-  const sentEmailsQuery = useResourceList<GenericRow>("sentEmails");
-  const creditNotesQuery = useResourceList<GenericRow>("creditNotes");
-  const today = useToday();
   const baseCurrency = useBaseCurrency();
 
   const createClient = useCreateResource("clients");
@@ -213,6 +298,9 @@ export function ClientsPage() {
   const deleteClient = useDeleteResource("clients");
   // Employees see the clients they work with, read-only.
   const canAddClient = useCanRequest()("POST", "/api/resources/clients");
+  // Balances come from invoices and credit notes: members without Invoices don't see them (#681).
+  const seesBalances = useCanRequest()("GET", "/api/resources/invoices");
+  const seesSentEmails = useCanRequest()("GET", "/api/emails");
   const canMerge = useCanMergeClients();
   const [mergePair, setMergePair] = useState<[string, string] | null>(null);
 
@@ -247,139 +335,65 @@ export function ClientsPage() {
   const [statementClient, setStatementClient] = useState<ClientRow | null>(null);
   const [previewEmail, setPreviewEmail] = useState<SentEmailItem | null>(null);
 
-  const allClients = useMemo(() => clientsData ?? [], [clientsData]);
-  const activeClients = useMemo(
-    () => allClients.filter((c) => tableVisibility(c) === 0),
-    [allClients],
-  );
-  const clientMap = useMemo(() => clientNameMap(allClients), [allClients]);
+  // Every client only for what needs them all (duplicates on import, the merge picker).
 
-  // Balances computed from this app's own invoices and credit notes, per currency.
-  const balances = useMemo(() => {
-    const byId = new Map(allClients.map((c) => [c.sourceId, c]));
-    return computeClientBalances(
-      invoicesQuery.data ?? [],
-      creditNotesQuery.data ?? [],
-      today,
-      (cid) => {
-        const c = byId.get(cid);
-        return c ? clientCurrency(c) : baseCurrency;
-      },
-    );
-  }, [allClients, invoicesQuery.data, creditNotesQuery.data, today, baseCurrency]);
-  const bal = (c: ClientRow): ClientBalances | undefined => balances.get(c.sourceId);
-  const hasAny = (m: Map<string, number> | undefined) => sumCents(m) > 0;
+  // The list is filtered, sorted, paged and totalled on the server (src/server/ops/
+  // domain-list-pages-clients.ts, rules in src/shared/client-list.ts): never every client, invoice
+  // and credit note of large books.
+  const [tableQuery, setTableQuery] = useState<ListServerQuery | null>(null);
+  const [emailQuery, setEmailQuery] = useState<ListServerQuery | null>(null);
+  const listParams: ClientListParams = { ...appliedAdv, kpiCurrency };
+  const clientsPage = useClientsPage(listParams, tableQuery);
+  const pageData = clientsPage.data;
+  const emailsPage = useClientEmailsPage(emailQuery, seesSentEmails);
+  // Active invoices per client seen so far (the delete warning).
+  const invoiceCounts = useRef(new Map<string, number>());
+  useEffect(() => {
+    for (const [id, n] of Object.entries(pageData?.invoiceCounts ?? {}))
+      invoiceCounts.current.set(id, n);
+  }, [pageData?.invoiceCounts]);
+
+  const bal = (c: ClientRow): ClientBalances | undefined =>
+    (c as ListedClient).balances ? balancesFromJson((c as ListedClient).balances) : undefined;
+  const hasAny = (m: Map<string, number> | undefined) => sumThousandths(m) > 0;
 
   const kpiCurrencies = useMemo(() => {
-    const present: string[] = [];
-    for (const b of balances.values()) {
-      for (const m of [b.outstanding, b.overdue, b.draft])
-        for (const k of m.keys()) present.push(k);
-    }
+    const present = pageData?.balanceCurrencies ?? [];
     return currencyOptions(baseCurrency, ...present).filter(
       (c) => c === baseCurrency || present.includes(c),
     );
-  }, [balances, baseCurrency]);
+  }, [pageData?.balanceCurrencies, baseCurrency]);
 
   // Currency-scoped KPI totals (never mixing currencies)
-  const kpiTotals = useMemo(() => {
-    let overdue = 0;
-    let outstanding = 0;
-    let draft = 0;
-    for (const b of balances.values()) {
-      overdue += sumCents(b.overdue, kpiCurrency);
-      outstanding += sumCents(b.outstanding, kpiCurrency);
-      draft += sumCents(b.draft, kpiCurrency);
-    }
-    return {
-      overdue: fromMinor(overdue),
-      outstanding: fromMinor(outstanding),
-      draft: fromMinor(draft),
-    };
-  }, [balances, kpiCurrency]);
+  const kpiTotals = pageData?.kpis ?? { overdue: 0, outstanding: 0, draft: 0 };
 
   // Recently active clients
-  const recentClients = useMemo(() => {
-    const sorted = [...activeClients].sort((a, b) =>
-      (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
+  const recentClients = pageData?.recent ?? [];
+
+  /** Every client matching the list (select all), or every active client whole (export). */
+  const allMatching = async (opts: { full?: boolean } = {}) => {
+    const res = await apiGet<{
+      data: { rows: ListedClient[]; invoiceCounts: Record<string, number> };
+    }>(
+      clientsListUrl(
+        opts.full ? { kpiCurrency } : listParams,
+        opts.full ? { ...(tableQuery ?? DEFAULT_QUERY), search: "", view: "active" } : tableQuery,
+        { all: true, full: opts.full },
+      ),
     );
-    return sorted.slice(0, 4);
-  }, [activeClients]);
+    for (const [id, n] of Object.entries(res.data.invoiceCounts)) invoiceCounts.current.set(id, n);
+    return res.data.rows;
+  };
 
-  // Pre-filter rows by our independent Advanced Search fields
-  const advFilteredClients = useMemo(() => {
-    return allClients.filter((c) => {
-      if (appliedAdv.company) {
-        const q = appliedAdv.company.toLowerCase();
-        const org = (c.organization || clientDisplayName(c)).toLowerCase();
-        if (!org.includes(q)) return false;
-      }
-      if (appliedAdv.contact) {
-        const q = appliedAdv.contact.toLowerCase();
-        const contact = fullName(c.firstName, c.lastName).toLowerCase();
-        if (!contact.includes(q) && !clientDisplayName(c).toLowerCase().includes(q)) return false;
-      }
-      if (appliedAdv.email) {
-        const q = appliedAdv.email.toLowerCase();
-        if (!(c.email ?? "").toLowerCase().includes(q)) return false;
-      }
-      if (appliedAdv.currency) {
-        if (clientCurrency(c) !== appliedAdv.currency.toUpperCase()) return false;
-      }
-      if (appliedAdv.balanceStatus) {
-        const status = appliedAdv.balanceStatus;
-        const b = bal(c);
-        if (status === "overdue" && !hasAny(b?.overdue)) return false;
-        if (status === "outstanding" && !hasAny(b?.outstanding)) return false;
-        if (status === "draft" && !hasAny(b?.draft)) return false;
-        if (status === "credit" && !hasAny(b?.credit)) return false;
-        if (status === "zero" && hasAny(b?.outstanding)) return false;
-      }
-      return true;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allClients, appliedAdv, balances]);
-
-  // Sent Emails: only emails that were actually recorded as sent.
-  const sentEmails = useMemo<SentEmailItem[]>(() => {
-    const list: SentEmailItem[] = [];
-    for (const row of sentEmailsQuery.data ?? []) {
-      const raw = (row.rawJson ?? {}) as Raw;
-      const rec = row as unknown as Record<string, unknown>;
-      const cid = row.clientSourceId ?? (raw.clientSourceId as string | null) ?? null;
-      const cName = (cid && clientMap.get(cid)) || (raw.clientName as string) || "—";
-      const previewUrl = safeExternalUrl(rec.previewUrl ?? raw.preview_url);
-      const rawType = String(rec.type ?? raw.type ?? "").toLowerCase();
-      const type: SentEmailItem["type"] = rawType.includes("estimate")
-        ? "Estimate"
-        : rawType.includes("remind")
-          ? "Reminder"
-          : rawType.includes("statement")
-            ? "Statement"
-            : "Invoice";
-      list.push({
-        id: row.sourceId,
-        clientSourceId: cid,
-        clientName: cName,
-        toEmail: String(rec.toEmail ?? raw.to_email ?? raw.toEmail ?? raw.to ?? "") || "—",
-        subject: String(rec.subject ?? raw.subject ?? row.title ?? "") || "(no subject)",
-        type,
-        sentDate: String(
-          row.issueDate ??
-            (rec.sentAt as string) ??
-            (raw.sent_at as string) ??
-            (raw.sentAt as string) ??
-            row.updatedAt ??
-            "",
-        ),
-        status: row.status?.toLowerCase() === "viewed" ? "Viewed" : "Sent",
-        body: String(rec.body ?? raw.body ?? raw.message ?? ""),
-        previewUrl,
-        attachmentFilename: (raw.attachment_filename as string | undefined) ?? null,
-      });
-    }
-    return list.sort((a, b) => b.sentDate.localeCompare(a.sentDate));
-  }, [sentEmailsQuery.data, clientMap]);
+  // Sent Emails: only emails that were actually recorded as sent, a page at a time.
+  const sentEmails = useMemo<SentEmailItem[]>(
+    () =>
+      (emailsPage.data?.rows ?? []).map((e) => ({
+        ...e,
+        previewUrl: safeExternalUrl(e.previewUrl),
+      })),
+    [emailsPage.data],
+  );
 
   const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -402,10 +416,7 @@ export function ClientsPage() {
     }
   };
 
-  const invoiceCountFor = (c: ClientRow) =>
-    (invoicesQuery.data ?? []).filter(
-      (i) => i.clientSourceId === c.sourceId && (i.visibilityState ?? 0) === 0,
-    ).length;
+  const invoiceCountFor = (c: ClientRow) => invoiceCounts.current.get(c.sourceId) ?? 0;
 
   const deleteClients = async (rows: ClientRow[]) => {
     if (rows.length === 0) return;
@@ -415,7 +426,12 @@ export function ClientsPage() {
       withInvoices.length > 0
         ? `\n\n${withInvoices.length === 1 && rows.length === 1 ? "This client has" : `${withInvoices.length} of these clients have`} invoices. The invoices are kept, but the client will be hidden. Consider archiving instead.`
         : "";
-    if (!window.confirm(`Delete ${label}?${warning}`)) return;
+    if (
+      !window.confirm(
+        `Delete ${label}?${warning}\n\nTheir recurring templates and retainers stop issuing invoices until the client is restored.`,
+      )
+    )
+      return;
     let failed = 0;
     for (const c of rows) {
       try {
@@ -451,42 +467,46 @@ export function ClientsPage() {
         ) : null;
       },
     },
-    {
-      key: "credit",
-      header: "Credit",
-      num: true,
-      sortable: true,
-      sortValue: (c) => sumCents(bal(c)?.credit),
-      render: (c) => {
-        const credit = bal(c)?.credit;
-        if (!hasAny(credit)) return null;
-        return (
-          <span style={{ fontWeight: 500, color: "var(--ui-navy)" }}>
-            {formatCurrencyCents(credit, clientCurrency(c))}
-          </span>
-        );
-      },
-    },
-    {
-      key: "outstanding",
-      header: "Total Outstanding",
-      num: true,
-      sortable: true,
-      sortValue: (c) => sumCents(bal(c)?.outstanding),
-      render: (c) => {
-        const out = bal(c)?.outstanding;
-        return (
-          <span
-            style={{
-              fontWeight: hasAny(out) ? 600 : 400,
-              color: "var(--ui-navy)",
-            }}
-          >
-            {formatCurrencyCents(out, clientCurrency(c))}
-          </span>
-        );
-      },
-    },
+    ...(seesBalances
+      ? ([
+          {
+            key: "credit",
+            header: "Credit",
+            num: true,
+            sortable: true,
+            sortValue: (c) => sumThousandths(bal(c)?.credit),
+            render: (c) => {
+              const credit = bal(c)?.credit;
+              if (!hasAny(credit)) return null;
+              return (
+                <span style={{ fontWeight: 500, color: "var(--ui-navy)" }}>
+                  {formatCurrencyThousandths(credit, clientCurrency(c))}
+                </span>
+              );
+            },
+          },
+          {
+            key: "outstanding",
+            header: "Total Outstanding",
+            num: true,
+            sortable: true,
+            sortValue: (c) => sumThousandths(bal(c)?.outstanding),
+            render: (c) => {
+              const out = bal(c)?.outstanding;
+              return (
+                <span
+                  style={{
+                    fontWeight: hasAny(out) ? 600 : 400,
+                    color: "var(--ui-navy)",
+                  }}
+                >
+                  {formatCurrencyThousandths(out, clientCurrency(c))}
+                </span>
+              );
+            },
+          },
+        ] as ListColumn<ClientRow>[])
+      : []),
   ];
 
   const emailColumns: ListColumn<SentEmailItem>[] = [
@@ -572,15 +592,30 @@ export function ClientsPage() {
               )}
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  let activeClients: ListedClient[];
+                  try {
+                    activeClients = await allMatching({ full: true });
+                  } catch (err) {
+                    toast(`Could not export clients: ${errMsg(err)}`, "error");
+                    return;
+                  }
                   exportCsv(
                     "clients",
                     // Every client field (Import Clients reads them all back), then the balances.
                     activeClients.map((c) => ({
-                      ...clientCsvRow(c as unknown as Record<string, unknown>),
+                      ...clientCsvRow(withoutBalances(c) as unknown as Record<string, unknown>),
                       Currency: clientCurrency(c),
-                      Credit: fromMinor(sumCents(bal(c)?.credit, clientCurrency(c))),
-                      Outstanding: fromMinor(sumCents(bal(c)?.outstanding, clientCurrency(c))),
+                      ...(seesBalances
+                        ? {
+                            Credit: thousandthsToAmount(
+                              sumThousandths(bal(c)?.credit, clientCurrency(c)),
+                            ),
+                            Outstanding: thousandthsToAmount(
+                              sumThousandths(bal(c)?.outstanding, clientCurrency(c)),
+                            ),
+                          }
+                        : {}),
                     })),
                   );
                   toast("Exported clients to CSV", "success");
@@ -607,7 +642,7 @@ export function ClientsPage() {
             ? [
                 {
                   illustration: "client-magic" as const,
-                  title: "Send Invoices and Estimates",
+                  title: w("Send Invoices and Estimates"),
                   description:
                     "It All Starts with Clients — Get yourself up and running with organized clients.",
                   ctaLabel: "New Client",
@@ -615,16 +650,20 @@ export function ClientsPage() {
                 },
               ]
             : []),
-          {
-            illustration: "client-revenue",
-            title: "Track Client Advances and Credits",
-            description:
-              "Outstanding Client Revenue — Know exactly where your client stands with any outstanding invoices.",
-            ctaLabel: "Show Outstanding",
-            onCtaClick: () => {
-              setAppliedAdv((prev) => ({ ...prev, balanceStatus: "outstanding" }));
-            },
-          },
+          ...(seesBalances
+            ? [
+                {
+                  illustration: "client-revenue" as const,
+                  title: "Track Client Advances and Credits",
+                  description:
+                    "Outstanding Client Revenue — Know exactly where your client stands with any outstanding invoices.",
+                  ctaLabel: "Show Outstanding",
+                  onCtaClick: () => {
+                    setAppliedAdv((prev) => ({ ...prev, balanceStatus: "outstanding" }));
+                  },
+                },
+              ]
+            : []),
           ...(canAddClient
             ? [
                 {
@@ -643,97 +682,99 @@ export function ClientsPage() {
       {tab === "clients" && (
         <>
           {/* 3-Column Clickable KPI Strip with Working Currency Selector */}
-          <div style={{ marginBottom: 22 }}>
-            <div className="summary-links" style={{ paddingBottom: 10 }}>
-              <button
-                type="button"
-                className="sl link"
-                style={{ border: 0, background: "transparent" }}
-                onClick={() =>
-                  setAppliedAdv((prev) => ({
-                    ...prev,
-                    currency: kpiCurrency,
-                    balanceStatus: prev.balanceStatus === "overdue" ? "" : "overdue",
-                  }))
-                }
-                title={`Filter overdue clients in ${kpiCurrency} (${money(kpiTotals.overdue, kpiCurrency)})`}
-              >
-                <span className="amt">
-                  {moneyWhole(kpiTotals.overdue, kpiCurrency)}
-                  <span className="cur-sub">{kpiCurrency}</span>
-                </span>
-                <span className="cap">overdue</span>
-              </button>
+          {pageData?.kpis === null || !seesBalances ? null : (
+            <div style={{ marginBottom: 22 }}>
+              <div className="summary-links" style={{ paddingBottom: 10 }}>
+                <button
+                  type="button"
+                  className="sl link"
+                  style={{ border: 0, background: "transparent" }}
+                  onClick={() =>
+                    setAppliedAdv((prev) => ({
+                      ...prev,
+                      currency: kpiCurrency,
+                      balanceStatus: prev.balanceStatus === "overdue" ? "" : "overdue",
+                    }))
+                  }
+                  title={`Filter overdue clients in ${kpiCurrency} (${money(kpiTotals.overdue, kpiCurrency)})`}
+                >
+                  <span className="amt">
+                    {moneyWhole(kpiTotals.overdue, kpiCurrency)}
+                    <span className="cur-sub">{kpiCurrency}</span>
+                  </span>
+                  <span className="cap">overdue</span>
+                </button>
 
-              <button
-                type="button"
-                className="sl link"
-                style={{ border: 0, background: "transparent" }}
-                onClick={() =>
-                  setAppliedAdv((prev) => ({
-                    ...prev,
-                    currency: kpiCurrency,
-                    balanceStatus: prev.balanceStatus === "outstanding" ? "" : "outstanding",
-                  }))
-                }
-                title={`Filter total outstanding clients in ${kpiCurrency} (${money(kpiTotals.outstanding, kpiCurrency)})`}
-              >
-                <span className="amt">
-                  {moneyWhole(kpiTotals.outstanding, kpiCurrency)}
-                  <span className="cur-sub">{kpiCurrency}</span>
-                </span>
-                <span className="cap">total outstanding</span>
-              </button>
+                <button
+                  type="button"
+                  className="sl link"
+                  style={{ border: 0, background: "transparent" }}
+                  onClick={() =>
+                    setAppliedAdv((prev) => ({
+                      ...prev,
+                      currency: kpiCurrency,
+                      balanceStatus: prev.balanceStatus === "outstanding" ? "" : "outstanding",
+                    }))
+                  }
+                  title={`Filter total outstanding clients in ${kpiCurrency} (${money(kpiTotals.outstanding, kpiCurrency)})`}
+                >
+                  <span className="amt">
+                    {moneyWhole(kpiTotals.outstanding, kpiCurrency)}
+                    <span className="cur-sub">{kpiCurrency}</span>
+                  </span>
+                  <span className="cap">total outstanding</span>
+                </button>
 
-              <button
-                type="button"
-                className="sl link"
-                style={{ border: 0, background: "transparent" }}
-                onClick={() =>
-                  setAppliedAdv((prev) => ({
-                    ...prev,
-                    currency: kpiCurrency,
-                    balanceStatus: prev.balanceStatus === "draft" ? "" : "draft",
-                  }))
-                }
-                title={`Filter draft balances in ${kpiCurrency}`}
+                <button
+                  type="button"
+                  className="sl link"
+                  style={{ border: 0, background: "transparent" }}
+                  onClick={() =>
+                    setAppliedAdv((prev) => ({
+                      ...prev,
+                      currency: kpiCurrency,
+                      balanceStatus: prev.balanceStatus === "draft" ? "" : "draft",
+                    }))
+                  }
+                  title={`Filter draft balances in ${kpiCurrency}`}
+                >
+                  <span className="amt">
+                    {moneyWhole(kpiTotals.draft, kpiCurrency)}
+                    <span className="cur-sub">{kpiCurrency}</span>
+                  </span>
+                  <span className="cap">in draft</span>
+                </button>
+              </div>
+
+              {/* Currency Selector Pill ("in USD ▾") */}
+              <div
+                style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 6 }}
               >
-                <span className="amt">
-                  {moneyWhole(kpiTotals.draft, kpiCurrency)}
-                  <span className="cur-sub">{kpiCurrency}</span>
-                </span>
-                <span className="cap">in draft</span>
-              </button>
+                <span style={{ fontSize: 12.5, color: "var(--text-muted)" }}>Totals shown</span>
+                <select
+                  aria-label="KPI Totals Currency"
+                  value={kpiCurrency}
+                  onChange={(e) => setKpiCurrency(e.target.value as CurrencyCode)}
+                  style={{
+                    border: "1px solid var(--border-strong)",
+                    borderRadius: 6,
+                    background: "#fff",
+                    color: "var(--accent)",
+                    fontWeight: 700,
+                    fontSize: 12.5,
+                    padding: "3px 8px",
+                    cursor: "pointer",
+                  }}
+                >
+                  {kpiCurrencies.map((cur) => (
+                    <option key={cur} value={cur}>
+                      in {cur}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-
-            {/* Currency Selector Pill ("in USD ▾") */}
-            <div
-              style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 6 }}
-            >
-              <span style={{ fontSize: 12.5, color: "var(--text-muted)" }}>Totals shown</span>
-              <select
-                aria-label="KPI Totals Currency"
-                value={kpiCurrency}
-                onChange={(e) => setKpiCurrency(e.target.value as CurrencyCode)}
-                style={{
-                  border: "1px solid var(--border-strong)",
-                  borderRadius: 6,
-                  background: "#fff",
-                  color: "var(--accent)",
-                  fontWeight: 700,
-                  fontSize: 12.5,
-                  padding: "3px 8px",
-                  cursor: "pointer",
-                }}
-              >
-                {kpiCurrencies.map((cur) => (
-                  <option key={cur} value={cur}>
-                    in {cur}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+          )}
 
           {/* 4 Recently Active Portrait Cards */}
           {recentClients.length > 0 && (
@@ -771,18 +812,29 @@ export function ClientsPage() {
       <FolderSubTabs
         tabs={[
           { value: "clients", label: "Clients" },
-          { value: "emails", label: "Sent Emails", count: sentEmails.length },
+          // Sent Emails need the module of the emailed documents (Invoices or Estimates).
+          ...(seesSentEmails
+            ? [
+                {
+                  value: "emails" as const,
+                  label: "Sent Emails",
+                  count: emailsPage.data?.total ?? 0,
+                },
+              ]
+            : []),
         ]}
         value={tab}
         onChange={setTab}
       />
 
-      {tab === "emails" ? (
+      {tab === "emails" && seesSentEmails ? (
         <DataTable<SentEmailItem>
           title="Sent Emails"
           rows={sentEmails}
           columns={emailColumns}
           rowKey={(e) => e.id}
+          loading={emailsPage.isLoading}
+          server={{ total: emailsPage.data?.total ?? 0, onQueryChange: setEmailQuery }}
           searchPlaceholder="Search sent emails..."
           selectable={false}
           showArchivedToggle={false}
@@ -880,10 +932,18 @@ export function ClientsPage() {
 
           <DataTable<ClientRow>
             title="All Clients"
-            rows={advFilteredClients}
+            rows={pageData?.rows ?? []}
             columns={columns}
             rowKey={(c) => c.sourceId}
-            loading={isLoading}
+            loading={clientsPage.isLoading}
+            loadError={clientsPage.data ? undefined : clientsPage.error}
+            onRetry={() => void clientsPage.refetch()}
+            server={{
+              total: pageData?.total ?? 0,
+              onQueryChange: setTableQuery,
+              selectAll: () => allMatching(),
+              filters: appliedAdv,
+            }}
             onQuickAdd={canAddClient ? () => navigate({ to: "/clients/new" }) : undefined}
             quickAddTitle="New Client"
             searchPlaceholder="Search"
@@ -910,9 +970,11 @@ export function ClientsPage() {
             onDeleteRow={(c) => void deleteClients([c])}
             onBulkDelete={(rows) => void deleteClients(rows)}
             moreRowActions={[
+              // A deleted client only offers Restore, as in FreshBooks (#691).
               {
                 label: "Invoice",
                 icon: <FileText size={14} />,
+                isVisible: (c) => tableVisibility(c) !== 2,
                 onClick: (c) =>
                   navigate({
                     to: "/invoices/new",
@@ -922,6 +984,7 @@ export function ClientsPage() {
               {
                 label: "Generate Statement",
                 icon: <FileSpreadsheet size={14} />,
+                isVisible: (c) => tableVisibility(c) !== 2,
                 onClick: (c) => setStatementClient(c),
               },
               {
@@ -932,9 +995,22 @@ export function ClientsPage() {
               },
             ]}
             bulkActions={[
+              // Its own bulk actions replace the table's default bar, so Archive and Delete are
+              // listed here too (#342), each offered only where it does something.
+              {
+                label: "Archive",
+                icon: <Archive size={13} />,
+                isVisible: (rows) => rows.some((c) => tableVisibility(c) === 0),
+                onClick: async (rows, clear) => {
+                  for (const c of rows.filter((r) => tableVisibility(r) === 0))
+                    await handleArchiveRow(c);
+                  clear();
+                },
+              },
               {
                 label: "Restore",
                 icon: <RotateCcw size={13} />,
+                isVisible: (rows) => rows.some((c) => tableVisibility(c) !== 0),
                 onClick: async (rows, clear) => {
                   const toRestore = rows.filter((c) => tableVisibility(c) !== 0);
                   if (toRestore.length === 0) {
@@ -968,13 +1044,24 @@ export function ClientsPage() {
                     },
                   ]
                 : []),
+              {
+                label: "Delete",
+                icon: <Trash2 size={13} />,
+                danger: true,
+                isVisible: (rows) => rows.every((c) => tableVisibility(c) !== 2),
+                onClick: async (rows, clear) => {
+                  await deleteClients(rows);
+                  clear();
+                },
+              },
             ]}
             advancedSearchContent={
               <div>
                 <div className="adv-grid">
                   <div className="field">
-                    <label>Company name</label>
+                    <label htmlFor="client-adv-company-name">Company name</label>
                     <input
+                      id="client-adv-company-name"
                       className="input"
                       placeholder="e.g. Acme Inc."
                       value={advCompany}
@@ -982,8 +1069,9 @@ export function ClientsPage() {
                     />
                   </div>
                   <div className="field">
-                    <label>Contact name</label>
+                    <label htmlFor="client-adv-contact-name">Contact name</label>
                     <input
+                      id="client-adv-contact-name"
                       className="input"
                       placeholder="e.g. Jane Doe"
                       value={advContact}
@@ -991,8 +1079,9 @@ export function ClientsPage() {
                     />
                   </div>
                   <div className="field">
-                    <label>Contact email</label>
+                    <label htmlFor="client-adv-contact-email">Contact email</label>
                     <input
+                      id="client-adv-contact-email"
                       className="input"
                       placeholder="e.g. ap@example.com"
                       value={advEmail}
@@ -1000,35 +1089,41 @@ export function ClientsPage() {
                     />
                   </div>
                   <div className="field">
-                    <label>Currency</label>
+                    <label htmlFor="client-adv-currency">Currency</label>
                     <select
+                      id="client-adv-currency"
                       className="select"
                       value={advCurrency}
                       onChange={(e) => setAdvCurrency(e.target.value)}
                     >
                       <option value="">All Currencies</option>
-                      {currencyOptions(baseCurrency, ...allClients.map(clientCurrency)).map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
+                      {currencyOptions(baseCurrency, ...(pageData?.clientCurrencies ?? [])).map(
+                        (c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ),
+                      )}
                     </select>
                   </div>
-                  <div className="field">
-                    <label>Balance Status</label>
-                    <select
-                      className="select"
-                      value={advBalanceStatus}
-                      onChange={(e) => setAdvBalanceStatus(e.target.value)}
-                    >
-                      <option value="">All Balances</option>
-                      <option value="overdue">Overdue</option>
-                      <option value="outstanding">Total Outstanding</option>
-                      <option value="draft">In Draft</option>
-                      <option value="credit">Has Available Credit</option>
-                      <option value="zero">Zero Balance</option>
-                    </select>
-                  </div>
+                  {seesBalances ? (
+                    <div className="field">
+                      <label htmlFor="client-adv-balance-status">Balance Status</label>
+                      <select
+                        id="client-adv-balance-status"
+                        className="select"
+                        value={advBalanceStatus}
+                        onChange={(e) => setAdvBalanceStatus(e.target.value)}
+                      >
+                        <option value="">All Balances</option>
+                        <option value="overdue">Overdue</option>
+                        <option value="outstanding">Total Outstanding</option>
+                        <option value="draft">In Draft</option>
+                        <option value="credit">Has Available Credit</option>
+                        <option value="zero">Zero Balance</option>
+                      </select>
+                    </div>
+                  ) : null}
                 </div>
                 <div
                   style={{
@@ -1083,7 +1178,6 @@ export function ClientsPage() {
       {/* Import Clients CSV Modal */}
       {importModalOpen && (
         <ImportClientsModal
-          existingClients={allClients}
           onClose={() => setImportModalOpen(false)}
           onImportClient={async (payload) => {
             await createClient.mutateAsync(payload);
@@ -1093,7 +1187,6 @@ export function ClientsPage() {
 
       {mergePair && (
         <MergeClientsModal
-          clients={allClients}
           keepId={mergePair[0]}
           duplicateId={mergePair[1]}
           onClose={() => setMergePair(null)}
@@ -1111,11 +1204,8 @@ export function ClientsPage() {
 
       {/* Sent Email Preview Modal */}
       {previewEmail && (
-        <div
-          className="modal-overlay"
-          onMouseDown={(e) => e.target === e.currentTarget && setPreviewEmail(null)}
-        >
-          <div className="modal" style={{ width: 580 }}>
+        <ModalBackdrop className="modal-overlay" onClose={() => setPreviewEmail(null)}>
+          <DialogBox onClose={() => setPreviewEmail(null)} style={{ width: 580 }}>
             <div className="modal-head">
               <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                 <Mail size={18} style={{ color: "var(--accent)" }} />
@@ -1125,7 +1215,7 @@ export function ClientsPage() {
                 type="button"
                 className="icon-x"
                 onClick={() => setPreviewEmail(null)}
-                aria-label="Close modal"
+                aria-label="Close"
               >
                 <X size={18} />
               </button>
@@ -1215,8 +1305,8 @@ export function ClientsPage() {
                 Done
               </button>
             </div>
-          </div>
-        </div>
+          </DialogBox>
+        </ModalBackdrop>
       )}
     </>
   );
@@ -1243,34 +1333,49 @@ type DetailFolderTab =
   | "estimates"
   | "expenses"
   | "projects"
-  | "time";
+  | "time"
+  | "agreements";
 
 export function ClientDetailPage() {
+  const w = useEstimateWording();
   const { clientId } = useParams({ from: "/clients/$clientId" });
   const navigate = useNavigate();
   const toast = useToast();
   const can = useCanRequest();
   // Employees see the clients they work with, read-only: no edits to the client or its contacts.
   const canEditContacts = can("PUT", "/api/resources/clientContacts/x");
+  // Agreements sit with the Estimates module (#361).
+  const canSeeAgreements = can("GET", "/api/agreements");
+  // Outstanding Revenue comes from invoices: members without Invoices don't see it (#681, #728).
+  const canSeeRevenue = can("GET", "/api/resources/invoices");
   const [invitingToPortal, setInvitingToPortal] = useState(false);
   const canMerge = useCanMergeClients();
   const [mergeOpen, setMergeOpen] = useState(false);
 
   const { data, isLoading } = useResource<ClientRow>("clients", clientId);
-  const allClientsQuery = useResourceList<ClientRow>("clients");
+  // Only this client's records, never every record of large books (#488).
+  const forClient = { clientSourceId: clientId };
   // Archived invoices too: an archived unpaid invoice is still owed (src/shared/receivables.ts).
   const invoicesQuery = useResourceList<InvoiceRow>("invoices", undefined, {
-    list: { includeArchived: true },
+    list: { clientSourceId: forClient.clientSourceId, includeArchived: true },
   });
-  const estimatesQuery = useResourceList<EstimateRow>("estimates");
-  const expensesQuery = useExpenses();
-  const projectsQuery = useResourceList<GenericRow>("projects");
-  const timeEntriesQuery = useResourceList<GenericRow>("timeEntries");
-  const contactsQuery = useResourceList<GenericRow>("clientContacts");
-  const creditsQuery = useResourceList<GenericRow>("creditNotes");
+  const estimatesQuery = useResourceList<EstimateRow>("estimates", undefined, {
+    list: { clientSourceId: forClient.clientSourceId },
+  });
+  const expensesQuery = useExpenses(forClient);
+  const projectsQuery = useResourceList<GenericRow>("projects", undefined, { list: forClient });
+  const timeEntriesQuery = useResourceList<GenericRow>("timeEntries", undefined, {
+    list: { clientSourceId: forClient.clientSourceId },
+  });
+  const contactsQuery = useResourceList<GenericRow>("clientContacts", undefined, {
+    list: forClient,
+  });
+  const creditsQuery = useResourceList<GenericRow>("creditNotes", undefined, {
+    list: { clientSourceId: forClient.clientSourceId },
+  });
   // Archived templates still bill (as in FreshBooks), so they're listed with the rest.
   const recurringQuery = useResourceList<GenericRow>("recurringProfiles", undefined, {
-    list: { includeArchived: true },
+    list: { clientSourceId: forClient.clientSourceId, includeArchived: true },
   });
   const retainersQuery = useResourceList<GenericRow>("retainers");
   const checkoutLinksQuery = useResourceList<GenericRow>("checkoutLinks");
@@ -1285,6 +1390,28 @@ export function ClientDetailPage() {
 
   const [topMode, setTopMode] = useState<"overview" | "relationship">("overview");
   const [subTab, setSubTab] = useState<DetailFolderTab>("invoices");
+  // Only the tabs of modules the member can see (#758): an employee without Invoices sees no
+  // Invoices, Recurring, Retainer, Credits or Checkout Links tabs.
+  const detailTabs = (
+    [
+      { value: "invoices", label: "Invoices", show: canSeeRevenue },
+      { value: "recurring", label: "Recurring Templates", show: canSeeRevenue },
+      { value: "contacts", label: "Contacts", show: true },
+      { value: "retainer", label: "Retainer", show: canSeeRevenue },
+      { value: "credits", label: "Credits", show: canSeeRevenue },
+      { value: "checkout", label: "Checkout Links", show: canSeeRevenue },
+      { value: "estimates", label: w("Estimates"), show: can("GET", "/api/resources/estimates") },
+      { value: "expenses", label: "Expenses", show: can("GET", "/api/resources/expenses") },
+      { value: "projects", label: "Projects", show: can("GET", "/api/resources/projects") },
+      { value: "time", label: "Time Tracking", show: can("GET", "/api/resources/timeEntries") },
+      { value: "agreements", label: "Agreements", show: canSeeAgreements },
+    ] as Array<{ value: DetailFolderTab; label: string; show: boolean }>
+  )
+    .filter((t) => t.show)
+    .map(({ value, label }) => ({ value, label }));
+  const shownSubTab = detailTabs.some((t) => t.value === subTab)
+    ? subTab
+    : (detailTabs[0]?.value ?? "contacts");
   const [revenueCurrency, setRevenueCurrency] = useState<string>("");
 
   // Modals
@@ -1296,6 +1423,11 @@ export function ClientDetailPage() {
 
   const client = data?.data;
   const raw = ((client?.rawJson ?? data?.raw ?? {}) as Raw) || {};
+  // The client a merged duplicate went to, and every client only while Merge is open.
+  const mergedIntoQuery = useResource<ClientRow>(
+    "clients",
+    typeof raw.merged_into === "string" && raw.merged_into ? raw.merged_into : undefined,
+  );
 
   // Relationship form state
   const [relNote, setRelNote] = useState<string | null>(null);
@@ -1323,9 +1455,7 @@ export function ClientDetailPage() {
   // A duplicate removed by Merge Clients (src/server/ops/client-merge.ts records where it went).
   const mergedIntoId =
     typeof raw.merged_into === "string" && raw.merged_into ? raw.merged_into : null;
-  const mergedInto = mergedIntoId
-    ? (allClientsQuery.data ?? []).find((c) => c.sourceId === mergedIntoId)
-    : undefined;
+  const mergedInto = mergedIntoId ? mergedIntoQuery.data?.data : undefined;
   const defaultCur = clientCurrency(client);
   const activeCurrency = revenueCurrency || defaultCur;
 
@@ -1405,7 +1535,6 @@ export function ClientDetailPage() {
   })();
 
   // Credits (both for this client AND account-wide credit notes)
-  const allClientNames = clientNameMap(allClientsQuery.data);
   const allCredits = creditsQuery.data ?? [];
 
   // Outstanding Revenue metrics in activeCurrency, computed from this client's invoices (in cents).
@@ -1414,18 +1543,21 @@ export function ClientDetailPage() {
   const inActive = clientInvoices.filter((i) => invCur(i) === activeCurrency);
   // Owed and billed totals count archived invoices too, like the dashboard and the statement.
   const issuedInActive = clientIssuedInvoices.filter((i) => invCur(i) === activeCurrency);
-  const outstandingAmount = fromMinor(
-    issuedInActive.reduce((acc, i) => acc + invoiceOutstandingCents(i), 0),
+  // Summed in thousandths, so a three-decimal currency keeps its fils (KWD 38.982, not 38.980).
+  const outstandingAmount = thousandthsToAmount(
+    issuedInActive.reduce((acc, i) => acc + invoiceOutstandingThousandths(i), 0),
   );
-  const overdueAmount = fromMinor(
+  const overdueAmount = thousandthsToAmount(
     issuedInActive
       .filter((i) => invoiceIsOverdue(i, today))
-      .reduce((acc, i) => acc + invoiceOutstandingCents(i), 0),
+      .reduce((acc, i) => acc + invoiceOutstandingThousandths(i), 0),
   );
-  const draftAmount = fromMinor(
-    inActive.filter(invoiceIsDraft).reduce((acc, i) => acc + toMinor(i.amount), 0),
+  const draftAmount = thousandthsToAmount(
+    inActive.filter(invoiceIsDraft).reduce((acc, i) => acc + toThousandths(i.amount), 0),
   );
-  const lifetimeBilled = fromMinor(issuedInActive.reduce((acc, i) => acc + toMinor(i.amount), 0));
+  const lifetimeBilled = thousandthsToAmount(
+    issuedInActive.reduce((acc, i) => acc + toThousandths(i.amount), 0),
+  );
 
   const unbilledTimeSeconds = clientTimeEntries.reduce((acc, t) => {
     const cols = t as unknown as { duration?: number | null; billed?: boolean | number | null };
@@ -1434,13 +1566,13 @@ export function ClientDetailPage() {
     return acc + Number(cols.duration ?? tr.duration ?? 0);
   }, 0);
 
-  const unbilledExpensesAmount = fromMinor(
+  const unbilledExpensesAmount = thousandthsToAmount(
     clientExpenses.reduce((acc, e) => {
       // Billable, not deleted and not on an invoice yet; valued with its markup, as it is billed.
       if (!isUnbilledBillableExpense(e as unknown as ProjectExpenseRow)) return acc;
       const cur = String(e.currency_code || e.currencyCode || defaultCur).toUpperCase();
       if (cur !== activeCurrency) return acc;
-      return acc + toMinor(expenseBilledAmount(e as unknown as ProjectExpenseRow));
+      return acc + toThousandths(expenseBilledAmount(e as unknown as ProjectExpenseRow, cur));
     }, 0),
   );
 
@@ -1534,6 +1666,22 @@ export function ClientDetailPage() {
   const effectiveShipPostal = relShipPostal ?? String(raw.s_code ?? "");
   const effectiveShipCountry = relShipCountry ?? String(raw.s_country ?? "");
 
+  // FreshBooks vis_state: 0 active, 1 deleted, 2 archived. Archived and deleted clients offer Restore (#691).
+  const clientVisibility = mergedIntoId ? 0 : Number(client.visibilityState ?? 0);
+  // A deleted (or merged-away) client only offers Restore: nothing new is made for it (#763).
+  const clientDeleted = Boolean(mergedIntoId) || clientVisibility === 1;
+  const restoreClient = async () => {
+    try {
+      await updateClient.mutateAsync({ sourceId: effectiveClientId, body: { visibilityState: 0 } });
+      toast(`Restored ${name}`, "success");
+    } catch (err) {
+      toast(
+        `Could not restore ${name}: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+  };
+
   return (
     <>
       {/* Top Bar */}
@@ -1550,9 +1698,19 @@ export function ClientDetailPage() {
             </Link>{" "}
             and deleted. Its invoices, estimates, payments and other records are now on that client.
           </div>
-        ) : Number(client.visibilityState ?? 0) === 1 ? (
+        ) : clientVisibility === 1 ? (
           <div className="notice warn" role="status" style={{ margin: "8px 0" }}>
-            This client is deleted. Restore it from the Clients list to work with it again.
+            This client is deleted. Restore it to work with it again.{" "}
+            <button type="button" className="btn sm" onClick={() => void restoreClient()}>
+              <RotateCcw size={14} /> Restore
+            </button>
+          </div>
+        ) : clientVisibility === 2 ? (
+          <div className="notice" role="status" style={{ margin: "8px 0" }}>
+            This client is archived: it's hidden from the Clients list and pickers.{" "}
+            <button type="button" className="btn sm" onClick={() => void restoreClient()}>
+              <RotateCcw size={14} /> Restore
+            </button>
           </div>
         ) : null}
 
@@ -1570,103 +1728,125 @@ export function ClientDetailPage() {
           </div>
 
           <div className="actions">
-            <Dropdown label="More Actions">
-              <button type="button" onClick={() => setStatementOpen(true)}>
-                <FileSpreadsheet size={15} /> Generate Statement
-              </button>
-              <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
-                <FileText size={15} /> New Invoice
-              </Link>
-              <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
-                <FileText size={15} /> New Estimate
-              </Link>
-              <button type="button" onClick={() => setNewCreditOpen(true)}>
-                <DollarSign size={15} /> New Credit
-              </button>
-              <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
-                <Clock size={15} /> Log Time
-              </Link>
-              {can(
-                "POST",
-                `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
-              ) ? (
-                <button
-                  type="button"
-                  disabled={invitingToPortal}
-                  title="Email the client a sign-in link to their client account, where they see all their invoices, estimates and payments"
-                  onClick={async () => {
-                    setInvitingToPortal(true);
-                    try {
-                      const res = await apiSend<{ email: string }>(
-                        `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
-                        "POST",
-                      );
-                      toast(`Portal invite sent to ${res.email}`, "success");
-                    } catch (err) {
-                      toast(errorMessage(err, "Couldn't send the portal invite"), "error");
-                    } finally {
-                      setInvitingToPortal(false);
-                    }
-                  }}
-                >
-                  <KeyRound size={15} />{" "}
-                  {invitingToPortal ? "Sending invite…" : "Send Portal Invite"}
-                </button>
-              ) : null}
-              {canMerge ? (
-                <button
-                  type="button"
-                  title="Move everything from a duplicate of this client here, then delete the duplicate"
-                  onClick={() => setMergeOpen(true)}
-                >
-                  <Users size={15} /> Merge Duplicate…
-                </button>
-              ) : null}
-              <div className="sep" />
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await updateClient.mutateAsync({
-                      sourceId: effectiveClientId,
-                      body: { visibilityState: 2 },
-                    });
-                    toast(`Archived ${name}`, "success");
-                    navigate({ to: "/clients" });
-                  } catch (err) {
-                    toast(
-                      `Could not archive ${name}: ${err instanceof Error ? err.message : String(err)}`,
-                      "error",
-                    );
-                  }
-                }}
-              >
-                <Archive size={15} /> Archive
-              </button>
-              <button
-                type="button"
-                style={{ color: "var(--red)" }}
-                onClick={async () => {
-                  const warning =
-                    clientInvoices.length > 0
-                      ? `\n\nThis client has ${clientInvoices.length} invoice${clientInvoices.length === 1 ? "" : "s"}. The invoices and payments are kept, but the client will be hidden. Consider archiving instead.`
-                      : "";
-                  if (!window.confirm(`Delete ${name}?${warning}`)) return;
-                  try {
-                    await deleteClient.mutateAsync(effectiveClientId);
-                    toast(`Deleted ${name}`, "success");
-                    navigate({ to: "/clients" });
-                  } catch (err) {
-                    toast(
-                      `Could not delete ${name}: ${err instanceof Error ? err.message : String(err)}`,
-                      "error",
-                    );
-                  }
-                }}
-              >
-                <Trash2 size={15} /> Delete
-              </button>
-            </Dropdown>
+            {mergedIntoId ? null : (
+              <Dropdown label="More Actions">
+                {clientDeleted ? null : (
+                  <>
+                    <button type="button" onClick={() => setStatementOpen(true)}>
+                      <FileSpreadsheet size={15} /> Generate Statement
+                    </button>
+                    <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
+                      <FileText size={15} /> New Invoice
+                    </Link>
+                    <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
+                      <FileText size={15} /> {w("New Estimate")}
+                    </Link>
+                    <button type="button" onClick={() => setNewCreditOpen(true)}>
+                      <DollarSign size={15} /> New Credit
+                    </button>
+                    <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
+                      <Clock size={15} /> Log Time
+                    </Link>
+                  </>
+                )}
+                {!clientDeleted &&
+                can(
+                  "POST",
+                  `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
+                ) ? (
+                  <button
+                    type="button"
+                    disabled={invitingToPortal}
+                    title={w(
+                      "Email the client a sign-in link to their client account, where they see all their invoices, estimates and payments",
+                    )}
+                    onClick={async () => {
+                      setInvitingToPortal(true);
+                      try {
+                        const res = await apiSend<{ email: string }>(
+                          `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
+                          "POST",
+                        );
+                        toast(`Portal invite sent to ${res.email}`, "success");
+                      } catch (err) {
+                        toast(errorMessage(err, "Couldn't send the portal invite"), "error");
+                      } finally {
+                        setInvitingToPortal(false);
+                      }
+                    }}
+                  >
+                    <KeyRound size={15} />{" "}
+                    {invitingToPortal ? "Sending invite…" : "Send Portal Invite"}
+                  </button>
+                ) : null}
+                {canMerge && !clientDeleted ? (
+                  <button
+                    type="button"
+                    title="Move everything from a duplicate of this client here, then delete the duplicate"
+                    onClick={() => setMergeOpen(true)}
+                  >
+                    <Users size={15} /> Merge Duplicate…
+                  </button>
+                ) : null}
+                {clientDeleted ? null : <div className="sep" />}
+                {clientVisibility !== 0 ? (
+                  <button type="button" onClick={() => void restoreClient()}>
+                    <RotateCcw size={15} /> Restore
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await updateClient.mutateAsync({
+                          sourceId: effectiveClientId,
+                          body: { visibilityState: 2 },
+                        });
+                        toast(`Archived ${name}`, "success");
+                        navigate({ to: "/clients" });
+                      } catch (err) {
+                        toast(
+                          `Could not archive ${name}: ${err instanceof Error ? err.message : String(err)}`,
+                          "error",
+                        );
+                      }
+                    }}
+                  >
+                    <Archive size={15} /> Archive
+                  </button>
+                )}
+                {clientDeleted ? null : (
+                  <button
+                    type="button"
+                    style={{ color: "var(--red)" }}
+                    onClick={async () => {
+                      const warning =
+                        clientInvoices.length > 0
+                          ? `\n\nThis client has ${clientInvoices.length} invoice${clientInvoices.length === 1 ? "" : "s"}. The invoices and payments are kept, but the client will be hidden. Consider archiving instead.`
+                          : "";
+                      if (
+                        !window.confirm(
+                          `Delete ${name}?${warning}\n\nTheir recurring templates and retainers stop issuing invoices until the client is restored.`,
+                        )
+                      )
+                        return;
+                      try {
+                        await deleteClient.mutateAsync(effectiveClientId);
+                        toast(`Deleted ${name}`, "success");
+                        navigate({ to: "/clients" });
+                      } catch (err) {
+                        toast(
+                          `Could not delete ${name}: ${err instanceof Error ? err.message : String(err)}`,
+                          "error",
+                        );
+                      }
+                    }}
+                  >
+                    <Trash2 size={15} /> Delete
+                  </button>
+                )}
+              </Dropdown>
+            )}
 
             {canEditContacts && (
               <Link to="/clients/$clientId/edit" params={{ clientId }} className="btn primary">
@@ -1674,26 +1854,41 @@ export function ClientDetailPage() {
               </Link>
             )}
 
-            <Dropdown label="Create New ...">
-              <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
-                Invoice
-              </Link>
-              <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
-                Estimate
-              </Link>
-              <button type="button" onClick={() => setNewCreditOpen(true)}>
-                Credit
-              </button>
-              <Link to="/expenses/new" search={{ clientId: effectiveClientId }}>
-                Expense
-              </Link>
-              <Link to="/projects/new" search={{ clientId: effectiveClientId }}>
-                Project
-              </Link>
-              <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
-                Time Entry
-              </Link>
-            </Dropdown>
+            {/* Only what the member's role can create (#758). */}
+            {clientDeleted ? null : (
+              <Dropdown label="Create New…">
+                {can("POST", "/api/resources/invoices") ? (
+                  <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
+                    Invoice
+                  </Link>
+                ) : null}
+                {can("POST", "/api/resources/estimates") ? (
+                  <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
+                    {w("Estimate")}
+                  </Link>
+                ) : null}
+                {can("POST", "/api/resources/creditNotes") ? (
+                  <button type="button" onClick={() => setNewCreditOpen(true)}>
+                    Credit
+                  </button>
+                ) : null}
+                {can("POST", "/api/resources/expenses") ? (
+                  <Link to="/expenses/new" search={{ clientId: effectiveClientId }}>
+                    Expense
+                  </Link>
+                ) : null}
+                {can("POST", "/api/resources/projects") ? (
+                  <Link to="/projects/new" search={{ clientId: effectiveClientId }}>
+                    Project
+                  </Link>
+                ) : null}
+                {can("POST", "/api/resources/timeEntries") ? (
+                  <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
+                    Time Entry
+                  </Link>
+                ) : null}
+              </Dropdown>
+            )}
           </div>
         </div>
       </div>
@@ -1921,9 +2116,12 @@ export function ClientDetailPage() {
       ) : (
         /* 2-Column Overview Header */
         <div
+          className="client-overview-grid"
           style={{
             display: "grid",
-            gridTemplateColumns: "330px minmax(0, 1fr)",
+            gridTemplateColumns: canSeeRevenue
+              ? "minmax(0, 330px) minmax(0, 1fr)"
+              : "minmax(0, 330px)",
             gap: 24,
             alignItems: "start",
             marginBottom: 28,
@@ -2004,180 +2202,186 @@ export function ClientDetailPage() {
           </div>
 
           {/* Right Card: Outstanding Revenue Card */}
-          <div className="card" style={{ overflow: "hidden" }}>
-            <div style={{ padding: "20px 24px" }}>
-              {/* Header row with currency selector & large total */}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  marginBottom: 14,
-                  gap: 12,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <h2 style={{ margin: 0, fontSize: 19, fontWeight: 700, color: "var(--ui-navy)" }}>
-                    Outstanding Revenue
-                  </h2>
-                  <select
-                    aria-label="Client Outstanding Revenue Currency"
-                    value={activeCurrency}
-                    onChange={(e) => setRevenueCurrency(e.target.value)}
-                    style={{
-                      border: "1px solid var(--border)",
-                      borderRadius: 5,
-                      background: "#fff",
-                      color: "var(--text-muted)",
-                      fontSize: 12.5,
-                      fontWeight: 600,
-                      padding: "2px 6px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    {currencyOptions(defaultCur, ...invoiceCurrencies)
-                      .filter((c) => c === defaultCur || invoiceCurrencies.includes(c))
-                      .map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                  </select>
+          {canSeeRevenue ? (
+            <div className="card" style={{ overflow: "hidden" }}>
+              <div style={{ padding: "20px 24px" }}>
+                {/* Header row with currency selector & large total */}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    marginBottom: 14,
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                    <h2
+                      style={{ margin: 0, fontSize: 19, fontWeight: 700, color: "var(--ui-navy)" }}
+                    >
+                      Outstanding Revenue
+                    </h2>
+                    <select
+                      aria-label="Client Outstanding Revenue Currency"
+                      value={activeCurrency}
+                      onChange={(e) => setRevenueCurrency(e.target.value)}
+                      style={{
+                        border: "1px solid var(--border)",
+                        borderRadius: 5,
+                        background: "#fff",
+                        color: "var(--text-muted)",
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        padding: "2px 6px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {currencyOptions(defaultCur, ...invoiceCurrencies)
+                        .filter((c) => c === defaultCur || invoiceCurrencies.includes(c))
+                        .map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div style={{ textAlign: "right" }}>
+                    <span
+                      style={{
+                        fontSize: 22,
+                        fontWeight: 700,
+                        color: outstandingAmount > 0 ? "var(--red)" : "var(--accent)",
+                      }}
+                      title={moneyCompact(outstandingAmount, activeCurrency)}
+                    >
+                      {money(outstandingAmount, activeCurrency)}{" "}
+                      <span style={{ fontSize: 13, color: "var(--accent)", fontWeight: 600 }}>
+                        ({moneyCompact(outstandingAmount, activeCurrency)})
+                      </span>
+                    </span>
+                  </div>
                 </div>
 
-                <div style={{ textAlign: "right" }}>
-                  <span
-                    style={{
-                      fontSize: 22,
-                      fontWeight: 700,
-                      color: outstandingAmount > 0 ? "var(--red)" : "var(--accent)",
-                    }}
-                    title={moneyCompact(outstandingAmount, activeCurrency)}
-                  >
-                    {money(outstandingAmount, activeCurrency)}{" "}
-                    <span style={{ fontSize: 13, color: "var(--accent)", fontWeight: 600 }}>
-                      ({moneyCompact(outstandingAmount, activeCurrency)})
-                    </span>
+                {/* Aging bar: overdue vs. not-yet-due share of the outstanding balance */}
+                <div
+                  style={{
+                    height: 26,
+                    background: "#edf1f7",
+                    borderRadius: 3,
+                    overflow: "hidden",
+                    marginBottom: 14,
+                    display: "flex",
+                  }}
+                >
+                  {outstandingAmount > 0 && (
+                    <>
+                      <div
+                        style={{
+                          width: `${(overdueAmount / outstandingAmount) * 100}%`,
+                          height: "100%",
+                          background: "#f28b94",
+                        }}
+                      />
+                      <div
+                        style={{
+                          width: `${((outstandingAmount - overdueAmount) / outstandingAmount) * 100}%`,
+                          height: "100%",
+                          background: "#9ec5fe",
+                        }}
+                      />
+                    </>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", alignItems: "flex-start", gap: 28 }}>
+                  {[
+                    { label: "Overdue", amount: overdueAmount, color: "#f28b94" },
+                    {
+                      label: "Not yet due",
+                      amount: outstandingAmount - overdueAmount,
+                      color: "#9ec5fe",
+                    },
+                  ].map((seg) => (
+                    <div
+                      key={seg.label}
+                      style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
+                    >
+                      <span
+                        style={{
+                          width: 11,
+                          height: 11,
+                          borderRadius: 3,
+                          background: seg.color,
+                          display: "inline-block",
+                          marginTop: 3,
+                        }}
+                      />
+                      <div>
+                        <div style={{ fontSize: 13.5, color: "var(--ui-navy)", fontWeight: 500 }}>
+                          {seg.label}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                          {money(seg.amount, activeCurrency)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3-Column Bottom Metric Strip with Icons ($0 in draft | 0h 00m unbilled time | $0 unbilled expenses) */}
+              <div
+                style={{
+                  borderTop: "1px solid var(--border)",
+                  display: "grid",
+                  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                  padding: "16px 12px",
+                  textAlign: "center",
+                  background: "#fff",
+                }}
+              >
+                <div
+                  style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
+                >
+                  <Feather size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
+                  <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
+                    {moneyWhole(draftAmount, activeCurrency)}
+                  </strong>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>in draft</span>
+                </div>
+
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: 3,
+                    borderLeft: "1px solid #eef2f6",
+                    borderRight: "1px solid #eef2f6",
+                  }}
+                >
+                  <Clock size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
+                  <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
+                    {formatDuration(unbilledTimeSeconds)}
+                  </strong>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>unbilled time</span>
+                </div>
+
+                <div
+                  style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
+                >
+                  <PieChart size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
+                  <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
+                    {moneyWhole(unbilledExpensesAmount, activeCurrency)}
+                  </strong>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                    unbilled expenses
                   </span>
                 </div>
               </div>
-
-              {/* Aging bar: overdue vs. not-yet-due share of the outstanding balance */}
-              <div
-                style={{
-                  height: 26,
-                  background: "#edf1f7",
-                  borderRadius: 3,
-                  overflow: "hidden",
-                  marginBottom: 14,
-                  display: "flex",
-                }}
-              >
-                {outstandingAmount > 0 && (
-                  <>
-                    <div
-                      style={{
-                        width: `${(overdueAmount / outstandingAmount) * 100}%`,
-                        height: "100%",
-                        background: "#f28b94",
-                      }}
-                    />
-                    <div
-                      style={{
-                        width: `${((outstandingAmount - overdueAmount) / outstandingAmount) * 100}%`,
-                        height: "100%",
-                        background: "#9ec5fe",
-                      }}
-                    />
-                  </>
-                )}
-              </div>
-
-              <div style={{ display: "flex", alignItems: "flex-start", gap: 28 }}>
-                {[
-                  { label: "Overdue", amount: overdueAmount, color: "#f28b94" },
-                  {
-                    label: "Not yet due",
-                    amount: outstandingAmount - overdueAmount,
-                    color: "#9ec5fe",
-                  },
-                ].map((seg) => (
-                  <div
-                    key={seg.label}
-                    style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
-                  >
-                    <span
-                      style={{
-                        width: 11,
-                        height: 11,
-                        borderRadius: 3,
-                        background: seg.color,
-                        display: "inline-block",
-                        marginTop: 3,
-                      }}
-                    />
-                    <div>
-                      <div style={{ fontSize: 13.5, color: "var(--ui-navy)", fontWeight: 500 }}>
-                        {seg.label}
-                      </div>
-                      <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                        {money(seg.amount, activeCurrency)}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
             </div>
-
-            {/* 3-Column Bottom Metric Strip with Icons ($0 in draft | 0h 00m unbilled time | $0 unbilled expenses) */}
-            <div
-              style={{
-                borderTop: "1px solid var(--border)",
-                display: "grid",
-                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-                padding: "16px 12px",
-                textAlign: "center",
-                background: "#fff",
-              }}
-            >
-              <div
-                style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
-              >
-                <Feather size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
-                <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
-                  {moneyWhole(draftAmount, activeCurrency)}
-                </strong>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>in draft</span>
-              </div>
-
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                  gap: 3,
-                  borderLeft: "1px solid #eef2f6",
-                  borderRight: "1px solid #eef2f6",
-                }}
-              >
-                <Clock size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
-                <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
-                  {formatDuration(unbilledTimeSeconds)}
-                </strong>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>unbilled time</span>
-              </div>
-
-              <div
-                style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
-              >
-                <PieChart size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
-                <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
-                  {moneyWhole(unbilledExpensesAmount, activeCurrency)}
-                </strong>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>unbilled expenses</span>
-              </div>
-            </div>
-          </div>
+          ) : null}
         </div>
       )}
 
@@ -2190,25 +2394,10 @@ export function ClientDetailPage() {
       <SavedCardBar clientSourceId={effectiveClientId} />
 
       {/* All 10 Boxed FolderSubTabs */}
-      <FolderSubTabs<DetailFolderTab>
-        tabs={[
-          { value: "invoices", label: "Invoices" },
-          { value: "recurring", label: "Recurring Templates" },
-          { value: "contacts", label: "Contacts" },
-          { value: "retainer", label: "Retainer" },
-          { value: "credits", label: "Credits" },
-          { value: "checkout", label: "Checkout Links" },
-          { value: "estimates", label: "Estimates" },
-          { value: "expenses", label: "Expenses" },
-          { value: "projects", label: "Projects" },
-          { value: "time", label: "Time Tracking" },
-        ]}
-        value={subTab}
-        onChange={setSubTab}
-      />
+      <FolderSubTabs<DetailFolderTab> tabs={detailTabs} value={shownSubTab} onChange={setSubTab} />
 
       {/* Tab 1: Invoices */}
-      {subTab === "invoices" && (
+      {shownSubTab === "invoices" && (
         <DataTable<InvoiceRow>
           title={`Invoices for ${name}`}
           rows={clientInvoices}
@@ -2237,7 +2426,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 2: Recurring Templates */}
-      {subTab === "recurring" && (
+      {shownSubTab === "recurring" && (
         <DataTable<GenericRow>
           title={`Recurring Templates for ${name}`}
           rows={clientRecurring}
@@ -2296,7 +2485,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 3: Contacts */}
-      {subTab === "contacts" && (
+      {shownSubTab === "contacts" && (
         <section className="ui-table-section">
           <div className="ui-table-titlebar">
             <div className="ui-table-title-left">
@@ -2331,7 +2520,9 @@ export function ClientDetailPage() {
                   <th>Email</th>
                   <th>Phone</th>
                   <th>Role</th>
-                  <th aria-label="Actions" />
+                  <th>
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -2397,7 +2588,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 4: Retainer */}
-      {subTab === "retainer" && (
+      {shownSubTab === "retainer" && (
         <section className="card pad">
           <div
             style={{
@@ -2453,7 +2644,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 5: Credits */}
-      {subTab === "credits" && (
+      {shownSubTab === "credits" && (
         <section className="ui-table-section">
           <div className="ui-table-titlebar">
             <div className="ui-table-title-left">
@@ -2484,7 +2675,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 6: Checkout Links */}
-      {subTab === "checkout" && (
+      {shownSubTab === "checkout" && (
         <DataTable<GenericRow>
           title={`Checkout Links for ${name}`}
           rows={(checkoutLinksQuery.data ?? []).filter(
@@ -2514,14 +2705,14 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 7: Estimates */}
-      {subTab === "estimates" && (
+      {shownSubTab === "estimates" && (
         <DataTable<EstimateRow>
-          title={`Estimates for ${name}`}
+          title={`${w("Estimates")} for ${name}`}
           rows={clientEstimates}
           columns={[
             {
               key: "num",
-              header: "Client / Estimate Number",
+              header: w("Client / Estimate Number"),
               render: (e) => (
                 <StackedCell primary={name} secondary={e.estimateNumber ?? e.sourceId} />
               ),
@@ -2556,12 +2747,12 @@ export function ClientDetailPage() {
               params: (p) => ({ ...p, estimateId: e.sourceId }),
             })
           }
-          emptyMessage={`No estimates for ${name}.`}
+          emptyMessage={`${w("No estimates")} for ${name}.`}
         />
       )}
 
       {/* Tab 8: Expenses */}
-      {subTab === "expenses" && (
+      {shownSubTab === "expenses" && (
         <DataTable<ExpenseRow>
           title={`Expenses for ${name}`}
           rows={clientExpenses}
@@ -2599,7 +2790,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 9: Projects */}
-      {subTab === "projects" && (
+      {shownSubTab === "projects" && (
         <DataTable<GenericRow>
           title={`Projects for ${name}`}
           rows={clientProjects}
@@ -2637,8 +2828,24 @@ export function ClientDetailPage() {
         />
       )}
 
+      {/* Tab 11: Agreements, with a link to the full list for this client */}
+      {shownSubTab === "agreements" && canSeeAgreements ? (
+        <>
+          <LinkedAgreements
+            filter={{ clientSourceId: effectiveClientId }}
+            title={`Agreements for ${name}`}
+            showEmpty
+          />
+          <p style={{ fontSize: 13 }}>
+            <a href={`/agreements?client=${encodeURIComponent(effectiveClientId)}`}>
+              Open in Agreements
+            </a>
+          </p>
+        </>
+      ) : null}
+
       {/* Tab 10: Time Tracking */}
-      {subTab === "time" && (
+      {shownSubTab === "time" && (
         <DataTable<GenericRow>
           title={`Time Tracking for ${name}`}
           rows={clientTimeEntries}
@@ -2701,7 +2908,6 @@ export function ClientDetailPage() {
 
       {mergeOpen && (
         <MergeClientsModal
-          clients={allClientsQuery.data ?? []}
           keepId={effectiveClientId}
           lockKeep
           onClose={() => setMergeOpen(false)}
@@ -2815,11 +3021,9 @@ export function ClientDetailPage() {
    ============================================================================ */
 
 function ImportClientsModal({
-  existingClients,
   onClose,
   onImportClient,
 }: {
-  existingClients: ClientRow[];
   onClose: () => void;
   onImportClient: (body: Record<string, unknown>) => Promise<void>;
 }) {
@@ -2850,7 +3054,25 @@ function ImportClientsModal({
       toast("No rows found in CSV", "error");
       return;
     }
-    // Existing clients, keyed by email and by organization/name, so re-importing doesn't duplicate them.
+    // Existing clients with the file's emails or names (found on the server, #492), keyed by email
+    // and by organization/name, so re-importing doesn't duplicate them.
+    let existingClients: ClientRow[];
+    try {
+      existingClients = await fetchClientsNamed(
+        rows.flatMap((r) => {
+          const b = clientCsvRowToBody(r);
+          return [
+            b.email ?? "",
+            b.organization ?? "",
+            [b.firstName, b.lastName].filter(Boolean).join(" "),
+          ];
+        }),
+        { includeArchived: true },
+      );
+    } catch (e) {
+      toast(`Couldn't check for existing clients: ${errorMessage(e)}`, "error");
+      return;
+    }
     const norm = (v: string | null | undefined) =>
       String(v ?? "")
         .trim()
@@ -2935,14 +3157,14 @@ function ImportClientsModal({
   };
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ width: 560 }}>
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
+      <DialogBox onClose={onClose} style={{ width: 560 }}>
         <div className="modal-head">
           <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
             <Upload size={18} style={{ color: "var(--accent)" }} />
             <h3>Import Clients from CSV</h3>
           </div>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -3037,8 +3259,8 @@ function ImportClientsModal({
             {importing ? "Importing…" : "Import Clients"}
           </button>
         </div>
-      </div>
-    </div>
+      </DialogBox>
+    </ModalBackdrop>
   );
 }
 
@@ -3072,13 +3294,15 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
   const statement = statementQuery.data;
   // Invoices, payments or credits in other currencies than the client's: a section for each.
   const otherStatements = statement?.otherCurrencies ?? [];
-  const amountDueNow = statement ? Number(formatMinor(statement.closingMinor)) : 0;
+  const amountDueNow = statement
+    ? Number(formatCurrencyMinor(statement.closingMinor, statement.currency))
+    : 0;
 
   const sheetFor = (st: ClientStatement | undefined, sheetCurrency: string): PaperDocumentData => ({
     ...statementData,
     currencyCode: sheetCurrency,
     statement: st,
-    amountDue: st ? Number(formatMinor(st.closingMinor)) : 0,
+    amountDue: st ? Number(formatCurrencyMinor(st.closingMinor, st.currency)) : 0,
   });
   const statementData = useMemo<PaperDocumentData>(
     () => ({
@@ -3111,9 +3335,10 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
   const exportStatementCsv = () => {
     if (!statement) return;
     const L = statementLabelsFor(documentTranslator("en"));
-    const amount = (minor: number) => formatMinor(minor);
     const rows: Array<Record<string, unknown>> = [];
     for (const st of [statement, ...otherStatements]) {
+      // Minor units of this section's currency: cents, or fils for KWD (#481).
+      const amount = (minor: number) => formatCurrencyMinor(minor, st.currency);
       if (st !== statement) rows.push({ Document: `Statement (${st.currency})` });
       if (st.start)
         rows.push({
@@ -3154,9 +3379,10 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
   };
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div
-        className="modal"
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
+      <DialogBox
+        onClose={onClose}
+
         style={{
           width: 920,
           maxHeight: "90vh",
@@ -3189,7 +3415,7 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
             <button type="button" className="btn primary sm" onClick={() => setSendEmailOpen(true)}>
               <Send size={14} /> Send Statement
             </button>
-            <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+            <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
               <X size={18} />
             </button>
           </div>
@@ -3202,21 +3428,15 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
           <div style={{ display: "flex", gap: 12, alignItems: "end", marginBottom: 14 }}>
             <div className="field">
               <label>Period from</label>
-              <input
-                type="date"
-                className="input"
+              <DatePicker
+                aria-label="Period from"
                 value={from}
-                onChange={(e) => setPeriodFrom(e.target.value)}
+                onChange={(v) => setPeriodFrom(v)}
               />
             </div>
             <div className="field">
               <label>to</label>
-              <input
-                type="date"
-                className="input"
-                value={to}
-                onChange={(e) => setPeriodTo(e.target.value)}
-              />
+              <DatePicker aria-label="Period to" value={to} onChange={(v) => setPeriodTo(v)} />
             </div>
           </div>
           {statementQuery.isError ? (
@@ -3237,7 +3457,7 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
             <Loading />
           )}
         </div>
-      </div>
+      </DialogBox>
 
       <SendEmailModal
         open={sendEmailOpen}
@@ -3264,7 +3484,7 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
           })
         }
       />
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -3291,13 +3511,13 @@ function AddContactModal({
   const id = useId();
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ width: 460 }}>
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
+      <DialogBox onClose={onClose} style={{ width: 460 }}>
         <div className="modal-head">
           <h3>
             {initial ? "Edit Contact" : "Add Contact"} for {clientName}
           </h3>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -3369,8 +3589,8 @@ function AddContactModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogBox>
+    </ModalBackdrop>
   );
 }
 
@@ -3401,20 +3621,24 @@ function NewCreditModal({
   const [error, setError] = useState<string | null>(null);
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ width: 480 }}>
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
+      <DialogBox onClose={onClose} style={{ width: 480 }}>
         <div className="modal-head">
           <h3>New Credit for {clientName}</h3>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            const cents = /^\s*\d*\.?\d+\s*$/.test(amount) ? toMinor(amount) : 0;
-            if (cents <= 0) {
+            // In the currency's own scale: a KWD credit keeps its fils (10.123).
+            const minor = /^\s*\d*\.?\d+\s*$/.test(amount)
+              ? currencyMinor(amount, currencyCode)
+              : 0;
+            if (minor <= 0) {
               setError("Enter an amount greater than zero.");
+              document.getElementById("new-credit-amount")?.focus();
               return;
             }
             setError(null);
@@ -3422,7 +3646,7 @@ function NewCreditModal({
             try {
               await onSave({
                 creditNumber,
-                amount: fromMinor(cents).toFixed(2),
+                amount: formatCurrencyMinor(minor, currencyCode),
                 currencyCode,
                 date,
                 description,
@@ -3435,8 +3659,9 @@ function NewCreditModal({
           <div className="modal-body">
             <div className="form-grid">
               <div className="field">
-                <label>Credit Note #</label>
+                <label htmlFor="new-credit-number">Credit Note #</label>
                 <input
+                  id="new-credit-number"
                   className="input"
                   placeholder="Assigned automatically"
                   value={creditNumber}
@@ -3444,27 +3669,36 @@ function NewCreditModal({
                 />
               </div>
               <div className="field">
-                <label className="req">Date</label>
-                <input
-                  className="input"
-                  type="date"
+                <label className="req" htmlFor="new-credit-date">
+                  Date
+                </label>
+                <DatePicker
+                  id="new-credit-date"
                   required
                   value={date}
-                  onChange={(e) => setDate(e.target.value)}
+                  onChange={(v) => setDate(v)}
                 />
               </div>
               <div className="field">
-                <label className="req">Amount</label>
+                <label className="req" htmlFor="new-credit-amount">
+                  Amount
+                </label>
                 <DecimalInput
+                  currency={currencyCode}
+                  id="new-credit-amount"
                   className="input"
                   required
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? "new-credit-amount-error" : undefined}
+                  maxDecimals={moneyDecimals(currencyCode)}
                   value={amount}
                   onValueChange={(_, text) => setAmount(text)}
                 />
               </div>
               <div className="field">
-                <label>Currency</label>
+                <label htmlFor="new-credit-currency">Currency</label>
                 <select
+                  id="new-credit-currency"
                   className="select"
                   value={currencyCode}
                   onChange={(e) => setCurrencyCode(e.target.value)}
@@ -3477,8 +3711,9 @@ function NewCreditModal({
                 </select>
               </div>
               <div className="field full">
-                <label>Description / Notes</label>
+                <label htmlFor="new-credit-description">Description / Notes</label>
                 <input
+                  id="new-credit-description"
                   className="input"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
@@ -3486,7 +3721,11 @@ function NewCreditModal({
               </div>
             </div>
             {error && (
-              <div style={{ color: "var(--danger, #b91c1c)", fontSize: 12.5, marginTop: 8 }}>
+              <div
+                id="new-credit-amount-error"
+                role="alert"
+                style={{ color: "var(--danger, #b91c1c)", fontSize: 12.5, marginTop: 8 }}
+              >
                 {error}
               </div>
             )}
@@ -3500,8 +3739,8 @@ function NewCreditModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogBox>
+    </ModalBackdrop>
   );
 }
 
@@ -3529,11 +3768,11 @@ function NewRetainerModal({
   const [saving, setSaving] = useState(false);
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ width: 460 }}>
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
+      <DialogBox onClose={onClose} style={{ width: 460 }}>
         <div className="modal-head">
           <h3>Set Up Retainer — {clientName}</h3>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -3562,6 +3801,7 @@ function NewRetainerModal({
               <div className="field">
                 <label className="req">Monthly Fee</label>
                 <DecimalInput
+                  currency={currencyCode}
                   className="input"
                   required
                   value={amount}
@@ -3585,11 +3825,10 @@ function NewRetainerModal({
             </div>
             <div className="field">
               <label>Start Date</label>
-              <input
-                className="input"
-                type="date"
+              <DatePicker
+                aria-label="Start Date"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(v) => setStartDate(v)}
               />
             </div>
           </div>
@@ -3602,7 +3841,7 @@ function NewRetainerModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogBox>
+    </ModalBackdrop>
   );
 }
