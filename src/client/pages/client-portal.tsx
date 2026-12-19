@@ -533,6 +533,7 @@ function Dashboard({
             <InvoiceTable
               rows={docs.invoices}
               onlinePayment={docs.onlinePayment}
+              timezone={typeof docs.business?.timezone === "string" ? docs.business.timezone : ""}
               t={t}
               locale={locale}
               onComments={openComments}
@@ -689,17 +690,20 @@ const fromMinor = (m: number) => (m / 100).toFixed(2);
 function InvoiceTable({
   rows,
   onlinePayment,
+  timezone,
   t,
   locale,
   onComments,
 }: {
   rows: PortalInvoice[];
   onlinePayment: boolean;
+  /** The business's timezone: an invoice is overdue from the business's next day, as on the invoice link. */
+  timezone: string;
   t: Translate;
   locale?: string;
   onComments: (target: CommentTarget) => void;
 }) {
-  const today = todayISO();
+  const today = todayISO(timezone || "UTC");
   const payableRows = onlinePayment ? rows.filter((r) => r.payable) : [];
   const canPay = payableRows.length > 0;
   // Every invoice can be selected to download; payable ones can also be paid together.

@@ -174,6 +174,8 @@ const EN = {
   cannotAcceptOnline:
     "This document can't be accepted online right now. Please contact {name} if you have questions.",
   acceptAndSign: "Accept and sign",
+  documentExpired:
+    "This document expired on {date} and can no longer be accepted. Please contact {name} for an updated one.",
   signIntro:
     "Type your full name to sign. Your name, the date and time, and your IP address are recorded with your acceptance.",
   yourFullName: "Your full name",
@@ -589,6 +591,8 @@ const FR: Dictionary = {
   cannotAcceptOnline:
     "Ce document ne peut pas être accepté en ligne pour le moment. Pour toute question, contactez {name}.",
   acceptAndSign: "Accepter et signer",
+  documentExpired:
+    "Ce document a expiré le {date} et ne peut plus être accepté. Contactez {name} pour en obtenir une version à jour.",
   signIntro:
     "Saisissez votre nom complet pour signer. Votre nom, la date et l'heure ainsi que votre adresse IP sont enregistrés avec votre acceptation.",
   yourFullName: "Votre nom complet",
@@ -1007,6 +1011,8 @@ const ES: Dictionary = {
   cannotAcceptOnline:
     "Este documento no se puede aceptar en línea en este momento. Si tiene preguntas, póngase en contacto con {name}.",
   acceptAndSign: "Aceptar y firmar",
+  documentExpired:
+    "Este documento venció el {date} y ya no se puede aceptar. Póngase en contacto con {name} para obtener uno actualizado.",
   signIntro:
     "Escriba su nombre completo para firmar. Su nombre, la fecha y la hora, y su dirección IP se registran con su aceptación.",
   yourFullName: "Su nombre completo",
@@ -1424,6 +1430,8 @@ const DE: Dictionary = {
   cannotAcceptOnline:
     "Dieses Dokument kann derzeit nicht online angenommen werden. Bei Fragen wenden Sie sich bitte an {name}.",
   acceptAndSign: "Annehmen und unterschreiben",
+  documentExpired:
+    "Dieses Dokument ist am {date} abgelaufen und kann nicht mehr angenommen werden. Bitte wenden Sie sich für ein aktuelles Dokument an {name}.",
   signIntro:
     "Geben Sie zum Unterschreiben Ihren vollständigen Namen ein. Ihr Name, Datum und Uhrzeit sowie Ihre IP-Adresse werden mit Ihrer Annahme gespeichert.",
   yourFullName: "Ihr vollständiger Name",
@@ -1849,6 +1857,8 @@ const IT: Dictionary = {
   cannotAcceptOnline:
     "Al momento questo documento non può essere accettato online. Per domande, contatta {name}.",
   acceptAndSign: "Accetta e firma",
+  documentExpired:
+    "Questo documento è scaduto il {date} e non può più essere accettato. Contatta {name} per riceverne uno aggiornato.",
   signIntro:
     "Digita il tuo nome completo per firmare. Il tuo nome, la data e l'ora e il tuo indirizzo IP vengono registrati con la tua accettazione.",
   yourFullName: "Il tuo nome completo",
@@ -2266,6 +2276,8 @@ const NL: Dictionary = {
   cannotAcceptOnline:
     "Dit document kan op dit moment niet online worden geaccepteerd. Neem bij vragen contact op met {name}.",
   acceptAndSign: "Accepteren en ondertekenen",
+  documentExpired:
+    "Dit document is verlopen op {date} en kan niet meer worden geaccepteerd. Neem contact op met {name} voor een bijgewerkte versie.",
   signIntro:
     "Typ uw volledige naam om te ondertekenen. Uw naam, de datum en tijd en uw IP-adres worden bij uw acceptatie vastgelegd.",
   yourFullName: "Uw volledige naam",
@@ -2678,6 +2690,8 @@ const PT: Dictionary = {
   cannotAcceptOnline:
     "Este documento não pode ser aceito online no momento. Em caso de dúvidas, entre em contato com {name}.",
   acceptAndSign: "Aceitar e assinar",
+  documentExpired:
+    "Este documento expirou em {date} e não pode mais ser aceito. Entre em contato com {name} para receber uma versão atualizada.",
   signIntro:
     "Digite seu nome completo para assinar. Seu nome, a data e a hora e seu endereço IP são registrados com sua aceitação.",
   yourFullName: "Seu nome completo",
@@ -3089,6 +3103,8 @@ const SV: Dictionary = {
   cannotAcceptOnline:
     "Dokumentet kan inte godkännas online just nu. Kontakta {name} om du har frågor.",
   acceptAndSign: "Godkänn och signera",
+  documentExpired:
+    "Dokumentet gick ut {date} och kan inte längre godkännas. Kontakta {name} för ett uppdaterat dokument.",
   signIntro:
     "Skriv ditt fullständiga namn för att signera. Ditt namn, datum och tid samt din IP-adress sparas med ditt godkännande.",
   yourFullName: "Ditt fullständiga namn",
@@ -3497,6 +3513,8 @@ const DA: Dictionary = {
   cannotAcceptOnline:
     "Dokumentet kan ikke accepteres online lige nu. Kontakt {name}, hvis du har spørgsmål.",
   acceptAndSign: "Accepter og underskriv",
+  documentExpired:
+    "Dokumentet udløb {date} og kan ikke længere accepteres. Kontakt {name} for at få et opdateret dokument.",
   signIntro:
     "Skriv dit fulde navn for at underskrive. Dit navn, dato og klokkeslæt samt din IP-adresse gemmes sammen med din accept.",
   yourFullName: "Dit fulde navn",
@@ -3906,6 +3924,8 @@ const NB: Dictionary = {
   cannotAcceptOnline:
     "Dokumentet kan ikke godtas på nett akkurat nå. Kontakt {name} hvis du har spørsmål.",
   acceptAndSign: "Godta og signer",
+  documentExpired:
+    "Dokumentet utløp {date} og kan ikke lenger godtas. Kontakt {name} for et oppdatert dokument.",
   signIntro:
     "Skriv inn hele navnet ditt for å signere. Navnet ditt, dato og klokkeslett og IP-adressen din lagres sammen med godkjenningen.",
   yourFullName: "Fullt navn",
@@ -4314,6 +4334,8 @@ const HR: Dictionary = {
   cannotAcceptOnline:
     "Ovaj dokument trenutačno nije moguće prihvatiti online. Ako imate pitanja, obratite se: {name}.",
   acceptAndSign: "Prihvati i potpiši",
+  documentExpired:
+    "Ovaj dokument istekao je {date} i više se ne može prihvatiti. Za ažuriranu verziju obratite se: {name}.",
   signIntro:
     "Za potpis upišite svoje puno ime. Uz vaše prihvaćanje bilježe se vaše ime, datum i vrijeme te vaša IP adresa.",
   yourFullName: "Vaše puno ime",
@@ -4726,6 +4748,8 @@ const ET: Dictionary = {
   cannotAcceptOnline:
     "Seda dokumenti ei saa praegu veebis kinnitada. Küsimuste korral võtke ühendust: {name}.",
   acceptAndSign: "Kinnita ja allkirjasta",
+  documentExpired:
+    "Selle dokumendi kehtivus lõppes {date} ja seda ei saa enam kinnitada. Uuendatud dokumendi saamiseks võtke ühendust: {name}.",
   signIntro:
     "Allkirjastamiseks sisestage oma täisnimi. Koos kinnitusega salvestatakse teie nimi, kuupäev ja kellaaeg ning IP-aadress.",
   yourFullName: "Teie täisnimi",
@@ -5129,6 +5153,8 @@ const EL: Dictionary = {
   cannotAcceptOnline:
     "Αυτό το έγγραφο δεν μπορεί να γίνει αποδεκτό ηλεκτρονικά αυτή τη στιγμή. Για ερωτήσεις, επικοινωνία: {name}.",
   acceptAndSign: "Αποδοχή και υπογραφή",
+  documentExpired:
+    "Αυτό το έγγραφο έληξε στις {date} και δεν μπορεί πλέον να γίνει αποδεκτό. Για ενημερωμένο έγγραφο, επικοινωνία: {name}.",
   signIntro:
     "Πληκτρολογήστε το ονοματεπώνυμό σας για να υπογράψετε. Μαζί με την αποδοχή σας καταγράφονται το όνομά σας, η ημερομηνία και η ώρα, καθώς και η διεύθυνση IP σας.",
   yourFullName: "Το ονοματεπώνυμό σας",
@@ -5550,6 +5576,8 @@ const RO: Dictionary = {
   cannotAcceptOnline:
     "Acest document nu poate fi acceptat online momentan. Dacă aveți întrebări, contactați {name}.",
   acceptAndSign: "Acceptă și semnează",
+  documentExpired:
+    "Acest document a expirat la {date} și nu mai poate fi acceptat. Contactați {name} pentru o versiune actualizată.",
   signIntro:
     "Introduceți numele complet pentru a semna. Numele, data și ora, precum și adresa IP sunt înregistrate odată cu acceptarea.",
   yourFullName: "Numele dvs. complet",
@@ -5970,6 +5998,8 @@ const RU: Dictionary = {
   cannotAcceptOnline:
     "Сейчас этот документ нельзя принять онлайн. Если у вас есть вопросы, обращайтесь: {name}.",
   acceptAndSign: "Принять и подписать",
+  documentExpired:
+    "Срок действия этого документа истёк {date}, и его больше нельзя принять. Чтобы получить обновлённый документ, обращайтесь: {name}.",
   signIntro:
     "Чтобы подписать, введите своё полное имя. Вместе с вашим согласием сохраняются ваше имя, дата и время, а также ваш IP-адрес.",
   yourFullName: "Ваше полное имя",

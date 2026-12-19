@@ -11,6 +11,7 @@ import { Download, FileText, Image as ImageIcon, Paperclip } from "lucide-react"
 import { usePageTitle } from "../lib/page-title";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { todayISO } from "../../shared/business";
+import { checkoutLinkTotalsMinor, checkoutMinorNumber } from "../../shared/checkout-link-pricing";
 import { documentTranslator } from "../../shared/document-i18n";
 import type { DocumentLocale, Translate } from "../../shared/document-i18n";
 import { DocumentStatusBanner, PaperDocumentSheet, CompanyLogo } from "../components/kit";
@@ -551,18 +552,18 @@ export function PublicInvoicePortalPage() {
     setPayError("");
     const amount =
       pay === "deposit"
-        ? depositDue.toFixed(2)
+        ? moneyText(depositDue, currency)
         : pay === "installment"
-          ? installmentDue.toFixed(2)
+          ? moneyText(installmentDue, currency)
           : pay !== "full" && allowPartial && payAmount.trim()
-            ? chosenAmount.toFixed(2)
+            ? moneyText(chosenAmount, currency)
             : undefined;
     try {
       const res = await publicPost<{ url?: string }>(
         `/api/public/invoices/${encodeURIComponent(token)}/${payProvider === "paypal" ? "paypal" : "checkout"}`,
         {
           ...(amount ? { amount } : {}),
-          ...(allowTips && chosenTip > 0 ? { tipAmount: chosenTip.toFixed(2) } : {}),
+          ...(allowTips && chosenTip > 0 ? { tipAmount: moneyText(chosenTip, currency) } : {}),
         },
       );
       if (res.ok && res.data.url) {
@@ -941,8 +942,11 @@ export function PublicEstimatePortalPage() {
       ? raw.signature
       : {};
   const isAccepted = Boolean(est.accepted) || status === "accepted" || status === "invoiced";
-  // The server decides whether the client may sign (sent, not declined, archived or deleted).
-  const canAccept = !isAccepted && est.acceptable !== false;
+  // Valid Until (#509); once it has passed the server refuses acceptance (est.expired).
+  const validUntil = str(est.validUntil ?? raw.dueDate ?? raw.expiryDate);
+  const expired = !isAccepted && est.expired === true;
+  // The server decides whether the client may sign (sent, not declined, expired, archived or deleted).
+  const canAccept = !isAccepted && !expired && est.acceptable !== false;
   const acceptedBy = str(signature.name ?? raw.acceptedBy);
   const acceptedAt = str(signature.acceptedAt ?? raw.acceptedAt);
   const number = str(est.estimateNumber);
@@ -951,7 +955,7 @@ export function PublicEstimatePortalPage() {
     type: isProposal ? "proposal" : "estimate",
     documentNumber: number,
     issueDate: str(est.createDate),
-    dueDate: str(raw.dueDate ?? raw.expiryDate) || undefined,
+    dueDate: validUntil || undefined,
     poNumber: str(est.poNumber ?? raw.po_number) || undefined,
     currencyCode: currency,
     client: documentClient(est, payload.client),
@@ -985,6 +989,9 @@ export function PublicEstimatePortalPage() {
         signatureName: name,
       });
       if (!res.ok) {
+        // Refused (expired, or no longer open since the page loaded): reload so the page says why.
+        if (res.status === 409)
+          await qc.invalidateQueries({ queryKey: ["public-estimate", token] });
         setError(t("acceptError"));
         return;
       }
@@ -1063,7 +1070,7 @@ export function PublicEstimatePortalPage() {
     >
       <div className="no-print" style={{ marginBottom: 14 }}>
         <DocumentStatusBanner
-          status={isAccepted ? "accepted" : "sent"}
+          status={isAccepted ? "accepted" : expired ? "overdue" : "sent"}
           message={
             isAccepted
               ? acceptedAt
@@ -1073,7 +1080,12 @@ export function PublicEstimatePortalPage() {
                 : t("accepted")
               : canAccept
                 ? t("reviewToAccept")
-                : t("cannotAcceptOnline", { name: company.name || t("theSender") })
+                : expired && validUntil
+                  ? t("documentExpired", {
+                      date: fmtDate(validUntil),
+                      name: company.name || t("theSender"),
+                    })
+                  : t("cannotAcceptOnline", { name: company.name || t("theSender") })
           }
         />
         {deposit ? (
@@ -1257,11 +1269,12 @@ export function PublicCheckoutPage() {
   const tax = isRecord(link.tax) ? link.tax : null;
   const taxRate = tax ? num(tax.amount ?? tax.rate) : 0;
   const taxName = tax ? str(tax.name) : "";
-  // Display only: the server computes the amount charged.
-  const taxAmount = Math.round(price * taxRate) / 100;
   const tipValue = link.allowTips && tip.trim() ? Number(tip) : 0;
   const tipOk = Number.isFinite(tipValue) && tipValue >= 0;
-  const total = Math.round((price + taxAmount + (tipOk ? tipValue : 0)) * 100) / 100;
+  // The server's own sums (in the currency's decimals), so the page shows what Stripe is asked for.
+  const sums = checkoutLinkTotalsMinor(price, taxRate, tipOk ? tipValue : 0, currency);
+  const taxAmount = checkoutMinorNumber(sums.taxMinor, currency);
+  const total = checkoutMinorNumber(sums.totalMinor, currency);
   const returned = searchParam("checkout");
 
   const submit = async (e: React.FormEvent) => {
@@ -1276,7 +1289,7 @@ export function PublicCheckoutPage() {
         {
           customerName: name.trim(),
           email: email.trim(),
-          ...(tipValue > 0 ? { tipAmount: tipValue.toFixed(2) } : {}),
+          ...(tipValue > 0 ? { tipAmount: moneyText(tipValue, currency) } : {}),
           successUrl: `${here}?checkout=success`,
           cancelUrl: `${here}?checkout=cancelled`,
         },

@@ -144,6 +144,7 @@ import type { GenerateNowResult } from "./documents/generate-now";
 import { foldUncategorized, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import {
   estimateOfferChanged,
+  CONVERTED_ESTIMATE_LOCKED,
   isAcceptedNotInvoiced,
   REOFFER_CONFIRM,
 } from "./documents/estimate-status";
@@ -1654,8 +1655,17 @@ export function EstimateEditPage() {
     !estimateOfferChanged({ lines, total: est.amount }, { lines: doc.lines, total: doc.total }) ||
     window.confirm(REOFFER_CONFIRM);
 
+  // A converted estimate is what its invoice billed (#509): the server refuses line and total changes.
+  const convertedChange = (doc: PaperDocumentData) => {
+    if (!est.invoiced) return false;
+    if (!estimateOfferChanged({ lines, total: est.amount }, { lines: doc.lines, total: doc.total }))
+      return false;
+    toast(CONVERTED_ESTIMATE_LOCKED, "error");
+    return true;
+  };
+
   const handleSave = async (doc: PaperDocumentData) => {
-    if (!confirmReoffer(doc)) return;
+    if (convertedChange(doc) || !confirmReoffer(doc)) return;
     const body = paperDocToUpdateBody(doc, saved);
     try {
       await updateEstimate.mutateAsync({
@@ -1679,6 +1689,11 @@ export function EstimateEditPage() {
 
   return (
     <>
+      {est.invoiced ? (
+        <div className="notice warn" role="note" style={{ margin: "0 auto 12px", maxWidth: 1100 }}>
+          {CONVERTED_ESTIMATE_LOCKED}
+        </div>
+      ) : null}
       <PaperDocumentEditor
         type={isProposal ? "proposal" : "estimate"}
         mode="edit"
@@ -1692,7 +1707,7 @@ export function EstimateEditPage() {
         onCancel={back}
         onSaveDraft={handleSave}
         onSend={(doc) => {
-          if (confirmReoffer(doc)) setPendingSendDoc(doc);
+          if (!convertedChange(doc) && confirmReoffer(doc)) setPendingSendDoc(doc);
         }}
         onCreateInlineClient={createInlineClient}
         attachmentsSlot={<DocumentAttachments kind="estimate" sourceId={estimateId} compact />}

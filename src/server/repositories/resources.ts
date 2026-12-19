@@ -8932,11 +8932,10 @@ function updateTypedResourceImpl(
         throw httpError(409, estimateStatusLockedMessage(wasInvoiced));
       // A changed estimate is a new offer: an accepted one whose lines or total change goes back to
       // Sent, so the client accepts (and pays a deposit on) what they now see (#509).
-      const reofferred =
-        wasAccepted &&
-        !wasInvoiced &&
+      const offerChanged =
         math !== null &&
-        (minorOf(totalAmount, currency) !== minorOf(existing.amount, currency) ||
+        (currencyChanged ||
+          minorOf(totalAmount, currency) !== minorOf(existing.amount, currency) ||
           (hasLinesUpdate &&
             estimateLinesFingerprint(math.lines, currency) !==
               estimateLinesFingerprint(
@@ -8945,6 +8944,14 @@ function updateTypedResourceImpl(
                   : [],
                 currency,
               )));
+      // A converted estimate is what its invoice billed (#509): its lines and total can't change
+      // (an unchanged save, such as the editor sending the same lines back, is fine).
+      if (wasInvoiced && offerChanged)
+        throw httpError(
+          409,
+          "This estimate was converted to an invoice, so its lines and total can't be changed. Edit the invoice, or delete the invoice first.",
+        );
+      const reofferred = wasAccepted && !wasInvoiced && offerChanged;
       const uiStatus = reofferred ? "sent" : (requestedStatus ?? currentStatus);
       const displayStatus = uiStatus === "draft" ? "draft" : "sent";
       const validUntil = estimateValidUntilFromBody(body);
@@ -12069,6 +12076,23 @@ async function executeAsyncResourceAction(
         if (est) {
           const raw = isRecord(est.rawJson) ? { ...est.rawJson } : {};
           const logs = Array.isArray(est.auditLogsJson) ? [...est.auditLogsJson] : [];
+          // Accepted or converted (#509): the send is logged, but the status stays (it follows the
+          // client's acceptance or the invoice; Mark as Sent is refused there too).
+          if (est.accepted || est.invoiced) {
+            logs.push({
+              id: logs.length + 1,
+              estimateid: Number(sourceId) || sourceId,
+              event: "Sent",
+              created_at: nowFb,
+              ...auditStamp(actor, nowIso),
+            });
+            raw.audit_logs = logs;
+            db.update(estimates)
+              .set({ auditLogsJson: logs, updatedAt: nowFb, rawJson: raw })
+              .where(eq(estimates.sourceId, sourceId))
+              .run();
+            return { ok: true, data: getResource(db, "estimates", sourceId), email: sentRecord };
+          }
           logs.push({
             id: logs.length + 1,
             estimateid: Number(sourceId) || sourceId,
