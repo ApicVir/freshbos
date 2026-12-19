@@ -63,12 +63,14 @@ export const updateProfile = defineOp({
 /** GET /api/businesses: the one business of this install (single tenant), named from the profile. */
 export const listBusinesses = defineOp({
   access: "session",
-  run: ({ db }) => {
+  run: async ({ db, services }) => {
     const biz = getPrimaryBusiness(db);
     const row = biz
       ? db.select().from(businesses).where(eq(businesses.sourceId, biz.sourceId)).get()
       : null;
-    const data = row ? [{ ...row, name: getBusinessProfile(db).name || row.name }] : [];
+    // The id that names this business in requests (?business=, X-Freshbos-Business, #290).
+    const businessId = await services.identity.businessId();
+    const data = row ? [{ ...row, businessId, name: getBusinessProfile(db).name || row.name }] : [];
     return { ok: true as const, data, activeBusiness: data[0] ?? null };
   },
 });

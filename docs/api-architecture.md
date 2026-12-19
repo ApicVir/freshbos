@@ -40,7 +40,11 @@ picks the object from the request:
 - **Nothing named:** business #1. Every link made before there were several
   businesses still works.
 
-An unknown id answers 404. The object checks the id again. Someone signed in who
+An unknown id answers 404. The exception is the `freshbos_business` cookie, which only
+remembers the business opened last: if that business is gone, or the person no longer belongs to
+it, the cookie is ignored and cleared, and the request goes to business #1. Signing in, the
+session check and signing out always answer, whatever business a tab names. Business #1 can be
+named by its own id too; `GET /api/businesses` gives it as `businessId`. The object checks the id again. Someone signed in who
 isn't a member of that business gets 403. Another business's R2 objects live
 under `b/<business id>/` (`businessBucketKey` in `src/server/file-storage.ts`).
 
