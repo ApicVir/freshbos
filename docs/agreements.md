@@ -10,7 +10,7 @@ Agreements are under **Estimates → Agreements** in the sidebar.
 
 **New agreement** opens the editor:
 
-- **Title and text.** Write in the rich-text editor: headings, bold, lists and links. Images aren't supported.
+- **Title and text.** Write in the rich-text editor: headings, bold, lists, links and images (**Insert image** uploads one, as in proposals). Signers see the images on their signing page, and PNG and JPEG images are drawn in the PDF.
 - **Merge fields.** Type a field such as `{{client.name}}`, or click one in **Merge fields**. Fields are filled in when the agreement is sent, in the client's language and number format:
 
   | Field                                                             | What it becomes                                               |
@@ -46,7 +46,7 @@ Agreements are under **Estimates → Agreements** in the sidebar.
 
 Sending fills in the merge fields and fixes the text. After that it can't be edited. To change a sent agreement, **Void** it, then **Duplicate** it, change the copy and send that.
 
-Freshbos takes a SHA-256 fingerprint of the sent title and text. The agreement's page shows it. Signing is refused if the stored text no longer matches the fingerprint, or if the signer's page showed a different text. The signed PDF shows the fingerprint, so anyone can check that the text everyone signed is the text in the PDF.
+Freshbos takes a SHA-256 fingerprint of the sent title and text, including the bytes of every image in it, so replacing or deleting an image also counts as a change. The agreement's page shows it. Signing is refused if the stored text no longer matches the fingerprint, or if the signer's page showed a different text. The signed PDF shows the fingerprint, so anyone can check that the text everyone signed is the text in the PDF.
 
 Signers get their link by email. Email has to be set up first (Settings → Email), and `APP_URL` has to be set. The link is private to the signer, so it isn't kept in the client's email history.
 

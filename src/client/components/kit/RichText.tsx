@@ -107,7 +107,7 @@ export function RichTextEditor({
   onChange: (html: string) => void;
   placeholder?: string;
   ariaLabel?: string;
-  /** Offer Insert image (agreements don't take images). */
+  /** Offer Insert image. */
   images?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);

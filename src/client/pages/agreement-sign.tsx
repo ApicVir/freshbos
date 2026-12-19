@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { agreementTranslator } from "../../shared/agreement-i18n";
-import { sanitizeRichText } from "../../shared/rich-text";
 import { DocumentStatusBanner } from "../components/kit";
 import { RichTextView } from "../components/kit/RichText";
 import { SignaturePad, signatureProblem } from "../components/signature-pad";
@@ -251,8 +250,10 @@ export function AgreementSignPage() {
               .join(" · ")}
           </div>
           <RichTextView
-            html={sanitizeRichText(agreement.contentHtml, { allowFileId: () => false })}
-            imageSrc={() => null}
+            html={agreement.contentHtml}
+            imageSrc={(fileId) =>
+              `/api/public/agreements/${encodeURIComponent(token)}/images/${encodeURIComponent(fileId)}`
+            }
           />
         </article>
 

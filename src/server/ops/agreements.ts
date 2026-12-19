@@ -37,6 +37,9 @@ import {
   voidAgreement,
 } from "../agreements/agreements";
 import type { Actor, AgreementDeps, AgreementInput, AgreementRow } from "../agreements/agreements";
+import { readAgreementImage } from "../agreements/agreement-images";
+import { richTextFileIds } from "../../shared/rich-text";
+import { assertFileAllowed } from "./domain-files";
 import { publicRateLimit } from "./public-shared";
 import type { BinaryResult } from "./public";
 import { canSeeClient } from "./record-scope";
@@ -167,7 +170,7 @@ async function detail(ctx: OpContext, row: AgreementRow) {
         client.email
       : null,
     signers,
-    intact: await contentIntact(row),
+    intact: await contentIntact(ctx, row),
     preview: preview
       ? { title: preview.title, html: preview.html, empty: preview.empty, unknown: preview.unknown }
       : null,
@@ -240,6 +243,14 @@ export const list = defineOp({
   },
 });
 
+/**
+ * Images in the text are shown to every signer through their link, so a member can only show
+ * files they could open themselves (as with proposal images).
+ */
+function assertImagesReadable(ctx: OpContext, bodyHtml: unknown) {
+  for (const id of richTextFileIds(bodyHtml)) assertFileAllowed(ctx, id, "read");
+}
+
 export const GetInput = z.object({ sourceId: Id });
 
 /** GET /api/agreements/:id */
@@ -258,6 +269,7 @@ export const create = defineOp({
   input: AgreementBody,
   run: async (ctx, body) => {
     const data = input(body);
+    assertImagesReadable(ctx, data.bodyHtml);
     if (typeof data.clientSourceId === "string" && !canSeeClient(ctx, data.clientSourceId))
       throw new OpError(404, "Client not found");
     const row = await run(() => createAgreement(ctx.db, data, actor(ctx)));
@@ -280,6 +292,7 @@ export const update = defineOp({
   run: async (ctx, { sourceId, body }) => {
     visible(ctx, sourceId);
     const data = input(body);
+    assertImagesReadable(ctx, data.bodyHtml);
     if (typeof data.clientSourceId === "string" && !canSeeClient(ctx, data.clientSourceId))
       throw new OpError(404, "Client not found");
     const row = await run(() => updateAgreement(ctx.db, sourceId, data));
@@ -433,6 +446,7 @@ export const saveTemplateOp = defineOp({
   access: "session",
   input: TemplateInput,
   run: async (ctx, { sourceId, body }) => {
+    assertImagesReadable(ctx, body.bodyHtml);
     const row = await run(() => saveTemplate(ctx.db, sourceId ?? null, body, actor(ctx)));
     ctx.services.recordEvent(
       sourceId ? "agreement_templates.update" : "agreement_templates.create",
@@ -513,6 +527,24 @@ export const publicDecline = defineOp({
   },
 });
 
+export const PublicImageInput = z.object({ token: Token, fileSourceId: Id });
+
+/**
+ * GET /api/public/agreements/:token/images/:fileSourceId: an image the agreement's text shows
+ * (#409). Only reachable with a signer's link, and only for files the sent text refers to.
+ */
+export const publicImage = defineOp({
+  access: "public",
+  input: PublicImageInput,
+  run: async (ctx, { token, fileSourceId }): Promise<BinaryResult> => {
+    publicRateLimit(ctx, "attachment", 120);
+    const { row } = await run(() => signerForToken(deps(ctx), token));
+    const found = await readAgreementImage(ctx.db, ctx.storage, row.contentHtml, fileSourceId);
+    if (!found) throw new OpError(404, "Image not found");
+    return found;
+  },
+});
+
 /** GET /api/public/agreements/:token/pdf: the signed PDF once completed (checked), else the text. */
 export const publicPdf = defineOp({
   access: "public",
@@ -549,4 +581,5 @@ export const agreementOps = {
   "public.agreementSign": publicSign,
   "public.agreementDecline": publicDecline,
   "public.agreementPdf": publicPdf,
+  "public.agreementImage": publicImage,
 };
