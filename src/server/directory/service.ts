@@ -46,7 +46,7 @@ import type { ApiTokenRecord, IdentityProfile, TokenPurpose } from "../services/
 import { hashPassword } from "../security/passwords";
 import { disconnectAppIn, listConnectedAppsIn, markAppUsed } from "../ops/connected-apps";
 import type { ConnectedApp } from "../ops/connected-apps";
-import { IDENTITY_TABLES } from "./schema";
+import { BACKFILL_MCP_GRANTS, IDENTITY_TABLES } from "./schema";
 import type { IdentityTable } from "./schema";
 
 /** Rows of identity tables, as copied between a business database and the directory. */
@@ -261,6 +261,9 @@ export class DirectoryService {
       forgetAuthInstances(this.authDeps);
     }
     this.addMembers(businessId, info.memberIds);
+    // Connected apps copied in keep working: they're connected to business #1 (or the business
+    // their consent names).
+    this.sqlite.exec(BACKFILL_MCP_GRANTS);
     const at = nowIso();
     this.sqlite
       .prepare("UPDATE businesses SET identity_imported_at = ? WHERE id = ?")
@@ -682,6 +685,8 @@ export class DirectoryService {
       );
       if (!grant) return none;
       if (!this.isMember(businessId, grant.userSourceId)) return { ...none, notMember: true };
+      // Connected to this business, and not disconnected here since.
+      if (!this.hasGrant(businessId, grant.userSourceId, grant.clientId)) return none;
       markAppUsed(this.sqlite, grant.userSourceId, grant.clientId);
       const client = this.sqlite
         .prepare("SELECT name FROM oauth_client WHERE client_id = ?")
@@ -880,51 +885,107 @@ export class DirectoryService {
     return row.do_name === "primary" ? "/api/mcp" : `/api/mcp/${businessId}`;
   }
 
-  /** Whether a consent is for this business's MCP endpoint (its `resources`, RFC 8707). */
-  private consentInBusiness(consentId: string, businessId: string): boolean {
-    const endpoint = this.mcpPathOf(businessId);
-    if (!endpoint) return false;
-    const row = this.sqlite
-      .prepare("SELECT resources FROM oauth_consent WHERE id = ?")
-      .get(consentId) as { resources?: string | null } | undefined;
-    const list = parseResourceList(row?.resources ?? null);
-    // Consents from before per-business endpoints are business #1's.
-    if (!list.length) return endpoint === "/api/mcp";
-    return list.some((uri) => {
-      try {
-        return new URL(uri).pathname.replace(/\/$/, "") === endpoint;
-      } catch {
-        return false;
-      }
-    });
+  /** The business whose MCP endpoint `resource` (a URL) is, or null. */
+  private businessOfMcpResource(resource: string): string | null {
+    let path: string;
+    try {
+      path = new URL(resource).pathname.replace(/\/$/, "");
+    } catch {
+      return null;
+    }
+    if (path === "/api/mcp") {
+      const row = this.sqlite
+        .prepare("SELECT id FROM businesses WHERE do_name = 'primary'")
+        .get() as { id?: string } | undefined;
+      return row?.id ?? null;
+    }
+    const id = /^\/api\/mcp\/(biz_[a-f0-9]{10})$/.exec(path)?.[1];
+    return id && this.mcpPathOf(id) ? id : null;
   }
 
-  /** The member's connected apps for this business's MCP endpoint. */
-  listConnectedApps(businessId: string, userId: string): ConnectedApp[] {
-    return listConnectedAppsIn(this.sqlite, userId).filter((app) =>
-      this.consentInBusiness(app.id, businessId),
+  /** A token was issued for an MCP endpoint: the app is connected to that business. */
+  private recordGrant(userId: string, clientId: string, resource: string): void {
+    const businessId = this.businessOfMcpResource(resource);
+    if (!businessId) return;
+    this.sqlite
+      .prepare(
+        "INSERT OR IGNORE INTO mcp_grants (user_id, client_id, business_id, created_at) VALUES (?, ?, ?, ?)",
+      )
+      .run(userId, clientId, businessId, nowIso());
+  }
+
+  private hasGrant(businessId: string, userId: string, clientId: string): boolean {
+    return Boolean(
+      this.sqlite
+        .prepare(
+          "SELECT 1 AS x FROM mcp_grants WHERE user_id = ? AND client_id = ? AND business_id = ?",
+        )
+        .get(userId, clientId, businessId),
     );
   }
 
-  /** Disconnects the app of one of the member's consents. Returns its client id, or null. */
+  /** The member's connected apps in this business. */
+  listConnectedApps(businessId: string, userId: string): ConnectedApp[] {
+    return listConnectedAppsIn(this.sqlite, userId).filter((app) =>
+      this.hasGrant(businessId, userId, app.clientId),
+    );
+  }
+
+  /**
+   * Disconnects an app from this business only: its grant here, and its tokens for this business's
+   * endpoint. With no business left, Better Auth's consent goes too.
+   */
+  private disconnectHere(businessId: string, userId: string, clientId: string): void {
+    this.sqlite
+      .prepare("DELETE FROM mcp_grants WHERE user_id = ? AND client_id = ? AND business_id = ?")
+      .run(userId, clientId, businessId);
+    const remaining = this.sqlite
+      .prepare("SELECT 1 AS x FROM mcp_grants WHERE user_id = ? AND client_id = ?")
+      .get(userId, clientId);
+    if (!remaining) {
+      disconnectAppIn(this.sqlite, userId, clientId);
+      return;
+    }
+    const endpoint = this.mcpPathOf(businessId);
+    const now = Date.now();
+    for (const table of ["oauth_access_token", "oauth_refresh_token"]) {
+      const rows = this.sqlite
+        .prepare(
+          `SELECT id, resources FROM ${table} WHERE user_id = ? AND client_id = ? AND revoked IS NULL`,
+        )
+        .all(userId, clientId) as Array<{ id: string; resources: string | null }>;
+      for (const row of rows) {
+        const forHere = parseResourceList(row.resources).some((uri) => {
+          try {
+            return new URL(uri).pathname.replace(/\/$/, "") === endpoint;
+          } catch {
+            return false;
+          }
+        });
+        if (forHere)
+          this.sqlite.prepare(`UPDATE ${table} SET revoked = ? WHERE id = ?`).run(now, row.id);
+      }
+    }
+  }
+
+  /** Disconnects the app of one of the member's consents, in this business. Its client id, or null. */
   disconnectConsent(businessId: string, userId: string, consentId: string): string | null {
-    if (!this.consentInBusiness(consentId, businessId)) return null;
     const consent = this.sqlite
       .prepare("SELECT client_id FROM oauth_consent WHERE id = ? AND user_id = ?")
       .get(consentId, userId) as { client_id?: string } | undefined;
-    if (!consent?.client_id) return null;
-    disconnectAppIn(this.sqlite, userId, consent.client_id);
+    if (!consent?.client_id || !this.hasGrant(businessId, userId, consent.client_id)) return null;
+    this.disconnectHere(businessId, userId, consent.client_id);
     return consent.client_id;
   }
 
-  /** Disconnects every app of the member. Returns how many. */
+  /** Disconnects every app of the member in this business. Returns how many. */
   disconnectAllApps(businessId: string, userId: string): number {
     const clientIds = (
       this.sqlite
-        .prepare("SELECT id, client_id FROM oauth_consent WHERE user_id = ?")
-        .all(userId) as Array<{ id: string; client_id: string }>
-    ).filter((c) => this.consentInBusiness(c.id, businessId));
-    for (const { client_id } of clientIds) disconnectAppIn(this.sqlite, userId, client_id);
+        .prepare("SELECT client_id FROM mcp_grants WHERE user_id = ? AND business_id = ?")
+        .all(userId, businessId) as Array<{ client_id: string }>
+    ).map((r) => r.client_id);
+    for (const clientId of clientIds) this.disconnectHere(businessId, userId, clientId);
     return clientIds.length;
   }
 
@@ -941,6 +1002,7 @@ export class DirectoryService {
       {
         ...this.authDeps,
         recordEvent: (type, source, payload) => events.push({ type, source, payload }),
+        onGrant: (userId, clientId, resource) => this.recordGrant(userId, clientId, resource),
       },
       request,
     );
