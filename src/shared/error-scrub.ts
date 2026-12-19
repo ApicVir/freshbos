@@ -118,6 +118,16 @@ function scrubException(value: unknown): unknown {
 }
 
 /**
+ * Tells Sentry's ingestion (Relay) not to fill in the user's IP address, and the geo location it
+ * derives from it, from the connection the event arrived on. Without it, an event with no
+ * `user.ip_address` from a JavaScript SDK falls under the "legacy" rule and gets the sender's IP
+ * inferred: https://develop.sentry.dev/sdk/data-model/event-payloads/sdk/ (`settings.infer_ip`), and
+ * https://docs.sentry.io/platforms/javascript/guides/cloudflare/data-management/data-collected/
+ * ("If you set `ip_address: null`, the IP address won't be inferred").
+ */
+export const NO_IP_INFERENCE = { infer_ip: "never" } as const;
+
+/**
  * Removes personal and financial data from an event (error or transaction) before it's sent:
  * request bodies, cookies, query strings and headers outside SAFE_HEADERS, the user (email, IP, id),
  * the server name, stack-frame variables, and emails, money amounts and long numbers in messages,
@@ -126,7 +136,14 @@ function scrubException(value: unknown): unknown {
  */
 export function scrubEvent<T extends object>(event: T): T {
   const out: Fields = { ...(event as Fields) };
-  delete out.user;
+  // No id, email or name, and an explicit null IP plus infer_ip "never" so Sentry doesn't add one
+  // (and a geo location) from the connection.
+  out.user = { ip_address: null };
+  const sdk = isFields(out.sdk) ? out.sdk : {};
+  out.sdk = {
+    ...sdk,
+    settings: { ...(isFields(sdk.settings) ? sdk.settings : {}), ...NO_IP_INFERENCE },
+  };
   delete out.server_name;
   if (isFields(out.request)) {
     const req = out.request;

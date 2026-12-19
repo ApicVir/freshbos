@@ -54,6 +54,7 @@ export function serverSentryOptions(
     ],
     initialScope: { tags: { runtime } },
     beforeSend: (event) => scrubEvent(event),
+    beforeSendTransaction: (event) => scrubEvent(event),
     beforeSendSpan: (span) => scrubSpan(span),
     beforeBreadcrumb: (crumb) => scrubBreadcrumb(crumb),
   };
