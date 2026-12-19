@@ -69,6 +69,7 @@ import { formatMoney, getBusinessProfile, readSettings } from "../settings-store
 import { cardLabel, getSavedCard } from "../payments/saved-cards";
 import { isBankMethodType } from "../stripe";
 import { hasPushSubscriptions, queueOwnerPushes } from "./push";
+import { listDocumentAttachments } from "../repositories/files";
 import type { OwnerPush } from "./push";
 
 /** Settings → Notifications. Stored in the `notifications` settings section. */
@@ -1059,13 +1060,18 @@ function projectCommentMessages(
   if (!project) return [];
   const title = project.title || project.sourceId;
   const client = loadClient(db, project.clientSourceId);
+  // Files shared with the post: named in the email (they're downloaded from the project).
+  const names = listDocumentAttachments(db, "project", project.sourceId)
+    .filter((a) => a.commentSourceId === comment.sourceId)
+    .map((a) => a.filename);
+  const quoted = comment.body ? comment.body.split("\n").map((line) => `> ${line}`) : [];
 
   if (comment.authorType === "client") {
     const who = clientName(client, comment.authorName);
     const link = ctx.appLink(`/projects/${project.sourceId}`);
     const push = {
       path: `/projects/${project.sourceId}`,
-      summary: comment.body.replaceAll(/\s+/g, " ").slice(0, 160),
+      summary: (comment.body || names.join(", ")).replaceAll(/\s+/g, " ").slice(0, 160),
     };
     return toOwners(ctx, "projectComment", `comment:${comment.sourceId}`, push, (owner) => ({
       kind: "client_comment",
@@ -1077,9 +1083,10 @@ function projectCommentMessages(
         ctx,
         owner,
         [
-          `${who}${comment.authorEmail ? ` (${comment.authorEmail})` : ""} wrote in project ${title}:`,
+          `${who}${comment.authorEmail ? ` (${comment.authorEmail})` : ""} ${quoted.length ? "wrote" : "shared files"} in project ${title}:`,
           "",
-          ...comment.body.split("\n").map((line) => `> ${line}`),
+          ...quoted,
+          ...(names.length ? [...(quoted.length ? [""] : []), `Files: ${names.join(", ")}`] : []),
           ...(link ? ["", `Reply from the project: ${link}`] : []),
         ],
         PROJECT_COMMENT_SETTING,
@@ -1108,7 +1115,9 @@ function projectCommentMessages(
       document: t("project").toLocaleLowerCase(language),
       document_number: title,
       project: title,
-      comment: comment.body,
+      comment: [comment.body, names.length ? t("postFilesLine", { names: names.join(", ") }) : ""]
+        .filter(Boolean)
+        .join("\n\n"),
       link: ctx.appLink("/portal") ?? "",
     },
   });

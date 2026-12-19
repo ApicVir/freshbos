@@ -3,12 +3,26 @@
 // client is emailed. Server side: src/server/ops/document-comments.ts. A project's discussion uses
 // the same thread: the invited client posts from their client account.
 import { LinkifiedText } from "../../lib/linkify";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MessageSquare } from "lucide-react";
+import { MessageSquare, Paperclip, X } from "lucide-react";
 import { useToast } from "../../components/toast";
 import { apiGet, apiSend, errorMessage } from "../../lib/api";
 import { useCanRequest } from "../../lib/can";
+import { formatFileSize } from "../../lib/format";
+import {
+  MAX_POST_FILES,
+  MAX_PROJECT_FILE_BYTES,
+  PROJECT_FILE_ACCEPT,
+} from "../../../shared/project-files";
+import { addProjectFile, attachmentsQueryKey, basePath } from "./attachments";
+
+type PostFile = {
+  fileSourceId: string;
+  filename: string;
+  mediaType?: string;
+  byteLength: number | null;
+};
 
 type Comment = {
   id: string;
@@ -17,6 +31,8 @@ type Comment = {
   authorEmail: string | null;
   body: string;
   createdAt: string;
+  /** Project discussion: files shared with the post. */
+  files?: PostFile[];
 };
 
 const MAX_LENGTH = 2000;
@@ -50,17 +66,57 @@ export function DocumentComments({
   });
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [pending, setPending] = useState<PostFile[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   if (!can("GET", path)) return null;
   const canPost = can("POST", path);
   const comments = q.data ?? [];
+  const isProject = kind === "project";
+  const filesPath = basePath("project", sourceId);
+  const canAttach = isProject && can("POST", filesPath);
+
+  const attach = async (list: FileList | null) => {
+    if (!list?.length) return;
+    setUploading(true);
+    try {
+      for (const file of Array.from(list)) {
+        if (pending.length >= MAX_POST_FILES) {
+          toast(`A post can share up to ${MAX_POST_FILES} files.`, "error");
+          break;
+        }
+        if (file.size > MAX_PROJECT_FILE_BYTES) {
+          toast(`${file.name} is too large (max 50 MB)`, "error");
+          continue;
+        }
+        try {
+          const added = await addProjectFile(sourceId, file);
+          setPending((p) => [...p, added]);
+        } catch (err) {
+          toast(`Couldn't attach ${file.name}: ${errorMessage(err)}`, "error");
+        }
+      }
+    } finally {
+      setUploading(false);
+      if (fileInput.current) fileInput.current.value = "";
+      await qc.invalidateQueries({ queryKey: attachmentsQueryKey("project", sourceId) });
+    }
+  };
 
   const send = async () => {
-    if (!text.trim() || text.length > MAX_LENGTH) return;
+    if ((!text.trim() && !pending.length) || text.length > MAX_LENGTH) return;
     setSending(true);
     try {
-      const res = await apiSend<{ data: Comment[] }>(path, "POST", { body: text });
+      const res = await apiSend<{ data: Comment[] }>(path, "POST", {
+        body: text,
+        ...(pending.length ? { fileSourceIds: pending.map((f) => f.fileSourceId) } : {}),
+      });
       qc.setQueryData(key, res.data);
       setText("");
+      if (pending.length) {
+        setPending([]);
+        await qc.invalidateQueries({ queryKey: attachmentsQueryKey("project", sourceId) });
+      }
       toast(
         kind === "project" && !clientAccess ? "Posted." : "Reply sent. The client gets an email.",
         "success",
@@ -112,9 +168,32 @@ export function DocumentComments({
                   {c.fromClient ? " (client)" : ""} · {when(c.createdAt)}
                 </span>
               </div>
-              <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 14 }}>
-                <LinkifiedText text={c.body} />
-              </div>
+              {c.body ? (
+                <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 14 }}>
+                  <LinkifiedText text={c.body} />
+                </div>
+              ) : null}
+              {c.files?.length ? (
+                <ul className="doc-attachments-list" style={{ marginTop: 6 }}>
+                  {c.files.map((f) => (
+                    <li key={f.fileSourceId}>
+                      <a
+                        href={`${filesPath}/${encodeURIComponent(f.fileSourceId)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <Paperclip size={13} aria-hidden />
+                        <span className="doc-attachments-name">{f.filename}</span>
+                        {f.byteLength ? (
+                          <span className="doc-attachments-size">
+                            {formatFileSize(f.byteLength)}
+                          </span>
+                        ) : null}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </li>
           ))}
         </ol>
@@ -135,15 +214,71 @@ export function DocumentComments({
               Comments can be up to {MAX_LENGTH} characters.
             </div>
           ) : null}
-          <button
-            type="button"
-            className="btn primary sm"
-            style={{ marginTop: 8 }}
-            disabled={sending || !text.trim() || text.length > MAX_LENGTH}
-            onClick={send}
-          >
-            {sending ? "Sending…" : kind === "project" ? "Post" : "Send reply"}
-          </button>
+          {pending.length ? (
+            <ul
+              className="doc-attachments-list"
+              aria-label="Files to share"
+              style={{ marginTop: 6 }}
+            >
+              {pending.map((f) => (
+                <li key={f.fileSourceId}>
+                  <span>
+                    <Paperclip size={13} aria-hidden />{" "}
+                    <span className="doc-attachments-name">{f.filename}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    aria-label={`Don't share ${f.filename} with this post`}
+                    title="Keep it in Files, but not in this post"
+                    onClick={() =>
+                      setPending((p) => p.filter((x) => x.fileSourceId !== f.fileSourceId))
+                    }
+                  >
+                    <X size={14} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <div style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "center" }}>
+            <button
+              type="button"
+              className="btn primary sm"
+              disabled={
+                sending ||
+                uploading ||
+                (!text.trim() && !pending.length) ||
+                text.length > MAX_LENGTH
+              }
+              onClick={send}
+            >
+              {sending ? "Sending…" : isProject ? "Post" : "Send reply"}
+            </button>
+            {canAttach ? (
+              <>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  multiple
+                  hidden
+                  accept={PROJECT_FILE_ACCEPT}
+                  onChange={(e) => attach(e.target.files)}
+                />
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={uploading || pending.length >= MAX_POST_FILES}
+                  onClick={() => fileInput.current?.click()}
+                >
+                  <Paperclip size={14} /> {uploading ? "Uploading…" : "Attach files"}
+                </button>
+                <span className="muted" style={{ fontSize: 12.5 }}>
+                  Up to 50 MB each. They're added to the project's Files too.
+                </span>
+              </>
+            ) : null}
+          </div>
         </>
       ) : null}
     </div>

@@ -3,10 +3,12 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { files } from "../../db/schema";
 import {
-  ALLOWED_UPLOAD_TYPES,
   MAX_UPLOAD_BYTES,
   safeFilename,
+  SNIFF_BYTES,
   sniffMediaType,
+  sniffProjectFileType,
+  storageExtension,
 } from "../file-storage";
 import {
   cleanRelation,
@@ -24,6 +26,10 @@ import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
 export const TOO_LARGE_ERROR = "File is too large (max 10 MB)";
+export const UPLOAD_TYPE_ERROR =
+  "Unsupported file type. Upload a PDF, PNG, JPEG, GIF, WebP or HEIC file.";
+export const PROJECT_FILE_TYPE_ERROR =
+  "Unsupported file type. Upload a PDF, an image, a Word, Excel or PowerPoint file (.docx, .xlsx, .pptx), a CSV or text file, or a ZIP.";
 
 function inferMediaType(filename: string): string {
   const ext = (filename.match(/\.[a-z0-9]+$/i)?.[0] ?? "").toLowerCase();
@@ -51,13 +57,48 @@ export async function storeFile(
 ): Promise<string> {
   const { db, storage } = deps;
   const id = crypto.randomUUID();
-  const safeName = safeFilename(input.filename);
-  const key = `uploads/${id}${ALLOWED_UPLOAD_TYPES[input.mediaType] ?? ""}`;
+  const key = `uploads/${id}${storageExtension(input.mediaType)}`;
   await storage.put(key, input.bytes, input.mediaType);
   const digest = await crypto.subtle.digest("SHA-256", input.bytes as unknown as ArrayBuffer);
   const sha256 = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(
     "",
   );
+  return recordStoredFile(db, {
+    key,
+    filename: input.filename,
+    mediaType: input.mediaType,
+    byteLength: input.bytes.byteLength,
+    sha256,
+    rawJson: input.rawJson,
+  });
+}
+
+/** A new storage key for a file of this media type (`uploads/<uuid><ext>`). */
+export function newStorageKey(mediaType: string): string {
+  return `uploads/${crypto.randomUUID()}${storageExtension(mediaType)}`;
+}
+
+/** The shape of every key `storeFile` and `newStorageKey` make. */
+export const UPLOAD_KEY_PATTERN = /^uploads\/([0-9a-f-]{36})(\.[a-z]{2,5})?$/;
+
+/**
+ * Adds the `files` row for bytes already in storage under `key` (one of ours: `uploads/<uuid>…`).
+ * Returns the new file's source ID.
+ */
+export function recordStoredFile(
+  db: OpContext["db"],
+  input: {
+    key: string;
+    filename: string;
+    mediaType: string;
+    byteLength: number;
+    sha256: string | null;
+    rawJson?: Record<string, unknown>;
+  },
+): string {
+  const id = UPLOAD_KEY_PATTERN.exec(input.key)?.[1];
+  if (!id) throw new OpError(400, "Invalid storage key");
+  const safeName = safeFilename(input.filename);
   const fileSourceId = `local-file:${id}`;
   const now = new Date().toISOString();
   db.insert(files)
@@ -66,9 +107,9 @@ export async function storeFile(
       originalFilename: safeName,
       sourceFilename: safeName,
       mediaType: input.mediaType,
-      localPath: key,
-      byteLength: input.bytes.byteLength,
-      sha256,
+      localPath: input.key,
+      byteLength: input.byteLength,
+      sha256: input.sha256,
       storageStatus: "stored",
       downloadedAt: now,
       rawJson: { uploadedAt: now, ...input.rawJson },
@@ -334,6 +375,8 @@ export async function storeUpload(
   input: z.infer<typeof UploadInput>,
   /** More provenance for the file row (e.g. which client uploaded it from the portal). */
   extraRaw: Record<string, unknown> = {},
+  /** A project file: documents, spreadsheets, text and ZIP files are allowed too. */
+  options: { projectFile?: boolean } = {},
 ) {
   const { db } = ctx;
   const { bytes, entityType, entitySourceId } = input;
@@ -341,12 +384,11 @@ export async function storeUpload(
   if (bytes.byteLength > MAX_UPLOAD_BYTES) throw new OpError(413, TOO_LARGE_ERROR);
 
   // Trust the bytes, not the client's declared type.
-  const mediaType = sniffMediaType(bytes);
+  const mediaType = options.projectFile
+    ? sniffProjectFileType(bytes.subarray(0, SNIFF_BYTES), input.filename)
+    : sniffMediaType(bytes);
   if (!mediaType)
-    throw new OpError(
-      415,
-      "Unsupported file type. Upload a PDF, PNG, JPEG, GIF, WebP or HEIC file.",
-    );
+    throw new OpError(415, options.projectFile ? PROJECT_FILE_TYPE_ERROR : UPLOAD_TYPE_ERROR);
   if (!isFileEntityType(entityType)) throw new OpError(400, "Unknown entityType");
   const relation = cleanRelation(input.relation);
   if (entitySourceId && !fileEntityExists(db, entityType, entitySourceId))
@@ -382,6 +424,32 @@ async function readAll(body: Uint8Array | ReadableStream): Promise<Uint8Array> {
   return new Uint8Array(await new Response(body).arrayBuffer());
 }
 
+/** The file row the content routes serve: a file by ID, or an expense's first attachment. 404 otherwise. */
+function contentFileRow(ctx: OpContext, sourceId: string): Record<string, unknown> {
+  const { sqlite } = ctx;
+  let fileRow = sqlite.prepare("SELECT * FROM files WHERE source_id = ?").get(sourceId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!fileRow) {
+    fileRow = sqlite
+      .prepare(
+        `SELECT f.* FROM expense_attachments ea
+         JOIN files f ON f.source_id = ea.file_source_id
+         WHERE ea.source_id = ? OR ea.expense_source_id = ?
+         LIMIT 1`,
+      )
+      .get(sourceId, sourceId) as Record<string, unknown> | undefined;
+  }
+  if (!fileRow) throw new OpError(404, "File not found");
+  assertFileAllowed(ctx, String(fileRow.source_id), "read");
+  return fileRow;
+}
+
+function servedType(fileRow: Record<string, unknown>): string {
+  const storedType = String(fileRow.media_type || inferMediaType(String(fileRow.local_path ?? "")));
+  return storedType === "image/jpg" ? "image/jpeg" : storedType;
+}
+
 /**
  * The stored bytes of a file (or of an expense's first attachment, by attachment or expense ID),
  * with the media type and name to serve it with. The route sends it with `fileResponseHeaders`.
@@ -390,41 +458,41 @@ export const content = defineOp({
   access: "session",
   input: FileRefInput,
   run: async (ctx, { sourceId }) => {
-    const { sqlite, storage } = ctx;
-    let fileRow = sqlite.prepare("SELECT * FROM files WHERE source_id = ?").get(sourceId) as
-      | Record<string, unknown>
-      | undefined;
-    if (!fileRow) {
-      fileRow = sqlite
-        .prepare(
-          `SELECT f.* FROM expense_attachments ea
-           JOIN files f ON f.source_id = ea.file_source_id
-           WHERE ea.source_id = ? OR ea.expense_source_id = ?
-           LIMIT 1`,
-        )
-        .get(sourceId, sourceId) as Record<string, unknown> | undefined;
-    }
-    if (!fileRow) throw new OpError(404, "File not found");
-    assertFileAllowed(ctx, String(fileRow.source_id), "read");
-
+    const fileRow = contentFileRow(ctx, sourceId);
     // Only keys recorded in the database are ever looked up in storage.
     const candidateKeys = [
       stringOrNull(fileRow.local_path),
       stringOrNull(fileRow.source_id),
     ].filter((k): k is string => Boolean(k));
     for (const key of candidateKeys) {
-      const obj = await storage.get(key);
+      const obj = await ctx.storage.get(key);
       if (!obj) continue;
-      const storedType = String(
-        fileRow.media_type || inferMediaType(String(fileRow.local_path ?? "")),
-      );
       return {
         bytes: await readAll(obj.body),
-        mediaType: storedType === "image/jpg" ? "image/jpeg" : storedType,
+        mediaType: servedType(fileRow),
         filename: String(fileRow.original_filename || "file"),
       };
     }
     throw new OpError(404, "File content is missing from storage");
+  },
+});
+
+/**
+ * Where the file `content` would serve is stored, for the route to stream it from R2 (project
+ * files can be bigger than one Durable Object call may return). Same checks as `content`.
+ */
+export const locate = defineOp({
+  access: "session",
+  input: FileRefInput,
+  run: (ctx, { sourceId }) => {
+    const fileRow = contentFileRow(ctx, sourceId);
+    const byteLength = Number(fileRow.byte_length);
+    return {
+      key: stringOrNull(fileRow.local_path) ?? "",
+      mediaType: servedType(fileRow),
+      filename: String(fileRow.original_filename || "file"),
+      byteLength: Number.isFinite(byteLength) && byteLength > 0 ? byteLength : null,
+    };
   },
 });
 

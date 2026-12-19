@@ -642,8 +642,12 @@ describe("client uploads in the client portal", () => {
     const hidden = await s.createProject({ title: "Internal", clientSourceId: "c-acme" });
     const text = new TextEncoder().encode("plain text, not a PDF");
     expect(
-      (await s.upload(`/api/portal/projects/${s.id}/files`, s.acme, { name: "a.txt", bytes: text }))
-        .status,
+      (
+        await s.upload(`/api/portal/projects/${s.id}/files`, s.acme, {
+          name: "a.html",
+          bytes: text,
+        })
+      ).status,
     ).toBe(415);
     expect((await s.upload(`/api/portal/projects/${hidden}/files`, s.acme)).status).toBe(404);
     expect((await s.upload(`/api/portal/projects/${s.id}/files`, s.globex)).status).toBe(404);

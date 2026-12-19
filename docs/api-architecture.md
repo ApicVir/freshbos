@@ -161,6 +161,14 @@ that must not come back from one op call:
   streams the archive with `zipDownloadResponse()` from
   `src/server/zip-download.ts` (Export Expense Receipts, the portal's bulk
   download).
+- Big files (project files go up to 50 MB): the route streams them. Uploads
+  send the raw file as the body; the route reads the first bytes, asks a
+  `…UploadStart` op for a storage key (access, size, type), streams the body
+  into `env.FILES` with its declared length, then calls `…UploadFinish`, which
+  checks the stored size and records the file. Downloads ask a `…locate` op
+  (access check, storage key) and stream the object from `env.FILES`, falling
+  back to the bytes op for files kept in the database. See
+  `src/server/project-file-upload.ts`.
 
 ## Cross-cutting rules and where they live
 

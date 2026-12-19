@@ -58,6 +58,13 @@ export function createSqliteFileStorage(sqlite: SqliteDatabase): FileStorage {
     async delete(key) {
       if (key) sqlite.prepare("DELETE FROM file_blobs WHERE key = ?").run(key);
     },
+    async head(key) {
+      if (!key) return null;
+      const row = sqlite.prepare("SELECT size FROM file_blobs WHERE key = ? LIMIT 1").get(key) as
+        | { size: number }
+        | undefined;
+      return row ? { size: Number(row.size) } : null;
+    },
   };
 }
 
@@ -80,6 +87,9 @@ export function createFileStorage(
     async delete(key) {
       await r2.delete?.(key);
       await database.delete?.(key);
+    },
+    async head(key) {
+      return (await r2.head?.(key)) ?? (await database.head?.(key)) ?? null;
     },
   };
 }

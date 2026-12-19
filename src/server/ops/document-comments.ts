@@ -25,7 +25,10 @@
  */
 import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
-import { clients, documentComments, estimates, invoices, projects } from "../../db/schema";
+import { clients, documentComments, estimates, files, invoices, projects } from "../../db/schema";
+import { listDocumentAttachments } from "../repositories/files";
+import { MAX_POST_FILES } from "../../shared/project-files";
+import type { DocumentAttachment } from "../repositories/files";
 import { getOrCreatePublicToken, rateLimit } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import { APP_NAME } from "../../shared/app-info";
@@ -38,11 +41,12 @@ import {
   publicRateLimit,
 } from "./public-shared";
 import { clientProject, projectIsDeleted } from "./projects";
-import { assertVisible } from "./record-scope";
+import { assertVisible, scopeWriteBody } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
 export const MAX_COMMENT_LENGTH = 2000;
+export { MAX_POST_FILES };
 const ONE_HOUR = 60 * 60 * 1000;
 
 export type CommentKind = "invoice" | "estimate";
@@ -58,15 +62,21 @@ type ThreadTarget = { sourceId: string; clientSourceId: string | null };
 const Kind = z.enum(["invoice", "estimate"]);
 const StaffKind = z.enum(["invoice", "estimate", "project"]);
 const Body = z.unknown().transform((v) => (typeof v === "string" ? v : ""));
+/** Project files (already uploaded to the project) to share with a discussion post. */
+const PostFiles = z.array(z.string().min(1).max(300)).max(MAX_POST_FILES).optional();
 
-/** The comment as stored: plain text, control characters removed, trimmed. Throws when empty or too long. */
-export function cleanCommentBody(value: string): string {
+/**
+ * The comment as stored: plain text, control characters removed, trimmed. Throws when too long, or
+ * when empty unless `allowEmpty` (a project post that only shares files).
+ */
+export function cleanCommentBody(value: string, allowEmpty = false): string {
   const body = value
     .replaceAll(/\r\n?/g, "\n")
     // Control characters (keeping newlines and tabs), and bidi overrides that could disguise text.
     .replaceAll(/[\u0000-\u0008\u000B-\u001F\u007F‪-‮⁦-⁩]/g, "")
     .trim();
-  if (!body) throw new OpError(400, "Write a comment first.", { code: "comment_empty" });
+  if (!body && !allowEmpty)
+    throw new OpError(400, "Write a comment first.", { code: "comment_empty" });
   if (body.length > MAX_COMMENT_LENGTH)
     throw new OpError(400, `Comments can be up to ${MAX_COMMENT_LENGTH} characters.`, {
       code: "comment_too_long",
@@ -109,19 +119,52 @@ function listFor(ctx: OpContext, kind: ThreadKind, sourceId: string): CommentRow
     .all();
 }
 
+/** A file shared with a project discussion post (downloaded from the project's files). */
+export type PostFileDto = {
+  fileSourceId: string;
+  filename: string;
+  mediaType: string;
+  byteLength: number | null;
+};
+
+/**
+ * The files shared with each post of a project's discussion, by comment ID. A file removed from the
+ * project's Files is gone from its post too.
+ */
+function postFiles(ctx: OpContext, rows: CommentRow[]): Map<string, PostFileDto[]> {
+  const out = new Map<string, PostFileDto[]>();
+  const projectId = rows.find((c) => c.entityType === "project")?.entitySourceId;
+  if (!projectId) return out;
+  for (const a of listDocumentAttachments(ctx.db, "project", projectId)) {
+    if (!a.commentSourceId) continue;
+    const list = out.get(a.commentSourceId) ?? [];
+    list.push({
+      fileSourceId: a.fileSourceId,
+      filename: a.filename,
+      mediaType: a.mediaType,
+      byteLength: a.byteLength,
+    });
+    out.set(a.commentSourceId, list);
+  }
+  return out;
+}
+
 /** What a client sees: the team's comments carry the business name, never a team member's. */
 function clientDto(ctx: OpContext, rows: CommentRow[]) {
   const business = getBusinessProfile(ctx.db).name || APP_NAME;
+  const attached = postFiles(ctx, rows);
   return rows.map((c) => ({
     id: c.sourceId,
     fromClient: c.authorType === "client",
     author: c.authorType === "client" ? c.authorName : business,
     body: c.body,
     createdAt: c.createdAt,
+    files: attached.get(c.sourceId) ?? [],
   }));
 }
 
-function staffDto(rows: CommentRow[]) {
+function staffDto(ctx: OpContext, rows: CommentRow[]) {
+  const attached = postFiles(ctx, rows);
   return rows.map((c) => ({
     id: c.sourceId,
     fromClient: c.authorType === "client",
@@ -129,7 +172,57 @@ function staffDto(rows: CommentRow[]) {
     authorEmail: c.authorEmail,
     body: c.body,
     createdAt: c.createdAt,
+    files: attached.get(c.sourceId) ?? [],
   }));
+}
+
+/**
+ * The project files a new post shares: each must be on this project, not shared with another post
+ * yet, and uploaded by the poster's side (the team's files by the team; a client's by that same
+ * signed-in person). Anything else answers 400, before the post is saved.
+ */
+function filesForPost(
+  ctx: OpContext,
+  projectSourceId: string,
+  ids: string[] | undefined,
+  poster: { client: string; email: string } | null,
+): DocumentAttachment[] {
+  const wanted = [...new Set(ids ?? [])];
+  if (!wanted.length) return [];
+  const onProject = new Map(
+    listDocumentAttachments(ctx.db, "project", projectSourceId).map((a) => [a.fileSourceId, a]),
+  );
+  return wanted.map((id) => {
+    const file = onProject.get(id);
+    const posterOwns = poster
+      ? file?.uploadedByClient === poster.client && file.uploadedByEmail === poster.email
+      : Boolean(file) && !file!.uploadedByClient;
+    if (!file || file.commentSourceId || !posterOwns)
+      throw new OpError(400, "One of the files can't be shared with this post. Upload it again.", {
+        code: "post_file_invalid",
+      });
+    return file;
+  });
+}
+
+/** Marks the files as shared with the post (kept on the file row: no schema change). */
+function attachFilesToPost(ctx: OpContext, commentSourceId: string, list: DocumentAttachment[]) {
+  for (const a of list) {
+    const row = ctx.db
+      .select({ rawJson: files.rawJson })
+      .from(files)
+      .where(eq(files.sourceId, a.fileSourceId))
+      .get();
+    const raw =
+      row?.rawJson && typeof row.rawJson === "object"
+        ? (row.rawJson as Record<string, unknown>)
+        : {};
+    ctx.db
+      .update(files)
+      .set({ rawJson: { ...raw, commentSourceId } })
+      .where(eq(files.sourceId, a.fileSourceId))
+      .run();
+  }
 }
 
 function insertComment(
@@ -144,6 +237,8 @@ function insertComment(
   },
   body: string,
   via: string,
+  /** Project files shared with the post (checked by `filesForPost`). */
+  shared: DocumentAttachment[] = [],
 ): CommentRow {
   const row: CommentRow = {
     sourceId: `comment-${crypto.randomUUID()}`,
@@ -158,6 +253,7 @@ function insertComment(
     createdAt: new Date().toISOString(),
   };
   ctx.db.insert(documentComments).values(row).run();
+  attachFilesToPost(ctx, row.sourceId, shared);
   ctx.services.recordEvent("document.comment_added", via, {
     commentSourceId: row.sourceId,
     entityType: kind,
@@ -296,7 +392,10 @@ export const StaffCommentsInput = z.object({
   kind: StaffKind,
   sourceId: z.string().min(1).max(200),
 });
-export const StaffCommentInput = StaffCommentsInput.extend({ body: Body });
+export const StaffCommentInput = StaffCommentsInput.extend({
+  body: Body,
+  fileSourceIds: PostFiles,
+});
 
 function staffDoc(ctx: OpContext, kind: ThreadKind, sourceId: string): ThreadTarget {
   if (kind === "project") {
@@ -320,7 +419,7 @@ export const staffList = defineOp({
     const doc = staffDoc(ctx, kind, sourceId);
     return {
       ok: true as const,
-      data: staffDto(listFor(ctx, kind, doc.sourceId)),
+      data: staffDto(ctx, listFor(ctx, kind, doc.sourceId)),
       // The page the client sees, for "View as client" (a project's client signs in instead).
       shareUrl:
         kind === "project"
@@ -333,11 +432,16 @@ export const staffList = defineOp({
 export const staffCreate = defineOp({
   access: "session",
   input: StaffCommentInput,
-  run: (ctx, { kind, sourceId, body }) => {
+  run: (ctx, { kind, sourceId, body, fileSourceIds }) => {
     const auth = sessionOf(ctx);
     if (auth.readOnly) throw new OpError(403, "This access token is read-only");
     const doc = staffDoc(ctx, kind, sourceId);
-    const text = cleanCommentBody(body);
+    if (kind !== "project" && fileSourceIds?.length)
+      throw new OpError(400, "Files can be shared only in a project's discussion.");
+    // Sharing files changes the project: contractors (who only view projects) can't.
+    if (fileSourceIds?.length) scopeWriteBody(ctx, "projects", {}, doc as Record<string, unknown>);
+    const shared = kind === "project" ? filesForPost(ctx, doc.sourceId, fileSourceIds, null) : [];
+    const text = cleanCommentBody(body, shared.length > 0);
     const member = auth.member;
     const name =
       [member.firstName, member.lastName].filter(Boolean).join(" ").trim() ||
@@ -350,8 +454,9 @@ export const staffCreate = defineOp({
       { type: "staff", name, email: member.email, userSourceId: auth.userSourceId },
       text,
       "domain-api",
+      shared,
     );
-    return { ok: true as const, data: staffDto(listFor(ctx, kind, doc.sourceId)) };
+    return { ok: true as const, data: staffDto(ctx, listFor(ctx, kind, doc.sourceId)) };
   },
 });
 
@@ -360,7 +465,10 @@ export const staffCreate = defineOp({
 // ---------------------------------------------------------------------------
 
 export const PortalProjectCommentsInput = z.object({ projectSourceId: z.string().min(1).max(200) });
-export const PortalProjectCommentInput = PortalProjectCommentsInput.extend({ body: Body });
+export const PortalProjectCommentInput = PortalProjectCommentsInput.extend({
+  body: Body,
+  fileSourceIds: PostFiles,
+});
 
 /** The signed-in client's invited project; any other answers exactly like an unknown one. */
 function portalProject(ctx: OpContext, projectSourceId: string) {
@@ -387,10 +495,14 @@ export const portalProjectList = defineOp({
 export const portalProjectCreate = defineOp({
   access: "public",
   input: PortalProjectCommentInput,
-  run: (ctx, { projectSourceId, body }) => {
+  run: (ctx, { projectSourceId, body, fileSourceIds }) => {
     publicRateLimit(ctx, "portal-comments", 60);
     const { auth, project } = portalProject(ctx, projectSourceId);
-    const text = cleanCommentBody(body);
+    const shared = filesForPost(ctx, project.sourceId, fileSourceIds, {
+      client: auth.client.sourceId,
+      email: auth.session.email,
+    });
+    const text = cleanCommentBody(body, shared.length > 0);
     limitClientComment(ctx, "project", project.sourceId);
     insertComment(
       ctx,
@@ -399,6 +511,7 @@ export const portalProjectCreate = defineOp({
       { type: "client", name: clientDisplayName(auth.client), email: auth.session.email },
       text,
       "client-portal",
+      shared,
     );
     return {
       ok: true as const,
