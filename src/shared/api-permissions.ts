@@ -421,6 +421,13 @@ export function checkApiEndpointPermission(
     };
   }
 
+  // "Send a thank you" for a payment (#629): whoever works with payments, or creates invoices.
+  if (/^\/api\/payments\/[^/]+\/thank-you$/.test(pathname)) {
+    if (perms.modules.payments || (perms.modules.invoices && perms.capabilities.canCreateInvoices))
+      return { allowed: true };
+    return denyModule(perms, "payments", "Payments");
+  }
+
   // Refunding an online payment sends money back to the client: owners and admins only, as in
   // FreshBooks.
   if (pathname.startsWith("/api/payments/") && pathname.endsWith("/refund")) {

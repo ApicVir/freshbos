@@ -259,6 +259,7 @@ import { Route as ApiInvoicesSourceIdCommentsRouteImport } from "./routes/api/in
 import { Route as ApiInvoicesSourceIdPdfRouteImport } from "./routes/api/invoices/$sourceId/pdf"
 import { Route as ApiInvoicesSourceIdShareLinkRouteImport } from "./routes/api/invoices/$sourceId/share-link"
 import { Route as ApiPaymentsSourceIdRefundRouteImport } from "./routes/api/payments/$sourceId/refund"
+import { Route as ApiPaymentsSourceIdThankYouRouteImport } from "./routes/api/payments/$sourceId/thank-you"
 import { Route as ApiPortalAgreementsSourceIdRouteImport } from "./routes/api/portal/agreements/$sourceId"
 import { Route as ApiPortalTeamIdRouteImport } from "./routes/api/portal/team/$id"
 import { Route as ApiProjectsSourceIdCommentsRouteImport } from "./routes/api/projects/$sourceId/comments"
@@ -1655,6 +1656,12 @@ const ApiPaymentsSourceIdRefundRoute =
     path: "/api/payments/$sourceId/refund",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPaymentsSourceIdThankYouRoute =
+  ApiPaymentsSourceIdThankYouRouteImport.update({
+    id: "/api/payments/$sourceId/thank-you",
+    path: "/api/payments/$sourceId/thank-you",
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPortalAgreementsSourceIdRoute =
   ApiPortalAgreementsSourceIdRouteImport.update({
     id: "/$sourceId",
@@ -2318,6 +2325,7 @@ export interface FileRoutesByFullPath {
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
   "/api/payments/$sourceId/refund": typeof ApiPaymentsSourceIdRefundRoute
+  "/api/payments/$sourceId/thank-you": typeof ApiPaymentsSourceIdThankYouRoute
   "/api/portal/agreements/$sourceId": typeof ApiPortalAgreementsSourceIdRouteWithChildren
   "/api/portal/team/$id": typeof ApiPortalTeamIdRoute
   "/api/projects/$sourceId/comments": typeof ApiProjectsSourceIdCommentsRoute
@@ -2639,6 +2647,7 @@ export interface FileRoutesByTo {
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
   "/api/payments/$sourceId/refund": typeof ApiPaymentsSourceIdRefundRoute
+  "/api/payments/$sourceId/thank-you": typeof ApiPaymentsSourceIdThankYouRoute
   "/api/portal/agreements/$sourceId": typeof ApiPortalAgreementsSourceIdRouteWithChildren
   "/api/portal/team/$id": typeof ApiPortalTeamIdRoute
   "/api/projects/$sourceId/comments": typeof ApiProjectsSourceIdCommentsRoute
@@ -2961,6 +2970,7 @@ export interface FileRoutesById {
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
   "/api/payments/$sourceId/refund": typeof ApiPaymentsSourceIdRefundRoute
+  "/api/payments/$sourceId/thank-you": typeof ApiPaymentsSourceIdThankYouRoute
   "/api/portal/agreements/$sourceId": typeof ApiPortalAgreementsSourceIdRouteWithChildren
   "/api/portal/team/$id": typeof ApiPortalTeamIdRoute
   "/api/projects/$sourceId/comments": typeof ApiProjectsSourceIdCommentsRoute
@@ -3284,6 +3294,7 @@ export interface FileRouteTypes {
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
     | "/api/payments/$sourceId/refund"
+    | "/api/payments/$sourceId/thank-you"
     | "/api/portal/agreements/$sourceId"
     | "/api/portal/team/$id"
     | "/api/projects/$sourceId/comments"
@@ -3605,6 +3616,7 @@ export interface FileRouteTypes {
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
     | "/api/payments/$sourceId/refund"
+    | "/api/payments/$sourceId/thank-you"
     | "/api/portal/agreements/$sourceId"
     | "/api/portal/team/$id"
     | "/api/projects/$sourceId/comments"
@@ -3926,6 +3938,7 @@ export interface FileRouteTypes {
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
     | "/api/payments/$sourceId/refund"
+    | "/api/payments/$sourceId/thank-you"
     | "/api/portal/agreements/$sourceId"
     | "/api/portal/team/$id"
     | "/api/projects/$sourceId/comments"
@@ -4184,6 +4197,7 @@ export interface RootRouteChildren {
   ApiInvoicesSourceIdPdfRoute: typeof ApiInvoicesSourceIdPdfRoute
   ApiInvoicesSourceIdShareLinkRoute: typeof ApiInvoicesSourceIdShareLinkRoute
   ApiPaymentsSourceIdRefundRoute: typeof ApiPaymentsSourceIdRefundRoute
+  ApiPaymentsSourceIdThankYouRoute: typeof ApiPaymentsSourceIdThankYouRoute
   ApiProjectsSourceIdCommentsRoute: typeof ApiProjectsSourceIdCommentsRoute
   ApiProjectsSourceIdFilesRoute: typeof ApiProjectsSourceIdFilesRouteWithChildren
   ApiProjectsSourceIdTeamRatesRoute: typeof ApiProjectsSourceIdTeamRatesRoute
@@ -5954,6 +5968,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiPaymentsSourceIdRefundRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/payments/$sourceId/thank-you": {
+      id: "/api/payments/$sourceId/thank-you"
+      path: "/api/payments/$sourceId/thank-you"
+      fullPath: "/api/payments/$sourceId/thank-you"
+      preLoaderRoute: typeof ApiPaymentsSourceIdThankYouRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/portal/agreements/$sourceId": {
       id: "/api/portal/agreements/$sourceId"
       path: "/$sourceId"
@@ -7401,6 +7422,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiInvoicesSourceIdPdfRoute: ApiInvoicesSourceIdPdfRoute,
   ApiInvoicesSourceIdShareLinkRoute: ApiInvoicesSourceIdShareLinkRoute,
   ApiPaymentsSourceIdRefundRoute: ApiPaymentsSourceIdRefundRoute,
+  ApiPaymentsSourceIdThankYouRoute: ApiPaymentsSourceIdThankYouRoute,
   ApiProjectsSourceIdCommentsRoute: ApiProjectsSourceIdCommentsRoute,
   ApiProjectsSourceIdFilesRoute: ApiProjectsSourceIdFilesRouteWithChildren,
   ApiProjectsSourceIdTeamRatesRoute: ApiProjectsSourceIdTeamRatesRoute,

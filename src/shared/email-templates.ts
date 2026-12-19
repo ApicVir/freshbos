@@ -25,6 +25,7 @@ export const EMAIL_TEMPLATE_IDS = [
   "statement",
   "reminder",
   "payment_receipt",
+  "payment_thank_you",
   "payment_failed",
   "credit_issued",
   "refund",
@@ -109,6 +110,21 @@ export const EMAIL_TEMPLATE_TYPES: EmailTemplateType[] = [
     label: "Payment receipt",
     description:
       "Sent to the client when they pay online, when their saved card is charged, and when you record a payment and tick “Send client a payment notification email”.",
+    fields: [
+      ...CLIENT_FIELDS,
+      { name: "invoice_number", description: "The invoice number" },
+      { name: "amount_paid", description: "The amount paid" },
+      { name: "payment_date", description: "The payment date" },
+      { name: "amount_outstanding", description: "What's still owed on the invoice" },
+      { name: "link", description: "The link to view the invoice online" },
+      SIGNATURE_FIELD,
+    ],
+  },
+  {
+    id: "payment_thank_you",
+    label: "Payment thank you",
+    description:
+      "Sent with “Send a thank you” on a payment notification: thanks the client for the payment, with a link to the invoice (no PDF).",
     fields: [
       ...CLIENT_FIELDS,
       { name: "invoice_number", description: "The invoice number" },
