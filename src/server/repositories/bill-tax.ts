@@ -134,6 +134,8 @@ export function billAuditLines(rawJson: unknown): JsonRecord[] {
     const category = billLineCategory(l);
     return {
       category: category.name ?? category.sourceId,
+      // The ledger resolves the ID first. A name can stay the same when the ID changes.
+      categorySourceId: category.sourceId,
       description: text(l.description),
       quantity: text(l.quantity ?? l.qty),
       unitCostAmount: money(l.unit_cost ?? l.unitCost),

@@ -4,12 +4,13 @@
  */
 import { localDateTimeISO } from "../../shared/business";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { appEvents } from "../../db/schema";
+import { appEvents, billLines, bills } from "../../db/schema";
 import { NO_TRACKED_CHANGES, readAudit } from "../../shared/audit-changes";
 import type { RecordAudit } from "../../shared/audit-changes";
 import { runReport } from "../repositories/reports";
 import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_OWNER } from "../test-utils";
+import { auditSnapshot, diffSnapshots } from "./record-changes";
 
 let app: ReturnType<typeof createTestApp>;
 
@@ -217,6 +218,46 @@ describe("other financial records", () => {
       ]),
     );
     expect(history[1]!.summary).toContain("Line 1 · Amount: 100.00 → 200.00");
+  });
+
+  it("keeps an imported bill line's category ID even when the name stays the same", () => {
+    const sourceId = "imported";
+    const snapshot = (categoryid?: number) => {
+      const rawJson = { lines: [{ category: { category: "Parts", categoryid } }] };
+      app.db
+        .insert(bills)
+        .values({ sourceId, rawJson })
+        .onConflictDoUpdate({ target: bills.sourceId, set: { rawJson } })
+        .run();
+      return auditSnapshot(app.db, "bills", sourceId)!;
+    };
+    const initial = snapshot(7);
+    const moved = snapshot(8);
+    const field = "lines.1.categorySourceId";
+    expect(initial["lines.1.category"]).toBe("Parts");
+    expect(diffSnapshots(initial, moved)).toEqual([{ field, from: "7", to: "8" }]);
+    expect(diffSnapshots(moved, snapshot(8))).toEqual([]);
+    expect(diffSnapshots(moved, snapshot())).toEqual([{ field, from: "8", to: null }]);
+  });
+
+  it("retains separate bill rows when the stored bill has no embedded lines", () => {
+    app.db
+      .insert(bills)
+      .values({ sourceId: "old", rawJson: { lines: [] } })
+      .run();
+    app.db
+      .insert(billLines)
+      .values({
+        billSourceId: "old",
+        description: "Service",
+        amount: "20.00",
+        rawJson: {},
+      })
+      .run();
+    expect(auditSnapshot(app.db, "bills", "old")).toMatchObject({
+      "lines.1.description": "Service",
+      "lines.1.amount": "20.00",
+    });
   });
 
   it("a payment, bill and bill payment record their amounts and dates", async () => {
