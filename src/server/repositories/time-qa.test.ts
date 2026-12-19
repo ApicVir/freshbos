@@ -331,6 +331,7 @@ describe("project billed amount and flat-rate projects", () => {
       date: "2024-04-02",
       vendor: "Example Supplies",
       projectSourceId: p.sourceId,
+      billable: true,
     });
     const res = await action(db, "projects", p.sourceId, "generate_invoice", {
       extraLines: [
@@ -352,6 +353,7 @@ describe("project billed amount and flat-rate projects", () => {
       date: "2024-04-02",
       vendor: "Example Supplies",
       projectSourceId: p.sourceId,
+      billable: true,
     });
     const only = await action(db, "projects", p.sourceId, "generate_invoice", {
       extraLines: [{ name: "X", qty: 1, unitCost: 10, expenseSourceId: exp2.sourceId }],

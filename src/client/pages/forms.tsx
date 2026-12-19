@@ -2952,7 +2952,10 @@ function expenseProblem(v: ExpenseValues): string | null {
  * The API body for an expense form. `initialReceipt` is the receipt the expense already had: the
  * receipt is only sent when it changed (a file ID attaches it, null detaches it).
  */
-function expenseValuesToPayload(v: ExpenseValues, initialReceipt = ""): Record<string, unknown> {
+export function expenseValuesToPayload(
+  v: ExpenseValues,
+  initialReceipt = "",
+): Record<string, unknown> {
   const entered = typedAmount(v.amount) ?? 0;
   const taxes = v.taxes
     .slice(0, 2)
@@ -2976,8 +2979,10 @@ function expenseValuesToPayload(v: ExpenseValues, initialReceipt = ""): Record<s
     taxPercent2: taxes[1]?.percent || null,
     taxAmount2: taxes[1]?.amount ?? null,
     billable: v.billable,
-    clientSourceId: v.billable ? v.clientSourceId || null : null,
-    projectSourceId: v.billable ? v.projectSourceId || null : null,
+    // Client and project are kept whether or not it's billable (#276): a recurring template
+    // with a client but billable off must not lose them on save.
+    clientSourceId: v.clientSourceId || null,
+    projectSourceId: v.projectSourceId || null,
     markupPercent: v.billable ? Number(v.markupPercent || 0) : 0,
   };
   if (v.receiptFileSourceId !== initialReceipt)
