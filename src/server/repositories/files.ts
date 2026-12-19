@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
   bills,
@@ -118,11 +118,20 @@ export function linkFileToEntity(
       })
       .run();
     db.update(expenses)
-      .set({ hasReceipt: true, updatedAt: new Date().toISOString() })
+      .set(receiptFlag(true))
       .where(eq(expenses.sourceId, input.entitySourceId))
       .run();
   }
   return { created: true };
+}
+
+/** The expense's receipt flag, in its column and in its FreshBooks-shaped raw JSON (has_receipt). */
+function receiptFlag(value: boolean) {
+  return {
+    hasReceipt: value,
+    updatedAt: new Date().toISOString(),
+    rawJson: sql`json_set(COALESCE(${expenses.rawJson}, '{}'), '$.has_receipt', json(${value ? "true" : "false"}))`,
+  };
 }
 
 /**
@@ -136,10 +145,7 @@ export function detachExpenseReceipts(db: DatabaseClient, expenseSourceId: strin
   db.delete(fileLinks)
     .where(and(eq(fileLinks.entityType, "expense"), eq(fileLinks.entitySourceId, expenseSourceId)))
     .run();
-  db.update(expenses)
-    .set({ hasReceipt: false, updatedAt: new Date().toISOString() })
-    .where(eq(expenses.sourceId, expenseSourceId))
-    .run();
+  db.update(expenses).set(receiptFlag(false)).where(eq(expenses.sourceId, expenseSourceId)).run();
 }
 
 /**
@@ -205,7 +211,7 @@ export function deleteFileRecord(
       .get();
     if (!left) {
       db.update(expenses)
-        .set({ hasReceipt: false, updatedAt: new Date().toISOString() })
+        .set(receiptFlag(false))
         .where(eq(expenses.sourceId, expenseSourceId))
         .run();
     }

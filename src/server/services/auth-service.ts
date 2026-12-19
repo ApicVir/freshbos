@@ -14,6 +14,7 @@ import {
   restrictsClients,
 } from "../../shared/client-access";
 import { readSettings } from "../settings-store";
+import { normalizeHourlyRate } from "../../shared/money";
 import type { ClientAccess } from "../../shared/client-access";
 
 export type AppDatabase = ReturnType<typeof createDatabase>["db"];
@@ -470,7 +471,7 @@ export function createTeamMemberRecord(
     options.ceiling,
   );
   const resolved = resolveMemberPermissions(role, customPermissions);
-  const billableRate = Number(body.billableRate ?? body.rate ?? 0) || 0;
+  const billableRate = normalizeHourlyRate(body.billableRate ?? body.rate ?? 0);
   const jobTitle = cleanString(body.jobTitle ?? body.job_title, 120) || resolved.roleLabel;
   const status = options.status ?? "Invited";
   const assignedProjectIds = Array.isArray(body.assignedProjectIds)
@@ -689,7 +690,7 @@ export function updateTeamMemberRecord(
       : member.jobTitle;
   const billableRate =
     body.billableRate !== undefined || body.rate !== undefined
-      ? Number(body.billableRate ?? body.rate ?? 0) || 0
+      ? normalizeHourlyRate(body.billableRate ?? body.rate ?? 0)
       : member.billableRate;
   const phone = body.phone !== undefined ? cleanString(body.phone, 40) : member.phone;
 

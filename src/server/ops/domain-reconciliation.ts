@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
   completeReconciliation,
   createExpenseForTransaction,
+  createIncomeForTransaction,
   deleteReconciliation,
   findMatchCandidates,
   getReconciliation,
@@ -150,6 +151,21 @@ export const unmatch = defineOp({
   run: async (ctx, { transactionId }) => {
     const result = await asClientError(() => unmatchBankTransaction(ctx.db, transactionId));
     ctx.services.recordEvent("banking.transaction.unmatch", "reconciliation", { transactionId });
+    return result;
+  },
+});
+
+/** Records unmatched money in as new other income and matches the two. */
+export const createIncome = defineOp({
+  access: "session",
+  input: TransactionIdInput,
+  run: async (ctx, { transactionId }) => {
+    const result = await asClientError(() => createIncomeForTransaction(ctx.db, transactionId));
+    ctx.services.recordEvent("banking.transaction.create_income", "reconciliation", {
+      transactionId,
+      incomeSourceId: result.incomeSourceId,
+    });
+    ctx.setStatus(201);
     return result;
   },
 });

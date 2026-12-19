@@ -41,6 +41,7 @@ import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates
 import { defaultCurrency, defaultLocale, money } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
 import { formatUnitCost } from "../../shared/money";
+import { expenseBilledAmount } from "../../shared/project-expenses";
 import { compoundTaxLookup } from "../../shared/document-math";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { currencyOptions, languageOptions } from "./documents/locale";
@@ -2055,7 +2056,8 @@ function ExpenseForm({
   const totalTax = Number(totals.tax);
   const grandTotal = Number(totals.total);
   const markupPct = Number(f.markupPercent || 0);
-  const billableTotal = grandTotal * (1 + markupPct / 100);
+  // The same rule the invoice line uses (half-up in cents): 108.50 + 15% bills 124.78.
+  const billableTotal = expenseBilledAmount({ amount: totals.total, markup_percent: markupPct });
 
   return (
     <FormShell

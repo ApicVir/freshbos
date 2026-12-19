@@ -131,6 +131,14 @@ export function percentOfMinor(amountMinor: number, ratePercent: MoneyInput): nu
 }
 
 /**
+ * `amountMinor` plus `percent` of it (a markup), in minor units, rounded half away from zero once:
+ * 108.50 + 15% is exactly 124.775, so 12478 cents (never the float 124.77499…).
+ */
+export function withMarkupMinor(amountMinor: number, percent: MoneyInput): number {
+  return Math.round(amountMinor) + percentOfMinor(amountMinor, percent);
+}
+
+/**
  * Tax portion already included in a tax-inclusive `grossMinor` at `ratePercent`:
  * gross − gross / (1 + rate/100), rounded half away from zero.
  */
@@ -162,6 +170,29 @@ export function lineTaxesMinor(
 export const UNIT_COST_DECIMALS = 4;
 /** Precision used for quantities when computing a line amount. */
 const QTY_DECIMALS = 6;
+
+/**
+ * Hourly billable rates (team members, projects, services and the Generate Invoice override) are
+ * whole cents, as in FreshBooks, so "1.5 h × $75.56" always multiplies out to the line amount.
+ * Invoice and bill line unit prices are separate and keep up to UNIT_COST_DECIMALS.
+ */
+export const HOURLY_RATE_DECIMALS = 2;
+
+/** Why a typed hourly rate can't be used, or null when it can (blank is fine: no rate). */
+export function hourlyRateProblem(value: MoneyInput, label = "the rate"): string | null {
+  const text = typeof value === "number" ? String(value) : String(value ?? "").trim();
+  if (!text) return null;
+  if (!/^\d*(\.\d*)?$/.test(text) || !/\d/.test(text)) return `Enter ${label} as a number.`;
+  if ((text.split(".")[1]?.length ?? 0) > HOURLY_RATE_DECIMALS)
+    return `Use at most ${HOURLY_RATE_DECIMALS} decimals for ${label}.`;
+  return null;
+}
+
+/** An hourly rate as stored: rounded half-up to whole cents, never negative (bad input → 0). */
+export function normalizeHourlyRate(value: MoneyInput): number {
+  const minor = parseMinor(value, HOURLY_RATE_DECIMALS);
+  return minor > 0 ? minor / 10 ** HOURLY_RATE_DECIMALS : 0;
+}
 
 /** A unit cost rounded to UNIT_COST_DECIMALS, as a number (0.33333 → 0.3333). */
 export function normalizeUnitCost(value: MoneyInput): number {

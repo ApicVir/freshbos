@@ -322,3 +322,30 @@ it("the categorizer leaves expenses in the locked period alone", async () => {
   const after = app.db.select().from(expenses).where(eq(expenses.sourceId, exp.sourceId)).get();
   expect(after?.categorySourceId).toBe(categoryBefore);
 });
+
+it("deleting a bank-created expense unmatches its transaction; a re-sync doesn't book it again; restoring matches it back", async () => {
+  const r = await app.request("POST", "/api/banking/import-statement", {
+    filename: "one.csv",
+    institutionName: "Example Bank",
+    autoConvertExpenses: true,
+    content: "Date,Description,Amount\n" + dec + ",Example Toner,-12.00\n",
+  });
+  expect(r.status).toBe(200);
+  const [tx] = bankRows();
+  const expenseId = String(tx.matchedExpenseSourceId);
+  expect(tx.status).toBe("imported");
+
+  const del = await app.request("DELETE", "/api/resources/expenses/" + expenseId);
+  expect(del.status).toBe(200);
+  const [after] = bankRows();
+  expect([after.status, after.matchedExpenseSourceId]).toEqual(["unmatched", null]);
+
+  // A statement re-sync leaves it for the user ("Create expense") instead of re-creating it.
+  await api("POST", `banking/connections/${after.bankConnectionSourceId}/sync`);
+  expect(bankRows()[0].matchedExpenseSourceId).toBeNull();
+  expect(liveExpenses()).toHaveLength(0);
+
+  await api("POST", `resources/expenses/${expenseId}/actions/restore`);
+  const [restored] = bankRows();
+  expect([restored.status, restored.matchedExpenseSourceId]).toEqual(["imported", expenseId]);
+});

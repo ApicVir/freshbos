@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableName, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableName, isNull, sql } from "drizzle-orm";
 import { assertRecordDeletable, assertRecordUpdatable } from "./reconciliation-lock";
 import {
   baselineItemInventory,
@@ -12,6 +12,7 @@ import type { DatabaseClient } from "../../db/client";
 import {
   accounts,
   bankConnections,
+  bankTransactionMatches,
   bankTransactions,
   billLines,
   billPayments,
@@ -74,6 +75,7 @@ import {
   MAX_MONEY_MINOR,
   MAX_MONEY_TEXT,
   moneyAmountProblem,
+  normalizeHourlyRate,
   normalizeUnitCost,
   parseMinor,
   percentOfMinor,
@@ -3892,7 +3894,9 @@ function billMoneyFromBody(
         const q = present(qtyIn) ? Number(qtyIn) : 1;
         if (!Number.isFinite(q) || q < 0)
           throw httpError(400, `${label} quantity must be a number`);
-        const r = present(rateIn) ? checkedAmount(rateIn, `${label} rate`, { allowZero: true }) : 0;
+        // The rate keeps up to UNIT_COST_DECIMALS (12.345 stays 12.345), the same rule the form and
+        // invoice lines use; only the line amount is rounded to the cent.
+        const r = present(rateIn) ? checkedRate(rateIn, `${label} rate`) : 0;
         quantity = String(q);
         unitCost = formatUnitCost(normalizeUnitCost(r));
         amountMinor = lineAmountMinor(quantity, unitCost);
@@ -4153,6 +4157,14 @@ function assertOnlinePaymentEdit(
 const MAX_RECORD_AMOUNT = 1_000_000_000;
 
 /** A money amount from a request, refused when negative, too large (or zero, unless allowed). */
+/** A unit rate (zero allowed), kept to UNIT_COST_DECIMALS rather than rounded to the cent. */
+function checkedRate(value: unknown, label: string): number {
+  const n = normalizeUnitCost(num(value));
+  if (!Number.isFinite(n) || n < 0) throw httpError(400, `${label} can't be negative`);
+  if (n >= MAX_RECORD_AMOUNT) throw httpError(400, `${label} is too large`);
+  return n;
+}
+
 function checkedAmount(value: unknown, label: string, opts: { allowZero?: boolean } = {}): number {
   const n = round2(num(value));
   if (n < 0) throw httpError(400, `${label} can't be negative`);
@@ -8862,6 +8874,59 @@ function updateTypedResourceImpl(
   }
 }
 
+/**
+ * A deleted expense no longer accounts for its bank transaction: the transaction goes back to
+ * unmatched, so Banking offers "Create expense" again and Reconcile asks for a match. The deleted
+ * expense's id is kept on the transaction so a statement re-sync doesn't book it again on its own,
+ * and so restoring the expense matches it back.
+ */
+function unmatchDeletedExpense(db: DatabaseClient, expenseSourceId: string) {
+  const txs = db
+    .select()
+    .from(bankTransactions)
+    .where(eq(bankTransactions.matchedExpenseSourceId, expenseSourceId))
+    .all();
+  for (const tx of txs) {
+    const raw = isRecord(tx.rawJson) ? tx.rawJson : {};
+    db.update(bankTransactions)
+      .set({
+        matchedExpenseSourceId: null,
+        status: "unmatched",
+        rawJson: { ...raw, deletedExpenseSourceId: expenseSourceId },
+      })
+      .where(eq(bankTransactions.sourceId, tx.sourceId))
+      .run();
+  }
+}
+
+/** Restoring a deleted expense matches it back to the bank transaction it came from, if still free. */
+function rematchRestoredExpense(db: DatabaseClient, expenseSourceId: string) {
+  const txs = db
+    .select()
+    .from(bankTransactions)
+    .where(
+      and(
+        isNull(bankTransactions.matchedExpenseSourceId),
+        sql`json_extract(${bankTransactions.rawJson}, '$.deletedExpenseSourceId') = ${expenseSourceId}`,
+      ),
+    )
+    .all();
+  for (const tx of txs) {
+    const other = db
+      .select({ id: bankTransactionMatches.bankTransactionSourceId })
+      .from(bankTransactionMatches)
+      .where(eq(bankTransactionMatches.bankTransactionSourceId, tx.sourceId))
+      .get();
+    if (other) continue;
+    const raw = isRecord(tx.rawJson) ? { ...tx.rawJson } : {};
+    delete raw.deletedExpenseSourceId;
+    db.update(bankTransactions)
+      .set({ matchedExpenseSourceId: expenseSourceId, status: "imported", rawJson: raw })
+      .where(eq(bankTransactions.sourceId, tx.sourceId))
+      .run();
+  }
+}
+
 /** Transactional entry point: every statement of the write commits or rolls back together. */
 export function deleteTypedResource(db: DatabaseClient, resource: ResourceName, sourceId: string) {
   return inTransaction(db, () => {
@@ -8940,12 +9005,15 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         recomputeClientBalances(db, String(existing.clientSourceId));
       return res;
     }
-    case "expenses":
-      return db
+    case "expenses": {
+      const res = db
         .update(expenses)
         .set({ visibilityState: 1, updatedAt: nowFb })
         .where(eq(expenses.sourceId, sourceId))
         .run();
+      unmatchDeletedExpense(db, sourceId);
+      return res;
+    }
     case "expenseCategories": {
       // A category still used by expenses can't be deleted (their reports would lose it): hide it
       // or move the expenses to another category first.
@@ -9294,7 +9362,8 @@ function generateInvoiceFromTime(
   }
   const clientSourceId = Array.from(clientIds)[0] ?? null;
 
-  const explicitRate = num(body.rate) > 0 ? num(body.rate) : null;
+  // An override rate is an hourly rate: whole cents, like every hourly rate (HOURLY_RATE_DECIMALS).
+  const explicitRate = normalizeHourlyRate(num(body.rate)) || null;
   const hourlyAll = selected.filter(
     (te) => !(te.projectSourceId && flatIds.has(te.projectSourceId)),
   );
@@ -9456,9 +9525,31 @@ function generateInvoiceFromTime(
   if (genLines.length === 0 && extraLines.length === 0)
     return { ok: false, error: "No unbilled time entries selected to generate invoice" };
 
+  // The invoice belongs to the project when everything on it is one project's (Generate Invoice from
+  // a project page, or one project picked), and is described by the projects it bills rather than
+  // by its first line.
+  const lineProjects = new Set(genLines.map((l) => l.projectSourceId ?? ""));
+  const candidateProject =
+    projectFilter ??
+    (lineProjects.size === 1 && !lineProjects.has("") && projectSet?.size === 1
+      ? [...lineProjects][0]
+      : null);
+  const projectClient = candidateProject ? rates.project(candidateProject)?.clientSourceId : null;
+  const onlyProject =
+    candidateProject && (!projectClient || projectClient === clientSourceId)
+      ? candidateProject
+      : null;
+  const projectTitles = [...lineProjects]
+    .filter(Boolean)
+    .map((pid) => rates.project(pid)?.title ?? "")
+    .filter(Boolean);
   const newInvoice = createTypedResource(db, "invoices", {
     clientSourceId,
     currencyCode,
+    ...(onlyProject ? { projectSourceId: onlyProject } : {}),
+    description:
+      str(body.description) ??
+      (projectTitles.length ? projectTitles.join(", ") : "Billable time and expenses"),
     createDate: today,
     // The same default terms as "New invoice" (net 30), unless the request sets a due date.
     dueDate: str(body.dueDate ?? body.due_date) ?? defaultInvoiceDueDate(today),
@@ -10261,6 +10352,12 @@ function executeSyncResourceAction(
             .run();
         } else {
           updateTypedResource(db, resource, sourceId, { visibilityState: targetVis });
+          if (
+            resource === "expenses" &&
+            targetVis === 0 &&
+            Number(existing.visibilityState ?? 0) === 1
+          )
+            rematchRestoredExpense(db, sourceId);
         }
       }
 

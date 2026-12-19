@@ -1593,10 +1593,16 @@ async function readBankCredentials(
   }
 }
 
-/** True when another live connection still holds credentials for the same Plaid login (item). */
-function plaidItemStillUsed(db: DatabaseClient, conn: typeof bankConnections.$inferSelect) {
+/**
+ * How many other accounts still hold credentials for the same Plaid login (item), i.e. keep syncing
+ * on it. While any do, disconnecting or removing this account doesn't revoke the login at Plaid.
+ */
+export function plaidLoginSiblingCount(
+  db: DatabaseClient,
+  conn: Pick<typeof bankConnections.$inferSelect, "sourceId" | "rawJson">,
+): number {
   const raw = isRecord(conn.rawJson) ? conn.rawJson : {};
-  if (!raw.itemId) return false;
+  if (raw.provider !== "plaid" || !raw.itemId) return 0;
   const withCredentials = new Set(
     db
       .select({ id: bankConnectionCredentials.connectionSourceId })
@@ -1608,11 +1614,76 @@ function plaidItemStillUsed(db: DatabaseClient, conn: typeof bankConnections.$in
     .select()
     .from(bankConnections)
     .all()
-    .some((other) => {
+    .filter((other) => {
       if (other.sourceId === conn.sourceId || !withCredentials.has(other.sourceId)) return false;
       const o = isRecord(other.rawJson) ? other.rawJson : {};
       return o.provider === "plaid" && o.itemId === raw.itemId;
-    });
+    }).length;
+}
+
+/** True when another live connection still holds credentials for the same Plaid login (item). */
+function plaidItemStillUsed(db: DatabaseClient, conn: typeof bankConnections.$inferSelect) {
+  return plaidLoginSiblingCount(db, conn) > 0;
+}
+
+/**
+ * The Plaid login (item) this account belongs to that still has an access token: its own, or a
+ * sibling account's on the same login (Disconnect deletes only this account's copy while the
+ * other accounts on the login keep syncing). Null when the login was revoked at Plaid.
+ */
+async function plaidItemCredentials(
+  db: DatabaseClient,
+  conn: typeof bankConnections.$inferSelect,
+): Promise<{ fromSourceId: string; accessToken: string } | null> {
+  const own = await readBankCredentials(db, conn.sourceId).catch(() => null);
+  if (own?.accessToken) return { fromSourceId: conn.sourceId, accessToken: own.accessToken };
+  const raw = isRecord(conn.rawJson) ? conn.rawJson : {};
+  if (!raw.itemId) return null;
+  const withCredentials = db
+    .select({ id: bankConnectionCredentials.connectionSourceId })
+    .from(bankConnectionCredentials)
+    .where(eq(bankConnectionCredentials.provider, "plaid"))
+    .all()
+    .map((r) => r.id);
+  for (const id of withCredentials) {
+    if (id === conn.sourceId) continue;
+    const other = db.select().from(bankConnections).where(eq(bankConnections.sourceId, id)).get();
+    const o = isRecord(other?.rawJson) ? other.rawJson : {};
+    if (o.provider !== "plaid" || o.itemId !== raw.itemId) continue;
+    const secret = await readBankCredentials(db, id).catch(() => null);
+    if (secret?.accessToken) return { fromSourceId: id, accessToken: secret.accessToken };
+  }
+  return null;
+}
+
+/**
+ * After Plaid Link update mode succeeds for a Disconnected (or sign-in-needed) account, it syncs again
+ * on the same login: it gets the login's access token back (from a sibling account when Disconnect
+ * deleted its own copy) and is marked connected. Nothing changes when the login is gone at Plaid;
+ * that account reconnects through a new Link instead (see createPlaidLinkToken).
+ */
+export async function relinkPlaidConnection(db: DatabaseClient, connectionSourceId: string) {
+  const conn = db
+    .select()
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, connectionSourceId))
+    .get();
+  const raw = isRecord(conn?.rawJson) ? conn.rawJson : {};
+  if (!conn || raw.provider !== "plaid") return false;
+  const creds = await plaidItemCredentials(db, conn);
+  if (!creds) return false;
+  if (creds.fromSourceId !== conn.sourceId)
+    await storeBankCredentials(db, conn.sourceId, "plaid", { accessToken: creds.accessToken });
+  if (conn.status === UNLINKED_STATUS) {
+    const next = { ...raw };
+    delete next.disconnected_at;
+    delete next.connection_error;
+    db.update(bankConnections)
+      .set({ status: "connected", rawJson: next })
+      .where(eq(bankConnections.sourceId, conn.sourceId))
+      .run();
+  }
+  return true;
 }
 
 /** A live feed the user disconnected: it keeps its history but no longer syncs. */
@@ -1734,7 +1805,14 @@ export async function syncBankConnection(db: DatabaseClient, connectionSourceId:
       matchedExpenses++;
       continue;
     }
-    if (Number(tx.amount) > 0 && !reviewReasonOf(tx.rawJson) && canAutoCreateExpense(db, tx.date)) {
+    // An expense the user deleted isn't booked again behind their back: "Create expense" still can.
+    const expenseWasDeleted = isRecord(tx.rawJson) && Boolean(tx.rawJson.deletedExpenseSourceId);
+    if (
+      Number(tx.amount) > 0 &&
+      !expenseWasDeleted &&
+      !reviewReasonOf(tx.rawJson) &&
+      canAutoCreateExpense(db, tx.date)
+    ) {
       const cat = categorizeTransaction(db, {
         merchant: tx.merchant,
         description: tx.description,
@@ -1958,6 +2036,8 @@ async function fetchAndImportSimpleFinAccounts(
     const balance = normalizeMoney(acct.balance ?? 0);
     // SimpleFIN doesn't give the account's last digits (its id is not an account number).
     const mask = null;
+    // Nor its type: a savings account says so in its name; anything else is treated as checking.
+    const accountType = /\bsavings?\b/i.test(acctName) ? "savings" : "checking";
 
     // No credentials in raw_json: it is returned by the API.
     const connRaw = {
@@ -1977,7 +2057,7 @@ async function fetchAndImportSimpleFinAccounts(
         institutionName: instName,
         accountName: acctName,
         accountMask: mask,
-        accountType: "checking",
+        accountType,
         currencyCode: currency,
         balance,
         status: "connected",
@@ -1990,6 +2070,7 @@ async function fetchAndImportSimpleFinAccounts(
           institutionName: instName,
           accountName: acctName,
           accountMask: mask,
+          accountType,
           balance,
           currencyCode: currency,
           status: "connected",
@@ -2017,8 +2098,10 @@ async function fetchAndImportSimpleFinAccounts(
       // SimpleFIN amounts are negative for money leaving the account.
       const isCharge = rawAmt < 0;
       const chargeAmt = Math.abs(rawAmt);
+      // The payee is the merchant (shown on its own line); the description is the bank's text, so the
+      // payee isn't repeated in front of it.
       const description =
-        joinDistinct([tx.payee, tx.description, tx.memo]) || "SimpleFIN transaction";
+        joinDistinct([tx.description, tx.memo]) || tx.payee || "SimpleFIN transaction";
       const merchant = cleanMerchantDisplayName(tx.payee || tx.description || description);
 
       const cat = categorizeTransaction(db, {
@@ -2208,8 +2291,9 @@ async function plaidPost<T extends Record<string, unknown>>(
 }
 
 /**
- * A Plaid Link token. With `connectionSourceId` of an account whose login still has its access token,
- * Link opens in update mode: the user signs in again (after ITEM_LOGIN_REQUIRED and the like) and the
+ * A Plaid Link token. With `connectionSourceId` of an account whose login still has its access token
+ * (its own or another account's on the same login), Link opens in update mode, created with that
+ * access token and no products (https://plaid.com/docs/link/update-mode/): the user signs in again (after ITEM_LOGIN_REQUIRED and the like) and the
  * same login, accounts and history carry on, with nothing to exchange. Otherwise Link connects a new
  * login; exchangePlaidPublicToken then reuses accounts that are already in the books.
  */
@@ -2229,7 +2313,9 @@ export async function createPlaidLinkToken(
     const raw = isRecord(conn?.rawJson) ? conn.rawJson : {};
     if (!conn || raw.provider !== "plaid")
       throw new Error("That account isn't a Plaid connection.");
-    accessToken = (await readBankCredentials(db, conn.sourceId).catch(() => null))?.accessToken;
+    // Update mode needs the login's access token: this account's, or a sibling's on the same login.
+    // Once the login was revoked (the last account on it disconnected), Link connects it anew.
+    accessToken = (await plaidItemCredentials(db, conn))?.accessToken;
   }
   const data = await plaidPost(baseUrl, "/link/token/create", {
     client_id: clientId,

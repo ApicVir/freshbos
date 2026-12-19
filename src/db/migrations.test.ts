@@ -212,4 +212,37 @@ describe("migrateDatabase", () => {
       { userSourceId: "u1" },
     ]);
   });
+  it("links recurring expenses back to the template that created them (migration 34)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    sqlite.exec(`
+      DELETE FROM schema_migrations WHERE id = 34;
+      INSERT INTO recurring_expenses (source_id, frequency, vendor, currency_code, category_source_id, template_json, created_at, updated_at)
+        VALUES ('rexp-1', 'm', 'Example Hosting', 'USD', 'c1', '{}', '2026-11-01', '2026-11-01');
+      INSERT INTO recurring_expense_runs (profile_source_id, issue_date, expense_source_id, created_at)
+        VALUES ('rexp-1', '2026-11-01', '60', '2026-11-01'), ('rexp-1', '2026-12-01', NULL, '2026-12-01');
+      INSERT INTO expenses (source_id, vendor, currency_code, category_source_id, date, raw_json) VALUES
+        ('60', 'Example Hosting', 'USD', 'c1', '2026-11-01', '{}'),
+        ('61', 'Example Hosting', 'USD', 'c1', '2026-12-01', '{}'),
+        ('62', 'Example Hosting', 'USD', 'c1', '2026-12-02', '{}'),
+        ('63', 'Other Vendor', 'USD', 'c1', '2026-12-01', '{}');
+    `);
+    expect(migrateDatabase(sqlite)).toEqual(["34_backfill_recurring_expense_links"]);
+    const linked = sqlite
+      .prepare("SELECT source_id, profile_source_id FROM expenses ORDER BY source_id")
+      .all();
+    expect(linked).toEqual([
+      { source_id: "60", profile_source_id: "rexp-1" },
+      { source_id: "61", profile_source_id: "rexp-1" },
+      { source_id: "62", profile_source_id: null },
+      { source_id: "63", profile_source_id: null },
+    ]);
+    expect(
+      sqlite
+        .prepare(
+          "SELECT expense_source_id FROM recurring_expense_runs WHERE issue_date = '2026-12-01'",
+        )
+        .get(),
+    ).toEqual({ expense_source_id: "61" });
+  });
 });
