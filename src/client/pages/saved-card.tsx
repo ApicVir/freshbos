@@ -127,6 +127,16 @@ export function failureReason(message: string | null | undefined): string {
 }
 
 /**
+ * The banner for a declined AutoPay. A reason that already says to use the invoice's link (as older
+ * failures recorded) doesn't get it said twice.
+ */
+export function autoPayDeclinedText(message: string | null | undefined): string {
+  const reason = failureReason(message);
+  const tail = /invoice's link/i.test(reason) ? "" : "; the client can pay with the invoice's link";
+  return `AutoPay declined: ${reason}. It won't be retried automatically${tail}.`;
+}
+
+/**
  * An invoice's automatic payment, as FreshBooks shows it: charging (a bank debit takes days),
  * Retry (failed, tried again within 24 hours) or Declined, with Retry payment for owners and admins.
  * Hidden when the invoice was never auto-billed or is paid.
@@ -173,7 +183,7 @@ export function AutoPayBar({ invoiceSourceId }: { invoiceSourceId: string }) {
   } else if (state.status === "retrying") {
     text = `AutoPay failed: ${failureReason(state.message)}. ${what} will be tried again${when ? ` on ${when}` : " within 24 hours"}. The client was emailed.`;
   } else {
-    text = `AutoPay declined: ${failureReason(state.message)}. It won't be retried automatically; the client can pay with the invoice's link.`;
+    text = autoPayDeclinedText(state.message);
   }
   const retry = async () => {
     const charged =

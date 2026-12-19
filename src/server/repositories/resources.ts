@@ -74,6 +74,7 @@ import {
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import {
+  formatMinor,
   formatUnitCost,
   lineAmountMinor,
   MAX_MONEY_MINOR,
@@ -4326,6 +4327,73 @@ function checkedPaymentAmount(value: unknown): number {
   return fromMinor(minor);
 }
 
+/**
+ * The 999,999,999.99 cap holds for what a payment adds up to, not only for the payment itself: an
+ * invoice's paid total, and the client's credit balance an overpayment goes into. A payment that
+ * would take either past it is refused (a typing mistake, and totals this size lose cents).
+ * `excludePaymentSourceId` is the payment being edited, whose old amount no longer counts.
+ */
+function assertPaymentTotalsWithinCap(
+  db: DatabaseClient,
+  opts: {
+    invoiceSourceId: string | null;
+    clientSourceId: string | null;
+    currency: string;
+    amountMinor: number;
+    excludePaymentSourceId?: string;
+  },
+) {
+  const { invoiceSourceId, clientSourceId, currency, amountMinor } = opts;
+  if (!invoiceSourceId) return;
+  const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+  if (!inv) return;
+  const otherPaidMinor = db
+    .select({ sourceId: payments.sourceId, amount: payments.amount })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.invoiceSourceId, invoiceSourceId),
+        sql`coalesce(${payments.visibilityState}, 0) <> 1`,
+      ),
+    )
+    .all()
+    .filter((p) => p.sourceId !== opts.excludePaymentSourceId)
+    .reduce((sum, p) => sum + parseMinor(p.amount ?? 0), 0);
+  const paidMinor = otherPaidMinor + amountMinor;
+  const label = invoiceLabel(db, invoiceSourceId);
+  if (paidMinor > MAX_MONEY_MINOR)
+    throw httpError(
+      400,
+      `This payment would bring the amount paid on invoice ${label} to more than ${MAX_MONEY_TEXT}. Check the amount.`,
+    );
+  // What's paid over the invoice total becomes the client's credit (one overpayment credit per invoice).
+  const overpaidMinor = Math.max(0, paidMinor - parseMinor(inv.amount ?? 0));
+  const client = clientSourceId ?? inv.clientSourceId;
+  if (overpaidMinor === 0 || !client) return;
+  const linked = linkedOverpaymentCredit(db, invoiceSourceId);
+  const creditMinor = db
+    .select()
+    .from(creditNotes)
+    .where(
+      and(
+        eq(creditNotes.clientSourceId, client),
+        sql`coalesce(${creditNotes.visibilityState}, 0) = 0`,
+      ),
+    )
+    .all()
+    .filter(
+      (c) =>
+        c.sourceId !== linked?.sourceId &&
+        (c.currencyCode || currency).toUpperCase() === currency.toUpperCase(),
+    )
+    .reduce((sum, c) => sum + parseMinor(c.remainingAmount ?? c.amount ?? 0), 0);
+  if (creditMinor + overpaidMinor > MAX_MONEY_MINOR)
+    throw httpError(
+      400,
+      `This payment would bring the client's credit balance to more than ${MAX_MONEY_TEXT} ${currency.toUpperCase()}. Check the amount.`,
+    );
+}
+
 /** The gateway an online payment went through (Stripe, PayPal…), or null for one recorded by hand. */
 export function onlinePaymentGateway(p: {
   gateway?: unknown;
@@ -5633,6 +5701,13 @@ function createTypedResourceImpl(
           throw httpError(400, `The invoice only has ${fmt2(invOutstanding)} outstanding`);
         }
       }
+      if (!cn)
+        assertPaymentTotalsWithinCap(db, {
+          invoiceSourceId,
+          clientSourceId,
+          currency,
+          amountMinor: parseMinor(amountVal),
+        });
       // Overpayments of an invoice are recorded (a card may settle more than is due) but flagged.
       const overpaidBy =
         invOutstanding !== null && amountVal > invOutstanding
@@ -7653,6 +7728,14 @@ function updateTypedResourceImpl(
           }
         }
       }
+      if (!existing.creditNoteSourceId && (body.amount !== undefined || relinking))
+        assertPaymentTotalsWithinCap(db, {
+          invoiceSourceId,
+          clientSourceId,
+          currency,
+          amountMinor: parseMinor(amountVal),
+          excludePaymentSourceId: sourceId,
+        });
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
@@ -9290,7 +9373,7 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .run();
     case "invoices": {
       const paid = db
-        .select({ id: payments.id })
+        .select({ gateway: payments.gateway, fromCredit: payments.fromCredit })
         .from(payments)
         .where(
           and(
@@ -9298,8 +9381,13 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
             sql`coalesce(${payments.visibilityState}, 0) <> 1`,
           ),
         )
-        .get();
-      if (paid)
+        .all();
+      if (paid.some((p) => onlinePaymentGateway(p)))
+        throw httpError(
+          409,
+          "This invoice was paid online, and online payments can't be deleted. Archive the invoice instead, or refund the payment.",
+        );
+      if (paid.length > 0)
         throw httpError(
           409,
           "This invoice has payments recorded. Delete the payments first, or archive the invoice instead.",
@@ -9333,6 +9421,15 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .where(eq(estimates.sourceId, sourceId))
         .run();
     case "payments": {
+      // An online (Stripe or PayPal) payment is money the gateway took: deleting it would reopen the
+      // invoice for payment again while the money stays with the business. FreshBooks only lets
+      // online payments be refunded, never deleted.
+      const gateway = existing ? onlinePaymentGateway(existing) : null;
+      if (gateway)
+        throw httpError(
+          409,
+          `This payment was made online through ${gateway}, so it can't be deleted. To give money back, refund it.`,
+        );
       const res = db
         .update(payments)
         .set({ visibilityState: 1, updatedAt: nowFb })
@@ -10834,10 +10931,15 @@ function executeSyncResourceAction(
       // never use more than the credit has.
       const maxCreditMinor = Math.max(0, toMinor(num(cn.amount)) - creditUsage(db, cn).usedMinor);
       const maxInvoiceMinor = Math.max(0, toMinor(num(inv.outstanding)));
-      const requestedMinor =
-        body.amount !== undefined && body.amount !== null && body.amount !== ""
-          ? parseMinor(body.amount as string | number)
-          : Math.min(maxCreditMinor, maxInvoiceMinor);
+      const requested = body.amount !== undefined && body.amount !== null && body.amount !== "";
+      const requestedMinor = requested
+        ? parseMinor(body.amount as string | number)
+        : Math.min(maxCreditMinor, maxInvoiceMinor);
+      // An amount asked for is applied as asked or refused, never quietly cut down (as the form does).
+      if (requested && requestedMinor > maxCreditMinor && maxCreditMinor > 0)
+        throw httpError(400, `The credit only has ${formatMinor(maxCreditMinor)} remaining`);
+      if (requested && requestedMinor > maxInvoiceMinor && maxInvoiceMinor > 0)
+        throw httpError(400, `The invoice only has ${formatMinor(maxInvoiceMinor)} outstanding`);
       const applyAmount = fromMinor(Math.min(requestedMinor, maxCreditMinor, maxInvoiceMinor));
 
       if (applyAmount <= 0) {

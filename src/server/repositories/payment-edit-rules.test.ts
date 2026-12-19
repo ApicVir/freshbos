@@ -207,21 +207,39 @@ describe("applying a credit", () => {
     expect(any(getResource(db, "creditNotes", credit.sourceId)).remainingAmount).toBe("29.50");
   });
 
-  it("never applies more than the credit has left, whatever is asked", async () => {
+  it("never applies more than the credit has left: a bigger amount is refused, not cut down", async () => {
     const { db, credit, inv, newInvoice } = withCredit();
     await executeResourceAction(db, "invoices", inv.sourceId, "apply_credit", {
       creditNoteSourceId: credit.sourceId,
       amount: "45.00",
     });
     const other = newInvoice(60);
+    await expect(
+      executeResourceAction(db, "invoices", other.sourceId, "apply_credit", {
+        creditNoteSourceId: credit.sourceId,
+        amount: "45.00",
+      }),
+    ).rejects.toThrow(/The credit only has 5.00 remaining/);
+    expect(invoice(db, other.sourceId).paidAmount).toBe("0.00");
+    // Without an amount, what's left is applied.
     const res = any(
       await executeResourceAction(db, "invoices", other.sourceId, "apply_credit", {
         creditNoteSourceId: credit.sourceId,
-        amount: "45.00",
       }),
     );
     expect(res.payment.amount).toBe("5.00");
     expect(any(getResource(db, "creditNotes", credit.sourceId)).remainingAmount).toBe("0.00");
+  });
+
+  it("refuses more than the invoice has outstanding", async () => {
+    const { db, credit, newInvoice } = withCredit();
+    const small = newInvoice(10);
+    await expect(
+      executeResourceAction(db, "invoices", small.sourceId, "apply_credit", {
+        creditNoteSourceId: credit.sourceId,
+        amount: "20.00",
+      }),
+    ).rejects.toThrow(/The invoice only has 10.00 outstanding/);
   });
 
   it("refuses an amount with more than 2 decimals", async () => {

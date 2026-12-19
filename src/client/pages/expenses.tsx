@@ -53,6 +53,7 @@ import type { ListColumn } from "../components/kit";
 import { Dropdown, PageHeader, StatusBadge } from "../components/ui";
 import { CameraCaptureButton } from "../components/camera-capture";
 import { useToast } from "../components/toast";
+import { useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
 import { useToday } from "../lib/business";
@@ -3649,6 +3650,8 @@ export function BillsPage() {
   const billPaymentsQuery = useResourceList<GenericRow>("billPayments");
   const qc = useQueryClient();
   const deleteBill = useDeleteResource("bills");
+  // Roles without Delete Records (Manager, Accountant) get no Delete; the server refuses it too.
+  const canDeleteBills = useCanRequest()("DELETE", "/api/resources/bills/x");
   const createBillPayment = useCreateResource("billPayments");
   const vendorNameById = useMemo(
     () => new Map((vendorsQuery.data ?? []).map((v) => [v.sourceId, String(v.title ?? "")])),
@@ -3966,31 +3969,44 @@ export function BillsPage() {
           </div>
         }
         onEditRow={(b) => setEditingBill(b)}
-        onDeleteRow={async (b) => {
-          const label = String(parseRaw(b).bill_number ?? b.title ?? "this bill");
-          if (!window.confirm(`Delete ${label} and its recorded payments? This cannot be undone.`))
-            return;
-          try {
-            await deleteBill.mutateAsync(b.sourceId);
-            toast("Bill deleted", "success");
-          } catch (err) {
-            toast(`Could not delete bill: ${(err as Error).message}`, "error");
-          }
-        }}
-        onBulkDelete={async (rows) => {
-          if (
-            !window.confirm(
-              `Delete ${rows.length} bill(s) and their recorded payments? This cannot be undone.`,
-            )
-          )
-            return;
-          const results = await Promise.allSettled(
-            rows.map((b) => deleteBill.mutateAsync(b.sourceId)),
-          );
-          const failed = results.filter((r) => r.status === "rejected").length;
-          if (failed) toast(`Deleted ${rows.length - failed} bill(s); ${failed} failed`, "error");
-          else toast(`Deleted ${rows.length} bill(s)`, "success");
-        }}
+        onDeleteRow={
+          !canDeleteBills
+            ? undefined
+            : async (b) => {
+                const label = String(parseRaw(b).bill_number ?? b.title ?? "this bill");
+                if (
+                  !window.confirm(
+                    `Delete ${label} and its recorded payments? This cannot be undone.`,
+                  )
+                )
+                  return;
+                try {
+                  await deleteBill.mutateAsync(b.sourceId);
+                  toast("Bill deleted", "success");
+                } catch (err) {
+                  toast(`Could not delete bill: ${(err as Error).message}`, "error");
+                }
+              }
+        }
+        onBulkDelete={
+          !canDeleteBills
+            ? undefined
+            : async (rows) => {
+                if (
+                  !window.confirm(
+                    `Delete ${rows.length} bill(s) and their recorded payments? This cannot be undone.`,
+                  )
+                )
+                  return;
+                const results = await Promise.allSettled(
+                  rows.map((b) => deleteBill.mutateAsync(b.sourceId)),
+                );
+                const failed = results.filter((r) => r.status === "rejected").length;
+                if (failed)
+                  toast(`Deleted ${rows.length - failed} bill(s); ${failed} failed`, "error");
+                else toast(`Deleted ${rows.length} bill(s)`, "success");
+              }
+        }
         resourceLabel="Bills"
         showArchivedToggle
         emptyMessage="No bills found. Click '+ New Bill' to record a vendor bill."
@@ -4205,6 +4221,7 @@ export function VendorsPage() {
   const createVendor = useCreateResource("billVendors");
   const updateVendor = useUpdateResource("billVendors");
   const deleteVendor = useDeleteResource("billVendors");
+  const canDeleteVendors = useCanRequest()("DELETE", "/api/resources/billVendors/x");
   const today = useToday();
   const baseCurrency = useBaseCurrency();
 
@@ -4486,29 +4503,39 @@ export function VendorsPage() {
             .includes(q.toLowerCase());
         }}
         onEditRow={(v) => openEditVendor(v)}
-        onDeleteRow={async (v) => {
-          if (
-            !window.confirm(
-              `Delete vendor ${String(v.title ?? "")}? Existing bills keep their vendor name.`,
-            )
-          )
-            return;
-          try {
-            await deleteVendor.mutateAsync(v.sourceId);
-            toast("Vendor deleted", "success");
-          } catch (err) {
-            toast(`Could not delete vendor: ${(err as Error).message}`, "error");
-          }
-        }}
-        onBulkDelete={async (rows) => {
-          if (!window.confirm(`Delete ${rows.length} vendor(s)? This cannot be undone.`)) return;
-          const results = await Promise.allSettled(
-            rows.map((v) => deleteVendor.mutateAsync(v.sourceId)),
-          );
-          const failed = results.filter((r) => r.status === "rejected").length;
-          if (failed) toast(`Deleted ${rows.length - failed} vendor(s); ${failed} failed`, "error");
-          else toast(`Deleted ${rows.length} vendor(s)`, "success");
-        }}
+        onDeleteRow={
+          !canDeleteVendors
+            ? undefined
+            : async (v) => {
+                if (
+                  !window.confirm(
+                    `Delete vendor ${String(v.title ?? "")}? Existing bills keep their vendor name.`,
+                  )
+                )
+                  return;
+                try {
+                  await deleteVendor.mutateAsync(v.sourceId);
+                  toast("Vendor deleted", "success");
+                } catch (err) {
+                  toast(`Could not delete vendor: ${(err as Error).message}`, "error");
+                }
+              }
+        }
+        onBulkDelete={
+          !canDeleteVendors
+            ? undefined
+            : async (rows) => {
+                if (!window.confirm(`Delete ${rows.length} vendor(s)? This cannot be undone.`))
+                  return;
+                const results = await Promise.allSettled(
+                  rows.map((v) => deleteVendor.mutateAsync(v.sourceId)),
+                );
+                const failed = results.filter((r) => r.status === "rejected").length;
+                if (failed)
+                  toast(`Deleted ${rows.length - failed} vendor(s); ${failed} failed`, "error");
+                else toast(`Deleted ${rows.length} vendor(s)`, "success");
+              }
+        }
         resourceLabel="Vendors"
         showArchivedToggle
         emptyMessage="No vendors yet. Click '+ New Vendor' to add your first vendor."

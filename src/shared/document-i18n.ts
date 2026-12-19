@@ -398,7 +398,7 @@ const EN = {
   receiptAsCredit:
     "The invoice was withdrawn before your payment arrived, so the payment was added to your account as a credit of {amount}. It will be applied to your future invoices.",
   paymentFailedConfirmReason:
-    "Your bank needs you to confirm this payment, so it couldn't be charged automatically. Please pay the invoice online.",
+    "Your bank needs you to confirm this payment, so it couldn't be charged automatically.",
   creditSubject: "{business} has issued you a credit of {amount}",
   creditLine: "{business} has issued you a credit of {amount} on {date}.",
   creditNumberLine: "Credit number: {number}",
@@ -776,7 +776,7 @@ const FR: Dictionary = {
   receiptAsCredit:
     "La facture a été retirée avant l'arrivée de votre paiement : celui-ci a donc été ajouté à votre compte sous forme de crédit de {amount}. Il sera appliqué à vos prochaines factures.",
   paymentFailedConfirmReason:
-    "Votre banque doit confirmer ce paiement avec vous, il n'a donc pas pu être prélevé automatiquement. Veuillez payer la facture en ligne.",
+    "Votre banque doit confirmer ce paiement avec vous, il n'a donc pas pu être prélevé automatiquement.",
   creditSubject: "{business} vous a accordé un crédit de {amount}",
   creditLine: "{business} vous a accordé un crédit de {amount} le {date}.",
   creditNumberLine: "Numéro de crédit : {number}",
@@ -1148,7 +1148,7 @@ const ES: Dictionary = {
   receiptAsCredit:
     "La factura se retiró antes de que llegara su pago, así que el pago se añadió a su cuenta como un crédito de {amount}. Se aplicará a sus próximas facturas.",
   paymentFailedConfirmReason:
-    "Su banco necesita que confirme este pago, por lo que no se pudo cobrar automáticamente. Pague la factura en línea.",
+    "Su banco necesita que confirme este pago, por lo que no se pudo cobrar automáticamente.",
   creditSubject: "{business} le ha concedido un crédito de {amount}",
   creditLine: "{business} le ha concedido un crédito de {amount} el {date}.",
   creditNumberLine: "Número de crédito: {number}",
@@ -1533,7 +1533,7 @@ const DE: Dictionary = {
   receiptAsCredit:
     "Die Rechnung wurde zurückgezogen, bevor Ihre Zahlung einging. Die Zahlung wurde Ihrem Konto daher als Guthaben von {amount} gutgeschrieben und wird mit Ihren nächsten Rechnungen verrechnet.",
   paymentFailedConfirmReason:
-    "Ihre Bank möchte, dass Sie diese Zahlung bestätigen, daher konnte sie nicht automatisch abgebucht werden. Bitte bezahlen Sie die Rechnung online.",
+    "Ihre Bank möchte, dass Sie diese Zahlung bestätigen, daher konnte sie nicht automatisch abgebucht werden.",
   creditSubject: "{business} hat Ihnen eine Gutschrift über {amount} ausgestellt",
   creditLine: "{business} hat Ihnen am {date} eine Gutschrift über {amount} ausgestellt.",
   creditNumberLine: "Gutschriftsnummer: {number}",
@@ -1906,7 +1906,7 @@ const IT: Dictionary = {
   receiptAsCredit:
     "La fattura è stata ritirata prima dell'arrivo del suo pagamento, quindi il pagamento è stato aggiunto al suo conto come credito di {amount}. Verrà applicato alle sue prossime fatture.",
   paymentFailedConfirmReason:
-    "La sua banca chiede di confermare questo pagamento, quindi non è stato possibile addebitarlo automaticamente. Paghi la fattura online.",
+    "La sua banca chiede di confermare questo pagamento, quindi non è stato possibile addebitarlo automaticamente.",
   creditSubject: "{business} ti ha concesso un credito di {amount}",
   creditLine: "{business} ti ha concesso un credito di {amount} il {date}.",
   creditNumberLine: "Numero del credito: {number}",
@@ -2278,7 +2278,7 @@ const NL: Dictionary = {
   receiptAsCredit:
     "De factuur is ingetrokken voordat uw betaling binnenkwam. De betaling is daarom als tegoed van {amount} aan uw account toegevoegd en wordt verrekend met uw volgende facturen.",
   paymentFailedConfirmReason:
-    "Uw bank wil dat u deze betaling bevestigt, dus kon deze niet automatisch worden afgeschreven. Betaal de factuur online.",
+    "Uw bank wil dat u deze betaling bevestigt, dus kon deze niet automatisch worden afgeschreven.",
   creditSubject: "{business} heeft u een tegoed van {amount} gegeven",
   creditLine: "{business} heeft u op {date} een tegoed van {amount} gegeven.",
   creditNumberLine: "Tegoednummer: {number}",
@@ -2645,7 +2645,7 @@ const PT: Dictionary = {
   receiptAsCredit:
     "A fatura foi retirada antes de o seu pagamento chegar, por isso o pagamento foi adicionado à sua conta como um crédito de {amount}. Será aplicado às suas próximas faturas.",
   paymentFailedConfirmReason:
-    "O seu banco precisa que confirme este pagamento, por isso não foi possível cobrá-lo automaticamente. Pague a fatura online.",
+    "O seu banco precisa que confirme este pagamento, por isso não foi possível cobrá-lo automaticamente.",
   creditSubject: "{business} concedeu-lhe um crédito de {amount}",
   creditLine: "{business} concedeu-lhe um crédito de {amount} em {date}.",
   creditNumberLine: "Número do crédito: {number}",
@@ -3012,7 +3012,7 @@ const SV: Dictionary = {
   receiptAsCredit:
     "Fakturan drogs tillbaka innan din betalning kom in, så betalningen har lagts till på ditt konto som en kredit på {amount}. Den dras av från dina kommande fakturor.",
   paymentFailedConfirmReason:
-    "Din bank vill att du bekräftar den här betalningen, så den kunde inte dras automatiskt. Betala fakturan online.",
+    "Din bank vill att du bekräftar den här betalningen, så den kunde inte dras automatiskt.",
   creditSubject: "{business} har gett dig en kredit på {amount}",
   creditLine: "{business} har gett dig en kredit på {amount} den {date}.",
   creditNumberLine: "Kreditnummer: {number}",
@@ -3379,7 +3379,7 @@ const DA: Dictionary = {
   receiptAsCredit:
     "Fakturaen blev trukket tilbage, før din betaling kom ind, så betalingen er tilføjet din konto som en kredit på {amount}. Den bliver modregnet i dine kommende fakturaer.",
   paymentFailedConfirmReason:
-    "Din bank vil have dig til at bekræfte denne betaling, så den kunne ikke trækkes automatisk. Betal venligst fakturaen online.",
+    "Din bank vil have dig til at bekræfte denne betaling, så den kunne ikke trækkes automatisk.",
   creditSubject: "{business} har givet dig en kredit på {amount}",
   creditLine: "{business} har givet dig en kredit på {amount} den {date}.",
   creditNumberLine: "Kreditnummer: {number}",
@@ -3745,7 +3745,7 @@ const NB: Dictionary = {
   receiptAsCredit:
     "Fakturaen ble trukket tilbake før betalingen din kom inn, så betalingen er lagt til kontoen din som en kreditt på {amount}. Den blir trukket fra dine neste fakturaer.",
   paymentFailedConfirmReason:
-    "Banken din vil at du skal bekrefte denne betalingen, så den kunne ikke trekkes automatisk. Betal fakturaen på nett.",
+    "Banken din vil at du skal bekrefte denne betalingen, så den kunne ikke trekkes automatisk.",
   creditSubject: "{business} har gitt deg en kreditt på {amount}",
   creditLine: "{business} har gitt deg en kreditt på {amount} den {date}.",
   creditNumberLine: "Kredittnummer: {number}",
@@ -4117,7 +4117,7 @@ const HR: Dictionary = {
   receiptAsCredit:
     "Račun je povučen prije nego što je vaše plaćanje stiglo, pa je plaćanje dodano na vaš račun kao kredit od {amount}. Primijenit će se na vaše buduće račune.",
   paymentFailedConfirmReason:
-    "Vaša banka traži da potvrdite ovo plaćanje, pa ga nije bilo moguće automatski naplatiti. Platite račun online.",
+    "Vaša banka traži da potvrdite ovo plaćanje, pa ga nije bilo moguće automatski naplatiti.",
   creditSubject: "{business} vam je odobrio kredit od {amount}",
   creditLine: "{business} vam je dana {date} odobrio kredit od {amount}.",
   creditNumberLine: "Broj kredita: {number}",
@@ -4479,7 +4479,7 @@ const ET: Dictionary = {
   receiptAsCredit:
     "Arve võeti tagasi enne teie makse saabumist, seega lisati makse teie kontole krediidina summas {amount}. See arvestatakse teie järgmiste arvete tasumisel.",
   paymentFailedConfirmReason:
-    "Teie pank soovib, et kinnitaksite selle makse, seega ei saanud seda automaatselt võtta. Palun tasuge arve veebis.",
+    "Teie pank soovib, et kinnitaksite selle makse, seega ei saanud seda automaatselt võtta.",
   creditSubject: "{business} andis teile krediiti summas {amount}",
   creditLine: "{business} andis teile {date} krediiti summas {amount}.",
   creditNumberLine: "Krediidi number: {number}",
@@ -4856,7 +4856,7 @@ const EL: Dictionary = {
   receiptAsCredit:
     "Το τιμολόγιο αποσύρθηκε πριν φτάσει η πληρωμή σας, οπότε η πληρωμή προστέθηκε στον λογαριασμό σας ως πίστωση ύψους {amount}. Θα χρησιμοποιηθεί στα επόμενα τιμολόγιά σας.",
   paymentFailedConfirmReason:
-    "Η τράπεζά σας ζητά να επιβεβαιώσετε αυτή την πληρωμή, γι' αυτό δεν ήταν δυνατή η αυτόματη χρέωση. Πληρώστε το τιμολόγιο online.",
+    "Η τράπεζά σας ζητά να επιβεβαιώσετε αυτή την πληρωμή, γι' αυτό δεν ήταν δυνατή η αυτόματη χρέωση.",
   creditSubject: "Η {business} σας χορήγησε πίστωση {amount}",
   creditLine: "Η {business} σας χορήγησε πίστωση {amount} στις {date}.",
   creditNumberLine: "Αριθμός πίστωσης: {number}",
@@ -5232,7 +5232,7 @@ const RO: Dictionary = {
   receiptAsCredit:
     "Factura a fost retrasă înainte de sosirea plății dvs., așa că plata a fost adăugată în contul dvs. ca un credit de {amount}. Va fi aplicat facturilor dvs. viitoare.",
   paymentFailedConfirmReason:
-    "Banca dvs. vă cere să confirmați această plată, așa că nu a putut fi încasată automat. Vă rugăm să plătiți factura online.",
+    "Banca dvs. vă cere să confirmați această plată, așa că nu a putut fi încasată automat.",
   creditSubject: "{business} v-a acordat un credit de {amount}",
   creditLine: "{business} v-a acordat un credit de {amount} pe {date}.",
   creditNumberLine: "Număr credit: {number}",
@@ -5601,7 +5601,7 @@ const RU: Dictionary = {
   receiptAsCredit:
     "Счёт был отозван до поступления вашего платежа, поэтому платёж зачислен на ваш счёт как кредит на сумму {amount}. Он будет учтён в ваших следующих счетах.",
   paymentFailedConfirmReason:
-    "Ваш банк просит вас подтвердить этот платёж, поэтому его не удалось списать автоматически. Пожалуйста, оплатите счёт онлайн.",
+    "Ваш банк просит вас подтвердить этот платёж, поэтому его не удалось списать автоматически.",
   creditSubject: "{business} предоставил(а) вам кредит на сумму {amount}",
   creditLine: "{business} предоставил(а) вам кредит на сумму {amount} {date}.",
   creditNumberLine: "Номер кредита: {number}",

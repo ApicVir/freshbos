@@ -3,6 +3,7 @@
  * reason. The refund goes through the gateway; the payment and its invoice update when it confirms.
  */
 import { useEffect, useRef, useState } from "react";
+import { moneyAmountProblem } from "../../shared/money";
 import { apiGet, apiSend } from "../lib/api";
 import type { GenericRow } from "../lib/api";
 import { useCanRequest } from "../lib/can";
@@ -48,6 +49,15 @@ type PaymentLike = Pick<GenericRow, "sourceId"> & {
 export function isStripePayment(p: PaymentLike): boolean {
   const gw = String(p.gateway ?? p.rawJson?.gateway ?? "").toLowerCase();
   return gw === "stripe" || gw === "paypal";
+}
+
+/**
+ * A payment taken online (any gateway, as the server's onlinePaymentGateway decides): it can't be
+ * deleted or edited, only refunded (FreshBooks). Credit applied to an invoice isn't one.
+ */
+export function isOnlinePayment(p: PaymentLike & { fromCredit?: unknown }): boolean {
+  if (p.fromCredit) return false;
+  return Boolean(String(p.gateway ?? "").trim());
 }
 
 /** The refund endpoint is for owners and admins: `false` hides the Refund action for others. */
@@ -126,6 +136,9 @@ export function RefundPaymentModal({
 
   const save = async () => {
     if (!info || inFlight.current) return;
+    // The same rules as payments: no more than 2 decimal places (1.005 is refused, not rounded).
+    const problem = mode === "full" ? null : moneyAmountProblem(amount.trim());
+    if (problem) return toast(problem, "error");
     const value = mode === "full" ? refundable : Number(amount) || 0;
     if (!(value > 0)) return toast("Enter an amount greater than zero", "error");
     if (value > refundable)
@@ -250,7 +263,16 @@ export function RefundPaymentModal({
                 </div>
               </Field>
               {mode === "other" ? (
-                <Field label={`Amount (${currency})`}>
+                <Field
+                  label={`Amount (${currency})`}
+                  hint={
+                    amount.trim() && moneyAmountProblem(amount.trim()) ? (
+                      <span style={{ color: "var(--red)" }}>
+                        {moneyAmountProblem(amount.trim())}
+                      </span>
+                    ) : undefined
+                  }
+                >
                   <MoneyInput value={amount} onChange={setAmount} currency={currency} />
                 </Field>
               ) : null}

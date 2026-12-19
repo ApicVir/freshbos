@@ -52,6 +52,7 @@ import type { EmailTemplateId } from "../../shared/email-templates";
 import { portalUrlFor } from "../services/document-assets";
 import { clientDocumentLocale } from "../document-locale";
 import { APP_NAME } from "../../shared/app-info";
+import { localDateTimeISO } from "../../shared/business";
 
 import { listTeamMembers } from "../services/auth-service";
 import {
@@ -223,6 +224,8 @@ type Context = {
   owners: Array<{ email: string; firstName: string }>;
   /** Owner notifications as push messages, collected while the emails are built. */
   pushes: OwnerPush[];
+  /** The business's IANA timezone ("" for UTC): client email dates are its calendar days. */
+  timeZone: string;
 };
 
 function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
@@ -247,6 +250,7 @@ function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
     appLink: (path) => (base ? `${base}${path}` : null),
     owners,
     pushes,
+    timeZone: profile.timezone,
   };
 }
 
@@ -354,7 +358,7 @@ function buildMessages(
         vars: {
           invoice_number: number,
           amount_paid: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
-          payment_date: clientDate(new Date().toISOString(), locale),
+          payment_date: clientDate(ctx, new Date().toISOString(), locale),
           amount_outstanding: formatMoney(0, text(p.currencyCode), locale),
           link: "",
         },
@@ -658,8 +662,16 @@ export function resolveShareLinks(body: string): { sent: string; stored: string 
 }
 
 /** "Jan 5, 2027" in the client's locale (calendar dates: no timezone shift). */
-function clientDate(iso: string | null | undefined, locale: string): string {
-  return iso ? formatEmailDate(iso, locale) : "";
+/**
+ * A date for a client email. A moment (an ISO timestamp, or "now") is the business's calendar day in
+ * its timezone, not UTC's: a payment at 19:47 in New York on Dec 18 is "Dec 18", not "Dec 19".
+ */
+function clientDate(ctx: Context, iso: string | null | undefined, locale: string): string {
+  if (!iso) return "";
+  const day = /^\d{4}-\d{2}-\d{2}T/.test(iso)
+    ? localDateTimeISO(iso, ctx.timeZone || "UTC").slice(0, 10)
+    : iso;
+  return formatEmailDate(day, locale);
 }
 
 /**
@@ -728,7 +740,7 @@ function creditMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[]
     vars: {
       credit_number: text(credit.creditNumber),
       credit_amount: formatMoney(Number(credit.amount) || 0, currency, locale),
-      credit_date: clientDate(credit.date, locale),
+      credit_date: clientDate(ctx, credit.date, locale),
     },
   });
   return [
@@ -775,7 +787,7 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
       builtIn: defaultClientEmail({ language, kind: "refund", refundOf: "invoice" }),
       vars: {
         refund_amount: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
-        refund_date: clientDate(text(refund?.date) || new Date().toISOString(), locale),
+        refund_date: clientDate(ctx, text(refund?.date) || new Date().toISOString(), locale),
         invoice_number: text(inv?.invoiceNumber) || text(p.invoiceNumber),
         credit_number: "",
       },
@@ -811,7 +823,7 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
     builtIn: defaultClientEmail({ language, kind: "refund", refundOf: "credit" }),
     vars: {
       refund_amount: formatMoney(Number(refund.amount) || 0, currency, locale),
-      refund_date: clientDate(refund.date, locale),
+      refund_date: clientDate(ctx, refund.date, locale),
       invoice_number: "",
       credit_number: text(credit.creditNumber) || credit.sourceId,
     },
@@ -1077,7 +1089,7 @@ function autoBillFailureMessages(
               last4: saved.last4 ?? "",
             })
         : text(p.card) || t(bank ? "bankAccount" : "savedCard");
-    const retryDate = retrying ? clientDate(text(p.retryAt) || null, locale) : "";
+    const retryDate = retrying ? clientDate(ctx, text(p.retryAt) || null, locale) : "";
     const email = composeClientEmail(ctx, "payment_failed", {
       client,
       builtIn: defaultClientEmail({ language, kind: "payment_failed" }),
@@ -1202,7 +1214,7 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
       vars: {
         invoice_number: number,
         amount_paid: formatMoney(Number(payment?.amount ?? p.amount) || 0, text(currency), locale),
-        payment_date: clientDate(payment?.date || new Date().toISOString(), locale),
+        payment_date: clientDate(ctx, payment?.date || new Date().toISOString(), locale),
         amount_outstanding: formatMoney(
           Math.max(0, outstandingNum),
           text(inv.currencyCode || currency),

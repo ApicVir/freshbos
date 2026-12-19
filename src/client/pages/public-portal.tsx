@@ -211,6 +211,8 @@ type PublicInvoicePayload = {
   paymentInstructions?: string;
   /** False when the server knows online payment isn't configured. */
   checkoutEnabled?: boolean;
+  /** A finished Stripe Checkout whose payment isn't recorded yet. */
+  checkoutPending?: boolean;
   /** The gateways the client can pay with (Stripe: card or bank; PayPal). */
   onlinePayment?: { available?: boolean; providers?: Array<"stripe" | "paypal"> };
   /** The saved card being charged automatically ("Visa ending 4242"), or null. */
@@ -405,6 +407,19 @@ export function PublicInvoicePortalPage() {
   const returnedFromCheckout =
     searchParam("checkout") === "success" ||
     (capture.data?.ok === true && capture.data.data.status === "pending");
+  // Back from Stripe with the payment already recorded (its webhook came first): say it arrived and
+  // what's still due, not "being processed".
+  const lastPayment = Array.isArray(payload.payments) ? payload.payments.at(-1) : undefined;
+  const checkoutReceived =
+    searchParam("checkout") === "success" &&
+    payload.checkoutPending === false &&
+    lastPayment &&
+    outstanding > 0
+      ? t("paymentReceivedPartial", {
+          amount: fmtMoney(num(lastPayment.amount), str(lastPayment.currencyCode) || currency),
+          remaining: fmtMoney(outstanding, currency),
+        })
+      : "";
   const providers: Array<"stripe" | "paypal"> = payload.onlinePayment?.providers?.length
     ? payload.onlinePayment.providers
     : ["stripe"];
@@ -558,7 +573,10 @@ export function PublicInvoicePortalPage() {
     >
       <div className="no-print" style={{ marginBottom: 14, display: "grid", gap: 10 }}>
         {returnedFromCheckout && status !== "Paid" ? (
-          <DocumentStatusBanner status="sent" message={t("paymentProcessing")} />
+          <DocumentStatusBanner
+            status={checkoutReceived ? "paid" : "sent"}
+            message={checkoutReceived || t("paymentProcessing")}
+          />
         ) : null}
         {partialReceived ? <DocumentStatusBanner status="paid" message={partialReceived} /> : null}
         {cancelledPayment && !partialReceived ? (
