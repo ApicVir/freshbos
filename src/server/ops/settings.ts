@@ -2,6 +2,8 @@
  * Business settings: GET /api/settings, GET/PUT /api/settings/:section.
  * Secrets never leave the server: they come back as "" plus a `<field>Set` flag (redactSettings).
  */
+import { checkedHourlyRate } from "../../shared/money";
+import { loadReportBusinessInfo, writeDefaultHourlyRate } from "../repositories/business-info";
 import { normalizePaymentTermsDays } from "../../shared/invoice-terms";
 import { syncPeriodCloses } from "../repositories/period-closes";
 import { runFeeExpensesStep } from "../payments/fee-expenses";
@@ -106,6 +108,7 @@ export const getAll = defineOp({
   run: ({ db, env }) => {
     const raw = readSettings(db) as Record<string, any>;
     const all = redactSettings(raw) as Record<string, any>;
+    all["time-tracking"] = withDefaultHourlyRate(db, all["time-tracking"]);
     const emailProblem = emailSetupProblem(db);
     all.emails = {
       ...(isRecord(all.emails) ? all.emails : {}),
@@ -161,12 +164,26 @@ export const getAll = defineOp({
 export const SectionInput = z.object({ section: z.string().trim().min(1).max(64) });
 
 /** GET /api/settings/:section (redacted; `{}` for an unknown section). */
+/**
+ * Settings → Time Tracking shows the default hourly rate (#795), kept in business settings where
+ * time valuing reads it, with the base currency it is in.
+ */
+function withDefaultHourlyRate(db: OpContext["db"], section: unknown): Record<string, unknown> {
+  const info = loadReportBusinessInfo(db);
+  return {
+    ...(isRecord(section) ? section : {}),
+    defaultHourlyRate: info.defaultHourlyRate,
+    defaultHourlyRateCurrency: info.baseCurrency,
+  };
+}
+
 export const getSection = defineOp({
   access: "session",
   input: SectionInput,
   run: ({ db }, { section }) => {
     const all = readSettings(db) as Record<string, unknown>;
     if (section === "reminders") return normalizeRemindersSettings(all.reminders);
+    if (section === "time-tracking") return withDefaultHourlyRate(db, all[section]);
     return redactSettings(Object.hasOwn(all, section) ? all[section] : {});
   },
 });
@@ -370,6 +387,28 @@ export const updateSection = defineOp({
         throw new OpError(403, "Only members who see every client can change the default");
       body = { defaultClientAccess: normalizeClientAccess(body.defaultClientAccess) };
     }
+    // Settings → Time Tracking → Default hourly rate (#795): checked like every hourly rate and kept
+    // in business settings, where time is valued from; not in the section itself.
+    let rateChange: { before: number | null; after: number | null } | null = null;
+    if (section === "time-tracking" && !Array.isArray(body)) {
+      const { defaultHourlyRate, defaultHourlyRateCurrency: _c, ...rest } = body;
+      const current = loadReportBusinessInfo(ctx.db).defaultHourlyRate;
+      // An unchanged rate is left alone (an imported one may have more than 2 decimals).
+      if (
+        defaultHourlyRate !== undefined &&
+        !(current !== null && Number(defaultHourlyRate) === current)
+      ) {
+        const checked = checkedHourlyRate(
+          defaultHourlyRate === "" ? null : defaultHourlyRate,
+          "the default hourly rate",
+        );
+        if ("error" in checked) throw new OpError(400, checked.error);
+        const after = checked.rate && checked.rate > 0 ? checked.rate : null;
+        writeDefaultHourlyRate(ctx.db, after);
+        if (current !== after) rateChange = { before: current, after };
+      }
+      body = rest;
+    }
     // The section before the change, for the audit log's before and after (secrets redacted).
     const beforeAll = readSettings(ctx.db) as Record<string, unknown>;
     const before = redactSettings(Object.hasOwn(beforeAll, section) ? beforeAll[section] : {});
@@ -403,16 +442,29 @@ export const updateSection = defineOp({
       userSourceId: auth.userSourceId,
       section,
       fields: isRecord(body) ? Object.keys(body) : [],
-      changes:
-        isRecord(before) && isRecord(redactSettings(data))
+      changes: [
+        ...(isRecord(before) && isRecord(redactSettings(data))
           ? diffValues(
               before as Record<string, unknown>,
               redactSettings(data) as Record<string, unknown>,
               isRecord(body) ? Object.keys(body) : undefined,
             )
-          : [],
+          : []),
+        ...(rateChange
+          ? diffValues(
+              { defaultHourlyRate: rateChange.before },
+              { defaultHourlyRate: rateChange.after },
+            )
+          : []),
+      ],
     });
-    return { ok: true as const, data: redactSettings(data) };
+    return {
+      ok: true as const,
+      data:
+        section === "time-tracking"
+          ? withDefaultHourlyRate(ctx.db, redactSettings(data))
+          : redactSettings(data),
+    };
   },
 });
 
