@@ -145,6 +145,32 @@ export function clientEmailContacts(
   return out;
 }
 
+/** The kinds of sent email that delivered a document (an invoice, estimate or proposal). */
+const DOCUMENT_EMAIL_TYPES = new Set(["invoice", "estimate", "proposal"]);
+
+/**
+ * The client's secondary contacts that got the last invoice, estimate or proposal sent to them, as
+ * they got it (To or Cc). FreshBooks pre-checks the primary contact "along with any secondary contacts
+ * you've sent to on a recent invoice, estimate or proposal" (#520). `contacts` is from
+ * clientEmailContacts (the primary first); `emails` are the client's sent emails, newest first.
+ */
+export function recentContactRecipients(
+  contacts: Array<{ email: string }>,
+  emails: Array<Record<string, unknown>>,
+): { to: string[]; cc: string[] } {
+  const last = emails.find((e) =>
+    DOCUMENT_EMAIL_TYPES.has(String(e.entityType ?? e.entity_type ?? "").toLowerCase()),
+  );
+  if (!last) return { to: [], cc: [] };
+  const sentTo = String(last.toEmail ?? last.to_email ?? "");
+  const sentCc = String(last.ccEmail ?? last.cc_email ?? "");
+  const secondary = contacts.slice(1).map((c) => c.email);
+  return {
+    to: secondary.filter((e) => hasAddress(sentTo, e)),
+    cc: secondary.filter((e) => !hasAddress(sentTo, e) && hasAddress(sentCc, e)),
+  };
+}
+
 function addressList(value: string): string[] {
   return value
     .split(/[,;]/)
@@ -232,6 +258,21 @@ export function SendEmailModal({
     meta: { silentError: true },
   });
   const contacts = contactsQuery.data ?? [];
+  // The client's latest sent emails: the secondary contacts that got the last document start ticked.
+  const recentEmailsQuery = useQuery({
+    queryKey: ["resources", "sentEmails", "recent-recipients", clientSourceId],
+    queryFn: async () =>
+      (
+        await apiGet<{ data?: Array<Record<string, unknown>> }>(
+          `/api/resources/sentEmails?clientSourceId=${encodeURIComponent(clientSourceId ?? "")}&limit=20`,
+        )
+      ).data ?? [],
+    enabled: open && Boolean(clientSourceId),
+    staleTime: 30_000,
+    meta: { silentError: true },
+  });
+  const recentRecipients = recentContactRecipients(contacts, recentEmailsQuery.data ?? []);
+  const recentKey = `${recentRecipients.to.join(",")}|${recentRecipients.cc.join(",")}`;
   const builtIn = defaultDocumentEmail({
     // The client's language, or the business's when the client has none.
     language: resolveDocumentLocale({ clientLanguage: language, businessLocale: business.locale })
@@ -288,10 +329,16 @@ export function SendEmailModal({
     )?.trim();
     return signature && !base.includes(signature) ? `${base}\n\n${signature}` : base;
   };
-  const initialCc = () => (templates?.ccSelf && selfEmail ? selfEmail : "");
+  const initialTo = () =>
+    recentRecipients.to.reduce((list, email) => toggleAddress(list, email, true), recipientEmail);
+  const initialCc = () =>
+    recentRecipients.cc.reduce(
+      (list, email) => toggleAddress(list, email, true),
+      templates?.ccSelf && selfEmail ? selfEmail : "",
+    );
   const initialAttachPdf = () => templates?.attachPdf ?? true;
 
-  const [to, setTo] = useState(recipientEmail);
+  const [to, setTo] = useState(initialTo);
   const [cc, setCc] = useState(initialCc);
   const fieldId = useId();
   const [subject, setSubject] = useState(initialSubject);
@@ -306,7 +353,7 @@ export function SendEmailModal({
   // captured on first render (before the client or business profile loaded) never stick.
   useEffect(() => {
     if (!open) return;
-    setTo(recipientEmail);
+    setTo(initialTo());
     setCc(initialCc());
     setSubject(initialSubject());
     setMessage(initialMessage());
@@ -329,6 +376,7 @@ export function SendEmailModal({
     businessName,
     templates,
     selfEmail,
+    recentKey,
   ]);
 
   if (!open) return null;
