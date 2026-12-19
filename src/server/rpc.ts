@@ -9,6 +9,7 @@
 import { env, exports } from "cloudflare:workers";
 import type { ZodType } from "zod";
 import { MAX_UPLOAD_BYTES } from "./file-storage";
+import { LIST_PAGE_ROWS } from "./list-paging";
 import type { OpInput, OpName, OpOutput } from "./ops";
 import type { OpResult, RequestMeta } from "./ops/types";
 import type { RestoreCarry } from "./backups/restore-points";
@@ -101,6 +102,74 @@ export async function callDb<K extends OpName>(
   input?: OpInput<K>,
 ): Promise<Response> {
   return opResponse(await callOp(request, op, input));
+}
+
+/**
+ * A list op (`{ data: rows }`, with `limit`/`offset`) as one JSON response. With a `limit` the op
+ * answers in one call. Without one the whole list is read a page at a time and streamed: a large
+ * list (tens of thousands of invoices) is more than one Durable Object call may return (32 MiB) or
+ * hold. Rows that move between pages while it streams (a record added meanwhile) aren't repeated.
+ */
+export async function callDbList<K extends OpName>(
+  request: Request,
+  op: K,
+  input: OpInput<K> & { limit?: number; offset?: number },
+  pageRows = LIST_PAGE_ROWS,
+): Promise<Response> {
+  if (input.limit !== undefined) return callDb(request, op, input);
+  const startOffset = input.offset ?? 0;
+  const firstResult = await callOp(request, op, { ...input, limit: pageRows, offset: startOffset });
+  const firstRows = firstResult.ok ? (firstResult.data as { data?: unknown } | null)?.data : null;
+  if (!firstResult.ok || !Array.isArray(firstRows) || firstRows.length < pageRows)
+    return opResponse(firstResult);
+
+  const headers = new Headers({ "Content-Type": "application/json; charset=utf-8" });
+  for (const [name, value] of firstResult.headers) headers.append(name, value);
+  const encoder = new TextEncoder();
+  const seen = new Set<string>();
+  const keyOf = (row: unknown): string | null => {
+    if (!row || typeof row !== "object") return null;
+    const r = row as Record<string, unknown>;
+    const id = r.sourceId ?? r.source_id ?? r.id;
+    if (id === undefined || id === null) return null;
+    // An expense is listed once per attachment.
+    return `${String(id)}\u0000${String(r.attachment_source_id ?? "")}`;
+  };
+  let page: unknown[] | null = firstRows;
+  let offset = startOffset + firstRows.length;
+  let opened = false;
+  let wroteRow = false;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (!page) {
+        const next = await callOp(request, op, { ...input, limit: pageRows, offset });
+        const rows = next.ok ? (next.data as { data?: unknown } | null)?.data : null;
+        if (!Array.isArray(rows)) {
+          controller.error(new Error(next.ok ? "List page has no rows" : next.error));
+          return;
+        }
+        page = rows;
+        offset += rows.length;
+      }
+      let text = opened ? "" : '{"data":[';
+      opened = true;
+      for (const row of page) {
+        const key = keyOf(row);
+        if (key !== null) {
+          if (seen.has(key)) continue;
+          seen.add(key);
+        }
+        text += (wroteRow ? "," : "") + JSON.stringify(row);
+        wroteRow = true;
+      }
+      const last = page.length < pageRows;
+      page = null;
+      if (last) text += "]}";
+      controller.enqueue(encoder.encode(text));
+      if (last) controller.close();
+    },
+  });
+  return new Response(body, { status: firstResult.status, headers });
 }
 
 export function jsonResponse(data: unknown, init: ResponseInit = {}): Response {

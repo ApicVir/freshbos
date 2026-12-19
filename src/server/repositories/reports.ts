@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { allocateBillCash, billsOutstandingAsOf } from "./bill-tax";
 import { transactionMatch } from "../services/reconciliation-service";
@@ -90,6 +91,7 @@ import { spreadDiscountMinor } from "../../shared/document-math";
 import { comparisonPeriod, mergeComparisonRows, parseCompareMode } from "./report-compare";
 import { taxPaymentReportDate } from "./tax-payments";
 import { daysOverdue, isReceivableInvoice } from "../../shared/receivables";
+import { memoOn, requestCached } from "./request-cache";
 
 export type ReportColumn = {
   key: string;
@@ -157,7 +159,17 @@ export function auditRecordFilter(
 
 /** Base currency plus every currency that appears in the business's own data. */
 function listCurrenciesInUse(db: DatabaseClient, baseCurrency: string, selected: string): string[] {
-  const set = new Set<string>([baseCurrency.toUpperCase(), selected.toUpperCase()]);
+  const set = new Set<string>([
+    baseCurrency.toUpperCase(),
+    selected.toUpperCase(),
+    ...requestCached(db, "report-currencies", () => storedCurrencies(db)),
+  ]);
+  return Array.from(set).filter(Boolean).sort();
+}
+
+/** Every currency the books use (each read is a whole-table scan: once per request). */
+function storedCurrencies(db: DatabaseClient): string[] {
+  const set = new Set<string>();
   const add = (rows: Array<{ currencyCode: string | null }>) => {
     for (const r of rows) if (r.currencyCode) set.add(r.currencyCode.toUpperCase());
   };
@@ -619,7 +631,44 @@ function loadEnrichedInvoicesAndLines(
   invoices: EnrichedInvoice[];
   lines: EnrichedInvoiceLine[];
 } {
-  const dbInvs = db.select().from(invoices).all();
+  // Once per request (the dashboard runs several reports), see ./request-cache.ts.
+  return requestCached(db, `report-invoices:${baseCurrency}`, () =>
+    loadEnrichedInvoicesAndLinesUncached(db, baseCurrency),
+  );
+}
+
+function loadEnrichedInvoicesAndLinesUncached(
+  db: DatabaseClient,
+  baseCurrency: string,
+): {
+  invoices: EnrichedInvoice[];
+  lines: EnrichedInvoiceLine[];
+} {
+  // Only the columns used below: the raw and settings JSON of every invoice is most of its size.
+  const dbInvs = db
+    .select({
+      sourceId: invoices.sourceId,
+      clientSourceId: invoices.clientSourceId,
+      organization: invoices.organization,
+      firstName: invoices.firstName,
+      lastName: invoices.lastName,
+      invoiceNumber: invoices.invoiceNumber,
+      status: invoices.status,
+      v3Status: invoices.v3Status,
+      displayStatus: invoices.displayStatus,
+      currencyCode: invoices.currencyCode,
+      amount: invoices.amount,
+      paidAmount: invoices.paidAmount,
+      outstanding: invoices.outstanding,
+      createDate: invoices.createDate,
+      dueDate: invoices.dueDate,
+      datePaid: invoices.datePaid,
+      poNumber: invoices.poNumber,
+      description: invoices.description,
+      visibilityState: invoices.visibilityState,
+    })
+    .from(invoices)
+    .all();
   const dbLines = db.select().from(invoiceLines).all();
 
   const linesByInv = new Map<string, EnrichedInvoiceLine[]>();
@@ -699,12 +748,40 @@ function loadEnrichedInvoicesAndLines(
 }
 
 /** Loads all (non-deleted) payments from the app's own tables. */
+const paymentsByInvoices = new WeakMap<EnrichedInvoice[], EnrichedPayment[]>();
+
 function loadEnrichedPayments(
   db: DatabaseClient,
   enrichedInvoices: EnrichedInvoice[],
   baseCurrency: string,
 ): EnrichedPayment[] {
-  const dbPays = db.select().from(payments).all();
+  return memoOn(paymentsByInvoices, enrichedInvoices, () =>
+    loadEnrichedPaymentsUncached(db, enrichedInvoices, baseCurrency),
+  );
+}
+
+function loadEnrichedPaymentsUncached(
+  db: DatabaseClient,
+  enrichedInvoices: EnrichedInvoice[],
+  baseCurrency: string,
+): EnrichedPayment[] {
+  const dbPays = db
+    .select({
+      sourceId: payments.sourceId,
+      invoiceSourceId: payments.invoiceSourceId,
+      clientSourceId: payments.clientSourceId,
+      type: payments.type,
+      gateway: payments.gateway,
+      note: payments.note,
+      currencyCode: payments.currencyCode,
+      amount: payments.amount,
+      date: payments.date,
+      fromCredit: payments.fromCredit,
+      creditNoteSourceId: payments.creditNoteSourceId,
+      visibilityState: payments.visibilityState,
+    })
+    .from(payments)
+    .all();
   const invById = new Map(enrichedInvoices.map((i) => [i.sourceId, i]));
   const result: EnrichedPayment[] = [];
 
@@ -734,7 +811,17 @@ function loadEnrichedPayments(
   return result;
 }
 
-/** All ledger lines: stored journal lines plus balanced lines derived from the app's own transactions. */
+/** Ledger lines built from the same invoice, line and payment arrays (they are only reused in one request). */
+const ledgerByInputs = new WeakMap<
+  EnrichedInvoice[],
+  WeakMap<EnrichedPayment[], WeakMap<EnrichedInvoiceLine[], EnrichedJournalDetail[]>>
+>();
+
+/**
+ * All ledger lines: stored journal lines plus balanced lines derived from the app's own
+ * transactions. Built once per set of inputs: several reports (and the dashboard) read it more
+ * than once. Callers must not change the lines.
+ */
 function loadEnrichedJournalDetails(
   db: DatabaseClient,
   enrichedInvoices: EnrichedInvoice[],
@@ -742,13 +829,17 @@ function loadEnrichedJournalDetails(
   invoiceLinesForLedger: EnrichedInvoiceLine[],
   baseCurrency: string,
 ): EnrichedJournalDetail[] {
-  return loadLedgerLines(db, {
-    baseCurrency,
-    expenseTaxRecoverable: loadReportBusinessInfo(db).expenseTaxRecoverable,
-    invoices: enrichedInvoices,
-    invoiceLines: invoiceLinesForLedger,
-    payments: enrichedPayments,
-  });
+  const byPayments = memoOn(ledgerByInputs, enrichedInvoices, () => new WeakMap());
+  const byLines = memoOn(byPayments, enrichedPayments, () => new WeakMap());
+  return memoOn(byLines, invoiceLinesForLedger, () =>
+    loadLedgerLines(db, {
+      baseCurrency,
+      expenseTaxRecoverable: loadReportBusinessInfo(db).expenseTaxRecoverable,
+      invoices: enrichedInvoices,
+      invoiceLines: invoiceLinesForLedger,
+      payments: enrichedPayments,
+    }),
+  );
 }
 
 /**
@@ -1069,7 +1160,11 @@ export function runReport(
    * Cash-basis refunds of sales credit notes (negative receipts) and each credit's total and net,
    * shared with the dashboard (src/server/repositories/income.ts, #213).
    */
-  const getSalesCreditCash = lazy(() => loadSalesCreditCash(db, baseCurrency));
+  const getSalesCreditCash = lazy(() =>
+    requestCached(db, `report-sales-credit-cash:${baseCurrency}`, () =>
+      loadSalesCreditCash(db, baseCurrency),
+    ),
+  );
   const getCreditRefunds = () => getSalesCreditCash().refunds;
   /**
    * Cash-basis split of every payment into income and sales tax (#172), allocated in whole cents
@@ -1187,8 +1282,18 @@ export function runReport(
       // Categories as they were on each expense's date: a locked period keeps its settings (#170).
       const categoriesAt = loadCategoriesAt(db);
       const periodExpenses = db
-        .select()
+        .select({
+          sourceId: expenses.sourceId,
+          amount: expenses.amount,
+          categorySourceId: expenses.categorySourceId,
+          currencyCode: expenses.currencyCode,
+          date: expenses.date,
+          isCogs: expenses.isCogs,
+          visibilityState: expenses.visibilityState,
+        })
         .from(expenses)
+        // The period, through the date index ("~" sorts after any time suffix on the end date).
+        .where(sql`${expenses.date} >= ${period.start} and ${expenses.date} <= ${`${period.end}~`}`)
         .all()
         .filter(
           (e) =>
@@ -4789,8 +4894,28 @@ export function runReport(
     }
 
     case "audit-log": {
-      const events = db.select().from(appEvents).all();
-      const ests = db.select().from(estimates).all();
+      // Only the period's events (the audit trail is kept for years): a day either side for the
+      // timezone, then each one is placed exactly below. "~" sorts after any time on the last day.
+      const events = db
+        .select()
+        .from(appEvents)
+        .where(
+          sql`${appEvents.receivedAt} >= ${shiftIsoDate(period.start, -1)} and ${appEvents.receivedAt} <= ${`${shiftIsoDate(period.end, 1)}~`}`,
+        )
+        .orderBy(appEvents.id)
+        .all();
+      const ests = db
+        .select({
+          sourceId: estimates.sourceId,
+          auditLogsJson: estimates.auditLogsJson,
+          currencyCode: estimates.currencyCode,
+          estimateNumber: estimates.estimateNumber,
+          organization: estimates.organization,
+          status: estimates.status,
+          updatedAt: estimates.updatedAt,
+        })
+        .from(estimates)
+        .all();
       const names = userNames(db);
       const auditTimeZone = loadReportBusinessInfo(db).timezone || "UTC";
 
@@ -4916,6 +5041,14 @@ export const AUDIT_LOG_MAX_ROWS = 1000;
  * A stored time as an instant. App events use ISO strings; FreshBooks-style "YYYY-MM-DD HH:MM:SS"
  * values (imported estimate history, `updatedAt` columns) have no zone and are UTC.
  */
+/** `iso` (YYYY-MM-DD) moved by `days`. */
+function shiftIsoDate(iso: string, days: number): string {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return iso;
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 function utcInstant(value: string): number | null {
   const v = value.trim();
   if (!v) return null;

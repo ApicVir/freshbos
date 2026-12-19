@@ -155,6 +155,12 @@ export function invoicedValueByEntry(db: DatabaseClient): Map<string, number> {
   return out;
 }
 
+/**
+ * Unbilled, billable, stopped time entries, in SQL: years of billed time are most of the table, and
+ * reading every row (with its raw JSON) for the dashboard took seconds. Callers still check each row.
+ */
+const UNBILLED_TIME_SQL = sql`coalesce(${timeEntries.billed}, 0) = 0 and (${timeEntries.billable} is null or ${timeEntries.billable} <> 0) and coalesce(${timeEntries.activeTimer}, 0) = 0`;
+
 export type UnbilledValue = {
   seconds: number;
   amount: number;
@@ -214,7 +220,7 @@ export function valueUnbilledTime(
   const flat = new Map<string, string>();
   // Hourly time per key, valued once laid out as invoice lines.
   const hourly = new Map<string, TimeInvoiceEntry[]>();
-  for (const te of db.select().from(timeEntries).all()) {
+  for (const te of db.select().from(timeEntries).where(UNBILLED_TIME_SQL).all()) {
     if (te.billed || te.billable === false || te.activeTimer) continue;
     const logged = Number(te.duration ?? 0);
     if (!Number.isFinite(logged) || logged <= 0 || !include(te)) continue;
@@ -276,7 +282,7 @@ export function valueUnbilledTime(
  */
 export function flatProjectsWithoutTime(db: DatabaseClient): ProjectRow[] {
   const withTime = new Set<string>();
-  for (const te of db.select().from(timeEntries).all()) {
+  for (const te of db.select().from(timeEntries).where(UNBILLED_TIME_SQL).all()) {
     if (te.billed || te.billable === false || te.activeTimer || !te.projectSourceId) continue;
     if (Number(te.duration ?? 0) > 0) withTime.add(te.projectSourceId);
   }

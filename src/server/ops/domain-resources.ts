@@ -28,6 +28,7 @@ import {
   getResource,
   inTransaction,
   isTypedResource,
+  listPageFromSql,
   listResources,
   updateTypedResource,
 } from "../repositories/resources";
@@ -37,7 +38,7 @@ import {
   recordAudit,
   recordHistory,
 } from "../audit/record-changes";
-import { isUnscoped } from "../services/record-scope";
+import { isUnscoped, SCOPED_RESOURCES } from "../services/record-scope";
 import {
   assertDateUnlocked,
   assertTransactionUnlocked,
@@ -176,14 +177,56 @@ export const list = defineOp({
   run: (ctx, { resource, q, ...opts }) => {
     const name = readableResource(ctx.db, resource);
     assertNotBusinessWide(ctx, name);
-    // Scope before paging, so a page holds only rows the member may see.
     const { limit, offset, ...filters } = opts;
-    const rows = filterVisible(ctx, name, listResources(ctx.db, name, q, filters));
-    if (!Array.isArray(rows) || (limit === undefined && !offset)) return { data: rows };
+    // Members who see every record: a page of the big lists is read in SQL (fast in large books).
+    if (limit !== undefined && name !== "sentEmails" && seesEveryRecord(ctx, name)) {
+      const page = listPageFromSql(ctx.db, name, q, { ...filters, limit, offset });
+      if (page) return { data: page };
+    }
+    // Otherwise scope before paging, so a page holds only rows the member may see.
+    const all = () => filterVisible(ctx, name, listResources(ctx.db, name, q, filters));
+    if (limit === undefined && !offset) return { data: all() };
+    const rows = pagedList(ctx, JSON.stringify([name, q ?? "", filters]), all);
+    if (!Array.isArray(rows)) return { data: rows };
     const start = offset ?? 0;
-    return { data: rows.slice(start, limit !== undefined ? start + limit : undefined) };
+    const end = limit !== undefined ? start + limit : rows.length;
+    // The last page: nothing more to read from it.
+    if (end >= rows.length) lastPagedList = null;
+    return { data: rows.slice(start, end) };
   },
 });
+
+/**
+ * The last whole list read for paging (GET /api/resources streams a big list a page per call,
+ * src/server/rpc.ts callDbList), so the next pages don't read and format every row again. Kept
+ * while nothing has changed in the database (SQLite's total_changes()) and for a minute at most.
+ */
+let lastPagedList: { key: string; changes: number; at: number; rows: unknown } | null = null;
+const PAGED_LIST_TTL_MS = 60_000;
+
+function pagedList(ctx: OpContext, listKey: string, load: () => unknown): unknown {
+  const key = `${ctx.session?.userSourceId ?? ""}\u0000${listKey}`;
+  const changes = Number(
+    (ctx.sqlite.prepare("SELECT total_changes() AS n").get() as { n?: number } | undefined)?.n ??
+      -1,
+  );
+  const now = Date.now();
+  if (
+    lastPagedList &&
+    lastPagedList.key === key &&
+    lastPagedList.changes === changes &&
+    now - lastPagedList.at < PAGED_LIST_TTL_MS
+  )
+    return lastPagedList.rows;
+  const rows = load();
+  lastPagedList = { key, changes, at: now, rows };
+  return rows;
+}
+
+/** True when filterVisible would keep every row of `resource` for this member. */
+function seesEveryRecord(ctx: OpContext, resource: string): boolean {
+  return !SCOPED_RESOURCES.has(resource) || isUnscoped(scopeOf(ctx));
+}
 
 export const ResourceRefInput = z.object({ resource: PathId, sourceId: PathId });
 

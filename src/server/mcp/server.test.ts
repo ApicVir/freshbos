@@ -275,6 +275,19 @@ describe("MCP server (/api/mcp)", () => {
     expect(listed).toMatchObject({ sourceId: expenseId, vendor: "Cloud Hosting" });
     expect(Object.keys(listed).filter((k) => k.includes("_"))).toEqual([]);
     expect(typeof listed.rawJson).toBe("object");
+    // List tools return a page (100 rows unless asked), not every row of large books.
+    const insertMany = app.sqlite.transaction(() => {
+      for (let i = 0; i < 120; i += 1)
+        app.sqlite
+          .prepare(
+            "INSERT INTO expenses (source_id, vendor, amount, currency_code, date, raw_json) VALUES (?, 'Paper & Co.', '1.00', 'USD', '2026-05-01', '{}')",
+          )
+          .run(`bulk-exp-${i}`);
+    });
+    insertMany();
+    expect((await call("list_expenses")).data).toHaveLength(100);
+    expect((await call("list_expenses", { limit: 5, offset: 1 })).data).toHaveLength(5);
+    expect((await call("list_expenses", { limit: 5000 })).data).toHaveLength(121);
     const single = (await call("get_expense", { sourceId: expenseId })).data;
     expect(single.expense).toMatchObject({ sourceId: expenseId, currencyCode: "USD" });
     expect(Array.isArray((await call("find_duplicate_expenses")).data ?? [])).toBe(true);

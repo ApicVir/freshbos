@@ -358,7 +358,21 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   // ---- Expenses: Dr Expense/COGS (net of recoverable tax) / Dr Sales Tax (recoverable tax) /
   // Cr Cash (gross). Tax that isn't recoverable stays in the expense's cost. ----
   const expenseTaxSplit = loadExpenseTaxSplit(db, rules);
-  for (const e of db.select().from(expenses).all()) {
+  for (const e of db
+    .select({
+      sourceId: expenses.sourceId,
+      visibilityState: expenses.visibilityState,
+      date: expenses.date,
+      amount: expenses.amount,
+      categorySourceId: expenses.categorySourceId,
+      isCogs: expenses.isCogs,
+      vendor: expenses.vendor,
+      notes: expenses.notes,
+      currencyCode: expenses.currencyCode,
+      clientSourceId: expenses.clientSourceId,
+    })
+    .from(expenses)
+    .all()) {
     if (e.visibilityState === 1 || !e.date || postedExpenses.has(e.sourceId)) continue;
     const date = e.date.slice(0, 10);
     const amount = num(e.amount);

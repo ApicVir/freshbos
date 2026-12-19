@@ -15,6 +15,7 @@
  * credit note or recoverable tax paid. The ledger posts it to the tax's account (credit when
  * positive, debit when negative); the summary adds it up per tax for the period.
  */
+import { requestCached } from "./request-cache";
 import type { DatabaseClient } from "../../db/client";
 import {
   bills,
@@ -294,12 +295,18 @@ export function loadExpenseTaxSplit(
   rules: TaxRules,
 ): Map<string, ExpenseTaxSplit> {
   const out = new Map<string, ExpenseTaxSplit>();
-  const dates = new Map(
-    db
-      .select({ sourceId: expenses.sourceId, date: expenses.date })
-      .from(expenses)
-      .all()
-      .map((e) => [e.sourceId, e.date]),
+  // Once per request: the ledger and the reports each split every expense's tax.
+  const dates = requestCached(
+    db,
+    "expense-dates",
+    () =>
+      new Map(
+        db
+          .select({ sourceId: expenses.sourceId, date: expenses.date })
+          .from(expenses)
+          .all()
+          .map((e) => [e.sourceId, e.date]),
+      ),
   );
   const rows = db
     .select()

@@ -129,6 +129,28 @@ describe("migrateDatabase", () => {
       "DELETE FROM service_rates WHERE service_source_id = ?",
       "DELETE FROM credit_note_lines WHERE credit_note_source_id = ?",
       "DELETE FROM report_rows WHERE report_run_source_id = ?",
+      // Migration 43: lookups that read whole tables in large books.
+      "SELECT * FROM invoices WHERE client_source_id = ?",
+      "SELECT * FROM payments WHERE invoice_source_id = ?",
+      "SELECT * FROM payments WHERE client_source_id = ?",
+      "SELECT * FROM estimates WHERE client_source_id = ?",
+      "SELECT * FROM expenses WHERE client_source_id = ?",
+      "SELECT * FROM expenses WHERE project_source_id = ?",
+      "SELECT * FROM expenses WHERE invoice_source_id = ?",
+      "SELECT * FROM expenses WHERE transaction_source_id = ?",
+      "SELECT * FROM expense_attachments WHERE expense_source_id = ?",
+      "SELECT * FROM time_entries WHERE project_source_id = ?",
+      "SELECT * FROM time_entries WHERE client_source_id = ?",
+      "SELECT * FROM time_entries WHERE invoice_source_id = ?",
+      "SELECT * FROM bill_lines WHERE bill_source_id = ?",
+      "SELECT * FROM bill_payments WHERE bill_source_id = ?",
+      "SELECT * FROM bills WHERE vendor_source_id = ?",
+      "SELECT * FROM credit_notes WHERE client_source_id = ?",
+      "SELECT * FROM recurring_runs WHERE invoice_source_id = ?",
+      "SELECT * FROM bank_transactions WHERE bank_connection_source_id = ?",
+      "SELECT * FROM bank_transactions WHERE matched_expense_source_id = ?",
+      "SELECT * FROM sent_emails WHERE entity_type = ? AND entity_source_id = ?",
+      "SELECT * FROM app_events WHERE received_at >= ?",
     ];
     for (const sql of lookups) {
       const params = (sql.match(/\?/g) ?? []).map(() => null);

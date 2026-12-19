@@ -1,5 +1,6 @@
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
 import { and, asc, desc, eq, getTableName, isNull, sql } from "drizzle-orm";
+import type { SQL, SQLWrapper } from "drizzle-orm";
 import { assertRecordDeletable, assertRecordUpdatable } from "./reconciliation-lock";
 import {
   baselineItemInventory,
@@ -1137,6 +1138,9 @@ export function listResources(
   query?: string,
   opts?: ListResourcesOptions,
 ) {
+  // A page of the big lists comes straight from SQL (only that page's rows are read and formatted).
+  const page = listPageFromSql(db, resource, query, opts);
+  if (page) return page as unknown as ReturnType<typeof listResourcesUnpaged>;
   const rows = listResourcesUnpaged(db, resource, query, opts) as unknown;
   if (!Array.isArray(rows)) return rows as ReturnType<typeof listResourcesUnpaged>;
   let out = rows as Array<Record<string, unknown>>;
@@ -1154,6 +1158,227 @@ export function listResources(
   if (offset || limit !== undefined)
     out = out.slice(offset, limit !== undefined ? offset + limit : undefined);
   return out as unknown as ReturnType<typeof listResourcesUnpaged>;
+}
+
+/** `coalesce(visibility, 0)` against the list's visibility options, as matchesVisibility. Null: every row. */
+function visibilitySql(column: SQLWrapper, opts?: ListResourcesOptions): SQL | null {
+  const eff = sql`coalesce(${column}, 0)`;
+  const asked = opts?.visibilityState;
+  if (asked !== undefined && asked !== null && asked !== "") {
+    const v = String(asked).toLowerCase();
+    if (v === "all") return null;
+    if (v === "archived" || v === "2") return sql`${eff} = 2`;
+    if (v === "deleted" || v === "1") return sql`${eff} = 1`;
+    if (v === "active" || v === "0") return sql`${eff} = 0`;
+  }
+  if (opts?.includeDeleted && opts?.includeArchived) return null;
+  if (opts?.includeArchived) return sql`${eff} <> 1`;
+  if (opts?.includeDeleted) return sql`${eff} <> 2`;
+  return sql`${eff} not in (1, 2)`;
+}
+
+/** A from/to (YYYY-MM-DD) range on a date or timestamp column, as rowDate reads it. */
+function dateRangeSql(column: SQLWrapper, from?: string, to?: string): SQL[] {
+  const out: SQL[] = [];
+  if (from || to) out.push(sql`length(${column}) >= 10`);
+  if (from) out.push(sql`substr(${column}, 1, 10) >= ${from}`);
+  if (to) out.push(sql`substr(${column}, 1, 10) <= ${to}`);
+  return out;
+}
+
+/**
+ * One page (limit/offset) of invoices, payments or time entries, filtered, ordered and paged in
+ * SQL, with the same rows, order and fields as listResourcesUnpaged gives for those filters. Large
+ * books have tens of thousands of each: reading and formatting every row (and every invoice line)
+ * for each page took seconds, and every row at once is more than a Durable Object can hold or
+ * return. Undefined when this can't be done in SQL (a search, a status filter, a filter on a
+ * computed field): the caller lists every row as before.
+ */
+export function listPageFromSql(
+  db: DatabaseClient,
+  resource: ResourceName,
+  query?: string,
+  opts?: ListResourcesOptions,
+): Array<Record<string, unknown>> | undefined {
+  if (opts?.limit === undefined || opts.limit === null) return undefined;
+  if (query?.trim() || (opts.status && opts.status !== "all")) return undefined;
+  const limit = Math.max(0, Math.floor(Number(opts.limit)) || 0);
+  const offset = Math.max(0, Math.floor(Number(opts.offset ?? 0)) || 0);
+  const from = opts.from?.slice(0, 10) || undefined;
+  const to = opts.to?.slice(0, 10) || undefined;
+  const where = (conditions: Array<SQL | null | undefined>) => {
+    const list = conditions.filter((c): c is SQL => Boolean(c));
+    return list.length ? and(...list) : undefined;
+  };
+  const baseCurrency = () => loadReportBusinessInfo(db).baseCurrency;
+  switch (resource) {
+    case "invoices": {
+      // Projects are read from each invoice's raw JSON, and an invoice has no invoice id.
+      if (opts.projectSourceId || opts.invoiceSourceId) return undefined;
+      const base = baseCurrency();
+      const rows = db
+        .select()
+        .from(invoices)
+        .where(
+          where([
+            visibilitySql(invoices.visibilityState, opts),
+            opts.clientSourceId ? eq(invoices.clientSourceId, opts.clientSourceId) : null,
+            opts.currencyCode
+              ? sql`upper(coalesce(nullif(${invoices.currencyCode}, ''), ${base})) = ${opts.currencyCode.toUpperCase()}`
+              : null,
+            ...dateRangeSql(invoices.createDate, from, to),
+          ]),
+        )
+        .orderBy(desc(invoices.createDate), desc(invoices.id))
+        .limit(limit)
+        .offset(offset)
+        .all();
+      const ids = rows.map((r) => r.sourceId);
+      const linesByInv = new Map<string, Array<typeof invoiceLines.$inferSelect>>();
+      for (const line of db
+        .select()
+        .from(invoiceLines)
+        .where(inJsonArray(invoiceLines.invoiceSourceId, ids))
+        .orderBy(asc(invoiceLines.position), asc(invoiceLines.id))
+        .all()) {
+        const arr = linesByInv.get(line.invoiceSourceId) ?? [];
+        arr.push(line);
+        linesByInv.set(line.invoiceSourceId, arr);
+      }
+      const fromTemplate = new Map(
+        db
+          .select({
+            profile: recurringRuns.profileSourceId,
+            invoice: recurringRuns.invoiceSourceId,
+          })
+          .from(recurringRuns)
+          .where(inJsonArray(recurringRuns.invoiceSourceId, ids))
+          .all()
+          .map((r) => [r.invoice as string, r.profile]),
+      );
+      return rows.map((inv) => {
+        const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+        return {
+          ...formatInvoiceRow(inv, linesByInv.get(inv.sourceId) ?? [], undefined, base),
+          recurringProfileSourceId:
+            fromTemplate.get(inv.sourceId) ?? str(raw.recurring_profile_source_id) ?? null,
+        };
+      });
+    }
+    case "payments": {
+      // A payment has no project.
+      if (opts.projectSourceId) return undefined;
+      return db
+        .select()
+        .from(payments)
+        .where(
+          where([
+            visibilitySql(payments.visibilityState, opts),
+            opts.clientSourceId ? eq(payments.clientSourceId, opts.clientSourceId) : null,
+            opts.invoiceSourceId ? eq(payments.invoiceSourceId, opts.invoiceSourceId) : null,
+            opts.currencyCode
+              ? sql`upper(coalesce(${payments.currencyCode}, '')) = ${opts.currencyCode.toUpperCase()}`
+              : null,
+            ...dateRangeSql(payments.date, from, to),
+          ]),
+        )
+        .orderBy(desc(payments.date), desc(payments.id))
+        .limit(limit)
+        .offset(offset)
+        .all();
+    }
+    case "timeEntries": {
+      // Time entries have no currency, and are never archived or deleted (visibility 0).
+      if (opts.currencyCode) return undefined;
+      if (!visibilityAllows(0, opts)) return [];
+      const rows = db
+        .select()
+        .from(timeEntries)
+        .where(
+          where([
+            opts.clientSourceId ? eq(timeEntries.clientSourceId, opts.clientSourceId) : null,
+            opts.projectSourceId ? eq(timeEntries.projectSourceId, opts.projectSourceId) : null,
+            opts.invoiceSourceId ? eq(timeEntries.invoiceSourceId, opts.invoiceSourceId) : null,
+            ...dateRangeSql(timeEntries.startedAt, from, to),
+          ]),
+        )
+        .orderBy(desc(timeEntries.startedAt), desc(timeEntries.id))
+        .limit(limit)
+        .offset(offset)
+        .all();
+      const names = timeEntryNames(db);
+      return rows.map((r) => formatTimeEntryRow(r, names));
+    }
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * For a search of the invoice list: the invoices whose stored text contains it, in SQL, so a search
+ * doesn't format every invoice. Every invoice matchesQuery could match is kept. Null (read them all)
+ * when the search could match a value the list works out (a default status or the base
+ * currency) or isn't plain ASCII (SQLite's lower() only folds ASCII).
+ */
+function invoiceSearchSql(query: string | undefined, baseCurrency: string): SQL | null {
+  const q = query?.trim().toLowerCase();
+  if (!q) return null;
+  if (!/^[ -~]+$/.test(q)) return null;
+  const derived = ["draft", "sent", "paid", "partial", "unpaid", baseCurrency.toLowerCase()];
+  if (derived.some((v) => v.includes(q))) return null;
+  const columns = [
+    invoices.sourceId,
+    invoices.organization,
+    invoices.firstName,
+    invoices.lastName,
+    invoices.invoiceNumber,
+    invoices.description,
+    invoices.notes,
+    invoices.terms,
+    invoices.poNumber,
+    invoices.status,
+    invoices.displayStatus,
+    invoices.v3Status,
+    invoices.paymentStatus,
+    invoices.currencyCode,
+    invoices.amount,
+  ];
+  const any = sql.join(
+    [
+      ...columns.map((c) => sql`instr(lower(coalesce(${c}, '')), ${q}) > 0`),
+      // The list shows the amount with two decimals.
+      sql`instr(printf('%.2f', coalesce(${invoices.amount}, 0)), ${q}) > 0`,
+    ],
+    sql` or `,
+  );
+  return sql`(${any})`;
+}
+
+/** Whether a row with this visibility passes the list's visibility options. */
+function visibilityAllows(vis: number, opts?: ListResourcesOptions): boolean {
+  return matchesVisibility(vis, opts);
+}
+
+/** A time entry as the list shows it (names, title, status). */
+function formatTimeEntryRow(
+  r: typeof timeEntries.$inferSelect,
+  names: ReturnType<typeof timeEntryNames>,
+) {
+  return {
+    ...r,
+    ...names(r),
+    title: r.note || "Time Entry",
+    issueDate: r.startedAt ? r.startedAt.slice(0, 10) : null,
+    startDate: r.startedAt,
+    status: r.billed
+      ? "billed"
+      : !r.isLogged && r.activeTimer
+        ? "running"
+        : r.billable === false
+          ? "non-billable"
+          : "unbilled",
+    visibilityState: 0,
+  };
 }
 
 function listResourcesUnpaged(
@@ -1199,14 +1424,25 @@ function listResourcesUnpaged(
     }
 
     case "invoices": {
+      // A search reads only the invoices that can match (applyCommonFilters still decides).
+      const search = invoiceSearchSql(query, baseCurrency);
       const rows = db
         .select()
         .from(invoices)
+        .where(search ?? undefined)
         .orderBy(desc(invoices.createDate), desc(invoices.id))
         .all();
       const allLines = db
         .select()
         .from(invoiceLines)
+        .where(
+          search
+            ? inJsonArray(
+                invoiceLines.invoiceSourceId,
+                rows.map((r) => r.sourceId),
+              )
+            : undefined,
+        )
         .orderBy(asc(invoiceLines.position), asc(invoiceLines.id))
         .all();
       const linesByInv = new Map<string, Array<typeof invoiceLines.$inferSelect>>();
@@ -1550,21 +1786,7 @@ function listResourcesUnpaged(
         .all();
       const names = timeEntryNames(db);
       return applyCommonFilters(
-        rows.map((r) => ({
-          ...r,
-          ...names(r),
-          title: r.note || "Time Entry",
-          issueDate: r.startedAt ? r.startedAt.slice(0, 10) : null,
-          startDate: r.startedAt,
-          status: r.billed
-            ? "billed"
-            : !r.isLogged && r.activeTimer
-              ? "running"
-              : r.billable === false
-                ? "non-billable"
-                : "unbilled",
-          visibilityState: 0,
-        })),
+        rows.map((r) => formatTimeEntryRow(r, names)),
         query,
         opts,
       );
@@ -2395,29 +2617,40 @@ export function summarizeDashboard(
     return d >= selectedRange.start && d <= selectedRange.end;
   };
 
+  // Only the columns the widgets use: whole rows (their raw and settings JSON) cost seconds in
+  // large books.
   const activeClients = db
-    .select()
+    .select({ sourceId: clients.sourceId })
     .from(clients)
     .where(sql`coalesce(${clients.visibilityState}, 0) not in (1, 2)`)
     .all()
     .filter((c) => !options.allowClient || options.allowClient(c.sourceId));
 
-  const activeInvoices = db
-    .select()
-    .from(invoices)
-    .where(sql`coalesce(${invoices.visibilityState}, 0) not in (1, 2)`)
-    .all()
-    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
-
-  // What clients owe, and what was invoiced and paid, count archived invoices too
+  // Every invoice that isn't deleted, read once: the active ones (not archived) for the counts, and
+  // for what clients owe, and what was invoiced and paid, archived ones too
   // (src/shared/receivables.ts): archiving only tidies the list.
-  const issuedInvoices = db
-    .select()
+  const undeletedInvoices = db
+    .select({
+      sourceId: invoices.sourceId,
+      clientSourceId: invoices.clientSourceId,
+      visibilityState: invoices.visibilityState,
+      status: invoices.status,
+      v3Status: invoices.v3Status,
+      displayStatus: invoices.displayStatus,
+      paymentStatus: invoices.paymentStatus,
+      outstanding: invoices.outstanding,
+      amount: invoices.amount,
+      paidAmount: invoices.paidAmount,
+      currencyCode: invoices.currencyCode,
+      dueDate: invoices.dueDate,
+      createDate: invoices.createDate,
+    })
     .from(invoices)
     .where(sql`coalesce(${invoices.visibilityState}, 0) <> 1`)
     .all()
-    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null))
-    .filter((r) => isReceivableInvoice(r));
+    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
+  const activeInvoices = undeletedInvoices.filter((r) => (r.visibilityState ?? 0) !== 2);
+  const issuedInvoices = undeletedInvoices.filter((r) => isReceivableInvoice(r));
   const owedInvoices = issuedInvoices.filter((r) => receivableBalance(r) > 0);
   const receivablesIn = (curr: string) =>
     summarizeReceivables(owedInvoices, {
@@ -2427,21 +2660,35 @@ export function summarizeDashboard(
     });
 
   const activeEstimates = db
-    .select()
+    .select({
+      clientSourceId: estimates.clientSourceId,
+      currencyCode: estimates.currencyCode,
+      amount: estimates.amount,
+    })
     .from(estimates)
     .where(sql`coalesce(${estimates.visibilityState}, 0) not in (1, 2)`)
     .all()
     .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
 
   const activePayments = db
-    .select()
+    .select({
+      clientSourceId: payments.clientSourceId,
+      currencyCode: payments.currencyCode,
+      amount: payments.amount,
+    })
     .from(payments)
     .where(sql`coalesce(${payments.visibilityState}, 0) not in (1, 2)`)
     .all()
     .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
 
   const activeExpenses = db
-    .select()
+    .select({
+      clientSourceId: expenses.clientSourceId,
+      currencyCode: expenses.currencyCode,
+      amount: expenses.amount,
+      date: expenses.date,
+      categorySourceId: expenses.categorySourceId,
+    })
     .from(expenses)
     .where(sql`coalesce(${expenses.visibilityState}, 0) not in (1, 2)`)
     .all()
@@ -2579,7 +2826,12 @@ export function summarizeDashboard(
     }));
 
   // Unbilled Time: the same figure (and rate rule) as the dashboard card and the reports.
-  const unbilledTime = summarizeUnbilledTime(db, { year: selectedYear });
+  const unbilledTime = summarizeUnbilledTime(
+    db,
+    options.allowClient
+      ? { year: selectedYear, allowClient: options.allowClient }
+      : { year: selectedYear },
+  );
 
   const bankConnectionsRows = db.select().from(bankConnections).all().map(withSafeRaw);
 

@@ -840,7 +840,10 @@ function profileLabel(deps: Deps, profile: Profile): string {
 export async function runRecurringStep(
   deps: Deps & { recordEvent: RecordEvent; lockedSkips?: LockedSkip[] },
 ): Promise<number | null> {
-  for (const profile of dueProfiles(deps.db)) {
+  // A batch of templates per alarm (each may issue, email and charge several invoices), so many
+  // due on one day never run past the Durable Object's CPU limit: the rest go a second later.
+  const due = dueProfiles(deps.db);
+  for (const profile of due.slice(0, RECURRING_PROFILES_PER_RUN)) {
     try {
       const results = await runProfile(deps, profile, {
         recordEvent: deps.recordEvent,
@@ -863,8 +866,12 @@ export async function runRecurringStep(
       });
     }
   }
+  if (due.length > RECURRING_PROFILES_PER_RUN) return Date.now() + 1_000;
   return recurringPendingAt(deps.db);
 }
+
+/** Recurring templates one alarm runs. */
+export const RECURRING_PROFILES_PER_RUN = 25;
 
 /** A template the scheduler bills: Active and not deleted (archived ones still bill, as in FreshBooks). */
 function running(p: { status?: unknown; visibilityState?: unknown }): boolean {

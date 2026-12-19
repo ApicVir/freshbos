@@ -1,6 +1,7 @@
 /**
  * Read-only views: dashboard aggregate, reports, document PDFs/HTML and the migration check.
  */
+import { withRequestCache } from "../repositories/request-cache";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { clients, estimates, invoices } from "../../db/schema";
@@ -11,7 +12,6 @@ import {
   isIsoDate,
   KNOWN_REPORT_TYPES,
   runReport,
-  summarizeUnbilledTime,
 } from "../repositories/reports";
 import { summarizeDashboard } from "../repositories/resources";
 import {
@@ -54,13 +54,12 @@ export const dashboard = defineOp({
     // Client Access: the widgets count only the clients the member sees. Profit and loss covers
     // the whole business, so it's left empty for them (as the Profit and Loss report is refused).
     const allowClient = clientFilterOf(ctx);
-    const summary = summarizeDashboard(db, currency || undefined, { year, allowClient });
+    // One cache for every report the widgets run (src/server/repositories/request-cache.ts).
     // Profit and loss comes from the report engine (in summarizeDashboard), and unbilled time
     // too, so the dashboard matches the Profit and Loss and Time Entry Details reports.
-    return {
-      ...summary,
-      unbilledTime: summarizeUnbilledTime(db, allowClient ? { year, allowClient } : { year }),
-    };
+    return withRequestCache(db, () =>
+      summarizeDashboard(db, currency || undefined, { year, allowClient }),
+    );
   },
 });
 
@@ -107,7 +106,7 @@ export const report = defineOp({
     // Point-in-time reports ignore the start date.
     if (start && end && start > end && !AS_OF_REPORTS.has(baseReportType(type)))
       throw new OpError(400, "The start date must be on or before the end date");
-    return runReport(db, type, params, { allowClient });
+    return withRequestCache(db, () => runReport(db, type, params, { allowClient }));
   },
 });
 
