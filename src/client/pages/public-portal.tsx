@@ -66,7 +66,9 @@ function storedSheetTotals(lines: unknown, doc: Raw, business?: unknown) {
 // ============================ Shared layout ============================
 
 function PortalFooter({ t }: { t?: Translate }) {
-  const onClientPortal = typeof window !== "undefined" && window.location.pathname === "/portal";
+  const onClientPortal =
+    typeof window !== "undefined" &&
+    (window.location.pathname === "/portal" || window.location.pathname.startsWith("/portal/"));
   return (
     <footer
       style={{

@@ -98,6 +98,20 @@ type PortalDocuments = {
   /** Projects the client was invited to (older servers don't send it). */
   projects?: PortalProject[];
 };
+/** An agreement sent to the client (GET /api/portal/agreements). */
+type PortalAgreement = {
+  id: string;
+  number: string;
+  title: string;
+  status: string;
+  sentAt: string | null;
+  completedAt: string | null;
+  /** The signed-in address is one of its signers (null: read only). */
+  you: { status: string; signedAt: string | null } | null;
+  /** Waiting for the signed-in address's signature now. */
+  awaitingYou: boolean;
+  hasSignedPdf: boolean;
+};
 type SessionPayload = {
   authenticated: boolean;
   client?: { name: string; email: string };
@@ -357,7 +371,7 @@ function ConfirmLink({
   );
 }
 
-type Tab = "invoices" | "estimates" | "payments" | "credits" | "team" | "projects";
+type Tab = "invoices" | "estimates" | "payments" | "credits" | "team" | "projects" | "agreements";
 
 type CommentTarget = { kind: "invoice" | "estimate"; token: string; number: string };
 
@@ -371,6 +385,7 @@ function Dashboard({
   canManageTeam: boolean;
 }) {
   const [docs, setDocs] = useState<PortalDocuments | null>(null);
+  const [agreements, setAgreements] = useState<PortalAgreement[]>([]);
   const [error, setError] = useState(false);
   const [commentsFor, setCommentsFor] = useState<CommentTarget | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -385,6 +400,10 @@ function Dashboard({
         if (err instanceof PublicFetchError && err.status === 401) void onSignedOut();
         else setError(true);
       });
+    // Agreements sent to the client (#408); the tab shows when there are any.
+    publicGet<{ data: PortalAgreement[] }>("/api/portal/agreements")
+      .then((res) => setAgreements(res.data))
+      .catch(() => undefined);
   }, []);
 
   const signOut = async () => {
@@ -421,6 +440,9 @@ function Dashboard({
     ["team", t("teamTab"), null],
     ...(docs.projects?.length
       ? [["projects", t("projectsTab"), docs.projects.length] as [Tab, string, number]]
+      : []),
+    ...(agreements.length
+      ? [["agreements", t("agreementsTab"), agreements.length] as [Tab, string, number]]
       : []),
   ];
   const openedProject = docs.projects?.find((p) => p.id === projectId) ?? null;
@@ -517,6 +539,7 @@ function Dashboard({
               canManage={canManageTeam}
             />
           ) : null}
+          {tab === "agreements" ? <AgreementTable rows={agreements} t={t} locale={locale} /> : null}
           {tab === "projects" ? (
             <ProjectList
               rows={docs.projects ?? []}
@@ -1119,6 +1142,75 @@ function SavedCardSection({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function agreementBadge(a: PortalAgreement, t: Translate): { label: string; tone: string } {
+  if (a.status === "completed") return { label: t("agreementCompleted"), tone: "green" };
+  if (a.status === "declined") return { label: t("statusDeclined"), tone: "red" };
+  if (a.status === "voided") return { label: t("agreementCancelled"), tone: "gray" };
+  if (a.status === "expired") return { label: t("agreementExpired"), tone: "gray" };
+  if (a.status === "awaiting_countersign")
+    return { label: t("agreementAwaitingCountersign"), tone: "amber" };
+  if (a.awaitingYou) return { label: t("agreementToSign"), tone: "blue" };
+  return { label: t("agreementWaiting"), tone: "amber" };
+}
+
+/** The agreements sent to the client: each opens in the portal, where its signer signs it. */
+function AgreementTable({
+  rows,
+  t,
+  locale,
+}: {
+  rows: PortalAgreement[];
+  t: Translate;
+  locale?: string;
+}) {
+  return (
+    <table className="tbl">
+      <thead>
+        <tr>
+          <th>{t("agreementTitle")}</th>
+          <th>{t("date")}</th>
+          <th>{t("status")}</th>
+          <th />
+        </tr>
+      </thead>
+      <tbody>
+        {rows.length === 0 ? <Empty cols={4}>{t("noAgreementsYet")}</Empty> : null}
+        {rows.map((a) => {
+          const badge = agreementBadge(a, t);
+          const href = `/portal/agreements/${encodeURIComponent(a.id)}`;
+          return (
+            <tr key={a.id}>
+              <td>
+                <strong>{a.title}</strong>
+                <div className="muted" style={{ fontSize: 12.5 }}>
+                  {a.number}
+                </div>
+              </td>
+              <td>{a.sentAt ? formatDate(a.sentAt.slice(0, 10), locale) : "—"}</td>
+              <td>
+                <span className={`badge ${badge.tone}`}>{badge.label}</span>
+              </td>
+              <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                {a.hasSignedPdf ? (
+                  <a
+                    className="btn"
+                    href={`/api/portal/agreements/${encodeURIComponent(a.id)}/pdf`}
+                  >
+                    {t("agreementSignedPdf")}
+                  </a>
+                ) : null}{" "}
+                <a className={`btn${a.awaitingYou ? " primary" : ""}`} href={href}>
+                  {a.awaitingYou ? t("agreementReviewAndSign") : t("view")}
+                </a>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
