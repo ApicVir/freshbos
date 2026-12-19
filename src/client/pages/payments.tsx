@@ -276,11 +276,21 @@ export function PaymentsPage() {
     return m;
   }, [clientsQuery.data]);
 
+  // The invoice of the payment being edited when the invoice list leaves it out (an archived
+  // invoice still takes payments, #217), fetched on its own so the edit can still be saved (#360).
+  const [editingInvoice, setEditingInvoice] = useState<InvoiceRow | null>(null);
+  const invoiceOptions = useMemo(() => {
+    const list = invoicesQuery.data ?? [];
+    return editingInvoice && !list.some((inv) => inv.sourceId === editingInvoice.sourceId)
+      ? [...list, editingInvoice]
+      : list;
+  }, [invoicesQuery.data, editingInvoice]);
+
   const invoiceById = useMemo(() => {
     const m = new Map<string, InvoiceRow>();
-    for (const inv of invoicesQuery.data ?? []) m.set(inv.sourceId, inv);
+    for (const inv of invoiceOptions) m.set(inv.sourceId, inv);
     return m;
-  }, [invoicesQuery.data]);
+  }, [invoiceOptions]);
 
   const invoiceNumbers = useMemo(() => {
     const m = new Map<string, string>();
@@ -322,6 +332,16 @@ export function PaymentsPage() {
       );
       p = { ...row, ...detail.data };
       version = detail.version;
+      const invoiceId = p.invoiceSourceId;
+      setEditingInvoice(
+        invoiceId && !(invoicesQuery.data ?? []).some((inv) => inv.sourceId === invoiceId)
+          ? (
+              await apiGet<DetailResponse<InvoiceRow>>(
+                `/api/resources/invoices/${encodeURIComponent(invoiceId)}`,
+              )
+            ).data
+          : null,
+      );
     } catch (err) {
       toast(`Could not open payment: ${(err as Error).message}`, "error");
       return;
@@ -1011,12 +1031,12 @@ export function PaymentsPage() {
                       onChange={(e) => handleSelectInvoiceForPayment(e.target.value)}
                     >
                       <option value="">
-                        {(invoicesQuery.data ?? []).length === 0
+                        {invoiceOptions.length === 0
                           ? "No invoices yet: create one first"
                           : "Select Invoice…"}
                       </option>
                       {/* Open invoices first (by client), then paid ones (needed when editing older payments). */}
-                      {[...(invoicesQuery.data ?? [])]
+                      {[...invoiceOptions]
                         .filter(
                           (inv) =>
                             Number(inv.visibilityState ?? 0) === 0 ||
