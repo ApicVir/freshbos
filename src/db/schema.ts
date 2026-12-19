@@ -295,6 +295,7 @@ export const invoices = sqliteTable(
   (table) => ({
     clientIdx: index("invoices_client_idx").on(table.clientSourceId),
     createDateIdx: index("invoices_create_date_idx").on(table.createDate),
+    numberIdx: index("invoices_number_idx").on(table.invoiceNumber),
   }),
 );
 
@@ -404,6 +405,7 @@ export const estimates = sqliteTable(
   (table) => ({
     clientIdx: index("estimates_client_idx").on(table.clientSourceId),
     projectIdx: index("estimates_project_idx").on(table.projectSourceId),
+    numberIdx: index("estimates_number_idx").on(table.estimateNumber),
   }),
 );
 

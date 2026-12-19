@@ -4,9 +4,10 @@ import {
   isKnownCurrency,
   unknownCurrencyMessage,
 } from "../../shared/currencies";
-import { and, asc, desc, eq, getTableName, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableName, isNull, ne, sql } from "drizzle-orm";
 import type { SQL, SQLWrapper } from "drizzle-orm";
 import { assertRecordDeletable, assertRecordUpdatable } from "./reconciliation-lock";
+import { assertDocumentNumberFree, nextDocumentNumber } from "./document-numbers";
 import {
   baselineItemInventory,
   normalizeStockInput,
@@ -3370,20 +3371,182 @@ function defaultThemeColor(db: DatabaseClient): string {
   );
 }
 
-export function nextInvoiceNumber(db: DatabaseClient): string {
-  const row = db
-    .select({ max: sql<number>`max(cast(${invoices.invoiceNumber} as integer))` })
-    .from(invoices)
-    .get();
-  return String((row?.max ?? 0) + 1).padStart(7, "0");
+/** The estimate's links to its invoices, without `invoiceSourceId`. */
+function withoutInvoiceLink(value: unknown, invoiceSourceId: string): unknown[] {
+  return (Array.isArray(value) ? value : []).filter(
+    (link) => !(isRecord(link) && String(link.invoiceid ?? "") === invoiceSourceId),
+  );
 }
 
-export function nextEstimateNumber(db: DatabaseClient): string {
-  const row = db
-    .select({ max: sql<number>`max(cast(${estimates.estimateNumber} as integer))` })
-    .from(estimates)
+/**
+ * The invoice an estimate was converted to was deleted (#509): the estimate is no longer Invoiced
+ * and goes back to the status it had (accepted stays accepted), so it can be converted again.
+ */
+function unlinkConvertedEstimate(
+  db: DatabaseClient,
+  estimateSourceId: string,
+  invoiceSourceId: string,
+) {
+  const est = db.select().from(estimates).where(eq(estimates.sourceId, estimateSourceId)).get();
+  if (!est) return;
+  // Still converted if another live invoice came from it.
+  const other = db
+    .select({ sourceId: invoices.sourceId })
+    .from(invoices)
+    .where(
+      and(
+        eq(invoices.estimateSourceId, estimateSourceId),
+        ne(invoices.sourceId, invoiceSourceId),
+        sql`coalesce(${invoices.visibilityState}, 0) <> 1`,
+      ),
+    )
     .get();
-  return String((row?.max ?? 0) + 1).padStart(7, "0");
+  if (other) return;
+  const raw = isRecord(est.rawJson) ? { ...est.rawJson } : {};
+  const before = str(raw.status_before_invoiced);
+  const status = est.accepted
+    ? "accepted"
+    : before && !["invoiced", "deleted"].includes(before)
+      ? before
+      : "sent";
+  const statusInt =
+    { draft: 1, sent: 2, viewed: 3, declined: 4, accepted: 5 }[status as "sent"] ?? 2;
+  const nowFb = fbTimestamp();
+  const logs = Array.isArray(est.auditLogsJson) ? [...est.auditLogsJson] : [];
+  logs.push({
+    id: logs.length + 1,
+    estimateid: Number(estimateSourceId) || estimateSourceId,
+    event: "Invoice deleted",
+    status: statusInt,
+    display_status: status === "draft" ? "draft" : "sent",
+    invoiced: false,
+    invoiceid: Number(invoiceSourceId) || invoiceSourceId,
+    created_at: nowFb,
+    ...auditStamp(null, new Date().toISOString()),
+  });
+  const links = withoutInvoiceLink(est.invoiceIdsJson, invoiceSourceId);
+  Object.assign(raw, {
+    status: statusInt,
+    ui_status: status,
+    display_status: status === "draft" ? "draft" : "sent",
+    invoiced: false,
+    invoices: withoutInvoiceLink(raw.invoices, invoiceSourceId),
+    audit_logs: logs,
+  });
+  delete raw.status_before_invoiced;
+  db.update(estimates)
+    .set({
+      invoiced: false,
+      status,
+      uiStatus: status,
+      v3Status: status,
+      displayStatus: status === "draft" ? "draft" : "sent",
+      invoiceIdsJson: links,
+      auditLogsJson: logs,
+      updatedAt: nowFb,
+      rawJson: raw,
+    })
+    .where(eq(estimates.sourceId, estimateSourceId))
+    .run();
+}
+
+/**
+ * A deleted invoice converted from an estimate is restored: the estimate is Invoiced again. Refused
+ * (409) when the estimate was converted to another invoice since, as one estimate makes one invoice.
+ */
+function relinkConvertedEstimate(
+  db: DatabaseClient,
+  estimateSourceId: string,
+  invoiceSourceId: string,
+) {
+  const est = db.select().from(estimates).where(eq(estimates.sourceId, estimateSourceId)).get();
+  if (!est) return;
+  const other = db
+    .select({ sourceId: invoices.sourceId, invoiceNumber: invoices.invoiceNumber })
+    .from(invoices)
+    .where(
+      and(
+        eq(invoices.estimateSourceId, estimateSourceId),
+        ne(invoices.sourceId, invoiceSourceId),
+        sql`coalesce(${invoices.visibilityState}, 0) <> 1`,
+      ),
+    )
+    .get();
+  if (other)
+    throw httpError(
+      409,
+      `This invoice can't be restored: its estimate was converted again, to invoice ${other.invoiceNumber ?? other.sourceId}. Delete that invoice first.`,
+    );
+  if (est.invoiced) return;
+  const raw = isRecord(est.rawJson) ? { ...est.rawJson } : {};
+  const link = { invoiceid: Number(invoiceSourceId) || invoiceSourceId, status: 1, vis_state: 0 };
+  const links = [...withoutInvoiceLink(est.invoiceIdsJson, invoiceSourceId), link];
+  if (est.uiStatus && est.uiStatus !== "invoiced") raw.status_before_invoiced = est.uiStatus;
+  Object.assign(raw, {
+    status: 6,
+    ui_status: "invoiced",
+    invoiced: true,
+    invoices: [...withoutInvoiceLink(raw.invoices, invoiceSourceId), link],
+  });
+  db.update(estimates)
+    .set({
+      invoiced: true,
+      status: "6",
+      uiStatus: "invoiced",
+      v3Status: "invoiced",
+      invoiceIdsJson: links,
+      updatedAt: fbTimestamp(),
+      rawJson: raw,
+    })
+    .where(eq(estimates.sourceId, estimateSourceId))
+    .run();
+}
+
+/** Why an accepted or converted estimate's status can't be changed by hand (#509). */
+function estimateStatusLockedMessage(invoiced: boolean): string {
+  return invoiced
+    ? "This estimate was converted to an invoice, so its status follows the invoice. Delete the invoice first to change it."
+    : "This estimate was accepted and can't be marked as sent or declined. Duplicate it to start again, or edit its lines (it returns to Sent).";
+}
+
+/** What an estimate's lines charge (names, quantities, rates, amounts and taxes), to tell a changed offer. */
+function estimateLinesFingerprint(
+  lines: ReadonlyArray<Record<string, unknown>> | ReadonlyArray<object>,
+  currency: string,
+): string {
+  return JSON.stringify(
+    (lines as ReadonlyArray<Record<string, unknown>>).map((l) => [
+      (str(l.name) ?? "Item").toLowerCase(),
+      num(l.qty ?? l.quantity),
+      num(l.unitCost ?? l.unitCostAmount),
+      minorOf(l.lineSubtotal ?? l.amount, currency),
+      num(l.taxRate1),
+      num(l.taxRate2),
+    ]),
+  );
+}
+
+/**
+ * An estimate's Valid Until date from a request body (FreshBooks' API calls it due_date; the editor
+ * sends dueDate): undefined when not sent, null to clear, else a real YYYY-MM-DD day.
+ */
+function estimateValidUntilFromBody(body: Body): string | null | undefined {
+  const value = body.dueDate ?? body.due_date ?? body.validUntil;
+  if (value === undefined) return undefined;
+  const v = str(value);
+  if (!v) return null;
+  if (!isRealIsoDay(v.slice(0, 10))) throw httpError(400, invalidDateMessage(v));
+  return v.slice(0, 10);
+}
+
+/** The next invoice number: the last one's trailing digits plus one (src/server/repositories/document-numbers.ts). */
+export function nextInvoiceNumber(db: DatabaseClient): string {
+  return nextDocumentNumber(db, "invoices");
+}
+
+/** The next estimate number: the last one's trailing digits plus one (EST-100 → EST-101). */
+export function nextEstimateNumber(db: DatabaseClient): string {
+  return nextDocumentNumber(db, "estimates");
 }
 
 function nextCreditNumber(db: DatabaseClient): string {
@@ -6297,7 +6460,10 @@ function createTypedResourceImpl(
         : undefined;
       const currency =
         str(body.currencyCode ?? body.currency_code ?? clientRow?.currencyCode) ?? baseCurrency;
-      const invoiceNumber = str(body.invoiceNumber ?? body.invoice_number) ?? nextInvoiceNumber(db);
+      const givenInvoiceNumber = str(body.invoiceNumber ?? body.invoice_number);
+      // As in FreshBooks, a number is used once, archived and deleted invoices included (#509).
+      if (givenInvoiceNumber) assertDocumentNumberFree(db, "invoices", givenInvoiceNumber);
+      const invoiceNumber = givenInvoiceNumber ?? nextInvoiceNumber(db);
       const createDate = str(body.createDate ?? body.create_date) ?? today;
       const dueDate = str(body.dueDate ?? body.due_date) ?? createDate;
       // Checked against a date of issue that was sent: one left to default to today isn't a choice.
@@ -6564,8 +6730,10 @@ function createTypedResourceImpl(
         : undefined;
       const currency =
         str(body.currencyCode ?? body.currency_code ?? clientRow?.currencyCode) ?? baseCurrency;
-      const estimateNumber =
-        str(body.estimateNumber ?? body.estimate_number) ?? nextEstimateNumber(db);
+      const givenEstimateNumber = str(body.estimateNumber ?? body.estimate_number);
+      // As in FreshBooks, a number is used once, archived and deleted estimates included (#509).
+      if (givenEstimateNumber) assertDocumentNumberFree(db, "estimates", givenEstimateNumber);
+      const estimateNumber = givenEstimateNumber ?? nextEstimateNumber(db);
       const createDate = str(body.createDate ?? body.create_date) ?? today;
 
       const math = computeDocumentLinesAndTotals(
@@ -6642,9 +6810,12 @@ function createTypedResourceImpl(
       ];
       const deposit = depositFromBody(body, math.totalAmount, {}, currency);
       const proposal = proposalFromBody(db, body);
+      // Valid Until (#509): kept where the editor, the PDF and the portal read it.
+      const validUntil = estimateValidUntilFromBody(body);
 
       const rawJson = {
         ...depositRaw(deposit),
+        ...(validUntil ? { dueDate: validUntil } : {}),
         id: numId,
         estimateid: numId,
         estimate_number: estimateNumber,
@@ -8339,6 +8510,9 @@ function updateTypedResourceImpl(
         assertDueNotBeforeIssue(createDate, dueDate);
       const invoiceNumber =
         str(body.invoiceNumber ?? body.invoice_number) ?? (existing.invoiceNumber as string | null);
+      // A changed number must be free, archived and deleted invoices included (#509).
+      if (invoiceNumber && invoiceNumber !== existing.invoiceNumber)
+        assertDocumentNumberFree(db, "invoices", invoiceNumber, sourceId);
 
       const hasLinesUpdate = Array.isArray(body.lines);
       const hasDiscountUpdate = DISCOUNT_KEYS.some((k) => body[k] !== undefined);
@@ -8694,6 +8868,9 @@ function updateTypedResourceImpl(
       const estimateNumber =
         str(body.estimateNumber ?? body.estimate_number) ??
         (existing.estimateNumber as string | null);
+      // A changed number must be free, archived and deleted estimates included (#509).
+      if (estimateNumber && estimateNumber !== existing.estimateNumber)
+        assertDocumentNumberFree(db, "estimates", estimateNumber, sourceId);
 
       const hasLinesUpdate = Array.isArray(body.lines);
       const hasDiscountUpdate = DISCOUNT_KEYS.some((k) => body[k] !== undefined);
@@ -8725,11 +8902,38 @@ function updateTypedResourceImpl(
       const totalAmount = math ? math.totalAmount : num(existing.amount);
       const discountRate = math ? math.discountRate : num(existing.discountValue);
       const discountAmount = math ? math.discountAmount : Math.abs(num(existing.discountTotal));
-      const uiStatus =
-        str(body.uiStatus ?? body.ui_status ?? body.status) ??
-        (existing.uiStatus as string | null) ??
-        "draft";
+      const currentStatus = (existing.uiStatus as string | null) ?? "draft";
+      const requestedStatus = str(body.uiStatus ?? body.ui_status ?? body.status);
+      const wasAccepted = Boolean(existing.accepted);
+      const wasInvoiced = Boolean(existing.invoiced);
+      // An accepted or converted estimate keeps its status (#509): FreshBooks has no unaccept, and a
+      // converted one follows its invoice. Mark as Sent, Declined or Draft is refused rather than
+      // leaving the app and the client portal out of step.
+      if (
+        (wasAccepted || wasInvoiced) &&
+        requestedStatus &&
+        requestedStatus.toLowerCase() !== currentStatus.toLowerCase() &&
+        !(requestedStatus.toLowerCase() === "accepted" && !wasInvoiced)
+      )
+        throw httpError(409, estimateStatusLockedMessage(wasInvoiced));
+      // A changed estimate is a new offer: an accepted one whose lines or total change goes back to
+      // Sent, so the client accepts (and pays a deposit on) what they now see (#509).
+      const reofferred =
+        wasAccepted &&
+        !wasInvoiced &&
+        math !== null &&
+        (minorOf(totalAmount, currency) !== minorOf(existing.amount, currency) ||
+          (hasLinesUpdate &&
+            estimateLinesFingerprint(math.lines, currency) !==
+              estimateLinesFingerprint(
+                Array.isArray(existing.lines)
+                  ? (existing.lines as Array<Record<string, unknown>>)
+                  : [],
+                currency,
+              )));
+      const uiStatus = reofferred ? "sent" : (requestedStatus ?? currentStatus);
       const displayStatus = uiStatus === "draft" ? "draft" : "sent";
+      const validUntil = estimateValidUntilFromBody(body);
       const style = documentStyleFields(body);
       const hasStyle = Object.keys(style).length > 0;
       const presentation = presentationWithStyle(
@@ -8773,6 +8977,39 @@ function updateTypedResourceImpl(
         ...style,
         ...(hasStyle ? { presentation } : {}),
       };
+      if (validUntil !== undefined) {
+        delete nextRaw.due_date;
+        if (validUntil) nextRaw.dueDate = validUntil;
+        else delete nextRaw.dueDate;
+      }
+      let auditLogs: unknown[] | undefined;
+      if (reofferred) {
+        nextRaw.accepted = false;
+        nextRaw.status = 2;
+        // The old acceptance is kept for the record, but no longer counts.
+        if (nextRaw.signature || nextRaw.acceptedOnBehalfOfClient)
+          nextRaw.previousAcceptance = {
+            signature: nextRaw.signature ?? null,
+            acceptedOnBehalfOfClient: nextRaw.acceptedOnBehalfOfClient ?? null,
+            amount: existing.amount ?? null,
+            replacedAt: nowIso,
+          };
+        delete nextRaw.signature;
+        delete nextRaw.acceptedOnBehalfOfClient;
+        const logs = Array.isArray(existing.auditLogsJson) ? [...existing.auditLogsJson] : [];
+        logs.push({
+          id: logs.length + 1,
+          estimateid: Number(sourceId) || sourceId,
+          event: "Edited after acceptance: returned to Sent",
+          status: 2,
+          display_status: "sent",
+          accepted: false,
+          created_at: nowFb,
+          ...auditStamp(null, nowIso),
+        });
+        nextRaw.audit_logs = logs;
+        auditLogs = logs;
+      }
       const proposal = proposalFromBody(db, body);
       if (proposal) {
         nextRaw.rich_proposal = proposal.isProposal;
@@ -8862,6 +9099,7 @@ function updateTypedResourceImpl(
                 proposalSectionsJson: proposal.isProposal ? proposal.sections : null,
               }
             : {}),
+          ...(reofferred ? { accepted: false, auditLogsJson: auditLogs } : {}),
           visibilityState,
           updatedAt: nowFb,
           rawJson: nextRaw,
@@ -10910,6 +11148,10 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       // Billed amounts (flat-rate lines too) drop this invoice.
       for (const pid of billedProjects) recomputeProjectTotals(db, pid);
       releaseInvoicedExpenses(db, sourceId);
+      // The estimate it was converted from can be converted again (FreshBooks: "delete the converted
+      // invoice first and then re-convert the estimate").
+      if (existing?.estimateSourceId)
+        unlinkConvertedEstimate(db, String(existing.estimateSourceId), sourceId);
       return res;
     }
     case "estimates":
@@ -12159,6 +12401,9 @@ function executeSyncResourceAction(
       if (resource === "estimates") {
         const est = db.select().from(estimates).where(eq(estimates.sourceId, sourceId)).get();
         if (!est) return { ok: false, error: "Estimate not found" };
+        // Accepted or converted estimates keep their status (#509).
+        if (est.accepted || est.invoiced)
+          throw httpError(409, estimateStatusLockedMessage(Boolean(est.invoiced)));
         const raw = isRecord(est.rawJson) ? { ...est.rawJson } : {};
         const logs = Array.isArray(est.auditLogsJson) ? [...est.auditLogsJson] : [];
         logs.push({
@@ -12196,6 +12441,10 @@ function executeSyncResourceAction(
       const est = db.select().from(estimates).where(eq(estimates.sourceId, sourceId)).get();
       if (!est) return { ok: false, error: "Estimate not found" };
       const isAccept = action === "accept";
+      // Declining an accepted or converted estimate is refused (#509): FreshBooks has no unaccept,
+      // and a converted estimate's status follows its invoice.
+      if (!isAccept && (est.accepted || est.invoiced))
+        throw httpError(409, estimateStatusLockedMessage(Boolean(est.invoiced)));
       const nextUiStatus = isAccept ? "accepted" : "declined";
       const nextStatusInt = isAccept ? 5 : 4;
       const raw = isRecord(est.rawJson) ? { ...est.rawJson } : {};
@@ -12309,6 +12558,8 @@ function executeSyncResourceAction(
         ...auditStamp(actor, nowIso),
       });
 
+      // The status it goes back to if the invoice is deleted (#509).
+      if (est.uiStatus && est.uiStatus !== "invoiced") raw.status_before_invoiced = est.uiStatus;
       raw.status = 6;
       raw.ui_status = "invoiced";
       raw.invoiced = true;
@@ -12432,10 +12683,13 @@ function executeSyncResourceAction(
 
         if (resource === "invoices") {
           // Restoring a deleted invoice bills its time and expenses again, or is refused (#242).
-          const relinked =
-            targetVis === 0 && Number(existing.visibilityState ?? 0) === 1
-              ? relinkRestoredInvoice(db, sourceId)
-              : new Set<string>();
+          const restoringDeleted = targetVis === 0 && Number(existing.visibilityState ?? 0) === 1;
+          // Its estimate is converted again, unless it has been converted to another invoice since.
+          if (restoringDeleted && existing.estimateSourceId)
+            relinkConvertedEstimate(db, String(existing.estimateSourceId), sourceId);
+          const relinked = restoringDeleted
+            ? relinkRestoredInvoice(db, sourceId)
+            : new Set<string>();
           const restoredStatus =
             targetVis === 0 && existing.status === "deleted"
               ? (existing.v3Status as string) || "sent"

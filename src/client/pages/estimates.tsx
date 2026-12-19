@@ -78,6 +78,7 @@ import {
 import { useBusinessProfile } from "../lib/business";
 import { defaultCurrency, formatDate, money, moneyWithCode } from "../lib/format";
 import { estimateListStatus } from "../../shared/estimate-list";
+import { canMarkEstimateSent } from "./documents/estimate-status";
 
 const ESTIMATE_STATUSES = ["Accepted", "Draft", "Invoiced", "Sent", "Viewed", "Declined"];
 
@@ -272,19 +273,25 @@ export function EstimatesPage() {
       icon: <Send size={13} />,
       onClick: async (selectedRows, clearSelection) => {
         let done = 0;
+        // Accepted and converted estimates keep their status (#509).
+        const markable = selectedRows.filter(canMarkEstimateSent);
+        const skipped = selectedRows.length - markable.length;
         try {
-          for (const e of selectedRows) {
+          for (const e of markable) {
             await updateEstimate.mutateAsync({
               sourceId: e.sourceId,
               body: { status: "sent", uiStatus: "sent" },
             });
             done++;
           }
-          toast(`Marked ${selectedRows.length} estimate(s) as sent`, "success");
+          toast(
+            `Marked ${markable.length} estimate(s) as sent${skipped ? `; ${skipped} accepted or invoiced left as they are` : ""}`,
+            "success",
+          );
           clearSelection();
         } catch (err) {
           toast(
-            `Marked ${done} of ${selectedRows.length} as sent, then failed: ${errorMessage(err)}`,
+            `Marked ${done} of ${markable.length} as sent, then failed: ${errorMessage(err)}`,
             "error",
           );
         }
@@ -1081,9 +1088,12 @@ export function EstimateDetailPage() {
               <button onClick={() => setStatus("accepted", "Marked as accepted")}>
                 <CheckCircle size={15} /> Mark as Accepted
               </button>
-              <button onClick={() => setStatus("sent", "Marked as sent")}>
-                <Send size={15} /> Mark as Sent
-              </button>
+              {/* Not once accepted or converted: FreshBooks has no unaccept (#509). */}
+              {canMarkEstimateSent(est) && (
+                <button onClick={() => setStatus("sent", "Marked as sent")}>
+                  <Send size={15} /> Mark as Sent
+                </button>
+              )}
               <button onClick={duplicate}>
                 <Copy size={15} /> Duplicate
               </button>
@@ -1303,6 +1313,8 @@ export function EstimateDetailPage() {
             documentNumber: est.estimateNumber ?? est.sourceId,
             status: statusLabel,
             issueDate: est.createDate ?? "",
+            // Valid Until, when one was saved.
+            dueDate: String(raw.dueDate ?? raw.due_date ?? "") || undefined,
             poNumber: (raw.po_number as string) || (raw.poNumber as string) || undefined,
             currencyCode: currency,
             client: paperClient,

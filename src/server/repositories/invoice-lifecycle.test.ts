@@ -832,15 +832,19 @@ describe("estimates", () => {
 
   it("accept and decline record the decision in the audit log", async () => {
     const db = setup();
-    const est = any(createTypedResource(db, "estimates", { lines }));
-    const acc = any(await executeResourceAction(db, "estimates", est.sourceId, "accept"));
-    expect([acc.data.accepted, acc.data.uiStatus]).toEqual([true, "accepted"]);
+    const est = any(createTypedResource(db, "estimates", { lines, status: "sent" }));
     const dec = any(await executeResourceAction(db, "estimates", est.sourceId, "decline"));
     expect([dec.data.accepted, dec.data.uiStatus]).toEqual([false, "declined"]);
-    expect(dec.data.auditLogsJson.map((l: any) => l.event).slice(-2)).toEqual([
-      "Accepted",
+    const acc = any(await executeResourceAction(db, "estimates", est.sourceId, "accept"));
+    expect([acc.data.accepted, acc.data.uiStatus]).toEqual([true, "accepted"]);
+    expect(acc.data.auditLogsJson.map((l: any) => l.event).slice(-2)).toEqual([
       "Declined",
+      "Accepted",
     ]);
+    // FreshBooks has no unaccept (#509): an accepted estimate can't be declined.
+    await expect(executeResourceAction(db, "estimates", est.sourceId, "decline")).rejects.toThrow(
+      /accepted/,
+    );
   });
 });
 

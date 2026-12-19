@@ -1088,7 +1088,8 @@ export const estimateViewed = defineOp({
     publicRateLimit(ctx, "viewed", 30);
     const est = findEstimateByToken(ctx, token);
     if (!est) throw new OpError(404, "Estimate not found");
-    if (!est.accepted && isEstimateSent(est)) {
+    // An accepted or converted (invoiced) estimate keeps its status: opening it isn't a new view.
+    if (!est.accepted && !est.invoiced && isEstimateSent(est)) {
       const rawObj = isRecord(est.rawJson) ? est.rawJson : {};
       ctx.db
         .update(estimates)
