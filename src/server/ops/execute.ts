@@ -17,6 +17,7 @@ import { SESSION_COOKIE_NAME, SESSION_TTL_MS, durableRateLimit } from "../servic
 import { rememberRequestOrigin } from "../services/document-assets";
 import type { Principal } from "../directory/service";
 import { isMcpPath } from "../auth/mcp-http";
+import { NOT_MEMBER_HEADER } from "../business-id";
 import { ops } from "./index";
 import type { OpName } from "./index";
 import { OpError } from "./types";
@@ -185,6 +186,9 @@ export async function executeOp(
                   : {}),
               }
             : null;
+        // Signed in, but not to this business (#748): the Worker may answer from one they're in.
+        if (authenticated?.notMember || (principal && !member))
+          headers.push([NOT_MEMBER_HEADER, "1"]);
         if (authenticated?.refreshedCookie && session && !viaBearer)
           setSessionCookie(authenticated.refreshedCookie);
 

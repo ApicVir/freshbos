@@ -317,3 +317,53 @@ describe("one profile across businesses (#729)", { timeout: 60_000 }, () => {
     expect(inGlobex().first_name).toBe("Jo");
   });
 });
+
+describe("a tab on a business that's gone or was left (#748)", { timeout: 60_000 }, () => {
+  it("moves to a business the person belongs to, and signs in there", async () => {
+    const { acme, globex, globexId } = await install();
+    await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "employee",
+    });
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+    expect((await acme.request("POST", `/api/businesses/${globexId}/leave`, {})).status).toBe(200);
+    const tab = { "x-freshbos-business": globexId };
+    const session = await acme.request("GET", "/api/auth/session", undefined, tab);
+    expect(session.json).toMatchObject({ authenticated: true, role: "owner" });
+    expect(session.headers.get("x-freshbos-business-switched")).toBe("");
+    // Signing in from that tab opens Acme instead of "This account is disabled".
+    acme.setCookie("");
+    const login = await acme.request(
+      "POST",
+      "/api/auth/login",
+      { identifier: TEST_OWNER.email, password: TEST_OWNER.password },
+      { ...ip(), ...ORIGIN, ...tab },
+    );
+    expect(login.status, JSON.stringify(login.json)).toBe(200);
+    expect(login.json.switchBusiness).toMatch(/^biz_/);
+  });
+
+  it("takes someone who isn't in business #1 to their own business", async () => {
+    const { acme, globexId } = await install();
+    acme.setCookie("");
+    const login = await acme.request(
+      "POST",
+      "/api/auth/login",
+      { identifier: GLOBEX_OWNER.email, password: GLOBEX_OWNER.password },
+      { ...ip(), ...ORIGIN },
+    );
+    expect(login.status).toBe(200);
+    const signedIn = acme
+      .getCookie()
+      .replace(/freshbos_business=[^;]+/, "freshbos_business=biz_0000000000");
+    const session = await acme.request("GET", "/api/auth/session", undefined, { Cookie: signedIn });
+    expect(session.json).toMatchObject({ authenticated: true, businessId: globexId });
+    expect(session.headers.get("x-freshbos-business-switched")).toBe(globexId);
+    // The business list answers without a business named, too.
+    const bare = signedIn.replace(/;?\s*freshbos_business=[^;]+/, "");
+    const list = await acme.request("GET", "/api/businesses", undefined, { Cookie: bare });
+    expect(list.status).toBe(200);
+    expect(list.json.data.map((b: any) => b.name)).toEqual(["Globex Ltd."]);
+  });
+});

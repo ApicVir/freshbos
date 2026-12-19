@@ -118,18 +118,59 @@ export function installTabBusiness(): void {
   window.open = (url?: string | URL, ...rest) =>
     open(typeof url === "string" ? tabUrl(url) : url, ...rest);
   const original = window.fetch.bind(window);
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-    const business = tabBusiness();
-    if (!business) return original(input, init);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(
       typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
       window.location.href,
     );
     if (!isStaffApi(url)) return original(input, init);
-    const headers = new Headers(
-      init?.headers ?? (input instanceof Request ? input.headers : undefined),
-    );
-    if (!headers.has("X-Freshbos-Business")) headers.set("X-Freshbos-Business", business);
-    return original(input, { ...init, headers });
+    const business = tabBusiness();
+    let response: Response;
+    if (!business) response = await original(input, init);
+    else {
+      const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+      );
+      if (!headers.has("X-Freshbos-Business")) headers.set("X-Freshbos-Business", business);
+      response = await original(input, { ...init, headers });
+    }
+    await followBusinessChange(response, business);
+    return response;
   };
 }
+
+/**
+ * The tab's business is gone, or the person no longer belongs to it (#748): the server answered
+ * from a business they do belong to (X-Freshbos-Business-Switched), or refused the tab's one. The
+ * tab forgets it and starts again on the business the server chose.
+ */
+async function followBusinessChange(response: Response, business: string | null): Promise<void> {
+  const switched = response.headers.get("X-Freshbos-Business-Switched");
+  if (switched !== null) {
+    if ((switched || null) === business) return;
+    moveTab(switched || null);
+    return;
+  }
+  if (!business || (response.status !== 403 && response.status !== 404)) return;
+  const body = (await response
+    .clone()
+    .json()
+    .catch(() => null)) as { error?: string; business?: string } | null;
+  if (body?.error === "Unknown business" || body?.business === "denied") moveTab(null);
+}
+
+/** Starts the tab again on `business` (null: whichever the server picks). Once per load. */
+function moveTab(business: string | null): void {
+  if (moving) return;
+  moving = true;
+  try {
+    if (business) window.sessionStorage.setItem(KEY, business);
+    else window.sessionStorage.removeItem(KEY);
+  } catch {
+    // ignore
+  }
+  if (!business) document.cookie = `${COOKIE}=; Path=/; SameSite=Lax; Max-Age=0`;
+  window.location.assign("/");
+}
+
+let moving = false;

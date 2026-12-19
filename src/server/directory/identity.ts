@@ -374,8 +374,12 @@ export function createIdentity(deps: Deps) {
     async otherBusinessesOf(userId: string) {
       return dir.otherBusinessesOf(userId, await businessId());
     },
-    signInAnywhere: (email: string, password: string, request: RequestInfo) =>
-      dir.signInAnywhere(email, password, request),
+    signInAnywhere: (
+      email: string,
+      password: string,
+      request: RequestInfo,
+      excludeBusinessId: string | null = null,
+    ) => dir.signInAnywhere(email, password, request, excludeBusinessId),
     /** A new business, with `userId` (an owner here) as its first member. */
     async createBusiness(userId: string, name: string) {
       const created = await dir.createBusiness(name);
