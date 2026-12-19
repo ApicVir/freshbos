@@ -24,6 +24,19 @@ export async function documentLogoKey(key: string): Promise<string> {
   return `document-logos/${DOCUMENT_LOGO_MAX_WIDTH}x${DOCUMENT_LOGO_MAX_HEIGHT}/${hex}.png`;
 }
 
+/**
+ * Deletes the document copy of the logo stored at `key`, if there is one (#587): when the business
+ * replaces or removes its logo, or the file is deleted. Best effort, like the copy's write: a
+ * failure only leaves a small orphan in R2.
+ */
+export async function deleteDocumentLogoCopy(
+  storage: { delete?(key: string): Promise<void> } | null | undefined,
+  key: string | null | undefined,
+): Promise<void> {
+  if (!key || !storage?.delete) return;
+  await storage.delete(await documentLogoKey(key)).catch(() => undefined);
+}
+
 type Rgb = { width: number; height: number; rgb: Uint8Array };
 
 function isJpeg(b: Uint8Array) {

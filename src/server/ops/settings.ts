@@ -41,6 +41,10 @@ import { plaidStatus } from "../services/banking-service";
 import { TIME_ROUNDING_CHOICES } from "../../shared/time-rates";
 import { TIME_ENTRY_FORMATS } from "../../shared/time-entry-times";
 import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
+import { eq } from "drizzle-orm";
+import { files } from "../../db/schema";
+import { deleteDocumentLogoCopy } from "../services/document-logo";
 
 /** Stripe secret (sk_) or restricted (rk_) API key, live or test mode. */
 export const STRIPE_SECRET_KEY_RE = /^(sk|rk)_(live|test)_[A-Za-z0-9_]{4,}$/;
@@ -66,6 +70,20 @@ function isValidLocale(tag: string): boolean {
 
 const isRecord = (v: unknown): v is Record<string, any> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Deletes the document copy of the logo the business had before, when it no longer uses it. */
+async function dropReplacedLogoCopy(ctx: OpContext, before: unknown, after: unknown) {
+  const logoOf = (v: unknown) =>
+    isRecord(v) && typeof v.logoFileSourceId === "string" ? v.logoFileSourceId.trim() : "";
+  const old = logoOf(before);
+  if (!old || old === logoOf(after)) return;
+  const row = ctx.db
+    .select({ localPath: files.localPath })
+    .from(files)
+    .where(eq(files.sourceId, old))
+    .get();
+  await deleteDocumentLogoCopy(ctx.storage, row?.localPath);
+}
 
 function stripeCurrenciesStatus(services: Parameters<typeof getStripeConfig>[0]) {
   const cached = stripeAccountCurrencies(services.db, getStripeConfig(services));
@@ -324,6 +342,8 @@ export const updateSection = defineOp({
           })
         : body,
     );
+    // A replaced or removed logo: its downscaled document copy goes too (#587).
+    if (section === "business") await dropReplacedLogoCopy(ctx, beforeAll.business, data);
     // A new lock date records the settings the newly locked dates post with (#170).
     if (section === "accounting") syncPeriodCloses(ctx.db);
     // A new Stripe key (or Stripe just set up): read the account's currencies now, in the alarm (#461).
