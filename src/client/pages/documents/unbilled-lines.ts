@@ -35,12 +35,22 @@ export function unbilledCandidates(
 ): UnbilledCandidate[] {
   const billedTime = new Set(current.flatMap((l) => l.modernTimeEntries ?? []));
   const billedExpenses = new Set(current.map((l) => l.expenseSourceId).filter(Boolean));
+  // A flat-rate project's line with no time on it: the project's price, billed by its project link.
+  const flatOnInvoice = new Set(
+    current
+      .filter((l) => l.projectSourceId && !(l.modernTimeEntries ?? []).length && !l.expenseSourceId)
+      .map((l) => l.projectSourceId),
+  );
   const out: UnbilledCandidate[] = [];
   for (const l of timeLines) {
     const ids = l.modernTimeEntries ?? [];
-    if (ids.length === 0 || ids.some((id) => billedTime.has(id))) continue;
+    // A flat-rate project with no unbilled time still bills its price, as Generate Invoice does.
+    const flatWithoutTime = ids.length === 0 && l.rateSource === "flat" && !!l.projectSourceId;
+    if (flatWithoutTime) {
+      if (flatOnInvoice.has(l.projectSourceId!)) continue;
+    } else if (ids.length === 0 || ids.some((id) => billedTime.has(id))) continue;
     out.push({
-      key: `time:${ids.join(",")}`,
+      key: flatWithoutTime ? `flat:${l.projectSourceId}` : `time:${ids.join(",")}`,
       kind: "time",
       line: l,
       amount: l.amount ?? l.qty * l.unitCost,
