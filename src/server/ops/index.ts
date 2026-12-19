@@ -32,6 +32,7 @@ export const ops = {
   "system.updateCheck": system.updateCheck,
   "system.notFound": system.notFound,
   "system.errorTrackingTest": system.errorTrackingTest,
+  "system.runAlarm": system.runAlarm,
   "setup.status": setup.setupStatus,
   "setup.complete": setup.completeSetup,
   "business.getProfile": business.getProfile,
