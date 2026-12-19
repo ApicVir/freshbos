@@ -38,7 +38,11 @@ import {
   users,
 } from "../../db/schema";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
-import { addMoney, fromMinor, localDateTimeISO, toMinor } from "../../shared/business";
+import {
+  fromMinor as minorToAmount,
+  localDateTimeISO,
+  toMinor as amountToMinor,
+} from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
 import {
   createAccountMapper,
@@ -86,7 +90,7 @@ import {
   fiscalYearRange,
   fiscalYearStartOf,
 } from "../../shared/fiscal-year";
-import { currencyDecimals, formatMinor } from "../../shared/money";
+import { currencyDecimals, formatMinor, moneyScale, storedMoney } from "../../shared/money";
 import { stripeConvertedFeeNote } from "../../shared/gateway-amounts";
 import { spreadDiscountMinor } from "../../shared/document-math";
 import { comparisonPeriod, mergeComparisonRows, parseCompareMode } from "./report-compare";
@@ -229,13 +233,37 @@ const lazy = <T>(load: () => T): (() => T) => {
   };
 };
 
+/** Hours and quantities to 2 decimals (not money: money is rounded with roundAmount). */
 const round2 = (v: number): number => Math.round((v + Number.EPSILON) * 100) / 100;
 
-/** Sum money values in integer minor units so totals never drift by a cent. */
+/**
+ * Money in a report (#481). Every report is in one currency, and its "minor units" are that
+ * currency's (moneyScale: cents, or fils for KWD and the other three-decimal currencies), so its
+ * sums, splits and rounding keep what the documents keep. runReport sets the scale for the report
+ * it builds (synchronously) and puts the previous one back. Values from the books' shared helpers
+ * (tax lines, bill and invoice cash allocation) are in the same units for the report's currency.
+ *
+ * Adding amounts (addMoney, sumMoney) is done in thousandths instead, whatever the report: exact
+ * for every stored amount, 2 or 3 decimals, so totals never drift by a cent or a fils, even for
+ * data shared between reports of different currencies.
+ */
+let reportScale = 2;
+const toMinor = (v: number | string | null | undefined): number => amountToMinor(v, reportScale);
+const fromMinor = (minor: number): number => minorToAmount(minor, reportScale);
+/** Money rounded, half away from zero, to the report currency's decimals. */
+const roundAmount = (v: number): number => fromMinor(Math.round(v * 10 ** reportScale));
+const mills = (v: number | string | null | undefined): number => amountToMinor(v, 3);
+const addMoney = (...amounts: Array<number | string | null | undefined>): number =>
+  minorToAmount(
+    amounts.reduce<number>((sum, a) => sum + mills(a), 0),
+    3,
+  );
+
+/** Sum money values in integer thousandths so totals never drift by a cent (or a fils). */
 const sumMoney = (values: Iterable<number>): number => {
   let minor = 0;
-  for (const v of values) minor += toMinor(v);
-  return fromMinor(minor);
+  for (const v of values) minor += mills(v);
+  return minorToAmount(minor, 3);
 };
 
 /**
@@ -405,11 +433,11 @@ function pointInTimeLines(
     } else if (d.userEnteredDate >= fyStart) {
       out.push(d);
     } else {
-      priorEarningsMinor += toMinor(d.creditAmount) - toMinor(d.debitAmount);
+      priorEarningsMinor += mills(d.creditAmount) - mills(d.debitAmount);
     }
   }
   if (priorEarningsMinor !== 0) {
-    const amt = fromMinor(Math.abs(priorEarningsMinor));
+    const amt = minorToAmount(Math.abs(priorEarningsMinor), 3);
     out.push({
       sourceId: "retained-earnings",
       entryId: "retained-earnings",
@@ -744,11 +772,16 @@ function loadEnrichedInvoicesAndLinesUncached(
     const amt = n(i.amount);
     // Each line's base after the invoice discount, allocated exactly as the invoice did, so line
     // figures (taxable sales, Item Sales) add up to the income on the P&L.
+    // In the invoice's own currency's minor units (cents, or fils for KWD, #481).
+    const invCurrency = (i.currencyCode || baseCurrency).toUpperCase();
     const bases = invoiceLineBasesMinor(
       amt,
       invLines.map((l) => ({ ...l, rawJson: rawByLine.get(l) })),
+      invCurrency,
     );
-    invLines.forEach((l, idx) => (l.discountedAmount = fromMinor(bases[idx])));
+    invLines.forEach(
+      (l, idx) => (l.discountedAmount = minorToAmount(bases[idx], moneyScale(invCurrency))),
+    );
     const out = n(i.outstanding);
     const paid =
       i.paidAmount !== null && i.paidAmount !== undefined
@@ -1109,6 +1142,22 @@ export function runReport(
   params: Params = {},
   options: ReportOptions = {},
 ): Report {
+  // The report's money scale is set once its currency is known (buildReport); a report built
+  // inside another (a comparison period) puts the outer one's back.
+  const outerScale = reportScale;
+  try {
+    return buildReport(db, rawType, params, options);
+  } finally {
+    reportScale = outerScale;
+  }
+}
+
+function buildReport(
+  db: DatabaseClient,
+  rawType: string,
+  params: Params,
+  options: ReportOptions,
+): Report {
   // Parse optional method encoded in type or currency (so GET /api/reports/:type?currency=USD:cash works seamlessly)
   let type = rawType;
   let methodParam = params.method?.toLowerCase();
@@ -1129,6 +1178,7 @@ export function runReport(
     if (methPart) methodParam = methPart.toLowerCase();
   }
   const currency = (rawCurrency || baseCurrency).toUpperCase();
+  reportScale = moneyScale(currency);
   const accountingMethod: "accrual" | "cash" =
     methodParam === "cash" || methodParam === "collected" ? "cash" : "accrual";
 
@@ -1339,6 +1389,7 @@ export function runReport(
           invoiceSourceId: p.invoiceSourceId,
           date: p.date,
           amount: p.amount,
+          currencyCode: p.currencyCode,
         })),
         ...getCreditRefunds(),
       ],
@@ -1462,7 +1513,7 @@ export function runReport(
 
       const expenseTaxMinor = loadRecoverableExpenseTaxMinor(db, business.expenseTaxRecoverable);
       const costOf = (e: (typeof periodExpenses)[number]): number =>
-        expenseCost(n(e.amount), expenseTaxMinor.get(e.sourceId) ?? 0);
+        expenseCost(n(e.amount), expenseTaxMinor.get(e.sourceId) ?? 0, currency);
       const invoiceById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
 
       // An expense is a cost of goods sold when it posts to a COGS account, as the ledger (and so
@@ -1491,7 +1542,7 @@ export function runReport(
       let totalSales = 0;
       if (isCash) {
         for (const p of periodPayments) {
-          const amt = receiptIncome(getInvoiceCash().byEntry, p.sourceId, p.amount);
+          const amt = receiptIncome(getInvoiceCash().byEntry, p.sourceId, p.amount, currency);
           totalSales = addMoney(totalSales, amt);
           const idx = bucketIndex(p.date);
           if (idx >= 0) salesMonthly[idx] = addMoney(salesMonthly[idx], amt);
@@ -1665,7 +1716,7 @@ export function runReport(
       if (isCash) {
         for (const r of getCreditRefunds()) {
           if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
-          const amt = receiptIncome(getInvoiceCash().byEntry, r.id, r.amount);
+          const amt = receiptIncome(getInvoiceCash().byEntry, r.id, r.amount, currency);
           totalRefunds = addMoney(totalRefunds, amt);
           const idx = bucketIndex(r.date);
           if (idx >= 0) refundsMonthly[idx] = addMoney(refundsMonthly[idx], amt);
@@ -1831,7 +1882,7 @@ export function runReport(
       }
 
       const cellsFor = (monthly: number[], tot: number): Array<string | number> =>
-        monthBuckets ? [...monthly.map(round2), round2(tot)] : [round2(tot)];
+        monthBuckets ? [...monthly.map(roundAmount), roundAmount(tot)] : [roundAmount(tot)];
 
       const expRows: ReportRow[] = [];
       const sortedParents = Array.from(parentGroups.values()).sort((a, b) =>
@@ -3013,8 +3064,8 @@ export function runReport(
         if (!capped && d.entryId !== lastEntry && shownLines >= REPORT_LIMITS.maxLines)
           capped = true;
         if (capped) {
-          totalDebitMinor += toMinor(d.debitAmount);
-          totalCreditMinor += toMinor(d.creditAmount);
+          totalDebitMinor += mills(d.debitAmount);
+          totalCreditMinor += mills(d.creditAmount);
           continue;
         }
         shownLines += 1;
@@ -3029,8 +3080,8 @@ export function runReport(
             });
           }
         }
-        totalDebitMinor += toMinor(d.debitAmount);
-        totalCreditMinor += toMinor(d.creditAmount);
+        totalDebitMinor += mills(d.debitAmount);
+        totalCreditMinor += mills(d.creditAmount);
         rows.push({
           label: d.userEnteredDate,
           cells: [
@@ -3047,6 +3098,7 @@ export function runReport(
         });
       }
 
+      // Thousandths, like the scoped ledger's stats.
       if (view.stats) {
         totalDebitMinor = view.stats.debitMinor;
         totalCreditMinor = view.stats.creditMinor;
@@ -3054,7 +3106,7 @@ export function runReport(
       const lineCount = view.stats?.count ?? details.length;
       rows.push({
         label: `Total (${currency})`,
-        cells: ["", "", "", fromMinor(totalDebitMinor), fromMinor(totalCreditMinor)],
+        cells: ["", "", "", minorToAmount(totalDebitMinor, 3), minorToAmount(totalCreditMinor, 3)],
         kind: "total",
         currencySuffix: true,
       });
@@ -3122,7 +3174,7 @@ export function runReport(
       }
 
       const cellsFor = (monthly: number[], tot: number): Array<string | number> =>
-        monthBuckets ? [...monthly.map(round2), round2(tot)] : [round2(tot)];
+        monthBuckets ? [...monthly.map(roundAmount), roundAmount(tot)] : [roundAmount(tot)];
 
       const rows: ReportRow[] = Array.from(byCat.entries())
         .sort((a, b) => b[1].total - a[1].total)
@@ -3170,7 +3222,7 @@ export function runReport(
           ];
           if (tax !== 0) {
             notes.push(
-              `${tax.toFixed(2)} ${currency} of that is recoverable sales tax. Profit and Loss counts these expenses without it (${addMoney(grandTotal, -tax).toFixed(2)} ${currency}).`,
+              `${storedMoney(tax, currency)} ${currency} of that is recoverable sales tax. Profit and Loss counts these expenses without it (${storedMoney(addMoney(grandTotal, -tax), currency)} ${currency}).`,
             );
           }
           return notes;
@@ -3222,7 +3274,7 @@ export function runReport(
           if (allowClient && !allowClient(r.clientSourceId)) continue;
           add(
             clientName(r.clientSourceId),
-            receiptIncome(getInvoiceCash().byEntry, r.id, r.amount),
+            receiptIncome(getInvoiceCash().byEntry, r.id, r.amount, currency),
             r.date,
           );
         }
@@ -3251,7 +3303,7 @@ export function runReport(
         const invoiceById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
         for (const p of periodPays) {
           const name = clientName(p.clientSourceId, p.clientFallbackName);
-          const amt = receiptIncome(getInvoiceCash().byEntry, p.sourceId, p.amount);
+          const amt = receiptIncome(getInvoiceCash().byEntry, p.sourceId, p.amount, currency);
           let entry = byClient.get(name);
           if (!entry) {
             entry = { name, monthly: makeSeries(), total: 0 };
@@ -3321,7 +3373,7 @@ export function runReport(
       }
 
       const cellsFor = (monthly: number[], tot: number): Array<string | number> =>
-        monthBuckets ? [...monthly.map(round2), round2(tot)] : [round2(tot)];
+        monthBuckets ? [...monthly.map(roundAmount), roundAmount(tot)] : [roundAmount(tot)];
 
       const rows: ReportRow[] = Array.from(byClient.values())
         .sort((a, b) => b.total - a.total)
@@ -3801,7 +3853,7 @@ export function runReport(
         .slice(0, 200);
 
       const rows: ReportRow[] = sorted.map(([label, v]) => {
-        const avgPrice = v.qty > 0 ? round2(v.amount / v.qty) : v.unitTotal;
+        const avgPrice = v.qty > 0 ? roundAmount(v.amount / v.qty) : v.unitTotal;
         return {
           label,
           cells: [v.qty, avgPrice, v.tax, v.amount],
@@ -4188,7 +4240,7 @@ export function runReport(
             t.vehicle || "—",
             `${distance} ${t.unit}`,
             t.rateBreakdown || `${t.rate}/${t.unit}`,
-            round2(n(t.amount)),
+            roundAmount(n(t.amount)),
           ],
           kind: "line",
         };
@@ -4279,7 +4331,7 @@ export function runReport(
           const val: number | string = !t.billable
             ? 0
             : billedValue !== undefined
-              ? round2(billedValue)
+              ? roundAmount(billedValue)
               : source === "flat"
                 ? "Flat rate"
                 : rate > 0
@@ -4764,7 +4816,7 @@ export function runReport(
             r.status || "—",
             r.nextIssueDate || r.startDate || "—",
             amt,
-            active ? round2(amt * perYear) : 0,
+            active ? roundAmount(amt * perYear) : 0,
           ],
           kind: "line",
         });
@@ -4823,8 +4875,8 @@ export function runReport(
               frequencyLabel(p.frequency),
               p.nextDate || "—",
               amt,
-              round2((amt * perYear) / 12),
-              round2(amt * perYear),
+              roundAmount((amt * perYear) / 12),
+              roundAmount(amt * perYear),
             ],
             kind: "line",
           });

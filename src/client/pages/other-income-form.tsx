@@ -160,7 +160,7 @@ export function OtherIncomeForm({
   );
 
   /** The tax each rate gives on the tax-inclusive amount, compounding as invoices do. */
-  const suggested = otherIncomeSuggestedTaxes(parseAmount(amount), slots, isCompound);
+  const suggested = otherIncomeSuggestedTaxes(parseAmount(amount), slots, isCompound, currency);
 
   const pending = create.isPending || update.isPending;
 

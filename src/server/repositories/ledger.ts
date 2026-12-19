@@ -34,8 +34,8 @@ import {
   otherIncomes,
   taxPayments,
 } from "../../db/schema";
-import { currencyDecimals, formatMinor } from "../../shared/money";
-import { addMoney, fromMinor, toMinor } from "../../shared/business";
+import { currencyDecimals, formatMinor, moneyScale } from "../../shared/money";
+import { fromMinor, toMinor } from "../../shared/business";
 import {
   creditRefunds,
   isOverpaymentCreditType,
@@ -142,7 +142,17 @@ const num = (v: unknown): number => {
   return 0;
 };
 
-const sub = (a: number, b: number): number => fromMinor(toMinor(a) - toMinor(b));
+/**
+ * Amounts as integer thousandths: exact for every stored amount, 2 or 3 decimals (#481), so adding,
+ * subtracting and comparing never drops a fils. Tax and cost splits come in the currency's own
+ * minor units (moneyScale) and are read with `major`.
+ */
+const mills = (v: number): number => toMinor(v, 3);
+const fromMills = (m: number): number => fromMinor(m, 3);
+const sub = (a: number, b: number): number => fromMills(mills(a) - mills(b));
+/** Minor units of a currency (cents, or fils for KWD) as an amount, and back. */
+const major = (minor: number, currency: string): number => fromMinor(minor, moneyScale(currency));
+const minorIn = (v: number, currency: string): number => toMinor(v, moneyScale(currency));
 
 export type DerivedLedgerOptions = {
   baseCurrency: string;
@@ -200,6 +210,7 @@ export type LedgerScope = {
 /** What a scoped ledger summed or left out, for the report to say so (count and totals). */
 export type LedgerStats = {
   count: number;
+  /** Totals in thousandths (exact for 2- and 3-decimal currencies, #481). */
   debitMinor: number;
   creditMinor: number;
   /** Lines were summed by period because there were more than `maxLines`. */
@@ -258,8 +269,8 @@ function scopedLedger(scope: LedgerScope | undefined) {
     let line = posted;
     const date = line.userEnteredDate;
     const stretch = date < (scope?.foldBefore ?? "") ? 0 : stretchOf(date);
-    const debitMinor = toMinor(line.debitAmount);
-    const creditMinor = toMinor(line.creditAmount);
+    const debitMinor = mills(line.debitAmount);
+    const creditMinor = mills(line.creditAmount);
     const side = debitMinor && creditMinor ? "b" : debitMinor ? "d" : "c";
     const key = [
       line.accountSourceId,
@@ -313,8 +324,8 @@ function scopedLedger(scope: LedgerScope | undefined) {
       if (scope.keep && !scope.keep(line)) return;
       if (scope.statsFrom !== undefined && date >= scope.statsFrom) {
         stats.count += 1;
-        stats.debitMinor += toMinor(line.debitAmount);
-        stats.creditMinor += toMinor(line.creditAmount);
+        stats.debitMinor += mills(line.debitAmount);
+        stats.creditMinor += mills(line.creditAmount);
       }
       // Views that only total (fold) don't need a bill's lines whole.
       if (line.detailType === "bill" && !foldAll) {
@@ -355,8 +366,8 @@ function scopedLedger(scope: LedgerScope | undefined) {
       for (const { debitMinor, creditMinor, foldedCount, ...line } of folded.values())
         out.push({
           ...line,
-          debitAmount: fromMinor(debitMinor),
-          creditAmount: fromMinor(creditMinor),
+          debitAmount: fromMills(debitMinor),
+          creditAmount: fromMills(creditMinor),
           ...(foldedCount > 1 ? { foldedCount } : {}),
         });
       for (const l of lines) out.push(l);
@@ -466,7 +477,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   const post = (a: PostArgs) => {
     const debit = a.debit ?? 0;
     const credit = a.credit ?? 0;
-    if (toMinor(debit) === 0 && toMinor(credit) === 0) return;
+    if (mills(debit) === 0 && mills(credit) === 0) return;
     const acct = a.account ?? accounts.role(a.role, a.date);
     seq += 1;
     result.add({
@@ -501,7 +512,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     common: Omit<PostArgs, "role" | "description" | "detailType">,
   ) => {
     for (const [name, minor] of taxes) {
-      const amount = fromMinor(Math.abs(minor));
+      const amount = major(Math.abs(minor), common.currencyCode);
       post({
         ...common,
         role: "salesTax",
@@ -524,7 +535,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     const entryId = `inv-${inv.sourceId}`;
     const label = `Invoice #${inv.invoiceNumber ?? inv.sourceId}`;
     const taxes = taxesOf("invoice", inv.sourceId);
-    const taxTotal = fromMinor(sumMinor(taxes));
+    const taxTotal = major(sumMinor(taxes), cur(inv.currencyCode));
     const common = {
       entryId,
       date,
@@ -613,7 +624,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       subAccountName: categoryLabel(cat?.category),
       description: e.notes ? `${label}: ${e.notes}` : label,
       detailType: "expense",
-      debit: fromMinor(toMinor(amount) - recoverableMinor),
+      debit: major(minorIn(amount, common.currencyCode) - recoverableMinor, common.currencyCode),
     });
     postTaxes(taxesOf("expense", e.sourceId), label, common);
     post({ ...common, role: "cash", description: label, detailType: "expense", credit: amount });
@@ -656,9 +667,12 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     // the total to Accounts Payable. Tax that isn't recoverable stays in the cost.
     const amount = num(b.amount);
     const taxes = taxesOf("bill", b.sourceId);
-    const costMinor = toMinor(amount) + sumMinor(taxes);
-    for (const line of billCostLines(b.rawJson, costMinor, (name) =>
-      rules.recoverable(name, date),
+    const costMinor = minorIn(amount, common.currencyCode) + sumMinor(taxes);
+    for (const line of billCostLines(
+      b.rawJson,
+      costMinor,
+      (name) => rules.recoverable(name, date),
+      common.currencyCode,
     )) {
       const cat = billCategory(line.category, date);
       const isCogs = Boolean(cat?.isCogs);
@@ -676,8 +690,8 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
         description: desc ? `${label} — ${desc}` : label,
         detailType: "bill",
         ...(line.costMinor >= 0
-          ? { debit: fromMinor(line.costMinor) }
-          : { credit: fromMinor(-line.costMinor) }),
+          ? { debit: major(line.costMinor, common.currencyCode) }
+          : { credit: major(-line.costMinor, common.currencyCode) }),
       });
     }
     postTaxes(taxes, label, common);
@@ -697,8 +711,8 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     const amount = num(bp.amount);
     const s = settlement.get(bp.sourceId);
     const label = billPaymentLabel(bp.sourceId);
-    const excess = fromMinor(s?.excessMinor ?? 0);
-    const settled = addMoney(amount, -excess);
+    const excess = major(s?.excessMinor ?? 0, common.currencyCode);
+    const settled = sub(amount, excess);
     if (settled !== 0 || !s?.problem)
       post({
         ...common,
@@ -731,7 +745,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     if (oi.visibilityState === 1 || !oi.date) continue;
     const amount = num(oi.amount);
     const taxes = taxesOf("other-income", oi.sourceId);
-    const taxTotal = fromMinor(sumMinor(taxes));
+    const taxTotal = major(sumMinor(taxes), cur(oi.currencyCode));
     const entryId = `oinc-${oi.sourceId}`;
     const label = `Other income${oi.sourceName ? ` — ${oi.sourceName}` : ""}`;
     const common = {
@@ -779,7 +793,9 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     inv: LedgerInvoice,
     fallbackDate: string,
   ): Array<{ date: string; minor: number }> => {
-    const totalMinor = toMinor(inv.amount);
+    // Minor units of the invoice's currency; its payments are in the same currency.
+    const currency = cur(inv.currencyCode);
+    const totalMinor = minorIn(inv.amount, currency);
     const out: Array<{ date: string; minor: number }> = [];
     let paid = 0;
     const sorted = [...(paymentsByInvoice.get(inv.sourceId) ?? [])].sort(
@@ -789,7 +805,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     );
     for (const pay of sorted) {
       const before = Math.max(0, paid - totalMinor);
-      paid += toMinor(pay.amount);
+      paid += minorIn(pay.amount, currency);
       const minor = Math.max(0, paid - totalMinor) - before;
       if (minor === 0) continue;
       const date = (pay.date ?? "").slice(0, 10) || fallbackDate;
@@ -862,7 +878,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
         inv && inv.visibilityState !== 1 ? overpaymentIncrements(inv, common.date) : [];
       let arMinor = 0;
       increments.forEach((step, i) => {
-        const minor = Math.min(step.minor, toMinor(amount) - arMinor);
+        const minor = Math.min(step.minor, minorIn(amount, common.currencyCode) - arMinor);
         if (minor <= 0) return;
         arMinor += minor;
         const oc = { ...common, entryId: i === 0 ? entryId : `${entryId}-${i}`, date: step.date };
@@ -871,7 +887,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
           role: "ar",
           description: label,
           detailType,
-          debit: fromMinor(minor),
+          debit: major(minor, common.currencyCode),
           invoiceSourceId: inv?.sourceId ?? null,
         });
         post({
@@ -879,10 +895,10 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
           role: "clientCredit",
           description: label,
           detailType,
-          credit: fromMinor(minor),
+          credit: major(minor, common.currencyCode),
         });
       });
-      const cashPart = sub(amount, fromMinor(arMinor));
+      const cashPart = sub(amount, major(arMinor, common.currencyCode));
       const oc = { ...common, entryId: arMinor > 0 ? `${entryId}-cash` : entryId };
       post({ ...oc, role: "cash", description: label, detailType, debit: cashPart });
       post({
@@ -897,7 +913,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
 
     // Tax lines of a credit note are negative (they reduce the tax owed).
     const taxes = taxesOf("credit-note", cn.sourceId);
-    const taxTotal = -fromMinor(sumMinor(taxes));
+    const taxTotal = -major(sumMinor(taxes), common.currencyCode);
     const entryId = `credit-${cn.sourceId}`;
     post({
       ...common,
@@ -965,9 +981,9 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     .orderBy(sql`${bankTransactionMatches}.rowid`)
     .all()) {
     if (!tx.date) continue;
-    const amountMinor = toMinor(tx.amount);
+    const amountMinor = mills(num(tx.amount));
     if (amountMinor === 0) continue;
-    const amount = fromMinor(Math.abs(amountMinor));
+    const amount = fromMills(Math.abs(amountMinor));
     const moneyIn = amountMinor < 0;
     if (m.matchType === "expense_refund") {
       // Money back from a vendor: Dr Cash / Cr the expense category picked in Reconcile (stored

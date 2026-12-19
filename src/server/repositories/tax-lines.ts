@@ -2,7 +2,9 @@
  * The one sales tax calculation behind both the ledger (Sales Taxes Payable) and the Sales Tax
  * Summary, so the two always agree.
  *
- * Every taxed document becomes tax lines, one per tax on the document, in integer minor units:
+ * Every taxed document becomes tax lines, one per tax on the document, in integer minor units of
+ * the document's currency (moneyScale: cents, or fils for KWD and the other three-decimal
+ * currencies, #481; `minorIn`):
  *  - an invoice charges the tax on its lines (worked out on the discounted line amounts);
  *  - a credit note reduces it (negative lines), like FreshBooks, on the credit note's date;
  *  - other income charges the tax recorded on it;
@@ -34,7 +36,7 @@ import {
   lineCompounding,
 } from "../../shared/document-math";
 import { isDiscountableLine } from "../../shared/late-payments";
-import { percentOfMinor } from "../../shared/money";
+import { moneyScale, percentOfMinor } from "../../shared/money";
 import { loadPrepaymentRule } from "./account-mapping";
 import type { TaxRules } from "./account-mapping";
 import { billTaxBases, billTaxes } from "./bill-tax";
@@ -98,6 +100,10 @@ const num = (v: unknown): number => {
 
 const rateOf = (v: unknown): number => num(v);
 
+/** An amount in minor units of its currency (moneyScale): cents, or fils for KWD (#481). */
+export const minorIn = (v: unknown, currency?: string | null): number =>
+  toMinor(num(v), moneyScale(currency));
+
 /**
  * Each invoice line's discounted base in minor units: the line amount less its share of the invoice
  * discount, allocated exactly as the invoice allocated it (src/shared/document-math.ts), so the bases
@@ -114,17 +120,18 @@ export function invoiceLineBasesMinor(
     name?: unknown;
     rawJson?: unknown;
   }>,
+  currency?: string | null,
 ): number[] {
   const taxMinor = lines.reduce(
-    (s, l) => s + toMinor(num(l.taxAmount1)) + toMinor(num(l.taxAmount2)),
+    (s, l) => s + minorIn(l.taxAmount1, currency) + minorIn(l.taxAmount2, currency),
     0,
   );
   return documentLineBasesMinor(
     lines.map((l) => ({
-      amountMinor: toMinor(num(l.amount)),
+      amountMinor: minorIn(l.amount, currency),
       discountable: isDiscountableLine(l),
     })),
-    toMinor(num(invoiceAmount)) - taxMinor,
+    minorIn(invoiceAmount, currency) - taxMinor,
   );
 }
 
@@ -146,22 +153,23 @@ export function invoiceTaxLines(
   lines.forEach((l, lineIndex) => {
     const inv = byId.get(l.invoiceSourceId);
     if (!inv) return;
-    const taxableMinor = toMinor(l.discountedAmount ?? l.amount ?? 0);
+    const currency = (inv.currencyCode || baseCurrency).toUpperCase();
+    const taxableMinor = minorIn(l.discountedAmount ?? l.amount ?? 0, currency);
     const slots: Array<[string | null, string | null | undefined, number]> = [
       [l.taxName1, l.taxRate1, l.taxAmount1],
       [l.taxName2, l.taxRate2, l.taxAmount2],
     ];
     for (const [name, rate, amount] of slots) {
       // A named tax with a rate counts toward the taxable base even when it rounds to nothing.
-      if (toMinor(amount) === 0 && !(name?.trim() && rateOf(rate) > 0)) continue;
+      if (minorIn(amount, currency) === 0 && !(name?.trim() && rateOf(rate) > 0)) continue;
       out.push({
         source: "invoice",
         sourceId: inv.sourceId,
         date: (inv.createDate ?? "").slice(0, 10),
-        currencyCode: (inv.currencyCode || baseCurrency).toUpperCase(),
+        currencyCode: currency,
         taxName: name?.trim() || "Tax",
         rate: rate ?? null,
-        owedMinor: toMinor(amount),
+        owedMinor: minorIn(amount, currency),
         taxableMinor,
         lineKey: `invoice:${inv.sourceId}:${lineIndex}`,
       });
@@ -200,22 +208,23 @@ export function creditNoteTaxLines(db: DatabaseClient, baseCurrency: string): Ta
   for (const l of db.select().from(creditNoteLines).all()) {
     const cn = notes.get(l.creditNoteSourceId);
     if (!cn) continue;
+    const currency = (cn.currencyCode || baseCurrency).toUpperCase();
     const slots: Array<[string | null, string | null]> = [
       [l.taxName1, l.taxAmount1],
       [l.taxName2, l.taxAmount2],
     ];
     for (const [name, amount] of slots) {
-      const minor = toMinor(num(amount));
+      const minor = minorIn(amount, currency);
       if (minor === 0) continue;
       out.push({
         source: "credit-note",
         sourceId: cn.sourceId,
         date: (cn.date ?? "").slice(0, 10),
-        currencyCode: (cn.currencyCode || baseCurrency).toUpperCase(),
+        currencyCode: currency,
         taxName: name?.trim() || "Tax",
         rate: null,
         owedMinor: -minor,
-        taxableMinor: -toMinor(num(l.amount)),
+        taxableMinor: -minorIn(l.amount, currency),
         lineKey: `credit-note:${cn.sourceId}:${l.id}`,
       });
     }
@@ -226,12 +235,13 @@ export function creditNoteTaxLines(db: DatabaseClient, baseCurrency: string): Ta
 /** The taxes recorded on an other-income entry. */
 export function otherIncomeTaxes(
   taxesJson: unknown,
+  currency?: string | null,
 ): Array<{ name: string; rate: string | null; amountMinor: number }> {
   return (Array.isArray(taxesJson) ? (taxesJson as Array<Record<string, unknown>>) : [])
     .map((t) => ({
       name: String(t.name ?? t.taxName ?? "Tax").trim() || "Tax",
       rate: t.percent ?? t.rate ?? t.taxPercent ?? null,
-      amountMinor: toMinor(num(t.amount ?? t.taxAmount)),
+      amountMinor: minorIn(t.amount ?? t.taxAmount, currency),
     }))
     .map((t) => ({ ...t, rate: t.rate === null ? null : String(t.rate) }))
     .filter((t) => t.amountMinor !== 0);
@@ -248,9 +258,10 @@ export function otherIncomeTaxLines(db: DatabaseClient, baseCurrency: string): T
   );
   for (const oi of db.select().from(otherIncomes).all()) {
     if (oi.visibilityState === 1 || !oi.date) continue;
-    const list = otherIncomeTaxes(oi.taxesJson);
+    const currency = (oi.currencyCode || baseCurrency).toUpperCase();
+    const list = otherIncomeTaxes(oi.taxesJson, currency);
     const taxMinor = list.reduce((s, t) => s + t.amountMinor, 0);
-    const net = toMinor(num(oi.amount)) - taxMinor;
+    const net = minorIn(oi.amount, currency) - taxMinor;
     const { swap, compounded } =
       list.length === 2
         ? lineCompounding({ taxName1: list[0].name, taxName2: list[1].name }, isCompound)
@@ -264,7 +275,7 @@ export function otherIncomeTaxLines(db: DatabaseClient, baseCurrency: string): T
         source: "other-income",
         sourceId: oi.sourceId,
         date: oi.date.slice(0, 10),
-        currencyCode: (oi.currencyCode || baseCurrency).toUpperCase(),
+        currencyCode: currency,
         taxName: t.name,
         rate: t.rate,
         owedMinor: t.amountMinor,
@@ -294,18 +305,23 @@ export function loadExpenseTaxSplit(
   db: DatabaseClient,
   rules: TaxRules,
 ): Map<string, ExpenseTaxSplit> {
+  // In the expense's currency (minorIn): its tax rows carry it, else the expense's own.
   const out = new Map<string, ExpenseTaxSplit>();
   // Once per request: the ledger and the reports each split every expense's tax.
   const dates = requestCached(
     db,
-    "expense-dates",
+    "expense-dates-currencies",
     () =>
       new Map(
         db
-          .select({ sourceId: expenses.sourceId, date: expenses.date })
+          .select({
+            sourceId: expenses.sourceId,
+            date: expenses.date,
+            currencyCode: expenses.currencyCode,
+          })
           .from(expenses)
           .all()
-          .map((e) => [e.sourceId, e.date]),
+          .map((e) => [e.sourceId, e]),
       ),
   );
   const rows = db
@@ -315,12 +331,14 @@ export function loadExpenseTaxSplit(
       taxName: expenseTaxes.taxName,
       taxPercent: expenseTaxes.taxPercent,
       taxAmount: expenseTaxes.taxAmount,
+      currencyCode: expenseTaxes.currencyCode,
     })
     .from(expenseTaxes)
     .all()
     .sort((a, b) => a.slot - b.slot);
   for (const t of rows) {
-    const minor = toMinor(num(t.taxAmount));
+    const expense = dates.get(t.expenseSourceId);
+    const minor = minorIn(t.taxAmount, expense?.currencyCode || t.currencyCode);
     if (minor === 0) continue;
     const split = out.get(t.expenseSourceId) ?? {
       recoverable: [],
@@ -330,7 +348,7 @@ export function loadExpenseTaxSplit(
     };
     const name = t.taxName?.trim() || "Tax";
     split.taxes.push({ name, amountMinor: minor, slot: t.slot });
-    if (rules.recoverable(name, dates.get(t.expenseSourceId))) {
+    if (rules.recoverable(name, expense?.date)) {
       split.recoverable.push({
         name,
         rate: t.taxPercent ?? null,
@@ -392,14 +410,15 @@ export function expenseTaxLines(
     if (e.visibilityState === 1 || !e.date) continue;
     const s = split.get(e.sourceId);
     if (!s) continue;
-    const net = toMinor(num(e.amount)) - s.recoverableMinor - s.nonRecoverableMinor;
+    const currency = (e.currencyCode || baseCurrency).toUpperCase();
+    const net = minorIn(e.amount, currency) - s.recoverableMinor - s.nonRecoverableMinor;
     for (const t of s.recoverable) {
       const base = expenseTaxBase(net, s.taxes, t.slot, isCompound);
       out.push({
         source: "expense",
         sourceId: e.sourceId,
         date: e.date.slice(0, 10),
-        currencyCode: (e.currencyCode || baseCurrency).toUpperCase(),
+        currencyCode: currency,
         taxName: t.name,
         rate: t.rate,
         owedMinor: -t.amountMinor,
@@ -424,15 +443,16 @@ export function billTaxLines(db: DatabaseClient, rules: TaxRules, baseCurrency: 
   const out: TaxLine[] = [];
   for (const b of db.select().from(bills).all()) {
     if (!isPostedBill(b)) continue;
-    const taxes = billTaxes(b.rawJson);
-    const bases = billTaxBases(b.rawJson);
+    const currency = (b.currencyCode || baseCurrency).toUpperCase();
+    const taxes = billTaxes(b.rawJson, currency);
+    const bases = billTaxBases(b.rawJson, currency);
     for (const t of taxes) {
       if (!rules.recoverable(t.name, b.issueDate)) continue;
       out.push({
         source: "bill",
         sourceId: b.sourceId,
         date: (b.issueDate ?? "").slice(0, 10),
-        currencyCode: (b.currencyCode || baseCurrency).toUpperCase(),
+        currencyCode: currency,
         taxName: t.name,
         rate: t.percent,
         owedMinor: -t.amountMinor,

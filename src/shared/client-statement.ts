@@ -23,7 +23,7 @@
 import { creditRefunds, isOverpaymentCreditType, overpaymentInvoiceSourceId } from "./credits";
 import type { Translate } from "./document-i18n";
 import { isRealIsoDate } from "./iso-date";
-import { parseMinor } from "./money";
+import { currencyMinor } from "./money";
 
 export type StatementInvoiceInput = {
   sourceId: string;
@@ -81,7 +81,11 @@ export type StatementRow = {
   method: string | null;
   /** Text the business typed (invoice description, payment note, credit description). */
   description: string;
-  /** What the row adds to the balance, in minor units. */
+  /**
+   * What the row adds to the balance, in minor units of the statement's currency (every `*Minor`
+   * here): cents, or fils for KWD and the other three-decimal currencies (#481). Format them with
+   * formatCurrencyMinor(minor, statement.currency).
+   */
   chargeMinor: number;
   /** What the row takes off the balance, in minor units. */
   creditMinor: number;
@@ -204,14 +208,14 @@ export function computeClientStatement(input: {
       number: inv.invoiceNumber || inv.sourceId,
       method: null,
       description: inv.description ?? "",
-      chargeMinor: parseMinor(inv.amount),
+      chargeMinor: currencyMinor(inv.amount, currency),
       creditMinor: 0,
       infoMinor: 0,
     });
   }
   for (const p of input.payments) {
     if (isDeleted(p) || !inCurrency(p.currencyCode) || isCreditApplication(p)) continue;
-    const amount = parseMinor(p.amount);
+    const amount = currencyMinor(p.amount, currency);
     if (amount === 0) continue;
     all.push({
       date: day(p.date),
@@ -229,7 +233,7 @@ export function computeClientStatement(input: {
   for (const cn of input.credits) {
     if (isDeleted(cn) || isDraft(cn) || !inCurrency(cn.currencyCode)) continue;
     const overpayment = isOverpaymentCreditType(cn.creditType);
-    const amount = parseMinor(cn.amount);
+    const amount = currencyMinor(cn.amount, currency);
     const number = cn.creditNumber || cn.sourceId;
     const fromInvoice = overpayment ? overpaymentInvoiceSourceId(cn) : null;
     const unapplied = unappliedPaymentOf(cn);
@@ -260,7 +264,7 @@ export function computeClientStatement(input: {
         infoMinor: overpayment ? amount : 0,
       });
     for (const refund of creditRefunds(cn.rawJson)) {
-      const refunded = parseMinor(refund.amount);
+      const refunded = currencyMinor(refund.amount, currency);
       if (refunded <= 0) continue;
       all.push({
         date: day(refund.date),

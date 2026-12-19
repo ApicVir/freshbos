@@ -54,6 +54,7 @@ import {
 } from "../../../shared/client-statement";
 import type { ClientStatement } from "../../../shared/client-statement";
 import {
+  formatCurrencyMinor,
   formatMinor,
   moneyScale,
   MAX_MONEY_MINOR,
@@ -3192,7 +3193,8 @@ function StatementLedger({
   fmtDate: (v: string | null | undefined) => string;
   fmtMoney: (v: number | string | null | undefined, c?: string) => string;
 }) {
-  const money = (minor: number) => fmtMoney(formatMinor(minor), st.currency);
+  // Minor units of the statement's currency: cents, or fils for KWD (#481).
+  const money = (minor: number) => fmtMoney(formatCurrencyMinor(minor, st.currency), st.currency);
   const L = statementLabelsFor(t);
   return (
     <>
