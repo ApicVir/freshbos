@@ -86,13 +86,14 @@ export const dashboardWidgets = defineOp({
         .all(),
     );
 
-    // Active expenses (the ones the member may see), with their category's name.
+    // Expenses not deleted (archived ones still count, as in the Expense Report and Profit and
+    // Loss, #352), the ones the member may see, with their category's name.
     const own = scopedExpensesSql(ctx, "e");
     const expenseRows = ctx.sqlite
       .prepare(
         `SELECT e.amount, e.currency_code, e.date, e.category_source_id, c.category AS category_name
          FROM expenses e LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
-         WHERE coalesce(e.visibility_state, 0) = 0${own ? ` AND ${own.clause}` : ""}`,
+         WHERE coalesce(e.visibility_state, 0) <> 1${own ? ` AND ${own.clause}` : ""}`,
       )
       .all(...(own?.params ?? [])) as Array<{
       amount: string | null;

@@ -3444,7 +3444,21 @@ export function summarizeDashboard(
   const catMap = new Map(categories.map((c) => [c.sourceId, c.category ?? "Uncategorized"]));
   const catSums = new Map<string, { categoryId: string; categoryName: string; amount: number }>();
 
-  const periodExpenses = currExpenses.filter((e) => inSelectedYear(e.date));
+  // Archived expenses still count, as in the Expense Report and Profit and Loss (#352); deleted
+  // ones don't.
+  const periodExpenses = db
+    .select({
+      clientSourceId: expenses.clientSourceId,
+      currencyCode: expenses.currencyCode,
+      amount: expenses.amount,
+      date: expenses.date,
+      categorySourceId: expenses.categorySourceId,
+    })
+    .from(expenses)
+    .where(sql`coalesce(${expenses.visibilityState}, 0) <> 1`)
+    .all()
+    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null))
+    .filter((e) => curOf(e.currencyCode) === currency && inSelectedYear(e.date));
   for (const exp of periodExpenses) {
     // Every uncategorized source shares one slice (#315): no category, or a category named
     // Uncategorized / Uncategorized Expenses.
@@ -3471,8 +3485,8 @@ export function summarizeDashboard(
   const unbilledTime = summarizeUnbilledTime(
     db,
     options.allowClient
-      ? { year: selectedYear, allowClient: options.allowClient }
-      : { year: selectedYear },
+      ? { year: selectedYear, currency, allowClient: options.allowClient }
+      : { year: selectedYear, currency },
   );
 
   const bankConnectionsRows = db.select().from(bankConnections).all().map(withSafeRaw);

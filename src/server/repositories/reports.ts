@@ -1012,28 +1012,76 @@ function taxPaymentsForPeriod(db: DatabaseClient, currency: string, start: strin
 }
 
 export type UnbilledTimeSummary = {
+  /** The currency `billableAmount` is in: the one asked for, else the business's base currency. */
+  currency: string;
   totalSeconds: number;
   totalHours: number;
+  /** What the unbilled time in `currency` would bill (time of clients billed in other currencies isn't added in). */
   billableAmount: number;
   /** Unbilled seconds with no rate under the project's billing method; not valued in billableAmount. */
   unratedSeconds: number;
   entriesCount: number;
+  /**
+   * Every currency the unbilled time bills in (its client's currency, else the base currency),
+   * base currency first: an invoice is in one currency, so amounts in different currencies are
+   * never added together (#352). Hours, entries and unrated time cover all currencies.
+   */
+  byCurrency: Array<{
+    currency: string;
+    seconds: number;
+    amount: number;
+    unratedSeconds: number;
+    entries: number;
+  }>;
 };
 
 /**
- * Unbilled, billable time (optionally in one calendar year), valued with the shared rate rule
+ * The currency a time entry bills in: its client's (the entry's own client, else its project's),
+ * else the business's base currency, as generate_invoice picks it.
+ */
+export function timeEntryCurrencyResolver(
+  db: DatabaseClient,
+): (te: { clientSourceId?: string | null; projectSourceId?: string | null }) => string {
+  const base = loadReportBusinessInfo(db).baseCurrency.toUpperCase();
+  const projectClient = new Map(
+    db
+      .select({ sourceId: projects.sourceId, clientSourceId: projects.clientSourceId })
+      .from(projects)
+      .all()
+      .map((p) => [p.sourceId, p.clientSourceId]),
+  );
+  const clientCurrency = new Map(
+    db
+      .select({ sourceId: clients.sourceId, currencyCode: clients.currencyCode })
+      .from(clients)
+      .all()
+      .map((c) => [c.sourceId, (c.currencyCode || "").toUpperCase()]),
+  );
+  return (te) => {
+    const client =
+      te.clientSourceId || (te.projectSourceId ? projectClient.get(te.projectSourceId) : null);
+    return (client && clientCurrency.get(client)) || base;
+  };
+}
+
+/**
+ * Unbilled, billable time (optionally in one fiscal year), valued with the shared rate rule
  * (src/shared/time-rates.ts), exactly as generate_invoice would bill it: hourly entries at
  * hours x rate, and each flat-rate project that has unbilled time and was never billed at its
- * fixed price, once.
+ * fixed price, once. Amounts are kept per currency (the client's), never added across currencies.
  */
 export function summarizeUnbilledTime(
   db: DatabaseClient,
   options: {
     year?: number;
     allowClient?: ((clientSourceId: string | null) => boolean) | null;
+    /** The currency of `billableAmount` (default: the business's base currency). */
+    currency?: string;
   } = {},
 ): UnbilledTimeSummary {
   const info = loadReportBusinessInfo(db);
+  const base = info.baseCurrency.toUpperCase();
+  const currency = (options.currency?.trim() || base).toUpperCase();
   // `year` is a fiscal year (the year it starts in).
   const range = options.year
     ? fiscalYearRange(options.year, info.fiscalYearStartMonth, info.fiscalYearStartDay)
@@ -1048,23 +1096,39 @@ export function summarizeUnbilledTime(
           .map((p) => [p.sourceId, p.clientSourceId]),
       )
     : null;
-  const { total } = valueUnbilledTime(db, (te) => {
-    if (allow) {
-      const client =
-        te.clientSourceId ||
-        (te.projectSourceId ? (projectClient!.get(te.projectSourceId) ?? null) : null);
-      if (!allow(client)) return false;
-    }
-    if (!range) return true;
-    const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
-    return date >= range.start && date <= range.end;
-  });
+  const currencyOf = timeEntryCurrencyResolver(db);
+  const { total, byProject: byCurrencyMap } = valueUnbilledTime(
+    db,
+    (te) => {
+      if (allow) {
+        const client =
+          te.clientSourceId ||
+          (te.projectSourceId ? (projectClient!.get(te.projectSourceId) ?? null) : null);
+        if (!allow(client)) return false;
+      }
+      if (!range) return true;
+      const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
+      return date >= range.start && date <= range.end;
+    },
+    (te) => currencyOf(te),
+  );
+  const byCurrency = Array.from(byCurrencyMap, ([code, v]) => ({
+    currency: code,
+    seconds: v.seconds,
+    amount: v.amount,
+    unratedSeconds: v.unratedSeconds,
+    entries: v.entries,
+  })).sort((a, b) =>
+    a.currency === base ? -1 : b.currency === base ? 1 : a.currency.localeCompare(b.currency),
+  );
   return {
+    currency,
     totalSeconds: total.seconds,
     totalHours: round2(total.seconds / 3600),
-    billableAmount: total.amount,
+    billableAmount: byCurrencyMap.get(currency)?.amount ?? 0,
     unratedSeconds: total.unratedSeconds,
     entriesCount: total.entries,
+    byCurrency,
   };
 }
 
@@ -4319,9 +4383,16 @@ function buildReport(
       const rates = timeRateResolver(db);
       const invoiced = invoicedValueByEntry(db);
 
-      const entries = allEntries.filter((t) =>
+      // Time in the report's currency only: each entry bills in its client's currency (else the
+      // base currency), and amounts in different currencies are never added together (#352).
+      const currencyOf = timeEntryCurrencyResolver(db);
+      const inPeriod = allEntries.filter((t) =>
         inRange(t.localStartedAt || t.startedAt, period.start, period.end),
       );
+      const entries = inPeriod.filter((t) => currencyOf(t) === currency.toUpperCase());
+      const otherCurrencies = Array.from(
+        new Set(inPeriod.map(currencyOf).filter((c) => c !== currency.toUpperCase())),
+      ).sort();
 
       let totalSeconds = 0;
       let totalValueMinor = 0;
@@ -4395,12 +4466,18 @@ function buildReport(
         ...base,
         title: "Time Entry Details",
         subtitle: `Logged Time Entries (${currency})`,
-        footnotes:
-          unratedBillable > 0
+        footnotes: [
+          ...(unratedBillable > 0
             ? [
                 `${unratedBillable} billable ${unratedBillable === 1 ? "entry has" : "entries have"} no hourly rate. Set a rate on the project, service or team member, or a default hourly rate in Settings.`,
               ]
-            : undefined,
+            : []),
+          ...(otherCurrencies.length > 0
+            ? [
+                `Time for clients billed in ${otherCurrencies.join(", ")} is in that currency's report.`,
+              ]
+            : []),
+        ],
         columns: [
           { key: "date", label: "Date" },
           { key: "client", label: "Client" },

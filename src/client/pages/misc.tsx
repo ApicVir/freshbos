@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { useOpenNewParam } from "../lib/new-document-search";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
@@ -1686,11 +1687,13 @@ export function TeamMembersPage() {
     },
   });
 
+  // ?new=team-member (the dashboard's Create New… menu) opens the invite form.
+  const openInvite = useOpenNewParam("team-member");
   const [modalState, setModalState] = useState<{
     mode: "create" | "edit";
     member?: TeamMemberRow;
     initialTab?: "profile" | "permissions";
-  } | null>(null);
+  } | null>(openInvite ? { mode: "create" } : null);
   const [rolesModalOpen, setRolesModalOpen] = useState(false);
   const [defaultAccessOpen, setDefaultAccessOpen] = useState(false);
   // Settings → Team: the Client Access new members get when they accept their invite.
