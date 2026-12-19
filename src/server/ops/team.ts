@@ -235,8 +235,9 @@ async function sendInvite(
   } else {
     emailError = new EmailNotConfiguredError(ctx.db).message;
   }
-  // The link is shown to the inviter only when it couldn't be emailed.
-  return { ...(emailSent ? {} : { inviteUrl }), emailSent, emailError };
+  // In production the link is shown to the inviter only when it couldn't be emailed (a development
+  // server, which only logs email, shows it always).
+  return { ...(emailSent && ctx.env.production ? {} : { inviteUrl }), emailSent, emailError };
 }
 
 /**
