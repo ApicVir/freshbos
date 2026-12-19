@@ -446,6 +446,7 @@ function ShortcutsModal({
   permissions: SessionPermissions;
   onClose: () => void;
 }) {
+  const wording = useEstimateWording();
   return (
     <div className="modal-overlay" onClick={onClose}>
       <DialogBox
@@ -474,7 +475,7 @@ function ShortcutsModal({
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             {availableShortcuts(permissions).map((sc) => (
               <div key={sc.label} className="shortcut-row">
-                <span>{sc.label}</span>
+                <span>{wording(sc.label)}</span>
                 <span style={{ display: "inline-flex", gap: 4 }}>
                   {sc.keys.map((k, idx) => (
                     <kbd key={idx} className="kbd">

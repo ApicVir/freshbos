@@ -7,6 +7,10 @@ import {
   resolveDocumentLocale,
   usesQuotes,
 } from "./document-i18n";
+import { AGREEMENT_MERGE_FIELDS } from "./agreements";
+import { EMAIL_TEMPLATE_TYPES } from "./email-templates";
+import { WEBHOOK_RESOURCES } from "./webhook-events";
+import { SHORTCUTS_LIST } from "../client/lib/shortcuts";
 
 // #514: FreshBooks calls Estimates "Quotes" when the account language is English (UK).
 describe("Quotes for English (UK) accounts", () => {
@@ -55,5 +59,23 @@ describe("Quotes for English (UK) accounts", () => {
     expect(
       defaultClientEmail({ language: "en", quotes: true, kind: "comment_reply" }).body,
     ).not.toMatch(/estimate/i);
+  });
+
+  it("rewords the app's labels: shortcuts, email templates, merge fields, webhooks (#611)", () => {
+    const labels = [
+      ...SHORTCUTS_LIST.map((s) => s.label),
+      ...EMAIL_TEMPLATE_TYPES.flatMap((t) => [
+        t.label,
+        t.description,
+        ...t.fields.map((f) => f.description),
+      ]),
+      ...AGREEMENT_MERGE_FIELDS.map((f) => f.label),
+      ...WEBHOOK_RESOURCES.map((r) => r.label),
+    ].map(quoteWording);
+    expect(labels).toContain("Create New Quote");
+    expect(labels).toContain("Go to Quotes");
+    expect(labels).toContain("Quote and proposal");
+    expect(labels).toContain("Linked quote's number");
+    expect(labels.join(" ")).not.toMatch(/estimate/i);
   });
 });
