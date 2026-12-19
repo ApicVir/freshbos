@@ -98,11 +98,14 @@ export function RichTextEditor({
   onChange,
   placeholder,
   ariaLabel,
+  images = true,
 }: {
   value: string;
   onChange: (html: string) => void;
   placeholder?: string;
   ariaLabel?: string;
+  /** Offer Insert image (agreements don't take images). */
+  images?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -190,7 +193,7 @@ export function RichTextEditor({
     <div className="input" style={{ padding: 0, height: "auto", display: "block" }}>
       <RichTextStyles />
       <div className="ui-rich-toolbar" role="toolbar" aria-label="Formatting">
-        {COMMANDS.map((c) => (
+        {COMMANDS.filter((c) => images || c.id !== "image").map((c) => (
           <button
             key={c.title}
             type="button"

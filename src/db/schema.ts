@@ -2019,3 +2019,124 @@ export const periodCloses = sqliteTable("period_closes", {
   settingsJson: text("settings_json", { mode: "json" }).notNull(),
   createdAt: text("created_at").notNull(),
 });
+
+/** Agreement templates (#361): reusable agreement text with merge fields ({{client.name}}). */
+export const agreementTemplates = sqliteTable("agreement_templates", {
+  sourceId: text("source_id").primaryKey(),
+  name: text("name").notNull(),
+  title: text("title").notNull(),
+  bodyHtml: text("body_html").notNull(),
+  createdBy: text("created_by"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  deletedAt: text("deleted_at"),
+});
+
+/**
+ * Agreements clients e-sign (#361, src/server/agreements). `bodyHtml` is the text with merge fields;
+ * sending fills them in and freezes the result as `contentHtml`, with its SHA-256 (`contentHash`).
+ */
+export const agreements = sqliteTable(
+  "agreements",
+  {
+    sourceId: text("source_id").primaryKey(),
+    agreementNumber: text("agreement_number").notNull(),
+    title: text("title").notNull(),
+    bodyHtml: text("body_html").notNull(),
+    contentHtml: text("content_html"),
+    contentHash: text("content_hash"),
+    /** draft, sent, awaiting_countersign, completed, declined, voided or expired. */
+    status: text("status").notNull(),
+    language: text("language"),
+    templateSourceId: text("template_source_id"),
+    clientSourceId: text("client_source_id"),
+    projectSourceId: text("project_source_id"),
+    estimateSourceId: text("estimate_source_id"),
+    recurringProfileSourceId: text("recurring_profile_source_id"),
+    invoiceSourceId: text("invoice_source_id"),
+    onSignedSendInvoice: integer("on_signed_send_invoice", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    onSignedActivateRecurring: integer("on_signed_activate_recurring", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    amount: text("amount"),
+    currencyCode: text("currency_code"),
+    effectiveDate: text("effective_date"),
+    expiresOn: text("expires_on"),
+    /** Signers sign one after another, in their order. */
+    signingOrder: integer("signing_order", { mode: "boolean" }).notNull().default(false),
+    requiresCountersign: integer("requires_countersign", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    /** Days between reminders to signers who haven't signed; null: no reminders. */
+    reminderDays: integer("reminder_days"),
+    countersignJson: text("countersign_json", { mode: "json" }),
+    sentAt: text("sent_at"),
+    completedAt: text("completed_at"),
+    declinedAt: text("declined_at"),
+    voidedAt: text("voided_at"),
+    voidReason: text("void_reason"),
+    expiredAt: text("expired_at"),
+    signedPdfKey: text("signed_pdf_key"),
+    signedPdfHash: text("signed_pdf_hash"),
+    onSignedResult: text("on_signed_result", { mode: "json" }),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    deletedAt: text("deleted_at"),
+  },
+  (table) => ({
+    clientIdx: index("agreements_client_idx").on(table.clientSourceId),
+    statusIdx: index("agreements_status_idx").on(table.status),
+  }),
+);
+
+/** The people who sign an agreement, in signing order. */
+export const agreementSigners = sqliteTable(
+  "agreement_signers",
+  {
+    sourceId: text("source_id").primaryKey(),
+    agreementSourceId: text("agreement_source_id").notNull(),
+    position: integer("position").notNull(),
+    name: text("name").notNull(),
+    email: text("email").notNull(),
+    clientContactSourceId: text("client_contact_source_id"),
+    /** pending (not sent yet), waiting (an earlier signer first), sent, viewed, signed or declined. */
+    status: text("status").notNull(),
+    /** { type: "typed", text } or { type: "drawn", text, image } (a PNG data URL). */
+    signatureJson: text("signature_json", { mode: "json" }),
+    signedAt: text("signed_at"),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    declineReason: text("decline_reason"),
+    sentAt: text("sent_at"),
+    viewedAt: text("viewed_at"),
+    remindedAt: text("reminded_at"),
+    reminderCount: integer("reminder_count").notNull().default(0),
+  },
+  (table) => ({
+    agreementIdx: index("agreement_signers_agreement_idx").on(table.agreementSourceId),
+  }),
+);
+
+/** What happened to an agreement, append-only: the signed PDF's audit trail page. */
+export const agreementEvents = sqliteTable(
+  "agreement_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    agreementSourceId: text("agreement_source_id").notNull(),
+    signerSourceId: text("signer_source_id"),
+    action: text("action").notNull(),
+    actor: text("actor"),
+    email: text("email"),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    detail: text("detail"),
+    contentHash: text("content_hash"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    agreementIdx: index("agreement_events_agreement_idx").on(table.agreementSourceId, table.id),
+  }),
+);

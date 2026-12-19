@@ -299,6 +299,10 @@ export function mergeClientRecords(ctx: OpContext, keep: ClientRow, dup: ClientR
   sqlite
     .prepare("UPDATE stripe_card_setups SET client_source_id = ? WHERE client_source_id = ?")
     .run(keep.sourceId, dup.sourceId);
+  // Agreements (#361) move to the client that's kept.
+  sqlite
+    .prepare("UPDATE agreements SET client_source_id = ? WHERE client_source_id = ?")
+    .run(keep.sourceId, dup.sourceId);
 
   // Delete the duplicate (FreshBooks: "delete the duplicate client profile"), noting where it went.
   const raw = isRecord(dup.rawJson) ? dup.rawJson : {};

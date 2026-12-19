@@ -45,6 +45,7 @@ import {
 } from "../payments/checkout-reconcile";
 import { cardSetupPendingAt, runCardSetupReconcileStep } from "../payments/card-setup";
 import { bankRefreshPendingAt, runBankRefreshStep } from "../banking/bank-refresh";
+import { agreementsPendingAt, runAgreementsStep } from "../agreements/agreements";
 import {
   recurringExpensesPendingAt,
   runRecurringExpensesStep,
@@ -190,6 +191,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     );
     pending = earliest(earliest(pending, this.webhooksAt()), this.bankRefreshAt());
     pending = earliest(earliest(pending, this.autoBillRetriesAt()), this.checkoutsAt());
+    pending = earliest(pending, this.agreementsAt());
     if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
   }
 
@@ -284,6 +286,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private bankRefreshAt(): number | null {
     try {
       return bankRefreshPendingAt(this.db);
+    } catch {
+      return null;
+    }
+  }
+
+  /** When an agreement next expires or a signer is next reminded, or null. Never throws. */
+  private agreementsAt(): number | null {
+    try {
+      return agreementsPendingAt(this.db);
     } catch {
       return null;
     }
@@ -411,6 +422,14 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       recordEvent: this.services.recordEvent,
       vars: this.config.runtimeEnv.vars,
     });
+    // Agreements (#361): expire past their sign-by date, and remind signers. Never throws.
+    const agreementsAt = await runAgreementsStep({
+      db: this.db,
+      sqlite: this.sqlite!,
+      storage: this.services.storage,
+      recordEvent: this.services.recordEvent,
+      linkBase: this.config.runtimeEnv.appUrl?.replace(/\/$/, "") ?? null,
+    });
     // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
     const emailsAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite! });
     const pushesAt = await deliverPushNotifications({
@@ -423,7 +442,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // Webhooks for every change above (and the ops since the last run).
     const webhooksAt = await deliverWebhooks({ db: this.db, sqlite: this.sqlite! });
     const next = earliest(
-      earliest(earliest(importAt, aiAt), earliest(webhooksAt, bankAt)),
+      earliest(earliest(importAt, aiAt), earliest(earliest(webhooksAt, bankAt), agreementsAt)),
       earliest(
         earliest(earliest(recurringAt, recurringExpensesAt), earliest(remindersAt, notifyAt)),
         earliest(retriesAt, earliest(earliest(checkoutsAt, cardSetupsAt), paypalAt)),
@@ -454,7 +473,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       // A failed automatic charge (a Stripe webhook) schedules its retry.
       const next = earliest(
         earliest(earliest(this.aiPendingAt(), this.recurringAt()), this.autoBillRetriesAt()),
-        earliest(this.remindersAt(), this.bankRefreshAt()),
+        earliest(earliest(this.remindersAt(), this.bankRefreshAt()), this.agreementsAt()),
       );
       if (next !== null) await this.scheduleAlarm(next);
     }

@@ -3,6 +3,7 @@
  * with `callDb(request, "<name>", input)`. Add new ops here (one module per domain).
  */
 import * as admin from "./admin";
+import { agreementOps } from "./agreements";
 import * as adminRestore from "./admin-restore";
 import { authOps } from "./auth-registry";
 import * as backups from "./backups";
@@ -53,6 +54,7 @@ export const ops = {
   ...clientPortalDownloadOps,
   ...clientMergeOps,
   ...documentCommentOps,
+  ...agreementOps,
   ...authOps,
   "oauth.apps.list": connectedApps.list,
   "oauth.apps.revoke": connectedApps.revoke,

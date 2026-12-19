@@ -803,7 +803,7 @@ export function revokeUserApiTokens(sqlite: SqlLike, userSourceId: string): void
 // Public share tokens (invoice / estimate / checkout-link portal URLs)
 // ---------------------------------------------------------------------------
 
-export type PublicEntityType = "invoice" | "estimate" | "checkout_link";
+export type PublicEntityType = "invoice" | "estimate" | "checkout_link" | "agreement_signer";
 
 export function getOrCreatePublicToken(
   sqlite: SqlLike,

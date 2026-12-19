@@ -8,6 +8,7 @@ import { APP_VERSION } from "../../shared/version";
 import { camelCaseKeys } from "./camel-case";
 import { ZodError } from "zod";
 import { APP_NAME } from "../../shared/app-info";
+import * as agreementOps from "../ops/agreements";
 import * as business from "../ops/business";
 import * as expenses from "../ops/domain-expenses";
 import * as reporting from "../ops/domain-reporting";
@@ -514,6 +515,61 @@ const TOOLS: ToolDef[] = [
         resource: "estimates",
         sourceId: requireString(args, "sourceId"),
       }),
+  },
+  // Agreements (#361), read-only
+  {
+    name: "list_agreements",
+    description:
+      "List agreements clients e-sign (newest first) with status (draft, sent, awaiting_countersign, completed, declined, voided, expired) and how many signers have signed.",
+    readOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        status: { type: "string", description: "Only agreements with this status" },
+        clientSourceId: { type: "string", description: "Only this client's agreements" },
+      },
+    },
+    staticPermission: { method: "GET", pathname: "/api/agreements" },
+    permission: () => ({ method: "GET", pathname: "/api/agreements" }),
+    execute: (ctx, args) =>
+      runOp(ctx, agreementOps.list, {
+        status: typeof args.status === "string" ? args.status : undefined,
+        clientSourceId: typeof args.clientSourceId === "string" ? args.clientSourceId : undefined,
+      }),
+  },
+  {
+    name: "get_agreement",
+    description:
+      "Get an agreement by sourceId: its text, signers and their status, links, the SHA-256 of the signed text and whether it is intact, and its audit trail.",
+    readOnly: true,
+    inputSchema: {
+      type: "object",
+      properties: { sourceId: { type: "string", description: "Agreement sourceId" } },
+      required: ["sourceId"],
+    },
+    staticPermission: { method: "GET", pathname: "/api/agreements" },
+    permission: (args) => ({
+      method: "GET",
+      pathname: `/api/agreements/${String(args.sourceId ?? "")}`,
+    }),
+    execute: async (ctx, args) => {
+      const res = await runOp(ctx, agreementOps.get, { sourceId: requireString(args, "sourceId") });
+      // The drawn signature images are large and of no use to an assistant.
+      const signers = res.data.signers.map((s) => ({
+        ...s,
+        signature: s.signature ? { type: s.signature.type, text: s.signature.text } : null,
+      }));
+      return { ...res, data: { ...res.data, signers } };
+    },
+  },
+  {
+    name: "list_agreement_templates",
+    description: "List agreement templates (reusable agreement text with merge fields).",
+    readOnly: true,
+    inputSchema: { type: "object", properties: {} },
+    staticPermission: { method: "GET", pathname: "/api/agreements/templates" },
+    permission: () => ({ method: "GET", pathname: "/api/agreements/templates" }),
+    execute: (ctx) => runOp(ctx, agreementOps.templates),
   },
   {
     name: "create_estimate",
