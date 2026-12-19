@@ -236,7 +236,7 @@ describe("refunding a KWD card payment (#546)", () => {
     expect(full.status, JSON.stringify(full.json)).toBe(200);
     expect(stripe.posts[1].get("amount")).toBe("14700");
     expect(full.json.data).toMatchObject({ refunded: "24.70", refundable: "0.00" });
-    expect(s.payment().amount).toBe("0.00");
+    expect(s.payment().amount).toBe("0.000");
     expect(s.invoice().outstanding).toBe("24.696");
     expect(s.incomes()).toEqual([["Card Rounding", "0.000"]]);
     expect(s.order().status).toBe("refunded");
@@ -256,7 +256,7 @@ describe("refunding a KWD card payment (#546)", () => {
 
     // Stripe's webhook for the same refunds changes nothing.
     expect((await s.chargeRefunded()).status).toBe(200);
-    expect(s.payment().amount).toBe("0.00");
+    expect(s.payment().amount).toBe("0.000");
     expect(s.incomes()).toEqual([["Card Rounding", "0.000"]]);
   });
 
@@ -266,7 +266,7 @@ describe("refunding a KWD card payment (#546)", () => {
     stripe.dashboardRefund(24700);
     const res = await s.chargeRefunded();
     expect(res.status, JSON.stringify(res.json)).toBe(200);
-    expect(s.payment().amount).toBe("0.00");
+    expect(s.payment().amount).toBe("0.000");
     expect(s.incomes()).toEqual([["Card Rounding", "0.000"]]);
     // Delivered again: counted once.
     expect((await s.chargeRefunded()).status).toBe(200);

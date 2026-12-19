@@ -19,7 +19,7 @@ import { chat } from "@tanstack/ai";
 import type { AnyTextAdapter, ContentPart } from "@tanstack/ai";
 import { z } from "zod";
 import type { DatabaseClient } from "../../db/client";
-import { normalizeMoney, parseLocalizedAmount, sumMoney } from "../../shared/money";
+import { moneyScale, parseLocalizedAmount, storedMoney, sumMoney } from "../../shared/money";
 import { readSettings } from "../settings-store";
 import {
   AI_PROVIDERS,
@@ -195,7 +195,8 @@ const BillOutputSchema = ReceiptOutputSchema.extend({
   dueDate: z.string().nullable(),
 });
 
-function amountOf(value: unknown): string | null {
+/** An amount read off a receipt, in the receipt currency's decimals (3 for KWD, #460). */
+function amountOf(value: unknown, currency?: string | null): string | null {
   if (value === null || value === undefined || value === "") return null;
   const text = typeof value === "number" ? String(value) : str(value);
   const parsed =
@@ -205,7 +206,7 @@ function amountOf(value: unknown): string | null {
   if (parsed === null) return null;
   const n = Number(parsed);
   if (!Number.isFinite(n) || n < 0 || n >= 1e9) return null;
-  return normalizeMoney(parsed);
+  return storedMoney(parsed, currency);
 }
 
 function dateOf(value: unknown): string | null {
@@ -227,12 +228,14 @@ export function normalizeReceipt(raw: unknown): ReceiptFields {
     str(r.vendor ?? r.merchant)
       .replaceAll(/\s+/g, " ")
       .slice(0, 200) || null;
-  let total = amountOf(r.total ?? r.amount);
-  const tax = amountOf(r.tax ?? r.taxAmount);
-  const subtotal = amountOf(r.subtotal);
-  if (total === null && subtotal !== null) total = sumMoney([subtotal, tax ?? "0"]);
-  if (total !== null && Number(total) === 0) total = null;
   const currency = str(r.currency ?? r.currencyCode).toUpperCase();
+  const code = /^[A-Z]{3}$/.test(currency) ? currency : null;
+  let total = amountOf(r.total ?? r.amount, code);
+  const tax = amountOf(r.tax ?? r.taxAmount, code);
+  const subtotal = amountOf(r.subtotal, code);
+  if (total === null && subtotal !== null)
+    total = sumMoney([subtotal, tax ?? "0"], moneyScale(code));
+  if (total !== null && Number(total) === 0) total = null;
   return {
     vendor,
     date: dateOf(r.date),
@@ -240,7 +243,7 @@ export function normalizeReceipt(raw: unknown): ReceiptFields {
     // A tax larger than the total is a misread.
     tax: tax !== null && total !== null && Number(tax) >= Number(total) ? null : tax,
     taxName: str(r.taxName).slice(0, 100) || null,
-    currency: /^[A-Z]{3}$/.test(currency) ? currency : null,
+    currency: code,
   };
 }
 

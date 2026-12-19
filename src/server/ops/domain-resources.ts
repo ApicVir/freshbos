@@ -4,6 +4,7 @@
  * transactions have small dedicated writers; anything else is a generic `business_resources` row.
  */
 import { invalidDateMessage, isRealIsoDay } from "../../shared/iso-date";
+import { storedMoney } from "../../shared/money";
 import {
   CLIENT_REQUEST_ID_KEY,
   EXPECTED_VERSION_KEY,
@@ -327,7 +328,11 @@ function createBankConnection(
   const currencyCode = (
     stringOrNull(body.currencyCode ?? body.currency_code) ?? defaultCurrency
   ).toUpperCase();
-  const balance = body.balance !== undefined ? (Number(body.balance) || 0).toFixed(2) : "0.00";
+  // In the account's currency's decimals: a KWD balance keeps its fils (#460).
+  const balance = storedMoney(
+    body.balance !== undefined ? Number(body.balance) || 0 : 0,
+    currencyCode,
+  );
   const status = manualAccountStatus(body.status, "manual");
   const rawJson = {
     source_id: sourceId,
@@ -386,12 +391,12 @@ function createBankTransaction(
   const description = stringOrNull(body.description ?? body.notes) ?? merchant;
   const amountNum = Number(body.amount);
   if (!Number.isFinite(amountNum)) throw new OpError(400, "amount must be a number");
-  const amount = amountNum.toFixed(2);
   const currencyCode = (
     stringOrNull(body.currencyCode ?? body.currency_code) ??
     connection.currencyCode ??
     defaultCurrency
   ).toUpperCase();
+  const amount = storedMoney(amountNum, currencyCode);
   const status = stringOrNull(body.status) ?? "imported";
   const matchedExpenseSourceId = stringOrNull(
     body.matchedExpenseSourceId ?? body.matched_expense_source_id,
@@ -678,7 +683,12 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         ),
         balance:
           body.balance !== undefined
-            ? (Number(body.balance) || 0).toFixed(2)
+            ? storedMoney(
+                Number(body.balance) || 0,
+                stringOrNull(
+                  body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode,
+                ),
+              )
             : stringOrNull(existingRecord.balance),
         status,
         rawJson: { ...currentRaw, locallyUpdated: true },
@@ -708,7 +718,10 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         description: stringOrNull(body.description ?? existingRecord.description),
         amount:
           body.amount !== undefined
-            ? (Number(body.amount) || 0).toFixed(2)
+            ? storedMoney(
+                Number(body.amount) || 0,
+                stringOrNull(body.currencyCode ?? existingRecord.currencyCode),
+              )
             : stringOrNull(existingRecord.amount),
         currencyCode: stringOrNull(body.currencyCode ?? existingRecord.currencyCode),
         status: stringOrNull(body.status ?? existingRecord.status),

@@ -5368,7 +5368,7 @@ function buildReport(
             action: `Estimate ${String(l.event ?? "Updated")}`,
             entity: `Estimate #${est.estimateNumber ?? est.sourceId} (${est.organization || "Client"})`,
             actor: fbUser ? (names.get(fbUser) ?? `FreshBooks user #${fbUser}`) : "System",
-            details: `Status: ${String(l.display_status ?? est.status)} · ${amt.toFixed(2)} ${code}`,
+            details: `Status: ${String(l.display_status ?? est.status)} · ${storedMoney(amt, code)} ${code}`,
           });
         }
       }

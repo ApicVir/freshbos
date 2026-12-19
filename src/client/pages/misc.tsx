@@ -43,7 +43,7 @@ import { defaultCurrency, defaultLocale, initials, money } from "../lib/format";
 import { useBusinessProfile } from "../lib/business";
 import { useSession } from "../lib/session";
 import { fromMinor, toMinor } from "../../shared/business";
-import { hourlyRateProblem, parseLocalizedAmount } from "../../shared/money";
+import { hourlyRateProblem, parseLocalizedAmount, storedMoney } from "../../shared/money";
 import { permissionOverrides, ROLE_DEFINITIONS } from "../../shared/roles";
 import type { RoleName } from "../../shared/roles";
 import { DEFAULT_CLIENT_ACCESS, normalizeClientAccess } from "../../shared/client-access";
@@ -95,9 +95,9 @@ function getVisState(row: Record<string, any>): number {
   return Number(v) || 0;
 }
 
-/** Normalize a money amount to a 2-decimal string via integer cents (no float drift). */
-function moneyString(v: unknown): string {
-  return fromMinor(toMinor(parseNum(v))).toFixed(2);
+/** Normalize a money amount to the currency's decimals (2, or 3 for KWD, #460), with no float drift. */
+function moneyString(v: unknown, currency: string | null | undefined): string {
+  return storedMoney(parseNum(v), currency || defaultCurrency());
 }
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -405,7 +405,7 @@ export function ItemsPage() {
         qty: info.stock === "—" ? "1" : info.stock,
         tax1: row.tax1SourceId ?? null,
         tax2: row.tax2SourceId ?? null,
-        amount: moneyString(info.rate),
+        amount: moneyString(info.rate, info.currency),
         currencyCode: info.currency,
         vis_state: VIS_ACTIVE,
       });
@@ -459,7 +459,7 @@ export function ItemsPage() {
         description: info.description,
         billable: info.billable,
         tax1: info.tax1,
-        rate: moneyString(info.rate),
+        rate: moneyString(info.rate, info.currency),
         currencyCode: info.currency,
       });
       toast(`Duplicated service "${info.name}"`, "success");
@@ -744,7 +744,7 @@ export function ItemsPage() {
             description: info.description,
             sku: info.sku,
             current_stock: info.stock === "—" ? "" : info.stock,
-            rate: moneyString(info.rate),
+            rate: moneyString(info.rate, info.currency),
             currency: info.currency,
             taxes: info.taxesText === "—" ? "" : info.taxesText,
           };
@@ -760,7 +760,7 @@ export function ItemsPage() {
             name: info.name,
             description: info.description,
             billable: info.billable ? "Yes" : "No",
-            hourly_rate: moneyString(info.rate),
+            hourly_rate: moneyString(info.rate, info.currency),
             currency: info.currency,
             taxes: info.taxesText === "—" ? "" : info.taxesText,
           };
@@ -1015,7 +1015,7 @@ export function ItemsPage() {
               setServiceModalState({
                 mode: "edit",
                 service: s,
-                currentRate: moneyString(info.rate),
+                currentRate: moneyString(info.rate, info.currency),
                 currentCurrency: info.currency,
                 rateSourceId: info.rateSourceId,
               });
@@ -1045,7 +1045,7 @@ export function ItemsPage() {
               setServiceModalState({
                 mode: "edit",
                 service: s,
-                currentRate: moneyString(info.rate),
+                currentRate: moneyString(info.rate, info.currency),
                 currentCurrency: info.currency,
                 rateSourceId: info.rateSourceId,
               });
@@ -1114,7 +1114,7 @@ export function ItemsPage() {
                   sku: row.sku,
                   inventory: row.stock || null,
                   qty: row.stock || "1",
-                  amount: moneyString(row.rate),
+                  amount: moneyString(row.rate, row.currency),
                   currencyCode: row.currency || defaultCurrency(),
                   vis_state: VIS_ACTIVE,
                 });
@@ -1147,7 +1147,7 @@ export function ItemsPage() {
           }))}
           onClose={() => setServiceModalState(null)}
           onSave={async (values) => {
-            const rate = moneyString(values.rate);
+            const rate = moneyString(values.rate, values.currency);
             try {
               if (serviceModalState.mode === "create") {
                 // The server assigns the id and creates the service's rate in the same call.

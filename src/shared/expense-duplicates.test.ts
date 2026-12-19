@@ -107,7 +107,7 @@ describe("finding duplicates", () => {
   it("words the warning before saving", () => {
     expect(
       duplicateHeadline(
-        { vendor: "Acme", date: "2027-03-03", amountMinor: 4250, currency: "USD" },
+        { vendor: "Acme", date: "2027-03-03", amountMinor: 42500, currency: "USD" },
         { money: (n, c) => `$${n.toFixed(2)} ${c}`, date: () => "Mar 3" },
       ),
     ).toBe("This looks like the $42.50 USD Acme expense from Mar 3.");

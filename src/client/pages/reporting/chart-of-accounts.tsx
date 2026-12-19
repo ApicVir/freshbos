@@ -31,6 +31,7 @@ import { useToast } from "../../components/toast";
 import { exportCsv } from "../../lib/csv";
 import { money, titleCase } from "../../lib/format";
 import { fiscalYearStartOf } from "../../../shared/fiscal-year";
+import { fromThousandths, storedMoney, toThousandths } from "../../../shared/money";
 import { useBusinessProfile, useToday } from "../../lib/business";
 import { DatePicker } from "../../components/date-input";
 
@@ -391,20 +392,21 @@ export function ChartOfAccountsPage() {
     const flat: Array<Record<string, unknown>> = [];
     for (const a of filteredAccounts) {
       // The account's own balance, without its sub-accounts (listed on their own rows), so the
-      // balance column adds up. The total with sub-accounts is in its own column.
+      // balance column adds up. The total with sub-accounts is in its own column. In thousandths,
+      // written in the currency's decimals: a KWD business keeps its fils (#460).
       const subTotal = a.subAccounts.reduce(
-        (sum, sub) => sum + Math.round((balances.bySub.get(sub.sourceId) ?? 0) * 100),
+        (sum, sub) => sum + toThousandths(balances.bySub.get(sub.sourceId) ?? 0),
         0,
       );
-      const total = Math.round(balanceOf(a) * 100);
+      const total = toThousandths(balanceOf(a));
       flat.push({
         level: "Account",
         accountNumber: a.accountNumber,
         accountName: a.accountName,
         parentAccount: "",
         accountType: titleCase(a.accountType),
-        balance: ((total - subTotal) / 100).toFixed(2),
-        balanceWithSubAccounts: (total / 100).toFixed(2),
+        balance: storedMoney(fromThousandths(total - subTotal), currency),
+        balanceWithSubAccounts: storedMoney(fromThousandths(total), currency),
         currency,
       });
       for (const s of a.subAccounts) {
@@ -414,7 +416,7 @@ export function ChartOfAccountsPage() {
           accountName: s.name,
           parentAccount: a.accountName,
           accountType: titleCase(a.accountType),
-          balance: (balances.bySub.get(s.sourceId) ?? 0).toFixed(2),
+          balance: storedMoney(balances.bySub.get(s.sourceId) ?? 0, currency),
           balanceWithSubAccounts: "",
           currency,
         });

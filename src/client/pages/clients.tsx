@@ -1515,7 +1515,7 @@ export function ClientDetailPage() {
       if (!isUnbilledBillableExpense(e as unknown as ProjectExpenseRow)) return acc;
       const cur = String(e.currency_code || e.currencyCode || defaultCur).toUpperCase();
       if (cur !== activeCurrency) return acc;
-      return acc + toThousandths(expenseBilledAmount(e as unknown as ProjectExpenseRow));
+      return acc + toThousandths(expenseBilledAmount(e as unknown as ProjectExpenseRow, cur));
     }, 0),
   );
 

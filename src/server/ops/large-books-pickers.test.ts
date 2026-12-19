@@ -153,10 +153,10 @@ describe("Vendors page and bill payment from expenses", () => {
     await bill(fiber.sourceId, 20, "2999-01-01");
 
     const summary = await get("/api/bills/vendors");
-    expect(summary.totals.outstanding.USD).toBe(17000);
-    expect(summary.totals.overdue.USD).toBe(10000);
-    expect(summary.byVendor[paper.sourceId].USD).toBe(15000);
-    expect(summary.byVendor[fiber.sourceId].USD).toBe(2000);
+    expect(summary.totals.outstanding.USD).toBe(170000);
+    expect(summary.totals.overdue.USD).toBe(100000);
+    expect(summary.byVendor[paper.sourceId].USD).toBe(150000);
+    expect(summary.byVendor[fiber.sourceId].USD).toBe(20000);
 
     const one = await get(`/api/bills/vendors?vendor=${paper.sourceId}`);
     expect(ids(one.rows).sort()).toEqual([p1.sourceId, p2.sourceId].sort());

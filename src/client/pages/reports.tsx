@@ -25,6 +25,7 @@ import { useBusinessProfile, useToday } from "../lib/business";
 import { usePageTitle } from "../lib/page-title";
 import { NotFoundScreen } from "../components/route-status";
 import { fiscalYearLabel, fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
+import { moneyDecimals } from "../../shared/money";
 import { DialogBox } from "../components/form-bits";
 import { DatePicker } from "../components/date-input";
 
@@ -949,34 +950,42 @@ function currencyLabel(code: string): string {
   }
 }
 
+/** Report amounts show 2 decimals, or 3 for KWD and the other three-decimal currencies (#460). */
+function reportDecimals(currency?: string | null): number {
+  return Math.max(2, moneyDecimals(currency));
+}
+
 /**
- * Formats a number with 2 decimal places (without currency symbol) for regular report line rows.
+ * Formats a number with 2 decimal places (3 for KWD), without currency symbol, for regular report
+ * line rows.
  */
-function formatNumber2(value: number | string): string {
+function formatNumber2(value: number | string, currency?: string | null): string {
   const num = typeof value === "string" ? Number(value) : value;
   if (!Number.isFinite(num)) return String(value);
+  const d = reportDecimals(currency);
   return new Intl.NumberFormat(defaultLocale(), {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: d,
+    maximumFractionDigits: d,
   }).format(num);
 }
 
 /**
- * Formats a currency value with 2 decimal places (e.g. `$12,345.67`, `$0.00`).
+ * Formats a currency value with 2 decimal places (e.g. `$12,345.67`, `$0.00`), or 3 for KWD.
  */
 function formatMoney2(value: number | string, currency: string): string {
   const num = typeof value === "string" ? Number(value) : value;
   if (!Number.isFinite(num)) return String(value);
+  const d = reportDecimals(currency);
   let formatted: string;
   try {
     formatted = new Intl.NumberFormat(defaultLocale(), {
       style: "currency",
       currency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
+      minimumFractionDigits: d,
+      maximumFractionDigits: d,
     }).format(num);
   } catch {
-    formatted = `${num.toFixed(2)} ${currency}`;
+    formatted = `${num.toFixed(d)} ${currency}`;
     return formatted;
   }
   return formatted;
@@ -1298,7 +1307,7 @@ function ReportDetailView() {
         return formatMoney2(cell, cur);
       }
       if (isProfitLoss) {
-        return formatNumber2(cell);
+        return formatNumber2(cell, cur);
       }
       return money(cell, cur);
     }

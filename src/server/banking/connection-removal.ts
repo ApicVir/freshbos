@@ -78,7 +78,7 @@ export function keepExpenseReason(db: DatabaseClient, exp: Expense, tx: BankTx):
   const snapshot = isRecord(raw.bankImport) ? raw.bankImport : null;
   const same = (a: unknown, b: unknown) => String(a ?? "") === String(b ?? "");
   const sameAmount = (a: unknown, b: unknown) =>
-    Math.abs(parseMinor(String(a ?? 0))) === Math.abs(parseMinor(String(b ?? 0)));
+    Math.abs(parseMinor(String(a ?? 0), 3)) === Math.abs(parseMinor(String(b ?? 0), 3));
   const unchanged = snapshot
     ? same(exp.vendor, snapshot.vendor) &&
       same(exp.notes, snapshot.notes) &&

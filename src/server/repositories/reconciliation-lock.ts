@@ -149,7 +149,7 @@ export function assertRecordUpdatable(
   const vis = body.visState ?? body.vis_state ?? body.visibilityState;
   const changes =
     (amount !== undefined &&
-      parseMinor(amount as string) !== parseMinor(existing.amount as string)) ||
+      parseMinor(amount as string, 3) !== parseMinor(existing.amount as string, 3)) ||
     (date !== undefined && day(date) !== day(existing.date)) ||
     (currency !== undefined &&
       existing.currencyCode &&

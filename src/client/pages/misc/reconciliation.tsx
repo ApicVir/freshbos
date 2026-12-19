@@ -1,6 +1,7 @@
 // Bank Reconciliation (/banking/reconcile and /banking/reconcile/:id): per bank account and statement
 // period, enter the statement's ending balance, tick off the transactions that cleared, match each to
 // a record in the books, and finish when the difference is zero. Server: reconciliation-service.ts.
+import { storedMoney } from "../../../shared/money";
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -836,7 +837,7 @@ function MatchModal({
     const decision = await duplicates.check(
       {
         vendor: tx.merchant,
-        amount: Math.abs(amount).toFixed(2),
+        amount: storedMoney(Math.abs(amount), tx.currencyCode || undefined),
         currencyCode: tx.currencyCode || undefined,
         date: tx.date,
         taxInclusive: true,

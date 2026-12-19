@@ -33,7 +33,7 @@ import {
 } from "./bill-lines";
 import type { BillLineDraft, BillTaxOption } from "./bill-lines";
 import { DecimalInput } from "../components/decimal-input";
-import { QTY_DECIMALS, UNIT_COST_DECIMALS } from "../../shared/money";
+import { QTY_DECIMALS, storedMoney, UNIT_COST_DECIMALS } from "../../shared/money";
 import { DatePicker } from "../components/date-input";
 
 type Json = Record<string, unknown>;
@@ -312,16 +312,18 @@ export function useBillForm({
       if (r.currency) setCurrency(r.currency);
       if (r.total) {
         // A line takes the amount before tax plus the tax: back the tax out of the total.
-        const totalCents = toMinor(Number(r.total));
-        const taxCents = r.tax ? toMinor(Number(r.tax)) : 0;
+        // In thousandths, then the scanned currency's decimals: KWD keeps its fils (#460).
+        const scanCurrency = r.currency || cur;
+        const totalMills = toMinor(Number(r.total), 3);
+        const taxMills = r.tax ? toMinor(Number(r.tax), 3) : 0;
         const first = lines[0] ?? blankBillLine();
         setLines([
           {
             ...first,
-            rate: fromMinor(totalCents - taxCents).toFixed(2),
+            rate: storedMoney(fromMinor(totalMills - taxMills, 3), scanCurrency),
             quantity: "1",
             taxName: "",
-            taxAmount: taxCents ? fromMinor(taxCents).toFixed(2) : "",
+            taxAmount: taxMills ? storedMoney(fromMinor(taxMills, 3), scanCurrency) : "",
             taxName2: "",
             taxAmount2: "",
           },

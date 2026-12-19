@@ -16,6 +16,7 @@ import {
   findImportDuplicates,
 } from "../repositories/expense-duplicates";
 import { toMinor } from "../../shared/business";
+import { fromThousandths, toThousandths } from "../../shared/money";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { REVIEW_FLAG } from "../receipts/types";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
@@ -86,7 +87,7 @@ export const duplicates = defineOp({
         key: g.signature,
         signature: g.signature,
         date: String(first.date ?? ""),
-        amount: Number(first.amount ?? 0).toFixed(2),
+        amount: fromThousandths(toThousandths(Number(first.amount ?? 0))),
         currencyCode: String(first.currency_code ?? ""),
         vendor: (first.vendor as string | null) ?? null,
         score: g.score,
@@ -137,7 +138,7 @@ export const duplicateCheck = defineOp({
       ctx,
       {
         date: preview?.date ?? null,
-        amountMinor: preview ? toMinor(preview.total) : 0,
+        amountMinor: preview ? toMinor(preview.total, 3) : 0,
         currency: preview?.currencyCode ?? "",
         vendor: preview?.vendor ?? null,
         receiptHashes: hash ? [hash] : [],
@@ -187,7 +188,7 @@ export const duplicateCheckBatch = defineOp({
       const amount = Number(r.amount);
       return {
         date: r.date ?? null,
-        amountMinor: Number.isFinite(amount) && amount > 0 ? toMinor(amount) : 0,
+        amountMinor: Number.isFinite(amount) && amount > 0 ? toMinor(amount, 3) : 0,
         currency: (r.currencyCode ?? "").toUpperCase(),
         vendor: r.vendor ?? null,
       };

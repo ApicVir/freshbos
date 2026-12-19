@@ -90,7 +90,7 @@ function draftDuplicates(ctx: OpContext, row: DraftRow, fields: Record<string, u
     ctx,
     {
       date: preview?.date ?? null,
-      amountMinor: preview ? toMinor(preview.total) : 0,
+      amountMinor: preview ? toMinor(preview.total, 3) : 0,
       currency: preview?.currencyCode ?? "",
       vendor: preview?.vendor ?? null,
       receiptHashes: hash ? [hash] : [],

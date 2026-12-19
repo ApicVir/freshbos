@@ -277,7 +277,7 @@ describe("refunding a Stripe payment with a tip (#548)", () => {
     // 25.000 off: the payment, the rounding and 0.300 of the tip.
     stripe.dashboardRefund(25000);
     expect((await s.chargeRefunded()).status).toBe(200);
-    expect(s.payment().amount).toBe("0.00");
+    expect(s.payment().amount).toBe("0.000");
     expect(s.incomes()).toEqual([
       ["Card Rounding", "0.000"],
       ["Tips", "0.700"],

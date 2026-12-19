@@ -325,10 +325,11 @@ export function selectedInstallmentsDue(
   through: number,
   outstanding: number,
 ): number {
-  const cents = open
+  // In thousandths: exact for cents and for KWD's fils (#460).
+  const mills = open
     .slice(0, Math.max(1, through))
-    .reduce((sum, i) => sum + Math.round(Number(i.due) * 100), 0);
-  return Math.min(cents, Math.round(outstanding * 100)) / 100;
+    .reduce((sum, i) => sum + Math.round(Number(i.due) * 1000), 0);
+  return Math.min(mills, Math.round(outstanding * 1000)) / 1000;
 }
 
 function invoiceStatus(

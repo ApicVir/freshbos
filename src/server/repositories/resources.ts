@@ -841,7 +841,8 @@ function assertOtherIncomeAmount(amount: unknown, currency: string) {
     throw httpError(400, "Enter the amount as a number, like 125.50");
   const problem = moneyAmountProblem(v, currency) ?? currencyDecimalsProblem(v, currency);
   if (problem) throw httpError(400, problem);
-  if (toMinor(num(v)) <= 0) throw httpError(400, "Enter an amount greater than zero");
+  // In thousandths: KWD 0.004 is an amount (#460).
+  if (toMinor(num(v), 3) <= 0) throw httpError(400, "Enter an amount greater than zero");
 }
 
 /**
@@ -3405,9 +3406,9 @@ export function summarizeDashboard(
     byCurrency[curr] = {
       overdue: owed.overdue,
       outstanding: owed.total,
-      draft: round2(draft),
-      paid: round2(paid),
-      invoicedTotal: round2(invoicedTotal),
+      draft: round2(draft, curr),
+      paid: round2(paid, curr),
+      invoicedTotal: round2(invoicedTotal, curr),
       expensesTotal: sumMoney(currExps.map((e) => num(e.amount))),
       paymentsTotal: sumMoney(currPays.map((p) => num(p.amount))),
     };
@@ -3442,10 +3443,10 @@ export function summarizeDashboard(
     totalOverdue: byCurrency[currency].overdue,
     totalDraft: byCurrency[currency].draft,
     agingBuckets: [
-      { label: "1-30 Days", key: "0-30", amount: round2(bucketTotals["0-30"]) },
-      { label: "31-60 Days", key: "31-60", amount: round2(bucketTotals["31-60"]) },
-      { label: "61-90 Days", key: "61-90", amount: round2(bucketTotals["61-90"]) },
-      { label: "91+ Days", key: "91+", amount: round2(bucketTotals["91+"]) },
+      { label: "1-30 Days", key: "0-30", amount: round2(bucketTotals["0-30"], currency) },
+      { label: "31-60 Days", key: "31-60", amount: round2(bucketTotals["31-60"], currency) },
+      { label: "61-90 Days", key: "61-90", amount: round2(bucketTotals["61-90"], currency) },
+      { label: "91+ Days", key: "91+", amount: round2(bucketTotals["91+"], currency) },
     ],
   };
 
@@ -3495,7 +3496,7 @@ export function summarizeDashboard(
     .map((item) => ({
       categoryId: item.categoryId,
       categoryName: item.categoryName,
-      amount: round2(item.amount),
+      amount: round2(item.amount, currency),
       percentage: totalSpending > 0 ? round2((item.amount / totalSpending) * 100) : 0,
     }));
 
@@ -5934,8 +5935,9 @@ function assertOnlinePaymentEdit(
   const changed: string[] = [];
   if (body.amount !== undefined) {
     const raw = isRecord(body.amount) ? body.amount.amount : body.amount;
-    const next = parseMinor(raw as string | number);
-    const prev = parseMinor(existing.amount as string);
+    // In thousandths: a KWD payment's fils count too (#460).
+    const next = parseMinor(raw as string | number, 3);
+    const prev = parseMinor(existing.amount as string, 3);
     const sharedCharge = db
       .select({ rawJson: onlinePaymentOrders.rawJson })
       .from(onlinePaymentOrders)
@@ -7326,7 +7328,7 @@ function createTypedResourceImpl(
         invOutstanding !== null &&
         expectedOutstanding !== undefined &&
         expectedOutstanding !== null &&
-        parseMinor(String(expectedOutstanding)) !== parseMinor(invOutstanding)
+        parseMinor(String(expectedOutstanding), 3) !== parseMinor(invOutstanding, 3)
       ) {
         throw Object.assign(
           httpError(
