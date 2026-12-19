@@ -107,6 +107,7 @@ import type { ClientBalances } from "./ops/clients";
 import { expenseBilledAmount, isUnbilledBillableExpense } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { DecimalInput } from "../components/decimal-input";
+import { DialogBox } from "../components/form-bits";
 
 type CurrencyCode = string;
 
@@ -1115,7 +1116,7 @@ export function ClientsPage() {
           className="modal-overlay"
           onMouseDown={(e) => e.target === e.currentTarget && setPreviewEmail(null)}
         >
-          <div className="modal" style={{ width: 580 }}>
+          <DialogBox onClose={() => setPreviewEmail(null)} style={{ width: 580 }}>
             <div className="modal-head">
               <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                 <Mail size={18} style={{ color: "var(--accent)" }} />
@@ -1215,7 +1216,7 @@ export function ClientsPage() {
                 Done
               </button>
             </div>
-          </div>
+          </DialogBox>
         </div>
       )}
     </>
@@ -2331,7 +2332,9 @@ export function ClientDetailPage() {
                   <th>Email</th>
                   <th>Phone</th>
                   <th>Role</th>
-                  <th aria-label="Actions" />
+                  <th>
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -2936,7 +2939,7 @@ function ImportClientsModal({
 
   return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ width: 560 }}>
+      <DialogBox onClose={onClose} style={{ width: 560 }}>
         <div className="modal-head">
           <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
             <Upload size={18} style={{ color: "var(--accent)" }} />
@@ -3037,7 +3040,7 @@ function ImportClientsModal({
             {importing ? "Importing…" : "Import Clients"}
           </button>
         </div>
-      </div>
+      </DialogBox>
     </div>
   );
 }
@@ -3155,8 +3158,9 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
 
   return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div
-        className="modal"
+      <DialogBox
+        onClose={onClose}
+
         style={{
           width: 920,
           maxHeight: "90vh",
@@ -3237,7 +3241,7 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
             <Loading />
           )}
         </div>
-      </div>
+      </DialogBox>
 
       <SendEmailModal
         open={sendEmailOpen}
@@ -3292,7 +3296,7 @@ function AddContactModal({
 
   return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ width: 460 }}>
+      <DialogBox onClose={onClose} style={{ width: 460 }}>
         <div className="modal-head">
           <h3>
             {initial ? "Edit Contact" : "Add Contact"} for {clientName}
@@ -3369,7 +3373,7 @@ function AddContactModal({
             </button>
           </div>
         </form>
-      </div>
+      </DialogBox>
     </div>
   );
 }
@@ -3402,7 +3406,7 @@ function NewCreditModal({
 
   return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ width: 480 }}>
+      <DialogBox onClose={onClose} style={{ width: 480 }}>
         <div className="modal-head">
           <h3>New Credit for {clientName}</h3>
           <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
@@ -3509,7 +3513,7 @@ function NewCreditModal({
             </button>
           </div>
         </form>
-      </div>
+      </DialogBox>
     </div>
   );
 }
@@ -3539,7 +3543,7 @@ function NewRetainerModal({
 
   return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ width: 460 }}>
+      <DialogBox onClose={onClose} style={{ width: 460 }}>
         <div className="modal-head">
           <h3>Set Up Retainer — {clientName}</h3>
           <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
@@ -3611,7 +3615,7 @@ function NewRetainerModal({
             </button>
           </div>
         </form>
-      </div>
+      </DialogBox>
     </div>
   );
 }

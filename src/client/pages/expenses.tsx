@@ -108,6 +108,7 @@ import { bulkExpenseInvoice } from "./expense-bulk-invoice";
 import { ExportExpensesModal, expensesToExport } from "./expense-export";
 import type { ExportFilter } from "./expense-export";
 import { DecimalInput } from "../components/decimal-input";
+import { DialogBox } from "../components/form-bits";
 
 // ─── Local Types & Hooks for Expenses / Files ────────────────────────────────
 
@@ -197,8 +198,9 @@ function LocalModal({
 }) {
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal"
+      <DialogBox
+        onClose={onClose}
+
         style={wide ? { maxWidth: 820, width: "94vw" } : { maxWidth: 520, width: "92vw" }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -232,7 +234,7 @@ function LocalModal({
             {footer}
           </div>
         )}
-      </div>
+      </DialogBox>
     </div>
   );
 }
@@ -1164,7 +1166,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               className={clientName ? "ui-cell-sub" : "ui-cell-primary"}
               style={{
                 fontWeight: 400,
-                color: notes ? "#364758" : "#94a3b8",
+                color: notes ? "#364758" : "var(--text-faint)",
                 display: "-webkit-box",
                 WebkitLineClamp: 2,
                 WebkitBoxOrient: "vertical",
@@ -2496,7 +2498,9 @@ function ExpenseDetailReceiptDrawer({
         padding: 0,
       }}
     >
-      <div
+      <DialogBox
+        className=""
+        onClose={onClose}
         onClick={(e) => e.stopPropagation()}
         style={{
           width: "min(1140px, 95vw)",
@@ -2727,7 +2731,7 @@ function ExpenseDetailReceiptDrawer({
                   </strong>
                 </div>
               ) : (
-                <div style={{ fontSize: 12.5, color: "#94a3b8" }}>
+                <div style={{ fontSize: 12.5, color: "var(--text-faint)" }}>
                   No tax recorded on this expense
                 </div>
               )}
@@ -2980,7 +2984,7 @@ function ExpenseDetailReceiptDrawer({
                 <div
                   style={{
                     textAlign: "center",
-                    color: "#94a3b8",
+                    color: "var(--text-faint)",
                     maxWidth: 340,
                     padding: 32,
                     border: "2px dashed #475569",
@@ -3007,7 +3011,7 @@ function ExpenseDetailReceiptDrawer({
             </div>
           </div>
         </div>
-      </div>
+      </DialogBox>
     </div>
   );
 }
@@ -5046,7 +5050,7 @@ export function VendorsPage() {
             <button
               type="button"
               className="btn primary"
-              style={{ background: "#22a722", borderColor: "#1d921d" }}
+
               onClick={openNewVendor}
             >
               New Vendor
@@ -5606,7 +5610,7 @@ export function UploadsPage() {
             <button
               type="button"
               className="btn primary"
-              style={{ background: "#22a722", borderColor: "#1d921d" }}
+
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload size={15} /> Upload Documents
@@ -5671,7 +5675,9 @@ export function UploadsPage() {
                 <th>Type</th>
                 <th>Uploaded</th>
                 <th style={{ textAlign: "right" }}>Size</th>
-                <th style={{ width: 160 }} />
+                <th style={{ width: 160 }}>
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>

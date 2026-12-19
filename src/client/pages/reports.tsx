@@ -25,6 +25,7 @@ import { useBusinessProfile, useToday } from "../lib/business";
 import { usePageTitle } from "../lib/page-title";
 import { NotFoundScreen } from "../components/route-status";
 import { fiscalYearLabel, fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
+import { DialogBox } from "../components/form-bits";
 
 type ReportColumn = {
   key: string;
@@ -589,9 +590,6 @@ export function ReportsPage() {
               <div
                 key={slot.id}
                 onClick={() => go(slot.id)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && go(slot.id)}
                 style={{
                   width: 170,
                   height: 210,
@@ -633,7 +631,7 @@ export function ReportsPage() {
                     right: 8,
                     background: "none",
                     border: 0,
-                    padding: 4,
+                    padding: 6,
                     cursor: "pointer",
                     color: "#3b82f6",
                   }}
@@ -679,7 +677,16 @@ export function ReportsPage() {
                     marginBottom: "auto",
                   }}
                 >
-                  {slot.title}
+                  <button
+                    type="button"
+                    className="report-card-link"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      go(slot.id);
+                    }}
+                  >
+                    {slot.title}
+                  </button>
                 </div>
 
                 {/* Subtle bottom skeleton bars */}
@@ -820,9 +827,6 @@ export function ReportsPage() {
                 <div
                   key={r.id}
                   onClick={() => go(r.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && go(r.id)}
                   style={{
                     background: "#ffffff",
                     border: "1px solid #cbd5e1",
@@ -859,7 +863,16 @@ export function ReportsPage() {
                         lineHeight: 1.3,
                       }}
                     >
-                      {r.title}
+                      <button
+                        type="button"
+                        className="report-card-link"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          go(r.id);
+                        }}
+                      >
+                        {r.title}
+                      </button>
                     </div>
                     <div
                       style={{
@@ -882,7 +895,7 @@ export function ReportsPage() {
                       right: 8,
                       background: "none",
                       border: 0,
-                      padding: 4,
+                      padding: 6,
                       cursor: "pointer",
                       color: isFav ? "#3b82f6" : "#64748b",
                     }}
@@ -1524,7 +1537,7 @@ function ReportDetailView() {
               type="button"
               onClick={() => setExpanded((e) => !e)}
               style={{
-                background: "#7c8b9e",
+                background: "var(--text-muted)",
                 color: "#ffffff",
                 border: 0,
                 borderRadius: 999,
@@ -1551,6 +1564,10 @@ function ReportDetailView() {
         ) : (
           <div
             className="report-table-scroll"
+            // Scrolls sideways on narrow screens, so keyboard users can focus it and use the arrows.
+            tabIndex={0}
+            role="region"
+            aria-label={`${data.title ?? def.title} table`}
             style={{
               overflowX: "auto",
               borderBottom: "1px solid #e2e8f0",
@@ -1588,7 +1605,9 @@ function ReportDetailView() {
                           zIndex: idx === 0 ? 1 : undefined,
                         }}
                       >
-                        {col.label}
+                        {col.label || (
+                          <span className="sr-only">{idx === 0 ? "Account" : "Column"}</span>
+                        )}
                       </th>
                     );
                   })}
@@ -1689,7 +1708,7 @@ function ReportDetailView() {
                               fontWeight: isSubtotal || isTotal || row.badgeCells ? 700 : 400,
                               fontSize: compact ? 11.5 : isTotal ? 13.5 : 13,
                               color: isGreenMargin
-                                ? "#2b8a00"
+                                ? "var(--ui-green)"
                                 : isPositiveClickable
                                   ? "var(--accent)"
                                   : "var(--text)",
@@ -1750,7 +1769,9 @@ function ReportDetailView() {
             }}
             onClick={() => setDrawerOpen(false)}
           />
-          <aside
+          <DialogBox
+            className=""
+            onClose={() => setDrawerOpen(false)}
             aria-label="Report Settings"
             style={{
               position: "fixed",
@@ -2120,7 +2141,7 @@ function ReportDetailView() {
                 Apply
               </button>
             </div>
-          </aside>
+          </DialogBox>
         </>
       )}
     </div>

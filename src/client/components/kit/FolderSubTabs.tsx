@@ -60,7 +60,7 @@ export function FolderSubTabs<T extends string = string>({
   };
 
   return (
-    <div className={`ui-folder-tabs-wrap ${className}`.trim()} role="tablist">
+    <div className={`ui-folder-tabs-wrap ${className}`.trim()}>
       {canScrollLeft && (
         <button
           type="button"
@@ -71,7 +71,7 @@ export function FolderSubTabs<T extends string = string>({
           <ChevronLeft size={16} />
         </button>
       )}
-      <div className="ui-folder-tabs-scroll" ref={scrollRef}>
+      <div className="ui-folder-tabs-scroll" ref={scrollRef} role="tablist">
         {normalized.map((tab, idx) => {
           const isActive = tab.value === value;
           const prevActive = idx > 0 && normalized[idx - 1].value === value;
@@ -88,7 +88,7 @@ export function FolderSubTabs<T extends string = string>({
               >
                 <span>{tab.label}</span>
                 {typeof tab.count === "number" && (
-                  <span style={{ marginLeft: 6, opacity: 0.75, fontSize: 12 }}>({tab.count})</span>
+                  <span style={{ marginLeft: 6, fontSize: 12 }}>({tab.count})</span>
                 )}
                 {tab.badge && <span style={{ marginLeft: 6 }}>{tab.badge}</span>}
               </button>

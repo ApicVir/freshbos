@@ -1004,7 +1004,7 @@ export function SettingsPage() {
                     gap: 8,
                   }}
                 >
-                  <h3
+                  <h2
                     style={{
                       fontSize: 16,
                       fontWeight: 700,
@@ -1013,7 +1013,7 @@ export function SettingsPage() {
                     }}
                   >
                     {s.title}
-                  </h3>
+                  </h2>
                 </div>
                 <p style={{ fontSize: 13.5, color: "#556b82", margin: 0, lineHeight: 1.45 }}>
                   {s.desc}
@@ -1083,7 +1083,7 @@ export function SettingsPage() {
           </button>
         </span>
         {settings?.business.name ? (
-          <span style={{ color: "#8c9bab", fontSize: 12 }}>{settings.business.name}</span>
+          <span style={{ color: "var(--text-faint)", fontSize: 12 }}>{settings.business.name}</span>
         ) : null}
       </div>
       <ErrorTrackingTest />
@@ -1100,7 +1100,7 @@ export function SettingsPage() {
               <button
                 type="button"
                 className="btn primary"
-                style={{ background: "#36a902", borderColor: "#2d8f02", color: "#fff" }}
+
                 onClick={handleSettingsExport}
                 disabled={!settings}
               >
@@ -1502,9 +1502,9 @@ export function SettingsDetailPage() {
 
   const sectionHeading = (title: string, desc?: string) => (
     <>
-      <h3 style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: "0 0 4px" }}>
+      <h2 style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: "0 0 4px" }}>
         {title}
-      </h3>
+      </h2>
       {desc ? <p style={{ fontSize: 13, color: "#556b82", margin: "0 0 16px" }}>{desc}</p> : null}
     </>
   );
@@ -1707,7 +1707,7 @@ export function SettingsDetailPage() {
                 <button
                   type="button"
                   className="btn primary"
-                  style={{ background: "#36a902", borderColor: "#2d8f02", color: "#fff" }}
+
                   onClick={openCreateTax}
                 >
                   <Plus size={15} /> Add Tax
@@ -1768,7 +1768,9 @@ export function SettingsDetailPage() {
                         >
                           Rate (%)
                         </th>
-                        <th style={{ padding: "10px 14px", width: 100 }} />
+                        <th style={{ padding: "10px 14px", width: 100 }}>
+                          <span className="sr-only">Actions</span>
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1908,7 +1910,7 @@ export function SettingsDetailPage() {
                     <div
                       style={{
                         fontSize: 12.5,
-                        color: "#8c9bab",
+                        color: "var(--text-faint)",
                         padding: "16px 0",
                         textAlign: "center",
                       }}
@@ -2861,8 +2863,8 @@ export function SettingsDetailPage() {
               type="button"
               className="btn primary"
               style={{
-                background: "#36a902",
-                borderColor: "#2d8f02",
+                background: "var(--ui-green)",
+                borderColor: "var(--ui-green)",
                 color: "#fff",
                 minWidth: 130,
               }}
@@ -2941,7 +2943,7 @@ export function SettingsDetailPage() {
               <button
                 type="button"
                 className="btn primary"
-                style={{ background: "#36a902", borderColor: "#2d8f02", color: "#fff" }}
+
                 onClick={handleSaveTax}
                 disabled={savingTax}
               >

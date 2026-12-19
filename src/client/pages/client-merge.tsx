@@ -7,6 +7,7 @@ import { apiGet, apiSend, errorMessage } from "../lib/api";
 import type { ClientRow } from "../lib/api";
 import { useCanRequest } from "../lib/can";
 import { formatDate } from "../lib/format";
+import { DialogBox } from "../components/form-bits";
 
 function displayName(c: ClientRow): string {
   return (
@@ -116,7 +117,7 @@ export function MergeClientsModal({
 
   return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ width: 520 }} role="dialog" aria-label="Merge clients">
+      <DialogBox onClose={onClose} style={{ width: 520 }} aria-label="Merge clients">
         <div className="modal-head">
           <h3>Merge Clients</h3>
           <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
@@ -190,7 +191,7 @@ export function MergeClientsModal({
             {saving ? "Merging…" : "Merge Clients"}
           </button>
         </div>
-      </div>
+      </DialogBox>
     </div>
   );
 }
@@ -243,7 +244,9 @@ export function PortalTeamPanel({ clientSourceId }: { clientSourceId: string }) 
               <th>Email</th>
               <th>Invited</th>
               <th>Last sign-in</th>
-              <th aria-label="Actions" />
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>

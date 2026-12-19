@@ -36,4 +36,14 @@ describe("modal markup", () => {
       .map(({ file }) => file);
     expect(hits).toEqual([]);
   });
+
+  // WCAG 2.1.2 / 2.4.3: a dialog needs role="dialog", a focus trap, Escape to close and focus
+  // returned to its opener. DialogBox (form-bits.tsx) does all of that, so every .modal uses it.
+  it("renders every .modal through DialogBox", () => {
+    const hits = sources
+      .filter(({ file }) => file.endsWith(".tsx") && !file.endsWith("form-bits.tsx"))
+      .filter(({ text }) => /<div\s[^>]*className="modal"/.test(text))
+      .map(({ file }) => file);
+    expect(hits).toEqual([]);
+  });
 });

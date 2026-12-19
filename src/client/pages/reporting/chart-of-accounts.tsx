@@ -23,10 +23,10 @@ import {
   useResourceList,
   useUpdateResource,
 } from "../../lib/api";
-import { Modal } from "../../components/form-bits";
+import { DialogBox, Modal } from "../../components/form-bits";
 import type { GenericRow } from "../../lib/api";
 import { FolderSubTabs, StackedCell } from "../../components/kit";
-import { EmptyState, Loading } from "../../components/ui";
+import { EmptyState, Loading, useMenuDismiss } from "../../components/ui";
 import { useToast } from "../../components/toast";
 import { exportCsv } from "../../lib/csv";
 import { money, titleCase } from "../../lib/format";
@@ -229,7 +229,9 @@ export function ChartOfAccountsPage() {
   const [showArchived, setShowArchived] = useState(false);
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreMenuRef = useMenuDismiss(moreOpen, () => setMoreOpen(false));
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersMenuRef = useMenuDismiss(filtersOpen, () => setFiltersOpen(false));
   const [currencySel, setCurrencySel] = useState("");
   const [asOfSel, setAsOfSel] = useState("");
   const asOf = asOfSel || today;
@@ -428,11 +430,12 @@ export function ChartOfAccountsPage() {
           <h1>Chart of Accounts</h1>
         </div>
         <div className="actions">
-          <div className="dropdown" style={{ position: "relative" }}>
+          <div ref={moreMenuRef} className="dropdown" style={{ position: "relative" }}>
             <button
               type="button"
               className="btn"
               style={{ fontWeight: 700 }}
+              aria-expanded={moreOpen}
               onClick={() => setMoreOpen((v) => !v)}
             >
               <span>More Actions</span>
@@ -502,7 +505,7 @@ export function ChartOfAccountsPage() {
           )}
         </div>
 
-        <div style={{ position: "relative" }}>
+        <div ref={filtersMenuRef} style={{ position: "relative" }}>
           <button
             type="button"
             className="btn sm"
@@ -513,6 +516,7 @@ export function ChartOfAccountsPage() {
               borderColor: "#6b7c93",
               fontWeight: 500,
             }}
+            aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen((v) => !v)}
           >
             <SlidersHorizontal size={14} />
@@ -584,7 +588,9 @@ export function ChartOfAccountsPage() {
                 <th className="num" style={{ width: "18%" }}>
                   Balance
                 </th>
-                <th style={{ width: "6%" }} aria-label="Actions" />
+                <th style={{ width: "6%" }}>
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -711,8 +717,9 @@ export function ChartOfAccountsPage() {
           }}
           onClick={() => setShowNewModal(false)}
         >
-          <div
+          <DialogBox
             className="card pad"
+            onClose={() => setShowNewModal(false)}
             style={{ width: 480, maxWidth: "calc(100vw - 32px)" }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -798,7 +805,7 @@ export function ChartOfAccountsPage() {
                 {saving ? "Saving…" : "Save Account"}
               </button>
             </div>
-          </div>
+          </DialogBox>
         </div>
       )}
     </>

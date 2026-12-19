@@ -11,7 +11,7 @@ import {
 import type { GenericRow } from "../lib/api";
 import { ListTable as DataTable, OnboardingBanner, StackedCell } from "../components/kit";
 import type { ListColumn } from "../components/kit";
-import { Loading } from "../components/ui";
+import { Loading, useMenuDismiss } from "../components/ui";
 import { TeamMemberModal } from "./forms";
 import { useToast } from "../components/toast";
 import { formatDate, money } from "../lib/format";
@@ -28,6 +28,7 @@ import {
 import type { BankConnectionRow } from "./reporting/bank-connections";
 import { currencyChoices } from "./reporting/currencies";
 import { DecimalInput } from "../components/decimal-input";
+import { DialogBox } from "../components/form-bits";
 
 // ---------- 9 Accounting Reports Metadata ----------
 
@@ -230,7 +231,9 @@ export function AccountingPage() {
   const toast = useToast();
   const [showInvite, setShowInvite] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const inviteMenuRef = useMenuDismiss(inviteOpen, () => setInviteOpen(false));
   const [bankSplitOpen, setBankSplitOpen] = useState(false);
+  const bankSplitMenuRef = useMenuDismiss(bankSplitOpen, () => setBankSplitOpen(false));
   const [openingBalFor, setOpeningBalFor] = useState<BankConnectionRow | null>(null);
   const [openingBalance, setOpeningBalance] = useState<string>("");
   const [openingBalanceDate, setOpeningBalanceDate] = useState<string>("");
@@ -320,11 +323,12 @@ export function AccountingPage() {
           <h1>Accounting</h1>
         </div>
         <div className="actions">
-          <div className="dropdown" style={{ position: "relative" }}>
+          <div ref={inviteMenuRef} className="dropdown" style={{ position: "relative" }}>
             <button
               type="button"
               className="btn"
               style={{ fontWeight: 700, fontSize: 15, padding: "8px 18px" }}
+              aria-expanded={inviteOpen}
               onClick={() => setInviteOpen((v) => !v)}
             >
               <span>Invite</span>
@@ -405,7 +409,7 @@ export function AccountingPage() {
               Manage Bank Connections
             </Link>
 
-            <div className="dropdown" style={{ position: "relative" }}>
+            <div ref={bankSplitMenuRef} className="dropdown" style={{ position: "relative" }}>
               <div className="btn-split">
                 <button type="button" onClick={() => navigate({ to: "/banking" })}>
                   Add Bank Account
@@ -414,6 +418,7 @@ export function AccountingPage() {
                   type="button"
                   className="split-caret"
                   aria-label="Add Bank Account options"
+                  aria-expanded={bankSplitOpen}
                   onClick={() => setBankSplitOpen((v) => !v)}
                 >
                   <ChevronDown size={15} />
@@ -569,7 +574,7 @@ export function AccountingPage() {
                   <Star
                     size={16}
                     style={{
-                      color: isStarred ? "#f59e0b" : "#94a3b8",
+                      color: isStarred ? "#b45309" : "var(--text-faint)",
                       fill: isStarred ? "#f59e0b" : "transparent",
                     }}
                   />
@@ -704,8 +709,9 @@ export function AccountingPage() {
           }}
           onClick={() => setOpeningBalFor(null)}
         >
-          <div
+          <DialogBox
             className="card pad"
+            onClose={() => setOpeningBalFor(null)}
             style={{ width: 420, maxWidth: "calc(100vw - 32px)" }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -745,7 +751,7 @@ export function AccountingPage() {
                 {updateConnection.isPending ? "Saving…" : "Save Opening Balance"}
               </button>
             </div>
-          </div>
+          </DialogBox>
         </div>
       )}
     </>
@@ -1143,9 +1149,9 @@ export function JournalEntriesPage() {
           />
         </svg>
         <div style={{ maxWidth: 560 }}>
-          <h3 style={{ margin: "0 0 8px", fontSize: 18, color: "var(--ui-navy)" }}>
+          <h2 style={{ margin: "0 0 8px", fontSize: 18, color: "var(--ui-navy)" }}>
             Ensure your books are up to date with Journal Entries
-          </h3>
+          </h2>
           <p style={{ margin: 0, fontSize: 13.5, color: "var(--text)", lineHeight: 1.5 }}>
             Journal Entries allow you to track transactions outside of Invoices and Expenses-like
             depreciation or loans. They give you flexibility so you can make sure your books stay
@@ -1244,8 +1250,9 @@ export function JournalEntriesPage() {
           }}
           onClick={() => setShowNewModal(false)}
         >
-          <div
+          <DialogBox
             className="card pad"
+            onClose={() => setShowNewModal(false)}
             style={{
               width: 900,
               maxWidth: "calc(100vw - 32px)",
@@ -1507,7 +1514,7 @@ export function JournalEntriesPage() {
                 {editingEntryId ? "Save Changes" : "Save Journal Entry"}
               </button>
             </div>
-          </div>
+          </DialogBox>
         </div>
       )}
     </>

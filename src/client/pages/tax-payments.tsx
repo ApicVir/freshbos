@@ -99,7 +99,9 @@ export function TaxPaymentsPage() {
               <th>Period covered</th>
               <th>Reference</th>
               <th style={{ textAlign: "right" }}>Amount</th>
-              <th />
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>

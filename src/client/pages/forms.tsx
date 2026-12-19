@@ -1760,9 +1760,9 @@ function ClientForm({
         {/* Left Column: Primary Info, Contacts, Addresses, Notes */}
         <div style={{ display: "grid", gap: 24 }}>
           <div>
-            <h3 style={{ margin: "0 0 14px", fontSize: 16, color: "var(--ui-navy)" }}>
+            <h2 style={{ margin: "0 0 14px", fontSize: 16, color: "var(--ui-navy)" }}>
               Basic Information
-            </h3>
+            </h2>
             <div className="form-grid">
               <TextField
                 label="First Name"
@@ -1881,9 +1881,9 @@ function ClientForm({
 
           {/* Billing Address */}
           <div>
-            <h3 style={{ margin: "0 0 14px", fontSize: 16, color: "var(--ui-navy)" }}>
+            <h2 style={{ margin: "0 0 14px", fontSize: 16, color: "var(--ui-navy)" }}>
               Billing Address
-            </h3>
+            </h2>
             <div className="form-grid">
               <TextField
                 label="Address Line 1"
@@ -1920,7 +1920,7 @@ function ClientForm({
                 marginBottom: 12,
               }}
             >
-              <h3 style={{ margin: 0, fontSize: 16, color: "var(--ui-navy)" }}>Shipping Address</h3>
+              <h2 style={{ margin: 0, fontSize: 16, color: "var(--ui-navy)" }}>Shipping Address</h2>
               <Toggle
                 checked={f.shippingSameAsBilling}
                 onChange={set("shippingSameAsBilling")}
@@ -1979,7 +1979,7 @@ function ClientForm({
             gap: 16,
           }}
         >
-          <h3 style={{ margin: 0, fontSize: 15, color: "var(--ui-navy)" }}>Client Settings</h3>
+          <h2 style={{ margin: 0, fontSize: 15, color: "var(--ui-navy)" }}>Client Settings</h2>
 
           <Field label="Currency">
             <Select value={f.currencyCode} options={CURRENCIES} onChange={set("currencyCode")} />
@@ -2907,7 +2907,7 @@ function ExpenseForm({
             }}
           >
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <h3
+              <h2
                 style={{
                   margin: 0,
                   fontSize: 15,
@@ -2918,7 +2918,7 @@ function ExpenseForm({
                 }}
               >
                 <Paperclip size={15} /> Receipt Attachment
-              </h3>
+              </h2>
               {f.receiptUrl && (
                 <button
                   type="button"

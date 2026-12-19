@@ -34,7 +34,7 @@ import {
   StackedCell,
 } from "../components/kit";
 import type { ListColumn } from "../components/kit";
-import { EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
+import { EmptyState, Loading, PageHeader, StatusBadge, useMenuDismiss } from "../components/ui";
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { formatDate, formatDuration, money, titleCase } from "../lib/format";
@@ -75,6 +75,7 @@ import {
   projectManagerId,
   useProjectInvoicing,
 } from "./ops/projects";
+import { DialogBox } from "../components/form-bits";
 
 function projRaw(p: GenericRow): Raw {
   return (p.rawJson ?? {}) as Raw;
@@ -258,7 +259,9 @@ export function ProjectsPage() {
   });
 
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const createMenuMenuRef = useMenuDismiss(createMenuOpen, () => setCreateMenuOpen(false));
   const [dateFilterOpen, setDateFilterOpen] = useState(false);
+  const dateFilterMenuRef = useMenuDismiss(dateFilterOpen, () => setDateFilterOpen(false));
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [logTimeProject, setLogTimeProject] = useState<GenericRow | null>(null);
@@ -504,15 +507,20 @@ export function ProjectsPage() {
         </div>
         <div className="actions">
           {canAddProject && (
-            <div className="dropdown" style={{ position: "relative" }}>
+            <div ref={createMenuMenuRef} className="dropdown" style={{ position: "relative" }}>
               <div className="btn-split">
-                <button type="button" onClick={() => setCreateMenuOpen((v) => !v)}>
+                <button
+                  type="button"
+                  aria-expanded={createMenuOpen}
+                  onClick={() => setCreateMenuOpen((v) => !v)}
+                >
                   Create New ...
                 </button>
                 <button
                   type="button"
                   className="split-caret"
                   aria-label="Project type options"
+                  aria-expanded={createMenuOpen}
                   onClick={() => setCreateMenuOpen((v) => !v)}
                 >
                   <ChevronDown size={16} />
@@ -604,7 +612,7 @@ export function ProjectsPage() {
         }
         searchPlaceholder="Search"
         headerRightExtra={
-          <div style={{ position: "relative" }}>
+          <div ref={dateFilterMenuRef} style={{ position: "relative" }}>
             <button
               type="button"
               className="btn sm"
@@ -616,6 +624,7 @@ export function ProjectsPage() {
                 background: dateFrom || dateTo ? "var(--accent-soft)" : "#fff",
                 color: dateFrom || dateTo ? "var(--accent)" : "var(--text)",
               }}
+              aria-expanded={dateFilterOpen}
               onClick={() => setDateFilterOpen((v) => !v)}
               title="Choose a Date Range"
             >
@@ -788,8 +797,9 @@ export function ProjectsPage() {
           }}
           onClick={() => setLogTimeProject(null)}
         >
-          <div
+          <DialogBox
             className="card pad"
+            onClose={() => setLogTimeProject(null)}
             style={{ width: 460, maxWidth: "calc(100vw - 32px)" }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -894,7 +904,7 @@ export function ProjectsPage() {
                 </button>
               </div>
             </div>
-          </div>
+          </DialogBox>
         </div>
       )}
       {reviewProject && (
@@ -1243,7 +1253,7 @@ export function ProjectDetailPage() {
               marginBottom: 6,
             }}
           >
-            <h3 style={{ margin: 0 }}>Team</h3>
+            <h2 style={{ margin: 0, fontSize: 17 }}>Team</h2>
             {canManageTeam ? (
               <button type="button" className="btn sm" onClick={() => setShowTeamModal(true)}>
                 <Users size={14} /> Manage Team
@@ -1268,7 +1278,7 @@ export function ProjectDetailPage() {
 
       {description ? (
         <section className="card pad mb">
-          <h3 style={{ marginTop: 0, marginBottom: 6 }}>Project Description</h3>
+          <h2 style={{ marginTop: 0, marginBottom: 6, fontSize: 17 }}>Project Description</h2>
           <p className="muted" style={{ margin: 0 }}>
             {description}
           </p>
@@ -1420,7 +1430,9 @@ export function ProjectDetailPage() {
                     <th>Service / Note</th>
                     <th className="num">Duration</th>
                     <th>Status</th>
-                    <th style={{ width: 60 }} />
+                    <th style={{ width: 60 }}>
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>

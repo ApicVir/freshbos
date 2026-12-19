@@ -62,7 +62,7 @@ export function RecentCardsSection({
   return (
     <section className={`ui-recent-sec ${className}`.trim()}>
       <div className="ui-recent-head">
-        <h3>{title}</h3>
+        <h2>{title}</h2>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           {rightAction}
           {allowHide && (

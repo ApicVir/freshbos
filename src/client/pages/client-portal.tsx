@@ -251,7 +251,7 @@ function RequestLinkForm({ t }: { t: Translate }) {
   if (state === "sent") {
     return (
       <Card narrow>
-        <h2 style={{ marginTop: 0 }}>{t("checkYourEmail")}</h2>
+        <h1 style={{ marginTop: 0, fontSize: 24 }}>{t("checkYourEmail")}</h1>
         <p className="muted">{t("signInLinkSent")}</p>
         <button type="button" className="link-btn" onClick={() => setState("idle")}>
           {t("useDifferentAddress")}
@@ -263,7 +263,7 @@ function RequestLinkForm({ t }: { t: Translate }) {
   return (
     <Card narrow>
       <form onSubmit={submit} noValidate>
-        <h2 style={{ marginTop: 0 }}>{t("signInTitle")}</h2>
+        <h1 style={{ marginTop: 0, fontSize: 24 }}>{t("signInTitle")}</h1>
         <p className="muted" style={{ marginTop: 0 }}>
           {t("signInIntro")}
         </p>
@@ -332,7 +332,7 @@ function ConfirmLink({
     <Card narrow>
       {state === "failed" ? (
         <>
-          <h2 style={{ marginTop: 0 }}>{t("linkDidntWork")}</h2>
+          <h1 style={{ marginTop: 0, fontSize: 24 }}>{t("linkDidntWork")}</h1>
           <p className="muted">{error}</p>
           <button type="button" className="btn primary" onClick={onCancel}>
             {t("requestNewLink")}
@@ -340,7 +340,7 @@ function ConfirmLink({
         </>
       ) : (
         <>
-          <h2 style={{ marginTop: 0 }}>{t("signInTitle")}</h2>
+          <h1 style={{ marginTop: 0, fontSize: 24 }}>{t("signInTitle")}</h1>
           <p className="muted">{t("continueToAccount")}</p>
           <button
             type="button"
@@ -405,7 +405,7 @@ function Dashboard({
     return (
       <PortalShell company={company} actions={actions}>
         <Card narrow>
-          <h2 style={{ marginTop: 0 }}>{t("accountLoadError")}</h2>
+          <h1 style={{ marginTop: 0, fontSize: 24 }}>{t("accountLoadError")}</h1>
           <p className="muted">{t("accountLoadErrorDetail")}</p>
         </Card>
       </PortalShell>

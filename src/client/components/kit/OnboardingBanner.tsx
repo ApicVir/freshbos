@@ -371,7 +371,7 @@ export function OnboardingBanner({
                 <OnboardingIllustration type={col.illustration ?? "client-magic"} />
               )}
             </div>
-            <h4>{col.title}</h4>
+            <h3>{col.title}</h3>
             <p>
               {col.description}{" "}
               {col.ctaLabel &&

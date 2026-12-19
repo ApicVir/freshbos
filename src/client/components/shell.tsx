@@ -47,6 +47,7 @@ import { MIN_PASSWORD_LENGTH, passwordProblem, useSession } from "../lib/session
 import type { SessionHandle, SessionPermissions, SessionUser } from "../lib/session";
 import { LoginScreen } from "../pages/login";
 import { OnboardingWizard } from "../pages/onboarding";
+import { DialogBox } from "./form-bits";
 
 export type { SessionUser } from "../lib/session";
 
@@ -425,13 +426,10 @@ function ShortcutsModal({
   permissions: SessionPermissions;
   onClose: () => void;
 }) {
-  useEscape(onClose);
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
+      <DialogBox
+        onClose={onClose}
         aria-labelledby="shortcuts-title"
         style={{ width: 540 }}
         onClick={(e) => e.stopPropagation()}
@@ -473,19 +471,9 @@ function ShortcutsModal({
             Got it
           </button>
         </div>
-      </div>
+      </DialogBox>
     </div>
   );
-}
-
-function useEscape(onEscape: () => void) {
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onEscape();
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [onEscape]);
 }
 
 function Sidebar({
@@ -519,7 +507,7 @@ function Sidebar({
   );
 
   return (
-    <aside className="sidebar" id="app-sidebar">
+    <aside className="sidebar" id="app-sidebar" aria-label="Sidebar">
       {canUse(permissions, "settings") ? (
         <Link
           to="/settings/$section"
@@ -580,7 +568,6 @@ function AccountProfileModal({
 }) {
   const toast = useToast();
   const navigate = useNavigate();
-  useEscape(onClose);
 
   const [firstName, setFirstName] = useState(user.firstName);
   const [lastName, setLastName] = useState(user.lastName);
@@ -651,10 +638,8 @@ function AccountProfileModal({
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
+      <DialogBox
+        onClose={onClose}
         aria-labelledby="account-title"
         style={{ width: 620 }}
         onClick={(e) => e.stopPropagation()}
@@ -833,7 +818,7 @@ function AccountProfileModal({
             Close
           </button>
         </div>
-      </div>
+      </DialogBox>
     </div>
   );
 }
@@ -1029,8 +1014,20 @@ function TopBar({
     const handler = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(null);
     };
+    // Escape closes the open menu and puts focus back on the button that opened it.
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const active = document.activeElement;
+      const dropdown = active instanceof HTMLElement ? active.closest(".dropdown") : null;
+      setOpen(null);
+      dropdown?.querySelector<HTMLElement>("button")?.focus();
+    };
     document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", handler);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   const searchResults = useMemo(() => {
@@ -1242,6 +1239,7 @@ function TopBar({
         className="icon-btn"
         title="Search"
         aria-label="Search"
+        aria-expanded={searching}
         onClick={() => setOpen(searching ? null : "search")}
       >
         <Search size={19} />
@@ -1253,11 +1251,14 @@ function TopBar({
           className="icon-btn"
           title="Notifications"
           aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : "Notifications"}
+          aria-expanded={open === "notifications"}
           onClick={() => setOpen(open === "notifications" ? null : "notifications")}
         >
           <Bell size={19} />
           {unreadCount > 0 ? (
-            <span className="notif-badge">{unreadCount > 9 ? "9+" : unreadCount}</span>
+            <span className="notif-badge" aria-hidden="true">
+              {unreadCount > 9 ? "9+" : unreadCount}
+            </span>
           ) : null}
         </button>
         {open === "notifications" && (
@@ -1309,6 +1310,7 @@ function TopBar({
           className="icon-btn"
           title="Help"
           aria-label="Help"
+          aria-expanded={open === "help"}
           onClick={() => setOpen(open === "help" ? null : "help")}
         >
           <HelpCircle size={19} />
@@ -1338,7 +1340,8 @@ function TopBar({
           type="button"
           className="avatar-btn"
           title={`${user.name} (${user.email})`}
-          aria-label="Account menu"
+          aria-label={`${user.initials}, account menu`}
+          aria-expanded={open === "account"}
           onClick={() => setOpen(open === "account" ? null : "account")}
         >
           <span>{user.initials}</span>

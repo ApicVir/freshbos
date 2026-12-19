@@ -96,6 +96,7 @@ export function QuickSearch({
       <input
         className="input"
         placeholder={placeholder}
+        aria-label={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
@@ -104,21 +105,69 @@ export function QuickSearch({
 }
 
 // ---------- Dropdown menu ----------
-export function Dropdown({ label, children }: { label: ReactNode; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const cleanLabel = typeof label === "string" ? label.replace(/\s*[▾▼⌄]+$/, "") : label;
+const MENU_ITEMS = ".menu a[href], .menu button:not([disabled]), .menu [role=menuitem]";
+
+/**
+ * Keyboard and pointer dismissal for a dropdown menu (the `.menu` inside the returned ref's
+ * element): a click outside or Escape closes it, Escape puts focus back on the button that opened
+ * it, and the up / down arrows move between the menu's items (WCAG 2.1.1).
+ */
+export function useMenuDismiss<T extends HTMLElement = HTMLDivElement>(
+  open: boolean,
+  close: () => void,
+) {
+  const ref = useRef<T>(null);
+  const closeRef = useRef(close);
+  useEffect(() => {
+    closeRef.current = close;
+  }, [close]);
   useEffect(() => {
     if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) closeRef.current();
     };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    const onKey = (e: KeyboardEvent) => {
+      const root = ref.current;
+      if (!root || !root.contains(document.activeElement)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeRef.current();
+        (
+          root.querySelector<HTMLElement>("[aria-expanded]") ??
+          root.querySelector<HTMLElement>("button:not(.menu button)")
+        )?.focus();
+        return;
+      }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      const items = Array.from(root.querySelectorAll<HTMLElement>(MENU_ITEMS));
+      if (items.length === 0) return;
+      e.preventDefault();
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      const next =
+        e.key === "ArrowDown"
+          ? items[(at + 1) % items.length]
+          : items[(at <= 0 ? items.length : at) - 1];
+      next.focus();
+    };
+    document.addEventListener("mousedown", onDown);
+    // Capture, so Escape closes the menu before a surrounding dialog sees it.
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey, true);
+    };
   }, [open]);
+  return ref;
+}
+
+export function Dropdown({ label, children }: { label: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useMenuDismiss(open, () => setOpen(false));
+  const cleanLabel = typeof label === "string" ? label.replace(/\s*[▾▼⌄]+$/, "") : label;
   return (
     <div className="dropdown" ref={ref}>
-      <button type="button" className="btn" onClick={() => setOpen((v) => !v)}>
+      <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         {cleanLabel}
         <ChevronDown size={15} />
       </button>
@@ -238,6 +287,7 @@ export function PaginationFooter({
       <span style={{ marginRight: 8 }}>Items per page:</span>
       <select
         className="select"
+        aria-label="Items per page"
         style={{ height: 32 }}
         value={pageSize}
         onChange={(e) => onPageSize(Number(e.target.value))}
