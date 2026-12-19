@@ -25,6 +25,7 @@ export const BUSINESS_QUERY = "business";
 
 /** Path patterns that carry the business themselves. */
 const PUBLIC_TOKEN_PATH = /^\/api\/public\/(?:invoices|estimates|agreements)\/([^/]+)/;
+const FIRST_BUSINESS_PATH = /^\/api\/(?:webhooks\/(?:stripe|paypal|plaid)|mcp)\/?$/;
 const ID_IN_PATH = /^\/api\/(?:webhooks\/(?:stripe|paypal|plaid)|mcp)\/([^/]+)\/?$/;
 const CLIENT_FACING_PATH = /^\/api\/(?:public|portal)(?:\/|$)/;
 
@@ -79,6 +80,9 @@ function requestedBusinessOf(request: Request): {
   }
   const inPath = ID_IN_PATH.exec(path);
   if (inPath) return { id: isBusinessId(inPath[1]) ? inPath[1] : "invalid", source: "path" };
+  // The bare MCP endpoint and webhook URLs are business #1's, whatever else the request names: a
+  // connected app's token (or a webhook secret) is bound to its endpoint's business.
+  if (FIRST_BUSINESS_PATH.test(path)) return { id: null, source: "path" };
   const named = (value: string | null): string | null | "invalid" =>
     value === null || value === "" ? null : isBusinessId(value) ? value : "invalid";
   const header = named(request.headers.get(BUSINESS_HEADER));
