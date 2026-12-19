@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
 import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import {
@@ -684,7 +685,7 @@ function paymentScheduleFromBody(
   if (value === null || value === false || value === "") return null;
   const schedule = normalizePaymentSchedule(value);
   if (!schedule) return null;
-  const error = validatePaymentSchedule(schedule, baseMinor, currency, !storedAmounts);
+  const error = validatePaymentSchedule(schedule, baseMinor, currency, !writingStoredAmounts());
   if (error) throw httpError(400, error);
   return schedulePayload(schedule, currency);
 }
@@ -708,17 +709,15 @@ function depositColumns(
  * period, a late fee line, a rerounding, an approved receipt draft) aren't refused for having more
  * decimals than a field keeps: they are rounded as before. The refusal is for typed amounts (#717).
  */
-let storedAmounts = 0;
+const storedAmountsScope = new AsyncLocalStorage<true>();
 export function withStoredAmounts<T>(fn: () => T): T {
-  storedAmounts++;
-  try {
-    const result = fn();
-    // Synchronous only: nothing else may run while the flag is set.
-    if (result instanceof Promise) throw new Error("withStoredAmounts takes synchronous work");
-    return result;
-  } finally {
-    storedAmounts--;
-  }
+  // Scoped to this call and what it runs, never to other requests of this isolate (#643): another
+  // business's Durable Object, or a request that runs while this one waits, is checked as typed.
+  return storedAmountsScope.run(true, fn);
+}
+/** True inside withStoredAmounts: the write's amounts are stored ones, rounded rather than refused. */
+function writingStoredAmounts(): boolean {
+  return storedAmountsScope.getStore() === true;
 }
 
 /**
@@ -727,7 +726,7 @@ export function withStoredAmounts<T>(fn: () => T): T {
  * Money objects ({ amount, code }) are checked by their amount; empty values are left to callers.
  */
 function assertCentsAmount(value: unknown, currency?: string | null): void {
-  if (storedAmounts) return;
+  if (writingStoredAmounts()) return;
   const v = isRecord(value) ? value.amount : value;
   if (v === undefined || v === null || v === "") return;
   if (typeof v !== "string" && typeof v !== "number") return;
@@ -748,7 +747,7 @@ function checkedFmt2(value: unknown, currency?: string | null): string {
  * a number is left to the caller's own check.
  */
 function assertUnitCost(value: unknown, label = "Rate"): void {
-  if (storedAmounts) return;
+  if (writingStoredAmounts()) return;
   const v = isRecord(value) ? value.amount : value;
   if (v === undefined || v === null || v === "") return;
   if (typeof v !== "string" && typeof v !== "number") return;
@@ -6272,7 +6271,7 @@ function checkedAmount(
 ): number {
   // More decimals than the currency keeps are refused, not rounded away (#717).
   const raw = isRecord(value) ? value.amount : value;
-  if (!storedAmounts && (typeof raw === "string" || typeof raw === "number")) {
+  if (!writingStoredAmounts() && (typeof raw === "string" || typeof raw === "number")) {
     const problem = raw === "" ? null : moneyAmountProblem(raw, currency);
     if (problem) throw httpError(400, `${label}: ${problem}`);
   }
@@ -6697,7 +6696,7 @@ function writeManualJournalEntry(db: DatabaseClient, sourceId: string, body: Bod
 
   // A debit or credit with more decimals than the currency keeps is refused, not rounded (#717).
   rawLines.forEach((l, idx) => {
-    if (storedAmounts) return;
+    if (writingStoredAmounts()) return;
     for (const v of [
       l.debit ?? l.debitAmount ?? l.debit_amount,
       l.credit ?? l.creditAmount ?? l.credit_amount,
@@ -7121,7 +7120,7 @@ function createTypedResourceImpl(
           grandTotalBalanceJson: zeroBal,
           // The client's own reminders and late fee, when set; otherwise Settings → Reminders applies.
           lateRemindersJson: remindersFromBody(body) ?? [],
-          lateFeeJson: lateFeeFromBody(body, storedAmounts ? false : currency) ?? null,
+          lateFeeJson: lateFeeFromBody(body, writingStoredAmounts() ? false : currency) ?? null,
           signupDate: nowFb,
           currencyCode: currency,
           visibilityState: 0,
@@ -7256,7 +7255,7 @@ function createTypedResourceImpl(
       // Reminders and late fee: what the request sets, else the client's own, else Settings → Reminders.
       const lateDefaults = lateSettingsForNewInvoice(db, clientSourceId);
       const givenReminders = remindersFromBody(body);
-      const givenLateFee = lateFeeFromBody(body, storedAmounts ? false : currency);
+      const givenLateFee = lateFeeFromBody(body, writingStoredAmounts() ? false : currency);
       const lateReminders =
         givenReminders === undefined ? lateDefaults.lateReminders : givenReminders;
       const lateFee = givenLateFee === undefined ? lateDefaults.lateFee : givenLateFee;
@@ -9207,7 +9206,7 @@ function updateTypedResourceImpl(
       const clientReminders = remindersFromBody(body);
       const clientLateFee = lateFeeFromBody(
         body,
-        storedAmounts ? false : (currencyCode ?? baseCurrency),
+        writingStoredAmounts() ? false : (currencyCode ?? baseCurrency),
       );
       const nextRaw = {
         ...prevRaw,
@@ -9398,7 +9397,7 @@ function updateTypedResourceImpl(
         );
       // This invoice's reminders and late fee ("Settings for this invoice"), when the request sets them.
       const nextReminders = remindersFromBody(body);
-      const nextLateFee = lateFeeFromBody(body, storedAmounts ? false : currency);
+      const nextLateFee = lateFeeFromBody(body, writingStoredAmounts() ? false : currency);
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
         ...depositRaw(deposit),
