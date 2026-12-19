@@ -9,6 +9,7 @@ import {
   stringOrNull,
 } from "./context";
 import type { ImportContext, JsonRecord } from "./context";
+import { importManualJournalEntry, importTeamMember } from "./journal-and-team";
 import { normalizeDocumentLanguage } from "../shared/document-i18n";
 import { spreadDiscountMinor } from "../shared/document-math";
 import { IMPORT_ADJUSTMENT_KEY } from "../shared/late-payments";
@@ -185,6 +186,13 @@ export function importDomainRecord(ctx: ImportContext, endpointId: string, raw: 
       return importJournalEntryAccount(ctx, raw);
     case "journalEntryDetails":
       return importJournalEntryDetail(ctx, raw);
+    case "manualJournalEntries":
+      return importManualJournalEntry(ctx, raw);
+    case "teamMembers":
+      return importTeamMember(ctx, raw);
+    // The chart of accounts is kept in source_records, for mapping journal entry lines.
+    case "ledgerAccounts":
+      return undefined;
     default:
       if (endpointId.startsWith("report:")) return importReportRun(ctx, endpointId, raw);
       return undefined;

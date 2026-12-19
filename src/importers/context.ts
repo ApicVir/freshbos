@@ -176,6 +176,9 @@ export function sourceId(raw: JsonRecord): string {
       raw.accountid ??
       raw.detailid ??
       raw.sub_accountid ??
+      // Team members and chart-of-accounts entries are keyed by UUID.
+      raw.uuid ??
+      raw.account_uuid ??
       raw.identity_id ??
       // 36 bytes encode to exactly 48 base64url characters.
       bytesToBase64Url(new TextEncoder().encode(JSON.stringify(raw)).slice(0, 36)),

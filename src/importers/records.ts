@@ -7,6 +7,7 @@
  * created in Freshbos (source ids starting with "local-") are never touched.
  */
 import { foldSeededExpenseCategory } from "./expenses";
+import { journalEntryDate } from "./journal-and-team";
 import { importDomainRecord, normalizeEstimateStatus, normalizeInvoiceStatus } from "./index";
 import { decodeJwtPayload, isRecord, money, numberOrNull, sourceId, stringOrNull } from "./context";
 import type { ImportContext, ImportIdentity, JsonRecord } from "./context";
@@ -98,6 +99,10 @@ const TRANSACTION_POSTING: Record<string, { date: (raw: JsonRecord) => unknown; 
     billPayments: {
       date: (r) => r.paid_date ?? r.date,
       keys: ["paid_date", "date", "amount", "billid", "vis_state"],
+    },
+    manualJournalEntries: {
+      date: (r) => journalEntryDate(r.userEnteredDate),
+      keys: ["userEnteredDate", "details", "vis_state"],
     },
   };
 

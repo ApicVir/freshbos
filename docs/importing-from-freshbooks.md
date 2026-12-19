@@ -30,11 +30,25 @@ To see which FreshBooks features Freshbos has, and which are still missing, see
 - Projects, tasks and time entries
 - Bills, bill payments and vendors
 - Other income
-- The chart of accounts and journal entry details
+- Manual journal entries. Each line goes to the Freshbos account with the same
+  account number, else the same name, and a sub-account to the sub-account of
+  that name. A FreshBooks account Freshbos doesn't have is added to your chart
+  of accounts. FreshBooks' chart of accounts is also kept for reference.
+- Team members, without access: they get no password and no invite email, and
+  keep their FreshBooks role (admin, manager, employee, accountant or
+  contractor). Send each one an invite from Team Members when they should sign
+  in. People who are no longer active in FreshBooks come in archived. You (the
+  owner running the import) and anyone already on your team aren't added again.
+  This needs the `user:teams:read` scope. A FreshBooks app without it skips team
+  members and says so.
 - FreshBooks reports (invoice details, manual journal entries, payments collected, profit and loss,
   tax summary, trial balance), kept for reference
 - Your business details and logo, used only to fill settings that are still
   empty in Freshbos
+
+Not imported: **retainers**. FreshBooks' API has no endpoint that lists them.
+Clients only say that they have one (`has_retainer`, `retainer_id`). Set them
+up again in Freshbos under Clients → client → Set Up Retainer.
 
 Every record keeps its raw FreshBooks JSON in the `source_records` table.
 Passwords, payment gateway credentials and email settings are never imported.
@@ -197,8 +211,8 @@ business, shaped like the real API: an OAuth consent page, the token endpoint,
 and paged clients, invoices (two taxes, compound tax, discounts, deposits,
 partial payments, credits), estimates, recurring templates, Stripe and PayPal
 payments, expenses with receipts, bills, bill payments, vendors, other income,
-projects, services and time, in two currencies (with one rate limit, and
-journal entries answering 404). It is the same data the importer's end-to-end
+projects, services and time, manual journal entries, the chart of accounts and
+team members, in two currencies (with one rate limit). It is the same data the importer's end-to-end
 test imports (`src/server/freshbooks/fake-freshbooks.ts`). `--per-page=N`
 changes the page size, `--deleted` also lists deleted records. Point the in-app import at it with `FRESHBOOKS_API_BASE_URL`, which
 is honoured only when `ENVIRONMENT=development` (production always talks to

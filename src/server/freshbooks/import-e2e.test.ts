@@ -221,9 +221,17 @@ describe("FreshBooks import end to end", () => {
         ids: ["73011"],
       },
     ]);
-    // FreshBooks doesn't offer journal entries this way: skipped with the reason.
-    expect(resource("journalEntryAccounts").status).toBe("skipped");
-    expect(resource("journalEntryAccounts").error).toMatch(/404/);
+    // The chart of accounts, manual journal entries (with x-api-version, paged by page_number) and
+    // team members (no page count) come from the current API.
+    expect(resource("ledgerAccounts")).toMatchObject({ status: "done", fetched: 4 });
+    expect(resource("manualJournalEntries")).toMatchObject({
+      status: "done",
+      fetched: 2,
+      imported: 2,
+    });
+    expect(resource("teamMembers")).toMatchObject({ status: "done", fetched: 3, pages: 1 });
+    // The legacy journal entry paths are no longer called.
+    expect(resource("journalEntryAccounts")).toBeUndefined();
 
     // The bad record imports once it can be saved: a re-run adds only what is missing.
     app.sqlite.prepare("DROP TRIGGER fail_one").run();
@@ -511,5 +519,108 @@ describe("FreshBooks import end to end", () => {
     // Running again finds nothing new to delete.
     const again = await run("merge");
     expect(again.progress.resources.find((r) => r.id === "payments")?.deleted).toBeUndefined();
+  });
+
+  it("imports manual journal entries onto matching accounts, and team members without access", async () => {
+    const { app, run, count } = await setup({ perPage: 50 });
+    expect((await run()).status).toBe("completed");
+
+    // Lines land on the Freshbos account with the same number (Cash 1000), else the same name
+    // (Equipment); a missing account (Depreciation Expense) or sub-account is added to the chart.
+    const lines = app.sqlite
+      .prepare(
+        `SELECT entry_id AS entry, account_source_id AS account, account_name AS name,
+                sub_account_name AS sub, debit_amount AS dr, credit_amount AS cr
+           FROM journal_entry_details WHERE detail_type = 'manual' ORDER BY source_id`,
+      )
+      .all();
+    expect(lines).toEqual([
+      {
+        entry: "je-uuid-0001",
+        account: "acct-uuid-depreciation",
+        name: "Depreciation Expense",
+        sub: null,
+        dr: "120.00",
+        cr: null,
+      },
+      {
+        entry: "je-uuid-0001",
+        account: "default-1500",
+        name: "Equipment",
+        sub: null,
+        dr: null,
+        cr: "120.00",
+      },
+      {
+        entry: "je-uuid-0002",
+        account: "default-1000",
+        name: "Cash",
+        sub: null,
+        dr: "500.00",
+        cr: null,
+      },
+      {
+        entry: "je-uuid-0002",
+        account: "default-3000",
+        name: "Owner's Equity",
+        sub: "Capital Contributions",
+        dr: null,
+        cr: "500.00",
+      },
+    ]);
+    expect(
+      app.sqlite
+        .prepare(
+          "SELECT name, user_entered_date AS date FROM manual_journal_entries ORDER BY source_id",
+        )
+        .all(),
+    ).toEqual([
+      { name: "Depreciation", date: "2025-06-30" },
+      { name: "Owner contribution", date: "2025-07-01" },
+    ]);
+    const pl = runReport(app.db, "profit-loss", {
+      start: "2025-01-01",
+      end: "2025-12-31",
+      currency: "USD",
+    });
+    expect(pl.rows.find((r) => r.label === "Depreciation Expense")?.cells.at(-1)).toBe(120);
+    expectReconciled(app, "USD");
+
+    // Team members: the owner running the import is not added again; the others have no access.
+    const team = (await app.request("GET", "/api/team-members")).json.data as Array<{
+      email: string;
+      role: string;
+      status: string;
+      hasPassword: boolean;
+      jobTitle: string;
+    }>;
+    const byEmail = (email: string) => team.filter((m) => m.email === email);
+    expect(count("users", "source_id LIKE 'fb-team-%'")).toBe(2);
+    expect(count("users", "source_id = 'fb-team-tm-uuid-owner'")).toBe(0);
+    expect(byEmail("pat@example.com")).toEqual([
+      expect.objectContaining({
+        role: "employee",
+        status: "Invited",
+        hasPassword: false,
+        jobTitle: "Designer",
+      }),
+    ]);
+    expect(byEmail("lee@example.com")).toEqual([
+      expect.objectContaining({ role: "manager", status: "Archived", hasPassword: false }),
+    ]);
+
+    // A refresh re-run duplicates nothing.
+    const before = [
+      "manual_journal_entries",
+      "journal_entry_details",
+      "journal_entry_accounts",
+      "users",
+    ].map((t) => count(t));
+    expect((await run("refresh")).status).toBe("completed");
+    expect(
+      ["manual_journal_entries", "journal_entry_details", "journal_entry_accounts", "users"].map(
+        (t) => count(t),
+      ),
+    ).toEqual(before);
   });
 });
