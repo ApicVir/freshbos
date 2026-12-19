@@ -83,7 +83,11 @@ import {
 import { useBusinessProfile } from "../lib/business";
 import { defaultCurrency, formatDate, money, moneyWithCode } from "../lib/format";
 import { estimateListStatus } from "../../shared/estimate-list";
-import { canMarkEstimateSent } from "./documents/estimate-status";
+import {
+  canMarkEstimateAccepted,
+  canMarkEstimateSent,
+  isConvertedEstimate,
+} from "./documents/estimate-status";
 
 const ESTIMATE_STATUSES = ["Accepted", "Draft", "Invoiced", "Sent", "Viewed", "Declined"];
 
@@ -313,16 +317,24 @@ export function EstimatesPage() {
       icon: <CheckCircle size={13} />,
       onClick: async (selectedRows, clearSelection) => {
         let done = 0;
+        // Accepted and converted estimates keep their status (#690).
+        const markable = selectedRows.filter(canMarkEstimateAccepted);
+        const skipped = selectedRows.length - markable.length;
         try {
-          for (const e of selectedRows) {
+          for (const e of markable) {
             await postResourceAction("estimates", e.sourceId, "accept", staffAcceptBody);
             done++;
           }
-          toast(w(`Marked ${selectedRows.length} estimate(s) as accepted`), "success");
+          toast(
+            w(
+              `Marked ${markable.length} estimate(s) as accepted${skipped ? `; ${skipped} accepted or invoiced left as they are` : ""}`,
+            ),
+            "success",
+          );
           clearSelection();
         } catch (err) {
           toast(
-            `Marked ${done} of ${selectedRows.length} as accepted, then failed: ${errorMessage(err)}`,
+            `Marked ${done} of ${markable.length} as accepted, then failed: ${errorMessage(err)}`,
             "error",
           );
         }
@@ -721,6 +733,7 @@ export function EstimatesPage() {
                       label: "Convert to Invoice",
                       icon: <FilePlus size={14} />,
                       onClick: (e) => convertToInvoice(e),
+                      isVisible: (e) => !isConvertedEstimate(e),
                     },
                     {
                       label: "Convert to Project",
@@ -737,6 +750,7 @@ export function EstimatesPage() {
                       label: "Mark as Accepted",
                       icon: <CheckCircle size={14} />,
                       onClick: (e) => markAsAccepted(e),
+                      isVisible: (e) => canMarkEstimateAccepted(e),
                     },
                     {
                       label: "Download PDF",
@@ -883,13 +897,23 @@ export function EstimateDetailPage() {
   const isProposal = isProposalDocument(est as unknown as Raw);
   const sections = readProposalSections(est as unknown as Raw);
   const signature = (raw.signature ?? {}) as Raw;
-  const acceptance = ["Accepted", "Invoiced"].includes(displayEstimateStatus(est))
-    ? {
-        name: String(signature.name ?? raw.acceptedBy ?? ""),
-        at: String(signature.acceptedAt ?? raw.acceptedAt ?? est.updatedAt ?? ""),
-        onBehalf: Boolean(raw.acceptedOnBehalfOfClient ?? signature.onBehalfOfClient),
-      }
-    : null;
+  // Accepted, or converted after being accepted: a converted estimate nobody accepted has no
+  // acceptance to show (#690).
+  const acceptance =
+    displayEstimateStatus(est) === "Accepted" ||
+    (displayEstimateStatus(est) === "Invoiced" &&
+      Boolean(
+        (est as unknown as Raw).accepted ||
+        signature.name ||
+        signature.acceptedAt ||
+        raw.acceptedAt,
+      ))
+      ? {
+          name: String(signature.name ?? raw.acceptedBy ?? ""),
+          at: String(signature.acceptedAt ?? raw.acceptedAt ?? est.updatedAt ?? ""),
+          onBehalf: Boolean(raw.acceptedOnBehalfOfClient ?? signature.onBehalfOfClient),
+        }
+      : null;
 
   const clientRow = (clients.data ?? []).find((c) => c.sourceId === est.clientSourceId);
   const paperClient = mapClientRowToPaperClient(clientRow, raw, { issued: true });
@@ -1140,9 +1164,11 @@ export function EstimateDetailPage() {
                   <FolderPlus size={15} /> Convert to Project
                 </button>
               )}
-              <button onClick={() => setStatus("accepted", "Marked as accepted")}>
-                <CheckCircle size={15} /> Mark as Accepted
-              </button>
+              {canMarkEstimateAccepted(est) && statusLabel !== "Invoiced" && (
+                <button onClick={() => setStatus("accepted", "Marked as accepted")}>
+                  <CheckCircle size={15} /> Mark as Accepted
+                </button>
+              )}
               {/* Not once accepted or converted: FreshBooks has no unaccept (#509). */}
               {canMarkEstimateSent(est) && (
                 <button onClick={() => setStatus("sent", "Marked as sent")}>
