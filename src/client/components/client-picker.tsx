@@ -115,6 +115,8 @@ export function AsyncPicker<T>({
         type="button"
         ref={kb.triggerRef}
         className={`ctl-trigger ${open ? "open" : ""}`}
+        // A select-only combobox (WAI-ARIA APG): it names its value and opens a listbox.
+        role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
