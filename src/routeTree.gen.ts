@@ -130,6 +130,7 @@ import { Route as ApiExpensesDraftsRouteImport } from "./routes/api/expenses/dra
 import { Route as ApiExpensesDuplicatesRouteImport } from "./routes/api/expenses/duplicates"
 import { Route as ApiExpensesMarkBillPaymentRouteImport } from "./routes/api/expenses/mark-bill-payment"
 import { Route as ApiExpensesMileageRouteImport } from "./routes/api/expenses/mileage"
+import { Route as ApiExpensesPageRouteImport } from "./routes/api/expenses/page"
 import { Route as ApiExpensesReceiptsExportRouteImport } from "./routes/api/expenses/receipts-export"
 import { Route as ApiExpensesRecurringRouteImport } from "./routes/api/expenses/recurring"
 import { Route as ApiExpensesScanReceiptRouteImport } from "./routes/api/expenses/scan-receipt"
@@ -923,6 +924,11 @@ const ApiExpensesMarkBillPaymentRoute =
 const ApiExpensesMileageRoute = ApiExpensesMileageRouteImport.update({
   id: "/mileage",
   path: "/mileage",
+  getParentRoute: () => ApiExpensesRoute,
+} as any)
+const ApiExpensesPageRoute = ApiExpensesPageRouteImport.update({
+  id: "/page",
+  path: "/page",
   getParentRoute: () => ApiExpensesRoute,
 } as any)
 const ApiExpensesReceiptsExportRoute =
@@ -2077,6 +2083,7 @@ export interface FileRoutesByFullPath {
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRouteWithChildren
   "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
+  "/api/expenses/page": typeof ApiExpensesPageRoute
   "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
   "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
@@ -2380,6 +2387,7 @@ export interface FileRoutesByTo {
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRouteWithChildren
   "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
+  "/api/expenses/page": typeof ApiExpensesPageRoute
   "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
   "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
@@ -2684,6 +2692,7 @@ export interface FileRoutesById {
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRouteWithChildren
   "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
+  "/api/expenses/page": typeof ApiExpensesPageRoute
   "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
   "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
@@ -2989,6 +2998,7 @@ export interface FileRouteTypes {
     | "/api/expenses/duplicates"
     | "/api/expenses/mark-bill-payment"
     | "/api/expenses/mileage"
+    | "/api/expenses/page"
     | "/api/expenses/receipts-export"
     | "/api/expenses/recurring"
     | "/api/expenses/scan-receipt"
@@ -3292,6 +3302,7 @@ export interface FileRouteTypes {
     | "/api/expenses/duplicates"
     | "/api/expenses/mark-bill-payment"
     | "/api/expenses/mileage"
+    | "/api/expenses/page"
     | "/api/expenses/receipts-export"
     | "/api/expenses/recurring"
     | "/api/expenses/scan-receipt"
@@ -3595,6 +3606,7 @@ export interface FileRouteTypes {
     | "/api/expenses/duplicates"
     | "/api/expenses/mark-bill-payment"
     | "/api/expenses/mileage"
+    | "/api/expenses/page"
     | "/api/expenses/receipts-export"
     | "/api/expenses/recurring"
     | "/api/expenses/scan-receipt"
@@ -4815,6 +4827,13 @@ declare module "@tanstack/react-router" {
       path: "/mileage"
       fullPath: "/api/expenses/mileage"
       preLoaderRoute: typeof ApiExpensesMileageRouteImport
+      parentRoute: typeof ApiExpensesRoute
+    }
+    "/api/expenses/page": {
+      id: "/api/expenses/page"
+      path: "/page"
+      fullPath: "/api/expenses/page"
+      preLoaderRoute: typeof ApiExpensesPageRouteImport
       parentRoute: typeof ApiExpensesRoute
     }
     "/api/expenses/receipts-export": {
@@ -6252,6 +6271,7 @@ interface ApiExpensesRouteChildren {
   ApiExpensesDuplicatesRoute: typeof ApiExpensesDuplicatesRouteWithChildren
   ApiExpensesMarkBillPaymentRoute: typeof ApiExpensesMarkBillPaymentRoute
   ApiExpensesMileageRoute: typeof ApiExpensesMileageRouteWithChildren
+  ApiExpensesPageRoute: typeof ApiExpensesPageRoute
   ApiExpensesReceiptsExportRoute: typeof ApiExpensesReceiptsExportRoute
   ApiExpensesRecurringRoute: typeof ApiExpensesRecurringRouteWithChildren
   ApiExpensesScanReceiptRoute: typeof ApiExpensesScanReceiptRoute
@@ -6268,6 +6288,7 @@ const ApiExpensesRouteChildren: ApiExpensesRouteChildren = {
   ApiExpensesDuplicatesRoute: ApiExpensesDuplicatesRouteWithChildren,
   ApiExpensesMarkBillPaymentRoute: ApiExpensesMarkBillPaymentRoute,
   ApiExpensesMileageRoute: ApiExpensesMileageRouteWithChildren,
+  ApiExpensesPageRoute: ApiExpensesPageRoute,
   ApiExpensesReceiptsExportRoute: ApiExpensesReceiptsExportRoute,
   ApiExpensesRecurringRoute: ApiExpensesRecurringRouteWithChildren,
   ApiExpensesScanReceiptRoute: ApiExpensesScanReceiptRoute,

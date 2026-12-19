@@ -5,7 +5,7 @@
  * one page of whole rows, the total, the cards' totals and the four most recent invoices. With
  * `all`, it sends every matching invoice as those few columns (select all, export).
  */
-import { sql } from "drizzle-orm";
+import { desc, sql } from "drizzle-orm";
 import { z } from "zod";
 import { clients, invoices, payments, recurringRuns } from "../../db/schema";
 import { inJsonArray } from "../../db/sql-lists";
@@ -23,7 +23,11 @@ import { AGING_RANGES, receivableBalance } from "../../shared/receivables";
 import type { AgingKey } from "../../shared/receivables";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { invoiceListRowsByIds } from "../repositories/resources";
-import { filterVisible } from "./record-scope";
+import { filterVisible, scopedExpensesSql } from "./record-scope";
+import { expenseRowsByIds } from "./domain-expenses";
+import { filterExpenseList, sortExpenseList } from "../../shared/expense-list";
+import type { ExpenseListRow } from "../../shared/expense-list";
+import { UNCATEGORIZED_LABEL, isUncategorizedName } from "../../shared/uncategorized";
 import { defineOp } from "./types";
 import type { OpContext } from "./types";
 
@@ -109,6 +113,8 @@ function invoiceListRows(ctx: OpContext): InvoiceListRow[] {
       depositAmount: sql<unknown>`coalesce(${json("$.depositAmount")}, ${json("$.deposit_amount")})`,
     })
     .from(invoices)
+    // The order the list had before any sort (ties keep it).
+    .orderBy(desc(invoices.createDate), desc(invoices.id))
     .all();
   const visible = filterVisible(ctx, "invoices", rows);
   return visible.map(({ template, depositPercent, depositAmount, description, ...r }) => ({
@@ -243,6 +249,8 @@ function paymentListRows(ctx: OpContext): PaymentListRow[] {
       rawCheckout: sql<unknown>`coalesce(${json("$.checkoutLinkId")}, ${json("$.checkout_link_id")})`,
     })
     .from(payments)
+    // The order the list had before any sort (ties keep it).
+    .orderBy(desc(payments.date), desc(payments.id))
     .all();
   return filterVisible(ctx, "payments", rows).map((p) => {
     const raw = {
@@ -338,3 +346,133 @@ function clientNames(ctx: OpContext): Map<string, string> {
       ]),
   );
 }
+
+// ---------------------------------------------------------------------------
+// Expenses
+// ---------------------------------------------------------------------------
+
+export const ExpensesPageInput = z.object({
+  view: z.enum(["active", "archived", "deleted"]).optional(),
+  q: text,
+  category: text,
+  client: text,
+  billable: z.enum(["billable", "non-billable", ""]).optional(),
+  receipt: z.enum(["with-receipt", "no-receipt", ""]).optional(),
+  dateFrom: isoDate,
+  dateTo: isoDate,
+  merchant: text,
+  sort: z.enum(["merchant", "date", "amount"]).optional(),
+  dir: z.enum(["asc", "desc"]).optional(),
+  offset: z.number().int().min(0).max(10_000_000).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+  all: z.boolean().optional(),
+});
+
+/** Every expense the member may see, as the few columns the list needs. */
+function expenseListRows(ctx: OpContext): ExpenseListRow[] {
+  const names = clientNames(ctx);
+  const own = scopedExpensesSql(ctx, "e");
+  const raw = (path: string) =>
+    `CASE WHEN json_valid(e.raw_json) THEN json_extract(e.raw_json, '${path}') END`;
+  const rows = ctx.sqlite
+    .prepare(
+      `SELECT
+         e.source_id, e.vendor, e.notes, e.amount, e.currency_code, e.date, e.client_source_id,
+         e.billable, e.has_receipt, coalesce(e.visibility_state, 0) AS vis,
+         coalesce(
+           nullif(c.category, ''),
+           nullif(cast(${raw("$.category_name")} AS text), ''),
+           (SELECT category FROM expense_categories WHERE source_id = cast(${raw("$.categoryid")} AS text))
+         ) AS category_name,
+         EXISTS (SELECT 1 FROM expense_attachments ea WHERE ea.expense_source_id = e.source_id)
+           OR coalesce(${raw("$.has_receipt")}, 0) IN (1, 'true')
+           OR coalesce(json_array_length(CASE WHEN json_valid(e.raw_json) AND json_type(e.raw_json, '$.attachment') = 'array' THEN json_extract(e.raw_json, '$.attachment') END), 0) > 0
+           AS any_receipt
+       FROM expenses e
+       LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
+       ${own ? `WHERE ${own.clause}` : ""}
+       ORDER BY e.date DESC, e.updated_at DESC, e.id DESC`,
+    )
+    .all(...(own?.params ?? [])) as Array<{
+    source_id: string;
+    vendor: string | null;
+    notes: string | null;
+    amount: string | null;
+    currency_code: string | null;
+    date: string | null;
+    client_source_id: string | null;
+    billable: number | null;
+    has_receipt: number | null;
+    vis: number;
+    category_name: string | null;
+    any_receipt: number;
+  }>;
+  const base = loadReportBusinessInfo(ctx.db).baseCurrency;
+  return rows.map((e) => ({
+    sourceId: e.source_id,
+    vendor: e.vendor ?? "",
+    notes: e.notes ?? "",
+    amount: e.amount,
+    currencyCode: e.currency_code || base,
+    date: e.date,
+    clientSourceId: e.client_source_id,
+    clientName: names.get(e.client_source_id ?? "") ?? "",
+    categoryName:
+      !e.category_name || isUncategorizedName(e.category_name)
+        ? UNCATEGORIZED_LABEL
+        : e.category_name,
+    billable: Boolean(e.billable),
+    hasReceipt: Boolean(e.has_receipt) || Boolean(e.any_receipt),
+    visibilityState: Number(e.vis ?? 0),
+  }));
+}
+
+export const expensesPage = defineOp({
+  access: "session",
+  input: ExpensesPageInput,
+  run: (ctx, input) => {
+    const every = expenseListRows(ctx);
+    const matching = sortExpenseList(
+      filterExpenseList(every, input),
+      input.sort ?? "date",
+      input.dir === "asc" ? 1 : -1,
+    );
+    if (input.all) return { data: { rows: matching, total: matching.length } };
+    const offset = input.offset ?? 0;
+    const page = matching.slice(offset, offset + (input.limit ?? 30)).map((r) => r.sourceId);
+    const active = every.filter((e) => e.visibilityState === 0);
+    // How many (not deleted) expenses use each category, for Manage Categories.
+    const categoryUsage: Record<string, number> = {};
+    for (const r of ctx.sqlite
+      .prepare(
+        "SELECT category_source_id AS id, count(*) AS n FROM expenses WHERE coalesce(visibility_state, 0) <> 1 AND category_source_id IS NOT NULL GROUP BY category_source_id",
+      )
+      .all() as Array<{ id: string; n: number }>)
+      categoryUsage[r.id] = r.n;
+    const newest = [...active].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+    // Merchants already used, most recent first, each once (the Merchant field's suggestions).
+    const seen = new Set<string>();
+    const merchants: string[] = [];
+    for (const e of newest) {
+      const name = e.vendor.trim();
+      if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      merchants.push(name);
+      if (merchants.length >= 200) break;
+    }
+    return {
+      data: {
+        rows: expenseRowsByIds(ctx, page),
+        total: matching.length,
+        recent: expenseRowsByIds(
+          ctx,
+          newest.slice(0, 4).map((e) => e.sourceId),
+        ),
+        categoryUsage,
+        merchants,
+        currencies: Array.from(new Set(every.map((e) => e.currencyCode.toUpperCase()))).sort(),
+        hasExpenses: every.length > 0,
+      },
+    };
+  },
+});

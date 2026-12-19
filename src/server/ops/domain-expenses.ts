@@ -1,4 +1,5 @@
 /** Expenses: /api/expenses, /api/expenses/duplicates and /api/expenses/:sourceId. */
+import { JSON_LIST_SQL, jsonListParam } from "../../db/sql-lists";
 import { z } from "zod";
 import {
   createTypedResource,
@@ -266,21 +267,7 @@ export const list = defineOp({
     }
     const rows = sqlite
       .prepare(
-        `SELECT
-          e.*,
-          c.category AS category_name,
-          ea.source_id AS attachment_source_id,
-          ea.file_source_id AS file_source_id,
-          f.original_filename,
-          f.media_type,
-          f.sha256 AS receipt_sha256,
-          f.storage_status,
-          ${STAFF_NAME_SQL} AS staff_name
-        FROM expenses e
-        LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
-        LEFT JOIN users u ON u.source_id = e.staff_source_id
-        LEFT JOIN expense_attachments ea ON ea.expense_source_id = e.source_id
-        LEFT JOIN files f ON f.source_id = ea.file_source_id
+        `${EXPENSE_LIST_SELECT}
         ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
         ORDER BY e.date DESC, e.updated_at DESC, e.id DESC
         ${limit !== undefined ? "LIMIT ? OFFSET ?" : ""}`,
@@ -318,6 +305,35 @@ export const create = defineOp({
 
 /** Name of the member who logged the expense (users joined as `u`), or NULL when unknown (imports). */
 const STAFF_NAME_SQL = `COALESCE(NULLIF(TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), ''), u.email)`;
+
+/** An expense as the Expenses list shows it (`e`), one row per attachment. */
+const EXPENSE_LIST_SELECT = `SELECT
+          e.*,
+          c.category AS category_name,
+          ea.source_id AS attachment_source_id,
+          ea.file_source_id AS file_source_id,
+          f.original_filename,
+          f.media_type,
+          f.sha256 AS receipt_sha256,
+          f.storage_status,
+          ${STAFF_NAME_SQL} AS staff_name
+        FROM expenses e
+        LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
+        LEFT JOIN users u ON u.source_id = e.staff_source_id
+        LEFT JOIN expense_attachments ea ON ea.expense_source_id = e.source_id
+        LEFT JOIN files f ON f.source_id = ea.file_source_id`;
+
+/** These expenses as the list shows them (one row per attachment), in the order of `ids`. */
+export function expenseRowsByIds(ctx: OpContext, ids: string[]): Array<Record<string, unknown>> {
+  if (ids.length === 0) return [];
+  const rows = ctx.sqlite
+    .prepare(`${EXPENSE_LIST_SELECT} WHERE e.source_id IN ${JSON_LIST_SQL}`)
+    .all(jsonListParam(ids)) as Array<Record<string, unknown>>;
+  const order = new Map(ids.map((id, i) => [id, i]));
+  return rows.sort(
+    (a, b) => (order.get(String(a.source_id)) ?? 0) - (order.get(String(b.source_id)) ?? 0),
+  );
+}
 
 /** The expense row, or 404 when it doesn't exist or is outside the member's scope (someone else's). */
 function findExpense(ctx: OpContext, sourceId: string): Record<string, unknown> {
