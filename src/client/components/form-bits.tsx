@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { UnsavedChangesGuard, useUnsavedChanges } from "./unsaved-changes";
 import type { HTMLAttributes, KeyboardEvent, ReactNode } from "react";
 import { X } from "lucide-react";
 import { DecimalInput } from "./decimal-input";
@@ -215,17 +216,28 @@ export function FormShell({
   saveLabel = "Save",
   extraActions,
   children,
+  unsavedValues,
+  unsavedMessage = "Leave this page? Your changes haven't been saved.",
 }: {
   title: string;
   onCancel: () => void;
-  onSave: () => void;
+  onSave: () => unknown;
   saving?: boolean;
   saveLabel?: string;
   extraActions?: ReactNode;
   children: ReactNode;
+  /**
+   * The form's values: when given, leaving with changes that aren't saved asks first (#539), and
+   * the browser asks before closing or reloading the tab.
+   */
+  unsavedValues?: unknown;
+  unsavedMessage?: string;
 }) {
+  const unsaved = useUnsavedChanges(unsavedValues);
+  const guarded = unsavedValues !== undefined;
   return (
-    <>
+    <div style={{ display: "contents" }} {...(guarded ? unsaved.captureProps : {})}>
+      {guarded ? <UnsavedChangesGuard isDirty={unsaved.isDirty} message={unsavedMessage} /> : null}
       <PageHeader
         title={title}
         actions={
@@ -234,14 +246,18 @@ export function FormShell({
               Cancel
             </button>
             {extraActions}
-            <button className="btn primary" onClick={onSave} disabled={saving}>
+            <button
+              className="btn primary"
+              onClick={() => void unsaved.whileSaving(onSave)}
+              disabled={saving}
+            >
               {saving ? "Saving…" : saveLabel}
             </button>
           </>
         }
       />
       <section className="card pad">{children}</section>
-    </>
+    </div>
   );
 }
 

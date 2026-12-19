@@ -1,4 +1,4 @@
-import { api, createClient, createInvoice, expect, test, uniq } from "./helpers";
+import { api, createClient, createInvoice, expect, pickClient, test, uniq } from "./helpers";
 
 test("two tabs editing the same client: the second save is refused (409)", async ({
   page,
@@ -60,4 +60,70 @@ test("money fields refuse e-notation", async ({ page }) => {
     { invoiceSourceId: invoice.sourceId, amount: "1e5", type: "Cash" },
     { expectStatus: 400 },
   );
+});
+
+/** Records window.confirm() messages and answers them with `accept` (replacing the auto-accept). */
+function answerConfirms(page: import("@playwright/test").Page, accept: () => boolean) {
+  const seen: string[] = [];
+  page.removeAllListeners("dialog");
+  page.on("dialog", (d) => {
+    seen.push(d.message());
+    void (accept() ? d.accept() : d.dismiss());
+  });
+  return seen;
+}
+
+test("forms ask before leaving with unsaved changes, but not after saving (#539)", async ({
+  page,
+}) => {
+  let accept = false;
+  const seen = answerConfirms(page, () => accept);
+  await page.goto("/items/new");
+  // Typing (not fill(), which sends no key presses) is the first interaction.
+  await page.getByLabel("Name").pressSequentially(uniq("Widget"));
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect.poll(() => seen.at(-1)).toContain("haven't been saved");
+  await expect(page).toHaveURL(/\/items\/new$/);
+
+  // Saving leaves without asking.
+  seen.length = 0;
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/items$/);
+  await page.waitForLoadState("networkidle");
+  expect(seen).toEqual([]);
+
+  // A settings section that was changed asks too; leaving after Cancel is answered yes goes.
+  await page.waitForLoadState("networkidle");
+  await page.goto("/settings/business");
+  const name = page.getByLabel("Business Name");
+  await name.click();
+  await name.press("End");
+  await name.pressSequentially(" Co");
+  accept = true;
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect.poll(() => seen.at(-1)).toContain("haven't been saved");
+  await expect(page).toHaveURL(/\/settings$/);
+});
+
+test("a failed invoice save keeps the unsaved-changes prompt (follow-up on #540)", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  await page.route("**/api/resources/invoices", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 500, json: { ok: false, error: "Server error" } })
+      : route.continue(),
+  );
+  const seen = answerConfirms(page, () => false);
+  await page.goto("/invoices/new");
+  await pickClient(page, client.organization);
+  await page
+    .getByRole("combobox", { name: "Item name (e.g. Consulting services)" })
+    .first()
+    .fill("Design work");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText(/Couldn't save the invoice/)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect.poll(() => seen.at(-1)).toContain("haven't been saved");
+  await expect(page).toHaveURL(/\/invoices\/new$/);
 });

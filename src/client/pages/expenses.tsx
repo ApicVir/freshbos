@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { UnsavedChangesGuard, useUnsavedChanges } from "../components/unsaved-changes";
 import { RecordChangeHistory } from "./documents/record-change-history";
 import { LockedSettingsNote } from "../components/locked-settings-note";
 import type { ReactNode } from "react";
@@ -4942,6 +4943,8 @@ export function BillsPage() {
 /** New Bill or Edit Bill in a dialog: the shared bill form (src/client/pages/bill-form.tsx). */
 function BillEditorModal({ bill, onClose }: { bill?: GenericRow; onClose: () => void }) {
   const form = useBillForm({ bill, onSaved: onClose });
+  // Leaving the page with the bill half entered asks first (#539).
+  const unsaved = useUnsavedChanges(form.values);
   return (
     <LocalModal
       title={bill ? `Edit Bill ${String(parseRaw(bill).bill_number ?? bill.sourceId)}` : "New Bill"}
@@ -4952,13 +4955,21 @@ function BillEditorModal({ bill, onClose }: { bill?: GenericRow; onClose: () => 
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn primary" onClick={() => void form.save()} disabled={form.saving}>
+          <button
+            className="btn primary"
+            onClick={() => void unsaved.whileSaving(() => form.save())}
+            disabled={form.saving}
+          >
             {form.saving ? "Saving…" : "Save Bill"}
           </button>
         </>
       }
     >
-      {form.fields}
+      <UnsavedChangesGuard
+        isDirty={unsaved.isDirty}
+        message="Leave this page? This bill hasn't been saved."
+      />
+      <div {...unsaved.captureProps}>{form.fields}</div>
     </LocalModal>
   );
 }

@@ -161,6 +161,8 @@ export type BillFormApi = {
   fields: ReactNode;
   save: () => Promise<void>;
   saving: boolean;
+  /** What was entered, for the unsaved-changes prompt (#539). */
+  values: Record<string, unknown>;
 };
 
 /**
@@ -723,5 +725,16 @@ export function useBillForm({
     </div>
   );
 
-  return { fields, save, saving };
+  // What the person entered, for the unsaved-changes prompt (#539).
+  const values = {
+    vendorInput,
+    billNumber,
+    issueDateInput,
+    dueDateInput,
+    currency,
+    notes,
+    linesState,
+    fileId,
+  };
+  return { fields, save, saving, values };
 }

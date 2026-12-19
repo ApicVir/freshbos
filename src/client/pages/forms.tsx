@@ -748,7 +748,7 @@ export function InvoiceFormPage() {
   const handleSaveDraft = async (doc: PaperDocumentData) => {
     if (!doc.client?.id) {
       toast("Please select or add a client before saving", "error");
-      return;
+      return false;
     }
     if (makeRecurring) {
       await saveRecurring(doc, recurring, null);
@@ -760,7 +760,7 @@ export function InvoiceFormPage() {
       res = await createInvoice.mutateAsync(body);
     } catch (err) {
       toast(`Couldn't save the invoice: ${errorMessage(err)}`, "error");
-      return;
+      return false;
     }
     toast(`Invoice ${res.data?.invoiceNumber ?? doc.documentNumber} saved as draft`, "success");
     const id = res.data?.sourceId;
@@ -773,7 +773,7 @@ export function InvoiceFormPage() {
   const handleSendInit = async (doc: PaperDocumentData) => {
     if (!doc.client?.id) {
       toast("Please select or add a client before sending", "error");
-      return;
+      return false;
     }
     // A recurring invoice is emailed by its template, on each issue date, as its settings say
     // ("Save it as a draft" is kept).
@@ -788,12 +788,12 @@ export function InvoiceFormPage() {
         res = await createInvoice.mutateAsync(paperDocToApiBody(doc, "draft"));
       } catch (err) {
         toast(`Couldn't save the invoice: ${errorMessage(err)}`, "error");
-        return;
+        return false;
       }
       const id = res.data?.sourceId;
       if (!id) {
         toast("The invoice could not be saved, so it can't be sent.", "error");
-        return;
+        return false;
       }
       setCreatedId(id);
       number = res.data?.invoiceNumber ?? number;
@@ -1020,7 +1020,7 @@ export function InvoiceEditPage() {
       });
     } catch (err) {
       toast(`Couldn't save the invoice: ${errorMessage(err)}`, "error");
-      return;
+      return false;
     }
     toast(`Invoice ${doc.documentNumber} updated`, "success");
     back();
@@ -1496,7 +1496,7 @@ export function EstimateFormPage() {
   const handleSaveDraft = async (doc: PaperDocumentData) => {
     if (!doc.client?.id) {
       toast("Please select or add a client before saving", "error");
-      return;
+      return false;
     }
     const body = paperDocToApiBody(doc, "draft");
     let res: Awaited<ReturnType<typeof createEstimate.mutateAsync>>;
@@ -1507,7 +1507,7 @@ export function EstimateFormPage() {
         `Couldn't save the ${doc.type === "proposal" ? "proposal" : "estimate"}: ${errorMessage(err)}`,
         "error",
       );
-      return;
+      return false;
     }
     toast(
       `${doc.type === "proposal" ? "Proposal" : "Estimate"} ${res.data?.estimateNumber ?? doc.documentNumber} saved`,
@@ -1552,7 +1552,7 @@ export function EstimateFormPage() {
         onSend={async (doc) => {
           if (!doc.client?.id) {
             toast("Please select or add a client before sending", "error");
-            return;
+            return false;
           }
           // Saved as a draft first, so the email's subject and attachment carry its number.
           let number = doc.documentNumber;
@@ -1563,12 +1563,12 @@ export function EstimateFormPage() {
               res = await createEstimate.mutateAsync(paperDocToApiBody(doc, "draft"));
             } catch (err) {
               toast(`Couldn't save the ${label}: ${errorMessage(err)}`, "error");
-              return;
+              return false;
             }
             const id = res.data?.sourceId;
             if (!id) {
               toast(`The ${label} could not be saved, so it can't be sent.`, "error");
-              return;
+              return false;
             }
             setCreatedId(id);
             number = res.data?.estimateNumber ?? number;
@@ -1731,7 +1731,7 @@ export function EstimateEditPage() {
   };
 
   const handleSave = async (doc: PaperDocumentData) => {
-    if (convertedChange(doc) || !confirmReoffer(doc)) return;
+    if (convertedChange(doc) || !confirmReoffer(doc)) return false;
     const body = paperDocToUpdateBody(doc, saved);
     try {
       await updateEstimate.mutateAsync({
@@ -1744,7 +1744,7 @@ export function EstimateEditPage() {
         `Couldn't save the ${doc.type === "proposal" ? "proposal" : "estimate"}: ${errorMessage(err)}`,
         "error",
       );
-      return;
+      return false;
     }
     toast(
       `${doc.type === "proposal" ? "Proposal" : "Estimate"} ${doc.documentNumber} saved`,
@@ -1770,7 +1770,8 @@ export function EstimateEditPage() {
         onCancel={back}
         onSaveDraft={handleSave}
         onSend={(doc) => {
-          if (!convertedChange(doc) && confirmReoffer(doc)) setPendingSendDoc(doc);
+          if (convertedChange(doc) || !confirmReoffer(doc)) return false;
+          setPendingSendDoc(doc);
         }}
         onCreateInlineClient={createInlineClient}
         attachmentsSlot={<DocumentAttachments kind="estimate" sourceId={estimateId} compact />}
@@ -1965,6 +1966,7 @@ function ClientForm({
 
   return (
     <FormShell
+      unsavedValues={f}
       title={title}
       onCancel={onCancel}
       onSave={guardSave(toast, () => {
@@ -2755,6 +2757,7 @@ function ExpenseForm({
 
   return (
     <FormShell
+      unsavedValues={f}
       title={title}
       onCancel={onCancel}
       onSave={guardSave(toast, () => {
@@ -3838,6 +3841,7 @@ export function ItemFormPage() {
   ];
   return (
     <FormShell
+      unsavedValues={[f, stock]}
       title="New Item"
       onCancel={() => navigate({ to: "/items" })}
       onSave={guardSave(toast, async () => {
@@ -4045,6 +4049,7 @@ export function ProjectFormPage() {
 
   return (
     <FormShell
+      unsavedValues={[f, applyToRetainer, managerId, clientAccess]}
       title={f.project_type === "hourly_rate" ? "New Hourly Project" : "New Flat Rate Project"}
       onCancel={() => navigate({ to: "/projects" })}
       onSave={guardSave(toast, async () => {
@@ -4174,6 +4179,7 @@ export function VendorFormPage() {
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   return (
     <FormShell
+      unsavedValues={f}
       title="New Vendor"
       onCancel={() => navigate({ to: "/vendors" })}
       onSave={guardSave(toast, async () => {
@@ -4301,6 +4307,7 @@ export function ProjectEditPage() {
   const back = () => navigate({ to: "/projects/$projectId", params: (p) => ({ ...p, projectId }) });
   return (
     <FormShell
+      unsavedValues={[f, applyToRetainer, managerId, clientAccess]}
       title={`Edit ${f.title || "Project"}`}
       onCancel={back}
       onSave={guardSave(toast, async () => {
@@ -4486,6 +4493,7 @@ export function ItemEditPage() {
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   return (
     <FormShell
+      unsavedValues={[f, stock]}
       title={`Edit ${f.name || "Item"}`}
       onCancel={() => navigate({ to: "/items" })}
       onSave={guardSave(toast, async () => {
@@ -4540,9 +4548,10 @@ export function BillFormPage() {
   const form = useBillForm({ onSaved: () => void navigate({ to: "/bills" }) });
   return (
     <FormShell
+      unsavedValues={form.values}
       title="New Bill"
       onCancel={() => navigate({ to: "/bills" })}
-      onSave={() => void form.save()}
+      onSave={() => form.save()}
       saving={form.saving}
     >
       {form.fields}
