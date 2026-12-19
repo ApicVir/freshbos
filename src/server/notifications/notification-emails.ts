@@ -1436,25 +1436,31 @@ function projectCommentMessages(
       path: `/projects/${project.sourceId}`,
       summary: (comment.body || names.join(", ")).replaceAll(/\s+/g, " ").slice(0, 160),
     };
-    const owners = toOwners(ctx, "projectComment", `comment:${comment.sourceId}`, push, (owner) => ({
-      kind: "client_comment",
-      entityType: "notification",
-      entitySourceId: project.sourceId,
-      clientSourceId: project.clientSourceId,
-      subject: `${who} posted in project ${title}`,
-      body: ownerBody(
-        ctx,
-        owner,
-        [
-          `${who}${comment.authorEmail ? ` (${comment.authorEmail})` : ""} ${quoted.length ? "wrote" : "shared files"} in project ${title}:`,
-          "",
-          ...quoted,
-          ...(names.length ? [...(quoted.length ? [""] : []), `Files: ${names.join(", ")}`] : []),
-          ...(link ? ["", `Reply from the project: ${link}`] : []),
-        ],
-        PROJECT_COMMENT_SETTING,
-      ),
-    }));
+    const owners = toOwners(
+      ctx,
+      "projectComment",
+      `comment:${comment.sourceId}`,
+      push,
+      (owner) => ({
+        kind: "client_comment",
+        entityType: "notification",
+        entitySourceId: project.sourceId,
+        clientSourceId: project.clientSourceId,
+        subject: `${who} posted in project ${title}`,
+        body: ownerBody(
+          ctx,
+          owner,
+          [
+            `${who}${comment.authorEmail ? ` (${comment.authorEmail})` : ""} ${quoted.length ? "wrote" : "shared files"} in project ${title}:`,
+            "",
+            ...quoted,
+            ...(names.length ? [...(quoted.length ? [""] : []), `Files: ${names.join(", ")}`] : []),
+            ...(link ? ["", `Reply from the project: ${link}`] : []),
+          ],
+          PROJECT_COMMENT_SETTING,
+        ),
+      }),
+    );
     return [...owners, ...teamEmails()];
   }
 
