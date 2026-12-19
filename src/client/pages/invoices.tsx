@@ -3333,7 +3333,7 @@ export function RecurringTemplatesPage() {
           {
             title: "Save a Template",
             description:
-              "Store the client, amount, description and how often you bill. Use ::month:: and ::year:: to name the period.",
+              "Build it like an invoice: the client, lines, taxes and notes, then how often to bill. Add unbilled time and expenses to each invoice, and use ::month:: and ::year:: to name the period.",
             ctaLabel: "Create Template",
             illustration: "timer-clock",
             onCtaClick: () => {

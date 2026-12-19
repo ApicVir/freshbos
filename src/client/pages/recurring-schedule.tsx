@@ -92,7 +92,8 @@ export function scheduleFromTemplate(r: RecurringExpense, today: string): Schedu
     customUnit: unit,
     nextDate: r.nextDate ?? today,
     howMany: r.totalOccurrences > 0 ? "count" : r.endDate ? "until" : "infinite",
-    count: String(remaining || 1),
+    // A finished schedule has 0 left: an unchanged save must not add one more (#313).
+    count: String(r.totalOccurrences > 0 ? remaining : 1),
     endDate: r.endDate ?? "",
   };
 }
@@ -124,7 +125,8 @@ export function scheduleFromCode(
     customUnit: unit,
     nextDate: nextDate || today,
     howMany: totalOccurrences > 0 ? "count" : "infinite",
-    count: String(remaining || 1),
+    // A completed template has 0 left: an unchanged save must not add one more invoice (#313).
+    count: String(totalOccurrences > 0 ? remaining : 1),
     endDate: "",
   };
 }
@@ -133,6 +135,8 @@ export function scheduleFromCode(
 export function scheduleProblem(
   s: ScheduleValues,
   noun: "expense" | "invoice" = "expense",
+  /** How many the template has made: one that has made some may have 0 left (it's finished). */
+  alreadyCreated = 0,
 ): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s.nextDate))
     return noun === "invoice" ? "Choose the next issue date." : "Choose the next expense date.";
@@ -143,7 +147,9 @@ export function scheduleProblem(
   }
   if (s.howMany === "count") {
     const n = Number(s.count);
-    if (!Number.isInteger(n) || n < 1 || n > 1000) return `Create between 1 and 1000 ${noun}s.`;
+    const min = alreadyCreated > 0 ? 0 : 1;
+    if (!Number.isInteger(n) || n < min || n > 1000)
+      return `Create between ${min} and 1000 ${noun}s.`;
   }
   if (s.howMany === "until") {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(s.endDate)) return "Choose the last date.";

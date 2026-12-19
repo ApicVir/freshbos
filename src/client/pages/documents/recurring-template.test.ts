@@ -177,4 +177,54 @@ describe("recurring template unbilled line and email (#244)", () => {
     for (const ok of ["0", "30", "365"])
       expect(templateSettingsProblem({ ...base, dueOffsetDays: ok })).toBeNull();
   });
+
+  // #313 (reported by tommyent): Make Recurring kept imported time, so later issue dates failed.
+  it("leaves imported unbilled time and expenses off a template and turns its unbilled line on", () => {
+    const body = templateBody(
+      {
+        description: "Hosting",
+        lines: [
+          { name: "Hosting", qty: 1, unitCost: 50, modernTimeEntries: [], expenseSourceId: null },
+          { name: "Website", qty: 2, unitCost: 100, modernTimeEntries: ["te-1"] },
+          { name: "Fonts", qty: 1, unitCost: 40, modernTimeEntries: [], expenseSourceId: "e-1" },
+        ],
+      },
+      templateSettingsFrom(null, "2027-01-01"),
+      { createDate: "2027-01-01", isNew: true },
+    );
+    expect(body.lines).toEqual([{ name: "Hosting", qty: 1, unitCost: 50 }]);
+    expect(body.unbilled).toEqual({ time: true, expenses: true, format: "detailed" });
+  });
+
+  it("keeps a saved template's description, and the count left on a completed one (#313)", () => {
+    const settings = templateSettingsFrom(
+      { frequency: "m", nextDate: null, occurrences: 2, totalOccurrences: 2 },
+      "2027-01-01",
+    );
+    expect(settings.schedule.count).toBe("0");
+    expect(scheduleProblem(settings.schedule, "invoice", 2)).toBeNull();
+    expect(scheduleProblem({ ...settings.schedule, count: "0" }, "invoice", 0)).toMatch(
+      /1 and 1000/,
+    );
+    const body = templateBody({ description: "Managed hosting, ::month::", lines: [] }, settings, {
+      createDate: "2027-01-01",
+      occurrences: 2,
+      isNew: false,
+      description: "Hosting for ::month::",
+    });
+    expect(body).toMatchObject({ description: "Hosting for ::month::", totalOccurrences: 2 });
+  });
+
+  it("reads every frequency the server accepts", () => {
+    for (const [stored, code] of [
+      ["biweekly", "2w"],
+      ["daily", "d"],
+      ["semi-annually", "6m"],
+      ["2 w", "2w"],
+      ["1m", "m"],
+      ["Every 2 years", "2y"],
+      ["", "m"],
+    ])
+      expect(frequencyCode(stored)).toBe(code);
+  });
 });

@@ -208,6 +208,150 @@ describe("unbilled time and expenses line", () => {
   });
 });
 
+describe("unbilled line and flat-rate projects (#313, reported by tommyent)", () => {
+  const flatProject = (
+    t: ReturnType<typeof setup>["t"],
+    sourceId: string,
+    title: string,
+    price: string | null,
+  ) =>
+    t.db
+      .insert(schema.projects)
+      .values({
+        sourceId,
+        title,
+        clientSourceId: "c-acme",
+        projectType: "fixed_price",
+        fixedPriceAmount: price,
+        rawJson: {},
+      })
+      .run();
+
+  it("doesn't bill a flat-rate project with no time logged", async () => {
+    const { t, deps, template, profile, invoice, time } = setup();
+    // "Brand redesign", $5,000, not invoiced yet and with no time logged.
+    flatProject(t, "p-brand", "Brand redesign", "5000");
+    const tpl = template({
+      lines: [{ name: "Monthly retainer", qty: 1, unitCost: 500 }],
+      unbilled: { time: true, expenses: true, format: "detailed" },
+    });
+    const [jan] = await runProfile(deps, profile(tpl.sourceId), { today: "2027-01-31" });
+    const inv = invoice(jan.invoiceSourceId!);
+    expect(inv.lines.map((l: Rec) => [l.name, Number(l.amount)])).toEqual([
+      ["Monthly retainer", 500],
+    ]);
+    expect(Number(inv.amount)).toBe(500);
+    // Hourly time is still pulled in as usual.
+    time("te-1", "2027-02-10T10:00:00", 1);
+    const [feb] = await runProfile(deps, profile(tpl.sourceId), { today: "2027-02-28" });
+    expect(Number(invoice(feb.invoiceSourceId!).amount)).toBe(600);
+  });
+
+  it("leaves out a flat-rate project without a price, bills the rest of the time and says why", async () => {
+    const { t, deps, template, profile, invoice, time } = setup();
+    flatProject(t, "p-logo", "Logo", null);
+    // 1 h on the unpriced flat-rate project, 3 h on the hourly one ($100/h).
+    t.db
+      .insert(schema.timeEntries)
+      .values({
+        sourceId: "te-logo",
+        projectSourceId: "p-logo",
+        clientSourceId: "c-acme",
+        duration: 3600,
+        startedAt: "2027-01-05T10:00:00",
+        isLogged: true,
+        billable: true,
+        rawJson: {},
+      })
+      .run();
+    time("te-web", "2027-01-06T10:00:00", 3);
+    const tpl = template({ unbilled: { time: true, expenses: false } });
+    const events: Array<[string, Rec]> = [];
+    const [run] = await runProfile(deps, profile(tpl.sourceId), {
+      today: "2027-01-31",
+      recordEvent: (type, _source, payload) => events.push([type, payload]),
+    });
+    const inv = invoice(run.invoiceSourceId!);
+    expect(Number(inv.amount)).toBe(300);
+    expect(inv.v3Status).not.toBe("paid");
+    expect(run.unbilledSkipped).toEqual([
+      expect.stringMatching(/Time on "Logo" was left off: set a flat-rate price/),
+    ]);
+    expect(events.find(([type]) => type === "recurring.unbilled_skipped")?.[1]).toMatchObject({
+      invoiceSourceId: run.invoiceSourceId,
+      reasons: run.unbilledSkipped,
+    });
+    const te = (id: string) =>
+      t.db.select().from(schema.timeEntries).where(eq(schema.timeEntries.sourceId, id)).get()!;
+    expect(te("te-web").billed).toBeTruthy();
+    expect(te("te-logo").billed).toBeFalsy();
+  });
+});
+
+describe("a template whose lines bill time that's already billed (#313)", () => {
+  it("bills the line without the old time link, so no issue date is skipped", async () => {
+    const { t, deps, template, profile, invoice, time } = setup();
+    time("te-1", "2027-01-10T10:00:00", 2);
+    // Make Recurring on an invoice with imported time used to keep the time link on the template.
+    const first = any(
+      createTypedResource(t.db, "invoices", {
+        clientSourceId: "c-acme",
+        createDate: "2027-01-15",
+        lines: [{ name: "Website", qty: 2, unitCost: 100, modernTimeEntries: ["te-1"] }],
+      }),
+    );
+    expect(first.sourceId).toBeTruthy();
+    const tpl = template({
+      nextDate: "2027-02-15",
+      lines: [{ name: "Website", qty: 2, unitCost: 100, modernTimeEntries: ["te-1"] }],
+    });
+    const [feb] = await runProfile(deps, profile(tpl.sourceId), { today: "2027-02-15" });
+    expect(Number(invoice(feb.invoiceSourceId!).amount)).toBe(200);
+    expect(profile(tpl.sourceId).nextDate).toBe("2027-03-15");
+  });
+
+  it("tries a failed issue date again instead of skipping it", async () => {
+    const { t, deps, template, profile } = setup();
+    const tpl = template({
+      nextDate: "2027-02-15",
+      lines: [{ name: "Hosting", qty: 1, unitCost: 50 }],
+    });
+    // A stored line the invoice can't take (the same tax twice), so issuing throws.
+    t.sqlite
+      .prepare("UPDATE recurring_profiles SET lines_json = ? WHERE source_id = ?")
+      .run(
+        JSON.stringify([
+          { name: "Hosting", qty: 1, unitCost: 50, taxName1: "GST", taxName2: "GST" },
+        ]),
+        tpl.sourceId,
+      );
+    await expect(runProfile(deps, profile(tpl.sourceId), { today: "2027-02-15" })).rejects.toThrow(
+      /same tax twice/,
+    );
+    expect(profile(tpl.sourceId).nextDate).toBe("2027-02-15");
+    expect(
+      t.sqlite
+        .prepare("SELECT COUNT(*) AS n FROM recurring_runs WHERE profile_source_id = ?")
+        .get(tpl.sourceId),
+    ).toEqual({ n: 0 });
+    expect(any(profile(tpl.sourceId).rawJson).issue_error).toMatchObject({
+      issueDate: "2027-02-15",
+      failedOn: "2027-02-15",
+    });
+    // Not retried again today; tomorrow it is, or once the template is saved.
+    expect(dueProfiles(t.db, "2027-02-15").map((p) => p.sourceId)).not.toContain(tpl.sourceId);
+    expect(dueProfiles(t.db, "2027-02-16").map((p) => p.sourceId)).toContain(tpl.sourceId);
+    updateTypedResource(t.db, "recurringProfiles", tpl.sourceId, {
+      lines: [{ name: "Hosting", qty: 1, unitCost: 50 }],
+    });
+    expect(dueProfiles(t.db, "2027-02-15").map((p) => p.sourceId)).toContain(tpl.sourceId);
+    const [run] = await runProfile(deps, profile(tpl.sourceId), { today: "2027-02-15" });
+    expect(run.issueDate).toBe("2027-02-15");
+    expect(run.invoiceSourceId).toBeTruthy();
+    expect(any(profile(tpl.sourceId).rawJson).issue_error).toBeUndefined();
+  });
+});
+
 describe("the template's own recipients and email", () => {
   it("emails each invoice to the template's To and Cc with its subject and message", async () => {
     const { deps, template, profile, sends } = setup();

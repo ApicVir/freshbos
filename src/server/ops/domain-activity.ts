@@ -181,6 +181,8 @@ const RECENT_EVENTS = 40;
 /** The module a caller needs to see an event. Events that map to no module are shown only to members with Settings access. */
 function moduleForEvent(type: string, payload: Record<string, unknown>): ModuleKey | null {
   if (type.startsWith("invoice.") || type.startsWith("invoices.")) return "invoices";
+  // Recurring templates and the invoices they issue (src/server/recurring).
+  if (type.startsWith("recurring.")) return "invoices";
   if (type.startsWith("estimate.") || type.startsWith("estimates.")) return "estimates";
   if (type === "checkout_link.paid" || type.startsWith("payments.")) return "payments";
   if (type.startsWith("banking.")) return "banking";
@@ -489,6 +491,23 @@ export const listNotifications = defineOp({
           message = p.amount ? `${money(p.amount, inv?.currencyCode)} late fee.` : "";
         }
         linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
+      } else if (ev.type === "recurring.unbilled_skipped") {
+        // A template's unbilled line left time off (no rate, no flat-rate price): say why (#313).
+        entityType = "invoice";
+        entitySourceId = stringOrNull(p.invoiceSourceId);
+        const number = invoiceOf(entitySourceId)?.number ?? "";
+        title = `Recurring invoice ${number} left some time off`.replaceAll(/\s+/g, " ");
+        message = Array.isArray(p.reasons) ? p.reasons.map(String).join(" ") : "";
+        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/recurring-templates";
+      } else if (ev.type === "recurring.error") {
+        // An issue date whose invoice couldn't be made; it is tried again (#313).
+        entityType = "recurring_template";
+        entitySourceId = stringOrNull(p.profileSourceId);
+        title = `A recurring invoice${p.label ? ` for ${String(p.label)}` : ""} couldn't be created`;
+        message = `${String(p.message ?? "")} It will be tried again tomorrow, or as soon as the template is saved.`;
+        linkUrl = entitySourceId
+          ? `/recurring-templates/${entitySourceId}/edit`
+          : "/recurring-templates";
       } else if (ev.type === "emails.send" || ev.type === "invoices.send_by_email") {
         entityType = stringOrNull(p.entityType) ?? "invoice";
         entitySourceId = stringOrNull(p.sourceId);
