@@ -184,9 +184,12 @@ export function DecimalField({
   full,
   placeholder,
   error,
+  currency,
   ...rules
 }: DecimalRules & {
   label: string;
+  /** The currency of a money field: shown formatted when it isn't focused (#663). */
+  currency?: string | null;
   value: string;
   onChange: (v: string) => void;
   required?: boolean;
@@ -200,6 +203,7 @@ export function DecimalField({
       <DecimalInput
         className="input"
         {...rules}
+        currency={currency}
         value={value}
         placeholder={placeholder}
         onValueChange={(_, text) => onChange(text)}

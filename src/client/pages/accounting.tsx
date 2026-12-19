@@ -14,7 +14,7 @@ import type { ListColumn } from "../components/kit";
 import { Loading, useMenuDismiss } from "../components/ui";
 import { TeamMemberModal } from "./forms";
 import { useToast } from "../components/toast";
-import { formatDate, money } from "../lib/format";
+import { defaultCurrency, formatDate, money } from "../lib/format";
 import { fromMinor as fromMinorAt, toMinor as toMinorAt } from "../../shared/business";
 import { moneyScale, storedMoney } from "../../shared/money";
 import { useBusinessProfile, useToday } from "../lib/business";
@@ -728,6 +728,7 @@ export function AccountingPage() {
                 {openingBalFor.currencyCode ? ` (${openingBalFor.currencyCode})` : ""}
               </label>
               <DecimalInput
+                currency={openingBalFor.currencyCode || defaultCurrency()}
                 allowNegative
                 className="input"
                 placeholder="0.00"
@@ -1391,6 +1392,7 @@ export function JournalEntriesPage() {
                     </td>
                     <td className="num">
                       <DecimalInput
+                        currency={entryCurrency}
                         className="input"
                         aria-label={`Line ${idx + 1} debit`}
                         style={{ width: "100%", textAlign: "right" }}
@@ -1405,6 +1407,7 @@ export function JournalEntriesPage() {
                     </td>
                     <td className="num">
                       <DecimalInput
+                        currency={entryCurrency}
                         className="input"
                         aria-label={`Line ${idx + 1} credit`}
                         style={{ width: "100%", textAlign: "right" }}

@@ -1572,6 +1572,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             <div className="field">
               <label htmlFor="inline-expense-amount">Amount *</label>
               <DecimalInput
+                currency={newCurrency || baseCurrency}
                 id="inline-expense-amount"
                 className="input"
                 placeholder="0.00"
@@ -1603,6 +1604,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             <div className="field">
               <label htmlFor="inline-expense-tax-amount">Tax amount</label>
               <DecimalInput
+                currency={newCurrency || baseCurrency}
                 id="inline-expense-tax-amount"
                 className="input"
                 placeholder={(() => {
@@ -2831,6 +2833,7 @@ function ExpenseDetailReceiptDrawer({
               <div className="field">
                 <label htmlFor={idFor("amount")}>Total Amount</label>
                 <DecimalInput
+                  currency={currency}
                   id={idFor("amount")}
                   className="input"
                   value={amount}
@@ -4425,6 +4428,7 @@ function UploadReceiptToExpenseModal({
             <div className="field">
               <label>Amount *</label>
               <DecimalInput
+                currency={currency}
                 className="input"
                 aria-label="Amount"
                 placeholder="0.00"
@@ -4991,6 +4995,7 @@ export function BillsPage() {
               <div className="field">
                 <label htmlFor="bill-payment-amount">Payment Amount</label>
                 <DecimalInput
+                  currency={billCurrency(activeBill)}
                   id="bill-payment-amount"
                   className="input"
                   value={payAmount}

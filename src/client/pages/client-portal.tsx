@@ -901,6 +901,7 @@ function InvoiceTable({
     if (inv.payment.allowPartial) {
       return (
         <DecimalInput
+          currency={inv.currencyCode}
           className="input"
           aria-label={`${t("amountToPay")} (${inv.invoiceNumber})`}
           maxDecimals={moneyDecimals(inv.currencyCode)}
