@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEstimateWording } from "../lib/estimate-wording";
 import { LinkedAgreements } from "../components/linked-agreements";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
@@ -285,6 +286,7 @@ type SentEmailItem = {
 };
 
 export function ClientsPage() {
+  const w = useEstimateWording();
   const navigate = useNavigate();
   const toast = useToast();
   const baseCurrency = useBaseCurrency();
@@ -627,7 +629,7 @@ export function ClientsPage() {
             ? [
                 {
                   illustration: "client-magic" as const,
-                  title: "Send Invoices and Estimates",
+                  title: w("Send Invoices and Estimates"),
                   description:
                     "It All Starts with Clients — Get yourself up and running with organized clients.",
                   ctaLabel: "New Client",
@@ -1305,6 +1307,7 @@ type DetailFolderTab =
   | "agreements";
 
 export function ClientDetailPage() {
+  const w = useEstimateWording();
   const { clientId } = useParams({ from: "/clients/$clientId" });
   const navigate = useNavigate();
   const toast = useToast();
@@ -1653,7 +1656,7 @@ export function ClientDetailPage() {
                 <FileText size={15} /> New Invoice
               </Link>
               <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
-                <FileText size={15} /> New Estimate
+                <FileText size={15} /> {w("New Estimate")}
               </Link>
               <button type="button" onClick={() => setNewCreditOpen(true)}>
                 <DollarSign size={15} /> New Credit
@@ -1668,7 +1671,9 @@ export function ClientDetailPage() {
                 <button
                   type="button"
                   disabled={invitingToPortal}
-                  title="Email the client a sign-in link to their client account, where they see all their invoices, estimates and payments"
+                  title={w(
+                    "Email the client a sign-in link to their client account, where they see all their invoices, estimates and payments",
+                  )}
                   onClick={async () => {
                     setInvitingToPortal(true);
                     try {
@@ -1759,7 +1764,7 @@ export function ClientDetailPage() {
                 Invoice
               </Link>
               <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
-                Estimate
+                {w("Estimate")}
               </Link>
               <button type="button" onClick={() => setNewCreditOpen(true)}>
                 Credit
@@ -2278,7 +2283,7 @@ export function ClientDetailPage() {
           { value: "retainer", label: "Retainer" },
           { value: "credits", label: "Credits" },
           { value: "checkout", label: "Checkout Links" },
-          { value: "estimates", label: "Estimates" },
+          { value: "estimates", label: w("Estimates") },
           { value: "expenses", label: "Expenses" },
           { value: "projects", label: "Projects" },
           { value: "time", label: "Time Tracking" },
@@ -2599,12 +2604,12 @@ export function ClientDetailPage() {
       {/* Tab 7: Estimates */}
       {subTab === "estimates" && (
         <DataTable<EstimateRow>
-          title={`Estimates for ${name}`}
+          title={`${w("Estimates")} for ${name}`}
           rows={clientEstimates}
           columns={[
             {
               key: "num",
-              header: "Client / Estimate Number",
+              header: w("Client / Estimate Number"),
               render: (e) => (
                 <StackedCell primary={name} secondary={e.estimateNumber ?? e.sourceId} />
               ),
@@ -2639,7 +2644,7 @@ export function ClientDetailPage() {
               params: (p) => ({ ...p, estimateId: e.sourceId }),
             })
           }
-          emptyMessage={`No estimates for ${name}.`}
+          emptyMessage={`${w("No estimates")} for ${name}.`}
         />
       )}
 

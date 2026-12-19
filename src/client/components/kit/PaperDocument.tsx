@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useEstimateWording } from "../../lib/estimate-wording";
 import { useCanRead } from "../../lib/can";
 import { useDebouncedValue } from "../../lib/use-debounced-value";
 import type { ReactNode } from "react";
@@ -1429,6 +1430,7 @@ export function PaperDocumentEditor({
   }, [initialData?.type, type]);
 
   const appT = useAppTranslator();
+  const w = useEstimateWording();
   const labels = getDocLabels(docType, currencyCode, appT);
   const company = useDocumentCompany(initialData?.company);
 
@@ -3235,10 +3237,12 @@ export function PaperDocumentEditor({
             >
               <div>
                 <div className="ui-settings-item-title">Document Format</div>
-                <div className="ui-settings-item-sub">Switch between Estimate & Rich Proposal</div>
+                <div className="ui-settings-item-sub">
+                  {w("Switch between Estimate & Rich Proposal")}
+                </div>
               </div>
               <span className="ui-settings-badge" style={{ textTransform: "uppercase" }}>
-                {docType}
+                {w(docType)}
               </span>
             </div>
           ) : null}

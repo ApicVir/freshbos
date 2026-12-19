@@ -3,6 +3,7 @@
  * FreshBooks (Settings → Business Profile → Notifications). Each switch saves on its own.
  * Server: src/server/notifications/notification-emails.ts, settings section `notifications`.
  */
+import { useEstimateWording } from "../lib/estimate-wording";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
@@ -102,6 +103,7 @@ const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: strin
 const QUERY_KEY = ["settings", "section", "notifications"];
 
 export function NotificationSettings({ emailConfigured }: { emailConfigured: boolean }) {
+  const w = useEstimateWording();
   const qc = useQueryClient();
   const toast = useToast();
   const query = useQuery({
@@ -184,7 +186,9 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
       <section>
         {heading(
           "Email notifications",
-          "Emails to the account owner when something happens with your invoices, payments and estimates. The switches below also choose your push notifications (on a phone or browser where you turned them on in Your account), so they stay on to change even with all emails off.",
+          w(
+            "Emails to the account owner when something happens with your invoices, payments and estimates. The switches below also choose your push notifications (on a phone or browser where you turned them on in Your account), so they stay on to change even with all emails off.",
+          ),
         )}
         {row("enabled", "Turn on/off all email notifications")}
         {!values.enabled ? (
@@ -203,9 +207,9 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
                 color: "#556b82",
               }}
             >
-              {group.title}
+              {w(group.title)}
             </div>
-            {group.items.map((item) => row(item.key, item.label))}
+            {group.items.map((item) => row(item.key, w(item.label)))}
           </div>
         ))}
       </section>

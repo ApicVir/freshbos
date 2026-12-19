@@ -70,6 +70,39 @@ describe("Quotes for English (UK) accounts", () => {
     });
   });
 
+  it("says Quote when converting to a project and in the accepted notification (#583)", async () => {
+    const est = await setUp("en-GB");
+    const converted = await t!.request(
+      "POST",
+      `/api/resources/estimates/${est.sourceId}/actions/convert_to_project`,
+      {},
+    );
+    expect(converted.status).toBe(201);
+    const again = await t!.request(
+      "POST",
+      `/api/resources/estimates/${est.sourceId}/actions/convert_to_project`,
+      {},
+    );
+    expect(again.status).toBe(409);
+    expect(again.json.error).toMatch(new RegExp(`^Quote ${est.estimateNumber} is already part`));
+
+    await t!.request("POST", `/api/resources/estimates/${est.sourceId}/actions/mark_sent`, {});
+    const share = await t!.request("GET", `/api/estimates/${est.sourceId}/share-link`);
+    const owner = t!.getCookie();
+    t!.setCookie("");
+    const accepted = await t!.request("POST", `/api/public/estimates/${share.json.token}/accept`, {
+      signerName: "Jane Doe",
+    });
+    expect(accepted.status).toBe(200);
+    t!.setCookie(owner);
+    const notes = await t!.request("GET", "/api/notifications");
+    const titles = (notes.json.data as Array<{ title: string; message: string }>).map(
+      (n) => `${n.title} ${n.message}`,
+    );
+    expect(titles).toContain(`Quote ${est.estimateNumber} accepted Accepted by Jane Doe.`);
+    expect(titles.join(" ")).not.toMatch(/estimate/i);
+  });
+
   it("keeps Estimate for other English accounts", async () => {
     const est = await setUp("en-US");
     const { text, disposition } = await pdf(est.sourceId);

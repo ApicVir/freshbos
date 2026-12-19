@@ -1,6 +1,7 @@
 // Agreements clients e-sign (#361): the list and templates (/agreements), the editor for drafts
 // (/agreements/new, /agreements/:id/edit) and an agreement's page (/agreements/:id) with its
 // signers, audit trail, countersignature and signed PDF. API: /api/agreements (ops/agreements.ts).
+import { useEstimateWording } from "../lib/estimate-wording";
 import { UnsavedChangesGuard, useUnsavedChanges } from "../components/unsaved-changes";
 import { useState } from "react";
 import { Navigate, useNavigate, useParams } from "@tanstack/react-router";
@@ -585,6 +586,7 @@ export function EditAgreementPage() {
 }
 
 function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
+  const w = useEstimateWording();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
@@ -922,14 +924,14 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
                 searchable
               />
             </Field>
-            <Field label="Estimate">
+            <Field label={w("Estimate")}>
               <Select
                 value={d.estimateSourceId}
                 onChange={(v) => set("estimateSourceId", v)}
                 options={option(
                   estimates.data,
                   (r) =>
-                    `Estimate ${String((r as Record<string, unknown>).estimateNumber ?? r.sourceId)}`,
+                    `${w("Estimate")} ${String((r as Record<string, unknown>).estimateNumber ?? r.sourceId)}`,
                   linkedEstimate.data?.data,
                 )}
                 searchable
@@ -994,6 +996,7 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
 // ============================================================================
 
 export function AgreementDetailPage() {
+  const w = useEstimateWording();
   const { agreementId } = useParams({ strict: false }) as { agreementId?: string };
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -1306,10 +1309,10 @@ export function AgreementDetailPage() {
               ) : null}
               {a.estimateSourceId ? (
                 <>
-                  <dt className="muted">Estimate</dt>
+                  <dt className="muted">{w("Estimate")}</dt>
                   <dd style={{ margin: 0 }}>
                     <a href={`/estimates/${encodeURIComponent(a.estimateSourceId)}`}>
-                      View estimate
+                      {w("View estimate")}
                     </a>
                   </dd>
                 </>

@@ -26,6 +26,7 @@ import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { seesAllProjects } from "../../shared/roles";
 import { getBusinessProfile } from "../settings-store";
 import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
+import { quoteWording, usesQuotes } from "../../shared/document-i18n";
 import { asClientError, isRecord, stringOrNull } from "./domain-shared";
 import {
   assertVisible,
@@ -227,10 +228,12 @@ export async function convertEstimateToProject(
   body: Record<string, unknown>,
 ) {
   const est = getResource(ctx.db, "estimates", estimateSourceId) as EstimateWithLines | undefined;
-  if (!est || (est.visibilityState ?? 0) === 1) throw new OpError(404, "Estimate not found");
+  // An English (UK) account says Quote for Estimate (#514, #583).
+  const w = usesQuotes(getBusinessProfile(ctx.db).locale) ? quoteWording : (text: string) => text;
+  if (!est || (est.visibilityState ?? 0) === 1) throw new OpError(404, w("Estimate not found"));
   const clientSourceId = est.clientSourceId;
   if (!clientSourceId)
-    throw new OpError(400, "Add a client to the estimate before converting it to a project");
+    throw new OpError(400, w("Add a client to the estimate before converting it to a project"));
   const number = est.estimateNumber || est.sourceId;
   const targetId = stringOrNull(body.projectSourceId);
 
@@ -243,7 +246,7 @@ export async function convertEstimateToProject(
     if (linked && !projectIsDeleted(linked))
       throw new OpError(
         409,
-        `Estimate ${number} is already part of project ${linked.title ?? ""}`.trim(),
+        `${w("Estimate")} ${number} is already part of project ${linked.title ?? ""}`.trim(),
         {
           code: "already_converted",
           projectSourceId: linked.sourceId,
@@ -264,7 +267,7 @@ export async function convertEstimateToProject(
         assertVisible(ctx, "projects", existing);
         scopeWriteBody(ctx, "projects", {}, existing);
         if (existing.clientSourceId !== clientSourceId)
-          throw new OpError(400, "Choose a project for the estimate's client");
+          throw new OpError(400, w("Choose a project for the estimate's client"));
         id = targetId;
       } else {
         const flat = ["flat_rate", "fixed_price", "flat"].includes(
@@ -275,7 +278,8 @@ export async function convertEstimateToProject(
           ?.trim()
           .slice(0, 200);
         const createBody: Record<string, unknown> = {
-          title: stringOrNull(body.title)?.slice(0, 200) || firstLine || `Estimate ${number}`,
+          title:
+            stringOrNull(body.title)?.slice(0, 200) || firstLine || `${w("Estimate")} ${number}`,
           description: est.description ?? "",
           clientSourceId,
           projectType: flat ? "fixed_price" : "hourly_rate",

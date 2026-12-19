@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useEstimateWording } from "../lib/estimate-wording";
 import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -240,6 +241,7 @@ function moneyWhole(value: number, currency: string): string {
 }
 
 export function DashboardPage() {
+  const wording = useEstimateWording();
   const [editMode, setEditMode] = useState(false);
   // Widget visibility is a per-browser preference, persisted so it survives reloads.
   const [hiddenWidgets, setHiddenWidgets] = useState<Record<string, boolean>>(loadHiddenWidgets);
@@ -357,7 +359,7 @@ export function DashboardPage() {
           >
             {createNewItems.map((item) => (
               <Link key={item.label} to={item.to} search={item.search}>
-                <item.icon size={15} /> {item.label}
+                <item.icon size={15} /> {wording(item.label)}
               </Link>
             ))}
           </Dropdown>

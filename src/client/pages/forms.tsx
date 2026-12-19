@@ -144,6 +144,7 @@ import {
   templateSettingsProblem,
 } from "./documents/recurring-template";
 import type { TemplateSettingsValues } from "./documents/recurring-template";
+import { useEstimateWording } from "../lib/estimate-wording";
 import { generateNowMessage } from "./documents/generate-now";
 import type { GenerateNowResult } from "./documents/generate-now";
 import { foldUncategorized, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
@@ -1497,6 +1498,7 @@ export function estimateCopyEditorData(
 }
 
 export function EstimateFormPage() {
+  const w = useEstimateWording();
   const navigate = useNavigate();
   const toast = useToast();
   // One request id for this new estimate: Save clicked twice still makes one estimate.
@@ -1556,13 +1558,13 @@ export function EstimateFormPage() {
       res = await createEstimate.mutateAsync(body);
     } catch (err) {
       toast(
-        `Couldn't save the ${doc.type === "proposal" ? "proposal" : "estimate"}: ${errorMessage(err)}`,
+        `Couldn't save the ${doc.type === "proposal" ? "proposal" : w("estimate")}: ${errorMessage(err)}`,
         "error",
       );
       return false;
     }
     toast(
-      `${doc.type === "proposal" ? "Proposal" : "Estimate"} ${res.data?.estimateNumber ?? doc.documentNumber} saved`,
+      `${doc.type === "proposal" ? "Proposal" : w("Estimate")} ${res.data?.estimateNumber ?? doc.documentNumber} saved`,
       "success",
     );
     const id = res.data?.sourceId;
@@ -1610,7 +1612,7 @@ export function EstimateFormPage() {
           // Saved as a draft first, so the email's subject and attachment carry its number.
           let number = doc.documentNumber;
           if (!createdId) {
-            const label = doc.type === "proposal" ? "proposal" : "estimate";
+            const label = doc.type === "proposal" ? "proposal" : w("estimate");
             let res: Awaited<ReturnType<typeof createEstimate.mutateAsync>>;
             try {
               res = await createEstimate.mutateAsync(paperDocToApiBody(doc, "draft"));
@@ -1688,6 +1690,7 @@ export function EstimateFormPage() {
 }
 
 export function EstimateEditPage() {
+  const w = useEstimateWording();
   const { estimateId } = useParams({ from: "/estimates/$estimateId/edit" });
   const navigate = useNavigate();
   const toast = useToast();
@@ -1714,10 +1717,10 @@ export function EstimateEditPage() {
   if (!data?.data)
     return (
       <NotFoundState
-        title="Estimate not found"
+        title={w("Estimate not found")}
         error={error}
         onBack={() => navigate({ to: "/estimates" })}
-        backLabel="Back to estimates"
+        backLabel={w("Back to estimates")}
       />
     );
 
@@ -1780,7 +1783,7 @@ export function EstimateEditPage() {
     if (!est.invoiced) return false;
     if (!estimateOfferChanged({ lines, total: est.amount }, { lines: doc.lines, total: doc.total }))
       return false;
-    toast(CONVERTED_ESTIMATE_LOCKED, "error");
+    toast(w(CONVERTED_ESTIMATE_LOCKED), "error");
     return true;
   };
 
@@ -1795,13 +1798,13 @@ export function EstimateEditPage() {
       });
     } catch (err) {
       toast(
-        `Couldn't save the ${doc.type === "proposal" ? "proposal" : "estimate"}: ${errorMessage(err)}`,
+        `Couldn't save the ${doc.type === "proposal" ? "proposal" : w("estimate")}: ${errorMessage(err)}`,
         "error",
       );
       return false;
     }
     toast(
-      `${doc.type === "proposal" ? "Proposal" : "Estimate"} ${doc.documentNumber} saved`,
+      `${doc.type === "proposal" ? "Proposal" : w("Estimate")} ${doc.documentNumber} saved`,
       "success",
     );
     back();
@@ -1814,7 +1817,7 @@ export function EstimateEditPage() {
         type={isProposal ? "proposal" : "estimate"}
         mode="edit"
         // The lines are read-only, with the reason (#528); the server refuses the change anyway.
-        linesLockedReason={est.invoiced ? CONVERTED_ESTIMATE_LOCKED : undefined}
+        linesLockedReason={est.invoiced ? w(CONVERTED_ESTIMATE_LOCKED) : undefined}
         initialData={initialData}
         clients={paperClients}
         onSearchClients={searchPaperClients}
