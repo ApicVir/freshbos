@@ -38,7 +38,12 @@ import {
   isBankTransactionReconciled,
   nonExpenseMatchedTransactionIds,
 } from "../repositories/reconciliation-lock";
-import { assertDateUnlocked, financialLockDate, isDateLocked } from "../repositories/lock-date";
+import {
+  assertDateUnlocked,
+  bankAccountPosts,
+  financialLockDate,
+  isDateLocked,
+} from "../repositories/lock-date";
 import { createTypedResource } from "../repositories/resources";
 import { multipleMatchIds } from "../repositories/bank-match-records";
 import { lookalikeManualExpense } from "../repositories/expense-duplicates";
@@ -1549,6 +1554,13 @@ export function parseAndImportBankStatement(
     }
 
     let matchedExpenseId = row.matchedExpenseSourceId ?? null;
+    // Lock Date (#211): in an account with its own ledger account the match itself posts, so a line
+    // in the locked period is left unmatched, like one an expense would be made for.
+    const lockedMatch =
+      matchedExpenseId !== null &&
+      isDateLocked(db, row.date) &&
+      bankAccountPosts(db, connectionSourceId, row.date);
+    if (lockedMatch) matchedExpenseId = null;
     const skipReason = row.isCharge
       ? autoExpenseSkipReason({ description: row.description, merchant: row.merchant })
       : null;
@@ -1565,7 +1577,7 @@ export function parseAndImportBankStatement(
     const reviewReason = skipReason ?? (hold ? POSSIBLE_DUPLICATE_REASON : null);
     const wouldConvert =
       !matchedExpenseId && autoConvertExpenses && row.isCharge && row.amount > 0 && !reviewReason;
-    const locked = wouldConvert && !canAutoCreateExpense(db, row.date);
+    const locked = lockedMatch || (wouldConvert && !canAutoCreateExpense(db, row.date));
     if (wouldConvert && !locked) {
       matchedExpenseId = createExpenseFromBankTx(db, {
         txSourceId,

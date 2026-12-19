@@ -157,7 +157,11 @@ import {
   billTaxMinor,
   pickBillTax,
 } from "./bill-tax";
-import { assertDateUnlocked, assertTransactionUnlocked } from "./lock-date";
+import {
+  assertBankMatchUnlocked,
+  assertDateUnlocked,
+  assertTransactionUnlocked,
+} from "./lock-date";
 import { setExpenseReceipt, syncInlineImageLinks } from "./files";
 import { teamNames } from "./team-names";
 import { readdressClientDrafts, readdressForClient } from "./document-client";
@@ -5402,7 +5406,7 @@ function deleteBillPayments(db: DatabaseClient, billSourceId: string) {
       .set({ visibilityState: 1, rawJson: { ...raw, deleted_with_bill: true } })
       .where(eq(billPayments.sourceId, p.sourceId))
       .run();
-    unmatchFromOthers(db, "bill_payment", p.sourceId);
+    unmatchDeletedRecord(db, "bill_payment", p.sourceId);
   }
 }
 
@@ -5431,6 +5435,7 @@ function restoreBillPayments(db: DatabaseClient, billSourceId: string) {
       .set({ visibilityState: 0, rawJson: raw })
       .where(eq(billPayments.sourceId, p.sourceId))
       .run();
+    rematchRestoredRecord(db, "bill_payment", p.sourceId);
   }
 }
 
@@ -11730,6 +11735,7 @@ function unmatchDeletedExpense(db: DatabaseClient, expenseSourceId: string) {
     .where(eq(bankTransactions.matchedExpenseSourceId, expenseSourceId))
     .all();
   for (const tx of txs) {
+    assertBankMatchUnlocked(db, tx);
     const raw = isRecord(tx.rawJson) ? tx.rawJson : {};
     db.update(bankTransactions)
       .set({
@@ -11743,7 +11749,7 @@ function unmatchDeletedExpense(db: DatabaseClient, expenseSourceId: string) {
 }
 
 /**
- * A deleted payment or other income no longer accounts for the bank line matched to it: the line
+ * A deleted payment, other income or bill payment no longer accounts for the bank line matched to it: the line
  * goes back to unmatched, so Banking offers "Add as income" or a new match again (#362). (A line in
  * a finished reconciliation refuses the delete before this, in assertRecordDeletable.)
  */
@@ -11760,6 +11766,7 @@ function unmatchDeletedRecord(db: DatabaseClient, matchType: string, sourceId: s
     )
     .all();
   for (const m of matched) {
+    assertTransactionUnlocked(db, "bankTransactions", m.id);
     db.delete(bankTransactionMatches)
       .where(eq(bankTransactionMatches.bankTransactionSourceId, m.id))
       .run();
@@ -11781,7 +11788,7 @@ function unmatchDeletedRecord(db: DatabaseClient, matchType: string, sourceId: s
 }
 
 /**
- * Restoring a deleted payment or other income matches it back to the bank line it was matched to
+ * Restoring a deleted payment, other income or bill payment matches it back to the bank line it was matched to
  * when it was deleted, as restoring an expense does, if that line is still unmatched (#437).
  */
 function rematchRestoredRecord(db: DatabaseClient, matchType: string, sourceId: string) {
@@ -11806,6 +11813,7 @@ function rematchRestoredRecord(db: DatabaseClient, matchType: string, sourceId: 
       .get();
     // Matched to something else since: leave it alone.
     if (other) continue;
+    assertBankMatchUnlocked(db, tx);
     db.insert(bankTransactionMatches)
       .values({
         bankTransactionSourceId: tx.sourceId,
@@ -11855,6 +11863,7 @@ function rematchRestoredExpense(db: DatabaseClient, expenseSourceId: string) {
       .where(eq(bankTransactionMatches.bankTransactionSourceId, tx.sourceId))
       .get();
     if (other) continue;
+    assertBankMatchUnlocked(db, tx);
     const raw = isRecord(tx.rawJson) ? { ...tx.rawJson } : {};
     delete raw.deletedExpenseSourceId;
     db.update(bankTransactions)
@@ -12063,7 +12072,7 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .set({ visibilityState: 1 })
         .where(eq(billPayments.sourceId, sourceId))
         .run();
-      unmatchFromOthers(db, "bill_payment", sourceId);
+      unmatchDeletedRecord(db, "bill_payment", sourceId);
       // The bill is owed again: paid, outstanding and status follow the payments it has left.
       if (existing?.billSourceId) recomputeBillPaid(db, String(existing.billSourceId));
       return res;
@@ -13739,6 +13748,7 @@ function executeSyncResourceAction(
             rematchRestoredExpense(db, sourceId);
           if (targetVis === 0 && Number(existing.visibilityState ?? 0) === 1) {
             if (resource === "payments") rematchRestoredRecord(db, "payment", sourceId);
+            if (resource === "billPayments") rematchRestoredRecord(db, "bill_payment", sourceId);
             if (resource === "otherIncome" || resource === "otherIncomes")
               rematchRestoredRecord(db, "other_income", sourceId);
           }
@@ -13992,6 +14002,7 @@ function executeSyncResourceAction(
       unmatchFromOthers(db, "credit_refund", `${cn.sourceId}:${target.id}`);
       const matchedTx = transactionsMatchedTo(db, "credit_refund", `${cn.sourceId}:${target.id}`);
       for (const id of matchedTx) {
+        assertTransactionUnlocked(db, "bankTransactions", id);
         db.delete(bankTransactionMatches)
           .where(eq(bankTransactionMatches.bankTransactionSourceId, id))
           .run();

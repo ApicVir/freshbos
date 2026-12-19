@@ -13,6 +13,7 @@ import {
   bankTransactions,
 } from "../../db/schema";
 import { isRecord } from "../app-helpers";
+import { assertTransactionUnlocked } from "./lock-date";
 
 /** The `match_type` of a bank transaction matched to several records. */
 export const MULTIPLE_MATCH = "multiple";
@@ -112,6 +113,8 @@ export function removeMultipleMatch(
   txSourceId: string,
   { recordDeleted = false }: { recordDeleted?: boolean } = {},
 ) {
+  // Lock Date (#211): in an account with its own ledger account the match posts.
+  assertTransactionUnlocked(db, "bankTransactions", txSourceId);
   const tx = db
     .select({ rawJson: bankTransactions.rawJson })
     .from(bankTransactions)
@@ -163,6 +166,9 @@ export function unmatchFromOthers(db: DatabaseClient, type: string, sourceId: st
 
 /** Puts another record of the same amount in the place of one matched with others. */
 export function replaceMatchedRecord(db: DatabaseClient, from: MatchedRecord, to: MatchedRecord) {
+  const txSourceId = transactionMatchedWithOthers(db, from.type, from.sourceId);
+  if (!txSourceId) return;
+  assertTransactionUnlocked(db, "bankTransactions", txSourceId);
   db.update(bankTransactionMatchRecords)
     .set({ matchType: to.type, matchSourceId: to.sourceId })
     .where(isRecordRow(from.type, from.sourceId))

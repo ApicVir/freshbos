@@ -286,6 +286,7 @@ export function deleteTaxPayment(db: DatabaseClient, sourceId: string): { delete
     assertRecordDeletable(db, "taxPayments", sourceId);
     unmatchFromOthers(db, "tax_payment", sourceId);
     for (const id of transactionsMatchedTo(db, "tax_payment", sourceId)) {
+      assertTransactionUnlocked(db, "bankTransactions", id);
       db.delete(bankTransactionMatches)
         .where(eq(bankTransactionMatches.bankTransactionSourceId, id))
         .run();

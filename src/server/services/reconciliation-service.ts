@@ -55,6 +55,7 @@ import {
 } from "../repositories/reconciliation-lock";
 import {
   POSTING_BANK_MATCH_TYPES,
+  assertBankMatchUnlocked,
   assertDateUnlocked,
   assertTransactionUnlocked,
 } from "../repositories/lock-date";
@@ -788,8 +789,10 @@ export function matchBankTransaction(
  */
 function dropCurrentMatch(db: DatabaseClient, tx: BankTransactionRow, keepExpenses: string[]) {
   // Lock Date (#211): marking a line as owner's equity or a loan posts it on its date, and
-  // replacing such a mark (or the expense made from the line) removes a posting.
+  // replacing such a mark (or the expense made from the line) removes a posting. So does any match
+  // in an account with its own ledger account.
   assertTransactionUnlocked(db, "bankTransactions", tx.sourceId);
+  assertBankMatchUnlocked(db, tx);
   let deletedExpenseSourceId: string | null = null;
   const oldExpense = tx.matchedExpenseSourceId;
   if (

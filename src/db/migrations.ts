@@ -1908,6 +1908,21 @@ export const MIGRATIONS: Migration[] = [
         db.exec(`ALTER TABLE project_member_rates ADD COLUMN currency_code TEXT`);
     },
   },
+  {
+    id: 56,
+    name: "bank_connection_ledger_account",
+    // The ledger account each bank account and credit card posts to (null: the Cash account, as
+    // before, so no books change on upgrade), also in ./schema.ts. Safe to re-run.
+    up(db) {
+      const columns = new Set(
+        (db.prepare(`PRAGMA table_info("bank_connections")`).all() as Array<{ name: string }>).map(
+          (row) => row.name,
+        ),
+      );
+      if (!columns.has("account_source_id"))
+        db.exec(`ALTER TABLE bank_connections ADD COLUMN account_source_id TEXT`);
+    },
+  },
 ];
 
 /** Migration 51's indexes (also in ./schema.ts). */

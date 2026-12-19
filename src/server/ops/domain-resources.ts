@@ -43,10 +43,14 @@ import {
   recordHistory,
 } from "../audit/record-changes";
 import { isUnscoped, SCOPED_RESOURCES } from "../services/record-scope";
+import { isCreditAccount } from "../../shared/bank-account-kind";
+import { checkedBankAccountMapping } from "../repositories/account-mapping";
 import {
+  assertBankMatchUnlocked,
   assertDateUnlocked,
   assertTransactionUnlocked,
   bankTransactionPosts,
+  isBankTransactionMatched,
 } from "../repositories/lock-date";
 import { copyPreviousWeek } from "../repositories/time-copy";
 import { addTypedLinesToItems } from "../repositories/typed-line-items";
@@ -59,7 +63,6 @@ import {
 import { assertAccountTypeChangeable } from "../services/reconciliation-service";
 import {
   BLOCKED_GENERIC_RESOURCES,
-  checkApiEndpointPermission,
   isValidEmail,
   updateTeamMemberRecord,
 } from "../services/auth-service";
@@ -110,6 +113,7 @@ import {
   isRecord,
   JsonObject,
   PathId,
+  requirePermission,
   stringOrNull,
   stripProtectedKeys,
 } from "./domain-shared";
@@ -367,6 +371,13 @@ function createBankConnection(
     currencyCode,
   );
   const status = manualAccountStatus(body.status, "manual");
+  const ledgerAccount = body.accountSourceId ?? body.account_source_id;
+  if (ledgerAccount) requirePermission(ctx, "POST", "/api/resources/journalEntryAccounts");
+  const accountSourceId = checkedBankAccountMapping(
+    ctx.db,
+    ledgerAccount,
+    isCreditAccount(accountType),
+  );
   const rawJson = {
     source_id: sourceId,
     institution_name: institutionName,
@@ -388,6 +399,7 @@ function createBankConnection(
       currencyCode,
       balance,
       status,
+      accountSourceId,
       lastSyncedAt: null,
       rawJson,
     })
@@ -435,6 +447,8 @@ function createBankTransaction(
     body.matchedExpenseSourceId ?? body.matched_expense_source_id,
   );
   if (matchedExpenseSourceId) assertExpenseUnmatched(ctx.db, matchedExpenseSourceId, sourceId);
+  // In an account with its own ledger account a match posts on the transaction's date.
+  if (matchedExpenseSourceId) assertBankMatchUnlocked(ctx.db, { bankConnectionSourceId, date });
   ctx.db
     .insert(bankTransactions)
     .values({
@@ -623,7 +637,7 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
   const defaultCurrency = getBusinessProfile(ctx.db).currency;
   let data: unknown;
   if (resource === "bankConnections") {
-    data = createBankConnection(ctx, body, defaultCurrency);
+    data = await asClientError(() => createBankConnection(ctx, body, defaultCurrency));
   } else if (resource === "bankTransactions") {
     data = createBankTransaction(ctx, body, defaultCurrency);
   } else if (isTypedResource(resource)) {
@@ -792,6 +806,26 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
       currencyCode,
       (message) => new OpError(400, message),
     );
+    // The ledger account its transactions post to moves balances in the books, so it takes the
+    // permission the chart of accounts does.
+    let accountSourceId = stringOrNull(existingRecord.accountSourceId);
+    const ledgerAccount =
+      body.accountSourceId !== undefined ? body.accountSourceId : body.account_source_id;
+    const credit = isCreditAccount(accountType, currentRaw);
+    // A bank account that becomes a card (or the other way round) needs an account of its new kind.
+    const kept = ledgerAccount === undefined || stringOrNull(ledgerAccount) === accountSourceId;
+    if (
+      kept &&
+      accountSourceId &&
+      credit !== isCreditAccount(stringOrNull(existingRecord.accountType), currentRaw)
+    )
+      throw new OpError(409, "Choose another Posts To account before you change the account type.");
+    if (!kept) {
+      requirePermission(ctx, "POST", "/api/resources/journalEntryAccounts");
+      accountSourceId = await asClientError(() =>
+        checkedBankAccountMapping(db, ledgerAccount, credit),
+      );
+    }
     db.update(bankConnections)
       .set({
         institutionName: stringOrNull(
@@ -810,6 +844,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
             ? storedMoney(Number(body.balance) || 0, currencyCode)
             : stringOrNull(existingRecord.balance),
         status,
+        accountSourceId,
         rawJson: { ...nextRaw, locallyUpdated: true },
       })
       .where(eq(bankConnections.sourceId, sourceId))
@@ -825,6 +860,17 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     const newExpenseMatch = stringOrNull(body.matchedExpenseSourceId);
     if (!newExpenseMatch && bankTransactionPosts(db, sourceId))
       assertDateUnlocked(db, stringOrNull(body.date), "bank transaction");
+    // In an account with its own ledger account any match posts, on both the old and the new date.
+    const wasMatched = isBankTransactionMatched(db, sourceId);
+    if (newExpenseMatch || wasMatched)
+      for (const date of [
+        wasMatched ? existingRecord.date : null,
+        body.date ?? existingRecord.date,
+      ])
+        assertBankMatchUnlocked(db, {
+          bankConnectionSourceId: stringOrNull(existingRecord.bankConnectionSourceId),
+          date: stringOrNull(date),
+        });
     // An expense match replaces any other match (payment, transfer, ...).
     if (newExpenseMatch && newExpenseMatch !== existingRecord.matchedExpenseSourceId)
       assertExpenseUnmatched(db, newExpenseMatch, sourceId);
@@ -965,17 +1011,6 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     fields: Object.keys(body),
   });
   return { ok: true as const, data: getResource(db, resource, sourceId) };
-}
-
-/**
- * Role check for something an op does beyond what its URL says: the URL's own permission was
- * checked before the op ran, but some writes touch another record type or are a delete in disguise.
- */
-function requirePermission(ctx: OpContext, method: string, path: string): void {
-  const perms = ctx.session?.member.permissions;
-  if (!perms) throw new OpError(401, "unauthorized");
-  const check = checkApiEndpointPermission(method, path, perms);
-  if (!check.allowed) throw new OpError(403, check.reason || "Access denied for your role");
 }
 
 /** An update that sets the deleted state (1) is a delete: same permission and guards as DELETE. */
