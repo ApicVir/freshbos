@@ -49,6 +49,7 @@ import {
 } from "./account-mapping";
 import type { AccountType, CategorySetting, Role, RoleAccount } from "./account-mapping";
 import { billCostLines, billPaymentSettlement } from "./bill-tax";
+import { billPaymentLabels } from "./record-labels";
 import type { BillLineCategory } from "./bill-tax";
 import { loadBusinessTaxRecoverable } from "./business-info";
 import { groupTaxLines, loadExpenseTaxSplit, loadTaxLines } from "./tax-lines";
@@ -446,19 +447,21 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   // A stored payment that pays no bill (no bill, an unknown one, or another vendor's, #257) is all
   // Supplier Credits: the cash left once, and no supplier's debt is lower until it is linked.
   const settlement = billPaymentSettlement(db, base);
+  const billPaymentLabel = billPaymentLabels(db);
   for (const bp of db.select().from(billPayments).all()) {
     if (bp.visibilityState === 1 || !bp.date) continue;
     const entryId = `billpay-${bp.sourceId}`;
     const common = { entryId, date: bp.date.slice(0, 10), currencyCode: cur(bp.currencyCode) };
     const amount = num(bp.amount);
     const s = settlement.get(bp.sourceId);
+    const label = billPaymentLabel(bp.sourceId);
     const excess = fromMinor(s?.excessMinor ?? 0);
     const settled = addMoney(amount, -excess);
     if (settled !== 0 || !s?.problem)
       post({
         ...common,
         role: "ap",
-        description: "Bill payment",
+        description: label,
         detailType: "bill-payment",
         debit: settled,
       });
@@ -467,15 +470,15 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
         ...common,
         role: "supplierCredit",
         description: s?.problem
-          ? "Bill payment that pays no bill (needs review)"
-          : "Bill payment beyond the bill",
+          ? `${label} (pays no bill, needs review)`
+          : `${label} (beyond the bill)`,
         detailType: "bill-payment",
         ...(excess > 0 ? { debit: excess } : { credit: -excess }),
       });
     post({
       ...common,
       role: "cash",
-      description: "Bill payment",
+      description: label,
       detailType: "bill-payment",
       credit: amount,
     });

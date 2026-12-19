@@ -1276,6 +1276,58 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 37,
+    name: "backfill_recategorised_recurring_expense_links",
+    // Migration 34 matched a run with no expense recorded by the template's vendor, currency and
+    // category, so an expense recategorised after it was made (QA round 3: category 14 where the
+    // template says 10) stayed unlinked. This matches by the template's vendor, currency and
+    // amount on the run's date, whatever the category, still only when exactly one unlinked,
+    // undeleted expense fits. Nothing else changes; safe to re-run.
+    up(db) {
+      const runs = db
+        .prepare(
+          `SELECT r.profile_source_id AS profile, r.issue_date AS date, t.vendor, t.currency_code AS currency,
+             t.amount
+           FROM recurring_expense_runs r JOIN recurring_expenses t ON t.source_id = r.profile_source_id
+           WHERE r.expense_source_id IS NULL AND t.amount IS NOT NULL AND TRIM(t.amount) <> ''`,
+        )
+        .all() as Array<{
+        profile: string;
+        date: string;
+        vendor: string | null;
+        currency: string | null;
+        amount: string;
+      }>;
+      const candidates = db.prepare(
+        `SELECT source_id, amount FROM expenses
+         WHERE profile_source_id IS NULL AND COALESCE(visibility_state, 0) <> 1 AND date = ?
+           AND COALESCE(vendor, '') = COALESCE(?, '')
+           AND (? IS NULL OR UPPER(currency_code) = UPPER(?))`,
+      );
+      const link = db.prepare("UPDATE expenses SET profile_source_id = ? WHERE source_id = ?");
+      const record = db.prepare(
+        "UPDATE recurring_expense_runs SET expense_source_id = ? WHERE profile_source_id = ? AND issue_date = ?",
+      );
+      const cents = (v: unknown) => {
+        const n = Number(String(v ?? "").replaceAll(",", ""));
+        return Number.isFinite(n) ? Math.round(n * 100) : Number.NaN;
+      };
+      for (const run of runs) {
+        const want = cents(run.amount);
+        if (!Number.isFinite(want)) continue;
+        const found = (
+          candidates.all(run.date, run.vendor, run.currency, run.currency) as Array<{
+            source_id: string;
+            amount: string | null;
+          }>
+        ).filter((e) => cents(e.amount) === want);
+        if (found.length !== 1) continue;
+        link.run(run.profile, found[0].source_id);
+        record.run(found[0].source_id, run.profile, run.date);
+      }
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

@@ -4092,9 +4092,19 @@ function billMoneyFromBody(
       }
       const category = str(l.category);
       const description = str(l.description);
-      const name = str(l.taxName ?? l.tax_name1 ?? l.tax_name);
-      const percent = str(l.taxPercent ?? l.tax_percent1 ?? l.tax_percent);
-      const taxIn = l.taxAmount ?? l.tax_amount1 ?? l.tax_amount ?? l.tax;
+      // The tax may be sent as on invoices (taxName1 / taxPercent1 / taxAmount1) or snake case
+      // (QA round 3: camelCase was silently dropped). A bill line takes one tax: a second one is
+      // refused rather than ignored.
+      const name = str(l.taxName ?? l.taxName1 ?? l.tax_name1 ?? l.tax_name);
+      const percent = str(
+        l.taxPercent ?? l.taxPercent1 ?? l.taxRate1 ?? l.tax_percent1 ?? l.tax_percent,
+      );
+      const taxIn = l.taxAmount ?? l.taxAmount1 ?? l.tax_amount1 ?? l.tax_amount ?? l.tax;
+      const secondTax = [l.taxPercent2, l.tax_percent2, l.taxAmount2, l.tax_amount2].some(
+        (v) => num(isRecord(v) ? v.amount : v) !== 0,
+      );
+      if (secondTax || str(l.taxName2 ?? l.tax_name2))
+        throw httpError(400, `${label} has a second tax: a bill line takes one tax`);
       let lineTaxMinor = 0;
       if (present(isRecord(taxIn) ? taxIn.amount : taxIn)) {
         lineTaxMinor = toMinor(checkedAmount(taxIn, `${label} tax`, { allowZero: true }));
@@ -11051,9 +11061,31 @@ function executeSyncResourceAction(
       if (!target) throw httpError(404, "Refund not found");
       // Lock Date: deleting a refund removes its posting, on the refund's date (not the credit's).
       assertDateUnlocked(db, target.date, "refund");
+      // A refund matched to a bank line in a finished reconciliation stays until that is undone.
+      assertRecordDeletable(db, "creditRefunds", `${cn.sourceId}:${target.id}`);
       const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
       raw.refunds = refunds.filter((r) => r.id !== refundId);
       db.update(creditNotes).set({ rawJson: raw }).where(eq(creditNotes.sourceId, sourceId)).run();
+      // A bank line matched to this refund (Reconcile) is unmatched again, to be accounted for anew.
+      const matchedTx = db
+        .select({ id: bankTransactionMatches.bankTransactionSourceId })
+        .from(bankTransactionMatches)
+        .where(
+          and(
+            eq(bankTransactionMatches.matchType, "credit_refund"),
+            eq(bankTransactionMatches.matchSourceId, `${cn.sourceId}:${target.id}`),
+          ),
+        )
+        .all();
+      for (const m of matchedTx) {
+        db.delete(bankTransactionMatches)
+          .where(eq(bankTransactionMatches.bankTransactionSourceId, m.id))
+          .run();
+        db.update(bankTransactions)
+          .set({ status: "unmatched" })
+          .where(eq(bankTransactions.sourceId, m.id))
+          .run();
+      }
       return { ok: true, data: recomputeCreditNoteBalance(db, sourceId) };
     }
 

@@ -60,6 +60,8 @@ const MATCH_TYPE_BY_RESOURCE: Record<string, string> = {
   otherIncomes: "other_income",
   billPayments: "bill_payment",
   taxPayments: "tax_payment",
+  /** A client credit refund, by `<credit note source id>:<refund id>`. */
+  creditRefunds: "credit_refund",
 };
 
 /** The bank transactions a record is matched to. */

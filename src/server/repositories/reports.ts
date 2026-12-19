@@ -1,5 +1,6 @@
 import type { DatabaseClient } from "../../db/client";
 import { allocateBillCash, billsOutstandingAsOf } from "./bill-tax";
+import { transactionMatch } from "../services/reconciliation-service";
 import {
   appEvents,
   bankConnections,
@@ -4299,21 +4300,26 @@ export function runReport(
           const what = e ? [e.vendor, (e.date ?? "").slice(0, 10)].filter(Boolean).join(", ") : "";
           return what ? `Matched (expense: ${what})` : "Matched (expense)";
         }
-        return otherMatches.has(t.sourceId)
-          ? `Matched (${(otherMatches.get(t.sourceId) ?? "").replaceAll("_", " ")})`
-          : "Unmatched";
+        if (!otherMatches.has(t.sourceId)) return "Unmatched";
+        // The record it matches, by name (QA round 3): "Matched (bill payment: Example Landlord,
+        // Bill #RENT-01)", "Matched (payment: Acme Inc., Invoice #12)", "Matched (transfer)".
+        const kind = (otherMatches.get(t.sourceId) ?? "").replaceAll("_", " ");
+        const label = transactionMatch(db, t, baseCurrency)?.label ?? "";
+        const at = label.indexOf(" — ");
+        return at > 0 ? `Matched (${kind}: ${label.slice(at + 3)})` : `Matched (${kind})`;
       };
       const connName = (c: (typeof conns)[number]) =>
         [c.institutionName, c.accountName, c.accountMask ? `•••• ${c.accountMask}` : ""]
           .filter(Boolean)
           .join(" · ") || "Bank account";
 
-      // The accounts in this currency, plus any other account that has transactions in it.
+      // The accounts with transactions in this currency in the range, in the order they were
+      // added: an account with no activity (a disconnected or unused one) is left out (QA round 3).
       const connById = new Map(conns.map((c) => [c.sourceId, c]));
       const groups = new Map<string, { label: string; txs: typeof activeTxs }>();
+      const active = new Set(activeTxs.map((t) => t.bankConnectionSourceId ?? ""));
       for (const c of conns)
-        if ((c.currencyCode || baseCurrency).toUpperCase() === currency)
-          groups.set(c.sourceId, { label: connName(c), txs: [] });
+        if (active.has(c.sourceId)) groups.set(c.sourceId, { label: connName(c), txs: [] });
       for (const t of activeTxs) {
         const key = t.bankConnectionSourceId ?? "";
         let g = groups.get(key);
@@ -4387,7 +4393,9 @@ export function runReport(
 
       const accountsLabel =
         groups.size === 0
-          ? "No bank accounts connected"
+          ? conns.length
+            ? "Bank accounts"
+            : "No bank accounts connected"
           : groups.size === 1
             ? [...groups.values()][0].label
             : `${groups.size} bank accounts`;
@@ -4411,7 +4419,7 @@ export function runReport(
           { label: "Unmatched Balance", value: totals.unmatched, isMoney: true },
         ],
         footnotes: [
-          "Deposits are positive and withdrawals negative. Each bank account is listed on its own.",
+          "Deposits are positive and withdrawals negative. Each bank account is listed on its own; accounts with no transactions in these dates are left out.",
         ],
       };
     }

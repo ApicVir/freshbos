@@ -245,6 +245,43 @@ describe("migrateDatabase", () => {
         .get(),
     ).toEqual({ expense_source_id: "61" });
   });
+  it("links a recategorised recurring expense by vendor, date and amount (migration 37)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    sqlite.exec(`
+      DELETE FROM schema_migrations WHERE id = 37;
+      INSERT INTO recurring_expenses (source_id, frequency, vendor, currency_code, category_source_id, amount, template_json, created_at, updated_at)
+        VALUES ('rexp-1', 'm', 'Example Hosting', 'USD', 'c10', '25.00', '{}', '2026-10-01', '2026-10-01'),
+               ('rexp-2', 'm', 'Example Storage', 'USD', 'c10', '9.00', '{}', '2026-10-01', '2026-10-01');
+      INSERT INTO recurring_expense_runs (profile_source_id, issue_date, expense_source_id, created_at)
+        VALUES ('rexp-1', '2026-11-01', NULL, '2026-11-01'), ('rexp-1', '2026-12-01', NULL, '2026-12-01'),
+               ('rexp-2', '2026-11-01', NULL, '2026-11-01');
+      INSERT INTO expenses (source_id, vendor, currency_code, category_source_id, amount, date, visibility_state, raw_json) VALUES
+        ('60', 'Example Hosting', 'USD', 'c14', '25.00', '2026-11-01', 0, '{}'),
+        ('61', 'Example Hosting', 'USD', 'c14', '30.00', '2026-12-01', 0, '{}'),
+        ('70', 'Example Storage', 'USD', 'c10', '9.00', '2026-11-01', 0, '{}'),
+        ('71', 'Example Storage', 'USD', 'c11', '9.00', '2026-11-01', 0, '{}');
+    `);
+    expect(migrateDatabase(sqlite)).toEqual(["37_backfill_recategorised_recurring_expense_links"]);
+    const linked = sqlite
+      .prepare("SELECT source_id, profile_source_id FROM expenses ORDER BY source_id")
+      .all();
+    // 60: recategorised, same vendor, date and amount: linked. 61: another amount. 70 and 71: two
+    // fit the same run, so neither is guessed.
+    expect(linked).toEqual([
+      { source_id: "60", profile_source_id: "rexp-1" },
+      { source_id: "61", profile_source_id: null },
+      { source_id: "70", profile_source_id: null },
+      { source_id: "71", profile_source_id: null },
+    ]);
+    expect(
+      sqlite
+        .prepare(
+          "SELECT expense_source_id FROM recurring_expense_runs WHERE profile_source_id = 'rexp-1' AND issue_date = '2026-11-01'",
+        )
+        .get(),
+    ).toEqual({ expense_source_id: "60" });
+  });
   it("takes other vendors' payments out of a bill's stored paid amount (migration 35)", () => {
     sqlite = new Database(":memory:");
     migrateDatabase(sqlite);
