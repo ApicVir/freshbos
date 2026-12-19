@@ -59,8 +59,8 @@ describe("Clients list on the server", () => {
     expect(page.total).toBe(4);
     expect(page.rows.map((r: Row) => r.organization)).toEqual(["Acme Inc.", "Globex Corp."]);
     expect(page.rows[0].contacts).toEqual(expect.any(Array));
-    expect(page.rows[0].balances.outstanding).toEqual({ USD: 30000 });
-    expect(page.rows[0].balances.overdue).toEqual({ USD: 30000 });
+    expect(page.rows[0].balances.outstanding).toEqual({ USD: 300000 });
+    expect(page.rows[0].balances.overdue).toEqual({ USD: 300000 });
     expect(page.invoiceCounts[ids[0]]).toBe(1);
     expect(page.kpis).toMatchObject({ overdue: 300, outstanding: 400, draft: 50 });
     expect(page.recent).toHaveLength(4);

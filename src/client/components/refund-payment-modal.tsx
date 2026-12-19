@@ -3,7 +3,7 @@
  * reason. The refund goes through the gateway; the payment and its invoice update when it confirms.
  */
 import { useEffect, useRef, useState } from "react";
-import { moneyAmountProblem } from "../../shared/money";
+import { moneyAmountProblem, storedMoney } from "../../shared/money";
 import { apiGet, apiSend } from "../lib/api";
 import type { GenericRow } from "../lib/api";
 import { useCanRequest } from "../lib/can";
@@ -151,7 +151,7 @@ export function RefundPaymentModal({
         refund: { status: string; amount: string } | null;
         replayed?: boolean;
       }>(path, "POST", {
-        amount: mode === "full" ? null : value.toFixed(2),
+        amount: mode === "full" ? null : storedMoney(amount, currency),
         reason,
         requestId,
       });

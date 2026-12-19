@@ -158,6 +158,27 @@ describe("email templates", () => {
     });
     expect(sent[4].subject).toBe("Hello");
     expect(sent[4].text).toBe("Hi, thanks");
+
+    // PayPal only: "Pay now" for a currency it takes, but not for KWD, which nothing can charge.
+    await t.request("PUT", "/api/settings/payments", {
+      stripe: false,
+      paypal: true,
+      paypalClientId: "client-id",
+      paypalClientSecret: "client-secret",
+      paypalWebhookId: "WH-1",
+    });
+    const send = async () =>
+      t.request("POST", "/api/emails/send", {
+        entityType: "invoice",
+        entitySourceId: "i1",
+        body: "Hi",
+        attachPdf: false,
+      });
+    await send();
+    expect(sent.at(-1)!.text).toMatch(/^Hi\n\nPay now: view and pay invoice 0042 online at/);
+    t.db.update(invoices).set({ currencyCode: "KWD" }).run();
+    await send();
+    expect(sent.at(-1)!.text).toMatch(/^Hi\n\nView invoice 0042 online at/);
   });
 
   it("attaches the client statement for the chosen period, and refuses to send without a requested PDF", async () => {

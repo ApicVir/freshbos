@@ -1,13 +1,13 @@
 /**
  * The Clients list's rules (search, Advanced Search, balance filters, sort), shared by the server's
  * paged list (GET /api/clients/list, src/server/ops/domain-list-pages-clients.ts) and the page.
- * Balances are kept per currency in integer cents (src/shared/client-balances.ts) and sent as plain
- * objects: { outstanding: { USD: 12000 }, ... }.
+ * Balances are kept per currency in integer thousandths (src/shared/client-balances.ts) and sent as plain
+ * objects: { outstanding: { USD: 120000 }, ... }.
  */
-import type { ClientBalances, CurrencyCents } from "./client-balances";
+import type { ClientBalances, CurrencyThousandths } from "./client-balances";
 
 export type BalanceKind = keyof ClientBalances;
-/** A client's balances as JSON: kind → currency → cents. */
+/** A client's balances as JSON: kind → currency → thousandths. */
 export type ClientBalancesJson = Record<BalanceKind, Record<string, number>>;
 
 export type ClientListRow = {
@@ -47,7 +47,7 @@ export function balancesToJson(b: ClientBalances | undefined): ClientBalancesJso
 }
 
 export function balancesFromJson(j: ClientBalancesJson | undefined): ClientBalances {
-  const map = (m: Record<string, number> | undefined): CurrencyCents =>
+  const map = (m: Record<string, number> | undefined): CurrencyThousandths =>
     new Map(Object.entries(m ?? {}));
   return {
     outstanding: map(j?.outstanding),
@@ -73,7 +73,7 @@ export function clientListName(c: {
   return (c.organization ?? "").trim() || personName(c) || c.email || c.sourceId;
 }
 
-/** Cents in one currency, or in every currency together (the sort's value). */
+/** Thousandths in one currency, or in every currency together (the sort's value). */
 function cents(m: Record<string, number> | undefined, currency?: string): number {
   if (!m) return 0;
   if (currency) return m[currency.toUpperCase()] ?? 0;

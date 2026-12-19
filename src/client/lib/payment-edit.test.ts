@@ -53,4 +53,15 @@ describe("editing a payment from the invoice (#360 item 9)", () => {
     expect(owedBeforePayment(600, { sourceId: "p1", amount: "400.00" })).toBe(1000);
     expect(owedBeforePayment(0, { sourceId: "p1", amount: "0.10" })).toBe(0.1);
   });
+
+  it("keeps a three-decimal currency's fils (KWD)", () => {
+    const kwd = { sourceId: "p3", amount: "28.861", gateway: null };
+    expect(
+      paymentEditBody(kwd, { amount: "28.862", date: "", type: "Bank Transfer", notes: "" }, "KWD"),
+    ).toMatchObject({ amount: "28.862" });
+    expect(
+      paymentEditBody(kwd, { amount: "28.861", date: "", type: "Bank Transfer", notes: "" }, "KWD"),
+    ).not.toHaveProperty("amount");
+    expect(owedBeforePayment(0.001, kwd)).toBe(28.862);
+  });
 });

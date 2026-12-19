@@ -62,6 +62,15 @@ export function toPayPalValue(minor: number, currency: string): string {
 }
 
 /**
+ * Stripe's balance transaction `exchange_rate` as a rate between whole units. Stripe's rate converts
+ * its integer amounts (101,884 JPY × 0.891506 = 90,830 CAD cents), so currencies with different
+ * Stripe exponents need the difference applied: 1 JPY = 0.00891506 CAD.
+ */
+export function stripeMajorRate(exchangeRate: number, from: string, to: string): number {
+  return exchangeRate * 10 ** (stripeUnit(from).exponent - stripeUnit(to).exponent);
+}
+
+/**
  * A Stripe fee filled by converting it from the account's settlement currency (#476): Stripe's own
  * figures, kept in an online payment order's raw JSON (`stripe_fee`, status "converted"), as a note
  * for the approximate fee shown in the payment's currency. Null for any other order.
@@ -85,9 +94,13 @@ export function stripeConvertedFeeNote(
     amount(fee) ? `fee ${amount(fee)}` : null,
     amount(net) ? `net ${amount(net)}` : null,
   ].filter(Boolean);
-  const rate =
+  const major =
     typeof exchange_rate === "number" && exchange_rate > 0 && paymentCurrency
-      ? `, converted at 1 ${paymentCurrency.toUpperCase()} = ${exchange_rate} ${cur}`
+      ? stripeMajorRate(exchange_rate, paymentCurrency, cur)
+      : null;
+  const rate =
+    major !== null && paymentCurrency
+      ? `, converted at 1 ${paymentCurrency.toUpperCase()} = ${Number(major.toPrecision(6))} ${cur}`
       : "";
   return `${parts.join(", ")}${rate}.`;
 }

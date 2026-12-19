@@ -6,7 +6,12 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { summarizeReceivables } from "../../shared/receivables";
-import { renderClientStatementHtml } from "../services/pdf-service";
+import {
+  generateInvoicePdfBuffer,
+  renderClientStatementHtml,
+  renderInvoicePdfHtml,
+} from "../services/pdf-service";
+import { readablePdf } from "../pdf-test-text";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { ensureDefaultChartOfAccounts } from "./chart-of-accounts";
 import { runReport } from "./reports";
@@ -204,5 +209,35 @@ describe("a KWD business's books keep fils (#481)", () => {
       defaultCurrency: "KWD",
     });
     expect(owed.total).toBe(8.837);
+  });
+
+  it("an invoice's PDF and print page show the subtotal and tax to the fils", async () => {
+    const { db, client } = await kwdBooks();
+    // 12.3456 × 3 = 37.037 (8.5%) and 0.0015 × 1 = 0.002 (5%), 3% off: subtotal 37.039, discount
+    // 1.111, tax 3.054 (37.037 × 0.97 × 8.5% = 3.0536), total 38.982.
+    const inv = any(
+      createTypedResource(db, "invoices", {
+        clientSourceId: client.sourceId,
+        currencyCode: "KWD",
+        status: "sent",
+        createDate: "2026-03-05",
+        dueDate: "2026-04-04",
+        discountValue: 3,
+        lines: [
+          { name: "Work", qty: 3, unitCost: "12.3456", taxName1: "Sales Tax", taxPercent1: 8.5 },
+          { name: "Bits", qty: 1, unitCost: "0.0015", taxName1: "Levy", taxPercent1: 5 },
+        ],
+      }),
+    );
+    expect(inv.amount).toBe("38.982");
+    const html = renderInvoicePdfHtml(db, inv.sourceId) ?? "";
+    const pdf = readablePdf(generateInvoicePdfBuffer(db, inv.sourceId)!);
+    for (const doc of [html, pdf]) {
+      expect(doc).toContain("37.039");
+      expect(doc).toContain("3.054");
+      expect(doc).toContain("38.982");
+      expect(doc).not.toContain("37.040");
+      expect(doc).not.toContain("3.050");
+    }
   });
 });

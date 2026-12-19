@@ -57,7 +57,7 @@ import { CameraCaptureButton } from "../components/camera-capture";
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
-import { defaultCurrency, formatDate, money } from "../lib/format";
+import { defaultCurrency, formatDate, money, moneyWithCode } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import {
@@ -1376,7 +1376,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 category={cat}
                 merchant={String(e.vendor ?? "Unknown Merchant")}
                 date={formatDate(e.date)}
-                amountFormatted={`${money(e.amount, expCurrency(e))} ${expCurrency(e)}`}
+                amountFormatted={moneyWithCode(e.amount, expCurrency(e))}
                 taxFormatted={expTaxLabel(e)}
                 hasReceipt={expHasReceipt(e)}
                 accentColor={categoryAccentColor(cat)}

@@ -126,6 +126,7 @@ import type { PaymentSchedule } from "../../shared/payment-schedule";
 import {
   creditRefunds,
   isOverpaymentCreditType,
+  isPrepaymentCreditType,
   OVERPAYMENT_CREDIT_TYPE,
   OVERPAYMENT_INVOICE_KEY,
   overpaymentInvoiceSourceId,
@@ -12493,7 +12494,9 @@ function executeSyncResourceAction(
         date: applyDate,
         note: isOverpaymentCreditType(cn.creditType)
           ? `Applied overpayment credit #${cn.creditNumber || cn.sourceId}`
-          : `Applied Credit Note #${cn.creditNumber || cn.sourceId}`,
+          : isPrepaymentCreditType(cn.creditType)
+            ? `Applied prepayment #${cn.creditNumber || cn.sourceId}`
+            : `Applied Credit Note #${cn.creditNumber || cn.sourceId}`,
         ...(requestId ? { requestId } : {}),
       });
 
