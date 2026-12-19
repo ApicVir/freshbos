@@ -2296,6 +2296,7 @@ function ExpenseForm({
   settings,
   recurring,
   saveLabel = "Save Expense",
+  allowZero = false,
 }: {
   initial: ExpenseValues;
   title: string;
@@ -2310,6 +2311,8 @@ function ExpenseForm({
    */
   recurring?: boolean;
   saveLabel?: string;
+  /** Editing a saved expense: a $0 grand total records a full refund (FreshBooks). */
+  allowZero?: boolean;
 }) {
   const taxPresets = useTaxPresets();
   const isCompound = useMemo(() => compoundTaxLookup(taxPresets), [taxPresets]);
@@ -2408,7 +2411,7 @@ function ExpenseForm({
       title={title}
       onCancel={onCancel}
       onSave={guardSave(toast, () => {
-        const problem = expenseProblem(f);
+        const problem = expenseProblem(f, allowZero);
         if (problem) throw new FormProblem(problem);
         return onSubmit(f);
       })}
@@ -2656,44 +2659,48 @@ function ExpenseForm({
               gap: 14,
             }}
           >
+            {/* FreshBooks keeps the client/project assignment separate from billable (#276), so
+                project profitability counts an expense that isn't rebilled. */}
+            <div className="form-grid">
+              <Field label="Assign to Client">
+                <Combobox
+                  value={f.clientSourceId}
+                  options={clientOptions}
+                  onChange={(v) =>
+                    setF((s) => ({
+                      ...s,
+                      clientSourceId: v,
+                      projectSourceId: projectAfterClientChange(
+                        projects.data ?? [],
+                        s.projectSourceId,
+                        v,
+                      ),
+                    }))
+                  }
+                  placeholder="Select client…"
+                />
+              </Field>
+              <Field label="Assign to Project">
+                <Select
+                  value={f.projectSourceId}
+                  options={projectOptions}
+                  onChange={(v) =>
+                    setF((s) => ({
+                      ...s,
+                      projectSourceId: v,
+                      clientSourceId: clientForProject(projects.data ?? [], v, s.clientSourceId),
+                    }))
+                  }
+                />
+              </Field>
+            </div>
             <Toggle
               checked={f.billable}
               onChange={(v) => set("billable", v)}
-              label="Mark as billable to a client or project"
+              label="Mark as billable to the client"
             />
             {f.billable && (
               <div className="form-grid" style={{ paddingTop: 6 }}>
-                <Field label="Assign to Client">
-                  <Combobox
-                    value={f.clientSourceId}
-                    options={clientOptions}
-                    onChange={(v) =>
-                      setF((s) => ({
-                        ...s,
-                        clientSourceId: v,
-                        projectSourceId: projectAfterClientChange(
-                          projects.data ?? [],
-                          s.projectSourceId,
-                          v,
-                        ),
-                      }))
-                    }
-                    placeholder="Select client…"
-                  />
-                </Field>
-                <Field label="Assign to Project">
-                  <Select
-                    value={f.projectSourceId}
-                    options={projectOptions}
-                    onChange={(v) =>
-                      setF((s) => ({
-                        ...s,
-                        projectSourceId: v,
-                        clientSourceId: clientForProject(projects.data ?? [], v, s.clientSourceId),
-                      }))
-                    }
-                  />
-                </Field>
                 <TextField
                   label="Markup (%)"
                   value={f.markupPercent}
@@ -2917,13 +2924,14 @@ function ExpenseForm({
 }
 
 /** What's wrong with an expense form before it is sent, or null. */
-function expenseProblem(v: ExpenseValues): string | null {
+export function expenseProblem(v: ExpenseValues, allowZero = false): string | null {
   if (!v.vendor.trim()) return "Enter the merchant or vendor.";
   if (!v.categorySourceId) return "Choose a category.";
   const amount = typedAmount(v.amount);
   if (amount === null)
     return `Enter the amount as a number, like ${(1250.5).toLocaleString(defaultLocale(), { minimumFractionDigits: 2 })}.`;
-  if (amount <= 0) return "The amount must be greater than zero.";
+  // FreshBooks records a full refund by setting a saved expense's Grand Total to $0.
+  if (amount < 0 || (amount === 0 && !allowZero)) return "The amount must be greater than zero.";
   if (amount >= 1_000_000_000) return "That amount is too large.";
   for (const t of v.taxes) {
     const a = typedAmount(t.amount || "0");
@@ -3031,8 +3039,7 @@ function RecurringSettingsBox({
 }
 
 /**
- * A new expense's values. From a client's page it is billable to that client (#227, #242): the
- * client field only shows, and is only saved, on a billable expense.
+ * A new expense's values. From a client's page it is billable to that client (#227, #242).
  */
 export function newExpenseValues(
   today: string,
@@ -3247,6 +3254,7 @@ export function ExpenseEditPage() {
     <ExpenseForm
       initial={initial}
       title="Edit Expense"
+      allowZero
       saving={update.isPending}
       onCancel={back}
       onSubmit={async (v) => {

@@ -1,6 +1,6 @@
 // Expense billing rules from #276 (reported by tommyent), through the real API routes with the
 // bodies the app sends. FreshBooks: "How do I rebill expenses?"
-// (https://support.freshbooks.com/hc/en-us/articles/115006451047): only a billable expense of the
+// (https://support.freshbooks.com/hc/en-us/articles/231963968): only a billable expense of the
 // invoice's client is rebilled, once, and in the invoice's currency.
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";

@@ -400,3 +400,102 @@ export const bulkUpdate = defineOp({
     return { ok: true as const, updated: ids.length };
   },
 });
+
+/** Most receipts in one Export Expense Receipts download (one ZIP, built in the Worker). */
+export const MAX_RECEIPT_EXPORT = 300;
+
+const DateParam = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Dates must be YYYY-MM-DD")
+  .optional();
+
+export const ExportReceiptsInput = z.object({
+  start: DateParam,
+  end: DateParam,
+  currency: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z]{3}$/)
+    .transform((v) => v.toUpperCase())
+    .optional(),
+  includeArchived: z.boolean().default(true),
+});
+
+/** A file name part: letters, digits, dot, dash and underscore. */
+const safePart = (value: unknown) =>
+  String(value ?? "")
+    .replaceAll(/[^\p{L}\p{N}._-]+/gu, "-")
+    .replaceAll(/^[-.]+|[-.]+$/g, "");
+
+async function readBytes(body: Uint8Array | ReadableStream): Promise<Uint8Array> {
+  if (body instanceof Uint8Array) return body;
+  return new Uint8Array(await new Response(body).arrayBuffer());
+}
+
+/**
+ * POST /api/expenses/receipts-export: the receipts of the expenses in a date range (and currency),
+ * active and archived, as one ZIP (FreshBooks: Expenses → More Actions → Export Expense Receipts).
+ * Each file is named date_merchant_amount, so it can be matched to its expense. The member's
+ * own-records scope applies, as on the list.
+ */
+export const exportReceipts = defineOp({
+  access: "session",
+  input: ExportReceiptsInput,
+  run: async (ctx, { start, end, currency, includeArchived }) => {
+    const clauses = ["f.local_path IS NOT NULL", "COALESCE(e.visibility_state, 0) != 1"];
+    const params: unknown[] = [];
+    const own = scopedExpensesSql(ctx, "e");
+    if (own) {
+      clauses.push(own.clause);
+      params.push(...own.params);
+    }
+    if (!includeArchived) clauses.push("COALESCE(e.visibility_state, 0) = 0");
+    if (start) {
+      clauses.push("e.date >= ?");
+      params.push(start);
+    }
+    if (end) {
+      clauses.push("substr(e.date, 1, 10) <= ?");
+      params.push(end);
+    }
+    if (currency) {
+      clauses.push("UPPER(e.currency_code) = ?");
+      params.push(currency);
+    }
+    const rows = ctx.sqlite
+      .prepare(
+        `SELECT e.source_id, e.date, e.vendor, e.amount, f.local_path, f.original_filename
+         FROM expenses e
+         JOIN expense_attachments ea ON ea.expense_source_id = e.source_id
+         JOIN files f ON f.source_id = ea.file_source_id
+         WHERE ${clauses.join(" AND ")}
+         ORDER BY e.date, e.source_id`,
+      )
+      .all(...params) as Array<Record<string, unknown>>;
+    if (rows.length === 0) throw new OpError(404, "No receipts in that range.");
+    if (rows.length > MAX_RECEIPT_EXPORT)
+      throw new OpError(
+        400,
+        `That range has ${rows.length} receipts. Choose a shorter range (up to ${MAX_RECEIPT_EXPORT} at a time).`,
+      );
+    const used = new Set<string>();
+    const files: Array<{ name: string; bytes: Uint8Array }> = [];
+    for (const r of rows) {
+      // Only keys recorded in the database are read from storage.
+      const obj = await ctx.storage.get(String(r.local_path));
+      if (!obj) continue;
+      const ext = /\.([A-Za-z0-9]{1,5})$/.exec(String(r.original_filename ?? ""))?.[1] ?? "bin";
+      const base =
+        [safePart(String(r.date ?? "").slice(0, 10)), safePart(r.vendor), safePart(r.amount)]
+          .filter(Boolean)
+          .join("_") || `expense-${safePart(r.source_id)}`;
+      let name = `${base}.${ext.toLowerCase()}`;
+      for (let i = 2; used.has(name.toLowerCase()); i++) name = `${base}-${i}.${ext.toLowerCase()}`;
+      used.add(name.toLowerCase());
+      files.push({ name, bytes: await readBytes(obj.body) });
+    }
+    if (files.length === 0) throw new OpError(404, "The receipt files are missing from storage.");
+    return { files, filenamePrefix: "Expense-Receipts" };
+  },
+});

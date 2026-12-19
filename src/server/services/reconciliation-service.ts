@@ -60,7 +60,11 @@ export const RECORD_MATCH_TYPES = [
   "tax_payment",
 ] as const;
 /** Ways to account for a bank transaction that has no record in the books. */
-export const MARK_MATCH_TYPES = ["transfer", "owner_equity", "loan"] as const;
+/**
+ * Ways to account for a bank transaction that has no record in the books. `expense_refund`: money
+ * back from a vendor (FreshBooks marks a deposit as an expense refund): it lowers expenses.
+ */
+export const MARK_MATCH_TYPES = ["transfer", "owner_equity", "loan", "expense_refund"] as const;
 export const MATCH_TYPES = [...RECORD_MATCH_TYPES, ...MARK_MATCH_TYPES] as const;
 export type MatchType = (typeof MATCH_TYPES)[number];
 type RecordMatchType = (typeof RECORD_MATCH_TYPES)[number];
@@ -81,6 +85,7 @@ const MARK_LABELS: Record<(typeof MARK_MATCH_TYPES)[number], string> = {
   transfer: "Transfer",
   owner_equity: "Owner's equity",
   loan: "Loan",
+  expense_refund: "Expense refund",
 };
 
 // ---------------------------------------------------------------------------
@@ -514,6 +519,9 @@ export function matchBankTransaction(
       if (!alreadyOurs && matchedRecordIds(db, recType).has(recordId))
         throw fail(409, "That record is already matched to another bank transaction");
     }
+
+    if (type === "expense_refund" && txMinor > 0)
+      throw fail(400, "An expense refund is money coming in; this transaction is money going out");
 
     // Lock Date (#211): marking a line as owner's equity or a loan posts it on its date, and
     // replacing such a mark (or the expense made from the line) removes a posting.

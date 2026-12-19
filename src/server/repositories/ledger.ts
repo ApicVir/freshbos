@@ -699,6 +699,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       or(
         eq(bankTransactionMatches.matchType, "owner_equity"),
         eq(bankTransactionMatches.matchType, "loan"),
+        eq(bankTransactionMatches.matchType, "expense_refund"),
       ),
     )
     .orderBy(sql`${bankTransactionMatches}.rowid`)
@@ -708,6 +709,26 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     if (amountMinor === 0) continue;
     const amount = fromMinor(Math.abs(amountMinor));
     const moneyIn = amountMinor < 0;
+    if (m.matchType === "expense_refund") {
+      // Money back from a vendor: Dr Cash / Cr Expenses (the uncategorized expense account).
+      const date = tx.date.slice(0, 10);
+      const common = {
+        entryId: `bank-${tx.sourceId}`,
+        date,
+        currencyCode: cur(tx.currencyCode),
+        description: `Expense refund${tx.merchant ? ` — ${tx.merchant}` : ""}`,
+        detailType: "bank-transaction",
+      };
+      post({ ...common, role: "cash", ...(moneyIn ? { debit: amount } : { credit: amount }) });
+      post({
+        ...common,
+        role: "expense",
+        account: accounts.expense(undefined, false, date),
+        subAccountName: "Uncategorized",
+        ...(moneyIn ? { credit: amount } : { debit: amount }),
+      });
+      continue;
+    }
     const role = m.matchType === "loan" ? "loan" : "equity";
     const label = `${role === "loan" ? "Loan" : "Owner's equity"}${tx.merchant ? ` — ${tx.merchant}` : ""}`;
     const common = {
