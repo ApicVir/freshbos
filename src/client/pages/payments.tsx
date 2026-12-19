@@ -46,6 +46,7 @@ import {
   DocumentStatusBanner,
   FolderSubTabs,
   ListTable as DataTable,
+  NarrowRowSummary,
   OnboardingBanner,
   PaperDocumentSheet,
   StackedCell,
@@ -672,33 +673,38 @@ export function PaymentsPage() {
             accentBarLabel={origin.label}
             primary={clientName}
             secondary={
-              invNum ? (
-                <button
-                  type="button"
-                  style={{
-                    border: 0,
-                    background: "transparent",
-                    padding: 0,
-                    color: "var(--accent)",
-                    cursor: "pointer",
-                    fontSize: 12.5,
-                    fontWeight: 500,
-                  }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (p.invoiceSourceId) {
-                      navigate({
-                        to: "/invoices/$invoiceId",
-                        params: (prev) => ({ ...prev, invoiceId: p.invoiceSourceId! }),
-                      });
-                    }
-                  }}
-                >
-                  {invNum}
-                </button>
-              ) : (
-                "—"
-              )
+              <>
+                {invNum ? (
+                  <button
+                    type="button"
+                    style={{
+                      border: 0,
+                      background: "transparent",
+                      padding: 0,
+                      color: "var(--accent)",
+                      cursor: "pointer",
+                      fontSize: 12.5,
+                      fontWeight: 500,
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (p.invoiceSourceId) {
+                        navigate({
+                          to: "/invoices/$invoiceId",
+                          params: (prev) => ({ ...prev, invoiceId: p.invoiceSourceId! }),
+                        });
+                      }
+                    }}
+                  >
+                    {invNum}
+                  </button>
+                ) : (
+                  "—"
+                )}
+                <NarrowRowSummary>
+                  <span>{money(p.amount, p.currencyCode || baseCurrency)}</span>
+                </NarrowRowSummary>
+              </>
             }
           />
         );

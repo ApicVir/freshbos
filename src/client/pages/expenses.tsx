@@ -47,6 +47,7 @@ import { ClientPicker } from "../components/client-picker";
 import {
   CategoryIcon,
   ListTable as DataTable,
+  NarrowRowSummary,
   OnboardingBanner,
   RecentCardsSection,
   RecentReceiptCard,
@@ -1178,6 +1179,12 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 ) : null}
               </div>
               <div className="ui-cell-sub">{cat}</div>
+              <NarrowRowSummary>
+                <span>
+                  {money(e.amount, expCurrency(e))} {expCurrency(e)}
+                </span>
+                {e.billable ? <StatusBadge status="Billable" /> : null}
+              </NarrowRowSummary>
             </div>
           </div>
         );

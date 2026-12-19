@@ -4163,7 +4163,9 @@ main.content:focus {
     max-width: 100%;
   }
 }
-/* iOS Safari zooms into any field under 16px when it's focused: keep fields at 16px on touch phones. */
+/* iOS Safari zooms into any field under 16px when it's focused: keep fields at 16px on touch phones.
+   !important because some editors (the invoice editor's dates, lines, notes) set a smaller inline
+   font size, which would otherwise win (#523). */
 @media (max-width: 640px) and (pointer: coarse) {
   .input,
   .select,
@@ -4171,7 +4173,7 @@ main.content:focus {
   input,
   select,
   textarea {
-    font-size: 16px;
+    font-size: 16px !important;
   }
 }
 .camera-capture {
@@ -4309,4 +4311,122 @@ main.content:focus {
 .report-card-link:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* ---------- Narrow phones (#523) ---------- */
+
+/* Two-column forms (New Client, New / Edit Agreement): main column + settings sidebar, stacked
+   below 800px so neither column is squeezed to nothing. */
+.form-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+}
+@media (max-width: 800px) {
+  .form-two-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Top bar: the global search box and its results, and the notifications menu. */
+.search-wrap.topbar-search {
+  max-width: 460px;
+}
+.global-search-pop.topbar-search-pop {
+  left: 0;
+  right: auto;
+  width: 460px;
+}
+.menu.notif-menu {
+  width: 360px;
+}
+@media (max-width: 640px) {
+  .search-wrap.topbar-search {
+    min-width: 0;
+  }
+  /* The open search box takes the spacer's room, so it stays wide enough to type in. */
+  .topbar:has(.topbar-search) .spacer {
+    display: none;
+  }
+  /* Anchored to the screen, not the button, so they never start or end off-screen. */
+  .global-search-pop.topbar-search-pop,
+  .menu.notif-menu {
+    position: fixed;
+    top: calc(48px + 6px + env(safe-area-inset-top, 0px));
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+  }
+}
+
+/* Lists: a row's amount and status under its first cell (NarrowRowSummary), on narrow screens only. */
+.list-narrow-summary {
+  display: none;
+}
+@media (max-width: 640px) {
+  .list-narrow-summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin-top: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ui-navy);
+  }
+  /* A wide list scrolls sideways inside its box: fade the right edge while there is more to see. */
+  @supports (animation-timeline: scroll()) {
+    .table-wrap {
+      animation: table-scroll-cue linear both;
+      animation-timeline: scroll(self inline);
+    }
+  }
+  @supports not (animation-timeline: scroll()) {
+    .table-wrap {
+      mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+    }
+  }
+  .ui-folder-tab {
+    padding: 10px 14px;
+  }
+}
+@keyframes table-scroll-cue {
+  0%,
+  96% {
+    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+  }
+  100% {
+    mask-image: none;
+  }
+}
+
+/* Touch screens have no hover: show a row's action pill in its last cell instead of hiding it. */
+@media (hover: none) {
+  table.tbl tbody .ui-row-hover-pill,
+  table.ui-table tbody .ui-row-hover-pill {
+    position: static;
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
+    margin-top: 6px;
+  }
+}
+
+/* Reports: two columns of report cards, one on a phone. */
+.report-list-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 360px));
+  gap: 14px;
+}
+/* Reports on a phone: the report list first, not a row of empty favourite placeholders. */
+@media (max-width: 640px) {
+  .report-list-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .report-favs[data-empty] {
+    display: none;
+  }
+  .report-fav-empty {
+    display: none !important;
+  }
 }

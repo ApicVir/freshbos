@@ -1918,9 +1918,8 @@ function ClientForm({
       saveLabel="Save Client"
     >
       <div
+        className="form-two-col"
         style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 2fr) minmax(280px, 1fr)",
           gap: 24,
           alignItems: "start",
         }}

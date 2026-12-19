@@ -434,6 +434,7 @@ function OutstandingInvoicesCard({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          flexWrap: "wrap",
           marginBottom: 10,
           gap: 12,
         }}
@@ -482,6 +483,7 @@ function OutstandingInvoicesCard({
             color: "var(--accent)",
             fontSize: 13,
             fontWeight: 500,
+            whiteSpace: "nowrap",
           }}
         >
           View Accounts Aging Report
@@ -1718,7 +1720,15 @@ function UnbilledTimeCard({
           gap: 10,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "4px 12px",
+            flexWrap: "wrap",
+            minWidth: 0,
+          }}
+        >
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "var(--ui-navy)" }}>
             Unbilled Time
           </h2>
@@ -1727,6 +1737,7 @@ function UnbilledTimeCard({
             value={period}
             onChange={(e) => onPeriodChange(e.target.value)}
             style={{
+              maxWidth: "100%",
               border: 0,
               background: "transparent",
               color: "var(--text-muted)",
@@ -1810,7 +1821,7 @@ function UnbilledTimeCard({
               </div>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <Link to="/time-tracking" className="btn">
                 <Clock size={15} /> Log Time
               </Link>
