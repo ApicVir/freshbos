@@ -3,7 +3,7 @@ import { statementPeriodProblem } from "../../shared/client-statement";
 import { desc, eq, notLike } from "drizzle-orm";
 import { AUTOMATIC_AUDIT_PREFIX } from "../audit/record-changes";
 import { z } from "zod";
-import { appEvents, clients, invoices, retainers } from "../../db/schema";
+import { agreements, appEvents, clients, invoices, retainers } from "../../db/schema";
 import { isAccountEmailType } from "../../shared/account-emails";
 import { resolveEmailTemplate } from "../../shared/email-templates";
 import { LOCKED_SKIP_EVENT, lockedSkipsNotification } from "../recurring/locked-skips";
@@ -176,6 +176,8 @@ function moduleForEvent(type: string, payload: Record<string, unknown>): ModuleK
   // Recurring templates and the invoices they issue (src/server/recurring).
   if (type.startsWith("recurring.")) return "invoices";
   if (type.startsWith("estimate.") || type.startsWith("estimates.")) return "estimates";
+  // Agreements (#361) sit with Estimates (src/shared/api-permissions.ts).
+  if (type.startsWith("agreements.") || type.startsWith("agreement_templates.")) return "estimates";
   if (type === "checkout_link.paid" || type.startsWith("payments.")) return "payments";
   if (type.startsWith("banking.")) return "banking";
   if (
@@ -577,6 +579,39 @@ export const listNotifications = defineOp({
           : clientId
             ? `/clients/${clientId}`
             : "/settings/payments";
+      } else if (ev.type.startsWith("agreements.") && stringOrNull(p.sourceId)) {
+        // Agreements (#361): which one, who, and a link to it.
+        entityType = "agreement";
+        entitySourceId = stringOrNull(p.sourceId);
+        const a = db
+          .select({
+            number: agreements.agreementNumber,
+            title: agreements.title,
+            clientSourceId: agreements.clientSourceId,
+          })
+          .from(agreements)
+          .where(eq(agreements.sourceId, entitySourceId!))
+          .get();
+        const label = a
+          ? `${a.number}${a.title ? ` (${a.title})` : ""}`
+          : String(p.agreementNumber ?? "an agreement");
+        const who = String(p.signer ?? "").trim() || clientNameOf(a?.clientSourceId ?? null) || "";
+        const by = who || "A signer";
+        const agreementTitles: Record<string, string> = {
+          "agreements.signed": `${by} signed ${label}`,
+          "agreements.declined": `${by} declined ${label}`,
+          "agreements.viewed": `${by} viewed ${label}`,
+          "agreements.awaiting_countersign": `${label} is waiting for your countersignature`,
+          "agreements.completed": `${label} is signed by everyone`,
+          "agreements.expired": `${label} expired unsigned`,
+          "agreements.voided": `${label} was voided`,
+          "agreements.sent": `${label} was sent for signature`,
+          "agreements.invoice_sent": `Invoice sent because ${label} was signed`,
+          "agreements.recurring_activated": `Recurring template started because ${label} was signed`,
+        };
+        title = agreementTitles[ev.type] ?? title;
+        if (ev.type === "agreements.declined" && p.reason) message = String(p.reason).slice(0, 300);
+        linkUrl = `/agreements/${entitySourceId}`;
       } else if (ev.type === "emails.send" || ev.type === "invoices.send_by_email") {
         entityType = stringOrNull(p.entityType) ?? "invoice";
         entitySourceId = stringOrNull(p.sourceId);
@@ -614,8 +649,19 @@ function notificationVisible(
   ctx: OpContext,
   item: { entityType: string | null; entitySourceId: string | null },
 ): boolean {
-  const id = item.entitySourceId;
+  let id = item.entitySourceId;
   if (!id) return true;
+  if (item.entityType === "agreement") {
+    // Who the agreement is with decides it, as for its client's documents.
+    const client = ctx.db
+      .select({ c: agreements.clientSourceId })
+      .from(agreements)
+      .where(eq(agreements.sourceId, id))
+      .get()?.c;
+    if (!client) return true;
+    item = { entityType: "client", entitySourceId: client };
+    id = client;
+  }
   const key =
     item.entityType === "invoice"
       ? "invoiceSourceId"

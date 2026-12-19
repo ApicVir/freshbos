@@ -308,11 +308,18 @@ export function recurringPendingAt(db: DatabaseClient, now = Date.now()): number
 
 /** Epoch ms of 06:00 on `date` in `timeZone`. */
 export function zonedMorning(date: string, timeZone: string): number {
+  return zonedTime(date, timeZone, 6);
+}
+
+/**
+ * Epoch ms of `hour`:00 on `date` (YYYY-MM-DD) in `timeZone`, e.g. local midnight with hour 0.
+ * Falls back to UTC for an unknown timezone.
+ */
+export function zonedTime(date: string, timeZone: string, hour: number): number {
   const p = parseISO(date)!;
-  const guess = Date.UTC(p.y, p.m - 1, p.d, 6, 0, 0);
+  const wanted = Date.UTC(p.y, p.m - 1, p.d, hour, 0, 0);
   try {
-    // The zone's offset at that moment: format the UTC guess in the zone and compare.
-    const parts = new Intl.DateTimeFormat("en-US", {
+    const fmt = new Intl.DateTimeFormat("en-US", {
       timeZone,
       hourCycle: "h23",
       year: "numeric",
@@ -320,12 +327,18 @@ export function zonedMorning(date: string, timeZone: string): number {
       day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
-    }).formatToParts(new Date(guess));
-    const get = (t: string) => Number(parts.find((x) => x.type === t)?.value);
-    const asIfUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"));
-    return guess - (asIfUtc - guess);
+    });
+    // The zone's offset at a moment: format it in the zone and compare with UTC.
+    const offsetAt = (t: number) => {
+      const parts = fmt.formatToParts(new Date(t));
+      const get = (k: string) => Number(parts.find((x) => x.type === k)?.value);
+      return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute")) - t;
+    };
+    const first = wanted - offsetAt(wanted);
+    // Again at the first answer, in case a daylight-saving change falls in between.
+    return wanted - offsetAt(first);
   } catch {
-    return guess;
+    return wanted;
   }
 }
 

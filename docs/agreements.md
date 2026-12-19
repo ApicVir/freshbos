@@ -13,18 +13,18 @@ Agreements are under **Estimates → Agreements** in the sidebar.
 - **Title and text.** Write in the rich-text editor: headings, bold, lists, links and images (**Insert image** uploads one, as in proposals). Signers see the images on their signing page, and PNG and JPEG images are drawn in the PDF.
 - **Merge fields.** Type a field such as `{{client.name}}`, or click one in **Merge fields**. Fields are filled in when the agreement is sent, in the client's language and number format:
 
-  | Field                                                             | What it becomes                                               |
-  | ----------------------------------------------------------------- | ------------------------------------------------------------- |
-  | `{{client.name}}`, `{{client.contact}}`                           | The client's company name (or name), and their contact's name |
-  | `{{client.email}}`, `{{client.address}}`                          | The client's email and address                                |
-  | `{{business.name}}`, `{{business.email}}`, `{{business.address}}` | Your business details (Settings → Business)                   |
-  | `{{agreement.number}}`, `{{agreement.title}}`                     | The agreement's number (AGR-0001) and title                   |
-  | `{{agreement.amount}}`                                            | The amount you enter, with its currency                       |
-  | `{{agreement.effective_date}}`, `{{agreement.expiry_date}}`       | The effective date and the sign-by date                       |
-  | `{{project.name}}`                                                | The linked project's name                                     |
-  | `{{estimate.number}}`, `{{estimate.total}}`                       | The linked estimate's number and total                        |
-  | `{{recurring.amount}}`, `{{recurring.frequency}}`                 | The linked recurring template's amount and frequency          |
-  | `{{today}}`                                                       | The date it's sent                                            |
+  | Field                                                             | What it becomes                                                                                                         |
+  | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+  | `{{client.name}}`, `{{client.contact}}`                           | The client's company name (or name), and their contact's name                                                           |
+  | `{{client.email}}`, `{{client.address}}`                          | The client's email and address                                                                                          |
+  | `{{business.name}}`, `{{business.email}}`, `{{business.address}}` | Your business details (Settings → Business)                                                                             |
+  | `{{agreement.number}}`, `{{agreement.title}}`                     | The agreement's number (AGR-0001) and title                                                                             |
+  | `{{agreement.amount}}`                                            | The amount you enter, with its currency                                                                                 |
+  | `{{agreement.effective_date}}`, `{{agreement.expiry_date}}`       | The effective date and the sign-by date                                                                                 |
+  | `{{project.name}}`                                                | The linked project's name                                                                                               |
+  | `{{estimate.number}}`, `{{estimate.total}}`                       | The linked estimate's number and total                                                                                  |
+  | `{{recurring.amount}}`, `{{recurring.frequency}}`                 | The linked recurring template's amount and frequency in words ("monthly", "every 2 weeks", in the agreement's language) |
+  | `{{today}}`                                                       | The date it's sent                                                                                                      |
 
   A field that isn't on this list (a typo such as `{{client.nmae}}`) stops the agreement from being sent until it's fixed. A field with no value is left blank, and the agreement's page warns you first.
 
@@ -33,9 +33,9 @@ Agreements are under **Estimates → Agreements** in the sidebar.
 - **Signers sign in order.** Turn this on and only the first signer is emailed. Each next signer is emailed when the one before has signed. Otherwise everyone is emailed at once.
 - **I countersign after the signers.** The agreement waits for your signature once every signer has signed.
 - **Sign by.** After this date the agreement expires and can't be signed.
-- **Remind signers every (days).** Signers who haven't signed get a reminder email this often, up to 5 times. Leave it empty for no reminders. **Send reminder** on the agreement's page sends one now.
+- **Remind signers every (days).** Signers who haven't signed get a reminder email this often, up to 5 times. Leave it empty for no reminders. **Send reminder** on the agreement's page sends one now: at most once an hour per signer (counting the invite), and reminders sent by hand don't use up the 5 automatic ones.
 - **Language.** The language of the signing page, the emails and the PDF's own labels. It's the client's language unless you pick another. Your agreement text is never translated.
-- **Linked to.** A client, project, estimate, recurring template and invoice.
+- **Linked to.** A client, project, estimate, recurring template and invoice. The project, estimate, recurring template and invoice must be the agreement's client's (a draft invoice with no client is fine).
 - **When everyone has signed.** Either or both:
   - **Send the linked invoice.** The invoice must still be a draft. It's emailed to the client with its PDF and marked sent. For example: sign the retainer agreement, then the first invoice goes out.
   - **Activate the linked recurring template.** A paused template becomes active and starts from its next date on or after today.
@@ -55,7 +55,7 @@ Signers get their link by email. Email has to be set up first (Settings → Emai
 The signer opens their link and reads the agreement. Then they sign:
 
 - **Type**: their full name, the default. Signing works with the keyboard alone.
-- **Draw**: with a mouse, finger or stylus. The drawn signature is kept with the typed name.
+- **Draw**: with a mouse, finger or stylus. The drawn signature is kept with the typed name. A blank or tiny drawing (a dot) is refused.
 
 They tick the box agreeing that their electronic signature is the legal equivalent of a handwritten one, then click **Sign**. Freshbos records the signature, the time, their IP address and their browser.
 
@@ -83,16 +83,16 @@ Owners get an email and a push notification when a signer signs (while others st
 ## Voiding, expiry and deleting
 
 - **Void** cancels an agreement that's out for signature. Signers who were sent it are told it was cancelled. The reason you give goes in the audit trail.
-- An agreement **expires** the day after its sign-by date, if it hasn't been signed by then.
+- An agreement **expires** at midnight at the end of its sign-by date, in your business's timezone (Settings → Business), if it hasn't been signed by then.
 - You can delete drafts and agreements that were voided, declined or expired. Signed agreements can't be deleted.
 
 ## Permissions
 
-| Role                             | Agreements                                                                   |
-| -------------------------------- | ---------------------------------------------------------------------------- |
-| Owner, Admin                     | Everything, including countersigning                                         |
-| Manager                          | Create, send, remind and void; not delete (no Delete records) or countersign |
-| Accountant, Employee, Contractor | No access (they don't have the Estimates module)                             |
+| Role                             | Agreements                                                                                        |
+| -------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Owner, Admin                     | Everything, including countersigning                                                              |
+| Manager                          | Create, send, remind and void; not delete (no Delete records) or countersign                      |
+| Accountant, Employee, Contractor | No access (they don't have the Estimates module), including agreement emails in the email history |
 
 A custom role needs the Estimates module to see agreements, and **Create invoices** to create and send them. Deleting needs **Delete records**. A member who sees only some clients sees only those clients' agreements.
 
