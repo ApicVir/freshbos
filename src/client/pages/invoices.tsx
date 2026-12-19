@@ -214,6 +214,17 @@ function duplicateDueDate(inv: InvoiceRow, today: string): string {
 }
 
 /** Status shown for an invoice. `today` is the business-timezone date (YYYY-MM-DD) from useToday(). */
+/**
+ * The invoice's status, lowercased. A deleted invoice's status is "deleted"; the status it had
+ * (and gets back on restore) is kept in v3Status, so the deleted list shows Draft, Sent…
+ */
+function statusBeforeDeletion(inv: InvoiceRow): string {
+  const s = (inv.status ?? "").toLowerCase();
+  if (s !== "deleted") return s;
+  const row = inv as InvoiceRow & { v3Status?: string | null; displayStatus?: string | null };
+  return String(row.v3Status || row.displayStatus || "sent").toLowerCase();
+}
+
 export function displayStatus(inv: InvoiceRow, today: string): string {
   const ps = (inv.paymentStatus ?? "").toLowerCase();
   if (ps === "paid" || ps === "auto-paid") return "Paid";
@@ -222,7 +233,7 @@ export function displayStatus(inv: InvoiceRow, today: string): string {
     const due = Number(inv.outstanding ?? 0);
     return due > 0 && daysOverdue(inv, today) > 0 ? "Overdue" : "Partially Paid";
   }
-  const s = (inv.status ?? "").toLowerCase();
+  const s = statusBeforeDeletion(inv);
   if (s === "paid") return "Paid";
   if (s === "draft") return "Draft";
   const out = Number(inv.outstanding ?? inv.amount ?? 0);
@@ -1059,7 +1070,13 @@ export function InvoicesPage() {
 
           {/* All Invoices Table */}
           <DataTable<InvoiceRow>
-            title="All Invoices"
+            title={
+              hiddenView === "deleted"
+                ? "Deleted Invoices"
+                : hiddenView === "archived"
+                  ? "Archived Invoices"
+                  : "All Invoices"
+            }
             onQuickAdd={() => navigate({ to: "/invoices/new" })}
             rows={showArchived ? archivedFiltered : filtered}
             columns={columns}
@@ -1765,7 +1782,10 @@ export function InvoiceDetailPage() {
   const qc = useQueryClient();
 
   const { data, isLoading, error } = useResource<InvoiceRow>("invoices", invoiceId);
-  const allInvoices = useResourceList<InvoiceRow>("invoices");
+  // Archived invoices too: an archived unpaid invoice is still owed (src/shared/receivables.ts).
+  const allInvoices = useResourceList<InvoiceRow>("invoices", undefined, {
+    list: { includeArchived: true },
+  });
   const payments = useResourceList<PaymentRow>("payments");
   const deletePayment = useDeleteResource("payments");
   const canRefund = useCanRefundPayments();
@@ -1843,18 +1863,18 @@ export function InvoiceDetailPage() {
   const overpaymentCredit = overpaymentCreditFor(creditNotes.data ?? [], inv.sourceId);
 
   // Client outstanding invoices summary banner
-  const clientOutstandingInvoices = (allInvoices.data ?? []).filter((other) => {
-    if (other.clientSourceId !== inv.clientSourceId) return false;
-    const out = Number(other.outstanding ?? 0);
-    return (
-      out > 0 && displayStatus(other, today) !== "Draft" && displayStatus(other, today) !== "Paid"
-    );
-  });
+  // The receivables rule (src/shared/receivables.ts): issued, not deleted, archived included.
+  const clientOutstandingInvoices = (allInvoices.data ?? []).filter(
+    (other) =>
+      other.clientSourceId === inv.clientSourceId &&
+      (other.status ?? "").toLowerCase() !== "deleted" &&
+      receivableBalance(other) > 0,
+  );
   // Per currency, this invoice's first: amounts in different currencies are never added together.
   const clientOutstandingByCurrency = totalsByCurrency(
     clientOutstandingInvoices,
     (other) => other.currencyCode ?? defaultCurrency(),
-    (other) => Number(other.outstanding ?? 0),
+    (other) => receivableBalance(other),
     currency,
   );
 

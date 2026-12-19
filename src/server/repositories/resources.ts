@@ -139,7 +139,11 @@ import { accountUsage, archiveBlocker, deleteBlocker, typeLocked } from "./chart
 import { accountRoleSummary, checkedAccountMapping, sameNameAccount } from "./account-mapping";
 import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
 import { splitExpenseTotal } from "../../shared/expense-tax";
-import { receivableBalance, summarizeReceivables } from "../../shared/receivables";
+import {
+  isReceivableInvoice,
+  receivableBalance,
+  summarizeReceivables,
+} from "../../shared/receivables";
 import { defaultInvoiceDueDate } from "../../shared/invoice-terms";
 
 export type ResourceName =
@@ -2214,14 +2218,16 @@ export function summarizeDashboard(
     .all()
     .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
 
-  // What clients owe counts archived invoices too (src/shared/receivables.ts).
-  const owedInvoices = db
+  // What clients owe, and what was invoiced and paid, count archived invoices too
+  // (src/shared/receivables.ts): archiving only tidies the list.
+  const issuedInvoices = db
     .select()
     .from(invoices)
     .where(sql`coalesce(${invoices.visibilityState}, 0) <> 1`)
     .all()
     .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null))
-    .filter((r) => receivableBalance(r) > 0);
+    .filter((r) => isReceivableInvoice(r));
+  const owedInvoices = issuedInvoices.filter((r) => receivableBalance(r) > 0);
   const receivablesIn = (curr: string) =>
     summarizeReceivables(owedInvoices, {
       currency: curr,
@@ -2269,7 +2275,7 @@ export function summarizeDashboard(
       baseCurrency,
       currency,
       ...activeInvoices.map((i) => curOf(i.currencyCode)),
-      ...owedInvoices.map((i) => curOf(i.currencyCode)),
+      ...issuedInvoices.map((i) => curOf(i.currencyCode)),
       ...activeExpenses.map((e) => curOf(e.currencyCode)),
       ...activePayments.map((p) => curOf(p.currencyCode)),
     ]),
@@ -2277,6 +2283,7 @@ export function summarizeDashboard(
 
   for (const curr of availableCurrencies) {
     const currInvs = activeInvoices.filter((i) => curOf(i.currencyCode) === curr);
+    const currIssued = issuedInvoices.filter((i) => curOf(i.currencyCode) === curr);
     const currExps = activeExpenses.filter((e) => curOf(e.currencyCode) === curr);
     const currPays = activePayments.filter((p) => curOf(p.currencyCode) === curr);
 
@@ -2286,17 +2293,15 @@ export function summarizeDashboard(
     let invoicedTotal = 0;
 
     for (const inv of currInvs) {
-      const amt = num(inv.amount);
-      const out = num(inv.outstanding);
-      const paidAmt = num(inv.paidAmount ?? Math.max(0, amt - out));
       const isDraft =
         inv.status === "draft" || inv.v3Status === "draft" || inv.displayStatus === "draft";
-      if (isDraft) {
-        draft = addMoney(draft, out || amt);
-      } else {
-        invoicedTotal = addMoney(invoicedTotal, amt);
-        paid = addMoney(paid, paidAmt);
-      }
+      if (isDraft) draft = addMoney(draft, num(inv.outstanding) || num(inv.amount));
+    }
+    for (const inv of currIssued) {
+      const amt = num(inv.amount);
+      const out = num(inv.outstanding);
+      invoicedTotal = addMoney(invoicedTotal, amt);
+      paid = addMoney(paid, num(inv.paidAmount ?? Math.max(0, amt - out)));
     }
 
     byCurrency[curr] = {
@@ -5230,10 +5235,13 @@ function createTypedResourceImpl(
         fname: str(body.firstName ?? body.fname) ?? clientRow?.firstName ?? "",
         lname: str(body.lastName ?? body.lname) ?? clientRow?.lastName ?? "",
         street: str(body.street) ?? clientRow?.pStreet ?? "",
+        street2: str(body.street2) ?? clientRow?.pStreet2 ?? "",
         city: str(body.city) ?? clientRow?.pCity ?? "",
         province: str(body.province) ?? clientRow?.pProvince ?? "",
         code: str(body.code) ?? clientRow?.pCode ?? "",
         country: str(body.country) ?? clientRow?.pCountry ?? "",
+        vat_name: str(body.vatName ?? body.vat_name) ?? clientRow?.vatName ?? null,
+        vat_number: str(body.vatNumber ?? body.vat_number) ?? clientRow?.vatNumber ?? "",
         ext_archive: 0,
         vis_state: 0,
         lines: rawLines,
@@ -5270,10 +5278,13 @@ function createTypedResourceImpl(
           firstName: str(body.firstName ?? body.fname) ?? clientRow?.firstName ?? null,
           lastName: str(body.lastName ?? body.lname) ?? clientRow?.lastName ?? null,
           street: str(body.street) ?? clientRow?.pStreet ?? null,
+          street2: str(body.street2) ?? clientRow?.pStreet2 ?? null,
           city: str(body.city) ?? clientRow?.pCity ?? null,
           province: str(body.province) ?? clientRow?.pProvince ?? null,
           code: str(body.code) ?? clientRow?.pCode ?? null,
           country: str(body.country) ?? clientRow?.pCountry ?? null,
+          vatName: str(body.vatName ?? body.vat_name) ?? clientRow?.vatName ?? null,
+          vatNumber: str(body.vatNumber ?? body.vat_number) ?? clientRow?.vatNumber ?? null,
           presentationJson: presentation,
           contactsJson: [],
           auditLogsJson: auditLogs,

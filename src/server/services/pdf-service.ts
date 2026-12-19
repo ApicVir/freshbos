@@ -2233,13 +2233,20 @@ function estimateValidUntil(raw: Record<string, unknown>): string {
 /** Proposal sections (array of {title, content}, or the legacy {overview, scope, timeline} object). */
 export function proposalSectionsOf(
   raw: Record<string, unknown>,
-): Array<{ title: string; content: string }> {
+): Array<{ title: string; content: string; type?: string }> {
   const src = raw.proposalSections ?? raw.proposal_sections;
   if (Array.isArray(src)) {
-    return src
-      .filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null)
-      .map((x) => ({ title: String(x.title ?? ""), content: String(x.content ?? "") }))
-      .filter((x) => x.title.trim() || x.content.trim());
+    return (
+      src
+        .filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null)
+        // The type is kept so proposalSectionTitle can translate a default title.
+        .map((x) => ({
+          title: String(x.title ?? ""),
+          content: String(x.content ?? ""),
+          type: typeof x.type === "string" ? x.type : undefined,
+        }))
+        .filter((x) => x.title.trim() || x.content.trim())
+    );
   }
   if (src && typeof src === "object") {
     const titles: Record<string, string> = {
@@ -2249,7 +2256,7 @@ export function proposalSectionsOf(
     };
     return Object.entries(src as Record<string, unknown>)
       .filter(([, v]) => typeof v === "string" && v.trim())
-      .map(([k, v]) => ({ title: titles[k] ?? k, content: String(v) }));
+      .map(([k, v]) => ({ title: titles[k] ?? k, content: String(v), type: k }));
   }
   return [];
 }

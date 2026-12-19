@@ -1,4 +1,5 @@
 /** Sent emails (/api/emails, /api/emails/send) and per-user notifications (/api/notifications*). */
+import { statementPeriodProblem } from "../../shared/client-statement";
 import { desc, eq, notLike } from "drizzle-orm";
 import { AUTOMATIC_AUDIT_PREFIX } from "../audit/record-changes";
 import { z } from "zod";
@@ -143,6 +144,10 @@ export const sendEmailOp = defineOp({
         ? { clientSourceId: payload.clientSourceId ?? payload.entitySourceId }
         : {}),
     });
+    if (payload.entityType === "statement" || payload.entityType === "client_statement") {
+      const periodProblem = statementPeriodProblem(payload.periodStart, payload.periodEnd);
+      if (periodProblem) throw new OpError(400, periodProblem);
+    }
     // sendEmail throws EmailNotConfiguredError (503), EmailValidationError (400) or
     // EmailDeliveryError (502); executeOp keeps those statuses.
     const sent = await sendEmail(ctx.db, {

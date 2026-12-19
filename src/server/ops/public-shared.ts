@@ -7,8 +7,10 @@
  * - Online payment only exists when Stripe is configured, and only goes through Stripe Checkout.
  */
 import { eq } from "drizzle-orm";
+import { documentAddress } from "../../shared/address";
 import {
   checkoutLinks,
+  clients,
   estimateLines,
   estimates,
   invoiceLines,
@@ -28,6 +30,7 @@ import { OpError } from "./types";
 import type { OpContext } from "./types";
 
 export type InvoiceRow = typeof invoices.$inferSelect;
+type ClientRow = typeof clients.$inferSelect;
 export type EstimateRow = typeof estimates.$inferSelect;
 export type CheckoutLinkRow = typeof checkoutLinks.$inferSelect;
 type LineRow = typeof invoiceLines.$inferSelect | typeof estimateLines.$inferSelect;
@@ -265,20 +268,36 @@ export function totalsFor(lines: LineRow[], discountTotal: string | null, total:
   };
 }
 
-export function billTo(doc: InvoiceRow | EstimateRow) {
+/**
+ * Who the document is billed to, as the in-app page and the PDF print it: the document's own
+ * snapshot, each missing part (address line 2, tax ID) taken from the client
+ * (src/shared/address.ts documentAddress).
+ */
+export function billTo(doc: InvoiceRow | EstimateRow, client?: ClientRow | null) {
+  const address = documentAddress(doc, client);
+  const ownVat = (doc.vatNumber ?? "").trim();
   return {
     organization: doc.organization ?? "",
     firstName: doc.firstName ?? "",
     lastName: doc.lastName ?? "",
-    street: doc.street ?? "",
-    street2: doc.street2 ?? "",
-    city: doc.city ?? "",
-    province: doc.province ?? "",
-    postalCode: doc.code ?? "",
-    country: doc.country ?? "",
-    vatName: doc.vatName ?? "",
-    vatNumber: doc.vatNumber ?? "",
+    street: address.street ?? "",
+    street2: address.street2 ?? "",
+    city: address.city ?? "",
+    province: address.province ?? "",
+    postalCode: address.postalCode ?? "",
+    country: address.country ?? "",
+    vatName: (ownVat ? doc.vatName : client?.vatName) ?? "",
+    vatNumber: ownVat || (client?.vatNumber ?? "").trim(),
   };
+}
+
+/** The document's client row, for `billTo`'s fallbacks. */
+export function documentClient(
+  db: OpContext["db"],
+  doc: { clientSourceId?: string | null },
+): ClientRow | undefined {
+  if (!doc.clientSourceId) return undefined;
+  return db.select().from(clients).where(eq(clients.sourceId, doc.clientSourceId)).get();
 }
 
 export function isInvoiceDraft(inv: InvoiceRow): boolean {

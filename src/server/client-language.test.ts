@@ -162,6 +162,28 @@ describe("client language", () => {
     expect(sent[1].subject).toBe("Invoice 0041");
   });
 
+  it("writes the online link line and the attachment's file name in the client's language", async () => {
+    const { t, sent } = await setup();
+    const res = await t.request("POST", "/api/emails/send", {
+      entityType: "invoice",
+      entitySourceId: "41",
+      attachPdf: true,
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(sent[0].text).toContain("Consultez la facture 0041 en ligne sur");
+    expect(sent[0].text).not.toMatch(/View invoice|Pay now/);
+    expect(sent[0].attachments.map((a: { filename: string }) => a.filename)).toEqual([
+      "Facture-0041.pdf",
+    ]);
+    await t.request("POST", "/api/emails/send", {
+      entityType: "invoice",
+      entitySourceId: "42",
+      attachPdf: true,
+    });
+    expect(sent[1].text).toContain("View invoice 0042 online at");
+    expect(sent[1].attachments[0].filename).toBe("Invoice-0042.pdf");
+  });
+
   it("saves a client's language on create and edit, defaulting to the business's", async () => {
     const { t } = await setup();
     const created = (

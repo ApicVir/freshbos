@@ -2,6 +2,7 @@
 // (never from imported FreshBooks rawJson balances). All sums are in integer cents.
 import type { GenericRow, InvoiceRow } from "../../lib/api";
 import { fromMinor, toMinor } from "../../../shared/business";
+import { isReceivableInvoice } from "../../../shared/receivables";
 
 export type CurrencyCents = Map<string, number>;
 
@@ -32,6 +33,14 @@ function add(m: CurrencyCents, cur: string, cents: number) {
 export function invoiceIsActive(inv: InvoiceRow): boolean {
   const st = (inv.status ?? "").toLowerCase();
   return (inv.visibilityState ?? 0) === 0 && st !== "deleted";
+}
+
+/**
+ * Issued (not a draft) and not deleted, archived included: an invoice that counts in what the
+ * client was billed and owes. The same rule as the dashboard (src/shared/receivables.ts).
+ */
+export function invoiceCountsAsReceivable(inv: InvoiceRow): boolean {
+  return (inv.status ?? "").toLowerCase() !== "deleted" && isReceivableInvoice(inv);
 }
 
 export function invoiceIsDraft(inv: InvoiceRow): boolean {
@@ -87,13 +96,15 @@ export function computeClientBalances(
     return b;
   };
   for (const inv of invoices) {
-    if (!inv.clientSourceId || !invoiceIsActive(inv)) continue;
+    if (!inv.clientSourceId) continue;
     const cur = (inv.currencyCode || fallbackCurrency(inv.clientSourceId)).toUpperCase();
-    const b = get(inv.clientSourceId);
     if (invoiceIsDraft(inv)) {
-      add(b.draft, cur, toMinor(inv.amount));
+      if (invoiceIsActive(inv)) add(get(inv.clientSourceId).draft, cur, toMinor(inv.amount));
       continue;
     }
+    // Archived invoices still count: archiving only tidies the list.
+    if (!invoiceCountsAsReceivable(inv)) continue;
+    const b = get(inv.clientSourceId);
     add(b.billed, cur, toMinor(inv.amount));
     const out = invoiceOutstandingCents(inv);
     add(b.outstanding, cur, out);

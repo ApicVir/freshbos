@@ -96,6 +96,7 @@ import {
 } from "./ops/shared";
 import {
   computeClientBalances,
+  invoiceCountsAsReceivable,
   invoiceIsDraft,
   invoiceIsOverdue,
   invoiceIsPaid,
@@ -197,7 +198,10 @@ export function ClientsPage() {
   const toast = useToast();
 
   const { data: clientsData, isLoading } = useAllClients();
-  const invoicesQuery = useResourceList<InvoiceRow>("invoices");
+  // Archived invoices too: an archived unpaid invoice is still owed (src/shared/receivables.ts).
+  const invoicesQuery = useResourceList<InvoiceRow>("invoices", undefined, {
+    list: { includeArchived: true },
+  });
   const sentEmailsQuery = useResourceList<GenericRow>("sentEmails");
   const creditNotesQuery = useResourceList<GenericRow>("creditNotes");
   const today = useToday();
@@ -1253,7 +1257,10 @@ export function ClientDetailPage() {
 
   const { data, isLoading } = useResource<ClientRow>("clients", clientId);
   const allClientsQuery = useResourceList<ClientRow>("clients");
-  const invoicesQuery = useResourceList<InvoiceRow>("invoices");
+  // Archived invoices too: an archived unpaid invoice is still owed (src/shared/receivables.ts).
+  const invoicesQuery = useResourceList<InvoiceRow>("invoices", undefined, {
+    list: { includeArchived: true },
+  });
   const estimatesQuery = useResourceList<EstimateRow>("estimates");
   const expensesQuery = useExpenses();
   const projectsQuery = useResourceList<GenericRow>("projects");
@@ -1326,6 +1333,10 @@ export function ClientDetailPage() {
       i.clientSourceId === effectiveClientId &&
       (i.visibilityState ?? 0) === 0 &&
       (i.status ?? "") !== "deleted",
+  );
+  // Issued (not draft, not deleted) invoices, archived included: what the client was billed and owes.
+  const clientIssuedInvoices = (invoicesQuery.data ?? []).filter(
+    (i) => i.clientSourceId === effectiveClientId && invoiceCountsAsReceivable(i),
   );
   const clientEstimates = (estimatesQuery.data ?? []).filter(
     (e) => e.clientSourceId === effectiveClientId,
@@ -1400,20 +1411,20 @@ export function ClientDetailPage() {
   const invCur = (i: InvoiceRow) => (i.currencyCode || defaultCur).toUpperCase();
   const invoiceCurrencies = Array.from(new Set(clientInvoices.map(invCur)));
   const inActive = clientInvoices.filter((i) => invCur(i) === activeCurrency);
+  // Owed and billed totals count archived invoices too, like the dashboard and the statement.
+  const issuedInActive = clientIssuedInvoices.filter((i) => invCur(i) === activeCurrency);
   const outstandingAmount = fromMinor(
-    inActive.reduce((acc, i) => acc + invoiceOutstandingCents(i), 0),
+    issuedInActive.reduce((acc, i) => acc + invoiceOutstandingCents(i), 0),
   );
   const overdueAmount = fromMinor(
-    inActive
+    issuedInActive
       .filter((i) => invoiceIsOverdue(i, today))
       .reduce((acc, i) => acc + invoiceOutstandingCents(i), 0),
   );
   const draftAmount = fromMinor(
     inActive.filter(invoiceIsDraft).reduce((acc, i) => acc + toMinor(i.amount), 0),
   );
-  const lifetimeBilled = fromMinor(
-    inActive.filter((i) => !invoiceIsDraft(i)).reduce((acc, i) => acc + toMinor(i.amount), 0),
-  );
+  const lifetimeBilled = fromMinor(issuedInActive.reduce((acc, i) => acc + toMinor(i.amount), 0));
 
   const unbilledTimeSeconds = clientTimeEntries.reduce((acc, t) => {
     const cols = t as unknown as { duration?: number | null; billed?: boolean | number | null };
@@ -1897,7 +1908,7 @@ export function ClientDetailPage() {
                 </div>
                 <div>
                   <strong>Total Lifetime Billed:</strong> {money(lifetimeBilled, activeCurrency)}{" "}
-                  across {clientInvoices.filter((i) => !invoiceIsDraft(i)).length} invoices
+                  across {clientIssuedInvoices.length} invoices
                 </div>
                 <div>
                   <strong>Last Updated:</strong> {formatDate(client.updatedAt)}
@@ -3077,7 +3088,9 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
         organization: client.organization ?? name,
         contactName: fullName(client.firstName, client.lastName) || undefined,
         email: client.email ?? undefined,
+        // The same address as the statement PDF (src/shared/address.ts prints these lines).
         street: (raw.p_street as string) || undefined,
+        street2: (raw.p_street2 as string) || undefined,
         city: (raw.p_city as string) || undefined,
         province: (raw.p_province as string) || undefined,
         postalCode: (raw.p_code as string) || undefined,

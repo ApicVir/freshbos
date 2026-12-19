@@ -68,6 +68,7 @@ import {
 } from "../stripe";
 import {
   billTo,
+  documentClient,
   checkoutFailure,
   checkoutLinkPricing,
   findEstimateByToken,
@@ -313,7 +314,7 @@ export const getInvoice = defineOp({
             ...resolveDocumentStyle(inv.rawJson, documentBrandFrom(settingsOf(ctx))),
             styleOverride: true,
           },
-          ...billTo(inv),
+          ...billTo(inv, documentClient(db, inv)),
         },
         lines: lines.map(lineDto),
         totals: totalsFor(lines, inv.discountTotal, inv.amount),
@@ -772,7 +773,7 @@ export const getEstimate = defineOp({
             ...resolveDocumentStyle(raw, documentBrandFrom(settingsOf(ctx))),
             styleOverride: true,
           },
-          ...billTo(est),
+          ...billTo(est, documentClient(db, est)),
         },
         lines: lines.map(lineDto),
         totals: totalsFor(lines, est.discountTotal, est.amount),
