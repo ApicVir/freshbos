@@ -30,6 +30,10 @@ export function createMemoryStorage(): FileStorage & { objects: Map<string, Uint
     async delete(key) {
       objects.delete(key);
     },
+    async head(key) {
+      const b = objects.get(key);
+      return b ? { size: b.byteLength } : null;
+    },
   };
 }
 

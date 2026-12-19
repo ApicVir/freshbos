@@ -29,5 +29,10 @@ export function createR2FileStorage(bucket: R2Bucket | undefined): FileStorage {
     async delete(key) {
       if (bucket && key) await bucket.delete(key);
     },
+    async head(key) {
+      if (!bucket || !key) return null;
+      const obj = await bucket.head(key);
+      return obj ? { size: obj.size } : null;
+    },
   };
 }

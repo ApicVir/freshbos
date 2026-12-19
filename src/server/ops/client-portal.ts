@@ -88,7 +88,18 @@ import {
   DOCUMENT_ATTACHMENT_RELATION,
   listDocumentAttachments,
 } from "../repositories/files";
-import { attachmentDto, MAX_PROJECT_FILES, readDocumentAttachment } from "./document-attachments";
+import {
+  attachmentDto,
+  locateDocumentAttachment,
+  readDocumentAttachment,
+} from "./document-attachments";
+import {
+  assertProjectHasRoom,
+  finishProjectUpload,
+  ProjectUploadFinishFields,
+  ProjectUploadStartFields,
+  startProjectUpload,
+} from "./project-file-uploads";
 import { storeUpload } from "./domain-files";
 import { clientProject, clientProjects } from "./projects";
 import { assertVisible } from "./record-scope";
@@ -700,6 +711,19 @@ export const portalProjectFile = defineOp({
   },
 });
 
+/** Where that file is stored, for the route to stream it from R2. Same checks as `portalProjectFile`. */
+export const portalProjectFileLocate = defineOp({
+  access: "public",
+  input: PortalProjectFileInput,
+  run: (ctx, { projectSourceId, fileSourceId }) => {
+    publicRateLimit(ctx, "portal-files", 60);
+    const { client } = requireFullPortalAccess(ctx);
+    const project = clientProject(ctx, client.sourceId, projectSourceId);
+    if (!project) throw new OpError(404, "Project not found");
+    return locateDocumentAttachment(ctx, "project", project.sourceId, fileSourceId);
+  },
+});
+
 /** The client-facing list of a project's files: which ones this person shared (and may remove). */
 function portalFiles(ctx: Pick<OpContext, "db">, projectSourceId: string, email: string) {
   return listDocumentAttachments(ctx.db, "project", projectSourceId).map((a) => ({
@@ -716,41 +740,80 @@ export const PortalProjectUploadInput = z.object({
   projectSourceId: z.string().min(1).max(200),
   filename: z.string().max(500),
   bytes: z.instanceof(Uint8Array),
+  /** Uploaded to go with a discussion post: the post's email tells the team, not one per file. */
+  forPost: z.boolean().optional(),
 });
+
+/** The signed-in client's invited project, with the upload rate limits counted. */
+function portalUploadTarget(ctx: OpContext, projectSourceId: string) {
+  publicRateLimit(ctx, "portal-files", 60);
+  const { client, session } = requireFullPortalAccess(ctx);
+  const project = clientProject(ctx, client.sourceId, projectSourceId);
+  if (!project) throw new OpError(404, "Project not found");
+  if (
+    !rateLimit(`portal-upload-ip:${ctx.request.clientIp}`, PORTAL_UPLOADS_PER_IP, 10 * 60 * 1000) ||
+    !rateLimit(
+      `portal-upload-project:${project.sourceId}`,
+      PORTAL_PROJECT_UPLOADS_PER_HOUR,
+      ONE_HOUR,
+    )
+  )
+    throw new OpError(429, "Too many uploads. Please wait a few minutes.", {
+      code: "rate_limited",
+    });
+  return { client, session, project };
+}
+
+/** The team hears about a file the client shared, unless it came with a post (that email lists it). */
+function clientFileAdded(
+  ctx: OpContext,
+  target: { client: ClientRow; session: { email: string }; project: { sourceId: string } },
+  file: { sourceId: string; filename: string },
+  forPost: boolean | undefined,
+) {
+  ctx.services.recordEvent(
+    forPost ? "project.client_file_attached" : "project.client_file_added",
+    "client-portal",
+    {
+      projectSourceId: target.project.sourceId,
+      clientSourceId: target.client.sourceId,
+      fileSourceId: file.sourceId,
+      filename: file.filename,
+      authorName: clientDisplayName(target.client),
+      authorEmail: target.session.email,
+    },
+  );
+}
+
+/** The portal's answer to an upload: the project's files, and the one just added. */
+function portalUploadResult(
+  ctx: OpContext,
+  projectSourceId: string,
+  email: string,
+  fileSourceId: string,
+) {
+  const list = portalFiles(ctx, projectSourceId, email);
+  return {
+    ok: true as const,
+    data: list,
+    file: list.find((f) => f.fileSourceId === fileSourceId) ?? null,
+  };
+}
 
 /**
  * POST /api/portal/projects/:projectSourceId/files: an invited client shares a file on the project
  * (FreshBooks: clients post files in a project's discussion). The same checks as the team's uploads
  * (size, type sniffed from the bytes, the project's file limit), rate limited, and the owners are
- * emailed (Settings → Notifications → "A client comments…").
+ * emailed (Settings → Notifications → "A client comments…"). Files up to 10 MB come in one call;
+ * bigger ones are streamed to R2 by the route (`portalProjectFileUploadStart` / `…Finish`).
  */
 export const portalProjectFileUpload = defineOp({
   access: "public",
   input: PortalProjectUploadInput,
-  run: async (ctx, { projectSourceId, filename, bytes }) => {
-    publicRateLimit(ctx, "portal-files", 60);
-    const { client, session } = requireFullPortalAccess(ctx);
-    const project = clientProject(ctx, client.sourceId, projectSourceId);
-    if (!project) throw new OpError(404, "Project not found");
-    if (
-      !rateLimit(
-        `portal-upload-ip:${ctx.request.clientIp}`,
-        PORTAL_UPLOADS_PER_IP,
-        10 * 60 * 1000,
-      ) ||
-      !rateLimit(
-        `portal-upload-project:${project.sourceId}`,
-        PORTAL_PROJECT_UPLOADS_PER_HOUR,
-        ONE_HOUR,
-      )
-    )
-      throw new OpError(429, "Too many uploads. Please wait a few minutes.", {
-        code: "rate_limited",
-      });
-    if (listDocumentAttachments(ctx.db, "project", project.sourceId).length >= MAX_PROJECT_FILES)
-      throw new OpError(400, `A project can have at most ${MAX_PROJECT_FILES} files.`, {
-        code: "too_many_files",
-      });
+  run: async (ctx, { projectSourceId, filename, bytes, forPost }) => {
+    const target = portalUploadTarget(ctx, projectSourceId);
+    const { client, session, project } = target;
+    assertProjectHasRoom(ctx, project.sourceId);
     const file = await storeUpload(
       ctx,
       {
@@ -761,17 +824,55 @@ export const portalProjectFileUpload = defineOp({
         relation: DOCUMENT_ATTACHMENT_RELATION,
       },
       { uploadedByClient: client.sourceId, uploadedByEmail: session.email },
+      { projectFile: true },
     );
-    ctx.services.recordEvent("project.client_file_added", "client-portal", {
-      projectSourceId: project.sourceId,
-      clientSourceId: client.sourceId,
-      fileSourceId: file.sourceId,
-      filename: file.originalFilename,
-      authorName: clientDisplayName(client),
-      authorEmail: session.email,
-    });
+    const fileSourceId = String(file.sourceId);
+    clientFileAdded(
+      ctx,
+      target,
+      { sourceId: fileSourceId, filename: file.originalFilename || filename },
+      forPost,
+    );
     ctx.setStatus(201);
-    return { ok: true as const, data: portalFiles(ctx, project.sourceId, session.email) };
+    return portalUploadResult(ctx, project.sourceId, session.email, fileSourceId);
+  },
+});
+
+const PortalProjectRef = z.object({ projectSourceId: z.string().min(1).max(200) });
+
+/** Streamed upload, step 1 (src/server/project-file-upload.ts): may this client add it, and where does it go. */
+export const portalProjectFileUploadStart = defineOp({
+  access: "public",
+  input: PortalProjectRef.merge(ProjectUploadStartFields),
+  run: (ctx, { projectSourceId, ...input }) => {
+    const { project } = portalUploadTarget(ctx, projectSourceId);
+    return startProjectUpload(ctx, project.sourceId, input);
+  },
+});
+
+/** Streamed upload, step 2: the bytes are in storage; record the file on the project. */
+export const portalProjectFileUploadFinish = defineOp({
+  access: "public",
+  input: PortalProjectRef.merge(ProjectUploadFinishFields).extend({
+    forPost: z.boolean().optional(),
+  }),
+  run: async (ctx, { projectSourceId, forPost, ...input }) => {
+    publicRateLimit(ctx, "portal-files", 60);
+    const { client, session } = requireFullPortalAccess(ctx);
+    const project = clientProject(ctx, client.sourceId, projectSourceId);
+    if (!project) throw new OpError(404, "Project not found");
+    const fileSourceId = await finishProjectUpload(ctx, project.sourceId, input, {
+      uploadedByClient: client.sourceId,
+      uploadedByEmail: session.email,
+    });
+    clientFileAdded(
+      ctx,
+      { client, session, project },
+      { sourceId: fileSourceId, filename: input.filename },
+      forPost,
+    );
+    ctx.setStatus(201);
+    return portalUploadResult(ctx, project.sourceId, session.email, fileSourceId);
   },
 });
 
@@ -987,5 +1088,8 @@ export const clientPortalOps = {
   "portal.documents": portalDocuments,
   "portal.projectFile": portalProjectFile,
   "portal.projectFileUpload": portalProjectFileUpload,
+  "portal.projectFileLocate": portalProjectFileLocate,
+  "portal.projectFileUploadStart": portalProjectFileUploadStart,
+  "portal.projectFileUploadFinish": portalProjectFileUploadFinish,
   "portal.projectFileDelete": portalProjectFileDelete,
 } as const;

@@ -281,6 +281,8 @@ export type DocumentAttachment = {
   uploadedByClient: string | null;
   /** The email address they were signed in with. */
   uploadedByEmail: string | null;
+  /** The project discussion post it was shared with, if any. */
+  commentSourceId: string | null;
 };
 
 function rawText(raw: unknown, key: string): string | null {
@@ -317,6 +319,7 @@ export function listDocumentAttachments(
       uploadedAt: file.downloadedAt ?? null,
       uploadedByClient: rawText(file.rawJson, "uploadedByClient"),
       uploadedByEmail: rawText(file.rawJson, "uploadedByEmail"),
+      commentSourceId: rawText(file.rawJson, "commentSourceId"),
     }));
 }
 

@@ -2,8 +2,13 @@
 // the client portal (signed in), and a project's discussion in the client portal. Comments are plain text: React renders them as text, never HTML.
 import { LinkifiedText } from "../../lib/linkify";
 import { useEffect, useState } from "react";
+import { Paperclip } from "lucide-react";
 import type { Translate } from "../../../shared/document-i18n";
+import { MAX_POST_FILES, PROJECT_FILE_ACCEPT } from "../../../shared/project-files";
 import { publicGet, publicPost } from "./portal-data";
+
+/** A file shared with a project discussion post. */
+export type ClientPostFile = { fileSourceId: string; filename: string; byteLength: number | null };
 
 export type ClientComment = {
   id: string;
@@ -11,6 +16,8 @@ export type ClientComment = {
   author: string;
   body: string;
   createdAt: string;
+  /** Project discussion: files shared with the post. */
+  files?: ClientPostFile[];
 };
 
 /** Matches the server (src/server/ops/document-comments.ts). */
@@ -38,6 +45,7 @@ export function ClientComments({
   extraBody,
   title,
   intro,
+  attach,
 }: {
   t: Translate;
   locale?: string;
@@ -50,11 +58,35 @@ export function ClientComments({
   /** Heading and intro line; default: the document's comments. */
   title?: string;
   intro?: string;
+  /** Project discussions: files can be shared with a post (uploaded to the project first). */
+  attach?: {
+    upload: (file: File) => Promise<{ file?: ClientPostFile; error?: string }>;
+    fileUrl: (fileSourceId: string) => string;
+  };
 }) {
   const [comments, setComments] = useState<ClientComment[] | null>(null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState<ClientPostFile[]>([]);
+  const [uploading, setUploading] = useState(false);
+
+  const addFiles = async (list: FileList | null) => {
+    if (!attach || !list?.length) return;
+    setUploading(true);
+    setError(null);
+    let count = pending.length;
+    for (const file of Array.from(list)) {
+      if (count >= MAX_POST_FILES) break;
+      const res = await attach.upload(file);
+      if (res.file) {
+        const added = res.file;
+        count++;
+        setPending((p) => [...p, added]);
+      } else if (res.error) setError(res.error);
+    }
+    setUploading(false);
+  };
 
   useEffect(() => {
     publicGet<{ data: ClientComment[] }>(listUrl)
@@ -64,17 +96,19 @@ export function ClientComments({
 
   const tooLong = text.length > MAX_COMMENT_LENGTH;
   const send = async () => {
-    if (!text.trim() || tooLong) return;
+    if ((!text.trim() && !pending.length) || tooLong) return;
     setSending(true);
     setError(null);
     try {
       const res = await publicPost<{ data?: ClientComment[]; code?: string }>(postUrl, {
         ...extraBody,
         body: text,
+        ...(pending.length ? { fileSourceIds: pending.map((f) => f.fileSourceId) } : {}),
       });
       if (res.ok && res.data.data) {
         setComments(res.data.data);
         setText("");
+        setPending([]);
       } else if (res.status === 429) setError(t("tooManyAttempts"));
       else if (res.data.code === "comment_too_long")
         setError(t("commentTooLong", { max: MAX_COMMENT_LENGTH }));
@@ -115,9 +149,27 @@ export function ClientComments({
                 <strong>{c.fromClient ? t("commentYou") : c.author}</strong>
                 <span className="muted"> · {formatWhen(c.createdAt, locale)}</span>
               </div>
-              <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 14 }}>
-                <LinkifiedText text={c.body} />
-              </div>
+              {c.body ? (
+                <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 14 }}>
+                  <LinkifiedText text={c.body} />
+                </div>
+              ) : null}
+              {attach && c.files?.length ? (
+                <ul style={{ listStyle: "none", padding: 0, margin: "6px 0 0", fontSize: 13.5 }}>
+                  {c.files.map((f) => (
+                    <li key={f.fileSourceId}>
+                      <Paperclip size={13} aria-hidden />{" "}
+                      <a
+                        href={attach.fileUrl(f.fileSourceId)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {f.filename}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </li>
           ))}
         </ol>
@@ -142,15 +194,63 @@ export function ClientComments({
           {error}
         </div>
       ) : null}
-      <button
-        type="button"
-        className="btn primary"
-        style={{ marginTop: 8 }}
-        disabled={sending || !text.trim() || tooLong}
-        onClick={send}
+      {pending.length ? (
+        <ul style={{ listStyle: "none", padding: 0, margin: "6px 0 0", fontSize: 13.5 }}>
+          {pending.map((f) => (
+            <li key={f.fileSourceId}>
+              <Paperclip size={13} aria-hidden /> {f.filename}{" "}
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: "0 6px", fontSize: 12.5 }}
+                aria-label={`${t("projectRemoveFile")} ${f.filename}`}
+                onClick={() =>
+                  setPending((p) => p.filter((x) => x.fileSourceId !== f.fileSourceId))
+                }
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div
+        style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}
       >
-        {sending ? t("postingComment") : t("postComment")}
-      </button>
+        <button
+          type="button"
+          className="btn primary"
+          disabled={sending || uploading || (!text.trim() && !pending.length) || tooLong}
+          onClick={send}
+        >
+          {sending ? t("postingComment") : t("postComment")}
+        </button>
+        {attach ? (
+          <>
+            <label
+              className="btn"
+              style={{ cursor: uploading ? "default" : "pointer" }}
+              aria-disabled={uploading || pending.length >= MAX_POST_FILES}
+            >
+              {uploading ? t("projectUploading") : t("projectAttachFiles")}
+              <input
+                type="file"
+                multiple
+                hidden
+                disabled={uploading || pending.length >= MAX_POST_FILES}
+                accept={PROJECT_FILE_ACCEPT}
+                onChange={(e) => {
+                  void addFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+            <span className="muted" style={{ fontSize: 12.5 }}>
+              {t("projectFileHint")}
+            </span>
+          </>
+        ) : null}
+      </div>
     </section>
   );
 }

@@ -31,6 +31,11 @@ import type { Raw } from "./documents/portal-data";
 import { PortalShell } from "./public-portal";
 import { queryClient } from "../app/query-client";
 import { ClientComments } from "./documents/client-comments";
+import {
+  MAX_PROJECT_FILE_BYTES,
+  PROJECT_FILE_ACCEPT,
+  uploadProjectFile,
+} from "../../shared/project-files";
 import { clientPayError } from "./documents/portal-data";
 import { payWithSavedMethod, savedMethodName, useSavedMethod } from "./documents/saved-method-pay";
 import { DecimalInput } from "../components/decimal-input";
@@ -1540,28 +1545,38 @@ function ProjectPanel({
   const [error, setError] = useState<string | null>(null);
   useEffect(() => setFiles(project.files), [project]);
 
+  /** Uploads one file to the project; `forPost` when it goes with a discussion post. */
+  const sendFile = async (
+    file: File,
+    forPost: boolean,
+  ): Promise<{ file?: PortalProjectFile; error?: string }> => {
+    if (file.size > MAX_PROJECT_FILE_BYTES)
+      return { error: t("projectFileTooLarge", { name: file.name }) };
+    try {
+      const res = await uploadProjectFile(`${base}/files${forPost ? "?forPost=1" : ""}`, file);
+      const json = (await res.json().catch(() => ({}))) as {
+        data?: PortalProjectFile[];
+        file?: PortalProjectFile | null;
+      };
+      if (res.ok && json.data) {
+        setFiles(json.data);
+        return json.file ? { file: json.file } : {};
+      }
+      if (res.status === 429) return { error: t("tooManyAttempts") };
+      if (res.status === 413) return { error: t("projectFileTooLarge", { name: file.name }) };
+      return { error: t("projectFileError", { name: file.name }) };
+    } catch {
+      return { error: t("projectFileError", { name: file.name }) };
+    }
+  };
+
   const upload = async (list: FileList | null) => {
     if (!list?.length) return;
     setBusy(true);
     setError(null);
     for (const file of Array.from(list)) {
-      if (file.size > PROJECT_FILE_MAX_BYTES) {
-        setError(t("projectFileTooLarge", { name: file.name }));
-        continue;
-      }
-      const form = new FormData();
-      form.append("file", file);
-      try {
-        const res = await fetch(`${base}/files`, { method: "POST", body: form });
-        const json = (await res.json().catch(() => ({}))) as { data?: PortalProjectFile[] };
-        if (res.ok && json.data) setFiles(json.data);
-        else
-          setError(
-            res.status === 429 ? t("tooManyAttempts") : t("projectFileError", { name: file.name }),
-          );
-      } catch {
-        setError(t("projectFileError", { name: file.name }));
-      }
+      const res = await sendFile(file, false);
+      if (res.error) setError(res.error);
     }
     setBusy(false);
   };
@@ -1645,7 +1660,7 @@ function ProjectPanel({
               multiple
               hidden
               disabled={busy}
-              accept="application/pdf,image/png,image/jpeg,image/gif,image/webp,image/heic"
+              accept={PROJECT_FILE_ACCEPT}
               onChange={(e) => {
                 void upload(e.target.files);
                 e.target.value = "";
@@ -1671,13 +1686,14 @@ function ProjectPanel({
         intro={t("projectDiscussionIntro", { business })}
         listUrl={`${base}/comments`}
         postUrl={`${base}/comments`}
+        attach={{
+          upload: (file) => sendFile(file, true),
+          fileUrl: (id) => `${base}/files/${encodeURIComponent(id)}`,
+        }}
       />
     </>
   );
 }
-
-/** Same limit as every other upload (src/server/file-storage.ts). */
-const PROJECT_FILE_MAX_BYTES = 10 * 1024 * 1024;
 
 function formatSize(bytes: number, locale?: string): string {
   const fmt = (n: number) =>

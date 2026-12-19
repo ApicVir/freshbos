@@ -267,6 +267,34 @@ describe("client portal team: invoices and estimates only (#555)", () => {
     expect(upload.status).toBe(403);
     expect(upload.json.code).toBe("limited_access");
     expect((await uploadAs(s, lee.cookie)).status).toBe(201);
+    // A big file streamed to R2 (#556): refused before anything is stored.
+    const puts: string[] = [];
+    s.t.backend.bindings = {
+      FILES: {
+        put: async (key: string) => void puts.push(key),
+        get: async () => null,
+        delete: async () => undefined,
+      },
+    };
+    const pdf = new TextEncoder().encode("%PDF-1.4\n%%EOF\n");
+    const raw = await s.t.app.request(
+      "https://books.example.com/api/portal/projects/proj-acme/files",
+      {
+        method: "POST",
+        headers: {
+          Cookie: kim.cookie,
+          "CF-Connecting-IP": "10.7.0.2",
+          "Content-Type": "application/octet-stream",
+          "Content-Length": String(pdf.byteLength),
+          "X-Filename": "brief.pdf",
+        },
+        body: pdf,
+      },
+    );
+    expect(raw.status).toBe(403);
+    expect(((await raw.json()) as any).code).toBe("limited_access");
+    expect(puts).toEqual([]);
+    s.t.backend.bindings = {};
     // Nothing a limited member asked for was created.
     expect(
       s.t.sqlite

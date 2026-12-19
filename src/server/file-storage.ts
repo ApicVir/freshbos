@@ -1,3 +1,5 @@
+import { MAX_PROJECT_FILE_BYTES } from "../shared/project-files";
+
 /**
  * Storage for uploaded and generated files, kept in the R2 bucket bound as FILES (cloudflare.config.ts).
  * Keys always come from the database, never from a URL.
@@ -11,10 +13,39 @@ export interface FileStorage {
   put(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
   get(key: string): Promise<StoredObject | null>;
   delete?(key: string): Promise<void>;
+  /** The stored size, without reading the bytes (null when the object isn't there). */
+  head?(key: string): Promise<{ size: number } | null>;
 }
 
 /** Upload size limit. */
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Project files (FreshBooks: documents and spreadsheets on a project, up to 50 MB). Bigger than a
+ * Durable Object call may carry (32 MiB), so the Worker streams them straight into the FILES R2
+ * bucket (src/server/project-file-upload.ts) and only the file's details go to the database.
+ * Without R2 (files kept in the database) project files keep the 10 MB limit.
+ */
+export { MAX_PROJECT_FILE_BYTES };
+
+/**
+ * Documents a project file may also be (on top of PDF and images), mapped to a file extension.
+ * Office files and ZIPs are recognised by their ZIP signature plus the extension, text files by
+ * having no binary bytes. They're always served as downloads, never shown in the browser.
+ */
+export const PROJECT_DOCUMENT_TYPES: Record<string, string> = {
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+  "application/zip": ".zip",
+  "text/csv": ".csv",
+  "text/plain": ".txt",
+};
+
+/** The extension a stored file's key gets for its media type. */
+export function storageExtension(mediaType: string): string {
+  return ALLOWED_UPLOAD_TYPES[mediaType] ?? PROJECT_DOCUMENT_TYPES[mediaType] ?? "";
+}
 
 /** Media types we accept for upload, mapped to a file extension. */
 export const ALLOWED_UPLOAD_TYPES: Record<string, string> = {
@@ -26,6 +57,52 @@ export const ALLOWED_UPLOAD_TYPES: Record<string, string> = {
   "image/heic": ".heic",
   "image/heif": ".heif",
 };
+
+/** How many leading bytes `sniffProjectFileType` reads. */
+export const SNIFF_BYTES = 4096;
+
+function extensionOf(filename: string): string {
+  return (filename.match(/\.[a-z0-9]+$/i)?.[0] ?? "").toLowerCase();
+}
+
+/** Whether the bytes look like text: no NUL or other binary control bytes, valid UTF-8. */
+function looksLikeText(head: Uint8Array): boolean {
+  for (const b of head) {
+    if (b === 0 || (b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0c && b !== 0x0d && b !== 0x1b))
+      return false;
+  }
+  // A multi-byte character may be cut at the end of the sample: check all but the last 3 bytes.
+  const sample = head.length >= SNIFF_BYTES ? head.subarray(0, head.length - 3) : head;
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(sample, {
+      stream: head.length >= SNIFF_BYTES,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A project file's media type from its first bytes (`head`, up to SNIFF_BYTES) and its name: PDF and
+ * images by their signature, Word/Excel/PowerPoint and ZIP by the ZIP signature and the extension,
+ * CSV and text by the extension when the bytes are text. Null for anything else.
+ */
+export function sniffProjectFileType(head: Uint8Array, filename: string): string | null {
+  const known = sniffMediaType(head);
+  if (known) return known;
+  const ext = extensionOf(filename);
+  const zip =
+    startsWith(head, [0x50, 0x4b, 0x03, 0x04]) || startsWith(head, [0x50, 0x4b, 0x05, 0x06]);
+  if (zip) {
+    if (ext === ".docx" || ext === ".xlsx" || ext === ".pptx" || ext === ".zip")
+      return Object.keys(PROJECT_DOCUMENT_TYPES).find((t) => PROJECT_DOCUMENT_TYPES[t] === ext)!;
+    return null;
+  }
+  if ((ext === ".csv" || ext === ".txt") && head.length > 0 && looksLikeText(head))
+    return ext === ".csv" ? "text/csv" : "text/plain";
+  return null;
+}
 
 /** Media types that are safe to render inline in the browser. Everything else is served as an attachment. */
 export const INLINE_SAFE_TYPES = new Set([
@@ -74,7 +151,9 @@ export function fileResponseHeaders(
   size?: number,
 ): Record<string, string> {
   const safeType =
-    mediaType && mediaType in ALLOWED_UPLOAD_TYPES ? mediaType : "application/octet-stream";
+    mediaType && (mediaType in ALLOWED_UPLOAD_TYPES || mediaType in PROJECT_DOCUMENT_TYPES)
+      ? mediaType
+      : "application/octet-stream";
   const disposition = INLINE_SAFE_TYPES.has(safeType) ? "inline" : "attachment";
   const headers: Record<string, string> = {
     "Content-Type": safeType,

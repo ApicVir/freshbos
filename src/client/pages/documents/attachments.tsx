@@ -9,6 +9,11 @@ import { apiGet, apiSend, ensureOk, errorMessage } from "../../lib/api";
 import { useCanRequest } from "../../lib/can";
 import { formatFileSize } from "../../lib/format";
 import { RECEIPT_ACCEPT } from "../ops/shared";
+import {
+  MAX_PROJECT_FILE_BYTES,
+  PROJECT_FILE_ACCEPT,
+  uploadProjectFile,
+} from "../../../shared/project-files";
 
 export type AttachmentKind = "invoice" | "estimate" | "project";
 
@@ -20,12 +25,21 @@ export type DocumentAttachment = {
   uploadedAt: string | null;
   /** Shared by the client from their client account (project files). */
   fromClient?: boolean;
+  /** The discussion post it was shared with (project files). */
+  commentId?: string | null;
 };
 
-/** Same limit as every other upload (src/server/file-storage.ts). */
+/** Same limit as every other upload (src/server/file-storage.ts); project files go up to 50 MB. */
 const MAX_BYTES = 10 * 1024 * 1024;
 
-function basePath(kind: AttachmentKind, sourceId: string): string {
+/** Adds one file to a project (raw upload, up to 50 MB). Throws with the server's message. */
+export async function addProjectFile(sourceId: string, file: File): Promise<DocumentAttachment> {
+  const res = await ensureOk(await uploadProjectFile(basePath("project", sourceId), file));
+  const json = (await res.json()) as { data: DocumentAttachment };
+  return json.data;
+}
+
+export function basePath(kind: AttachmentKind, sourceId: string): string {
   return kind === "project"
     ? `/api/projects/${encodeURIComponent(sourceId)}/files`
     : `/api/${kind}s/${encodeURIComponent(sourceId)}/attachments`;
@@ -84,17 +98,21 @@ export function DocumentAttachments({
     if (!list || !sourceId) return;
     setBusy(true);
     try {
+      const max = isProject ? MAX_PROJECT_FILE_BYTES : MAX_BYTES;
       for (const file of Array.from(list)) {
-        if (file.size > MAX_BYTES) {
-          toast(`${file.name} is too large (max 10 MB)`, "error");
+        if (file.size > max) {
+          toast(`${file.name} is too large (max ${isProject ? 50 : 10} MB)`, "error");
           continue;
         }
-        const form = new FormData();
-        form.append("file", file);
         try {
-          await ensureOk(
-            await fetch(path, { method: "POST", body: form, credentials: "same-origin" }),
-          );
+          if (isProject) await addProjectFile(sourceId, file);
+          else {
+            const form = new FormData();
+            form.append("file", file);
+            await ensureOk(
+              await fetch(path, { method: "POST", body: form, credentials: "same-origin" }),
+            );
+          }
         } catch (err) {
           toast(`Couldn't attach ${file.name}: ${errorMessage(err)}`, "error");
         }
@@ -139,6 +157,9 @@ export function DocumentAttachments({
                 {a.fromClient ? (
                   <span className="doc-attachments-size">from the client</span>
                 ) : null}
+                {a.commentId ? (
+                  <span className="doc-attachments-size">in the discussion</span>
+                ) : null}
               </a>
               {canRemove ? (
                 <button
@@ -169,7 +190,7 @@ export function DocumentAttachments({
             ref={inputRef}
             type="file"
             multiple
-            accept={RECEIPT_ACCEPT}
+            accept={isProject ? PROJECT_FILE_ACCEPT : RECEIPT_ACCEPT}
             hidden
             onChange={(e) => addFiles(e.target.files)}
           />
@@ -182,7 +203,11 @@ export function DocumentAttachments({
             <Upload size={14} />{" "}
             {busy ? "Uploading…" : isProject ? "Add a file" : "Add an attachment"}
           </button>
-          <span className="doc-attachments-hint">PDF or image, up to 10 MB each</span>
+          <span className="doc-attachments-hint">
+            {isProject
+              ? "PDF, image, Word, Excel, PowerPoint, CSV, text or ZIP, up to 50 MB each"
+              : "PDF or image, up to 10 MB each"}
+          </span>
         </>
       ) : null}
     </>
