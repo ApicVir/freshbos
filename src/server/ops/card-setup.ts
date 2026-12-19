@@ -22,7 +22,7 @@ import {
 import { cardLabel, getSavedCard, padPayerType, savedCardDto } from "../payments/saved-cards";
 import { getBusinessProfile } from "../settings-store";
 import { stripeCheckoutLocale } from "../stripe";
-import { emailClientSignInLink, normalizeEmail, requirePortalAuth } from "./client-portal";
+import { emailClientSignInLink, normalizeEmail, requireFullPortalAccess } from "./client-portal";
 import { sessionOf } from "./domain-shared";
 import { getStripeCheckoutConfig, publicBase, publicRateLimit } from "./public-shared";
 import { assertVisible } from "./record-scope";
@@ -142,7 +142,7 @@ export const portalStartCardSetup = defineOp({
   input: PortalCardSetupInput,
   run: async (ctx, input) => {
     publicRateLimit(ctx, "portal-card-setup", 10);
-    const { client, role } = requirePortalAuth(ctx);
+    const { client, role } = requireFullPortalAccess(ctx);
     // Whose card pays the client's invoices automatically is for the client, not a team member.
     if (role !== "holder")
       throw new OpError(403, "Only the account holder can add a payment method.", {
@@ -196,7 +196,7 @@ export const portalCardSetupStatus = defineOp({
   access: "public",
   run: async (ctx) => {
     publicRateLimit(ctx, "portal-card-setup-status", 30);
-    const { client } = requirePortalAuth(ctx);
+    const { client } = requireFullPortalAccess(ctx);
     const stripe = getStripeCheckoutConfig(ctx);
     const pending = latestPendingSetup(ctx.db, client.sourceId);
     let state: string = pending ? pending.status : "none";

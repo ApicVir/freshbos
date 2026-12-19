@@ -1727,6 +1727,22 @@ export const MIGRATIONS: Migration[] = [
       db.exec(INVOICE_REMINDERS_INDEX_SQL);
     },
   },
+  {
+    id: 49,
+    name: "client_portal_member_access",
+    // A client's invited team member can be limited to the invoices and estimates they received
+    // (#555, FreshBooks parity): "full" for everyone invited before, "documents" for the limited
+    // level. Safe to re-run.
+    up(db) {
+      const columns = new Set(
+        (
+          db.prepare(`PRAGMA table_info("client_portal_members")`).all() as Array<{ name: string }>
+        ).map((row) => row.name),
+      );
+      if (!columns.has("access"))
+        db.exec(`ALTER TABLE client_portal_members ADD COLUMN access TEXT NOT NULL DEFAULT 'full'`);
+    },
+  },
 ];
 
 /** Migration 48's index (also in ./schema.ts). */

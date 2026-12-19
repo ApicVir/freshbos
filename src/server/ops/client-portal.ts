@@ -169,15 +169,26 @@ export function clientsForEmail(ctx: Pick<OpContext, "db">, email: string): Clie
  */
 export type PortalRole = "holder" | "member";
 
+/**
+ * What an address may see in the client's account (#555). "full": everything (an invited member
+ * still can't manage the team or the saved card). "documents": the invoices and estimates the
+ * client received, and nothing else (FreshBooks: an invited employee gets "access to your received
+ * invoices and estimates/proposals only"). Account holders always have full access.
+ */
+export type PortalAccess = "full" | "documents";
+export const PORTAL_ACCESS_LEVELS = ["full", "documents"] as const;
+
+const toAccess = (value: unknown): PortalAccess => (value === "documents" ? "documents" : "full");
+
 /** The client and the address's role, if the client still exists and `email` still belongs to it. */
 export function activeClientFor(
   ctx: Pick<OpContext, "db">,
   clientSourceId: string,
   email: string,
-): { client: ClientRow; role: PortalRole } | null {
+): { client: ClientRow; role: PortalRole; access: PortalAccess } | null {
   const client = ctx.db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
   if (!client || isDeleted(client)) return null;
-  if (lc(client.email) === email) return { client, role: "holder" };
+  if (lc(client.email) === email) return { client, role: "holder", access: "full" };
   const contact = ctx.db
     .select({ id: clientContacts.id })
     .from(clientContacts)
@@ -188,9 +199,9 @@ export function activeClientFor(
       ),
     )
     .get();
-  if (contact) return { client, role: "holder" };
+  if (contact) return { client, role: "holder", access: "full" };
   const member = ctx.db
-    .select({ sourceId: clientPortalMembers.sourceId })
+    .select({ sourceId: clientPortalMembers.sourceId, access: clientPortalMembers.access })
     .from(clientPortalMembers)
     .where(
       and(
@@ -199,7 +210,7 @@ export function activeClientFor(
       ),
     )
     .get();
-  return member ? { client, role: "member" } : null;
+  return member ? { client, role: "member", access: toAccess(member.access) } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -229,6 +240,7 @@ export type PortalAuth = {
   session: ClientPortalSession;
   client: ClientRow;
   role: PortalRole;
+  access: PortalAccess;
   token: string;
 };
 
@@ -244,7 +256,7 @@ function portalAuth(ctx: OpContext): PortalAuth | null {
     revokeClientPortalSession(ctx.sqlite, token);
     return null;
   }
-  return { session, client: access.client, role: access.role, token };
+  return { session, client: access.client, role: access.role, access: access.access, token };
 }
 
 export function requirePortalAuth(ctx: OpContext): PortalAuth {
@@ -253,6 +265,21 @@ export function requirePortalAuth(ctx: OpContext): PortalAuth {
     if (parseClientPortalCookie(ctx.request.cookie)) clearPortalCookie(ctx);
     throw new OpError(401, "Please sign in to your client account.");
   }
+  return auth;
+}
+
+/**
+ * The signed-in client, with full access: a team member limited to invoices and estimates (#555)
+ * is refused payments, credits, projects, the saved payment method, paying in the portal, the team
+ * list and agreements. Every portal op outside invoices and estimates calls this, not
+ * requirePortalAuth.
+ */
+export function requireFullPortalAccess(ctx: OpContext): PortalAuth {
+  const auth = requirePortalAuth(ctx);
+  if (auth.access !== "full")
+    throw new OpError(403, "Your access to this account is limited to invoices and estimates.", {
+      code: "limited_access",
+    });
   return auth;
 }
 
@@ -380,6 +407,7 @@ export const verifyLink = defineOp({
     const access = activeClientFor(ctx, consumed.clientSourceId, consumed.email);
     if (!access) throw new OpError(400, INVALID_LINK);
     const { client, role } = access;
+    const level = access.access;
 
     // A stale portal session in this browser is replaced, never reused.
     const previous = parseClientPortalCookie(ctx.request.cookie);
@@ -410,13 +438,13 @@ export const verifyLink = defineOp({
     ctx.services.recordEvent("client_portal.login", "client-portal", {
       clientSourceId: client.sourceId,
     });
-    return sessionPayload(ctx, { client, role, email: consumed.email });
+    return sessionPayload(ctx, { client, role, access: level, email: consumed.email });
   },
 });
 
 function sessionPayload(
   ctx: OpContext,
-  who: { client: ClientRow; role: PortalRole; email: string } | null,
+  who: { client: ClientRow; role: PortalRole; access: PortalAccess; email: string } | null,
 ) {
   if (!who)
     return { ok: true as const, authenticated: false as const, business: publicBusiness(ctx) };
@@ -426,6 +454,8 @@ function sessionPayload(
     client: { name: clientDisplayName(who.client), email: who.email },
     // Only the client's own addresses manage the client's portal team.
     canManageTeam: who.role === "holder",
+    // "documents": a team member who sees invoices and estimates only (#555).
+    access: who.access,
     business: publicBusiness(ctx),
     // The client's language, for pages that have nothing else to go by (an agreement not found).
     documentLocale: clientDocumentLocale(ctx.db, who.client.sourceId),
@@ -441,7 +471,9 @@ export const portalSession = defineOp({
     if (!auth && parseClientPortalCookie(ctx.request.cookie)) clearPortalCookie(ctx);
     return sessionPayload(
       ctx,
-      auth ? { client: auth.client, role: auth.role, email: auth.session.email } : null,
+      auth
+        ? { client: auth.client, role: auth.role, access: auth.access, email: auth.session.email }
+        : null,
     );
   },
 });
@@ -478,7 +510,10 @@ export const portalDocuments = defineOp({
   access: "public",
   run: (ctx) => {
     publicRateLimit(ctx, "portal-docs", 60);
-    const { client, session } = requirePortalAuth(ctx);
+    const { client, session, access } = requirePortalAuth(ctx);
+    // A team member limited to invoices and estimates (#555) sees those, without paying in the
+    // portal, payments, credits or projects.
+    const full = access === "full";
     const { db, sqlite } = ctx;
     const clientId = client.sourceId;
     const fallbackCurrency = client.currencyCode || getBusinessProfile(db).currency || "USD";
@@ -491,7 +526,7 @@ export const portalDocuments = defineOp({
       .all()
       .filter((inv) => !isDeleted(inv) && !isInvoiceDraft(inv));
     const outstanding = new Map<string, number>();
-    const stripeConfig = getStripeCheckoutConfig(ctx);
+    const stripeConfig = full ? getStripeCheckoutConfig(ctx) : null;
     const onlinePayment = Boolean(stripeConfig);
     const invoiceList = invoiceRows.map((inv) => {
       const currencyCode = inv.currencyCode || fallbackCurrency;
@@ -563,23 +598,25 @@ export const portalDocuments = defineOp({
     // Payments on this client's visible invoices, plus payments recorded against the client directly.
     const invoiceNumbers = new Map(invoiceRows.map((inv) => [inv.sourceId, inv.invoiceNumber]));
     const invoiceIds = [...invoiceNumbers.keys()];
-    const paymentRows = db
-      .select()
-      .from(payments)
-      .where(
-        and(
-          sql`${payments.visibilityState} IS NOT 1`,
-          or(
-            inJsonArray(payments.invoiceSourceId, invoiceIds),
+    const paymentRows = !full
+      ? []
+      : db
+          .select()
+          .from(payments)
+          .where(
             and(
-              sql`coalesce(${payments.invoiceSourceId}, '') = ''`,
-              eq(payments.clientSourceId, clientId),
+              sql`${payments.visibilityState} IS NOT 1`,
+              or(
+                inJsonArray(payments.invoiceSourceId, invoiceIds),
+                and(
+                  sql`coalesce(${payments.invoiceSourceId}, '') = ''`,
+                  eq(payments.clientSourceId, clientId),
+                ),
+              ),
             ),
-          ),
-        ),
-      )
-      .orderBy(desc(payments.date), desc(payments.id))
-      .all();
+          )
+          .orderBy(desc(payments.date), desc(payments.id))
+          .all();
     const paymentList = paymentRows.map((p) => ({
       date: p.date ?? "",
       amount: fromThousandths(toThousandths(p.amount)),
@@ -589,12 +626,15 @@ export const portalDocuments = defineOp({
     }));
 
     const creditBalance = new Map<string, number>();
-    const creditList = db
-      .select()
-      .from(creditNotes)
-      .where(eq(creditNotes.clientSourceId, clientId))
-      .orderBy(desc(creditNotes.date), desc(creditNotes.id))
-      .all()
+    const creditRows = full
+      ? db
+          .select()
+          .from(creditNotes)
+          .where(eq(creditNotes.clientSourceId, clientId))
+          .orderBy(desc(creditNotes.date), desc(creditNotes.id))
+          .all()
+      : [];
+    const creditList = creditRows
       .filter((c) => !isDeleted(c) && !isDraftStatus(c.status, c.displayStatus, c.v3Status))
       .map((c) => {
         const currencyCode = c.currencyCode || fallbackCurrency;
@@ -626,7 +666,7 @@ export const portalDocuments = defineOp({
         payments: paymentList,
         credits: creditList,
         // Projects the client was invited to: their discussion and files.
-        projects: clientProjects(ctx, clientId).map((p) => ({
+        projects: (full ? clientProjects(ctx, clientId) : []).map((p) => ({
           id: p.sourceId,
           title: p.title ?? "",
           description: p.description ?? "",
@@ -653,7 +693,7 @@ export const portalProjectFile = defineOp({
   input: PortalProjectFileInput,
   run: (ctx, { projectSourceId, fileSourceId }) => {
     publicRateLimit(ctx, "portal-files", 60);
-    const { client } = requirePortalAuth(ctx);
+    const { client } = requireFullPortalAccess(ctx);
     const project = clientProject(ctx, client.sourceId, projectSourceId);
     if (!project) throw new OpError(404, "Project not found");
     return readDocumentAttachment(ctx, "project", project.sourceId, fileSourceId);
@@ -689,7 +729,7 @@ export const portalProjectFileUpload = defineOp({
   input: PortalProjectUploadInput,
   run: async (ctx, { projectSourceId, filename, bytes }) => {
     publicRateLimit(ctx, "portal-files", 60);
-    const { client, session } = requirePortalAuth(ctx);
+    const { client, session } = requireFullPortalAccess(ctx);
     const project = clientProject(ctx, client.sourceId, projectSourceId);
     if (!project) throw new OpError(404, "Project not found");
     if (
@@ -744,7 +784,7 @@ export const portalProjectFileDelete = defineOp({
   input: PortalProjectFileInput,
   run: async (ctx, { projectSourceId, fileSourceId }) => {
     publicRateLimit(ctx, "portal-files", 60);
-    const { client, session } = requirePortalAuth(ctx);
+    const { client, session } = requireFullPortalAccess(ctx);
     const project = clientProject(ctx, client.sourceId, projectSourceId);
     if (!project) throw new OpError(404, "Project not found");
     const file = listDocumentAttachments(ctx.db, "project", project.sourceId).find(

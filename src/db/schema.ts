@@ -1748,6 +1748,11 @@ export const clientPortalMembers = sqliteTable(
     invitedBy: text("invited_by"),
     createdAt: text("created_at").notNull(),
     lastSignInAt: text("last_sign_in_at"),
+    /**
+     * "full" (everything the account holder sees except managing the team and the saved card) or
+     * "documents" (received invoices and estimates only, #555). Migration 49.
+     */
+    access: text("access").notNull().default("full"),
   },
   (table) => ({
     clientEmailIdx: uniqueIndex("client_portal_members_client_email_idx").on(

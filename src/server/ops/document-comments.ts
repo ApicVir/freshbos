@@ -29,7 +29,7 @@ import { clients, documentComments, estimates, invoices, projects } from "../../
 import { getOrCreatePublicToken, rateLimit } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import { APP_NAME } from "../../shared/app-info";
-import { clientDisplayName, requirePortalAuth } from "./client-portal";
+import { clientDisplayName, requireFullPortalAccess, requirePortalAuth } from "./client-portal";
 import { sessionOf } from "./domain-shared";
 import {
   findEstimateByToken,
@@ -364,7 +364,8 @@ export const PortalProjectCommentInput = PortalProjectCommentsInput.extend({ bod
 
 /** The signed-in client's invited project; any other answers exactly like an unknown one. */
 function portalProject(ctx: OpContext, projectSourceId: string) {
-  const auth = requirePortalAuth(ctx);
+  // Not for a team member limited to invoices and estimates (#555).
+  const auth = requireFullPortalAccess(ctx);
   const project = clientProject(ctx, auth.client.sourceId, projectSourceId);
   if (!project) throw new OpError(404, "Project not found");
   return { auth, project };

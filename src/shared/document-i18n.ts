@@ -391,6 +391,14 @@ const EN = {
   teamRemove: "Remove",
   teamRemoveConfirm: "Remove {email}? They will no longer be able to sign in to this account.",
   teamRemoveError: "Couldn't remove this person. Please try again.",
+  teamAccessLabel: "Access",
+  teamAccessFull: "Full access",
+  teamAccessDocuments: "Invoices and estimates only",
+  teamMessageLabel: "Personal message (optional)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} invited you to the {client} client account with {business}, where you can see invoices and estimates.",
+  portalTeamInviteMessage: "A message from {inviter}:",
+  portalLimitedAccessNote: "You can see this account's invoices and estimates.",
   portalTeamInviteSubject: "You're invited to the {client} account with {business}",
   portalTeamInviteIntro:
     "{inviter} invited you to the {client} client account with {business}, where you can see invoices and estimates and pay invoices online.",
@@ -819,6 +827,14 @@ const FR: Dictionary = {
   teamRemove: "Retirer",
   teamRemoveConfirm: "Retirer {email} ? Cette personne ne pourra plus se connecter à ce compte.",
   teamRemoveError: "Impossible de retirer cette personne. Veuillez réessayer.",
+  teamAccessLabel: "Accès",
+  teamAccessFull: "Accès complet",
+  teamAccessDocuments: "Factures et devis uniquement",
+  teamMessageLabel: "Message personnel (facultatif)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} vous a invité sur le compte client {client} chez {business}, où vous pouvez consulter les factures et les devis.",
+  portalTeamInviteMessage: "Un message de {inviter} :",
+  portalLimitedAccessNote: "Vous pouvez consulter les factures et les devis de ce compte.",
   portalTeamInviteSubject: "Invitation à l'espace {client} chez {business}",
   portalTeamInviteIntro:
     "{inviter} vous a invité à l'espace client {client} chez {business}, où vous pouvez consulter les factures et devis et payer les factures en ligne.",
@@ -1240,6 +1256,14 @@ const ES: Dictionary = {
   teamRemove: "Quitar",
   teamRemoveConfirm: "¿Quitar a {email}? Ya no podrá iniciar sesión en esta cuenta.",
   teamRemoveError: "No se pudo quitar a esta persona. Inténtelo de nuevo.",
+  teamAccessLabel: "Acceso",
+  teamAccessFull: "Acceso completo",
+  teamAccessDocuments: "Solo facturas y presupuestos",
+  teamMessageLabel: "Mensaje personal (opcional)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} te invitó a la cuenta de cliente {client} con {business}, donde puedes ver facturas y presupuestos.",
+  portalTeamInviteMessage: "Un mensaje de {inviter}:",
+  portalLimitedAccessNote: "Puedes ver las facturas y los presupuestos de esta cuenta.",
   portalTeamInviteSubject: "Invitación a la cuenta de {client} con {business}",
   portalTeamInviteIntro:
     "{inviter} le ha invitado a la cuenta de cliente de {client} con {business}, donde puede ver facturas y presupuestos y pagar facturas en línea.",
@@ -1674,6 +1698,14 @@ const DE: Dictionary = {
   teamRemoveConfirm:
     "{email} entfernen? Diese Person kann sich dann nicht mehr bei diesem Konto anmelden.",
   teamRemoveError: "Diese Person konnte nicht entfernt werden. Bitte versuchen Sie es erneut.",
+  teamAccessLabel: "Zugriff",
+  teamAccessFull: "Vollzugriff",
+  teamAccessDocuments: "Nur Rechnungen und Angebote",
+  teamMessageLabel: "Persönliche Nachricht (optional)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} hat Sie zum Kundenkonto {client} bei {business} eingeladen, in dem Sie Rechnungen und Angebote einsehen können.",
+  portalTeamInviteMessage: "Eine Nachricht von {inviter}:",
+  portalLimitedAccessNote: "Sie können die Rechnungen und Angebote dieses Kontos einsehen.",
   portalTeamInviteSubject: "Einladung zum Konto von {client} bei {business}",
   portalTeamInviteIntro:
     "{inviter} hat Sie zum Kundenkonto von {client} bei {business} eingeladen. Dort sehen Sie Rechnungen und Angebote und können Rechnungen online bezahlen.",
@@ -2096,6 +2128,14 @@ const IT: Dictionary = {
   teamRemove: "Rimuovi",
   teamRemoveConfirm: "Rimuovere {email}? Non potrà più accedere a questo account.",
   teamRemoveError: "Impossibile rimuovere questa persona. Riprova.",
+  teamAccessLabel: "Accesso",
+  teamAccessFull: "Accesso completo",
+  teamAccessDocuments: "Solo fatture e preventivi",
+  teamMessageLabel: "Messaggio personale (facoltativo)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} ti ha invitato all'account cliente {client} presso {business}, dove puoi vedere fatture e preventivi.",
+  portalTeamInviteMessage: "Un messaggio da {inviter}:",
+  portalLimitedAccessNote: "Puoi vedere le fatture e i preventivi di questo account.",
   portalTeamInviteSubject: "Invito all'account di {client} presso {business}",
   portalTeamInviteIntro:
     "{inviter} ti ha invitato all'account cliente di {client} presso {business}, dove puoi vedere fatture e preventivi e pagare le fatture online.",
@@ -2518,6 +2558,14 @@ const NL: Dictionary = {
   teamRemove: "Verwijderen",
   teamRemoveConfirm: "{email} verwijderen? Deze persoon kan dan niet meer inloggen op dit account.",
   teamRemoveError: "Deze persoon kon niet worden verwijderd. Probeer het opnieuw.",
+  teamAccessLabel: "Toegang",
+  teamAccessFull: "Volledige toegang",
+  teamAccessDocuments: "Alleen facturen en offertes",
+  teamMessageLabel: "Persoonlijk bericht (optioneel)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} heeft je uitgenodigd voor het klantaccount {client} bij {business}, waar je facturen en offertes kunt bekijken.",
+  portalTeamInviteMessage: "Een bericht van {inviter}:",
+  portalLimitedAccessNote: "Je kunt de facturen en offertes van dit account bekijken.",
   portalTeamInviteSubject: "Uitnodiging voor het account van {client} bij {business}",
   portalTeamInviteIntro:
     "{inviter} heeft u uitgenodigd voor het klantaccount van {client} bij {business}, waar u facturen en offertes kunt zien en facturen online kunt betalen.",
@@ -2934,6 +2982,14 @@ const PT: Dictionary = {
   teamRemove: "Remover",
   teamRemoveConfirm: "Remover {email}? Deixará de poder iniciar sessão nesta conta.",
   teamRemoveError: "Não foi possível remover esta pessoa. Tente novamente.",
+  teamAccessLabel: "Acesso",
+  teamAccessFull: "Acesso total",
+  teamAccessDocuments: "Apenas faturas e orçamentos",
+  teamMessageLabel: "Mensagem pessoal (opcional)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} convidou-o para a conta de cliente {client} com {business}, onde pode ver faturas e orçamentos.",
+  portalTeamInviteMessage: "Uma mensagem de {inviter}:",
+  portalLimitedAccessNote: "Pode ver as faturas e os orçamentos desta conta.",
   portalTeamInviteSubject: "Convite para a conta de {client} com {business}",
   portalTeamInviteIntro:
     "{inviter} convidou-o para a conta de cliente de {client} com {business}, onde pode ver faturas e orçamentos e pagar faturas online.",
@@ -3348,6 +3404,14 @@ const SV: Dictionary = {
   teamRemove: "Ta bort",
   teamRemoveConfirm: "Ta bort {email}? Personen kan då inte längre logga in på kontot.",
   teamRemoveError: "Personen kunde inte tas bort. Försök igen.",
+  teamAccessLabel: "Åtkomst",
+  teamAccessFull: "Full åtkomst",
+  teamAccessDocuments: "Endast fakturor och offerter",
+  teamMessageLabel: "Personligt meddelande (valfritt)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} har bjudit in dig till kundkontot {client} hos {business}, där du kan se fakturor och offerter.",
+  portalTeamInviteMessage: "Ett meddelande från {inviter}:",
+  portalLimitedAccessNote: "Du kan se kontots fakturor och offerter.",
   portalTeamInviteSubject: "Inbjudan till kontot för {client} hos {business}",
   portalTeamInviteIntro:
     "{inviter} har bjudit in dig till kundkontot för {client} hos {business}, där du kan se fakturor och offerter och betala fakturor online.",
@@ -3764,6 +3828,14 @@ const DA: Dictionary = {
   teamRemove: "Fjern",
   teamRemoveConfirm: "Fjern {email}? Personen kan derefter ikke længere logge ind på kontoen.",
   teamRemoveError: "Personen kunne ikke fjernes. Prøv igen.",
+  teamAccessLabel: "Adgang",
+  teamAccessFull: "Fuld adgang",
+  teamAccessDocuments: "Kun fakturaer og tilbud",
+  teamMessageLabel: "Personlig besked (valgfri)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} har inviteret dig til kundekontoen {client} hos {business}, hvor du kan se fakturaer og tilbud.",
+  portalTeamInviteMessage: "En besked fra {inviter}:",
+  portalLimitedAccessNote: "Du kan se kontoens fakturaer og tilbud.",
   portalTeamInviteSubject: "Invitation til kontoen for {client} hos {business}",
   portalTeamInviteIntro:
     "{inviter} har inviteret dig til kundekontoen for {client} hos {business}, hvor du kan se fakturaer og tilbud og betale fakturaer online.",
@@ -4177,6 +4249,14 @@ const NB: Dictionary = {
   teamRemove: "Fjern",
   teamRemoveConfirm: "Fjerne {email}? Personen kan da ikke lenger logge inn på kontoen.",
   teamRemoveError: "Personen kunne ikke fjernes. Prøv igjen.",
+  teamAccessLabel: "Tilgang",
+  teamAccessFull: "Full tilgang",
+  teamAccessDocuments: "Bare fakturaer og tilbud",
+  teamMessageLabel: "Personlig melding (valgfritt)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} har invitert deg til kundekontoen {client} hos {business}, der du kan se fakturaer og tilbud.",
+  portalTeamInviteMessage: "En melding fra {inviter}:",
+  portalLimitedAccessNote: "Du kan se kontoens fakturaer og tilbud.",
   portalTeamInviteSubject: "Invitasjon til kontoen for {client} hos {business}",
   portalTeamInviteIntro:
     "{inviter} har invitert deg til kundekontoen for {client} hos {business}, der du kan se fakturaer og tilbud og betale fakturaer på nett.",
@@ -4596,6 +4676,14 @@ const HR: Dictionary = {
   teamRemove: "Ukloni",
   teamRemoveConfirm: "Ukloniti {email}? Ta se osoba više neće moći prijaviti na ovaj račun.",
   teamRemoveError: "Osobu nije moguće ukloniti. Pokušajte ponovno.",
+  teamAccessLabel: "Pristup",
+  teamAccessFull: "Puni pristup",
+  teamAccessDocuments: "Samo računi i ponude",
+  teamMessageLabel: "Osobna poruka (nije obavezno)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} vas je pozvao na klijentski račun {client} kod {business}, gdje možete vidjeti račune i ponude.",
+  portalTeamInviteMessage: "Poruka od {inviter}:",
+  portalLimitedAccessNote: "Možete vidjeti račune i ponude ovog računa.",
   portalTeamInviteSubject: "Pozivnica za račun klijenta {client} kod {business}",
   portalTeamInviteIntro:
     "{inviter} vas je pozvao na klijentski račun {client} kod {business}, gdje možete vidjeti račune i ponude te platiti račune online.",
@@ -5010,6 +5098,14 @@ const ET: Dictionary = {
   teamRemove: "Eemalda",
   teamRemoveConfirm: "Eemaldada {email}? Ta ei saa enam sellele kontole sisse logida.",
   teamRemoveError: "Inimest ei õnnestunud eemaldada. Proovige uuesti.",
+  teamAccessLabel: "Juurdepääs",
+  teamAccessFull: "Täielik juurdepääs",
+  teamAccessDocuments: "Ainult arved ja hinnapakkumised",
+  teamMessageLabel: "Isiklik sõnum (valikuline)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} kutsus teid kliendikontole {client} ettevõttes {business}, kus saate vaadata arveid ja hinnapakkumisi.",
+  portalTeamInviteMessage: "Sõnum saatjalt {inviter}:",
+  portalLimitedAccessNote: "Näete selle konto arveid ja hinnapakkumisi.",
   portalTeamInviteSubject: "Kutse kliendi {client} kontole ettevõttes {business}",
   portalTeamInviteIntro:
     "{inviter} kutsus teid kliendi {client} kontole ettevõttes {business}, kus näete arveid ja pakkumisi ning saate arveid veebis tasuda.",
@@ -5431,6 +5527,15 @@ const EL: Dictionary = {
   teamRemoveConfirm:
     "Αφαίρεση του {email}; Δεν θα μπορεί πλέον να συνδεθεί σε αυτόν τον λογαριασμό.",
   teamRemoveError: "Δεν ήταν δυνατή η αφαίρεση αυτού του ατόμου. Δοκιμάστε ξανά.",
+  teamAccessLabel: "Πρόσβαση",
+  teamAccessFull: "Πλήρης πρόσβαση",
+  teamAccessDocuments: "Μόνο τιμολόγια και προσφορές",
+  teamMessageLabel: "Προσωπικό μήνυμα (προαιρετικό)",
+  portalTeamInviteIntroDocuments:
+    "Ο/Η {inviter} σας προσκάλεσε στον λογαριασμό πελάτη {client} στην {business}, όπου μπορείτε να βλέπετε τιμολόγια και προσφορές.",
+  portalTeamInviteMessage: "Ένα μήνυμα από {inviter}:",
+  portalLimitedAccessNote:
+    "Μπορείτε να βλέπετε τα τιμολόγια και τις προσφορές αυτού του λογαριασμού.",
   portalTeamInviteSubject: "Πρόσκληση στον λογαριασμό {client} στην {business}",
   portalTeamInviteIntro:
     "Ο/Η {inviter} σας προσκάλεσε στον λογαριασμό πελάτη {client} στην {business}, όπου μπορείτε να βλέπετε τιμολόγια και προσφορές και να πληρώνετε τιμολόγια online.",
@@ -5856,6 +5961,14 @@ const RO: Dictionary = {
   teamRemove: "Eliminați",
   teamRemoveConfirm: "Eliminați {email}? Persoana nu se va mai putea conecta la acest cont.",
   teamRemoveError: "Persoana nu a putut fi eliminată. Încercați din nou.",
+  teamAccessLabel: "Acces",
+  teamAccessFull: "Acces complet",
+  teamAccessDocuments: "Doar facturi și oferte",
+  teamMessageLabel: "Mesaj personal (opțional)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} v-a invitat în contul de client {client} la {business}, unde puteți vedea facturi și oferte.",
+  portalTeamInviteMessage: "Un mesaj de la {inviter}:",
+  portalLimitedAccessNote: "Puteți vedea facturile și ofertele acestui cont.",
   portalTeamInviteSubject: "Invitație la contul {client} la {business}",
   portalTeamInviteIntro:
     "{inviter} v-a invitat în contul de client {client} la {business}, unde puteți vedea facturi și oferte și puteți plăti facturi online.",
@@ -6276,6 +6389,14 @@ const RU: Dictionary = {
   teamRemove: "Удалить",
   teamRemoveConfirm: "Удалить {email}? Этот человек больше не сможет входить в аккаунт.",
   teamRemoveError: "Не удалось удалить этого человека. Попробуйте ещё раз.",
+  teamAccessLabel: "Доступ",
+  teamAccessFull: "Полный доступ",
+  teamAccessDocuments: "Только счета и сметы",
+  teamMessageLabel: "Личное сообщение (необязательно)",
+  portalTeamInviteIntroDocuments:
+    "{inviter} пригласил(а) вас в клиентский аккаунт {client} в {business}, где можно просматривать счета и сметы.",
+  portalTeamInviteMessage: "Сообщение от {inviter}:",
+  portalLimitedAccessNote: "Вам доступны счета и сметы этого аккаунта.",
   portalTeamInviteSubject: "Приглашение в аккаунт {client} у {business}",
   portalTeamInviteIntro:
     "{inviter} пригласил(а) вас в клиентский аккаунт {client} у {business}, где можно просматривать счета и сметы и оплачивать счета онлайн.",
