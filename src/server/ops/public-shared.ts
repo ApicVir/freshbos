@@ -418,7 +418,8 @@ export function invoiceOutstandingMinor(inv: InvoiceRow): number {
 }
 
 export function isInvoicePayable(inv: InvoiceRow): boolean {
-  if ((inv.visibilityState ?? 0) !== 0) return false;
+  // Deleted invoices can't be paid; archived ones are still owed and can be paid online (#217, #344).
+  if (inv.visibilityState === 1) return false;
   if (isInvoiceDraft(inv)) return false;
   if ([inv.v3Status, inv.paymentStatus, inv.displayStatus].some((s) => lc(s) === "paid"))
     return false;

@@ -25,6 +25,8 @@ function fakeStripe(
   opts: {
     /** How an off-session charge of a saved method answers. */
     offSession?: "succeeded" | "processing" | "sca" | "decline";
+    /** A Checkout Session the client opened for the invoice (read and expired). */
+    session?: { status: string; payment_status?: string };
   } = {},
 ) {
   const calls: Call[] = [];
@@ -84,6 +86,22 @@ function fakeStripe(
           return Response.json(pi);
         }
         return Response.json({ ...intents.get(id), client_secret: `${id}_secret_x` });
+      }
+      if (method === "GET" && u.pathname.startsWith("/v1/checkout/sessions/")) {
+        const sess = opts.session ?? { status: "expired" };
+        return Response.json({
+          id: u.pathname.split("/").pop(),
+          status: sess.status,
+          url: "https://checkout.stripe.com/c/x",
+          amount_total: 10000,
+          currency: "usd",
+          payment_status: sess.payment_status ?? "unpaid",
+          payment_intent: null,
+        });
+      }
+      if (method === "POST" && /^\/v1\/checkout\/sessions\/[^/]+\/expire$/.test(u.pathname)) {
+        if (opts.session) opts.session.status = "expired";
+        return Response.json({ id: u.pathname.split("/")[4], status: "expired" });
       }
       const detach = /^\/v1\/payment_methods\/([^/]+)\/detach$/.exec(u.pathname);
       if (method === "POST" && detach) return Response.json({ id: detach[1], customer: null });
@@ -678,6 +696,87 @@ describe("Charge card with the client's saved method", () => {
 // the PaymentIntent must be for an amount Stripe charges exactly, the payment recorded must match
 // what the webhook says was charged (the few fils above the balance as Card Rounding income), and an
 // amount that can't be charged exactly is refused before Stripe is asked.
+describe("Charge card and the client's own payment page (#344, #342)", () => {
+  const visa = {
+    customerId: "cus_saved",
+    paymentMethodId: "pm_saved",
+    methodType: "card" as const,
+    brand: "visa",
+    last4: "4242",
+    expMonth: 12,
+    expYear: 2099,
+  };
+  const rememberCheckout = (s: Awaited<ReturnType<typeof setup>>, id: string) => {
+    const row = s.t.db
+      .select()
+      .from(schema.invoices)
+      .all()
+      .find((i) => i.sourceId === s.inv)!;
+    const raw = (row.rawJson ?? {}) as Record<string, unknown>;
+    s.t.sqlite
+      .prepare("UPDATE invoices SET raw_json = ? WHERE source_id = ?")
+      .run(JSON.stringify({ ...raw, stripe_checkout: { id } }), s.inv);
+  };
+
+  it("closes a Checkout the client has open before charging the saved card", async () => {
+    const s = await setup();
+    storeSavedCard(s.t.db, s.client.sourceId, visa);
+    rememberCheckout(s, "cs_open");
+    const stripe = fakeStripe({ session: { status: "open" } });
+    const res = await s.t.request("POST", s.path, {
+      useSavedMethod: true,
+      requestId: "req-open001",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(stripe.posts("/v1/checkout/sessions/cs_open/expire")).toHaveLength(1);
+    const expireAt = stripe.calls.findIndex((c) => c.path.endsWith("/expire"));
+    const chargeAt = stripe.calls.findIndex((c) => c.path === "/v1/payment_intents");
+    expect(expireAt).toBeLessThan(chargeAt);
+    expect(s.payments()).toHaveLength(1);
+  });
+
+  it("closes it before a typed card's PaymentIntent too", async () => {
+    const s = await setup();
+    rememberCheckout(s, "cs_open2");
+    const stripe = fakeStripe({ session: { status: "open" } });
+    const res = await s.t.request("POST", s.path, { requestId: "req-open002" });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(stripe.posts("/v1/checkout/sessions/cs_open2/expire")).toHaveLength(1);
+  });
+
+  it("refuses the charge when the client already paid in Checkout", async () => {
+    const s = await setup();
+    storeSavedCard(s.t.db, s.client.sourceId, visa);
+    rememberCheckout(s, "cs_paid");
+    const stripe = fakeStripe({ session: { status: "complete", payment_status: "paid" } });
+    const res = await s.t.request("POST", s.path, {
+      useSavedMethod: true,
+      requestId: "req-paid001",
+    });
+    expect(res.status).toBe(409);
+    expect(stripe.posts("/v1/payment_intents")).toHaveLength(0);
+  });
+
+  it("charges an archived invoice (still owed), never a deleted one", async () => {
+    const s = await setup();
+    storeSavedCard(s.t.db, s.client.sourceId, visa);
+    fakeStripe();
+    s.t.sqlite.prepare("UPDATE invoices SET visibility_state = 2 WHERE source_id = ?").run(s.inv);
+    expect((await s.t.request("GET", s.path)).json.data).toMatchObject({ available: true });
+    const res = await s.t.request("POST", s.path, {
+      useSavedMethod: true,
+      requestId: "req-arch001",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(s.payments()).toHaveLength(1);
+
+    const d = await setup();
+    fakeStripe();
+    d.t.sqlite.prepare("UPDATE invoices SET visibility_state = 1 WHERE source_id = ?").run(d.inv);
+    expect((await d.t.request("GET", d.path)).status).toBe(404);
+  });
+});
+
 describe("Charge Card in currencies Stripe charges in steps", () => {
   const visa = {
     customerId: "cus_saved",

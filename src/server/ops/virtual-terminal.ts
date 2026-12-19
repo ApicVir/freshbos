@@ -21,7 +21,7 @@ import { z } from "zod";
 import { clients, invoices } from "../../db/schema";
 import { cardAmountProblem, stripeCardCharge } from "../../shared/gateway-amounts";
 import { currencyMinor, formatCurrencyMinor, moneyAmountProblem } from "../../shared/money";
-import { isRecord } from "../app-helpers";
+import { isRecord, stringOrNull } from "../app-helpers";
 import {
   cardChargeStateOf,
   cardLabel,
@@ -33,8 +33,10 @@ import {
 } from "../payments/saved-cards";
 import type { SavedCardRow } from "../payments/saved-cards";
 import { recordVirtualTerminalPayment, VIRTUAL_TERMINAL_KIND } from "../payments/virtual-terminal";
+import { settlePriorCheckout } from "../payments/checkout-reconcile";
 import {
   chargeSavedCard,
+  expireStripeCheckoutSession,
   createCardPaymentIntent,
   isBankMethodType,
   createStripeCustomer,
@@ -77,7 +79,8 @@ function requireAdmin(ctx: OpContext) {
 
 function loadInvoice(ctx: OpContext, sourceId: string) {
   const inv = ctx.db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get();
-  if (!inv || (inv.visibilityState ?? 0) !== 0) throw new OpError(404, "Invoice not found");
+  // Deleted invoices can't be charged; archived ones are still owed and can (#217, #342).
+  if (!inv || inv.visibilityState === 1) throw new OpError(404, "Invoice not found");
   assertVisible(ctx, "invoices", inv);
   return inv;
 }
@@ -156,6 +159,7 @@ export const create = defineOp({
     if (currencyProblem) throw new OpError(409, currencyProblem, { code: "currency_unsupported" });
     if (input.useSavedMethod) {
       if (!stripe) throw new OpError(409, "Charging a card needs Stripe in Settings → Payments.");
+      await closeClientCheckout(ctx, stripe, inv);
       return chargeSavedMethod(ctx, stripe, inv, amount, requestId);
     }
     const key = getStripePublishableKey(ctx);
@@ -169,6 +173,7 @@ export const create = defineOp({
         409,
         "The client's saved payment method is being charged for this invoice.",
       );
+    await closeClientCheckout(ctx, stripe, inv);
     const save = Boolean(saveCard && inv.clientSourceId);
     const currency = (
       inv.currencyCode ||
@@ -270,6 +275,43 @@ function chargeAmountMinor(
   if (step) throw new OpError(step.status, step.message, { code: step.code });
   const chargeMinor = stripeCardCharge(amountMinor, 0, currency).chargeMinor;
   return { amountMinor, chargeText: formatCurrencyMinor(chargeMinor, currency) };
+}
+
+/**
+ * A Stripe Checkout the client opened for this invoice (its share page or the portal) is closed before
+ * staff charge it, as AutoPay retries do: otherwise the client could finish it and pay twice (#344).
+ * One the client already paid is recorded now and the charge is refused.
+ */
+async function closeClientCheckout(ctx: OpContext, stripe: StripeConfig, inv: InvoiceRow) {
+  const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+  const checkoutId = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
+  if (!checkoutId) return;
+  const recorder = { db: ctx.db, sqlite: ctx.sqlite, services: ctx.services };
+  const paidOnline = () =>
+    new OpError(
+      409,
+      "The client just paid this invoice online. Reload the invoice to see the payment.",
+      { code: "paid_online" },
+    );
+  try {
+    let settled = await settlePriorCheckout(recorder, stripe, checkoutId);
+    if (settled.state === "open") {
+      await expireStripeCheckoutSession(stripe, checkoutId);
+      settled = await settlePriorCheckout(recorder, stripe, checkoutId);
+    }
+    if (settled.state === "recorded" || settled.state === "clearing") throw paidOnline();
+    if (settled.state === "open")
+      throw new OpError(
+        409,
+        "The client has this invoice open in Stripe Checkout. Try again in a moment.",
+      );
+  } catch (err) {
+    if (err instanceof OpError) throw err;
+    throw new OpError(
+      502,
+      "Stripe couldn't be reached to close the client's open payment page. Try again.",
+    );
+  }
 }
 
 function chargedBy(auth: ChargeAuth): string {

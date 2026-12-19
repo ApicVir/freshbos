@@ -603,6 +603,35 @@ describe("retrying failed automatic charges", () => {
     expect(s.state(inv)).toMatchObject({ status: "pending", paymentIntentId: "pi_1" });
   });
 
+  it("retries an archived invoice (still owed), but not a deleted one (#342)", async () => {
+    const s = await setup();
+    const stripe = fakeStripe({ charges: ["decline", "succeed"] });
+    s.saveMethod("card");
+    const inv = s.sentInvoice(100);
+    await s.charge(inv);
+    s.t.db
+      .update(schema.invoices)
+      .set({ visibilityState: 2 })
+      .where(eq(schema.invoices.sourceId, inv))
+      .run();
+    await s.retries(later(AUTOBILL_RETRY_DELAY_MS + 1000));
+    expect(stripe.charges()).toHaveLength(2);
+
+    const s2 = await setup();
+    const stripe2 = fakeStripe({ charges: ["decline"] });
+    s2.saveMethod("card");
+    const inv2 = s2.sentInvoice(100);
+    await s2.charge(inv2);
+    s2.t.db
+      .update(schema.invoices)
+      .set({ visibilityState: 1 })
+      .where(eq(schema.invoices.sourceId, inv2))
+      .run();
+    await s2.retries(later(AUTOBILL_RETRY_DELAY_MS + 1000));
+    expect(stripe2.charges()).toHaveLength(1);
+    expect(s2.retryRows(inv2)[0]).toMatchObject({ status: "skipped" });
+  });
+
   it("closes a Checkout the client left open before retrying, and stops when the client already paid", async () => {
     const s = await setup();
     const session = { status: "open" };

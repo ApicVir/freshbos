@@ -535,6 +535,15 @@ describe("public portal visibility and Pay now", () => {
 
     writeSettingsSection(t.db, "payments", { stripe: false });
     expect(await available()).toBe(false); // switched off in Settings
+
+    // An archived unpaid invoice is still owed (#217) and can be paid online (#344); deleted can't.
+    writeSettingsSection(t.db, "payments", { stripe: true });
+    t.sqlite.prepare("UPDATE invoices SET visibility_state = 2 WHERE source_id = 'p1'").run();
+    expect(await available()).toBe(true);
+    t.sqlite.prepare("UPDATE invoices SET visibility_state = 1 WHERE source_id = 'p1'").run();
+    expect(
+      await t.run("public.invoice", { token }, "GET", `/api/public/invoices/${token}`),
+    ).toMatchObject({ status: 404 });
   });
 });
 
