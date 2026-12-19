@@ -16,6 +16,7 @@ export function invoiceScheduleRows(input: {
   amount: unknown;
   outstanding: unknown;
   today: string;
+  currency?: string | null;
 }): PaperScheduleRow[] | undefined {
   const schedule = invoicePaymentSchedule(input.rawJson);
   if (!schedule) return undefined;
@@ -29,6 +30,7 @@ export function invoiceScheduleRows(input: {
       taxRate2: l.taxName2 ? (l.taxPercent2 ?? 0) : 0,
       lateFee: Boolean(l.lateFee),
     })),
+    input.currency,
   );
   const raw = (input.rawJson ?? {}) as Record<string, unknown>;
   const applied = (raw.late_fee_applied ?? {}) as Record<string, unknown>;
@@ -39,6 +41,7 @@ export function invoiceScheduleRows(input: {
     lateFeeInstallment: Number(applied.installment) || null,
     coveredMinor: Math.max(0, totalMinor - Math.max(0, outstandingMinor)),
     today: input.today,
+    currency: input.currency,
   }).map((i) => ({
     position: i.position,
     dueDate: i.dueDate,

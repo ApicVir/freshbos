@@ -5,7 +5,7 @@
  * Deposit"). Payments count toward the deposit first: once they cover it the deposit is paid and the rest of
  * the balance is due as usual. All amounts are integer minor units (see money.ts).
  */
-import { formatMinor, parseMinor, percentOfMinor } from "./money";
+import { formatMinor, parseMinor, percentOfMinor, roundMinorToCurrency } from "./money";
 
 export type DepositStatus = "none" | "due" | "partial" | "paid";
 
@@ -30,7 +30,12 @@ function depositNumber(value: unknown): number {
 export function requestedDepositMinor(
   rawJson: unknown,
   totalMinor: number,
-  columns: { depositPercentage?: string | null; depositAmount?: string | null } = {},
+  columns: {
+    depositPercentage?: string | null;
+    depositAmount?: string | null;
+    /** The document's currency: a deposit in JPY or UGX is whole units (src/shared/money.ts). */
+    currencyCode?: string | null;
+  } = {},
 ): { percent: number; amountMinor: number } {
   const raw = isRecord(rawJson) ? rawJson : {};
   const percent = Math.min(
@@ -43,8 +48,10 @@ export function requestedDepositMinor(
     ),
   );
   const flat = depositNumber(raw.depositAmount ?? raw.deposit_amount ?? columns.depositAmount);
-  const amountMinor =
-    percent > 0 ? percentOfMinor(totalMinor, percent) : parseMinor(flat.toFixed(2));
+  const amountMinor = roundMinorToCurrency(
+    percent > 0 ? percentOfMinor(totalMinor, percent) : parseMinor(flat.toFixed(2)),
+    columns.currencyCode,
+  );
   return { percent, amountMinor: Math.max(0, Math.min(amountMinor, Math.max(0, totalMinor))) };
 }
 

@@ -1,3 +1,4 @@
+import { moneyDecimals } from "../../shared/money";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Calendar as CalIcon } from "lucide-react";
@@ -429,15 +430,16 @@ export function currencySymbol(
 /**
  * A money amount with the currency symbol in front: a DecimalInput (no "e" notation, no scroll-wheel
  * changes) capped at 999,999,999.99 like the server (src/shared/money.ts moneyAmountProblem).
- * Positive only unless `allowNegative` (an opening balance, a statement balance).
+ * Positive only unless `allowNegative` (an opening balance, a statement balance). Takes the decimals
+ * the currency keeps unless `maxDecimals` says otherwise (a unit price): none in JPY or UGX.
  */
 export function MoneyInput({
   value,
   onChange,
   currency,
-  placeholder = "0.00",
+  placeholder,
   allowNegative,
-  maxDecimals = 2,
+  maxDecimals,
   ariaLabel,
   id,
   disabled,
@@ -452,6 +454,7 @@ export function MoneyInput({
   id?: string;
   disabled?: boolean;
 }) {
+  const decimals = maxDecimals ?? moneyDecimals(currency || defaultCurrency());
   return (
     <div className="money-input">
       <span className="cur">{currencySymbol(currency || defaultCurrency())}</span>
@@ -460,9 +463,9 @@ export function MoneyInput({
         aria-label={ariaLabel}
         disabled={disabled}
         allowNegative={allowNegative}
-        maxDecimals={maxDecimals}
+        maxDecimals={decimals}
         value={value}
-        placeholder={placeholder}
+        placeholder={placeholder ?? (decimals === 0 ? "0" : "0.00")}
         onValueChange={(_, text) => onChange(text)}
       />
     </div>

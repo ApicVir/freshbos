@@ -17,7 +17,7 @@
  * All amounts are integer minor units (see money.ts).
  */
 import { isRealIsoDay } from "./iso-date";
-import { formatMinor, parseMinor, percentOfMinor } from "./money";
+import { formatMinor, parseMinor, percentOfMinor, roundMinorToCurrency } from "./money";
 
 export const MIN_INSTALLMENTS = 2;
 export const MAX_INSTALLMENTS = 12;
@@ -128,14 +128,20 @@ export function validatePaymentSchedule(
  * installment takes what's left. Fixed amounts that no longer add up (the invoice changed through the
  * API without its schedule) are fitted: the last installment takes the difference, never going below 0.
  */
-export function installmentAmountsMinor(schedule: PaymentSchedule, baseMinor: number): number[] {
+export function installmentAmountsMinor(
+  schedule: PaymentSchedule,
+  baseMinor: number,
+  /** The invoice's currency: in JPY or UGX each installment is whole units (src/shared/money.ts). */
+  currency?: string | null,
+): number[] {
   const base = Math.max(0, baseMinor);
   const list = schedule.installments;
   if (!list.length) return [];
-  const amounts =
+  const amounts = (
     schedule.mode === "percent"
       ? list.map((i) => percentOfMinor(base, i.value))
-      : list.map((i) => Math.max(0, parseMinor(i.value)));
+      : list.map((i) => Math.max(0, parseMinor(i.value)))
+  ).map((m) => roundMinorToCurrency(m, currency));
   // Fit to the base from the end: the last installment absorbs rounding and changes.
   let diff = base - amounts.reduce((a, b) => a + b, 0);
   for (let i = amounts.length - 1; i >= 0 && diff !== 0; i--) {
@@ -162,8 +168,9 @@ export function scheduleProgress(input: {
   lateFeeInstallment?: number | null;
   coveredMinor: number;
   today: string;
+  currency?: string | null;
 }): InstallmentProgress[] {
-  const amounts = installmentAmountsMinor(input.schedule, input.baseMinor);
+  const amounts = installmentAmountsMinor(input.schedule, input.baseMinor, input.currency);
   const fee = Math.max(0, input.lateFeeMinor ?? 0);
   if (fee > 0 && amounts.length) {
     const at = Number(input.lateFeeInstallment);

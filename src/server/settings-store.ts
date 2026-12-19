@@ -7,6 +7,7 @@
  * clears the value. With SETTINGS_ENCRYPTION_KEY set, secrets are also encrypted at rest
  * (see security/secret-box.ts).
  */
+import { moneyFractionDigits } from "../shared/money";
 import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../db/client";
 import { businessSettings, businesses } from "../db/schema";
@@ -689,7 +690,11 @@ export function formatMoney(amount: number | string, currency: string, locale?: 
   const loc = locale || undefined;
   if (isValidCurrency(code)) {
     try {
-      return new Intl.NumberFormat(loc, { style: "currency", currency: code }).format(n);
+      return new Intl.NumberFormat(loc, {
+        style: "currency",
+        currency: code,
+        ...moneyFractionDigits(code),
+      }).format(n);
     } catch {
       // fall through
     }

@@ -268,7 +268,7 @@ async function createRefund(
     throw new OpError(409, "This payment has already been refunded in full");
   const fullRefund = amount === undefined || amount === null || amount === "";
   // Typed amounts follow the same rules as payments: 1.005 is refused, not rounded to 1.01.
-  const amountProblem = fullRefund ? null : moneyAmountProblem(amount);
+  const amountProblem = fullRefund ? null : moneyAmountProblem(amount, state.currency);
   if (amountProblem) throw new OpError(400, amountProblem);
   const amountMinor = fullRefund ? state.refundableMinor : parseMinor(amount);
   if (!(amountMinor > 0)) throw new OpError(400, "Refund amount must be greater than 0");

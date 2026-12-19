@@ -2,6 +2,7 @@
 // their invoices, estimates, payments and credits. Public page: it only calls /api/portal/*, which
 // authenticates the client with its own cookie (never a team member session). Each document opens
 // on its existing share page, where it can be paid or accepted.
+import { moneyDecimals } from "../../shared/money";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { todayISO } from "../../shared/business";
@@ -762,6 +763,7 @@ function InvoiceTable({
         <DecimalInput
           className="input"
           aria-label={`${t("amountToPay")} (${inv.invoiceNumber})`}
+          maxDecimals={moneyDecimals(inv.currencyCode)}
           value={value}
           onValueChange={(_, text) => setAmount(inv.token, text)}
           style={{ width: 120, marginTop: 4, textAlign: "right" }}

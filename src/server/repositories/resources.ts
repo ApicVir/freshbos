@@ -618,11 +618,12 @@ function depositColumns(d: Deposit | undefined): {
  * payment amounts (src/shared/money.ts moneyAmountProblem), so what is stored is what was typed.
  * Money objects ({ amount, code }) are checked by their amount; empty values are left to callers.
  */
-function assertCentsAmount(value: unknown): void {
+function assertCentsAmount(value: unknown, currency?: string | null): void {
   const v = isRecord(value) ? value.amount : value;
   if (v === undefined || v === null || v === "") return;
   if (typeof v !== "string" && typeof v !== "number") return;
-  const problem = moneyAmountProblem(v);
+  const code = currency ?? (isRecord(value) ? str(value.code) : null);
+  const problem = moneyAmountProblem(v, code);
   if (problem) throw httpError(400, problem);
 }
 
@@ -1137,7 +1138,9 @@ function formatEstimateRow(
   );
   const uiStatus = est.uiStatus || est.v3Status || est.status || "draft";
   // The deposit it requests, in the same fields an invoice has (it's kept in the raw JSON).
-  const deposit = requestedDepositMinor(raw, toMinor(est.amount ?? 0));
+  const deposit = requestedDepositMinor(raw, toMinor(est.amount ?? 0), {
+    currencyCode: est.currencyCode,
+  });
 
   return {
     ...est,
@@ -3160,7 +3163,10 @@ function computeDocumentLinesAndTotals(
   isCompound?: (taxName: string) => boolean,
   /** Refuse lines that add up to less than zero (new lines; stored ones are left as they are). */
   refuseNegativeTotal = false,
+  /** The document's currency: JPY or UGX amounts round to whole units (src/shared/money.ts). */
+  currencyCode?: string | null,
 ) {
+  const currency = currencyCode ?? str(body.currencyCode ?? body.currency_code);
   const rawLines = Array.isArray(body.lines) ? (body.lines as Array<Record<string, unknown>>) : [];
   const discountRate = num(
     body.discountValue ??
@@ -3215,7 +3221,7 @@ function computeDocumentLinesAndTotals(
   if (parsedLines.length === 0 && fallbackAmount !== undefined && num(fallbackAmount) > 0) {
     // An amount with no lines (recurring templates, API documents) is a total: like payment
     // amounts, more than 2 decimals is refused rather than rounded one way here and another there.
-    assertCentsAmount(fallbackAmount);
+    assertCentsAmount(fallbackAmount, currency);
     const amt = round2(num(fallbackAmount));
     parsedLines.push({
       position: 1,
@@ -3255,7 +3261,7 @@ function computeDocumentLinesAndTotals(
       // A late fee is charged as set: the invoice discount doesn't apply to it.
       discountable: !l.lateFee,
     })),
-    { discountPercent: discountRate, discountAmount: explicitDiscount },
+    { discountPercent: discountRate, discountAmount: explicitDiscount, currency },
   );
   // A total (or a line) this large is a typing mistake, and past it amounts stop adding up exactly.
   if (
@@ -3326,6 +3332,8 @@ function recurringTemplateMath(
     discountTotal: fmt2(math.discountAmount),
   });
   const keptDiscount = discountCopied(existing);
+  const templateCurrency =
+    str(body.currencyCode ?? body.currency_code) ?? str(existing.currencyCode);
   const setsDiscount =
     DISCOUNT_KEYS.some((k) => body[k] !== undefined) ||
     body.discount !== undefined ||
@@ -3338,6 +3346,7 @@ function recurringTemplateMath(
         body.amount,
         compoundTaxes(db),
         true,
+        templateCurrency,
       ),
     );
   }
@@ -3346,7 +3355,7 @@ function recurringTemplateMath(
     : [];
   const line = existingLines.length === 1 ? existingLines[0] : null;
   const renamed = body.description !== undefined && description !== (existing.description ?? null);
-  assertCentsAmount(body.amount);
+  assertCentsAmount(body.amount, templateCurrency);
   const repriced =
     body.amount !== undefined && toMinor(num(body.amount)) !== toMinor(num(existing.amount));
 
@@ -3374,6 +3383,8 @@ function recurringTemplateMath(
         { lines: amount > 0 || line ? [{ ...line, name, qty, unitCost }] : [] },
         undefined,
         compoundTaxes(db),
+        false,
+        templateCurrency,
       ),
     );
   }
@@ -4936,12 +4947,12 @@ function keepBillPaymentAsSupplierCredit(
  * places (150.005 is refused rather than shown as 150.01 and stored as 150.00) and at most
  * 999,999,999.99.
  */
-function checkedPaymentAmount(value: unknown): number {
+function checkedPaymentAmount(value: unknown, currency?: string | null): number {
   const input = isRecord(value) ? value.amount : value;
   const problem =
     input === undefined || input === null || input === ""
       ? "Payment amount must be greater than 0"
-      : moneyAmountProblem(input as string | number);
+      : moneyAmountProblem(input as string | number, currency);
   if (problem) throw httpError(400, problem.replace(/^Amounts/, "Payment amounts"));
   const minor = parseMinor(input as string | number);
   if (!(minor > 0)) throw httpError(400, "Payment amount must be greater than 0");
@@ -5881,7 +5892,13 @@ function createTypedResourceImpl(
       if (present(body.createDate ?? body.create_date))
         assertDueNotBeforeIssue(createDate, dueDate);
 
-      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
+      const math = computeDocumentLinesAndTotals(
+        body,
+        body.amount,
+        compoundTaxes(db),
+        true,
+        currency,
+      );
       const reqStatus = String(
         body.status ?? body.v3Status ?? body.displayStatus ?? "draft",
       ).toLowerCase();
@@ -6135,7 +6152,13 @@ function createTypedResourceImpl(
         str(body.estimateNumber ?? body.estimate_number) ?? nextEstimateNumber(db);
       const createDate = str(body.createDate ?? body.create_date) ?? today;
 
-      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
+      const math = computeDocumentLinesAndTotals(
+        body,
+        body.amount,
+        compoundTaxes(db),
+        true,
+        currency,
+      );
       const uiStatus = str(body.uiStatus ?? body.ui_status ?? body.status) ?? "draft";
       const displayStatus = uiStatus === "draft" ? "draft" : "sent";
       const statusInt =
@@ -6357,7 +6380,7 @@ function createTypedResourceImpl(
             (isRecord(body.amount) ? body.amount.code : null) ??
             invoiceCurrency,
         ) ?? baseCurrency;
-      const amountVal = checkedPaymentAmount(body.amount);
+      const amountVal = checkedPaymentAmount(body.amount, currency);
       const dateVal = str(body.date) ?? today;
       // One active invoice, its client and a valid funding credit, or nothing is written (#231).
       const { invRow, clientSourceId, cn } = resolvePaymentLinks(
@@ -7169,7 +7192,13 @@ function createTypedResourceImpl(
       const creditNumber = str(body.creditNumber ?? body.credit_number) ?? nextCreditNumber(db);
       const creditType = str(body.creditType ?? body.credit_type) ?? "goodwill";
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
+      const math = computeDocumentLinesAndTotals(
+        body,
+        body.amount,
+        compoundTaxes(db),
+        true,
+        currency,
+      );
       const amountVal = fmt2(math.totalAmount);
       const dateVal = str(body.date ?? body.create_date ?? body.createDate) ?? today;
       const description = str(body.description ?? body.notes) ?? "Credit Note";
@@ -7363,7 +7392,13 @@ function createTypedResourceImpl(
       const nextDate = str(body.nextDate ?? body.next_date ?? body.nextIssueDate) ?? createDate;
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
       assertTemplateNextDateNotPast(db, str(body.status) ?? "active", nextDate, null);
-      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
+      const math = computeDocumentLinesAndTotals(
+        body,
+        body.amount,
+        compoundTaxes(db),
+        true,
+        currency,
+      );
       const rawJson = {
         id: Number(sourceId) || sourceId,
         profileid: Number(sourceId) || sourceId,
@@ -7423,7 +7458,7 @@ function createTypedResourceImpl(
       const clientSourceId = str(body.clientSourceId ?? body.clientid ?? body.customerid);
       const title = str(body.title ?? body.name ?? body.description) ?? "Monthly Retainer";
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      assertCentsAmount(body.amount);
+      assertCentsAmount(body.amount, currency);
       const amountVal = fmt2(body.amount ?? 0);
       if (!(num(amountVal) > 0)) throw httpError(400, "Retainer fee must be greater than zero");
       const startDate = str(body.startDate ?? body.start_date) ?? today;
@@ -7898,13 +7933,17 @@ function updateTypedResourceImpl(
           : existing.lines,
       };
 
+      // A move to a whole-unit currency (JPY) re-rounds the lines and totals too.
+      const currencyChanged =
+        currency.toUpperCase() !== String(existing.currencyCode ?? currency).toUpperCase();
       const math =
-        hasLinesUpdate || hasDiscountUpdate || body.amount !== undefined
+        hasLinesUpdate || hasDiscountUpdate || body.amount !== undefined || currencyChanged
           ? computeDocumentLinesAndTotals(
               linesInput,
               body.amount ?? existing.amount,
               compoundTaxes(db),
               hasLinesUpdate,
+              currency,
             )
           : null;
 
@@ -8238,13 +8277,17 @@ function updateTypedResourceImpl(
         lines: hasLinesUpdate ? body.lines : existing.lines,
       };
 
+      // A move to a whole-unit currency (JPY) re-rounds the lines and totals too.
+      const currencyChanged =
+        currency.toUpperCase() !== String(existing.currencyCode ?? currency).toUpperCase();
       const math =
-        hasLinesUpdate || hasDiscountUpdate || body.amount !== undefined
+        hasLinesUpdate || hasDiscountUpdate || body.amount !== undefined || currencyChanged
           ? computeDocumentLinesAndTotals(
               linesInput,
               body.amount ?? existing.amount,
               compoundTaxes(db),
               hasLinesUpdate,
+              currency,
             )
           : null;
 
@@ -8410,14 +8453,14 @@ function updateTypedResourceImpl(
     case "payments": {
       // Stripe and PayPal payments: only the notes change (refund to give money back).
       assertOnlinePaymentEdit(db, sourceId, existing, body);
-      const amountVal =
-        body.amount !== undefined
-          ? fmt2(checkedPaymentAmount(body.amount))
-          : (existing.amount as string);
       const currency =
         str(body.currencyCode ?? body.currency_code) ??
         (existing.currencyCode as string) ??
         baseCurrency;
+      const amountVal =
+        body.amount !== undefined
+          ? fmt2(checkedPaymentAmount(body.amount, currency))
+          : (existing.amount as string);
       const type = str(body.type) ?? (existing.type as string | null);
       const dateVal = str(body.date) ?? (existing.date as string | null);
       const note =
@@ -9623,6 +9666,7 @@ function updateTypedResourceImpl(
             undefined,
             compoundTaxes(db),
             true,
+            (existing.currencyCode as string | null) || baseCurrency,
           )
         : null;
       if (math && math.lines.length === 0) throw httpError(400, "Add at least one line");
@@ -9938,7 +9982,10 @@ function updateTypedResourceImpl(
           : (existing.title as string | null);
       const status =
         body.status !== undefined ? str(body.status) : (existing.status as string | null);
-      assertCentsAmount(body.amount);
+      assertCentsAmount(
+        body.amount,
+        str(body.currencyCode ?? body.currency_code) ?? str(existing.currencyCode),
+      );
       const amount =
         body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string | null);
       const visibilityState =
@@ -11998,7 +12045,7 @@ function executeSyncResourceAction(
           };
       }
       if (body.amount !== undefined && body.amount !== null && body.amount !== "") {
-        const problem = moneyAmountProblem(body.amount as string | number);
+        const problem = moneyAmountProblem(body.amount as string | number, inv.currencyCode);
         if (problem) throw httpError(400, problem);
       }
 

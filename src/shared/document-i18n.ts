@@ -12,6 +12,8 @@
  * English is the source; every other language must have every key (a test checks).
  */
 
+import { moneyFractionDigits } from "./money";
+
 export const DOCUMENT_LANGUAGES = [
   "en",
   "da",
@@ -6302,9 +6304,11 @@ export function documentEmailAmount(opts: {
   const businessLocale = (opts.businessLocale && validLocale(opts.businessLocale)) || "en-US";
   if (locale === businessLocale || !Number.isFinite(opts.amount)) return opts.fallback;
   try {
-    return new Intl.NumberFormat(locale, { style: "currency", currency: opts.currencyCode }).format(
-      opts.amount,
-    );
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: opts.currencyCode,
+      ...moneyFractionDigits(opts.currencyCode),
+    }).format(opts.amount);
   } catch {
     return opts.fallback;
   }

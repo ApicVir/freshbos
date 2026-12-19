@@ -67,7 +67,7 @@ import type { BulkAction, ListColumn, RowAction } from "../components/kit";
 import { duplicatedScheduleFields, invoiceScheduleRows } from "./documents/schedule";
 import { paymentPrefill } from "./documents/payment-prefill";
 import { buildZip } from "../../shared/zip";
-import { moneyAmountProblem, normalizeMoney } from "../../shared/money";
+import { moneyAmountProblem, moneyDecimals, moneyText, normalizeMoney } from "../../shared/money";
 import {
   AssignProjectModal,
   CURRENCIES,
@@ -1526,6 +1526,7 @@ export function InvoicesPage() {
             amount: paymentModalInv.amount,
             outstanding: paymentModalInv.outstanding,
             today,
+            currency: paymentModalInv.currencyCode,
           })}
           onClose={() => {
             setPaymentModalInv(null);
@@ -2673,6 +2674,7 @@ export function InvoiceDetailPage() {
               amount: inv.amount,
               outstanding: inv.outstanding,
               today,
+              currency: inv.currencyCode,
             }),
             amountPaid,
             amountDue,
@@ -2948,6 +2950,7 @@ export function InvoiceDetailPage() {
             amount: totalAmount,
             outstanding: amountDue,
             today,
+            currency,
           })}
           onClose={() => {
             setShowPayment(false);
@@ -3077,8 +3080,9 @@ function ApplyCreditModal({
   const [selectedCreditId, setSelectedCreditId] = useState(clientCredits[0]?.sourceId ?? "");
   const selected = clientCredits.find((c) => c.sourceId === selectedCreditId);
   const maxApplicable = Math.min(amountDue, selected ? remainingOf(selected) : 0);
+  const creditCurrency = invoice.currencyCode || defaultCurrency();
   const [creditAmount, setCreditAmount] = useState(
-    maxApplicable > 0 ? maxApplicable.toFixed(2) : "",
+    maxApplicable > 0 ? moneyText(maxApplicable, creditCurrency) : "",
   );
   // Opened before the credits loaded (R5 bug 3): the select shows the first credit, so pick it and
   // fill in its amount when they arrive, as if the modal had opened with them.
@@ -3087,7 +3091,7 @@ function ApplyCreditModal({
     if (!firstCredit || clientCredits.some((c) => c.sourceId === selectedCreditId)) return;
     setSelectedCreditId(firstCredit.sourceId);
     const max = Math.min(amountDue, remainingOf(firstCredit));
-    setCreditAmount((current) => current || (max > 0 ? max.toFixed(2) : ""));
+    setCreditAmount((current) => current || (max > 0 ? moneyText(max, creditCurrency) : ""));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firstCredit?.sourceId, selectedCreditId]);
 
@@ -3099,7 +3103,7 @@ function ApplyCreditModal({
       toast("Choose a credit to apply", "error");
       return;
     }
-    const problem = moneyAmountProblem(creditAmount);
+    const problem = moneyAmountProblem(creditAmount, creditCurrency);
     if (problem) {
       toast(problem, "error");
       return;
@@ -3177,7 +3181,7 @@ function ApplyCreditModal({
                       setSelectedCreditId(e.target.value);
                       const next = clientCredits.find((c) => c.sourceId === e.target.value);
                       const max = Math.min(amountDue, next ? remainingOf(next) : 0);
-                      setCreditAmount(max > 0 ? max.toFixed(2) : "");
+                      setCreditAmount(max > 0 ? moneyText(max, creditCurrency) : "");
                     }}
                   >
                     {clientCredits.map((c) => (
@@ -3195,6 +3199,7 @@ function ApplyCreditModal({
                   <DecimalInput
                     id="apply-credit-amount"
                     className="input"
+                    maxDecimals={moneyDecimals(creditCurrency)}
                     value={creditAmount}
                     onValueChange={(_, text) => setCreditAmount(text)}
                   />
@@ -4253,7 +4258,7 @@ function NewRetainerModal({
   const [sendEmail, setSendEmail] = useState(false);
   const [numberOfInvoices, setNumberOfInvoices] = useState("");
   // No more than 2 decimals, like every other amount (src/shared/money.ts).
-  const amountProblem = amount.trim() ? moneyAmountProblem(amount.trim()) : null;
+  const amountProblem = amount.trim() ? moneyAmountProblem(amount.trim(), currencyCode) : null;
 
   const selectedClient = clients.find((c) => c.sourceId === clientSourceId);
 

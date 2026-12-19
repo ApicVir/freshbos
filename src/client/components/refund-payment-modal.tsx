@@ -137,7 +137,7 @@ export function RefundPaymentModal({
   const save = async () => {
     if (!info || inFlight.current) return;
     // The same rules as payments: no more than 2 decimal places (1.005 is refused, not rounded).
-    const problem = mode === "full" ? null : moneyAmountProblem(amount.trim());
+    const problem = mode === "full" ? null : moneyAmountProblem(amount.trim(), currency);
     if (problem) return toast(problem, "error");
     const value = mode === "full" ? refundable : Number(amount) || 0;
     if (!(value > 0)) return toast("Enter an amount greater than zero", "error");
@@ -266,9 +266,9 @@ export function RefundPaymentModal({
                 <Field
                   label={`Amount (${currency})`}
                   hint={
-                    amount.trim() && moneyAmountProblem(amount.trim()) ? (
+                    amount.trim() && moneyAmountProblem(amount.trim(), currency) ? (
                       <span style={{ color: "var(--red)" }}>
-                        {moneyAmountProblem(amount.trim())}
+                        {moneyAmountProblem(amount.trim(), currency)}
                       </span>
                     ) : undefined
                   }

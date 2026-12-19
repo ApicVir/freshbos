@@ -56,7 +56,12 @@ import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates
 import { defaultCurrency, defaultLocale, money } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
 import { useDuplicateExpenseCheck } from "../components/duplicate-expense-check";
-import { formatUnitCost, normalizeUnitCost, UNIT_COST_DECIMALS } from "../../shared/money";
+import {
+  formatUnitCost,
+  moneyText,
+  normalizeUnitCost,
+  UNIT_COST_DECIMALS,
+} from "../../shared/money";
 import { expenseBilledAmount } from "../../shared/project-expenses";
 import { compoundTaxLookup } from "../../shared/document-math";
 import { useBusinessProfile, useToday } from "../lib/business";
@@ -4419,7 +4424,7 @@ function validatePaymentAmount(
   if (!amount.trim() || !Number.isFinite(n) || n <= 0)
     return "Enter a payment amount greater than zero.";
   // 150.005 would show as 150.01 here and be stored as another amount: refuse it, as the server does.
-  const problem = moneyAmountProblem(amount);
+  const problem = moneyAmountProblem(amount, currency);
   if (problem) return `${problem}.`;
   if (outstanding > 0 && n > outstanding + 0.0001) {
     const ok = window.confirm(
@@ -4777,9 +4782,9 @@ export function PaymentModal({
   const [amountError, setAmountError] = useState<string | null>(null);
   const [amount, setAmount] = useState(
     payment
-      ? Number(payment.amount ?? 0).toFixed(2)
+      ? moneyText(payment.amount ?? 0, currency)
       : startAmount > 0
-        ? startAmount.toFixed(2)
+        ? moneyText(startAmount, currency)
         : "",
   );
   const prefillHint =
@@ -4952,7 +4957,7 @@ export function PaymentModal({
                 <button
                   type="button"
                   className="btn ghost sm"
-                  onClick={() => setAmount(outstanding.toFixed(2))}
+                  onClick={() => setAmount(moneyText(outstanding, currency))}
                 >
                   Pay the full balance
                 </button>

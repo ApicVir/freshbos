@@ -552,8 +552,9 @@ export function PaperDocumentSheet({
       computeDocumentTotals(data.lines ?? [], {
         discountPercent: data.discountPercent,
         discountAmount: data.discountAmount,
+        currency,
       }),
-    [data.lines, data.discountPercent, data.discountAmount],
+    [data.lines, data.discountPercent, data.discountAmount, currency],
   );
 
   const computedLines = useMemo(() => {
@@ -1344,10 +1345,11 @@ export function PaperDocumentEditor({
       computeDocumentTotals(lines, {
         discountPercent,
         discountAmount: discountFlatInput,
+        currency: currencyCode,
         taxNumbers,
         isCompound,
       }),
-    [lines, discountPercent, discountFlatInput, taxNumbers, isCompound],
+    [lines, discountPercent, discountFlatInput, currencyCode, taxNumbers, isCompound],
   );
   const subtotal = totals.subtotal;
   const discountAmount = totals.discountAmount;

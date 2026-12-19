@@ -3,7 +3,7 @@
 // the authenticated /api/resources/* APIs, never collect card data, and never record payments
 // themselves: online payment goes through a hosted Stripe Checkout redirect created by the server.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { normalizeMoney } from "../../shared/money";
+import { moneyDecimals, moneyFractionDigits, moneyText, normalizeMoney } from "../../shared/money";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
@@ -399,6 +399,7 @@ export function PublicInvoicePortalPage() {
     const amount = new Intl.NumberFormat(undefined, {
       style: "currency",
       currency: str(paidAsCredit.currency) || "USD",
+      ...moneyFractionDigits(str(paidAsCredit.currency) || "USD"),
     }).format(num(paidAsCredit.amount));
     const business = str(paidAsCredit.business) || "The business";
     return (
@@ -491,7 +492,9 @@ export function PublicInvoicePortalPage() {
       : num(installment.due);
   // Rounded to the cent once, the way the server reads it: the button shows what is charged.
   const chosenAmount =
-    allowPartial && payAmount.trim() ? Number(normalizeMoney(payAmount)) : outstanding;
+    allowPartial && payAmount.trim()
+      ? Number(normalizeMoney(payAmount, moneyDecimals(currency)))
+      : outstanding;
   const chosenTip = allowTips && tipAmount.trim() ? Number(tipAmount) : 0;
   const tipToAdd = Number.isFinite(chosenTip) && chosenTip > 0 ? chosenTip : 0;
   const amountProblem =
@@ -798,7 +801,8 @@ export function PublicInvoicePortalPage() {
                 <DecimalInput
                   className="input"
                   style={{ width: 160 }}
-                  placeholder={outstanding.toFixed(2)}
+                  maxDecimals={moneyDecimals(currency)}
+                  placeholder={moneyText(outstanding, currency)}
                   value={payAmount}
                   onValueChange={(_, text) => setPayAmount(text)}
                 />
@@ -810,7 +814,8 @@ export function PublicInvoicePortalPage() {
                 <DecimalInput
                   className="input"
                   style={{ width: 160 }}
-                  placeholder="0.00"
+                  maxDecimals={moneyDecimals(currency)}
+                  placeholder={moneyText(0, currency)}
                   value={tipAmount}
                   onValueChange={(_, text) => setTipAmount(text)}
                 />
@@ -1386,7 +1391,8 @@ export function PublicCheckoutPage() {
                 <DecimalInput
                   id="co-tip"
                   className="input"
-                  placeholder="0.00"
+                  maxDecimals={moneyDecimals(currency)}
+                  placeholder={moneyText(0, currency)}
                   value={tip}
                   onValueChange={(_, text) => setTip(text)}
                 />

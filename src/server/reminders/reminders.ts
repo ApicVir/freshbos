@@ -53,7 +53,12 @@ import {
   documentTranslator,
   reminderDueStatus,
 } from "../../shared/document-i18n";
-import { formatMinor, parseMinor } from "../../shared/money";
+import {
+  formatMinor,
+  moneyFractionDigits,
+  parseMinor,
+  roundMinorToCurrency,
+} from "../../shared/money";
 import { clientDocumentLocale } from "../document-locale";
 import { zonedMorning } from "../recurring/recurring";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
@@ -549,10 +554,11 @@ function applyLateFee(
     totalMinor: parseMinor(inv.amount),
     outstandingMinor: parseMinor(inv.outstanding ?? inv.amount),
   };
-  const minor = lateFeeMinor(fee, amounts);
+  const currency = inv.currencyCode || loadReportBusinessInfo(db).baseCurrency;
+  // Whole units in JPY or UGX, like the rest of the invoice (src/shared/money.ts moneyDecimals).
+  const minor = roundMinorToCurrency(lateFeeMinor(fee, amounts), currency);
   if (minor <= 0) throw new Error("The late fee works out to nothing");
   const amount = formatMinor(minor);
-  const currency = inv.currencyCode || loadReportBusinessInfo(db).baseCurrency;
   const tax1 = Number(fee.first_tax_percent) > 0;
   const tax2 = Number(fee.second_tax_percent) > 0;
   const raw = (inv.rawJson ?? {}) as Record<string, unknown>;
@@ -628,7 +634,11 @@ export function lateFeeDescription(
 
 function formatMoney(amount: string, currency: string, locale: string): string {
   try {
-    return new Intl.NumberFormat(locale, { style: "currency", currency }).format(Number(amount));
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency,
+      ...moneyFractionDigits(currency),
+    }).format(Number(amount));
   } catch {
     return `${currency} ${amount}`;
   }

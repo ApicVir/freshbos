@@ -23,6 +23,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** What the invoice's late fee lines add to it, tax included, in minor units. */
 export function invoiceLateFeeMinor(db: DatabaseClient, invoiceSourceId: string): number {
+  const currency = db
+    .select({ currencyCode: invoices.currencyCode })
+    .from(invoices)
+    .where(eq(invoices.sourceId, invoiceSourceId))
+    .get()?.currencyCode;
   const lines = db
     .select()
     .from(invoiceLines)
@@ -37,6 +42,7 @@ export function invoiceLateFeeMinor(db: DatabaseClient, invoiceSourceId: string)
       compoundedTax: Boolean(l.compoundedTax),
       lateFee: isLateFeeLine(l),
     })),
+    currency,
   );
 }
 
@@ -77,6 +83,7 @@ export function invoiceSchedule(
     lateFeeInstallment: Number(applied.installment) || null,
     coveredMinor: Math.max(0, totalMinor - Math.max(0, outstandingMinor(inv))),
     today,
+    currency: inv.currencyCode,
   });
   return { schedule, installments, next: nextInstallment(installments) };
 }

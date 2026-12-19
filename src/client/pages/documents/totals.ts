@@ -58,6 +58,8 @@ export function computeDocumentTotals(
     discountPercent?: number | null;
     /** Absolute discount; used when there is no discountPercent. */
     discountAmount?: number | null;
+    /** The document's currency: in JPY or UGX every amount rounds to whole units, as the server does. */
+    currency?: string | null;
     /** Registration numbers by tax name, from the user's tax records. */
     taxNumbers?: Record<string, string | undefined>;
     /**
@@ -92,7 +94,11 @@ export function computeDocumentTotals(
       compoundedTax: l.compounded,
       discountable: !isLateFeeLine(l),
     })),
-    { discountPercent: n(opts.discountPercent), discountAmount: n(opts.discountAmount) },
+    {
+      discountPercent: n(opts.discountPercent),
+      discountAmount: n(opts.discountAmount),
+      currency: opts.currency,
+    },
   );
 
   const taxMap = new Map<string, { name: string; percent: number; minor: number }>();
