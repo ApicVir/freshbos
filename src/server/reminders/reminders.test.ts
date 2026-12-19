@@ -259,6 +259,68 @@ describe("where an invoice's settings come from", () => {
   });
 });
 
+describe("issue #252 (reported by tommyent)", () => {
+  it("puts a client's open invoices back on the defaults when the client goes back to them", async () => {
+    const s = setup();
+    const open = s.invoice();
+    updateTypedResource(s.t.db, "clients", s.client.sourceId, { lateReminders: [ON(2), ON(9)] });
+    expect(normalizeReminders(s.inv(open.sourceId).lateRemindersJson)?.[0].enabled).toBe(true);
+    // "Use the defaults": the client form sends an empty list. Settings → Reminders has them off.
+    updateTypedResource(s.t.db, "clients", s.client.sourceId, { lateReminders: [] });
+    expect(normalizeReminders(s.inv(open.sourceId).lateRemindersJson)?.some((r) => r.enabled)).toBe(
+      false,
+    );
+    await s.step(addIsoDays(s.today, 2));
+    await s.step(addIsoDays(s.today, 9));
+    expect(s.sends).toHaveLength(0);
+  });
+
+  it("leaves an invoice's own reminders alone when a client already on the defaults is saved", () => {
+    const s = setup();
+    const own = s.invoice({ lateReminders: [ON(4)] });
+    updateTypedResource(s.t.db, "clients", s.client.sourceId, { lateReminders: [] });
+    expect(normalizeReminders(s.inv(own.sourceId).lateRemindersJson)?.[0]).toMatchObject({
+      enabled: true,
+      delay: 4,
+    });
+  });
+
+  it("saves a late fee set on a new invoice as the client's, as the editor says", () => {
+    const s = setup();
+    s.invoice({ lateFee: { enabled: true, type: "flat", value: "15", days: 5 } });
+    const client = any(getResource(s.t.db, "clients", s.client.sourceId));
+    expect(normalizeLateFee(client.lateFeeJson)).toMatchObject({ enabled: true, value: "15" });
+    expect(normalizeLateFee(s.invoice().lateFeeJson)).toMatchObject({ enabled: true, value: "15" });
+  });
+
+  it("adds a late fee that was skipped as missed once its date is moved ahead", async () => {
+    const s = setup();
+    const i = s.invoice({
+      dueDate: addIsoDays(s.today, -20),
+      lateFee: { enabled: true, type: "flat", value: "25", days: 5 },
+    });
+    await s.step(s.today);
+    expect(s.runs()).toMatchObject([{ status: "skipped", detail: "missed" }]);
+    updateTypedResource(s.t.db, "invoices", i.sourceId, {
+      lateFee: { enabled: true, type: "flat", value: "25", days: 25 },
+    });
+    const now = Date.now();
+    expect(remindersPendingAt(s.t.db, s.t.sqlite, now)).toBe(
+      Date.parse(`${addIsoDays(s.today, 5)}T06:00:00Z`),
+    );
+    await s.step(addIsoDays(s.today, 4));
+    expect(s.inv(i.sourceId).lines).toHaveLength(1);
+    await s.step(addIsoDays(s.today, 5));
+    expect(s.inv(i.sourceId).lines).toHaveLength(2);
+    // Moving it again doesn't add a second fee.
+    updateTypedResource(s.t.db, "invoices", i.sourceId, {
+      lateFee: { enabled: true, type: "flat", value: "25", days: 26 },
+    });
+    await s.step(addIsoDays(s.today, 6));
+    expect(s.inv(i.sourceId).lines).toHaveLength(2);
+  });
+});
+
 describe("sending reminders", () => {
   it("sends each reminder once, on its day, never twice across alarm runs", async () => {
     const s = setup();

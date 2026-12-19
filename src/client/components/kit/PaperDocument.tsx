@@ -26,7 +26,13 @@ import {
   summarizeLateFee,
   summarizeReminders,
 } from "../late-payments";
-import { normalizeRemindersSettings } from "../../../shared/late-payments";
+import {
+  REMINDER_GRACE_DAYS,
+  isIsoDate,
+  lateFeeDate,
+  lateFeeOn,
+  normalizeRemindersSettings,
+} from "../../../shared/late-payments";
 import type { LateFee, LateReminder } from "../../../shared/late-payments";
 import {
   MAX_INSTALLMENTS,
@@ -2940,6 +2946,17 @@ export function PaperDocumentEditor({
                         setLateEdited((e) => ({ ...e, fee: true }));
                       }}
                     />
+                    {lateEdited.fee &&
+                    lateFeeOn(effectiveLateFee) &&
+                    isIsoDate(dueDate) &&
+                    lateFeeDate(dueDate, effectiveLateFee!) < todayIso ? (
+                      // FreshBooks only lets a late fee be changed while its date is still ahead.
+                      <div role="alert" style={{ fontSize: 11.5, color: "#b45309", marginTop: 8 }}>
+                        This late fee's date, {formatDate(lateFeeDate(dueDate, effectiveLateFee!))},
+                        has already passed. A fee more than {REMINDER_GRACE_DAYS} days late isn't
+                        added: set more days after the due date to charge it on a later day.
+                      </div>
+                    ) : null}
                     <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>
                       Also saved as this client's late fee for their future invoices.
                     </div>
