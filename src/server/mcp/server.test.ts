@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { INVOICE_ACTIONS, MCP_MAX_BATCH, MCP_PROTOCOL_VERSION } from "./server";
 import { MCP_RATE_LIMIT } from "../ops/mcp";
+import { MCP_UNAUTHENTICATED_LIMIT } from "../ops/execute";
 import { APP_VERSION } from "../../shared/version";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -210,6 +211,34 @@ describe("MCP server (/api/mcp)", () => {
     expect(tooMany.json.error.message).toContain(String(MCP_MAX_BATCH));
     const clients = await app.request("GET", "/api/clients");
     expect(JSON.stringify(clients.json)).not.toContain("Acme 0");
+  });
+
+  it("rate limits unauthenticated and bad-token MCP requests per IP, not members", async () => {
+    const app = await setupOwner();
+    const { token } = (await app.request("POST", "/api/auth/tokens", { name: "Mine" })).json;
+    const ping = { jsonrpc: "2.0", id: 1, method: "ping" };
+    const from = (ip: string, auth?: string) =>
+      app.request("POST", "/api/mcp", ping, {
+        Cookie: "",
+        "cf-connecting-ip": ip,
+        ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
+      });
+
+    // A member's own requests from the address don't use up the unauthenticated allowance.
+    for (let i = 0; i < 5; i++) expect((await from("203.0.113.7", token)).status).toBe(200);
+
+    for (let i = 0; i < MCP_UNAUTHENTICATED_LIMIT; i++) {
+      const res = await from("203.0.113.7", i % 2 ? "fbos_not-a-real-token" : undefined);
+      expect(res.status).toBe(401);
+    }
+    const over = await from("203.0.113.7", "fbos_not-a-real-token");
+    expect(over.status).toBe(429);
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await from("203.0.113.7")).status).toBe(429);
+
+    // A valid token still works from that address, and other addresses aren't affected.
+    expect((await from("203.0.113.7", token)).status).toBe(200);
+    expect((await from("198.51.100.9")).status).toBe(401);
   });
 
   it("rate limits each member's MCP messages, counting every message of a batch", async () => {
