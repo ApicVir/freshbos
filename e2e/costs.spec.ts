@@ -94,3 +94,35 @@ test("bill with lines and tax, then paid", async ({ page }) => {
   expect(bill).toMatchObject({ amount: "108.00", paidAmount: "108.00", status: "paid" });
   expect(bill.rawJson.tax_amount.amount).toBe("8.00");
 });
+
+/** #717 a pasted amount with too many decimals stays in the field, refused, and the total still shows. */
+test("a pasted 77.777 stays visible and refused, and the expense total doesn't go blank", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/expenses/new");
+  const amount = page.getByRole("textbox", { name: /Total \(tax included\)|Subtotal \/ Amount/ });
+  await amount.fill("50");
+  await page.evaluate(() => navigator.clipboard.writeText("77.777"));
+  await amount.press("ControlOrMeta+a");
+  await amount.press("ControlOrMeta+v");
+  await expect(amount).toHaveValue("77.777");
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
+  await expect(amount).toHaveAccessibleDescription(/Up to 2 decimals/);
+  const main = page.getByRole("main");
+  await expect(main).toContainText(/Expense Total[^$]*\$77\.78/);
+  // Leaving and coming back keeps it refused until it is corrected.
+  await page.getByLabel("Description / Notes").focus();
+  await expect(amount).toHaveValue("77.777");
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
+  await amount.focus();
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
+  await amount.press("End");
+  await amount.press("Backspace");
+  await expect(amount).toHaveValue("77.77");
+  await expect(amount).not.toHaveAttribute("aria-invalid", "true");
+  await page.getByLabel("Description / Notes").focus();
+  await expect(amount).toHaveValue("77.77");
+  await expect(main).toContainText(/Expense Total[^$]*\$77\.77/);
+});

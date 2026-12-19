@@ -2906,7 +2906,8 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
 .money-input .cur {
   position: absolute;
   left: 11px;
-  top: 50%;
+  /* The middle of the 36px field, not of the box: a refusal message under it doesn't move the symbol. */
+  top: 18px;
   transform: translateY(-50%);
   color: var(--text-faint);
   font-size: 13px;

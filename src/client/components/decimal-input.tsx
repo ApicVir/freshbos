@@ -396,9 +396,10 @@ export type DecimalInputProps = InputProps &
     /** Show an empty field for 0 (with a placeholder) instead of "0". */
     blankZero?: boolean;
     /**
-     * Keep a pasted number the rules refuse ("75.555" in a 2-decimal field) in the field, refused,
-     * instead of the text before the paste, and report it: an amount to charge must never fall back
-     * to an earlier value without the person seeing it (#701).
+     * Keep a pasted number the rules refuse ("77.777" in a 2-decimal field) in the field, refused
+     * with the reason, instead of the text before the paste (on by default: #701, #717). The number
+     * is reported as pasted, so totals that depend on it still show; the field stays invalid until
+     * it is corrected. `false` puts the text before the paste back.
      */
     keepRefusedPaste?: boolean;
     /** Why the field's text is refused (a paste or key it can't take), or null once corrected. */
@@ -419,7 +420,7 @@ export function DecimalInput({
   maxDecimals = 2,
   maxIntegerDigits,
   blankZero,
-  keepRefusedPaste,
+  keepRefusedPaste = true,
   onRefusedChange,
   currency,
   hideCurrencySymbol,
@@ -463,6 +464,11 @@ export function DecimalInput({
     input.current?.setCustomValidity(message);
   };
   const refusedId = useId();
+  // Why the field's own text breaks the rules (a kept refused paste, "77.777" in a 2-decimal field).
+  const textProblem = (t: string): string | null => {
+    const r = readDecimal(t.trim(), decimalSeparator, false, whole);
+    return r ? ruleProblem(r, rules) : null;
+  };
   // A money field is formatted while it isn't focused (#663); the text it edits stays plain.
   const [focused, setFocused] = useState(false);
   const shownText =
@@ -506,7 +512,8 @@ export function DecimalInput({
         }}
         onFocus={(e) => {
           // Coming back to the field to fix it: it takes keys again (the text is the number reported).
-          if (blocked) {
+          // A kept refused paste stays refused until it is corrected (#717).
+          if (blocked && !textProblem(text)) {
             setBlocked(null);
             e.currentTarget.setCustomValidity("");
           }
@@ -551,6 +558,13 @@ export function DecimalInput({
             onValueChange(parseDecimalText(display, decimalSeparator, whole), tidy);
           }
           setFocused(false);
+          // Text that still breaks the rules (a refused paste kept, then Backspace pressed and the
+          // field left unchanged) is said again, so it never looks like a good amount (#717).
+          const problem = textProblem(display);
+          if (problem && !blocked) {
+            setBlocked(problem);
+            tell(problem);
+          }
           onBlur?.(e);
         }}
       />
