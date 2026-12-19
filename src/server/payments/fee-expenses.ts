@@ -14,7 +14,7 @@
  */
 import { and, eq, gt, gte, like, or, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
-import { expenseCategories, onlinePaymentOrders } from "../../db/schema";
+import { expenseCategories, expenses, onlinePaymentOrders } from "../../db/schema";
 import { todayISO } from "../../shared/business";
 import { currencyMinor, roundMinorToCurrency } from "../../shared/money";
 import { isRecord } from "../app-helpers";
@@ -22,9 +22,9 @@ import { trackAutomaticChanges } from "../audit/record-changes";
 import { addDays } from "../recurring/recurring";
 import { loadReportBusinessInfo } from "../repositories/business-info";
 import { financialLockDate } from "../repositories/lock-date";
-import { createTypedResource, inTransaction } from "../repositories/resources";
+import { createTypedResource, inTransaction, updateTypedResource } from "../repositories/resources";
 import { readSettings } from "../settings-store";
-import { repairConvertedStripeFees } from "./stripe-fees";
+import { repairConvertedStripeFees, repairFractionalFeeSplits } from "./stripe-fees";
 
 /** Expenses added per run; the rest wait for the next alarm, right after. */
 export const FEE_EXPENSE_BATCH = 200;
@@ -94,6 +94,22 @@ function recordFeeBatch(
     if (!from) return none;
     // Fees converted with an older rule are corrected before they go in the books.
     repairConvertedStripeFees(db);
+    // A shared charge's fee split into fractions of a yen or shilling (#765), and its expenses.
+    repairFractionalFeeSplits(db, (expenseSourceId, amount, was) => {
+      const expense = db
+        .select({ amount: expenses.amount, currencyCode: expenses.currencyCode })
+        .from(expenses)
+        .where(eq(expenses.sourceId, expenseSourceId))
+        .get();
+      // Only one still at the old figure: an expense the owner changed is theirs.
+      if (
+        !expense ||
+        currencyMinor(expense.amount ?? 0, expense.currencyCode) !==
+          currencyMinor(was, expense.currencyCode)
+      )
+        return;
+      updateTypedResource(db, "expenses", expenseSourceId, { amount });
+    });
     const lock = financialLockDate(db);
     // Stripe's fee can arrive after the period was locked: it goes on the first open day. When that
     // day is still to come, it waits for it (or for the books to be unlocked).

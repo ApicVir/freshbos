@@ -598,10 +598,17 @@ export function checkoutFailure(
   err: unknown,
   where: Record<string, unknown> = {},
 ): OpError {
-  ctx.services.recordEvent("stripe.checkout_failed", "public-portal", {
-    ...where,
-    message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
-  });
+  const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+  ctx.services.recordEvent("stripe.checkout_failed", "public-portal", { ...where, message });
+  console.warn("[Freshbos] Stripe Checkout couldn't be started:", message);
+  // Below Stripe's smallest charge (in the currency, or once converted to the account's): a larger
+  // amount works, trying again later never will (#764).
+  if (isRecord(err) && (err as { code?: unknown }).code === "amount_too_small")
+    return new OpError(
+      400,
+      "This amount is below the smallest amount that can be paid online by card. Please pay a larger amount.",
+      { code: "amount_too_small" },
+    );
   return new OpError(502, "Online payment couldn't be started. Please try again later.", {
     code: "payment_unavailable",
   });

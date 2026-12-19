@@ -16,6 +16,7 @@ import {
   listNotificationEmails,
   MAX_ATTEMPTS,
   notificationsPendingAt,
+  plainPaymentReason,
 } from "./notification-emails";
 
 const WEBHOOK_SECRET = "whsec_test";
@@ -714,5 +715,18 @@ describe("money for a deleted invoice", () => {
     );
     expect(applied.status).toBe(200);
     expect(Number(applied.json.data.outstanding)).toBe(0);
+  });
+});
+
+describe("Unsuccessful payment emails in plain words (#766)", () => {
+  it("replaces Stripe's developer text", () => {
+    expect(
+      plainPaymentReason(
+        "This payment requires authentication. If the customer is off session, ask them to return to your application to complete it.",
+      ),
+    ).toBe(
+      "The client's bank wants them to confirm this payment themselves, so it wasn't charged.",
+    );
+    expect(plainPaymentReason("Your card was declined.")).toBe("Your card was declined.");
   });
 });

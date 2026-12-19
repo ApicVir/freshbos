@@ -627,6 +627,12 @@ function buildNotification(
       if (ev.type === "payments.refunded") {
         title = `Payment ${p.full ? "refunded" : "partly refunded"}${label}`;
         message = `${p.amount ? money(p.amount, p.currencyCode) : "A payment"} was refunded${p.source === "stripe" ? " in Stripe" : p.source === "paypal" ? " in PayPal" : ""}${p.organization ? ` to ${p.organization}` : ""}.`;
+        // A dashboard refund of one charge for several invoices, put on this one (#766).
+        const shared = Array.isArray(p.sharedChargeInvoices)
+          ? p.sharedChargeInvoices.map(String)
+          : [];
+        if (shared.length > 1)
+          message += ` It was one charge for invoices ${shared.join(", ")}, and the refund was taken off invoice ${p.invoiceNumber ?? "this one"}. If it was for another, record it there instead.`;
       } else {
         title = `A Stripe refund couldn't be recorded${label}`;
         message = String(p.message ?? "");
