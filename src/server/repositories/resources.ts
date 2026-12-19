@@ -10225,9 +10225,10 @@ function updateTypedResourceImpl(
         body.description !== undefined
           ? str(body.description)
           : (existing.description as string | null);
+      // null (or "") makes it an internal project, so check for the key, not a value (#660).
       const clientSourceId =
-        (body.clientSourceId ?? body.client_id) !== undefined
-          ? str(body.clientSourceId ?? body.client_id)
+        body.clientSourceId !== undefined || body.client_id !== undefined
+          ? str(body.clientSourceId !== undefined ? body.clientSourceId : body.client_id)
           : (existing.clientSourceId as string | null);
       const projectType =
         (body.projectType ?? body.project_type) !== undefined
@@ -10366,16 +10367,21 @@ function updateTypedResourceImpl(
         .where(eq(projects.sourceId, sourceId))
         .run();
       if (flatToHourly) keepFlatTimeNonBillable(db, sourceId);
-      const keptExpenses = clientChanged
+      const kept = clientChanged
         ? moveProjectToClient(db, sourceId, prevClient, clientSourceId)
-        : [];
+        : { expenses: [], time: [] };
       // A flat price change or type change moves the billed status.
       recomputeProjectTotals(db, sourceId);
       const saved = getResource(db, "projects", sourceId);
-      // Unbilled expenses in another currency than the new client's stayed with the old client:
-      // the response says so, for the Edit Project form to tell the user (#660).
-      return keptExpenses.length > 0 && saved
-        ? { ...saved, expensesKeptWithPreviousClient: keptExpenses }
+      // What stayed with the old client (unbilled expenses in another currency than the new
+      // client's; unbilled expenses and time when the project became internal): the response says
+      // so, for the Edit Project form to tell the user (#660).
+      return (kept.expenses.length > 0 || kept.time.length > 0) && saved
+        ? {
+            ...saved,
+            expensesKeptWithPreviousClient: kept.expenses,
+            timeKeptWithPreviousClient: kept.time,
+          }
         : saved;
     }
 
@@ -12468,14 +12474,18 @@ export function unbilledTimeLinesForClient(
  * bills by the hour), except time in a period whose excess hours are already invoiced, which is
  * locked. Expenses that are still unbilled and were the old client's move with the project, except
  * ones in another currency than the new client's: the new client's invoices can't bill them, so
- * they stay with the old client, who can still invoice them (#660). Returns those kept expenses.
+ * they stay with the old client, who can still invoice them (#660). A project made internal (no
+ * client) bills nobody, so its unbilled expenses and unbilled billable time stay with the old client
+ * too (#660). Returns what stayed.
  */
 function moveProjectToClient(
   db: DatabaseClient,
   projectSourceId: string,
   fromClient: string | null,
   toClient: string | null,
-): Array<{ sourceId: string; amount: string; currencyCode: string }> {
+): KeptWithPreviousClient {
+  const toInternal = Boolean(fromClient) && !toClient;
+  const keptTime: KeptWithPreviousClient["time"] = [];
   const entries = db
     .select()
     .from(timeEntries)
@@ -12485,6 +12495,15 @@ function moveProjectToClient(
     if (te.invoiceSourceId) continue;
     if (lockedRetainerExcessInvoice(db, te)) continue;
     if ((te.clientSourceId ?? null) === toClient) continue;
+    if (
+      toInternal &&
+      (te.clientSourceId ?? null) === fromClient &&
+      !te.billed &&
+      te.billable !== false
+    ) {
+      keptTime.push({ sourceId: te.sourceId, seconds: Number(te.duration ?? 0) });
+      continue;
+    }
     const raw = isRecord(te.rawJson) ? { ...te.rawJson } : {};
     raw.client_id = toClient ? Number(toClient) || toClient : null;
     db.update(timeEntries)
@@ -12505,8 +12524,7 @@ function moveProjectToClient(
         (e.clientSourceId ?? null) === fromClient &&
         fromClient !== toClient,
     );
-  // Only a move between two clients keeps expenses back: to or from an internal project (no client)
-  // there is no other client to bill them, so they move as before.
+  // From an internal project there is no old client to bill them, so they move as before.
   const base = loadReportBusinessInfo(db).baseCurrency.toUpperCase();
   const currencyOfClient = (id: string | null) =>
     id
@@ -12516,11 +12534,16 @@ function moveProjectToClient(
         ).toUpperCase()
       : null;
   const toCurrency = currencyOfClient(toClient);
-  const kept: Array<{ sourceId: string; amount: string; currencyCode: string }> = [];
+  const kept: KeptWithPreviousClient["expenses"] = [];
   for (const e of unbilledExpenses) {
     const code = (e.currencyCode || base).toUpperCase();
-    if (fromClient && toCurrency && code !== toCurrency) {
-      kept.push({ sourceId: e.sourceId, amount: String(e.amount ?? "0"), currencyCode: code });
+    if (toInternal || (fromClient && toCurrency && code !== toCurrency)) {
+      kept.push({
+        sourceId: e.sourceId,
+        amount: String(e.amount ?? "0"),
+        currencyCode: code,
+        reason: toInternal ? "internal" : "currency",
+      });
       continue;
     }
     const raw = isRecord(e.rawJson) ? { ...e.rawJson } : {};
@@ -12530,8 +12553,21 @@ function moveProjectToClient(
       .where(eq(expenses.sourceId, e.sourceId))
       .run();
   }
-  return kept;
+  return { expenses: kept, time: keptTime };
 }
+
+/** What stayed with the old client when a project moved (moveProjectToClient, #660). */
+type KeptWithPreviousClient = {
+  expenses: Array<{
+    sourceId: string;
+    amount: string;
+    currencyCode: string;
+    /** "currency": another currency than the new client's; "internal": the project has no client now. */
+    reason: "currency" | "internal";
+  }>;
+  /** Unbilled billable time, kept when the project became internal. */
+  time: Array<{ sourceId: string; seconds: number }>;
+};
 
 /**
  * A flat-rate project switched to hourly: its time not yet billed stays non-billable, so only time

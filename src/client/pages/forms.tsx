@@ -58,7 +58,13 @@ import { useCurrentUser } from "./ops/shared";
 import { ServicesChecklist } from "./ops/project-services-picker";
 import { projectServiceIds } from "./ops/project-services";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
-import { defaultCurrency, defaultLocale, money, moneyWithCode } from "../lib/format";
+import {
+  defaultCurrency,
+  defaultLocale,
+  formatDuration,
+  money,
+  moneyWithCode,
+} from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
 import { useDuplicateExpenseCheck } from "../components/duplicate-expense-check";
 import {
@@ -4143,22 +4149,52 @@ function ProjectTeamFields({
   );
 }
 
+/**
+ * What stayed with the previous client when a project moved (#660): unbilled expenses in another
+ * currency than the new client's, or unbilled expenses and time when the project became internal.
+ * "" when nothing stayed; else a sentence starting with a space.
+ */
+export function keptWithPreviousClientNote(
+  expenses: Array<{ amount: string; currencyCode: string; reason?: "currency" | "internal" }>,
+  time: Array<{ seconds: number }>,
+): string {
+  if (expenses.length === 0 && time.length === 0) return "";
+  const internal = time.length > 0 || expenses.some((e) => e.reason === "internal");
+  const parts: string[] = [];
+  if (time.length > 0)
+    parts.push(
+      `${time.length === 1 ? "1 unbilled time entry" : `${time.length} unbilled time entries`} (${formatDuration(
+        time.reduce((sum, t) => sum + (Number(t.seconds) || 0), 0),
+      )})`,
+    );
+  if (expenses.length > 0)
+    parts.push(
+      `${expenses.length === 1 ? "1 unbilled expense" : `${expenses.length} unbilled expenses`} (${expenses
+        .map((e) => moneyWithCode(Number(e.amount) || 0, e.currencyCode))
+        .join(", ")})`,
+    );
+  const what = parts.join(" and ");
+  const count = time.length + expenses.length;
+  return internal
+    ? ` ${what[0].toUpperCase()}${what.slice(1)} stayed with the previous client, so ${count === 1 ? "it" : "they"} can still be invoiced: an internal project bills no one.`
+    : ` ${what[0].toUpperCase()}${what.slice(1)} stayed with the previous client: ${count === 1 ? "it's" : "they're"} in another currency than the new client's.`;
+}
+
 /** The save toast, with whether the client was emailed an invitation (#554). */
 export function projectSavedMessage(saved: string, res: unknown): [string, "success" | "error"] {
   const r = res as {
     clientInvite?: { sent: boolean; email?: string; message?: string };
-    expensesKeptWithPreviousClient?: Array<{ amount: string; currencyCode: string }>;
+    expensesKeptWithPreviousClient?: Array<{
+      amount: string;
+      currencyCode: string;
+      reason?: "currency" | "internal";
+    }>;
+    timeKeptWithPreviousClient?: Array<{ seconds: number }>;
   } | null;
-  // Unbilled expenses in another currency than the new client's stay with the old client (#660).
-  const kept = r?.expensesKeptWithPreviousClient ?? [];
-  const keptNote =
-    kept.length > 0
-      ? ` ${kept.length === 1 ? "An unbilled expense" : `${kept.length} unbilled expenses`} (${kept
-          .map((e) => moneyWithCode(Number(e.amount) || 0, e.currencyCode))
-          .join(
-            ", ",
-          )}) stayed with the previous client: ${kept.length === 1 ? "it's" : "they're"} in another currency than the new client's.`
-      : "";
+  const keptNote = keptWithPreviousClientNote(
+    r?.expensesKeptWithPreviousClient ?? [],
+    r?.timeKeptWithPreviousClient ?? [],
+  );
   const invite = r?.clientInvite;
   if (!invite) return [keptNote ? `${saved}.${keptNote}` : saved, "success"];
   return invite.sent
@@ -4578,6 +4614,9 @@ export function ProjectEditPage() {
               to the new client. Invoices already made stay with the old client, and so do unbilled
               expenses in another currency than the new client&apos;s, so the old client can still
               invoice them.
+              {f.client_id
+                ? null
+                : " As an internal project it bills no one, so its unbilled billable time and unbilled expenses stay with the old client too."}
             </div>
           ) : null}
         </Field>

@@ -198,7 +198,7 @@ describe("flat-rate projects on the dashboard and across currencies (#660)", () 
     expect(moved.data.clientSourceId).toBe(globex.sourceId);
     expect(moved.data.expensesKeptWithPreviousClient).toBeUndefined();
     expect(moved.expensesKeptWithPreviousClient).toEqual([
-      { sourceId: usd.sourceId, amount: "50.00", currencyCode: "USD" },
+      { sourceId: usd.sourceId, amount: "50.00", currencyCode: "USD", reason: "currency" },
     ]);
     const clientOf = (id: string) =>
       app.db
@@ -230,9 +230,78 @@ describe("flat-rate projects on the dashboard and across currencies (#660)", () 
       clientSourceId: initech.sourceId,
     });
     expect(back.expensesKeptWithPreviousClient).toEqual([
-      { sourceId: eur.sourceId, amount: "20.00", currencyCode: "EUR" },
+      { sourceId: eur.sourceId, amount: "20.00", currencyCode: "EUR", reason: "currency" },
     ]);
     expect(clientOf(eur.sourceId)).toBe(globex.sourceId);
     expect(clientOf(usd.sourceId)).toBe(acme.sourceId);
+  });
+
+  it("a project made internal leaves its unbilled expenses and billable time with the old client", async () => {
+    const acme = await client("Acme Inc.", "USD");
+    const p = await api("POST", "resources/projects", {
+      title: "Website",
+      clientSourceId: acme.sourceId,
+      rate: 100,
+    });
+    const billable = await api("POST", "resources/timeEntries", {
+      projectSourceId: p.sourceId,
+      startedAt: "2026-04-01T09:00:00Z",
+      duration: 3600,
+      billable: true,
+    });
+    const nonBillable = await api("POST", "resources/timeEntries", {
+      projectSourceId: p.sourceId,
+      startedAt: "2026-04-02T09:00:00Z",
+      duration: 1800,
+      billable: false,
+    });
+    const exp = await api("POST", "resources/expenses", {
+      vendor: "Example Supplies",
+      date: "2026-04-02",
+      amount: 50,
+      currencyCode: "USD",
+      projectSourceId: p.sourceId,
+      clientSourceId: acme.sourceId,
+      billable: true,
+    });
+
+    const moved = await call("PUT", `resources/projects/${p.sourceId}`, { clientSourceId: null });
+    expect(moved.data.clientSourceId).toBeNull();
+    expect(moved.expensesKeptWithPreviousClient).toEqual([
+      { sourceId: exp.sourceId, amount: "50.00", currencyCode: "USD", reason: "internal" },
+    ]);
+    expect(moved.timeKeptWithPreviousClient).toEqual([
+      { sourceId: billable.sourceId, seconds: 3600 },
+    ]);
+    const timeClient = (id: string) =>
+      app.db
+        .select({ c: schema.timeEntries.clientSourceId })
+        .from(schema.timeEntries)
+        .where(eq(schema.timeEntries.sourceId, id))
+        .get()?.c ?? null;
+    expect(timeClient(billable.sourceId)).toBe(acme.sourceId);
+    expect(timeClient(nonBillable.sourceId)).toBeNull();
+    expect(
+      app.db
+        .select({ c: schema.expenses.clientSourceId })
+        .from(schema.expenses)
+        .where(eq(schema.expenses.sourceId, exp.sourceId))
+        .get()?.c,
+    ).toBe(acme.sourceId);
+
+    // Still invoiceable: on Acme's Generate Invoice, the hour and the expense.
+    const summary = await call("POST", "resources/timeEntries/all/actions/unbilled_summary", {});
+    const rows = (summary.data ?? summary.clients ?? summary) as Array<Record<string, unknown>>;
+    expect(rows.find((r) => r.clientSourceId === acme.sourceId)).toMatchObject({
+      seconds: 3600,
+      amount: 100,
+      expenseCount: 1,
+      expenseAmount: 50,
+    });
+    const inv = await call("POST", "resources/timeEntries/all/actions/generate_invoice", {
+      clientSourceId: acme.sourceId,
+    });
+    expect(inv.data.clientSourceId).toBe(acme.sourceId);
+    expect(inv.data.amount).toBe("100.00");
   });
 });
