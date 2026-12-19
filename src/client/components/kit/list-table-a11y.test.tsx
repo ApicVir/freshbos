@@ -1,4 +1,5 @@
 // The list table's sort headers, Advanced Search labels, failed loads and Delete wording (#523).
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ListTable, deleteConfirmMessage } from "./ListTable";
@@ -43,6 +44,50 @@ describe("ListTable accessibility", () => {
 
   it("shows the empty state when the load worked", () => {
     expect(render({ rows: [] })).toContain("No matching records found.");
+  });
+});
+
+describe("row action pill on narrow touch screens (#542)", () => {
+  const props = { onRowClick: () => {}, onEditRow: () => {}, onArchiveRow: () => {} };
+  // The row's cells after the selection checkbox.
+  const cellsOf = (html: string) => (html.match(/<td[\s\S]*?<\/td>/g) ?? []).slice(-3);
+
+  it("puts the pill in the last cell on other screens", () => {
+    const cells = cellsOf(render(props));
+    expect(cells[2]).toContain("ui-row-hover-pill ui-row-hover-pill-last");
+    expect(cells[0]).not.toContain("ui-row-hover-pill");
+    expect(cells[1]).not.toContain("ui-row-hover-pill");
+  });
+
+  it("puts the one pill under the first cell on narrow touch screens", () => {
+    const queries: string[] = [];
+    const g = globalThis as { window?: unknown };
+    g.window = {
+      matchMedia: (q: string) => {
+        queries.push(q);
+        return { matches: q === "(hover: none) and (max-width: 640px)" };
+      },
+    };
+    let cells: string[];
+    try {
+      cells = cellsOf(render(props));
+    } finally {
+      delete g.window;
+    }
+    expect(queries).toContain("(hover: none) and (max-width: 640px)");
+    expect(cells[0]).toContain("ui-row-hover-pill ui-row-hover-pill-first");
+    expect(cells[0]).toContain('title="Edit"');
+    expect(cells[2]).not.toContain("ui-row-hover-pill");
+    // Outside the Open button's label, so the button's name stays the row's text.
+    expect(cells[0]).toMatch(
+      /-label" style="display:contents">Acme Inc\.<\/span><div class="ui-row-hover-pill/,
+    );
+  });
+
+  it("matches the styles.css touch breakpoint", () => {
+    const css = readFileSync(new URL("../../styles.css", import.meta.url), "utf-8");
+    expect(css).toContain("@media (hover: none)");
+    expect(css).toMatch(/@media \(max-width: 640px\) \{\s*\.list-narrow-summary/);
   });
 });
 

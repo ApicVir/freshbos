@@ -89,6 +89,14 @@ test.describe("at 320px wide (#523)", () => {
     await expect(summary).toBeVisible();
     const box = await summary.boundingBox();
     expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(320);
+    // The row's action pill sits under it, on screen, not in the off-screen last cell (#542).
+    const row = page.locator("tbody tr").filter({ has: summary }).first();
+    const pill = row.locator(".ui-row-hover-pill-first");
+    await expect(pill).toBeVisible();
+    await expect(row.locator(".ui-row-hover-pill-last")).toBeHidden();
+    const p = await pill.boundingBox();
+    expect((p?.x ?? 0) + (p?.width ?? 0)).toBeLessThanOrEqual(320);
+    expect(p?.y ?? 0).toBeGreaterThan(box?.y ?? 0);
 
     // The notifications menu stays on screen.
     await page.getByRole("button", { name: /Notifications/ }).click();

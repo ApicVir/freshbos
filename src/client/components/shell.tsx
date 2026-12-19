@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMediaQuery } from "../lib/use-media-query";
 import { PushSettings } from "./push-settings";
 import { TwoFactorSettings } from "./two-factor-settings";
 import type { FormEvent, ReactNode } from "react";
@@ -494,21 +495,6 @@ function ShortcutsModal({
 
 /** Matches the styles.css breakpoint where the sidebar becomes an off-canvas drawer. */
 const OFF_CANVAS_NAV_QUERY = "(max-width: 900px)";
-
-function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(
-    () => typeof window !== "undefined" && window.matchMedia?.(query).matches === true,
-  );
-  useEffect(() => {
-    const mq = window.matchMedia?.(query);
-    if (!mq) return;
-    const update = () => setMatches(mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, [query]);
-  return matches;
-}
 
 function Sidebar({
   session,
