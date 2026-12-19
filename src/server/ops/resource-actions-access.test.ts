@@ -189,3 +189,30 @@ describe("soft-deleting through an update", () => {
     expect(after.visibilityState).not.toBe(1);
   });
 });
+
+describe("role rules apply however the path is spelled", () => {
+  // The router matches routes case-insensitively and ignores a trailing slash, but the permission
+  // rules compared the raw path, so /api/clients/x/MERGE skipped the owners-and-admins rule and
+  // fell through to the Clients module (the op's own role check still refused it). Both layers
+  // now refuse it.
+  it.each(["MERGE", "Merge", "merge/"])(
+    "refuses a manager merging clients via /%s",
+    async (tail) => {
+      const { t, client } = await ownerAndMember("manager");
+      const other = t.sqlite.prepare("select count(*) as n from clients").get() as { n: number };
+      const res = await t.request("POST", `/api/clients/${client.sourceId}/${tail}`, {
+        duplicateSourceId: "c-missing",
+      });
+      expect(res.status).toBe(403);
+      expect((t.sqlite.prepare("select count(*) as n from clients").get() as { n: number }).n).toBe(
+        other.n,
+      );
+    },
+  );
+
+  it("refuses an employee adding a project through a trailing slash", async () => {
+    const { t } = await ownerAndMember("employee");
+    const res = await t.request("POST", "/api/resources/projects/", { title: "Site" });
+    expect(res.status).toBe(403);
+  });
+});
