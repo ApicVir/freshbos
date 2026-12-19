@@ -39,6 +39,15 @@ import { isBeforeImportFrom } from "../../../shared/bank-import-from";
 
 type Row = GenericRow & Record<string, unknown>;
 
+/** A likely transfer between two of your accounts (src/server/banking/transfers.ts). */
+type TransferSuggestion = {
+  transactionSourceId: string;
+  counterpartSourceId: string;
+  counterpartAccount: string;
+  direction: "to" | "from";
+  counterpartDate: string | null;
+};
+
 export type BankConnection = {
   sourceId: string;
   institutionName: string;
@@ -229,6 +238,17 @@ export function BankingPage() {
     () => (bankConnQuery.data ?? []).map(toConnection),
     [bankConnQuery.data],
   );
+  // "Transfer to …": the other side of a transfer between your own accounts (#287).
+  const transferQuery = useQuery({
+    queryKey: ["banking", "transfer-suggestions"],
+    queryFn: () => apiGet<{ data?: TransferSuggestion[] }>("/api/banking/transfer-suggestions"),
+    enabled: connections.length > 1,
+  });
+  const transferByTx = useMemo(() => {
+    const map = new Map<string, TransferSuggestion>();
+    for (const s of transferQuery.data?.data ?? []) map.set(s.transactionSourceId, s);
+    return map;
+  }, [transferQuery.data]);
   const txByConnection = useMemo(() => {
     const map = new Map<string, BankTx[]>();
     for (const row of bankTxQuery.data ?? []) {
@@ -246,6 +266,7 @@ export function BankingPage() {
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["resources", "bankConnections"] }),
       qc.invalidateQueries({ queryKey: ["resources", "bankTransactions"] }),
+      qc.invalidateQueries({ queryKey: ["banking", "transfer-suggestions"] }),
       qc.invalidateQueries({ queryKey: ["expenses"] }),
       qc.invalidateQueries({ queryKey: ["dashboard"] }),
     ]);
@@ -383,6 +404,7 @@ export function BankingPage() {
               key={conn.sourceId}
               conn={conn}
               transactions={txByConnection.get(conn.sourceId) ?? []}
+              transfers={transferByTx}
               syncing={syncingId === conn.sourceId}
               onSync={() => handleSync(conn)}
               onImport={() => setImportFor(conn.sourceId)}
@@ -479,6 +501,7 @@ export function BankingPage() {
 function ConnectionCard({
   conn,
   transactions,
+  transfers,
   syncing,
   onSync,
   onImport,
@@ -491,6 +514,8 @@ function ConnectionCard({
 }: {
   conn: BankConnection;
   transactions: BankTx[];
+  /** Suggested transfers by transaction id. */
+  transfers: Map<string, TransferSuggestion>;
   syncing: boolean;
   onSync: () => void;
   onImport: () => void;
@@ -582,6 +607,42 @@ function ConnectionCard({
     } finally {
       setConvertingId(null);
     }
+  };
+
+  const handleTransfer = async (tx: BankTx, s: TransferSuggestion) => {
+    setConvertingId(tx.sourceId);
+    try {
+      await postJson(`/api/banking/transactions/${encodeURIComponent(tx.sourceId)}/transfer`, {
+        counterpartSourceId: s.counterpartSourceId,
+      });
+      await onChanged();
+      toast(`Recorded a transfer ${s.direction} ${s.counterpartAccount}`, "success");
+    } catch (err) {
+      toast(`Couldn't record the transfer: ${errMsg(err)}`, "error");
+    } finally {
+      setConvertingId(null);
+    }
+  };
+
+  /** One click records both sides; the other account and its date are in the tooltip. */
+  const transferButton = (tx: BankTx) => {
+    const s = transfers.get(tx.sourceId);
+    if (!s) return null;
+    return (
+      <div style={{ marginBottom: 4 }}>
+        <button
+          type="button"
+          className="btn sm"
+          disabled={convertingId === tx.sourceId}
+          title={`The ${s.direction === "to" ? "deposit into" : "withdrawal from"} ${s.counterpartAccount}${s.counterpartDate ? ` on ${formatDate(s.counterpartDate)}` : ""} has the same amount. Records both sides as one transfer.`}
+          onClick={() => handleTransfer(tx, s)}
+        >
+          {convertingId === tx.sourceId
+            ? "Recording…"
+            : `Transfer ${s.direction} ${s.counterpartAccount}`}
+        </button>
+      </div>
+    );
   };
 
   const initials = conn.institutionName
@@ -803,6 +864,7 @@ function ConnectionCard({
                         </span>
                       ) : isCharge ? (
                         <>
+                          {transferButton(tx)}
                           {tx.suggestedExpense ? (
                             // Held because an expense entered by hand looks like it (#301).
                             <div
@@ -876,9 +938,11 @@ function ConnectionCard({
                           )}
                         </>
                       ) : (
-                        <span className="faint" style={{ fontSize: 12 }}>
-                          Credit
-                        </span>
+                        (transferButton(tx) ?? (
+                          <span className="faint" style={{ fontSize: 12 }}>
+                            Credit
+                          </span>
+                        ))
                       )}
                     </td>
                   </tr>

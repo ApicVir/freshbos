@@ -18,9 +18,9 @@ import {
   startReconciliation,
   suggestExpenseForTransaction,
   undoReconciliation,
-  unmatchBankTransaction,
   updateReconciliation,
 } from "../services/reconciliation-service";
+import { recordTransfer, suggestTransfers, unmatchWithTransferPair } from "../banking/transfers";
 import { actorOf, asClientError, PathId } from "./domain-shared";
 import { defineOp } from "./types";
 
@@ -150,9 +150,41 @@ export const unmatch = defineOp({
   access: "session",
   input: TransactionIdInput,
   run: async (ctx, { transactionId }) => {
-    const result = await asClientError(() => unmatchBankTransaction(ctx.db, transactionId));
-    ctx.services.recordEvent("banking.transaction.unmatch", "reconciliation", { transactionId });
+    // A transfer recorded with both sides is unmatched on both.
+    const result = await asClientError(() => unmatchWithTransferPair(ctx.db, transactionId));
+    ctx.services.recordEvent("banking.transaction.unmatch", "reconciliation", {
+      transactionId,
+      ...(result.counterpartSourceId ? { counterpartSourceId: result.counterpartSourceId } : {}),
+    });
     return result;
+  },
+});
+
+/** Suggested transfers between your own accounts (equal and opposite amounts, a few days apart). */
+export const transferSuggestions = defineOp({
+  access: "session",
+  run: (ctx) => {
+    const data = suggestTransfers(ctx.db);
+    return { ok: true as const, data };
+  },
+});
+
+export const TransferBody = z.object({ counterpartSourceId: z.string().min(1).max(300) });
+
+/** Marks a transaction and its other side in another account as one transfer. */
+export const transfer = defineOp({
+  access: "session",
+  input: TransactionIdInput.extend({ body: TransferBody }),
+  run: async (ctx, { transactionId, body }) => {
+    const result = await asClientError(() =>
+      recordTransfer(ctx.db, transactionId, body.counterpartSourceId),
+    );
+    ctx.services.recordEvent("banking.transaction.match", "reconciliation", {
+      transactionId,
+      type: "transfer",
+      counterpartSourceId: body.counterpartSourceId,
+    });
+    return { ok: true as const, data: result, ...result };
   },
 });
 

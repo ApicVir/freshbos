@@ -395,6 +395,22 @@ export function transactionMatch(
     .get();
   if (!row) return null;
   const type = row.matchType as MatchType;
+  if (type === "transfer" && row.matchSourceId) {
+    // A transfer recorded with both sides (src/server/banking/transfers.ts): name the other account.
+    const other = db
+      .select({ conn: bankTransactions.bankConnectionSourceId, amount: bankTransactions.amount })
+      .from(bankTransactions)
+      .where(eq(bankTransactions.sourceId, row.matchSourceId))
+      .get();
+    const conn = other?.conn
+      ? db.select().from(bankConnections).where(eq(bankConnections.sourceId, other.conn)).get()
+      : undefined;
+    if (conn) {
+      const name = [conn.accountName, conn.institutionName].filter(Boolean).join(" · ");
+      const direction = parseMinor(tx.amount ?? 0) > 0 ? "to" : "from";
+      return { type, sourceId: null, label: `Transfer ${direction} ${name || "another account"}` };
+    }
+  }
   if (type in MARK_LABELS) {
     return { type, sourceId: null, label: MARK_LABELS[type as keyof typeof MARK_LABELS] };
   }
