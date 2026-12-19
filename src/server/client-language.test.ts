@@ -10,6 +10,7 @@ import {
   renderInvoicePdfHtml,
 } from "./services/pdf-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
+import { readablePdf } from "./pdf-test-text";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -87,12 +88,12 @@ describe("client language", () => {
     expect(html).toMatch(/1\s234,50\s€/u);
     expect(html).not.toContain("Billed To");
 
-    const pdf = generateInvoicePdfBuffer(t.db, "41")!.toString("latin1");
+    const pdf = readablePdf(generateInvoicePdfBuffer(t.db, "41")!);
     expect(pdf).toContain("FACTURÉ À");
     expect(pdf).toContain("DATE D'ÉCHÉANCE");
     expect(pdf).toContain(String.raw`Montant dû \(EUR\)`);
-    // WinAnsi: the euro sign is byte 0x80, French separators are (non-breaking) spaces.
-    expect(pdf).toMatch(/1\s234,50\s\u0080/);
+    // French separators are (non-breaking) spaces.
+    expect(pdf).toMatch(/1\s234,50\s€/u);
     expect(pdf).not.toContain("BILLED TO");
   });
 
@@ -101,7 +102,7 @@ describe("client language", () => {
     const html = renderInvoicePdfHtml(t.db, "42") ?? "";
     expect(html).toContain("Billed To");
     expect(html).toContain("€1,234.50");
-    const pdf = generateInvoicePdfBuffer(t.db, "42")!.toString("latin1");
+    const pdf = readablePdf(generateInvoicePdfBuffer(t.db, "42")!);
     expect(pdf).toContain("BILLED TO");
   });
 
@@ -120,7 +121,7 @@ describe("client language", () => {
         rawJson: { lines: [{ name: "Design", qty: 1, unit_cost: "10.00", amount: "10.00" }] },
       })
       .run();
-    const pdf = generateEstimatePdfBuffer(t.db, "e1")!.toString("latin1");
+    const pdf = readablePdf(generateEstimatePdfBuffer(t.db, "e1")!);
     expect(pdf).toContain("ANGEBOT NR. 0007");
     expect(pdf).toContain("ERSTELLT FÜR");
     const statement = renderClientStatementHtml(t.db, "fr-client") ?? "";

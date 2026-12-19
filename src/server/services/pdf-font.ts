@@ -1,14 +1,28 @@
 /**
- * The embedded font of the binary PDF: Noto Sans (SIL Open Font License 1.1, see pdf-fonts/OFL.txt),
- * for documents the 14 standard PDF fonts can't draw, such as Greek, Russian, Croatian or Romanian
- * ones. It covers Latin with Latin Extended, Greek, Cyrillic, punctuation and currency signs.
+ * The fonts the binary PDF embeds (every font is embedded, as PDF/UA-1 requires):
  *
- * The font ships in the Worker as base64 (pdf-fonts/noto-sans.ts, about 140 KB a weight) and is only
- * decoded the first time a document needs it. Each PDF embeds a subset: the glyphs it doesn't use are
- * emptied, so a one-page invoice carries a few KB of font rather than the whole file. Text is written as
- * glyph ids (Identity-H) with a ToUnicode map, so it can be searched, copied and extracted.
+ * - Freshbos PDF Sans, Serif and Mono (pdf-fonts/standard-fonts.ts): Liberation Sans, Serif and Mono
+ *   (SIL Open Font License 1.1, see pdf-fonts/OFL-Liberation.txt), cut down to WinAnsiEncoding and
+ *   renamed. They have the advance widths of Helvetica, Times and Courier, so documents are laid out
+ *   with those fonts' metrics. About 17 KB a font.
+ * - Noto Sans (SIL Open Font License 1.1, see pdf-fonts/OFL.txt), for documents with text WinAnsi
+ *   can't hold, such as Greek, Russian, Croatian or Romanian ones. It covers Latin with Latin
+ *   Extended, Greek, Cyrillic, punctuation and currency signs. About 140 KB a weight.
+ *
+ * The fonts ship in the Worker as base64 and are only decoded the first time a document needs them.
+ * Each PDF embeds a subset: just the glyphs it uses, so a one-page invoice carries a few KB of font
+ * rather than the whole file. Text is written as glyph ids (Identity-H) with a ToUnicode map, so it can
+ * be searched, copied and extracted.
  */
 import { NOTO_SANS_BOLD, NOTO_SANS_REGULAR } from "./pdf-fonts/noto-sans";
+import {
+  MONO_BOLD,
+  MONO_REGULAR,
+  SANS_BOLD,
+  SANS_REGULAR,
+  SERIF_BOLD,
+  SERIF_REGULAR,
+} from "./pdf-fonts/standard-fonts";
 
 export type TrueTypeFont = {
   name: string;
@@ -307,6 +321,37 @@ export function embeddedFont(isBold: boolean): TrueTypeFont {
   return (regular ??= parseTrueType(decodeBase64(NOTO_SANS_REGULAR), "NotoSans-Regular"));
 }
 
+export type StandardFontFamily = "sans" | "serif" | "mono";
+const STANDARD_SOURCES: Record<StandardFontFamily, [[string, string], [string, string]]> = {
+  sans: [
+    [SANS_REGULAR, "FreshbosPDFSans"],
+    [SANS_BOLD, "FreshbosPDFSans-Bold"],
+  ],
+  serif: [
+    [SERIF_REGULAR, "FreshbosPDFSerif"],
+    [SERIF_BOLD, "FreshbosPDFSerif-Bold"],
+  ],
+  mono: [
+    [MONO_REGULAR, "FreshbosPDFMono"],
+    [MONO_BOLD, "FreshbosPDFMono-Bold"],
+  ],
+};
+const standardFonts = new Map<string, TrueTypeFont>();
+
+/**
+ * The embedded stand-in for Helvetica ("sans"), Times ("serif") or Courier ("mono"), regular or bold,
+ * decoded on first use. It has a glyph for every WinAnsiEncoding character.
+ */
+export function standardFont(family: StandardFontFamily, isBold: boolean): TrueTypeFont {
+  const [base64, name] = STANDARD_SOURCES[family][isBold ? 1 : 0];
+  let font = standardFonts.get(name);
+  if (!font) {
+    font = parseTrueType(decodeBase64(base64), name);
+    standardFonts.set(name, font);
+  }
+  return font;
+}
+
 /** True when the embedded font has a glyph for every character of `text`. */
 export function embeddedFontCanDraw(text: string): boolean {
   const font = embeddedFont(false);
@@ -314,9 +359,12 @@ export function embeddedFontCanDraw(text: string): boolean {
   return true;
 }
 
-/** Advance width of one character in 1/1000 em, or null when the font has no glyph for it. */
-export function embeddedGlyphWidth(ch: string, isBold: boolean): number | null {
-  const font = embeddedFont(isBold);
+/** Advance width of one character in 1/1000 em in `font` (Noto Sans by default), or null when it has no glyph for it. */
+export function embeddedGlyphWidth(
+  ch: string,
+  isBold: boolean,
+  font: TrueTypeFont = embeddedFont(isBold),
+): number | null {
   const gid = font.cmap.get(ch.codePointAt(0) ?? 0);
   if (gid === undefined) return null;
   return Math.round((font.advances[gid] * 1000) / font.unitsPerEm);
@@ -404,11 +452,13 @@ export class EmbeddedFontUse {
     ].join("\n");
     const [cid, descriptor, fontFile, toUnicode] = [0, 1, 2, 3].map((i) => firstId + i);
     const bold = /Bold/.test(f.name);
+    // FontDescriptor flags: FixedPitch (1), Serif (2), Nonsymbolic (32).
+    const flags = 32 | (/Mono/.test(f.name) ? 1 : 0) | (/Serif/.test(f.name) ? 2 : 0);
     return {
       type0: `<< /Type /Font /Subtype /Type0 /BaseFont /${baseFont} /Encoding /Identity-H /DescendantFonts [${cid} 0 R] /ToUnicode ${toUnicode} 0 R >>`,
       rest: [
         `<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${baseFont} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${descriptor} 0 R /CIDToGIDMap /Identity /DW ${scale(f.advances[0])} /W [${widths}] >>`,
-        `<< /Type /FontDescriptor /FontName /${baseFont} /Flags 32 /FontBBox [${f.bbox.map(scale).join(" ")}] /ItalicAngle ${f.italicAngle} /Ascent ${scale(f.ascent)} /Descent ${scale(f.descent)} /CapHeight ${scale(f.capHeight)} /StemV ${bold ? 140 : 80} /FontFile2 ${fontFile} 0 R >>`,
+        `<< /Type /FontDescriptor /FontName /${baseFont} /Flags ${flags} /FontBBox [${f.bbox.map(scale).join(" ")}] /ItalicAngle ${f.italicAngle} /Ascent ${scale(f.ascent)} /Descent ${scale(f.descent)} /CapHeight ${scale(f.capHeight)} /StemV ${bold ? 140 : 80} /FontFile2 ${fontFile} 0 R >>`,
         `<< /Length ${file.length} /Length1 ${file.length} >>\nstream\n${fileBin}\nendstream`,
         `<< /Length ${cmap.length} >>\nstream\n${cmap}\nendstream`,
       ],

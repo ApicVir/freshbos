@@ -7,7 +7,7 @@
  * changes what that client sees. Words the business typed (notes, terms, line items, saved email
  * templates) are never translated.
  *
- * Languages: the FreshBooks client languages. The PDF draws Latin text with the standard PDF fonts and
+ * Languages: the FreshBooks client languages. The PDF draws Latin text with embedded WinAnsi fonts and
  * embeds Noto Sans for Greek, Cyrillic and Latin Extended letters (src/server/services/pdf-font.ts).
  * English is the source; every other language must have every key (a test checks).
  */
