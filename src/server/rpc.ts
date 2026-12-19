@@ -17,6 +17,7 @@ import { loadRuntimeConfig } from "./runtime/env";
 import { safeEqual } from "./security/passwords";
 import { routePattern } from "../shared/error-scrub";
 import { tagErrors } from "./observability/sentry";
+import { BodyTooLargeError, readLimitedText } from "./request-body";
 
 /** Default JSON body limit; uploads use `UPLOAD_BODY_LIMIT`. */
 export const JSON_BODY_LIMIT = 1024 * 1024;
@@ -121,10 +122,8 @@ export async function readJson<T = unknown>(
   schema?: ZodType<T, any>,
   maxBytes = JSON_BODY_LIMIT,
 ): Promise<T> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > maxBytes) throw new ApiError(413, "Request body is too large");
-  const text = await request.text();
-  if (text.length > maxBytes) throw new ApiError(413, "Request body is too large");
+  // Bounded while reading, so a chunked body without Content-Length can't be buffered whole.
+  const text = await readLimitedText(request, maxBytes);
   let body: unknown = {};
   if (text.trim()) {
     try {
@@ -284,7 +283,7 @@ export function apiHandlers(handlers: Partial<Record<Method, Handler>>) {
         });
         return finalize(await handler(ctx), request, policy);
       } catch (err) {
-        if (err instanceof ApiError)
+        if (err instanceof ApiError || err instanceof BodyTooLargeError)
           return finalize(errorResponse(err.status, err.message), request, policy);
         console.error(err);
         return finalize(

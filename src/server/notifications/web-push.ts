@@ -222,6 +222,8 @@ export async function sendWebPush(
   try {
     const res = await (opts.fetch ?? fetch)(subscription.endpoint, {
       method: "POST",
+      // The endpoint is on a known push service host (isAllowedPushEndpoint); never follow it elsewhere.
+      redirect: "manual",
       headers,
       body,
     });

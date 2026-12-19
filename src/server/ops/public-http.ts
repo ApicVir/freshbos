@@ -4,8 +4,9 @@
  */
 import { pdfResponse } from "../app-helpers";
 import { fileResponseHeaders } from "../file-storage";
-import { ApiError, callOp, opResponse } from "../rpc";
+import { callOp, opResponse } from "../rpc";
 import { createZip } from "../services/zip";
+import { readLimitedText } from "../request-body";
 import type { PortalDownloadFile } from "./client-portal-download";
 import type { BinaryResult } from "./public";
 import type { OpResult } from "./types";
@@ -72,10 +73,7 @@ export function imageOpResponse(result: OpResult<BinaryResult>): Response {
 
 /** Reads the Stripe webhook's raw body (needed for the signature) and hands it to the op. */
 export async function stripeWebhook(request: Request): Promise<Response> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > STRIPE_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
-  const rawBody = await request.text();
-  if (rawBody.length > STRIPE_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
+  const rawBody = await readLimitedText(request, STRIPE_WEBHOOK_MAX_BYTES, "Payload too large");
   return opResponse(
     await callOp(request, "stripe.webhook", {
       rawBody,
@@ -86,10 +84,7 @@ export async function stripeWebhook(request: Request): Promise<Response> {
 
 /** POST /api/webhooks/plaid: the raw body and the Plaid-Verification JWT, verified in the op. */
 export async function plaidWebhook(request: Request): Promise<Response> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > PLAID_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
-  const rawBody = await request.text();
-  if (rawBody.length > PLAID_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
+  const rawBody = await readLimitedText(request, PLAID_WEBHOOK_MAX_BYTES, "Payload too large");
   return opResponse(
     await callOp(request, "plaid.webhook", {
       rawBody,
@@ -100,10 +95,7 @@ export async function plaidWebhook(request: Request): Promise<Response> {
 
 /** POST /api/webhooks/paypal: the raw body and PayPal's transmission headers, verified in the op. */
 export async function paypalWebhook(request: Request): Promise<Response> {
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > PAYPAL_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
-  const rawBody = await request.text();
-  if (rawBody.length > PAYPAL_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
+  const rawBody = await readLimitedText(request, PAYPAL_WEBHOOK_MAX_BYTES, "Payload too large");
   const h = (name: string) => request.headers.get(name);
   return opResponse(
     await callOp(request, "paypal.webhook", {
