@@ -5,7 +5,7 @@
  * one page of whole rows, the total, the cards' totals and the four most recent invoices. With
  * `all`, it sends every matching invoice as those few columns (select all, export).
  */
-import { desc, sql } from "drizzle-orm";
+import { and, desc, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   clients,
@@ -42,7 +42,8 @@ import { AGING_RANGES, receivableBalance } from "../../shared/receivables";
 import type { AgingKey } from "../../shared/receivables";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { invoiceListRowsByIds, timeEntryListRowsByIds } from "../repositories/resources";
-import { filterVisible, scopedExpensesSql } from "./record-scope";
+import { filterVisible, scopedExpensesSql, scopeOf } from "./record-scope";
+import { isUnscoped } from "../services/record-scope";
 import { expenseRowsByIds } from "./domain-expenses";
 import { filterExpenseList, sortExpenseList } from "../../shared/expense-list";
 import type { ExpenseListRow } from "../../shared/expense-list";
@@ -83,7 +84,121 @@ export const InvoicesPageInput = z.object({
   all: z.boolean().optional(),
   /** Only invoices still owed on, in any currency (an invoice to record a payment against). */
   owed: z.boolean().optional(),
+  /**
+   * A JSON array of invoice numbers (at most 1,000): just the active invoices with these numbers
+   * (any case), e.g. the ones a payments CSV import names.
+   */
+  numbers: z.string().max(100_000).optional(),
 });
+
+/** A JSON array of invoice numbers, trimmed and lower-cased (at most 1,000). */
+function parseNumbers(text: string | undefined): string[] | undefined {
+  if (!text) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new OpError(400, "numbers must be a JSON array of invoice numbers");
+  }
+  if (!Array.isArray(parsed)) throw new OpError(400, "numbers must be a JSON array");
+  return Array.from(
+    new Set(
+      parsed
+        .filter((n): n is string | number => typeof n === "string" || typeof n === "number")
+        .map((n) => String(n).trim().toLowerCase().slice(0, 200))
+        .filter(Boolean),
+    ),
+  ).slice(0, 1000);
+}
+
+/** An active invoice: not deleted (1) or archived (2). */
+const activeInvoiceSql = sql`coalesce(${invoices.visibilityState}, 0) not in (1, 2)`;
+
+/**
+ * Still owed on, in SQL (receivableBalance in src/shared/receivables.ts): issued (no status is a
+ * draft, status isn't "1"), not marked paid, and a balance (the outstanding amount, else the total).
+ */
+const owedInvoiceSql = sql`(
+  lower(trim(coalesce(${invoices.status}, ''))) not in ('draft', '1', 'paid')
+  and lower(trim(coalesce(${invoices.v3Status}, ''))) <> 'draft'
+  and lower(trim(coalesce(${invoices.displayStatus}, ''))) <> 'draft'
+  and lower(trim(coalesce(${invoices.paymentStatus}, ''))) not in ('paid', 'auto-paid')
+  and cast(coalesce(${invoices.outstanding}, ${invoices.amount}, 0) as real) > 0)`;
+
+/** The invoice's client name as the list shows it, or the organization saved on the invoice. */
+const invoiceClientNameSql = sql`coalesce(
+  (select coalesce(nullif(trim(c.organization), ''),
+     nullif(trim(coalesce(c.first_name, '') || ' ' || coalesce(c.last_name, '')), ''), c.email, c.source_id)
+   from ${clients} c where c.source_id = ${invoices.clientSourceId}),
+  case when json_valid(${invoices.rawJson}) then coalesce(
+    nullif(trim(json_extract(${invoices.rawJson}, '$.current_organization')), ''),
+    nullif(trim(json_extract(${invoices.rawJson}, '$.organization')), '')) end,
+  '')`;
+
+/** LIKE pattern for `q`, with %, _ and \ matched literally. */
+const likeOf = (q: string) => `%${q.toLowerCase().replaceAll(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+/** True when the owed-invoice picker's search can run in SQL (no list-only filters). */
+function isOwedPick(input: z.infer<typeof InvoicesPageInput>): boolean {
+  return Boolean(
+    input.owed &&
+    (input.view ?? "active") === "active" &&
+    !input.status &&
+    !input.template &&
+    !input.from &&
+    !input.to &&
+    !input.bucket &&
+    !input.aging &&
+    (input.sort ?? "dates") === "dates",
+  );
+}
+
+/**
+ * The owed-invoice picker (#505): active invoices still owed on, searched by number, client name,
+ * amount or currency, newest first, a page at a time, all in SQL (never every invoice).
+ */
+function owedInvoicePick(ctx: OpContext, input: z.infer<typeof InvoicesPageInput>) {
+  const base = loadReportBusinessInfo(ctx.db).baseCurrency.toUpperCase();
+  const parts = [activeInvoiceSql, owedInvoiceSql];
+  if (input.client) parts.push(sql`${invoices.clientSourceId} = ${input.client}`);
+  if (input.currency)
+    parts.push(
+      sql`upper(coalesce(nullif(trim(${invoices.currencyCode}), ''), ${base})) = ${input.currency.toUpperCase()}`,
+    );
+  const q = input.q?.trim();
+  if (q) {
+    const pattern = likeOf(q);
+    parts.push(sql`(
+      lower(coalesce(${invoices.invoiceNumber}, ${invoices.sourceId})) like ${pattern} escape '\\'
+      or lower(${invoiceClientNameSql}) like ${pattern} escape '\\'
+      or lower(coalesce(${invoices.currencyCode}, ${base})) like ${pattern} escape '\\'
+      or lower(coalesce(${invoices.amount}, '')) like ${pattern} escape '\\')`);
+  }
+  const offset = input.offset ?? 0;
+  const limit = input.all ? undefined : (input.limit ?? 30);
+  const where = sql.join(parts, sql` and `);
+  const order = sql`order by ${invoices.createDate} desc, ${invoices.id} desc`;
+  let ids: string[];
+  if (isUnscoped(scopeOf(ctx))) {
+    const page = limit === undefined ? sql`` : sql` limit ${limit} offset ${offset}`;
+    ids = ctx.db
+      .all<{ source_id: string }>(
+        sql`select ${invoices.sourceId} as source_id from ${invoices} where ${where} ${order}${page}`,
+      )
+      .map((r) => r.source_id);
+  } else {
+    // A member limited to some records: scope every match, then page.
+    const rows = ctx.db
+      .select()
+      .from(invoices)
+      .where(where)
+      .orderBy(desc(invoices.createDate), desc(invoices.id))
+      .all();
+    const visible = filterVisible(ctx, "invoices", rows).map((r) => r.sourceId);
+    ids = limit === undefined ? visible.slice(offset) : visible.slice(offset, offset + limit);
+  }
+  return ids;
+}
 
 /** Every invoice the member may see, as the few columns the list needs. */
 function invoiceListRows(ctx: OpContext): InvoiceListRow[] {
@@ -203,6 +318,54 @@ export const invoicesPage = defineOp({
   access: "session",
   input: InvoicesPageInput,
   run: (ctx, input) => {
+    const numbers = parseNumbers(input.numbers);
+    if (numbers) {
+      // Just the active invoices with these numbers (a payments CSV import, #505).
+      const rows = ctx.db
+        .select({
+          sourceId: invoices.sourceId,
+          clientSourceId: invoices.clientSourceId,
+          invoiceNumber: invoices.invoiceNumber,
+          currencyCode: invoices.currencyCode,
+          visibilityState: invoices.visibilityState,
+          outstanding: invoices.outstanding,
+          amount: invoices.amount,
+        })
+        .from(invoices)
+        .where(
+          and(
+            activeInvoiceSql,
+            inJsonArray(sql`lower(trim(coalesce(${invoices.invoiceNumber}, '')))`, numbers),
+          ),
+        )
+        .orderBy(desc(invoices.createDate), desc(invoices.id))
+        .all();
+      const visible = filterVisible(ctx, "invoices", rows);
+      return { data: { rows: visible, total: visible.length } };
+    }
+    if (isOwedPick(input)) {
+      const ids = owedInvoicePick(ctx, input);
+      const rows = invoiceListRowsByIds(ctx.db, ids);
+      const named = new Map(
+        ids.length
+          ? ctx.db
+              .all<{ source_id: string; name: string }>(
+                sql`select ${invoices.sourceId} as source_id, ${invoiceClientNameSql} as name from ${invoices} where ${inJsonArray(invoices.sourceId, ids)}`,
+              )
+              .map((r) => [r.source_id, r.name])
+          : [],
+      );
+      return {
+        data: {
+          rows: rows.map((r) => ({
+            ...r,
+            clientName: named.get(String((r as { sourceId?: unknown }).sourceId)) ?? "",
+          })),
+          // One page of the picker: how many matched isn't counted (it would read every match).
+          total: rows.length,
+        },
+      };
+    }
     const { matching, all, active, archivedOwed, base, today, kpiCurrency } = matchingInvoices(
       ctx,
       input,
