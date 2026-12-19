@@ -1,11 +1,11 @@
 /**
- * One log line per payment webhook (Stripe, PayPal), so an operator can see them arrive in the
+ * One log line per webhook (Stripe, PayPal, Plaid), so an operator can see them arrive in the
  * Worker's logs (`pnpm exec cf observability tail --worker freshbos`). Only the gateway, the event
  * type and id, whether it was verified, and what Freshbos did: never the payload, which can hold
  * client names, emails and amounts.
  */
 export type WebhookLogEntry = {
-  gateway: "stripe" | "paypal";
+  gateway: "stripe" | "paypal" | "plaid";
   type: string;
   id: string;
   verified: boolean;

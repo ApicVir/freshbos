@@ -53,6 +53,8 @@ export type BankConnection = {
   connectionError: string | null;
   /** "Start importing from" (#286): nothing dated before it is imported. */
   importFrom: string | null;
+  /** A Plaid webhook said the bank's consent ends soon (plaid-webhook.ts): still syncing. */
+  connectionWarning: string | null;
 };
 
 type BankTx = {
@@ -119,6 +121,10 @@ function toConnection(row: Row): BankConnection {
         ? str((raw.connection_error as Record<string, unknown>).message) || null
         : null,
     importFrom: str(raw.importFrom) || null,
+    connectionWarning:
+      raw.connection_warning && typeof raw.connection_warning === "object"
+        ? str((raw.connection_warning as Record<string, unknown>).message) || null
+        : null,
   };
 }
 
@@ -142,9 +148,15 @@ function toTx(row: Row): BankTx {
 
 const isFeed = (c: BankConnection) => c.provider === "plaid" || c.provider === "simplefin";
 const canSync = (c: BankConnection) => isFeed(c) && c.status !== "unlinked";
-/** A feed the bank stopped (sign in again) or the user disconnected: Reconnect brings it back. */
+/**
+ * A feed the bank stopped (sign in again), the user disconnected, or whose consent ends soon (a Plaid
+ * webhook): Reconnect brings it back or renews it.
+ */
 const needsReconnect = (c: BankConnection) =>
-  isFeed(c) && (c.status === "disconnected" || c.status === "unlinked");
+  isFeed(c) &&
+  (c.status === "disconnected" ||
+    c.status === "unlinked" ||
+    (c.provider === "plaid" && Boolean(c.connectionWarning)));
 
 /**
  * Live bank feeds (SimpleFIN, Plaid, syncing) are limited to owners and admins on the server
@@ -593,6 +605,10 @@ function ConnectionCard({
               <div style={{ fontSize: 12.5, marginTop: 4, color: "#b91c1c" }}>
                 {conn.connectionError || "The bank needs you to sign in again."} Reconnect to resume
                 syncing.
+              </div>
+            ) : conn.connectionWarning && conn.status !== "unlinked" ? (
+              <div style={{ fontSize: 12.5, marginTop: 4, color: "#b45309" }}>
+                {conn.connectionWarning}
               </div>
             ) : null}
             {transactions.length > 0 ? (

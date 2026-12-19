@@ -11,6 +11,7 @@ import type { BinaryResult } from "./public";
 import type { OpResult } from "./types";
 import { STRIPE_WEBHOOK_MAX_BYTES } from "./stripe";
 import { PAYPAL_WEBHOOK_MAX_BYTES } from "./paypal";
+import { PLAID_WEBHOOK_MAX_BYTES } from "../banking/plaid-webhook";
 
 /** Turns a PDF op result into a download (Content-Disposition: attachment, nosniff, no-store). */
 export function pdfOpResponse(result: OpResult<BinaryResult>): Response {
@@ -79,6 +80,20 @@ export async function stripeWebhook(request: Request): Promise<Response> {
     await callOp(request, "stripe.webhook", {
       rawBody,
       signature: request.headers.get("stripe-signature"),
+    }),
+  );
+}
+
+/** POST /api/webhooks/plaid: the raw body and the Plaid-Verification JWT, verified in the op. */
+export async function plaidWebhook(request: Request): Promise<Response> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > PLAID_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
+  const rawBody = await request.text();
+  if (rawBody.length > PLAID_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
+  return opResponse(
+    await callOp(request, "plaid.webhook", {
+      rawBody,
+      verification: request.headers.get("plaid-verification"),
     }),
   );
 }

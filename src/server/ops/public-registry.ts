@@ -4,6 +4,7 @@
  */
 import * as pub from "./public";
 import * as paypal from "./paypal";
+import * as plaid from "./plaid-webhook";
 import * as stripe from "./stripe";
 
 export const publicOps = {
@@ -27,4 +28,5 @@ export const publicOps = {
   "public.invoicePayPal": paypal.invoicePayPal,
   "public.invoicePayPalCapture": paypal.invoicePayPalCapture,
   "paypal.webhook": paypal.webhook,
+  "plaid.webhook": plaid.webhook,
 } as const;
