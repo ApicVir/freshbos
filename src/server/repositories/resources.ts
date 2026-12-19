@@ -6984,6 +6984,7 @@ function createTypedResourceImpl(
       const createDate = str(body.createDate ?? body.create_date) ?? today;
       const nextDate = str(body.nextDate ?? body.next_date ?? body.nextIssueDate) ?? createDate;
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
+      assertTemplateNextDateNotPast(db, str(body.status) ?? "active", nextDate, null);
       const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
       const rawJson = {
         id: Number(sourceId) || sourceId,
@@ -7250,6 +7251,26 @@ const CLIENT_EXTRA_FIELDS = [
   ["homePhone", "home_phone"],
   ["fax", "fax"],
 ] as const;
+
+/**
+ * FreshBooks doesn't backdate a recurring template: an Active template's next issue date must be
+ * today or later, or the scheduler would issue every missed date at once. The template editor checks
+ * this too (pastNextDateProblem); this is the same rule for the API and MCP. Only a new or changed
+ * date is checked: a template may keep a past date it already has, which is how the scheduler
+ * retries an issue date that failed (rawJson.issue_error) and how a paused one is resumed (the
+ * resume moves it on, resumeTemplateSchedule).
+ */
+function assertTemplateNextDateNotPast(
+  db: DatabaseClient,
+  status: string | null,
+  nextDate: string | null,
+  savedNextDate: string | null,
+) {
+  if (!nextDate || nextDate === savedNextDate) return;
+  if (String(status ?? "active").toLowerCase() !== "active") return;
+  if (nextDate >= businessToday(loadReportBusinessInfo(db))) return;
+  throw httpError(400, "The next issue date can't be in the past. Choose today or a later date.");
+}
 
 export function updateTypedResource(
   db: DatabaseClient,
@@ -9390,6 +9411,7 @@ function updateTypedResourceImpl(
         pick(["currencyCode", "currency_code"], existing.currencyCode) ?? baseCurrency;
       const createDate = pick(["createDate", "create_date"], existing.createDate);
       const nextDate = pick(["nextDate", "next_date", "nextIssueDate"], existing.nextDate);
+      assertTemplateNextDateNotPast(db, status, nextDate, existing.nextDate as string | null);
       const notes = pick(["notes"], existing.notes);
       const terms = pick(["terms"], existing.terms);
       const poNumber = pick(["poNumber", "po_number"], existing.poNumber);
@@ -11638,6 +11660,9 @@ function executeSyncResourceAction(
         sourceId !== "new"
           ? db.select().from(timeEntries).where(eq(timeEntries.sourceId, sourceId)).get()
           : undefined;
+      // A new timer is started with the id "new". An id that isn't found is an error, as for
+      // stop_timer, not a blank timer started in its place.
+      if (sourceId !== "new" && !existing) return { ok: false, error: "Time entry not found" };
       if (existing) {
         // Billed time is locked: a timer on it would change its duration and date (#275).
         assertTimerOnUnbilledTime(db, existing);

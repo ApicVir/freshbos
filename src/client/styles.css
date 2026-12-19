@@ -2292,6 +2292,20 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
   width: 340px;
   overflow: hidden;
 }
+/* The open timer sits over the bottom right of the page: room below the page lets anything under it
+   (a settings dropdown, a Save button) be scrolled clear of it. */
+body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
+  padding-bottom: 480px;
+}
+.ui-floating-timer select,
+.ui-floating-timer .input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.ui-floating-timer .field {
+  min-width: 0;
+}
 .ui-floating-timer-pill {
   position: fixed;
   right: 70px;

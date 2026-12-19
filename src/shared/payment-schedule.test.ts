@@ -218,9 +218,26 @@ describe("editing a schedule (#314)", () => {
     expect(percent.installments.map((i) => i.value)).toEqual(["33.33", "33.33", "33.34"]);
     expect(validatePaymentSchedule(percent, 30000)).toBe(null);
     const back = convertedSchedule(percent, "amount", 30000);
-    expect(back.installments.map((i) => i.value)).toEqual(["99.99", "99.99", "100.02"]);
+    expect(back.installments.map((i) => i.value)).toEqual(["100.00", "100.00", "100.00"]);
     expect(validatePaymentSchedule(back, 30000)).toBe(null);
     expect(convertedSchedule(flat, "amount", 30000)).toBe(flat);
+  });
+
+  it("keeps an even split even with odd cents, both ways", () => {
+    const thirds = evenSchedule(3, "2027-01-17");
+    const flat = convertedSchedule(thirds, "amount", 108501);
+    expect(flat.installments.map((i) => i.value)).toEqual(["361.67", "361.67", "361.67"]);
+    const uneven: PaymentSchedule = {
+      mode: "amount",
+      installments: [
+        { dueDate: "2027-01-17", value: "361.63" },
+        { dueDate: "2027-02-17", value: "361.63" },
+        { dueDate: "2027-03-17", value: "361.75" },
+      ],
+    };
+    const percent = convertedSchedule(uneven, "percent", 108501);
+    expect(percent.installments.map((i) => i.value)).toEqual(["33.33", "33.33", "33.34"]);
+    expect(validatePaymentSchedule(percent, 108501)).toBe(null);
   });
 });
 

@@ -934,8 +934,12 @@ export const action = defineOp({
     if (existing) {
       assertVisible(ctx, resource, existing);
       scopeWriteBody(ctx, resource, {}, existing);
-    } else if (input.action === "start_timer" && resource === "timeEntries") {
-      // Starting a timer on an unknown ID creates a new running entry: the same rules as a create.
+    } else if (
+      input.action === "start_timer" &&
+      resource === "timeEntries" &&
+      input.sourceId === "new"
+    ) {
+      // Starting a timer with the id "new" creates a new running entry: the same rules as a create.
       body = scopeWriteBody(ctx, resource, body);
     } else if (
       input.action === "generate_invoice" &&

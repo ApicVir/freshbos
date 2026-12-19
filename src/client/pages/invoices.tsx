@@ -120,6 +120,7 @@ import {
   copiedDocumentFields,
   copiedInvoiceSettings,
   copyLines,
+  depositStillDue,
   invoiceDeposit,
   documentStyle,
 } from "./documents/line-taxes";
@@ -470,7 +471,18 @@ export function InvoicesPage() {
     [activeRows],
   );
 
-  const duplicate = (i: InvoiceRow) =>
+  // One copy per click: a second click (or a double click) while the first is saving does nothing.
+  const [duplicating, setDuplicating] = useState(false);
+  const duplicate = async (i: InvoiceRow) => {
+    if (duplicating) return;
+    setDuplicating(true);
+    try {
+      await duplicateInvoice(i);
+    } finally {
+      setDuplicating(false);
+    }
+  };
+  const duplicateInvoice = (i: InvoiceRow) =>
     run(async () => {
       const raw = (i.rawJson ?? {}) as Raw;
       const lines = copyLines(raw.lines);
@@ -1854,6 +1866,7 @@ export function InvoiceDetailPage() {
   const run = useRunAction();
   const updateInvoice = useUpdateResource("invoices");
   const dupInvoice = useCreateResource<InvoiceRow>("invoices");
+  const duplicating = useRef(false);
   const attachments = useDocumentAttachments("invoice", invoiceId);
 
   const [showPayment, setShowPayment] = useState(false);
@@ -1957,7 +1970,7 @@ export function InvoiceDetailPage() {
       ? `This invoice is overdue by ${daysOverdue} ${daysOverdue === 1 ? "day" : "days"}.`
       : rawDisp === "viewed"
         ? raw.last_viewed_at || raw.viewedAt || raw.viewed_at
-          ? `Viewed by client on ${formatDate(String(raw.last_viewed_at ?? raw.viewedAt ?? raw.viewed_at).slice(0, 10))}.`
+          ? `Viewed by client on ${historyDate(String(raw.last_viewed_at ?? raw.viewedAt ?? raw.viewed_at), timezone)}.`
           : "Viewed by client."
         : st === "Paid"
           ? "This invoice has been paid in full."
@@ -2029,7 +2042,17 @@ export function InvoiceDetailPage() {
       search: { preset: "allTime", record: `invoices:${inv.sourceId}` },
     });
 
-  const duplicate = () =>
+  // One copy per click: a second click (or a double click) while the first is saving does nothing.
+  const duplicate = async () => {
+    if (duplicating.current) return;
+    duplicating.current = true;
+    try {
+      await duplicateInvoice();
+    } finally {
+      duplicating.current = false;
+    }
+  };
+  const duplicateInvoice = () =>
     run(async () => {
       const r = await dupInvoice.mutateAsync({
         clientSourceId: inv.clientSourceId,
@@ -2831,6 +2854,7 @@ export function InvoiceDetailPage() {
         amountFormatted={moneyCode(amountDue, currency)}
         amount={amountDue}
         currencyCode={currency}
+        depositDue={depositStillDue(invoiceDeposit(raw, totalAmount, amountPaid), amountPaid)}
         attachmentCount={attachments.data?.length ?? 0}
         onSent={async ({ to, cc, subject, message, attachPdf, includeAttachments }) => {
           const sendRes = await postResourceAction("invoices", inv.sourceId, "send_by_email", {
@@ -3226,7 +3250,7 @@ export function RecurringTemplatesPage() {
                 className="cell-sub"
                 title="Archived templates still bill while Active, as in FreshBooks"
               >
-                Archived in FreshBooks
+                Archived
               </div>
             ) : null}
           </div>

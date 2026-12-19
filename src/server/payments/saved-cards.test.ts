@@ -618,7 +618,13 @@ describe("auto-bill on recurring invoices", () => {
     const s = await setup();
     const stripe = fakeStripe();
     s.saveCard();
-    const tpl = await s.template({ autoBill: true, sendEmail: false, nextDate: "2026-11-01" });
+    const tpl = await s.template({ autoBill: true, sendEmail: false });
+    // The schedule fell behind (the Worker was down): the API won't take a past date itself.
+    s.t.db
+      .update(schema.recurringProfiles)
+      .set({ nextDate: "2026-11-01" })
+      .where(eq(schema.recurringProfiles.sourceId, tpl.sourceId))
+      .run();
     const results = await s.run(tpl.sourceId);
     expect(results.map((r) => r.autoBill?.status ?? null)).toEqual([null, null, "charging"]);
     expect(stripe.posts("/v1/payment_intents")).toHaveLength(1);

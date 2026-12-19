@@ -317,6 +317,9 @@ describe("billed time stays as billed (#275)", () => {
     const running = await action(db, "timeEntries", "new", "start_timer", {});
     const res = await action(db, "timeEntries", "999999", "stop_timer", {});
     expect(res.ok).toBe(false);
+    // Nor does start_timer start a blank timer for it.
+    const start = await action(db, "timeEntries", "999999", "start_timer", {});
+    expect(start.ok).toBe(false);
     expect(any(getResource(db, "timeEntries", running.data.sourceId)).activeTimer).toBe(true);
   });
 

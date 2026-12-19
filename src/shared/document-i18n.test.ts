@@ -168,6 +168,19 @@ describe("defaultDocumentEmail", () => {
     );
   });
 
+  it("says the deposit due under the amount due on an invoice", () => {
+    const en = defaultDocumentEmail({
+      language: "en",
+      kind: "invoice",
+      number: "0042",
+      amount: "$1,000.00 USD",
+      deposit: "$300.00 USD",
+    });
+    expect(en.message).toContain("Amount Due: $1,000.00 USD\nDeposit Due: $300.00 USD\n");
+    const est = defaultDocumentEmail({ kind: "estimate", amount: "$1.00", deposit: "$1.00" });
+    expect(est.message).not.toContain("Deposit");
+  });
+
   it("writes the built-in email in Greek and Russian", () => {
     const el = defaultDocumentEmail({
       language: "el",

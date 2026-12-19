@@ -767,12 +767,14 @@ export function InvoiceFormPage() {
           clientSourceId={pendingSendDoc.client?.id}
           recipientName={emailGreetingName(pendingSendDoc.client)}
           language={pendingSendDoc.client?.language}
-          amountFormatted={money(
+          // As on the invoice page: "$100.00 USD".
+          amountFormatted={`${money(
             pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
-          )}
+          )} ${pendingSendDoc.currencyCode ?? defaultCurrency()}`}
           amount={pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0}
           currencyCode={pendingSendDoc.currencyCode ?? defaultCurrency()}
+          depositDue={pendingSendDoc.depositAmount}
           onSent={async (emailPayload) => {
             // Save as a draft first (once), then send. The server marks it sent only after delivery.
             let id = createdId;
@@ -959,6 +961,10 @@ export function InvoiceEditPage() {
           )} ${pendingSendDoc.currencyCode ?? defaultCurrency()}`}
           amount={pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0}
           currencyCode={pendingSendDoc.currencyCode ?? defaultCurrency()}
+          depositDue={Math.max(
+            0,
+            (pendingSendDoc.depositAmount ?? 0) - (pendingSendDoc.amountPaid ?? 0),
+          )}
           onSent={async (emailPayload) => {
             await updateInvoice.mutateAsync({
               sourceId: invoiceId,

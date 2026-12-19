@@ -176,12 +176,16 @@ function entryDurationSec(e: GenericRow): number {
   return Number(entryCols(e).duration ?? r.duration ?? e.amount ?? 0) || 0;
 }
 
+/**
+ * "H:MM", to the nearest minute, so a day's cells and the week or month total they add up to agree
+ * (cutting the seconds showed 72:58 of cells under a 72:59 total). Time under a minute that was
+ * logged shows as 0:01, never 0:00.
+ */
 function formatHMM(seconds: number): string {
   const sec = Math.max(0, Math.round(seconds));
-  // Under a minute: don't show 0:00 for time that was logged.
-  if (sec > 0 && sec < 60) return `0:00:${String(sec).padStart(2, "0")}`;
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
+  const minutes = sec > 0 ? Math.max(1, Math.round(sec / 60)) : 0;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
   return `${h}:${String(m).padStart(2, "0")}`;
 }
 
