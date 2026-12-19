@@ -14,6 +14,7 @@ import { onlinePaymentProviders } from "../ops/public-shared";
 import { readSettings } from "../settings-store";
 import { getOrCreatePublicToken } from "./auth-store";
 import type { SqlLike } from "./auth-store";
+import { documentLogoKey, downscaleDocumentLogo } from "./document-logo";
 import { pdfImageFrom } from "./pdf-image";
 import type { PdfImage } from "./pdf-image";
 
@@ -111,14 +112,30 @@ export async function loadDocumentLogo(
   const key = row.localPath;
   if (logoCache?.from === from && logoCache.key === key) return logoCache.image;
   try {
-    const obj = await from.get(key);
-    if (!obj) return null;
-    const image = await pdfImageFrom(await readAll(obj.body));
+    const image = await pdfImageFrom(await documentLogoBytes(from, key));
     logoCache = { from, key, image };
     return image;
   } catch {
     return null;
   }
+}
+
+/**
+ * The bytes to embed for the logo stored at `key`: its document copy (document-logo.ts) when the
+ * original is larger than the PDF draws it, made on first use and kept in R2, else the original.
+ */
+async function documentLogoBytes(from: FileStorage, key: string): Promise<Uint8Array> {
+  const copyKey = await documentLogoKey(key);
+  const copy = await from.get(copyKey).catch(() => null);
+  if (copy) return readAll(copy.body);
+  const obj = await from.get(key);
+  if (!obj) throw new Error("Logo not found");
+  const original = await readAll(obj.body);
+  const downscaled = await downscaleDocumentLogo(original);
+  if (!downscaled) return original;
+  // A failed write only means the next cold start downscales again.
+  await from.put(copyKey, downscaled, "image/png").catch(() => {});
+  return downscaled;
 }
 
 let logoCache: { from: FileStorage; key: string; image: PdfImage | null } | null = null;
