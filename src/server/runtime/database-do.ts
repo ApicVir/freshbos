@@ -58,7 +58,7 @@ import {
   recurringExpensesPendingAt,
   runRecurringExpensesStep,
 } from "../recurring/recurring-expenses";
-import { createServices, prepareDatabase } from "../app-context";
+import { businessRuntimeEnv, createServices, prepareDatabase } from "../app-context";
 import type { AppServices } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
 import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
@@ -215,7 +215,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
           ? null
           : (await this.services.identity.registration()).businessId,
       ),
-      env: this.config.runtimeEnv,
+      env: businessRuntimeEnv(this.config.runtimeEnv, this.doName === PRIMARY_DO_NAME),
       scheduleAlarm: (atMs) => this.scheduleAlarm(atMs),
       defer: (task) => this.ctx.waitUntil(task),
       directory: this.directory(),

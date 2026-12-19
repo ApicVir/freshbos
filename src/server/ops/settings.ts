@@ -40,6 +40,7 @@ import { stripeAccountCurrencies, stripeCurrencyWarning } from "../payments/stri
 import { plaidStatus } from "../services/banking-service";
 import { TIME_ROUNDING_CHOICES } from "../../shared/time-rates";
 import { TIME_ENTRY_FORMATS } from "../../shared/time-entry-times";
+import { nonPrimaryBusinessId } from "../business-context";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 import { eq } from "drizzle-orm";
@@ -125,6 +126,8 @@ export const getAll = defineOp({
       stripeSecretKeyConfigured: stripe.secretKeySet,
       stripeWebhookSecretConfigured: stripe.webhookSecretSet,
       stripeSecretsFromEnv: Boolean(env.stripeSecretKey),
+      /** This business's webhook paths: business #1 keeps the bare ones (#290). */
+      webhookPaths: webhookPaths(db),
       /** STRIPE_PUBLISHABLE_KEY, when set. It wins over the saved key, so Settings shows it read-only. */
       stripePublishableKeyFromEnv: env.stripePublishableKey ?? null,
       /** The publishable and secret keys in effect are from different modes (live vs test). */
@@ -388,3 +391,10 @@ export const updateSection = defineOp({
     return { ok: true as const, data: redactSettings(data) };
   },
 });
+
+/** The webhook paths to give Stripe and PayPal: with the business id for a business other than #1. */
+function webhookPaths(db: object): { stripe: string; paypal: string } {
+  const id = nonPrimaryBusinessId(db);
+  const suffix = id ? `/${id}` : "";
+  return { stripe: `/api/webhooks/stripe${suffix}`, paypal: `/api/webhooks/paypal${suffix}` };
+}

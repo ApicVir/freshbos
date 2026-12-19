@@ -1,4 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { nonPrimaryBusinessId } from "../business-context";
 import type { DatabaseClient } from "../../db/client";
 import {
   bankConnectionCredentials,
@@ -2552,13 +2553,15 @@ async function plaidPost<T extends Record<string, unknown>>(
  * Where Plaid sends webhooks (src/server/banking/plaid-webhook.ts): APP_URL + /api/webhooks/plaid,
  * when APP_URL is a public https address. Null otherwise (syncs then run daily and by hand only).
  */
-export function plaidWebhookUrl(): string | null {
+export function plaidWebhookUrl(db?: object): string | null {
   const appUrl = readEnv("APP_URL");
   if (!appUrl) return null;
   try {
     const url = new URL(appUrl);
     if (url.protocol !== "https:" || /^(localhost|127\.|\[::1\])/.test(url.hostname)) return null;
-    return `${url.origin}${url.pathname.replace(/\/$/, "")}/api/webhooks/plaid`;
+    // A business other than #1 has its own webhook URL (#290); business #1 keeps the bare one.
+    const business = db ? nonPrimaryBusinessId(db) : null;
+    return `${url.origin}${url.pathname.replace(/\/$/, "")}/api/webhooks/plaid${business ? `/${business}` : ""}`;
   } catch {
     return null;
   }
@@ -2605,7 +2608,7 @@ async function ensurePlaidWebhook(
   conn: typeof bankConnections.$inferSelect,
   accessToken: string,
 ) {
-  const url = plaidWebhookUrl();
+  const url = plaidWebhookUrl(db);
   const raw = isRecord(conn.rawJson) ? conn.rawJson : {};
   if (!url || raw.webhookUrl === url || !raw.itemId) return;
   try {
@@ -2684,7 +2687,7 @@ export async function createPlaidLinkToken(
     country_codes: plaidCountryCodes(defaults),
     language: "en",
     // Plaid tells Freshbos about new transactions and sign-in problems (#285). Ignored in update mode.
-    ...(plaidWebhookUrl() ? { webhook: plaidWebhookUrl() } : {}),
+    ...(plaidWebhookUrl(db) ? { webhook: plaidWebhookUrl(db) } : {}),
   });
   return { ok: true, env, updateMode: Boolean(accessToken), ...data };
 }

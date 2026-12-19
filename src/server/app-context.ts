@@ -57,6 +57,16 @@ export type RuntimeEnv = {
   setupToken?: string | null;
 };
 
+/**
+ * The runtime settings of one business. Stripe keys from the environment (STRIPE_SECRET_KEY,
+ * STRIPE_WEBHOOK_SECRET, STRIPE_PUBLISHABLE_KEY) are business #1's only: another business connects
+ * its own Stripe account in Settings → Payments (#290).
+ */
+export function businessRuntimeEnv(env: RuntimeEnv, primary: boolean): RuntimeEnv {
+  if (primary) return env;
+  return { ...env, stripeSecretKey: null, stripeWebhookSecret: null, stripePublishableKey: null };
+}
+
 export type AuthInfo = {
   userSourceId: string;
   member: TeamMemberRecord;

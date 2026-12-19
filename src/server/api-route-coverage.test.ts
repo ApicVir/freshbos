@@ -97,6 +97,9 @@ const PUBLIC_ROUTES: Record<string, string> = {
   "webhooks/paypal": "signature-verified webhook",
   "webhooks/plaid": "signature-verified webhook",
   "webhooks/stripe": "signature-verified webhook",
+  "webhooks/paypal/$businessId": "signature-verified webhook of a business other than #1",
+  "webhooks/plaid/$businessId": "signature-verified webhook of a business other than #1",
+  "webhooks/stripe/$businessId": "signature-verified webhook of a business other than #1",
 };
 
 type RouteInfo = { id: string; path: string; methods: string[]; ops: string[]; source: string };

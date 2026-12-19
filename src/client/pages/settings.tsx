@@ -791,6 +791,15 @@ function useNormalizedSettings() {
           stripeSecretKeyConfigured: Boolean(p.stripeSecretKeyConfigured),
           stripeWebhookSecretConfigured: Boolean(p.stripeWebhookSecretConfigured),
           stripeSecretsFromEnv: Boolean(p.stripeSecretsFromEnv),
+          /** Server-computed: this business's webhook paths (another business adds its id, #290). */
+          webhookPaths: {
+            stripe:
+              s((p.webhookPaths as Record<string, unknown> | undefined)?.stripe) ||
+              "/api/webhooks/stripe",
+            paypal:
+              s((p.webhookPaths as Record<string, unknown> | undefined)?.paypal) ||
+              "/api/webhooks/paypal",
+          },
           /** Server-computed: STRIPE_PUBLISHABLE_KEY, which wins over the saved key. */
           stripePublishableKeyFromEnv: s(p.stripePublishableKeyFromEnv),
           /** Server-computed: the publishable and secret keys in effect are live and test (or the reverse). */
@@ -2525,10 +2534,12 @@ export function SettingsDetailPage() {
             allSettings?.payments.stripeWebhookSecretConfigured &&
             form.stripeWebhookSecret !== null,
           ) || Boolean(str("stripeWebhookSecret"));
+        const stripeWebhookPath =
+          allSettings?.payments.webhookPaths.stripe ?? "/api/webhooks/stripe";
         const webhookUrl =
           typeof window !== "undefined"
-            ? `${window.location.origin}/api/webhooks/stripe`
-            : "/api/webhooks/stripe";
+            ? `${window.location.origin}${stripeWebhookPath}`
+            : stripeWebhookPath;
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div
@@ -2750,7 +2761,8 @@ export function SettingsDetailPage() {
               In the PayPal Developer Dashboard, open your app (Apps &amp; Credentials), copy its
               client ID and secret, and add a webhook for{" "}
               <code>
-                {typeof window !== "undefined" ? window.location.origin : ""}/api/webhooks/paypal
+                {typeof window !== "undefined" ? window.location.origin : ""}
+                {allSettings?.payments.webhookPaths.paypal ?? "/api/webhooks/paypal"}
               </code>{" "}
               with all four of these events: <code>CHECKOUT.ORDER.APPROVED</code>,{" "}
               <code>PAYMENT.CAPTURE.COMPLETED</code>, <code>PAYMENT.CAPTURE.REFUNDED</code> and{" "}

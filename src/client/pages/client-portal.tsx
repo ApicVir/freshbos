@@ -36,7 +36,7 @@ import {
   PROJECT_FILE_ACCEPT,
   uploadProjectFile,
 } from "../../shared/project-files";
-import { clientPayError } from "./documents/portal-data";
+import { clientPayError, withPageBusiness } from "./documents/portal-data";
 import { payWithSavedMethod, savedMethodName, useSavedMethod } from "./documents/saved-method-pay";
 import { DecimalInput } from "../components/decimal-input";
 
@@ -649,8 +649,10 @@ function Dashboard({
             t={t}
             locale={locale}
             business={company.name || t("theSender")}
-            listUrl={`/api/portal/comments?kind=${commentsFor.kind}&token=${encodeURIComponent(commentsFor.token)}`}
-            postUrl="/api/portal/comments"
+            listUrl={withPageBusiness(
+              `/api/portal/comments?kind=${commentsFor.kind}&token=${encodeURIComponent(commentsFor.token)}`,
+            )}
+            postUrl={withPageBusiness("/api/portal/comments")}
             extraBody={{ kind: commentsFor.kind, token: commentsFor.token }}
           />
         </div>
@@ -1194,7 +1196,7 @@ function SavedCardSection({
     setError(null);
     setState("removing");
     try {
-      const res = await fetch("/api/portal/saved-card", {
+      const res = await fetch(withPageBusiness("/api/portal/saved-card"), {
         method: "DELETE",
         headers: { Accept: "application/json" },
       });
@@ -1362,7 +1364,9 @@ function AgreementTable({
                 {a.hasSignedPdf ? (
                   <a
                     className="btn"
-                    href={`/api/portal/agreements/${encodeURIComponent(a.id)}/pdf`}
+                    href={withPageBusiness(
+                      `/api/portal/agreements/${encodeURIComponent(a.id)}/pdf`,
+                    )}
                   >
                     {t("agreementSignedPdf")}
                   </a>
@@ -1553,7 +1557,10 @@ function ProjectPanel({
     if (file.size > MAX_PROJECT_FILE_BYTES)
       return { error: t("projectFileTooLarge", { name: file.name }) };
     try {
-      const res = await uploadProjectFile(`${base}/files${forPost ? "?forPost=1" : ""}`, file);
+      const res = await uploadProjectFile(
+        withPageBusiness(`${base}/files${forPost ? "?forPost=1" : ""}`),
+        file,
+      );
       const json = (await res.json().catch(() => ({}))) as {
         data?: PortalProjectFile[];
         file?: PortalProjectFile | null;
@@ -1585,9 +1592,12 @@ function ProjectPanel({
     if (!window.confirm(t("projectRemoveFileConfirm", { name: f.filename }))) return;
     setError(null);
     try {
-      const res = await fetch(`${base}/files/${encodeURIComponent(f.fileSourceId)}`, {
-        method: "DELETE",
-      });
+      const res = await fetch(
+        withPageBusiness(`${base}/files/${encodeURIComponent(f.fileSourceId)}`),
+        {
+          method: "DELETE",
+        },
+      );
       const json = (await res.json().catch(() => ({}))) as { data?: PortalProjectFile[] };
       if (res.ok && json.data) setFiles(json.data);
       else setError(t("projectFileRemoveError"));
@@ -1619,7 +1629,7 @@ function ProjectPanel({
             {files.map((f) => (
               <li key={f.fileSourceId} style={{ padding: "6px 0" }}>
                 <a
-                  href={`${base}/files/${encodeURIComponent(f.fileSourceId)}`}
+                  href={withPageBusiness(`${base}/files/${encodeURIComponent(f.fileSourceId)}`)}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
@@ -1684,11 +1694,11 @@ function ProjectPanel({
         business={business}
         title={t("projectDiscussion")}
         intro={t("projectDiscussionIntro", { business })}
-        listUrl={`${base}/comments`}
-        postUrl={`${base}/comments`}
+        listUrl={withPageBusiness(`${base}/comments`)}
+        postUrl={withPageBusiness(`${base}/comments`)}
         attach={{
           upload: (file) => sendFile(file, true),
-          fileUrl: (id) => `${base}/files/${encodeURIComponent(id)}`,
+          fileUrl: (id) => withPageBusiness(`${base}/files/${encodeURIComponent(id)}`),
         }}
       />
     </>
@@ -1783,7 +1793,7 @@ function DownloadButton({
   const download = async () => {
     setState("working");
     try {
-      const res = await fetch("/api/portal/download", {
+      const res = await fetch(withPageBusiness("/api/portal/download"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/zip" },
         body: JSON.stringify({ invoices, estimates }),
@@ -1912,10 +1922,13 @@ function TeamSection({
     if (!window.confirm(t("teamRemoveConfirm", { email: member.email }))) return;
     setMessage(null);
     try {
-      const res = await fetch(`/api/portal/team/${encodeURIComponent(member.id)}`, {
-        method: "DELETE",
-        headers: { Accept: "application/json" },
-      });
+      const res = await fetch(
+        withPageBusiness(`/api/portal/team/${encodeURIComponent(member.id)}`),
+        {
+          method: "DELETE",
+          headers: { Accept: "application/json" },
+        },
+      );
       if (!res.ok) throw new Error(String(res.status));
       await load();
     } catch {

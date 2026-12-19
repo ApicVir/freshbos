@@ -54,9 +54,37 @@ export class PublicFetchError extends Error {
   }
 }
 
+const PAGE_BUSINESS_KEY = "freshbos.pageBusiness";
+
+/**
+ * The business a client-facing page (the client portal, a checkout link) was opened for: a link to
+ * a business other than #1 carries `?business=<id>` (#290). Kept for the tab, so the page's later
+ * requests go to the same business. Null: business #1.
+ */
+export function pageBusiness(): string | null {
+  if (typeof window === "undefined") return null;
+  const fromUrl = new URLSearchParams(window.location.search).get("business");
+  try {
+    if (fromUrl && /^biz_[a-f0-9]{10}$/.test(fromUrl)) {
+      window.sessionStorage.setItem(PAGE_BUSINESS_KEY, fromUrl);
+      return fromUrl;
+    }
+    return window.sessionStorage.getItem(PAGE_BUSINESS_KEY);
+  } catch {
+    return fromUrl;
+  }
+}
+
+/** `url` with `?business=` for a page of a business other than #1 (see pageBusiness). */
+export function withPageBusiness(url: string): string {
+  const business = pageBusiness();
+  if (!business) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}business=${encodeURIComponent(business)}`;
+}
+
 /** GET a public endpoint. Throws PublicFetchError with the HTTP status on failure. */
 export async function publicGet<T>(url: string): Promise<T> {
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
+  const res = await fetch(withPageBusiness(url), { headers: { Accept: "application/json" } });
   const body = (await res.json().catch(() => ({}))) as Raw & { error?: string };
   if (!res.ok)
     throw new PublicFetchError(res.status, body.error || `Request failed (${res.status})`, body);
@@ -68,7 +96,7 @@ export async function publicPost<T = Raw>(
   url: string,
   body: unknown,
 ): Promise<{ ok: boolean; status: number; data: T & { error?: string } }> {
-  const res = await fetch(url, {
+  const res = await fetch(withPageBusiness(url), {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(body ?? {}),
