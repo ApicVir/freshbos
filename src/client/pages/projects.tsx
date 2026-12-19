@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { LinkedAgreements } from "../components/linked-agreements";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -1284,6 +1285,12 @@ export function ProjectDetailPage() {
           </p>
         </section>
       ) : null}
+
+      {/* The agreements linked to this project (#478); nothing for members without Estimates. */}
+      <LinkedAgreements
+        filter={{ projectSourceId: effectiveProjectId }}
+        style={{ marginTop: 0, marginBottom: 18 }}
+      />
 
       <FolderSubTabs
         value={activeTab}

@@ -9,6 +9,7 @@ import { agreementTranslator } from "../../shared/agreement-i18n";
 import { createTypedResource } from "../repositories/resources";
 import { resetRateLimit } from "../services/auth-store";
 import { generateAgreementPdfBuffer } from "../services/pdf-service";
+import { readablePdf } from "../pdf-test-text";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { auditTrail, requireAgreement } from "./agreements";
 
@@ -66,6 +67,37 @@ describe("agreement links", () => {
     expect(row).toMatchObject({ onSignedSendInvoice: true, onSignedActivateRecurring: false });
   });
 
+  it("lists the agreements linked to a project (#478)", async () => {
+    const client = any(createTypedResource(t.db, "clients", { organization: "Globex Corp" }));
+    const project = any(
+      createTypedResource(t.db, "projects", { title: "Website", clientSourceId: client.sourceId }),
+    );
+    const other = any(
+      createTypedResource(t.db, "projects", { title: "Logo", clientSourceId: client.sourceId }),
+    );
+    const make = async (body: Record<string, unknown>) => {
+      const res = await t.request("POST", "/api/agreements", {
+        title: "Services",
+        bodyHtml: "<p>Terms</p>",
+        clientSourceId: client.sourceId,
+        ...body,
+      });
+      expect(res.status, JSON.stringify(res.json)).toBe(201);
+      return res.json.data.sourceId as string;
+    };
+    const linked = await make({ projectSourceId: project.sourceId });
+    await make({ projectSourceId: other.sourceId });
+    await make({});
+
+    const res = await t.request("GET", `/api/agreements?projectSourceId=${project.sourceId}`);
+    expect(res.status).toBe(200);
+    expect(res.json.data.map((r: any) => r.sourceId)).toEqual([linked]);
+    expect(res.json.data[0]).toMatchObject({
+      agreementNumber: expect.any(String),
+      title: "Services",
+    });
+  });
+
   it("shows the awaiting-countersignature step in the audit trail, in every language", async () => {
     const res = await t.request("POST", "/api/agreements", {
       title: "Services",
@@ -90,7 +122,8 @@ describe("agreement links", () => {
   });
 
   it("writes the PDF's labels with the language's punctuation, and the effective date in full", () => {
-    const pdf = (language: string) =>
+    // Fonts are embedded since #474: read the text back as a PDF reader would.
+    const pdfBuf = (language: string) =>
       generateAgreementPdfBuffer(t.db, {
         sourceId: "agr-test",
         number: "AGR-0001",
@@ -104,7 +137,8 @@ describe("agreement links", () => {
         countersign: null,
         events: [],
         images: null,
-      })!.toString("latin1");
+      })!;
+    const pdf = (language: string) => readablePdf(new Uint8Array(pdfBuf(language)));
     const fr = pdf("fr");
     expect(fr).toContain("Préparé pour : Acme Inc.");
     expect(fr).toContain("Date d'entrée en vigueur : 4 janvier 2027");

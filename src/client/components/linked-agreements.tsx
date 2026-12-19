@@ -2,6 +2,7 @@
 // the links back from that record's page. Agreements sit with the Estimates module: members without
 // it (or with no linked agreements) see nothing.
 import { useQuery } from "@tanstack/react-query";
+import type { CSSProperties } from "react";
 import { AGREEMENT_STATUS_LABELS } from "../../shared/agreements";
 import type { AgreementStatus } from "../../shared/agreements";
 import { apiGet } from "../lib/api";
@@ -50,6 +51,7 @@ export function LinkedAgreements({
   title = "Agreements",
   showEmpty = false,
   note,
+  style,
 }: {
   filter: AgreementLinkFilter | null;
   /** Extra words for one agreement, e.g. "This invoice was sent when it was signed". */
@@ -57,6 +59,8 @@ export function LinkedAgreements({
   title?: string;
   /** Show "No agreements yet." instead of nothing (the client's Agreements tab). */
   showEmpty?: boolean;
+  /** Overrides the card's spacing where it sits between other cards (the project page). */
+  style?: CSSProperties;
 }) {
   const { allowed, rows, isLoading } = useLinkedAgreements(filter);
   if (!allowed || isLoading) return null;
@@ -66,7 +70,7 @@ export function LinkedAgreements({
     <section
       className="card pad no-print"
       aria-labelledby={headingId}
-      style={{ marginTop: 16, fontSize: 13.5 }}
+      style={{ marginTop: 16, fontSize: 13.5, ...style }}
     >
       <h2 id={headingId} style={{ marginTop: 0, fontSize: 16 }}>
         {title}
