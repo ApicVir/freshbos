@@ -1,7 +1,7 @@
 /**
  * The business switcher at the top of the sidebar (FreshBooks: the business menu, #290): the
  * current business and your role, your other businesses with your role in each, invitations to
- * accept or decline, Create a business, Business settings and My Account.
+ * accept or decline, Create a business (owners of any business), Business settings and My Account.
  */
 import { Link } from "@tanstack/react-router";
 import { Check, ChevronDown, Plus, Settings as SettingsIcon, UserRound } from "lucide-react";
