@@ -49,6 +49,18 @@ export const REPORT_TYPES = [
   "audit-log",
 ] as const;
 
+/** What `invoice_action` can run: the invoice actions executeResourceAction knows (payments go through create_payment). */
+export const INVOICE_ACTIONS = [
+  "mark_sent",
+  "send_by_email",
+  "share_link",
+  "apply_credit",
+  "duplicate",
+  "archive",
+  "restore",
+  "undelete",
+] as const;
+
 export const ALLOWED_RESOURCES = [
   "clients",
   "clientContacts",
@@ -435,20 +447,17 @@ const TOOLS: ToolDef[] = [
   {
     name: "invoice_action",
     description:
-      "Run an action on an invoice (e.g. mark-sent, record-payment, archive, duplicate, send).",
+      "Run an action on an invoice: mark_sent, send_by_email, share_link, apply_credit (data: { creditNoteSourceId, amount }), duplicate, archive, restore or undelete. To record a payment, use create_payment.",
     readOnly: false,
     inputSchema: {
       type: "object",
       properties: {
         sourceId: { type: "string", description: "Invoice sourceId" },
-        action: {
-          type: "string",
-          description: "Action name (e.g. mark-sent, record-payment, archive, duplicate)",
-        },
+        action: { type: "string", enum: [...INVOICE_ACTIONS], description: "Action name" },
         data: {
           type: "object",
           description:
-            "Optional action payload (e.g. { amount, date, type, note } for record-payment)",
+            "Optional action payload (e.g. { creditNoteSourceId, amount } for apply_credit, { toEmail, subject, body } for send_by_email)",
         },
       },
       required: ["sourceId", "action"],

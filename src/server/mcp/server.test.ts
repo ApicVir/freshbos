@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
-import { MCP_PROTOCOL_VERSION } from "./server";
+import { INVOICE_ACTIONS, MCP_PROTOCOL_VERSION } from "./server";
 import { APP_VERSION } from "../../shared/version";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -309,6 +309,39 @@ describe("MCP server (/api/mcp)", () => {
       token,
     );
     expect(blocked.json.result.isError).toBe(true);
+  });
+
+  it("lists only invoice actions that exist (#360)", async () => {
+    const app = await setupOwner();
+    const { token } = (await app.request("POST", "/api/auth/tokens", { name: "Full Access" })).json;
+    const listRes = await mcpPost(app, { jsonrpc: "2.0", id: 1, method: "tools/list" }, token);
+    const tool = listRes.json.result.tools.find(
+      (x: { name: string }) => x.name === "invoice_action",
+    );
+    expect(tool.inputSchema.properties.action.enum).toEqual([...INVOICE_ACTIONS]);
+    expect(tool.description).toContain("create_payment");
+    expect(tool.description).not.toMatch(/mark-sent|record-payment/);
+    const invoice = (
+      await app.request("POST", "/api/resources/invoices", {
+        status: "draft",
+        lines: [{ name: "Consulting", qty: 1, unitCost: 100 }],
+      })
+    ).json.data;
+    // Every listed action is one the server knows (no "Unknown action").
+    for (const action of INVOICE_ACTIONS) {
+      if (action === "send_by_email" || action === "apply_credit") continue; // need email/credit setup
+      const res = await mcpPost(
+        app,
+        {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "invoice_action", arguments: { sourceId: invoice.sourceId, action } },
+        },
+        token,
+      );
+      expect(res.json.result.content[0].text, action).not.toContain("Unknown action");
+    }
   });
 
   it("enforces read-only tokens and role-based permissions in MCP", async () => {
