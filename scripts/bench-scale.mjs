@@ -55,6 +55,9 @@ function endpoints(ctx) {
     "recurringProfiles",
     "creditNotes",
     "otherIncomes",
+    "onlinePaymentOrders",
+    "sentEmails",
+    "auditLogs",
   ]) {
     list.push([`list ${r} (page)`, `/api/resources/${r}?limit=50`, "page"]);
     list.push([`list ${r} (all)`, `/api/resources/${r}`, "heavy"]);
@@ -80,6 +83,52 @@ function endpoints(ctx) {
     `/api/resources/invoices?clientSourceId=${ctx.clientId}&limit=50`,
     "page",
   ]);
+  list.push([
+    "list invoices (all, archived)",
+    "/api/resources/invoices?includeArchived=true",
+    "heavy",
+  ]);
+  // What a record's page reads besides the record: its client's and its own rows only.
+  list.push([
+    "invoice credit notes",
+    `/api/resources/creditNotes?clientSourceId=${ctx.clientId}`,
+    "page",
+  ]);
+  list.push([
+    "invoice sent emails",
+    `/api/resources/sentEmails?entitySourceId=${ctx.invoiceId}`,
+    "page",
+  ]);
+  list.push([
+    "invoice audit entries",
+    `/api/resources/auditLogs?entitySourceId=${ctx.invoiceId}`,
+    "page",
+  ]);
+  list.push([
+    "client estimates",
+    `/api/resources/estimates?clientSourceId=${ctx.clientId}&includeArchived=true`,
+    "page",
+  ]);
+  list.push([
+    "client time entries",
+    `/api/resources/timeEntries?clientSourceId=${ctx.clientId}`,
+    "list",
+  ]);
+  list.push([
+    "client sent emails",
+    `/api/resources/sentEmails?clientSourceId=${ctx.clientId}`,
+    "page",
+  ]);
+  // The remaining list pages, filtered, sorted and paged on the server (#488).
+  list.push(["online payments page", "/api/online-payments/list?limit=30", "list"]);
+  list.push(["clients page", "/api/clients/list?limit=30", "list"]);
+  list.push([
+    "clients page, by outstanding",
+    "/api/clients/list?limit=30&sort=outstanding",
+    "list",
+  ]);
+  list.push(["estimates page", "/api/estimates/list?limit=30", "list"]);
+  list.push(["bills page", "/api/bills/list?limit=30", "list"]);
   list.push(["invoice detail", `/api/resources/invoices/${ctx.invoiceId}`, "page"]);
   list.push(["invoice history", `/api/resources/invoices/${ctx.invoiceId}/history`, "page"]);
   list.push(["client detail", `/api/resources/clients/${ctx.clientId}`, "page"]);

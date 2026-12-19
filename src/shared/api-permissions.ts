@@ -92,6 +92,7 @@ const RESOURCE_MODULES: Array<{
       "/api/resources/creditnotelines",
       "/api/checkout-links",
       "/api/payments/list",
+      "/api/online-payments/list",
     ],
     module: "payments",
     alt: "invoices",

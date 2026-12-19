@@ -745,8 +745,12 @@ export function EstimateDetailPage() {
 
   const { data, isLoading, error } = useResource<EstimateRow>("estimates", estimateId);
   const run = useRunAction();
-  const clients = useResourceList<ClientRow>("clients");
-  const auditLogs = useResourceList<GenericRow>("auditLogs");
+  // Only this estimate's client and audit entries, never every record of large books (#488).
+  const clientDetail = useResource<ClientRow>("clients", data?.data?.clientSourceId ?? undefined);
+  const clients = { data: clientDetail.data?.data ? [clientDetail.data.data] : [] };
+  const auditLogs = useResourceList<GenericRow>("auditLogs", undefined, {
+    list: { entitySourceId: estimateId },
+  });
   // Audited edits, deletions and restores, with the values before and after (#171).
   const recordChanges = useRecordChanges("estimates", estimateId, data ?? null);
   const createAuditLog = useCreateResource<GenericRow>("auditLogs");

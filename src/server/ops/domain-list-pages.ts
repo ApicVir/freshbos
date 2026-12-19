@@ -7,7 +7,24 @@
  */
 import { desc, sql } from "drizzle-orm";
 import { z } from "zod";
-import { clients, invoices, payments, projects, recurringRuns, services } from "../../db/schema";
+import {
+  clients,
+  invoices,
+  onlinePaymentOrders,
+  payments,
+  projects,
+  recurringRuns,
+  services,
+} from "../../db/schema";
+import {
+  filterOnlineTx,
+  ONLINE_STATUSES,
+  onlineTxFromOrder,
+  onlineTxFromPayment,
+  onlineTxSummary,
+  sortOnlineTx,
+} from "../../shared/online-payment-list";
+import type { OnlineTx } from "../../shared/online-payment-list";
 import { filterTimeEntryList, sortTimeEntryList } from "../../shared/time-entry-list";
 import type { TimeEntryListRow } from "../../shared/time-entry-list";
 import { inJsonArray } from "../../db/sql-lists";
@@ -626,6 +643,148 @@ export const timeEntriesPage = defineOp({
         // Everyone whose time is listed (a former member too), for "Hours Logged By".
         memberIds: Array.from(new Set(every.map((e) => e.identitySourceId).filter(Boolean))),
         hasEntries: every.length > 0,
+      },
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Online Payments (gateway orders, or the payments that carry gateway data)
+// ---------------------------------------------------------------------------
+
+export const OnlinePaymentsPageInput = z.object({
+  status: z.enum(ONLINE_STATUSES).optional(),
+  q: text,
+  currency: z.string().trim().max(10).optional(),
+  dateFrom: isoDate,
+  dateTo: isoDate,
+  dir: z.enum(["asc", "desc"]).optional(),
+  offset: z.number().int().min(0).max(10_000_000).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+  /** Every matching transaction (export). */
+  all: z.boolean().optional(),
+});
+
+/**
+ * Every online transaction the member may see: the stored gateway orders, or, in books with none
+ * (an import), the recorded payments that carry gateway data. Matched to their client's name and
+ * invoice number here, so the page never reads every payment, client and invoice (#488).
+ */
+function onlineTransactions(ctx: OpContext): OnlineTx[] {
+  const names = clientNames(ctx);
+  const raw = (path: string) =>
+    `CASE WHEN json_valid(o.raw_json) THEN json_extract(o.raw_json, '${path}') END`;
+  const orders = ctx.sqlite
+    .prepare(
+      `SELECT o.source_id, o.payment_source_id, o.invoice_source_id, o.client_source_id, o.gateway,
+         o.charge_id, o.transaction_date, o.status, o.amount, o.fee_amount, o.net_amount,
+         o.currency_code, ${raw("$.card_type")} AS card_type, ${raw("$.brand")} AS brand,
+         ${raw("$.refunded_amount")} AS refunded_amount,
+         (SELECT i.invoice_number FROM invoices i WHERE i.source_id = o.invoice_source_id) AS invoice_number
+       FROM online_payment_orders o
+       ORDER BY o.transaction_date DESC, o.id DESC`,
+    )
+    .all() as Array<Record<string, string | null>>;
+  if (orders.length > 0) {
+    const rows = orders.map((o) =>
+      onlineTxFromOrder(
+        {
+          sourceId: String(o.source_id),
+          paymentSourceId: o.payment_source_id,
+          invoiceSourceId: o.invoice_source_id,
+          clientSourceId: o.client_source_id,
+          gateway: o.gateway,
+          chargeId: o.charge_id,
+          transactionDate: o.transaction_date,
+          status: o.status,
+          amount: o.amount,
+          feeAmount: o.fee_amount,
+          netAmount: o.net_amount,
+          currencyCode: o.currency_code,
+          rawJson: {
+            card_type: o.card_type,
+            brand: o.brand,
+            refunded_amount: o.refunded_amount,
+          },
+        },
+        {
+          clientName: names.get(o.client_source_id ?? "") ?? "",
+          invoiceNumber: o.invoice_number,
+        },
+      ),
+    );
+    return filterVisible(ctx, "onlinePaymentOrders", rows);
+  }
+  // No stored orders: the active payments with gateway data (only those rows are read whole).
+  const payRaw = (path: string) =>
+    `CASE WHEN json_valid(p.raw_json) THEN json_extract(p.raw_json, '${path}') END`;
+  const fromPayments = ctx.sqlite
+    .prepare(
+      `SELECT p.source_id, p.invoice_source_id, p.client_source_id, p.gateway, p.order_id,
+         p.transaction_id, p.order_json, p.amount, p.currency_code, p.date, p.raw_json,
+         (SELECT i.invoice_number FROM invoices i WHERE i.source_id = p.invoice_source_id) AS invoice_number
+       FROM payments p
+       WHERE coalesce(p.visibility_state, 0) NOT IN (1, 2)
+         AND (nullif(trim(p.gateway), '') IS NOT NULL OR p.order_id IS NOT NULL
+           OR p.order_json IS NOT NULL OR ${payRaw("$.gateway")} IS NOT NULL
+           OR ${payRaw("$.order")} IS NOT NULL)
+       ORDER BY p.date DESC, p.id DESC`,
+    )
+    .all() as Array<Record<string, string | null>>;
+  const rows = fromPayments.flatMap((p) => {
+    const tx = onlineTxFromPayment(
+      {
+        sourceId: String(p.source_id),
+        invoiceSourceId: p.invoice_source_id,
+        clientSourceId: p.client_source_id,
+        gateway: p.gateway,
+        orderId: p.order_id,
+        transactionId: p.transaction_id,
+        orderJson: p.order_json,
+        amount: p.amount,
+        currencyCode: p.currency_code,
+        date: p.date,
+        rawJson: p.raw_json,
+      },
+      {
+        clientName: names.get(p.client_source_id ?? "") ?? "",
+        invoiceNumber: p.invoice_number,
+      },
+    );
+    return tx ? [tx] : [];
+  });
+  return filterVisible(ctx, "payments", rows);
+}
+
+export const onlinePaymentsPage = defineOp({
+  access: "session",
+  input: OnlinePaymentsPageInput,
+  run: (ctx, input) => {
+    const every = onlineTransactions(ctx);
+    const matching = sortOnlineTx(filterOnlineTx(every, input), input.dir === "asc");
+    if (input.all) return { data: { rows: matching, total: matching.length } };
+    const offset = input.offset ?? 0;
+    const page = matching.slice(offset, offset + (input.limit ?? 30));
+    // The page's orders whole (their raw JSON: fees converted from another currency, refunds).
+    const orderIds = page
+      .filter((tx) => tx.paymentSourceId !== tx.sourceId)
+      .map((tx) => tx.sourceId);
+    const rawById = new Map(
+      ctx.db
+        .select({ sourceId: onlinePaymentOrders.sourceId, rawJson: onlinePaymentOrders.rawJson })
+        .from(onlinePaymentOrders)
+        .where(inJsonArray(onlinePaymentOrders.sourceId, orderIds))
+        .all()
+        .map((o) => [o.sourceId, o.rawJson]),
+    );
+    return {
+      data: {
+        rows: page.map((tx) => {
+          const raw = rawById.get(tx.sourceId);
+          return raw && typeof raw === "object" ? { ...tx, rawJson: raw } : tx;
+        }),
+        total: matching.length,
+        summary: onlineTxSummary(every),
       },
     };
   },
