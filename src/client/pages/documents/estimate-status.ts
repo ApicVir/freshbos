@@ -48,3 +48,7 @@ export function estimateOfferChanged(
 
 export const REOFFER_CONFIRM =
   "The client already accepted this estimate. Changing its lines or total returns it to Sent, so they'll need to accept it again (and pay any deposit on the new total). Save anyway?";
+
+/** Why a converted estimate's lines and total can't change (#509; the server refuses it with a 409). */
+export const CONVERTED_ESTIMATE_LOCKED =
+  "This estimate was converted to an invoice, so its lines and total can't be changed (notes, terms and Valid Until still can). Edit the invoice instead, or delete the invoice first.";

@@ -8,6 +8,8 @@
  */
 import { eq } from "drizzle-orm";
 import { documentAddress } from "../../shared/address";
+import { todayISO } from "../../shared/business";
+import { checkoutLinkTotalsMinor } from "../../shared/checkout-link-pricing";
 import { paypalSupportsCurrency } from "../../shared/currencies";
 import {
   checkoutLinks,
@@ -18,15 +20,9 @@ import {
   invoices,
   taxes,
 } from "../../db/schema";
-import {
-  currencyMinor,
-  formatCurrencyMinor,
-  formatMinor,
-  parseMinor,
-  percentOfMinor,
-} from "../../shared/money";
+import { currencyMinor, formatCurrencyMinor, formatMinor, parseMinor } from "../../shared/money";
 import type { AppServices } from "../app-context";
-import { stringOrNull } from "../app-helpers";
+import { isRecord, stringOrNull } from "../app-helpers";
 import { isSavedChargePending } from "../payments/saved-cards";
 import { rateLimit, resolvePublicToken } from "../services/auth-store";
 import { getBusinessProfile, readSettings } from "../settings-store";
@@ -312,6 +308,8 @@ export function publicBusiness(services: Pick<AppServices, "db">) {
     logoUrl: brand.showLogo ? p.logoUrl : "",
     currency: p.currency,
     locale: p.locale,
+    // "Today" for due and overdue on the client's pages is the business's day, as on the server.
+    timezone: p.timezone,
     accentColor: brand.accentColor,
   };
 }
@@ -442,8 +440,34 @@ export function invoiceOnlinePaymentsEnabled(inv: Pick<InvoiceRow, "rawJson">): 
   );
 }
 
-export function isEstimateAcceptable(est: EstimateRow): boolean {
+/** An estimate's Valid Until day (YYYY-MM-DD, kept as rawJson.dueDate since #509), or null. */
+export function estimateValidUntil(est: Pick<EstimateRow, "rawJson">): string | null {
+  const raw = isRecord(est.rawJson) ? est.rawJson : {};
+  const value = typeof raw.dueDate === "string" ? raw.dueDate.slice(0, 10) : "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+}
+
+/**
+ * True once an open estimate's Valid Until day has passed in the business's timezone. It is still
+ * valid on the day itself; after that the client can no longer accept it (FreshBooks: an expired
+ * estimate can't be accepted, the business sends an updated one).
+ */
+export function isEstimateExpired(
+  services: Pick<AppServices, "db">,
+  est: Pick<EstimateRow, "rawJson">,
+  now: Date = new Date(),
+): boolean {
+  const validUntil = estimateValidUntil(est);
+  if (!validUntil) return false;
+  return todayISO(getBusinessProfile(services.db).timezone || "UTC", now) > validUntil;
+}
+
+export function isEstimateAcceptable(
+  est: EstimateRow,
+  services?: Pick<AppServices, "db">,
+): boolean {
   if (est.accepted || est.invoiced) return false;
+  if (services && isEstimateExpired(services, est)) return false;
   if ((est.visibilityState ?? 0) !== 0) return false;
   const statuses = [est.status, est.uiStatus, est.displayStatus, est.v3Status].map(lc);
   if (statuses.some((s) => ["accepted", "declined", "invoiced", "draft"].includes(s))) return false;
@@ -514,28 +538,32 @@ export function checkoutLinkPricing(
   if (!Number.isFinite(requested) || requested <= 0 || requested > MAX_AMOUNT)
     throw new OpError(400, "Enter an amount greater than 0");
   const currency = (link.currencyCode || getBusinessProfile(services.db).currency).toUpperCase();
-  const baseMinor = currencyMinor(requested, currency);
-  let tipMinor = 0;
+  let tip: number = 0;
   if (
     settings["payment-options"]?.allowTips &&
     body.tipAmount !== undefined &&
     body.tipAmount !== null &&
     body.tipAmount !== ""
   ) {
-    const tip = Number(body.tipAmount);
+    tip = Number(body.tipAmount);
     if (!Number.isFinite(tip) || tip < 0 || tip > MAX_AMOUNT)
       throw new OpError(400, "Invalid tip amount");
-    tipMinor = currencyMinor(tip, currency);
   }
   const tax = taxFor(services, link.taxSourceId);
-  const taxMinor = percentOfMinor(baseMinor, tax.rate);
+  // The same sums the checkout page shows (shared/checkout-link-pricing.ts).
+  const { baseMinor, taxMinor, tipMinor, totalMinor } = checkoutLinkTotalsMinor(
+    requested,
+    tax.rate,
+    tip,
+    currency,
+  );
   return {
     base: currencyNumber(baseMinor, currency),
     tip: currencyNumber(tipMinor, currency),
     taxRate: tax.rate,
     taxName: tax.name,
     taxAmount: currencyNumber(taxMinor, currency),
-    total: currencyNumber(baseMinor + taxMinor + tipMinor, currency),
+    total: currencyNumber(totalMinor, currency),
     currency,
   };
 }

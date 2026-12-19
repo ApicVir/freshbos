@@ -90,7 +90,9 @@ import {
   findPublicCheckoutLink,
   getStripeCheckoutConfig,
   invoiceOutstandingMinor,
+  estimateValidUntil,
   isEstimateAcceptable,
+  isEstimateExpired,
   isInvoiceDraft,
   isEstimateSent,
   isInvoicePayable,
@@ -835,7 +837,10 @@ export const getEstimate = defineOp({
           estimateNumber: est.estimateNumber ?? "",
           status: est.uiStatus ?? est.displayStatus ?? est.status ?? "",
           accepted: Boolean(est.accepted),
-          acceptable: isEstimateAcceptable(est),
+          acceptable: isEstimateAcceptable(est, ctx),
+          // Valid Until (#509), and whether it has passed (the client can't accept it then).
+          validUntil: estimateValidUntil(est),
+          expired: !est.accepted && !est.invoiced && isEstimateExpired(ctx, est),
           createDate: est.createDate ?? "",
           currencyCode: est.currencyCode ?? getBusinessProfile(db).currency,
           description: est.description ?? "",
@@ -1129,6 +1134,12 @@ export const estimateAccept = defineOp({
     publicRateLimit(ctx, "accept", 10);
     const est = findEstimateByToken(ctx, input.token);
     if (!est) throw new OpError(404, "Estimate not found");
+    if (!est.accepted && !est.invoiced && isEstimateExpired(ctx, est))
+      throw new OpError(
+        409,
+        `This estimate expired on ${estimateValidUntil(est)} and can no longer be accepted. Contact the business for an updated one.`,
+        { code: "estimate_expired" },
+      );
     if (!isEstimateAcceptable(est))
       throw new OpError(409, "This estimate can no longer be accepted.");
     const signerName = String(input.signerName ?? input.signatureName ?? "")
