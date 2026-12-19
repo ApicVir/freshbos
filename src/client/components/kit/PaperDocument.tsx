@@ -45,7 +45,11 @@ import {
   validatePaymentSchedule,
 } from "../../../shared/payment-schedule";
 import type { PaymentSchedule } from "../../../shared/payment-schedule";
-import { documentTranslator, proposalSectionTitle } from "../../../shared/document-i18n";
+import {
+  discountLabel,
+  documentTranslator,
+  proposalSectionTitle,
+} from "../../../shared/document-i18n";
 import type { DocumentLocale, Translate } from "../../../shared/document-i18n";
 import {
   statementLabelsFor,
@@ -786,8 +790,7 @@ export function PaperDocumentSheet({
                 {discountAmount > 0 ? (
                   <div className="ui-paper-totals-row">
                     <span className="ui-paper-totals-label">
-                      {t("discount")}
-                      {data.discountPercent ? ` (${data.discountPercent}%)` : ""}
+                      {discountLabel(t, data.discountPercent)}
                     </span>
                     <span className="ui-paper-totals-val" style={{ color: "#dc2626" }}>
                       -{fmtMoney(discountAmount, currency)}

@@ -37,6 +37,7 @@ import {
 } from "./pdf-font";
 import type { TrueTypeFont } from "./pdf-font";
 import {
+  discountLabel,
   documentTranslator,
   proposalSectionTitle,
   resolveDocumentLocale,
@@ -918,7 +919,7 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
         ${
           discountTotal > 0
             ? `<tr>
-                <td class="label">${esc(T("discount"))}${inv.discountValue && Number(inv.discountValue) > 0 ? ` (${esc(inv.discountValue)}%)` : ""}</td>
+                <td class="label">${esc(discountLabel(T, inv.discountValue))}</td>
                 <td class="val">-${esc(fmtMoney(discountTotal, currency))}</td>
               </tr>`
             : ""
@@ -1186,7 +1187,7 @@ export function renderEstimatePdfHtml(
         ${
           discountTotal > 0
             ? `<tr>
-                <td class="label">${esc(T("discount"))}</td>
+                <td class="label">${esc(discountLabel(T, est.discountValue))}</td>
                 <td class="val">-${esc(fmtMoney(discountTotal, currency))}</td>
               </tr>`
             : ""
@@ -2997,7 +2998,7 @@ function renderInvoicePdfBuffer(
 
   if (discountTotal > 0) {
     pdf.begin("TR");
-    pdf.drawText(T("discount"), labelX, pdf.y, {
+    pdf.drawText(discountLabel(T, inv.discountValue), labelX, pdf.y, {
       fontSize: 9.5,
       color: MUTED_RGB,
       align: "right",
@@ -3374,7 +3375,7 @@ function renderEstimatePdfBuffer(
 
   if (discountTotal > 0) {
     pdf.begin("TR");
-    pdf.drawText(T("discount"), labelX, pdf.y, {
+    pdf.drawText(discountLabel(T, est.discountValue), labelX, pdf.y, {
       fontSize: 9.5,
       color: MUTED_RGB,
       align: "right",
