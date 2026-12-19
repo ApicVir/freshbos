@@ -16,7 +16,7 @@ import {
   linkFileToEntity,
 } from "../repositories/files";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
-import { assertClientRefsVisible, scopeOf } from "./record-scope";
+import { assertClientRefsVisible, assertVisible, scopeOf } from "./record-scope";
 import { canSeeProject, ownsExpense } from "../services/record-scope";
 import { asClientError, PathId, stringOrNull } from "./domain-shared";
 import { defineOp, OpError } from "./types";
@@ -108,6 +108,18 @@ function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boo
     } else if (link.entityType === "bill") {
       const path = `/api/bills/${encodeURIComponent(link.entitySourceId)}/files`;
       if (!checkApiEndpointPermission(ACCESS_METHOD[access], path, perms).allowed) return false;
+    } else if (link.entityType === "client") {
+      // A client's files: members who see only the clients they work with (employees) read the
+      // files of those clients, and change none (their clients are read-only to them).
+      projectScope ??= scopeOf(ctx);
+      if (projectScope.clients === "related") {
+        if (access !== "read") return false;
+        try {
+          assertVisible(ctx, "clients", { sourceId: link.entitySourceId });
+        } catch {
+          return false;
+        }
+      }
     } else if (link.entityType === "expense") {
       if (!ownedExpense) {
         const scope = scopeOf(ctx);
@@ -143,6 +155,43 @@ function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boo
   return true;
 }
 
+function rawJsonOf(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object") return value as Record<string, unknown>;
+  if (typeof value !== "string" || !value) return {};
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * A file linked to nothing yet: an upload waiting to become a receipt or a bill's document, a
+ * receipt emailed in, an image in a rich-text field. A document uploaded for a new bill needs the
+ * Bills permission. Listing them (the Expenses → Uploads inbox) shows members who see only their
+ * own expenses (employees) only what they uploaded themselves; other people's receipts and
+ * uploads stay out of their list. Opening one by its (random) id stays open to the team, as
+ * images in rich text are shared that way.
+ */
+function unlinkedAllowed(
+  ctx: OpContext,
+  raw: Record<string, unknown>,
+  access: FileAccess,
+  listing: boolean,
+): boolean {
+  const perms = ctx.session?.member.permissions;
+  if (!perms) return false;
+  if (raw.entityType === "bill") {
+    return checkApiEndpointPermission(ACCESS_METHOD[access], "/api/bills/upload/files", perms)
+      .allowed;
+  }
+  if (!listing) return true;
+  const scope = scopeOf(ctx);
+  if (scope.expenses === "all") return true;
+  return typeof raw.uploadedBy === "string" && scope.ownerIds.has(raw.uploadedBy);
+}
+
 function fileLinksOf(ctx: OpContext, fileSourceId: string): LinkRef[] {
   return (
     ctx.sqlite
@@ -153,8 +202,15 @@ function fileLinksOf(ctx: OpContext, fileSourceId: string): LinkRef[] {
 
 /** 404 (not 403, so IDs leak nothing) when the file is linked to a record the member can't use. */
 export function assertFileAllowed(ctx: OpContext, fileSourceId: string, access: FileAccess): void {
-  if (!linksAllowed(ctx, fileLinksOf(ctx, fileSourceId), access))
-    throw new OpError(404, "File not found");
+  const links = fileLinksOf(ctx, fileSourceId);
+  if (!linksAllowed(ctx, links, access)) throw new OpError(404, "File not found");
+  if (links.length === 0) {
+    const row = ctx.sqlite
+      .prepare("SELECT raw_json FROM files WHERE source_id = ?")
+      .get(fileSourceId) as { raw_json?: unknown } | undefined;
+    if (row && !unlinkedAllowed(ctx, rawJsonOf(row.raw_json), access, false))
+      throw new OpError(404, "File not found");
+  }
 }
 
 export const list = defineOp({
@@ -179,8 +235,15 @@ export const list = defineOp({
         });
       linksByFile.set(id, links);
     }
+    const rawById = new Map(rows.map((row) => [String(row.source_id), row.raw_json]));
     const allowed = new Set(
-      [...linksByFile].filter(([, links]) => linksAllowed(ctx, links, "read")).map(([id]) => id),
+      [...linksByFile]
+        .filter(([id, links]) =>
+          links.length === 0
+            ? unlinkedAllowed(ctx, rawJsonOf(rawById.get(id)), "read", true)
+            : linksAllowed(ctx, links, "read"),
+        )
+        .map(([id]) => id),
     );
     return { data: rows.filter((row) => allowed.has(String(row.source_id))) };
   },
@@ -250,7 +313,15 @@ export async function storeUpload(
     bytes,
     filename: input.filename,
     mediaType,
-    rawJson: { origin: "upload", entityType, entitySourceId, ...extraRaw },
+    rawJson: {
+      origin: "upload",
+      entityType,
+      entitySourceId,
+      // Who uploaded it: an unlinked upload is listed only to its uploader (and to members who
+      // see every expense).
+      ...(ctx.session ? { uploadedBy: ctx.session.member.userSourceId } : {}),
+      ...extraRaw,
+    },
   });
   if (entitySourceId) linkFileToEntity(db, { fileSourceId, entityType, entitySourceId, relation });
   return db.select().from(files).where(eq(files.sourceId, fileSourceId)).get()!;
