@@ -1298,10 +1298,27 @@ export type McpHandleResult =
   | { kind: "accepted" }
   | { kind: "json"; body: JsonRpcResponse | JsonRpcResponse[] };
 
+/**
+ * Most messages one JSON-RPC batch may carry. Batching is in the protocol version this server
+ * speaks (2025-03-26) but was removed in 2025-06-18, so clients send one message or a few; a cap
+ * keeps one request from running thousands of tool calls (#510).
+ */
+export const MCP_MAX_BATCH = 20;
+
 export async function handleMcpPayload(ctx: OpContext, payload: unknown): Promise<McpHandleResult> {
   if (Array.isArray(payload)) {
     if (payload.length === 0) {
       return { kind: "json", body: rpcErr(null, ERR_INVALID_REQUEST, "Empty JSON-RPC batch") };
+    }
+    if (payload.length > MCP_MAX_BATCH) {
+      return {
+        kind: "json",
+        body: rpcErr(
+          null,
+          ERR_INVALID_REQUEST,
+          `A JSON-RPC batch may hold at most ${MCP_MAX_BATCH} messages; this one has ${payload.length}. Send them in smaller batches.`,
+        ),
+      };
     }
     const responses: JsonRpcResponse[] = [];
     for (const item of payload) {

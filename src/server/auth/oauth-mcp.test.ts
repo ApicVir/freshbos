@@ -5,7 +5,7 @@
  * what Claude does when a custom connector is added
  * (https://claude.com/docs/connectors/building/authentication.md).
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { handleWellKnown } from "./forward";
@@ -176,6 +176,19 @@ async function mcp(app: App, token: string, body: unknown) {
   });
 }
 
+/** A DPoP proof JWT (RFC 9449 §4.2) signed with a fresh ES256 key. */
+function dpopProof(method: string, url: string): string {
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const jwk = publicKey.export({ format: "jwk" });
+  const enc = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const input = `${enc({ typ: "dpop+jwt", alg: "ES256", jwk: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y } })}.${enc({ jti: randomUUID(), htm: method, htu: url, iat: Math.floor(Date.now() / 1000) })}`;
+  const signature = sign("sha256", Buffer.from(input), {
+    key: privateKey,
+    dsaEncoding: "ieee-p1363",
+  });
+  return `${input}.${signature.toString("base64url")}`;
+}
+
 const toolsList = { jsonrpc: "2.0", id: 1, method: "tools/list" };
 const toolNames = (res: { json: any }) =>
   (res.json.result.tools as Array<{ name: string }>).map((tool) => tool.name);
@@ -234,6 +247,65 @@ describe("OAuth discovery", () => {
     expect(as.json.scopes_supported).toEqual(
       expect.arrayContaining(["mcp:read", "mcp:write", "offline_access"]),
     );
+  });
+
+  it("advertises only endpoints, grants and features the Worker serves (#510)", async () => {
+    const app = await setupOwner();
+    const wellKnown = async (path: string) => {
+      const res = await handleWellKnown(new Request(`${ORIGIN}${path}`))!;
+      return (await res.json()) as Record<string, any>;
+    };
+    const as = await wellKnown("/.well-known/oauth-authorization-server/api/auth");
+    const oidc = await wellKnown("/.well-known/openid-configuration/api/auth");
+    const prm = await wellKnown("/.well-known/oauth-protected-resource/api/mcp");
+    for (const doc of [as, oidc]) {
+      for (const key of [
+        "introspection_endpoint",
+        "userinfo_endpoint",
+        "end_session_endpoint",
+        "backchannel_logout_supported",
+        "dpop_signing_alg_values_supported",
+      ])
+        expect(doc, key).not.toHaveProperty(key);
+      expect(doc.grant_types_supported).toEqual(["authorization_code", "refresh_token"]);
+      expect(doc.revocation_endpoint_auth_methods_supported).toContain("none");
+    }
+    expect(prm).not.toHaveProperty("dpop_signing_alg_values_supported");
+    expect(prm.bearer_methods_supported).toEqual(["header"]);
+
+    // Every advertised endpoint is routed: an empty request gets an OAuth answer, never a 404 or
+    // a bare 401.
+    const endpoints = Object.entries(as).filter(
+      ([key, value]) =>
+        (key.endsWith("_endpoint") || key === "jwks_uri") && typeof value === "string",
+    );
+    expect(endpoints.map(([key]) => key).sort()).toEqual([
+      "authorization_endpoint",
+      "jwks_uri",
+      "registration_endpoint",
+      "revocation_endpoint",
+      "token_endpoint",
+    ]);
+    for (const [key, url] of endpoints) {
+      const isGet = key === "authorization_endpoint" || key === "jwks_uri";
+      const res = await raw(app, url as string, {
+        method: isGet ? "GET" : "POST",
+        ...(isGet
+          ? {}
+          : {
+              headers: {
+                "Content-Type":
+                  key === "registration_endpoint"
+                    ? "application/json"
+                    : "application/x-www-form-urlencoded",
+              },
+              body: key === "registration_endpoint" ? "{}" : "",
+            }),
+      });
+      expect(res.status, key).not.toBe(404);
+      if (res.status === 401) expect(res.json.error, key).toBeTruthy();
+      if (key === "jwks_uri") expect(res.json.keys, key).toBeDefined();
+    }
   });
 
   it("answers an unauthenticated MCP request with 401 and a resource_metadata pointer", async () => {
@@ -320,6 +392,79 @@ describe("OAuth authorization code flow", () => {
       redirectHost: "claude.ai",
       readOnly: false,
     });
+  });
+
+  it("issues Bearer tokens even when a client offers DPoP, so /api/mcp accepts them (#510)", async () => {
+    const app = await setupOwner();
+    // A client asking for DPoP-bound tokens at registration still gets Bearer ones.
+    const registered = await register(app, {
+      client_name: "Claude",
+      redirect_uris: [CLAUDE_CALLBACK],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+      dpop_bound_access_tokens: true,
+    });
+    expect(registered.status, JSON.stringify(registered.json)).toBe(201);
+    const clientId = registered.json.client_id as string;
+    const { tokens } = await connect(app, clientId);
+    expect(tokens.token_type).toBe("Bearer");
+
+    // A refresh with a valid DPoP proof for the token endpoint gets an unbound Bearer token.
+    const refreshed = await raw(app, "/api/auth/oauth2/token", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        DPoP: dpopProof("POST", `${ORIGIN}/api/auth/oauth2/token`),
+      },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: tokens.refresh_token,
+        client_id: clientId,
+        resource: RESOURCE,
+      }).toString(),
+    });
+    expect(refreshed.status, JSON.stringify(refreshed.json)).toBe(200);
+    expect(refreshed.json.token_type).toBe("Bearer");
+    const payload = JSON.parse(
+      Buffer.from(refreshed.json.access_token.split(".")[1], "base64url").toString(),
+    );
+    expect(payload).not.toHaveProperty("cnf");
+    expect((await mcp(app, refreshed.json.access_token, toolsList)).status).toBe(200);
+  });
+
+  it("refuses the client_credentials grant it doesn't advertise", async () => {
+    const app = await setupOwner();
+    const clientId = await registerClaude(app);
+    const res = await tokenRequest(app, {
+      grant_type: "client_credentials",
+      client_id: clientId,
+      resource: RESOURCE,
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("lets a public client revoke its refresh token with only its client_id", async () => {
+    const app = await setupOwner();
+    const clientId = await registerClaude(app);
+    const { tokens } = await connect(app, clientId);
+    const revoked = await raw(app, "/api/auth/oauth2/revoke", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        token: tokens.refresh_token,
+        token_type_hint: "refresh_token",
+        client_id: clientId,
+      }).toString(),
+    });
+    expect(revoked.status, JSON.stringify(revoked.json)).toBe(200);
+    const refreshed = await tokenRequest(app, {
+      grant_type: "refresh_token",
+      refresh_token: tokens.refresh_token,
+      client_id: clientId,
+      resource: RESOURCE,
+    });
+    expect(refreshed.status).toBe(400);
   });
 
   it("rotates refresh tokens: a retry right away gets the same answer, a later replay is refused", async () => {

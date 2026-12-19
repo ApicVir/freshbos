@@ -4,7 +4,8 @@
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
-import { INVOICE_ACTIONS, MCP_PROTOCOL_VERSION } from "./server";
+import { INVOICE_ACTIONS, MCP_MAX_BATCH, MCP_PROTOCOL_VERSION } from "./server";
+import { MCP_RATE_LIMIT } from "../ops/mcp";
 import { APP_VERSION } from "../../shared/version";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -179,6 +180,63 @@ describe("MCP server (/api/mcp)", () => {
       Authorization: `Bearer ${token}`,
     });
     expect(getRes.status).toBe(405);
+  });
+
+  it("refuses a JSON-RPC batch over the cap without running any of it", async () => {
+    const app = await setupOwner();
+    const { token } = (await app.request("POST", "/api/auth/tokens", { name: "MCP Client" })).json;
+    const ping = (id: number) => ({ jsonrpc: "2.0", id, method: "ping" });
+
+    const atCap = await mcpPost(
+      app,
+      Array.from({ length: MCP_MAX_BATCH }, (_, i) => ping(i)),
+      token,
+    );
+    expect(atCap.status).toBe(200);
+    expect(atCap.json).toHaveLength(MCP_MAX_BATCH);
+
+    const tooMany = await mcpPost(
+      app,
+      Array.from({ length: MCP_MAX_BATCH + 1 }, (_, i) => ({
+        jsonrpc: "2.0",
+        id: i,
+        method: "tools/call",
+        params: { name: "create_client", arguments: { organization: `Acme ${i}` } },
+      })),
+      token,
+    );
+    expect(tooMany.status).toBe(200);
+    expect(tooMany.json).toMatchObject({ jsonrpc: "2.0", id: null, error: { code: -32600 } });
+    expect(tooMany.json.error.message).toContain(String(MCP_MAX_BATCH));
+    const clients = await app.request("GET", "/api/clients");
+    expect(JSON.stringify(clients.json)).not.toContain("Acme 0");
+  });
+
+  it("rate limits each member's MCP messages, counting every message of a batch", async () => {
+    const app = await setupOwner();
+    const first = (await app.request("POST", "/api/auth/tokens", { name: "One" })).json.token;
+    const second = (await app.request("POST", "/api/auth/tokens", { name: "Two" })).json.token;
+    const ping = (id: number) => ({ jsonrpc: "2.0", id, method: "ping" });
+    const batch = Array.from({ length: MCP_MAX_BATCH }, (_, i) => ping(i));
+
+    // Fill the window with batches, one message short of the limit.
+    let sent = 0;
+    while (sent + MCP_MAX_BATCH < MCP_RATE_LIMIT) {
+      expect((await mcpPost(app, batch, first)).status).toBe(200);
+      sent += MCP_MAX_BATCH;
+    }
+    while (sent < MCP_RATE_LIMIT - 1) {
+      expect((await mcpPost(app, ping(sent), first)).status).toBe(200);
+      sent += 1;
+    }
+    // A batch of two goes over the limit (from another token of the same member).
+    const over = await mcpPost(app, [ping(1), ping(2)], second);
+    expect(over.status).toBe(429);
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(over.json.error).toContain("Too many MCP requests");
+
+    // Refused messages count too, so a client that keeps retrying stays limited.
+    expect((await mcpPost(app, ping(1), second)).status).toBe(429);
   });
 
   it("executes business, client, invoice, expense, and report tools end-to-end", async () => {
