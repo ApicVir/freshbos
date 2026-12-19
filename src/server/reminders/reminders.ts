@@ -17,7 +17,9 @@
  * Runs in the Durable Object's alarm (src/server/runtime/database-do.ts), next to recurring invoices.
  * Every step (invoice, kind, step, due date) is claimed in invoice_automation_runs before anything is
  * sent or charged, so a retried or repeated alarm never sends a reminder or adds a fee twice. Moving
- * the due date starts a new schedule.
+ * the due date starts a new schedule. A late fee is claimed by its own date (the due date plus its
+ * days) instead, so moving the fee to a later day after it was skipped plans it again; a fee already
+ * on the invoice is never added twice (see hasLateFeeLine).
  *
  * Catch-up: when several reminders are due at once (the invoice was just sent, or its due date moved
  * back), only the latest is sent. Anything more than GRACE_DAYS late is recorded as skipped rather
@@ -31,6 +33,7 @@ import { clients, invoiceAutomationRuns, invoices } from "../../db/schema";
 import {
   DEFAULT_REMINDER_BODY,
   DEFAULT_REMINDER_SUBJECT,
+  REMINDER_GRACE_DAYS,
   isLateFeeLine,
   daysBetween,
   isIsoDate,
@@ -61,7 +64,7 @@ import { readRemindersSettings } from "./config";
 import { invoiceSchedule } from "../repositories/payment-schedule";
 
 /** Reminders and fees more than this many days late are skipped, not sent or charged. */
-export const GRACE_DAYS = 7;
+export const GRACE_DAYS = REMINDER_GRACE_DAYS;
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 export type ReminderDeps = {
@@ -106,8 +109,13 @@ type Planned = {
   kind: StepKind;
   step: number;
   date: string;
-  /** The due date the step counts from (the invoice's, or an installment's): part of its claim. */
+  /** The due date the step counts from (the invoice's, or an installment's). */
   due: string;
+  /**
+   * The date that identifies the step's claim (the due_date column): the due date for a reminder, the
+   * fee's own date for a late fee, so a fee moved to a new day is a new claim.
+   */
+  claimDate: string;
   /** The payment schedule's installment (1-based) the step is for, when the invoice has a schedule. */
   installment?: number;
 };
@@ -137,19 +145,23 @@ export function plannedSteps(
             step: r.position,
             date: reminderDate(inst.dueDate, r),
             due: inst.dueDate,
+            claimDate: inst.dueDate,
             installment: inst.position,
           });
       }
     }
     const first = installments[0];
-    if (first && lateFeeOn(lateFee))
+    if (first && lateFeeOn(lateFee)) {
+      const date = lateFeeDate(first.dueDate, lateFee!);
       out.push({
         kind: "late_fee",
         step: 1,
-        date: lateFeeDate(first.dueDate, lateFee!),
+        date,
         due: first.dueDate,
+        claimDate: date,
         installment: first.position,
       });
+    }
     return out;
   }
   for (const r of reminders ?? []) {
@@ -159,10 +171,13 @@ export function plannedSteps(
         step: r.position,
         date: reminderDate(dueDate, r),
         due: dueDate,
+        claimDate: dueDate,
       });
   }
-  if (lateFeeOn(lateFee))
-    out.push({ kind: "late_fee", step: 1, date: lateFeeDate(dueDate, lateFee!), due: dueDate });
+  if (lateFeeOn(lateFee)) {
+    const date = lateFeeDate(dueDate, lateFee!);
+    out.push({ kind: "late_fee", step: 1, date, due: dueDate, claimDate: date });
+  }
   return out;
 }
 
@@ -208,7 +223,16 @@ function claim(
         (invoice_source_id, kind, step, due_date, scheduled_for, status, detail, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(inv.sourceId, p.kind, p.step, p.due, p.date, status, detail, new Date().toISOString()) as {
+    .run(
+      inv.sourceId,
+      p.kind,
+      p.step,
+      p.claimDate,
+      p.date,
+      status,
+      detail,
+      new Date().toISOString(),
+    ) as {
     changes?: number;
   };
   return (res.changes ?? 0) > 0;
@@ -225,7 +249,7 @@ function settle(
     .prepare(
       "UPDATE invoice_automation_runs SET status = ?, detail = ? WHERE invoice_source_id = ? AND kind = ? AND step = ? AND due_date = ?",
     )
-    .run(status, detail, inv.sourceId, p.kind, p.step, p.due);
+    .run(status, detail, inv.sourceId, p.kind, p.step, p.claimDate);
 }
 
 /**
@@ -244,7 +268,7 @@ export function remindersPendingAt(
   let earliest: string | null = null;
   for (const inv of openInvoices(db)) {
     for (const p of stepsFor(db, inv, today)) {
-      if (claimed.has(key(inv.sourceId, p.kind, p.step, p.due))) continue;
+      if (claimed.has(key(inv.sourceId, p.kind, p.step, p.claimDate))) continue;
       if (p.date < oldest) continue; // too late: skipped when the invoice is next looked at
       if (!earliest || p.date < earliest) earliest = p.date;
     }
@@ -282,7 +306,7 @@ export async function runInvoiceSteps(
   let inv = load();
   if (!inv || !isOpen(inv)) return results;
   const claimed = claimedKeys(deps.sqlite);
-  const isClaimed = (p: Planned) => claimed.has(key(inv!.sourceId, p.kind, p.step, p.due));
+  const isClaimed = (p: Planned) => claimed.has(key(inv!.sourceId, p.kind, p.step, p.claimDate));
   const record = (p: Planned, status: StepStatus, detail?: string) =>
     results.push({
       invoiceSourceId,
@@ -760,7 +784,14 @@ export function reminderStatus(deps: ReminderDeps, invoiceSourceId: string) {
     open: isOpen(inv),
     planned: planned.map((p) => ({
       ...p,
-      run: runs.find((r) => r.kind === p.kind && r.step === p.step && r.dueDate === p.due) ?? null,
+      run:
+        runs.find(
+          (r) =>
+            r.kind === p.kind &&
+            r.step === p.step &&
+            // A late fee claimed before claims carried the fee's own date has the due date.
+            (r.dueDate === p.claimDate || (p.kind === "late_fee" && r.dueDate === p.due)),
+        ) ?? null,
     })),
     runs,
   };

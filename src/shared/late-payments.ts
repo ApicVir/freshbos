@@ -18,6 +18,8 @@ import { parseMinor, percentOfMinor } from "./money";
 
 export const MAX_REMINDERS = 3;
 export const MAX_REMINDER_DAYS = 365;
+/** Reminders and late fees more than this many days late are skipped, not sent or charged. */
+export const REMINDER_GRACE_DAYS = 7;
 /**
  * A late fee line. Freshbos marks the line it adds (`late_fee: true` in the line's raw JSON, `lateFee:
  * true` on the editor's and API's lines), so the line is known whatever language its name is in. An

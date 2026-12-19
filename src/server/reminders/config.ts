@@ -5,9 +5,10 @@
  *    the invoice is created and can be edited on the invoice ("Settings for this invoice").
  *  - A new invoice copies its client's settings when the client has their own, otherwise the defaults
  *    from Settings → Reminders. Changing the defaults only affects new invoices.
- *  - Turning reminders on or off for a client also updates that client's unpaid invoices. A client's
- *    late fee only applies to new invoices, and editing an invoice's late fee also saves it as the
- *    client's late fee for their future invoices.
+ *  - Turning reminders on or off for a client also updates that client's unpaid invoices, and so does
+ *    switching the client back to the defaults. A client's late fee only applies to new invoices, and
+ *    setting an invoice's late fee (creating or editing it) also saves it as the client's late fee for
+ *    their future invoices.
  */
 import { and, eq, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
@@ -92,4 +93,19 @@ export function applyClientRemindersToOpenInvoices(
       .where(eq(invoices.sourceId, inv.sourceId))
       .run();
   }
+}
+
+/** An invoice's late fee was set: it's the client's late fee for their future invoices (FreshBooks). */
+export function saveClientLateFee(db: DatabaseClient, clientSourceId: string, fee: LateFee): void {
+  const c = db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
+  if (!c) return;
+  const raw =
+    typeof c.rawJson === "object" && c.rawJson !== null && !Array.isArray(c.rawJson)
+      ? { ...(c.rawJson as Record<string, unknown>) }
+      : {};
+  raw.late_fee = fee;
+  db.update(clients)
+    .set({ lateFeeJson: fee, rawJson: raw })
+    .where(eq(clients.sourceId, clientSourceId))
+    .run();
 }

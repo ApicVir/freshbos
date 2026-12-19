@@ -65,7 +65,9 @@ import {
   applyClientRemindersToOpenInvoices,
   lateFeeFromBody,
   lateSettingsForNewInvoice,
+  readRemindersSettings,
   remindersFromBody,
+  saveClientLateFee,
 } from "../reminders/config";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
@@ -87,7 +89,7 @@ import {
 } from "../../shared/document-math";
 import { normalizeProposalSections } from "../../shared/rich-text";
 import type { ProposalSection } from "../../shared/rich-text";
-import { isLateFeeLine } from "../../shared/late-payments";
+import { isLateFeeLine, normalizeReminders } from "../../shared/late-payments";
 import { requestedDepositMinor } from "../../shared/deposit";
 import {
   copiedSchedule,
@@ -5109,6 +5111,9 @@ function createTypedResourceImpl(
       if (clientSourceId) {
         recomputeClientBalances(db, clientSourceId);
       }
+      // A late fee set on a new invoice is the client's late fee for their future invoices, as when
+      // editing one.
+      if (givenLateFee && clientSourceId) saveClientLateFee(db, clientSourceId, givenLateFee);
 
       return getResource(db, "invoices", sourceId);
     }
@@ -6774,8 +6779,11 @@ function updateTypedResourceImpl(
       syncSecondaryContacts(db, sourceId, body.contacts);
       // Their drafts follow the new details; sent documents keep what they were issued with.
       readdressClientDrafts(db, sourceId);
-      // Turning reminders on or off for a client covers their unpaid invoices too (FreshBooks).
+      // Turning reminders on or off for a client covers their unpaid invoices too (FreshBooks). A
+      // client switched back to "Use the defaults" puts their unpaid invoices back on Settings → Reminders.
       if (clientReminders) applyClientRemindersToOpenInvoices(db, sourceId, clientReminders);
+      else if (clientReminders === null && normalizeReminders(existing.lateRemindersJson))
+        applyClientRemindersToOpenInvoices(db, sourceId, readRemindersSettings(db).reminders);
 
       return getResource(db, "clients", sourceId);
     }
@@ -7100,17 +7108,7 @@ function updateTypedResourceImpl(
 
       // As in FreshBooks, a late fee edited on an invoice becomes the client's late fee for their
       // future invoices.
-      if (nextLateFee && clientSourceId) {
-        const c = db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
-        if (c) {
-          const cRaw = isRecord(c.rawJson) ? { ...c.rawJson } : {};
-          cRaw.late_fee = nextLateFee;
-          db.update(clients)
-            .set({ lateFeeJson: nextLateFee, rawJson: cRaw })
-            .where(eq(clients.sourceId, clientSourceId))
-            .run();
-        }
-      }
+      if (nextLateFee && clientSourceId) saveClientLateFee(db, clientSourceId, nextLateFee);
 
       // Recompute invoice paidAmount, outstanding, paymentStatus, v3Status without wiping partial payments!
       return recomputeInvoiceBalances(db, sourceId);
