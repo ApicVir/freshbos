@@ -12,6 +12,7 @@ import { CreditCard } from "lucide-react";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { useCanRequest } from "../lib/can";
 import { money } from "../lib/format";
+import { toStripeAmount } from "../../shared/gateway-amounts";
 import { Field, Modal } from "./form-bits";
 import { MoneyInput } from "./inputs";
 import { useToast } from "./toast";
@@ -101,27 +102,6 @@ function loadStripeJs(): Promise<void> {
   });
   return stripeScript;
 }
-
-const ZERO_DECIMAL = new Set([
-  "BIF",
-  "CLP",
-  "DJF",
-  "GNF",
-  "JPY",
-  "KMF",
-  "KRW",
-  "MGA",
-  "PYG",
-  "RWF",
-  "UGX",
-  "VND",
-  "VUV",
-  "XAF",
-  "XOF",
-  "XPF",
-]);
-const toMinor = (value: number, currency: string) =>
-  ZERO_DECIMAL.has(currency) ? Math.round(value) : Math.round(value * 100);
 
 /** "Charge card" for the invoice's More Actions: shown to owners and admins. */
 /**
@@ -240,7 +220,7 @@ export function ChargeCardModal({
         const stripe = window.Stripe(info.publishableKey!);
         const elements = stripe.elements({
           mode: "payment",
-          amount: toMinor(Number(info.outstanding), info.currencyCode),
+          amount: toStripeAmount(Number(info.outstanding), info.currencyCode),
           currency: info.currencyCode.toLowerCase(),
           paymentMethodTypes: ["card"],
         });
@@ -272,7 +252,7 @@ export function ChargeCardModal({
   useEffect(() => {
     if (!ready || !stripeRef.current || !(value > 0)) return;
     stripeRef.current.elements.update({
-      amount: toMinor(value, currency),
+      amount: toStripeAmount(value, currency),
       setupFutureUsage: saveCard ? "off_session" : null,
     });
   }, [ready, value, currency, saveCard]);
