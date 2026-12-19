@@ -11,6 +11,8 @@
  * FreshBooks and most invoicing tools use.
  */
 
+import { currencyInfo } from "./currencies";
+
 export type MoneyInput = string | number | bigint | null | undefined;
 
 const DECIMAL_RE = /^([+-])?(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i;
@@ -30,43 +32,63 @@ export function currencyDecimals(currencyCode?: string | null): number {
 }
 
 /**
- * Currencies whose amounts are whole units: ISO 4217's zero-decimal currencies (JPY, KRW, CLP…) plus
- * every currency Stripe charges in whole units only, including ISK and UGX, which Stripe writes with
- * two decimals of "00" (src/shared/gateway-amounts.ts). An invoice, payment or credit in one of them
- * is whole units, so what's owed can always be charged exactly.
- */
-const WHOLE_UNIT_CURRENCIES = new Set([
-  "BIF",
-  "CLP",
-  "DJF",
-  "GNF",
-  "ISK",
-  "JPY",
-  "KMF",
-  "KRW",
-  "MGA",
-  "PYG",
-  "RWF",
-  "UGX",
-  "VND",
-  "VUV",
-  "XAF",
-  "XOF",
-  "XPF",
-]);
-
-/**
- * The decimals Freshbos keeps for an amount in a currency: 0 for whole-unit currencies (JPY, UGX),
- * else 2. The one currency-precision rule for input, storage, document totals, emails and the portal.
- * Three-decimal currencies (KWD, BHD, JOD, OMR, TND) are kept to 2 decimals for now: every total is
- * stored and summed in cents, and Stripe charges them in steps of 0.010 anyway.
+ * The decimals Freshbos keeps for an amount in a currency, from the one currency table
+ * (src/shared/currencies.ts): 0 for whole-unit currencies (JPY, UGX, and MGA, which Stripe charges in
+ * whole units), 3 for three-decimal ones (KWD, BHD, JOD, OMR, TND, IQD, LYD: #460), else 2 (also for
+ * an unknown code). The one currency-precision rule for input, storage, document totals, emails,
+ * PDFs and the portal.
  */
 export function moneyDecimals(currencyCode?: string | null): number {
-  if (!currencyCode) return 2;
-  return WHOLE_UNIT_CURRENCIES.has(currencyCode.toUpperCase()) ? 0 : 2;
+  return currencyInfo(currencyCode)?.decimals ?? 2;
 }
 
-/** Intl options that show an amount with the decimals the currency keeps (¥1,235; KWD 10.01; $5.00). */
+/**
+ * The decimals of a currency's "minor" integer amounts (what `*Minor` values count) and of stored
+ * amount text: 3 for a three-decimal currency (fils), else 2 (cents; a whole-unit currency is kept
+ * in cents too, in steps of 100, so its stored text stays "1235.00").
+ */
+export function moneyScale(currencyCode?: string | null): number {
+  return moneyDecimals(currencyCode) === 3 ? 3 : 2;
+}
+
+/** A decimal amount as minor units at the currency's scale (moneyScale): "10.005" KWD → 10005, "10.01" USD → 1001. */
+export function currencyMinor(value: MoneyInput, currencyCode?: string | null): number {
+  return parseMinor(value, moneyScale(currencyCode));
+}
+
+/** Minor units at the currency's scale as stored text: 10005 KWD → "10.005", 1001 USD → "10.01". */
+export function formatCurrencyMinor(minor: number | bigint, currencyCode?: string | null): string {
+  return formatMinor(minor, moneyScale(currencyCode));
+}
+
+/** An amount as stored text in the currency's scale: "10.005" for KWD, "10.01" for USD, "1235.00" for JPY. */
+export function storedMoney(value: MoneyInput, currencyCode?: string | null): string {
+  return normalizeMoney(value, moneyScale(currencyCode));
+}
+
+/** An amount (a float) rounded, half away from zero, to the currency's scale: 3 decimals for KWD, else 2. */
+export function roundMoney(value: number, currencyCode?: string | null): number {
+  const scale = moneyScale(currencyCode);
+  return Number(formatMinor(parseMinor(value, scale), scale));
+}
+
+/**
+ * An amount in thousandths, whatever its currency: exact for every amount Freshbos stores (2 or 3
+ * decimals, #460). For code that only adds, compares and writes back amounts (refunds, portal lists);
+ * write the result with fromThousandths. Anything that multiplies or divides (tax, percents) rounds
+ * in the currency's own units instead (currencyMinor, roundMinorToCurrency).
+ */
+export function toThousandths(value: MoneyInput): number {
+  return parseMinor(value, 3);
+}
+
+/** Thousandths as stored text: at least 2 decimals, a third only when it isn't 0 (10010 → "10.01", 10005 → "10.005"). */
+export function fromThousandths(minor: number | bigint): string {
+  const text = formatMinor(minor, 3);
+  return text.endsWith("0") ? text.slice(0, -1) : text;
+}
+
+/** Intl options that show an amount with the decimals the currency keeps (¥1,235; KWD 10.005; $5.00). */
 export function moneyFractionDigits(currencyCode?: string | null): {
   minimumFractionDigits: number;
   maximumFractionDigits: number;
@@ -75,17 +97,17 @@ export function moneyFractionDigits(currencyCode?: string | null): {
   return { minimumFractionDigits: d, maximumFractionDigits: d };
 }
 
-/** An amount as a form field's text, in the decimals the currency keeps: "12345" for JPY, "12.50" for USD. */
+/** An amount as a form field's text, in the decimals the currency keeps: "12345" for JPY, "12.50" for USD, "1.250" for KWD. */
 export function moneyText(value: MoneyInput, currencyCode?: string | null): string {
   return normalizeMoney(value, moneyDecimals(currencyCode));
 }
 
-/** Cents (Freshbos' minor units) per smallest amount in a currency: 100 for JPY, 1 for USD. */
+/** Minor units (moneyScale) per smallest amount in a currency: 100 for JPY, 1 for USD and KWD. */
 export function minorStep(currencyCode?: string | null): number {
-  return 10 ** (2 - moneyDecimals(currencyCode));
+  return 10 ** (moneyScale(currencyCode) - moneyDecimals(currencyCode));
 }
 
-/** Cents rounded, half away from zero, to an amount the currency can hold (12345.50 JPY → 12346). */
+/** Minor units rounded, half away from zero, to an amount the currency can hold (12345.50 JPY → 12346). */
 export function roundMinorToCurrency(minor: number, currencyCode?: string | null): number {
   const step = minorStep(currencyCode);
   if (step === 1) return Math.round(minor);
@@ -327,24 +349,31 @@ export function parseLocalizedAmount(
 /**
  * The largest amount a payment or a document total can hold (999,999,999.99). Anything above is a
  * typing mistake, and amounts this size still add up exactly in floating point minor units.
+ * MAX_MONEY_MINOR is in cents; maxMoneyMinor gives it at a currency's scale.
  */
 export const MAX_MONEY_MINOR = 99_999_999_999;
 export const MAX_MONEY_TEXT = "999,999,999.99";
 
+/** MAX_MONEY_MINOR in a currency's minor units (moneyScale): 999,999,999.990 KWD is 999999999990. */
+export function maxMoneyMinor(currencyCode?: string | null): number {
+  return MAX_MONEY_MINOR * 10 ** (moneyScale(currencyCode) - 2);
+}
+
 /**
- * Why a money amount someone typed can't be used, or null when it can: not a number, more than two
- * decimal places (150.005 would be stored as one amount and shown as another), any decimals in a
- * whole-unit currency (moneyDecimals: JPY, UGX), or above
- * MAX_MONEY_MINOR. Sign and zero are left to the caller. Float noise from a JSON number
- * (0.1 + 0.2) isn't a third decimal.
+ * Why a money amount someone typed can't be used, or null when it can: not a number, more decimal
+ * places than the currency keeps (moneyDecimals: 150.005 USD would be stored as one amount and shown
+ * as another; KWD keeps 3, JPY and UGX none), or above MAX_MONEY_MINOR. Sign and zero are left to
+ * the caller. Float noise from a JSON number (0.1 + 0.2) isn't an extra decimal.
  */
 export function moneyAmountProblem(value: MoneyInput, currencyCode?: string | null): string | null {
   const scaled = parseScaled(value, 6);
   if (scaled === null) return "Enter the amount as a number, like 125.50";
+  const decimals = moneyDecimals(currencyCode);
   // JPY, KRW, UGX…: whole units only (R5 payments bug 2), so ¥1,234.50 can't leave a ¥0.50 balance.
-  if (moneyDecimals(currencyCode) === 0 && scaled % 1_000_000n !== 0n)
+  if (decimals === 0 && scaled % 1_000_000n !== 0n)
     return `${currencyCode!.toUpperCase()} amounts are whole numbers: enter the amount with no decimals`;
-  if (scaled % 10_000n !== 0n) return "Enter the amount with no more than 2 decimal places";
+  if (scaled % 10n ** BigInt(6 - Math.max(2, decimals)) !== 0n)
+    return `Enter the amount with no more than ${Math.max(2, decimals)} decimal places`;
   const minor = scaled < 0n ? -scaled / 10_000n : scaled / 10_000n;
   if (minor > BigInt(MAX_MONEY_MINOR)) return `Amounts can be at most ${MAX_MONEY_TEXT}`;
   return null;

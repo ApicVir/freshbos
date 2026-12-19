@@ -16,7 +16,13 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { payments } from "../../db/schema";
-import { formatMinor, moneyAmountProblem, parseMinor } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  fromThousandths,
+  moneyAmountProblem,
+  toThousandths,
+} from "../../shared/money";
 import {
   applyStripeRefunds,
   isSharedCharge,
@@ -101,9 +107,10 @@ function loadRefundable(ctx: OpContext, sourceId: string) {
       chargeRef: captureId,
       list: () => listPayPalRefunds(paypal, orderId, captureId),
       refund: async ({ amountMinor, currency, idempotencyKey, requestId }) => {
+        // The refund state is in thousandths; PayPal's helpers use the currency's own minor units.
         const r = await refundPayPalCapture(paypal, {
           captureId,
-          amountMinor,
+          amountMinor: currencyMinor(fromThousandths(amountMinor), currency),
           currency,
           requestId: idempotencyKey,
           ...(requestId ? { customId: requestId } : {}),
@@ -111,7 +118,7 @@ function loadRefundable(ctx: OpContext, sourceId: string) {
         return {
           id: r.id,
           paymentIntentId: captureId,
-          amount: Number(formatMinor(r.amountMinor)),
+          amount: Number(formatCurrencyMinor(r.amountMinor, r.currency || currency)),
           currency: r.currency || currency,
           status: refundStatusOf(r.status),
           reason: null,
@@ -152,7 +159,7 @@ function loadRefundable(ctx: OpContext, sourceId: string) {
     }) =>
       createStripeRefund(stripe, {
         paymentIntentId,
-        amount: formatMinor(amountMinor),
+        amount: fromThousandths(amountMinor),
         currency,
         reason,
         idempotencyKey,
@@ -270,12 +277,12 @@ async function createRefund(
   // Typed amounts follow the same rules as payments: 1.005 is refused, not rounded to 1.01.
   const amountProblem = fullRefund ? null : moneyAmountProblem(amount, state.currency);
   if (amountProblem) throw new OpError(400, amountProblem);
-  const amountMinor = fullRefund ? state.refundableMinor : parseMinor(amount);
+  const amountMinor = fullRefund ? state.refundableMinor : toThousandths(amount);
   if (!(amountMinor > 0)) throw new OpError(400, "Refund amount must be greater than 0");
   if (amountMinor > state.refundableMinor)
     throw new OpError(
       400,
-      `You can refund up to ${formatMinor(state.refundableMinor)} ${state.currency} of this payment`,
+      `You can refund up to ${fromThousandths(state.refundableMinor)} ${state.currency} of this payment`,
     );
 
   // Check the invoice can take the refund before any money moves: a payment whose overpayment
@@ -290,7 +297,7 @@ async function createRefund(
           {
             id: "re_dry_run",
             paymentIntentId: gateway.chargeRef,
-            amount: Number(formatMinor(amountMinor)),
+            amount: Number(fromThousandths(amountMinor)),
             currency: state.currency,
             status: "succeeded",
             reason: null,
@@ -363,7 +370,7 @@ async function createRefund(
     // was used). Say so: the next sync records it once the credit is freed.
     throw new OpError(
       409,
-      `${gateway.name} refunded ${formatMinor(amountMinor)} ${state.currency}, but Freshbos couldn't record it: ${err instanceof Error ? err.message : String(err)}`,
+      `${gateway.name} refunded ${fromThousandths(amountMinor)} ${state.currency}, but Freshbos couldn't record it: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
   return {

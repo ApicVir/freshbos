@@ -37,7 +37,7 @@ import {
   resolveDocumentLocale,
 } from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
-import { formatMinor, moneyFractionDigits } from "../../shared/money";
+import { formatCurrencyMinor, formatMinor, moneyFractionDigits } from "../../shared/money";
 import { agreementTranslator } from "../../shared/agreement-i18n";
 import {
   computeClientStatements,
@@ -2424,9 +2424,9 @@ function scheduleTextLines(
     const status = T(SCHEDULE_STATUS[i.status]);
     const left =
       i.paidMinor > 0 && i.dueMinor > 0
-        ? ` (${fmtMoney(formatMinor(i.dueMinor), currency)} ${T("remaining").toLocaleLowerCase(DOC_LOCALE)})`
+        ? ` (${fmtMoney(formatCurrencyMinor(i.dueMinor, currency), currency)} ${T("remaining").toLocaleLowerCase(DOC_LOCALE)})`
         : "";
-    return `${T("installment")} ${T("installmentOf", { n: i.position, count })} · ${fmtDate(i.dueDate)} · ${fmtMoney(formatMinor(i.amountMinor), currency)} · ${status}${left}`;
+    return `${T("installment")} ${T("installmentOf", { n: i.position, count })} · ${fmtDate(i.dueDate)} · ${fmtMoney(formatCurrencyMinor(i.amountMinor, currency), currency)} · ${status}${left}`;
   });
 }
 

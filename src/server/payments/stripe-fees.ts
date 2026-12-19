@@ -22,7 +22,7 @@
 import { and, eq, isNull, like, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { onlinePaymentOrders } from "../../db/schema";
-import { formatMinor, parseMinor } from "../../shared/money";
+import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import {
   fromStripeAmount,
@@ -131,9 +131,9 @@ export function applyStripeBalanceTransaction(
         .run();
     return 0;
   }
-  const feeMinor = parseMinor(fromStripeAmount(bt.fee, currency));
+  const feeMinor = currencyMinor(fromStripeAmount(bt.fee, currency), currency);
   // The fee is shared by every order of the charge; those with a fee already keep theirs.
-  const amounts = orders.map((o) => parseMinor(o.amount));
+  const amounts = orders.map((o) => currencyMinor(o.amount, currency));
   const shares = allocate(feeMinor, amounts);
   let filled = 0;
   orders.forEach((o, i) => {
@@ -141,8 +141,8 @@ export function applyStripeBalanceTransaction(
     const fee = shares[i];
     db.update(onlinePaymentOrders)
       .set({
-        feeAmount: formatMinor(fee),
-        netAmount: formatMinor(amounts[i] - fee),
+        feeAmount: formatCurrencyMinor(fee, currency),
+        netAmount: formatCurrencyMinor(amounts[i] - fee, currency),
         rawJson: { ...rawOf(o), stripe_fee: { status: "filled", ...stripeFigures } },
       })
       .where(and(eq(onlinePaymentOrders.id, o.id), isNull(onlinePaymentOrders.feeAmount)))

@@ -2,7 +2,7 @@
 // outstanding total, the full deposit, or the next available payment schedule"
 // (support.freshbooks.com, "How do I add, edit, or delete a payment?").
 import { depositProgress, requestedDepositMinor } from "../../../shared/deposit";
-import { formatMinor, parseMinor } from "../../../shared/money";
+import { currencyMinor, formatCurrencyMinor } from "../../../shared/money";
 import type { PaperLineItem } from "../../components/kit/PaperDocument";
 import { invoiceScheduleRows, lateFeeMinorOf } from "./schedule";
 
@@ -23,10 +23,13 @@ export function paymentPrefill(input: {
   today: string;
   currency?: string | null;
 }): PaymentPrefill {
-  const totalMinor = parseMinor(String(input.amount ?? 0));
-  const outstandingMinor = Math.max(0, parseMinor(String(input.outstanding ?? input.amount ?? 0)));
+  const totalMinor = currencyMinor(String(input.amount ?? 0), input.currency);
+  const outstandingMinor = Math.max(
+    0,
+    currencyMinor(String(input.outstanding ?? input.amount ?? 0), input.currency),
+  );
   const balance: PaymentPrefill = {
-    amount: Number(formatMinor(outstandingMinor)),
+    amount: Number(formatCurrencyMinor(outstandingMinor, input.currency)),
     kind: "balance",
   };
   if (outstandingMinor <= 0) return balance;
@@ -41,11 +44,11 @@ export function paymentPrefill(input: {
     currency: input.currency,
   });
   if (rows?.length) {
-    const next = rows.find((r) => parseMinor(r.due) > 0);
+    const next = rows.find((r) => currencyMinor(r.due, input.currency) > 0);
     if (!next) return balance;
-    const dueMinor = Math.min(parseMinor(next.due), outstandingMinor);
+    const dueMinor = Math.min(currencyMinor(next.due, input.currency), outstandingMinor);
     return {
-      amount: Number(formatMinor(dueMinor)),
+      amount: Number(formatCurrencyMinor(dueMinor, input.currency)),
       kind: dueMinor < outstandingMinor ? "installment" : "balance",
       position: next.position,
       count: rows.length,
@@ -62,6 +65,6 @@ export function paymentPrefill(input: {
   const paidMinor = Math.max(0, totalMinor - outstandingMinor);
   const { dueMinor } = depositProgress(deposit.amountMinor, paidMinor);
   if (dueMinor > 0 && dueMinor < outstandingMinor)
-    return { amount: Number(formatMinor(dueMinor)), kind: "deposit" };
+    return { amount: Number(formatCurrencyMinor(dueMinor, input.currency)), kind: "deposit" };
   return balance;
 }

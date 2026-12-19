@@ -1025,7 +1025,7 @@ describe("Stripe Checkout for an invoice", () => {
       ["UGX", "5.00", 500, "5.00"], // special case: zero-decimal, but written ×100
       ["ISK", "5.00", 500, "5.00"],
       ["JPY", "1500.00", 1500, "1500.00"], // zero-decimal
-      ["KWD", "5.12", 5120, "5.12"], // three-decimal
+      ["KWD", "5.12", 5120, "5.120"], // three-decimal: stored with its 3 decimals (#460)
       ["USD", "19.99", 1999, "19.99"],
     ];
     const tokens = cases.map(([currency, total]) => payable(t, `cur-${currency}`, total, currency));

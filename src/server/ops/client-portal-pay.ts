@@ -21,10 +21,11 @@ import { invoices, onlinePaymentOrders } from "../../db/schema";
 import { todayISO } from "../../shared/business";
 import { chosenAmountError } from "../../shared/deposit";
 import {
-  formatMinor,
+  currencyMinor,
+  formatCurrencyMinor,
   moneyAmountProblem,
   moneyDecimals,
-  parseMinor,
+  moneyScale,
   parseScaled,
 } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
@@ -69,7 +70,7 @@ import {
   prefillEmail,
   publicBase,
   publicRateLimit,
-  toNumber,
+  currencyNumber,
 } from "./public-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -129,13 +130,13 @@ function allocate(
     const choices = invoicePaymentChoices(ctx, inv);
     let amountMinor = choices.outstandingMinor;
     if (item.amount !== undefined && item.amount !== null && item.amount !== "") {
-      const requested = parseScaled(item.amount);
       const currency = currencyOf(ctx, inv);
+      const requested = parseScaled(item.amount, moneyScale(currency));
       const error =
         requested === null
           ? "Enter the amount to pay."
-          : // Whole units in JPY or UGX: a fraction is refused, not rounded when charged.
-            (moneyDecimals(currency) === 0 ? moneyAmountProblem(item.amount, currency) : null) ||
+          : // Whole units in JPY or UGX: a fraction is refused, not rounded when charged. KWD keeps 3.
+            (moneyDecimals(currency) !== 2 ? moneyAmountProblem(item.amount, currency) : null) ||
             chosenAmountError(choices, Number(requested));
       if (error)
         throw new OpError(400, `Invoice ${inv.invoiceNumber ?? ""}: ${error}`, {
@@ -232,13 +233,13 @@ export const portalCheckout = defineOp({
                 s?.id === id &&
                 s.portal === true &&
                 s.count === allocations.length &&
-                s.amount === formatMinor(a.amountMinor) &&
+                s.amount === formatCurrencyMinor(a.amountMinor, currency) &&
                 Boolean(s.save_card) === saveCard
               );
             }) &&
             open.url &&
             open.currency === currency.toLowerCase() &&
-            open.amountTotal === toStripeAmount(toNumber(totalMinor), currency);
+            open.amountTotal === toStripeAmount(currencyNumber(totalMinor, currency), currency);
           if (same) return { ok: true as const, url: open.url!, checkoutUrl: open.url! };
           // Otherwise close it, so it can't be paid as well.
           await expireStripeCheckoutSession(stripe, id);
@@ -253,15 +254,16 @@ export const portalCheckout = defineOp({
           ...(saveCard ? { save_card: "1" } : {}),
         };
         allocations.forEach((a, i) => {
-          metadata[`inv_${i}`] = `${formatMinor(a.amountMinor)}:${a.inv.sourceId}`;
+          metadata[`inv_${i}`] =
+            `${formatCurrencyMinor(a.amountMinor, currency)}:${a.inv.sourceId}`;
         });
         const session = await createStripeCheckoutSession(stripe, {
-          amount: toNumber(totalMinor),
+          amount: currencyNumber(totalMinor, currency),
           currency,
           productName: `Invoices${profile.name ? ` — ${profile.name}` : ""}`,
           lineItems: allocations.map((a) => ({
             name: `Invoice ${a.inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
-            amount: toNumber(a.amountMinor),
+            amount: currencyNumber(a.amountMinor, currency),
           })),
           successUrl: `${base}/portal?checkout=success`,
           cancelUrl: `${base}/portal?checkout=cancelled`,
@@ -287,7 +289,7 @@ export const portalCheckout = defineOp({
           const stripeCheckout: StoredCheckout = rememberedCheckout({
             id: session.id,
             portal: true,
-            amount: formatMinor(a.amountMinor),
+            amount: formatCurrencyMinor(a.amountMinor, currency),
             count: allocations.length,
             ...(saveCard ? { save_card: true } : {}),
           });
@@ -304,7 +306,7 @@ export const portalCheckout = defineOp({
         ctx.services.recordEvent("client_portal.checkout_started", "client-portal", {
           clientSourceId: client.sourceId,
           invoiceCount: allocations.length,
-          amount: formatMinor(totalMinor),
+          amount: formatCurrencyMinor(totalMinor, currency),
           currencyCode: currency,
         });
         return { ok: true as const, url: session.url, checkoutUrl: session.url };
@@ -319,6 +321,8 @@ export const portalCheckout = defineOp({
 /** The invoices and amounts a portal Checkout paid, from its metadata. Null when malformed. */
 export function portalAllocations(
   meta: Record<string, unknown>,
+  /** The Checkout's currency: amounts come back at its scale (thousandths for KWD). */
+  currency?: string | null,
 ): Array<{ invoiceSourceId: string; amountMinor: number }> | null {
   const count = Number(meta.invoice_count);
   if (!Number.isInteger(count) || count < 1 || count > MAX_PORTAL_INVOICES) return null;
@@ -327,7 +331,7 @@ export function portalAllocations(
     const value = typeof meta[`inv_${i}`] === "string" ? (meta[`inv_${i}`] as string) : "";
     const sep = value.indexOf(":");
     if (sep <= 0) return null;
-    const amountMinor = parseMinor(value.slice(0, sep));
+    const amountMinor = currencyMinor(value.slice(0, sep), currency);
     const invoiceSourceId = value.slice(sep + 1);
     if (!invoiceSourceId || !(amountMinor > 0)) return null;
     out.push({ invoiceSourceId, amountMinor });
@@ -355,15 +359,15 @@ export function recordPortalInvoicesPayment(
   const { session, currency } = args;
   const meta = isRecord(session.metadata) ? session.metadata : {};
   const sessionId = String(session.id ?? "");
-  const allocations = portalAllocations(meta);
+  const allocations = portalAllocations(meta, currency);
   if (!allocations) throw new OpError(400, "Malformed portal payment metadata");
   const sum = allocations.reduce((s, a) => s + a.amountMinor, 0);
   if (sum !== args.amountMinor) {
     // Never happens for a Checkout Freshbos made; record what each invoice was charged, and say so.
     services.recordEvent("stripe.portal_amount_mismatch", "stripe-webhook", {
       checkoutSessionId: sessionId,
-      charged: formatMinor(args.amountMinor),
-      allocated: formatMinor(sum),
+      charged: formatCurrencyMinor(args.amountMinor, currency),
+      allocated: formatCurrencyMinor(sum, currency),
       currencyCode: currency,
     });
   }
@@ -377,7 +381,7 @@ export function recordPortalInvoicesPayment(
   });
   const clientSourceId = stringOrNull(meta.client_source_id) ?? rows[0].inv.clientSourceId ?? null;
   rows.forEach(({ inv, amountMinor }, i) => {
-    const amountText = formatMinor(amountMinor);
+    const amountText = formatCurrencyMinor(amountMinor, currency);
     const audit = trackAutomaticChanges(db);
     audit.watch("invoices", inv.sourceId);
     const recorded = recordGatewayInvoicePayment(db, services.recordEvent, "stripe-webhook", {
@@ -414,7 +418,7 @@ export function recordPortalInvoicesPayment(
           // One Stripe charge paid several invoices: see refunds.ts.
           shared_charge: true,
           invoice_count: rows.length,
-          charged_total: formatMinor(args.amountMinor),
+          charged_total: formatCurrencyMinor(args.amountMinor, currency),
         },
       })
       .onConflictDoNothing()

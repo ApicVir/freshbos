@@ -55,6 +55,7 @@ import {
 import type { ClientStatement } from "../../../shared/client-statement";
 import {
   formatMinor,
+  moneyScale,
   MAX_MONEY_MINOR,
   MAX_MONEY_TEXT,
   QTY_DECIMALS,
@@ -1358,27 +1359,34 @@ export function PaperDocumentEditor({
 
   const total = totals.total;
   const amountPaid = Number(initialData?.amountPaid ?? 0);
-  const amountDue = Math.max(0, Math.round((total - amountPaid) * 100) / 100);
+  // Amounts round to the currency's scale: thousandths for KWD (#460), else cents.
+  const scaleFactor = 10 ** moneyScale(currencyCode);
+  const amountDue = Math.max(0, Math.round((total - amountPaid) * scaleFactor) / scaleFactor);
   const depositAmount =
     depositMode === "percent"
       ? depositPercent > 0
         ? // Of the total without late fees: a late fee never raises the deposit.
-          Math.round(totals.depositBase * depositPercent) / 100
+          Math.round((totals.depositBase * depositPercent * scaleFactor) / 100) / scaleFactor
         : 0
-      : Math.min(Math.max(0, Math.round(depositFlat * 100) / 100), total);
+      : Math.min(Math.max(0, Math.round(depositFlat * scaleFactor) / scaleFactor), total);
   const hasDeposit = depositMode === "percent" ? depositPercent > 0 : depositFlat > 0;
   // The schedule covers the total without late fees, like a percentage deposit.
-  const scheduleBaseMinor = Math.round(totals.depositBase * 100);
+  const scheduleBaseMinor = Math.round(totals.depositBase * scaleFactor);
   const scheduleError =
-    docType === "invoice" && schedule ? validatePaymentSchedule(schedule, scheduleBaseMinor) : null;
-  const scheduleAmounts = schedule ? installmentAmountsMinor(schedule, scheduleBaseMinor) : [];
+    docType === "invoice" && schedule
+      ? validatePaymentSchedule(schedule, scheduleBaseMinor, currencyCode)
+      : null;
+  const scheduleAmounts = schedule
+    ? installmentAmountsMinor(schedule, scheduleBaseMinor, currencyCode)
+    : [];
   // What the server refuses (#269), said here before saving: an invoice due before it's issued, and
   // a total below zero (it would be stored as 0.00) or above 999,999,999.99.
   const dueProblem =
     docType === "invoice" && !recurringTemplate && issueDate && dueDate && dueDate < issueDate
       ? "The due date can't be before the date of issue"
       : null;
-  const signedTotal = Math.round((subtotal - discountAmount + taxTotal) * 100) / 100;
+  const signedTotal =
+    Math.round((subtotal - discountAmount + taxTotal) * scaleFactor) / scaleFactor;
   const totalProblem =
     signedTotal < 0
       ? `The total can't be less than zero (the lines come to ${formatMoney(signedTotal, currencyCode)}). To give a client money back, add a credit instead.`
@@ -1409,11 +1417,12 @@ export function PaperDocumentEditor({
       if (prev.mode === "amount" && installments.length) {
         const each = Math.floor(scheduleBaseMinor / installments.length);
         installments.forEach((inst, i) => {
-          inst.value = (
-            (i === installments.length - 1
+          inst.value = formatMinor(
+            i === installments.length - 1
               ? scheduleBaseMinor - each * (installments.length - 1)
-              : each) / 100
-          ).toFixed(2);
+              : each,
+            moneyScale(currencyCode),
+          );
         });
       }
       return { mode: prev.mode, installments };
@@ -1422,7 +1431,7 @@ export function PaperDocumentEditor({
   function setScheduleMode(mode: "percent" | "amount") {
     setSchedule((prev) => {
       if (!prev || prev.mode === mode) return prev;
-      return convertedSchedule(prev, mode, scheduleBaseMinor);
+      return convertedSchedule(prev, mode, scheduleBaseMinor, currencyCode);
     });
   }
 
@@ -2772,7 +2781,7 @@ export function PaperDocumentEditor({
                         />
                       </td>
                       <td style={{ textAlign: "right" }}>
-                        {formatMoney((scheduleAmounts[i] ?? 0) / 100, currencyCode)}
+                        {formatMoney((scheduleAmounts[i] ?? 0) / scaleFactor, currencyCode)}
                       </td>
                     </tr>
                   ))}

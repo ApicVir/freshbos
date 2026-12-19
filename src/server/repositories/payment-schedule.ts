@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { invoiceLines, invoices } from "../../db/schema";
 import { isLateFeeLine, lateFeeLinesMinor } from "../../shared/late-payments";
-import { parseMinor } from "../../shared/money";
+import { currencyMinor } from "../../shared/money";
 import {
   invoicePaymentSchedule,
   nextInstallment,
@@ -21,7 +21,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** What the invoice's late fee lines add to it, tax included, in minor units. */
+/** What the invoice's late fee lines add to it, tax included, in minor units (moneyScale of its currency). */
 export function invoiceLateFeeMinor(db: DatabaseClient, invoiceSourceId: string): number {
   const currency = db
     .select({ currencyCode: invoices.currencyCode })
@@ -53,8 +53,11 @@ function outstandingMinor(inv: InvoiceRow): number {
     inv.outstanding !== "" &&
     Number.isFinite(Number(inv.outstanding))
   )
-    return parseMinor(inv.outstanding);
-  return parseMinor(inv.amount) - parseMinor(inv.paidAmount ?? 0);
+    return currencyMinor(inv.outstanding, inv.currencyCode);
+  return (
+    currencyMinor(inv.amount, inv.currencyCode) -
+    currencyMinor(inv.paidAmount ?? 0, inv.currencyCode)
+  );
 }
 
 export type InvoiceSchedule = {
@@ -72,7 +75,7 @@ export function invoiceSchedule(
 ): InvoiceSchedule | null {
   const schedule = invoicePaymentSchedule(inv.rawJson);
   if (!schedule) return null;
-  const totalMinor = parseMinor(inv.amount);
+  const totalMinor = currencyMinor(inv.amount, inv.currencyCode);
   const lateFeeMinor = invoiceLateFeeMinor(db, inv.sourceId);
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
   const applied = isRecord(raw.late_fee_applied) ? raw.late_fee_applied : {};

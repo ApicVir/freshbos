@@ -1,7 +1,7 @@
 // An invoice's payment schedule with each installment's progress, for the invoice page's sheet
 // (the server sends the same rows to the client portal: src/server/repositories/payment-schedule.ts).
 import { lateFeeLinesMinor } from "../../../shared/late-payments";
-import { formatMinor, parseMinor } from "../../../shared/money";
+import { currencyMinor, formatCurrencyMinor } from "../../../shared/money";
 import {
   copiedSchedule,
   invoicePaymentSchedule,
@@ -34,8 +34,11 @@ export function invoiceScheduleRows(input: {
 }): PaperScheduleRow[] | undefined {
   const schedule = invoicePaymentSchedule(input.rawJson);
   if (!schedule) return undefined;
-  const totalMinor = parseMinor(String(input.amount ?? 0));
-  const outstandingMinor = parseMinor(String(input.outstanding ?? input.amount ?? 0));
+  const totalMinor = currencyMinor(String(input.amount ?? 0), input.currency);
+  const outstandingMinor = currencyMinor(
+    String(input.outstanding ?? input.amount ?? 0),
+    input.currency,
+  );
   const lateFeeMinor = lateFeeMinorOf(input.lines, input.currency);
   const raw = (input.rawJson ?? {}) as Record<string, unknown>;
   const applied = (raw.late_fee_applied ?? {}) as Record<string, unknown>;
@@ -50,9 +53,9 @@ export function invoiceScheduleRows(input: {
   }).map((i) => ({
     position: i.position,
     dueDate: i.dueDate,
-    amount: formatMinor(i.amountMinor),
-    paid: formatMinor(i.paidMinor),
-    due: formatMinor(i.dueMinor),
+    amount: formatCurrencyMinor(i.amountMinor, input.currency),
+    paid: formatCurrencyMinor(i.paidMinor, input.currency),
+    due: formatCurrencyMinor(i.dueMinor, input.currency),
     status: i.status,
   }));
 }

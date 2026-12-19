@@ -87,11 +87,15 @@ import {
   lineAmountMinor,
   MAX_MONEY_MINOR,
   MAX_MONEY_TEXT,
+  maxMoneyMinor,
   moneyAmountProblem,
+  moneyScale,
   normalizeHourlyRate,
   normalizeUnitCost,
   parseMinor,
   percentOfMinor,
+  roundMoney,
+  storedMoney,
 } from "../../shared/money";
 import {
   compoundTaxLookup,
@@ -153,9 +157,15 @@ import { entryHours, isFlatRateProject, normalizeBillingMethod } from "../../sha
 import { startEndToEntry, timeInvoiceFormat } from "../../shared/time-entry-times";
 import { timeInvoiceLines } from "../../shared/time-invoice-lines";
 
-/** Sum money values in integer minor units (no spread, safe for large arrays). */
+/**
+ * Sum money values in integer thousandths (no spread, safe for large arrays). Thousandths hold
+ * 2-decimal amounts exactly and keep the third decimal of a KWD amount (#460).
+ */
 const sumMoney = (values: number[]): number =>
-  fromMinor(values.reduce((acc, v) => acc + toMinor(v), 0));
+  fromMinor(
+    values.reduce((acc, v) => acc + toMinor(v, 3), 0),
+    3,
+  );
 import { ensureDefaultChartOfAccounts } from "./chart-of-accounts";
 import { normalizeAccountType } from "./ledger";
 import { accountUsage, archiveBlocker, deleteBlocker, typeLocked } from "./chart-account-usage";
@@ -412,7 +422,12 @@ function num(value: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-function round2(value: number): number {
+/**
+ * An amount rounded to the cent, or with a currency to the decimals it keeps amounts at (moneyScale:
+ * 3 for KWD, BHD, JOD, OMR and TND, #460).
+ */
+function round2(value: number, currency?: string | null): number {
+  if (currency && moneyScale(currency) === 3) return roundMoney(value, currency);
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
@@ -434,23 +449,37 @@ function depositFromBody(
   body: Record<string, unknown>,
   total: number,
   prevRaw: Record<string, unknown> = {},
+  currency?: string | null,
 ): Deposit | undefined {
   if (body.depositPercent === undefined && body.depositAmount === undefined) return undefined;
   const percent = Math.min(100, Math.max(0, num(body.depositPercent)));
   // A flat deposit is at most the total (FreshBooks can't ask for more than the invoice either).
   const amount =
     percent > 0
-      ? Math.round(total * percent) / 100
-      : Math.min(round2(Math.max(0, num(body.depositAmount))), Math.max(0, round2(total)));
+      ? percentAmount(total, percent, currency)
+      : Math.min(
+          round2(Math.max(0, num(body.depositAmount)), currency),
+          Math.max(0, round2(total, currency)),
+        );
   if (amount <= 0 && body.depositPercent !== undefined && savedDeposit(prevRaw).percent <= 0)
     return undefined;
   return { percent, amount };
 }
 
 /** An update that doesn't mention the deposit keeps a saved percent, against the new total. */
-function depositKept(prevRaw: Record<string, unknown>, total: number): Deposit | undefined {
+function depositKept(
+  prevRaw: Record<string, unknown>,
+  total: number,
+  currency?: string | null,
+): Deposit | undefined {
   const { percent } = savedDeposit(prevRaw);
-  return percent > 0 ? { percent, amount: Math.round(total * percent) / 100 } : undefined;
+  return percent > 0 ? { percent, amount: percentAmount(total, percent, currency) } : undefined;
+}
+
+/** `percent` of `total`, rounded to the cent (to the fils in a three-decimal currency, #460). */
+function percentAmount(total: number, percent: number, currency?: string | null): number {
+  if (moneyScale(currency) === 3) return Math.round(total * percent * 10) / 1000;
+  return Math.round(total * percent) / 100;
 }
 
 /** A document's deposit, as fields for a copy of it (duplicate, estimate to invoice). */
@@ -590,6 +619,7 @@ function onlinePaymentsRaw(body: Record<string, unknown>): Record<string, unknow
 function paymentScheduleFromBody(
   body: Record<string, unknown>,
   baseMinor: number,
+  currency?: string | null,
 ): PaymentSchedule | null | undefined {
   const key = "paymentSchedule" in body ? "paymentSchedule" : "payment_schedule";
   if (!(key in body)) return undefined;
@@ -597,19 +627,22 @@ function paymentScheduleFromBody(
   if (value === null || value === false || value === "") return null;
   const schedule = normalizePaymentSchedule(value);
   if (!schedule) return null;
-  const error = validatePaymentSchedule(schedule, baseMinor);
+  const error = validatePaymentSchedule(schedule, baseMinor, currency);
   if (error) throw httpError(400, error);
-  return schedulePayload(schedule);
+  return schedulePayload(schedule, currency);
 }
 
-function depositColumns(d: Deposit | undefined): {
+function depositColumns(
+  d: Deposit | undefined,
+  currency?: string | null,
+): {
   depositPercentage?: string | null;
   depositAmount?: string | null;
 } {
   if (!d) return {};
   return {
     depositPercentage: d.amount > 0 && d.percent > 0 ? String(d.percent) : null,
-    depositAmount: d.amount > 0 ? fmt2(d.amount) : null,
+    depositAmount: d.amount > 0 ? fmt2(d.amount, currency) : null,
   };
 }
 
@@ -627,7 +660,10 @@ function assertCentsAmount(value: unknown, currency?: string | null): void {
   if (problem) throw httpError(400, problem);
 }
 
-function fmt2(value: unknown): string {
+/** An amount as stored text: 2 decimals, or with a currency its own (moneyScale: "10.005" KWD). */
+function fmt2(value: unknown, currency?: string | null): string {
+  if (currency && moneyScale(currency) === 3)
+    return storedMoney(round2(num(value), currency), currency);
   return round2(num(value)).toFixed(2);
 }
 
@@ -746,13 +782,13 @@ function assertOtherIncomeAmount(amount: unknown, currency: string) {
   if (v === undefined || v === null || v === "") throw httpError(400, "Enter the amount");
   if (typeof v !== "string" && typeof v !== "number")
     throw httpError(400, "Enter the amount as a number, like 125.50");
-  const problem = moneyAmountProblem(v) ?? currencyDecimalsProblem(v, currency);
+  const problem = moneyAmountProblem(v, currency) ?? currencyDecimalsProblem(v, currency);
   if (problem) throw httpError(400, problem);
   if (toMinor(num(v)) <= 0) throw httpError(400, "Enter an amount greater than zero");
 }
 
 function moneyObj(amount: unknown, code: string) {
-  return { amount: fmt2(amount), code };
+  return { amount: fmt2(amount, code), code };
 }
 
 /** The client a project belongs to (null for internal projects or none). */
@@ -970,6 +1006,7 @@ function formatInvoiceRow(
   baseCurrency = "",
 ) {
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+  const cur = inv.currencyCode || baseCurrency;
   const rawLines = Array.isArray(raw.lines) ? (raw.lines as Array<Record<string, unknown>>) : [];
 
   const normalizedLines =
@@ -989,12 +1026,15 @@ function formatInvoiceRow(
           const unitCostAmt = formatUnitCost(num(l.unit_cost ?? l.unitCost ?? 0));
           const lineAmt =
             l.amount != null
-              ? fmt2(l.amount)
-              : fromMinor(lineAmountMinor(qty, unitCostAmt)).toFixed(2);
+              ? fmt2(l.amount, cur)
+              : storedMoney(
+                  fromMinor(lineAmountMinor(qty, unitCostAmt, moneyScale(cur)), moneyScale(cur)),
+                  cur,
+                );
           const r1 = str(l.taxPercent1 ?? l.taxAmount1 ?? l.taxRate1) ?? "0";
           const r2 = str(l.taxPercent2 ?? l.taxAmount2 ?? l.taxRate2) ?? "0";
-          const t1 = fmt2((num(lineAmt) * num(r1)) / 100);
-          const t2 = fmt2((num(lineAmt) * num(r2)) / 100);
+          const t1 = fmt2((num(lineAmt) * num(r1)) / 100, cur);
+          const t2 = fmt2((num(lineAmt) * num(r2)) / 100, cur);
           return {
             id: idx + 1,
             invoiceSourceId: inv.sourceId,
@@ -1042,7 +1082,7 @@ function formatInvoiceRow(
   const outstandingNum =
     inv.outstanding !== null && inv.outstanding !== undefined
       ? num(inv.outstanding)
-      : Math.max(0, round2(amountNum - paidNum));
+      : Math.max(0, round2(amountNum - paidNum, cur));
 
   const v3Status = inv.v3Status || inv.status || "draft";
   const displayStatus = inv.displayStatus || (v3Status === "draft" ? "draft" : "sent");
@@ -1061,12 +1101,12 @@ function formatInvoiceRow(
     v3Status,
     displayStatus,
     paymentStatus,
-    amount: fmt2(amountNum),
-    paidAmount: fmt2(paidNum),
-    netPaidAmount: fmt2(inv.netPaidAmount ?? paidNum),
-    outstanding: fmt2(outstandingNum),
-    discountTotal: fmt2(inv.discountTotal ?? 0),
-    taxTotal: fmt2(taxTotalNum),
+    amount: fmt2(amountNum, cur),
+    paidAmount: fmt2(paidNum, cur),
+    netPaidAmount: fmt2(inv.netPaidAmount ?? paidNum, cur),
+    outstanding: fmt2(outstandingNum, cur),
+    discountTotal: fmt2(inv.discountTotal ?? 0, cur),
+    taxTotal: fmt2(taxTotalNum, cur),
     currencyCode: inv.currencyCode || baseCurrency,
     lines: normalizedLines,
     ...(invPayments !== undefined ? { payments: invPayments } : {}),
@@ -1079,6 +1119,7 @@ function formatEstimateRow(
   baseCurrency = "",
 ) {
   const raw = isRecord(est.rawJson) ? est.rawJson : {};
+  const cur = est.currencyCode || baseCurrency;
   const rawLines = Array.isArray(raw.lines) ? (raw.lines as Array<Record<string, unknown>>) : [];
 
   const normalizedLines =
@@ -1098,12 +1139,15 @@ function formatEstimateRow(
           const unitCostAmt = formatUnitCost(num(l.unit_cost ?? l.unitCost ?? 0));
           const lineAmt =
             l.amount != null
-              ? fmt2(l.amount)
-              : fromMinor(lineAmountMinor(qty, unitCostAmt)).toFixed(2);
+              ? fmt2(l.amount, cur)
+              : storedMoney(
+                  fromMinor(lineAmountMinor(qty, unitCostAmt, moneyScale(cur)), moneyScale(cur)),
+                  cur,
+                );
           const r1 = str(l.taxPercent1 ?? l.taxAmount1 ?? l.taxRate1) ?? "0";
           const r2 = str(l.taxPercent2 ?? l.taxAmount2 ?? l.taxRate2) ?? "0";
-          const t1 = fmt2((num(lineAmt) * num(r1)) / 100);
-          const t2 = fmt2((num(lineAmt) * num(r2)) / 100);
+          const t1 = fmt2((num(lineAmt) * num(r1)) / 100, cur);
+          const t2 = fmt2((num(lineAmt) * num(r2)) / 100, cur);
           return {
             id: idx + 1,
             estimateSourceId: est.sourceId,
@@ -1138,7 +1182,7 @@ function formatEstimateRow(
   );
   const uiStatus = est.uiStatus || est.v3Status || est.status || "draft";
   // The deposit it requests, in the same fields an invoice has (it's kept in the raw JSON).
-  const deposit = requestedDepositMinor(raw, toMinor(est.amount ?? 0), {
+  const deposit = requestedDepositMinor(raw, toMinor(est.amount ?? 0, moneyScale(cur)), {
     currencyCode: est.currencyCode,
   });
 
@@ -1146,14 +1190,15 @@ function formatEstimateRow(
     ...est,
     depositPercentage:
       deposit.amountMinor > 0 && deposit.percent > 0 ? String(deposit.percent) : null,
-    depositAmount: deposit.amountMinor > 0 ? fmt2(fromMinor(deposit.amountMinor)) : null,
+    depositAmount:
+      deposit.amountMinor > 0 ? fmt2(fromMinor(deposit.amountMinor, moneyScale(cur)), cur) : null,
     status: est.status || uiStatus,
     uiStatus,
     v3Status: est.v3Status || uiStatus,
     displayStatus: est.displayStatus || (uiStatus === "draft" ? "draft" : "sent"),
-    amount: fmt2(est.amount ?? 0),
-    discountTotal: fmt2(est.discountTotal ?? 0),
-    taxTotal: fmt2(taxTotalNum),
+    amount: fmt2(est.amount ?? 0, cur),
+    discountTotal: fmt2(est.discountTotal ?? 0, cur),
+    taxTotal: fmt2(taxTotalNum, cur),
     currencyCode: est.currencyCode || baseCurrency,
     lines: normalizedLines,
   };
@@ -3167,6 +3212,8 @@ function computeDocumentLinesAndTotals(
   currencyCode?: string | null,
 ) {
   const currency = currencyCode ?? str(body.currencyCode ?? body.currency_code);
+  // Minor units at the currency's scale: thousandths for KWD (#460), else cents.
+  const scale = moneyScale(currency);
   const rawLines = Array.isArray(body.lines) ? (body.lines as Array<Record<string, unknown>>) : [];
   const discountRate = num(
     body.discountValue ??
@@ -3183,7 +3230,7 @@ function computeDocumentLinesAndTotals(
       const unitCost = normalizeUnitCost(
         num(l.unitCost ?? l.unit_cost ?? l.unitCostAmount ?? l.rate ?? 0),
       );
-      const lineSubtotal = fromMinor(lineAmountMinor(qty, unitCost));
+      const lineSubtotal = fromMinor(lineAmountMinor(qty, unitCost, scale), scale);
       const { taxName1, taxRate1, taxName2, taxRate2, compoundedTax } = lineTaxSlots(l, isCompound);
       // Stored lines (re-used for a discount-only update) carry the link as modernTimeEntriesJson.
       const teList = l.modernTimeEntries ?? l.modern_time_entries ?? l.modernTimeEntriesJson;
@@ -3222,7 +3269,7 @@ function computeDocumentLinesAndTotals(
     // An amount with no lines (recurring templates, API documents) is a total: like payment
     // amounts, more than 2 decimals is refused rather than rounded one way here and another there.
     assertCentsAmount(fallbackAmount, currency);
-    const amt = round2(num(fallbackAmount));
+    const amt = round2(num(fallbackAmount), currency);
     parsedLines.push({
       position: 1,
       lineType: "0",
@@ -3265,9 +3312,9 @@ function computeDocumentLinesAndTotals(
   );
   // A total (or a line) this large is a typing mistake, and past it amounts stop adding up exactly.
   if (
-    Math.abs(docMath.totalMinor) > MAX_MONEY_MINOR ||
-    Math.abs(docMath.subtotalMinor) > MAX_MONEY_MINOR ||
-    docMath.lineMinor.some((m) => Math.abs(m) > MAX_MONEY_MINOR)
+    Math.abs(docMath.totalMinor) > maxMoneyMinor(currency) ||
+    Math.abs(docMath.subtotalMinor) > maxMoneyMinor(currency) ||
+    docMath.lineMinor.some((m) => Math.abs(m) > maxMoneyMinor(currency))
   )
     throw httpError(400, `This total is too large: amounts can be at most ${MAX_MONEY_TEXT}`);
   // A document can't total less than zero (#269): it would be stored as 0.00 and no longer match its
@@ -3277,25 +3324,25 @@ function computeDocumentLinesAndTotals(
   if (refuseNegativeTotal && signedTotalMinor < 0)
     throw httpError(
       400,
-      `The total can't be less than zero (the lines come to ${fromMinor(signedTotalMinor).toFixed(2)}). To give a client money back, add a credit instead.`,
+      `The total can't be less than zero (the lines come to ${storedMoney(fromMinor(signedTotalMinor, scale), currency)}). To give a client money back, add a credit instead.`,
     );
-  const subtotal = fromMinor(docMath.subtotalMinor);
-  const discountAmount = fromMinor(docMath.discountMinor);
+  const subtotal = fromMinor(docMath.subtotalMinor, scale);
+  const discountAmount = fromMinor(docMath.discountMinor, scale);
   const lines: NormalizedLineItem[] = parsedLines.map((l, i) => ({
     ...l,
-    lineSubtotal: fromMinor(docMath.lineMinor[i]),
-    taxAmount1: fromMinor(docMath.tax1Minor[i]),
-    taxAmount2: fromMinor(docMath.tax2Minor[i]),
+    lineSubtotal: fromMinor(docMath.lineMinor[i], scale),
+    taxAmount1: fromMinor(docMath.tax1Minor[i], scale),
+    taxAmount2: fromMinor(docMath.tax2Minor[i], scale),
   }));
-  const taxTotal = fromMinor(docMath.taxMinor);
-  const totalAmount = fromMinor(docMath.totalMinor);
+  const taxTotal = fromMinor(docMath.taxMinor, scale);
+  const totalAmount = fromMinor(docMath.totalMinor, scale);
   // What a percentage deposit is worked out on: the total without late fees (a fee never raises it).
   const lateFeeMinor = lines.reduce(
     (sum, l, i) =>
       l.lateFee ? sum + docMath.lineMinor[i] + docMath.tax1Minor[i] + docMath.tax2Minor[i] : sum,
     0,
   );
-  const depositBase = fromMinor(docMath.totalMinor - lateFeeMinor);
+  const depositBase = fromMinor(docMath.totalMinor - lateFeeMinor, scale);
 
   return {
     lines,
@@ -3325,15 +3372,15 @@ function recurringTemplateMath(
   body: Body,
   description: string | null,
 ): { lines: unknown[]; amount: string; discountValue?: string; discountTotal?: string } | null {
-  const priced = (math: ReturnType<typeof computeDocumentLinesAndTotals>) => ({
-    lines: math.lines,
-    amount: fmt2(math.totalAmount),
-    discountValue: String(math.discountRate),
-    discountTotal: fmt2(math.discountAmount),
-  });
-  const keptDiscount = discountCopied(existing);
   const templateCurrency =
     str(body.currencyCode ?? body.currency_code) ?? str(existing.currencyCode);
+  const priced = (math: ReturnType<typeof computeDocumentLinesAndTotals>) => ({
+    lines: math.lines,
+    amount: fmt2(math.totalAmount, templateCurrency),
+    discountValue: String(math.discountRate),
+    discountTotal: fmt2(math.discountAmount, templateCurrency),
+  });
+  const keptDiscount = discountCopied(existing);
   const setsDiscount =
     DISCOUNT_KEYS.some((k) => body[k] !== undefined) ||
     body.discount !== undefined ||
@@ -3357,7 +3404,7 @@ function recurringTemplateMath(
   const renamed = body.description !== undefined && description !== (existing.description ?? null);
   assertCentsAmount(body.amount, templateCurrency);
   const repriced =
-    body.amount !== undefined && toMinor(num(body.amount)) !== toMinor(num(existing.amount));
+    body.amount !== undefined && toMinor(num(body.amount), 3) !== toMinor(num(existing.amount), 3);
 
   if (repriced) {
     const taxed = existingLines.some(
@@ -3368,14 +3415,15 @@ function recurringTemplateMath(
         400,
         "This template has several lines, a tax or a discount: change its lines, not its amount, to change what it bills",
       );
-    const amount = round2(num(body.amount));
+    const amount = round2(num(body.amount), templateCurrency);
     const name = (renamed ? description : str(line?.name)) ?? description ?? "Services";
     let qty = line ? num(line.qty ?? line.quantity ?? 1) || 1 : 1;
     let unitCost = amount;
     if (qty !== 1) {
       // Keep the quantity when the amount divides into it to the cent; otherwise bill 1 × amount.
-      const each = round2(amount / qty);
-      if (lineAmountMinor(qty, each) === toMinor(amount)) unitCost = each;
+      const scale = moneyScale(templateCurrency);
+      const each = round2(amount / qty, templateCurrency);
+      if (lineAmountMinor(qty, each, scale) === toMinor(amount, scale)) unitCost = each;
       else qty = 1;
     }
     return priced(
@@ -3390,7 +3438,10 @@ function recurringTemplateMath(
   }
   // A new description renames the one line; its price, tax and the discount stay as they are.
   if (renamed && line && description) {
-    return { lines: [{ ...line, name: description }], amount: fmt2(existing.amount ?? 0) };
+    return {
+      lines: [{ ...line, name: description }],
+      amount: fmt2(existing.amount ?? 0, templateCurrency),
+    };
   }
   return null;
 }
@@ -3416,10 +3467,13 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
     .orderBy(desc(payments.date), desc(payments.id))
     .all();
 
-  const totalAmount = round2(num(inv.amount));
-  const paidAmount = round2(activePays.reduce((s, p) => s + num(p.amount), 0));
-  const outstandingAmount = round2(Math.max(0, totalAmount - paidAmount));
   const currency = inv.currencyCode || baseCurrency;
+  const totalAmount = round2(num(inv.amount), currency);
+  const paidAmount = round2(
+    activePays.reduce((s, p) => s + num(p.amount), 0),
+    currency,
+  );
+  const outstandingAmount = round2(Math.max(0, totalAmount - paidAmount), currency);
   const today = businessToday(loadReportBusinessInfo(db));
   const isOverdue = Boolean(inv.dueDate && inv.dueDate < today);
 
@@ -3495,9 +3549,9 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
 
   db.update(invoices)
     .set({
-      paidAmount: fmt2(paidAmount),
-      netPaidAmount: fmt2(paidAmount),
-      outstanding: fmt2(outstandingAmount),
+      paidAmount: fmt2(paidAmount, currency),
+      netPaidAmount: fmt2(paidAmount, currency),
+      outstanding: fmt2(outstandingAmount, currency),
       paymentStatus,
       v3Status,
       displayStatus,
@@ -3540,15 +3594,19 @@ export function recomputeCreditNoteBalance(db: DatabaseClient, creditNoteSourceI
     )
     .all();
 
-  const totalCredit = round2(num(cn.amount));
-  const appliedAmount = round2(creditPays.reduce((s, p) => s + num(p.amount), 0));
+  const currency = cn.currencyCode || baseCurrency;
+  const totalCredit = round2(num(cn.amount), currency);
+  const appliedAmount = round2(
+    creditPays.reduce((s, p) => s + num(p.amount), 0),
+    currency,
+  );
   const refundedAmount = fromMinor(
-    creditRefunds(cn.rawJson).reduce((s, r) => s + toMinor(num(r.amount)), 0),
+    creditRefunds(cn.rawJson).reduce((s, r) => s + toMinor(num(r.amount), 3), 0),
+    3,
   );
   // Used = applied to invoices + refunded to the client.
-  const usedAmount = round2(appliedAmount + refundedAmount);
-  const remainingAmount = round2(Math.max(0, totalCredit - usedAmount));
-  const currency = cn.currencyCode || baseCurrency;
+  const usedAmount = round2(appliedAmount + refundedAmount, currency);
+  const remainingAmount = round2(Math.max(0, totalCredit - usedAmount), currency);
 
   const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
   raw.amount = moneyObj(totalCredit, currency);
@@ -3558,8 +3616,8 @@ export function recomputeCreditNoteBalance(db: DatabaseClient, creditNoteSourceI
 
   db.update(creditNotes)
     .set({
-      paidAmount: fmt2(usedAmount),
-      remainingAmount: fmt2(remainingAmount),
+      paidAmount: fmt2(usedAmount, currency),
+      remainingAmount: fmt2(remainingAmount, currency),
       rawJson: raw,
     })
     .where(eq(creditNotes.sourceId, creditNoteSourceId))
@@ -3599,12 +3657,15 @@ function creditUsage(db: DatabaseClient, cn: typeof creditNotes.$inferSelect) {
   const appliedByInvoice = new Map<string, number>();
   let appliedMinor = 0;
   for (const p of pays) {
-    const m = toMinor(num(p.amount));
+    const m = toMinor(num(p.amount), 3);
     appliedMinor += m;
     const key = p.invoiceSourceId ?? "";
     appliedByInvoice.set(key, (appliedByInvoice.get(key) ?? 0) + m);
   }
-  const refundedMinor = creditRefunds(cn.rawJson).reduce((s, r) => s + toMinor(num(r.amount)), 0);
+  const refundedMinor = creditRefunds(cn.rawJson).reduce(
+    (s, r) => s + toMinor(num(r.amount), 3),
+    0,
+  );
   return { appliedMinor, refundedMinor, usedMinor: appliedMinor + refundedMinor, appliedByInvoice };
 }
 
@@ -3631,7 +3692,7 @@ function assertCreditCoversUse(
   ]
     .filter(Boolean)
     .join(" and ");
-  const used = `${fromMinor(usage.usedMinor).toFixed(2)} ${currency}`;
+  const used = `${storedMoney(fromMinor(usage.usedMinor, 3), currency)} ${currency}`;
   throw httpError(
     409,
     change === "delete"
@@ -3650,11 +3711,11 @@ function describeCreditUse(
   const parts: string[] = [];
   const applied = Array.from(usage.appliedByInvoice.entries()).map(
     ([id, m]) =>
-      `${id ? `invoice #${invoiceLabel(db, id)}` : "a payment"} (${fromMinor(m).toFixed(2)} ${currency})`,
+      `${id ? `invoice #${invoiceLabel(db, id)}` : "a payment"} (${storedMoney(fromMinor(m, 3), currency)} ${currency})`,
   );
   if (applied.length) parts.push(`applied to ${applied.join(", ")}`);
   if (usage.refundedMinor > 0)
-    parts.push(`refunded ${fromMinor(usage.refundedMinor).toFixed(2)} ${currency}`);
+    parts.push(`refunded ${storedMoney(fromMinor(usage.refundedMinor, 3), currency)} ${currency}`);
   return parts.join(" and ");
 }
 
@@ -3681,8 +3742,8 @@ function syncOverpaymentCredit(
   // A credit imported from FreshBooks mirrors FreshBooks' own figures: leave it as imported.
   if (existing && existingRaw.overpayment_source === "freshbooks") return;
 
-  const totalMinor = toMinor(num(inv.amount));
-  const paidMinor = activePays.reduce((s, p) => s + toMinor(num(p.amount)), 0);
+  const totalMinor = toMinor(num(inv.amount), 3);
+  const paidMinor = activePays.reduce((s, p) => s + toMinor(num(p.amount), 3), 0);
   const excessMinor = (inv.visibilityState ?? 0) === 1 ? 0 : Math.max(0, paidMinor - totalMinor);
   const currency = (inv.currencyCode || baseCurrency).toUpperCase();
   const invLabel = inv.invoiceNumber || inv.sourceId;
@@ -3695,14 +3756,14 @@ function syncOverpaymentCredit(
   for (const p of [...activePays].sort(
     (a, b) => (a.date ?? "").localeCompare(b.date ?? "") || a.id - b.id,
   )) {
-    running += toMinor(num(p.amount));
+    running += toMinor(num(p.amount), 3);
     if (running > totalMinor) {
       crossDate = (p.date ?? "").slice(0, 10) || null;
       break;
     }
   }
   const dateVal = crossDate ?? businessToday(loadReportBusinessInfo(db));
-  const amountVal = fromMinor(excessMinor).toFixed(2);
+  const amountVal = storedMoney(fromMinor(excessMinor, 3), currency);
   const description = `Overpayment on invoice #${invLabel}`;
 
   if (!existing) {
@@ -3770,15 +3831,17 @@ function syncOverpaymentCredit(
   }
 
   const wasActive = (existing.visibilityState ?? 0) !== 1;
-  const currentMinor = wasActive ? toMinor(num(existing.amount)) : 0;
+  const currentMinor = wasActive ? toMinor(num(existing.amount), 3) : 0;
   const usage = creditUsage(db, existing);
   const creditLabel = existing.creditNumber || existing.sourceId;
   if (excessMinor < currentMinor && usage.usedMinor > excessMinor) {
     const leftWith =
-      excessMinor > 0 ? `${fromMinor(excessMinor).toFixed(2)} ${currency}` : "nothing";
+      excessMinor > 0
+        ? `${storedMoney(fromMinor(excessMinor, 3), currency)} ${currency}`
+        : "nothing";
     throw httpError(
       409,
-      `The overpayment on invoice #${invLabel} became credit #${creditLabel}, and ${fromMinor(usage.usedMinor).toFixed(2)} ${currency} of it was already ${describeCreditUse(db, existing, currency)}. This change would leave the overpayment at ${leftWith}. ${[
+      `The overpayment on invoice #${invLabel} became credit #${creditLabel}, and ${storedMoney(fromMinor(usage.usedMinor, 3), currency)} ${currency} of it was already ${describeCreditUse(db, existing, currency)}. This change would leave the overpayment at ${leftWith}. ${[
         usage.appliedMinor > 0 ? "remove the credit payment from that invoice" : "",
         usage.refundedMinor > 0 ? "delete the refund" : "",
       ]
@@ -4954,9 +5017,10 @@ function checkedPaymentAmount(value: unknown, currency?: string | null): number 
       ? "Payment amount must be greater than 0"
       : moneyAmountProblem(input as string | number, currency);
   if (problem) throw httpError(400, problem.replace(/^Amounts/, "Payment amounts"));
-  const minor = parseMinor(input as string | number);
+  const scale = moneyScale(currency);
+  const minor = parseMinor(input as string | number, scale);
   if (!(minor > 0)) throw httpError(400, "Payment amount must be greater than 0");
-  return fromMinor(minor);
+  return fromMinor(minor, scale);
 }
 
 /**
@@ -4977,6 +5041,9 @@ function assertPaymentTotalsWithinCap(
 ) {
   const { invoiceSourceId, clientSourceId, currency, amountMinor } = opts;
   if (!invoiceSourceId) return;
+  // Minor units at the currency's scale (thousandths for KWD, #460).
+  const scale = moneyScale(currency);
+  const max = maxMoneyMinor(currency);
   const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
   if (!inv) return;
   const otherPaidMinor = db
@@ -4990,16 +5057,16 @@ function assertPaymentTotalsWithinCap(
     )
     .all()
     .filter((p) => p.sourceId !== opts.excludePaymentSourceId)
-    .reduce((sum, p) => sum + parseMinor(p.amount ?? 0), 0);
+    .reduce((sum, p) => sum + parseMinor(p.amount ?? 0, scale), 0);
   const paidMinor = otherPaidMinor + amountMinor;
   const label = invoiceLabel(db, invoiceSourceId);
-  if (paidMinor > MAX_MONEY_MINOR)
+  if (paidMinor > max)
     throw httpError(
       400,
       `This payment would bring the amount paid on invoice ${label} to more than ${MAX_MONEY_TEXT}. Check the amount.`,
     );
   // What's paid over the invoice total becomes the client's credit (one overpayment credit per invoice).
-  const overpaidMinor = Math.max(0, paidMinor - parseMinor(inv.amount ?? 0));
+  const overpaidMinor = Math.max(0, paidMinor - parseMinor(inv.amount ?? 0, scale));
   const client = clientSourceId ?? inv.clientSourceId;
   if (overpaidMinor === 0 || !client) return;
   const linked = linkedOverpaymentCredit(db, invoiceSourceId);
@@ -5018,8 +5085,8 @@ function assertPaymentTotalsWithinCap(
         c.sourceId !== linked?.sourceId &&
         (c.currencyCode || currency).toUpperCase() === currency.toUpperCase(),
     )
-    .reduce((sum, c) => sum + parseMinor(c.remainingAmount ?? c.amount ?? 0), 0);
-  if (creditMinor + overpaidMinor > MAX_MONEY_MINOR)
+    .reduce((sum, c) => sum + parseMinor(c.remainingAmount ?? c.amount ?? 0, scale), 0);
+  if (creditMinor + overpaidMinor > max)
     throw httpError(
       400,
       `This payment would bring the client's credit balance to more than ${MAX_MONEY_TEXT} ${currency.toUpperCase()}. Check the amount.`,
@@ -5960,8 +6027,12 @@ function createTypedResourceImpl(
       assertInvoiceProject(db, projectSourceId, clientSourceId);
 
       // A payment schedule takes the place of a deposit (its first installment is the deposit).
-      const schedule = paymentScheduleFromBody(body, toMinor(math.depositBase));
-      const deposit = schedule ? undefined : depositFromBody(body, math.depositBase);
+      const schedule = paymentScheduleFromBody(
+        body,
+        toMinor(math.depositBase, moneyScale(currency)),
+        currency,
+      );
+      const deposit = schedule ? undefined : depositFromBody(body, math.depositBase, {}, currency);
       // Reminders and late fee: what the request sets, else the client's own, else Settings → Reminders.
       const lateDefaults = lateSettingsForNewInvoice(db, clientSourceId);
       const givenReminders = remindersFromBody(body);
@@ -6053,13 +6124,13 @@ function createTypedResourceImpl(
           terms: str(body.terms),
           poNumber: str(body.poNumber ?? body.po_number),
           discountValue: String(math.discountRate),
-          discountTotal: fmt2(math.discountAmount > 0 ? -math.discountAmount : 0),
+          discountTotal: fmt2(math.discountAmount > 0 ? -math.discountAmount : 0, currency),
           currencyCode: currency,
-          amount: fmt2(math.totalAmount),
-          ...depositColumns(deposit),
+          amount: fmt2(math.totalAmount, currency),
+          ...depositColumns(deposit, currency),
           paidAmount: "0.00",
           netPaidAmount: "0.00",
-          outstanding: fmt2(math.totalAmount),
+          outstanding: fmt2(math.totalAmount, currency),
           createDate,
           dueDate,
           datePaid: null,
@@ -6099,14 +6170,14 @@ function createTypedResourceImpl(
             quantity: String(l.qty),
             unitCostAmount: formatUnitCost(l.unitCost),
             unitCostCurrencyCode: currency,
-            amount: fmt2(l.lineSubtotal),
+            amount: fmt2(l.lineSubtotal, currency),
             currencyCode: currency,
             taxName1: l.taxName1,
             taxRate1: String(l.taxRate1),
-            taxAmount1: fmt2(l.taxAmount1),
+            taxAmount1: fmt2(l.taxAmount1, currency),
             taxName2: l.taxName2,
             taxRate2: String(l.taxRate2),
-            taxAmount2: fmt2(l.taxAmount2),
+            taxAmount2: fmt2(l.taxAmount2, currency),
             compoundedTax: l.compoundedTax,
             modernTimeEntriesJson: l.modernTimeEntries,
             expenseSourceId: l.expenseSourceId,
@@ -6224,7 +6295,7 @@ function createTypedResourceImpl(
           ...auditStamp(actor, nowIso),
         },
       ];
-      const deposit = depositFromBody(body, math.totalAmount);
+      const deposit = depositFromBody(body, math.totalAmount, {}, currency);
       const proposal = proposalFromBody(db, body);
 
       const rawJson = {
@@ -6291,14 +6362,14 @@ function createTypedResourceImpl(
           terms: str(body.terms),
           poNumber: str(body.poNumber ?? body.po_number),
           discountValue: String(math.discountRate),
-          discountTotal: fmt2(math.discountAmount > 0 ? -math.discountAmount : 0),
+          discountTotal: fmt2(math.discountAmount > 0 ? -math.discountAmount : 0, currency),
           accepted: uiStatus === "accepted",
           invoiced: uiStatus === "invoiced",
           invoiceIdsJson: [],
           isProposal: proposal?.isProposal ?? false,
           proposalSectionsJson: proposal?.isProposal ? proposal.sections : null,
           currencyCode: currency,
-          amount: fmt2(math.totalAmount),
+          amount: fmt2(math.totalAmount, currency),
           createDate,
           organization: str(body.organization) ?? clientRow?.organization ?? null,
           firstName: str(body.firstName ?? body.fname) ?? clientRow?.firstName ?? null,
@@ -6333,14 +6404,14 @@ function createTypedResourceImpl(
             quantity: String(l.qty),
             unitCostAmount: formatUnitCost(l.unitCost),
             unitCostCurrencyCode: currency,
-            amount: fmt2(l.lineSubtotal),
+            amount: fmt2(l.lineSubtotal, currency),
             currencyCode: currency,
             taxName1: l.taxName1,
             taxRate1: String(l.taxRate1),
-            taxAmount1: fmt2(l.taxAmount1),
+            taxAmount1: fmt2(l.taxAmount1, currency),
             taxName2: l.taxName2,
             taxRate2: String(l.taxRate2),
-            taxAmount2: fmt2(l.taxAmount2),
+            taxAmount2: fmt2(l.taxAmount2, currency),
             compoundedTax: l.compoundedTax,
             itemSourceId: l.itemSourceId,
             taskSourceId: l.taskSourceId,
@@ -6395,7 +6466,7 @@ function createTypedResourceImpl(
         baseCurrency,
       );
       const invOutstanding = invRow
-        ? round2(num(formatInvoiceRow(invRow, [], undefined, baseCurrency).outstanding))
+        ? round2(num(formatInvoiceRow(invRow, [], undefined, baseCurrency).outstanding), currency)
         : null;
       // The balance the caller saw (bulk Mark as Paid sends the list's): if a payment landed since,
       // say so instead of recording the old figure and turning the difference into credit (#360).
@@ -6410,18 +6481,21 @@ function createTypedResourceImpl(
         throw Object.assign(
           httpError(
             409,
-            `Invoice #${invoiceLabel(db, invRow.sourceId)} now has ${fmt2(invOutstanding)} ${currency} outstanding, not ${fmt2(num(expectedOutstanding))}: a payment was recorded since it was loaded.`,
+            `Invoice #${invoiceLabel(db, invRow.sourceId)} now has ${fmt2(invOutstanding, currency)} ${currency} outstanding, not ${fmt2(num(expectedOutstanding), currency)}: a payment was recorded since it was loaded.`,
           ),
-          { details: { code: "balance_changed", outstanding: fmt2(invOutstanding) } },
+          { details: { code: "balance_changed", outstanding: fmt2(invOutstanding, currency) } },
         );
       }
       if (cn) {
         assertCreditDatedBy(cn, dateVal, "applied");
-        const remaining = round2(num(cn.remainingAmount ?? cn.amount));
+        const remaining = round2(num(cn.remainingAmount ?? cn.amount), currency);
         if (amountVal > remaining)
-          throw httpError(400, `The credit only has ${fmt2(remaining)} remaining`);
+          throw httpError(400, `The credit only has ${fmt2(remaining, currency)} remaining`);
         if (invOutstanding !== null && amountVal > invOutstanding) {
-          throw httpError(400, `The invoice only has ${fmt2(invOutstanding)} outstanding`);
+          throw httpError(
+            400,
+            `The invoice only has ${fmt2(invOutstanding, currency)} outstanding`,
+          );
         }
       }
       if (!cn)
@@ -6429,18 +6503,18 @@ function createTypedResourceImpl(
           invoiceSourceId,
           clientSourceId,
           currency,
-          amountMinor: parseMinor(amountVal),
+          amountMinor: parseMinor(amountVal, moneyScale(currency)),
         });
       // Overpayments of an invoice are recorded (a card may settle more than is due) but flagged.
       const overpaidBy =
         invOutstanding !== null && amountVal > invOutstanding
-          ? round2(amountVal - invOutstanding)
+          ? round2(amountVal - invOutstanding, currency)
           : 0;
 
       const rawJson = {
         id: numId,
         logid: numId,
-        ...(overpaidBy > 0 ? { overpaid_amount: fmt2(overpaidBy) } : {}),
+        ...(overpaidBy > 0 ? { overpaid_amount: fmt2(overpaidBy, currency) } : {}),
         accounting_systemid: accountingSystemId,
         invoiceid: invoiceSourceId ? Number(invoiceSourceId) || invoiceSourceId : null,
         clientid: clientSourceId ? Number(clientSourceId) || clientSourceId : 0,
@@ -6474,7 +6548,7 @@ function createTypedResourceImpl(
           fromCredit,
           sendClientNotification: rawJson.send_client_notification,
           currencyCode: currency,
-          amount: fmt2(amountVal),
+          amount: fmt2(amountVal, currency),
           date: dateVal,
           updatedAt: nowFb,
           visibilityState: 0,
@@ -7199,7 +7273,7 @@ function createTypedResourceImpl(
         true,
         currency,
       );
-      const amountVal = fmt2(math.totalAmount);
+      const amountVal = fmt2(math.totalAmount, currency);
       const dateVal = str(body.date ?? body.create_date ?? body.createDate) ?? today;
       const description = str(body.description ?? body.notes) ?? "Credit Note";
 
@@ -7257,12 +7331,12 @@ function createTypedResourceImpl(
             description: l.description,
             quantity: String(l.qty),
             unitCostAmount: formatUnitCost(l.unitCost),
-            amount: fmt2(l.lineSubtotal),
+            amount: fmt2(l.lineSubtotal, currency),
             currencyCode: currency,
             taxName1: l.taxName1,
-            taxAmount1: fmt2(l.taxAmount1),
+            taxAmount1: fmt2(l.taxAmount1, currency),
             taxName2: l.taxName2,
-            taxAmount2: fmt2(l.taxAmount2),
+            taxAmount2: fmt2(l.taxAmount2, currency),
             rawJson: l,
           })
           .run();
@@ -7289,7 +7363,7 @@ function createTypedResourceImpl(
       const currency =
         currencySent === undefined ? baseCurrency : otherIncomeCurrencyFromBody(currencySent);
       assertOtherIncomeAmount(body.amount, currency);
-      const amountVal = fmt2(body.amount);
+      const amountVal = fmt2(body.amount, currency);
       const note = str(body.note ?? body.notes) ?? "";
       // `taxesJson` is the stored column: Duplicate copies it, so the copy keeps its sales tax.
       const taxes = otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson);
@@ -7985,16 +8059,25 @@ function updateTypedResourceImpl(
       if (projectLinkUpdate) assertInvoiceProject(db, nextProjectSourceId, clientSourceId);
       // A payment schedule (checked against the new total) replaces a deposit; one already saved is kept
       // unless the request changes it, and must still add up when the invoice's amounts change.
-      const givenSchedule = paymentScheduleFromBody(body, toMinor(depositBase));
+      const givenSchedule = paymentScheduleFromBody(
+        body,
+        toMinor(depositBase, moneyScale(currency)),
+        currency,
+      );
       const keptSchedule = givenSchedule === undefined ? invoicePaymentSchedule(prevRaw) : null;
       if (keptSchedule && math && keptSchedule.mode === "amount") {
-        const error = validatePaymentSchedule(keptSchedule, toMinor(depositBase));
+        const error = validatePaymentSchedule(
+          keptSchedule,
+          toMinor(depositBase, moneyScale(currency)),
+          currency,
+        );
         if (error) throw httpError(400, `${error} Update the payment schedule too.`);
       }
       const scheduleAfter = givenSchedule === undefined ? keptSchedule : givenSchedule;
       const deposit = scheduleAfter
         ? { percent: 0, amount: 0 }
-        : (depositFromBody(body, depositBase, prevRaw) ?? depositKept(prevRaw, depositBase));
+        : (depositFromBody(body, depositBase, prevRaw, currency) ??
+          depositKept(prevRaw, depositBase, currency));
       // FreshBooks: a deposit can't be requested once a payment is recorded (one already asked for stays).
       const prevDeposit = savedDeposit(prevRaw);
       if (
@@ -8148,14 +8231,14 @@ function updateTypedResourceImpl(
               quantity: String(l.qty),
               unitCostAmount: formatUnitCost(l.unitCost),
               unitCostCurrencyCode: currency,
-              amount: fmt2(l.lineSubtotal),
+              amount: fmt2(l.lineSubtotal, currency),
               currencyCode: currency,
               taxName1: l.taxName1,
               taxRate1: String(l.taxRate1),
-              taxAmount1: fmt2(l.taxAmount1),
+              taxAmount1: fmt2(l.taxAmount1, currency),
               taxName2: l.taxName2,
               taxRate2: String(l.taxRate2),
-              taxAmount2: fmt2(l.taxAmount2),
+              taxAmount2: fmt2(l.taxAmount2, currency),
               compoundedTax: l.compoundedTax,
               modernTimeEntriesJson: l.modernTimeEntries,
               expenseSourceId: l.expenseSourceId,
@@ -8223,9 +8306,9 @@ function updateTypedResourceImpl(
               ? str(body.poNumber ?? body.po_number)
               : (existing.poNumber as string | null),
           discountValue: String(discountRate),
-          discountTotal: fmt2(discountAmount > 0 ? -discountAmount : 0),
-          amount: fmt2(totalAmount),
-          ...depositColumns(deposit),
+          discountTotal: fmt2(discountAmount > 0 ? -discountAmount : 0, currency),
+          amount: fmt2(totalAmount, currency),
+          ...depositColumns(deposit, currency),
           displayStatus,
           status: reqStatus ?? (existing.status as string | null),
           ...(hasStyle ? { presentationJson: presentation } : {}),
@@ -8315,7 +8398,8 @@ function updateTypedResourceImpl(
           : ((existing.visibilityState as number | null) ?? 0);
 
       const deposit =
-        depositFromBody(body, totalAmount, prevRaw) ?? depositKept(prevRaw, totalAmount);
+        depositFromBody(body, totalAmount, prevRaw, currency) ??
+        depositKept(prevRaw, totalAmount, currency);
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
         ...depositRaw(deposit),
@@ -8383,14 +8467,14 @@ function updateTypedResourceImpl(
               quantity: String(l.qty),
               unitCostAmount: formatUnitCost(l.unitCost),
               unitCostCurrencyCode: currency,
-              amount: fmt2(l.lineSubtotal),
+              amount: fmt2(l.lineSubtotal, currency),
               currencyCode: currency,
               taxName1: l.taxName1,
               taxRate1: String(l.taxRate1),
-              taxAmount1: fmt2(l.taxAmount1),
+              taxAmount1: fmt2(l.taxAmount1, currency),
               taxName2: l.taxName2,
               taxRate2: String(l.taxRate2),
-              taxAmount2: fmt2(l.taxAmount2),
+              taxAmount2: fmt2(l.taxAmount2, currency),
               compoundedTax: l.compoundedTax,
               itemSourceId: l.itemSourceId,
               taskSourceId: l.taskSourceId,
@@ -8421,8 +8505,8 @@ function updateTypedResourceImpl(
               ? str(body.poNumber ?? body.po_number)
               : (existing.poNumber as string | null),
           discountValue: String(discountRate),
-          discountTotal: fmt2(discountAmount > 0 ? -discountAmount : 0),
-          amount: fmt2(totalAmount),
+          discountTotal: fmt2(discountAmount > 0 ? -discountAmount : 0, currency),
+          amount: fmt2(totalAmount, currency),
           ...(hasStyle ? { presentationJson: presentation } : {}),
           ...(proposal
             ? {
@@ -8459,7 +8543,7 @@ function updateTypedResourceImpl(
         baseCurrency;
       const amountVal =
         body.amount !== undefined
-          ? fmt2(checkedPaymentAmount(body.amount, currency))
+          ? fmt2(checkedPaymentAmount(body.amount, currency), currency)
           : (existing.amount as string);
       const type = str(body.type) ?? (existing.type as string | null);
       const dateVal = str(body.date) ?? (existing.date as string | null);
@@ -8511,12 +8595,12 @@ function updateTypedResourceImpl(
           .where(eq(creditNotes.sourceId, String(existing.creditNoteSourceId)))
           .get();
         if (cn) assertCreditDatedBy(cn, dateVal, "applied");
-        const oldAmount = round2(num(existing.amount));
-        const newAmount = round2(num(amountVal));
+        const oldAmount = round2(num(existing.amount), currency);
+        const newAmount = round2(num(amountVal), currency);
         if (cn && newAmount > oldAmount) {
-          const remaining = round2(num(cn.remainingAmount ?? cn.amount));
+          const remaining = round2(num(cn.remainingAmount ?? cn.amount), currency);
           if (newAmount - oldAmount > remaining)
-            throw httpError(400, `The credit only has ${fmt2(remaining)} remaining`);
+            throw httpError(400, `The credit only has ${fmt2(remaining, currency)} remaining`);
           const inv = invoiceSourceId
             ? db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get()
             : null;
@@ -8525,7 +8609,10 @@ function updateTypedResourceImpl(
               num(formatInvoiceRow(inv, [], undefined, baseCurrency).outstanding),
             );
             if (newAmount - oldAmount > outstanding)
-              throw httpError(400, `The invoice only has ${fmt2(outstanding)} outstanding`);
+              throw httpError(
+                400,
+                `The invoice only has ${fmt2(outstanding, currency)} outstanding`,
+              );
           }
         }
       }
@@ -8534,7 +8621,7 @@ function updateTypedResourceImpl(
           invoiceSourceId,
           clientSourceId,
           currency,
-          amountMinor: parseMinor(amountVal),
+          amountMinor: parseMinor(amountVal, moneyScale(currency)),
           excludePaymentSourceId: sourceId,
         });
       const visibilityState =
@@ -9697,7 +9784,7 @@ function updateTypedResourceImpl(
         assertCreditCoversUse(
           db,
           cnRow,
-          removing ? 0 : toMinor(num(amount)),
+          removing ? 0 : toMinor(num(amount), 3),
           removing ? "delete" : "reduce",
         );
       }
@@ -9732,12 +9819,12 @@ function updateTypedResourceImpl(
               description: l.description,
               quantity: String(l.qty),
               unitCostAmount: formatUnitCost(l.unitCost),
-              amount: fmt2(l.lineSubtotal),
+              amount: fmt2(l.lineSubtotal, currency),
               currencyCode: currency,
               taxName1: l.taxName1,
-              taxAmount1: fmt2(l.taxAmount1),
+              taxAmount1: fmt2(l.taxAmount1, currency),
               taxName2: l.taxName2,
-              taxAmount2: fmt2(l.taxAmount2),
+              taxAmount2: fmt2(l.taxAmount2, currency),
               rawJson: l,
             })
             .run();
@@ -9766,7 +9853,14 @@ function updateTypedResourceImpl(
           ? str(body.sourceName ?? body.source)
           : (existing.sourceName as string | null);
       const amountSent = body.amount !== undefined;
-      const amount = amountSent ? fmt2(body.amount) : (existing.amount as string | null);
+      const amount = amountSent
+        ? fmt2(
+            body.amount,
+            str(body.currencyCode ?? body.currency_code) ??
+              (existing.currencyCode as string | null) ??
+              baseCurrency,
+          )
+        : (existing.amount as string | null);
       // Every listed entry counts in the reports for its date: the date can change, not go (#362).
       const date =
         body.date !== undefined
@@ -11507,22 +11601,23 @@ function assertPaymentRestorable(
     if (status === 404) throw refuse("its client was deleted. Restore the client first.");
     throw err;
   }
-  const amount = round2(num(p.amount));
+  const amount = round2(num(p.amount), p.currency);
   const { invRow, cn } = links;
   if (cn) {
     if (p.date) assertCreditDatedBy(cn, p.date, "applied");
     // The payment is deleted, so the credit's remaining amount doesn't count it.
-    const remaining = round2(num(cn.remainingAmount ?? cn.amount));
+    const remaining = round2(num(cn.remainingAmount ?? cn.amount), p.currency);
     if (amount > remaining)
       throw refuse(
-        `the credit it was applied from only has ${fmt2(remaining)} left. It may have been applied to another invoice.`,
+        `the credit it was applied from only has ${fmt2(remaining, p.currency)} left. It may have been applied to another invoice.`,
       );
     if (invRow) {
       const outstanding = round2(
         num(formatInvoiceRow(invRow, [], undefined, p.baseCurrency).outstanding),
+        p.currency,
       );
       if (amount > outstanding)
-        throw refuse(`the invoice only has ${fmt2(outstanding)} outstanding.`);
+        throw refuse(`the invoice only has ${fmt2(outstanding, p.currency)} outstanding.`);
     }
     return;
   }
@@ -11530,7 +11625,7 @@ function assertPaymentRestorable(
     invoiceSourceId: p.invoiceSourceId,
     clientSourceId: links.clientSourceId,
     currency: p.currency,
-    amountMinor: parseMinor(amount),
+    amountMinor: parseMinor(amount, moneyScale(p.currency)),
     excludePaymentSourceId: p.sourceId,
   });
 }
@@ -11578,7 +11673,8 @@ export function recordClientCreditOnAccount(
   const numId = Number(sourceId) || 0;
   const creditNumber = nextCreditNumber(db);
   const currency = input.currency.toUpperCase();
-  const amountVal = fromMinor(input.amountMinor).toFixed(2);
+  /** `amountMinor` is at the currency's scale (moneyScale: thousandths for KWD). */
+  const amountVal = storedMoney(fromMinor(input.amountMinor, moneyScale(currency)), currency);
   const { clientSourceId, description } = input;
   db.insert(creditNotes)
     .values({
@@ -12102,18 +12198,28 @@ function executeSyncResourceAction(
       // What's left of the credit, from what was really used of it (applied and refunded), and
       // what's still owed: in cents, read inside this transaction, so applying twice in a row can
       // never use more than the credit has.
-      const maxCreditMinor = Math.max(0, toMinor(num(cn.amount)) - creditUsage(db, cn).usedMinor);
-      const maxInvoiceMinor = Math.max(0, toMinor(num(inv.outstanding)));
+      const applyCurrency = inv.currencyCode || cn.currencyCode || baseCurrency;
+      const maxCreditMinor = Math.max(
+        0,
+        toMinor(num(cn.amount), 3) - creditUsage(db, cn).usedMinor,
+      );
+      const maxInvoiceMinor = Math.max(0, toMinor(num(inv.outstanding), 3));
       const requested = body.amount !== undefined && body.amount !== null && body.amount !== "";
       const requestedMinor = requested
-        ? parseMinor(body.amount as string | number)
+        ? parseMinor(body.amount as string | number, 3)
         : Math.min(maxCreditMinor, maxInvoiceMinor);
       // An amount asked for is applied as asked or refused, never quietly cut down (as the form does).
       if (requested && requestedMinor > maxCreditMinor && maxCreditMinor > 0)
-        throw httpError(400, `The credit only has ${formatMinor(maxCreditMinor)} remaining`);
+        throw httpError(
+          400,
+          `The credit only has ${storedMoney(fromMinor(maxCreditMinor, 3), applyCurrency)} remaining`,
+        );
       if (requested && requestedMinor > maxInvoiceMinor && maxInvoiceMinor > 0)
-        throw httpError(400, `The invoice only has ${formatMinor(maxInvoiceMinor)} outstanding`);
-      const applyAmount = fromMinor(Math.min(requestedMinor, maxCreditMinor, maxInvoiceMinor));
+        throw httpError(
+          400,
+          `The invoice only has ${storedMoney(fromMinor(maxInvoiceMinor, 3), applyCurrency)} outstanding`,
+        );
+      const applyAmount = fromMinor(Math.min(requestedMinor, maxCreditMinor, maxInvoiceMinor), 3);
 
       if (applyAmount <= 0) {
         return { ok: false, error: "No remaining credit or invoice balance to apply" };
@@ -12130,7 +12236,7 @@ function executeSyncResourceAction(
         creditNoteSourceId: cn.sourceId,
         fromCredit: true,
         type: "Credit",
-        amount: fmt2(applyAmount),
+        amount: fmt2(applyAmount, applyCurrency),
         currencyCode: inv.currencyCode || cn.currencyCode || baseCurrency,
         date: applyDate,
         note: isOverpaymentCreditType(cn.creditType)
@@ -12154,14 +12260,18 @@ function executeSyncResourceAction(
       const cn = db.select().from(creditNotes).where(eq(creditNotes.sourceId, sourceId)).get();
       if (!cn || (cn.visibilityState ?? 0) === 1) throw httpError(404, "Credit not found");
       const currency = (cn.currencyCode || baseCurrency).toUpperCase();
-      const remainingMinor = Math.max(0, toMinor(num(cn.amount)) - creditUsage(db, cn).usedMinor);
-      const requested = body.amount !== undefined ? num(body.amount) : fromMinor(remainingMinor);
-      const amountMinor = toMinor(requested);
+      const remainingMinor = Math.max(
+        0,
+        toMinor(num(cn.amount), 3) - creditUsage(db, cn).usedMinor,
+      );
+      const requested = body.amount !== undefined ? num(body.amount) : fromMinor(remainingMinor, 3);
+      if (body.amount !== undefined) assertCentsAmount(requested, currency);
+      const amountMinor = toMinor(requested, 3);
       if (!(amountMinor > 0)) throw httpError(400, "Refund amount must be greater than 0");
       if (amountMinor > remainingMinor) {
         throw httpError(
           400,
-          `The credit only has ${fromMinor(remainingMinor).toFixed(2)} ${currency} remaining`,
+          `The credit only has ${storedMoney(fromMinor(remainingMinor, 3), currency)} ${currency} remaining`,
         );
       }
       const dateVal = str(body.date) ?? today;
@@ -12174,7 +12284,7 @@ function executeSyncResourceAction(
       const nextId = String(refunds.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1);
       const refund = {
         id: nextId,
-        amount: fromMinor(amountMinor).toFixed(2),
+        amount: storedMoney(fromMinor(amountMinor, 3), currency),
         date: dateVal,
         method: str(body.method ?? body.type),
         note: str(body.note ?? body.notes),

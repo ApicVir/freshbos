@@ -14,7 +14,7 @@
  */
 import { computeDocumentMath } from "./document-math";
 import type { DocumentMathLine } from "./document-math";
-import { parseMinor, percentOfMinor } from "./money";
+import { moneyScale, parseMinor, percentOfMinor } from "./money";
 
 export const MAX_REMINDERS = 3;
 export const MAX_REMINDER_DAYS = 365;
@@ -346,8 +346,10 @@ export function describeReminder(r: Pick<LateReminder, "delay" | "when">): strin
 export function lateFeeMinor(
   fee: Pick<LateFee, "type" | "calculation_type" | "value">,
   amounts: { totalMinor: number; outstandingMinor: number },
+  /** The invoice's currency: amounts are at its scale (thousandths for KWD, moneyScale). */
+  currency?: string | null,
 ): number {
-  if (fee.type === "flat") return Math.max(0, parseMinor(fee.value));
+  if (fee.type === "flat") return Math.max(0, parseMinor(fee.value, moneyScale(currency)));
   const base = fee.calculation_type === "total" ? amounts.totalMinor : amounts.outstandingMinor;
   return Math.max(0, percentOfMinor(Math.max(0, base), fee.value));
 }
