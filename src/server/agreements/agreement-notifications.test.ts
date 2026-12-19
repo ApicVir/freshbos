@@ -94,7 +94,7 @@ async function ownerMails() {
 }
 
 describe("agreement notifications", () => {
-  it("emails the owner when a signer signs, when the countersignature is needed and when it's completed", async () => {
+  it("emails the owner when a signer signs and when the countersignature is needed, not after they countersign", async () => {
     const a = await sent({ requiresCountersign: true });
     const link = `https://books.example.com/agreements/${a.sourceId}`;
     const sam = tokenFor("sam@example.com");
@@ -126,7 +126,20 @@ describe("agreement notifications", () => {
       consent: true,
     });
     expect(cs.status, JSON.stringify(cs.json)).toBe(200);
+    // The owner who countersigned it last isn't emailed that it's signed: they just did it.
     mails = await ownerMails();
+    expect(mails.map((m) => m.subject)).toEqual([]);
+  });
+
+  it("emails the owner when the last signer completes it", async () => {
+    const a = await sent();
+    const sam = tokenFor("sam@example.com");
+    const pat = tokenFor("pat@example.com");
+    t.setCookie("");
+    expect((await sign(sam, "Sam Client")).status).toBe(200);
+    await ownerMails();
+    expect((await sign(pat, "Pat Partner")).status).toBe(200);
+    const mails = await ownerMails();
     expect(mails.map((m) => m.subject)).toEqual([
       `Agreement ${a.agreementNumber} ("Services agreement") is signed`,
     ]);

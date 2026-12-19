@@ -74,4 +74,14 @@ describe("agreement translations", () => {
       "Signé le 1 mars 2026",
     );
   });
+
+  it('elides French "de" before a name that starts with a vowel', () => {
+    const fr = agreementTranslator("fr");
+    expect(fr("awaitingCountersign", { business: "Acme Studio" })).toBe(
+      "Signé. En attente de la contresignature d'Acme Studio.",
+    );
+    expect(fr("awaitingCountersign", { business: "Globex" })).toBe(
+      "Signé. En attente de la contresignature de Globex.",
+    );
+  });
 });

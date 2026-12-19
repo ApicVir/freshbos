@@ -1,9 +1,10 @@
 /**
  * Images in agreement text (#409), like images in proposal sections (../services/proposal-images.ts):
  * the text refers to a stored file by id (`<img data-file-id="…">`). Signers read them through their
- * own link (only the files the agreement shows), the PDF embeds the PNG and JPEG ones, and each
- * image's SHA-256 is part of the content fingerprint, so changing an image's bytes after sending
- * counts as changing the agreement.
+ * own link (only the files the agreement shows), the PDF embeds them, and each image's SHA-256 is
+ * part of the content fingerprint, so changing an image's bytes after sending counts as changing the
+ * agreement. The PDF can only draw PNG (not interlaced) and JPEG, so an agreement that shows any
+ * other image (GIF, WebP…) can't be sent: the signed PDF must show what the signer saw.
  */
 import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
@@ -101,6 +102,25 @@ export async function loadAgreementPdfImages(
     } catch {
       // Unreadable image: left out (the PDF shows its alt text).
     }
+  }
+  return out;
+}
+
+/**
+ * The images the text shows that the PDF can't draw (GIF, WebP, interlaced PNG, unreadable or
+ * missing files), by file name, so sending can refuse them with a clear message.
+ */
+export async function undrawableAgreementImages(
+  db: DatabaseClient,
+  storage: FileStorage,
+  html: string | null | undefined,
+): Promise<string[]> {
+  const out: string[] = [];
+  for (const id of agreementImageIds(html)) {
+    const found = await fileBytes(db, storage, id).catch(() => null);
+    const name = found?.row.originalFilename || "image";
+    const drawable = found ? await pdfImageFrom(found.bytes).catch(() => null) : null;
+    if (!drawable) out.push(name);
   }
   return out;
 }

@@ -427,6 +427,8 @@ function sessionPayload(
     // Only the client's own addresses manage the client's portal team.
     canManageTeam: who.role === "holder",
     business: publicBusiness(ctx),
+    // The client's language, for pages that have nothing else to go by (an agreement not found).
+    documentLocale: clientDocumentLocale(ctx.db, who.client.sourceId),
   };
 }
 

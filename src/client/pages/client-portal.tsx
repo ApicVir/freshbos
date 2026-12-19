@@ -18,6 +18,7 @@ import {
 } from "./documents/portal-data";
 import type { Raw } from "./documents/portal-data";
 import { PortalShell } from "./public-portal";
+import { queryClient } from "../app/query-client";
 import { ClientComments } from "./documents/client-comments";
 import { clientPayError } from "./documents/portal-data";
 import { DecimalInput } from "../components/decimal-input";
@@ -409,6 +410,10 @@ function Dashboard({
 
   const signOut = async () => {
     await publicPost("/api/portal/logout", {}).catch(() => undefined);
+    // Forget everything this client's session loaded (an agreement page kept in the query cache),
+    // and load the sign-in page afresh, so Back on a shared computer can't show their documents.
+    queryClient.clear();
+    window.location.replace("/portal");
     await onSignedOut();
   };
 
@@ -1183,7 +1188,9 @@ function AgreementTable({
           <th>{t("agreementTitle")}</th>
           <th>{t("date")}</th>
           <th>{t("status")}</th>
-          <th />
+          <th>
+            <span className="sr-only">{t("actions")}</span>
+          </th>
         </tr>
       </thead>
       <tbody>
