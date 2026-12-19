@@ -1,4 +1,4 @@
-import { and, desc, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { formatBusinessDate } from "../../shared/field-date-format";
 import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import type { DatabaseClient } from "../../db/client";
@@ -5253,11 +5253,23 @@ function buildReport(
       const inCurrency = (code: string | null) => (code || baseCurrency).toUpperCase() === currency;
       const annualOf = (s: { amount: string | null; frequency: string | null }) =>
         Math.round(toMinor(n(s.amount)) * occurrencesPerYear(s.frequency));
+      // A deleted client's templates are stopped (#342): they leave MRR from the day the client was
+      // deleted until it's restored (#691).
+      const deletedClientSince = new Map(
+        db
+          .select({ sourceId: clients.sourceId, updatedAt: clients.updatedAt })
+          .from(clients)
+          .where(eq(clients.visibilityState, 1))
+          .all()
+          .map((c) => [c.sourceId, c.updatedAt ?? null] as const),
+      );
+      const activeNow = (p: typeof recurringProfiles.$inferSelect) =>
+        isRecurringActive(p) && !deletedClientSince.has(p.clientSourceId ?? "");
       // Every template the member may see, deleted ones too: they count in the months they billed.
       const all = visible(db.select().from(recurringProfiles).all());
       const profiles = all.filter(
         (p) =>
-          isRecurringActive(p) &&
+          activeNow(p) &&
           inCurrency(p.currencyCode) &&
           // A profile counts when it was created on or before the end of the period.
           (!p.createDate || p.createDate.slice(0, 10) <= period.end),
@@ -5267,8 +5279,16 @@ function buildReport(
       const events = months.length ? loadRecurringEvents(db) : new Map();
       const monthlyByProfile = new Map<string, number[]>();
       for (const p of all) {
+        const deletedAt = deletedClientSince.get(p.clientSourceId ?? "");
         const timeline = recurringTimeline(
-          { ...p, active: isRecurringActive(p) },
+          {
+            ...p,
+            active: activeNow(p),
+            // Stopped when its client was deleted, not at the template's own last edit.
+            ...(deletedAt && isRecurringActive(p)
+              ? { updatedAt: deletedAt > (p.updatedAt ?? "") ? deletedAt : p.updatedAt }
+              : {}),
+          },
           events.get(p.sourceId) ?? [],
           today,
         );

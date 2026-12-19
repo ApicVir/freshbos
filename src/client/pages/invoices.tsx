@@ -3414,6 +3414,17 @@ export function RecurringTemplatesPage() {
     [...(templates.data ?? []), ...(archivedTemplates.data ?? [])].map((r) => r.clientSourceId),
   );
   const names = useMemo(() => clientNameMap(templateClients.data), [templateClients.data]);
+  // A deleted client's templates are stopped until the client is restored (#342, #691).
+  const deletedClients = useMemo(
+    () =>
+      new Set(
+        (templateClients.data ?? [])
+          .filter((c) => Number(c.visibilityState ?? 0) === 1)
+          .map((c) => c.sourceId),
+      ),
+    [templateClients.data],
+  );
+  const clientDeleted = (r: RecurringProfileRow) => deletedClients.has(r.clientSourceId ?? "");
   const rows = templates.data ?? [];
   const billing = useMemo(
     () => [...(view === "active" ? rows : []), ...(archivedTemplates.data ?? [])],
@@ -3425,7 +3436,9 @@ export function RecurringTemplatesPage() {
     () =>
       [
         ...sumByCurrency(
-          billing.filter((r) => String(r.status ?? "Active").toLowerCase() === "active"),
+          billing.filter(
+            (r) => String(r.status ?? "Active").toLowerCase() === "active" && !clientDeleted(r),
+          ),
           (r) =>
             r.currencyCode ?? ((r.rawJson as Raw)?.currency_code as string) ?? business.currency,
           (r) => Number(r.amount ?? 0),
@@ -3433,7 +3446,7 @@ export function RecurringTemplatesPage() {
       ].sort((a, b) =>
         a[0] === business.currency ? -1 : b[0] === business.currency ? 1 : a[0].localeCompare(b[0]),
       ),
-    [billing, business.currency],
+    [billing, business.currency, deletedClients],
   );
 
   // A resumed or restored template picks up at its next date on or after today: the dates it
@@ -3530,18 +3543,21 @@ export function RecurringTemplatesPage() {
       header: "Last Issued / Next Issue Date",
       width: "20%",
       render: (r: RecurringProfileRow) => {
-        const next = /^completed$/i.test(r.status ?? "") ? null : templateNextDate(r);
+        const next =
+          /^completed$/i.test(r.status ?? "") || clientDeleted(r) ? null : templateNextDate(r);
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <div className="cell-main">
               {r.lastIssueDate ? formatDate(r.lastIssueDate) : "Not issued yet"}
             </div>
             <div className="cell-sub">
-              {next
-                ? `Next: ${formatDate(next)}`
-                : /^completed$/i.test(r.status ?? "")
-                  ? "No more invoices"
-                  : "Next: not set"}
+              {clientDeleted(r)
+                ? "Stopped: the client was deleted"
+                : next
+                  ? `Next: ${formatDate(next)}`
+                  : /^completed$/i.test(r.status ?? "")
+                    ? "No more invoices"
+                    : "Next: not set"}
             </div>
           </div>
         );
@@ -3581,7 +3597,7 @@ export function RecurringTemplatesPage() {
             {moneyCode(r.amount ?? 0, r.currencyCode ?? defaultCurrency())}
           </div>
           <div className="cell-sub">
-            <StatusBadge status={templateStatusLabel(r.status)} />
+            <StatusBadge status={clientDeleted(r) ? "Stopped" : templateStatusLabel(r.status)} />
           </div>
         </div>
       ),

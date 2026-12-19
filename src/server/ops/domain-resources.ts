@@ -20,6 +20,7 @@ import {
   bankTransactionMatches,
   bankTransactions,
   businessResources,
+  clients,
 } from "../../db/schema";
 import type { DatabaseClient } from "../../db/client";
 import {
@@ -57,6 +58,7 @@ import {
 import {
   BLOCKED_GENERIC_RESOURCES,
   checkApiEndpointPermission,
+  isValidEmail,
   updateTeamMemberRecord,
 } from "../services/auth-service";
 import { generateNow, resumeClientTemplates, resumeTemplateSchedule } from "../recurring/recurring";
@@ -530,6 +532,42 @@ function addedItems(
   return addTypedLinesToItems(db, resource, sourceId);
 }
 
+/**
+ * A client's email, when one is sent, must be an address (#691): the main client form checks it,
+ * and the editor's Edit Client dialog, the API and MCP get the same rule here.
+ */
+function assertClientEmail(body: Record<string, unknown>): void {
+  const email = body.email;
+  if (email === undefined || email === null) return;
+  if (typeof email !== "string" || (email.trim() !== "" && !isValidEmail(email)))
+    throw new OpError(400, "Enter a valid email address, like jane@example.com.", {
+      code: "invalid_email",
+    });
+}
+
+/** The client a document body names, or null. */
+function clientIdOf(body: Record<string, unknown>): string | null {
+  return stringOrNull(body.clientSourceId ?? body.customerid ?? body.clientid);
+}
+
+/**
+ * A deleted client can't be given new invoices or estimates (#691): FreshBooks' Deleted clients view
+ * only offers Restore. Restore the client first. Archived clients still can, as in FreshBooks.
+ */
+function assertClientBillable(db: DatabaseClient, body: Record<string, unknown>): void {
+  const clientSourceId = clientIdOf(body);
+  if (!clientSourceId) return;
+  const row = db
+    .select({ visibilityState: clients.visibilityState })
+    .from(clients)
+    .where(eq(clients.sourceId, clientSourceId))
+    .get();
+  if (row && Number(row.visibilityState ?? 0) === 1)
+    throw new OpError(409, "This client was deleted. Restore the client to invoice them again.", {
+      code: "client_deleted",
+    });
+}
+
 function recordNewItems(ctx: OpContext, sourceIds: string[]) {
   for (const sourceId of sourceIds)
     ctx.services.recordEvent("items.create", "local-api", {
@@ -554,6 +592,8 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
     delete body.gatewayName;
   }
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
+  if (resource === "invoices" || resource === "estimates") assertClientBillable(ctx.db, body);
+  if (resource === "clients") assertClientEmail(body);
   if (resource === "projects") checkProjectManager(ctx, body);
   // A new project's services: the ones sent, else Settings → Time Tracking's defaults.
   const projectServiceList =
@@ -679,6 +719,13 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     return { ok: true as const, data: getResource(db, resource, sourceId) };
   }
   const existingRecord = existing as Record<string, unknown>;
+  if (resource === "clients") assertClientEmail(body);
+  if (
+    (resource === "invoices" || resource === "estimates") &&
+    clientIdOf(body) !== null &&
+    clientIdOf(body) !== stringOrNull(existingRecord.clientSourceId)
+  )
+    assertClientBillable(db, body);
   if (resource === "invoices") assertInvoiceWritable(existingRecord, input.body);
   if (resource === "payments") assertPaymentNotDeleted(existingRecord, input.body);
   const currentRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};
