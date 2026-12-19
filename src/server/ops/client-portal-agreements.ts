@@ -4,7 +4,7 @@
  * they are one of its signers, and downloads the signed PDF once everyone signed.
  *
  * - Scoped like every other portal document: the client comes only from the portal session
- *   (requirePortalAuth), and an agreement of another client (or a draft, or a deleted one) answers
+ *   (requireFullPortalAccess: not a team member limited to invoices and estimates, #555), and an agreement of another client (or a draft, or a deleted one) answers
  *   404, whatever its id.
  * - Signing reuses the signing page's own path (signAsSigner / declineAsSigner / markViewed in
  *   src/server/agreements/agreements.ts) for the signer whose email is the signed-in address. The
@@ -32,7 +32,7 @@ import type { AgreementDeps, AgreementRow, SignerRow } from "../agreements/agree
 import { readAgreementImage } from "../agreements/agreement-images";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import { SignBody } from "./agreements";
-import { requirePortalAuth } from "./client-portal";
+import { requireFullPortalAccess } from "./client-portal";
 import type { PortalAuth } from "./client-portal";
 import type { BinaryResult } from "./public";
 import { publicRateLimit } from "./public-shared";
@@ -99,7 +99,7 @@ export const portalAgreements = defineOp({
   access: "public",
   run: (ctx) => {
     publicRateLimit(ctx, "portal-docs", 60);
-    const auth = requirePortalAuth(ctx);
+    const auth = requireFullPortalAccess(ctx);
     const rows = ctx.db
       .select()
       .from(agreements)
@@ -158,7 +158,7 @@ export const portalAgreement = defineOp({
   input: PortalAgreementInput,
   run: async (ctx, { sourceId }) => {
     publicRateLimit(ctx, "agreement", 60);
-    const auth = requirePortalAuth(ctx);
+    const auth = requireFullPortalAccess(ctx);
     const row = clientAgreement(ctx, auth, sourceId);
     const token = signerToken(ctx, auth, row);
     if (token) {
@@ -199,7 +199,7 @@ export const portalAgreementViewed = defineOp({
   input: PortalAgreementInput,
   run: async (ctx, { sourceId }) => {
     publicRateLimit(ctx, "agreement-viewed", 30);
-    const auth = requirePortalAuth(ctx);
+    const auth = requireFullPortalAccess(ctx);
     const token = signerToken(ctx, auth, clientAgreement(ctx, auth, sourceId));
     if (token) await run(() => markViewed(deps(ctx), token, req(ctx)));
     return { ok: true as const };
@@ -214,7 +214,7 @@ export const portalAgreementSign = defineOp({
   input: PortalAgreementSignInput,
   run: async (ctx, { sourceId, ...body }) => {
     publicRateLimit(ctx, "agreement-sign", 10);
-    const auth = requirePortalAuth(ctx);
+    const auth = requireFullPortalAccess(ctx);
     const token = signerTokenOr403(ctx, auth, clientAgreement(ctx, auth, sourceId));
     const result = await run(() => signAsSigner(deps(ctx), token, body, req(ctx)));
     return { ok: true as const, data: result };
@@ -232,7 +232,7 @@ export const portalAgreementDecline = defineOp({
   input: PortalAgreementDeclineInput,
   run: async (ctx, { sourceId, reason }) => {
     publicRateLimit(ctx, "agreement-sign", 10);
-    const auth = requirePortalAuth(ctx);
+    const auth = requireFullPortalAccess(ctx);
     const token = signerTokenOr403(ctx, auth, clientAgreement(ctx, auth, sourceId));
     await run(() => declineAsSigner(deps(ctx), token, reason, req(ctx)));
     return { ok: true as const };
@@ -245,7 +245,7 @@ export const portalAgreementPdf = defineOp({
   input: PortalAgreementInput,
   run: async (ctx, { sourceId }): Promise<BinaryResult> => {
     publicRateLimit(ctx, "pdf", 30);
-    const auth = requirePortalAuth(ctx);
+    const auth = requireFullPortalAccess(ctx);
     const row = clientAgreement(ctx, auth, sourceId);
     if (row.status !== "completed")
       throw new OpError(404, "This agreement hasn't been signed by everyone yet.");
@@ -264,7 +264,7 @@ export const portalAgreementImage = defineOp({
   input: PortalAgreementImageInput,
   run: async (ctx, { sourceId, fileSourceId }): Promise<BinaryResult> => {
     publicRateLimit(ctx, "attachment", 120);
-    const auth = requirePortalAuth(ctx);
+    const auth = requireFullPortalAccess(ctx);
     const row = clientAgreement(ctx, auth, sourceId);
     const found = await readAgreementImage(ctx.db, ctx.storage, row.contentHtml, fileSourceId);
     if (!found) throw new OpError(404, "Image not found");

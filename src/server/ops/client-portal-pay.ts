@@ -58,7 +58,7 @@ import {
 import { stripeCardCharge } from "../../shared/gateway-amounts";
 import { clientDocumentLocale } from "../document-locale";
 import { getBusinessProfile } from "../settings-store";
-import { requirePortalAuth } from "./client-portal";
+import { requireFullPortalAccess } from "./client-portal";
 import { cardAmountProblem } from "../../shared/gateway-amounts";
 import { invoicePaymentChoices, oneAtATime } from "./public";
 import {
@@ -184,7 +184,7 @@ export const portalCheckout = defineOp({
   input: PortalCheckoutInput,
   run: async (ctx, input) => {
     publicRateLimit(ctx, "portal-checkout", 20);
-    const { client } = requirePortalAuth(ctx);
+    const { client } = requireFullPortalAccess(ctx);
     const stripe = getStripeCheckoutConfig(ctx);
     if (!stripe)
       throw new OpError(501, "Online payment is not available.", { code: "payment_unavailable" });
@@ -475,7 +475,7 @@ export const portalSavedCard = defineOp({
   access: "public",
   run: (ctx) => {
     publicRateLimit(ctx, "portal-card", 60);
-    const { client, role } = requirePortalAuth(ctx);
+    const { client, role } = requireFullPortalAccess(ctx);
     const card = getSavedCard(ctx.db, client.sourceId);
     return {
       ok: true as const,
@@ -500,7 +500,7 @@ export const portalRemoveSavedCard = defineOp({
   access: "public",
   run: async (ctx) => {
     publicRateLimit(ctx, "portal-card-remove", 10);
-    const { client, session, role } = requirePortalAuth(ctx);
+    const { client, session, role } = requireFullPortalAccess(ctx);
     // Turning off the client's automatic payments is for the client, not a team member they invited.
     if (role !== "holder")
       throw new OpError(403, "Only the account holder can remove the saved card.", {

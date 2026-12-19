@@ -126,6 +126,8 @@ type SessionPayload = {
   client?: { name: string; email: string };
   /** The client's own address or a contact the business added; invited team members can't manage the team. */
   canManageTeam?: boolean;
+  /** "documents": an invited team member who sees invoices and estimates only (#555). */
+  access?: "full" | "documents";
   business?: Raw;
   error?: string;
 };
@@ -242,6 +244,7 @@ export function ClientPortalPage() {
       onSignedOut={loadSession}
       fallbackT={t}
       canManageTeam={session.canManageTeam !== false}
+      limited={session.access === "documents"}
     />
   );
 }
@@ -407,10 +410,13 @@ function Dashboard({
   onSignedOut,
   fallbackT,
   canManageTeam,
+  limited,
 }: {
   onSignedOut: () => Promise<void>;
   fallbackT: Translate;
   canManageTeam: boolean;
+  /** Invoices and estimates only (#555): no payments, credits, team, projects, agreements or card. */
+  limited: boolean;
 }) {
   const [docs, setDocs] = useState<PortalDocuments | null>(null);
   const [agreements, setAgreements] = useState<PortalAgreement[]>([]);
@@ -437,6 +443,7 @@ function Dashboard({
         else setError(true);
       });
     // Agreements sent to the client (#408); the tab shows when there are any.
+    if (limited) return;
     publicGet<{ data: PortalAgreement[] }>("/api/portal/agreements")
       .then((res) => setAgreements(res.data))
       .catch(() => undefined);
@@ -475,9 +482,13 @@ function Dashboard({
   const tabs: Array<[Tab, string, number | null]> = [
     ["invoices", t("invoicesTab"), docs.invoices.length],
     ["estimates", t("estimatesTab"), docs.estimates.length],
-    ["payments", t("paymentsTab"), docs.payments.length],
-    ["credits", t("creditsTab"), docs.credits.length],
-    ["team", t("teamTab"), null],
+    ...(limited
+      ? []
+      : ([
+          ["payments", t("paymentsTab"), docs.payments.length],
+          ["credits", t("creditsTab"), docs.credits.length],
+          ["team", t("teamTab"), null],
+        ] as Array<[Tab, string, number | null]>)),
     ...(docs.projects?.length
       ? [["projects", t("projectsTab"), docs.projects.length] as [Tab, string, number]]
       : []),
@@ -504,6 +515,7 @@ function Dashboard({
       <h1 style={{ margin: "0 0 4px", fontSize: 22, color: "#0f172a" }}>{docs.client.name}</h1>
       <p className="muted" style={{ margin: "0 0 16px" }}>
         {t("yourDocumentsFrom", { business: company.name || t("theSender") })}
+        {limited ? ` ${t("portalLimitedAccessNote")}` : null}
       </p>
       {checkoutResult ? (
         <div
@@ -531,12 +543,14 @@ function Dashboard({
           locale={locale}
           currencyCode={docs.client.currencyCode}
         />
-        <Stat
-          label={t("availableCredit")}
-          values={docs.totals.credit}
-          locale={locale}
-          currencyCode={docs.client.currencyCode}
-        />
+        {limited ? null : (
+          <Stat
+            label={t("availableCredit")}
+            values={docs.totals.credit}
+            locale={locale}
+            currencyCode={docs.client.currencyCode}
+          />
+        )}
       </div>
       <div
         className="tabs portal-tabs"
@@ -626,12 +640,14 @@ function Dashboard({
           />
         </div>
       ) : null}
-      <SavedCardSection
-        t={t}
-        locale={locale}
-        canRemove={canManageTeam}
-        business={company.name || t("theSender")}
-      />
+      {limited ? null : (
+        <SavedCardSection
+          t={t}
+          locale={locale}
+          canRemove={canManageTeam}
+          business={company.name || t("theSender")}
+        />
+      )}
     </PortalShell>
   );
 }
@@ -1728,7 +1744,11 @@ type TeamMember = {
   email: string;
   invitedAt: string;
   lastSignInAt: string | null;
+  access?: "full" | "documents";
 };
+
+/** The longest personal message on an invite (MAX_INVITE_MESSAGE in client-portal-team.ts). */
+const MAX_INVITE_MESSAGE = 500;
 
 /**
  * The client's own team (FreshBooks: My Team → Invite → Employee in a client account): people the
@@ -1748,6 +1768,8 @@ function TeamSection({
   const [members, setMembers] = useState<TeamMember[] | null>(null);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
+  const [access, setAccess] = useState<"full" | "documents">("full");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
 
@@ -1772,10 +1794,14 @@ function TeamSection({
       const res = await publicPost<{ code?: string }>("/api/portal/team", {
         email: address,
         name: name.trim() || null,
+        access,
+        message: note.trim() || null,
       });
       if (res.ok) {
         setEmail("");
         setName("");
+        setNote("");
+        setAccess("full");
         setMessage({ tone: "ok", text: t("teamInviteSent", { email: address }) });
         await load();
       } else {
@@ -1846,6 +1872,29 @@ function TeamSection({
               onChange={(e) => setName(e.target.value)}
             />
           </div>
+          <div className="field" style={{ minWidth: 200 }}>
+            <label htmlFor="team-access">{t("teamAccessLabel")}</label>
+            <select
+              id="team-access"
+              className="input"
+              value={access}
+              onChange={(e) => setAccess(e.target.value === "documents" ? "documents" : "full")}
+            >
+              <option value="full">{t("teamAccessFull")}</option>
+              <option value="documents">{t("teamAccessDocuments")}</option>
+            </select>
+          </div>
+          <div className="field" style={{ flexBasis: "100%" }}>
+            <label htmlFor="team-message">{t("teamMessageLabel")}</label>
+            <textarea
+              id="team-message"
+              className="input"
+              rows={3}
+              maxLength={MAX_INVITE_MESSAGE}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </div>
           <button type="submit" className="btn primary" disabled={busy}>
             {busy ? t("sending") : t("teamInvite")}
           </button>
@@ -1873,6 +1922,9 @@ function TeamSection({
                 <td>
                   {m.name ? <strong>{m.name} </strong> : null}
                   <span className={m.name ? "muted" : undefined}>{m.email}</span>
+                </td>
+                <td className="muted">
+                  {m.access === "documents" ? t("teamAccessDocuments") : t("teamAccessFull")}
                 </td>
                 <td className="muted">
                   {m.lastSignInAt

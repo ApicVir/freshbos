@@ -10,6 +10,13 @@
  *   is filtered by that client: a member never sees another client's records.
  * - Removing a member (in the portal, or by an owner or admin on the client page) ends their
  *   sessions and sign-in links at once.
+ * - The account holder picks each member's access (#555): "full", or "documents" for the invoices
+ *   and estimates the client received only (FreshBooks: "access to your received invoices and
+ *   estimates/proposals only"). The limited level is enforced by requireFullPortalAccess on every
+ *   other portal op, and it is the one a limited member's own session can't see the team list with.
+ * - The invite can carry a short personal message (FreshBooks' invite has one). It is plain text,
+ *   capped at MAX_INVITE_MESSAGE characters and a few lines, and rate limited with the invite,
+ *   because it puts the client's own words in an email sent from the business's address.
  * - Invite emails go straight through the transport. The copy kept in the client's email history
  *   has the link left out, so nobody on the business's team can sign in as the member.
  */
@@ -33,10 +40,11 @@ import {
 } from "../services/email-service";
 import { getBusinessProfile } from "../settings-store";
 import {
+  PORTAL_ACCESS_LEVELS,
   activeClientFor,
   clientDisplayName,
   normalizeEmail,
-  requirePortalAuth,
+  requireFullPortalAccess,
 } from "./client-portal";
 import type { PortalAuth } from "./client-portal";
 import { sessionOf } from "./domain-shared";
@@ -48,6 +56,9 @@ import type { OpContext } from "./types";
 
 /** At most this many invited team members per client. */
 export const MAX_PORTAL_MEMBERS = 25;
+/** The longest personal message on a team invite, in characters, and its most lines. */
+export const MAX_INVITE_MESSAGE = 500;
+const MAX_INVITE_MESSAGE_LINES = 10;
 const ONE_HOUR = 60 * 60 * 1000;
 
 type MemberRow = typeof clientPortalMembers.$inferSelect;
@@ -58,7 +69,33 @@ const memberDto = (m: MemberRow) => ({
   email: m.email,
   invitedAt: m.createdAt,
   lastSignInAt: m.lastSignInAt,
+  access: m.access === "documents" ? ("documents" as const) : ("full" as const),
 });
+
+/**
+ * The personal message as plain text: control characters (bar new lines) removed, blank-line runs
+ * and trailing spaces trimmed, at most MAX_INVITE_MESSAGE_LINES lines. Null when empty.
+ */
+export function cleanInviteMessage(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const lines = value
+    .replaceAll(/\r\n?/g, "\n")
+    // eslint-disable-next-line no-control-regex
+    .replaceAll(
+      /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g,
+      "",
+    )
+    .split("\n")
+    .map((line) => line.trimEnd());
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (line === "" && (kept.length === 0 || kept[kept.length - 1] === "")) continue;
+    kept.push(line);
+  }
+  while (kept.length && kept[kept.length - 1] === "") kept.pop();
+  const text = kept.slice(0, MAX_INVITE_MESSAGE_LINES).join("\n").trim();
+  return text ? text.slice(0, MAX_INVITE_MESSAGE) : null;
+}
 
 function listMembers(ctx: Pick<OpContext, "db">, clientSourceId: string): MemberRow[] {
   return ctx.db
@@ -103,7 +140,7 @@ export const portalTeam = defineOp({
   access: "public",
   run: (ctx) => {
     publicRateLimit(ctx, "portal-team", 60);
-    const auth = requirePortalAuth(ctx);
+    const auth = requireFullPortalAccess(ctx);
     return {
       ok: true as const,
       canManage: auth.role === "holder",
@@ -119,15 +156,22 @@ export const PortalTeamInviteInput = z.object({
   /** Also accepted as first and last name, like the business's own client contact forms. */
   firstName: z.string().max(60).optional().nullable(),
   lastName: z.string().max(60).optional().nullable(),
+  /** "full" (the default) or "documents": invoices and estimates only (#555). */
+  access: z.enum(PORTAL_ACCESS_LEVELS).optional().nullable(),
+  /** An optional personal message, plain text, included in the invite email. */
+  message: z.string().max(MAX_INVITE_MESSAGE).optional().nullable(),
 });
 
-/** POST /api/portal/team { email, name? | firstName?, lastName? }: the account holder invites a co-worker. */
+/**
+ * POST /api/portal/team { email, name? | firstName?, lastName?, access?, message? }: the account
+ * holder invites a co-worker, with full access or invoices and estimates only.
+ */
 export const portalTeamInvite = defineOp({
   access: "public",
   input: PortalTeamInviteInput,
   run: async (ctx, input) => {
     publicRateLimit(ctx, "portal-team-invite", 10);
-    const auth = requirePortalAuth(ctx);
+    const auth = requireFullPortalAccess(ctx);
     requireHolder(auth);
     const { client, session } = auth;
     const email = normalizeEmail(input.email);
@@ -140,6 +184,8 @@ export const portalTeamInvite = defineOp({
           .filter(Boolean)
           .join(" ")
       ).slice(0, 120) || null;
+    const access = input.access === "documents" ? "documents" : "full";
+    const personalMessage = cleanInviteMessage(input.message);
     if (activeClientFor(ctx, client.sourceId, email))
       throw new OpError(409, "That address already has access to this account.", {
         code: "already_member",
@@ -173,6 +219,7 @@ export const portalTeamInvite = defineOp({
         name,
         invitedBy: session.email,
         createdAt: now,
+        access,
       })
       .run();
 
@@ -188,11 +235,14 @@ export const portalTeamInvite = defineOp({
     const compose = (link: string) =>
       [
         name ? t("emailGreeting", { name }) : t("emailGreetingNoName"),
-        t("portalTeamInviteIntro", {
+        t(access === "documents" ? "portalTeamInviteIntroDocuments" : "portalTeamInviteIntro", {
           inviter: session.email,
           client: clientName,
           business: businessName,
         }),
+        ...(personalMessage
+          ? [`${t("portalTeamInviteMessage", { inviter: session.email })}\n${personalMessage}`]
+          : []),
         `${t("portalInviteLink")}\n${link}`,
         `${t("portalInviteLater")}\n${base}/portal`,
         businessName,
@@ -250,6 +300,7 @@ export const portalTeamInvite = defineOp({
       clientSourceId: client.sourceId,
       memberSourceId: sourceId,
       email,
+      access,
       invitedBy: session.email,
     });
     const created = listMembers(ctx, client.sourceId).find((m) => m.sourceId === sourceId);
@@ -265,7 +316,7 @@ export const portalTeamRemove = defineOp({
   input: PortalTeamRemoveInput,
   run: (ctx, { id }) => {
     publicRateLimit(ctx, "portal-team-remove", 20);
-    const auth = requirePortalAuth(ctx);
+    const auth = requireFullPortalAccess(ctx);
     requireHolder(auth);
     const removed = removeMember(ctx, auth.client.sourceId, id);
     if (!removed) throw new OpError(404, "Team member not found");

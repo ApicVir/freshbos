@@ -194,6 +194,8 @@ type PortalMember = {
   email: string;
   invitedAt: string;
   lastSignInAt: string | null;
+  /** "documents": invoices and estimates only (#555). */
+  access?: "full" | "documents";
 };
 
 /**
@@ -222,7 +224,8 @@ export function PortalTeamPanel({ clientSourceId }: { clientSourceId: string }) 
       </h3>
       <p className="muted" style={{ margin: "0 0 8px" }}>
         People the client invited to their client account. They sign in with their own email and see
-        this client's invoices and estimates.
+        this client's invoices and estimates, and with full access also its payments, credits and
+        projects.
       </p>
       {members.length === 0 ? (
         <p className="muted" style={{ margin: 0 }}>
@@ -234,6 +237,7 @@ export function PortalTeamPanel({ clientSourceId }: { clientSourceId: string }) 
             <tr>
               <th>Name</th>
               <th>Email</th>
+              <th>Access</th>
               <th>Invited</th>
               <th>Last sign-in</th>
               <th>
@@ -246,6 +250,7 @@ export function PortalTeamPanel({ clientSourceId }: { clientSourceId: string }) 
               <tr key={m.id}>
                 <td>{m.name || "—"}</td>
                 <td>{m.email}</td>
+                <td>{m.access === "documents" ? "Invoices and estimates only" : "Full access"}</td>
                 <td>{formatDate(m.invitedAt)}</td>
                 <td>{m.lastSignInAt ? formatDate(m.lastSignInAt) : "Not yet"}</td>
                 <td style={{ textAlign: "right" }}>
