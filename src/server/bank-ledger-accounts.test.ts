@@ -356,6 +356,57 @@ describe("balances per bank account and card", () => {
   });
 });
 
+describe("a card transaction matched to several records", () => {
+  const several = (tx: string, records: Array<{ type: string; sourceId: string }>) =>
+    api("POST", `banking/transactions/${tx}/match-several`, { records });
+
+  it("posts the whole charge, refuses a locked line, and takes it back when a record is deleted", async () => {
+    const card = await bankAccount("Card", "credit card", "2222");
+    await ownAccount(card);
+    const charge = await line(card, "2026-03-03", 50);
+    const first = await expense("2026-03-03", 30);
+    const second = await expense("2026-04-02", 20);
+    await several(charge, [
+      { type: "expense", sourceId: first },
+      { type: "expense", sourceId: second },
+    ]);
+    expect(balances()).toEqual({ [CARD]: -50, [COST]: 50 });
+
+    await lock("2026-03-31");
+    const before = balances();
+    // A locked line of a card with its own account can't be matched again.
+    const other = await line(card, "2026-03-04", 20);
+    const a = await expense("2026-04-03", 12);
+    const b = await expense("2026-04-03", 8);
+    expect(
+      await statusOf(
+        several(other, [
+          { type: "expense", sourceId: a },
+          { type: "expense", sourceId: b },
+        ]),
+      ),
+    ).toBe(409);
+    // The April expense is open, but deleting it would unmatch the locked line.
+    expect(await statusOf(api("DELETE", `resources/expenses/${second}`))).toBe(409);
+    expect(balances()).toEqual({
+      ...before,
+      "Cash (1000)": -20,
+      [COST]: before[COST]! + 20,
+    });
+
+    await lock(null);
+    await api("DELETE", `resources/expenses/${second}`);
+    const tx = app.db
+      .select()
+      .from(bankTransactions)
+      .where(eq(bankTransactions.sourceId, charge))
+      .get();
+    expect(tx?.status).toBe("unmatched");
+    // The charge no longer moves; the expense left is paid from Cash until it is matched.
+    expect(balances()).toEqual({ "Cash (1000)": -50, [COST]: 50 });
+  });
+});
+
 describe("choosing the account", () => {
   it("adds one account per bank account, and one parent for cards", async () => {
     const card = await bankAccount("Card", "credit card", "2222");
