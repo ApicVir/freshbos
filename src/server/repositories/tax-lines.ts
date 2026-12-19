@@ -40,6 +40,7 @@ import { moneyScale, percentOfMinor } from "../../shared/money";
 import { loadPrepaymentRule } from "./account-mapping";
 import type { TaxRules } from "./account-mapping";
 import { billTaxBases, billTaxes } from "./bill-tax";
+import { loadReportBusinessInfo } from "./business-info";
 
 export type TaxLineSource = "invoice" | "credit-note" | "other-income" | "expense" | "bill";
 
@@ -305,7 +306,8 @@ export function loadExpenseTaxSplit(
   db: DatabaseClient,
   rules: TaxRules,
 ): Map<string, ExpenseTaxSplit> {
-  // In the expense's currency (minorIn): its tax rows carry it, else the expense's own.
+  // In the expense's currency (minorIn): its tax rows carry it, else the expense's own, else (an
+  // old import with neither) the business's base currency, so a KWD business keeps its fils (#491).
   const out = new Map<string, ExpenseTaxSplit>();
   // Once per request: the ledger and the reports each split every expense's tax.
   const dates = requestCached(
@@ -336,9 +338,15 @@ export function loadExpenseTaxSplit(
     .from(expenseTaxes)
     .all()
     .sort((a, b) => a.slot - b.slot);
+  let baseCurrency: string | undefined;
   for (const t of rows) {
     const expense = dates.get(t.expenseSourceId);
-    const minor = minorIn(t.taxAmount, expense?.currencyCode || t.currencyCode);
+    const minor = minorIn(
+      t.taxAmount,
+      expense?.currencyCode ||
+        t.currencyCode ||
+        (baseCurrency ??= loadReportBusinessInfo(db).baseCurrency),
+    );
     if (minor === 0) continue;
     const split = out.get(t.expenseSourceId) ?? {
       recoverable: [],
