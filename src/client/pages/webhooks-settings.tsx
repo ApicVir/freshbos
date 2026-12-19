@@ -7,6 +7,7 @@
  *
  * API: /api/integrations/webhooks (src/server/ops/webhooks.ts). Guide: docs/webhooks.md.
  */
+import { useEstimateWording } from "../lib/estimate-wording";
 import { Fragment, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
@@ -154,6 +155,7 @@ function WebhookForm({
   onSubmit: (values: { url: string; description: string; events: string[] }) => Promise<void>;
   onCancel?: () => void;
 }) {
+  const w = useEstimateWording();
   const [url, setUrl] = useState(initial?.url ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [events, setEvents] = useState<Set<string>>(new Set(initial?.events ?? []));
@@ -244,7 +246,7 @@ function WebhookForm({
               {WEBHOOK_RESOURCES.map((r) => (
                 <tr key={r.noun}>
                   <td>
-                    {r.label} <code style={{ fontSize: 11.5 }}>{r.noun}</code>
+                    {w(r.label)} <code style={{ fontSize: 11.5 }}>{r.noun}</code>
                   </td>
                   {WEBHOOK_ACTIONS.map((a) => {
                     const name = `${r.noun}.${a}`;
@@ -275,7 +277,7 @@ function WebhookForm({
               checked={events.has(e.name)}
               onChange={(ev) => toggle([e.name], ev.target.checked)}
             />
-            {e.label} <code style={{ fontSize: 11.5 }}>{e.name}</code>
+            {w(e.label)} <code style={{ fontSize: 11.5 }}>{e.name}</code>
           </label>
         ))}
       </fieldset>

@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { useEstimateWording } from "../lib/estimate-wording";
 import type { ChangeEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useOpenNewParam } from "../lib/new-document-search";
@@ -1669,6 +1670,7 @@ function InviteLinkModal({
 }
 
 export function TeamMembersPage() {
+  const wording = useEstimateWording();
   const toast = useToast();
   const qc = useQueryClient();
   const { state: session } = useSession();
@@ -2350,8 +2352,8 @@ export function TeamMembersPage() {
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             {Object.values(ROLE_PRESETS).map((preset) => {
-              const enabledModules = MODULE_LABELS.filter((m) => preset.modules[m.key]).map(
-                (m) => m.label,
+              const enabledModules = MODULE_LABELS.filter((m) => preset.modules[m.key]).map((m) =>
+                wording(m.label),
               );
               return (
                 <div
@@ -2723,6 +2725,7 @@ function TeamMemberFormModal({
     message: string;
   }) => Promise<void>;
 }) {
+  const wording = useEstimateWording();
   const toast = useToast();
   const { state: session } = useSession();
   const [activeTab, setActiveTab] = useState<"profile" | "permissions" | "clients" | "projects">(
@@ -3151,7 +3154,7 @@ function TeamMemberFormModal({
                         setModules((prev) => ({ ...prev, [mod.key]: e.target.checked }))
                       }
                     />
-                    <span>{mod.label}</span>
+                    <span>{wording(mod.label)}</span>
                   </label>
                 ))}
               </div>

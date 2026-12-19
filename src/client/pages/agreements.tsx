@@ -340,6 +340,7 @@ export function AgreementsPage() {
 }
 
 function MergeFieldHelp({ onInsert }: { onInsert?: (field: string) => void }) {
+  const w = useEstimateWording();
   return (
     <details style={{ fontSize: 13 }}>
       <summary style={{ cursor: "pointer" }}>Merge fields</summary>
@@ -352,7 +353,7 @@ function MergeFieldHelp({ onInsert }: { onInsert?: (field: string) => void }) {
             key={f.key}
             type="button"
             className="btn sm"
-            title={f.label}
+            title={w(f.label)}
             // Keep the editor's selection, so the field goes in where the cursor is.
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onInsert?.(`{{${f.key}}}`)}
