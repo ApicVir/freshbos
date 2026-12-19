@@ -1001,4 +1001,43 @@ describe("PayPal whole-unit currencies (HUF, TWD)", () => {
     expect(refused.json).toMatchObject({ code: "below_card_minimum" });
     expect(paypal.posts("/v2/checkout/orders")).toHaveLength(0);
   });
+
+  // A JPY balance with a fraction (from before #459) charged by an order made before such balances
+  // were refused: the 0.50 above it is booked as Card Rounding, not refused as a fraction of a yen,
+  // so the capture is recorded instead of the webhook failing (#523).
+  it("records a webhook capture of ¥8,766 on a ¥8,765.50 balance, the 0.50 as Card Rounding", async () => {
+    const s = await setup();
+    fakePayPal();
+    s.t.db
+      .insert(schema.invoices)
+      .values({
+        sourceId: "jpy1",
+        invoiceNumber: "JPY1",
+        clientSourceId: s.client.sourceId,
+        status: "sent",
+        currencyCode: "JPY",
+        createDate: "2027-01-01",
+        amount: "8765.50",
+        outstanding: "8765.50",
+        paidAmount: "0",
+        rawJson: {},
+      })
+      .run();
+    const res = await s.webhook({
+      id: "WH-EVT-JPY",
+      event_type: "PAYMENT.CAPTURE.COMPLETED",
+      resource: {
+        id: "CAPJPY1",
+        status: "COMPLETED",
+        custom_id: "jpy1",
+        amount: { currency_code: "JPY", value: "8766" },
+        supplementary_data: { related_ids: { order_id: "ORDERJPY" } },
+      },
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(s.payments("jpy1").map((x) => x.amount)).toEqual(["8765.50"]);
+    expect(s.invoice("jpy1")).toMatchObject({ outstanding: "0.00" });
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Card Rounding", "0.50"]]);
+    expect(credits(s)).toHaveLength(0);
+  });
 });

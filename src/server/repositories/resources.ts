@@ -826,6 +826,63 @@ function assertOtherIncomeAmount(amount: unknown, currency: string) {
   if (toMinor(num(v)) <= 0) throw httpError(400, "Enter an amount greater than zero");
 }
 
+/**
+ * Other income a payment books by itself: a tip, or the Card Rounding fils above a balance (#523).
+ * Money that already arrived, in minor units at the currency's scale, so none of the user-input
+ * checks apply (assertOtherIncomeAmount refuses KWD 0.004, which is 0 at two decimals, and a JPY
+ * fraction): the webhook recording the charge must never fail because of the amount. Returns the
+ * income record.
+ */
+export function recordSystemOtherIncome(
+  db: DatabaseClient,
+  input: {
+    categoryName: string;
+    paymentType: string;
+    sourceName: string;
+    date: string;
+    amountMinor: number;
+    currency: string;
+    note: string;
+  },
+): Record<string, unknown> {
+  const currency = input.currency.toUpperCase();
+  const sourceId = nextNumericSourceId(db, otherIncomes);
+  const amountVal = formatCurrencyMinor(Math.max(0, Math.trunc(input.amountMinor)), currency);
+  const nowFb = fbTimestamp();
+  const rawJson = {
+    id: Number(sourceId) || sourceId,
+    incomeid: Number(sourceId) || sourceId,
+    category_name: input.categoryName,
+    payment_type: input.paymentType,
+    source: input.sourceName,
+    date: input.date,
+    amount: { amount: amountVal, code: currency },
+    note: input.note,
+    taxes: [],
+    clientid: null,
+    vis_state: 0,
+    updated: nowFb,
+  };
+  db.insert(otherIncomes)
+    .values({
+      sourceId,
+      clientSourceId: null,
+      categoryName: input.categoryName,
+      paymentType: input.paymentType,
+      sourceName: input.sourceName,
+      date: input.date,
+      amount: amountVal,
+      currencyCode: currency,
+      note: input.note,
+      taxesJson: [],
+      visibilityState: 0,
+      updatedAt: nowFb,
+      rawJson,
+    })
+    .run();
+  return getResource(db, "otherIncomes", sourceId) as Record<string, unknown>;
+}
+
 function moneyObj(amount: unknown, code: string) {
   return { amount: fmt2(amount, code), code };
 }

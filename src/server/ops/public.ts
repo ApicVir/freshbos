@@ -40,6 +40,10 @@ import {
   storedMoney,
 } from "../../shared/money";
 import {
+  belowCardStepMessage,
+  cardAmountProblem,
+  chargeStepMinor,
+  gatewayPayments,
   isStripeChargeable,
   paypalChargeStepMinor,
   stripeCardCharge,
@@ -621,36 +625,11 @@ export function cardChargeNote(
     return null;
   const code = currency.toUpperCase();
   const step = stripeChargeStepText(code, gateway);
-  if (balanceMinor < chargeStep(code, gateway) || moneyDecimals(code) === 0)
+  if (balanceMinor < chargeStepMinor(code, gateway) || moneyDecimals(code) === 0)
     return belowCardStepMessage(balanceMinor, code, gateway);
   const charged = stripeCardCharge(balanceMinor, 0, code, gateway).chargeMinor;
   const by = gateway === "paypal" ? "with PayPal" : "by card";
   return `${gatewayPayments(gateway)} in ${code} are charged in steps of ${step}: paying ${formatCurrencyMinor(balanceMinor, code)} ${code} ${by} charges ${formatCurrencyMinor(charged, code)} ${code}.`;
-}
-
-function chargeStep(code: string, gateway: ChargeGateway): number {
-  return gateway === "paypal" ? paypalChargeStepMinor(code) : stripeChargeStepMinor(code);
-}
-
-function gatewayPayments(gateway: ChargeGateway): string {
-  return gateway === "paypal" ? "PayPal payments" : "Card payments";
-}
-
-/**
- * Why a balance a card can't settle exactly can't be paid online: below the smallest amount a card is
- * charged in (a pre-#459 ¥0.50), or a whole-unit currency's balance with a fraction (¥8,765.50).
- * Staff settle the fraction with an exact payment; the rest can then be paid by card.
- */
-function belowCardStepMessage(
-  balanceMinor: number,
-  code: string,
-  gateway: ChargeGateway = "stripe",
-): string {
-  const amount = `${formatCurrencyMinor(balanceMinor, code)} ${code}`;
-  const payer = gateway === "paypal" ? "PayPal" : "a card";
-  if (balanceMinor < chargeStep(code, gateway))
-    return `The ${amount} left on this invoice is less than the smallest amount ${payer} can be charged in ${code} (${stripeChargeStepText(code, gateway)}), so it can't be paid ${gateway === "paypal" ? "with PayPal" : "online"}. Please contact the business to settle it.`;
-  return `The ${amount} left on this invoice includes a fraction of a unit, which ${payer} can't be charged in ${code}, so it can't be paid ${gateway === "paypal" ? "with PayPal" : "online"}. Please contact the business to settle it.`;
 }
 
 /** A payment schedule's installments for the portal and the PDF: amounts as decimal strings. */
@@ -772,37 +751,6 @@ export function resolveInvoicePayAmount(
     tipMinor = roundMinorToCurrency(currencyMinor(input.tipAmount, tipCurrency), tipCurrency);
   }
   return cardPayAmount(ctx, inv, choices, amountMinor, tipMinor, gateway);
-}
-
-/**
- * Why Stripe can't be asked to charge this amount of an invoice (#523, #508), or null: a partial
- * amount between steps (KWD 10.005), or a whole balance below one step (a pre-#459 ¥0.50, which
- * would come back as a new fraction of credit). The full balance between steps is fine: it is charged
- * rounded up (stripeCardCharge).
- */
-export function cardAmountProblem(
-  amountMinor: number,
-  outstandingMinor: number,
-  currency: string,
-  gateway: ChargeGateway = "stripe",
-): { status: 400 | 409; code: string; message: string } | null {
-  const step = chargeStep(currency, gateway);
-  if (step === 1 || amountMinor % step === 0) return null;
-  if (amountMinor !== outstandingMinor)
-    return {
-      status: 400,
-      code: "invalid_amount",
-      message: `${gatewayPayments(gateway)} in ${currency} are charged in steps of ${stripeChargeStepText(currency, gateway)}: enter an amount in those steps, or pay the full balance.`,
-    };
-  // A whole-unit currency's fraction (only from before #459) can't be card rounding either: those
-  // currencies keep no fractions, so it would come back as a new fraction of credit.
-  if (amountMinor < step || moneyDecimals(currency) === 0)
-    return {
-      status: 409,
-      code: "below_card_minimum",
-      message: belowCardStepMessage(amountMinor, currency, gateway),
-    };
-  return null;
 }
 
 /**

@@ -59,7 +59,8 @@ import { stripeCardCharge } from "../../shared/gateway-amounts";
 import { clientDocumentLocale } from "../document-locale";
 import { getBusinessProfile } from "../settings-store";
 import { requirePortalAuth } from "./client-portal";
-import { cardAmountProblem, invoicePaymentChoices, oneAtATime } from "./public";
+import { cardAmountProblem } from "../../shared/gateway-amounts";
+import { invoicePaymentChoices, oneAtATime } from "./public";
 import {
   checkoutFailure,
   findInvoiceByToken,

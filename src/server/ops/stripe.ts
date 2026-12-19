@@ -20,7 +20,11 @@ import { z } from "zod";
 import { checkoutLinks, clients, invoices, onlinePaymentOrders, payments } from "../../db/schema";
 import { todayISO } from "../../shared/business";
 import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
-import { recordCardRounding, recordGatewayInvoicePayment } from "../payments/unapplied-payment";
+import {
+  recordGatewayInvoicePayment,
+  recordTip,
+  tryRecordCardRounding,
+} from "../payments/unapplied-payment";
 import { stripeChargeStepMinor } from "../../shared/gateway-amounts";
 import { isRecord, stringOrNull } from "../app-helpers";
 import {
@@ -363,23 +367,20 @@ export async function recordCheckoutSession(
       audit.watch("invoices", inv.sourceId);
       // A tip (Settings → Payment Options) isn't part of the invoice: it's recorded as Other Income
       // in the Tips category, and the rest pays the invoice.
-      const tipMinor = Math.min(
-        amountMinor,
-        Math.max(0, currencyMinor(meta.tip_amount as string | undefined, currency)),
-      );
-      if (tipMinor > 0) {
-        const tip = createTypedResource(db, "otherIncomes", {
-          categoryName: "Tips",
-          paymentType: "Credit Card",
-          sourceName:
-            inv.organization || [inv.firstName, inv.lastName].filter(Boolean).join(" ") || "Client",
-          date: today,
-          amount: formatCurrencyMinor(tipMinor, currency),
-          currencyCode: currency,
-          note: `Tip with invoice ${inv.invoiceNumber ?? inv.sourceId} (Stripe ${chargeRef})`,
-        }) as Record<string, unknown> | undefined;
-        audit.created("otherIncomes", tip?.sourceId);
-      }
+      // Booked as it arrived (a KWD 0.004 tip too, #523); if it can't be, it stays with the payment
+      // (the client's credit) rather than losing the charge.
+      const tipMinor = recordTip(db, services.recordEvent, "stripe-webhook", {
+        inv,
+        tipMinor: Math.min(
+          amountMinor,
+          Math.max(0, currencyMinor(meta.tip_amount as string | undefined, currency)),
+        ),
+        currency,
+        date: today,
+        gateway: "Stripe",
+        transactionId: chargeRef,
+        onCreated: (id) => audit.created("otherIncomes", id),
+      });
       const recorded = recordGatewayInvoicePayment(db, services.recordEvent, "stripe-webhook", {
         inv,
         amountMinor: amountMinor - tipMinor,
@@ -502,8 +503,10 @@ export async function recordCheckoutSession(
         amountMinor - invoiceMinor < stripeChargeStepMinor(currency)
           ? amountMinor - invoiceMinor
           : 0;
+      let bookedRoundingMinor = 0;
       if (roundingMinor > 0) {
-        const rounding = recordCardRounding(db, {
+        // If the rounding can't be booked, the payment is still recorded in full (the client's credit).
+        const rounding = tryRecordCardRounding(db, services.recordEvent, "stripe-webhook", {
           inv: {
             sourceId: invoiceSourceId,
             invoiceNumber: stringOrNull(invoice.invoiceNumber),
@@ -516,12 +519,15 @@ export async function recordCheckoutSession(
           date: today,
           transactionId: chargeRef,
         });
-        audit.created("otherIncomes", rounding.sourceId);
+        if (rounding) {
+          bookedRoundingMinor = roundingMinor;
+          audit.created("otherIncomes", rounding.sourceId);
+        }
       }
       const payment = createTypedResource(db, "payments", {
         invoiceSourceId,
         clientSourceId,
-        amount: roundingMinor > 0 ? currencyNumber(invoiceMinor, currency) : amount,
+        amount: bookedRoundingMinor > 0 ? currencyNumber(invoiceMinor, currency) : amount,
         currencyCode: currency,
         date: today,
         type: "Credit Card",

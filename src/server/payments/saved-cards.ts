@@ -31,7 +31,7 @@ import {
   invoices,
   recurringProfiles,
 } from "../../db/schema";
-import { stripeCardCharge } from "../../shared/gateway-amounts";
+import { cardAmountProblem, stripeCardCharge } from "../../shared/gateway-amounts";
 import { currencyMinor, formatCurrencyMinor, parseMinor } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import { loadReportBusinessInfo } from "../repositories/business-info";
@@ -465,7 +465,13 @@ export type AutoBillResult =
   | { status: "failed"; message: string; card: string | null; retrying?: boolean }
   | {
       status: "skipped";
-      reason: "stripe-off" | "no-card" | "nothing-due" | "online-off" | "currency-unsupported";
+      reason:
+        | "stripe-off"
+        | "no-card"
+        | "nothing-due"
+        | "online-off"
+        | "currency-unsupported"
+        | "not-chargeable";
     };
 
 /** The idempotency key of a charge attempt: the first keeps the key earlier versions used. */
@@ -536,6 +542,17 @@ export async function autoBillInvoice(
   if (currencyProblem) {
     notify(currencyProblem, label);
     return { status: "skipped", reason: "currency-unsupported" };
+  }
+  // A balance Stripe can't charge without making a new fraction of credit (¥8,765.50, a pre-#459 ¥0.50,
+  // ISK 99.50) is refused here, like Checkout and the portal (#508, #523): no card is charged, and the
+  // owner settles the fraction with an exact payment.
+  const balanceMinor = currencyMinor(outstanding ?? 0, currency);
+  if (cardAmountProblem(balanceMinor, balanceMinor, currency)) {
+    notify(
+      `${label}: the ${formatCurrencyMinor(balanceMinor, currency)} ${currency} left on this invoice can't be charged to a card exactly (Stripe charges ${currency} in larger steps), so no card was charged. Record the fraction as a payment, then charge the rest.`,
+      label,
+    );
+    return { status: "skipped", reason: "not-chargeable" };
   }
   // The balance in the currency's own decimals, rounded up to what Stripe can charge (KWD 24.695 →
   // 24.700), so the charge settles it; the extra fils are Card Rounding income (#523).
