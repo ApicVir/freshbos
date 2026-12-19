@@ -334,6 +334,9 @@ export function createIdentity(deps: Deps) {
     async revokeApiToken(userId: string, id: string) {
       return dir.revokeApiToken(await businessId(), userId, id);
     },
+    async cutAccess(userId: string) {
+      return dir.cutAccess(await businessId(), userId);
+    },
     async revokeApiTokens(userId: string) {
       return dir.revokeApiTokens(await businessId(), userId);
     },

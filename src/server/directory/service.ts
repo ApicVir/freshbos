@@ -635,6 +635,7 @@ export class DirectoryService {
    * membership left, the person's sign-in data goes too (sessions, password, two-factor, apps).
    */
   removeMember(businessId: string, userId: string): void {
+    this.disconnectAllApps(businessId, userId);
     this.sqlite
       .prepare("DELETE FROM business_memberships WHERE user_id = ? AND business_id = ?")
       .run(userId, businessId);
@@ -648,6 +649,23 @@ export class DirectoryService {
       this.sqlite.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(userId);
     this.sqlite.prepare("UPDATE oauth_client SET user_id = NULL WHERE user_id = ?").run(userId);
     this.sqlite.prepare("DELETE FROM auth_user WHERE id = ?").run(userId);
+  }
+
+  /**
+   * The member was suspended, archived or deleted in this business (#814): their personal access
+   * tokens and connected apps for it stop now. Their sign-in is shared with their other businesses,
+   * so it stays (this business refuses them by their member status). With no other business left
+   * to use, their sessions go too, as before.
+   */
+  cutAccess(businessId: string, userId: string): void {
+    this.revokeApiTokens(businessId, userId);
+    this.disconnectAllApps(businessId, userId);
+    const elsewhere = this.sqlite
+      .prepare(
+        "SELECT 1 AS x FROM business_memberships WHERE user_id = ? AND business_id != ? AND status = 'active'",
+      )
+      .get(userId, businessId);
+    if (!elsewhere) this.revokeSessions(userId);
   }
 
   // -------------------------------------------------------------------------
@@ -1224,6 +1242,7 @@ export const DIRECTORY_METHODS = [
   "importLateCredential",
   "ensureMember",
   "removeMember",
+  "cutAccess",
   "findUserByEmail",
   "loginEmailOf",
   "hasEstablishedLogin",
