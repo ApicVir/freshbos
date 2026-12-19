@@ -19,7 +19,7 @@
  *   idempotent and never touch records created in Freshbos.
  * - Receipts and the logo are downloaded into the FILES bucket through FileStorage.
  */
-import type { SqliteDatabase } from "../../db/d1-adapter";
+import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
 import {
   hasUncategorizedDuplicates,
   importedFromFreshBooks,
@@ -209,10 +209,10 @@ export type ImportJobDeps = {
    */
   onRecordsDeleted?: (endpointId: string, records: JsonRecord[]) => void;
   /**
-   * The books on or before the lock date, as a comparable string (lockedPostingsFingerprint). The
-   * import rolls back any write that changes them and lists it as not imported (#211).
+   * The same database through Drizzle. The importers use it to compare the books on or before the
+   * lock date before and after each write, and roll back any write that changes them (#211).
    */
-  lockedPostings?: (lockDate: string) => string;
+  db?: DatabaseClient;
 };
 
 export class ImportJobError extends Error {
@@ -551,7 +551,7 @@ function importContext(deps: ImportJobDeps, row: JobRow, identity: ImportIdentit
     sqlite: deps.sqlite,
     importedAt: row.created_at,
     identity,
-    lockedPostings: deps.lockedPostings,
+    db: deps.db,
   };
 }
 

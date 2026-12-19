@@ -1,4 +1,4 @@
-import type { SqliteDatabase } from "../db/d1-adapter";
+import type { DatabaseClient, SqliteDatabase } from "../db/d1-adapter";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -48,11 +48,13 @@ export type ImportContext = {
   hasStoredFile?: (entry: DownloadedFileManifestEntry) => boolean;
   identity: ImportIdentity;
   /**
-   * The books on or before a date (the lock date) as a comparable string. When set, an import
-   * write that changes them is rolled back and reported as locked, whatever FreshBooks' copy says
-   * (#211). The Durable Object passes it; without it only FreshBooks' dates and amounts are checked.
+   * The same database through Drizzle. When it is set, every import write is checked against the
+   * books on or before the lock date (lockedPostingsFingerprint, compared before and after each
+   * write) and rolled back when it would change them, whatever FreshBooks' copy says (#211, #472).
+   * Both the Durable Object (the in-app import) and the command-line importer pass it; without it
+   * only FreshBooks' dates and amounts are checked.
    */
-  lockedPostings?: (lockDate: string) => string;
+  db?: DatabaseClient;
 };
 
 /** Resolve the importing user/business from a users/me payload and manifest ids. */
