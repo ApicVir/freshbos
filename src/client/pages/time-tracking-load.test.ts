@@ -21,4 +21,9 @@ describe("windowLoading", () => {
     expect(windowLoading({ isError: false, data: [] })).toBe(false);
     expect(windowLoading({ isError: true, data: [] })).toBe(false);
   });
+
+  it("is true while another window loads and the previous window's entries stand in", () => {
+    expect(windowLoading({ isError: false, data: [], isPlaceholderData: true })).toBe(true);
+    expect(windowLoadFailed({ isError: true, data: [], isPlaceholderData: true })).toBe(true);
+  });
 });

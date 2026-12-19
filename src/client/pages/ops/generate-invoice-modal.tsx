@@ -819,7 +819,7 @@ function PreviewLines({
             {preview.alreadyBilled
               .map(
                 (a) =>
-                  `“${a.title}” (flat rate) was already billed ${money(Number(a.billedAmount), currency)}`,
+                  `“${a.title}” (flat rate) was already billed ${money(Number(a.billedAmount), a.currencyCode || currency)}`,
               )
               .join("; ")}
             . Bill it again
