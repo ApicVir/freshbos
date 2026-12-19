@@ -41,10 +41,13 @@ import {
 } from "../../shared/money";
 import {
   isStripeChargeable,
+  paypalChargeStepMinor,
   stripeCardCharge,
   stripeChargeStepMinor,
   stripeChargeStepText,
 } from "../../shared/gateway-amounts";
+import type { ChargeGateway } from "../../shared/gateway-amounts";
+import { paypalSupportsCurrency } from "../../shared/currencies";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { INLINE_SAFE_TYPES } from "../file-storage";
 import {
@@ -93,6 +96,7 @@ import {
   findEstimateByToken,
   findInvoiceByToken,
   findPublicCheckoutLink,
+  getPayPalCheckoutConfig,
   getStripeCheckoutConfig,
   invoiceOutstandingMinor,
   estimateValidUntil,
@@ -392,6 +396,10 @@ export const getInvoice = defineOp({
           deposit: publicDepositStatus(choices),
           // Stripe charges a three-decimal currency (KWD) to 2 decimals: say so when the balance has a third.
           cardChargeNote: cardChargeNote(choices.outstandingMinor, inv.currencyCode),
+          // PayPal takes HUF and TWD in whole units (#535): the same note for paying with PayPal.
+          paypalChargeNote: paypalAvailable
+            ? cardChargeNote(choices.outstandingMinor, inv.currencyCode, "paypal")
+            : null,
           // A payment schedule's next installment (FreshBooks: the client pays it, or the whole balance).
           installment: choices.installment
             ? {
@@ -535,7 +543,9 @@ export function invoicePaymentChoices(ctx: OpContext, inv: InvoiceRow): PaymentC
   const deposit = schedule
     ? { amountMinor: 0 }
     : requestedDepositMinor(inv.rawJson, totalMinor, inv);
+  const currency = (inv.currencyCode || getBusinessProfile(ctx.db).currency).toUpperCase();
   return chargeableChoices(
+    chargeStepOfChoices(ctx, currency),
     paymentChoices({
       outstandingMinor: invoiceOutstandingMinor(inv),
       paidMinor: currencyMinor(inv.paidAmount ?? 0, inv.currencyCode),
@@ -564,13 +574,24 @@ export function invoicePaymentChoices(ctx: OpContext, inv: InvoiceRow): PaymentC
 }
 
 /**
+ * The step the amounts a client is offered are rounded up to: Stripe's (KWD 0.010; JPY, UGX, ISK
+ * whole units), or PayPal's when PayPal can take the invoice (HUF and TWD in whole units, #535). The
+ * steps are powers of ten, so the larger one is chargeable by both.
+ */
+function chargeStepOfChoices(ctx: OpContext, currency: string): number {
+  const stripe = stripeChargeStepMinor(currency);
+  const paypalOffered = paypalSupportsCurrency(currency) && Boolean(getPayPalCheckoutConfig(ctx));
+  return paypalOffered ? Math.max(stripe, paypalChargeStepMinor(currency)) : stripe;
+}
+
+/**
  * The deposit, installments and minimum a client is offered, rounded UP to amounts a card can be
  * charged exactly (#523): a KWD 12.345 deposit is offered as 12.350, which Stripe charges and the
  * invoice records in full (the balance is then 12.340), so the button, the charge and the books
- * agree. Never more than the balance. Amounts are unchanged in currencies Stripe charges exactly.
+ * agree. The same for PayPal's whole HUF and TWD (#535). Never more than the balance. Amounts are
+ * unchanged in currencies both charge exactly.
  */
-function chargeableChoices(choices: PaymentChoices): PaymentChoices {
-  const step = stripeChargeStepMinor(choices.currency);
+function chargeableChoices(step: number, choices: PaymentChoices): PaymentChoices {
   if (step === 1) return choices;
   const up = (minor: number) => Math.min(Math.ceil(minor / step) * step, choices.outstandingMinor);
   return {
@@ -594,14 +615,25 @@ function chargeableChoices(choices: PaymentChoices): PaymentChoices {
 export function cardChargeNote(
   balanceMinor: number,
   currency: string | null | undefined,
+  gateway: ChargeGateway = "stripe",
 ): string | null {
-  if (!currency || balanceMinor <= 0 || isStripeChargeable(balanceMinor, currency)) return null;
+  if (!currency || balanceMinor <= 0 || isStripeChargeable(balanceMinor, currency, gateway))
+    return null;
   const code = currency.toUpperCase();
-  const step = stripeChargeStepText(code);
-  if (balanceMinor < stripeChargeStepMinor(code) || moneyDecimals(code) === 0)
-    return belowCardStepMessage(balanceMinor, code);
-  const charged = stripeCardCharge(balanceMinor, 0, code).chargeMinor;
-  return `Card payments in ${code} are charged in steps of ${step}: paying ${formatCurrencyMinor(balanceMinor, code)} ${code} by card charges ${formatCurrencyMinor(charged, code)} ${code}.`;
+  const step = stripeChargeStepText(code, gateway);
+  if (balanceMinor < chargeStep(code, gateway) || moneyDecimals(code) === 0)
+    return belowCardStepMessage(balanceMinor, code, gateway);
+  const charged = stripeCardCharge(balanceMinor, 0, code, gateway).chargeMinor;
+  const by = gateway === "paypal" ? "with PayPal" : "by card";
+  return `${gatewayPayments(gateway)} in ${code} are charged in steps of ${step}: paying ${formatCurrencyMinor(balanceMinor, code)} ${code} ${by} charges ${formatCurrencyMinor(charged, code)} ${code}.`;
+}
+
+function chargeStep(code: string, gateway: ChargeGateway): number {
+  return gateway === "paypal" ? paypalChargeStepMinor(code) : stripeChargeStepMinor(code);
+}
+
+function gatewayPayments(gateway: ChargeGateway): string {
+  return gateway === "paypal" ? "PayPal payments" : "Card payments";
 }
 
 /**
@@ -609,11 +641,16 @@ export function cardChargeNote(
  * charged in (a pre-#459 ¥0.50), or a whole-unit currency's balance with a fraction (¥8,765.50).
  * Staff settle the fraction with an exact payment; the rest can then be paid by card.
  */
-function belowCardStepMessage(balanceMinor: number, code: string): string {
+function belowCardStepMessage(
+  balanceMinor: number,
+  code: string,
+  gateway: ChargeGateway = "stripe",
+): string {
   const amount = `${formatCurrencyMinor(balanceMinor, code)} ${code}`;
-  if (balanceMinor < stripeChargeStepMinor(code))
-    return `The ${amount} left on this invoice is less than the smallest amount a card can be charged in ${code} (${stripeChargeStepText(code)}), so it can't be paid online. Please contact the business to settle it.`;
-  return `The ${amount} left on this invoice includes a fraction of a unit, which a card can't be charged in ${code}, so it can't be paid online. Please contact the business to settle it.`;
+  const payer = gateway === "paypal" ? "PayPal" : "a card";
+  if (balanceMinor < chargeStep(code, gateway))
+    return `The ${amount} left on this invoice is less than the smallest amount ${payer} can be charged in ${code} (${stripeChargeStepText(code, gateway)}), so it can't be paid ${gateway === "paypal" ? "with PayPal" : "online"}. Please contact the business to settle it.`;
+  return `The ${amount} left on this invoice includes a fraction of a unit, which ${payer} can't be charged in ${code}, so it can't be paid ${gateway === "paypal" ? "with PayPal" : "online"}. Please contact the business to settle it.`;
 }
 
 /** A payment schedule's installments for the portal and the PDF: amounts as decimal strings. */
@@ -700,8 +737,8 @@ export function resolveInvoicePayAmount(
   ctx: OpContext,
   inv: InvoiceRow,
   input: { amount?: number | string; tipAmount?: number | string | null },
-  /** "stripe": the amounts are fitted to what Stripe can charge exactly (stripeCardCharge). */
-  gateway: "stripe" | "paypal" = "paypal",
+  /** The amounts are fitted to what the gateway can charge exactly (stripeCardCharge, #523, #535). */
+  gateway: ChargeGateway = "paypal",
 ): { amountMinor: number; tipMinor: number; chargeMinor: number } {
   const paymentOptions = invoicePaymentOptions(ctx);
   const choices = invoicePaymentChoices(ctx, inv);
@@ -734,8 +771,7 @@ export function resolveInvoicePayAmount(
     const tipCurrency = inv.currencyCode || getBusinessProfile(ctx.db).currency;
     tipMinor = roundMinorToCurrency(currencyMinor(input.tipAmount, tipCurrency), tipCurrency);
   }
-  if (gateway === "stripe") return cardPayAmount(ctx, inv, choices, amountMinor, tipMinor);
-  return { amountMinor, tipMinor, chargeMinor: amountMinor + tipMinor };
+  return cardPayAmount(ctx, inv, choices, amountMinor, tipMinor, gateway);
 }
 
 /**
@@ -748,14 +784,15 @@ export function cardAmountProblem(
   amountMinor: number,
   outstandingMinor: number,
   currency: string,
+  gateway: ChargeGateway = "stripe",
 ): { status: 400 | 409; code: string; message: string } | null {
-  const step = stripeChargeStepMinor(currency);
+  const step = chargeStep(currency, gateway);
   if (step === 1 || amountMinor % step === 0) return null;
   if (amountMinor !== outstandingMinor)
     return {
       status: 400,
       code: "invalid_amount",
-      message: `Card payments in ${currency} are charged in steps of ${stripeChargeStepText(currency)}: enter an amount in those steps, or pay the full balance.`,
+      message: `${gatewayPayments(gateway)} in ${currency} are charged in steps of ${stripeChargeStepText(currency, gateway)}: enter an amount in those steps, or pay the full balance.`,
     };
   // A whole-unit currency's fraction (only from before #459) can't be card rounding either: those
   // currencies keep no fractions, so it would come back as a new fraction of credit.
@@ -763,14 +800,14 @@ export function cardAmountProblem(
     return {
       status: 409,
       code: "below_card_minimum",
-      message: belowCardStepMessage(amountMinor, currency),
+      message: belowCardStepMessage(amountMinor, currency, gateway),
     };
   return null;
 }
 
 /**
  * A card payment's amounts in a currency Stripe charges in steps (KWD 0.010; JPY, UGX, ISK whole
- * units; #523, #508). The amount the page showed and sent is what Stripe charges and what the invoice
+ * units; #523, #508), or a PayPal payment's in one PayPal charges in whole units (HUF, TWD; #535). The amount the page showed and sent is what Stripe charges and what the invoice
  * records: a partial amount must be one Stripe can charge; the balance is charged rounded up, the few
  * fils above it recorded as card rounding when the payment arrives; a tip takes the rounding of the
  * total. A balance below one step (a pre-#459 ¥0.50) can't be charged without making a new fraction
@@ -782,11 +819,12 @@ function cardPayAmount(
   choices: PaymentChoices,
   amountMinor: number,
   tipMinor: number,
+  gateway: ChargeGateway,
 ): { amountMinor: number; tipMinor: number; chargeMinor: number } {
   const currency = (inv.currencyCode || getBusinessProfile(ctx.db).currency).toUpperCase();
-  const problem = cardAmountProblem(amountMinor, choices.outstandingMinor, currency);
+  const problem = cardAmountProblem(amountMinor, choices.outstandingMinor, currency, gateway);
   if (problem) throw new OpError(problem.status, problem.message, { code: problem.code });
-  const charge = stripeCardCharge(amountMinor, tipMinor, currency);
+  const charge = stripeCardCharge(amountMinor, tipMinor, currency, gateway);
   return { amountMinor, tipMinor: charge.tipMinor, chargeMinor: charge.chargeMinor };
 }
 

@@ -11,7 +11,7 @@ import {
   moneyText,
   normalizeMoney,
 } from "../../shared/money";
-import { stripeCardCharge, stripeChargeStepMinor } from "../../shared/gateway-amounts";
+import { chargeStepMinor, stripeCardCharge } from "../../shared/gateway-amounts";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
@@ -313,6 +313,7 @@ type PortalPaymentOptions = {
   openInstallments?: Array<{ position: number; dueDate: string; due: string }>;
   /** Why a card charge differs from the balance (KWD is charged in steps of 0.010; #523). */
   cardChargeNote?: string | null;
+  paypalChargeNote?: string | null;
 };
 
 /**
@@ -517,25 +518,30 @@ export function PublicInvoicePortalPage() {
       : outstanding;
   const chosenTip = allowTips && tipAmount.trim() ? Number(tipAmount) : 0;
   const tipToAdd = Number.isFinite(chosenTip) && chosenTip > 0 ? chosenTip : 0;
-  // A card is charged in the steps Stripe takes (KWD 0.010s): a partial amount is typed in them, and
-  // each button shows what Stripe charges, the tip taking the rounding (#523). PayPal is exact.
+  // A card is charged in the steps Stripe takes (KWD 0.010s), PayPal in whole HUF and TWD: a partial
+  // amount is typed in them, and each button shows what is charged, the tip taking the rounding
+  // (#523, #535).
   const byCard = payProvider !== "paypal";
-  const cardStep = byCard ? stripeChargeStepMinor(currency) : 1;
+  const gateway = byCard ? "stripe" : "paypal";
+  const cardStep = chargeStepMinor(currency, gateway);
   const amountDecimals =
-    cardStep > 1 && moneyDecimals(currency) === 3 ? 2 : moneyDecimals(currency);
+    cardStep > 1 && moneyDecimals(currency) === 3
+      ? 2
+      : cardStep >= 100 && moneyDecimals(currency) === 2
+        ? 0
+        : moneyDecimals(currency);
   const charged = (amount: number) =>
-    byCard
-      ? Number(
-          formatCurrencyMinor(
-            stripeCardCharge(
-              currencyMinor(amount, currency),
-              currencyMinor(tipToAdd, currency),
-              currency,
-            ).chargeMinor,
-            currency,
-          ),
-        )
-      : amount + tipToAdd;
+    Number(
+      formatCurrencyMinor(
+        stripeCardCharge(
+          currencyMinor(amount, currency),
+          currencyMinor(tipToAdd, currency),
+          currency,
+          gateway,
+        ).chargeMinor,
+        currency,
+      ),
+    );
   const offStep =
     cardStep > 1 &&
     Math.abs(chosenAmount - outstanding) > 1e-9 &&
@@ -553,7 +559,9 @@ export function PublicInvoicePortalPage() {
       : !Number.isFinite(chosenTip) || chosenTip < 0
         ? t("enterValidTip")
         : "";
-  const cardChargeNote = byCard ? str(payload.paymentOptions?.cardChargeNote) : "";
+  const cardChargeNote = str(
+    byCard ? payload.paymentOptions?.cardChargeNote : payload.paymentOptions?.paypalChargeNote,
+  );
 
   const docData: PaperDocumentData = {
     type: "invoice",
