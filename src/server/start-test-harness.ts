@@ -127,10 +127,15 @@ function routeTable(): RouteEntry[] {
   return routes;
 }
 
+/**
+ * Like the router: static segments match case-insensitively and a trailing slash is ignored
+ * (`/api/Clients/x/MERGE/` reaches the merge route), so tests see what production serves.
+ */
 function matchRoute(pathname: string): { file: string; params: Record<string, string> } | null {
-  if (!pathname.startsWith("/api/")) return null;
+  if (!pathname.toLowerCase().startsWith("/api/")) return null;
   const parts = pathname
     .slice("/api/".length)
+    .replace(/(.)\/+$/, "$1")
     .split("/")
     .map((p) => decodeURIComponent(p));
   for (const route of routeTable()) {
@@ -148,7 +153,7 @@ function matchRoute(pathname: string): { file: string; params: Record<string, st
         break;
       }
       if (seg.startsWith("$")) params[seg.slice(1)] = part;
-      else if (seg !== part) {
+      else if (seg.toLowerCase() !== part.toLowerCase()) {
         ok = false;
         break;
       }
