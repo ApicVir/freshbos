@@ -87,6 +87,7 @@ import {
   fiscalYearStartOf,
 } from "../../shared/fiscal-year";
 import { currencyDecimals, formatMinor } from "../../shared/money";
+import { stripeConvertedFeeNote } from "../../shared/gateway-amounts";
 import { spreadDiscountMinor } from "../../shared/document-math";
 import { comparisonPeriod, mergeComparisonRows, parseCompareMode } from "./report-compare";
 import { taxPaymentReportDate } from "./tax-payments";
@@ -4122,6 +4123,13 @@ export function runReport(
         ...base,
         title: "Online Payments",
         subtitle: `Gateway Payouts & Transactions (${currency})`,
+        ...(list.some((o) => stripeConvertedFeeNote(o.rawJson, currency))
+          ? {
+              footnotes: [
+                "Some Stripe fees are approximate: Stripe charged them in the account's settlement currency, and they are converted at Stripe's exchange rate for the payment. Stripe's own figures are shown on each payment in Payments → Online Payments.",
+              ],
+            }
+          : {}),
         columns: [
           { key: "date", label: "Date" },
           { key: "client", label: "Client" },

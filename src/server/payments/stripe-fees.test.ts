@@ -5,6 +5,8 @@ import { onlinePaymentOrders } from "../../db/schema";
 import { getStripeCheckoutConfig } from "../ops/public-shared";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { stripeConvertedFeeNote } from "../../shared/gateway-amounts";
+import { runReport } from "../repositories/reports";
 import {
   applyStripeBalanceTransaction,
   runStripeFeeStep,
@@ -19,7 +21,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-type Bt = { id: string; currency: string; amount: number; fee: number; net: number };
+type Bt = {
+  id: string;
+  currency: string;
+  amount: number;
+  fee: number;
+  net: number;
+  exchange_rate?: number | null;
+};
 
 /** Stripe answering PaymentIntents (with the balance transaction expanded) and balance transactions. */
 function fakeStripe(intents: Record<string, Bt | null | "error">) {
@@ -78,6 +87,7 @@ async function setup() {
     fee?: string | null;
     date?: string;
     gateway?: string;
+    raw?: Record<string, unknown>;
   }) =>
     t.db
       .insert(onlinePaymentOrders)
@@ -93,7 +103,7 @@ async function setup() {
         feeAmount: o.fee ?? null,
         netAmount: o.fee ? "0.00" : null,
         currencyCode: o.currency ?? "USD",
-        rawJson: { payment_intent: o.chargeId },
+        rawJson: { payment_intent: o.chargeId, ...o.raw },
       })
       .run();
   const order = (sourceId: string) =>
@@ -160,14 +170,115 @@ describe("Stripe processing fees (#447)", () => {
     expect([a.netAmount, b.netAmount]).toEqual(["96.90", "48.45"]);
   });
 
-  it("leaves the fee empty when Stripe settled in another currency", async () => {
+  it("converts the fee of a payment settled in another currency at Stripe's exchange rate (#476)", async () => {
     const s = await setup();
     s.addOrder({ sourceId: "stripe-eur", chargeId: "pi_eur", amount: "100.00", currency: "EUR" });
-    fakeStripe({ pi_eur: { id: "txn_e", currency: "usd", amount: 10800, fee: 343, net: 10457 } });
+    // 100.00 EUR settled as 108.00 USD (exchange_rate 1.08); Stripe's fee 3.43 USD.
+    fakeStripe({
+      pi_eur: {
+        id: "txn_e",
+        currency: "usd",
+        amount: 10800,
+        fee: 343,
+        net: 10457,
+        exchange_rate: 1.08,
+      },
+    });
     await runStripeFeeStep({ db: s.t.db, stripe: s.stripe });
     const o = s.order("stripe-eur");
-    expect(o.feeAmount).toBeNull();
-    expect((o.rawJson as any).stripe_fee).toMatchObject({ status: "other_currency", fee: 343 });
+    // 3.43 / 1.08 = 3.1759… → 3.18 EUR.
+    expect(o.feeAmount).toBe("3.18");
+    expect(o.netAmount).toBe("96.82");
+    expect((o.rawJson as any).stripe_fee).toMatchObject({
+      status: "converted",
+      currency: "USD",
+      fee: 343,
+      net: 10457,
+      exchange_rate: 1.08,
+    });
+    expect(stripeConvertedFeeNote(o.rawJson, "EUR")).toBe(
+      "Approximate: Stripe charged the fee in USD, fee 3.43 USD, net 104.57 USD, converted at 1 EUR = 1.08 USD.",
+    );
+    expect(stripeFeesPendingAt(s.t.db)).toBeNull();
+    // The Online Payments report says the fee is approximate.
+    const report = runReport(s.t.db, "online-payments", {
+      start: "2000-01-01",
+      end: "2999-12-31",
+      currency: "EUR",
+    });
+    expect(report.footnotes?.join(" ")).toContain("approximate");
+  });
+
+  it("converts into a three-decimal currency and from a zero-decimal settlement currency", async () => {
+    const s = await setup();
+    s.addOrder({ sourceId: "stripe-kwd", chargeId: "pi_kwd", amount: "10.000", currency: "KWD" });
+    // 10 KWD settled as 4,900 JPY (1 KWD = 490 JPY); fee 182 JPY → 0.371 KWD.
+    fakeStripe({
+      pi_kwd: {
+        id: "txn_k",
+        currency: "jpy",
+        amount: 4900,
+        fee: 182,
+        net: 4718,
+        exchange_rate: 490,
+      },
+    });
+    await runStripeFeeStep({ db: s.t.db, stripe: s.stripe });
+    expect(s.order("stripe-kwd").feeAmount).toBe("0.371");
+    expect(s.order("stripe-kwd").netAmount).toBe("9.629");
+  });
+
+  it("reads again a payment #473 left without a fee for its currency, and fills it", async () => {
+    const s = await setup();
+    s.addOrder({
+      sourceId: "stripe-old-eur",
+      chargeId: "pi_old_eur",
+      amount: "50.00",
+      currency: "EUR",
+      raw: {
+        stripe_fee: {
+          status: "other_currency",
+          balance_transaction: "txn_o",
+          currency: "USD",
+          fee: 190,
+          net: 5210,
+        },
+      },
+    });
+    expect(stripeFeesPendingAt(s.t.db)).not.toBeNull();
+    const calls = fakeStripe({
+      pi_old_eur: {
+        id: "txn_o",
+        currency: "usd",
+        amount: 5400,
+        fee: 190,
+        net: 5210,
+        exchange_rate: 1.08,
+      },
+    });
+    await runStripeFeeStep({ db: s.t.db, stripe: s.stripe });
+    expect(calls).toHaveLength(1);
+    expect(s.order("stripe-old-eur").feeAmount).toBe("1.76");
+    expect(stripeFeesPendingAt(s.t.db)).toBeNull();
+  });
+
+  it("uses the settled amount when Stripe gives no exchange rate, and leaves no fee without either", async () => {
+    const s = await setup();
+    s.addOrder({ sourceId: "stripe-a", chargeId: "pi_a", amount: "100.00", currency: "EUR" });
+    s.addOrder({ sourceId: "stripe-b", chargeId: "pi_b", amount: "100.00", currency: "EUR" });
+    fakeStripe({
+      pi_a: { id: "txn_a", currency: "usd", amount: 10800, fee: 343, net: 10457 },
+      pi_b: { id: "txn_b", currency: "usd", amount: 0, fee: 343, net: -343 },
+    });
+    await runStripeFeeStep({ db: s.t.db, stripe: s.stripe });
+    expect(s.order("stripe-a").feeAmount).toBe("3.18");
+    const b = s.order("stripe-b");
+    expect(b.feeAmount).toBeNull();
+    expect((b.rawJson as any).stripe_fee).toMatchObject({
+      status: "other_currency",
+      exchange_rate: null,
+    });
+    // Not read again in a loop.
     expect(stripeFeesPendingAt(s.t.db)).toBeNull();
   });
 
@@ -243,6 +354,7 @@ describe("Stripe processing fees (#447)", () => {
         amount: 1000,
         fee: 59,
         net: 941,
+        exchangeRate: null,
       }),
     ).toBe(0);
     expect(s.order("stripe-x").feeAmount).toBe("0.50");

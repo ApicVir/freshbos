@@ -14,15 +14,26 @@
  * Only empty fees are filled (`fee_amount IS NULL`), so a repeated event or run changes nothing, and
  * a fee already set (by hand, or by an import) is never overwritten.
  *
- * Currency: the balance transaction is in the Stripe account's settlement currency. When that
- * differs from the payment's currency (a EUR charge on a USD account), the fee isn't in the
- * payment's currency and is not filled: Stripe's figures are kept in the order's raw JSON
- * (`stripe_fee`) and Online Payments shows no fee for it, rather than a fee in the wrong currency.
+ * Currency (#476): the balance transaction is in the Stripe account's settlement currency. When that
+ * differs from the payment's currency (a EUR charge on a USD account), Stripe converted the charge at
+ * the balance transaction's `exchange_rate` (charge amount × exchange_rate = settlement amount:
+ * https://docs.stripe.com/api/balance_transactions/object#balance_transaction_object-exchange_rate).
+ * The fee is converted back into the payment's currency (`fee / exchange_rate`, rounded to the
+ * currency) and filled, marked `status: "converted"`; Stripe's own figures in the settlement currency
+ * (fee, net, currency, exchange_rate) are kept in the order's raw JSON (`stripe_fee`), and Online
+ * Payments shows the converted fee as approximate, with Stripe's figures. Payments #473 left
+ * unfilled for this reason (`status: "other_currency"`, no exchange rate kept) are read again by the
+ * alarm step. When no rate can be found the fee stays empty rather than in the wrong currency.
  */
 import { and, eq, isNull, like, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { onlinePaymentOrders } from "../../db/schema";
-import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  moneyScale,
+  roundMinorToCurrency,
+} from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import {
   fromStripeAmount,
@@ -50,6 +61,8 @@ const RETRY_AFTER_MS = [
 type OrderRow = typeof onlinePaymentOrders.$inferSelect;
 
 const STATUS = sql`json_extract(${onlinePaymentOrders.rawJson}, '$.stripe_fee.status')`;
+/** Set (possibly to null) on rows looked at since #476; #473's "other_currency" rows lack it. */
+const RATE_TYPE = sql`json_type(${onlinePaymentOrders.rawJson}, '$.stripe_fee.exchange_rate')`;
 const NEXT_AT = sql<
   number | null
 >`json_extract(${onlinePaymentOrders.rawJson}, '$.stripe_fee.next_at')`;
@@ -62,7 +75,8 @@ function missingFee(cutoffDate: string) {
     like(onlinePaymentOrders.sourceId, "stripe-%"),
     like(onlinePaymentOrders.chargeId, "pi_%"),
     sql`${onlinePaymentOrders.transactionDate} >= ${cutoffDate}`,
-    sql`${STATUS} IS NULL`,
+    // Not looked at yet, or settled in another currency before the fee was converted (#476).
+    sql`(${STATUS} IS NULL OR (${STATUS} = 'other_currency' AND ${RATE_TYPE} IS NULL))`,
   );
 }
 
@@ -114,14 +128,17 @@ export function applyStripeBalanceTransaction(
   const pending = orders.filter((o) => o.feeAmount === null || o.feeAmount === undefined);
   if (pending.length === 0) return 0;
   const currency = (pending[0].currencyCode ?? "").toUpperCase();
+  const amounts = orders.map((o) => currencyMinor(o.amount, currency));
+  const rate = bt.currency === currency ? null : settlementRate(bt, amounts, currency);
   const stripeFigures = {
     balance_transaction: bt.id,
     currency: bt.currency,
     fee: bt.fee,
     net: bt.net,
+    ...(bt.currency === currency ? {} : { exchange_rate: rate }),
   };
-  if (bt.currency !== currency) {
-    // Settled in another currency: keep Stripe's figures, fill nothing (see the header).
+  if (bt.currency !== currency && rate === null) {
+    // Settled in another currency and no rate to convert with: keep Stripe's figures, fill nothing.
     for (const o of pending)
       db.update(onlinePaymentOrders)
         .set({
@@ -131,9 +148,15 @@ export function applyStripeBalanceTransaction(
         .run();
     return 0;
   }
-  const feeMinor = currencyMinor(fromStripeAmount(bt.fee, currency), currency);
+  const feeMinor =
+    rate === null
+      ? currencyMinor(fromStripeAmount(bt.fee, currency), currency)
+      : roundMinorToCurrency(
+          Math.round((fromStripeAmount(bt.fee, bt.currency) / rate) * 10 ** moneyScale(currency)),
+          currency,
+        );
+  const status = rate === null ? "filled" : "converted";
   // The fee is shared by every order of the charge; those with a fee already keep theirs.
-  const amounts = orders.map((o) => currencyMinor(o.amount, currency));
   const shares = allocate(feeMinor, amounts);
   let filled = 0;
   orders.forEach((o, i) => {
@@ -143,7 +166,7 @@ export function applyStripeBalanceTransaction(
       .set({
         feeAmount: formatCurrencyMinor(fee, currency),
         netAmount: formatCurrencyMinor(amounts[i] - fee, currency),
-        rawJson: { ...rawOf(o), stripe_fee: { status: "filled", ...stripeFigures } },
+        rawJson: { ...rawOf(o), stripe_fee: { status, ...stripeFigures } },
       })
       .where(and(eq(onlinePaymentOrders.id, o.id), isNull(onlinePaymentOrders.feeAmount)))
       .run();
@@ -152,13 +175,30 @@ export function applyStripeBalanceTransaction(
   return filled;
 }
 
+/**
+ * The rate from the payment's currency to the settlement currency: the balance transaction's
+ * `exchange_rate`, or (should Stripe leave it out) its amount over the charge's amount. Null when
+ * neither is known.
+ */
+function settlementRate(
+  bt: StripeBalanceTransaction,
+  amountsMinor: number[],
+  currency: string,
+): number | null {
+  if (bt.exchangeRate) return bt.exchangeRate;
+  const gross = amountsMinor.reduce((s, v) => s + v, 0) / 10 ** moneyScale(currency);
+  const settled = fromStripeAmount(bt.amount, bt.currency);
+  return gross > 0 && settled > 0 ? settled / gross : null;
+}
+
 /** Looks again later (or gives up after the last retry) at a PaymentIntent with no fee yet. */
 function postpone(db: DatabaseClient, paymentIntentId: string, now: number, reason: string) {
   for (const o of ordersOf(db, paymentIntentId)) {
     if (o.feeAmount !== null && o.feeAmount !== undefined) continue;
     const raw = rawOf(o);
     const prev = isRecord(raw.stripe_fee) ? raw.stripe_fee : {};
-    if (prev.status) continue;
+    // Done with, except a #473 "other_currency" row being read again for its exchange rate (#476).
+    if (prev.status && prev.status !== "other_currency") continue;
     const attempts = (Number(prev.attempts) || 0) + 1;
     const wait = RETRY_AFTER_MS[attempts - 1];
     const stripe_fee =
