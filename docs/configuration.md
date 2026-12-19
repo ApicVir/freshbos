@@ -265,8 +265,10 @@ there is no built-in DSN, so no error from any install ever reaches the Freshbos
 ### Set it up
 
 1. In Sentry, create a project (platform: **Cloudflare Workers** or **JavaScript**). In the project's
-   settings, under **Security & Privacy**, turn on **Prevent Storing of IP Addresses** (Freshbos never
-   sends them, this makes sure).
+   settings, under **Security & Privacy**, turn on **Prevent Storing of IP Addresses**. Freshbos never
+   sends an IP address and tells Sentry not to infer one from the connection, but turn this on too as
+   a second layer: it makes Sentry drop any IP address (and the location it derives from it) on its
+   side, whatever an SDK sends.
 2. Copy its DSN: **Project Settings → Client Keys (DSN)**. A DSN is public by design (the browser needs
    it), so it can be a plain variable or a secret:
 
@@ -321,7 +323,10 @@ What's never sent:
 
 - request and response bodies, cookies, query strings and every other header (`Authorization`,
   `Cookie`, `CF-Connecting-IP`, `Referer`, `User-Agent`…),
-- the user: no id, email, name or IP address (the SDKs are set never to infer one),
+- the user: no id, email, name or IP address. Each event and transaction carries
+  `user.ip_address: null` and `sdk.settings.infer_ip: "never"`, which tell Sentry not to fill in the
+  IP address, or the city and region it looks up from it, from the connection the event arrived on
+  (see Sentry's [event SDK settings](https://develop.sentry.dev/sdk/data-model/event-payloads/sdk/)),
 - local variables in stack frames, console arguments and database query parameters,
 - email addresses, money amounts (`$1,250.00`, `CAD 45.50`, `99.95`) and long account-like numbers in
   error messages and breadcrumbs: they're replaced with `[email]`, `[amount]` and `[number]` before the
