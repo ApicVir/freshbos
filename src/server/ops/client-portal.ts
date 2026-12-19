@@ -83,7 +83,7 @@ import {
   publicBusiness,
   publicRateLimit,
 } from "./public-shared";
-import { sessionOf } from "./domain-shared";
+import { isRecord, sessionOf } from "./domain-shared";
 import {
   detachDocumentAttachment,
   DOCUMENT_ATTACHMENT_RELATION,
@@ -641,6 +641,11 @@ export const portalDocuments = defineOp({
       currencyCode: p.currencyCode || fallbackCurrency,
       type: p.type ?? "",
       invoiceNumber: p.invoiceSourceId ? (invoiceNumbers.get(p.invoiceSourceId) ?? "") : "",
+      // What of an online payment was refunded (#699): a refunded payment isn't just "0.00".
+      refunded:
+        isRecord(p.rawJson) && toThousandths(p.rawJson.refunded_amount as string | undefined) > 0
+          ? fromThousandths(toThousandths(p.rawJson.refunded_amount as string))
+          : null,
     }));
 
     const creditBalance = new Map<string, number>();

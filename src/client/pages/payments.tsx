@@ -76,6 +76,7 @@ import {
 } from "../components/form-bits";
 import {
   isOnlinePayment,
+  hasRefundableLeft,
   isStripePayment,
   RefundPaymentModal,
   useCanRefundPayments,
@@ -1475,7 +1476,7 @@ export function PaymentsPage() {
               label: "Refund",
               onClick: (p) => setRefunding(p),
               isVisible: (p) =>
-                canRefund && !isDeletedPayment(p) && isStripePayment(p) && Number(p.amount) > 0,
+                canRefund && !isDeletedPayment(p) && isStripePayment(p) && hasRefundableLeft(p),
             },
             {
               label: "View Invoice",

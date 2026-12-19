@@ -103,6 +103,7 @@ import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import {
   isOnlinePayment,
+  hasRefundableLeft,
   isStripePayment,
   refundedLabel,
   RefundPaymentModal,
@@ -2861,7 +2862,7 @@ export function InvoiceDetailPage() {
                             <Pencil size={14} />
                           </button>
                         ) : null}
-                        {canRefund && isStripePayment(p) && Number(p.amount) > 0 ? (
+                        {canRefund && isStripePayment(p) && hasRefundableLeft(p) ? (
                           <button
                             type="button"
                             className="btn ghost sm"

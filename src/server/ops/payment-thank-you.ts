@@ -34,6 +34,12 @@ function draftFor(ctx: OpContext, sourceId: string) {
   } catch {
     throw new OpError(404, "Payment not found");
   }
+  // A payment refunded in full (#699): no "Thank you for your payment of $0.00".
+  if (draft.refundedInFull)
+    throw new OpError(
+      409,
+      "This payment was refunded in full, so there's nothing to thank the client for.",
+    );
   return draft;
 }
 

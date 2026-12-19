@@ -78,6 +78,8 @@ type PortalPayment = {
   currencyCode: string;
   type: string;
   invoiceNumber: string;
+  /** What was refunded of it (#699), or null. */
+  refunded?: string | null;
 };
 type PortalCredit = {
   creditNumber: string;
@@ -1739,7 +1741,14 @@ function PaymentTable({
             <td>{formatDate(p.date, locale)}</td>
             <td>{p.invoiceNumber || "—"}</td>
             <td>{p.type || "—"}</td>
-            <td style={{ textAlign: "right" }}>{money(p.amount, p.currencyCode, locale)}</td>
+            <td style={{ textAlign: "right" }}>
+              {money(p.amount, p.currencyCode, locale)}
+              {p.refunded ? (
+                <div className="muted small">
+                  {t("paymentRefunded", { amount: money(p.refunded, p.currencyCode, locale) })}
+                </div>
+              ) : null}
+            </td>
           </tr>
         ))}
       </tbody>

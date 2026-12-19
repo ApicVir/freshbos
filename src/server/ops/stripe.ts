@@ -25,7 +25,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { checkoutLinks, clients, invoices, onlinePaymentOrders, payments } from "../../db/schema";
 import { todayISO } from "../../shared/business";
-import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
+import { currencyMinor, formatCurrencyMinor, fromThousandths } from "../../shared/money";
 import {
   recordGatewayInvoicePayment,
   recordTip,
@@ -48,7 +48,9 @@ import {
 import type { SavedCardRow } from "../payments/saved-cards";
 import {
   applyStripeRefunds,
+  applySharedChargeRefunds,
   isSharedCharge,
+  sharedChargeOrders,
   stripeOrderForPaymentIntent,
 } from "../payments/refunds";
 import {
@@ -899,18 +901,8 @@ async function refundEvent(
     ? db.select().from(payments).where(eq(payments.sourceId, order.paymentSourceId)).get()
     : undefined;
   if (!order || !payment) return { ok: true as const, ignored: true };
-  if (isSharedCharge(order)) {
-    // One charge paid several invoices: Stripe's refund doesn't say which. Tell the owner once
-    // per refund (charge.refunded; the refund.* events for the same refund say nothing new).
-    if (type !== "charge.refunded") return { ok: true as const, ignored: true };
-    services.recordEvent("payments.refund_not_applied", "stripe-webhook", {
-      paymentSourceId: payment.sourceId,
-      invoiceSourceId: payment.invoiceSourceId,
-      message:
-        "A refund was made in Stripe for a payment that covered several invoices. Record it by editing those invoices' payments.",
-    });
-    return { ok: true as const, ignored: true };
-  }
+  if (isSharedCharge(order))
+    return sharedChargeRefundEvent(ctx, stripe, type, paymentIntentId, payment);
 
   let incoming = fromEvent;
   let authoritative = false;
@@ -944,6 +936,51 @@ async function refundEvent(
       invoiceSourceId: payment.invoiceSourceId,
       invoiceNumber: inv?.invoiceNumber ?? null,
       organization: inv?.organization ?? null,
+      message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+    });
+    return { ok: true as const, ignored: true };
+  }
+}
+
+/**
+ * A refund of a charge that paid several invoices (#698): Stripe's full list of the charge's refunds
+ * is shared out across the invoices' payments (src/server/payments/refunds.ts). Needs the list, so a
+ * refund isn't placed twice: when Stripe can't be read the webhook is retried.
+ */
+async function sharedChargeRefundEvent(
+  ctx: OpContext,
+  stripe: StripeConfig,
+  type: string,
+  paymentIntentId: string,
+  payment: typeof payments.$inferSelect,
+) {
+  const { db, services } = ctx;
+  let incoming: StripeRefund[];
+  try {
+    incoming = await listStripeRefunds(stripe, paymentIntentId);
+  } catch (err) {
+    throw new OpError(502, err instanceof Error ? err.message : "Couldn't read the refunds");
+  }
+  try {
+    const { newlyRefunded, unplacedMinor } = applySharedChargeRefunds(db, services.recordEvent, {
+      orders: sharedChargeOrders(db, paymentIntentId),
+      incoming,
+      authoritative: true,
+      source: "stripe",
+      actor: "stripe-webhook",
+    });
+    // Told once per refund (charge.refunded; the refund.* events for it say nothing new).
+    if (unplacedMinor > 0 && type === "charge.refunded")
+      services.recordEvent("payments.refund_not_applied", "stripe-webhook", {
+        paymentSourceId: payment.sourceId,
+        invoiceSourceId: payment.invoiceSourceId,
+        message: `A refund made in Stripe is ${fromThousandths(unplacedMinor)} ${String(payment.currencyCode ?? "").toUpperCase()} more than is left of the invoices' payments it covered. Check the client's credit.`,
+      });
+    return { ok: true as const, refunded: newlyRefunded.length };
+  } catch (err) {
+    services.recordEvent("payments.refund_not_applied", "stripe-webhook", {
+      paymentSourceId: payment.sourceId,
+      invoiceSourceId: payment.invoiceSourceId,
       message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
     });
     return { ok: true as const, ignored: true };

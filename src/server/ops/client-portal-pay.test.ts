@@ -57,12 +57,51 @@ function fakeStripe() {
   const sessions = new Map<string, FakeSession>();
   const calls: Array<{ method: string; path: string }> = [];
   const detached: string[] = [];
+  const refunds: Array<Record<string, any>> = [];
+  const refundPosts: URLSearchParams[] = [];
+  let refundTime = 1_800_000_000;
+  const addRefund = (pi: string, amount: number, metadata: Record<string, string> = {}) => {
+    const refund = {
+      id: `re_${refunds.length + 1}`,
+      object: "refund",
+      amount,
+      currency: "usd",
+      payment_intent: pi,
+      status: "succeeded",
+      reason: null,
+      created: ++refundTime,
+      metadata,
+    };
+    refunds.push(refund);
+    return refund;
+  };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string | URL, init?: RequestInit) => {
-      const { pathname: path } = new URL(String(url));
+      const u = new URL(String(url));
+      const path = u.pathname;
       const method = init?.method ?? "GET";
       calls.push({ method, path });
+      if (path === "/v1/refunds") {
+        if (method === "GET")
+          return Response.json({
+            object: "list",
+            has_more: false,
+            data: refunds
+              .filter((r) => r.payment_intent === u.searchParams.get("payment_intent"))
+              .reverse(),
+          });
+        const params = new URLSearchParams(String(init?.body));
+        refundPosts.push(params);
+        const metadata: Record<string, string> = {};
+        for (const [k, v] of params) {
+          const mk = k.match(/^metadata\[(.+)\]$/);
+          if (mk) metadata[mk[1]] = v;
+        }
+        return Response.json(
+          addRefund(String(params.get("payment_intent")), Number(params.get("amount")), metadata),
+        );
+      }
       if (method === "POST" && path === "/v1/checkout/sessions") {
         const id = `cs_${sessions.size + 1}`;
         const params = new URLSearchParams(String(init?.body));
@@ -123,7 +162,15 @@ function fakeStripe() {
   );
   const created = () =>
     calls.filter((c) => c.method === "POST" && c.path === "/v1/checkout/sessions");
-  return { sessions, calls, created, detached };
+  return {
+    sessions,
+    calls,
+    created,
+    detached,
+    refundPosts,
+    /** A refund made in the Stripe dashboard. */
+    dashboardRefund: (pi: string, amount: number) => addRefund(pi, amount),
+  };
 }
 
 async function setup(opts: { stripe?: boolean } = {}) {
@@ -703,30 +750,130 @@ describe("the webhook for a portal payment", () => {
     expect(card).toMatchObject({ paymentMethodId: "pm_new", last4: "4242" });
   });
 
-  it("doesn't refund a payment that shared its charge with other invoices, in the app or from Stripe", async () => {
+  it("refunds one invoice's part of a shared charge from the app, in full (#698)", async () => {
     const s = await setup();
     const stripe = fakeStripe();
     await s.checkout([{ token: s.tokens.a1 }, { token: s.tokens.a2 }]);
     await s.webhook(s.completedEvent(stripe, "cs_1"));
-    const [payment] = s.paymentsOf("a1");
+    const [p1] = s.paymentsOf("a1");
+    const [p2] = s.paymentsOf("a2");
     s.t.setCookie(s.staffCookie);
-    const refund = await s.t.request("POST", `/api/payments/${payment.sourceId}/refund`, {});
-    expect(refund.status).toBe(409);
-    expect(refund.json.error).toMatch(/several invoices/);
+    const info = await s.t.request("GET", `/api/payments/${p2.sourceId}/refund`);
+    expect(info.status, JSON.stringify(info.json)).toBe(200);
+    expect(info.json.data).toMatchObject({ charged: "250.50", refundable: "250.50" });
 
-    const res = await s.webhook({
-      id: "evt_refund",
-      type: "charge.refunded",
-      data: {
-        object: {
-          payment_intent: "pi_cs_1",
-          refunds: { data: [{ id: "re_1", amount: 1000, status: "succeeded" }] },
-        },
-      },
+    const refund = await s.t.request("POST", `/api/payments/${p2.sourceId}/refund`, {
+      requestId: "req-shared-1",
     });
-    expect(res.json).toMatchObject({ ok: true, ignored: true });
+    expect(refund.status, JSON.stringify(refund.json)).toBe(200);
+    // Against the one charge, for this invoice's part, naming the payment.
+    expect(stripe.refundPosts).toHaveLength(1);
+    expect(stripe.refundPosts[0].get("payment_intent")).toBe("pi_cs_1");
+    expect(stripe.refundPosts[0].get("amount")).toBe("25050");
+    expect(stripe.refundPosts[0].get("metadata[freshbos_payment_source_id]")).toBe(p2.sourceId);
+    expect(s.paymentsOf("a2")[0].amount).toBe("0.00");
+    expect(s.inv("a2").outstanding).toBe("250.50");
     expect(s.paymentsOf("a1")[0].amount).toBe("100.00");
-    expect(s.paymentsOf("a2")[0].amount).toBe("250.50");
+    expect(s.inv("a1").outstanding).toBe("0.00");
+
+    // Stripe's webhook for the same refund changes nothing, and the other invoice can still be refunded.
+    const hook = await s.webhook({
+      id: "evt_refund_app",
+      type: "charge.refunded",
+      data: { object: { id: "ch_1", object: "charge", payment_intent: "pi_cs_1" } },
+    });
+    expect(hook.status).toBe(200);
+    expect(s.paymentsOf("a1")[0].amount).toBe("100.00");
+    expect(s.paymentsOf("a2")[0].amount).toBe("0.00");
+    expect(
+      (await s.t.request("GET", `/api/payments/${p1.sourceId}/refund`)).json.data.refundable,
+    ).toBe("100.00");
+    expect(
+      (await s.t.request("GET", `/api/payments/${p2.sourceId}/refund`)).json.data.refundable,
+    ).toBe("0.00");
+  });
+
+  it("shares a Stripe dashboard refund of a shared charge across its invoices, in order, once (#698)", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    await s.checkout([{ token: s.tokens.a1 }, { token: s.tokens.a2 }]);
+    await s.webhook(s.completedEvent(stripe, "cs_1"));
+    let n = 0;
+    const refunded = () =>
+      s.webhook({
+        id: `evt_dash_${++n}`,
+        type: "charge.refunded",
+        data: { object: { id: "ch_1", object: "charge", payment_intent: "pi_cs_1" } },
+      });
+    // 150.00: the first invoice's 100.00, then 50.00 of the second.
+    stripe.dashboardRefund("pi_cs_1", 15000);
+    expect((await refunded()).status).toBe(200);
+    expect(s.paymentsOf("a1")[0].amount).toBe("0.00");
+    expect(s.paymentsOf("a2")[0].amount).toBe("200.50");
+    // Delivered again: nothing moves.
+    expect((await refunded()).status).toBe(200);
+    expect(s.paymentsOf("a1")[0].amount).toBe("0.00");
+    expect(s.paymentsOf("a2")[0].amount).toBe("200.50");
+    // The rest: a full refund of the charge is recorded too.
+    stripe.dashboardRefund("pi_cs_1", 20050);
+    expect((await refunded()).status).toBe(200);
+    expect(s.paymentsOf("a1")[0].amount).toBe("0.00");
+    expect(s.paymentsOf("a2")[0].amount).toBe("0.00");
+    expect(s.inv("a1").outstanding).toBe("100.00");
+    expect(s.inv("a2").outstanding).toBe("250.50");
+    const orders = s.t.db.select().from(schema.onlinePaymentOrders).all();
+    expect(orders.map((o) => o.status)).toEqual(["refunded", "refunded"]);
+    // The client's Payments tab says what was refunded, not just 0.00 (#699).
+    const docs = await s.call("GET", "/api/portal/documents", undefined, s.acme);
+    expect(
+      (docs.json.data.payments as Array<{ amount: string; refunded: string | null }>)
+        .map((p) => [p.amount, p.refunded])
+        .sort((a, b) => String(a[1]).localeCompare(String(b[1]))),
+    ).toEqual([
+      ["0.00", "100.00"],
+      ["0.00", "250.50"],
+    ]);
+    expect(
+      s.t.db
+        .select()
+        .from(schema.appEvents)
+        .all()
+        .some((e) => e.type === "payments.refund_not_applied"),
+    ).toBe(false);
+  });
+
+  it("a payment lowered by hand for a dashboard refund before #698 isn't lowered twice", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    await s.checkout([{ token: s.tokens.a1 }, { token: s.tokens.a2 }]);
+    await s.webhook(s.completedEvent(stripe, "cs_1"));
+    // The owner refunded 50.00 of the second invoice in Stripe and lowered its payment by hand.
+    const [p2] = s.paymentsOf("a2");
+    s.t.db
+      .update(schema.payments)
+      .set({ amount: "200.50" })
+      .where(eq(schema.payments.sourceId, p2.sourceId))
+      .run();
+    stripe.dashboardRefund("pi_cs_1", 5000);
+    s.t.setCookie(s.staffCookie);
+    const info = await s.t.request("GET", `/api/payments/${p2.sourceId}/refund`);
+    expect(info.json.data).toMatchObject({ refunded: "50.00", refundable: "200.50" });
+    expect(s.paymentsOf("a2")[0].amount).toBe("200.50");
+    expect(s.paymentsOf("a1")[0].amount).toBe("100.00");
+  });
+
+  it("an online payment's amount isn't edited by hand, even when it shared its charge", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    await s.checkout([{ token: s.tokens.a1 }, { token: s.tokens.a2 }]);
+    await s.webhook(s.completedEvent(stripe, "cs_1"));
+    const [p1] = s.paymentsOf("a1");
+    s.t.setCookie(s.staffCookie);
+    const res = await s.t.request("PUT", `/api/resources/payments/${p1.sourceId}`, {
+      amount: "40.00",
+    });
+    expect(res.status).toBe(409);
+    expect(res.json.error).toMatch(/refund it/);
   });
 });
 
