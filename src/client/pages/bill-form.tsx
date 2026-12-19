@@ -18,6 +18,7 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import type { GenericRow } from "../lib/api";
+import { FileButton } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { useToday } from "../lib/business";
 import { money } from "../lib/format";
@@ -265,7 +266,6 @@ export function useBillForm({
     setLines(lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   const [fileId, setFileId] = useState<string | null>(null);
-  const [fileName, setFileName] = useState("");
   const [scanning, setScanning] = useState(false);
   const [scanNote, setScanNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -295,7 +295,6 @@ export function useBillForm({
   // receipt scanning's provider (Settings → AI) to fill in the form, and attached to the bill.
   async function pickFile(f: File | null) {
     setFileId(null);
-    setFileName(f?.name ?? "");
     setScanNote(null);
     if (!f) return;
     setScanning(true);
@@ -481,17 +480,15 @@ export function useBillForm({
   const fields = (
     <div className="bill-form">
       <div className="field">
-        <label htmlFor="bill-file">
+        <label htmlFor="bill-file" id="bill-file-label">
           {editing ? "Attach a document (PDF or photo)" : "Upload a bill (PDF or photo)"}
         </label>
-        <input
+        <FileButton
           id="bill-file"
-          type="file"
+          labelledBy="bill-file-label"
           accept={RECEIPT_ACCEPT}
-          className="input"
-          onChange={(e) => void pickFile(e.target.files?.[0] ?? null)}
+          onFile={(f) => void pickFile(f ?? null)}
         />
-        {fileName && !scanning && !scanNote ? <div className="field-hint">{fileName}</div> : null}
       </div>
       {scanning ? (
         <div className="notice" role="status">

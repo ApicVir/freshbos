@@ -61,7 +61,7 @@ import type {
 import type { PaymentListRow } from "../../shared/payment-list";
 import { paymentGatewayInfo, paymentNote } from "../../shared/payment-list";
 import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
-import { DatePicker } from "../components/inputs";
+import { DatePicker, FileButton } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
 import { useClientsByIds, usePickedClient } from "../lib/client-picker";
 import { ClientPicker, OwedInvoicePicker } from "../components/client-picker";
@@ -2703,7 +2703,11 @@ function ImportPaymentsCsvModal({
         Each payment is matched to an existing invoice by its number; dates use{" "}
         <code>YYYY-MM-DD</code>.
       </p>
-      <input type="file" accept=".csv,text/csv" onChange={(e) => handleFile(e.target.files?.[0])} />
+      <FileButton
+        accept=".csv,text/csv"
+        text="Choose CSV file"
+        onFile={(f) => void handleFile(f)}
+      />
       {errors.length > 0 && (
         <ul
           style={{

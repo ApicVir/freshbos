@@ -2729,7 +2729,7 @@ export function PaperDocumentEditor({
                         <select
                           className="select"
                           aria-label="Discount type"
-                          style={{ width: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
+                          style={{ minWidth: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
                           value={discountMode}
                           onChange={(e) => setDiscountMode(e.target.value as "percent" | "amount")}
                         >
@@ -2875,7 +2875,7 @@ export function PaperDocumentEditor({
                           <select
                             className="select"
                             aria-label="Deposit type"
-                            style={{ width: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
+                            style={{ minWidth: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
                             value={depositMode}
                             onChange={(e) => {
                               const next = switchDepositMode(
@@ -3035,7 +3035,7 @@ export function PaperDocumentEditor({
                 <select
                   className="select"
                   aria-label="Installment type"
-                  style={{ width: 64, height: 28, fontSize: 12 }}
+                  style={{ minWidth: 64, height: 28, fontSize: 12 }}
                   value={schedule.mode}
                   onChange={(e) => setScheduleMode(e.target.value as "percent" | "amount")}
                 >
@@ -3297,7 +3297,7 @@ export function PaperDocumentEditor({
               <select
                 className="select"
                 aria-label="Partial payments"
-                style={{ height: 30, fontSize: 12, width: 104, flexShrink: 0 }}
+                style={{ height: 30, fontSize: 12, minWidth: 104, flexShrink: 0 }}
                 value={
                   allowPartialPayments === null ? "default" : allowPartialPayments ? "on" : "off"
                 }
