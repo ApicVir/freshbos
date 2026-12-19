@@ -26,10 +26,11 @@ async function setUp(app: App, owner: typeof TEST_OWNER, name: string) {
   expect(res.status, JSON.stringify(res.json)).toBe(200);
 }
 
-async function install() {
+async function install({ verified = true } = {}) {
   const acme = createTestApp();
   apps.push(acme);
   await setUp(acme, TEST_OWNER, "Acme Inc.");
+  if (verified) acme.verifySignInEmail(TEST_OWNER.email);
   const globex = createSecondBusiness(acme);
   apps.push(globex);
   await setUp(globex, { ...TEST_OWNER, email: "sam@globex.example.com" }, "Globex Ltd.");
@@ -121,5 +122,42 @@ describe("a business can't take over someone's login", { timeout: 60_000 }, () =
     });
     expect(acme.world.directory.service.loginEmailOf(janeId)).toBe(TEST_OWNER.email);
     await janeCanSignIn(acme);
+  });
+
+  it("needs a confirmed sign-in email to join another business with a login", async () => {
+    const { acme, globex, globexId, janeId } = await install({ verified: false });
+    await inviteJane(globex);
+    const accept = () => acme.request("POST", `/api/businesses/${globexId}/accept`, {});
+    const first = await accept();
+    expect(first.status).toBe(403);
+    expect(first.json.code).toBe("verify_email");
+    // The emailed link confirms it (here straight from the directory, as the email isn't set up).
+    const started = acme.world.directory.service.startEmailVerification(janeId)!;
+    expect(started.email).toBe(TEST_OWNER.email);
+    acme.setCookie("");
+    expect(
+      (await acme.request("POST", "/api/auth/verify-email", { token: started.token })).status,
+    ).toBe(200);
+    expect(
+      (await acme.request("POST", "/api/auth/verify-email", { token: started.token })).status,
+    ).toBe(400);
+    await janeCanSignIn(acme);
+    expect((await accept()).status).toBe(200);
+  });
+
+  it("only confirms the address the link was sent to", async () => {
+    const { acme, janeId } = await install({ verified: false });
+    const started = acme.world.directory.service.startEmailVerification(janeId)!;
+    // The sign-in email changed (My Account) before the link was used.
+    await acme.world.directory.client.updateProfile(janeId, {
+      firstName: "Jane",
+      lastName: "Doe",
+      email: "jane.doe@example.com",
+      phone: "",
+      timezone: "",
+      language: null,
+    });
+    expect(acme.world.directory.service.confirmEmailVerification(started.token)).toBeNull();
+    expect(acme.world.directory.service.isEmailVerified(janeId)).toBe(false);
   });
 });

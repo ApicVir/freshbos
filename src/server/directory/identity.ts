@@ -369,6 +369,9 @@ export function createIdentity(deps: Deps) {
       return dir.touchMembership(await businessId(), userId, roleLabel);
     },
     whoIs: (meta: CredentialMeta) => dir.whoIs(meta),
+    isEmailVerified: (userId: string) => dir.isEmailVerified(userId),
+    startEmailVerification: (userId: string) => dir.startEmailVerification(userId),
+    confirmEmailVerification: (token: string) => dir.confirmEmailVerification(token),
     loginEmailOf: (userId: string) => dir.loginEmailOf(userId),
     async hasEstablishedLogin(userId: string) {
       return dir.hasEstablishedLogin(await businessId(), userId);

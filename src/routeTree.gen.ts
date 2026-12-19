@@ -112,6 +112,7 @@ import { Route as ApiAuthPushRouteImport } from "./routes/api/auth/push"
 import { Route as ApiAuthResetPasswordRouteImport } from "./routes/api/auth/reset-password"
 import { Route as ApiAuthSessionRouteImport } from "./routes/api/auth/session"
 import { Route as ApiAuthTokensRouteImport } from "./routes/api/auth/tokens"
+import { Route as ApiAuthVerifyEmailRouteImport } from "./routes/api/auth/verify-email"
 import { Route as ApiAuthVerifyTokenRouteImport } from "./routes/api/auth/verify-token"
 import { Route as ApiBackupsAuthorizeRouteImport } from "./routes/api/backups/authorize"
 import { Route as ApiBackupsDownloadRouteImport } from "./routes/api/backups/download"
@@ -217,6 +218,7 @@ import { Route as ApiAuthConnectedAppsGrantIdRouteImport } from "./routes/api/au
 import { Route as ApiAuthPushSubscriptionIdRouteImport } from "./routes/api/auth/push/$subscriptionId"
 import { Route as ApiAuthPushTestRouteImport } from "./routes/api/auth/push/test"
 import { Route as ApiAuthTokensTokenIdRouteImport } from "./routes/api/auth/tokens/$tokenId"
+import { Route as ApiAuthVerifyEmailSendRouteImport } from "./routes/api/auth/verify-email/send"
 import { Route as ApiBackupsRestorePointsRestoreRouteImport } from "./routes/api/backups/restore-points/restore"
 import { Route as ApiBankingConnectionsSourceIdRouteImport } from "./routes/api/banking/connections/$sourceId"
 import { Route as ApiBankingPlaidExchangeRouteImport } from "./routes/api/banking/plaid/exchange"
@@ -869,6 +871,11 @@ const ApiAuthTokensRoute = ApiAuthTokensRouteImport.update({
   path: "/api/auth/tokens",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAuthVerifyEmailRoute = ApiAuthVerifyEmailRouteImport.update({
+  id: "/api/auth/verify-email",
+  path: "/api/auth/verify-email",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthVerifyTokenRoute = ApiAuthVerifyTokenRouteImport.update({
   id: "/api/auth/verify-token",
   path: "/api/auth/verify-token",
@@ -1427,6 +1434,11 @@ const ApiAuthTokensTokenIdRoute = ApiAuthTokensTokenIdRouteImport.update({
   id: "/$tokenId",
   path: "/$tokenId",
   getParentRoute: () => ApiAuthTokensRoute,
+} as any)
+const ApiAuthVerifyEmailSendRoute = ApiAuthVerifyEmailSendRouteImport.update({
+  id: "/send",
+  path: "/send",
+  getParentRoute: () => ApiAuthVerifyEmailRoute,
 } as any)
 const ApiBackupsRestorePointsRestoreRoute =
   ApiBackupsRestorePointsRestoreRouteImport.update({
@@ -2305,6 +2317,7 @@ export interface FileRoutesByFullPath {
   "/api/auth/reset-password": typeof ApiAuthResetPasswordRoute
   "/api/auth/session": typeof ApiAuthSessionRoute
   "/api/auth/tokens": typeof ApiAuthTokensRouteWithChildren
+  "/api/auth/verify-email": typeof ApiAuthVerifyEmailRouteWithChildren
   "/api/auth/verify-token": typeof ApiAuthVerifyTokenRoute
   "/api/backups/authorize": typeof ApiBackupsAuthorizeRoute
   "/api/backups/download": typeof ApiBackupsDownloadRoute
@@ -2410,6 +2423,7 @@ export interface FileRoutesByFullPath {
   "/api/auth/push/$subscriptionId": typeof ApiAuthPushSubscriptionIdRoute
   "/api/auth/push/test": typeof ApiAuthPushTestRoute
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
+  "/api/auth/verify-email/send": typeof ApiAuthVerifyEmailSendRoute
   "/api/backups/restore-points/restore": typeof ApiBackupsRestorePointsRestoreRoute
   "/api/banking/connections/$sourceId": typeof ApiBankingConnectionsSourceIdRouteWithChildren
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
@@ -2646,6 +2660,7 @@ export interface FileRoutesByTo {
   "/api/auth/reset-password": typeof ApiAuthResetPasswordRoute
   "/api/auth/session": typeof ApiAuthSessionRoute
   "/api/auth/tokens": typeof ApiAuthTokensRouteWithChildren
+  "/api/auth/verify-email": typeof ApiAuthVerifyEmailRouteWithChildren
   "/api/auth/verify-token": typeof ApiAuthVerifyTokenRoute
   "/api/backups/authorize": typeof ApiBackupsAuthorizeRoute
   "/api/backups/download": typeof ApiBackupsDownloadRoute
@@ -2751,6 +2766,7 @@ export interface FileRoutesByTo {
   "/api/auth/push/$subscriptionId": typeof ApiAuthPushSubscriptionIdRoute
   "/api/auth/push/test": typeof ApiAuthPushTestRoute
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
+  "/api/auth/verify-email/send": typeof ApiAuthVerifyEmailSendRoute
   "/api/backups/restore-points/restore": typeof ApiBackupsRestorePointsRestoreRoute
   "/api/banking/connections/$sourceId": typeof ApiBankingConnectionsSourceIdRouteWithChildren
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
@@ -2988,6 +3004,7 @@ export interface FileRoutesById {
   "/api/auth/reset-password": typeof ApiAuthResetPasswordRoute
   "/api/auth/session": typeof ApiAuthSessionRoute
   "/api/auth/tokens": typeof ApiAuthTokensRouteWithChildren
+  "/api/auth/verify-email": typeof ApiAuthVerifyEmailRouteWithChildren
   "/api/auth/verify-token": typeof ApiAuthVerifyTokenRoute
   "/api/backups/authorize": typeof ApiBackupsAuthorizeRoute
   "/api/backups/download": typeof ApiBackupsDownloadRoute
@@ -3093,6 +3110,7 @@ export interface FileRoutesById {
   "/api/auth/push/$subscriptionId": typeof ApiAuthPushSubscriptionIdRoute
   "/api/auth/push/test": typeof ApiAuthPushTestRoute
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
+  "/api/auth/verify-email/send": typeof ApiAuthVerifyEmailSendRoute
   "/api/backups/restore-points/restore": typeof ApiBackupsRestorePointsRestoreRoute
   "/api/banking/connections/$sourceId": typeof ApiBankingConnectionsSourceIdRouteWithChildren
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
@@ -3331,6 +3349,7 @@ export interface FileRouteTypes {
     | "/api/auth/reset-password"
     | "/api/auth/session"
     | "/api/auth/tokens"
+    | "/api/auth/verify-email"
     | "/api/auth/verify-token"
     | "/api/backups/authorize"
     | "/api/backups/download"
@@ -3436,6 +3455,7 @@ export interface FileRouteTypes {
     | "/api/auth/push/$subscriptionId"
     | "/api/auth/push/test"
     | "/api/auth/tokens/$tokenId"
+    | "/api/auth/verify-email/send"
     | "/api/backups/restore-points/restore"
     | "/api/banking/connections/$sourceId"
     | "/api/banking/plaid/exchange"
@@ -3672,6 +3692,7 @@ export interface FileRouteTypes {
     | "/api/auth/reset-password"
     | "/api/auth/session"
     | "/api/auth/tokens"
+    | "/api/auth/verify-email"
     | "/api/auth/verify-token"
     | "/api/backups/authorize"
     | "/api/backups/download"
@@ -3777,6 +3798,7 @@ export interface FileRouteTypes {
     | "/api/auth/push/$subscriptionId"
     | "/api/auth/push/test"
     | "/api/auth/tokens/$tokenId"
+    | "/api/auth/verify-email/send"
     | "/api/backups/restore-points/restore"
     | "/api/banking/connections/$sourceId"
     | "/api/banking/plaid/exchange"
@@ -4013,6 +4035,7 @@ export interface FileRouteTypes {
     | "/api/auth/reset-password"
     | "/api/auth/session"
     | "/api/auth/tokens"
+    | "/api/auth/verify-email"
     | "/api/auth/verify-token"
     | "/api/backups/authorize"
     | "/api/backups/download"
@@ -4118,6 +4141,7 @@ export interface FileRouteTypes {
     | "/api/auth/push/$subscriptionId"
     | "/api/auth/push/test"
     | "/api/auth/tokens/$tokenId"
+    | "/api/auth/verify-email/send"
     | "/api/backups/restore-points/restore"
     | "/api/banking/connections/$sourceId"
     | "/api/banking/plaid/exchange"
@@ -4352,6 +4376,7 @@ export interface RootRouteChildren {
   ApiAuthResetPasswordRoute: typeof ApiAuthResetPasswordRoute
   ApiAuthSessionRoute: typeof ApiAuthSessionRoute
   ApiAuthTokensRoute: typeof ApiAuthTokensRouteWithChildren
+  ApiAuthVerifyEmailRoute: typeof ApiAuthVerifyEmailRouteWithChildren
   ApiAuthVerifyTokenRoute: typeof ApiAuthVerifyTokenRoute
   ApiBankingImportStatementRoute: typeof ApiBankingImportStatementRoute
   ApiBankingParsePreviewRoute: typeof ApiBankingParsePreviewRoute
@@ -5184,6 +5209,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiAuthTokensRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/auth/verify-email": {
+      id: "/api/auth/verify-email"
+      path: "/api/auth/verify-email"
+      fullPath: "/api/auth/verify-email"
+      preLoaderRoute: typeof ApiAuthVerifyEmailRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/auth/verify-token": {
       id: "/api/auth/verify-token"
       path: "/api/auth/verify-token"
@@ -5918,6 +5950,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/auth/tokens/$tokenId"
       preLoaderRoute: typeof ApiAuthTokensTokenIdRouteImport
       parentRoute: typeof ApiAuthTokensRoute
+    }
+    "/api/auth/verify-email/send": {
+      id: "/api/auth/verify-email/send"
+      path: "/send"
+      fullPath: "/api/auth/verify-email/send"
+      preLoaderRoute: typeof ApiAuthVerifyEmailSendRouteImport
+      parentRoute: typeof ApiAuthVerifyEmailRoute
     }
     "/api/backups/restore-points/restore": {
       id: "/api/backups/restore-points/restore"
@@ -7245,6 +7284,17 @@ const ApiAuthTokensRouteWithChildren = ApiAuthTokensRoute._addFileChildren(
   ApiAuthTokensRouteChildren,
 )
 
+interface ApiAuthVerifyEmailRouteChildren {
+  ApiAuthVerifyEmailSendRoute: typeof ApiAuthVerifyEmailSendRoute
+}
+
+const ApiAuthVerifyEmailRouteChildren: ApiAuthVerifyEmailRouteChildren = {
+  ApiAuthVerifyEmailSendRoute: ApiAuthVerifyEmailSendRoute,
+}
+
+const ApiAuthVerifyEmailRouteWithChildren =
+  ApiAuthVerifyEmailRoute._addFileChildren(ApiAuthVerifyEmailRouteChildren)
+
 interface ApiBankingReconciliationsSourceIdRouteChildren {
   ApiBankingReconciliationsSourceIdClearRoute: typeof ApiBankingReconciliationsSourceIdClearRoute
   ApiBankingReconciliationsSourceIdFinishRoute: typeof ApiBankingReconciliationsSourceIdFinishRoute
@@ -7785,6 +7835,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthResetPasswordRoute: ApiAuthResetPasswordRoute,
   ApiAuthSessionRoute: ApiAuthSessionRoute,
   ApiAuthTokensRoute: ApiAuthTokensRouteWithChildren,
+  ApiAuthVerifyEmailRoute: ApiAuthVerifyEmailRouteWithChildren,
   ApiAuthVerifyTokenRoute: ApiAuthVerifyTokenRoute,
   ApiBankingImportStatementRoute: ApiBankingImportStatementRoute,
   ApiBankingParsePreviewRoute: ApiBankingParsePreviewRoute,

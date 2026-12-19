@@ -186,6 +186,7 @@ describe("an MCP connector per business", { timeout: 30_000 }, () => {
       email: TEST_OWNER.email,
       role: "admin",
     });
+    acme.verifySignInEmail(TEST_OWNER.email);
     expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
     const clientId = await registerClaude(acme);
     const token = await connect(acme, clientId, `${ORIGIN}/api/mcp`);

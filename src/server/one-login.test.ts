@@ -35,6 +35,8 @@ async function install() {
   const acme = createTestApp();
   apps.push(acme);
   await setUp(acme, TEST_OWNER, "Acme Inc.");
+  // Jane confirmed her sign-in email (needed to join another business).
+  acme.verifySignInEmail(TEST_OWNER.email);
   const globex = createSecondBusiness(acme);
   apps.push(globex);
   await setUp(globex, GLOBEX_OWNER, "Globex Ltd.");

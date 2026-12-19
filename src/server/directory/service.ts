@@ -366,11 +366,14 @@ export class DirectoryService {
   }
 
   /** Accepts a pending invitation. False when there's none. */
-  acceptInvitation(businessId: string, userId: string): boolean {
+  acceptInvitation(businessId: string, userId: string): boolean | "verify_email" {
     const row = this.sqlite
       .prepare("SELECT status FROM business_memberships WHERE user_id = ? AND business_id = ?")
       .get(userId, businessId) as { status?: string } | undefined;
     if (row?.status !== "invited") return row?.status === "active";
+    // Joining another business needs a sign-in email the person proved they receive mail at: a
+    // business that made the login (and maybe saw its invite link) can't use it to join others.
+    if (!this.isEmailVerified(userId)) return "verify_email";
     this.sqlite
       .prepare(
         "UPDATE business_memberships SET status = 'active', last_used_at = ? WHERE user_id = ? AND business_id = ?",
@@ -836,7 +839,66 @@ export class DirectoryService {
   }
 
   consumeUserToken(token: string) {
-    return consumeUserToken(this.sqlite, token);
+    const consumed = consumeUserToken(this.sqlite, token);
+    // A reset link is emailed to the sign-in address only: using it proves the person gets mail there.
+    if (consumed?.purpose === "reset") this.markEmailVerified(consumed.userSourceId);
+    return consumed;
+  }
+
+  /** Whether the person's current sign-in email is one they proved they receive mail at. */
+  isEmailVerified(userId: string): boolean {
+    const email = this.loginEmailOf(userId);
+    if (!email) return false;
+    return Boolean(
+      this.sqlite
+        .prepare("SELECT 1 AS x FROM email_verifications WHERE user_id = ? AND email = ?")
+        .get(userId, email),
+    );
+  }
+
+  private markEmailVerified(userId: string, email = this.loginEmailOf(userId)): void {
+    if (!email || email.endsWith("@users.invalid")) return;
+    this.sqlite
+      .prepare(
+        "INSERT OR IGNORE INTO email_verifications (user_id, email, verified_at) VALUES (?, ?, ?)",
+      )
+      .run(userId, email, nowIso());
+  }
+
+  /**
+   * A link to prove the person receives mail at their sign-in email: the token, and the address to
+   * email it to. Null without a real sign-in email.
+   */
+  startEmailVerification(userId: string): { token: string; email: string } | null {
+    const email = this.loginEmailOf(userId);
+    if (!email || email.endsWith("@users.invalid")) return null;
+    this.sqlite
+      .prepare("DELETE FROM email_verification_tokens WHERE user_id = ? OR expires_at < ?")
+      .run(userId, nowIso());
+    const token = randomToken(32);
+    this.sqlite
+      .prepare(
+        "INSERT INTO email_verification_tokens (token_hash, user_id, email, expires_at) VALUES (?, ?, ?, ?)",
+      )
+      .run(sha256Hex(token), userId, email, new Date(Date.now() + 60 * 60 * 1000).toISOString());
+    return { token, email };
+  }
+
+  /** Uses a verification link. The person, or null when it's unknown, used or expired. */
+  confirmEmailVerification(token: string): { userId: string } | null {
+    if (!token || token.length > 200) return null;
+    const hash = sha256Hex(token);
+    const row = this.sqlite
+      .prepare(
+        "SELECT user_id, email, expires_at FROM email_verification_tokens WHERE token_hash = ?",
+      )
+      .get(hash) as { user_id: string; email: string; expires_at: string } | undefined;
+    this.sqlite.prepare("DELETE FROM email_verification_tokens WHERE token_hash = ?").run(hash);
+    if (!row || Date.parse(row.expires_at) <= Date.now()) return null;
+    // Only for the address the link was sent to.
+    if (this.loginEmailOf(row.user_id) !== row.email) return null;
+    this.markEmailVerified(row.user_id, row.email);
+    return { userId: row.user_id };
   }
 
   // -------------------------------------------------------------------------
@@ -1156,6 +1218,9 @@ export const DIRECTORY_METHODS = [
   "listBusinessesOf",
   "inviteMember",
   "acceptInvitation",
+  "isEmailVerified",
+  "startEmailVerification",
+  "confirmEmailVerification",
   "declineInvitation",
   "touchMembership",
   "profileOf",

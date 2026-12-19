@@ -499,6 +499,51 @@ async function afterPasswordReset(ctx: OpContext, member: TeamMemberRecord): Pro
 // Signed-in user: change password, edit own profile
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Verifying the sign-in email (joining another business needs it)
+// ---------------------------------------------------------------------------
+
+/** POST /api/auth/verify-email/send: emails a link to the signed-in person's sign-in address. */
+export const sendEmailVerification = defineOp({
+  access: "session",
+  run: async (ctx) => {
+    const auth = ctx.session!;
+    if (await ctx.services.identity.isEmailVerified(auth.userSourceId))
+      return { ok: true as const, verified: true };
+    if (
+      !durableRateLimit(ctx.sqlite, `verify-email:${auth.userSourceId}`, 5, 60 * 60 * 1000).allowed
+    )
+      throw new OpError(429, "Too many verification emails. Try again later.");
+    if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
+    const base = emailLinkBase(ctx.env, ctx.request, true);
+    const started = await ctx.services.identity.startEmailVerification(auth.userSourceId);
+    if (!base || !started) throw new OpError(400, "There's no sign-in email to confirm.");
+    await sendEmail(ctx.db, {
+      entityType: "auth_email_verification",
+      entitySourceId: auth.userSourceId,
+      toEmail: started.email,
+      subject: `Confirm your ${APP_NAME} email address`,
+      body: `Hi ${auth.member.firstName || "there"},\n\nConfirm that you sign in to ${APP_NAME} with this address:\n\n${base}/account?verify=${encodeURIComponent(started.token)}\n\nThe link works once and expires in an hour. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`,
+      attachPdf: false,
+    });
+    return { ok: true as const, verified: false, sentTo: maskEmail(started.email) };
+  },
+});
+
+export const ConfirmEmailInput = z.object({ token: z.string().trim().min(1).max(200) });
+
+/** POST /api/auth/verify-email { token }: the link from that email. */
+export const confirmEmailVerification = defineOp({
+  access: "public",
+  input: ConfirmEmailInput,
+  run: async (ctx, { token }) => {
+    const done = await ctx.services.identity.confirmEmailVerification(token);
+    if (!done) throw new OpError(400, INVALID_LINK);
+    ctx.services.recordEvent("auth.email_verified", "auth-api", { userSourceId: done.userId });
+    return { ok: true as const, verified: true };
+  },
+});
+
 export const ChangePasswordInput = z.object({
   currentPassword: z.unknown().optional(),
   newPassword: z.unknown().optional(),
