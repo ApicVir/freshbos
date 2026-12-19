@@ -403,6 +403,7 @@ export type DecimalInputProps = InputProps &
     keepRefusedPaste?: boolean;
     /** Why the field's text is refused (a paste or key it can't take), or null once corrected. */
     onRefusedChange?: (reason: string | null) => void;
+    /**
      * The currency of a money field (#663): when it isn't focused it shows the amount formatted
      * ("$10.00"). Leave it out for a quantity, percent, count or hours.
      */
