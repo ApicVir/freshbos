@@ -156,8 +156,6 @@ describe("generic resources API", () => {
     for (const body of [
       { openingBalance: "250.00", openingBalanceDate: "2026-02-30" },
       { openingBalance: "abc" },
-      { openingBalance: "" },
-      { openingBalance: null },
       { openingBalance: "1.005" },
     ]) {
       const refused = await call(

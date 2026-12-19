@@ -42,7 +42,7 @@ import { assertDateUnlocked, financialLockDate, isDateLocked } from "../reposito
 import { createTypedResource } from "../repositories/resources";
 import { multipleMatchIds } from "../repositories/bank-match-records";
 import { lookalikeManualExpense } from "../repositories/expense-duplicates";
-import { readSettings } from "../settings-store";
+import { businessDate, readSettings } from "../settings-store";
 import { parseCsvStatement } from "./bank-statement-csv";
 import type { AmountSign, CsvStatementParse } from "./bank-statement-csv";
 
@@ -1670,7 +1670,7 @@ export function parseAndImportBankStatement(
     lockedPeriodCount,
     ...(lockedPeriodCount > 0
       ? {
-          warning: `${lockedPeriodCount} ${lockedPeriodCount === 1 ? "row" : "rows"} inside the lock date ${lockedPeriodCount === 1 ? "was" : "were"} imported without creating expenses, because your books are locked through ${financialLockDate(db) ?? "the lock date"}. ${lockedPeriodCount === 1 ? "It is" : "They are"} left unmatched for review.`,
+          warning: `${lockedPeriodCount} ${lockedPeriodCount === 1 ? "row" : "rows"} inside the lock date ${lockedPeriodCount === 1 ? "was" : "were"} imported without creating expenses, because your books are locked through ${lockedThrough(db)}. ${lockedPeriodCount === 1 ? "It is" : "They are"} left unmatched for review.`,
         }
       : {}),
     transactions: importedRows,
@@ -3630,4 +3630,10 @@ async function syncPlaidConnection(
     matchedExpenses: allConnTxs.filter((t) => Boolean(t.matchedExpenseSourceId)).length,
     lastSyncedAt,
   };
+}
+
+/** The lock date for a message, in the business's date format (#770). */
+function lockedThrough(db: DatabaseClient): string {
+  const lock = financialLockDate(db);
+  return lock ? businessDate(db, lock) : "the lock date";
 }

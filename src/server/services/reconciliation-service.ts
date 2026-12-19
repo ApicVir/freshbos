@@ -16,6 +16,7 @@
  * payment). All arithmetic is in integer minor units.
  */
 import { isRealIsoDay } from "../../shared/iso-date";
+import { isCreditAccount, openingBalanceOf } from "../repositories/opening-balance";
 import { and, asc, eq, gte, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
@@ -117,23 +118,7 @@ const MARK_LABELS: Record<(typeof MARK_MATCH_TYPES)[number], string> = {
 // Math (pure)
 // ---------------------------------------------------------------------------
 
-/**
- * Credit cards, lines of credit and loans (mortgage, student, auto, home equity...): the balance is
- * what is owed, so charges raise it. Plaid accounts also carry their type ("credit", "loan") in
- * raw_json.plaidType, which settles subtypes that don't say it (e.g. "business").
- */
-export function isCreditAccount(
-  accountType: string | null | undefined,
-  rawJson?: unknown,
-): boolean {
-  const plaidType =
-    rawJson && typeof rawJson === "object" ? (rawJson as Record<string, unknown>).plaidType : null;
-  if (plaidType === "credit" || plaidType === "loan") return true;
-  if (plaidType === "depository" || plaidType === "investment") return false;
-  return /credit|card|loan|liabilit|mortgage|student|auto|home equity|heloc|overdraft/i.test(
-    accountType ?? "",
-  );
-}
+export { isCreditAccount };
 
 export type ReconciliationMath = {
   clearedDepositsMinor: number;
@@ -265,6 +250,9 @@ export function assertAccountTypeChangeable(
     isCreditAccount(conn.accountType, conn.rawJson) === isCreditAccount(accountType, conn.rawJson)
   )
     return;
+  // The opening entry changes direction with it (#757).
+  const opening = openingBalanceOf(conn.rawJson);
+  if (opening) assertDateUnlocked(db, opening.date, "opening balance");
   if (latestCompleted(accountReconciliations(db, conn.sourceId)))
     throw fail(
       409,
@@ -1118,6 +1106,9 @@ function describeAccount(db: DatabaseClient, conn: BankConnectionRow) {
     accountType: conn.accountType || "",
     currencyCode: connectionCurrency(db, conn),
     creditAccount: isCreditAccount(conn.accountType, conn.rawJson),
+    /** Set on the Accounting page (#757): it seeds the account's first reconciliation. */
+    openingBalance: openingBalanceOf(conn.rawJson)?.amount ?? null,
+    openingBalanceDate: openingBalanceOf(conn.rawJson)?.date ?? null,
   };
 }
 
@@ -1332,15 +1323,20 @@ export function startReconciliation(
       openingMinor = last.endingBalanceMinor;
       startDate = addDays(last.statementEndDate, 1);
     } else {
-      openingMinor =
-        input.openingBalance === undefined ||
-        input.openingBalance === null ||
-        input.openingBalance === ""
+      // Not sent: the opening balance set on the Accounting page, from its date (#757).
+      const saved = input.openingBalance === undefined ? openingBalanceOf(conn.rawJson) : null;
+      openingMinor = saved
+        ? parseBalanceMinor(saved.amount, decimals, "openingBalance")
+        : input.openingBalance === undefined ||
+            input.openingBalance === null ||
+            input.openingBalance === ""
           ? 0
           : parseBalanceMinor(input.openingBalance, decimals, "openingBalance");
       startDate = input.statementStartDate
         ? requireDate(input.statementStartDate, "statementStartDate")
-        : null;
+        : input.statementStartDate === undefined && saved
+          ? saved.date
+          : null;
       if (startDate && startDate > endDate)
         throw fail(400, "The statement start date must be on or before its end date");
     }

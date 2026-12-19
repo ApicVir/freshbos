@@ -48,6 +48,7 @@ export type Role =
   | "expense"
   | "cogs"
   | "equity"
+  | "openingBalance"
   | "loan";
 
 export type RoleAccount = {
@@ -74,6 +75,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   expense: "Expenses",
   cogs: "Cost of goods sold",
   equity: "Owner's equity",
+  openingBalance: "Opening balances (bank accounts)",
   loan: "Loans",
 };
 
@@ -141,6 +143,13 @@ export const DEFAULT_ROLE_ACCOUNTS: Record<Role, RoleAccount> = {
     accountNumber: "3000",
     accountType: "equity",
   },
+  // FreshBooks posts a bank account's opening balance against Opening Balance Equity (#757).
+  openingBalance: {
+    accountSourceId: null,
+    accountName: "Opening Balance Equity",
+    accountNumber: "3100",
+    accountType: "equity",
+  },
   loan: {
     accountSourceId: null,
     accountName: "Loans Payable",
@@ -172,7 +181,8 @@ export const ROLE_MATCHERS: Record<Role, { type: AccountType; name: RegExp; excl
   otherIncome: { type: "income", name: /other/i },
   cogs: { type: "expense", name: /cost of goods|cogs/i },
   expense: { type: "expense", name: /expense/i, exclude: /cost of goods|cogs/i },
-  equity: { type: "equity", name: /owner|equity|capital/i, exclude: /retained/i },
+  equity: { type: "equity", name: /owner|equity|capital/i, exclude: /retained|opening/i },
+  openingBalance: { type: "equity", name: /opening balance/i },
   loan: { type: "liability", name: /loan/i },
 };
 
