@@ -338,13 +338,18 @@ describe("comment notifications", () => {
     });
     expect(mail.body).toContain("> Please resend the PDF.");
     expect(mail.body).toContain("https://books.example.com/invoices/a1");
-    expect(mail.body).toContain(
-      "A client comments on an invoice, estimate or project, or shares a project file",
-    );
+    expect(mail.body).toContain('"A client comments on an invoice" is on');
 
     writeSettingsSection(s.t.db, "notifications", { clientComment: false });
     await s.call("POST", `/api/public/invoices/${s.tokens.a1}/comments`, { body: "Again" });
     expect(s.outbox()).toHaveLength(1);
+
+    // Estimates have their own switch (#353), which follows the old one until it's set.
+    await s.call("POST", `/api/public/estimates/${s.tokens.e1}/comments`, { body: "Muted" });
+    expect(s.outbox()).toHaveLength(1);
+    writeSettingsSection(s.t.db, "notifications", { estimateComment: true });
+    await s.call("POST", `/api/public/estimates/${s.tokens.e1}/comments`, { body: "Heard" });
+    expect(s.outbox().map((m) => m.subject)).toContain("Acme Inc. commented on estimate E-1");
   });
 
   it("emails the client about the team's reply, in the client's language, with the document's link", async () => {

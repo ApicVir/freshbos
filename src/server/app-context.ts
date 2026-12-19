@@ -6,7 +6,8 @@
 import { syncPeriodCloses } from "./repositories/period-closes";
 import { reroundOpenWholeUnitInvoices } from "./repositories/whole-unit-reround";
 import type { DatabaseClient, SqliteDatabase } from "../db/d1-adapter";
-import { appEvents } from "../db/schema";
+import { eq } from "drizzle-orm";
+import { appEvents, invoices } from "../db/schema";
 import { APP_NAME } from "../shared/app-info";
 import type { FileStorage } from "./file-storage";
 import { queueNotificationEmails } from "./notifications/notification-emails";
@@ -129,6 +130,30 @@ export function runAfterResponse(
   services.defer?.(promise);
 }
 
+/**
+ * A payment's event keeps the invoice's balance right after it, so the bell can say "Partial payment
+ * received" or "paid in full" later, when the balance has moved on (#353).
+ */
+function withInvoiceBalance(
+  db: DatabaseClient,
+  type: string,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  if (type !== "invoice.paid" || payload.invoiceOutstanding !== undefined) return payload;
+  const id = typeof payload.invoiceSourceId === "string" ? payload.invoiceSourceId : null;
+  if (!id) return payload;
+  try {
+    const inv = db
+      .select({ outstanding: invoices.outstanding })
+      .from(invoices)
+      .where(eq(invoices.sourceId, id))
+      .get();
+    return inv ? { ...payload, invoiceOutstanding: inv.outstanding ?? "0" } : payload;
+  } catch {
+    return payload;
+  }
+}
+
 export function createServices(deps: AppDeps): AppServices {
   let insertsSincePrune = 0;
   // Logo bytes for PDFs and portal links in document emails.
@@ -143,7 +168,12 @@ export function createServices(deps: AppDeps): AppServices {
     recordEvent(type, source, payload) {
       deps.db
         .insert(appEvents)
-        .values({ type, source, payloadJson: payload, receivedAt: new Date().toISOString() })
+        .values({
+          type,
+          source,
+          payloadJson: withInvoiceBalance(deps.db, type, payload),
+          receivedAt: new Date().toISOString(),
+        })
         .run();
       // Notification emails go into an outbox with the event (same transaction); the Durable Object
       // alarm sends them. Never throws.

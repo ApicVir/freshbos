@@ -39,6 +39,7 @@ import {
   notificationEmails,
   payments,
   projects,
+  recurringProfiles,
   retainers,
 } from "../../db/schema";
 import { creditRefunds } from "../../shared/credits";
@@ -81,7 +82,12 @@ export type NotificationSettings = {
   recurringInvoiceSent: boolean;
   invoiceDeliveryFailed: boolean;
   invoiceViewed: boolean;
+  /** A client comments on an invoice. */
   clientComment: boolean;
+  /** A client comments on an estimate (unset: follows `clientComment`, the one switch before #353). */
+  estimateComment: boolean;
+  /** A client posts in a project or shares a project file (unset: follows `clientComment`). */
+  projectComment: boolean;
   bankConnectionBroken: boolean;
   clientPaymentReceipt: boolean;
   /** Email the client when an automatic payment fails (and when it will be tried again). */
@@ -136,6 +142,9 @@ export function readNotificationSettings(db: DatabaseClient): NotificationSettin
     invoiceDeliveryFailed: on("invoiceDeliveryFailed", true),
     invoiceViewed: on("invoiceViewed", false),
     clientComment: on("clientComment", true),
+    // One switch covered every comment before #353: an install that turned it off keeps them all off.
+    estimateComment: on("estimateComment", on("clientComment", true)),
+    projectComment: on("projectComment", on("clientComment", true)),
     bankConnectionBroken: on("bankConnectionBroken", true),
     clientPaymentReceipt: on("clientPaymentReceipt", true),
     clientPaymentFailed: on("clientPaymentFailed", true),
@@ -163,6 +172,7 @@ const NOTIFYING_EVENTS = new Set([
   "agreements.completed",
   "recurring.invoice_sent",
   "recurring.send_failed",
+  "recurring.error",
   "invoice.viewed",
   "document.comment_added",
   "creditNotes.create",
@@ -544,6 +554,7 @@ function buildMessages(
     );
   }
 
+  if (type === "recurring.error") return recurringErrorMessages(ctx, p);
   if (type === "document.comment_added") return commentMessages(ctx, p);
   if (type === "creditNotes.create") return creditMessages(ctx, p);
   if (type === "payments.refunded" || type === "creditNotes.refund_credit")
@@ -685,6 +696,11 @@ function agreementMessages(ctx: Context, type: string, p: Record<string, unknown
   );
 }
 
+/** The comment switches, as Settings → Notifications names them. */
+const INVOICE_COMMENT_SETTING = "A client comments on an invoice";
+const ESTIMATE_COMMENT_SETTING = "A client comments on an estimate";
+const PROJECT_COMMENT_SETTING = "A client posts in a project or shares a project file";
+
 /**
  * A new comment on an invoice or estimate: a client's goes to the owners (Settings → Notifications
  * → "A client comments"), the team's reply goes to the client, in the client's language.
@@ -716,7 +732,8 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
       path: `/${kind}s/${doc.sourceId}`,
       summary: comment.body.replaceAll(/\s+/g, " ").slice(0, 160),
     };
-    return toOwners(ctx, "clientComment", `comment:${comment.sourceId}`, push, (owner) => ({
+    const setting = kind === "estimate" ? "estimateComment" : "clientComment";
+    return toOwners(ctx, setting, `comment:${comment.sourceId}`, push, (owner) => ({
       kind: "client_comment",
       entityType: "notification",
       entitySourceId: doc.sourceId,
@@ -731,7 +748,7 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
           ...comment.body.split("\n").map((line) => `> ${line}`),
           ...(link ? ["", `Reply from the ${kind}: ${link}`] : []),
         ],
-        "A client comments on an invoice, estimate or project, or shares a project file",
+        kind === "estimate" ? ESTIMATE_COMMENT_SETTING : INVOICE_COMMENT_SETTING,
       ),
     }));
   }
@@ -1044,7 +1061,7 @@ function projectCommentMessages(
       path: `/projects/${project.sourceId}`,
       summary: comment.body.replaceAll(/\s+/g, " ").slice(0, 160),
     };
-    return toOwners(ctx, "clientComment", `comment:${comment.sourceId}`, push, (owner) => ({
+    return toOwners(ctx, "projectComment", `comment:${comment.sourceId}`, push, (owner) => ({
       kind: "client_comment",
       entityType: "notification",
       entitySourceId: project.sourceId,
@@ -1059,7 +1076,7 @@ function projectCommentMessages(
           ...comment.body.split("\n").map((line) => `> ${line}`),
           ...(link ? ["", `Reply from the project: ${link}`] : []),
         ],
-        "A client comments on an invoice, estimate or project, or shares a project file",
+        PROJECT_COMMENT_SETTING,
       ),
     }));
   }
@@ -1102,6 +1119,53 @@ function projectCommentMessages(
   ];
 }
 
+/**
+ * A recurring template's invoice couldn't be created (src/server/recurring/recurring.ts): the
+ * alarm tries again each day, so the owners hear once per issue date, under "An invoice couldn't be
+ * delivered" (FreshBooks' "An invoice couldn't be delivered successfully"), by email and push.
+ */
+function recurringErrorMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const id = text(p.profileSourceId);
+  if (!id) return [];
+  const profile = db
+    .select()
+    .from(recurringProfiles)
+    .where(eq(recurringProfiles.sourceId, id))
+    .get();
+  const label = text(p.label) || text(profile?.profileNumber) || "a client";
+  const path = `/recurring-templates/${id}/edit`;
+  const link = ctx.appLink(path);
+  const reason = text(p.message) || "The invoice couldn't be created.";
+  const push = { path, summary: reason.slice(0, 160) };
+  return toOwners(
+    ctx,
+    "invoiceDeliveryFailed",
+    `recurring_error:${id}:${text(profile?.nextDate) || "unknown"}`,
+    push,
+    (owner) => ({
+      kind: "recurring_error",
+      entityType: "notification",
+      entitySourceId: id,
+      clientSourceId: profile?.clientSourceId ?? null,
+      subject: `A recurring invoice for ${label} couldn't be created`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `The recurring template for ${label} couldn't create its invoice${profile?.nextDate ? ` dated ${profile.nextDate}` : ""}.`,
+          "",
+          reason,
+          "",
+          "It will be tried again tomorrow, or as soon as the template is saved.",
+          ...(link ? ["", `Open the template: ${link}`] : []),
+        ],
+        "An invoice couldn't be delivered",
+      ),
+    }),
+  );
+}
+
 /** An invited client shared a file on a project: tell the owners (same setting as comments). */
 function clientFileMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
   const { db } = ctx.deps;
@@ -1115,7 +1179,7 @@ function clientFileMessages(ctx: Context, p: Record<string, unknown>): QueuedEma
   const filename = text(p.filename) || "a file";
   const link = ctx.appLink(`/projects/${project.sourceId}`);
   const push = { path: `/projects/${project.sourceId}`, summary: filename };
-  return toOwners(ctx, "clientComment", `client_file:${text(p.fileSourceId)}`, push, (owner) => ({
+  return toOwners(ctx, "projectComment", `client_file:${text(p.fileSourceId)}`, push, (owner) => ({
     kind: "client_file",
     entityType: "notification",
     entitySourceId: project.sourceId,
@@ -1128,7 +1192,7 @@ function clientFileMessages(ctx: Context, p: Record<string, unknown>): QueuedEma
         `${who}${p.authorEmail ? ` (${text(p.authorEmail)})` : ""} shared ${filename} in project ${title}.`,
         ...(link ? ["", `See the project's files: ${link}`] : []),
       ],
-      "A client comments on an invoice, estimate or project, or shares a project file",
+      PROJECT_COMMENT_SETTING,
     ),
   }));
 }

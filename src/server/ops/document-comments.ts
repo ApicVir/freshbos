@@ -20,7 +20,8 @@
  * Comments are plain text (never HTML: the pages render them as text, emails are plain text),
  * trimmed, at most 2,000 characters, without control characters. Client comments are rate limited
  * per IP and per document. A new comment emails the other side: the business owners (Settings →
- * Notifications → "A client comments on an invoice, estimate or project, or shares a project file") or the client.
+ * Notifications → "A client comments on an invoice", "… on an estimate" or "A client posts in a
+ * project or shares a project file") or the client.
  */
 import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -163,6 +164,8 @@ function insertComment(
     entitySourceId: doc.sourceId,
     clientSourceId: row.clientSourceId,
     authorType: author.type,
+    // The team member who wrote it: their own reply isn't news in their bell (#353).
+    ...(author.userSourceId ? { userSourceId: author.userSourceId } : {}),
   });
   return row;
 }

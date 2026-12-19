@@ -20,6 +20,8 @@ type NotificationSettingsData = {
   invoiceDeliveryFailed?: boolean;
   invoiceViewed?: boolean;
   clientComment?: boolean;
+  estimateComment?: boolean;
+  projectComment?: boolean;
   bankConnectionBroken?: boolean;
   clientPaymentReceipt?: boolean;
   clientPaymentFailed?: boolean;
@@ -37,6 +39,8 @@ const DEFAULTS: Required<NotificationSettingsData> = {
   invoiceDeliveryFailed: true,
   invoiceViewed: false,
   clientComment: true,
+  estimateComment: true,
+  projectComment: true,
   bankConnectionBroken: true,
   clientPaymentReceipt: true,
   clientPaymentFailed: true,
@@ -79,10 +83,9 @@ const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: strin
   {
     title: "Comments",
     items: [
-      {
-        key: "clientComment",
-        label: "A client comments on an invoice, estimate or project, or shares a project file",
-      },
+      { key: "clientComment", label: "A client comments on an invoice" },
+      { key: "estimateComment", label: "A client comments on an estimate" },
+      { key: "projectComment", label: "A client posts in a project or shares a project file" },
     ],
   },
   {
@@ -106,7 +109,15 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
     queryFn: () => apiGet<NotificationSettingsData>("/api/settings/notifications"),
   });
   if (query.isLoading) return <Loading />;
-  const values = { ...DEFAULTS, ...query.data };
+  // The estimate and project comment switches were one "client comments" switch before #353: until
+  // they're set, they show (and follow) it, as the server reads them.
+  const stored = query.data ?? {};
+  const values = {
+    ...DEFAULTS,
+    ...stored,
+    estimateComment: stored.estimateComment ?? stored.clientComment ?? true,
+    projectComment: stored.projectComment ?? stored.clientComment ?? true,
+  };
 
   const update = async (key: Key, on: boolean) => {
     qc.setQueryData(QUERY_KEY, { ...values, [key]: on });
@@ -119,7 +130,7 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
     await qc.invalidateQueries({ queryKey: QUERY_KEY });
   };
 
-  const row = (key: Key, label: string, disabled = false) => (
+  const row = (key: Key, label: string) => (
     <div
       key={key}
       style={{
@@ -129,8 +140,6 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
         gap: 16,
         padding: "10px 0",
         borderBottom: "1px solid var(--border)",
-        opacity: disabled ? 0.5 : 1,
-        pointerEvents: disabled ? "none" : undefined,
       }}
     >
       <span style={{ fontSize: 13.5, color: "#213343" }}>{label}</span>
@@ -175,9 +184,14 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
       <section>
         {heading(
           "Email notifications",
-          "Emails to the account owner when something happens with your invoices, payments and estimates.",
+          "Emails to the account owner when something happens with your invoices, payments and estimates. The switches below also choose your push notifications (on a phone or browser where you turned them on in Your account), so they stay on to change even with all emails off.",
         )}
         {row("enabled", "Turn on/off all email notifications")}
+        {!values.enabled ? (
+          <p role="status" style={{ fontSize: 13, color: "#556b82", margin: "8px 0 0" }}>
+            Notification emails are off. The switches below still choose your push notifications.
+          </p>
+        ) : null}
         {OWNER_GROUPS.map((group) => (
           <div key={group.title} style={{ marginTop: 18 }}>
             <div
@@ -191,7 +205,7 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
             >
               {group.title}
             </div>
-            {group.items.map((item) => row(item.key, item.label, !values.enabled))}
+            {group.items.map((item) => row(item.key, item.label))}
           </div>
         ))}
       </section>

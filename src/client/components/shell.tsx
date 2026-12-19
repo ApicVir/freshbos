@@ -937,6 +937,25 @@ function safeInternalPath(value: unknown): string {
   return s.startsWith("/") && !s.startsWith("//") ? s : "/";
 }
 
+const NOTIFICATIONS_SEEN_KEY = "freshbos.notificationsSeenAt";
+
+/** When this user last opened the bell on this device (an ISO time; "" for never). */
+function readNotificationsSeenAt(userId: string): string {
+  try {
+    return localStorage.getItem(`${NOTIFICATIONS_SEEN_KEY}:${userId}`) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeNotificationsSeenAt(userId: string, at: string) {
+  try {
+    localStorage.setItem(`${NOTIFICATIONS_SEEN_KEY}:${userId}`, at);
+  } catch {
+    // Private mode: the count just comes back on the next visit.
+  }
+}
+
 function toNotification(raw: Record<string, unknown>, idx: number): NotificationItem {
   return {
     id: String(raw.id ?? `notif-${idx}`),
@@ -1019,6 +1038,23 @@ function TopBar({
   }, [notificationsQuery.data]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+  // The red count is of notifications that came in since the bell was last opened: opening it clears
+  // the count, and the items stay unread (bold) until clicked or "Mark all as read", as in FreshBooks.
+  const [seenAt, setSeenAt] = useState("");
+  useEffect(() => setSeenAt(readNotificationsSeenAt(user.id)), [user.id]);
+  const newCount = notifications.filter((n) => !n.read && n.createdAt > seenAt).length;
+  const openNotifications = () => {
+    const opening = open !== "notifications";
+    setOpen(opening ? "notifications" : null);
+    if (opening) {
+      const latest = notifications.reduce(
+        (max, n) => (n.createdAt > max ? n.createdAt : max),
+        seenAt,
+      );
+      setSeenAt(latest);
+      writeNotificationsSeenAt(user.id, latest);
+    }
+  };
 
   const markRead = async (body: { ids?: string[]; all?: boolean }) => {
     try {
@@ -1310,15 +1346,15 @@ function TopBar({
           className="icon-btn"
           title="Notifications"
           aria-expanded={open === "notifications"}
-          onClick={() => setOpen(open === "notifications" ? null : "notifications")}
+          onClick={openNotifications}
         >
           {/* Named by its content, so the visible count is part of the name (WCAG 2.5.3). */}
           <Bell size={19} aria-hidden="true" />
           <span className="sr-only">Notifications</span>
-          {unreadCount > 0 ? (
+          {newCount > 0 ? (
             <span className="notif-badge">
-              {unreadCount > 9 ? "9+" : unreadCount}
-              <span className="sr-only"> unread</span>
+              {newCount > 9 ? "9+" : newCount}
+              <span className="sr-only"> new</span>
             </span>
           ) : null}
         </button>
