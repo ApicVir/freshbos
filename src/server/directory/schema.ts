@@ -277,6 +277,14 @@ export const DIRECTORY_MIGRATIONS: DirectoryMigration[] = [
       )`,
     ],
   },
+  {
+    id: 3,
+    name: "language in the personal profile",
+    sql: [
+      // NULL: saved before the language was part of the profile (leave each business's as it is).
+      `ALTER TABLE user_profiles ADD COLUMN language TEXT`,
+    ],
+  },
 ];
 
 /**

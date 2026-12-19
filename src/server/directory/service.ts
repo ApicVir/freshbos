@@ -97,6 +97,11 @@ export type PersonalProfile = {
   email: string;
   phone: string;
   timezone: string;
+  /**
+   * The person's language for the app and their emails ("" = the business's; null = not known yet,
+   * each business keeps its own).
+   */
+  language: string | null;
   updatedAt: string;
 };
 
@@ -376,7 +381,7 @@ export class DirectoryService {
   profileOf(userId: string): PersonalProfile | null {
     const row = this.sqlite
       .prepare(
-        `SELECT p.first_name, p.last_name, p.phone, p.timezone, p.updated_at, u.email
+        `SELECT p.first_name, p.last_name, p.phone, p.timezone, p.language, p.updated_at, u.email
          FROM user_profiles p JOIN auth_user u ON u.id = p.user_id WHERE p.user_id = ?`,
       )
       .get(userId) as
@@ -385,6 +390,7 @@ export class DirectoryService {
           last_name: string;
           phone: string;
           timezone: string;
+          language: string | null;
           updated_at: string;
           email: string;
         }
@@ -396,6 +402,7 @@ export class DirectoryService {
       email: row.email.endsWith("@users.invalid") ? "" : row.email,
       phone: row.phone,
       timezone: row.timezone,
+      language: row.language,
       updatedAt: row.updated_at,
     };
   }
@@ -427,13 +434,21 @@ export class DirectoryService {
     const at = nowIso();
     this.sqlite
       .prepare(
-        `INSERT INTO user_profiles (user_id, first_name, last_name, phone, timezone, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO user_profiles (user_id, first_name, last_name, phone, timezone, language, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET first_name = excluded.first_name,
            last_name = excluded.last_name, phone = excluded.phone, timezone = excluded.timezone,
-           updated_at = excluded.updated_at`,
+           language = excluded.language, updated_at = excluded.updated_at`,
       )
-      .run(userId, profile.firstName, profile.lastName, profile.phone, profile.timezone, at);
+      .run(
+        userId,
+        profile.firstName,
+        profile.lastName,
+        profile.phone,
+        profile.timezone,
+        profile.language ?? "",
+        at,
+      );
     return { ok: true, profile: this.profileOf(userId)! };
   }
 

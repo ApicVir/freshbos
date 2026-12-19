@@ -209,6 +209,7 @@ describe("one profile across businesses (#729)", { timeout: 60_000 }, () => {
       lastName: "Smith",
       phone: "555-0100",
       timezone: "America/Toronto",
+      language: "fr",
     });
     expect(saved.status, JSON.stringify(saved.json)).toBe(200);
     expect(inGlobex()).toMatchObject({
@@ -219,7 +220,11 @@ describe("one profile across businesses (#729)", { timeout: 60_000 }, () => {
     const there = (
       await acme.request("GET", "/api/auth/session", undefined, { "x-freshbos-business": globexId })
     ).json.user;
-    expect(there).toMatchObject({ firstName: "Janet", timezone: "America/Toronto" });
+    expect(there).toMatchObject({
+      firstName: "Janet",
+      timezone: "America/Toronto",
+      language: "fr",
+    });
   });
 
   it("changes the sign-in email everywhere, with the current password, and never to someone else's", async () => {
@@ -266,6 +271,7 @@ describe("one profile across businesses (#729)", { timeout: 60_000 }, () => {
       email: TEST_OWNER.email,
       phone: "",
       timezone: "",
+      language: "",
     });
     const session = (
       await acme.request("GET", "/api/auth/session", undefined, { "x-freshbos-business": globexId })
