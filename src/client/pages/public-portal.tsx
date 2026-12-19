@@ -42,6 +42,7 @@ import {
   PublicFetchError,
   businessTaxNumbers,
   businessToCompany,
+  clientPortalHref,
   documentClient,
   documentLines,
   isProposalDocument,
@@ -96,7 +97,7 @@ function PortalFooter({ t }: { t?: Translate }) {
     >
       {onClientPortal ? null : (
         <>
-          <a href="/portal" style={{ color: "inherit" }}>
+          <a href={clientPortalHref()} style={{ color: "inherit" }}>
             {t ? t("signInToSeeAll") : "Sign in to see all your documents"}
           </a>{" "}
           ·{" "}
@@ -735,7 +736,7 @@ export function PublicInvoicePortalPage() {
     <>
       {/* FreshBooks puts a link to the client's other outstanding invoices at the top of an emailed
           invoice (#344). The count stays private to whoever has this link: signing in shows it. */}
-      <a className="btn" href="/portal" data-testid="share-sign-in">
+      <a className="btn" href={clientPortalHref()} data-testid="share-sign-in">
         {t("signInToSeeAll")}
       </a>
       {payload.pdfUrl ? (
