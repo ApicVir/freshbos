@@ -9,7 +9,7 @@ import { useClientsByIds } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
 import { useCanRequest } from "../lib/can";
 import { formatDate } from "../lib/format";
-import { DialogBox } from "../components/form-bits";
+import { DialogBox, ModalBackdrop } from "../components/form-bits";
 
 function displayName(c: ClientRow): string {
   return (
@@ -108,7 +108,7 @@ export function MergeClientsModal({
   );
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
       <DialogBox onClose={onClose} style={{ width: 520 }} aria-label="Merge clients">
         <div className="modal-head">
           <h3>Merge Clients</h3>
@@ -184,7 +184,7 @@ export function MergeClientsModal({
           </button>
         </div>
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }
 

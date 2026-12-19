@@ -54,7 +54,7 @@ import { MIN_PASSWORD_LENGTH, passwordProblem, useSession } from "../lib/session
 import type { SessionHandle, SessionPermissions, SessionUser } from "../lib/session";
 import { LoginScreen } from "../pages/login";
 import { OnboardingWizard } from "../pages/onboarding";
-import { DialogBox } from "./form-bits";
+import { DialogBox, ModalBackdrop } from "./form-bits";
 
 export type { SessionUser } from "../lib/session";
 
@@ -449,13 +449,8 @@ function ShortcutsModal({
 }) {
   const wording = useEstimateWording();
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <DialogBox
-        onClose={onClose}
-        aria-labelledby="shortcuts-title"
-        style={{ width: 540 }}
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
+      <DialogBox onClose={onClose} aria-labelledby="shortcuts-title" style={{ width: 540 }}>
         <div className="modal-head">
           <h3 id="shortcuts-title">Keyboard Shortcuts</h3>
           <button
@@ -494,7 +489,7 @@ function ShortcutsModal({
           </button>
         </div>
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -664,13 +659,8 @@ function AccountProfileModal({
   const roleLabel = permissions.roleLabel || user.role;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <DialogBox
-        onClose={onClose}
-        aria-labelledby="account-title"
-        style={{ width: 620 }}
-        onClick={(e) => e.stopPropagation()}
-      >
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
+      <DialogBox onClose={onClose} aria-labelledby="account-title" style={{ width: 620 }}>
         <div className="modal-head" style={{ gap: 10 }}>
           <span className="avatar">{user.initials}</span>
           <div>
@@ -848,7 +838,7 @@ function AccountProfileModal({
           </button>
         </div>
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }
 

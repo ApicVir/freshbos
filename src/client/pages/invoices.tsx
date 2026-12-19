@@ -192,7 +192,7 @@ import {
 import { daysOverdue, receivableBalance, summarizeReceivables } from "../../shared/receivables";
 import type { InvoiceBucket, InvoiceListSearch } from "../lib/invoice-search";
 import { DecimalInput } from "../components/decimal-input";
-import { DialogBox } from "../components/form-bits";
+import { DialogBox, ModalBackdrop } from "../components/form-bits";
 
 // Only statuses displayStatus() can actually return.
 const INVOICE_STATUSES = [
@@ -1775,12 +1775,8 @@ function ImportInvoicesCsvModal({
   const importing = progress !== null;
 
   return (
-    <div className="modal-backdrop" onClick={importing ? undefined : onClose}>
-      <DialogBox
-        onClose={importing ? () => {} : onClose}
-        onClick={(e) => e.stopPropagation()}
-        style={{ maxWidth: 760 }}
-      >
+    <ModalBackdrop className="modal-backdrop" onClose={importing ? undefined : onClose}>
+      <DialogBox onClose={importing ? () => {} : onClose} style={{ maxWidth: 760 }}>
         <div className="modal-head">
           <h3>Import Invoices from CSV</h3>
           <button
@@ -1970,7 +1966,7 @@ function ImportInvoicesCsvModal({
           </form>
         )}
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -3232,8 +3228,8 @@ function ApplyCreditModal({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <DialogBox onClose={onClose} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
+    <ModalBackdrop className="modal-backdrop" onClose={onClose}>
+      <DialogBox onClose={onClose} style={{ maxWidth: 460 }}>
         <div className="modal-head">
           <h3>Apply Credit to Invoice {invoice.invoiceNumber ?? invoice.sourceId}</h3>
           <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
@@ -3312,7 +3308,7 @@ function ApplyCreditModal({
           </form>
         )}
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -4248,8 +4244,8 @@ function RetainerUsageModal({
     }, "Couldn't invoice the excess hours");
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <DialogBox onClose={onClose} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 860 }}>
+    <ModalBackdrop className="modal-backdrop" onClose={onClose}>
+      <DialogBox onClose={onClose} style={{ maxWidth: 860 }}>
         <div className="modal-head">
           <h3>
             {data?.title || "Retainer"}
@@ -4356,7 +4352,7 @@ function RetainerUsageModal({
           </button>
         </div>
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -4385,8 +4381,8 @@ function NewRetainerModal({
   const [clientMissing, setClientMissing] = useState(false);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <DialogBox onClose={onClose} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
+    <ModalBackdrop className="modal-backdrop" onClose={onClose}>
+      <DialogBox onClose={onClose} style={{ maxWidth: 520 }}>
         <div className="modal-head">
           <h3>New Retainer</h3>
           <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
@@ -4558,6 +4554,6 @@ function NewRetainerModal({
           </div>
         </form>
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }

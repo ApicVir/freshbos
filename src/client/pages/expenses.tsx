@@ -122,7 +122,7 @@ import { ExportExpensesModal, expensesToExport } from "./expense-export";
 import type { ExportFilter } from "./expense-export";
 import { inlineExpenseBody } from "./expense-inline-body";
 import { DecimalInput } from "../components/decimal-input";
-import { DialogBox } from "../components/form-bits";
+import { DialogBox, ModalBackdrop } from "../components/form-bits";
 import { DatePicker } from "../components/date-input";
 
 // ─── Local Types & Hooks for Expenses / Files ────────────────────────────────
@@ -217,12 +217,11 @@ function LocalModal({
   children: ReactNode;
 }) {
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <ModalBackdrop className="modal-backdrop" onClose={onClose}>
       <DialogBox
         onClose={onClose}
 
         style={wide ? { maxWidth: 820, width: "94vw" } : { maxWidth: 520, width: "92vw" }}
-        onClick={(e) => e.stopPropagation()}
       >
         <div
           style={{
@@ -255,7 +254,7 @@ function LocalModal({
           </div>
         )}
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -2653,9 +2652,9 @@ function ExpenseDetailReceiptDrawer({
   }
 
   return (
-    <div
+    <ModalBackdrop
       className="modal-backdrop"
-      onClick={onClose}
+      onClose={onClose}
       style={{
         display: "flex",
         justifyContent: "flex-end",
@@ -2666,7 +2665,6 @@ function ExpenseDetailReceiptDrawer({
       <DialogBox
         className=""
         onClose={onClose}
-        onClick={(e) => e.stopPropagation()}
         style={{
           width: "min(1140px, 95vw)",
           height: "100vh",
@@ -3163,7 +3161,7 @@ function ExpenseDetailReceiptDrawer({
           </div>
         </div>
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }
 

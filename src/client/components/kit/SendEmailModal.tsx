@@ -14,7 +14,7 @@ import {
   usesQuotes,
 } from "../../../shared/document-i18n";
 import type { DocumentEmailKind } from "../../../shared/document-i18n";
-import { DialogBox } from "../form-bits";
+import { DialogBox, ModalBackdrop } from "../form-bits";
 
 /** Email defaults from Settings → Email (GET /api/emails/templates). */
 type EmailTemplates = {
@@ -467,10 +467,7 @@ export function SendEmailModal({
   };
 
   return (
-    <div
-      className="modal-overlay"
-      onMouseDown={(e) => e.target === e.currentTarget && handleClose()}
-    >
+    <ModalBackdrop className="modal-overlay" onClose={handleClose}>
       <DialogBox onClose={handleClose} style={{ width: 540 }}>
         <div className="modal-head">
           <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
@@ -759,6 +756,6 @@ export function SendEmailModal({
           </form>
         )}
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }

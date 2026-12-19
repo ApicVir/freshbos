@@ -66,7 +66,14 @@ import { creditLabel } from "../lib/credits";
 import { useClientsByIds, usePickedClient } from "../lib/client-picker";
 import { ClientPicker, OwedInvoicePicker } from "../components/client-picker";
 import { overpaymentThousandths } from "../lib/payment-overpay";
-import { DecimalField, DialogBox, Field, Modal, TextField } from "../components/form-bits";
+import {
+  DecimalField,
+  DialogBox,
+  Field,
+  Modal,
+  ModalBackdrop,
+  TextField,
+} from "../components/form-bits";
 import {
   isOnlinePayment,
   isStripePayment,
@@ -1984,7 +1991,7 @@ function CreditNotePreviewModal({
   };
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
       <DialogBox
         onClose={onClose}
 
@@ -2033,7 +2040,7 @@ function CreditNotePreviewModal({
           />
         </div>
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }
 
