@@ -769,13 +769,17 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     let newItems: string[] = [];
     // A project moved to a client in another currency: the unbilled expenses that stayed with the
     // old client (#660), said next to the record rather than in it (so not in its audit diff).
-    let movedNote: { expensesKeptWithPreviousClient: unknown } | null = null;
+    let movedNote: {
+      expensesKeptWithPreviousClient: unknown;
+      timeKeptWithPreviousClient: unknown;
+    } | null = null;
     const updated = await asClientError(() =>
       inTransaction(db, () => {
         let row = updateTypedResource(db, resource, sourceId, body);
         if (isRecord(row) && "expensesKeptWithPreviousClient" in row) {
-          const { expensesKeptWithPreviousClient, ...rest } = row as Record<string, unknown>;
-          movedNote = { expensesKeptWithPreviousClient };
+          const { expensesKeptWithPreviousClient, timeKeptWithPreviousClient, ...rest } =
+            row as Record<string, unknown>;
+          movedNote = { expensesKeptWithPreviousClient, timeKeptWithPreviousClient };
           row = rest as typeof row;
         }
         assertTransactionUnlocked(db, resource, sourceId);
@@ -829,13 +833,19 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         ok: true as const,
         data: updated,
         ...(clientInvite ? { clientInvite } : {}),
-        ...(movedNote as { expensesKeptWithPreviousClient: unknown } | null),
+        ...(movedNote as {
+          expensesKeptWithPreviousClient: unknown;
+          timeKeptWithPreviousClient: unknown;
+        } | null),
       };
     }
     return {
       ok: true as const,
       data: updated,
-      ...(movedNote as { expensesKeptWithPreviousClient: unknown } | null),
+      ...(movedNote as {
+        expensesKeptWithPreviousClient: unknown;
+        timeKeptWithPreviousClient: unknown;
+      } | null),
     };
   }
 
