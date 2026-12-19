@@ -44,7 +44,7 @@ import {
 } from "../services/auth-store";
 import type { ApiTokenRecord, IdentityProfile, TokenPurpose } from "../services/auth-store";
 import { hashPassword } from "../security/passwords";
-import { disconnectAppIn, listConnectedAppsIn } from "../ops/connected-apps";
+import { disconnectAppIn, listConnectedAppsIn, markAppUsed } from "../ops/connected-apps";
 import type { ConnectedApp } from "../ops/connected-apps";
 import { IDENTITY_TABLES } from "./schema";
 import type { IdentityTable } from "./schema";
@@ -674,6 +674,7 @@ export class DirectoryService {
       );
       if (!grant) return none;
       if (!this.isMember(businessId, grant.userSourceId)) return { ...none, notMember: true };
+      markAppUsed(this.sqlite, grant.userSourceId, grant.clientId);
       const client = this.sqlite
         .prepare("SELECT name FROM oauth_client WHERE client_id = ?")
         .get(grant.clientId) as { name?: string | null } | undefined;

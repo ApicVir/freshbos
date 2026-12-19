@@ -13,6 +13,8 @@ import { AlertTriangle, Link2 } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { useSession } from "../lib/session";
+import { useMyBusinesses } from "../lib/businesses";
+import type { MyBusiness } from "../lib/businesses";
 import { AuthLayout, FormError } from "./login";
 
 const READ = "mcp:read";
@@ -38,6 +40,22 @@ function isLoopback(uri: string): boolean {
   }
 }
 
+/**
+ * The business an app asks to connect to (#755): its MCP endpoint is the request's `resource`
+ * (RFC 8707), `/api/mcp` for the first business or `/api/mcp/<id>`. No resource: the first one.
+ */
+export function consentBusiness(resource: string | null, list: MyBusiness[]): MyBusiness | null {
+  let id: string | null = null;
+  if (resource) {
+    try {
+      id = /^\/api\/mcp\/(biz_[a-f0-9]{10})\/?$/.exec(new URL(resource).pathname)?.[1] ?? null;
+    } catch {
+      return null;
+    }
+  }
+  return (id ? list.find((b) => b.businessId === id) : list.find((b) => b.primary)) ?? null;
+}
+
 export function OAuthConsentPage() {
   const search = typeof window === "undefined" ? "" : window.location.search;
   const query = useMemo(() => new URLSearchParams(search), [search]);
@@ -47,6 +65,8 @@ export function OAuthConsentPage() {
   // A client that names no MCP scope gets both, as if it asked for what the server offers.
   const writeRequested = requested.includes(WRITE) || !requested.includes(READ);
   const { state: session } = useSession();
+  const businesses = useMyBusinesses(Boolean(session?.user));
+  const business = consentBusiness(query.get("resource"), businesses.data?.data ?? []);
 
   const client = useQuery({
     queryKey: ["oauth-public-client", clientId],
@@ -134,6 +154,12 @@ export function OAuthConsentPage() {
       </h1>
       <p style={{ margin: "0 0 12px", fontSize: 14 }}>
         <strong>{name}</strong> wants to use your {APP_NAME} books
+        {business ? (
+          <>
+            {" "}
+            for <strong>{business.name}</strong>
+          </>
+        ) : null}
         {member ? (
           <>
             {" "}
