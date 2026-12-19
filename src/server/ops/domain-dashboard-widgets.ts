@@ -151,8 +151,9 @@ export const dashboardWidgets = defineOp({
       const named = e.category_name || "";
       // Every kind of uncategorized expense is one slice (#430), as in reports.
       const name = !named || isUncategorizedName(named) ? UNCATEGORIZED_LABEL : named;
-      byCategory.set(name, (byCategory.get(name) ?? 0) + toMinor(amount));
-      totalMinor += toMinor(amount);
+      // Thousandths: exact for 2- and 3-decimal currencies alike (#481).
+      byCategory.set(name, (byCategory.get(name) ?? 0) + toMinor(amount, 3));
+      totalMinor += toMinor(amount, 3);
     }
 
     return {
@@ -171,10 +172,10 @@ export const dashboardWidgets = defineOp({
         spending: {
           currency: spendingCurrency,
           period,
-          total: fromMinor(totalMinor),
+          total: fromMinor(totalMinor, 3),
           categories: Array.from(byCategory, ([name, minor]) => ({
             name,
-            amount: fromMinor(minor),
+            amount: fromMinor(minor, 3),
           })),
         },
       },

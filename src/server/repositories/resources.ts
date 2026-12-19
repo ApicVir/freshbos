@@ -79,9 +79,16 @@ import {
   saveClientLateFee,
 } from "../reminders/config";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
-import { addMoney, fromMinor, toMinor } from "../../shared/business";
+import {
+  addMoney,
+  fromMinor,
+  fromMinor as fromMinorAt,
+  toMinor,
+  toMinor as toMinorAt,
+} from "../../shared/business";
 import { otherIncomeTaxes } from "./tax-lines";
 import {
+  formatCurrencyMinor,
   formatMinor,
   formatUnitCost,
   lineAmountMinor,
@@ -702,6 +709,7 @@ function projectBudgetSeconds(body: Body): number | null {
  */
 function otherIncomeTaxesFromBody(
   value: unknown,
+  currency?: string | null,
 ): Array<{ name: string; percent: string | null; amount: string }> {
   if (value === undefined || value === null || value === "") return [];
   if (!Array.isArray(value)) throw httpError(400, "taxes must be a list of { name, amount }");
@@ -713,14 +721,14 @@ function otherIncomeTaxesFromBody(
     const amount = Number(isRecord(rawAmount) ? rawAmount.amount : rawAmount);
     if (!Number.isFinite(amount) || amount < 0)
       throw httpError(400, "A tax amount must be zero or more");
-    if (toMinor(amount) === 0) continue;
+    if (minorOf(amount, currency) === 0) continue;
     const rate = str(t.percent ?? t.rate ?? t.taxPercent);
     if (rate !== null && !(Number.isFinite(Number(rate)) && Number(rate) >= 0))
       throw httpError(400, "A tax rate must be a number of percent, zero or more");
     out.push({
       name: str(t.name ?? t.taxName) ?? "Tax",
       percent: rate,
-      amount: fromMinor(toMinor(amount)).toFixed(2),
+      amount: formatCurrencyMinor(minorOf(amount, currency), currency),
     });
   }
   return out;
@@ -746,9 +754,9 @@ function otherIncomeClientFromBody(db: DatabaseClient, body: Body): string | nul
 }
 
 /** Refuses sales tax larger than the amount it is part of (which would book negative income). */
-function assertOtherIncomeTaxFits(amount: unknown, taxesJson: unknown) {
-  const taxMinor = otherIncomeTaxes(taxesJson).reduce((n, t) => n + t.amountMinor, 0);
-  if (taxMinor > 0 && taxMinor > toMinor(num(amount)))
+function assertOtherIncomeTaxFits(amount: unknown, taxesJson: unknown, currency?: string | null) {
+  const taxMinor = otherIncomeTaxes(taxesJson, currency).reduce((n, t) => n + t.amountMinor, 0);
+  if (taxMinor > 0 && taxMinor > minorOf(amount, currency))
     throw httpError(400, "The tax can't be more than the amount, which includes it.");
 }
 
@@ -789,6 +797,16 @@ function assertOtherIncomeAmount(amount: unknown, currency: string) {
 
 function moneyObj(amount: unknown, code: string) {
   return { amount: fmt2(amount, code), code };
+}
+
+/** An amount in minor units of its currency (moneyScale): cents, or fils for KWD (#481). */
+function minorOf(value: unknown, currency?: string | null): number {
+  return toMinorAt(num(value), moneyScale(currency));
+}
+
+/** Minor units of a currency (minorOf) back as an amount. */
+function majorOf(minor: number, currency?: string | null): number {
+  return fromMinorAt(minor, moneyScale(currency));
 }
 
 /** The client a project belongs to (null for internal projects or none). */
@@ -2466,10 +2484,14 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         .where(eq(expenseAttachments.expenseSourceId, sourceId))
         .all();
       // The stored amount is the total paid; the subtotal is what is left after the expense's taxes.
-      const taxMinor = taxesRows.reduce((s, t) => s + toMinor(num(t.taxAmount)), 0);
+      const expCurrency = exp.currencyCode || loadReportBusinessInfo(db).baseCurrency;
+      const taxMinor = taxesRows.reduce((s, t) => s + minorOf(t.taxAmount, expCurrency), 0);
       return {
         ...exp,
-        subtotalAmount: fromMinor(toMinor(num(exp.amount)) - taxMinor).toFixed(2),
+        subtotalAmount: formatCurrencyMinor(
+          minorOf(exp.amount, expCurrency) - taxMinor,
+          expCurrency,
+        ),
         categoryName: category?.category ?? null,
         category_name: category?.category ?? null,
         category: category ?? null,
@@ -4387,6 +4409,7 @@ function recordedBillPaidMinor(db: DatabaseClient, billSourceId: string): number
   const base = loadReportBusinessInfo(db).baseCurrency;
   const bill = db.select().from(bills).where(eq(bills.sourceId, billSourceId)).get();
   if (!bill) return 0;
+  const currency = bill.currencyCode || base;
   return db
     .select()
     .from(billPayments)
@@ -4398,13 +4421,18 @@ function recordedBillPaidMinor(db: DatabaseClient, billSourceId: string): number
     )
     .all()
     .filter((p) => billPaymentMismatch(p, bill, base) === null)
-    .reduce((s, p) => s + toMinor(num(p.amount)), 0);
+    .reduce((s, p) => s + minorOf(p.amount, currency), 0);
 }
 
 /** The part of a bill paid with no payment recorded here (see ensureBillPaidElsewhere). */
-function billPaidElsewhereMinor(rawJson: unknown): number {
+function billPaidElsewhereMinor(rawJson: unknown, currency: string): number {
   const raw = isRecord(rawJson) ? rawJson : {};
-  return present(raw.paid_elsewhere) ? Math.max(0, toMinor(num(raw.paid_elsewhere))) : 0;
+  return present(raw.paid_elsewhere) ? Math.max(0, minorOf(raw.paid_elsewhere, currency)) : 0;
+}
+
+/** A bill's currency: its own, else the business's base currency. */
+function billCurrency(db: DatabaseClient, bill: { currencyCode: string | null }): string {
+  return bill.currencyCode || loadReportBusinessInfo(db).baseCurrency;
 }
 
 /**
@@ -4418,15 +4446,19 @@ function ensureBillPaidElsewhere(db: DatabaseClient, billSourceId: string): numb
   const bill = db.select().from(bills).where(eq(bills.sourceId, billSourceId)).get();
   if (!bill) return 0;
   const raw = isRecord(bill.rawJson) ? bill.rawJson : {};
-  if (raw.paid_elsewhere !== undefined) return billPaidElsewhereMinor(raw);
-  const totalMinor = toMinor(num(bill.amount));
-  let paidMinor = toMinor(num(bill.paidAmount));
+  const currency = billCurrency(db, bill);
+  if (raw.paid_elsewhere !== undefined) return billPaidElsewhereMinor(raw, currency);
+  const totalMinor = minorOf(bill.amount, currency);
+  let paidMinor = minorOf(bill.paidAmount, currency);
   // FreshBooks' "paid" with no paid amount: the whole bill.
-  if ((bill.status ?? "").toLowerCase() === "paid" && toMinor(num(bill.outstandingAmount)) <= 0)
+  if (
+    (bill.status ?? "").toLowerCase() === "paid" &&
+    minorOf(bill.outstandingAmount, currency) <= 0
+  )
     paidMinor = Math.max(paidMinor, totalMinor);
   const elsewhere = Math.max(0, paidMinor - recordedBillPaidMinor(db, billSourceId));
   db.update(bills)
-    .set({ rawJson: { ...raw, paid_elsewhere: fromMinor(elsewhere).toFixed(2) } })
+    .set({ rawJson: { ...raw, paid_elsewhere: formatCurrencyMinor(elsewhere, currency) } })
     .where(eq(bills.sourceId, billSourceId))
     .run();
   return elsewhere;
@@ -4439,8 +4471,10 @@ function ensureBillPaidElsewhere(db: DatabaseClient, billSourceId: string): numb
 export function recomputeBillPaid(db: DatabaseClient, billSourceId: string) {
   const bill = db.select().from(bills).where(eq(bills.sourceId, billSourceId)).get();
   if (!bill) return;
-  const paidMinor = recordedBillPaidMinor(db, billSourceId) + billPaidElsewhereMinor(bill.rawJson);
-  const outMinor = Math.max(0, toMinor(num(bill.amount)) - paidMinor);
+  const scaleCurrency = billCurrency(db, bill);
+  const paidMinor =
+    recordedBillPaidMinor(db, billSourceId) + billPaidElsewhereMinor(bill.rawJson, scaleCurrency);
+  const outMinor = Math.max(0, minorOf(bill.amount, scaleCurrency) - paidMinor);
   const prev = (bill.status ?? "").toLowerCase();
   const status =
     paidMinor <= 0 ? (prev === "draft" ? "draft" : "unpaid") : outMinor <= 0 ? "paid" : "partial";
@@ -4448,13 +4482,13 @@ export function recomputeBillPaid(db: DatabaseClient, billSourceId: string) {
   const raw = isRecord(bill.rawJson) ? bill.rawJson : {};
   db.update(bills)
     .set({
-      paidAmount: fromMinor(paidMinor).toFixed(2),
-      outstandingAmount: fromMinor(outMinor).toFixed(2),
+      paidAmount: formatCurrencyMinor(paidMinor, scaleCurrency),
+      outstandingAmount: formatCurrencyMinor(outMinor, scaleCurrency),
       status,
       rawJson: {
         ...raw,
-        paid: moneyObj(fromMinor(paidMinor), currency),
-        outstanding: moneyObj(fromMinor(outMinor), currency),
+        paid: moneyObj(majorOf(paidMinor, scaleCurrency), currency),
+        outstanding: moneyObj(majorOf(outMinor, scaleCurrency), currency),
         status,
       },
     })
@@ -4619,6 +4653,10 @@ function billMoneyFromBody(
   currency: string,
   prev?: { amount: unknown; rawJson: Record<string, unknown> },
 ): BillMoney {
+  // Minor units of the bill's currency: cents, or fils for KWD (#481).
+  const billScale = moneyScale(currency);
+  const toMinor = (v: number) => toMinorAt(v, billScale);
+  const fromMinor = (m: number) => fromMinorAt(m, billScale);
   const configured = db.select({ name: taxes.name, amount: taxes.amount }).from(taxes).all();
   const taxFields = (
     subtotalMinor: number,
@@ -4680,9 +4718,14 @@ function billMoneyFromBody(
       const value = isRecord(amountIn) ? amountIn.amount : amountIn;
       const explicitMinor = present(value)
         ? toMinor(
-            checkedAmount(value, `${label} ${i === 1 ? "tax" : "second tax"}`, {
-              allowZero: true,
-            }),
+            checkedAmount(
+              value,
+              `${label} ${i === 1 ? "tax" : "second tax"}`,
+              {
+                allowZero: true,
+              },
+              currency,
+            ),
           )
         : null;
       return { name, percent, explicitMinor, baseMinor: amountMinor, minor: 0 };
@@ -4772,14 +4815,14 @@ function billMoneyFromBody(
         const r = present(rateIn) ? checkedRate(rateIn, `${label} rate`) : 0;
         quantity = String(q);
         unitCost = formatUnitCost(normalizeUnitCost(r));
-        amountMinor = lineAmountMinor(quantity, unitCost);
+        amountMinor = lineAmountMinor(quantity, unitCost, billScale);
         if (amountMinor >= toMinor(MAX_RECORD_AMOUNT)) throw httpError(400, "Amount is too large");
       } else {
         const amountIn = l.amount ?? l.subtotal;
         amountMinor = present(amountIn)
-          ? toMinor(checkedAmount(amountIn, `${label} amount`, { allowZero: true }))
+          ? toMinor(checkedAmount(amountIn, `${label} amount`, { allowZero: true }, currency))
           : 0;
-        unitCost = fromMinor(amountMinor).toFixed(2);
+        unitCost = formatCurrencyMinor(amountMinor, currency);
       }
       const category = resolveCategory(
         !many && previous.length === 1 && !hasCategory(l) ? previous[0]! : l,
@@ -4832,9 +4875,9 @@ function billMoneyFromBody(
     throw httpError(400, "Send a second tax on its line, in `lines`");
   const taxIn = body.tax ?? body.taxAmount ?? body.tax_amount;
   const hasTax = present(taxIn);
-  const prevTaxMinor = prev ? billTaxMinor(prevRaw) : 0;
+  const prevTaxMinor = prev ? billTaxMinor(prevRaw, currency) : 0;
   const taxMinor = hasTax
-    ? toMinor(checkedAmount(taxIn, "Tax", { allowZero: true }))
+    ? toMinor(checkedAmount(taxIn, "Tax", { allowZero: true }, currency))
     : taxIn === undefined
       ? prevTaxMinor
       : 0;
@@ -4844,12 +4887,12 @@ function billMoneyFromBody(
   let totalMinor: number;
   let subtotalMinor: number;
   if (hasAmount) {
-    totalMinor = toMinor(checkedAmount(body.amount, "Amount"));
+    totalMinor = toMinor(checkedAmount(body.amount, "Amount", {}, currency));
     subtotalMinor = hasSubtotal
-      ? toMinor(checkedAmount(subtotalIn, "Subtotal", { allowZero: true }))
+      ? toMinor(checkedAmount(subtotalIn, "Subtotal", { allowZero: true }, currency))
       : totalMinor - taxMinor;
   } else if (hasSubtotal) {
-    subtotalMinor = toMinor(checkedAmount(subtotalIn, "Amount"));
+    subtotalMinor = toMinor(checkedAmount(subtotalIn, "Amount", {}, currency));
     totalMinor = subtotalMinor + taxMinor;
   } else if (prev) {
     subtotalMinor = toMinor(num(prev.amount)) - prevTaxMinor;
@@ -4878,14 +4921,16 @@ function billMoneyFromBody(
     isRecord(prevLine.unit_cost) ? prevLine.unit_cost.amount : prevLine.unit_cost,
   );
   const keepRate =
-    prevQty !== null && prevRate !== null && lineAmountMinor(prevQty, prevRate) === subtotalMinor;
+    prevQty !== null &&
+    prevRate !== null &&
+    lineAmountMinor(prevQty, prevRate, billScale) === subtotalMinor;
   const lines = [
     {
       description: notes ?? category,
       ...categoryFields,
       quantity: keepRate ? prevQty : "1",
       unit_cost: {
-        amount: keepRate ? prevRate : fromMinor(subtotalMinor).toFixed(2),
+        amount: keepRate ? prevRate : formatCurrencyMinor(subtotalMinor, currency),
         code: currency,
       },
       amount: moneyObj(fromMinor(subtotalMinor), currency),
@@ -4956,22 +5001,25 @@ function checkedBillPayment(
   const vendorSourceId = str(body.vendorSourceId ?? body.vendorid ?? body.vendor_id) ?? billVendor;
   if (vendorSourceId !== billVendor)
     throw httpError(400, "A bill payment goes to the bill's own vendor");
-  const amountMinor = toMinor(checkedAmount(body.amount, "Payment amount"));
+  const amountMinor = minorOf(
+    checkedAmount(body.amount, "Payment amount", {}, billCurrency),
+    billCurrency,
+  );
   // An imported bill's FreshBooks paid amount is settled before this payment counts.
   const paidMinor =
     recordedBillPaidMinor(db, billSourceId) + ensureBillPaidElsewhere(db, billSourceId);
-  const owedMinor = Math.max(0, toMinor(num(bill.amount)) - paidMinor);
+  const owedMinor = Math.max(0, minorOf(bill.amount, billCurrency) - paidMinor);
   if (owedMinor <= 0) throw httpError(409, "This bill is already paid in full");
   if (amountMinor > owedMinor)
     throw httpError(
       409,
-      `The payment is more than the ${fromMinor(owedMinor).toFixed(2)} ${billCurrency} this bill still owes`,
+      `The payment is more than the ${formatCurrencyMinor(owedMinor, billCurrency)} ${billCurrency} this bill still owes`,
     );
   return {
     billSourceId,
     vendorSourceId,
     currency,
-    amountVal: fromMinor(amountMinor).toFixed(2),
+    amountVal: formatCurrencyMinor(amountMinor, billCurrency),
   };
 }
 
@@ -5205,8 +5253,14 @@ function checkedRate(value: unknown, label: string): number {
   return n;
 }
 
-function checkedAmount(value: unknown, label: string, opts: { allowZero?: boolean } = {}): number {
-  const n = round2(num(value));
+function checkedAmount(
+  value: unknown,
+  label: string,
+  opts: { allowZero?: boolean } = {},
+  currency?: string | null,
+): number {
+  // Rounded to the currency's decimals: 3 for KWD and the other three-decimal currencies (#481).
+  const n = round2(num(value), currency);
   if (n < 0) throw httpError(400, `${label} can't be negative`);
   if (n >= MAX_RECORD_AMOUNT) throw httpError(400, `${label} is too large`);
   if (n === 0 && !opts.allowZero) throw httpError(400, `${label} must be greater than zero`);
@@ -5239,9 +5293,14 @@ export function previewExpenseTotal(
   const body = unwrapBody(rawBody);
   const biz = loadReportBusinessInfo(db);
   if (body.amount === undefined || body.amount === null || body.amount === "") return null;
+  const currencyCode = (
+    str(
+      body.currencyCode ?? body.currency_code ?? (isRecord(body.amount) ? body.amount.code : null),
+    ) ?? biz.baseCurrency
+  ).toUpperCase();
   let entered: number;
   try {
-    entered = checkedAmount(body.amount, "Amount");
+    entered = checkedAmount(body.amount, "Amount", {}, currencyCode);
   } catch {
     return null;
   }
@@ -5263,16 +5322,11 @@ export function previewExpenseTotal(
       },
     ],
     compoundTaxes(db),
+    currencyCode,
   );
   return {
     total: amounts.total,
-    currencyCode: (
-      str(
-        body.currencyCode ??
-          body.currency_code ??
-          (isRecord(body.amount) ? body.amount.code : null),
-      ) ?? biz.baseCurrency
-    ).toUpperCase(),
+    currencyCode,
     date: str(body.date) ?? businessToday(biz),
     vendor: str(body.vendor),
   };
@@ -5297,10 +5351,15 @@ function expenseAmounts(
   taxInclusive: boolean,
   slots: Array<{ name: string | null; percent: string | null; amount: unknown }>,
   isCompound?: (taxName: string) => boolean,
+  currency?: string | null,
 ): { total: number; subtotal: number; taxes: ExpenseTaxSlot[]; compounded: boolean } {
   const { swap, compounded } = isCompound
     ? lineCompounding({ taxName1: slots[0]?.name, taxName2: slots[1]?.name }, isCompound)
     : { swap: false, compounded: false };
+  // Minor units at the currency's scale: fils for KWD (#481), else cents.
+  const scale = moneyScale(currency);
+  const toMinor = (v: unknown) => toMinorAt(v as number, scale);
+  const fromMinor = (m: number) => fromMinorAt(m, scale);
   // Work out the primary tax first and the compound tax on top of it (inclusive: the other way).
   const compoundAt = compounded ? (swap ? 0 : 1) : -1;
   const primaryAt = 1 - compoundAt;
@@ -5325,7 +5384,7 @@ function expenseAmounts(
         (s, slot) =>
           s +
           (explicit(slot)
-            ? toMinor(checkedAmount(slot.amount, "Tax amount", { allowZero: true }))
+            ? toMinor(checkedAmount(slot.amount, "Tax amount", { allowZero: true }, currency))
             : 0),
         0,
       )
@@ -5337,7 +5396,7 @@ function expenseAmounts(
     const slot = slots[i];
     let amount: number;
     if (explicit(slot)) {
-      amount = checkedAmount(slot.amount, "Tax amount", { allowZero: true });
+      amount = checkedAmount(slot.amount, "Tax amount", { allowZero: true }, currency);
     } else if (slot.percent && together) {
       const rate = num(slot.percent);
       amount = fromMinor(Math.round((togetherBaseMinor * rate) / (100 + togetherRate)));
@@ -5381,7 +5440,7 @@ function writeExpenseTaxes(
         slot: i + 1,
         taxName: t.name ?? `Tax ${i + 1}`,
         taxPercent: t.percent ?? "0",
-        taxAmount: fmt2(t.amount),
+        taxAmount: fmt2(t.amount, currency),
         currencyCode: currency,
       })
       .run();
@@ -5555,8 +5614,9 @@ function writeManualJournalEntry(db: DatabaseClient, sourceId: string, body: Bod
     subAccountSourceId: str(
       l.subAccountSourceId ?? l.sub_account_source_id ?? l.sub_accountid ?? l.subAccountId,
     ),
-    debit: round2(num(l.debit ?? l.debitAmount ?? l.debit_amount ?? 0)),
-    credit: round2(num(l.credit ?? l.creditAmount ?? l.credit_amount ?? 0)),
+    // To the currency's decimals: 3 for KWD and the other three-decimal currencies (#481).
+    debit: round2(num(l.debit ?? l.debitAmount ?? l.debit_amount ?? 0), currency),
+    credit: round2(num(l.credit ?? l.creditAmount ?? l.credit_amount ?? 0), currency),
     description: str(l.description ?? l.note) ?? description,
   }));
 
@@ -5589,12 +5649,18 @@ function writeManualJournalEntry(db: DatabaseClient, sourceId: string, body: Bod
     }
   }
 
-  const totalDebit = round2(parsedLines.reduce((s, l) => s + l.debit, 0));
-  const totalCredit = round2(parsedLines.reduce((s, l) => s + l.credit, 0));
+  const totalDebit = round2(
+    parsedLines.reduce((s, l) => s + l.debit, 0),
+    currency,
+  );
+  const totalCredit = round2(
+    parsedLines.reduce((s, l) => s + l.credit, 0),
+    currency,
+  );
 
-  if (totalDebit <= 0 || Math.abs(totalDebit - totalCredit) >= 0.01) {
+  if (totalDebit <= 0 || minorOf(totalDebit, currency) !== minorOf(totalCredit, currency)) {
     throw new Error(
-      `Manual journal entry must be balanced with debits == credits > 0 (got debit=${fmt2(totalDebit)}, credit=${fmt2(totalCredit)})`,
+      `Manual journal entry must be balanced with debits == credits > 0 (got debit=${fmt2(totalDebit, currency)}, credit=${fmt2(totalCredit, currency)})`,
     );
   }
 
@@ -5604,8 +5670,8 @@ function writeManualJournalEntry(db: DatabaseClient, sourceId: string, body: Bod
     description,
     user_entered_date: userEnteredDate,
     currency_code: currency,
-    total_debit: fmt2(totalDebit),
-    total_credit: fmt2(totalCredit),
+    total_debit: fmt2(totalDebit, currency),
+    total_credit: fmt2(totalCredit, currency),
     lines: parsedLines,
     created_at: existing?.createdAt ?? nowFb,
     ...(existing ? { updated_at: nowFb } : {}),
@@ -5617,8 +5683,8 @@ function writeManualJournalEntry(db: DatabaseClient, sourceId: string, body: Bod
     description,
     userEnteredDate,
     currencyCode: currency,
-    totalDebit: fmt2(totalDebit),
-    totalCredit: fmt2(totalCredit),
+    totalDebit: fmt2(totalDebit, currency),
+    totalCredit: fmt2(totalCredit, currency),
     linesJson: parsedLines,
     rawJson,
   };
@@ -5652,7 +5718,7 @@ function writeManualJournalEntry(db: DatabaseClient, sourceId: string, body: Bod
     const detailId = `${sourceId}-${i + 1}`;
     const acct = line.accountSourceId ? acctMap.get(line.accountSourceId) : undefined;
     const sub = line.subAccountSourceId ? subMap.get(line.subAccountSourceId) : undefined;
-    const balVal = round2(line.debit - line.credit);
+    const balVal = round2(line.debit - line.credit, currency);
     const detailRaw = {
       id: detailId,
       detailid: detailId,
@@ -5704,9 +5770,9 @@ function writeManualJournalEntry(db: DatabaseClient, sourceId: string, body: Bod
         name,
         description: line.description,
         detailType: "manual",
-        debitAmount: line.debit > 0 ? fmt2(line.debit) : null,
-        creditAmount: line.credit > 0 ? fmt2(line.credit) : null,
-        balance: fmt2(balVal),
+        debitAmount: line.debit > 0 ? fmt2(line.debit, currency) : null,
+        creditAmount: line.credit > 0 ? fmt2(line.credit, currency) : null,
+        balance: fmt2(balVal, currency),
         currencyCode: currency,
         entryJson: detailRaw.entry,
         rawJson: detailRaw,
@@ -6624,7 +6690,7 @@ function createTypedResourceImpl(
         ) ?? baseCurrency;
       if (body.amount === undefined || body.amount === null || body.amount === "")
         throw httpError(400, "Enter the expense amount");
-      const enteredAmount = checkedAmount(body.amount, "Amount");
+      const enteredAmount = checkedAmount(body.amount, "Amount", {}, currency);
       const dateVal = str(body.date) ?? today;
       const billable = Boolean(body.billable ?? false);
       const vendor = str(body.vendor);
@@ -6653,6 +6719,7 @@ function createTypedResourceImpl(
           { name: taxName2, percent: taxPercent2, amount: body.taxAmount2 },
         ],
         compoundTaxes(db),
+        currency,
       );
       const amountVal = amounts.total;
       const taxAmt1 = amounts.taxes[0].amount;
@@ -6669,7 +6736,7 @@ function createTypedResourceImpl(
         vendor,
         date: dateVal,
         amount: moneyObj(amountVal, currency),
-        subtotalAmount: fmt2(amounts.subtotal),
+        subtotalAmount: fmt2(amounts.subtotal, currency),
         notes,
         status: billable ? 1 : 0,
         billable,
@@ -6705,7 +6772,7 @@ function createTypedResourceImpl(
           vendor,
           notes,
           currencyCode: currency,
-          amount: fmt2(amountVal),
+          amount: fmt2(amountVal, currency),
           date: dateVal,
           bankName: str(body.bankName ?? body.bank_name),
           accountName: str(body.accountName ?? body.account_name),
@@ -7158,7 +7225,7 @@ function createTypedResourceImpl(
       // recoverable tax separately, like a paid expense. `amount` is the total with tax.
       const money = billMoneyFromBody(db, body, currency);
       const { taxMinor, totalMinor } = money;
-      const amountVal = fromMinor(totalMinor).toFixed(2);
+      const amountVal = formatCurrencyMinor(totalMinor, currency);
       // Duplicate protection (#159): the same vendor, bill number, date and amount is most likely a
       // retry or a double entry. Answer 409 with the bill already there unless `force: true` is sent.
       const force = body.force === true || body.force === "true";
@@ -7177,7 +7244,7 @@ function createTypedResourceImpl(
             ),
           )
           .all()
-          .find((b) => toMinor(num(b.amount)) === totalMinor);
+          .find((b) => minorOf(b.amount, currency) === totalMinor);
         if (dup)
           throw Object.assign(
             httpError(
@@ -7196,7 +7263,7 @@ function createTypedResourceImpl(
         due_date: dueDate,
         amount: moneyObj(amountVal, currency),
         total_amount: moneyObj(amountVal, currency),
-        tax_amount: moneyObj(fromMinor(taxMinor), currency),
+        tax_amount: moneyObj(majorOf(taxMinor, currency), currency),
         paid: moneyObj(0, currency),
         outstanding: moneyObj(amountVal, currency),
         currency_code: currency,
@@ -7406,8 +7473,8 @@ function createTypedResourceImpl(
       const amountVal = fmt2(body.amount, currency);
       const note = str(body.note ?? body.notes) ?? "";
       // `taxesJson` is the stored column: Duplicate copies it, so the copy keeps its sales tax.
-      const taxes = otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson);
-      assertOtherIncomeTaxFits(amountVal, taxes);
+      const taxes = otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson, currency);
+      assertOtherIncomeTaxFits(amountVal, taxes, currency);
       const clientSourceId = otherIncomeClientFromBody(db, body) ?? null;
       const rawJson = {
         id: Number(sourceId) || sourceId,
@@ -8758,6 +8825,10 @@ function updateTypedResourceImpl(
         str(body.currencyCode ?? body.currency_code) ??
         (existing.currencyCode as string) ??
         baseCurrency;
+      // Minor units at the currency's scale: fils for KWD (#481), else cents.
+      const expenseScale = moneyScale(currency);
+      const toMinor = (v: number) => toMinorAt(v, expenseScale);
+      const fromMinor = (m: number) => fromMinorAt(m, expenseScale);
       const dateVal = str(body.date) ?? (existing.date as string | null);
       const billable =
         body.billable !== undefined ? Boolean(body.billable) : Boolean(existing.billable);
@@ -8811,7 +8882,7 @@ function updateTypedResourceImpl(
             : expenseAmountsIncludeTax(db);
         const entered =
           body.amount !== undefined
-            ? checkedAmount(body.amount, "Amount", { allowZero: true })
+            ? checkedAmount(body.amount, "Amount", { allowZero: true }, currency)
             : taxInclusive
               ? oldTotal
               : fromMinor(toMinor(oldTotal) - oldTaxMinor);
@@ -8840,15 +8911,17 @@ function updateTypedResourceImpl(
           taxInclusive,
           [slot(1), slot(2)],
           compoundTaxes(db),
+          currency,
         );
-        amountVal = fmt2(amounts.total);
+        amountVal = fmt2(amounts.total, currency);
         subtotal = amounts.subtotal;
         newTaxes = amounts.taxes;
         compounded = amounts.compounded;
       } else if (
         body.amount !== undefined &&
         oldTaxes.length > 0 &&
-        toMinor(checkedAmount(body.amount, "Amount", { allowZero: true })) !== toMinor(oldTotal)
+        toMinor(checkedAmount(body.amount, "Amount", { allowZero: true }, currency)) !==
+          toMinor(oldTotal)
       ) {
         // Only the total changed: back the stored taxes out of the new total, as the drawer does
         // (src/shared/expense-tax.ts), so 217.00 at 8.5% stores 200.00 + 17.00, not the old tax.
@@ -8856,9 +8929,10 @@ function updateTypedResourceImpl(
         const isCompound = compoundTaxes(db);
         const ordered = [...oldTaxes].sort((a, b) => a.slot - b.slot).slice(0, 2);
         const split = splitExpenseTotal(
-          fmt2(checkedAmount(body.amount, "Amount", { allowZero: true })),
+          fmt2(checkedAmount(body.amount, "Amount", { allowZero: true }, currency), currency),
           ordered.map((t) => ({ name: t.taxName, percent: t.taxPercent, amount: t.taxAmount })),
           isCompound,
+          currency,
         );
         if (num(split.subtotal) < 0)
           throw httpError(400, "The amount can't be less than the expense's tax");
@@ -8876,7 +8950,7 @@ function updateTypedResourceImpl(
       } else {
         amountVal =
           body.amount !== undefined
-            ? fmt2(checkedAmount(body.amount, "Amount", { allowZero: true }))
+            ? fmt2(checkedAmount(body.amount, "Amount", { allowZero: true }, currency), currency)
             : (existing.amount as string);
         subtotal = fromMinor(toMinor(num(amountVal)) - oldTaxMinor);
         if (subtotal < 0) throw httpError(400, "The amount can't be less than the expense's tax");
@@ -8925,7 +8999,7 @@ function updateTypedResourceImpl(
         clientid: clientSourceId ? Number(clientSourceId) || 0 : 0,
         projectid: projectSourceId ? Number(projectSourceId) || 0 : 0,
         amount: moneyObj(amountVal, currency),
-        subtotalAmount: fmt2(subtotal),
+        subtotalAmount: fmt2(subtotal, currency),
         date: dateVal,
         billable,
         status,
@@ -9611,13 +9685,13 @@ function updateTypedResourceImpl(
       const money = changesMoney
         ? billMoneyFromBody(db, body, currency, { amount: existing.amount, rawJson: prevRaw })
         : null;
-      const totalMinor = money ? money.totalMinor : toMinor(num(existing.amount));
+      const totalMinor = money ? money.totalMinor : minorOf(existing.amount, currency);
       if (!deleting && totalMinor < paidMinor)
         throw httpError(
           400,
-          `The bill total can't be less than the ${fromMinor(paidMinor).toFixed(2)} ${currency} already paid. Delete a payment first.`,
+          `The bill total can't be less than the ${formatCurrencyMinor(paidMinor, currency)} ${currency} already paid. Delete a payment first.`,
         );
-      const amount = fromMinor(totalMinor).toFixed(2);
+      const amount = formatCurrencyMinor(totalMinor, currency);
       const lines = money ? money.lines : prevLines.map((l) => recodeBillLine(l, currency));
       const status =
         body.status !== undefined ? str(body.status) : (existing.status as string | null);
@@ -9637,11 +9711,11 @@ function updateTypedResourceImpl(
         amount: moneyObj(amount, currency),
         total_amount: moneyObj(amount, currency),
         vis_state: visibilityState ?? 0,
-        paid_elsewhere: fromMinor(paidElsewhereMinor).toFixed(2),
+        paid_elsewhere: formatCurrencyMinor(paidElsewhereMinor, currency),
       };
       if (money) {
         nextRaw.category = money.category;
-        nextRaw.tax_amount = moneyObj(fromMinor(money.taxMinor), currency);
+        nextRaw.tax_amount = moneyObj(majorOf(money.taxMinor, currency), currency);
       } else if (isRecord(prevRaw.tax_amount)) {
         nextRaw.tax_amount = { ...prevRaw.tax_amount, code: currency };
       }
@@ -9917,23 +9991,24 @@ function updateTypedResourceImpl(
         if (problem) throw httpError(400, problem);
       }
       const taxesSent = (body.taxes ?? body.taxesJson) !== undefined;
-      const previousTaxes = otherIncomeTaxes(existing.taxesJson);
+      const incomeCurrency = currencyCode || baseCurrency;
+      const previousTaxes = otherIncomeTaxes(existing.taxesJson, incomeCurrency);
       // The sales tax is part of the amount: a new amount without its tax would leave the old tax
       // on it (Other Income booked net of a tax it no longer carries). Ask for the tax with it.
       if (
         amountSent &&
         !taxesSent &&
         previousTaxes.length > 0 &&
-        toMinor(num(amount)) !== toMinor(num(existing.amount))
+        minorOf(amount, incomeCurrency) !== minorOf(existing.amount, incomeCurrency)
       )
         throw httpError(
           400,
           "This income has sales tax. Send its taxes with the new amount (an empty list removes the tax).",
         );
       const taxesJson = taxesSent
-        ? otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson)
+        ? otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson, incomeCurrency)
         : (existing.taxesJson as unknown);
-      assertOtherIncomeTaxFits(amount, taxesJson);
+      assertOtherIncomeTaxFits(amount, taxesJson, incomeCurrency);
       const note =
         (body.note ?? body.notes) !== undefined
           ? str(body.note ?? body.notes)
@@ -10327,7 +10402,9 @@ function updateTypedResourceImpl(
           accountType: pick("accountType", "account_type"),
           currencyCode: pick("currencyCode", "currency_code"),
           balance:
-            body.balance !== undefined ? fmt2(body.balance) : (existing.balance as string | null),
+            body.balance !== undefined
+              ? fmt2(body.balance, pick("currencyCode", "currency_code"))
+              : (existing.balance as string | null),
           status: body.status !== undefined ? str(body.status) : (existing.status as string | null),
           rawJson: nextRaw,
         })

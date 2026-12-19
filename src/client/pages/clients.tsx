@@ -64,7 +64,7 @@ import {
 } from "../../shared/client-statement";
 import type { ClientStatement } from "../../shared/client-statement";
 import { documentTranslator } from "../../shared/document-i18n";
-import { formatMinor } from "../../shared/money";
+import { formatCurrencyMinor } from "../../shared/money";
 import { invoiceBadgeLabel } from "./invoices";
 import { clientCsvRowToBody, unknownClientCsvHeaders } from "../lib/client-csv";
 import { clientCsvRow } from "../lib/client-csv";
@@ -3096,13 +3096,15 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
   const statement = statementQuery.data;
   // Invoices, payments or credits in other currencies than the client's: a section for each.
   const otherStatements = statement?.otherCurrencies ?? [];
-  const amountDueNow = statement ? Number(formatMinor(statement.closingMinor)) : 0;
+  const amountDueNow = statement
+    ? Number(formatCurrencyMinor(statement.closingMinor, statement.currency))
+    : 0;
 
   const sheetFor = (st: ClientStatement | undefined, sheetCurrency: string): PaperDocumentData => ({
     ...statementData,
     currencyCode: sheetCurrency,
     statement: st,
-    amountDue: st ? Number(formatMinor(st.closingMinor)) : 0,
+    amountDue: st ? Number(formatCurrencyMinor(st.closingMinor, st.currency)) : 0,
   });
   const statementData = useMemo<PaperDocumentData>(
     () => ({
@@ -3135,9 +3137,10 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
   const exportStatementCsv = () => {
     if (!statement) return;
     const L = statementLabelsFor(documentTranslator("en"));
-    const amount = (minor: number) => formatMinor(minor);
     const rows: Array<Record<string, unknown>> = [];
     for (const st of [statement, ...otherStatements]) {
+      // Minor units of this section's currency: cents, or fils for KWD (#481).
+      const amount = (minor: number) => formatCurrencyMinor(minor, st.currency);
       if (st !== statement) rows.push({ Document: `Statement (${st.currency})` });
       if (st.start)
         rows.push({

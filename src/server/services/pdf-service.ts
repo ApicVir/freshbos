@@ -1263,10 +1263,11 @@ export function renderClientStatementHtml(
 
   const [st, ...others] = loadClientStatements(db, effectiveClientId, currency, opts);
   const L = statementLabelsFor(T);
-  const fromMinorNum = (m: number) => Number(formatMinor(m));
-  const totalInvoiced = fromMinorNum(st.invoicedMinor);
-  const totalPaid = fromMinorNum(st.paidMinor);
-  const balanceDue = fromMinorNum(st.closingMinor);
+  // Minor units of the statement's currency: cents, or fils for KWD (#481).
+  const fromMinorNum = (m: number, cur: string) => Number(formatCurrencyMinor(m, cur));
+  const totalInvoiced = fromMinorNum(st.invoicedMinor, st.currency);
+  const totalPaid = fromMinorNum(st.paidMinor, st.currency);
+  const balanceDue = fromMinorNum(st.closingMinor, st.currency);
   const periodText = statementPeriodText(st);
 
   const clientName =
@@ -1294,7 +1295,7 @@ export function renderClientStatementHtml(
             ? `<tr>
             <td>${esc(fmtDate(x.start))}</td>
             <td colspan="4"><div class="line-name">${esc(T("openingBalance"))}</div></td>
-            <td class="num">${esc(fmtMoney(fromMinorNum(x.openingMinor), x.currency))}</td>
+            <td class="num">${esc(fmtMoney(fromMinorNum(x.openingMinor, x.currency), x.currency))}</td>
           </tr>`
             : ""
         }
@@ -1307,9 +1308,9 @@ export function renderClientStatementHtml(
             <td>${esc(fmtDate(r.date))}</td>
             <td><div class="line-name">${esc(statementRowLabel(r, L))}</div></td>
             <td><div class="line-desc">${esc(statementRowDescription(r, L))}</div></td>
-            <td class="num">${r.chargeMinor > 0 ? esc(fmtMoney(fromMinorNum(r.chargeMinor), x.currency)) : "—"}</td>
-            <td class="num">${r.creditMinor > 0 ? esc(fmtMoney(fromMinorNum(r.creditMinor), x.currency)) : r.infoMinor > 0 ? `(${esc(fmtMoney(fromMinorNum(r.infoMinor), x.currency))})` : "—"}</td>
-            <td class="num">${esc(fmtMoney(fromMinorNum(r.balanceMinor), x.currency))}</td>
+            <td class="num">${r.chargeMinor > 0 ? esc(fmtMoney(fromMinorNum(r.chargeMinor, x.currency), x.currency)) : "—"}</td>
+            <td class="num">${r.creditMinor > 0 ? esc(fmtMoney(fromMinorNum(r.creditMinor, x.currency), x.currency)) : r.infoMinor > 0 ? `(${esc(fmtMoney(fromMinorNum(r.infoMinor, x.currency), x.currency))})` : "—"}</td>
+            <td class="num">${esc(fmtMoney(fromMinorNum(r.balanceMinor, x.currency), x.currency))}</td>
           </tr>`,
                 )
                 .join("")
@@ -1324,29 +1325,29 @@ export function renderClientStatementHtml(
           x.start
             ? `<tr>
           <td class="label">${esc(T("openingBalance"))}</td>
-          <td class="val">${esc(fmtMoney(fromMinorNum(x.openingMinor), x.currency))}</td>
+          <td class="val">${esc(fmtMoney(fromMinorNum(x.openingMinor, x.currency), x.currency))}</td>
         </tr>`
             : ""
         }
         <tr>
           <td class="label">${esc(T("totalInvoiced"))}</td>
-          <td class="val">${esc(fmtMoney(fromMinorNum(x.invoicedMinor), x.currency))}</td>
+          <td class="val">${esc(fmtMoney(fromMinorNum(x.invoicedMinor, x.currency), x.currency))}</td>
         </tr>
         <tr>
           <td class="label">${esc(T("totalPaymentsReceived"))}</td>
-          <td class="val">${esc(fmtMoney(fromMinorNum(x.paidMinor), x.currency))}</td>
+          <td class="val">${esc(fmtMoney(fromMinorNum(x.paidMinor, x.currency), x.currency))}</td>
         </tr>
         ${
           x.creditedMinor !== 0
             ? `<tr>
           <td class="label">${esc(T("creditNote"))}</td>
-          <td class="val">${esc(fmtMoney(fromMinorNum(x.creditedMinor), x.currency))}</td>
+          <td class="val">${esc(fmtMoney(fromMinorNum(x.creditedMinor, x.currency), x.currency))}</td>
         </tr>`
             : ""
         }
         <tr class="amount-due-row">
           <td class="label">${esc(T("balanceDue"))} (${esc(x.currency)})</td>
-          <td class="val">${esc(fmtMoney(fromMinorNum(x.closingMinor), x.currency))}</td>
+          <td class="val">${esc(fmtMoney(fromMinorNum(x.closingMinor, x.currency), x.currency))}</td>
         </tr>
       </table>
     </div>
@@ -1394,7 +1395,7 @@ export function renderClientStatementHtml(
     ${others
       .map(
         (o) => `
-    <h2 class="statement-currency" style="margin:28px 0 6px;font-size:15px;">${esc(T("statementOfAccount"))} (${esc(o.currency)}): ${esc(T("balanceDue"))} ${esc(fmtMoney(fromMinorNum(o.closingMinor), o.currency))}</h2>
+    <h2 class="statement-currency" style="margin:28px 0 6px;font-size:15px;">${esc(T("statementOfAccount"))} (${esc(o.currency)}): ${esc(T("balanceDue"))} ${esc(fmtMoney(fromMinorNum(o.closingMinor, o.currency), o.currency))}</h2>
     ${sectionHtml(o)}`,
       )
       .join("")}
@@ -3265,10 +3266,11 @@ function renderClientStatementPdfBuffer(
 
   const [st, ...others] = loadClientStatements(db, effectiveClientId, currency, opts);
   const L = statementLabelsFor(T);
-  const fromMinorNum = (m: number) => Number(formatMinor(m));
-  const totalInvoiced = fromMinorNum(st.invoicedMinor);
-  const totalPaid = fromMinorNum(st.paidMinor);
-  const balanceDue = fromMinorNum(st.closingMinor);
+  // Minor units of the statement's currency: cents, or fils for KWD (#481).
+  const fromMinorNum = (m: number, cur: string) => Number(formatCurrencyMinor(m, cur));
+  const totalInvoiced = fromMinorNum(st.invoicedMinor, st.currency);
+  const totalPaid = fromMinorNum(st.paidMinor, st.currency);
+  const balanceDue = fromMinorNum(st.closingMinor, st.currency);
   const periodText = statementPeriodText(st);
   const clientName =
     client.organization ||
@@ -3422,7 +3424,13 @@ function renderClientStatementPdfBuffer(
       pdf.y -= 13;
     };
     if (x.start) {
-      drawRow(fmtDate(x.start), T("openingBalance"), "", "", fromMinorNum(x.openingMinor));
+      drawRow(
+        fmtDate(x.start),
+        T("openingBalance"),
+        "",
+        "",
+        fromMinorNum(x.openingMinor, x.currency),
+      );
     }
     if (x.rows.length === 0) {
       pdf.ensureSpace(26);
@@ -3440,13 +3448,13 @@ function renderClientStatementPdfBuffer(
       drawRow(
         fmtDate(r.date),
         statementRowLabel(r, L),
-        r.chargeMinor > 0 ? pdfMoney(fromMinorNum(r.chargeMinor), x.currency) : "-",
+        r.chargeMinor > 0 ? pdfMoney(fromMinorNum(r.chargeMinor, x.currency), x.currency) : "-",
         r.creditMinor > 0
-          ? pdfMoney(fromMinorNum(r.creditMinor), x.currency)
+          ? pdfMoney(fromMinorNum(r.creditMinor, x.currency), x.currency)
           : r.infoMinor > 0
-            ? `(${pdfMoney(fromMinorNum(r.infoMinor), x.currency)})`
+            ? `(${pdfMoney(fromMinorNum(r.infoMinor, x.currency), x.currency)})`
             : "-",
-        fromMinorNum(r.balanceMinor),
+        fromMinorNum(r.balanceMinor, x.currency),
       );
     }
 
@@ -3468,7 +3476,7 @@ function renderClientStatementPdfBuffer(
       tag: "TH",
       attrs: ROW_HEADER,
     });
-    pdf.drawText(pdfMoney(fromMinorNum(x.closingMinor), x.currency), valX, pdf.y, {
+    pdf.drawText(pdfMoney(fromMinorNum(x.closingMinor, x.currency), x.currency), valX, pdf.y, {
       fontSize: 11,
       bold: true,
       color: INK_RGB,
@@ -3486,7 +3494,7 @@ function renderClientStatementPdfBuffer(
   for (const o of others) {
     pdf.ensureSpace(120);
     pdf.drawText(
-      `${T("statementOfAccount")} (${o.currency}): ${T("balanceDue")} ${pdfMoney(fromMinorNum(o.closingMinor), o.currency)}`,
+      `${T("statementOfAccount")} (${o.currency}): ${T("balanceDue")} ${pdfMoney(fromMinorNum(o.closingMinor, o.currency), o.currency)}`,
       48,
       pdf.y,
       { fontSize: 11, bold: true, color: INK_RGB, tag: "H2" },

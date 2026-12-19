@@ -115,11 +115,13 @@ export function otherIncomeSuggestedTaxes(
   amount: number | null,
   slots: ReadonlyArray<{ name: string; percent: string | null }>,
   isCompound: (taxName: string) => boolean,
+  currency?: string | null,
 ): Array<string | null> {
   const used = slots.filter((s) => s.name);
   if (amount === null || amount <= 0 || used.length === 0) return slots.map(() => null);
   const rated = used.map((s) => ({ name: s.name, percent: s.percent, amount: 0 }));
-  const split = splitExpenseTotal(amount, rated, isCompound).taxes;
+  // In the currency's decimals: 3 for KWD and the other three-decimal currencies (#481).
+  const split = splitExpenseTotal(amount, rated, isCompound, currency).taxes;
   let i = 0;
   return slots.map((s) => {
     if (!s.name) return null;

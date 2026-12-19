@@ -2492,10 +2492,10 @@ function ExpenseDetailReceiptDrawer({
   );
   const typedTotal = parseAmount(amount);
   const totalChanged =
-    typedTotal !== null && toMinor(typedTotal) !== toMinor(Number(exp.amount ?? 0));
+    typedTotal !== null && toMinor(typedTotal, 3) !== toMinor(Number(exp.amount ?? 0), 3);
   const split =
     totalChanged && taxLines.length > 0
-      ? splitExpenseTotal(typedTotal, taxLines, isCompound)
+      ? splitExpenseTotal(typedTotal, taxLines, isCompound, currency)
       : null;
   const shownTaxes = split ? split.taxes : taxLines;
 

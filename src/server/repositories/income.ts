@@ -16,6 +16,12 @@
  */
 import type { DatabaseClient } from "../../db/client";
 import { fromMinor, toMinor } from "../../shared/business";
+import { moneyScale } from "../../shared/money";
+
+/** Minor units of a currency (cents, or fils for KWD and the other three-decimal currencies, #481). */
+const minorIn = (v: number, currency?: string | null): number => toMinor(v, moneyScale(currency));
+const amountOfMinor = (minor: number, currency?: string | null): number =>
+  fromMinor(minor, moneyScale(currency));
 import { loadPrepaymentRule, loadTaxRules } from "./account-mapping";
 import { allocateCash } from "./cash-allocation";
 import type { CashDocument, CashStep } from "./cash-allocation";
@@ -27,7 +33,12 @@ import {
   isPrepaymentCreditType,
 } from "../../shared/credits";
 
-export type IncomeInvoice = { amount: number; netAmount: number };
+export type IncomeInvoice = {
+  amount: number;
+  netAmount: number;
+  /** Its currency: amounts are allocated in its minor units (cents when not given). */
+  currencyCode?: string | null;
+};
 
 /** Accrual-basis income for an invoice: its amount excluding sales tax. */
 export function invoiceIncome(inv: IncomeInvoice): number {
@@ -43,11 +54,14 @@ export type CashReceipt = {
   creditNoteSourceId?: string | null;
   date: string;
   amount: number;
+  /** Its currency, for a receipt of no known invoice (else the invoice's or credit's). */
+  currencyCode?: string | null;
 };
 
 /**
  * Cash-basis income and tax for every receipt (#172): each invoice's receipts, in date order,
- * share out its pre-tax amount and tax in whole cents, up to the invoice's total: what is paid
+ * share out its pre-tax amount and tax in whole minor units of its currency (cents; fils for KWD,
+ * #481), up to the invoice's total: what is paid
  * beyond it (`excessMinor`) is an overpayment, client credit rather than income or tax (#68). A
  * receipt with no known invoice is all income.
  *
@@ -83,7 +97,7 @@ export function allocateInvoiceCash(
     const inv = r.invoiceSourceId ? invoiceById.get(r.invoiceSourceId) : undefined;
     if (!inv || !r.invoiceSourceId) {
       const [step] = allocateCash(0, 0, [
-        { id: r.id, date: r.date, amountMinor: toMinor(r.amount) },
+        { id: r.id, date: r.date, amountMinor: minorIn(r.amount, r.currencyCode) },
       ]).steps;
       byEntry.set(r.id, step);
       continue;
@@ -96,12 +110,12 @@ export function allocateInvoiceCash(
   for (const [invoiceId, list] of grouped) {
     const inv = invoiceById.get(invoiceId)!;
     const doc = allocateCash(
-      toMinor(inv.amount),
-      toMinor(inv.netAmount),
+      minorIn(inv.amount, inv.currencyCode),
+      minorIn(inv.netAmount, inv.currencyCode),
       list.map((r) => ({
         id: r.id,
         date: (r.date ?? "").slice(0, 10),
-        amountMinor: toMinor(r.amount),
+        amountMinor: minorIn(r.amount, inv.currencyCode),
       })),
       { capAtTotal: true },
     );
@@ -113,12 +127,12 @@ export function allocateInvoiceCash(
   for (const [creditId, list] of refundsByCredit) {
     const cn = creditById.get(creditId)!;
     const doc = allocateCash(
-      toMinor(cn.amount),
-      toMinor(cn.netAmount),
+      minorIn(cn.amount, cn.currencyCode),
+      minorIn(cn.netAmount, cn.currencyCode),
       list.map((r) => ({
         id: r.id,
         date: (r.date ?? "").slice(0, 10),
-        amountMinor: toMinor(r.amount),
+        amountMinor: minorIn(r.amount, cn.currencyCode),
       })),
     );
     byCredit.set(creditId, doc);
@@ -162,9 +176,14 @@ export function loadSalesCreditCash(
   const refunds: SalesCreditRefund[] = [];
   for (const cn of rows) {
     const amount = amountOf(cn.amount);
+    const currencyCode = (cn.currencyCode || baseCurrency).toUpperCase();
     totals.set(cn.sourceId, {
       amount,
-      netAmount: fromMinor(toMinor(amount) - (taxMinor.get(cn.sourceId) ?? 0)),
+      netAmount: amountOfMinor(
+        minorIn(amount, currencyCode) - (taxMinor.get(cn.sourceId) ?? 0),
+        currencyCode,
+      ),
+      currencyCode,
     });
     const prepayment = isPrepaymentCreditType(cn.creditType);
     for (const r of creditRefunds(cn.rawJson)) {
@@ -184,9 +203,14 @@ export function loadSalesCreditCash(
 }
 
 /** Cash-basis income of one receipt from `allocateInvoiceCash` (the whole amount when not allocated). */
-export function receiptIncome(byEntry: Map<string, CashStep>, id: string, amount: number): number {
+export function receiptIncome(
+  byEntry: Map<string, CashStep>,
+  id: string,
+  amount: number,
+  currency?: string | null,
+): number {
   const step = byEntry.get(id);
-  return step ? fromMinor(step.netMinor) : amount;
+  return step ? amountOfMinor(step.netMinor, currency) : amount;
 }
 
 /**
@@ -204,6 +228,10 @@ export function loadRecoverableExpenseTaxMinor(
 }
 
 /** The cost of an expense for profit and loss purposes: its amount less its recoverable tax. */
-export function expenseCost(amount: number, recoverableTaxMinor: number): number {
-  return fromMinor(toMinor(amount) - recoverableTaxMinor);
+export function expenseCost(
+  amount: number,
+  recoverableTaxMinor: number,
+  currency?: string | null,
+): number {
+  return amountOfMinor(minorIn(amount, currency) - recoverableTaxMinor, currency);
 }

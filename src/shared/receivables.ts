@@ -7,7 +7,7 @@
  * Archiving only tidies the invoice list: an archived unpaid invoice is still owed, as in
  * FreshBooks, where archived items leave the lists but still count in reports.
  */
-import { fromMinor, toMinor } from "./business";
+import { toThousandths } from "./money";
 
 /** Days-overdue ranges shared by the dashboard's aging widget, the invoices filter and reports. */
 export const AGING_RANGES = [
@@ -80,6 +80,8 @@ export type ReceivablesSummary = {
   aging: Record<AgingKey, number>;
 };
 
+const fromMills = (minor: number): number => minor / 1000;
+
 /**
  * Receivables in one currency on `asOf` (YYYY-MM-DD). Currencies are never mixed: invoices in
  * other currencies are left out (`defaultCurrency` stands in for an invoice without one).
@@ -94,7 +96,8 @@ export function summarizeReceivables(
   const aging = new Map<AgingKey, number>(AGING_RANGES.map((r) => [r.key, 0]));
   for (const inv of invoices) {
     if ((inv.currencyCode || opts.defaultCurrency).toUpperCase() !== currency) continue;
-    const balance = toMinor(receivableBalance(inv));
+    // Thousandths: exact for 2- and 3-decimal currencies alike (#481).
+    const balance = toThousandths(receivableBalance(inv));
     if (balance <= 0) continue;
     total += balance;
     const range = agingRangeFor(daysOverdue(inv, opts.asOf));
@@ -102,12 +105,12 @@ export function summarizeReceivables(
     else notYetOverdue += balance;
   }
   const agingOut = Object.fromEntries(
-    AGING_RANGES.map((r) => [r.key, fromMinor(aging.get(r.key) ?? 0)]),
+    AGING_RANGES.map((r) => [r.key, fromMills(aging.get(r.key) ?? 0)]),
   ) as Record<AgingKey, number>;
   return {
-    total: fromMinor(total),
-    notYetOverdue: fromMinor(notYetOverdue),
-    overdue: fromMinor(total - notYetOverdue),
+    total: fromMills(total),
+    notYetOverdue: fromMills(notYetOverdue),
+    overdue: fromMills(total - notYetOverdue),
     aging: agingOut,
   };
 }

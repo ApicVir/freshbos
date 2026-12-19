@@ -90,7 +90,7 @@ import { invoiceProjectChoices } from "./documents/invoice-list";
 import { expenseEntryTotals, expenseTaxesForEntry } from "../../shared/expense-tax";
 import { useNewDocumentClientId } from "../lib/new-document-search";
 import { fromMinor, toMinor } from "../../shared/business";
-import { moneyAmountProblem, parseLocalizedAmount } from "../../shared/money";
+import { moneyAmountProblem, parseLocalizedAmount, storedMoney } from "../../shared/money";
 import {
   defaultLateFee,
   isLateFeeLine,
@@ -2453,9 +2453,11 @@ export function withExpenseTaxAmounts(
   taxes: ExpenseTaxEntry[],
   isCompound: (taxName: string) => boolean,
   includesTax = false,
+  currency?: string | null,
 ): ExpenseTaxEntry[] {
   if (!(entered > 0)) return taxes;
-  return expenseTaxesForEntry(entered, taxes, includesTax, isCompound);
+  // In the currency's decimals: 3 for KWD and the other three-decimal currencies (#481).
+  return expenseTaxesForEntry(entered, taxes, includesTax, isCompound, currency);
 }
 
 function ExpenseForm({
@@ -2552,6 +2554,7 @@ function ExpenseForm({
         ],
         isCompound,
         s.amountIncludesTax,
+        s.currencyCode,
       ),
     }));
   };
@@ -2584,6 +2587,7 @@ function ExpenseForm({
     baseAmount,
     f.taxes.map((t) => ({ amount: typedAmount(t.amount) ?? 0 })),
     f.amountIncludesTax,
+    f.currencyCode,
   );
   const totalTax = Number(totals.tax);
   const grandTotal = Number(totals.total);
@@ -2662,6 +2666,7 @@ function ExpenseForm({
                       s.taxes,
                       isCompound,
                       s.amountIncludesTax,
+                      s.currencyCode,
                     ),
                   }));
                 }}
@@ -2690,6 +2695,7 @@ function ExpenseForm({
                         s.taxes,
                         isCompound,
                         includesTax,
+                        s.currencyCode,
                       ),
                     }));
                   }}
@@ -2817,6 +2823,7 @@ function ExpenseForm({
                             ),
                             isCompound,
                             s.amountIncludesTax,
+                            s.currencyCode,
                           ),
                         }));
                       }}
@@ -2844,6 +2851,7 @@ function ExpenseForm({
                             s.taxes.filter((_, i) => i !== idx),
                             isCompound,
                             s.amountIncludesTax,
+                            s.currencyCode,
                           ),
                         }))
                       }
@@ -3192,6 +3200,7 @@ export function expenseFieldProblem(
         amount,
         v.taxes.map((t) => ({ amount: typedAmount(t.amount || "0") ?? 0 })),
         true,
+        v.currencyCode,
       ).subtotal,
     ) < 0
   )
@@ -3217,10 +3226,12 @@ export function expenseValuesToPayload(
       (t) => t.name.trim() || Number(t.percent) > 0 || (typedAmount(t.amount || "0") ?? 0) > 0,
     )
     .slice(0, 2)
-    .map((t) => ({ ...t, amount: (typedAmount(t.amount || "0") ?? 0).toFixed(2) }));
+    .map((t) => ({ ...t, amount: storedMoney(typedAmount(t.amount || "0") ?? 0, v.currencyCode) }));
   // Sum in minor units so 0.1 + 0.2 style float errors never reach the stored total. With "amount
   // includes tax" the amount typed is already the total and the taxes were backed out of it.
-  const totalAmt = Number(expenseEntryTotals(entered, taxes, v.amountIncludesTax).total);
+  const totalAmt = Number(
+    expenseEntryTotals(entered, taxes, v.amountIncludesTax, v.currencyCode).total,
+  );
   const body: Record<string, unknown> = {
     vendor: v.vendor.trim(),
     categorySourceId: v.categorySourceId || null,
@@ -3378,6 +3389,8 @@ export function expenseValuesFromDraft(base: ExpenseValues, d: QuickExpenseDraft
         typedAmount(d.amount) ?? 0,
         [{ id: "tax-1", name: d.tax.name, percent: d.tax.percent, amount: d.tax.amount }],
         d.amountIncludesTax,
+        undefined,
+        d.currencyCode || base.currencyCode,
       ).map((t) => (d.tax?.amount ? { ...t, amount: d.tax.amount } : t))
     : [];
   return {
