@@ -19,7 +19,7 @@ import {
   settleCardSetupSession,
   startCardSetup,
 } from "../payments/card-setup";
-import { getSavedCard, padPayerType, savedCardDto } from "../payments/saved-cards";
+import { cardLabel, getSavedCard, padPayerType, savedCardDto } from "../payments/saved-cards";
 import { getBusinessProfile } from "../settings-store";
 import { stripeCheckoutLocale } from "../stripe";
 import { emailClientSignInLink, normalizeEmail, requirePortalAuth } from "./client-portal";
@@ -67,6 +67,12 @@ const sendingCardRequests = new WeakMap<
   Map<string, Promise<{ email: string; sentAt: string }>>
 >();
 
+/** The card or bank account a client has on file ("Visa ending 4242"), or null. */
+function savedMethodLabel(ctx: OpContext, clientSourceId: string): string | null {
+  const card = getSavedCard(ctx.db, clientSourceId);
+  return card ? cardLabel(card) : null;
+}
+
 /** POST /api/clients/:sourceId/card-request: emails the client a link to add a payment method. */
 export const requestCard = defineOp({
   access: "session",
@@ -103,6 +109,8 @@ export const requestCard = defineOp({
       entityType: CARD_REQUEST_EMAIL_TYPE,
       what: "a card details request",
       query: "?card=add",
+      // A card already on file: the email asks the client to update it, not to add one (#377).
+      savedMethod: savedMethodLabel(ctx, client.sourceId),
     });
     const running = sending;
     running.set(client.sourceId, send);

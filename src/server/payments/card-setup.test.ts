@@ -707,6 +707,78 @@ describe("Request card details", () => {
     expect(sent).toHaveLength(2);
   });
 
+  it("asks to update the payment details when a card is already on file (#377)", async () => {
+    const s = await setup();
+    fakeStripe();
+    const sent = captureEmail(s.t);
+    storeSavedCard(s.t.db, "c-acme", {
+      customerId: "cus_acme",
+      paymentMethodId: "pm_acme",
+      brand: "visa",
+      last4: "4242",
+      expMonth: 1,
+      expYear: 2027,
+    });
+    storeSavedCard(s.t.db, "c-globex", {
+      customerId: "cus_globex",
+      paymentMethodId: "pm_globex",
+      brand: "visa",
+      last4: "1881",
+      expMonth: 1,
+      expYear: 2027,
+    });
+    s.t.db
+      .update(schema.clients)
+      .set({ language: "fr" })
+      .where(eq(schema.clients.sourceId, "c-globex"))
+      .run();
+    resetRateLimit("portal-link-email:ap@acme.example.com");
+    resetRateLimit("portal-link-email:billing@globex.example.com");
+    s.t.setCookie(s.staffCookie);
+    expect((await s.t.request("POST", "/api/clients/c-acme/card-request")).status).toBe(200);
+    expect(sent[0].subject).toBe(`${TEST_BUSINESS.name} asks you to update your payment details`);
+    expect(sent[0].text).toContain("update the card or bank account on file");
+    expect(sent[0].text).toContain("Update your payment details with this link.");
+    expect(sent[0].text).not.toContain("add a card");
+    expect(sent[0].text).toMatch(/\/portal\?card=add#token=/);
+
+    // In the client's language too.
+    expect((await s.t.request("POST", "/api/clients/c-globex/card-request")).status).toBe(200);
+    expect(sent[1].subject).toBe(
+      `${TEST_BUSINESS.name} vous demande de mettre à jour vos informations de paiement`,
+    );
+  });
+
+  it("gives a custom template the method on file as {{saved_method}}, or leaves its line out", async () => {
+    const s = await setup();
+    fakeStripe();
+    const sent = captureEmail(s.t);
+    writeSettingsSection(s.t.db, "emails", {
+      templates: {
+        card_request: {
+          subject: "Payment details for {{company_name}}",
+          body: "Hi {{client_first_name}},\n\nOn file: {{saved_method}}\n\n{{sign_in_link}}",
+        },
+      },
+    });
+    storeSavedCard(s.t.db, "c-acme", {
+      customerId: "cus_acme",
+      paymentMethodId: "pm_acme",
+      brand: "visa",
+      last4: "4242",
+      expMonth: 1,
+      expYear: 2027,
+    });
+    resetRateLimit("portal-link-email:ap@acme.example.com");
+    resetRateLimit("portal-link-email:billing@globex.example.com");
+    s.t.setCookie(s.staffCookie);
+    expect((await s.t.request("POST", "/api/clients/c-acme/card-request")).status).toBe(200);
+    expect(sent[0].text).toContain("On file: Visa ending 4242");
+    expect((await s.t.request("POST", "/api/clients/c-globex/card-request")).status).toBe(200);
+    expect(sent[1].text).not.toContain("On file");
+    expect(sent[1].text).toMatch(/\/portal\?card=add#token=/);
+  });
+
   it("is in the client's language", async () => {
     const s = await setup();
     fakeStripe();
