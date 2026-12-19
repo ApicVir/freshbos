@@ -39,6 +39,9 @@ type Account = {
   accountType: string;
   currencyCode: string;
   creditAccount: boolean;
+  /** Set on the Accounting page (#757): the first reconciliation starts from it. */
+  openingBalance?: string | null;
+  openingBalanceDate?: string | null;
 };
 
 type Summary = {
@@ -324,8 +327,8 @@ function StartModal({
   const first = account.lastReconciledDate === null;
   const [endDate, setEndDate] = useState("");
   const [ending, setEnding] = useState("");
-  const [startDate, setStartDate] = useState("");
-  const [opening, setOpening] = useState("");
+  const [startDate, setStartDate] = useState(account.openingBalanceDate ?? "");
+  const [opening, setOpening] = useState(account.openingBalance ?? "");
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {

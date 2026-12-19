@@ -20,6 +20,7 @@ import { bankConnections, bankTransactions, expenses } from "../../db/schema";
 import { parseMinor } from "../../shared/money";
 import { unmatchFromOthers } from "../repositories/bank-match-records";
 import { isDateLocked } from "../repositories/lock-date";
+import { openingBalanceMinor, openingBalanceOf } from "../repositories/opening-balance";
 import {
   forgetBankTransaction,
   isBankTransactionReconciled,
@@ -138,9 +139,17 @@ function plan(db: DatabaseClient, conn: Connection) {
     if (keepExpenseReason(db, exp, tx)) keepExpenses.push(exp.sourceId);
     else deleteExpenses.push(exp.sourceId);
   }
+  // Its opening balance posts an entry on its date (#757): removing the account removes it.
+  const opening = openingBalanceOf(conn.rawJson);
+  const openingLocked =
+    opening !== null &&
+    openingBalanceMinor(opening, conn.currencyCode) !== 0 &&
+    isDateLocked(db, opening.date);
   const blockedReason = reconciled
     ? `${reconciled} transaction${reconciled === 1 ? " is" : "s are"} in a completed reconciliation. Undo the reconciliation first, or disconnect the account instead to keep its history.`
-    : null;
+    : openingLocked
+      ? "Its opening balance is dated in the locked period. Move the lock date in Settings → Accounting first, or disconnect the account instead to keep its history."
+      : null;
   const summary: RemovalPlan = {
     connectionSourceId: conn.sourceId,
     feed: isFeedConnection(conn),
