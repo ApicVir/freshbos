@@ -91,7 +91,7 @@ import {
   sendEmail,
 } from "../services/email-service";
 import { decodePngRgb, pdfImageFrom } from "../services/pdf-image";
-import { generateAgreementPdfBuffer } from "../services/pdf-service";
+import { generateAgreementPdfBuffer, pdfWithFonts } from "../services/pdf-service";
 import {
   agreementImageDigests,
   loadAgreementPdfImages,
@@ -1622,35 +1622,33 @@ export async function renderAgreementPdf(
     row.contentHtml !== null
       ? { title: row.title, html: row.contentHtml }
       : renderAgreement(db, row);
-  const bytes = generateAgreementPdfBuffer(
-    db,
-    {
-      sourceId: row.sourceId,
-      number: row.agreementNumber,
-      title: rendered.title,
-      contentHtml: rendered.html,
-      contentHash: row.contentHash,
-      language: agreementLanguage(db, row),
-      clientName: clientName(client) || null,
-      effectiveDate: row.effectiveDate,
-      signers: await Promise.all(
-        signers.map((s) => pdfSignature(s, storedSignature(s.signatureJson))),
-      ),
-      countersign: cs
-        ? await pdfSignature(
-            {
-              name: String(cs.name ?? ""),
-              email: typeof cs.email === "string" ? cs.email : null,
-              signedAt: String(cs.signedAt ?? ""),
-            },
-            storedSignature(cs.signature),
-          )
-        : null,
-      events: auditTrail(db, row),
-      images: await loadAgreementPdfImages(db, deps.storage, rendered.html),
-    },
-    { logo: await loadDocumentLogo(db, deps.storage).catch(() => null) },
-  );
+  const input: Parameters<typeof generateAgreementPdfBuffer>[1] = {
+    sourceId: row.sourceId,
+    number: row.agreementNumber,
+    title: rendered.title,
+    contentHtml: rendered.html,
+    contentHash: row.contentHash,
+    language: agreementLanguage(db, row),
+    clientName: clientName(client) || null,
+    effectiveDate: row.effectiveDate,
+    signers: await Promise.all(
+      signers.map((s) => pdfSignature(s, storedSignature(s.signatureJson))),
+    ),
+    countersign: cs
+      ? await pdfSignature(
+          {
+            name: String(cs.name ?? ""),
+            email: typeof cs.email === "string" ? cs.email : null,
+            signedAt: String(cs.signedAt ?? ""),
+          },
+          storedSignature(cs.signature),
+        )
+      : null,
+    events: auditTrail(db, row),
+    images: await loadAgreementPdfImages(db, deps.storage, rendered.html),
+  };
+  const logo = await loadDocumentLogo(db, deps.storage).catch(() => null);
+  const bytes = await pdfWithFonts(() => generateAgreementPdfBuffer(db, input, { logo }));
   if (!bytes) throw new AgreementError(500, "The PDF couldn't be made.");
   return new Uint8Array(bytes);
 }

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   fiscalMonthLabels,
+  fiscalPeriod,
+  fiscalStartOf,
+  periodMonths,
   fiscalStartFromEnd,
   fiscalStartMonthFromEnd,
   fiscalYearLabel,
@@ -69,5 +72,39 @@ describe("fiscal year", () => {
     expect(isValidFiscalYearEnd(6, 31)).toBe(false);
     expect(isValidFiscalYearEnd(6, 0)).toBe(false);
     expect(isValidFiscalYearEnd(13, 1)).toBe(false);
+  });
+});
+
+describe("fiscal periods (one helper for the reports and the dashboard)", () => {
+  it("a December 30 year end: the year starts December 31, not December 1", () => {
+    const fiscal = fiscalStartOf({ fiscalYearStartMonth: 12, fiscalYearStartDay: 31 });
+    expect(fiscalPeriod("2026-12-19", fiscal)).toEqual({
+      year: 2025,
+      start: "2025-12-31",
+      end: "2026-12-30",
+    });
+    expect(fiscalPeriod("2026-12-31", fiscal).year).toBe(2026);
+    expect(fiscalStartOf({})).toEqual({ month: 1, day: 1 });
+  });
+
+  it("splits a period into months on its start day, named by the month most days are in", () => {
+    const calendar = periodMonths("2026-01-01", "2026-12-31")!;
+    expect(calendar.map((m) => [m.label, m.start, m.end]).slice(0, 2)).toEqual([
+      ["Jan", "2026-01-01", "2026-01-31"],
+      ["Feb", "2026-02-01", "2026-02-28"],
+    ]);
+    const dec31 = periodMonths("2025-12-31", "2026-12-30")!;
+    expect(dec31).toHaveLength(12);
+    expect(dec31[0]).toMatchObject({ label: "Jan", start: "2025-12-31", end: "2026-01-30" });
+    expect(dec31[1]).toMatchObject({ label: "Feb", start: "2026-01-31", end: "2026-02-27" });
+    expect(dec31[11]).toMatchObject({ label: "Dec", start: "2026-11-30", end: "2026-12-30" });
+    const jun20 = periodMonths("2026-06-20", "2027-06-19")!;
+    expect(jun20.map((m) => m.label)).toEqual(fiscalMonthLabels(6, 20));
+    expect(jun20[0].label).toBe("Jul");
+    expect(fiscalMonthLabels(12, 31)[0]).toBe("Jan");
+    expect(fiscalMonthLabels(7)[0]).toBe("Jul");
+    // Not 2 to 12 months: no monthly columns.
+    expect(periodMonths("2026-01-01", "2026-01-31")).toBeNull();
+    expect(periodMonths("2025-12-01", "2026-12-31")).toBeNull();
   });
 });

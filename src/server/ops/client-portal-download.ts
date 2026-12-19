@@ -11,7 +11,11 @@
  * for another client's document, a draft or a deleted document answers exactly like an unknown one.
  */
 import { z } from "zod";
-import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
+import {
+  generateEstimatePdfBuffer,
+  generateInvoicePdfBuffer,
+  pdfWithFonts,
+} from "../services/pdf-service";
 import { loadDocumentLogo } from "../services/document-assets";
 import { requirePortalAuth } from "./client-portal";
 import {
@@ -77,7 +81,9 @@ export const portalDownload = defineOp({
     };
     const files: PortalDownloadFile[] = [];
     for (const inv of invoiceIds) {
-      const bytes = generateInvoicePdfBuffer(ctx.db, inv.sourceId, { logo });
+      const bytes = await pdfWithFonts(() =>
+        generateInvoicePdfBuffer(ctx.db, inv.sourceId, { logo }),
+      );
       if (!bytes) throw new OpError(404, "Invoice not found");
       files.push({
         name: nameFor(`Invoice-${safePart(inv.invoiceNumber)}`),
@@ -85,7 +91,9 @@ export const portalDownload = defineOp({
       });
     }
     for (const est of estimateIds) {
-      const bytes = generateEstimatePdfBuffer(ctx.db, est.sourceId, { logo });
+      const bytes = await pdfWithFonts(() =>
+        generateEstimatePdfBuffer(ctx.db, est.sourceId, { logo }),
+      );
       if (!bytes) throw new OpError(404, "Estimate not found");
       files.push({
         name: nameFor(

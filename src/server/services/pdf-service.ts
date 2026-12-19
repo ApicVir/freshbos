@@ -29,8 +29,13 @@ import {
   embeddedFont,
   embeddedFontCanDraw,
   embeddedGlyphWidth,
+  documentFallbackFonts,
+  isCjkChar,
+  loadCjkFonts,
+  setDocumentCjkFonts,
   standardFont,
 } from "./pdf-font";
+import type { TrueTypeFont } from "./pdf-font";
 import {
   documentTranslator,
   proposalSectionTitle,
@@ -1508,9 +1513,19 @@ function canDraw(text: string): boolean {
   return PDF_UNICODE ? embeddedFontCanDraw(text) : isWinAnsiEncodable(text);
 }
 
+/**
+ * CJK characters (Japanese, Chinese, Korean) the current render had no font for. pdfWithFonts loads
+ * the CJK fallback fonts for them and renders again.
+ */
+const PDF_CJK_WANTED = new Set<string>();
+/** The CJK fallback fonts pdfWithFonts loaded for the next render. */
+let NEXT_CJK_FONTS: TrueTypeFont[] = [];
+
 /** Notes text the standard fonts can't draw but the embedded font can (see PDF_UNICODE). */
 function noteUnicode(text: string): void {
-  if (PDF_UNICODE || PDF_NEEDS_UNICODE || isWinAnsiEncodable(text)) return;
+  if (isWinAnsiEncodable(text)) return;
+  for (const ch of text) if (isCjkChar(ch) && !embeddedFontCanDraw(ch)) PDF_CJK_WANTED.add(ch);
+  if (PDF_UNICODE || PDF_NEEDS_UNICODE) return;
   for (const ch of text.normalize("NFC").replaceAll(EMOJI_RE, "")) {
     if (!isWinAnsiEncodable(ch) && !(ch in PUNCTUATION_FALLBACK) && embeddedFontCanDraw(ch)) {
       PDF_NEEDS_UNICODE = true;
@@ -1529,16 +1544,39 @@ function withPdfFonts<A extends unknown[]>(
   return (...args) => {
     PDF_UNICODE = false;
     PDF_NEEDS_UNICODE = false;
-    const standard = render(...args);
-    if (!standard || !PDF_NEEDS_UNICODE) return standard;
-    PDF_UNICODE = true;
+    PDF_CJK_WANTED.clear();
+    setDocumentCjkFonts(NEXT_CJK_FONTS);
     try {
+      const standard = render(...args);
+      if (!standard || !PDF_NEEDS_UNICODE) return standard;
+      PDF_UNICODE = true;
       return render(...args);
     } finally {
       PDF_UNICODE = false;
       PDF_NEEDS_UNICODE = false;
+      setDocumentCjkFonts([]);
     }
   };
+}
+
+/**
+ * Runs a PDF render (generateInvoicePdfBuffer and the others) and, when the document has Japanese,
+ * Chinese or Korean text, loads the CJK fallback fonts (static assets, see pdf-font.ts) and renders
+ * it again with them. Without those fonts (not deployed, or unreachable) the characters print as
+ * "?", and a warning is logged.
+ */
+export async function pdfWithFonts<T>(render: () => T): Promise<T> {
+  NEXT_CJK_FONTS = [];
+  const first = render();
+  if (PDF_CJK_WANTED.size === 0 || !first) return first;
+  const fonts = await loadCjkFonts([...PDF_CJK_WANTED]);
+  if (fonts.length === 0) return first;
+  NEXT_CJK_FONTS = fonts;
+  try {
+    return render();
+  } finally {
+    NEXT_CJK_FONTS = [];
+  }
 }
 
 const EMOJI_RE =
@@ -1595,6 +1633,11 @@ export function pdfDisplayText(value: unknown): string {
     const base = ch.normalize("NFD").replaceAll(/\p{M}+/gu, "");
     if (base && base !== ch && canDraw(base)) {
       out += base;
+      continue;
+    }
+    // Japanese, Chinese or Korean without the CJK fonts: a visible "?" rather than nothing.
+    if (isCjkChar(ch)) {
+      out += "?";
       continue;
     }
     dropped = true;
@@ -1856,6 +1899,7 @@ class PdfDocumentBuilder {
     (bold) =>
       new EmbeddedFontUse(
         PDF_UNICODE ? embeddedFont(bold) : standardFont(PDF_FONT_FILES[PDF_FONT], bold),
+        PDF_UNICODE ? documentFallbackFonts() : [],
       ),
   );
   private currentY = 740;

@@ -3,7 +3,7 @@ Copyright (c) 2026 Freshbos contributors. MIT License (see LICENSE).
 
 This product bundles the following third-party fonts, which the PDF writer
 (src/server/services/pdf-font.ts) embeds, as subsets, in the PDFs it creates.
-Both are licensed under the SIL Open Font License, Version 1.1. Fonts embedded
+All are licensed under the SIL Open Font License, Version 1.1. Fonts embedded
 in a document don't place any license on the document itself.
 
 Noto Sans (Regular and Bold)
@@ -11,6 +11,14 @@ Noto Sans (Regular and Bold)
   License: src/server/services/pdf-fonts/OFL.txt
   Bundled as src/server/services/pdf-fonts/noto-sans.ts, cut down to Latin,
   Greek, Cyrillic, punctuation and currency signs.
+
+Noto Sans JP, Noto Sans SC, Noto Sans KR (Regular)
+  Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name
+  'Source' (https://github.com/notofonts/noto-cjk).
+  License: public/pdf-fonts/OFL.txt
+  Shipped as static assets in public/pdf-fonts (not in the Worker bundle), cut
+  down to Japanese (Windows-932), the GB 2312 hanzi the Japanese font lacks, and
+  the KS X 1001 Hangul syllables. Built by scripts/build-pdf-cjk-fonts.py.
 
 Freshbos PDF Sans, Freshbos PDF Serif, Freshbos PDF Mono (Regular and Bold)
   Modified Versions of Liberation Sans, Liberation Serif and Liberation Mono 2.1.5

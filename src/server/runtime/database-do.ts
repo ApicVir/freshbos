@@ -103,6 +103,7 @@ import type { EmailBinding, SmtpConnector } from "../services/email-service";
 import { createFileStorage } from "../storage/sqlite-file-storage";
 import { scrubUrl } from "../../shared/error-scrub";
 import { tagErrors } from "../observability/sentry";
+import { configurePdfFontAssets } from "../services/pdf-font";
 import { loadRuntimeConfig } from "./env";
 import type { RuntimeConfig, WorkerEnv } from "./env";
 
@@ -128,6 +129,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     configureSmtpConnector(connect as unknown as SmtpConnector);
     configureEmailBinding((env as { EMAIL?: unknown }).EMAIL as EmailBinding | undefined);
     configureAiBinding((env as { AI?: unknown }).AI as WorkersAiBinding | undefined);
+    // The PDF writer's CJK fallback fonts are static assets (public/pdf-fonts).
+    configurePdfFontAssets((env as { ASSETS?: Fetcher }).ASSETS);
     // Local development (workerd) hands out bookmarks but can't restore them: no restore points there.
     configurePitr(
       this.config.runtimeEnv.production ? (ctx.storage as unknown as Partial<PitrStorage>) : null,

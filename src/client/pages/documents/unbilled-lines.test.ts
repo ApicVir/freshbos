@@ -37,6 +37,41 @@ describe("unbilledCandidates", () => {
     expect(onInvoice).toEqual([]);
   });
 
+  it("offers a flat-rate project with no unbilled time, as Generate Invoice bills it", () => {
+    // The preview's line for a flat-rate project with no time: its price, linked to the project.
+    const flat = {
+      name: "Acme Site",
+      description: "Flat-rate project",
+      qty: 1,
+      unitCost: 2500,
+      amount: 2500,
+      modernTimeEntries: [],
+      projectSourceId: "p-flat",
+      rateSource: "flat",
+    };
+    const all = unbilledCandidates([flat, time], [], []);
+    expect(all.map((c) => [c.key, c.amount])).toEqual([
+      ["flat:p-flat", 2500],
+      ["time:te-1", 200],
+    ]);
+    expect(candidatesToPaperLines(all, 1)[0]).toMatchObject({
+      name: "Acme Site",
+      rate: 2500,
+      lineTotal: 2500,
+      modernTimeEntries: [],
+      projectSourceId: "p-flat",
+    });
+    // Once its line is on the invoice it isn't offered again.
+    const again = unbilledCandidates(
+      [flat, time],
+      [],
+      [{ name: "Acme Site", rate: 2500, qty: 1, modernTimeEntries: [], projectSourceId: "p-flat" }],
+    );
+    expect(again.map((c) => c.key)).toEqual(["time:te-1"]);
+    // A time line without entries that isn't a flat-rate project is still left out.
+    expect(unbilledCandidates([{ ...flat, rateSource: "project" }], [], [])).toEqual([]);
+  });
+
   it("keeps the links on the editor lines and replaces the empty starter line", () => {
     const lines = candidatesToPaperLines(unbilledCandidates([time], [expense], []), 1);
     expect(lines).toEqual([
