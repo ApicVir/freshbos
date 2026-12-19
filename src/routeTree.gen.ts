@@ -276,6 +276,9 @@ import { Route as ApiTaxPaymentsSourceIdHistoryRouteImport } from "./routes/api/
 import { Route as ApiTeamMembersSourceIdInviteRouteImport } from "./routes/api/team-members/$sourceId/invite"
 import { Route as ApiTeamMembersSourceIdPermissionsRouteImport } from "./routes/api/team-members/$sourceId/permissions"
 import { Route as ApiTeamMembersSourceIdResetPasswordRouteImport } from "./routes/api/team-members/$sourceId/reset-password"
+import { Route as ApiWebhooksPaypalBusinessIdRouteImport } from "./routes/api/webhooks/paypal/$businessId"
+import { Route as ApiWebhooksPlaidBusinessIdRouteImport } from "./routes/api/webhooks/plaid/$businessId"
+import { Route as ApiWebhooksStripeBusinessIdRouteImport } from "./routes/api/webhooks/stripe/$businessId"
 import { Route as ApiBankingConnectionsSourceIdAccountsRouteImport } from "./routes/api/banking/connections/$sourceId/accounts"
 import { Route as ApiBankingConnectionsSourceIdDisconnectRouteImport } from "./routes/api/banking/connections/$sourceId/disconnect"
 import { Route as ApiBankingConnectionsSourceIdNewAccountsRouteImport } from "./routes/api/banking/connections/$sourceId/new-accounts"
@@ -1756,6 +1759,24 @@ const ApiTeamMembersSourceIdResetPasswordRoute =
     path: "/reset-password",
     getParentRoute: () => ApiTeamMembersSourceIdRoute,
   } as any)
+const ApiWebhooksPaypalBusinessIdRoute =
+  ApiWebhooksPaypalBusinessIdRouteImport.update({
+    id: "/$businessId",
+    path: "/$businessId",
+    getParentRoute: () => ApiWebhooksPaypalRoute,
+  } as any)
+const ApiWebhooksPlaidBusinessIdRoute =
+  ApiWebhooksPlaidBusinessIdRouteImport.update({
+    id: "/$businessId",
+    path: "/$businessId",
+    getParentRoute: () => ApiWebhooksPlaidRoute,
+  } as any)
+const ApiWebhooksStripeBusinessIdRoute =
+  ApiWebhooksStripeBusinessIdRouteImport.update({
+    id: "/$businessId",
+    path: "/$businessId",
+    getParentRoute: () => ApiWebhooksStripeRoute,
+  } as any)
 const ApiBankingConnectionsSourceIdAccountsRoute =
   ApiBankingConnectionsSourceIdAccountsRouteImport.update({
     id: "/accounts",
@@ -2261,9 +2282,9 @@ export interface FileRoutesByFullPath {
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/time-entries/list": typeof ApiTimeEntriesListRoute
-  "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
-  "/api/webhooks/plaid": typeof ApiWebhooksPlaidRoute
-  "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
+  "/api/webhooks/paypal": typeof ApiWebhooksPaypalRouteWithChildren
+  "/api/webhooks/plaid": typeof ApiWebhooksPlaidRouteWithChildren
+  "/api/webhooks/stripe": typeof ApiWebhooksStripeRouteWithChildren
   "/banking/reconcile/$reconciliationId": typeof appBankingDotreconcileDotreconciliationIdRoute
   "/clients/$clientId/edit": typeof appClientsDotclientIdDoteditRoute
   "/estimates/$estimateId/edit": typeof appEstimatesDotestimateIdDoteditRoute
@@ -2355,6 +2376,9 @@ export interface FileRoutesByFullPath {
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
+  "/api/webhooks/paypal/$businessId": typeof ApiWebhooksPaypalBusinessIdRoute
+  "/api/webhooks/plaid/$businessId": typeof ApiWebhooksPlaidBusinessIdRoute
+  "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
   "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
   "/api/banking/connections/$sourceId/new-accounts": typeof ApiBankingConnectionsSourceIdNewAccountsRoute
@@ -2585,9 +2609,9 @@ export interface FileRoutesByTo {
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/time-entries/list": typeof ApiTimeEntriesListRoute
-  "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
-  "/api/webhooks/plaid": typeof ApiWebhooksPlaidRoute
-  "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
+  "/api/webhooks/paypal": typeof ApiWebhooksPaypalRouteWithChildren
+  "/api/webhooks/plaid": typeof ApiWebhooksPlaidRouteWithChildren
+  "/api/webhooks/stripe": typeof ApiWebhooksStripeRouteWithChildren
   "/banking/reconcile/$reconciliationId": typeof appBankingDotreconcileDotreconciliationIdRoute
   "/clients/$clientId/edit": typeof appClientsDotclientIdDoteditRoute
   "/estimates/$estimateId/edit": typeof appEstimatesDotestimateIdDoteditRoute
@@ -2679,6 +2703,9 @@ export interface FileRoutesByTo {
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
+  "/api/webhooks/paypal/$businessId": typeof ApiWebhooksPaypalBusinessIdRoute
+  "/api/webhooks/plaid/$businessId": typeof ApiWebhooksPlaidBusinessIdRoute
+  "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
   "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
   "/api/banking/connections/$sourceId/new-accounts": typeof ApiBankingConnectionsSourceIdNewAccountsRoute
@@ -2910,9 +2937,9 @@ export interface FileRoutesById {
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/time-entries/list": typeof ApiTimeEntriesListRoute
-  "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
-  "/api/webhooks/plaid": typeof ApiWebhooksPlaidRoute
-  "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
+  "/api/webhooks/paypal": typeof ApiWebhooksPaypalRouteWithChildren
+  "/api/webhooks/plaid": typeof ApiWebhooksPlaidRouteWithChildren
+  "/api/webhooks/stripe": typeof ApiWebhooksStripeRouteWithChildren
   "/banking/reconcile/$reconciliationId": typeof appBankingDotreconcileDotreconciliationIdRoute
   "/clients/$clientId/edit": typeof appClientsDotclientIdDoteditRoute
   "/estimates/$estimateId/edit": typeof appEstimatesDotestimateIdDoteditRoute
@@ -3004,6 +3031,9 @@ export interface FileRoutesById {
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
+  "/api/webhooks/paypal/$businessId": typeof ApiWebhooksPaypalBusinessIdRoute
+  "/api/webhooks/plaid/$businessId": typeof ApiWebhooksPlaidBusinessIdRoute
+  "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
   "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
   "/api/banking/connections/$sourceId/new-accounts": typeof ApiBankingConnectionsSourceIdNewAccountsRoute
@@ -3330,6 +3360,9 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
+    | "/api/webhooks/paypal/$businessId"
+    | "/api/webhooks/plaid/$businessId"
+    | "/api/webhooks/stripe/$businessId"
     | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
     | "/api/banking/connections/$sourceId/new-accounts"
@@ -3654,6 +3687,9 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
+    | "/api/webhooks/paypal/$businessId"
+    | "/api/webhooks/plaid/$businessId"
+    | "/api/webhooks/stripe/$businessId"
     | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
     | "/api/banking/connections/$sourceId/new-accounts"
@@ -3978,6 +4014,9 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
+    | "/api/webhooks/paypal/$businessId"
+    | "/api/webhooks/plaid/$businessId"
+    | "/api/webhooks/stripe/$businessId"
     | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
     | "/api/banking/connections/$sourceId/new-accounts"
@@ -4177,9 +4216,9 @@ export interface RootRouteChildren {
   ApiSystemRunAlarmRoute: typeof ApiSystemRunAlarmRoute
   ApiSystemUpdateRoute: typeof ApiSystemUpdateRoute
   ApiTimeEntriesListRoute: typeof ApiTimeEntriesListRoute
-  ApiWebhooksPaypalRoute: typeof ApiWebhooksPaypalRoute
-  ApiWebhooksPlaidRoute: typeof ApiWebhooksPlaidRoute
-  ApiWebhooksStripeRoute: typeof ApiWebhooksStripeRoute
+  ApiWebhooksPaypalRoute: typeof ApiWebhooksPaypalRouteWithChildren
+  ApiWebhooksPlaidRoute: typeof ApiWebhooksPlaidRouteWithChildren
+  ApiWebhooksStripeRoute: typeof ApiWebhooksStripeRouteWithChildren
   appBankingDotreconcileDotreconciliationIdRoute: typeof appBankingDotreconcileDotreconciliationIdRoute
   appClientsDotclientIdDoteditRoute: typeof appClientsDotclientIdDoteditRoute
   appEstimatesDotestimateIdDoteditRoute: typeof appEstimatesDotestimateIdDoteditRoute
@@ -6112,6 +6151,27 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiTeamMembersSourceIdResetPasswordRouteImport
       parentRoute: typeof ApiTeamMembersSourceIdRoute
     }
+    "/api/webhooks/paypal/$businessId": {
+      id: "/api/webhooks/paypal/$businessId"
+      path: "/$businessId"
+      fullPath: "/api/webhooks/paypal/$businessId"
+      preLoaderRoute: typeof ApiWebhooksPaypalBusinessIdRouteImport
+      parentRoute: typeof ApiWebhooksPaypalRoute
+    }
+    "/api/webhooks/plaid/$businessId": {
+      id: "/api/webhooks/plaid/$businessId"
+      path: "/$businessId"
+      fullPath: "/api/webhooks/plaid/$businessId"
+      preLoaderRoute: typeof ApiWebhooksPlaidBusinessIdRouteImport
+      parentRoute: typeof ApiWebhooksPlaidRoute
+    }
+    "/api/webhooks/stripe/$businessId": {
+      id: "/api/webhooks/stripe/$businessId"
+      path: "/$businessId"
+      fullPath: "/api/webhooks/stripe/$businessId"
+      preLoaderRoute: typeof ApiWebhooksStripeBusinessIdRouteImport
+      parentRoute: typeof ApiWebhooksStripeRoute
+    }
     "/api/banking/connections/$sourceId/accounts": {
       id: "/api/banking/connections/$sourceId/accounts"
       path: "/accounts"
@@ -7044,6 +7104,39 @@ const ApiResourcesResourceRouteChildren: ApiResourcesResourceRouteChildren = {
 const ApiResourcesResourceRouteWithChildren =
   ApiResourcesResourceRoute._addFileChildren(ApiResourcesResourceRouteChildren)
 
+interface ApiWebhooksPaypalRouteChildren {
+  ApiWebhooksPaypalBusinessIdRoute: typeof ApiWebhooksPaypalBusinessIdRoute
+}
+
+const ApiWebhooksPaypalRouteChildren: ApiWebhooksPaypalRouteChildren = {
+  ApiWebhooksPaypalBusinessIdRoute: ApiWebhooksPaypalBusinessIdRoute,
+}
+
+const ApiWebhooksPaypalRouteWithChildren =
+  ApiWebhooksPaypalRoute._addFileChildren(ApiWebhooksPaypalRouteChildren)
+
+interface ApiWebhooksPlaidRouteChildren {
+  ApiWebhooksPlaidBusinessIdRoute: typeof ApiWebhooksPlaidBusinessIdRoute
+}
+
+const ApiWebhooksPlaidRouteChildren: ApiWebhooksPlaidRouteChildren = {
+  ApiWebhooksPlaidBusinessIdRoute: ApiWebhooksPlaidBusinessIdRoute,
+}
+
+const ApiWebhooksPlaidRouteWithChildren =
+  ApiWebhooksPlaidRoute._addFileChildren(ApiWebhooksPlaidRouteChildren)
+
+interface ApiWebhooksStripeRouteChildren {
+  ApiWebhooksStripeBusinessIdRoute: typeof ApiWebhooksStripeBusinessIdRoute
+}
+
+const ApiWebhooksStripeRouteChildren: ApiWebhooksStripeRouteChildren = {
+  ApiWebhooksStripeBusinessIdRoute: ApiWebhooksStripeBusinessIdRoute,
+}
+
+const ApiWebhooksStripeRouteWithChildren =
+  ApiWebhooksStripeRoute._addFileChildren(ApiWebhooksStripeRouteChildren)
+
 interface ApiBankingConnectionsSourceIdRouteChildren {
   ApiBankingConnectionsSourceIdAccountsRoute: typeof ApiBankingConnectionsSourceIdAccountsRoute
   ApiBankingConnectionsSourceIdDisconnectRoute: typeof ApiBankingConnectionsSourceIdDisconnectRoute
@@ -7411,9 +7504,9 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSystemRunAlarmRoute: ApiSystemRunAlarmRoute,
   ApiSystemUpdateRoute: ApiSystemUpdateRoute,
   ApiTimeEntriesListRoute: ApiTimeEntriesListRoute,
-  ApiWebhooksPaypalRoute: ApiWebhooksPaypalRoute,
-  ApiWebhooksPlaidRoute: ApiWebhooksPlaidRoute,
-  ApiWebhooksStripeRoute: ApiWebhooksStripeRoute,
+  ApiWebhooksPaypalRoute: ApiWebhooksPaypalRouteWithChildren,
+  ApiWebhooksPlaidRoute: ApiWebhooksPlaidRouteWithChildren,
+  ApiWebhooksStripeRoute: ApiWebhooksStripeRouteWithChildren,
   appBankingDotreconcileDotreconciliationIdRoute:
     appBankingDotreconcileDotreconciliationIdRoute,
   appClientsDotclientIdDoteditRoute: appClientsDotclientIdDoteditRoute,

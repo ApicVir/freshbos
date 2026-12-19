@@ -7,7 +7,7 @@ import {
   WORKER_SCHEMA_DDL,
 } from "../db/client";
 import { fakeDurableObjectStorage } from "../db/test-durable-object-storage";
-import { createServices, prepareDatabase } from "./app-context";
+import { businessRuntimeEnv, createServices, prepareDatabase } from "./app-context";
 import type { AppDeps, RuntimeEnv } from "./app-context";
 import type { FileStorage } from "./file-storage";
 import { configureSecretKey } from "./security/secret-box";
@@ -113,7 +113,7 @@ export function createTestApp(
     db: database.db,
     sqlite: database.sqlite,
     storage: fileStorage,
-    env,
+    env: businessRuntimeEnv(env, doName === PRIMARY_DO_NAME),
     fetch: options.fetch,
     scheduleAlarm: options.scheduleAlarm,
     defer: options.defer,

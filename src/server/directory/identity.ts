@@ -253,10 +253,13 @@ export function createIdentity(deps: Deps) {
   const registration = (): Promise<Registration> => {
     ready ??= registerWithDirectory(deps).then(
       (reg) => {
-        setBusinessContext(deps.sqlite, {
+        const context = {
           businessId: reg.businessId,
           primary: (deps.doName ?? PRIMARY_DO_NAME) === PRIMARY_DO_NAME,
-        });
+        };
+        // Both handles: helpers get one or the other.
+        setBusinessContext(deps.sqlite, context);
+        setBusinessContext(deps.db, context);
         return reg;
       },
       (err) => {

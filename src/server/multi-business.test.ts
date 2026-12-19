@@ -4,6 +4,7 @@
  * one may be reached from the other: staff routes, personal access tokens, public links, the client
  * portal's cookie, R2 keys and emailed receipts all stay with their business.
  */
+import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -264,5 +265,56 @@ describe("two businesses on one install", { timeout: 60_000 }, () => {
     await handleReceiptEmail(message("other+biz_abcdef0123@example.com"), deps);
     expect(delivered).toEqual([null, "biz_abcdef0123"]);
     expect(rejected).toEqual(["Unknown recipient.", "Unknown recipient."]);
+  });
+
+  it("verifies each business's webhooks with its own secret, at its own URL", async () => {
+    const acme = createTestApp({
+      stripeSecretKey: "sk_test_acme",
+      stripeWebhookSecret: "whsec_acme",
+    });
+    apps.push(acme);
+    await setUp(acme);
+    const globex = createSecondBusiness(acme, "Globex Ltd.", {
+      stripeSecretKey: "sk_test_acme",
+      stripeWebhookSecret: "whsec_acme",
+    });
+    apps.push(globex);
+    await setUp(globex, { ...TEST_OWNER, email: "owner@globex.example.com" }, "Globex Ltd.");
+    // Stripe keys from the environment are business #1's: Globex connects its own.
+    const globexPayments = (await globex.request("GET", "/api/settings")).json.payments;
+    expect(globexPayments.stripeSecretsFromEnv).toBe(false);
+    expect(globexPayments.webhookPaths.stripe).toBe(`/api/webhooks/stripe/${globex.businessId}`);
+    expect((await acme.request("GET", "/api/settings")).json.payments.webhookPaths.stripe).toBe(
+      "/api/webhooks/stripe",
+    );
+    expect(
+      (
+        await globex.request("PUT", "/api/settings/payments", {
+          stripe: true,
+          stripeSecretKey: "sk_test_globex",
+          stripeWebhookSecret: "whsec_globex",
+        })
+      ).status,
+    ).toBe(200);
+
+    const send = (app: App, path: string, secret: string) => {
+      const event = { id: `evt_${secret}`, type: "customer.created", data: { object: {} } };
+      const ts = Math.floor(Date.now() / 1000);
+      const sig = createHmac("sha256", secret)
+        .update(`${ts}.${JSON.stringify(event)}`)
+        .digest("hex");
+      return app.request("POST", path, event, {
+        "Stripe-Signature": `t=${ts},v1=${sig}`,
+        Cookie: "",
+      });
+    };
+    const globexUrl = `/api/webhooks/stripe/${globex.businessId}`;
+    expect((await send(acme, globexUrl, "whsec_acme")).status).toBe(400);
+    expect((await send(acme, globexUrl, "whsec_globex")).status).toBe(200);
+    expect((await send(acme, "/api/webhooks/stripe", "whsec_globex")).status).toBe(400);
+    expect((await send(acme, "/api/webhooks/stripe", "whsec_acme")).status).toBe(200);
+    expect((await send(acme, "/api/webhooks/stripe/biz_ffffffffff", "whsec_acme")).status).toBe(
+      404,
+    );
   });
 });
