@@ -78,6 +78,39 @@ export function billTaxes(rawJson: unknown): BillTax[] {
   return [...byName.values()];
 }
 
+/** Per-tax bases from the same slots as billTaxes. Keep ambiguous or incomplete splits unknown. */
+export function billTaxBases(rawJson: unknown): Map<string, number | null> {
+  const bases = new Map<string, number | null>();
+  const { lines } = asRecord(rawJson);
+  if (!Array.isArray(lines)) return bases;
+  for (const l of lines.filter(isRecord)) {
+    const net = moneyMinor(l.amount ?? l.subtotal);
+    const seen = new Set<string>();
+    for (const i of [1, 2]) {
+      const name = text(l[`tax_name${i}`] ?? l[`taxName${i}`]);
+      if (!name) continue;
+      const rate = text(l[`tax_percent${i}`] ?? l[`taxPercent${i}`]);
+      const amount = l[`tax_amount${i}`] ?? l[`taxAmount${i}`];
+      const prior = bases.get(name);
+      if (
+        prior === null ||
+        seen.has(name) ||
+        !net ||
+        !rate ||
+        !(Number(rate) > 0) ||
+        amount == null ||
+        percentOfMinor(net, rate) !== moneyMinor(amount)
+      ) {
+        bases.set(name, null);
+      } else {
+        bases.set(name, (prior ?? 0) + net);
+      }
+      seen.add(name);
+    }
+  }
+  return bases;
+}
+
 /** The category a bill line names: FreshBooks' `categoryid` and/or `category` (a name or an object). */
 export type BillLineCategory = { sourceId: string | null; name: string | null };
 
