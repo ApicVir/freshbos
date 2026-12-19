@@ -387,6 +387,16 @@ export async function chargeSavedCard(
     };
   }
   const { ok, status, json } = res;
+  // Stripe still working on this key's first request (409 idempotency_key_in_use), a conflict, rate
+  // limiting or its own error: not an answer about the card. Like a lost answer, it may have charged,
+  // so it's asked again with the same key, never taken for a decline (#659).
+  if (!ok && (status === 409 || status === 429 || status >= 500))
+    return {
+      outcome: "failed",
+      paymentIntentId: json.error?.payment_intent?.id ?? null,
+      code: "network_error",
+      message: stripeError(status, json).message,
+    };
   if (ok && json.id && (json.status === "succeeded" || json.status === "processing")) {
     return { outcome: "started", paymentIntentId: String(json.id), status: String(json.status) };
   }
@@ -421,6 +431,28 @@ export async function chargeSavedCard(
 const MANDATE_MISSING = /requires a mandate|no existing mandate/i;
 export const MANDATE_MISSING_MESSAGE =
   "Stripe has no debit authorization (mandate) for this bank account, so it can't be debited. Ask the client to add the bank account again from their client account (Request card details).";
+
+/** Pauses before asking again with the same key (Stripe: wait, then retry; tests shorten them). */
+export const CHARGE_RETRY_BACKOFF_MS = [1000, 3000, 6000];
+
+/**
+ * chargeSavedCard, asked again with the same idempotency key while the answer is lost or Stripe is
+ * still working on it (network_error), pausing between tries. Still unknown after the last try: the
+ * caller keeps the invoice pending and says it's not known yet whether it was charged; the alarm
+ * reads it back later (payments/saved-charge-reconcile.ts). Never a decline.
+ */
+export async function chargeSavedCardPatiently(
+  config: StripeConfig,
+  input: Parameters<typeof chargeSavedCard>[1],
+): Promise<OffSessionChargeResult> {
+  let result = await chargeSavedCard(config, input);
+  for (const pause of CHARGE_RETRY_BACKOFF_MS) {
+    if (!(result.outcome === "failed" && result.code === "network_error")) break;
+    await new Promise((r) => setTimeout(r, pause));
+    result = await chargeSavedCard(config, input);
+  }
+  return result;
+}
 
 /**
  * A Checkout Session in setup mode: the client saves a card (or a bank account, when the account
@@ -863,6 +895,25 @@ export type StripePaymentIntentState = {
   /** `requires_payment_method`, `processing`, `succeeded`, `canceled`, ... */
   status: string;
 };
+
+/**
+ * PaymentIntents matching a Search query (https://docs.stripe.com/search), with their payment
+ * method and latest charge. Search lags Stripe by about a minute, so a charge made just now may not
+ * be found yet: callers wait before taking "none" as "never made".
+ */
+export async function searchStripePaymentIntents(
+  config: StripeConfig,
+  query: string,
+): Promise<Array<Record<string, any>>> {
+  const q = new URLSearchParams({ query, limit: "10" });
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/payment_intents/search?${q.toString()}`,
+  );
+  if (!ok) throw stripeError(status, json);
+  return Array.isArray(json.data) ? (json.data as Array<Record<string, any>>) : [];
+}
 
 /** A PaymentIntent's status, or null when Stripe has no such PaymentIntent. */
 export async function getStripePaymentIntent(

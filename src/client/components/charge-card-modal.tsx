@@ -131,6 +131,40 @@ export function typedChargeFailure(
     : ANOTHER_PAYMENT_STARTED;
 }
 
+/** What Check with Stripe found for a pending saved-method charge (#659). */
+export function pendingCheckMessage(outcome: string): string {
+  switch (outcome) {
+    case "recorded":
+      return "It went through: the payment is recorded.";
+    case "processing":
+      return "Stripe is still processing it (a bank debit clears in a few business days).";
+    case "cleared":
+      return "Nothing was charged. The invoice can be paid or charged again.";
+    case "waiting":
+      return "Stripe doesn't show it yet. Try again in a few minutes.";
+    default:
+      return "Nothing is pending for this invoice.";
+  }
+}
+
+/** Shown when it isn't known whether a typed card was charged (Freshbos couldn't read it back). */
+export const TYPED_CHARGE_UNKNOWN =
+  "It's not known yet whether the card was charged. Check the invoice's payments before charging again; charging again with this form won't charge the card twice.";
+
+/**
+ * What became of a typed card after Stripe.js reported an error, from the PaymentIntent's status
+ * Freshbos read back: it may have gone through all the same (#659), and then the modal closes as
+ * charged instead of showing the error.
+ */
+export function typedChargeOutcome(
+  intentStatus: string | null,
+): "charged" | "processing" | "not_charged" | "unknown" {
+  if (intentStatus === "succeeded") return "charged";
+  if (intentStatus === "processing" || intentStatus === "requires_capture") return "processing";
+  if (!intentStatus) return "unknown";
+  return "not_charged";
+}
+
 /**
  * What a charge changes, refetched before the modal closes: the open invoice itself (its Amount
  * Due, Amount Paid and status banner, so it doesn't look like the charge failed and get charged
@@ -391,7 +425,31 @@ export function ChargeCardModal({
     setNeedsClient(null);
   };
 
+  /**
+   * A charge left pending because Stripe's answer was lost (#659): Freshbos asks Stripe now. It is
+   * recorded if it went through, keeps waiting while a bank debit clears, or is cleared.
+   */
+  const [checking, setChecking] = useState(false);
+  const checkWithStripe = async () => {
+    setChecking(true);
+    try {
+      const res = await apiSend<{ outcome: string }>(`${path}/pending`, "POST");
+      await Promise.all([
+        q.refetch(),
+        ...queriesChangedByCharge(invoiceSourceId).map((queryKey) =>
+          qc.invalidateQueries({ queryKey }),
+        ),
+      ]);
+      toast(pendingCheckMessage(res.outcome), "success");
+    } catch (err) {
+      setError(errorMessage(err, "Stripe couldn't be reached. Try again."));
+    } finally {
+      setChecking(false);
+    }
+  };
+
   const chargeNewCard = async () => {
+    let keepRequest = false;
     const s = stripeRef.current;
     if (!s || !info) return;
     const outstanding = Number(info.outstanding);
@@ -420,37 +478,57 @@ export function ChargeCardModal({
         "POST",
         { amount: amount.trim() || null, saveCard, requestId },
       );
-      const result = await s.stripe.confirmPayment({
-        elements: s.elements,
-        clientSecret: res.data.clientSecret,
-        redirect: "if_required",
-        confirmParams: { return_url: window.location.href },
-      });
+      // Stripe.js can report an error (or throw) for a charge that went through: the PaymentIntent is
+      // read back from Freshbos before any error is shown, so it's never charged again (#659).
+      let result: Awaited<ReturnType<typeof s.stripe.confirmPayment>>;
+      try {
+        result = await s.stripe.confirmPayment({
+          elements: s.elements,
+          clientSecret: res.data.clientSecret,
+          redirect: "if_required",
+          confirmParams: { return_url: window.location.href },
+        });
+      } catch (err) {
+        result = { error: { message: errorMessage(err, "The card wasn't charged.") } };
+      }
+      let status = result.paymentIntent?.status ?? "";
+      let recorded = false;
       if (result.error) {
-        // Ask Freshbos what became of it: canceled because the invoice was paid another way meanwhile.
         const read = await apiSend<{ status?: string; outstanding?: string }>(
           `${path}/confirm`,
           "POST",
           { paymentIntentId: res.data.paymentIntentId },
         ).catch(() => null);
-        const why = typedChargeFailure(
-          read?.status ?? null,
-          result.error.message || "The card wasn't charged.",
-          read?.outstanding ?? null,
-        );
-        if (why !== result.error.message)
-          await Promise.all(
-            queriesChangedByCharge(invoiceSourceId).map((queryKey) =>
-              qc.invalidateQueries({ queryKey }),
-            ),
+        const outcome = typedChargeOutcome(read?.status ?? null);
+        if (outcome === "unknown") {
+          // Not known whether it went through: the same request goes on, so a second click gets
+          // this charge back, never a new one.
+          keepRequest = true;
+          throw new Error(TYPED_CHARGE_UNKNOWN);
+        }
+        if (outcome === "not_charged") {
+          const why = typedChargeFailure(
+            read?.status ?? null,
+            result.error.message || "The card wasn't charged.",
+            read?.outstanding ?? null,
           );
-        throw new Error(why);
+          if (why !== result.error.message)
+            await Promise.all(
+              queriesChangedByCharge(invoiceSourceId).map((queryKey) =>
+                qc.invalidateQueries({ queryKey }),
+              ),
+            );
+          throw new Error(why);
+        }
+        // It went through: closed as charged, whatever Stripe.js said.
+        status = read!.status!;
+        recorded = true;
       }
-      const status = result.paymentIntent?.status ?? "";
       if (status === "succeeded" || status === "processing") {
-        await apiSend(`${path}/confirm`, "POST", {
-          paymentIntentId: result.paymentIntent!.id,
-        }).catch(() => undefined); // the webhook records it anyway
+        if (!recorded)
+          await apiSend(`${path}/confirm`, "POST", {
+            paymentIntentId: result.paymentIntent?.id ?? res.data.paymentIntentId,
+          }).catch(() => undefined); // the webhook records it anyway
         await Promise.all(
           queriesChangedByCharge(invoiceSourceId).map((queryKey) =>
             qc.invalidateQueries({ queryKey }),
@@ -469,8 +547,9 @@ export function ChargeCardModal({
     } catch (err) {
       setError(errorMessage(err, "The card wasn't charged"));
       // The next click is a new charge: Stripe would hand a canceled PaymentIntent back for this
-      // request's idempotency key (#659). The server cancels this one when it makes the next.
-      setRequestId(newRequestId());
+      // request's idempotency key (#659). The server cancels this one when it makes the next. Not
+      // when it's unknown whether this one went through: the same request gets it back instead.
+      if (!keepRequest) setRequestId(newRequestId());
     } finally {
       setBusy(false);
     }
@@ -515,7 +594,15 @@ export function ChargeCardModal({
           {info.pendingCharge ? (
             <div role="status" className="muted" style={{ marginTop: 0, marginBottom: 10 }}>
               {info.pendingCharge.card} is being charged for this invoice. Wait for it to clear
-              before charging again.
+              before charging again.{" "}
+              <button
+                type="button"
+                className="btn sm"
+                disabled={checking}
+                onClick={() => void checkWithStripe()}
+              >
+                {checking ? "Checking…" : "Check with Stripe"}
+              </button>
             </div>
           ) : null}
           {info.lastFailure ? (

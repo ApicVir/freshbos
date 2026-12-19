@@ -32,6 +32,7 @@ import { getBusinessProfile } from "../settings-store";
 import { allocate, currencyOf, MAX_PORTAL_INVOICES, oneAtATimeAll } from "./client-portal-pay";
 import type { Allocation } from "./client-portal-pay";
 import { stripeCardCharge } from "../../shared/gateway-amounts";
+import { SAVED_CHARGE_FIRST_CHECK_MS } from "../payments/saved-charge-reconcile";
 import {
   cardLabel,
   claimSavedCharge,
@@ -39,7 +40,7 @@ import {
   updateOwnCardCharge,
 } from "../payments/saved-cards";
 import { PORTAL_SAVED_KIND, recordPortalSavedPayment } from "../payments/portal-saved-multi";
-import { chargeSavedCard, getStripePaymentIntentFull, isBankMethodType } from "../stripe";
+import { chargeSavedCardPatiently, getStripePaymentIntentFull, isBankMethodType } from "../stripe";
 import type { StripeConfig } from "../stripe";
 import { requireFullPortalAccess, requirePortalAuth } from "./client-portal";
 import type { PortalAuth } from "./client-portal";
@@ -336,7 +337,7 @@ async function payMany(
         savedMethod: label,
       });
       const charge = () =>
-        chargeSavedCard(stripe, {
+        chargeSavedCardPatiently(stripe, {
           amount: totalText,
           currency,
           customerId: card.customerId,
@@ -348,18 +349,15 @@ async function payMany(
           metadata,
         });
       // A lost answer isn't a decline: asking again with the same key returns the first charge.
-      let result = await charge();
-      for (
-        let tries = 1;
-        tries < 3 && result.outcome === "failed" && result.code === "network_error";
-        tries++
-      )
-        result = await charge();
-      if (result.outcome === "failed" && result.code === "network_error")
-        // Unknown: the invoices stay pending (no pay link, no second charge) until Stripe's webhook.
+      const result = await charge();
+      if (result.outcome === "failed" && result.code === "network_error") {
+        // Unknown: the invoices stay pending (no pay link, no second charge) until Stripe's webhook,
+        // or the alarm asks Stripe about it (../payments/saved-charge-reconcile.ts).
+        await ctx.services.scheduleAlarm?.(Date.now() + SAVED_CHARGE_FIRST_CHECK_MS);
         throw new OpError(502, "Online payment couldn't be confirmed. Please check back later.", {
           code: "payment_in_progress",
         });
+      }
       const data = { method: label, amount: totalText, currencyCode: currency };
       if (result.outcome === "started") {
         own({ paymentIntentId: result.paymentIntentId });

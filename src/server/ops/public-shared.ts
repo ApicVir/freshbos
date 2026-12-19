@@ -23,7 +23,7 @@ import {
 import { currencyMinor, formatCurrencyMinor, formatMinor, parseMinor } from "../../shared/money";
 import type { AppServices } from "../app-context";
 import { isRecord, stringOrNull } from "../app-helpers";
-import { isSavedChargePending } from "../payments/saved-cards";
+import { isSavedChargePending, paypalCaptureUnknown } from "../payments/saved-cards";
 import { rateLimit, resolvePublicToken } from "../services/auth-store";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import { documentBrandFrom, taxRegistrationNumbers } from "../../shared/document-style";
@@ -419,7 +419,11 @@ export function invoiceOutstandingMinor(inv: InvoiceRow): number {
   return currencyMinor(inv.amount, c) - currencyMinor(inv.paidAmount ?? 0, c);
 }
 
-export function isInvoicePayable(inv: InvoiceRow): boolean {
+export function isInvoicePayable(
+  inv: InvoiceRow,
+  /** Finishing the PayPal capture that holds the invoice itself (src/server/ops/paypal.ts). */
+  opts: { ignorePayPal?: boolean } = {},
+): boolean {
   // Deleted invoices can't be paid; archived ones are still owed and can be paid online (#217, #344).
   if (inv.visibilityState === 1) return false;
   if (isInvoiceDraft(inv)) return false;
@@ -428,6 +432,8 @@ export function isInvoicePayable(inv: InvoiceRow): boolean {
   // The saved card is being charged (auto-bill, or staff with Charge Card); Stripe's webhook will
   // record the payment.
   if (isSavedChargePending(inv)) return false;
+  // A PayPal capture whose answer was lost may have taken the money (#659).
+  if (!opts.ignorePayPal && paypalCaptureUnknown(inv)) return false;
   // Online payments turned off for this invoice (its settings panel): the client pays another way.
   if (!invoiceOnlinePaymentsEnabled(inv)) return false;
   return invoiceOutstandingMinor(inv) > 0;
