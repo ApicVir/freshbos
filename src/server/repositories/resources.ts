@@ -132,6 +132,7 @@ import {
   detachTimeEntryFromRetainer,
   isRetainerTime,
   entryDate,
+  lockedRetainerExcessInvoice,
   retainerPeriodsWithUsage,
   syncTimeEntryRetainer,
 } from "./retainer-usage";
@@ -3624,6 +3625,56 @@ function invoiceLabel(db: DatabaseClient, invoiceSourceId: string | null | undef
 }
 
 /**
+ * Refuses (409) a timer on billed time: time billed on an invoice, marked billed by hand, or applied
+ * to a retainer period whose excess hours are invoiced. Starting or stopping it would change the
+ * duration and date its invoice bills (#275). Retainer time in an open period is fine.
+ */
+function assertTimerOnUnbilledTime(db: DatabaseClient, te: typeof timeEntries.$inferSelect): void {
+  const excess = lockedRetainerExcessInvoice(db, te);
+  if (excess)
+    throw httpError(
+      409,
+      `This time's retainer period has its excess hours billed on invoice ${invoiceLabel(db, excess)}, so it can't be timed. Start a new timer instead.`,
+    );
+  if (!te.billed || isRetainerTime(te)) return;
+  const inv = te.invoiceSourceId
+    ? db
+        .select({ v: invoices.visibilityState })
+        .from(invoices)
+        .where(eq(invoices.sourceId, te.invoiceSourceId))
+        .get()
+    : undefined;
+  throw httpError(
+    409,
+    inv && Number(inv.v ?? 0) !== 1
+      ? `This time is billed on invoice ${invoiceLabel(db, te.invoiceSourceId)}, so its duration can't change. Start a new timer instead.`
+      : "This time is marked billed, so its duration can't change. Mark it unbilled first, or start a new timer.",
+  );
+}
+
+/** The parts of a time entry an invoice bills: its duration, day and project. */
+function billedAsSnapshot(te: typeof timeEntries.$inferSelect) {
+  return {
+    duration: te.duration ?? 0,
+    date: (te.localStartedAt || te.startedAt || "").slice(0, 10),
+    project: te.projectSourceId ?? null,
+  };
+}
+
+/** True when time released from a deleted invoice was changed since that invoice billed it. */
+function changedSinceBilled(te: typeof timeEntries.$inferSelect): boolean {
+  const raw = isRecord(te.rawJson) ? te.rawJson : {};
+  const was = isRecord(raw.billed_as) ? raw.billed_as : null;
+  if (!was) return false;
+  const now = billedAsSnapshot(te);
+  return (
+    Number(was.duration ?? 0) !== now.duration ||
+    String(was.date ?? "") !== now.date ||
+    (was.project ?? null) !== now.project
+  );
+}
+
+/**
  * Marks time entries billed on an invoice. Refuses (409) an entry that is already billed, on
  * another invoice or marked billed by hand, so time is never invoiced twice.
  */
@@ -3649,6 +3700,8 @@ function linkTimeEntriesToInvoice(
     const raw = isRecord(te.rawJson) ? { ...te.rawJson } : {};
     raw.billed = true;
     raw.invoice_id = Number(invoiceSourceId) || invoiceSourceId;
+    // What the invoice bills: restoring a deleted invoice checks the time still says this (#275).
+    raw.billed_as = billedAsSnapshot(te);
     db.update(timeEntries)
       .set({ billed: true, invoiceSourceId, rawJson: raw })
       .where(eq(timeEntries.sourceId, id))
@@ -3685,14 +3738,23 @@ function relinkRestoredInvoice(db: DatabaseClient, invoiceSourceId: string): Set
   const conflicts: string[] = [];
   const elsewhere = new Set<string>();
   const toLink: string[] = [];
+  const changedTime: string[] = [];
   for (const id of timeIds) {
     const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
     if (!te || te.invoiceSourceId === invoiceSourceId) continue;
     if (te.billed) {
       conflicts.push("time");
       if (te.invoiceSourceId) elsewhere.add(invoiceLabel(db, te.invoiceSourceId));
-    } else toLink.push(id);
+    } else if (changedSinceBilled(te)) changedTime.push(id);
+    else toLink.push(id);
   }
+  // Time edited after the invoice was deleted: restoring would bill the old hours while locking
+  // the new ones on it. Refuse, so the invoice bills what its time says (#275).
+  if (changedTime.length > 0 && conflicts.length === 0)
+    throw httpError(
+      409,
+      `Invoice ${invoiceLabel(db, invoiceSourceId)} can't be restored: ${changedTime.length === 1 ? "a time entry it billed has" : `${changedTime.length} time entries it billed have`} changed since it was deleted (duration, date or project). Change ${changedTime.length === 1 ? "it" : "them"} back, or create a new invoice for the time.`,
+    );
   const expensesToLink: string[] = [];
   for (const id of expenseIds) {
     const exp = db.select().from(expenses).where(eq(expenses.sourceId, id)).get();
@@ -8263,6 +8325,28 @@ function updateTypedResourceImpl(
       // (or delete the invoice) first. Time marked billed by hand is unlocked by marking it unbilled.
       // Time applied to a retainer isn't on an invoice: it stays editable, and its drawdown follows.
       const retainerTime = isRetainerTime(existing);
+      // Retainer time is locked too once its period's excess hours are invoiced (#275).
+      const excessInvoiceId = retainerTime ? lockedRetainerExcessInvoice(db, existing) : null;
+      if (excessInvoiceId) {
+        const changed: string[] = [];
+        if (duration !== existing.duration) changed.push("duration");
+        if (
+          (startedAt ?? "").slice(0, 10) !== (prevStarted ?? "").slice(0, 10) ||
+          (localStartedAt ?? "").slice(0, 10) !== (prevLocal ?? "").slice(0, 10)
+        )
+          changed.push("date");
+        if (billable !== Boolean(existing.billable)) changed.push("billable flag");
+        if (projectSourceId !== (existing.projectSourceId ?? null)) changed.push("project");
+        if (clientSourceId !== (existing.clientSourceId ?? null)) changed.push("client");
+        if (!billed || body.applyToRetainer === false || invoiceSourceId) changed.push("retainer");
+        if (changed.length > 0)
+          throw httpError(
+            409,
+            `This time's retainer period has its excess hours billed on invoice ${invoiceLabel(db, excessInvoiceId)}, so its ${changed.join(", ")} can't change. Delete that invoice first.`,
+          );
+      }
+      if (billable === false && billed && !existing.billed)
+        throw httpError(400, "Non-billable time can't be marked billed. Make it billable first.");
       if (existing.billed && !retainerTime) {
         const invoiceId = existing.invoiceSourceId as string | null;
         const onInvoice = invoiceId
@@ -8341,8 +8425,21 @@ function updateTypedResourceImpl(
         .where(eq(timeEntries.sourceId, sourceId))
         .run();
 
-      // Re-apply to the retainer: a new client, project, date or "Apply to retainer" can change it.
-      if (!billed || retainerTime) syncTimeEntryRetainer(db, sourceId);
+      // Re-apply to the retainer when something that decides it changed: a new client, project, date,
+      // billable flag, duration or "Apply to retainer". Saving an entry unchanged leaves its billing
+      // alone, so time logged before a retainer was created stays billable by the hour (#275).
+      const prevApply = prevRaw.apply_to_retainer !== false;
+      const retainerInputsChanged =
+        clientSourceId !== (existing.clientSourceId ?? null) ||
+        projectSourceId !== (existing.projectSourceId ?? null) ||
+        (startedAt ?? "").slice(0, 10) !== (prevStarted ?? "").slice(0, 10) ||
+        (localStartedAt ?? "").slice(0, 10) !== (prevLocal ?? "").slice(0, 10) ||
+        billable !== Boolean(existing.billable) ||
+        duration !== existing.duration ||
+        activeTimer !== Boolean(existing.activeTimer) ||
+        billed !== Boolean(existing.billed) ||
+        (body.applyToRetainer !== undefined && Boolean(body.applyToRetainer) !== prevApply);
+      if ((!billed || retainerTime) && retainerInputsChanged) syncTimeEntryRetainer(db, sourceId);
       if (projectSourceId) recomputeProjectTotals(db, projectSourceId);
       if (existing.projectSourceId && existing.projectSourceId !== projectSourceId)
         recomputeProjectTotals(db, String(existing.projectSourceId));
@@ -9244,7 +9341,14 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
     case "tasks":
       return db.update(tasks).set({ visibilityState: 1 }).where(eq(tasks.sourceId, sourceId)).run();
     case "timeEntries": {
-      // Retainer time can be deleted: it only gives its hours back to the period.
+      // Retainer time can be deleted: it only gives its hours back to the period. Not once the
+      // period's excess hours are invoiced: that invoice bills this time (#275).
+      const excessInvoiceId = existing ? lockedRetainerExcessInvoice(db, existing) : null;
+      if (excessInvoiceId)
+        throw httpError(
+          409,
+          `This time's retainer period has its excess hours billed on invoice ${invoiceLabel(db, excessInvoiceId)}. Delete that invoice before deleting it.`,
+        );
       if (existing?.billed && !isRetainerTime(existing)) {
         const invoiceId = existing.invoiceSourceId as string | null;
         const inv = invoiceId
@@ -10764,6 +10868,8 @@ function executeSyncResourceAction(
           ? db.select().from(timeEntries).where(eq(timeEntries.sourceId, sourceId)).get()
           : undefined;
       if (existing) {
+        // Billed time is locked: a timer on it would change its duration and date (#275).
+        assertTimerOnUnbilledTime(db, existing);
         const raw = isRecord(existing.rawJson) ? { ...existing.rawJson } : {};
         raw.is_logged = false;
         raw.started_at = nowIso;
@@ -10795,15 +10901,23 @@ function executeSyncResourceAction(
     }
 
     case "stop_timer": {
-      let te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, sourceId)).get();
-      if (!te) {
+      // An id that isn't found is a 404, not "stop whichever timer is running" (that could be a
+      // teammate's). Without an id ("new"), stop this user's running timer.
+      let te =
+        sourceId && sourceId !== "new"
+          ? db.select().from(timeEntries).where(eq(timeEntries.sourceId, sourceId)).get()
+          : undefined;
+      if (!te && (!sourceId || sourceId === "new")) {
+        const mine = actor?.userSourceId ?? null;
         te = db
           .select()
           .from(timeEntries)
+          .where(and(eq(timeEntries.activeTimer, true), eq(timeEntries.isLogged, false)))
           .all()
-          .find((t) => t.activeTimer && !t.isLogged);
+          .find((t) => !mine || !t.identitySourceId || t.identitySourceId === mine);
       }
       if (!te) return { ok: false, error: "Active timer not found" };
+      assertTimerOnUnbilledTime(db, te);
 
       const startedMs = te.startedAt ? Date.parse(te.startedAt) : Date.now() - 60_000;
       const elapsed =
@@ -10838,10 +10952,20 @@ function executeSyncResourceAction(
         ? ((body.timeEntryIds ?? body.sourceIds) as unknown[]).map(String)
         : [sourceId];
       const touchedProjects = new Set<string>();
+      const found = targetIds
+        .map((id) => db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get())
+        .filter((te): te is NonNullable<typeof te> => Boolean(te));
+      // FreshBooks: Non-Billable time can't be marked billed. Checked for every entry first, so the
+      // selection is marked all or none.
+      const nonBillable = found.filter((te) => te.billable === false && !te.billed);
+      if (nonBillable.length)
+        return {
+          ok: false,
+          error: `${nonBillable.length} of the selected time ${nonBillable.length === 1 ? "entry is" : "entries are"} non-billable and can't be marked billed. Deselect ${nonBillable.length === 1 ? "it" : "them"} and try again.`,
+        };
 
-      for (const id of targetIds) {
-        const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
-        if (!te) continue;
+      for (const te of found) {
+        const id = te.sourceId;
         const raw = isRecord(te.rawJson) ? { ...te.rawJson, billed: true } : { billed: true };
         db.update(timeEntries)
           .set({ billed: true, rawJson: raw })
@@ -10859,9 +10983,11 @@ function executeSyncResourceAction(
         ? ((body.timeEntryIds ?? body.sourceIds) as unknown[]).map(String)
         : [sourceId];
       const touched = new Set<string>();
-      for (const id of ids) {
-        const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
-        if (!te || !te.billed) continue;
+      const billedEntries = ids
+        .map((id) => db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get())
+        .filter((te): te is NonNullable<typeof te> => Boolean(te?.billed));
+      // Every entry is checked before any changes, so the selection is unbilled all or none (#275).
+      for (const te of billedEntries) {
         const inv = te.invoiceSourceId
           ? db
               .select({ v: invoices.visibilityState })
@@ -10872,9 +10998,18 @@ function executeSyncResourceAction(
         if (inv && Number(inv.v ?? 0) !== 1) {
           return {
             ok: false,
-            error: `Time entry ${id} is billed on invoice ${invoiceLabel(db, te.invoiceSourceId)}. Remove it from the invoice (or delete the invoice) instead.`,
+            error: `Time entry ${te.sourceId} is billed on invoice ${invoiceLabel(db, te.invoiceSourceId)}. Remove it from the invoice (or delete the invoice) instead.`,
           };
         }
+        const excess = lockedRetainerExcessInvoice(db, te);
+        if (excess)
+          return {
+            ok: false,
+            error: `Time entry ${te.sourceId} is in a retainer period whose excess hours are billed on invoice ${invoiceLabel(db, excess)}. Delete that invoice first.`,
+          };
+      }
+      for (const te of billedEntries) {
+        const id = te.sourceId;
         // Unbilling retainer time takes it off the retainer ("Apply to retainer" off).
         if (isRetainerTime(te)) detachTimeEntryFromRetainer(db, id);
         for (const pid of releaseTimeEntries(db, [id])) touched.add(pid);

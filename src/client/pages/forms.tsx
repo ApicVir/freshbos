@@ -3741,6 +3741,9 @@ export function ProjectEditPage() {
   const [clientAccess, setClientAccess] = useState(false);
   const clientRetainer = useClientRetainer(f.client_id);
   const [ready, setReady] = useState(false);
+  // The hours budget as loaded: the field shows it rounded to 2 decimals, so it's only sent when
+  // edited (saving unchanged would turn 1h20m into 1h19m48s, #275).
+  const [loadedBudget, setLoadedBudget] = useState("");
   if (data?.data && !ready) {
     const row = data.data as GenericRow & {
       projectType?: string | null;
@@ -3769,6 +3772,7 @@ export function ProjectEditPage() {
       budget_hours: budgetSec > 0 ? String(Math.round((budgetSec / 3600) * 100) / 100) : "",
       due_date: String(r.due_date ?? data.data.dueDate ?? ""),
     });
+    setLoadedBudget(budgetSec > 0 ? String(Math.round((budgetSec / 3600) * 100) / 100) : "");
     setApplyToRetainer(Boolean(row.retainerId));
     setManagerId(String(row.projectManagerId ?? ""));
     setClientAccess(Boolean(row.clientAccess));
@@ -3804,7 +3808,7 @@ export function ProjectEditPage() {
             ...(flat
               ? { fixedPrice: f.fixed_price || "0" }
               : { rate: f.rate || "0", billingMethod: f.billing_method }),
-            budgetHours: f.budget_hours || null,
+            ...(f.budget_hours !== loadedBudget ? { budgetHours: f.budget_hours || null } : {}),
             retainerId: clientRetainer && applyToRetainer ? clientRetainer.sourceId : null,
             projectManagerId: managerId || null,
             clientAccess: Boolean(f.client_id) && clientAccess,

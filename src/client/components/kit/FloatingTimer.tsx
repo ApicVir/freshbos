@@ -160,6 +160,17 @@ export function FloatingTimer() {
     writeStorage(STORAGE_KEY, JSON.stringify(state));
   }, [state]);
 
+  // One timer across tabs: another tab starting, pausing or logging it updates this one, so two
+  // tabs never each keep their own running timer and log the same time twice (#275).
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY) return;
+      setState(loadTimerState());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
   // Listen for the global open-timer event
   useEffect(() => {
     const handler = (e: Event) => {
