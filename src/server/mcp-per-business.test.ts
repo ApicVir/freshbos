@@ -99,6 +99,12 @@ async function connect(app: App, clientId: string, resource: string): Promise<st
   return tokens.json.access_token as string;
 }
 
+/** Business #1's id (from the directory). */
+async function acmeBusinessId(app: App): Promise<string> {
+  return (await app.request("GET", "/api/businesses")).json.data.find((b: any) => b.primary)
+    .businessId;
+}
+
 const toolsList = (app: App, path: string, token: string) =>
   raw(app, path, {
     method: "POST",
@@ -144,6 +150,16 @@ describe("an MCP connector per business", { timeout: 30_000 }, () => {
     expect((await metadata("/.well-known/oauth-protected-resource/api/mcp")).resource).toBe(
       `${ORIGIN}/api/mcp`,
     );
+    // No endpoint (#755): an unknown business, and business #1's own id (its endpoint is /api/mcp).
+    for (const id of ["biz_0000000000", acme.businessId ?? (await acmeBusinessId(acme))]) {
+      const none = await handleWellKnown(
+        new Request(`${ORIGIN}/.well-known/oauth-protected-resource/api/mcp/${id}`),
+      )!;
+      expect(none.status).toBe(404);
+    }
+    // A connected app shows when it was last used (#755).
+    const used = (await acme.request("GET", "/api/auth/connected-apps")).json.data[0];
+    expect(used.lastUsedAt).toBeTruthy();
     // AI Assistants shows each business its own address.
     expect((await globex.request("GET", "/api/auth/tokens")).json.mcpPath).toBe(globexPath);
 

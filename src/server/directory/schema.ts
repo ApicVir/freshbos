@@ -285,6 +285,20 @@ export const DIRECTORY_MIGRATIONS: DirectoryMigration[] = [
       `ALTER TABLE user_profiles ADD COLUMN language TEXT`,
     ],
   },
+  {
+    id: 4,
+    name: "connected app last used (#755)",
+    sql: [
+      // When a connected app's access token last reached an MCP endpoint (Unix ms). Its JWTs aren't
+      // stored, so this is the only record of use between token refreshes.
+      `CREATE TABLE IF NOT EXISTS oauth_app_usage (
+        user_id TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        last_used_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, client_id)
+      )`,
+    ],
+  },
 ];
 
 /**

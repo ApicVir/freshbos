@@ -142,12 +142,49 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
     expect((await globex.request("GET", "/api/resources/clients", undefined, there)).status).toBe(
       403,
     );
-    // A contractor can't create one.
+  });
+
+  it("lets someone who is only a contractor start a business of their own (#755)", async () => {
+    const { acme, globex, globexId } = await install();
+    // Jane joins Globex as a contractor; Sam (Globex's owner) owns nothing else.
     await globex.request("POST", "/api/team-members", {
-      firstName: "Casey",
-      email: "casey@example.com",
+      firstName: "Jane",
+      email: TEST_OWNER.email,
       role: "contractor",
     });
+    await globex.request("PUT", "/api/settings/emails", {
+      smtpHost: "smtp.globex.example.com",
+      smtpPass: "globex-secret",
+    });
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+    const inGlobex = { "x-freshbos-business": globexId };
+    expect((await acme.request("GET", "/api/businesses", undefined, inGlobex)).json.canCreate).toBe(
+      true,
+    );
+    const created = await acme.request(
+      "POST",
+      "/api/businesses",
+      { name: "Jane's Studio", country: "US", currency: "USD", timezone: "America/Chicago" },
+      inGlobex,
+    );
+    expect(created.status, JSON.stringify(created.json)).toBe(201);
+    const session = (
+      await acme.request("GET", "/api/auth/session", undefined, {
+        "x-freshbos-business": created.json.businessId,
+      })
+    ).json;
+    expect(session).toMatchObject({ authenticated: true, role: "owner" });
+    // A contractor doesn't take Globex's mail server along (#752).
+    const emails = (
+      await acme.request("GET", "/api/settings/emails", undefined, {
+        "x-freshbos-business": created.json.businessId,
+      })
+    ).json;
+    expect(emails.smtpHost).toBe("");
+    // Globex is untouched: Jane is still its contractor.
+    expect((await acme.request("GET", "/api/auth/session", undefined, inGlobex)).json.role).toBe(
+      "contractor",
+    );
   });
 
   it("starts a new business with the creator's email setup, never sending it to the browser (#752)", async () => {
