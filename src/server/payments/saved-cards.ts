@@ -40,6 +40,7 @@ import {
 import { currencyMinor, formatCurrencyMinor, parseMinor } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import { loadReportBusinessInfo } from "../repositories/business-info";
+import { inTransaction } from "../repositories/resources";
 import { chargeSavedCard, detachStripePaymentMethod, isBankMethodType } from "../stripe";
 import type { SavedCardDetails, StripeConfig } from "../stripe";
 
@@ -308,6 +309,81 @@ export function savedChargePending(inv: {
   return null;
 }
 
+/**
+ * Claims invoices for one saved-method charge (Charge Card, or the client portal for one invoice or
+ * several): each is read fresh and, when none is already being charged (AutoPay, or another request's
+ * charge), all are marked pending in one transaction, with no await between the check and the mark.
+ * The same request may claim again (a retried request continues its own charge). Returns the first
+ * invoice that is already being charged, or null when every one is now claimed.
+ */
+export function claimSavedCharge(
+  db: DatabaseClient,
+  claims: Array<{ invoiceSourceId: string; state: Omit<CardChargeState, "at"> }>,
+): string | null {
+  return inTransaction(db, () => {
+    for (const { invoiceSourceId, state } of claims) {
+      const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+      if (!inv) continue;
+      const mine = cardChargeStateOf(inv);
+      const sameRequest = mine?.status === "pending" && mine.requestId === state.requestId;
+      if (savedChargePending(inv) && !sameRequest) return invoiceSourceId;
+    }
+    for (const { invoiceSourceId, state } of claims) {
+      const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+      const mine = inv ? cardChargeStateOf(inv) : null;
+      // A retried request keeps the PaymentIntent its first try got.
+      const keep =
+        mine?.status === "pending" && mine.requestId === state.requestId
+          ? mine.paymentIntentId
+          : null;
+      setCardChargeState(db, invoiceSourceId, {
+        ...state,
+        paymentIntentId: state.paymentIntentId ?? keep,
+      });
+    }
+    return null;
+  });
+}
+
+/**
+ * Updates the pending Charge Card state of `requestId` (its PaymentIntent, once Stripe answers), or
+ * with null releases it (nothing was charged). Another charge's state, or one already cleared because
+ * the payment was recorded, is left alone.
+ */
+export function updateOwnCardCharge(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+  requestId: string,
+  patch: Partial<Omit<CardChargeState, "at" | "requestId">> | null,
+): void {
+  const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+  const state = inv ? cardChargeStateOf(inv) : null;
+  if (!state || state.status !== "pending" || state.requestId !== requestId) return;
+  setCardChargeState(db, invoiceSourceId, patch ? { ...state, ...patch } : null);
+}
+
+/**
+ * A saved-method charge was recorded (now, or before: a replayed request or a repeated webhook): the
+ * invoice's Charge Card state is done with, so it can be paid or charged again. Only the state of
+ * this charge (its PaymentIntent, or its request before Stripe's answer gave the id) or a failed one
+ * is removed; another charge that is pending keeps its own.
+ */
+export function clearCardChargeFor(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+  paymentIntentId: string,
+  requestId: string | null,
+): void {
+  const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+  const state = inv ? cardChargeStateOf(inv) : null;
+  if (!state) return;
+  const ours =
+    state.status !== "pending" ||
+    state.paymentIntentId === paymentIntentId ||
+    (state.paymentIntentId === null && Boolean(requestId) && state.requestId === requestId);
+  if (ours) setCardChargeState(db, invoiceSourceId, null);
+}
+
 /** Whether a saved card or bank account is being charged for the invoice (see savedChargePending). */
 export function isSavedChargePending(inv: { rawJson: unknown }): boolean {
   return savedChargePending(inv) !== null;
@@ -476,7 +552,8 @@ export type AutoBillResult =
         | "nothing-due"
         | "online-off"
         | "currency-unsupported"
-        | "not-chargeable";
+        | "not-chargeable"
+        | "already-charging";
     };
 
 /** The idempotency key of a charge attempt: the first keeps the key earlier versions used. */
@@ -506,6 +583,10 @@ export async function autoBillInvoice(
   const attempt = Math.max(1, opts.attempt ?? 1);
   const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
   if (!inv) return { status: "skipped", reason: "nothing-due" };
+  // Already being charged (Charge Card, the client portal, or an earlier AutoPay charge still with
+  // Stripe): never a second charge. Read fresh, and nothing below awaits before this charge's own
+  // pending state is set, so no other charge can start in between (#597).
+  if (savedChargePending(inv)) return { status: "skipped", reason: "already-charging" };
   const invoiceDraft = opts.invoiceDraft ?? isDraftInvoice(inv);
   const notify = (message: string, card: string | null) =>
     opts.recordEvent?.("invoice.autobill_failed", "recurring", {

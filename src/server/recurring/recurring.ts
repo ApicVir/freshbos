@@ -31,6 +31,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { clients, recurringProfiles } from "../../db/schema";
 import { autoBillInvoice } from "../payments/saved-cards";
+import { oneAtATime } from "../payments/charge-lock";
 import type { AutoBillResult } from "../payments/saved-cards";
 import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
 import { isDateLocked } from "../repositories/lock-date";
@@ -719,12 +720,15 @@ export async function deliverIssuedInvoice(
   }
 
   if (opts.autoBill) {
-    result.autoBill = await autoBillInvoice(deps.db, deps.stripe ?? null, invoiceSourceId, {
-      recurringProfileSourceId: opts.recurringProfileSourceId,
-      recordEvent: opts.recordEvent,
-      // Not emailed: a failed charge mustn't send the client a pay link for a draft.
-      invoiceDraft: !opts.send,
-    });
+    // Held like every other charge on the invoice (src/server/payments/charge-lock.ts).
+    result.autoBill = await oneAtATime(invoiceSourceId, () =>
+      autoBillInvoice(deps.db, deps.stripe ?? null, invoiceSourceId, {
+        recurringProfileSourceId: opts.recurringProfileSourceId,
+        recordEvent: opts.recordEvent,
+        // Not emailed: a failed charge mustn't send the client a pay link for a draft.
+        invoiceDraft: !opts.send,
+      }),
+    );
   }
   if (!opts.send) {
     // A charged invoice has been issued: it isn't a draft waiting for review.

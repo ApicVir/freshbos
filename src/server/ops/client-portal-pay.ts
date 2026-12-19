@@ -60,7 +60,9 @@ import { clientDocumentLocale } from "../document-locale";
 import { getBusinessProfile } from "../settings-store";
 import { requireFullPortalAccess } from "./client-portal";
 import { cardAmountProblem } from "../../shared/gateway-amounts";
-import { invoicePaymentChoices, oneAtATime } from "./public";
+import { invoicePaymentChoices } from "./public";
+import { oneAtATimeAll } from "../payments/charge-lock";
+import { settleTypedCharge } from "../payments/virtual-terminal";
 import {
   checkoutFailure,
   findInvoiceByToken,
@@ -103,13 +105,7 @@ export const PortalCheckoutInput = z.object({
 
 export type Allocation = { inv: InvoiceRow; amountMinor: number };
 
-/** Holds every key (sorted, so two callers can't wait on each other) while `fn` runs. */
-export function oneAtATimeAll<T>(keys: string[], fn: () => Promise<T>): Promise<T> {
-  const sorted = [...new Set(keys)].sort();
-  const run = (i: number): Promise<T> =>
-    i >= sorted.length ? fn() : oneAtATime(sorted[i], () => run(i + 1));
-  return run(0);
-}
+export { oneAtATimeAll };
 
 /** The signed-in client's invoices for these tokens, with the amount to pay on each, checked. */
 export function allocate(
@@ -208,6 +204,26 @@ export const portalCheckout = defineOp({
       const totalMinor = allocations.reduce((s, a) => s + chargeOf(a), 0);
       const saveCard = clientUsesAutoBill(ctx.db, client.sourceId);
       try {
+        // Charge Card PaymentIntents staff left open for a typed card are canceled first, so they
+        // can't be paid as well as this Checkout (#558).
+        for (const a of allocations) {
+          const typed = await settleTypedCharge(
+            { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent, stripe },
+            a.inv.sourceId,
+          );
+          if (typed === "recorded")
+            throw new OpError(
+              409,
+              "A payment was just recorded. Refresh the page to see what's still due.",
+              { code: "payment_recorded" },
+            );
+          if (typed === "clearing")
+            throw new OpError(
+              409,
+              "A payment for one of these invoices is already in progress. Refresh the page later to see it.",
+              { code: "payment_in_progress" },
+            );
+        }
         // Checkouts made earlier for these invoices (here or on their own pages), not yet recorded.
         const priors = new Map<string, StoredCheckout[]>();
         for (const a of allocations) {

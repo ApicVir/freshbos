@@ -32,7 +32,7 @@ import { getBusinessProfile } from "../settings-store";
 import { allocate, currencyOf, MAX_PORTAL_INVOICES, oneAtATimeAll } from "./client-portal-pay";
 import type { Allocation } from "./client-portal-pay";
 import { stripeCardCharge } from "../../shared/gateway-amounts";
-import { cardLabel, setCardChargeState } from "../payments/saved-cards";
+import { cardLabel, claimSavedCharge, updateOwnCardCharge } from "../payments/saved-cards";
 import { PORTAL_SAVED_KIND, recordPortalSavedPayment } from "../payments/portal-saved-multi";
 import { chargeSavedCard, getStripePaymentIntentFull, isBankMethodType } from "../stripe";
 import type { StripeConfig } from "../stripe";
@@ -50,7 +50,7 @@ import {
 } from "./public-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
-import { chargeSavedMethod, closeClientCheckout } from "./virtual-terminal";
+import { chargeSavedMethod, closeOtherPayments } from "./virtual-terminal";
 import type { SavedChargeActor } from "./virtual-terminal";
 
 export const PortalSavedPayInfoInput = z.object({
@@ -177,7 +177,6 @@ export const portalPaySaved = defineOp({
         throw new OpError(409, "There's no saved payment method that can pay this invoice.", {
           code: "no_saved_method",
         });
-      await closeCheckoutFor(ctx, stripe, inv);
       const actor: SavedChargeActor = {
         chargedBy: `${session.email} (client portal)`.slice(0, 100),
         source: "client-portal",
@@ -192,6 +191,8 @@ export const portalPaySaved = defineOp({
         formatCurrencyMinor(amountMinor, currency),
         input.requestId,
         actor,
+        // After the invoice is claimed, so nothing can start a charge while the Checkout closes.
+        (claimed) => closeCheckoutFor(ctx, stripe, claimed),
       );
       const { status, card: method, amount } = res.data;
       // Only what the page needs: never Stripe's ids or its own decline text (the page translates).
@@ -205,10 +206,13 @@ export const clientPortalSavedPayOps = {
   "portal.paySaved": portalPaySaved,
 } as const;
 
-/** Closes a Checkout the client left open for the invoice, so it can't be paid as well (#344). */
+/**
+ * Closes a Checkout the client left open for the invoice, so it can't be paid as well (#344), and a
+ * Charge Card PaymentIntent staff left open for a typed card (#558).
+ */
 async function closeCheckoutFor(ctx: OpContext, stripe: StripeConfig, inv: Allocation["inv"]) {
   try {
-    await closeClientCheckout(ctx, stripe, inv);
+    await closeOtherPayments(ctx, stripe, inv);
   } catch (err) {
     if (err instanceof OpError && err.details?.code === "paid_online")
       throw new OpError(409, "A payment was just recorded. Refresh the page to see it.", {
@@ -259,7 +263,6 @@ async function payMany(
         throw new OpError(409, "There's no saved payment method that can pay these invoices.", {
           code: "no_saved_method",
         });
-      for (const a of allocations) await closeCheckoutFor(ctx, stripe, a.inv);
       // Each invoice is charged in a step Stripe can charge (KWD 24.695 → 24.700, #523); the few fils
       // above a balance are Card Rounding income when it's recorded (recordPortalInvoicesPayment).
       const charges = allocations.map(
@@ -276,28 +279,47 @@ async function payMany(
         charged_by: `${session.email} (client portal)`.slice(0, 100),
         saved_method: "1",
         payment_method_type: card.methodType ?? "card",
+        // Lets Stripe's webhook, when it comes before the answer, clear this charge's states.
+        request_id: requestId,
       };
       allocations.forEach((a, i) => {
         metadata[`inv_${i}`] = `${formatCurrencyMinor(a.amountMinor, currency)}:${a.inv.sourceId}`;
       });
-      const digest = await selectionDigest(
-        allocations.map((a) => `${a.inv.sourceId}:${a.amountMinor}`),
-      );
-      const pending = (paymentIntentId: string | null) =>
-        allocations.forEach((a, i) =>
-          setCardChargeState(ctx.db, a.inv.sourceId, {
-            status: "pending",
+      // Claimed in one step, straight after the fresh read above with no await between (#619): from
+      // here no other path (staff's Charge Card, an AutoPay retry) can start a charge on any of them,
+      // and an invoice another charge holds refuses the whole set rather than taking its marker over.
+      const busy = claimSavedCharge(
+        ctx.db,
+        allocations.map((a, i) => ({
+          invoiceSourceId: a.inv.sourceId,
+          state: {
+            status: "pending" as const,
             requestId,
             card: label,
             method,
             amount: formatCurrencyMinor(charges[i], currency),
-            paymentIntentId,
-          }),
+            paymentIntentId: null,
+          },
+        })),
+      );
+      if (busy)
+        throw new OpError(409, "One of these invoices is already being paid. Refresh the page.", {
+          code: "payment_in_progress",
+        });
+      const own = (patch: { paymentIntentId: string } | null) =>
+        allocations.forEach((a) => updateOwnCardCharge(ctx.db, a.inv.sourceId, requestId, patch));
+      let digest: string;
+      try {
+        // Nothing else may be paid alongside it: open Checkouts are closed, typed-card charges canceled.
+        for (const a of allocations) await closeCheckoutFor(ctx, stripe, a.inv);
+        digest = await selectionDigest(
+          allocations.map((a) => `${a.inv.sourceId}:${a.amountMinor}`),
         );
-      const release = () =>
-        allocations.forEach((a) => setCardChargeState(ctx.db, a.inv.sourceId, null));
-      // Pending first: Stripe's webhook can arrive before its answer, and the pay links go off.
-      pending(null);
+      } catch (err) {
+        // Nothing was charged: every invoice can be paid again.
+        own(null);
+        throw err;
+      }
       ctx.services.recordEvent("client_portal.saved_method_charge_started", "client-portal", {
         clientSourceId: client.sourceId,
         invoiceCount: allocations.length,
@@ -332,7 +354,7 @@ async function payMany(
         });
       const data = { method: label, amount: totalText, currencyCode: currency };
       if (result.outcome === "started") {
-        pending(result.paymentIntentId);
+        own({ paymentIntentId: result.paymentIntentId });
         if (result.status === "processing")
           return { ok: true as const, data: { ...data, status: "processing" as const } };
         // Succeeded: recorded now from Stripe's copy (the webhook records it if this read fails).
@@ -350,7 +372,7 @@ async function payMany(
         return { ok: true as const, data: { ...data, status: "succeeded" as const } };
       }
       // Nothing was charged: every invoice can be paid again.
-      release();
+      own(null);
       const sca = result.code === "authentication_required";
       ctx.services.recordEvent("client_portal.saved_method_charge_failed", "client-portal", {
         clientSourceId: client.sourceId,

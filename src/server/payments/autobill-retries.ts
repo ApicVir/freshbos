@@ -27,6 +27,7 @@ import {
   getStripePaymentIntent,
 } from "../stripe";
 import type { StripeConfig } from "../stripe";
+import { oneAtATime } from "./charge-lock";
 import { settlePriorCheckout } from "./checkout-reconcile";
 import {
   autoBillInvoice,
@@ -35,6 +36,7 @@ import {
   setAutoBillState,
 } from "./saved-cards";
 import type { AutoBillResult } from "./saved-cards";
+import { settleTypedCharge } from "./virtual-terminal";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 export type RetryDeps = {
@@ -265,8 +267,20 @@ export class RetryError extends Error {
   }
 }
 
-/** One claimed attempt: the checks that keep it from charging twice, then the charge. */
-async function runClaimedAttempt(
+/**
+ * One claimed attempt: the checks that keep it from charging twice, then the charge. The invoice is
+ * held throughout (./charge-lock.ts), so the client's portal, Checkout or staff's Charge Card can't
+ * start a charge while this one awaits Stripe (#597).
+ */
+function runClaimedAttempt(
+  deps: RetryDeps,
+  invoiceSourceId: string,
+  attempt: number,
+): Promise<RetryOutcome> {
+  return oneAtATime(invoiceSourceId, () => runHeldAttempt(deps, invoiceSourceId, attempt));
+}
+
+async function runHeldAttempt(
   deps: RetryDeps,
   invoiceSourceId: string,
   attempt: number,
@@ -313,6 +327,15 @@ async function runClaimedAttempt(
         return skip("The client paid online; the payment is being recorded.");
     }
   }
+
+  // A Charge Card PaymentIntent staff left open for a typed card: canceled, so it can't be paid too.
+  const typed = await settleTypedCharge(
+    { db, sqlite: deps.sqlite, recordEvent: deps.recordEvent ?? (() => {}), stripe },
+    invoiceSourceId,
+  );
+  if (typed === "recorded")
+    return skip("A card charged with Charge Card paid it; it was recorded.");
+  if (typed === "clearing") return skip("A card charged with Charge Card is going through.");
 
   // The previous attempt's PaymentIntent: never let it go through alongside the new one.
   if (state?.paymentIntentId) {

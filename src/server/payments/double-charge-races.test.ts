@@ -1,0 +1,666 @@
+/**
+ * Never charging an invoice twice when two payment paths meet (tommyent's reviews of #558, #597 and
+ * #619). Each test runs two paths against one invoice through the real routes, with a stubbed Stripe
+ * whose answers can be held, so one path waits on Stripe exactly where the other one used to slip in.
+ * Every path holds the invoice while it charges (charge-lock.ts) and claims it before any await.
+ */
+import { createHmac } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import * as schema from "../../db/schema";
+import { isInvoicePayable } from "../ops/public-shared";
+import { getOrCreatePublicToken } from "../services/auth-store";
+import {
+  CLIENT_PORTAL_COOKIE_NAME,
+  createClientPortalSession,
+} from "../services/client-portal-store";
+import { writeSettingsSection } from "../settings-store";
+import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { autoBillInvoice, setCardChargeState, storeSavedCard } from "./saved-cards";
+
+const WEBHOOK_SECRET = "whsec_races";
+let apps: Array<ReturnType<typeof createTestApp>> = [];
+afterEach(() => {
+  for (const a of apps) a.close();
+  apps = [];
+  vi.unstubAllGlobals();
+});
+
+let ipCounter = 0;
+const nextIp = () => `10.61.${Math.floor(++ipCounter / 250)}.${ipCounter % 250}`;
+const tick = () => new Promise((r) => setTimeout(r, 30));
+
+type Intent = Record<string, any>;
+type Session = Record<string, any>;
+
+/**
+ * Stripe for every path that takes money: off-session charges (AutoPay, Charge Card and the portal
+ * with a saved method), typed-card PaymentIntents confirmed in the browser, Checkout Sessions. A
+ * cancel and a confirm are decided once, as Stripe does. `hold` stops the next matching request until
+ * released.
+ */
+function fakeStripe() {
+  const intents = new Map<string, Intent>();
+  const sessions = new Map<string, Session>();
+  const byKey = new Map<string, string>();
+  const holds: Array<{
+    method: string;
+    path: RegExp;
+    reached: () => void;
+    gate: Promise<void>;
+  }> = [];
+  const metadataOf = (params: URLSearchParams) => {
+    const metadata: Record<string, string> = {};
+    for (const [k, v] of params) {
+      const m = /^metadata\[(.+)\]$/.exec(k);
+      if (m) metadata[m[1]] = v;
+    }
+    return metadata;
+  };
+  const full = (pi: Intent) => ({
+    ...pi,
+    amount_received: pi.status === "succeeded" ? pi.amount : 0,
+    payment_method: {
+      id: "pm_typed",
+      type: "card",
+      card: { brand: "mastercard", last4: "4444", exp_month: 9, exp_year: 2031 },
+    },
+    latest_charge: { id: `ch_${pi.id}`, payment_method_details: { type: "card", card: {} } },
+  });
+  const sessionJson = (s: Session) => ({
+    ...s,
+    url: s.status === "open" ? `https://checkout.stripe.com/c/${s.id}` : null,
+    payment_intent: s.payment_intent
+      ? { id: s.payment_intent, status: intents.get(s.payment_intent)?.status }
+      : null,
+  });
+  const CANCELABLE = ["requires_payment_method", "requires_confirmation", "requires_action"];
+  /** How an off-session charge answers: a card succeeds, a bank debit is processing for days. */
+  const mode = { offSession: "succeeded" as "succeeded" | "processing" };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const u = new URL(String(url));
+      const method = init?.method ?? "GET";
+      const path = u.pathname;
+      const held = holds.findIndex((h) => h.method === method && h.path.test(path));
+      if (held >= 0) {
+        const [h] = holds.splice(held, 1);
+        h.reached();
+        await h.gate;
+      }
+      const headers = new Headers(init?.headers);
+      const params = new URLSearchParams(method === "POST" ? String(init?.body ?? "") : u.search);
+      const key = headers.get("Idempotency-Key");
+      if (method === "GET" && path === "/v1/account")
+        return Response.json({ id: "acct_x", country: "US", default_currency: "usd" });
+      if (method === "GET" && path.startsWith("/v1/country_specs/"))
+        return Response.json({ supported_payment_currencies: ["usd", "eur", "cad"] });
+      if (method === "POST" && path === "/v1/customers") return Response.json({ id: "cus_new" });
+      if (method === "POST" && path === "/v1/payment_intents") {
+        const known = key ? byKey.get(key) : undefined;
+        if (known) {
+          const pi = intents.get(known)!;
+          return Response.json({ ...pi, client_secret: `${pi.id}_secret` });
+        }
+        const id = `pi_${intents.size + 1}`;
+        if (key) byKey.set(key, id);
+        const offSession = params.get("off_session") === "true";
+        const pi: Intent = {
+          id,
+          object: "payment_intent",
+          amount: Number(params.get("amount")),
+          currency: params.get("currency"),
+          customer: params.get("customer"),
+          status: offSession ? mode.offSession : "requires_payment_method",
+          metadata: metadataOf(params),
+        };
+        intents.set(id, pi);
+        return Response.json({ ...pi, client_secret: `${id}_secret` });
+      }
+      const cancel = /^\/v1\/payment_intents\/([^/]+)\/cancel$/.exec(path);
+      if (method === "POST" && cancel) {
+        const pi = intents.get(cancel[1]);
+        if (!pi) return Response.json({ error: { message: "No such" } }, { status: 404 });
+        if (!CANCELABLE.includes(pi.status))
+          return Response.json(
+            { error: { message: `You cannot cancel this PaymentIntent (${pi.status})` } },
+            { status: 400 },
+          );
+        pi.status = "canceled";
+        return Response.json(pi);
+      }
+      const getPi = /^\/v1\/payment_intents\/([^/]+)$/.exec(path);
+      if (method === "GET" && getPi) {
+        const pi = intents.get(getPi[1]);
+        if (!pi) return Response.json({ error: { message: "No such" } }, { status: 404 });
+        return Response.json(full(pi));
+      }
+      if (method === "POST" && path === "/v1/checkout/sessions") {
+        const id = `cs_${sessions.size + 1}`;
+        const s: Session = {
+          id,
+          status: "open",
+          payment_status: "unpaid",
+          amount_total: Number(params.get("line_items[0][price_data][unit_amount]") ?? 0),
+          currency: params.get("line_items[0][price_data][currency]") ?? "usd",
+          metadata: metadataOf(params),
+          payment_intent: null,
+        };
+        // Several line items (the portal's Checkout): the total of them all.
+        let total = 0;
+        for (let i = 0; params.has(`line_items[${i}][price_data][unit_amount]`); i++)
+          total += Number(params.get(`line_items[${i}][price_data][unit_amount]`));
+        s.amount_total = total;
+        sessions.set(id, s);
+        return Response.json(sessionJson(s));
+      }
+      const expire = /^\/v1\/checkout\/sessions\/([^/]+)\/expire$/.exec(path);
+      if (method === "POST" && expire) {
+        const s = sessions.get(expire[1]);
+        if (!s || s.status !== "open")
+          return Response.json({ error: { message: "Not open" } }, { status: 400 });
+        s.status = "expired";
+        return Response.json(sessionJson(s));
+      }
+      const getSession = /^\/v1\/checkout\/sessions\/([^/]+)$/.exec(path);
+      if (method === "GET" && getSession) {
+        const s = sessions.get(getSession[1]);
+        if (!s) return Response.json({ error: { message: "No such" } }, { status: 404 });
+        return Response.json(sessionJson(s));
+      }
+      return Response.json({ error: { message: `Unexpected ${method} ${path}` } }, { status: 400 });
+    }),
+  );
+
+  return {
+    mode,
+    intents,
+    sessions,
+    /** Stops the next `method path` request until `release()`; `reached` settles when it arrives. */
+    hold(method: string, path: RegExp) {
+      let release!: () => void;
+      let reached!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const arrived = new Promise<void>((r) => (reached = r));
+      holds.push({ method, path, reached, gate });
+      return { reached: arrived, release };
+    },
+    /** Staff press Charge in Stripe Elements: false when Stripe refuses (the intent was canceled). */
+    confirmTyped(id: string): boolean {
+      const pi = intents.get(id)!;
+      if (!CANCELABLE.includes(pi.status)) return false;
+      pi.status = "succeeded";
+      return true;
+    },
+    /** The client pays in Checkout: false when it was closed first. */
+    payCheckout(id: string): Session | null {
+      const s = sessions.get(id)!;
+      if (s.status !== "open") return null;
+      const piId = `pi_${id}`;
+      intents.set(piId, {
+        id: piId,
+        object: "payment_intent",
+        amount: s.amount_total,
+        currency: s.currency,
+        status: "succeeded",
+        metadata: s.metadata,
+      });
+      Object.assign(s, { status: "complete", payment_status: "paid", payment_intent: piId });
+      return s;
+    },
+    /** Everything Stripe took, in cents. */
+    taken: () =>
+      [...intents.values()]
+        .filter((pi) => pi.status === "succeeded" || pi.status === "processing")
+        .reduce((sum, pi) => sum + Number(pi.amount), 0),
+  };
+}
+
+const visa = {
+  customerId: "cus_acme",
+  paymentMethodId: "pm_acme",
+  brand: "visa",
+  last4: "4242",
+  expMonth: 4,
+  expYear: 2031,
+};
+
+async function setup() {
+  const t = createTestApp({
+    stripeSecretKey: "sk_test_races",
+    stripeWebhookSecret: WEBHOOK_SECRET,
+  });
+  apps.push(t);
+  expect(
+    (
+      await t.request(
+        "POST",
+        "/api/setup",
+        { business: TEST_BUSINESS, owner: TEST_OWNER },
+        { "CF-Connecting-IP": nextIp() },
+      )
+    ).status,
+  ).toBe(200);
+  writeSettingsSection(t.db, "payments", { stripe: true, stripePublishableKey: "pk_test_races" });
+  t.db
+    .insert(schema.clients)
+    .values({
+      sourceId: "c-acme",
+      organization: "Acme Inc.",
+      email: "ap@acme.example.com",
+      currencyCode: "USD",
+      rawJson: {},
+    })
+    .run();
+  storeSavedCard(t.db, "c-acme", visa);
+  const invoice = (sourceId: string, amount: string) => {
+    t.db
+      .insert(schema.invoices)
+      .values({
+        sourceId,
+        invoiceNumber: sourceId.toUpperCase(),
+        clientSourceId: "c-acme",
+        status: "sent",
+        currencyCode: "USD",
+        createDate: "2026-11-01",
+        paidAmount: "0",
+        amount,
+        outstanding: amount,
+        rawJson: {},
+      })
+      .run();
+    return getOrCreatePublicToken(t.sqlite, "invoice", sourceId);
+  };
+  const tokens = { a1: invoice("a1", "100.00"), a2: invoice("a2", "250.50") };
+  const portal = `${CLIENT_PORTAL_COOKIE_NAME}=${encodeURIComponent(
+    createClientPortalSession(t.sqlite, "c-acme", "ap@acme.example.com").token,
+  )}`;
+  const call = async (method: string, path: string, body?: unknown, cookie?: string) => {
+    const res = await t.app.request(`https://books.example.com${path}`, {
+      method,
+      headers: {
+        "CF-Connecting-IP": nextIp(),
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    return { status: res.status, json: (await res.json().catch(() => ({}))) as any };
+  };
+  const inv = (sourceId: string) =>
+    t.db.select().from(schema.invoices).where(eq(schema.invoices.sourceId, sourceId)).get()!;
+  const raw = (sourceId: string) => (inv(sourceId).rawJson ?? {}) as Record<string, any>;
+  const paymentsOf = (sourceId: string) =>
+    t.db
+      .select()
+      .from(schema.payments)
+      .where(eq(schema.payments.invoiceSourceId, sourceId))
+      .all()
+      .filter((p) => p.visibilityState !== 1);
+  let events = 0;
+  const webhook = async (type: string, object: Record<string, unknown>) => {
+    const body = JSON.stringify({ id: `evt_${++events}`, type, data: { object } });
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = createHmac("sha256", WEBHOOK_SECRET).update(`${ts}.${body}`).digest("hex");
+    const res = await t.app.request("https://books.example.com/api/webhooks/stripe", {
+      method: "POST",
+      headers: { "Stripe-Signature": `t=${ts},v1=${sig}`, "Content-Type": "application/json" },
+      body,
+    });
+    expect(res.status).toBe(200);
+  };
+  /** The client finishes a Checkout in Stripe and its webhook arrives. */
+  const checkoutPaid = async (session: Session) =>
+    webhook("checkout.session.completed", {
+      id: session.id,
+      payment_status: "paid",
+      amount_total: session.amount_total,
+      currency: session.currency,
+      payment_intent: session.payment_intent,
+      customer_details: { email: "jane@example.com", name: "Jane Doe" },
+      metadata: session.metadata,
+    });
+  /** Staff's Charge Card (owner session). */
+  const charge = (sourceId: string, body: Record<string, unknown>) =>
+    t.request("POST", `/api/invoices/${sourceId}/charge`, body);
+  const confirm = (sourceId: string, paymentIntentId: string) =>
+    t.request("POST", `/api/invoices/${sourceId}/charge/confirm`, { paymentIntentId });
+  /** The share page's Pay button. */
+  const shareCheckout = (token: string) =>
+    call("POST", `/api/public/invoices/${token}/checkout`, {});
+  /** The portal's Pay with the saved method, one invoice or several. */
+  const paySaved = (token: string, requestId: string, amount?: string) =>
+    call("POST", "/api/portal/pay-saved", { token, requestId, amount }, portal);
+  const payMany = (tokens: string[], requestId: string) =>
+    call(
+      "POST",
+      "/api/portal/pay-saved",
+      { invoices: tokens.map((token) => ({ token })), requestId },
+      portal,
+    );
+  /** Remembers an open Checkout on the invoice, as the share page does. */
+  const openCheckout = (stripe: ReturnType<typeof fakeStripe>, sourceId: string) => {
+    const id = `cs_open_${sourceId}`;
+    stripe.sessions.set(id, {
+      id,
+      status: "open",
+      payment_status: "unpaid",
+      amount_total: 10000,
+      currency: "usd",
+      metadata: { freshbos_kind: "invoice", invoice_source_id: sourceId },
+      payment_intent: null,
+    });
+    t.db
+      .update(schema.invoices)
+      .set({ rawJson: { ...raw(sourceId), stripe_checkout: { id } } })
+      .where(eq(schema.invoices.sourceId, sourceId))
+      .run();
+    return id;
+  };
+  return {
+    t,
+    tokens,
+    inv,
+    raw,
+    paymentsOf,
+    webhook,
+    checkoutPaid,
+    charge,
+    confirm,
+    shareCheckout,
+    paySaved,
+    payMany,
+    openCheckout,
+  };
+}
+
+describe("Charge Card with a typed card and the client's own payment (#558)", () => {
+  it("cancels staff's open PaymentIntent when the client starts a Checkout: one $100 taken", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    // Staff open Charge Card and start typing the card.
+    const typed = await s.charge("a1", { requestId: "req-typed001" });
+    expect(typed.status, JSON.stringify(typed.json)).toBe(200);
+    const pi = typed.json.data.paymentIntentId as string;
+    // The pay link stays on: staff who walk away from the form don't block the client.
+    expect(isInvoicePayable(s.inv("a1"))).toBe(true);
+    // Meanwhile the client clicks Pay on the share page and pays.
+    const co = await s.shareCheckout(s.tokens.a1);
+    expect(co.status, JSON.stringify(co.json)).toBe(200);
+    expect(stripe.intents.get(pi)!.status).toBe("canceled");
+    const session = stripe.payCheckout([...stripe.sessions.keys()].at(-1)!)!;
+    await s.checkoutPaid(session);
+    // Staff finish the card: Stripe refuses it.
+    expect(stripe.confirmTyped(pi)).toBe(false);
+    await s.confirm("a1", pi);
+    expect(stripe.taken()).toBe(10000);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+  });
+
+  it("closes the client's open Checkout when staff start a typed card first", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const co = await s.shareCheckout(s.tokens.a1);
+    expect(co.status).toBe(200);
+    const sessionId = [...stripe.sessions.keys()].at(-1)!;
+    const typed = await s.charge("a1", { requestId: "req-typed002" });
+    expect(typed.status).toBe(200);
+    expect(stripe.payCheckout(sessionId)).toBeNull();
+    expect(stripe.confirmTyped(typed.json.data.paymentIntentId)).toBe(true);
+    await s.confirm("a1", typed.json.data.paymentIntentId);
+    expect(stripe.taken()).toBe(10000);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+    expect(s.raw("a1").card_typed).toBeUndefined();
+  });
+
+  it("records staff's card that went through before the client's Checkout, and refuses the Checkout", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const typed = await s.charge("a1", { requestId: "req-typed003" });
+    // Confirmed in Stripe, but the browser closed before it told Freshbos.
+    expect(stripe.confirmTyped(typed.json.data.paymentIntentId)).toBe(true);
+    const co = await s.shareCheckout(s.tokens.a1);
+    expect(co.status).toBe(409);
+    expect(stripe.sessions.size).toBe(0);
+    expect(stripe.taken()).toBe(10000);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+  });
+
+  it("cancels it when the client pays with the saved card in the portal", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const typed = await s.charge("a1", { requestId: "req-typed004" });
+    const pi = typed.json.data.paymentIntentId as string;
+    const paid = await s.paySaved(s.tokens.a1, "req-portal004");
+    expect(paid.status, JSON.stringify(paid.json)).toBe(200);
+    expect(stripe.confirmTyped(pi)).toBe(false);
+    expect(stripe.taken()).toBe(10000);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+  });
+
+  it("cancels the PaymentIntent of another Charge Card form for the same invoice", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const first = await s.charge("a1", { requestId: "req-tab00001" });
+    const second = await s.charge("a1", { requestId: "req-tab00002" });
+    expect(second.status).toBe(200);
+    expect(stripe.confirmTyped(first.json.data.paymentIntentId)).toBe(false);
+    expect(stripe.confirmTyped(second.json.data.paymentIntentId)).toBe(true);
+    // The same form asking again keeps its own PaymentIntent.
+    const again = await s.charge("a1", { requestId: "req-tab00002" });
+    expect(again.json.data?.paymentIntentId ?? null).not.toBe(first.json.data.paymentIntentId);
+    expect(stripe.taken()).toBe(10000);
+  });
+});
+
+describe("An AutoPay retry and the client portal (#597)", () => {
+  it("doesn't charge again when the client pays while the retry waits on Stripe", async () => {
+    const s = await setup();
+    // A saved bank account: the client's debit is processing (not recorded) when the retry charges.
+    storeSavedCard(s.t.db, "c-acme", {
+      customerId: "cus_acme",
+      paymentMethodId: "pm_bank",
+      methodType: "us_bank_account",
+      brand: null,
+      last4: "6789",
+      expMonth: null,
+      expYear: null,
+      bankName: "Acme Bank",
+      mandateId: "mandate_1",
+    });
+    const stripe = fakeStripe();
+    stripe.mode.offSession = "processing";
+    // The first AutoPay charge failed; its PaymentIntent is read and canceled before the retry.
+    stripe.intents.set("pi_prev", {
+      id: "pi_prev",
+      amount: 10000,
+      currency: "usd",
+      status: "requires_payment_method",
+      metadata: { freshbos_kind: "autobill", invoice_source_id: "a1" },
+    });
+    s.t.db
+      .update(schema.invoices)
+      .set({
+        rawJson: {
+          autobill: {
+            status: "retrying",
+            attempt: 1,
+            paymentIntentId: "pi_prev",
+            card: "Visa ending 4242",
+            method: "card",
+            at: "2026-12-01T00:00:00.000Z",
+          },
+        },
+      })
+      .where(eq(schema.invoices.sourceId, "a1"))
+      .run();
+    const held = stripe.hold("GET", /^\/v1\/payment_intents\/pi_prev$/);
+    const retry = s.t.request("POST", "/api/invoices/a1/autopay");
+    await held.reached;
+    // The client pays with the saved card in the portal during that wait.
+    const portal = s.paySaved(s.tokens.a1, "req-portal101");
+    await tick();
+    held.release();
+    const [r, p] = await Promise.all([retry, portal]);
+    expect([r.status, p.status]).toContain(200);
+    expect(stripe.taken()).toBe(10000);
+  });
+
+  it("AutoPay skips an invoice whose saved method is already being charged", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    setCardChargeState(s.t.db, "a1", {
+      status: "pending",
+      requestId: "req-other01",
+      card: "Visa ending 4242",
+      method: "card",
+      amount: "100.00",
+      paymentIntentId: null,
+    });
+    const result = await autoBillInvoice(s.t.db, { secretKey: "sk_test_races" } as never, "a1", {
+      attempt: 2,
+    });
+    expect(result).toEqual({ status: "skipped", reason: "already-charging" });
+    expect(stripe.intents.size).toBe(0);
+  });
+});
+
+describe("The portal's saved-method charge and staff's Charge Card (#597, #619)", () => {
+  it("doesn't charge from a stale invoice after closing the Checkout (one invoice)", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const sessionId = s.openCheckout(stripe, "a1");
+    // The portal's close of the client's Checkout waits on Stripe...
+    const held = stripe.hold("GET", new RegExp(`^/v1/checkout/sessions/${sessionId}$`));
+    const portal = s.paySaved(s.tokens.a1, "req-portal201");
+    await held.reached;
+    // ...while staff charge the saved card with Charge Card.
+    const staff = s.charge("a1", { useSavedMethod: true, requestId: "req-staff201" });
+    await tick();
+    held.release();
+    const [p, st] = await Promise.all([portal, staff]);
+    expect([p.status, st.status]).toContain(200);
+    expect(stripe.taken()).toBe(10000);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+  });
+
+  it("doesn't charge an invoice of a set again when staff charged it during the awaits", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const sessionId = s.openCheckout(stripe, "a1");
+    const held = stripe.hold("GET", new RegExp(`^/v1/checkout/sessions/${sessionId}$`));
+    const portal = s.payMany([s.tokens.a1, s.tokens.a2], "req-many0301");
+    await held.reached;
+    const staff = s.charge("a1", { useSavedMethod: true, requestId: "req-staff301" });
+    await tick();
+    held.release();
+    const [p, st] = await Promise.all([portal, staff]);
+    expect(p.status, JSON.stringify(p.json)).toBe(200);
+    expect(st.status).toBe(409);
+    // 100.00 + 250.50 owed, 350.50 taken.
+    expect(stripe.taken()).toBe(35050);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+    expect(s.paymentsOf("a2")).toHaveLength(1);
+  });
+
+  it("refuses a set when another charge holds one of its invoices, and leaves that charge's state", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    // Staff's saved-bank debit (pending for days) holds a2 only by its state: never taken over.
+    const other = {
+      status: "pending" as const,
+      requestId: "req-staffbank",
+      card: "Acme Bank ending 6789",
+      method: "bank" as const,
+      amount: "250.50",
+      paymentIntentId: "pi_bank",
+    };
+    setCardChargeState(s.t.db, "a2", other);
+    const res = await s.payMany([s.tokens.a1, s.tokens.a2], "req-many0401");
+    expect(res.status).toBe(409);
+    expect(stripe.intents.size).toBe(0);
+    expect(s.raw("a2").card_charge).toMatchObject({
+      requestId: "req-staffbank",
+      status: "pending",
+    });
+    expect(s.raw("a1").card_charge).toBeUndefined();
+  });
+});
+
+describe("Replaying a request that already charged (#597, #619)", () => {
+  it("the portal's one-invoice charge: recorded once and the rest can still be paid", async () => {
+    const s = await setup();
+    writeSettingsSection(s.t.db, "payment-options", { allowPartial: true });
+    const stripe = fakeStripe();
+    expect((await s.paySaved(s.tokens.a1, "req-replay01", "40.00")).status).toBe(200);
+    const again = await s.paySaved(s.tokens.a1, "req-replay01", "40.00");
+    expect(again.status, JSON.stringify(again.json)).toBe(200);
+    expect(stripe.taken()).toBe(4000);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+    expect(s.raw("a1").card_charge).toBeUndefined();
+    expect(isInvoicePayable(s.inv("a1"))).toBe(true);
+  });
+
+  it("staff's Charge Card with the saved method", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const body = { amount: "40.00", useSavedMethod: true, requestId: "req-replay02" };
+    expect((await s.charge("a1", body)).status).toBe(200);
+    expect((await s.charge("a1", body)).status).toBe(200);
+    expect(stripe.taken()).toBe(4000);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+    expect(s.raw("a1").card_charge).toBeUndefined();
+    expect(isInvoicePayable(s.inv("a1"))).toBe(true);
+  });
+
+  it("Stripe's webhook arriving again, or before the charge's answer", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const res = await s.charge("a1", {
+      amount: "40.00",
+      useSavedMethod: true,
+      requestId: "req-replay03",
+    });
+    expect(res.status).toBe(200);
+    const pi = stripe.intents.get(res.json.data.paymentIntentId)!;
+    // The same charge's state set again (the replay before the fix left it so): the webhook clears it.
+    setCardChargeState(s.t.db, "a1", {
+      status: "pending",
+      requestId: "req-replay03",
+      card: "Visa ending 4242",
+      method: "card",
+      amount: "40.00",
+      paymentIntentId: null,
+    });
+    await s.webhook("payment_intent.succeeded", { ...pi, amount_received: pi.amount });
+    expect(s.raw("a1").card_charge).toBeUndefined();
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+  });
+
+  it("the portal's charge for several invoices", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    // a2 is partly paid, so a replay of the set finds both still owed.
+    expect((await s.payMany([s.tokens.a1, s.tokens.a2], "req-replay04")).status).toBe(200);
+    s.t.db
+      .update(schema.invoices)
+      .set({ outstanding: "50.00", paidAmount: "0", amount: "150.00" })
+      .where(eq(schema.invoices.sourceId, "a1"))
+      .run();
+    // The set's Stripe answer replayed through the webhook: nothing new, nothing left pending.
+    const pi = [...stripe.intents.values()].at(-1)!;
+    setCardChargeState(s.t.db, "a1", {
+      status: "pending",
+      requestId: "req-replay04",
+      card: "Visa ending 4242",
+      method: "card",
+      amount: "100.00",
+      paymentIntentId: pi.id,
+    });
+    await s.webhook("payment_intent.succeeded", { ...pi, amount_received: pi.amount });
+    expect(s.raw("a1").card_charge).toBeUndefined();
+    expect(stripe.taken()).toBe(35050);
+  });
+});
