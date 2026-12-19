@@ -80,6 +80,19 @@ describe("client portal team", () => {
     expect((await sam.call("GET", "/api/portal/team")).json.canManage).toBe(true);
   });
 
+  // QA round 3: { firstName, lastName } was stored as no name at all.
+  it("keeps the name sent as first and last name", async () => {
+    const s = await setup();
+    const holder = await s.signIn("ap@acme.example.com");
+    const res = await holder.call("POST", "/api/portal/team", {
+      email: "kim@acme.example.com",
+      firstName: "Kim",
+      lastName: "Lee",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.data).toMatchObject({ name: "Kim Lee" });
+  });
+
   it("refuses addresses that already have access, and bad addresses", async () => {
     const s = await setup();
     const { holder } = await inviteLee(s);

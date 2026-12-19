@@ -15,6 +15,7 @@ import { clients, estimates, projects, projectServices, services } from "../../d
 import { createTypedResource, getResource, inTransaction } from "../repositories/resources";
 import { listTeamMembers } from "../services/auth-service";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
+import { JSON_LIST_SQL, jsonListParam } from "../../db/sql-lists";
 import {
   billableExpenseLines,
   expenseBilledAmount,
@@ -420,10 +421,14 @@ export function clientInvoiceBody(
        FROM expenses e
        LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
        LEFT JOIN projects p ON p.source_id = e.project_source_id
-       WHERE COALESCE(e.client_source_id, p.client_source_id) = ?${projectIds.length ? ` AND e.project_source_id IN (${projectIds.map(() => "?").join(", ")})` : ""}${anyProject ? " AND e.project_source_id IS NOT NULL AND e.project_source_id <> ''" : ""}${own ? ` AND ${own.clause}` : ""}
+       WHERE COALESCE(e.client_source_id, p.client_source_id) = ?${projectIds.length ? ` AND e.project_source_id IN ${JSON_LIST_SQL}` : ""}${anyProject ? " AND e.project_source_id IS NOT NULL AND e.project_source_id <> ''" : ""}${own ? ` AND ${own.clause}` : ""}
        ORDER BY e.date, e.id`,
     )
-    .all(clientSourceId, ...projectIds, ...(own?.params ?? [])) as ProjectExpenseRow[];
+    .all(
+      clientSourceId,
+      ...(projectIds.length ? [jsonListParam(projectIds)] : []),
+      ...(own?.params ?? []),
+    ) as ProjectExpenseRow[];
   // The review's date range applies to expenses too, by the expense's date (#242).
   const range = timeInvoiceRange(out);
   const inRange =

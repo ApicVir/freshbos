@@ -279,29 +279,166 @@ describe("duplicating an invoice with a payment schedule", () => {
     );
   });
 
-  it("turns fixed amounts into the same split in percents once a late fee changed the total", () => {
-    expect(
-      copiedSchedule(
-        {
-          late_fee_applied: { amount: "25.00" },
-          paymentSchedule: {
-            mode: "amount",
-            installments: [
-              { dueDate: "2027-01-01", value: "400" },
-              { dueDate: "2027-02-01", value: "600" },
-            ],
-          },
-        },
-        "2026-12-01",
-        "2026-12-02",
-      ),
-    ).toEqual({
-      mode: "percent",
-      installments: [
-        { dueDate: "2027-01-02", value: "40" },
-        { dueDate: "2027-02-02", value: "60" },
+  it("leaves the original's late fee out, so the copy keeps its fixed amounts and gets its own fee (#314)", async () => {
+    const s = setup();
+    const fee = { enabled: true, type: "flat", value: "25", days: 2 };
+    const inv = s.invoice({ lateFee: fee });
+    await s.step(addIsoDays(s.today, 2));
+    expect(Number(s.row(inv.sourceId).amount)).toBe(1025);
+    const res = any(await executeResourceAction(s.t.db, "invoices", inv.sourceId, "duplicate"));
+    const copy = any(getResource(s.t.db, "invoices", res.sourceId));
+    expect(copy.lines.map((l: Record<string, unknown>) => l.name)).toEqual(["Consulting"]);
+    expect(Number(s.row(res.sourceId).amount)).toBe(1000);
+    expect(any(s.row(res.sourceId).rawJson).paymentSchedule.mode).toBe("amount");
+    expect(any(s.row(res.sourceId).rawJson).late_fee_applied).toBeUndefined();
+  });
+
+  it("leaves a late fee out of a plain invoice's copy too", async () => {
+    const s = setup();
+    const inv = s.invoice({
+      paymentSchedule: null,
+      lines: [
+        { name: "Consulting", qty: 1, unitCost: 1000 },
+        { name: "Late Fee", qty: 1, unitCost: 25 },
       ],
     });
+    const res = any(await executeResourceAction(s.t.db, "invoices", inv.sourceId, "duplicate"));
+    expect(
+      any(getResource(s.t.db, "invoices", res.sourceId)).lines.map(
+        (l: Record<string, unknown>) => l.name,
+      ),
+    ).toEqual(["Consulting"]);
+  });
+});
+
+describe("installment reminders on the same day (#314)", () => {
+  it("sends each installment its own reminder when two fall on the same day", async () => {
+    const s = setup();
+    const inv = s.invoice({
+      lateReminders: [
+        { enabled: true, delay: 0, when: "after" },
+        { enabled: true, delay: 31, when: "after" },
+      ],
+      paymentSchedule: {
+        mode: "amount",
+        installments: [
+          { dueDate: s.today, value: "400" },
+          { dueDate: addIsoDays(s.today, 31), value: "600" },
+        ],
+      },
+      dueDate: addIsoDays(s.today, 31),
+    });
+    for (let d = 0; d <= 31; d++) await s.step(addIsoDays(s.today, d));
+    expect(s.sends).toHaveLength(3);
+    const last = s.sends.slice(1).map((m) => m.text);
+    expect(last.some((t) => t.includes("$400.00") && t.includes("installment 1 of 2"))).toBe(true);
+    expect(last.some((t) => t.includes("$600.00") && t.includes("installment 2 of 2"))).toBe(true);
+    const runs = s.t.db
+      .select()
+      .from(schema.invoiceAutomationRuns)
+      .where(eq(schema.invoiceAutomationRuns.invoiceSourceId, inv.sourceId))
+      .all();
+    expect(runs.every((r) => r.status === "sent")).toBe(true);
+  });
+
+  it("reminds about every overdue installment, not just the last", async () => {
+    const s = setup();
+    s.invoice({
+      createDate: addIsoDays(s.today, -30),
+      lateReminders: [{ enabled: true, delay: 1, when: "after" }],
+      paymentSchedule: {
+        mode: "amount",
+        installments: [
+          { dueDate: addIsoDays(s.today, -3), value: "300" },
+          { dueDate: addIsoDays(s.today, -2), value: "300" },
+          { dueDate: addIsoDays(s.today, -1), value: "400" },
+        ],
+      },
+    });
+    await s.step(s.today);
+    expect(s.sends).toHaveLength(3);
+  });
+});
+
+describe("FreshBooks parity for schedules and deposits (#314)", () => {
+  it("lets the client pay several installments at once in the portal", async () => {
+    const s = setup({ stripe: true });
+    const inv = s.invoice({
+      paymentSchedule: {
+        mode: "amount",
+        installments: [
+          { dueDate: s.today, value: "400" },
+          { dueDate: addIsoDays(s.today, 30), value: "300" },
+          { dueDate: addIsoDays(s.today, 60), value: "300" },
+        ],
+      },
+    });
+    const token = getOrCreatePublicToken(s.t.sqlite, "invoice", inv.sourceId);
+    const portal = (await s.t.request("GET", `/api/public/invoices/${token}`)).json.data;
+    expect(portal.paymentOptions.openInstallments).toEqual([
+      { position: 1, dueDate: s.today, due: "400.00" },
+      { position: 2, dueDate: addIsoDays(s.today, 30), due: "300.00" },
+      { position: 3, dueDate: addIsoDays(s.today, 60), due: "300.00" },
+    ]);
+    const created: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const body = new URLSearchParams(String(init?.body));
+        created.push(Number(body.get("line_items[0][price_data][unit_amount]")));
+        const id = `cs_${created.length}`;
+        if (String(url).includes("/expire")) return Response.json({ id, status: "expired" });
+        return Response.json({ id, url: `https://checkout.stripe.com/c/${id}`, status: "open" });
+      }),
+    );
+    const checkout = (amount: string) =>
+      s.t.request("POST", `/api/public/invoices/${token}/checkout`, { amount });
+    expect((await checkout("600.00")).status).toBe(400);
+    expect((await checkout("700.00")).status).toBe(200);
+    expect(created).toContain(70000);
+  });
+
+  it("asks for the full deposit online with partial payments on", async () => {
+    const s = setup({ stripe: true });
+    const inv = s.invoice({
+      paymentSchedule: null,
+      depositAmount: 300,
+      allowPartialPayments: true,
+    });
+    const choices = invoicePaymentChoices({ db: s.t.db } as never, s.row(inv.sourceId));
+    expect(choices.minimumMinor).toBe(30000);
+    const token = getOrCreatePublicToken(s.t.sqlite, "invoice", inv.sourceId);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ id: "cs_1", url: "https://checkout.stripe.com/c/cs_1", status: "open" }),
+      ),
+    );
+    const res = await s.t.request("POST", `/api/public/invoices/${token}/checkout`, {
+      amount: "50.00",
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("doesn't take a new deposit once a payment is recorded, but keeps one already asked for", () => {
+    const s = setup();
+    const inv = s.invoice({ paymentSchedule: null });
+    s.pay(inv.sourceId, "300.00");
+    expect(() =>
+      updateTypedResource(s.t.db, "invoices", inv.sourceId, { depositPercent: 50 }),
+    ).toThrow(/once a payment/);
+    const withDeposit = s.invoice({ paymentSchedule: null, depositPercent: 50 });
+    s.pay(withDeposit.sourceId, "500.00");
+    updateTypedResource(s.t.db, "invoices", withDeposit.sourceId, { depositPercent: 40 });
+    expect(any(s.row(withDeposit.sourceId).rawJson).depositPercent).toBe(40);
+  });
+});
+
+describe("a flat deposit (#314)", () => {
+  it("is never more than the invoice", () => {
+    const s = setup();
+    const inv = s.invoice({ paymentSchedule: null, depositAmount: 1500 });
+    expect(any(s.row(inv.sourceId).rawJson).depositAmount).toBe(1000);
   });
 });
 

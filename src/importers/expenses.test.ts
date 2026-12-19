@@ -181,6 +181,33 @@ function makeContext(db: Database.Database): ImportContext {
   };
 }
 
+describe("importExpense at scale", () => {
+  it("imports 300 expenses with categories, taxes and bank transactions (Durable Object SQLite's 100-parameter limit)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    const ctx = makeContext(sqlite);
+    for (let i = 1; i <= 300; i++)
+      importExpense(ctx, {
+        expenseid: i,
+        vendor: `Vendor ${i}`,
+        amount: { amount: `${i}.00`, code: "EUR" },
+        date: "2026-06-05",
+        categoryid: (i % 5) + 1,
+        category: { categoryid: (i % 5) + 1, category: `Category ${i % 5}`, parentid: 0 },
+        taxName1: "VAT",
+        taxPercent1: "20",
+        taxAmount1: { amount: "1.00", code: "EUR" },
+        bank_name: "First Bank",
+        account_name: "Card",
+        transactionid: 10_000 + i,
+      });
+    const count = (table: string) =>
+      (sqlite!.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+    expect(count("expenses")).toBe(300);
+    expect(count("expense_taxes")).toBeGreaterThanOrEqual(300);
+  });
+});
+
 describe("importExpense bank transactions", () => {
   it("attaches bank transactions to a connection derived from the expense's own bank account", () => {
     sqlite = new Database(":memory:");

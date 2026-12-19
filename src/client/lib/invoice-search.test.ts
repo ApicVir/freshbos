@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { agingRangeFor, validateInvoiceListSearch } from "./invoice-search";
+import {
+  agingRangeFor,
+  invoicesFromTemplate,
+  templateFilterLabel,
+  validateInvoiceListSearch,
+} from "./invoice-search";
 
 describe("validateInvoiceListSearch", () => {
   it("keeps well-formed filters", () => {
@@ -21,6 +26,8 @@ describe("validateInvoiceListSearch", () => {
       to: "2026-03-31",
     });
     expect(validateInvoiceListSearch({ aging: "91+" })).toEqual({ aging: "91+" });
+    // "View invoices from this template".
+    expect(validateInvoiceListSearch({ template: 7 })).toEqual({ template: "7" });
   });
 
   it("drops unknown or malformed values", () => {
@@ -46,5 +53,27 @@ describe("agingRangeFor", () => {
     expect(agingRangeFor(31)).toBe("31-60");
     expect(agingRangeFor(90)).toBe("61-90");
     expect(agingRangeFor(400)).toBe("91+");
+  });
+});
+
+describe("invoices from a recurring template", () => {
+  it("filters any list (active, archived, deleted) to the template's invoices", () => {
+    const rows = [
+      { sourceId: "1", recurringProfileSourceId: "7" },
+      { sourceId: "2", recurringProfileSourceId: null },
+      { sourceId: "3", recurringProfileSourceId: "8" },
+    ];
+    expect(invoicesFromTemplate(rows, "7").map((r) => r.sourceId)).toEqual(["1"]);
+    expect(invoicesFromTemplate(rows, undefined)).toHaveLength(3);
+  });
+
+  it("names the template by its number and client, not its id", () => {
+    expect(templateFilterLabel("7", { profileNumber: "0000007" }, "Acme Inc.")).toBe(
+      "0000007 · Acme Inc.",
+    );
+    expect(templateFilterLabel("7", { profileNumber: "0000007", description: "Hosting" })).toBe(
+      "0000007 · Hosting",
+    );
+    expect(templateFilterLabel("7", null)).toBe("7");
   });
 });

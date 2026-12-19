@@ -41,6 +41,7 @@ import {
 import type { Raw } from "./documents/portal-data";
 import { documentDeposit, documentStyle } from "./documents/line-taxes";
 import { storedDocumentTotals } from "./documents/totals";
+import { DecimalInput } from "../components/decimal-input";
 
 /** Subtotal, discount, taxes and total for PaperDocumentSheet from the stored line rows and document. */
 function storedSheetTotals(lines: unknown, doc: Raw, business?: unknown) {
@@ -211,6 +212,8 @@ type PublicInvoicePayload = {
   paymentInstructions?: string;
   /** False when the server knows online payment isn't configured. */
   checkoutEnabled?: boolean;
+  /** A finished Stripe Checkout whose payment isn't recorded yet. */
+  checkoutPending?: boolean;
   /** The gateways the client can pay with (Stripe: card or bank; PayPal). */
   onlinePayment?: { available?: boolean; providers?: Array<"stripe" | "paypal"> };
   /** The saved card being charged automatically ("Visa ending 4242"), or null. */
@@ -283,7 +286,24 @@ type PortalPaymentOptions = {
   deposit?: PortalDeposit | null;
   /** A payment schedule's next installment: its number, how many there are, its due date and what's owed. */
   installment?: { position: number; count: number; dueDate: string; due: string } | null;
+  /** The installments still owed on, from the next: the client may tick several to pay at once. */
+  openInstallments?: Array<{ position: number; dueDate: string; due: string }>;
 };
+
+/**
+ * What ticking installments in the portal charges: the first `through` of the open installments (the
+ * next one and those after it, in order), never more than the balance.
+ */
+export function selectedInstallmentsDue(
+  open: Array<{ due: string }>,
+  through: number,
+  outstanding: number,
+): number {
+  const cents = open
+    .slice(0, Math.max(1, through))
+    .reduce((sum, i) => sum + Math.round(Number(i.due) * 100), 0);
+  return Math.min(cents, Math.round(outstanding * 100)) / 100;
+}
 
 function invoiceStatus(
   inv: Raw,
@@ -339,6 +359,8 @@ export function PublicInvoicePortalPage() {
   // Payment Options: the amount to pay ("" = the full balance) and an optional tip.
   const [payAmount, setPayAmount] = useState("");
   const [tipAmount, setTipAmount] = useState("");
+  // How many of the open installments are ticked, from the next (FreshBooks: pay several at once).
+  const [installmentsThrough, setInstallmentsThrough] = useState(1);
   // Stripe (card or bank) or PayPal, when both are on.
   const [provider, setProvider] = useState<"stripe" | "paypal" | null>(null);
   useMarkViewed("invoices", token, Boolean(q.data?.data?.invoice));
@@ -405,6 +427,19 @@ export function PublicInvoicePortalPage() {
   const returnedFromCheckout =
     searchParam("checkout") === "success" ||
     (capture.data?.ok === true && capture.data.data.status === "pending");
+  // Back from Stripe with the payment already recorded (its webhook came first): say it arrived and
+  // what's still due, not "being processed".
+  const lastPayment = Array.isArray(payload.payments) ? payload.payments.at(-1) : undefined;
+  const checkoutReceived =
+    searchParam("checkout") === "success" &&
+    payload.checkoutPending === false &&
+    lastPayment &&
+    outstanding > 0
+      ? t("paymentReceivedPartial", {
+          amount: fmtMoney(num(lastPayment.amount), str(lastPayment.currencyCode) || currency),
+          remaining: fmtMoney(outstanding, currency),
+        })
+      : "";
   const providers: Array<"stripe" | "paypal"> = payload.onlinePayment?.providers?.length
     ? payload.onlinePayment.providers
     : ["stripe"];
@@ -441,7 +476,13 @@ export function PublicInvoicePortalPage() {
   const deposit = payload.paymentOptions?.deposit ?? null;
   const depositDue = deposit ? num(deposit.due) : 0;
   const installment = payload.paymentOptions?.installment ?? null;
-  const installmentDue = installment ? num(installment.due) : 0;
+  const openInstallments = installment ? (payload.paymentOptions?.openInstallments ?? []) : [];
+  const ticked = Math.min(Math.max(1, installmentsThrough), Math.max(1, openInstallments.length));
+  const installmentDue = !installment
+    ? 0
+    : openInstallments.length > 1
+      ? selectedInstallmentsDue(openInstallments, ticked, outstanding)
+      : num(installment.due);
   // Rounded to the cent once, the way the server reads it: the button shows what is charged.
   const chosenAmount =
     allowPartial && payAmount.trim() ? Number(normalizeMoney(payAmount)) : outstanding;
@@ -558,7 +599,10 @@ export function PublicInvoicePortalPage() {
     >
       <div className="no-print" style={{ marginBottom: 14, display: "grid", gap: 10 }}>
         {returnedFromCheckout && status !== "Paid" ? (
-          <DocumentStatusBanner status="sent" message={t("paymentProcessing")} />
+          <DocumentStatusBanner
+            status={checkoutReceived ? "paid" : "sent"}
+            message={checkoutReceived || t("paymentProcessing")}
+          />
         ) : null}
         {partialReceived ? <DocumentStatusBanner status="paid" message={partialReceived} /> : null}
         {cancelledPayment && !partialReceived ? (
@@ -642,18 +686,54 @@ export function PublicInvoicePortalPage() {
             })}
           />
         ) : null}
-        {canPayOnline && !autoBillCard && installmentDue > 0 && installmentDue < outstanding ? (
+        {canPayOnline &&
+        !autoBillCard &&
+        installmentDue > 0 &&
+        (installmentDue < outstanding || openInstallments.length > 1) ? (
           <div
             className="card pad"
             style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}
           >
+            {openInstallments.length > 1 ? (
+              <fieldset
+                style={{ border: "none", margin: 0, padding: 0, width: "100%", fontSize: 13.5 }}
+              >
+                <legend style={{ fontWeight: 600, marginBottom: 6 }}>
+                  {t("chooseInstallments")}
+                </legend>
+                {openInstallments.map((row, i) => (
+                  <label
+                    key={row.position}
+                    style={{ display: "flex", gap: 8, alignItems: "center", padding: "2px 0" }}
+                  >
+                    <input
+                      type="checkbox"
+                      // The next one is always paid first; ticking a later one ticks those before it.
+                      checked={i < ticked}
+                      disabled={i === 0}
+                      onChange={(e) => setInstallmentsThrough(e.target.checked ? i + 1 : i)}
+                    />
+                    <span>
+                      {t("installment")}{" "}
+                      {t("installmentOf", { n: row.position, count: installment!.count })} ·{" "}
+                      {fmtDate(row.dueDate)} · {fmtMoney(num(row.due), currency)}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            ) : null}
             <button
               type="button"
               className="btn primary"
               disabled={payState === "redirecting"}
               onClick={() => startCheckout("installment")}
             >
-              {t("payInstallment", { amount: fmtMoney(installmentDue + tipToAdd, currency) })}
+              {ticked > 1
+                ? t("payInstallments", {
+                    count: ticked,
+                    amount: fmtMoney(installmentDue + tipToAdd, currency),
+                  })
+                : t("payInstallment", { amount: fmtMoney(installmentDue + tipToAdd, currency) })}
             </button>
             <button
               type="button"
@@ -702,26 +782,24 @@ export function PublicInvoicePortalPage() {
             {allowPartial ? (
               <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
                 <span style={{ fontWeight: 600 }}>{t("amountToPay")}</span>
-                <input
+                <DecimalInput
                   className="input"
-                  inputMode="decimal"
                   style={{ width: 160 }}
                   placeholder={outstanding.toFixed(2)}
                   value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value)}
+                  onValueChange={(_, text) => setPayAmount(text)}
                 />
               </label>
             ) : null}
             {allowTips ? (
               <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
                 <span style={{ fontWeight: 600 }}>{t("addTip")}</span>
-                <input
+                <DecimalInput
                   className="input"
-                  inputMode="decimal"
                   style={{ width: 160 }}
                   placeholder="0.00"
                   value={tipAmount}
-                  onChange={(e) => setTipAmount(e.target.value)}
+                  onValueChange={(_, text) => setTipAmount(text)}
                 />
               </label>
             ) : null}
@@ -1292,13 +1370,12 @@ export function PublicCheckoutPage() {
             {link.allowTips ? (
               <div className="field">
                 <label htmlFor="co-tip">Add a tip (optional)</label>
-                <input
+                <DecimalInput
                   id="co-tip"
                   className="input"
-                  inputMode="decimal"
                   placeholder="0.00"
                   value={tip}
-                  onChange={(e) => setTip(e.target.value)}
+                  onValueChange={(_, text) => setTip(text)}
                 />
                 {!tipOk ? (
                   <div style={{ color: "#b91c1c", fontSize: 12.5 }}>Enter a tip of 0 or more.</div>

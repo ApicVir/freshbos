@@ -14,6 +14,12 @@ Each template has:
 - **Payment due:** the number of days after issue that each invoice is due (30 by default).
 - **Currency:** the client's currency, as on a new invoice, unless you pick another.
 - **Online payments:** on by default. Turn it off and the template's invoices have no Pay button (and no AutoPay), like turning off online payments on a single invoice.
+- **Email to the client:** when invoices are emailed, the template can have its own **To** and **Cc** (tick the client's contacts, or type addresses), **Subject** and **Message**. Empty fields use the client's email and the invoice email in Settings → Email. The message can use the email merge fields (`{{invoice_number}}`, `{{amount_due}}`, …) and the date placeholders, and the pay link is added to it.
+- **Unbilled time and expenses:** like FreshBooks' unbilled time and expenses line on a recurring template, each invoice can pull in the client's billable time and/or expenses that aren't billed yet, up to its issue date. Time is listed detailed (a line per entry), grouped (per project and service) or simple (per project), at the usual rates; expenses in another currency are left off. Each invoice marks what it bills, so nothing is billed twice. A template with only this line makes a $0 invoice when nothing is unbilled, already paid and never emailed or charged, as FreshBooks does.
+
+**View Invoices** (in a template's row actions, or the link in the editor's settings) lists the invoices the template made, older ones included.
+
+**Archive** moves a template to the archived list. As in FreshBooks, an archived template still makes invoices while it's Active: pause it to stop billing. **Delete** stops it for good and moves it to the deleted list. **Restore** brings either back.
 
 **Generate Invoice Now** issues an invoice immediately, dated today, and handles it the way the template says: it's emailed (or saved as a draft) and, with AutoPay on, charged to the client's saved card. If today is the template's next issue date, this is that invoice and the date moves on. Otherwise the schedule is left as it is, and a missed earlier date is still issued.
 
@@ -24,7 +30,7 @@ Each template has:
 - **Catch-up.** If issue dates were missed (for example, you set a next date in the past), every missed invoice is created, but only the most recent one is emailed. A client never gets a burst of emails.
 - **Locked books.** A missed date on or before the lock date (Settings → Accounting) is skipped, not back-dated into the closed period, as FreshBooks refuses anything dated on or before its lock date. The schedule still moves on, and a skipped date doesn't count toward the number of invoices. Retainers follow the same rule for missed periods. You get one notification listing every template and date skipped in that run (recurring invoices, retainers and recurring expenses together).
 - **Pausing.** Use **Pause** in a template's row actions (or set the status to Paused) to stop issuing; **Resume** sets it back to Active from the next issue date. Pausing changes nothing else on the template.
-- **Moving from FreshBooks.** Imported templates arrive **Paused**, with FreshBooks' next issue date when it has one, so nothing is billed by both apps. When you're ready to move a client over, turn off their template in FreshBooks, then set the template to Active in Freshbos. A later re-import never changes a template you've set to Active. Templates archived in FreshBooks are listed too, marked **Archived in FreshBooks**: FreshBooks keeps generating archived templates, so Freshbos issues them when you set them to Active, the same as any other.
+- **Moving from FreshBooks.** Imported templates arrive **Paused**, with FreshBooks' next issue date when it has one, so nothing is billed by both apps. When you're ready to move a client over, turn off their template in FreshBooks, then set the template to Active in Freshbos. A later re-import never changes a template you've set to Active. Templates archived in FreshBooks are in the archived list, marked **Archived in FreshBooks**: FreshBooks keeps generating archived templates, so Freshbos issues them when you set them to Active, the same as any other.
 
 ## Charging a saved card or bank account automatically
 
@@ -50,7 +56,7 @@ Until Stripe confirms, the client's invoice page says their card is being charge
 
 A charge is never retried when the bank wants the client to confirm the payment (they need to pay with the link), or when Stripe couldn't be reached and it isn't known whether the charge went through (check Stripe first). Before a retry charges anything it makes sure nothing is paid twice: the invoice must still have something due, the earlier charge must not have gone through (it is canceled in Stripe so it can't later), and a checkout the client opened for the invoice is closed first, or stops the retry if they already paid with it.
 
-When the client has no saved card or bank account yet, you get a notification and the invoice goes out with its pay link; paying it online saves the card or bank account for next time.
+When the client has no saved card or bank account yet, you get a notification and the invoice goes out with its pay link; paying it online saves the card or bank account for next time. To have one on file before the first invoice, click **Request card details** under the AutoPay checkbox (or on the client's page): the client is emailed a link to add a card or bank account in their client account, and nothing is charged until the template bills them. See [Card on file without a payment](configuration.md#card-on-file-without-a-payment).
 
 The client emails go out in the client's language. Edit them in **Settings → Email → Email templates → Failed automatic payment**: its merge fields include `{{payment_method}}`, `{{reason}}`, `{{retry_date}}` and `{{next_step}}`, which is the translated sentence saying what happens next. Turn them off in **Settings → Notifications → Emails to clients**.
 

@@ -5,7 +5,14 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
-import { dueProfiles } from "./recurring";
+import { dueProfiles, parseFrequency } from "./recurring";
+import { paperDocToApiBody, templateEditorData } from "../../client/pages/forms";
+import type { RecurringTemplateRow } from "../../client/pages/forms";
+import { computeDocumentTotals } from "../../client/pages/documents/totals";
+import {
+  templateBody,
+  templateSettingsFrom,
+} from "../../client/pages/documents/recurring-template";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -45,6 +52,29 @@ async function get(app: NonNullable<typeof t>, id: string): Promise<Rec> {
 }
 
 const templateDescription = (tpl: Rec): string => tpl.description ?? "";
+
+/**
+ * What Edit Recurring Template sends when it is saved unchanged: the template as the editor loads it
+ * (templateEditorData, templateSettingsFrom), turned back into a body (paperDocToApiBody,
+ * templateBody).
+ */
+function editorBody(tpl: Rec): Rec {
+  const data = templateEditorData(tpl as RecurringTemplateRow, undefined);
+  const lines = data.lines ?? [];
+  const totals = computeDocumentTotals(lines, { discountPercent: data.discountPercent });
+  const doc = {
+    ...data,
+    lines,
+    subtotal: totals.subtotal,
+    total: data.discountPercent ? totals.total : totals.total - (data.discountAmount ?? 0),
+  } as Parameters<typeof paperDocToApiBody>[0];
+  return templateBody(paperDocToApiBody(doc), templateSettingsFrom(tpl, "2027-01-01"), {
+    createDate: tpl.createDate,
+    occurrences: Number(tpl.occurrences ?? 0),
+    isNew: false,
+    description: tpl.description,
+  });
+}
 
 /**
  * The body the old Edit Recurring Template form sent, with the amount and description only when
@@ -163,40 +193,47 @@ describe("saving a recurring template from the edit form (#244)", () => {
     for (const [, body] of TEMPLATES) {
       const tpl = await create(t, { clientSourceId: client.sourceId, ...body });
       const before = await nextInvoice(t, tpl.sourceId);
-      // What the editor sends (forms.tsx paperDocToApiBody + templateBody): every line, its tax as
-      // a percent, and the discount as a percent or, without one, a flat amount.
-      const lines = (tpl.linesJson as Rec[]).map((l) => ({
-        name: l.name,
-        description: l.description ?? "",
-        qty: Number(l.qty),
-        unitCost: Number(l.unitCost),
-        taxName1: l.taxName1 ?? null,
-        taxPercent1: Number(l.taxRate1 ?? 0),
-        taxAmount1: String(l.taxRate1 ?? 0),
-        taxName2: l.taxName2 ?? null,
-        taxPercent2: Number(l.taxRate2 ?? 0),
-        taxAmount2: String(l.taxRate2 ?? 0),
-        modernTimeEntries: [],
-        expenseSourceId: null,
-      }));
-      const percent = Number(tpl.discountValue ?? 0);
-      const res = await save(t, tpl.sourceId, {
-        ...formBody(tpl, { status: "Active" }),
-        lines,
-        amount: String(tpl.amount),
-        description: lines[0]?.description || lines[0]?.name || "",
-        discountPercent: percent,
-        discount_value: String(percent),
-        discountTotal: percent ? 0 : Number(tpl.discountTotal ?? 0),
-        notes: "",
-        terms: "",
-        poNumber: "",
-        onlinePaymentsEnabled: true,
-      });
+      const res = await save(t, tpl.sourceId, editorBody(await get(t, tpl.sourceId)));
       expect(res.status).toBe(200);
       expect(await nextInvoice(t, tpl.sourceId)).toEqual(before);
       expect((await get(t, tpl.sourceId)).amount).toBe(tpl.amount);
     }
+  });
+
+  // The editor's own code (forms.tsx, recurring-template.ts), not a hand-built body (#313).
+  it("keeps the frequency, the count and the description after an unchanged editor save", async () => {
+    const { t, client } = await owner();
+    for (const frequency of ["biweekly", "daily", "semi-annually", "2 w", "Quarterly", "10d"]) {
+      const tpl = await create(t, { clientSourceId: client.sourceId, frequency, amount: "100" });
+      expect((await save(t, tpl.sourceId, editorBody(await get(t, tpl.sourceId)))).status).toBe(
+        200,
+      );
+      const saved = await get(t, tpl.sourceId);
+      expect(parseFrequency(saved.frequency), frequency).toEqual(parseFrequency(frequency));
+    }
+
+    // A 2-invoice template that sent both stays at 2 (it isn't given a third).
+    const done = await create(t, {
+      clientSourceId: client.sourceId,
+      amount: "100",
+      totalOccurrences: 2,
+      occurrences: 2,
+      status: "Completed",
+    });
+    expect((await save(t, done.sourceId, editorBody(await get(t, done.sourceId)))).status).toBe(
+      200,
+    );
+    expect((await get(t, done.sourceId)).totalOccurrences).toBe(2);
+
+    const described = await create(t, {
+      clientSourceId: client.sourceId,
+      description: "Hosting for ::month::",
+      lines: [{ name: "Hosting", description: "Managed hosting, ::month::", qty: 1, unitCost: 50 }],
+    });
+    expect(
+      (await save(t, described.sourceId, editorBody(await get(t, described.sourceId)))).status,
+    ).toBe(200);
+    expect((await get(t, described.sourceId)).description).toBe("Hosting for ::month::");
   });
 
   it("keeps a discount after a status-only save, so it isn't applied twice", async () => {
@@ -320,7 +357,8 @@ describe("recurring template options (#244)", () => {
     const tpl = await create(t, {
       clientSourceId: client.sourceId,
       amount: "100",
-      nextDate: "2000-01-01",
+      // In the future: a template resumed with a past date picks up from today (#325).
+      nextDate: "2999-01-01",
     });
     t.sqlite
       .prepare("UPDATE recurring_profiles SET visibility_state = 2 WHERE source_id = ?")
@@ -329,7 +367,7 @@ describe("recurring template options (#244)", () => {
       .json.data as Rec[];
     expect(listed.map((r) => r.sourceId)).toContain(tpl.sourceId);
 
-    const due = () => dueProfiles(t.db, "2000-01-02").map((p) => p.sourceId);
+    const due = () => dueProfiles(t.db, "2999-01-02").map((p) => p.sourceId);
     expect(due()).not.toContain(tpl.sourceId); // Paused
     await save(t, tpl.sourceId, { status: "Active" });
     expect(due()).toContain(tpl.sourceId);

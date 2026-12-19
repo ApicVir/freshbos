@@ -1,5 +1,6 @@
 import { storedEmailBody } from "../shared/account-emails";
 import { formatMinor, parseScaled } from "../shared/money";
+import { simplefinConnectionId, simplefinTransactionId } from "../shared/simplefin-ids";
 import { BASELINE_SCHEMA_SQL } from "./schema-sql";
 
 /** A line quantity as exact units of 1/10000 (migration 28). */
@@ -1250,6 +1251,175 @@ export const MIGRATIONS: Migration[] = [
           JSON.stringify(next),
           row.id,
         );
+      }
+    },
+  },
+  {
+    id: 36,
+    name: "stripe_card_setups",
+    // Saving a client's card or bank account without charging it (src/server/payments/card-setup.ts):
+    // one row per setup-mode Stripe Checkout, so a setup whose webhook never arrived is read from
+    // Stripe by the alarm, and the Stripe customer made for the client is used again.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS stripe_card_setups (
+          session_id TEXT PRIMARY KEY,
+          client_source_id TEXT NOT NULL,
+          customer_id TEXT NOT NULL,
+          status TEXT NOT NULL,
+          setup_intent_id TEXT,
+          check_at INTEGER,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS stripe_card_setups_client_idx ON stripe_card_setups (client_source_id);
+        CREATE INDEX IF NOT EXISTS stripe_card_setups_check_idx ON stripe_card_setups (status, check_at);
+      `);
+    },
+  },
+  {
+    id: 37,
+    name: "backfill_recategorised_recurring_expense_links",
+    // Migration 34 matched a run with no expense recorded by the template's vendor, currency and
+    // category, so an expense recategorised after it was made (QA round 3: category 14 where the
+    // template says 10) stayed unlinked. This matches by the template's vendor, currency and
+    // amount on the run's date, whatever the category, still only when exactly one unlinked,
+    // undeleted expense fits. Nothing else changes; safe to re-run.
+    up(db) {
+      const runs = db
+        .prepare(
+          `SELECT r.profile_source_id AS profile, r.issue_date AS date, t.vendor, t.currency_code AS currency,
+             t.amount
+           FROM recurring_expense_runs r JOIN recurring_expenses t ON t.source_id = r.profile_source_id
+           WHERE r.expense_source_id IS NULL AND t.amount IS NOT NULL AND TRIM(t.amount) <> ''`,
+        )
+        .all() as Array<{
+        profile: string;
+        date: string;
+        vendor: string | null;
+        currency: string | null;
+        amount: string;
+      }>;
+      const candidates = db.prepare(
+        `SELECT source_id, amount FROM expenses
+         WHERE profile_source_id IS NULL AND COALESCE(visibility_state, 0) <> 1 AND date = ?
+           AND COALESCE(vendor, '') = COALESCE(?, '')
+           AND (? IS NULL OR UPPER(currency_code) = UPPER(?))`,
+      );
+      const link = db.prepare("UPDATE expenses SET profile_source_id = ? WHERE source_id = ?");
+      const record = db.prepare(
+        "UPDATE recurring_expense_runs SET expense_source_id = ? WHERE profile_source_id = ? AND issue_date = ?",
+      );
+      const cents = (v: unknown) => {
+        const n = Number(String(v ?? "").replaceAll(",", ""));
+        return Number.isFinite(n) ? Math.round(n * 100) : Number.NaN;
+      };
+      for (const run of runs) {
+        const want = cents(run.amount);
+        if (!Number.isFinite(want)) continue;
+        const found = (
+          candidates.all(run.date, run.vendor, run.currency, run.currency) as Array<{
+            source_id: string;
+            amount: string | null;
+          }>
+        ).filter((e) => cents(e.amount) === want);
+        if (found.length !== 1) continue;
+        link.run(run.profile, found[0].source_id);
+        record.run(found[0].source_id, run.profile, run.date);
+      }
+    },
+  },
+  {
+    id: 38,
+    name: "url_safe_simplefin_ids",
+    // SimpleFIN connection and transaction ids held the bridge's ids as they were
+    // (`simplefin-Demo Checking`, `sfin-Demo Checking-t1`). They now use URL-safe ids
+    // (src/shared/simplefin-ids.ts, #309). This renames every older id that changes, and every
+    // reference to it: credentials, transactions, reconciliations and their items, matches and the
+    // expenses made from a transaction (column and raw_json). An id whose new form is already taken
+    // is left as it is (sync still finds it by raw_json.simplefinAccountId or its old id), so
+    // nothing is merged or duplicated. Ids that are already URL-safe don't change; safe to re-run.
+    up(db) {
+      const parse = (text: string | null): Record<string, any> => {
+        try {
+          const v = JSON.parse(text ?? "{}") as unknown;
+          return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {};
+        } catch {
+          return {};
+        }
+      };
+      const exists = (table: string, column: string, id: string) =>
+        db.prepare(`SELECT 1 AS found FROM ${table} WHERE ${column} = ? LIMIT 1`).all(id).length >
+        0;
+      const setJson = (column: string, path: string) =>
+        `CASE WHEN json_valid(${column}) THEN json_set(${column}, '${path}', ?) ELSE ${column} END`;
+
+      // Connections: the SimpleFIN account id is in raw_json (or after the `simplefin-` prefix).
+      const connections = db
+        .prepare("SELECT source_id, raw_json FROM bank_connections")
+        .all() as Array<{ source_id: string; raw_json: string | null }>;
+      const accountOf = new Map<string, string>();
+      for (const conn of connections) {
+        const raw = parse(conn.raw_json);
+        if (raw.provider !== "simplefin") continue;
+        const accountId =
+          typeof raw.simplefinAccountId === "string" && raw.simplefinAccountId
+            ? raw.simplefinAccountId
+            : conn.source_id.startsWith("simplefin-")
+              ? conn.source_id.slice("simplefin-".length)
+              : null;
+        if (!accountId) continue;
+        const next = simplefinConnectionId(accountId);
+        accountOf.set(conn.source_id, accountId);
+        if (next === conn.source_id || exists("bank_connections", "source_id", next)) continue;
+        db.prepare(
+          `UPDATE bank_connections SET source_id = ?, raw_json = ${setJson("raw_json", "$.source_id")} WHERE source_id = ?`,
+        ).run(next, next, conn.source_id);
+        db.prepare(
+          "UPDATE bank_connection_credentials SET connection_source_id = ? WHERE connection_source_id = ?",
+        ).run(next, conn.source_id);
+        db.prepare(
+          "UPDATE bank_transactions SET bank_connection_source_id = ? WHERE bank_connection_source_id = ?",
+        ).run(next, conn.source_id);
+        db.prepare(
+          "UPDATE bank_reconciliations SET bank_connection_source_id = ? WHERE bank_connection_source_id = ?",
+        ).run(next, conn.source_id);
+        accountOf.set(next, accountId);
+      }
+
+      // Transactions: `sfin-<account id>-<transaction id>`, the transaction id kept in raw_json.raw.id.
+      const txs = db
+        .prepare(
+          "SELECT source_id, bank_connection_source_id AS conn, raw_json FROM bank_transactions WHERE source_id LIKE 'sfin-%'",
+        )
+        .all() as Array<{ source_id: string; conn: string | null; raw_json: string | null }>;
+      for (const tx of txs) {
+        const raw = parse(tx.raw_json);
+        const txId = raw.raw && typeof raw.raw === "object" ? raw.raw.id : null;
+        if (typeof txId !== "string" || !txId) continue;
+        const suffix = `-${txId}`;
+        if (!tx.source_id.endsWith(suffix)) continue;
+        const accountId =
+          (tx.conn ? accountOf.get(tx.conn) : undefined) ??
+          tx.source_id.slice("sfin-".length, -suffix.length);
+        if (`sfin-${accountId}${suffix}` !== tx.source_id) continue;
+        const next = simplefinTransactionId(accountId, txId);
+        if (next === tx.source_id || exists("bank_transactions", "source_id", next)) continue;
+        const old = tx.source_id;
+        db.prepare(
+          `UPDATE bank_transactions SET source_id = ?, raw_json = ${setJson("raw_json", "$.id")} WHERE source_id = ?`,
+        ).run(next, next, old);
+        db.prepare(
+          "UPDATE bank_transaction_matches SET bank_transaction_source_id = ? WHERE bank_transaction_source_id = ?",
+        ).run(next, old);
+        db.prepare(
+          "UPDATE bank_reconciliation_items SET bank_transaction_source_id = ? WHERE bank_transaction_source_id = ?",
+        ).run(next, old);
+        db.prepare(
+          `UPDATE expenses SET transaction_source_id = ?, raw_json = ${setJson("raw_json", "$.transactionid")}
+           WHERE transaction_source_id = ?
+              OR (json_valid(raw_json) AND json_extract(raw_json, '$.transactionid') = ?)`,
+        ).run(next, next, old, old);
       }
     },
   },

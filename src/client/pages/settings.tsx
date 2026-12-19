@@ -25,13 +25,14 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import { Loading } from "../components/ui";
-import { Field, Modal, TextField } from "../components/form-bits";
+import { DecimalField, Field, Modal, TextField } from "../components/form-bits";
 import { DatePicker, Select, Toggle } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { PaperDocumentSheet } from "../components/kit";
 import { NotificationSettings } from "./notification-settings";
 import { APP_NAME } from "../../shared/app-info";
 import { MIN_PASSWORD_LENGTH } from "../../shared/password-policy";
+import { timeWeekStart } from "../../shared/time-entry-times";
 import { ROLE_DEFINITIONS } from "../../shared/roles";
 import {
   browserTimeZone,
@@ -577,6 +578,17 @@ const TIME_ENTRY_FORMAT_OPTIONS = [
 ];
 
 /** Settings → Time Tracking → Round time (minutes; the server accepts the same list). */
+/** FreshBooks: the timesheet's week can start on any day (Sunday by default). */
+const WEEK_START_OPTIONS = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+].map((label, i) => ({ value: String(i), label }));
+
 const TIME_ROUNDING_OPTIONS = [
   { value: "none", label: "Don't round (bill the exact time)" },
   { value: "1", label: "Up to the next minute" },
@@ -713,6 +725,7 @@ function useNormalizedSettings() {
             ? s(tt.roundTo)
             : "none",
           entryFormat: tt.entryFormat === "startEnd" ? "startEnd" : "duration",
+          weekStart: String(timeWeekStart(tt.weekStart)),
         },
         "recurring-templates": {
           autoApplyCredits: rt.autoApplyCredits !== false,
@@ -2457,8 +2470,10 @@ export function SettingsDetailPage() {
               <code>checkout.session.async_payment_succeeded</code>, then paste its signing secret
               here. Charging saved cards and bank accounts on recurring invoices also needs{" "}
               <code>payment_intent.succeeded</code>, <code>payment_intent.payment_failed</code>,{" "}
-              <code>payment_method.detached</code> and <code>mandate.updated</code>. Refunds need{" "}
-              <code>charge.refunded</code> and <code>refund.updated</code>.
+              <code>payment_method.detached</code> and <code>mandate.updated</code>; clients adding
+              a card or bank account without paying also need <code>setup_intent.succeeded</code>{" "}
+              and <code>setup_intent.setup_failed</code>. Refunds need <code>charge.refunded</code>{" "}
+              and <code>refund.updated</code>.
             </div>
 
             <div className="form-grid">
@@ -2672,6 +2687,13 @@ export function SettingsDetailPage() {
                   value={str("entryFormat") || "duration"}
                   options={TIME_ENTRY_FORMAT_OPTIONS}
                   onChange={set("entryFormat")}
+                />
+              </Field>
+              <Field label="Week starts on" full>
+                <Select
+                  value={str("weekStart") || "0"}
+                  options={WEEK_START_OPTIONS}
+                  onChange={set("weekStart")}
                 />
               </Field>
             </div>
@@ -2908,11 +2930,12 @@ export function SettingsDetailPage() {
               onChange={(v) => setTaxForm((f) => ({ ...f, name: v }))}
               placeholder="e.g. VAT, GST, Sales Tax"
             />
-            <TextField
+            <DecimalField
               label="Tax Rate (%)"
               value={taxForm.rate}
               onChange={(v) => setTaxForm((f) => ({ ...f, rate: v }))}
-              type="number"
+              maxDecimals={4}
+              maxIntegerDigits={3}
               placeholder="e.g. 10"
             />
             <TextField

@@ -9,6 +9,7 @@ import {
   syncInvoiceInventory,
 } from "./inventory";
 import type { DatabaseClient } from "../../db/client";
+import { inJsonArray } from "../../db/sql-lists";
 import {
   accounts,
   bankConnections,
@@ -48,6 +49,7 @@ import {
   projects,
   projectServices,
   recurringProfiles,
+  recurringRuns,
   retainers,
   sentEmails,
   serviceRates,
@@ -59,7 +61,7 @@ import {
   users,
 } from "../../db/schema";
 import { sendEmail } from "../services/email-service";
-import { getBusinessProfile, readSettings } from "../settings-store";
+import { expenseAmountsIncludeTax, getBusinessProfile, readSettings } from "../settings-store";
 import { normalizeDocumentLanguage } from "../../shared/document-i18n";
 import {
   applyClientRemindersToOpenInvoices,
@@ -72,6 +74,7 @@ import {
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import {
+  formatMinor,
   formatUnitCost,
   lineAmountMinor,
   MAX_MONEY_MINOR,
@@ -130,6 +133,7 @@ import {
   detachTimeEntryFromRetainer,
   isRetainerTime,
   entryDate,
+  lockedRetainerExcessInvoice,
   retainerPeriodsWithUsage,
   syncTimeEntryRetainer,
 } from "./retainer-usage";
@@ -422,8 +426,11 @@ function depositFromBody(
 ): Deposit | undefined {
   if (body.depositPercent === undefined && body.depositAmount === undefined) return undefined;
   const percent = Math.min(100, Math.max(0, num(body.depositPercent)));
+  // A flat deposit is at most the total (FreshBooks can't ask for more than the invoice either).
   const amount =
-    percent > 0 ? Math.round(total * percent) / 100 : round2(Math.max(0, num(body.depositAmount)));
+    percent > 0
+      ? Math.round(total * percent) / 100
+      : Math.min(round2(Math.max(0, num(body.depositAmount))), Math.max(0, round2(total)));
   if (amount <= 0 && body.depositPercent !== undefined && savedDeposit(prevRaw).percent <= 0)
     return undefined;
   return { percent, amount };
@@ -474,6 +481,14 @@ function lineCopied(l: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+/** A document's lines, as fields for a copy of it. A late fee is left out: it was charged for that
+ *  document being paid late, and the copy gets its own if it is paid late. */
+function linesCopied(lines: unknown): Record<string, unknown>[] {
+  return (Array.isArray(lines) ? lines : [])
+    .filter((l): l is Record<string, unknown> => isRecord(l) && !isLateFeeLine(l))
+    .map(lineCopied);
+}
+
 /** A document's payment schedule, as fields for a duplicate issued on `toDate` (see copiedSchedule). */
 function scheduleCopied(
   rawJson: unknown,
@@ -504,6 +519,49 @@ function partialPaymentsRaw(body: Record<string, unknown>): Record<string, unkno
   if (!("allowPartialPayments" in body)) return {};
   const v = body.allowPartialPayments;
   return { allowPartialPayments: typeof v === "boolean" ? v : undefined };
+}
+
+/**
+ * A recurring template's own options, kept in its raw JSON when the body sets them (else {} so an
+ * update keeps them): `unbilled` (pull the client's unbilled time and/or expenses onto each invoice;
+ * null removes it) and `email` (its own To, Cc, subject and message; empty fields use the defaults).
+ * See src/server/recurring/recurring.ts.
+ */
+function templateOptionsRaw(body: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if ("unbilled" in body) {
+    const u = isRecord(body.unbilled) ? body.unbilled : null;
+    out.unbilled =
+      u && (u.time || u.expenses)
+        ? {
+            time: Boolean(u.time),
+            expenses: Boolean(u.expenses),
+            format: u.format === "grouped" || u.format === "simple" ? u.format : "detailed",
+          }
+        : null;
+  }
+  if ("email" in body) {
+    const e = isRecord(body.email) ? body.email : {};
+    const text = (v: unknown, max: number) =>
+      typeof v === "string" && v.trim() ? v.trim().slice(0, max) : "";
+    const addresses = (v: unknown) => {
+      const list = text(v, 2000)
+        .split(/[,;]/)
+        .map((a) => a.trim())
+        .filter(Boolean);
+      const bad = list.find((a) => !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(a));
+      if (bad) throw httpError(400, `"${bad}" isn't an email address`);
+      return list.join(", ");
+    };
+    const next = {
+      to: addresses(e.to),
+      cc: addresses(e.cc),
+      subject: text(e.subject, 300),
+      message: text(e.message, 10000),
+    };
+    out.email = Object.values(next).some(Boolean) ? next : null;
+  }
+  return out;
 }
 
 /** This invoice's own "accept online payments" (FreshBooks: per-invoice online payment options). Raw JSON fields
@@ -1095,9 +1153,27 @@ function listResourcesUnpaged(
         arr.push(line);
         linesByInv.set(line.invoiceSourceId, arr);
       }
-      const formatted = rows.map((inv) =>
-        formatInvoiceRow(inv, linesByInv.get(inv.sourceId) ?? [], undefined, baseCurrency),
+      // The recurring template each invoice came from ("View invoices from this template"): the
+      // runs table links every invoice a template made, older ones included.
+      const fromTemplate = new Map(
+        db
+          .select({
+            profile: recurringRuns.profileSourceId,
+            invoice: recurringRuns.invoiceSourceId,
+          })
+          .from(recurringRuns)
+          .all()
+          .filter((r) => r.invoice)
+          .map((r) => [r.invoice as string, r.profile]),
       );
+      const formatted = rows.map((inv) => {
+        const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+        return {
+          ...formatInvoiceRow(inv, linesByInv.get(inv.sourceId) ?? [], undefined, baseCurrency),
+          recurringProfileSourceId:
+            fromTemplate.get(inv.sourceId) ?? str(raw.recurring_profile_source_id) ?? null,
+        };
+      });
       return applyCommonFilters(formatted, query, opts);
     }
 
@@ -1649,6 +1725,19 @@ function listResourcesUnpaged(
         .from(recurringProfiles)
         .orderBy(desc(recurringProfiles.createDate), desc(recurringProfiles.id))
         .all();
+      // The date each template last issued an invoice (null before its first).
+      const lastIssued = new Map(
+        db
+          .select({
+            profile: recurringRuns.profileSourceId,
+            last: sql<string>`max(${recurringRuns.issueDate})`,
+          })
+          .from(recurringRuns)
+          .where(sql`${recurringRuns.invoiceSourceId} IS NOT NULL`)
+          .groupBy(recurringRuns.profileSourceId)
+          .all()
+          .map((r) => [r.profile, r.last] as const),
+      );
       return applyCommonFilters(
         rows.map((r) => ({
           ...r,
@@ -1656,6 +1745,7 @@ function listResourcesUnpaged(
           sourceNumber: r.profileNumber,
           issueDate: r.createDate,
           dueDate: r.nextDate,
+          lastIssueDate: lastIssued.get(r.sourceId) ?? null,
         })),
         query,
         opts,
@@ -2081,6 +2171,7 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         .select()
         .from(creditNoteLines)
         .where(eq(creditNoteLines.creditNoteSourceId, sourceId))
+        .orderBy(asc(creditNoteLines.id))
         .all();
       return { ...cn, lines };
     }
@@ -2693,10 +2784,18 @@ function lineTaxSlots(
     : { taxName1, taxRate1, taxName2, taxRate2, compoundedTax: compounded };
 }
 
+/** An invoice can't be due before it is issued (#269), as a bill can't (bill-form, bill create). */
+function assertDueNotBeforeIssue(issue: string | null, due: string | null) {
+  if (issue && due && due.slice(0, 10) < issue.slice(0, 10))
+    throw httpError(400, "The due date can't be before the date of issue");
+}
+
 function computeDocumentLinesAndTotals(
   body: Body,
   fallbackAmount?: unknown,
   isCompound?: (taxName: string) => boolean,
+  /** Refuse lines that add up to less than zero (new lines; stored ones are left as they are). */
+  refuseNegativeTotal = false,
 ) {
   const rawLines = Array.isArray(body.lines) ? (body.lines as Array<Record<string, unknown>>) : [];
   const discountRate = num(
@@ -2801,6 +2900,15 @@ function computeDocumentLinesAndTotals(
     docMath.lineMinor.some((m) => Math.abs(m) > MAX_MONEY_MINOR)
   )
     throw httpError(400, `This total is too large: amounts can be at most ${MAX_MONEY_TEXT}`);
+  // A document can't total less than zero (#269): it would be stored as 0.00 and no longer match its
+  // lines. Negative lines are fine (a discount, a refund, a bad-debt write-off) while the total stays
+  // at zero or more; money owed back to a client is a credit.
+  const signedTotalMinor = docMath.subtotalMinor - docMath.discountMinor + docMath.taxMinor;
+  if (refuseNegativeTotal && signedTotalMinor < 0)
+    throw httpError(
+      400,
+      `The total can't be less than zero (the lines come to ${fromMinor(signedTotalMinor).toFixed(2)}). To give a client money back, add a credit instead.`,
+    );
   const subtotal = fromMinor(docMath.subtotalMinor);
   const discountAmount = fromMinor(docMath.discountMinor);
   const lines: NormalizedLineItem[] = parsedLines.map((l, i) => ({
@@ -2865,6 +2973,7 @@ function recurringTemplateMath(
         setsDiscount ? body : { ...body, ...keptDiscount },
         body.amount,
         compoundTaxes(db),
+        true,
       ),
     );
   }
@@ -3460,15 +3569,13 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
     .where(
       sql`coalesce(${invoices.visibilityState}, 0) <> 1 and (cast(json_extract(${invoiceLines.rawJson}, '$.project_id') as text) = ${projectSourceId}${
         invoiceIds.length > 0
-          ? sql` or ${invoiceLines.invoiceSourceId} in (${sql.join(
-              invoiceIds.map((id) => sql`${id}`),
-              sql`, `,
-            )})`
+          ? sql` or ${inJsonArray(invoiceLines.invoiceSourceId, invoiceIds)}`
           : sql``
       })`,
     )
     .all();
   let billedMinor = 0;
+  let secById: Map<string, number> | null = null;
   for (const l of lineRows) {
     const raw = isRecord(l.raw) ? l.raw : {};
     const amountMinor = toMinor(num(l.amount));
@@ -3484,13 +3591,16 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
       billedMinor += amountMinor;
       continue;
     }
-    const all = db
-      .select({ id: timeEntries.sourceId, d: timeEntries.duration })
-      .from(timeEntries)
-      .all();
-    const secById = new Map(all.map((r) => [r.id, Number(r.d ?? 0)]));
-    const total = ids.reduce((s, id) => s + (secById.get(id) ?? 0), 0);
-    const part = mine.reduce((s, id) => s + (secById.get(id) ?? 0), 0);
+    // Every entry's seconds, read once for all the shared lines (not once per line).
+    const secs = (secById ??= new Map(
+      db
+        .select({ id: timeEntries.sourceId, d: timeEntries.duration })
+        .from(timeEntries)
+        .all()
+        .map((r) => [r.id, Number(r.d ?? 0)]),
+    ));
+    const total = ids.reduce((s, id) => s + (secs.get(id) ?? 0), 0);
+    const part = mine.reduce((s, id) => s + (secs.get(id) ?? 0), 0);
     billedMinor += total > 0 ? Math.round((amountMinor * part) / total) : 0;
   }
   const billedAmount = fromMinor(billedMinor).toFixed(2);
@@ -3559,6 +3669,56 @@ function invoiceLabel(db: DatabaseClient, invoiceSourceId: string | null | undef
 }
 
 /**
+ * Refuses (409) a timer on billed time: time billed on an invoice, marked billed by hand, or applied
+ * to a retainer period whose excess hours are invoiced. Starting or stopping it would change the
+ * duration and date its invoice bills (#275). Retainer time in an open period is fine.
+ */
+function assertTimerOnUnbilledTime(db: DatabaseClient, te: typeof timeEntries.$inferSelect): void {
+  const excess = lockedRetainerExcessInvoice(db, te);
+  if (excess)
+    throw httpError(
+      409,
+      `This time's retainer period has its excess hours billed on invoice ${invoiceLabel(db, excess)}, so it can't be timed. Start a new timer instead.`,
+    );
+  if (!te.billed || isRetainerTime(te)) return;
+  const inv = te.invoiceSourceId
+    ? db
+        .select({ v: invoices.visibilityState })
+        .from(invoices)
+        .where(eq(invoices.sourceId, te.invoiceSourceId))
+        .get()
+    : undefined;
+  throw httpError(
+    409,
+    inv && Number(inv.v ?? 0) !== 1
+      ? `This time is billed on invoice ${invoiceLabel(db, te.invoiceSourceId)}, so its duration can't change. Start a new timer instead.`
+      : "This time is marked billed, so its duration can't change. Mark it unbilled first, or start a new timer.",
+  );
+}
+
+/** The parts of a time entry an invoice bills: its duration, day and project. */
+function billedAsSnapshot(te: typeof timeEntries.$inferSelect) {
+  return {
+    duration: te.duration ?? 0,
+    date: (te.localStartedAt || te.startedAt || "").slice(0, 10),
+    project: te.projectSourceId ?? null,
+  };
+}
+
+/** True when time released from a deleted invoice was changed since that invoice billed it. */
+function changedSinceBilled(te: typeof timeEntries.$inferSelect): boolean {
+  const raw = isRecord(te.rawJson) ? te.rawJson : {};
+  const was = isRecord(raw.billed_as) ? raw.billed_as : null;
+  if (!was) return false;
+  const now = billedAsSnapshot(te);
+  return (
+    Number(was.duration ?? 0) !== now.duration ||
+    String(was.date ?? "") !== now.date ||
+    (was.project ?? null) !== now.project
+  );
+}
+
+/**
  * Marks time entries billed on an invoice. Refuses (409) an entry that is already billed, on
  * another invoice or marked billed by hand, so time is never invoiced twice.
  */
@@ -3584,6 +3744,8 @@ function linkTimeEntriesToInvoice(
     const raw = isRecord(te.rawJson) ? { ...te.rawJson } : {};
     raw.billed = true;
     raw.invoice_id = Number(invoiceSourceId) || invoiceSourceId;
+    // What the invoice bills: restoring a deleted invoice checks the time still says this (#275).
+    raw.billed_as = billedAsSnapshot(te);
     db.update(timeEntries)
       .set({ billed: true, invoiceSourceId, rawJson: raw })
       .where(eq(timeEntries.sourceId, id))
@@ -3620,14 +3782,23 @@ function relinkRestoredInvoice(db: DatabaseClient, invoiceSourceId: string): Set
   const conflicts: string[] = [];
   const elsewhere = new Set<string>();
   const toLink: string[] = [];
+  const changedTime: string[] = [];
   for (const id of timeIds) {
     const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
     if (!te || te.invoiceSourceId === invoiceSourceId) continue;
     if (te.billed) {
       conflicts.push("time");
       if (te.invoiceSourceId) elsewhere.add(invoiceLabel(db, te.invoiceSourceId));
-    } else toLink.push(id);
+    } else if (changedSinceBilled(te)) changedTime.push(id);
+    else toLink.push(id);
   }
+  // Time edited after the invoice was deleted: restoring would bill the old hours while locking
+  // the new ones on it. Refuse, so the invoice bills what its time says (#275).
+  if (changedTime.length > 0 && conflicts.length === 0)
+    throw httpError(
+      409,
+      `Invoice ${invoiceLabel(db, invoiceSourceId)} can't be restored: ${changedTime.length === 1 ? "a time entry it billed has" : `${changedTime.length} time entries it billed have`} changed since it was deleted (duration, date or project). Change ${changedTime.length === 1 ? "it" : "them"} back, or create a new invoice for the time.`,
+    );
   const expensesToLink: string[] = [];
   for (const id of expenseIds) {
     const exp = db.select().from(expenses).where(eq(expenses.sourceId, id)).get();
@@ -3667,7 +3838,7 @@ function relinkRestoredInvoice(db: DatabaseClient, invoiceSourceId: string): Set
     );
   }
   const touched = linkTimeEntriesToInvoice(db, invoiceSourceId, toLink);
-  for (const id of expensesToLink) markExpenseInvoiced(db, id, invoiceSourceId);
+  for (const id of expensesToLink) markExpenseInvoiced(db, id, invoiceSourceId, { newLine: false });
   for (const pid of projectIds) touched.add(pid);
   return touched;
 }
@@ -3713,22 +3884,6 @@ export function inTransaction<T>(db: DatabaseClient, fn: () => T): T {
   } finally {
     transactionDepth.set(db, depth);
   }
-}
-
-/**
- * Business-wide default for expense tax entry (Settings → Finance `expenseAmountsIncludeTax`, stored
- * under raw_json.settings.finance). Older installs kept it at the top level of raw_json. Default: true.
- */
-function expenseAmountsIncludeTax(db: DatabaseClient): boolean {
-  const finance = readSettings(db).finance;
-  const fromSettings = isRecord(finance) ? finance.expenseAmountsIncludeTax : undefined;
-  if (fromSettings !== undefined) return fromSettings !== false;
-  const raw = db
-    .select({ rawJson: businessSettings.rawJson })
-    .from(businessSettings)
-    .limit(1)
-    .get()?.rawJson;
-  return !(isRecord(raw) && raw.expenseAmountsIncludeTax === false);
 }
 
 /** What a bill's payments recorded here add up to (deleted payments left out). */
@@ -3852,6 +4007,16 @@ type BillMoney = {
   category: string | null;
 };
 
+/** Body keys of a second tax, which a bill takes on its lines only (#310). */
+const SECOND_TAX_KEYS = [
+  "taxName2",
+  "tax_name2",
+  "taxPercent2",
+  "tax_percent2",
+  "taxAmount2",
+  "tax_amount2",
+] as const;
+
 const BILL_MONEY_KEYS = [
   "lines",
   "amount",
@@ -3868,6 +4033,7 @@ const BILL_MONEY_KEYS = [
   "taxPercent1",
   "tax_percent1",
   "category",
+  ...SECOND_TAX_KEYS,
 ];
 
 const present = (v: unknown) => v !== undefined && v !== null && v !== "";
@@ -3875,9 +4041,11 @@ const present = (v: unknown) => v !== undefined && v !== null && v !== "";
 /**
  * The lines and totals of a new or edited bill. FreshBooks bills have lines, each with a category,
  * a description, an amount and its tax (support.freshbooks.com "How do bills work?"), so `lines`
- * takes several: `{ category, description, amount, taxName, taxPercent, taxAmount }`. A line's tax
- * is its `taxAmount` when sent, else its rate (sent, or the named tax's from Settings → Taxes) of
- * the amount; a tax amount with no name is matched to a configured tax (pickBillTax).
+ * takes several: `{ category, description, amount, taxName, taxPercent, taxAmount }`, with an
+ * optional second tax (`taxName2`, `taxPercent2`, `taxAmount2`, #310). A line's tax is its
+ * `taxAmount` when sent, else its rate (sent, or the named tax's from Settings → Taxes) of the
+ * amount; a tax amount with no name is matched to a configured tax (pickBillTax). A compound tax
+ * beside a primary one is charged on the amount plus the primary tax (lineCompounding).
  *
  * Without `lines` the bill is one line from `amount` (the total with tax), `subtotal`, `tax` and
  * `category`, as the API has always taken them. On an edit (`prev` is the stored bill) what isn't
@@ -3907,6 +4075,105 @@ function billMoneyFromBody(
       tax_percent1: picked.percent,
       tax_amount1: moneyObj(fromMinor(taxMinor), currency),
     };
+  };
+
+  // A line's taxes (#310): up to two, as on a FreshBooks bill line and on invoice lines. Each is
+  // the amount sent, else its rate (sent, or the named tax's from Settings → Taxes) of the line;
+  // a compound tax beside a primary one (lineCompounding, the invoices' rule) is charged on the
+  // line plus the primary tax and is stored second, with `compounded_tax`.
+  const isCompound = compoundTaxes(db);
+  const who = (label: string) => (label === "The" ? "The line" : label);
+  const configuredRate = (name: string | null) =>
+    name
+      ? (configured.find((t) => t.name?.trim().toLowerCase() === name.toLowerCase())?.amount ??
+        null)
+      : null;
+  type LineTax = {
+    name: string | null;
+    percent: string | null;
+    /** The tax as sent, or null to work it out from the rate. */
+    explicitMinor: number | null;
+    /** What the tax is charged on: the line, or the line plus the primary tax when compound. */
+    baseMinor: number;
+    minor: number;
+  };
+  const billLineTaxes = (
+    l: Record<string, unknown>,
+    label: string,
+    amountMinor: number,
+  ): { taxes: LineTax[]; compounded: boolean } => {
+    const slot = (i: 1 | 2) => {
+      const name =
+        i === 1
+          ? str(l.taxName ?? l.taxName1 ?? l.tax_name1 ?? l.tax_name)
+          : str(l.taxName2 ?? l.tax_name2);
+      const percent =
+        i === 1
+          ? str(l.taxPercent ?? l.taxPercent1 ?? l.taxRate1 ?? l.tax_percent1 ?? l.tax_percent)
+          : str(l.taxPercent2 ?? l.taxRate2 ?? l.tax_percent2);
+      const amountIn =
+        i === 1
+          ? (l.taxAmount ?? l.taxAmount1 ?? l.tax_amount1 ?? l.tax_amount ?? l.tax)
+          : (l.taxAmount2 ?? l.tax_amount2);
+      const value = isRecord(amountIn) ? amountIn.amount : amountIn;
+      const explicitMinor = present(value)
+        ? toMinor(
+            checkedAmount(value, `${label} ${i === 1 ? "tax" : "second tax"}`, {
+              allowZero: true,
+            }),
+          )
+        : null;
+      return { name, percent, explicitMinor, baseMinor: amountMinor, minor: 0 };
+    };
+    const taxes = [slot(1), slot(2)].filter((t) => t.name || t.percent || t.explicitMinor !== null);
+    const [a, b] = taxes.map((t) => t.name?.toLowerCase());
+    if (a && a === b) throw httpError(400, `${who(label)} has the same tax twice`);
+    const { swap, compounded } = lineCompounding(
+      { taxName1: taxes[0]?.name, taxName2: taxes[1]?.name },
+      isCompound,
+    );
+    if (swap) taxes.reverse();
+    for (const [i, t] of taxes.entries()) {
+      if (i === 1 && compounded) t.baseMinor = amountMinor + taxes[0].minor;
+      const rate = t.percent ?? configuredRate(t.name);
+      t.minor = t.explicitMinor ?? (rate ? percentOfMinor(t.baseMinor, rate) : 0);
+    }
+    return { taxes, compounded };
+  };
+  /** The stored tax slots of a line (FreshBooks' shape): taxes that come to nothing are left out. */
+  const billLineTaxFields = (
+    { taxes, compounded }: { taxes: LineTax[]; compounded: boolean },
+    label: string,
+  ): Record<string, unknown> => {
+    const charged = taxes.filter((t) => t.minor > 0);
+    const out: Record<string, unknown> = {};
+    let first: string | null = null;
+    charged.forEach((t, i) => {
+      // An unnamed second tax is matched among the taxes other than the first.
+      const choices = first
+        ? configured.filter((c) => c.name?.trim().toLowerCase() !== first!.toLowerCase())
+        : configured;
+      const picked = pickBillTax(choices, t.baseMinor, t.minor, {
+        name: t.name,
+        percent: t.percent,
+      });
+      if ("choices" in picked)
+        throw Object.assign(
+          httpError(
+            400,
+            `Choose which tax ${i === 0 ? "this is" : "the second tax is"}: ${picked.choices.join(", ")}`,
+          ),
+          { details: { code: "bill_tax_required", taxes: picked.choices } },
+        );
+      if (first && picked.name.toLowerCase() === first.toLowerCase())
+        throw httpError(400, `${who(label)} has the same tax twice`);
+      first ??= picked.name;
+      out[`tax_name${i + 1}`] = picked.name;
+      out[`tax_percent${i + 1}`] = picked.percent;
+      out[`tax_amount${i + 1}`] = moneyObj(fromMinor(t.minor), currency);
+    });
+    if (charged.length === 2 && compounded) out.compounded_tax = true;
+    return out;
   };
 
   if (Array.isArray(body.lines)) {
@@ -3946,18 +4213,8 @@ function billMoneyFromBody(
       }
       const category = str(l.category);
       const description = str(l.description);
-      const name = str(l.taxName ?? l.tax_name1 ?? l.tax_name);
-      const percent = str(l.taxPercent ?? l.tax_percent1 ?? l.tax_percent);
-      const taxIn = l.taxAmount ?? l.tax_amount1 ?? l.tax_amount ?? l.tax;
-      let lineTaxMinor = 0;
-      if (present(isRecord(taxIn) ? taxIn.amount : taxIn)) {
-        lineTaxMinor = toMinor(checkedAmount(taxIn, `${label} tax`, { allowZero: true }));
-      } else if (name || percent) {
-        const rate =
-          percent ??
-          configured.find((t) => t.name?.trim().toLowerCase() === name?.toLowerCase())?.amount;
-        lineTaxMinor = percentOfMinor(amountMinor, rate);
-      }
+      const lineTaxes = billLineTaxes(l, label, amountMinor);
+      const lineTaxMinor = lineTaxes.taxes.reduce((s, t) => s + t.minor, 0);
       // A blank row in the form is not a line.
       if (amountMinor === 0 && lineTaxMinor === 0 && !category && !description) return;
       lines.push({
@@ -3966,7 +4223,7 @@ function billMoneyFromBody(
         quantity,
         unit_cost: { amount: unitCost, code: currency },
         amount: moneyObj(fromMinor(amountMinor), currency),
-        ...taxFields(amountMinor, lineTaxMinor, { name, percent }),
+        ...billLineTaxFields(lineTaxes, label),
       });
       subtotalMinor += amountMinor;
       taxMinor += lineTaxMinor;
@@ -3984,6 +4241,9 @@ function billMoneyFromBody(
   if (prev && prevLines.length > 1)
     throw httpError(400, "This bill has several lines: send them all as `lines` to change it");
   const prevLine = prevLines[0] ?? {};
+  // A second tax goes on a line (#310): the bill-level fields name one tax.
+  if (SECOND_TAX_KEYS.some((k) => present(body[k])))
+    throw httpError(400, "Send a second tax on its line, in `lines`");
   const taxIn = body.tax ?? body.taxAmount ?? body.tax_amount;
   const hasTax = present(taxIn);
   const prevTaxMinor = prev ? billTaxMinor(prevRaw) : 0;
@@ -4022,6 +4282,10 @@ function billMoneyFromBody(
   );
   // An edit that doesn't name the tax keeps the one the bill has.
   const keepPrevTax = !requestedName && !hasTax && Boolean(str(prevLine.tax_name1));
+  // A line with two taxes keeps both unless the tax is changed, which needs the line itself.
+  const prevHasTwoTaxes = Boolean(str(prevLine.tax_name2 ?? prevLine.taxName2));
+  if (prevHasTwoTaxes && (requestedName || requestedPercent || taxIn !== undefined))
+    throw httpError(400, "This bill's line has two taxes: send it in `lines` to change its tax");
   const notes = body.notes !== undefined ? str(body.notes) : str(prevRaw.notes);
   // The line's quantity and rate stay when they still make its amount; otherwise it's 1 × amount.
   const prevQty = str(prevLine.quantity ?? prevLine.qty);
@@ -4040,13 +4304,27 @@ function billMoneyFromBody(
         code: currency,
       },
       amount: moneyObj(fromMinor(subtotalMinor), currency),
-      ...taxFields(
-        subtotalMinor,
-        taxMinor,
-        keepPrevTax
-          ? { name: str(prevLine.tax_name1), percent: str(prevLine.tax_percent1) }
-          : { name: requestedName, percent: requestedPercent },
-      ),
+      ...(prevHasTwoTaxes
+        ? Object.fromEntries(
+            [
+              "tax_name1",
+              "tax_percent1",
+              "tax_amount1",
+              "tax_name2",
+              "tax_percent2",
+              "tax_amount2",
+              "compounded_tax",
+            ]
+              .filter((k) => prevLine[k] !== undefined)
+              .map((k) => [k, prevLine[k]]),
+          )
+        : taxFields(
+            subtotalMinor,
+            taxMinor,
+            keepPrevTax
+              ? { name: str(prevLine.tax_name1), percent: str(prevLine.tax_percent1) }
+              : { name: requestedName, percent: requestedPercent },
+          )),
     },
   ];
   return { lines, subtotalMinor, taxMinor, totalMinor, category };
@@ -4199,6 +4477,73 @@ function checkedPaymentAmount(value: unknown): number {
   return fromMinor(minor);
 }
 
+/**
+ * The 999,999,999.99 cap holds for what a payment adds up to, not only for the payment itself: an
+ * invoice's paid total, and the client's credit balance an overpayment goes into. A payment that
+ * would take either past it is refused (a typing mistake, and totals this size lose cents).
+ * `excludePaymentSourceId` is the payment being edited, whose old amount no longer counts.
+ */
+function assertPaymentTotalsWithinCap(
+  db: DatabaseClient,
+  opts: {
+    invoiceSourceId: string | null;
+    clientSourceId: string | null;
+    currency: string;
+    amountMinor: number;
+    excludePaymentSourceId?: string;
+  },
+) {
+  const { invoiceSourceId, clientSourceId, currency, amountMinor } = opts;
+  if (!invoiceSourceId) return;
+  const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+  if (!inv) return;
+  const otherPaidMinor = db
+    .select({ sourceId: payments.sourceId, amount: payments.amount })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.invoiceSourceId, invoiceSourceId),
+        sql`coalesce(${payments.visibilityState}, 0) <> 1`,
+      ),
+    )
+    .all()
+    .filter((p) => p.sourceId !== opts.excludePaymentSourceId)
+    .reduce((sum, p) => sum + parseMinor(p.amount ?? 0), 0);
+  const paidMinor = otherPaidMinor + amountMinor;
+  const label = invoiceLabel(db, invoiceSourceId);
+  if (paidMinor > MAX_MONEY_MINOR)
+    throw httpError(
+      400,
+      `This payment would bring the amount paid on invoice ${label} to more than ${MAX_MONEY_TEXT}. Check the amount.`,
+    );
+  // What's paid over the invoice total becomes the client's credit (one overpayment credit per invoice).
+  const overpaidMinor = Math.max(0, paidMinor - parseMinor(inv.amount ?? 0));
+  const client = clientSourceId ?? inv.clientSourceId;
+  if (overpaidMinor === 0 || !client) return;
+  const linked = linkedOverpaymentCredit(db, invoiceSourceId);
+  const creditMinor = db
+    .select()
+    .from(creditNotes)
+    .where(
+      and(
+        eq(creditNotes.clientSourceId, client),
+        sql`coalesce(${creditNotes.visibilityState}, 0) = 0`,
+      ),
+    )
+    .all()
+    .filter(
+      (c) =>
+        c.sourceId !== linked?.sourceId &&
+        (c.currencyCode || currency).toUpperCase() === currency.toUpperCase(),
+    )
+    .reduce((sum, c) => sum + parseMinor(c.remainingAmount ?? c.amount ?? 0), 0);
+  if (creditMinor + overpaidMinor > MAX_MONEY_MINOR)
+    throw httpError(
+      400,
+      `This payment would bring the client's credit balance to more than ${MAX_MONEY_TEXT} ${currency.toUpperCase()}. Check the amount.`,
+    );
+}
+
 /** The gateway an online payment went through (Stripe, PayPal…), or null for one recorded by hand. */
 export function onlinePaymentGateway(p: {
   gateway?: unknown;
@@ -4292,6 +4637,57 @@ function requireExpenseCategory(db: DatabaseClient, categorySourceId: string | n
 }
 
 type ExpenseTaxSlot = { name: string | null; percent: string | null; amount: number };
+
+/**
+ * What an expense body would be saved as, without saving it: its total (tax added or backed out as
+ * the create would), currency, date and merchant. The duplicate check before saving (#301) compares
+ * this with the expenses already there. Null when the amount isn't a valid one.
+ */
+export function previewExpenseTotal(
+  db: DatabaseClient,
+  rawBody: Body,
+): { total: number; currencyCode: string; date: string; vendor: string | null } | null {
+  const body = unwrapBody(rawBody);
+  const biz = loadReportBusinessInfo(db);
+  if (body.amount === undefined || body.amount === null || body.amount === "") return null;
+  let entered: number;
+  try {
+    entered = checkedAmount(body.amount, "Amount");
+  } catch {
+    return null;
+  }
+  const taxInclusive =
+    body.taxInclusive !== undefined ? body.taxInclusive !== false : expenseAmountsIncludeTax(db);
+  const amounts = expenseAmounts(
+    entered,
+    taxInclusive,
+    [
+      {
+        name: str(body.taxName1),
+        percent: str(body.taxPercent1 ?? body.taxRate1),
+        amount: body.taxAmount1,
+      },
+      {
+        name: str(body.taxName2),
+        percent: str(body.taxPercent2 ?? body.taxRate2),
+        amount: body.taxAmount2,
+      },
+    ],
+    compoundTaxes(db),
+  );
+  return {
+    total: amounts.total,
+    currencyCode: (
+      str(
+        body.currencyCode ??
+          body.currency_code ??
+          (isRecord(body.amount) ? body.amount.code : null),
+      ) ?? biz.baseCurrency
+    ).toUpperCase(),
+    date: str(body.date) ?? businessToday(biz),
+    vendor: str(body.vendor),
+  };
+}
 
 /**
  * Tax and total of an expense. `entered` is the amount typed in: the total paid when `taxInclusive`
@@ -4407,10 +4803,39 @@ function writeExpenseTaxes(
  * Marks a billable expense as billed on an invoice (FreshBooks status 2), so it isn't billed twice.
  * Refuses an expense that is already on another invoice.
  */
-function markExpenseInvoiced(db: DatabaseClient, expenseSourceId: string, invoiceSourceId: string) {
+function markExpenseInvoiced(
+  db: DatabaseClient,
+  expenseSourceId: string,
+  invoiceSourceId: string,
+  { newLine = true }: { newLine?: boolean } = {},
+) {
   const exp = db.select().from(expenses).where(eq(expenses.sourceId, expenseSourceId)).get();
   if (!exp || exp.visibilityState === 1)
     throw httpError(400, `Expense ${expenseSourceId} not found`);
+  if (newLine) {
+    // Only a billable expense of the invoice's client, in its currency, can be rebilled on it
+    // (#276): the app's picker offers only those, and the API and MCP follow the same rule.
+    const inv = db
+      .select({ clientSourceId: invoices.clientSourceId, currencyCode: invoices.currencyCode })
+      .from(invoices)
+      .where(eq(invoices.sourceId, invoiceSourceId))
+      .get();
+    const label = exp.vendor ?? "expense";
+    if (!exp.billable)
+      throw httpError(400, `The ${label} expense isn't billable, so it can't go on an invoice`);
+    if (
+      inv &&
+      exp.clientSourceId &&
+      inv.clientSourceId &&
+      exp.clientSourceId !== inv.clientSourceId
+    )
+      throw httpError(400, `The ${label} expense belongs to another client`);
+    if (inv && exp.currencyCode && inv.currencyCode && exp.currencyCode !== inv.currencyCode)
+      throw httpError(
+        400,
+        `The ${label} expense is in ${exp.currencyCode}, so it can't go on a ${inv.currencyCode} invoice`,
+      );
+  }
   if (exp.invoiceSourceId && exp.invoiceSourceId !== invoiceSourceId) {
     const other = db
       .select({ v: invoices.visibilityState })
@@ -4981,8 +5406,11 @@ function createTypedResourceImpl(
       const invoiceNumber = str(body.invoiceNumber ?? body.invoice_number) ?? nextInvoiceNumber(db);
       const createDate = str(body.createDate ?? body.create_date) ?? today;
       const dueDate = str(body.dueDate ?? body.due_date) ?? createDate;
+      // Checked against a date of issue that was sent: one left to default to today isn't a choice.
+      if (present(body.createDate ?? body.create_date))
+        assertDueNotBeforeIssue(createDate, dueDate);
 
-      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db));
+      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
       const reqStatus = String(
         body.status ?? body.v3Status ?? body.displayStatus ?? "draft",
       ).toLowerCase();
@@ -5236,7 +5664,7 @@ function createTypedResourceImpl(
         str(body.estimateNumber ?? body.estimate_number) ?? nextEstimateNumber(db);
       const createDate = str(body.createDate ?? body.create_date) ?? today;
 
-      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db));
+      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
       const uiStatus = str(body.uiStatus ?? body.ui_status ?? body.status) ?? "draft";
       const displayStatus = uiStatus === "draft" ? "draft" : "sent";
       const statusInt =
@@ -5470,6 +5898,7 @@ function createTypedResourceImpl(
         ? round2(num(formatInvoiceRow(invRow, [], undefined, baseCurrency).outstanding))
         : null;
       if (cn) {
+        assertCreditDatedBy(cn, dateVal, "applied");
         const remaining = round2(num(cn.remainingAmount ?? cn.amount));
         if (amountVal > remaining)
           throw httpError(400, `The credit only has ${fmt2(remaining)} remaining`);
@@ -5477,6 +5906,13 @@ function createTypedResourceImpl(
           throw httpError(400, `The invoice only has ${fmt2(invOutstanding)} outstanding`);
         }
       }
+      if (!cn)
+        assertPaymentTotalsWithinCap(db, {
+          invoiceSourceId,
+          clientSourceId,
+          currency,
+          amountMinor: parseMinor(amountVal),
+        });
       // Overpayments of an invoice are recorded (a card may settle more than is due) but flagged.
       const overpaidBy =
         invOutstanding !== null && amountVal > invOutstanding
@@ -5544,7 +5980,9 @@ function createTypedResourceImpl(
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, expenses);
       const numId = Number(sourceId) || 0;
-      const categorySourceId = str(body.categorySourceId ?? body.categoryid);
+      const categorySourceId = str(
+        body.categorySourceId ?? body.categoryid ?? body.category_source_id,
+      );
       const catRow = requireExpenseCategory(db, categorySourceId);
       const currency =
         str(
@@ -5560,6 +5998,8 @@ function createTypedResourceImpl(
       const vendor = str(body.vendor);
       const notes = str(body.notes ?? body.description) ?? "";
       const markupPercent = checkedMarkup(body.markupPercent ?? body.markup_percent ?? 0);
+      // A row from Import from File (CSV) shows "Imported from File" as its source.
+      const fromBulkImport = Boolean(body.fromBulkImport ?? body.from_bulk_import ?? false);
 
       // Tax entry mode: by default the entered amount already includes tax (the total
       // paid) and tax is backed out of it. Send taxInclusive: false (or set the business
@@ -5603,7 +6043,7 @@ function createTypedResourceImpl(
         billable,
         is_cogs: Boolean(catRow?.isCogs),
         isduplicate: false,
-        from_bulk_import: false,
+        from_bulk_import: fromBulkImport,
         has_receipt: false,
         include_receipt: false,
         markup_percent: markupPercent,
@@ -5645,6 +6085,7 @@ function createTypedResourceImpl(
           hasReceipt: false,
           isCogs: Boolean(catRow?.isCogs),
           isDuplicate: Boolean(body.isDuplicate ?? body.isduplicate ?? false),
+          fromBulkImport,
           updatedAt: nowFb,
           visibilityState: 0,
           rawJson,
@@ -6233,7 +6674,7 @@ function createTypedResourceImpl(
       const creditNumber = str(body.creditNumber ?? body.credit_number) ?? nextCreditNumber(db);
       const creditType = str(body.creditType ?? body.credit_type) ?? "goodwill";
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db));
+      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
       const amountVal = fmt2(math.totalAmount);
       const dateVal = str(body.date ?? body.create_date ?? body.createDate) ?? today;
       const description = str(body.description ?? body.notes) ?? "Credit Note";
@@ -6417,7 +6858,7 @@ function createTypedResourceImpl(
       const createDate = str(body.createDate ?? body.create_date) ?? today;
       const nextDate = str(body.nextDate ?? body.next_date ?? body.nextIssueDate) ?? createDate;
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db));
+      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
       const rawJson = {
         id: Number(sourceId) || sourceId,
         profileid: Number(sourceId) || sourceId,
@@ -6437,6 +6878,7 @@ function createTypedResourceImpl(
           : {}),
         // Invoices from this template take online payments unless this is false (recurring.ts).
         ...onlinePaymentsRaw(body),
+        ...templateOptionsRaw(body),
       };
       db.insert(recurringProfiles)
         .values({
@@ -6910,6 +7352,9 @@ function updateTypedResourceImpl(
       const createDate =
         str(body.createDate ?? body.create_date) ?? (existing.createDate as string | null);
       const dueDate = str(body.dueDate ?? body.due_date) ?? (existing.dueDate as string | null);
+      // Checked when either date is sent, so an older invoice's other edits still save.
+      if ([body.createDate, body.create_date, body.dueDate, body.due_date].some(present))
+        assertDueNotBeforeIssue(createDate, dueDate);
       const invoiceNumber =
         str(body.invoiceNumber ?? body.invoice_number) ?? (existing.invoiceNumber as string | null);
 
@@ -6934,6 +7379,7 @@ function updateTypedResourceImpl(
               linesInput,
               body.amount ?? existing.amount,
               compoundTaxes(db),
+              hasLinesUpdate,
             )
           : null;
 
@@ -6985,6 +7431,19 @@ function updateTypedResourceImpl(
       const deposit = scheduleAfter
         ? { percent: 0, amount: 0 }
         : (depositFromBody(body, depositBase, prevRaw) ?? depositKept(prevRaw, depositBase));
+      // FreshBooks: a deposit can't be requested once a payment is recorded (one already asked for stays).
+      const prevDeposit = savedDeposit(prevRaw);
+      if (
+        deposit &&
+        deposit.amount > 0 &&
+        prevDeposit.percent <= 0 &&
+        prevDeposit.amount <= 0 &&
+        num(existing.paidAmount) > 0
+      )
+        throw httpError(
+          400,
+          "A deposit can't be requested once a payment has been recorded on this invoice.",
+        );
       // This invoice's reminders and late fee ("Settings for this invoice"), when the request sets them.
       const nextReminders = remindersFromBody(body);
       const nextLateFee = lateFeeFromBody(body);
@@ -7258,6 +7717,7 @@ function updateTypedResourceImpl(
               linesInput,
               body.amount ?? existing.amount,
               compoundTaxes(db),
+              hasLinesUpdate,
             )
           : null;
 
@@ -7473,6 +7933,7 @@ function updateTypedResourceImpl(
           .from(creditNotes)
           .where(eq(creditNotes.sourceId, String(existing.creditNoteSourceId)))
           .get();
+        if (cn) assertCreditDatedBy(cn, dateVal, "applied");
         const oldAmount = round2(num(existing.amount));
         const newAmount = round2(num(amountVal));
         if (cn && newAmount > oldAmount) {
@@ -7491,6 +7952,14 @@ function updateTypedResourceImpl(
           }
         }
       }
+      if (!existing.creditNoteSourceId && (body.amount !== undefined || relinking))
+        assertPaymentTotalsWithinCap(db, {
+          invoiceSourceId,
+          clientSourceId,
+          currency,
+          amountMinor: parseMinor(amountVal),
+          excludePaymentSourceId: sourceId,
+        });
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
@@ -7559,14 +8028,13 @@ function updateTypedResourceImpl(
           : (existing.categorySourceId as string | null);
       if (categorySourceId !== existing.categorySourceId)
         requireExpenseCategory(db, categorySourceId);
-      const clientSourceId =
-        (body.clientSourceId ?? body.clientid) !== undefined
-          ? str(body.clientSourceId ?? body.clientid)
-          : (existing.clientSourceId as string | null);
-      const projectSourceId =
-        (body.projectSourceId ?? body.projectid) !== undefined
-          ? str(body.projectSourceId ?? body.projectid)
-          : (existing.projectSourceId as string | null);
+      // `has`, not `??`: null removes the client or project (#276).
+      const clientSourceId = has("clientSourceId", "clientid")
+        ? str(body.clientSourceId ?? body.clientid)
+        : (existing.clientSourceId as string | null);
+      const projectSourceId = has("projectSourceId", "projectid")
+        ? str(body.projectSourceId ?? body.projectid)
+        : (existing.projectSourceId as string | null);
       const invoiceSourceId = has("invoiceSourceId", "invoiceid")
         ? str(body.invoiceSourceId ?? body.invoiceid)
         : (existing.invoiceSourceId as string | null);
@@ -7588,6 +8056,10 @@ function updateTypedResourceImpl(
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
           : ((existing.visibilityState as number | null) ?? 0);
+      if (Number(existing.visibilityState ?? 0) === 1 && visibilityState !== 1) {
+        const problem = expensePaidAsBillProblem(db, existing);
+        if (problem) throw httpError(409, problem);
+      }
       // FreshBooks expense status: 0 not billable, 1 billable and unbilled, 2+ already invoiced (kept).
       const oldStatus = Number(existing.status ?? 0);
       const status = billable ? (oldStatus >= 2 ? oldStatus : 1) : 0;
@@ -7623,7 +8095,7 @@ function updateTypedResourceImpl(
             : expenseAmountsIncludeTax(db);
         const entered =
           body.amount !== undefined
-            ? checkedAmount(body.amount, "Amount")
+            ? checkedAmount(body.amount, "Amount", { allowZero: true })
             : taxInclusive
               ? oldTotal
               : fromMinor(toMinor(oldTotal) - oldTaxMinor);
@@ -7660,7 +8132,7 @@ function updateTypedResourceImpl(
       } else if (
         body.amount !== undefined &&
         oldTaxes.length > 0 &&
-        toMinor(checkedAmount(body.amount, "Amount")) !== toMinor(oldTotal)
+        toMinor(checkedAmount(body.amount, "Amount", { allowZero: true })) !== toMinor(oldTotal)
       ) {
         // Only the total changed: back the stored taxes out of the new total, as the drawer does
         // (src/shared/expense-tax.ts), so 217.00 at 8.5% stores 200.00 + 17.00, not the old tax.
@@ -7668,7 +8140,7 @@ function updateTypedResourceImpl(
         const isCompound = compoundTaxes(db);
         const ordered = [...oldTaxes].sort((a, b) => a.slot - b.slot).slice(0, 2);
         const split = splitExpenseTotal(
-          fmt2(checkedAmount(body.amount, "Amount")),
+          fmt2(checkedAmount(body.amount, "Amount", { allowZero: true })),
           ordered.map((t) => ({ name: t.taxName, percent: t.taxPercent, amount: t.taxAmount })),
           isCompound,
         );
@@ -7688,10 +8160,43 @@ function updateTypedResourceImpl(
       } else {
         amountVal =
           body.amount !== undefined
-            ? fmt2(checkedAmount(body.amount, "Amount"))
+            ? fmt2(checkedAmount(body.amount, "Amount", { allowZero: true }))
             : (existing.amount as string);
         subtotal = fromMinor(toMinor(num(amountVal)) - oldTaxMinor);
         if (subtotal < 0) throw httpError(400, "The amount can't be less than the expense's tax");
+      }
+
+      // An expense on an invoice keeps what it was billed at: the same rule one at a time as in
+      // bulk (src/server/ops/domain-expenses.ts bulkUpdate). Remove it from the invoice first.
+      if (existing.invoiceSourceId || oldStatus >= 2) {
+        const taxKey = (list: Array<{ name: string | null; amount: number }>) =>
+          list
+            .filter((t) => t.name || t.amount > 0)
+            .map((t) => `${t.name ?? ""}:${toMinor(t.amount)}`)
+            .join("|");
+        const changed: string[] = [];
+        if ((clientSourceId ?? null) !== ((existing.clientSourceId as string | null) ?? null))
+          changed.push("client");
+        if (toMinor(num(amountVal)) !== toMinor(oldTotal)) changed.push("amount");
+        if (currency !== ((existing.currencyCode as string | null) ?? currency))
+          changed.push("currency");
+        if (
+          newTaxes &&
+          taxKey(newTaxes) !==
+            taxKey(
+              [...oldTaxes]
+                .sort((a, b) => a.slot - b.slot)
+                .map((t) => ({ name: t.taxName, amount: num(t.taxAmount) })),
+            )
+        )
+          changed.push("taxes");
+        if (!billable) changed.push("billable status");
+        if (num(markupPercent) !== num(existing.markupPercent ?? 0)) changed.push("markup");
+        if (changed.length > 0)
+          throw httpError(
+            409,
+            `${vendor || "This expense"} is on an invoice, so its ${changed.join(", ")} can't change. Remove it from the invoice first.`,
+          );
       }
 
       const nextRaw: Record<string, unknown> = {
@@ -8197,6 +8702,28 @@ function updateTypedResourceImpl(
       // (or delete the invoice) first. Time marked billed by hand is unlocked by marking it unbilled.
       // Time applied to a retainer isn't on an invoice: it stays editable, and its drawdown follows.
       const retainerTime = isRetainerTime(existing);
+      // Retainer time is locked too once its period's excess hours are invoiced (#275).
+      const excessInvoiceId = retainerTime ? lockedRetainerExcessInvoice(db, existing) : null;
+      if (excessInvoiceId) {
+        const changed: string[] = [];
+        if (duration !== existing.duration) changed.push("duration");
+        if (
+          (startedAt ?? "").slice(0, 10) !== (prevStarted ?? "").slice(0, 10) ||
+          (localStartedAt ?? "").slice(0, 10) !== (prevLocal ?? "").slice(0, 10)
+        )
+          changed.push("date");
+        if (billable !== Boolean(existing.billable)) changed.push("billable flag");
+        if (projectSourceId !== (existing.projectSourceId ?? null)) changed.push("project");
+        if (clientSourceId !== (existing.clientSourceId ?? null)) changed.push("client");
+        if (!billed || body.applyToRetainer === false || invoiceSourceId) changed.push("retainer");
+        if (changed.length > 0)
+          throw httpError(
+            409,
+            `This time's retainer period has its excess hours billed on invoice ${invoiceLabel(db, excessInvoiceId)}, so its ${changed.join(", ")} can't change. Delete that invoice first.`,
+          );
+      }
+      if (billable === false && billed && !existing.billed)
+        throw httpError(400, "Non-billable time can't be marked billed. Make it billable first.");
       if (existing.billed && !retainerTime) {
         const invoiceId = existing.invoiceSourceId as string | null;
         const onInvoice = invoiceId
@@ -8275,8 +8802,21 @@ function updateTypedResourceImpl(
         .where(eq(timeEntries.sourceId, sourceId))
         .run();
 
-      // Re-apply to the retainer: a new client, project, date or "Apply to retainer" can change it.
-      if (!billed || retainerTime) syncTimeEntryRetainer(db, sourceId);
+      // Re-apply to the retainer when something that decides it changed: a new client, project, date,
+      // billable flag, duration or "Apply to retainer". Saving an entry unchanged leaves its billing
+      // alone, so time logged before a retainer was created stays billable by the hour (#275).
+      const prevApply = prevRaw.apply_to_retainer !== false;
+      const retainerInputsChanged =
+        clientSourceId !== (existing.clientSourceId ?? null) ||
+        projectSourceId !== (existing.projectSourceId ?? null) ||
+        (startedAt ?? "").slice(0, 10) !== (prevStarted ?? "").slice(0, 10) ||
+        (localStartedAt ?? "").slice(0, 10) !== (prevLocal ?? "").slice(0, 10) ||
+        billable !== Boolean(existing.billable) ||
+        duration !== existing.duration ||
+        activeTimer !== Boolean(existing.activeTimer) ||
+        billed !== Boolean(existing.billed) ||
+        (body.applyToRetainer !== undefined && Boolean(body.applyToRetainer) !== prevApply);
+      if ((!billed || retainerTime) && retainerInputsChanged) syncTimeEntryRetainer(db, sourceId);
       if (projectSourceId) recomputeProjectTotals(db, projectSourceId);
       if (existing.projectSourceId && existing.projectSourceId !== projectSourceId)
         recomputeProjectTotals(db, String(existing.projectSourceId));
@@ -8467,6 +9007,62 @@ function updateTypedResourceImpl(
           ? str(body.description)
           : (existing.description as string | null);
       const notes = body.notes !== undefined ? str(body.notes) : (existing.notes as string | null);
+      // The date can be corrected (QA round 3), as in FreshBooks. The lock date is checked on the
+      // old and the new date by the caller. A used credit can't move after its first use: a refund
+      // or an application can't come before the credit.
+      const rawDate = body.date ?? body.createDate ?? body.create_date ?? body.issueDate;
+      const existingDate = ((existing.date as string | null) ?? "").slice(0, 10) || null;
+      let date = existingDate;
+      if (rawDate !== undefined && rawDate !== null && rawDate !== "") {
+        const d = String(rawDate).slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d)))
+          throw httpError(400, "Enter the credit note date as YYYY-MM-DD");
+        if (linkedInvoice && d !== existingDate)
+          throw httpError(
+            409,
+            `This credit is the overpayment on invoice #${invoiceLabel(db, linkedInvoice)}: it is dated by that payment.`,
+          );
+        date = d;
+      }
+      if (date && date !== existingDate) {
+        const uses = [
+          ...db
+            .select({ date: payments.date })
+            .from(payments)
+            .where(
+              and(
+                eq(payments.creditNoteSourceId, sourceId),
+                sql`${payments.visibilityState} IS NOT 1`,
+              ),
+            )
+            .all()
+            .map((p) => (p.date ?? "").slice(0, 10)),
+          ...creditRefunds(existing.rawJson).map((r) => r.date.slice(0, 10)),
+        ].filter(Boolean);
+        const first = uses.sort()[0];
+        if (first && date > first)
+          throw httpError(
+            409,
+            `This credit was first used on ${first}: it can't be dated after that. Remove the refunds or credit payments first.`,
+          );
+      }
+      // Who the credit is for and its currency are fixed once it exists (its uses post in them).
+      const requestedClient = str(body.clientSourceId ?? body.clientid);
+      if (requestedClient && requestedClient !== (existing.clientSourceId as string | null))
+        throw httpError(
+          400,
+          "A credit note's client can't be changed. Delete it and create one for the other client.",
+        );
+      const requestedCurrency = str(body.currencyCode ?? body.currency_code);
+      if (
+        requestedCurrency &&
+        requestedCurrency.toUpperCase() !==
+          ((existing.currencyCode as string | null) || baseCurrency).toUpperCase()
+      )
+        throw httpError(
+          400,
+          "A credit note's currency can't be changed. Delete it and create one in the other currency.",
+        );
       // Like an invoice, a credit note's total is its lines' total (taxes included), so its lines
       // and sales tax always agree with it. New lines recompute it; a bare amount that differs is
       // refused when the note has lines. A note without lines (some imports) keeps a plain amount.
@@ -8480,6 +9076,7 @@ function updateTypedResourceImpl(
             { ...body, lines: body.lines },
             undefined,
             compoundTaxes(db),
+            true,
           )
         : null;
       if (math && math.lines.length === 0) throw httpError(400, "Add at least one line");
@@ -8514,11 +9111,18 @@ function updateTypedResourceImpl(
           removing ? "delete" : "reduce",
         );
       }
-      const nextRaw = { ...prevRaw, description, notes, vis_state: visibilityState ?? 0 };
+      const nextRaw = {
+        ...prevRaw,
+        description,
+        notes,
+        vis_state: visibilityState ?? 0,
+        ...(date ? { create_date: date } : {}),
+      };
       db.update(creditNotes)
         .set({
           description,
           notes,
+          date,
           amount,
           visibilityState,
           ...(math ? { linesJson: math.lines } : {}),
@@ -8696,8 +9300,11 @@ function updateTypedResourceImpl(
         vis_state: visibilityState ?? 0,
         due_offset_days: dueOffsetDays,
         ...onlinePaymentsRaw(body),
+        ...templateOptionsRaw(body),
         // A new next issue date is the new day-of-month anchor for monthly schedules.
         anchor_day: nextDate !== existing.nextDate ? undefined : prevRaw.anchor_day,
+        // A saved template is tried again at once after a failed issue date (recurring.ts).
+        issue_error: undefined,
         updated: nowFb,
       };
       db.update(recurringProfiles)
@@ -9009,6 +9616,21 @@ function unmatchDeletedExpense(db: DatabaseClient, expenseSourceId: string) {
   }
 }
 
+/**
+ * Why a deleted expense can't come back: it was marked as a bill payment (#303) whose payment is
+ * still recorded, so restoring it would count the purchase twice. Null when it can.
+ */
+function expensePaidAsBillProblem(
+  db: DatabaseClient,
+  existing: Record<string, unknown>,
+): string | null {
+  const paidAs = isRecord(existing.rawJson) ? str(existing.rawJson.bill_payment_source_id) : null;
+  if (!paidAs) return null;
+  const payment = db.select().from(billPayments).where(eq(billPayments.sourceId, paidAs)).get();
+  if (!payment || payment.visibilityState === 1) return null;
+  return "This expense was marked as a bill payment. Delete that payment on the bill to bring the expense back.";
+}
+
 /** Restoring a deleted expense matches it back to the bank transaction it came from, if still free. */
 function rematchRestoredExpense(db: DatabaseClient, expenseSourceId: string) {
   const txs = db
@@ -9060,7 +9682,7 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .run();
     case "invoices": {
       const paid = db
-        .select({ id: payments.id })
+        .select({ gateway: payments.gateway, fromCredit: payments.fromCredit })
         .from(payments)
         .where(
           and(
@@ -9068,8 +9690,13 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
             sql`coalesce(${payments.visibilityState}, 0) <> 1`,
           ),
         )
-        .get();
-      if (paid)
+        .all();
+      if (paid.some((p) => onlinePaymentGateway(p)))
+        throw httpError(
+          409,
+          "This invoice was paid online, and online payments can't be deleted. Archive the invoice instead, or refund the payment.",
+        );
+      if (paid.length > 0)
         throw httpError(
           409,
           "This invoice has payments recorded. Delete the payments first, or archive the invoice instead.",
@@ -9103,6 +9730,15 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .where(eq(estimates.sourceId, sourceId))
         .run();
     case "payments": {
+      // An online (Stripe or PayPal) payment is money the gateway took: deleting it would reopen the
+      // invoice for payment again while the money stays with the business. FreshBooks only lets
+      // online payments be refunded, never deleted.
+      const gateway = existing ? onlinePaymentGateway(existing) : null;
+      if (gateway)
+        throw httpError(
+          409,
+          `This payment was made online through ${gateway}, so it can't be deleted. To give money back, refund it.`,
+        );
       const res = db
         .update(payments)
         .set({ visibilityState: 1, updatedAt: nowFb })
@@ -9177,7 +9813,14 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
     case "tasks":
       return db.update(tasks).set({ visibilityState: 1 }).where(eq(tasks.sourceId, sourceId)).run();
     case "timeEntries": {
-      // Retainer time can be deleted: it only gives its hours back to the period.
+      // Retainer time can be deleted: it only gives its hours back to the period. Not once the
+      // period's excess hours are invoiced: that invoice bills this time (#275).
+      const excessInvoiceId = existing ? lockedRetainerExcessInvoice(db, existing) : null;
+      if (excessInvoiceId)
+        throw httpError(
+          409,
+          `This time's retainer period has its excess hours billed on invoice ${invoiceLabel(db, excessInvoiceId)}. Delete that invoice before deleting it.`,
+        );
       if (existing?.billed && !isRetainerTime(existing)) {
         const invoiceId = existing.invoiceSourceId as string | null;
         const inv = invoiceId
@@ -9435,9 +10078,13 @@ function generateInvoiceFromTime(
   if (projectFilter && !filterProject) return { ok: false, error: "Project not found" };
   if (filterProject && isFlatRateProject(filterProject) && targetIds.length === 0)
     flatIds.add(filterProject.sourceId);
+  // A recurring template's unbilled time and expenses line (unbilledTimeLinesForClient) only pulls
+  // what is there to bill without review: logged time, never a flat price with no time (#313), and
+  // a project it can't price is left out rather than stopping all of the client's time.
+  const unbilledLine = body.preview === true && body.unbilledLine === true;
   // A client's flat-rate projects with no unbilled time (or the ones picked in projectSourceIds) bill
   // their price too, as one invoiced from its own page does (#242).
-  if (targetIds.length === 0 && !projectFilter && (clientFilter || projectSet)) {
+  if (targetIds.length === 0 && !projectFilter && (clientFilter || projectSet) && !unbilledLine) {
     for (const p of flatProjectsWithoutTime(db)) {
       if (clientFilter && p.clientSourceId !== clientFilter) continue;
       if (projectSet && !projectSet.has(p.sourceId)) continue;
@@ -9517,9 +10164,14 @@ function generateInvoiceFromTime(
   };
   const lines: GenLine[] = [];
   const alreadyBilled: Array<{ projectSourceId: string; title: string; billedAmount: string }> = [];
+  const unpriced: Array<{ projectSourceId: string; title: string }> = [];
   for (const pid of flatIds) {
     const p = rates.project(pid)!;
     const price = num(p.fixedPriceAmount ?? p.flatRate);
+    if (!(price > 0) && unbilledLine) {
+      unpriced.push({ projectSourceId: pid, title: p.title ?? "" });
+      continue;
+    }
     if (!(price > 0))
       return {
         ok: false,
@@ -9599,6 +10251,8 @@ function generateInvoiceFromTime(
         // The other lines the invoice would get (a project's or client's billable expenses).
         extraLines,
         unratedCount: skipUnrated ? unrated.length : 0,
+        // Flat-rate projects with no price, left out of an unbilled line with their time.
+        unpricedProjects: unpriced,
       },
     };
   }
@@ -9668,6 +10322,58 @@ function generateInvoiceFromTime(
   }) as Record<string, unknown>;
 
   return { ok: true, data: newInvoice, invoiceSourceId: String(newInvoice.sourceId) };
+}
+
+/**
+ * A client's unbilled billable time through `through` (YYYY-MM-DD), as invoice lines: what
+ * generate_invoice would bill (the shared rate rule, flat-rate projects once, the chosen format).
+ * For a recurring template's "unbilled time and expenses" line (src/server/recurring/recurring.ts),
+ * which pulls them onto each invoice it makes, so only logged time is billed (FreshBooks: "any
+ * available unbilled time entries"): a flat-rate project with no time isn't billed its price (#313).
+ * Time that can't be priced (no hourly rate, or a flat-rate project without a price) is left out,
+ * and `skipped` says why, so the owner can fix it; the rest of the client's time is still billed.
+ */
+export function unbilledTimeLinesForClient(
+  db: DatabaseClient,
+  opts: { clientSourceId: string; currencyCode: string; format: string; through: string },
+): { lines: Array<Record<string, unknown>>; skipped: string[] } {
+  const res = generateInvoiceFromTime(
+    db,
+    "timeEntries",
+    "all",
+    {
+      clientSourceId: opts.clientSourceId,
+      currencyCode: opts.currencyCode,
+      format: opts.format,
+      dateTo: opts.through,
+      preview: true,
+      skipUnrated: true,
+      unbilledLine: true,
+    },
+    opts.through,
+  );
+  const preview = isRecord(res.preview) ? res.preview : null;
+  if (!res.ok || !preview || !Array.isArray(preview.lines)) {
+    // "No unbilled time entries" is the normal empty case; anything else is worth telling.
+    const error = typeof res.error === "string" ? res.error : "";
+    return { lines: [], skipped: error && !/^No unbilled time/.test(error) ? [error] : [] };
+  }
+  const skipped: string[] = [];
+  for (const p of (preview.unpricedProjects ?? []) as Array<{ title: string }>)
+    skipped.push(
+      `Time on "${p.title || "a flat-rate project"}" was left off: set a flat-rate price on the project to bill it.`,
+    );
+  const unrated = Number(preview.unratedCount ?? 0);
+  if (unrated > 0)
+    skipped.push(
+      `${unrated} time ${unrated === 1 ? "entry was" : "entries were"} left off: no hourly rate is set. Set a rate on the project, service or team member, or a default hourly rate in Settings.`,
+    );
+  return {
+    lines: (preview.lines as Array<Record<string, unknown>>).map(
+      ({ amount: _a, rateSource: _r, ...line }) => line,
+    ),
+    skipped,
+  };
 }
 
 /**
@@ -9952,6 +10658,25 @@ async function executeAsyncResourceAction(
     default:
       return { ok: false, error: `Unknown action ${action}` };
   }
+}
+
+/**
+ * A credit can't be used before it exists (QA round 3): a refund or an application dated before
+ * the credit's own date would leave the client with negative credit on the balance sheet for the
+ * days between.
+ */
+function assertCreditDatedBy(
+  cn: { date: string | null; creditNumber?: string | null; sourceId: string },
+  date: string | null | undefined,
+  use: "refunded" | "applied",
+) {
+  const cnDate = (cn.date ?? "").slice(0, 10);
+  const day = (date ?? "").slice(0, 10);
+  if (cnDate && day && day < cnDate)
+    throw httpError(
+      400,
+      `Credit #${cn.creditNumber || cn.sourceId} is dated ${cnDate}: it can't be ${use} on an earlier date (${day}).`,
+    );
 }
 
 /** Payments are in the invoice's currency: balances add them up without converting. */
@@ -10287,7 +11012,7 @@ function executeSyncResourceAction(
           estimateSourceId: est.sourceId,
           presentation: est.presentationJson,
           ...documentStyleFields(isRecord(est.rawJson) ? est.rawJson : {}),
-          lines: est.lines.map((l) => lineCopied(l as unknown as Record<string, unknown>)),
+          lines: linesCopied(est.lines),
         },
         options,
       ) as Record<string, unknown>;
@@ -10345,7 +11070,6 @@ function executeSyncResourceAction(
       if (!orig) return { ok: false, error: `${resource} not found` };
 
       if (resource === "invoices") {
-        const lines = Array.isArray(orig.lines) ? orig.lines : [];
         const dup = createTypedResource(db, "invoices", {
           clientSourceId: orig.clientSourceId,
           currencyCode: orig.currencyCode,
@@ -10360,13 +11084,12 @@ function executeSyncResourceAction(
           createDate: today,
           dueDate: today,
           status: "draft",
-          lines: lines.map((l: Record<string, unknown>) => lineCopied(l)),
+          lines: linesCopied(orig.lines),
         }) as Record<string, unknown>;
         return { ok: true, data: dup, sourceId: String(dup.sourceId) };
       }
 
       if (resource === "estimates") {
-        const lines = Array.isArray(orig.lines) ? orig.lines : [];
         const dup = createTypedResource(db, "estimates", {
           clientSourceId: orig.clientSourceId,
           currencyCode: orig.currencyCode,
@@ -10379,7 +11102,7 @@ function executeSyncResourceAction(
           createDate: today,
           status: "draft",
           uiStatus: "draft",
-          lines: lines.map((l: Record<string, unknown>) => lineCopied(l)),
+          lines: linesCopied(orig.lines),
         }) as Record<string, unknown>;
         return { ok: true, data: dup, sourceId: String(dup.sourceId) };
       }
@@ -10417,6 +11140,11 @@ function executeSyncResourceAction(
       const targetVis = action === "archive" ? 2 : 0;
       const existing = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
       if (!existing) return { ok: false, error: "Record not found" };
+
+      if (resource === "expenses" && Number(existing.visibilityState ?? 0) === 1) {
+        const problem = expensePaidAsBillProblem(db, existing);
+        if (problem) return { ok: false, error: problem };
+      }
 
       if (resource === "projects") {
         updateTypedResource(db, "projects", sourceId, { active: targetVis === 0 });
@@ -10566,10 +11294,15 @@ function executeSyncResourceAction(
       // never use more than the credit has.
       const maxCreditMinor = Math.max(0, toMinor(num(cn.amount)) - creditUsage(db, cn).usedMinor);
       const maxInvoiceMinor = Math.max(0, toMinor(num(inv.outstanding)));
-      const requestedMinor =
-        body.amount !== undefined && body.amount !== null && body.amount !== ""
-          ? parseMinor(body.amount as string | number)
-          : Math.min(maxCreditMinor, maxInvoiceMinor);
+      const requested = body.amount !== undefined && body.amount !== null && body.amount !== "";
+      const requestedMinor = requested
+        ? parseMinor(body.amount as string | number)
+        : Math.min(maxCreditMinor, maxInvoiceMinor);
+      // An amount asked for is applied as asked or refused, never quietly cut down (as the form does).
+      if (requested && requestedMinor > maxCreditMinor && maxCreditMinor > 0)
+        throw httpError(400, `The credit only has ${formatMinor(maxCreditMinor)} remaining`);
+      if (requested && requestedMinor > maxInvoiceMinor && maxInvoiceMinor > 0)
+        throw httpError(400, `The invoice only has ${formatMinor(maxInvoiceMinor)} outstanding`);
       const applyAmount = fromMinor(Math.min(requestedMinor, maxCreditMinor, maxInvoiceMinor));
 
       if (applyAmount <= 0) {
@@ -10627,6 +11360,7 @@ function executeSyncResourceAction(
       // Lock Date (#211): the refund posts on its own date, so that's the date that must be open.
       // A December refund of a November credit is fine once November is locked.
       assertDateUnlocked(db, dateVal, "refund");
+      assertCreditDatedBy(cn, dateVal, "refunded");
       const refunds = creditRefunds(cn.rawJson);
       const nextId = String(refunds.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1);
       const refund = {
@@ -10654,9 +11388,31 @@ function executeSyncResourceAction(
       if (!target) throw httpError(404, "Refund not found");
       // Lock Date: deleting a refund removes its posting, on the refund's date (not the credit's).
       assertDateUnlocked(db, target.date, "refund");
+      // A refund matched to a bank line in a finished reconciliation stays until that is undone.
+      assertRecordDeletable(db, "creditRefunds", `${cn.sourceId}:${target.id}`);
       const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
       raw.refunds = refunds.filter((r) => r.id !== refundId);
       db.update(creditNotes).set({ rawJson: raw }).where(eq(creditNotes.sourceId, sourceId)).run();
+      // A bank line matched to this refund (Reconcile) is unmatched again, to be accounted for anew.
+      const matchedTx = db
+        .select({ id: bankTransactionMatches.bankTransactionSourceId })
+        .from(bankTransactionMatches)
+        .where(
+          and(
+            eq(bankTransactionMatches.matchType, "credit_refund"),
+            eq(bankTransactionMatches.matchSourceId, `${cn.sourceId}:${target.id}`),
+          ),
+        )
+        .all();
+      for (const m of matchedTx) {
+        db.delete(bankTransactionMatches)
+          .where(eq(bankTransactionMatches.bankTransactionSourceId, m.id))
+          .run();
+        db.update(bankTransactions)
+          .set({ status: "unmatched" })
+          .where(eq(bankTransactions.sourceId, m.id))
+          .run();
+      }
       return { ok: true, data: recomputeCreditNoteBalance(db, sourceId) };
     }
 
@@ -10666,6 +11422,8 @@ function executeSyncResourceAction(
           ? db.select().from(timeEntries).where(eq(timeEntries.sourceId, sourceId)).get()
           : undefined;
       if (existing) {
+        // Billed time is locked: a timer on it would change its duration and date (#275).
+        assertTimerOnUnbilledTime(db, existing);
         const raw = isRecord(existing.rawJson) ? { ...existing.rawJson } : {};
         raw.is_logged = false;
         raw.started_at = nowIso;
@@ -10697,15 +11455,23 @@ function executeSyncResourceAction(
     }
 
     case "stop_timer": {
-      let te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, sourceId)).get();
-      if (!te) {
+      // An id that isn't found is a 404, not "stop whichever timer is running" (that could be a
+      // teammate's). Without an id ("new"), stop this user's running timer.
+      let te =
+        sourceId && sourceId !== "new"
+          ? db.select().from(timeEntries).where(eq(timeEntries.sourceId, sourceId)).get()
+          : undefined;
+      if (!te && (!sourceId || sourceId === "new")) {
+        const mine = actor?.userSourceId ?? null;
         te = db
           .select()
           .from(timeEntries)
+          .where(and(eq(timeEntries.activeTimer, true), eq(timeEntries.isLogged, false)))
           .all()
-          .find((t) => t.activeTimer && !t.isLogged);
+          .find((t) => !mine || !t.identitySourceId || t.identitySourceId === mine);
       }
       if (!te) return { ok: false, error: "Active timer not found" };
+      assertTimerOnUnbilledTime(db, te);
 
       const startedMs = te.startedAt ? Date.parse(te.startedAt) : Date.now() - 60_000;
       const elapsed =
@@ -10740,10 +11506,20 @@ function executeSyncResourceAction(
         ? ((body.timeEntryIds ?? body.sourceIds) as unknown[]).map(String)
         : [sourceId];
       const touchedProjects = new Set<string>();
+      const found = targetIds
+        .map((id) => db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get())
+        .filter((te): te is NonNullable<typeof te> => Boolean(te));
+      // FreshBooks: Non-Billable time can't be marked billed. Checked for every entry first, so the
+      // selection is marked all or none.
+      const nonBillable = found.filter((te) => te.billable === false && !te.billed);
+      if (nonBillable.length)
+        return {
+          ok: false,
+          error: `${nonBillable.length} of the selected time ${nonBillable.length === 1 ? "entry is" : "entries are"} non-billable and can't be marked billed. Deselect ${nonBillable.length === 1 ? "it" : "them"} and try again.`,
+        };
 
-      for (const id of targetIds) {
-        const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
-        if (!te) continue;
+      for (const te of found) {
+        const id = te.sourceId;
         const raw = isRecord(te.rawJson) ? { ...te.rawJson, billed: true } : { billed: true };
         db.update(timeEntries)
           .set({ billed: true, rawJson: raw })
@@ -10761,9 +11537,11 @@ function executeSyncResourceAction(
         ? ((body.timeEntryIds ?? body.sourceIds) as unknown[]).map(String)
         : [sourceId];
       const touched = new Set<string>();
-      for (const id of ids) {
-        const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
-        if (!te || !te.billed) continue;
+      const billedEntries = ids
+        .map((id) => db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get())
+        .filter((te): te is NonNullable<typeof te> => Boolean(te?.billed));
+      // Every entry is checked before any changes, so the selection is unbilled all or none (#275).
+      for (const te of billedEntries) {
         const inv = te.invoiceSourceId
           ? db
               .select({ v: invoices.visibilityState })
@@ -10774,9 +11552,18 @@ function executeSyncResourceAction(
         if (inv && Number(inv.v ?? 0) !== 1) {
           return {
             ok: false,
-            error: `Time entry ${id} is billed on invoice ${invoiceLabel(db, te.invoiceSourceId)}. Remove it from the invoice (or delete the invoice) instead.`,
+            error: `Time entry ${te.sourceId} is billed on invoice ${invoiceLabel(db, te.invoiceSourceId)}. Remove it from the invoice (or delete the invoice) instead.`,
           };
         }
+        const excess = lockedRetainerExcessInvoice(db, te);
+        if (excess)
+          return {
+            ok: false,
+            error: `Time entry ${te.sourceId} is in a retainer period whose excess hours are billed on invoice ${invoiceLabel(db, excess)}. Delete that invoice first.`,
+          };
+      }
+      for (const te of billedEntries) {
+        const id = te.sourceId;
         // Unbilling retainer time takes it off the retainer ("Apply to retainer" off).
         if (isRetainerTime(te)) detachTimeEntryFromRetainer(db, id);
         for (const pid of releaseTimeEntries(db, [id])) touched.add(pid);

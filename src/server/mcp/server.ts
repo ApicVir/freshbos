@@ -649,7 +649,8 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: "find_duplicate_expenses",
-    description: "Find potential duplicate expenses (matching date, amount, and currency).",
+    description:
+      "Find groups of potential duplicate expenses: the same amount and currency within a few days from the same or a similar merchant, or the same receipt file. Each group has a score (0-100) and the reasons it was flagged.",
     readOnly: true,
     inputSchema: { type: "object", properties: {} },
     staticPermission: { method: "GET", pathname: "/api/expenses/duplicates" },

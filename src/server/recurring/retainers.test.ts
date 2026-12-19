@@ -411,6 +411,75 @@ describe("usage per period, rollover and overage", () => {
     expect(periods(r.sourceId, "2027-02-02")[0].canInvoiceExcess).toBe(true);
   });
 
+  it("locks a period's time once its excess hours are invoiced (#275)", async () => {
+    const { deps, retainer, row, time, periods } = setup();
+    // 1 included hour at 100/h excess; 2 h logged: 1 h excess = 100.00.
+    const r = retainer({ monthlyHours: 1, excessRate: 100, amount: 500 });
+    await runRetainer(deps, row(r.sourceId), { today: "2027-01-01" });
+    const e = time({ duration: 2 * HOUR });
+    const res = invoiceRetainerExcess(
+      deps.db,
+      r.sourceId,
+      { periodStart: "2027-01-01" },
+      "2027-02-02",
+    );
+    expect(any(res.data).amount).toBe("100.00");
+
+    // Changing it to 5 h would leave 3 h that can never be billed: refused.
+    expect(() =>
+      updateTypedResource(deps.db, "timeEntries", e.sourceId, { duration: 5 * HOUR }),
+    ).toThrow(/excess hours billed on invoice/);
+    expect(() => deleteTypedResource(deps.db, "timeEntries", e.sourceId)).toThrow(
+      /excess hours billed on invoice/,
+    );
+    const unbill = any(
+      await executeResourceAction(deps.db, "timeEntries", e.sourceId, "mark_unbilled", {}),
+    );
+    expect(unbill.ok).toBe(false);
+    await expect(
+      executeResourceAction(deps.db, "timeEntries", e.sourceId, "start_timer", {}),
+    ).rejects.toThrow(/excess hours billed/);
+    // A note can still change.
+    expect(
+      any(updateTypedResource(deps.db, "timeEntries", e.sourceId, { note: "Calls" })).note,
+    ).toBe("Calls");
+
+    // New time dated in that period isn't drawn into it: it stays billable by the hour.
+    const late = time({ startedAt: "2027-01-20T09:00:00Z", duration: HOUR });
+    expect(late).toMatchObject({ billed: false, retainerId: null });
+    expect(periods(r.sourceId, "2027-02-02")[0].usage.usedHours).toBe(2);
+
+    // Deleting the excess invoice unlocks the period again.
+    deleteTypedResource(deps.db, "invoices", res.invoiceSourceId as string);
+    expect(
+      any(updateTypedResource(deps.db, "timeEntries", e.sourceId, { duration: 3 * HOUR })).duration,
+    ).toBe(3 * HOUR);
+  });
+
+  it("saving time unchanged doesn't move it onto a retainer created later (#275)", () => {
+    const { deps, retainer, time } = setup();
+    const e = time({ duration: HOUR });
+    expect(e.billed).toBe(false);
+    retainer();
+    // The Day form's unchanged body.
+    const saved = any(
+      updateTypedResource(deps.db, "timeEntries", e.sourceId, {
+        clientSourceId: e.clientSourceId,
+        projectSourceId: null,
+        serviceSourceId: null,
+        note: "Notes only",
+        billable: true,
+        applyToRetainer: true,
+      }),
+    );
+    expect(saved).toMatchObject({ billed: false, retainerId: null, note: "Notes only" });
+    // Changing something that decides it (the duration) does apply it.
+    const changed = any(
+      updateTypedResource(deps.db, "timeEntries", e.sourceId, { duration: 2 * HOUR }),
+    );
+    expect(changed.billed).toBe(true);
+  });
+
   it("uses the terms a period started with, not later edits", async () => {
     const { deps, retainer, row, time, periods } = setup();
     const r = retainer();

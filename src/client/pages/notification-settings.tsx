@@ -57,7 +57,7 @@ const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: strin
       { key: "invoicePaid", label: "An online payment is received for an invoice" },
       {
         key: "paymentFailed",
-        label: "An automatic payment with a saved card or bank account is declined",
+        label: "A payment with a saved card or bank account is declined",
       },
     ],
   },

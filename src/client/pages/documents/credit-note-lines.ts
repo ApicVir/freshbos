@@ -167,3 +167,30 @@ export function creditNotePreviewLines(
     totals: { subtotal: whole, taxes: [], total: whole },
   };
 }
+
+/**
+ * A saved credit note's lines as form lines, to edit it. A credit without line detail (some
+ * imports) becomes one line for its whole amount.
+ */
+export function creditNoteToDrafts(creditNote: {
+  amount?: unknown;
+  linesJson?: unknown;
+  lines?: unknown;
+  description?: unknown;
+}): CreditLineDraft[] {
+  const { lines } = creditNotePreviewLines(creditNote, {
+    name: "Credit",
+    description: creditNote.description ? String(creditNote.description) : "",
+  });
+  return lines.map((l, i) => ({
+    id: `line-${i + 1}`,
+    name: l.name ?? "",
+    description: l.description ?? "",
+    qty: String(l.qty ?? 1),
+    rate: String(l.rate ?? ""),
+    taxName1: l.taxName1 ?? "",
+    taxPercent1: l.taxName1 ? (l.taxPercent1 ?? 0) : null,
+    taxName2: l.taxName2 ?? "",
+    taxPercent2: l.taxName2 ? (l.taxPercent2 ?? 0) : null,
+  }));
+}

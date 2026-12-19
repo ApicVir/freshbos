@@ -404,6 +404,33 @@ describe("refunding a Stripe payment", () => {
     expect(s.payment().amount).toBe("100.00");
   });
 
+  // QA round 3: deleting it reopened the paid invoice for payment again (FreshBooks: refund only).
+  it("can't be deleted through the API: refund it instead", async () => {
+    const s = await setup();
+    const res = await s.t.request("DELETE", `/api/resources/payments/${s.payment().sourceId}`);
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(res.json)).toContain(
+      "made online through Stripe, so it can't be deleted",
+    );
+    const hidden = await s.t.request("PUT", `/api/resources/payments/${s.payment().sourceId}`, {
+      visibilityState: 1,
+    });
+    expect(hidden.status).toBe(409);
+    expect(s.payment().visibilityState).toBe(0);
+    expect(s.invoice().paidAmount).toBe("100.00");
+  });
+
+  // QA round 3: "1.005" was refunded as 1.01; payments and credit already refused it.
+  it("refuses an amount with more than 2 decimal places, before calling Stripe", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const res = await s.refund({ amount: "1.005" });
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.json)).toContain("no more than 2 decimal places");
+    expect(stripe.posts).toHaveLength(0);
+    expect(s.payment().amount).toBe("100.00");
+  });
+
   it("won't refund an overpayment whose credit was already used, before any money moves", async () => {
     const s = await setup();
     const stripe = fakeStripe();

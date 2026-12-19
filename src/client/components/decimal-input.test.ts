@@ -1,0 +1,80 @@
+// The decimal field used for rates, quantities and amounts (#269).
+import { describe, expect, it } from "vite-plus/test";
+import type { DecimalRules } from "./decimal-input";
+import {
+  acceptDecimalText,
+  decimalTextOf,
+  parseDecimalText,
+  tidyDecimalText,
+} from "./decimal-input";
+
+const RATE = { allowNegative: true, maxDecimals: 4, maxIntegerDigits: 9 };
+const MONEY = { maxDecimals: 2, maxIntegerDigits: 9 };
+
+/** Types `keys` one at a time into a field showing `start`. */
+function type(keys: string, rules: DecimalRules = RATE, start = "") {
+  let text = start;
+  for (const k of keys) text = acceptDecimalText(text + k, text, rules);
+  return text;
+}
+
+describe("acceptDecimalText", () => {
+  it("keeps a partial negative instead of resetting it to 0", () => {
+    expect(type("-100")).toBe("-100");
+    expect(parseDecimalText(type("-"))).toBe(0);
+    expect(type("-", MONEY)).toBe("");
+  });
+
+  it("refuses scientific notation and other letters", () => {
+    // Typed: the "e" is ignored. Pasted: the whole text is refused.
+    expect(type("2e10")).toBe("210");
+    expect(acceptDecimalText("2e10", "", RATE)).toBe("");
+    expect(acceptDecimalText("1e309", "1", RATE)).toBe("1");
+    expect(acceptDecimalText("abc", "5", RATE)).toBe("5");
+  });
+
+  it("takes one separator, a dot or a comma, and the allowed decimals", () => {
+    expect(type("12.34567")).toBe("12.3456");
+    expect(type("12,5")).toBe("12,5");
+    expect(parseDecimalText("12,5")).toBe(12.5);
+    expect(type("1.2.3")).toBe("1.23");
+    expect(type("9.999", MONEY)).toBe("9.99");
+  });
+
+  it("caps the digits at 999,999,999 before the separator", () => {
+    expect(type("1234567890")).toBe("123456789");
+    expect(type("999999999.99", MONEY)).toBe("999999999.99");
+  });
+
+  it("a minus only goes first", () => {
+    expect(acceptDecimalText("10-", "10", RATE)).toBe("10");
+    expect(acceptDecimalText("-10", "10", RATE)).toBe("-10");
+  });
+
+  it("cleans pasted amounts with currency symbols and thousands separators", () => {
+    expect(acceptDecimalText("$1,234.50", "", MONEY)).toBe("1234.50");
+    expect(acceptDecimalText("1.234,50 €", "", MONEY)).toBe("1234.50");
+    expect(acceptDecimalText(" 1 000 ", "", MONEY)).toBe("1000");
+    // Typed, a third decimal is ignored.
+    expect(type("1,000", MONEY)).toBe("1,00");
+    expect(acceptDecimalText("-$200.00", "", RATE)).toBe("-200.00");
+  });
+});
+
+describe("tidyDecimalText and decimalTextOf", () => {
+  it("tidies the text when the field is left", () => {
+    expect(tidyDecimalText("030")).toBe("30");
+    expect(tidyDecimalText("12,")).toBe("12");
+    expect(tidyDecimalText("-")).toBe("");
+    expect(tidyDecimalText(",5")).toBe("0.5");
+    expect(tidyDecimalText("-0")).toBe("0");
+    expect(tidyDecimalText("-12.50")).toBe("-12.50");
+  });
+
+  it("shows a stored number without exponent notation", () => {
+    expect(decimalTextOf(12.5)).toBe("12.5");
+    expect(decimalTextOf(0.0000001, 4)).toBe("0");
+    expect(decimalTextOf(0, 2, true)).toBe("");
+    expect(decimalTextOf("7.10")).toBe("7.10");
+  });
+});

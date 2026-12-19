@@ -116,9 +116,12 @@ export const portalTeam = defineOp({
 export const PortalTeamInviteInput = z.object({
   email: z.string().max(254),
   name: z.string().max(120).optional().nullable(),
+  /** Also accepted as first and last name, like the business's own client contact forms. */
+  firstName: z.string().max(60).optional().nullable(),
+  lastName: z.string().max(60).optional().nullable(),
 });
 
-/** POST /api/portal/team { email, name? }: the account holder invites a co-worker. */
+/** POST /api/portal/team { email, name? | firstName?, lastName? }: the account holder invites a co-worker. */
 export const portalTeamInvite = defineOp({
   access: "public",
   input: PortalTeamInviteInput,
@@ -129,7 +132,14 @@ export const portalTeamInvite = defineOp({
     const { client, session } = auth;
     const email = normalizeEmail(input.email);
     if (!email) throw new OpError(400, "Enter a valid email address.", { code: "invalid_email" });
-    const name = (input.name ?? "").trim().slice(0, 120) || null;
+    const name =
+      (
+        input.name?.trim() ||
+        [input.firstName, input.lastName]
+          .map((n) => n?.trim())
+          .filter(Boolean)
+          .join(" ")
+      ).slice(0, 120) || null;
     if (activeClientFor(ctx, client.sourceId, email))
       throw new OpError(409, "That address already has access to this account.", {
         code: "already_member",

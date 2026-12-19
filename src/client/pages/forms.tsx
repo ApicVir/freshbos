@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -10,6 +10,7 @@ import {
   clientNameMap,
   emailGreetingName,
   useCreateResource,
+  useExpenses,
   useResource,
   useResourceList,
   useLoadedVersion,
@@ -31,7 +32,8 @@ import type {
   PaperTaxBreakdown,
   TaxOption,
 } from "../components/kit";
-import { Field, FormShell, Modal, TextField } from "../components/form-bits";
+import { DecimalField, Field, FormShell, Modal, TextField } from "../components/form-bits";
+import { DecimalInput } from "../components/decimal-input";
 import { Combobox, DatePicker, MoneyInput, Select, Toggle } from "../components/inputs";
 import type { Option } from "../components/inputs";
 import { Loading } from "../components/ui";
@@ -41,7 +43,8 @@ import { useCurrentUser } from "./ops/shared";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { defaultCurrency, defaultLocale, money } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
-import { formatUnitCost } from "../../shared/money";
+import { useDuplicateExpenseCheck } from "../components/duplicate-expense-check";
+import { formatUnitCost, normalizeUnitCost, UNIT_COST_DECIMALS } from "../../shared/money";
 import { expenseBilledAmount } from "../../shared/project-expenses";
 import { compoundTaxLookup } from "../../shared/document-math";
 import { useBusinessProfile, useToday } from "../lib/business";
@@ -54,10 +57,17 @@ import { creditRemainingCents } from "./ops/clients";
 import { fileContentUrl, safeReceiptUrl, uploadReceipt } from "./documents/receipt";
 import { documentStyle, lineTaxPercent } from "./documents/line-taxes";
 import {
+  clearExpenseDraft,
   clientForProject,
+  expenseMerchants,
   expenseProjectsForClient,
+  lastExpenseCurrency,
   projectAfterClientChange,
+  readExpenseDraft,
+  rememberExpenseCurrency,
 } from "../lib/expense-form";
+import type { QuickExpenseDraft } from "../lib/expense-form";
+import { NewExpenseCategory } from "../components/new-expense-category";
 import { invoiceProjectChoices } from "./documents/invoice-list";
 import { expenseEntryTotals, expenseTaxesForEntry } from "../../shared/expense-tax";
 import { useNewDocumentClientId } from "../lib/new-document-search";
@@ -96,7 +106,13 @@ import {
 import type { ScheduleValues } from "./recurring-schedule";
 import { RecurringTemplateSettings } from "./documents/recurring-template-settings";
 import { CLIENT_REQUEST_ID_KEY, EXPECTED_VERSION_KEY } from "../../shared/record-version";
-import { templateBody, templateSettingsFrom } from "./documents/recurring-template";
+import {
+  splitImportedUnbilled,
+  templateBody,
+  templateSettingsFrom,
+  pastNextDateProblem,
+  templateSettingsProblem,
+} from "./documents/recurring-template";
 import type { TemplateSettingsValues } from "./documents/recurring-template";
 import { generateNowMessage } from "./documents/generate-now";
 import type { GenerateNowResult } from "./documents/generate-now";
@@ -277,7 +293,8 @@ function lineExpenseId(l: Raw): string | undefined {
 export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
   const arr = (raw?.lines as Raw[] | undefined) ?? [];
   return arr.map((l, idx) => {
-    const rate = amt(l.rate ?? l.unitCost ?? l.unit_cost ?? 0);
+    // At most UNIT_COST_DECIMALS, as stored: a 33.335 rate never shows as 33.334999084472656.
+    const rate = normalizeUnitCost(amt(l.rate ?? l.unitCost ?? l.unit_cost ?? 0));
     const qty = amt(l.qty ?? l.quantity ?? 1);
     const lineTotal = amt(l.lineTotal ?? l.amount) || rate * qty;
     const taxName1 = l.taxName1 ? String(l.taxName1) : undefined;
@@ -438,7 +455,7 @@ function usePaperEditorResources() {
   };
 }
 
-function paperDocToApiBody(
+export function paperDocToApiBody(
   doc: PaperDocumentData,
   statusOverride?: string,
 ): Record<string, unknown> {
@@ -631,6 +648,8 @@ export function InvoiceFormPage() {
     templateSettingsFrom(null, today),
   );
   const saveRecurring = useSaveRecurringTemplate();
+  const [recurringClientId, setRecurringClientId] = useState<string | undefined>();
+  const [recurringOnlinePayments, setRecurringOnlinePayments] = useState(true);
 
   const handleSaveDraft = async (doc: PaperDocumentData) => {
     if (!doc.client?.id) {
@@ -662,9 +681,10 @@ export function InvoiceFormPage() {
       toast("Please select or add a client before sending", "error");
       return;
     }
-    // A recurring invoice is emailed by its template, on each issue date.
+    // A recurring invoice is emailed by its template, on each issue date, as its settings say
+    // ("Save it as a draft" is kept).
     if (makeRecurring) {
-      await saveRecurring(doc, { ...recurring, sendEmail: true }, null);
+      await saveRecurring(doc, recurring, null);
       return;
     }
     let number = doc.documentNumber;
@@ -708,14 +728,24 @@ export function InvoiceFormPage() {
         onSend={handleSendInit}
         onCreateInlineClient={handleCreateInlineClient}
         attachmentsSlot={<DocumentAttachments kind="invoice" sourceId={undefined} compact />}
-        renderUnbilledImport={renderUnbilledImport}
+        // A template bills unbilled time with its own unbilled line (Recurring Template Settings),
+        // not with time imported once (#313).
+        renderUnbilledImport={makeRecurring ? undefined : renderUnbilledImport}
         saveLabel={makeRecurring ? "Save Recurring Template" : undefined}
+        // A template has no dates, deposit, payment schedule, partial payments, reminders or late
+        // fee of its own (each invoice it makes gets the client's), so they're hidden, as in the
+        // template editor, rather than shown and dropped.
+        recurringTemplate={makeRecurring}
+        onClientChange={setRecurringClientId}
+        onOnlinePaymentsChange={setRecurringOnlinePayments}
         settingsSlot={
           <RecurringTemplateSettings
             value={recurring}
             onChange={setRecurring}
             enabled={makeRecurring}
             onToggle={setMakeRecurring}
+            onlinePaymentsEnabled={recurringOnlinePayments}
+            clientSourceId={recurringClientId}
           />
         }
       />
@@ -865,6 +895,16 @@ export function InvoiceEditPage() {
   };
 
   const back = () => navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId }) });
+  // Who Send To… addresses: the client picked in the editor, from the client list (the editor can
+  // open before the list arrives, so its own copy may have no email), as on the invoice page.
+  const sendClient = (doc: PaperDocumentData): PaperClientInfo | undefined => {
+    const id = doc.client?.id ?? inv.clientSourceId ?? undefined;
+    const row = clientsList.find((c) => c.sourceId === id);
+    const fromList = row ? mapClientRowToPaperClient(row, raw) : undefined;
+    return fromList
+      ? { ...doc.client, ...fromList, email: fromList.email || doc.client?.email }
+      : doc.client;
+  };
 
   const handleSave = async (doc: PaperDocumentData) => {
     const body = paperDocToApiBody(doc);
@@ -908,14 +948,15 @@ export function InvoiceEditPage() {
           documentType="Invoice"
           attachmentCount={invoiceAttachments.data?.length ?? 0}
           documentNumber={pendingSendDoc.documentNumber}
-          recipientEmail={pendingSendDoc.client?.email ?? ""}
-          clientSourceId={pendingSendDoc.client?.id}
-          recipientName={emailGreetingName(pendingSendDoc.client)}
-          language={pendingSendDoc.client?.language}
-          amountFormatted={money(
+          recipientEmail={sendClient(pendingSendDoc)?.email ?? ""}
+          clientSourceId={sendClient(pendingSendDoc)?.id}
+          recipientName={emailGreetingName(sendClient(pendingSendDoc))}
+          language={sendClient(pendingSendDoc)?.language}
+          // As on the invoice page: "$100.00 USD".
+          amountFormatted={`${money(
             pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
-          )}
+          )} ${pendingSendDoc.currencyCode ?? defaultCurrency()}`}
           amount={pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0}
           currencyCode={pendingSendDoc.currencyCode ?? defaultCurrency()}
           onSent={async (emailPayload) => {
@@ -961,7 +1002,13 @@ function useSaveRecurringTemplate() {
   return async (
     doc: PaperDocumentData,
     settings: TemplateSettingsValues,
-    existing: { sourceId: string; createDate?: string | null; occurrences?: number | null } | null,
+    existing: {
+      sourceId: string;
+      createDate?: string | null;
+      occurrences?: number | null;
+      nextDate?: string | null;
+      description?: string | null;
+    } | null,
     /** The version the edit form loaded: the save is refused (409) if it changed since. */
     expectedVersion?: string,
   ) => {
@@ -969,16 +1016,26 @@ function useSaveRecurringTemplate() {
       toast("Please select or add a client before saving", "error");
       return;
     }
-    const problem = scheduleProblem(settings.schedule, "invoice");
+    const problem =
+      scheduleProblem(settings.schedule, "invoice", Number(existing?.occurrences ?? 0)) ??
+      templateSettingsProblem(settings) ??
+      pastNextDateProblem(settings.schedule.nextDate, today, existing?.nextDate);
     if (problem) {
       toast(problem, "error");
       return;
     }
-    const body = templateBody(paperDocToApiBody(doc), settings, {
+    const invoiceBody = paperDocToApiBody(doc);
+    const imported = splitImportedUnbilled(invoiceBody.lines);
+    const body = templateBody(invoiceBody, settings, {
       createDate: existing?.createDate || today,
       occurrences: Number(existing?.occurrences ?? 0),
       isNew: !existing,
+      description: existing?.description,
     });
+    if (imported.time || imported.expenses)
+      toast(
+        "Imported unbilled time and expenses are billed once, so they aren't kept on the template. Its unbilled time and expenses line bills new ones on each invoice.",
+      );
     try {
       const res = existing
         ? await apiSend<{ data: { sourceId: string } }>(
@@ -994,12 +1051,23 @@ function useSaveRecurringTemplate() {
       qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
       qc.invalidateQueries({ queryKey: ["resource", "recurringProfiles"] });
       const id = res.data?.sourceId;
-      if (!existing && id && String(body.nextDate) <= today) {
-        const run = await apiSend<GenerateNowResult>(
-          `/api/resources/recurringProfiles/${encodeURIComponent(id)}/actions/generate_now`,
-          "POST",
-          {},
-        );
+      // Only a template that starts today issues now (a past date is refused above). The schedule
+      // may already have issued it in the meantime: that is the same invoice, not a second one.
+      if (!existing && id && String(body.nextDate) === today) {
+        let run: GenerateNowResult;
+        try {
+          run = await apiSend<GenerateNowResult>(
+            `/api/resources/recurringProfiles/${encodeURIComponent(id)}/actions/generate_now`,
+            "POST",
+            {},
+          );
+        } catch (err) {
+          if ((err as { status?: number })?.status !== 409) throw err;
+          qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+          toast("Recurring template created. Today's invoice has been issued.", "success");
+          navigate({ to: "/recurring-templates" });
+          return;
+        }
         qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
         const { message, tone } = generateNowMessage(run);
         toast(`Recurring template created. ${message}`, tone);
@@ -1018,8 +1086,15 @@ function useSaveRecurringTemplate() {
   };
 }
 
+function withCurrency(
+  client: PaperClientInfo | undefined,
+  currencyCode: string | null | undefined,
+): PaperClientInfo | undefined {
+  return client && currencyCode ? { ...client, currencyCode } : client;
+}
+
 /** A stored recurring template, as the editor reads it. */
-type RecurringTemplateRow = {
+export type RecurringTemplateRow = {
   sourceId: string;
   profileNumber?: string | null;
   clientSourceId?: string | null;
@@ -1033,6 +1108,7 @@ type RecurringTemplateRow = {
   includePdf?: boolean | null;
   autoBill?: boolean | null;
   status?: string | null;
+  description?: string | null;
   notes?: string | null;
   terms?: string | null;
   poNumber?: string | null;
@@ -1041,6 +1117,30 @@ type RecurringTemplateRow = {
   linesJson?: unknown;
   rawJson?: Raw | null;
 };
+
+/** What the template editor starts from for a stored template (tested in template-save.test.ts). */
+export function templateEditorData(
+  tpl: RecurringTemplateRow,
+  clientRow: ClientRow | undefined,
+): Partial<PaperDocumentData> {
+  const raw = (tpl.rawJson ?? {}) as Raw;
+  const lines = mapRawLinesToPaperLines({
+    lines: Array.isArray(tpl.linesJson) ? tpl.linesJson : raw.lines,
+  });
+  return {
+    type: "invoice",
+    documentNumber: tpl.profileNumber ?? tpl.sourceId,
+    poNumber: tpl.poNumber ?? String(raw.po_number ?? ""),
+    currencyCode: tpl.currencyCode ?? defaultCurrency(),
+    client: mapClientRowToPaperClient(clientRow, { customerid: tpl.clientSourceId }),
+    lines: lines.length > 0 ? lines : undefined,
+    discountPercent: amt(tpl.discountValue ?? raw.discount_value ?? 0),
+    discountAmount: Math.abs(amt(tpl.discountTotal ?? 0)) || undefined,
+    notes: tpl.notes ?? String(raw.notes ?? ""),
+    terms: tpl.terms ?? String(raw.terms ?? ""),
+    onlinePaymentsEnabled: raw.onlinePaymentsEnabled !== false,
+  };
+}
 
 /**
  * New and Edit Recurring Template: the invoice editor, with the template's schedule and delivery in
@@ -1068,6 +1168,8 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
   const [saving, setSaving] = useState(false);
   const tpl = template.data?.data;
   const loadedVersion = useLoadedVersion(template.data?.version);
+  const [clientId, setClientId] = useState<string | undefined>();
+  const [onlinePayments, setOnlinePayments] = useState(true);
   const [settings, setSettings] = useState<TemplateSettingsValues | null>(null);
   const effectiveSettings = settings ?? templateSettingsFrom(tpl, today);
 
@@ -1085,24 +1187,10 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
 
   let initialData: Partial<PaperDocumentData>;
   if (tpl) {
-    const raw = (tpl.rawJson ?? {}) as Raw;
-    const clientRow = clientsList.find((c) => c.sourceId === tpl.clientSourceId);
-    const lines = mapRawLinesToPaperLines({
-      lines: Array.isArray(tpl.linesJson) ? tpl.linesJson : raw.lines,
-    });
-    initialData = {
-      type: "invoice",
-      documentNumber: tpl.profileNumber ?? tpl.sourceId,
-      poNumber: tpl.poNumber ?? String(raw.po_number ?? ""),
-      currencyCode: tpl.currencyCode ?? defaultCurrency(),
-      client: mapClientRowToPaperClient(clientRow, { customerid: tpl.clientSourceId }),
-      lines: lines.length > 0 ? lines : undefined,
-      discountPercent: amt(tpl.discountValue ?? raw.discount_value ?? 0),
-      discountAmount: Math.abs(amt(tpl.discountTotal ?? 0)) || undefined,
-      notes: tpl.notes ?? String(raw.notes ?? ""),
-      terms: tpl.terms ?? String(raw.terms ?? ""),
-      onlinePaymentsEnabled: raw.onlinePaymentsEnabled !== false,
-    };
+    initialData = templateEditorData(
+      tpl,
+      clientsList.find((c) => c.sourceId === tpl.clientSourceId),
+    );
   } else if (fromInvoice.data?.data) {
     const inv = fromInvoice.data.data;
     const raw = (inv.rawJson ?? {}) as Raw;
@@ -1116,7 +1204,8 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
       documentNumber: "",
       poNumber: String(raw.po_number ?? raw.poNumber ?? ""),
       currencyCode: inv.currencyCode ?? defaultCurrency(),
-      client: mapClientRowToPaperClient(clientRow, raw),
+      // A new editor starts in its client's currency: the invoice's own currency wins here (#313).
+      client: withCurrency(mapClientRowToPaperClient(clientRow, raw), inv.currencyCode),
       lines: lines.length > 0 ? lines : undefined,
       discountPercent: amt(raw.discountPercent ?? raw.discount_value ?? 0),
       discountAmount: Math.abs(amt(inv.discountTotal ?? 0)) || undefined,
@@ -1167,11 +1256,16 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
       onSaveDraft={onSave}
       onSend={onSave}
       onCreateInlineClient={createInlineClient}
+      onClientChange={setClientId}
+      onOnlinePaymentsChange={setOnlinePayments}
       settingsSlot={
         <RecurringTemplateSettings
           value={effectiveSettings}
           onChange={setSettings}
+          onlinePaymentsEnabled={onlinePayments}
           showStatus={Boolean(tpl)}
+          clientSourceId={clientId}
+          templateSourceId={tpl?.sourceId}
         />
       }
     />
@@ -2226,13 +2320,13 @@ export type ExpenseValues = {
   receiptMediaType: string;
 };
 
-const emptyExpense = (today: string): ExpenseValues => ({
+const emptyExpense = (today: string, amountIncludesTax = false): ExpenseValues => ({
   vendor: "",
   categorySourceId: "",
   date: today,
   description: "",
   amount: "",
-  amountIncludesTax: false,
+  amountIncludesTax,
   currencyCode: defaultCurrency(),
   taxes: [],
   billable: false,
@@ -2289,6 +2383,7 @@ function ExpenseForm({
   settings,
   recurring,
   saveLabel = "Save Expense",
+  allowZero = false,
 }: {
   initial: ExpenseValues;
   title: string;
@@ -2303,6 +2398,8 @@ function ExpenseForm({
    */
   recurring?: boolean;
   saveLabel?: string;
+  /** Editing a saved expense: a $0 grand total records a full refund (FreshBooks). */
+  allowZero?: boolean;
 }) {
   const taxPresets = useTaxPresets();
   const isCompound = useMemo(() => compoundTaxLookup(taxPresets), [taxPresets]);
@@ -2314,14 +2411,21 @@ function ExpenseForm({
   const projects = useResourceList<GenericRow>("projects");
   const clientOptions = useClientOptions();
 
+  // Category is optional, as in FreshBooks: a blank one is reported under Uncategorized Expenses.
   const catOptions: Option[] = useMemo(
-    () =>
-      (categories.data ?? []).map((c) => ({
+    () => [
+      { value: "", label: "Uncategorized Expenses" },
+      ...(categories.data ?? []).map((c) => ({
         value: c.sourceId,
         label: c.title ?? String((c.rawJson as Raw)?.category ?? c.sourceId),
       })),
+    ],
     [categories.data],
   );
+  // Merchants already used, offered as suggestions (FreshBooks' merchant list).
+  const expenseRows = useExpenses();
+  const merchants = useMemo(() => expenseMerchants(expenseRows.data ?? []), [expenseRows.data]);
+  const merchantListId = useId();
 
   // Only the chosen client's projects, as in FreshBooks.
   const projectOptions: Option[] = useMemo(
@@ -2401,7 +2505,7 @@ function ExpenseForm({
       title={title}
       onCancel={onCancel}
       onSave={guardSave(toast, () => {
-        const problem = expenseProblem(f);
+        const problem = expenseProblem(f, allowZero);
         if (problem) throw new FormProblem(problem);
         return onSubmit(f);
       })}
@@ -2412,21 +2516,35 @@ function ExpenseForm({
         {/* Left Column: Expense Details, Multi-Tax, Billable Settings */}
         <div style={{ display: "grid", gap: 20 }}>
           <div className="form-grid">
-            <TextField
-              label="Merchant / Vendor"
-              value={f.vendor}
-              onChange={(v) => set("vendor", v)}
-              placeholder="e.g. Office supply store"
-              required
-            />
-            <Field label="Category" required>
-              <Select
-                value={f.categorySourceId}
-                options={catOptions}
-                onChange={(v) => set("categorySourceId", v)}
-                placeholder="Select a category…"
-                searchable
+            <Field label="Merchant / Vendor" required>
+              <input
+                className="input"
+                value={f.vendor}
+                list={merchantListId}
+                autoComplete="off"
+                placeholder="e.g. Office supply store"
+                onChange={(e) => set("vendor", e.target.value)}
               />
+              <datalist id={merchantListId}>
+                {merchants.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+            </Field>
+            <Field label="Category">
+              <div style={{ display: "grid", gap: 2 }}>
+                <Select
+                  value={f.categorySourceId}
+                  options={catOptions}
+                  onChange={(v) => set("categorySourceId", v)}
+                  placeholder="Uncategorized Expenses"
+                  searchable
+                />
+                <NewExpenseCategory
+                  categories={categories.data ?? []}
+                  onCreated={(id) => set("categorySourceId", id)}
+                />
+              </div>
             </Field>
             {!recurring && (
               <Field label="Expense Date">
@@ -2543,6 +2661,29 @@ function ExpenseForm({
                         + {preset.name} ({preset.percent}%)
                       </button>
                     ))}
+                {/* A tax that isn't saved in Settings → Taxes: type its name, rate or amount. */}
+                {f.taxes.length < 2 && (
+                  <button
+                    type="button"
+                    className="btn sm ghost"
+                    onClick={() =>
+                      setF((s) => ({
+                        ...s,
+                        taxes: [
+                          ...s.taxes,
+                          {
+                            id: `tax-${Date.now()}-${s.taxes.length}`,
+                            name: "",
+                            percent: "",
+                            amount: "",
+                          },
+                        ],
+                      }))
+                    }
+                  >
+                    <Plus size={12} /> {taxPresets.length ? "Other tax" : "Add tax"}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -2563,14 +2704,14 @@ function ExpenseForm({
                         }))
                       }
                     />
-                    <input
+                    <DecimalInput
                       className="input"
-                      type="number"
-                      step="0.01"
+                      maxDecimals={4}
+                      maxIntegerDigits={3}
                       placeholder="Rate %"
+                      aria-label={`Tax ${idx + 1} rate %`}
                       value={t.percent}
-                      onChange={(e) => {
-                        const pct = e.target.value;
+                      onValueChange={(_, pct) => {
                         setF((s) => ({
                           ...s,
                           taxes: withExpenseTaxAmounts(
@@ -2649,49 +2790,54 @@ function ExpenseForm({
               gap: 14,
             }}
           >
+            {/* FreshBooks keeps the client/project assignment separate from billable (#276), so
+                project profitability counts an expense that isn't rebilled. */}
+            <div className="form-grid">
+              <Field label="Assign to Client">
+                <Combobox
+                  value={f.clientSourceId}
+                  options={clientOptions}
+                  onChange={(v) =>
+                    setF((s) => ({
+                      ...s,
+                      clientSourceId: v,
+                      projectSourceId: projectAfterClientChange(
+                        projects.data ?? [],
+                        s.projectSourceId,
+                        v,
+                      ),
+                    }))
+                  }
+                  placeholder="Select client…"
+                />
+              </Field>
+              <Field label="Assign to Project">
+                <Select
+                  value={f.projectSourceId}
+                  options={projectOptions}
+                  onChange={(v) =>
+                    setF((s) => ({
+                      ...s,
+                      projectSourceId: v,
+                      clientSourceId: clientForProject(projects.data ?? [], v, s.clientSourceId),
+                    }))
+                  }
+                />
+              </Field>
+            </div>
             <Toggle
               checked={f.billable}
               onChange={(v) => set("billable", v)}
-              label="Mark as billable to a client or project"
+              label="Mark as billable to the client"
             />
             {f.billable && (
               <div className="form-grid" style={{ paddingTop: 6 }}>
-                <Field label="Assign to Client">
-                  <Combobox
-                    value={f.clientSourceId}
-                    options={clientOptions}
-                    onChange={(v) =>
-                      setF((s) => ({
-                        ...s,
-                        clientSourceId: v,
-                        projectSourceId: projectAfterClientChange(
-                          projects.data ?? [],
-                          s.projectSourceId,
-                          v,
-                        ),
-                      }))
-                    }
-                    placeholder="Select client…"
-                  />
-                </Field>
-                <Field label="Assign to Project">
-                  <Select
-                    value={f.projectSourceId}
-                    options={projectOptions}
-                    onChange={(v) =>
-                      setF((s) => ({
-                        ...s,
-                        projectSourceId: v,
-                        clientSourceId: clientForProject(projects.data ?? [], v, s.clientSourceId),
-                      }))
-                    }
-                  />
-                </Field>
-                <TextField
+                <DecimalField
                   label="Markup (%)"
                   value={f.markupPercent}
                   onChange={(v) => set("markupPercent", v)}
-                  type="number"
+                  maxDecimals={2}
+                  maxIntegerDigits={4}
                   placeholder="0"
                 />
                 <Field label="Billable Amount to Client">
@@ -2910,17 +3056,18 @@ function ExpenseForm({
 }
 
 /** What's wrong with an expense form before it is sent, or null. */
-function expenseProblem(v: ExpenseValues): string | null {
+export function expenseProblem(v: ExpenseValues, allowZero = false): string | null {
   if (!v.vendor.trim()) return "Enter the merchant or vendor.";
-  if (!v.categorySourceId) return "Choose a category.";
   const amount = typedAmount(v.amount);
   if (amount === null)
     return `Enter the amount as a number, like ${(1250.5).toLocaleString(defaultLocale(), { minimumFractionDigits: 2 })}.`;
-  if (amount <= 0) return "The amount must be greater than zero.";
+  // FreshBooks records a full refund by setting a saved expense's Grand Total to $0.
+  if (amount < 0 || (amount === 0 && !allowZero)) return "The amount must be greater than zero.";
   if (amount >= 1_000_000_000) return "That amount is too large.";
   for (const t of v.taxes) {
     const a = typedAmount(t.amount || "0");
     if (a === null || a < 0) return `Enter the ${t.name || "tax"} amount as a positive number.`;
+    if (!t.name.trim() && (a > 0 || Number(t.percent) > 0)) return "Give each tax a name.";
   }
   const names = v.taxes.map((t) => t.name.trim().toLowerCase()).filter(Boolean);
   if (new Set(names).size < names.length) return "The same tax can't be added twice.";
@@ -2945,9 +3092,16 @@ function expenseProblem(v: ExpenseValues): string | null {
  * The API body for an expense form. `initialReceipt` is the receipt the expense already had: the
  * receipt is only sent when it changed (a file ID attaches it, null detaches it).
  */
-function expenseValuesToPayload(v: ExpenseValues, initialReceipt = ""): Record<string, unknown> {
+export function expenseValuesToPayload(
+  v: ExpenseValues,
+  initialReceipt = "",
+): Record<string, unknown> {
   const entered = typedAmount(v.amount) ?? 0;
   const taxes = v.taxes
+    // An "Other tax" row left empty isn't a tax.
+    .filter(
+      (t) => t.name.trim() || Number(t.percent) > 0 || (typedAmount(t.amount || "0") ?? 0) > 0,
+    )
     .slice(0, 2)
     .map((t) => ({ ...t, amount: (typedAmount(t.amount || "0") ?? 0).toFixed(2) }));
   // Sum in minor units so 0.1 + 0.2 style float errors never reach the stored total. With "amount
@@ -2969,8 +3123,10 @@ function expenseValuesToPayload(v: ExpenseValues, initialReceipt = ""): Record<s
     taxPercent2: taxes[1]?.percent || null,
     taxAmount2: taxes[1]?.amount ?? null,
     billable: v.billable,
-    clientSourceId: v.billable ? v.clientSourceId || null : null,
-    projectSourceId: v.billable ? v.projectSourceId || null : null,
+    // Client and project are kept whether or not it's billable (#276): a recurring template
+    // with a client but billable off must not lose them on save.
+    clientSourceId: v.clientSourceId || null,
+    projectSourceId: v.projectSourceId || null,
     markupPercent: v.billable ? Number(v.markupPercent || 0) : 0,
   };
   if (v.receiptFileSourceId !== initialReceipt)
@@ -3019,16 +3175,17 @@ function RecurringSettingsBox({
 }
 
 /**
- * A new expense's values. From a client's page it is billable to that client (#227, #242): the
- * client field only shows, and is only saved, on a billable expense.
+ * A new expense's values. From a client's page it is billable to that client (#227, #242).
  */
 export function newExpenseValues(
   today: string,
   clientId: string | null | undefined,
+  amountIncludesTax = true,
 ): ExpenseValues {
-  return clientId
-    ? { ...emptyExpense(today), billable: true, clientSourceId: clientId }
-    : emptyExpense(today);
+  // FreshBooks asks for the receipt's Grand Total; the business setting expenseAmountsIncludeTax
+  // (the API's default too) can switch new expenses to pre-tax entry. The quick panel agrees (#315).
+  const base = emptyExpense(today, amountIncludesTax);
+  return clientId ? { ...base, billable: true, clientSourceId: clientId } : base;
 }
 
 export function ExpenseFormPage() {
@@ -3043,40 +3200,90 @@ export function ExpenseFormPage() {
   const [schedule, setSchedule] = useState<ScheduleValues>(() => emptySchedule(today));
   // "New Expense" from a client's page opens this form with ?clientId=.
   const clientId = useNewDocumentClientId();
+  const { expenseAmountsIncludeTax } = useBusinessProfile();
+  // Opened from the quick panel's "Advanced expense settings": start from what was typed there.
+  const [initial] = useState(() => {
+    const base = newExpenseValues(today, clientId, expenseAmountsIncludeTax);
+    base.currencyCode = lastExpenseCurrency(base.currencyCode);
+    const draft = search.draft ? readExpenseDraft() : null;
+    return draft ? expenseValuesFromDraft(base, draft) : base;
+  });
+  useEffect(() => {
+    if (search.draft) clearExpenseDraft();
+  }, [search.draft]);
+  // Warns before saving one that looks like an expense already in the books (#301), also when
+  // the quick panel handed off to this form ("Advanced expense settings").
+  const duplicates = useDuplicateExpenseCheck();
   return (
-    <ExpenseForm
-      initial={newExpenseValues(today, clientId)}
-      title={recurring ? "New Recurring Expense" : "New Expense"}
-      saving={create.isPending || createRecurring.isPending}
-      recurring={recurring}
-      saveLabel={recurring ? "Save Recurring Expense" : "Save Expense"}
-      settings={
-        <RecurringSettingsBox
-          enabled={recurring}
-          onToggle={setRecurring}
-          schedule={schedule}
-          onScheduleChange={setSchedule}
-        />
-      }
-      onCancel={() => navigate({ to: "/expenses" })}
-      onSubmit={async (v) => {
-        if (recurring) {
-          const problem = scheduleProblem(schedule);
-          if (problem) throw new FormProblem(problem);
-          await createRecurring.mutateAsync({
-            ...schedulePayload(schedule),
-            template: templateFromExpensePayload(expenseValuesToPayload(v)),
-          });
-          toast("Recurring expense created", "success");
-          navigate({ to: "/recurring-expenses" });
-          return;
+    <>
+      <ExpenseForm
+        initial={initial}
+        title={recurring ? "New Recurring Expense" : "New Expense"}
+        saving={create.isPending || createRecurring.isPending}
+        recurring={recurring}
+        saveLabel={recurring ? "Save Recurring Expense" : "Save Expense"}
+        settings={
+          <RecurringSettingsBox
+            enabled={recurring}
+            onToggle={setRecurring}
+            schedule={schedule}
+            onScheduleChange={setSchedule}
+          />
         }
-        await create.mutateAsync(expenseValuesToPayload(v));
-        toast("Expense created", "success");
-        navigate({ to: "/expenses" });
-      }}
-    />
+        onCancel={() => navigate({ to: "/expenses" })}
+        onSubmit={async (v) => {
+          if (recurring) {
+            const problem = scheduleProblem(schedule);
+            if (problem) throw new FormProblem(problem);
+            await createRecurring.mutateAsync({
+              ...schedulePayload(schedule),
+              template: templateFromExpensePayload(expenseValuesToPayload(v)),
+            });
+            rememberExpenseCurrency(v.currencyCode);
+            toast("Recurring expense created", "success");
+            navigate({ to: "/recurring-expenses" });
+            return;
+          }
+          const payload = expenseValuesToPayload(v);
+          if ((await duplicates.check(payload)) !== "save") return;
+          await create.mutateAsync(payload);
+          rememberExpenseCurrency(v.currencyCode);
+          toast("Expense created", "success");
+          navigate({ to: "/expenses" });
+        }}
+      />
+      {duplicates.dialog}
+    </>
   );
+}
+
+/** The full form's values for what was typed in the quick New Expense panel (#315). */
+export function expenseValuesFromDraft(base: ExpenseValues, d: QuickExpenseDraft): ExpenseValues {
+  const taxes: ExpenseTaxEntry[] = d.tax
+    ? expenseTaxesForEntry(
+        typedAmount(d.amount) ?? 0,
+        [{ id: "tax-1", name: d.tax.name, percent: d.tax.percent, amount: d.tax.amount }],
+        d.amountIncludesTax,
+      ).map((t) => (d.tax?.amount ? { ...t, amount: d.tax.amount } : t))
+    : [];
+  return {
+    ...base,
+    vendor: d.vendor,
+    categorySourceId: d.categorySourceId,
+    date: d.date || base.date,
+    description: d.notes,
+    amount: d.amount,
+    amountIncludesTax: d.amountIncludesTax,
+    currencyCode: d.currencyCode || base.currencyCode,
+    taxes,
+    clientSourceId: d.clientSourceId,
+    projectSourceId: d.projectSourceId,
+    billable: d.billable,
+    receiptFileSourceId: d.receipt?.fileSourceId ?? "",
+    receiptUrl: d.receipt?.url ?? "",
+    receiptFilename: d.receipt?.filename ?? "",
+    receiptMediaType: d.receipt?.mediaType ?? "",
+  };
 }
 
 /** The expense form's values for a recurring expense's stored template. */
@@ -3146,7 +3353,7 @@ export function RecurringExpenseEditPage() {
       settings={<RecurringSettingsBox enabled schedule={current} onScheduleChange={setSchedule} />}
       onCancel={back}
       onSubmit={async (v) => {
-        const problem = scheduleProblem(current);
+        const problem = scheduleProblem(current, "expense", data.occurrences);
         if (problem) throw new FormProblem(problem);
         await update.mutateAsync({
           sourceId: recurringExpenseId,
@@ -3235,6 +3442,7 @@ export function ExpenseEditPage() {
     <ExpenseForm
       initial={initial}
       title="Edit Expense"
+      allowZero
       saving={update.isPending}
       onCancel={back}
       onSubmit={async (v) => {
@@ -3295,17 +3503,18 @@ function StockFields({
       </Field>
       {value.track ? (
         <>
-          <TextField
+          <DecimalField
             label="In stock"
             value={value.inventory}
-            onChange={(v) => onChange({ ...value, inventory: String(v) })}
-            type="number"
+            onChange={(v) => onChange({ ...value, inventory: v })}
+            allowNegative
+            maxDecimals={4}
           />
-          <TextField
+          <DecimalField
             label="Low-stock warning at"
             value={value.threshold}
-            onChange={(v) => onChange({ ...value, threshold: String(v) })}
-            type="number"
+            onChange={(v) => onChange({ ...value, threshold: v })}
+            maxDecimals={4}
           />
         </>
       ) : null}
@@ -3366,6 +3575,7 @@ export function ItemFormPage() {
             currency={defaultCurrency()}
             value={f.unit_cost}
             onChange={set("unit_cost")}
+            maxDecimals={UNIT_COST_DECIMALS}
           />
         </Field>
         <StockFields value={stock} onChange={setStock} />
@@ -3622,11 +3832,12 @@ export function ProjectFormPage() {
             </Field>
           </>
         )}
-        <TextField
+        <DecimalField
           label="Estimated Hours Budget"
           value={f.budget_hours}
           onChange={(v) => set("budget_hours", v)}
-          type="number"
+          maxDecimals={2}
+          maxIntegerDigits={6}
           placeholder="e.g. 40"
         />
         <Field label="End / Due Date">
@@ -3734,6 +3945,9 @@ export function ProjectEditPage() {
   const [clientAccess, setClientAccess] = useState(false);
   const clientRetainer = useClientRetainer(f.client_id);
   const [ready, setReady] = useState(false);
+  // The hours budget as loaded: the field shows it rounded to 2 decimals, so it's only sent when
+  // edited (saving unchanged would turn 1h20m into 1h19m48s, #275).
+  const [loadedBudget, setLoadedBudget] = useState("");
   if (data?.data && !ready) {
     const row = data.data as GenericRow & {
       projectType?: string | null;
@@ -3762,6 +3976,7 @@ export function ProjectEditPage() {
       budget_hours: budgetSec > 0 ? String(Math.round((budgetSec / 3600) * 100) / 100) : "",
       due_date: String(r.due_date ?? data.data.dueDate ?? ""),
     });
+    setLoadedBudget(budgetSec > 0 ? String(Math.round((budgetSec / 3600) * 100) / 100) : "");
     setApplyToRetainer(Boolean(row.retainerId));
     setManagerId(String(row.projectManagerId ?? ""));
     setClientAccess(Boolean(row.clientAccess));
@@ -3797,7 +4012,7 @@ export function ProjectEditPage() {
             ...(flat
               ? { fixedPrice: f.fixed_price || "0" }
               : { rate: f.rate || "0", billingMethod: f.billing_method }),
-            budgetHours: f.budget_hours || null,
+            ...(f.budget_hours !== loadedBudget ? { budgetHours: f.budget_hours || null } : {}),
             retainerId: clientRetainer && applyToRetainer ? clientRetainer.sourceId : null,
             projectManagerId: managerId || null,
             clientAccess: Boolean(f.client_id) && clientAccess,
@@ -3850,11 +4065,12 @@ export function ProjectEditPage() {
             </Field>
           </>
         )}
-        <TextField
+        <DecimalField
           label="Estimated Hours Budget"
           value={f.budget_hours}
           onChange={set("budget_hours")}
-          type="number"
+          maxDecimals={2}
+          maxIntegerDigits={6}
           placeholder="e.g. 40"
         />
         <Field label="Due Date">
@@ -3971,6 +4187,7 @@ export function ItemEditPage() {
             currency={defaultCurrency()}
             value={f.unit_cost}
             onChange={set("unit_cost")}
+            maxDecimals={UNIT_COST_DECIMALS}
           />
         </Field>
         <StockFields value={stock} onChange={setStock} />
@@ -4261,7 +4478,13 @@ export function TimeEntryModal({ onClose }: { onClose: () => void }) {
       <Field label="Date">
         <DatePicker value={date} onChange={setDate} />
       </Field>
-      <TextField label="Hours" value={hours} onChange={setHours} type="number" />
+      <DecimalField
+        label="Hours"
+        value={hours}
+        onChange={setHours}
+        maxDecimals={4}
+        maxIntegerDigits={4}
+      />
       <Field label="Note">
         <textarea className="input" value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>

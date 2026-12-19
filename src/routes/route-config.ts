@@ -62,6 +62,7 @@ export const routeConfig = rootRoute("__root.tsx", [
   route("/projects", "app/projects.tsx"),
   route("/projects/$projectId", "app/projects.$projectId.tsx"),
   route("/time-tracking", "app/time-tracking.tsx"),
+  route("/timer", "app/timer.tsx"),
   route("/accounting", "app/accounting.tsx"),
   route("/journal-entries", "app/journal-entries.tsx"),
   route("/tax-payments", "app/tax-payments.tsx"),

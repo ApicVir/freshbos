@@ -88,7 +88,10 @@ export type PaymentChoices = {
   depositDueMinor: number;
   depositStatus: DepositStatus;
   allowPartial: boolean;
-  /** Smallest partial amount (the whole balance when it is smaller). */
+  /**
+   * Smallest partial amount (the whole balance when it is smaller). While a deposit is still due it's
+   * that deposit: FreshBooks asks for the full deposit before any other partial payment.
+   */
   minimumMinor: number;
   /**
    * A payment schedule's next installment: what is still owed on it, its number (1-based), how many
@@ -100,6 +103,11 @@ export type PaymentChoices = {
     count: number;
     dueDate: string;
   } | null;
+  /**
+   * A payment schedule's installments still owed on, in order, from the next one: the client may tick
+   * several and pay them at once (FreshBooks), which is the next one plus those after it, in order.
+   */
+  openInstallments: Array<{ position: number; dueDate: string; dueMinor: number }>;
 };
 
 export function paymentChoices(input: {
@@ -108,16 +116,19 @@ export function paymentChoices(input: {
   depositMinor: number;
   allowPartial: boolean;
   installment?: PaymentChoices["installment"];
+  openInstallments?: PaymentChoices["openInstallments"];
 }): PaymentChoices {
   const outstandingMinor = Math.max(0, input.outstandingMinor);
   const { dueMinor, status } = depositProgress(input.depositMinor, input.paidMinor);
+  const depositDueMinor = Math.min(dueMinor, outstandingMinor);
   return {
     outstandingMinor,
     depositMinor: input.depositMinor,
-    depositDueMinor: Math.min(dueMinor, outstandingMinor),
+    depositDueMinor,
     depositStatus: status,
     allowPartial: input.allowPartial,
-    minimumMinor: Math.min(MIN_PARTIAL_PAYMENT_MINOR, outstandingMinor),
+    minimumMinor: Math.min(Math.max(MIN_PARTIAL_PAYMENT_MINOR, depositDueMinor), outstandingMinor),
+    openInstallments: (input.openInstallments ?? []).filter((i) => i.dueMinor > 0),
     installment:
       input.installment && input.installment.dueMinor > 0
         ? {
@@ -129,8 +140,24 @@ export function paymentChoices(input: {
 }
 
 /**
+ * What paying the next installment and each one after it comes to: [next, next + following, …], never
+ * more than the balance. Paying several installments at once is one of these.
+ */
+export function installmentSumsMinor(
+  choices: Pick<PaymentChoices, "openInstallments" | "outstandingMinor">,
+): number[] {
+  const sums: number[] = [];
+  let sum = 0;
+  for (const i of choices.openInstallments) {
+    sum += i.dueMinor;
+    sums.push(Math.min(sum, choices.outstandingMinor));
+  }
+  return sums;
+}
+
+/**
  * Checks an amount the client chose: the whole balance, the deposit still due, a payment schedule's next
- * installment, or (with partial payments on) anything from the minimum up to the balance. Returns an error
+ * installment (or it and the ones after it, in order), or (with partial payments on) anything from the minimum up to the balance. Returns an error
  * message, or null when it may be charged.
  */
 export function chosenAmountError(choices: PaymentChoices, amountMinor: number): string | null {
@@ -138,6 +165,7 @@ export function chosenAmountError(choices: PaymentChoices, amountMinor: number):
   if (amountMinor === outstandingMinor && amountMinor > 0) return null;
   if (depositDueMinor > 0 && amountMinor === depositDueMinor) return null;
   if (installment && installment.dueMinor > 0 && amountMinor === installment.dueMinor) return null;
+  if (amountMinor > 0 && installmentSumsMinor(choices).includes(amountMinor)) return null;
   if (
     allowPartial &&
     amountMinor >= minimumMinor &&

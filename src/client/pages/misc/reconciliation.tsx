@@ -13,6 +13,7 @@ import { useToast } from "../../components/toast";
 import { formatDate, money } from "../../lib/format";
 import { useCanRequest } from "../../lib/can";
 import { BankExpenseDialog } from "./BankExpenseDialog";
+import { useDuplicateExpenseCheck } from "../../components/duplicate-expense-check";
 
 // ---------------------------------------------------------------------------
 // API types (src/server/services/reconciliation-service.ts)
@@ -738,7 +739,7 @@ function AmountField({
 }) {
   return (
     <Field label={label} required={required}>
-      <MoneyInput value={value} onChange={onChange} currency={currency} />
+      <MoneyInput value={value} onChange={onChange} currency={currency} allowNegative />
     </Field>
   );
 }
@@ -769,6 +770,8 @@ const MARKS: Array<{ type: string; label: string }> = [
   { type: "transfer", label: "Transfer" },
   { type: "owner_equity", label: "Owner's equity" },
   { type: "loan", label: "Loan" },
+  // Money back from a vendor (FreshBooks: mark a deposit as an expense refund). Money in only.
+  { type: "expense_refund", label: "Expense refund" },
 ];
 
 function MatchModal({
@@ -805,8 +808,31 @@ function MatchModal({
   };
 
   const amount = Number(tx.amount);
-  // "Add as new expense" opens the Create expense dialog in place of this one.
+  // "Add as new expense" opens the Create expense dialog in place of this one, after the duplicate
+  // check (#301): an expense entered by hand for the same spending is offered as the match instead.
   const [creatingExpense, setCreatingExpense] = useState(false);
+  const duplicates = useDuplicateExpenseCheck();
+  const addAsNewExpense = async () => {
+    const decision = await duplicates.check(
+      {
+        vendor: tx.merchant,
+        amount: Math.abs(amount).toFixed(2),
+        currencyCode: tx.currencyCode || undefined,
+        date: tx.date,
+        taxInclusive: true,
+        onlyUnmatchedManual: true,
+      },
+      { allowMatch: true },
+    );
+    if (decision === "save") setCreatingExpense(true);
+    else if (typeof decision === "object")
+      await send(
+        `${txUrl}/match`,
+        { type: "expense", sourceId: decision.match },
+        "Matched to the expense",
+      );
+  };
+  if (duplicates.dialog) return <>{duplicates.dialog}</>;
   if (creatingExpense)
     return (
       <BankExpenseDialog
@@ -850,7 +876,7 @@ function MatchModal({
           No unmatched{" "}
           {amount < 0
             ? "payment, other income or tax refund"
-            : "expense, bill payment or tax payment"}{" "}
+            : "expense, bill payment, tax payment or client credit refund"}{" "}
           of this amount within 90 days.{" "}
           {amount > 0
             ? "Add it as a new expense below, or record it first, then match it here."
@@ -890,7 +916,7 @@ function MatchModal({
                 type="button"
                 className="btn sm"
                 disabled={busy}
-                onClick={() => setCreatingExpense(true)}
+                onClick={() => void addAsNewExpense()}
               >
                 Add as new expense…
               </button>
@@ -911,7 +937,7 @@ function MatchModal({
       ) : null}
       <h4 style={{ margin: "16px 0 8px" }}>Or mark it as</h4>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        {MARKS.map((m) => (
+        {MARKS.filter((m) => m.type !== "expense_refund" || amount < 0).map((m) => (
           <button
             key={m.type}
             type="button"

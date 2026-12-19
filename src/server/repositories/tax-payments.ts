@@ -21,7 +21,12 @@ import type { DatabaseClient } from "../../db/client";
 import { bankTransactionMatches, bankTransactions, taxPayments } from "../../db/schema";
 import { currencyDecimals, formatMinor, parseScaled } from "../../shared/money";
 import { getBusinessProfile } from "../settings-store";
-import { BooksLockedError, assertTransactionUnlocked, financialLockDate } from "./lock-date";
+import {
+  BooksLockedError,
+  assertTransactionUnlocked,
+  financialLockDate,
+  isDateLocked,
+} from "./lock-date";
 import {
   assertRecordDeletable,
   assertRecordUpdatable,
@@ -47,6 +52,8 @@ export type TaxPayment = {
   matched: boolean;
   /** Matched to a bank transaction in a finished reconciliation (amount, date and currency locked). */
   reconciled: boolean;
+  /** Dated on or before the lock date: it can't be edited or deleted until the books are unlocked. */
+  locked: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -150,6 +157,7 @@ function describe(db: DatabaseClient, row: TaxPaymentRow): TaxPayment {
     notes: row.notes,
     matched,
     reconciled: matched && isRecordReconciled(db, "taxPayments", row.sourceId),
+    locked: isDateLocked(db, row.date),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

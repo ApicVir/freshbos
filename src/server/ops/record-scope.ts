@@ -5,7 +5,8 @@
  *
  * Records outside a member's scope answer 404 (not 403), so IDs of other people's records leak nothing.
  */
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
+import { JSON_LIST_SQL, inJsonArray, jsonListParam } from "../../db/sql-lists";
 import { projects, users } from "../../db/schema";
 import {
   canSeeProject,
@@ -41,7 +42,7 @@ export function scopeOf(ctx: OpContext): RecordScope {
     ? ctx.db
         .select({ sourceId: projects.sourceId })
         .from(projects)
-        .where(inArray(projects.projectManagerId, ownerIds))
+        .where(inJsonArray(projects.projectManagerId, ownerIds))
         .all()
         .map((p) => p.sourceId)
     : [];
@@ -70,16 +71,21 @@ function expenseOwnedLookup(ctx: OpContext, scope: RecordScope) {
 export function relatedClientIds(ctx: OpContext, scope: RecordScope): Set<string> {
   const owners = [...scope.ownerIds];
   const projects = [...scope.assignedProjectIds, ...scope.managedProjectIds];
-  const ph = (values: unknown[]) => values.map(() => "?").join(", ") || "NULL";
+  // Each list is one JSON parameter: Durable Object SQLite allows 100 bound parameters per statement.
   const rows = ctx.sqlite
     .prepare(
-      `SELECT client_source_id AS id FROM projects WHERE source_id IN (${ph(projects)})
-       UNION SELECT client_source_id FROM time_entries WHERE identity_source_id IN (${ph(owners)})
+      `SELECT client_source_id AS id FROM projects WHERE source_id IN ${JSON_LIST_SQL}
+       UNION SELECT client_source_id FROM time_entries WHERE identity_source_id IN ${JSON_LIST_SQL}
        UNION SELECT p.client_source_id FROM time_entries t JOIN projects p ON p.source_id = t.project_source_id
-         WHERE t.identity_source_id IN (${ph(owners)})
-       UNION SELECT client_source_id FROM expenses WHERE staff_source_id IN (${ph(owners)})`,
+         WHERE t.identity_source_id IN ${JSON_LIST_SQL}
+       UNION SELECT client_source_id FROM expenses WHERE staff_source_id IN ${JSON_LIST_SQL}`,
     )
-    .all(...projects, ...owners, ...owners, ...owners) as Array<{ id: string | null }>;
+    .all(
+      jsonListParam(projects),
+      jsonListParam(owners),
+      jsonListParam(owners),
+      jsonListParam(owners),
+    ) as Array<{ id: string | null }>;
   return new Set(rows.map((r) => r.id).filter((id): id is string => Boolean(id)));
 }
 
@@ -359,7 +365,7 @@ export function assertTimeEntryMember(
     for (const u of ctx.db
       .select({ sourceId: users.sourceId, identityUuid: users.identityUuid })
       .from(users)
-      .where(inArray(users.sourceId, userIds))
+      .where(inJsonArray(users.sourceId, userIds))
       .all())
       if (u.identityUuid) identityUuid.set(u.sourceId, u.identityUuid);
   }
@@ -427,7 +433,7 @@ export function ownExpensesSql(
   const scope = scopeOf(ctx);
   if (scope.expenses === "all") return null;
   const ids = [...scope.ownerIds];
-  return { clause: `${alias}.staff_source_id IN (${ids.map(() => "?").join(", ")})`, params: ids };
+  return { clause: `${alias}.staff_source_id IN ${JSON_LIST_SQL}`, params: [jsonListParam(ids)] };
 }
 
 /**
@@ -441,19 +447,19 @@ export function clientAccessSql(
   if (!ctx.session) return null;
   const access = scopeOf(ctx).clientAccess;
   if (!access) return null;
+  // The list is one JSON parameter: Durable Object SQLite allows 100 bound parameters per statement.
   const ids = access.clientIds;
-  const list = ids.map(() => "?").join(", ");
   if (access.mode === "specific") {
-    return {
-      clause: ids.length
-        ? `(${column} IS NULL OR ${column} = '' OR ${column} IN (${list}))`
-        : `(${column} IS NULL OR ${column} = '')`,
-      params: [...ids],
-    };
+    return ids.length
+      ? {
+          clause: `(${column} IS NULL OR ${column} = '' OR ${column} IN ${JSON_LIST_SQL})`,
+          params: [jsonListParam(ids)],
+        }
+      : { clause: `(${column} IS NULL OR ${column} = '')`, params: [] };
   }
   return {
-    clause: `(${column} IS NULL OR ${column} NOT IN (${list}))`,
-    params: [...ids],
+    clause: `(${column} IS NULL OR ${column} NOT IN ${JSON_LIST_SQL})`,
+    params: [jsonListParam(ids)],
   };
 }
 

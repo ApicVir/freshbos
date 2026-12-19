@@ -18,7 +18,7 @@
  * shared tax calculation in src/server/repositories/tax-lines.ts, the same one the
  * Sales Tax Summary uses.
  */
-import { eq } from "drizzle-orm";
+import { eq, or, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
   bankTransactionMatches,
@@ -49,6 +49,7 @@ import {
 } from "./account-mapping";
 import type { AccountType, CategorySetting, Role, RoleAccount } from "./account-mapping";
 import { billCostLines, billPaymentSettlement } from "./bill-tax";
+import { billPaymentLabels } from "./record-labels";
 import type { BillLineCategory } from "./bill-tax";
 import { loadBusinessTaxRecoverable } from "./business-info";
 import { groupTaxLines, loadExpenseTaxSplit, loadTaxLines } from "./tax-lines";
@@ -446,19 +447,21 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   // A stored payment that pays no bill (no bill, an unknown one, or another vendor's, #257) is all
   // Supplier Credits: the cash left once, and no supplier's debt is lower until it is linked.
   const settlement = billPaymentSettlement(db, base);
+  const billPaymentLabel = billPaymentLabels(db);
   for (const bp of db.select().from(billPayments).all()) {
     if (bp.visibilityState === 1 || !bp.date) continue;
     const entryId = `billpay-${bp.sourceId}`;
     const common = { entryId, date: bp.date.slice(0, 10), currencyCode: cur(bp.currencyCode) };
     const amount = num(bp.amount);
     const s = settlement.get(bp.sourceId);
+    const label = billPaymentLabel(bp.sourceId);
     const excess = fromMinor(s?.excessMinor ?? 0);
     const settled = addMoney(amount, -excess);
     if (settled !== 0 || !s?.problem)
       post({
         ...common,
         role: "ap",
-        description: "Bill payment",
+        description: label,
         detailType: "bill-payment",
         debit: settled,
       });
@@ -467,15 +470,15 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
         ...common,
         role: "supplierCredit",
         description: s?.problem
-          ? "Bill payment that pays no bill (needs review)"
-          : "Bill payment beyond the bill",
+          ? `${label} (pays no bill, needs review)`
+          : `${label} (beyond the bill)`,
         detailType: "bill-payment",
         ...(excess > 0 ? { debit: excess } : { credit: -excess }),
       });
     post({
       ...common,
       role: "cash",
-      description: "Bill payment",
+      description: label,
       detailType: "bill-payment",
       credit: amount,
     });
@@ -687,18 +690,48 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   // ---- Bank transactions marked as owner's equity or a loan (bank reconciliation) ----
   // Money in: Dr Cash / Cr Owner's Equity (or Loans Payable). Money out: the reverse. Transfers
   // between the business's own accounts move cash to cash and post nothing.
-  for (const m of db.select().from(bankTransactionMatches).all()) {
-    if (m.matchType !== "owner_equity" && m.matchType !== "loan") continue;
-    const tx = db
-      .select()
-      .from(bankTransactions)
-      .where(eq(bankTransactions.sourceId, m.bankTransactionSourceId))
-      .get();
-    if (!tx?.date) continue;
+  // One join, not a lookup per match (a ledger over thousands of matches).
+  for (const { m, tx } of db
+    .select({ m: bankTransactionMatches, tx: bankTransactions })
+    .from(bankTransactionMatches)
+    .innerJoin(
+      bankTransactions,
+      eq(bankTransactions.sourceId, bankTransactionMatches.bankTransactionSourceId),
+    )
+    .where(
+      or(
+        eq(bankTransactionMatches.matchType, "owner_equity"),
+        eq(bankTransactionMatches.matchType, "loan"),
+        eq(bankTransactionMatches.matchType, "expense_refund"),
+      ),
+    )
+    .orderBy(sql`${bankTransactionMatches}.rowid`)
+    .all()) {
+    if (!tx.date) continue;
     const amountMinor = toMinor(tx.amount);
     if (amountMinor === 0) continue;
     const amount = fromMinor(Math.abs(amountMinor));
     const moneyIn = amountMinor < 0;
+    if (m.matchType === "expense_refund") {
+      // Money back from a vendor: Dr Cash / Cr Expenses (the uncategorized expense account).
+      const date = tx.date.slice(0, 10);
+      const common = {
+        entryId: `bank-${tx.sourceId}`,
+        date,
+        currencyCode: cur(tx.currencyCode),
+        description: `Expense refund${tx.merchant ? ` — ${tx.merchant}` : ""}`,
+        detailType: "bank-transaction",
+      };
+      post({ ...common, role: "cash", ...(moneyIn ? { debit: amount } : { credit: amount }) });
+      post({
+        ...common,
+        role: "expense",
+        account: accounts.expense(undefined, false, date),
+        subAccountName: "Uncategorized",
+        ...(moneyIn ? { credit: amount } : { debit: amount }),
+      });
+      continue;
+    }
     const role = m.matchType === "loan" ? "loan" : "equity";
     const label = `${role === "loan" ? "Loan" : "Owner's equity"}${tx.merchant ? ` — ${tx.merchant}` : ""}`;
     const common = {

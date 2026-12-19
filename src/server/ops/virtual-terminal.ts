@@ -7,6 +7,11 @@
  * - POST /api/invoices/:sourceId/charge: a card PaymentIntent for the amount (up to what's due),
  *   optionally set up to save the card for AutoPay → its client secret, which the browser confirms
  *   with Stripe Elements. The card is entered in Stripe's field and goes straight to Stripe.
+ * - POST /api/invoices/:sourceId/charge with useSavedMethod: charges the client's saved card or bank
+ *   account (AutoPay's, src/server/payments/saved-cards.ts) off-session, like FreshBooks' Charge Card
+ *   with a card on file. A card that succeeds is recorded straight away; a bank debit is "processing"
+ *   until Stripe's webhook, and the invoice's pay link is off meanwhile. A bank that wants the client
+ *   to confirm (SCA, authentication_required) or a decline is answered in the modal: nothing charged.
  * - POST /api/invoices/:sourceId/charge/confirm: reads the PaymentIntent back from Stripe and records
  *   the payment if it succeeded (the webhook does the same; whichever is first records it, once).
  */
@@ -15,10 +20,21 @@ import { z } from "zod";
 import { clients, invoices } from "../../db/schema";
 import { formatMinor, parseMinor } from "../../shared/money";
 import { isRecord } from "../app-helpers";
-import { getSavedCard, isAutoBillPending } from "../payments/saved-cards";
+import {
+  cardChargeStateOf,
+  cardLabel,
+  getSavedCard,
+  isSavedCardExpired,
+  savedCardDto,
+  savedChargePending,
+  setCardChargeState,
+} from "../payments/saved-cards";
+import type { SavedCardRow } from "../payments/saved-cards";
 import { recordVirtualTerminalPayment, VIRTUAL_TERMINAL_KIND } from "../payments/virtual-terminal";
 import {
+  chargeSavedCard,
   createCardPaymentIntent,
+  isBankMethodType,
   createStripeCustomer,
   getStripePaymentIntentFull,
   savedMethodFromPaymentIntent,
@@ -31,6 +47,7 @@ import {
   settingsOf,
 } from "./public-shared";
 import { assertVisible } from "./record-scope";
+import type { StripeConfig } from "../stripe";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -41,6 +58,8 @@ export const ChargeInput = ChargeInfoInput.extend({
     .optional()
     .nullable(),
   saveCard: z.boolean().optional(),
+  /** Charge the client's saved card or bank account instead of a card typed into Stripe's field. */
+  useSavedMethod: z.boolean().optional(),
   /** Made once per Charge card form: a retried request gets the same PaymentIntent back. */
   requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
 });
@@ -69,14 +88,33 @@ export const info = defineOp({
     const inv = loadInvoice(ctx, sourceId);
     const stripe = getStripeCheckoutConfig(ctx);
     const key = getStripePublishableKey(ctx);
+    const saved = stripe ? getSavedCard(ctx.db, inv.clientSourceId) : null;
+    const pending = savedChargePending(inv);
+    const last = cardChargeStateOf(inv);
     return {
       ok: true as const,
       data: {
-        available: Boolean(stripe && key),
+        // A saved method can be charged without Stripe.js, so without the publishable key too.
+        available: Boolean(stripe && (key || saved)),
         reason: !stripe
           ? "Set up Stripe in Settings → Payments first."
-          : !key
+          : !key && !saved
             ? "Add your Stripe publishable key in Settings → Payments to charge cards here."
+            : null,
+        /** A new card can be typed in (Stripe Elements needs the publishable key). */
+        canEnterCard: Boolean(stripe && key),
+        enterCardReason:
+          stripe && !key
+            ? "Add your Stripe publishable key in Settings → Payments to enter a new card."
+            : null,
+        /** The client's card or bank account on file (FreshBooks: saved under the client's details). */
+        savedMethod: saved ? { ...savedCardDto(saved), expired: isSavedCardExpired(saved) } : null,
+        /** A saved method is being charged for this invoice (AutoPay or Charge Card): wait for it. */
+        pendingCharge: pending,
+        /** A saved bank debit from Charge Card that failed after it was made. */
+        lastFailure:
+          last?.status === "failed"
+            ? { card: last.card, amount: last.amount, message: last.message ?? null, at: last.at }
             : null,
         publishableKey: stripe ? key : null,
         outstanding: formatMinor(invoiceOutstandingMinor(inv)),
@@ -94,33 +132,27 @@ export const info = defineOp({
 export const create = defineOp({
   access: "session",
   input: ChargeInput,
-  run: async (ctx, { sourceId, amount, saveCard, requestId }) => {
+  run: async (ctx, input) => {
     requireAdmin(ctx);
+    const { sourceId, amount, saveCard, requestId } = input;
     const inv = loadInvoice(ctx, sourceId);
     const stripe = getStripeCheckoutConfig(ctx);
+    if (input.useSavedMethod) {
+      if (!stripe) throw new OpError(409, "Charging a card needs Stripe in Settings → Payments.");
+      return chargeSavedMethod(ctx, stripe, inv, amount, requestId);
+    }
     const key = getStripePublishableKey(ctx);
     if (!stripe || !key)
       throw new OpError(
         409,
         "Charging a card needs Stripe and its publishable key in Settings → Payments.",
       );
-    if (isAutoBillPending(inv))
+    if (savedChargePending(inv))
       throw new OpError(
         409,
         "The client's saved payment method is being charged for this invoice.",
       );
-    const outstandingMinor = invoiceOutstandingMinor(inv);
-    if (outstandingMinor <= 0) throw new OpError(409, "This invoice has nothing left to pay.");
-    const amountMinor =
-      amount === undefined || amount === null || amount === ""
-        ? outstandingMinor
-        : parseMinor(amount);
-    if (!(amountMinor > 0)) throw new OpError(400, "Enter an amount greater than 0");
-    if (amountMinor > outstandingMinor)
-      throw new OpError(
-        400,
-        `You can charge up to ${formatMinor(outstandingMinor)} on this invoice`,
-      );
+    const amountMinor = chargeAmountMinor(inv, amount);
     const save = Boolean(saveCard && inv.clientSourceId);
     const currency = (
       inv.currencyCode ||
@@ -159,7 +191,7 @@ export const create = defineOp({
         metadata: {
           freshbos_kind: VIRTUAL_TERMINAL_KIND,
           invoice_source_id: inv.sourceId,
-          charged_by: (auth.member.fullName || auth.member.email || "staff").slice(0, 100),
+          charged_by: chargedBy(auth),
           ...(save ? { save_card: "1" } : {}),
         },
       });
@@ -188,6 +220,209 @@ export const create = defineOp({
     }
   },
 });
+
+type InvoiceRow = typeof invoices.$inferSelect;
+type ChargeAuth = ReturnType<typeof sessionOf>;
+
+/** The amount to charge: what's due when blank, never more than that. */
+function chargeAmountMinor(inv: InvoiceRow, amount: string | number | null | undefined): number {
+  const outstandingMinor = invoiceOutstandingMinor(inv);
+  if (outstandingMinor <= 0) throw new OpError(409, "This invoice has nothing left to pay.");
+  const amountMinor =
+    amount === undefined || amount === null || amount === ""
+      ? outstandingMinor
+      : parseMinor(amount);
+  if (!(amountMinor > 0)) throw new OpError(400, "Enter an amount greater than 0");
+  if (amountMinor > outstandingMinor)
+    throw new OpError(400, `You can charge up to ${formatMinor(outstandingMinor)} on this invoice`);
+  return amountMinor;
+}
+
+function chargedBy(auth: ChargeAuth): string {
+  return (auth.member.fullName || auth.member.email || "staff").slice(0, 100);
+}
+
+/** Invoices whose saved method is being charged by this Durable Object right now. */
+const inFlight = new Set<string>();
+
+export type SavedChargeResult =
+  /** Charged and recorded (a card), or Stripe has it and its webhook records it. */
+  | { status: "succeeded"; recorded: boolean; paymentIntentId: string }
+  /** A bank debit: it settles in a few business days (payment_intent.succeeded). */
+  | { status: "processing"; paymentIntentId: string }
+  /** The client's bank wants them to confirm the payment (SCA): send them the invoice to pay. */
+  | { status: "requires_authentication"; message: string; paymentIntentId: string | null }
+  | { status: "declined"; message: string; code: string | null; paymentIntentId: string | null };
+
+/**
+ * Charge Card with the client's saved method (FreshBooks: a saved card "can be used to pay for future
+ * invoices", https://support.freshbooks.com/hc/en-us/articles/360007126671). Off-session, with an
+ * idempotency key per invoice, form and amount: a double click or a retried request is one charge.
+ * The invoice is marked pending first (Stripe's webhook can arrive before its answer), which also
+ * turns its pay link off and stops another charge until this one is settled.
+ */
+async function chargeSavedMethod(
+  ctx: OpContext,
+  stripe: StripeConfig,
+  inv: InvoiceRow,
+  amount: string | number | null | undefined,
+  requestId: string,
+): Promise<{ ok: true; data: SavedChargeResult & { card: string; amount: string } }> {
+  const found = getSavedCard(ctx.db, inv.clientSourceId);
+  if (!found)
+    throw new OpError(
+      409,
+      "This client has no saved card or bank account. Use a different card, or use Request card details on the client's page.",
+    );
+  const card: SavedCardRow = found;
+  if (isSavedCardExpired(card))
+    throw new OpError(
+      409,
+      `${cardLabel(card)} has expired. Use a different card, or ask the client to update it.`,
+    );
+  const prior = cardChargeStateOf(inv);
+  const sameRequest = prior?.status === "pending" && prior.requestId === requestId;
+  // A charge waiting on Stripe's answer (a double click): one request at a time per invoice.
+  if (inFlight.has(inv.sourceId) || (savedChargePending(inv) && !sameRequest))
+    throw new OpError(
+      409,
+      "The client's saved payment method is already being charged for this invoice.",
+    );
+  const amountMinor = chargeAmountMinor(inv, amount);
+  const amountText = formatMinor(amountMinor);
+  const label = cardLabel(card);
+  const method = isBankMethodType(card.methodType) ? ("bank" as const) : ("card" as const);
+  const currency = (inv.currencyCode || settingsOf(ctx).business?.currency || "USD").toUpperCase();
+  const auth = sessionOf(ctx);
+  const state = {
+    status: "pending" as const,
+    requestId,
+    card: label,
+    method,
+    amount: amountText,
+    paymentIntentId: prior && sameRequest ? prior.paymentIntentId : null,
+  };
+  inFlight.add(inv.sourceId);
+  try {
+    return await runSavedCharge();
+  } finally {
+    inFlight.delete(inv.sourceId);
+  }
+
+  async function runSavedCharge(): Promise<{
+    ok: true;
+    data: SavedChargeResult & { card: string; amount: string };
+  }> {
+    setCardChargeState(ctx.db, inv.sourceId, state);
+    ctx.services.recordEvent("invoice.card_charge_started", "domain-api", {
+      userSourceId: auth.userSourceId,
+      invoiceSourceId: inv.sourceId,
+      amount: amountText,
+      currencyCode: currency,
+      savedMethod: label,
+    });
+    const charge = () =>
+      chargeSavedCard(stripe, {
+        amount: amountText,
+        currency,
+        customerId: card.customerId,
+        paymentMethodId: card.paymentMethodId,
+        methodType: card.methodType,
+        mandateId: card.mandateId,
+        description: `Invoice ${inv.invoiceNumber ?? inv.sourceId}`,
+        idempotencyKey: `freshbos-vt-saved-${inv.sourceId}-${requestId}-${amountMinor}`,
+        metadata: {
+          freshbos_kind: VIRTUAL_TERMINAL_KIND,
+          invoice_source_id: inv.sourceId,
+          charged_by: chargedBy(auth),
+          saved_method: "1",
+          payment_method_type: card.methodType ?? "card",
+        },
+      });
+    // A lost answer isn't a decline: asking again with the same key returns the first charge.
+    let result = await charge();
+    for (
+      let tries = 1;
+      tries < 3 && result.outcome === "failed" && result.code === "network_error";
+      tries++
+    )
+      result = await charge();
+    if (result.outcome === "failed" && result.code === "network_error")
+      // Still unknown: it stays pending (no pay link, no second charge) until Stripe's webhook says.
+      throw new OpError(
+        502,
+        "Stripe couldn't be reached, so it's not known yet whether the client was charged. Check the payment in Stripe before charging again.",
+      );
+    const data = { card: label, amount: amountText };
+    if (result.outcome === "started") {
+      if (result.status === "processing") {
+        setCardChargeState(ctx.db, inv.sourceId, {
+          ...state,
+          paymentIntentId: result.paymentIntentId,
+        });
+        return {
+          ok: true,
+          data: { ...data, status: "processing", paymentIntentId: result.paymentIntentId },
+        };
+      }
+      setCardChargeState(ctx.db, inv.sourceId, {
+        ...state,
+        paymentIntentId: result.paymentIntentId,
+      });
+      // Succeeded: record it now from Stripe's copy (the webhook records it if this read fails).
+      let recorded = false;
+      try {
+        const intent = await getStripePaymentIntentFull(stripe, result.paymentIntentId);
+        if (intent)
+          recorded = recordVirtualTerminalPayment(
+            { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent },
+            intent,
+            null,
+            "domain-api",
+          );
+      } catch {
+        // payment_intent.succeeded records it.
+      }
+      return {
+        ok: true,
+        data: { ...data, status: "succeeded", recorded, paymentIntentId: result.paymentIntentId },
+      };
+    }
+    // Nothing was charged: the invoice can be paid again.
+    setCardChargeState(ctx.db, inv.sourceId, null);
+    const sca = result.code === "authentication_required";
+    const message = sca
+      ? "The client's bank wants them to confirm this payment themselves. Send them the invoice so they can pay it with the card."
+      : result.message.replace(/^Stripe: /, "").slice(0, 300);
+    ctx.services.recordEvent("invoice.card_charge_failed", "domain-api", {
+      userSourceId: auth.userSourceId,
+      invoiceSourceId: inv.sourceId,
+      invoiceNumber: inv.invoiceNumber,
+      card: label,
+      method,
+      amount: amountText,
+      code: result.code,
+      message,
+    });
+    return {
+      ok: true,
+      data: sca
+        ? {
+            ...data,
+            status: "requires_authentication",
+            message,
+            paymentIntentId: result.paymentIntentId,
+          }
+        : {
+            ...data,
+            status: "declined",
+            message,
+            code: result.code,
+            paymentIntentId: result.paymentIntentId,
+          },
+    };
+  }
+}
 
 export const confirm = defineOp({
   access: "session",

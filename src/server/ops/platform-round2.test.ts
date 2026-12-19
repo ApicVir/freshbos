@@ -163,7 +163,11 @@ describe("MCP list_expenses", () => {
     expect(await call(cat!.source_id)).toContain("Paper Co");
     expect(await call(cat!.category.toUpperCase())).toContain("Paper Co");
     expect(await call(cat!.category.slice(0, 4).toLowerCase())).toContain("Paper Co");
-    expect(await call("No such category")).not.toContain("Paper Co");
+    // QA round 3: an unknown name is an error that lists the categories, not an empty list.
+    const unknown = await call("No such category");
+    expect(unknown).not.toContain("Paper Co");
+    expect(unknown).toContain('No expense category is called "No such category"');
+    expect(unknown).toContain(cat!.category);
   });
 });
 
@@ -190,5 +194,14 @@ describe("actions a role can't take are hidden", () => {
     expect(canRequest(perms("accountant"), "POST", "/api/emails/send")).toBe(false);
     expect(canRequest(perms("admin"), "PUT", "/api/resources/invoices/1")).toBe(true);
     expect(canRequest(perms("manager"), "GET", "/api/resources/bankConnections")).toBe(false);
+  });
+
+  // QA round 3: Remove Payment and bulk Delete on Payments and Bills showed, then failed with 403.
+  it("managers and accountants get no Delete for payments or bills; admins do", () => {
+    for (const role of ["manager", "accountant"] as const) {
+      for (const path of ["/api/resources/payments/x", "/api/resources/bills/x"])
+        expect(canRequest(perms(role), "DELETE", path), `${role} ${path}`).toBe(false);
+    }
+    expect(canRequest(perms("admin"), "DELETE", "/api/resources/payments/x")).toBe(true);
   });
 });

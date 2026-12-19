@@ -30,6 +30,7 @@ export const EMAIL_TEMPLATE_IDS = [
   "refund",
   "comment_reply",
   "portal_invite",
+  "card_request",
 ] as const;
 export type EmailTemplateId = (typeof EMAIL_TEMPLATE_IDS)[number];
 
@@ -211,6 +212,23 @@ export const EMAIL_TEMPLATE_TYPES: EmailTemplateType[] = [
         name: "sign_in_link",
         description:
           "The one-time sign-in link (added at the end when you don't use it; never kept in the email log)",
+      },
+      { name: "account_link", description: "The client account sign-in page" },
+      SIGNATURE_FIELD,
+    ],
+    required: ["sign_in_link"],
+  },
+  {
+    id: "card_request",
+    label: "Payment details request",
+    description:
+      "Sent with Request card details on a client's page or a recurring template with AutoPay.",
+    fields: [
+      ...CLIENT_FIELDS,
+      {
+        name: "sign_in_link",
+        description:
+          "The one-time link to add a card or bank account (added at the end when you don't use it; never kept in the email log)",
       },
       { name: "account_link", description: "The client account sign-in page" },
       SIGNATURE_FIELD,

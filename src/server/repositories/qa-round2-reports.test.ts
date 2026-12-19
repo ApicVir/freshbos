@@ -309,6 +309,13 @@ describe("Bank Reconciliation Summary per account (bug 5)", () => {
           currencyCode: "USD",
           rawJson: {},
         },
+        {
+          sourceId: "bank-c",
+          institutionName: "Unused Bank",
+          accountName: "Savings",
+          currencyCode: "USD",
+          rawJson: {},
+        },
       ])
       .run();
     // Stored as bank feeds send them: money out positive, money in negative.
@@ -332,6 +339,25 @@ describe("Bank Reconciliation Summary per account (bug 5)", () => {
           currencyCode: "USD",
           rawJson: {},
         },
+        {
+          sourceId: "tx-3",
+          bankConnectionSourceId: "bank-a",
+          date: "2022-01-15",
+          merchant: "Card fee",
+          amount: "40.00",
+          currencyCode: "USD",
+          rawJson: {},
+        },
+        {
+          // Outside the range: Unused Bank has no activity in January.
+          sourceId: "tx-4",
+          bankConnectionSourceId: "bank-c",
+          date: "2022-02-15",
+          merchant: "Interest",
+          amount: "-1.00",
+          currencyCode: "USD",
+          rawJson: {},
+        },
       ])
       .run();
     const r = report("bank-reconciliation-summary", { start: "2022-01-01", end: "2022-01-31" });
@@ -341,11 +367,13 @@ describe("Bank Reconciliation Summary per account (bug 5)", () => {
     const totalB = r.rows.find((x) => x.label === "Total Sample Credit Union · Operating (USD)");
     expect(totalB?.cells.slice(2)).toEqual([0, 9975]);
     const totalA = r.rows.find((x) => x.label === "Total Example Bank · Checking (USD)");
-    expect(totalA?.cells.slice(2)).toEqual([0, 0]);
+    expect(totalA?.cells.slice(2)).toEqual([0, -40]);
     expect(r.rows.find((x) => x.label === "2022-01-01")?.cells[3]).toBe(10000);
     expect(r.rows.find((x) => x.label === "2022-01-31")?.cells[3]).toBe(-25);
     expect(r.summaryCards?.find((c) => c.label === "Money In")?.value).toBe(10000);
-    expect(r.summaryCards?.find((c) => c.label === "Money Out")?.value).toBe(-25);
+    expect(r.summaryCards?.find((c) => c.label === "Money Out")?.value).toBe(-65);
+    // An account with no activity in the range isn't listed (QA round 3).
+    expect(sections).not.toContain("Unused Bank · Savings");
   });
 });
 

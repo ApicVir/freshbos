@@ -112,6 +112,8 @@ export type InvoiceRow = {
   id: number;
   sourceId: string;
   clientSourceId: string | null;
+  /** The recurring template that made it (lists only; src/server/repositories/resources.ts). */
+  recurringProfileSourceId?: string | null;
   invoiceNumber: string | null;
   status: string | null;
   paymentStatus: string | null;
@@ -166,6 +168,9 @@ export type PaymentRow = {
   currencyCode: string | null;
   amount: string | null;
   date: string | null;
+  /** Stripe, PayPal…: the payment was taken online (only refunds give it back). */
+  gateway?: string | null;
+  fromCredit?: boolean | number | null;
   rawJson?: Raw;
 };
 
@@ -189,6 +194,8 @@ export type ExpenseRow = {
   billable?: number | boolean | null;
   status?: number | null;
   storage_status?: string | null;
+  /** SHA-256 of the receipt file (duplicate detection, #301). */
+  receipt_sha256?: string | null;
   visibility_state?: number | null;
   rawJson?: Raw;
 };

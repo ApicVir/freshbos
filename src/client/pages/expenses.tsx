@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  ensureOk,
   apiGet,
   apiSend,
   clientNameMap,
@@ -53,17 +54,25 @@ import type { ListColumn } from "../components/kit";
 import { Dropdown, PageHeader, StatusBadge } from "../components/ui";
 import { CameraCaptureButton } from "../components/camera-capture";
 import { useToast } from "../components/toast";
+import { useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
-import { useToday } from "../lib/business";
+import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import { splitExpenseTotal } from "../../shared/expense-tax";
 import { compoundTaxLookup } from "../../shared/document-math";
 import {
   clientForProject,
+  duplicateExpenseBody,
+  expenseMerchants,
   expenseProjectsForClient,
+  lastExpenseCurrency,
   projectAfterClientChange,
+  rememberExpenseCurrency,
+  saveExpenseDraft,
 } from "../lib/expense-form";
+import { uploadReceipt } from "./documents/receipt";
+import { NewExpenseCategory } from "../components/new-expense-category";
 import {
   RECEIPT_ACCEPT,
   currencyOptions,
@@ -77,8 +86,26 @@ import { BillPaymentsToReview } from "./bill-payments-review";
 import { billVendorMatches, expenseVendorMatches, vendorContactName } from "./bill-vendors";
 import { ExpensesSubTabs } from "./recurring-expenses";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
+import {
+  duplicateHitHeadline,
+  duplicateReasonsText,
+  useDuplicateExpenseCheck,
+} from "../components/duplicate-expense-check";
+import type { DuplicateHit } from "../components/duplicate-expense-check";
+import {
+  DUPLICATE_SENSITIVITIES,
+  findDuplicateGroups,
+  normalizeSensitivity,
+  SENSITIVITY_RULES,
+} from "../../shared/expense-duplicates";
+import type { DuplicateSensitivity } from "../../shared/expense-duplicates";
 import { BulkEditExpensesModal, bulkUpdateExpenses, MAX_BULK_EXPENSES } from "./expense-bulk-edit";
 import type { BulkEditMode } from "./expense-bulk-edit";
+import { MarkAsBillPaymentModal } from "./expense-bill-payment";
+import { bulkExpenseInvoice } from "./expense-bulk-invoice";
+import { ExportExpensesModal, expensesToExport } from "./expense-export";
+import type { ExportFilter } from "./expense-export";
+import { DecimalInput } from "../components/decimal-input";
 
 // ─── Local Types & Hooks for Expenses / Files ────────────────────────────────
 
@@ -459,6 +486,9 @@ interface DuplicateGroup {
   date: string;
   amount: number;
   currency: string;
+  /** How sure (0-100) and why it was flagged (src/shared/expense-duplicates.ts). */
+  score: number;
+  reasons: string[];
   items: ExpenseRow[];
 }
 
@@ -479,13 +509,6 @@ const STARTER_EXPENSE_CATEGORIES = [
   "Utilities",
 ] as const;
 
-function duplicateSignature(items: ExpenseRow[]): string {
-  return items
-    .map((e) => expId(e))
-    .sort()
-    .join(",");
-}
-
 // ─── 1. EXPENSES PAGE (/expenses) ──────────────────────────
 
 /** FreshBooks vis_state: 0 active, 1 deleted, 2 archived. */
@@ -498,6 +521,17 @@ function expenseTableVisibility(e: ExpenseRow): number {
   if (v === VIS_ARCHIVED) return 1;
   if (v === VIS_DELETED) return 2;
   return 0;
+}
+
+/** Advanced Search's merchant filter: part of the merchant name, any case. */
+export function expenseMerchantMatches(e: { vendor?: unknown }, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  return (
+    !q ||
+    String(e.vendor ?? "")
+      .toLowerCase()
+      .includes(q)
+  );
 }
 
 /**
@@ -519,14 +553,19 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   );
   const createExpense = useCreateResource("expenses");
   const updateExpense = useUpdateExpenseItem();
+  const duplicates = useDuplicateExpenseCheck();
 
   // UI State
   const [showOnboarding, setShowOnboarding] = useState(true);
   const [showDuplicateAlert, setShowDuplicateAlert] = useState(true);
   const [showDuplicateModal, setShowDuplicateModal] = useState(false);
   // "Keep both" decisions are saved in settings so reviewed groups stay dismissed after reload.
-  const duplicateSettings = useSettingsSection<{ ignoredGroups?: string[] }>("expenseDuplicates");
+  const duplicateSettings = useSettingsSection<{
+    ignoredGroups?: string[];
+    sensitivity?: DuplicateSensitivity;
+  }>("expenseDuplicates");
   const saveDuplicateSettings = useSaveSettings("expenseDuplicates");
+  const duplicateSensitivity = normalizeSensitivity(duplicateSettings.data?.sensitivity);
   const ignoredDuplicateGroups = useMemo(
     () =>
       new Set(
@@ -556,6 +595,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     rows: ExpenseRow[];
     clear: () => void;
   } | null>(null);
+  // Bulk Actions → Mark as Bill Payment (#303): the expenses, and how to clear the selection.
+  const [billPayment, setBillPayment] = useState<{ rows: ExpenseRow[]; clear: () => void } | null>(
+    null,
+  );
+  const canPayBills = useCanRequest()("POST", "/api/resources/billPayments");
   const [newCategoryName, setNewCategoryName] = useState("");
   const createCategory = useCreateResource("expenseCategories");
   const today = useToday();
@@ -568,6 +612,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const [filterReceipt, setFilterReceipt] = useState("");
   const [filterDateFrom, setFilterDateFrom] = useState("");
   const [filterDateTo, setFilterDateTo] = useState("");
+  const [filterMerchant, setFilterMerchant] = useState("");
 
   // Inline New Expense state
   const [newVendor, setNewVendor] = useState("");
@@ -575,13 +620,20 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const [newCategoryLabel, setNewCategoryLabel] = useState("");
   const [newDate, setNewDate] = useState("");
   const [newClientId, setNewClientId] = useState("");
+  const [newProjectId, setNewProjectId] = useState("");
   const [newNotes, setNewNotes] = useState("");
   const [newAmount, setNewAmount] = useState("");
   const [newTaxAmount, setNewTaxAmount] = useState("");
   const [newTaxId, setNewTaxId] = useState("");
-  // Whether the entered amount is the total paid (tax included) or the pre-tax amount.
-  const [newTaxInclusive, setNewTaxInclusive] = useState(true);
-  const [newCurrency, setNewCurrency] = useState("");
+  // Whether the entered amount is the total paid (tax included) or the pre-tax amount. Starts from
+  // the business setting, like the full form, so both read a typed amount the same way (#315).
+  const { expenseAmountsIncludeTax, isLoading: profileLoading } = useBusinessProfile();
+  const [newTaxInclusive, setNewTaxInclusive] = useState(expenseAmountsIncludeTax);
+  useEffect(() => {
+    if (!profileLoading) setNewTaxInclusive(expenseAmountsIncludeTax);
+  }, [expenseAmountsIncludeTax, profileLoading]);
+  // FreshBooks starts a new expense in the currency of the last one.
+  const [newCurrency, setNewCurrency] = useState(() => lastExpenseCurrency(""));
   const [newBillable, setNewBillable] = useState(false);
   const [newReceiptFile, setNewReceiptFile] = useState<File | null>(null);
   const inlineFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -645,40 +697,49 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     [allRows],
   );
 
-  // Duplicate groups: same date, amount, currency and merchant. A group the user chose to keep
-  // stays dismissed until its membership changes (e.g. another matching expense is added).
+  // Duplicate groups (#301): the same amount and currency within a few days from the same or a
+  // similar merchant, or the same receipt file, at the business's sensitivity. A group the user
+  // chose to keep stays dismissed until its membership changes (another matching expense is added).
   const duplicateGroups = useMemo<DuplicateGroup[]>(() => {
-    const byKey = new Map<string, ExpenseRow[]>();
-    for (const e of activeRows) {
-      const cents = toMinor(e.amount ?? 0);
-      if (!e.date || cents <= 0) continue;
-      const cur = expCurrency(e);
-      const vendor = String(e.vendor ?? "")
-        .trim()
-        .toLowerCase();
-      const key = `${e.date}|${cents}|${cur}|${vendor}`;
-      const list = byKey.get(key) ?? [];
-      list.push(e);
-      byKey.set(key, list);
-    }
-    const groups: DuplicateGroup[] = [];
-    for (const [key, items] of byKey.entries()) {
-      if (items.length < 2) continue;
-      const signature = duplicateSignature(items);
-      if (ignoredDuplicateGroups.has(signature)) continue;
-      groups.push({
-        key,
-        signature,
-        date: String(items[0].date ?? ""),
-        amount: Number(items[0].amount ?? 0),
-        currency: expCurrency(items[0]),
-        items,
-      });
-    }
-    return groups.sort((a, b) => b.date.localeCompare(a.date));
-  }, [activeRows, ignoredDuplicateGroups]);
+    const byId = new Map(activeRows.map((e) => [expId(e), e]));
+    return findDuplicateGroups(
+      activeRows
+        .filter((e) => e.date && toMinor(e.amount ?? 0) > 0)
+        .map((e) => ({
+          sourceId: expId(e),
+          date: String(e.date),
+          amountMinor: toMinor(e.amount ?? 0),
+          currency: expCurrency(e),
+          vendor: e.vendor ? String(e.vendor) : null,
+          receiptHashes: e.receipt_sha256 ? [String(e.receipt_sha256)] : [],
+        })),
+      duplicateSensitivity,
+    )
+      .filter((g) => !ignoredDuplicateGroups.has(g.signature))
+      .map((g) => {
+        const items = g.sourceIds
+          .map((id) => byId.get(id)!)
+          .sort((x, y) => String(y.date ?? "").localeCompare(String(x.date ?? "")));
+        return {
+          key: g.signature,
+          signature: g.signature,
+          date: String(items[0].date ?? ""),
+          amount: Number(items[0].amount ?? 0),
+          currency: expCurrency(items[0]),
+          score: g.score,
+          reasons: g.reasons,
+          items,
+        };
+      })
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [activeRows, ignoredDuplicateGroups, duplicateSensitivity]);
 
   const duplicateCount = duplicateGroups.length;
+  // Expenses in an open duplicate group show a "Potential Duplicate" link on their row.
+  const duplicateIds = useMemo(
+    () => new Set(duplicateGroups.flatMap((g) => g.items.map((e) => expId(e)))),
+    [duplicateGroups],
+  );
 
   // Filtered rows
   const filteredRows = useMemo(() => {
@@ -692,6 +753,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       if (filterReceipt === "no-receipt" && expHasReceipt(e)) return false;
       if (filterDateFrom && String(e.date ?? "") < filterDateFrom) return false;
       if (filterDateTo && String(e.date ?? "") > filterDateTo) return false;
+      if (filterMerchant && !expenseMerchantMatches(e, filterMerchant)) return false;
       return true;
     });
   }, [
@@ -702,6 +764,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     filterReceipt,
     filterDateFrom,
     filterDateTo,
+    filterMerchant,
     categoryMap,
   ]);
 
@@ -723,36 +786,42 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     const catObj = categoryOptions.find((c) => c.id === newCategorySourceId);
     const taxObj = taxOptions.find((t) => t.id === newTaxId);
     let createdId = "";
+    const body = {
+      vendor: newVendor.trim(),
+      title: newVendor.trim(),
+      ...(catObj
+        ? {
+            category_name: catObj.name,
+            categorySourceId: catObj.id,
+            category_source_id: catObj.id,
+          }
+        : {}),
+      date: newDate || today,
+      client_source_id: newClientId || null,
+      clientSourceId: newClientId || null,
+      projectSourceId: newProjectId || null,
+      notes: newNotes.trim(),
+      amount: amountNum,
+      currency_code: currency,
+      currencyCode: currency,
+      billable: newBillable ? 1 : 0,
+      ...(taxObj
+        ? {
+            taxName1: taxObj.name,
+            ...(taxObj.percent !== null ? { taxPercent1: String(taxObj.percent) } : {}),
+          }
+        : {}),
+      // An explicit amount wins; with a rate and no amount the server derives it from the rate.
+      ...(taxNum > 0 ? { taxAmount1: taxNum.toFixed(2) } : {}),
+      // Pre-tax entry: the server adds the tax on top of the entered amount.
+      ...(taxObj || taxNum > 0 ? { taxInclusive: newTaxInclusive } : {}),
+    };
+    // Warn before saving one that looks like an expense already in the books (#301).
+    if ((await duplicates.check(body)) !== "save") return;
     try {
-      const res = (await createExpense.mutateAsync({
-        vendor: newVendor.trim(),
-        title: newVendor.trim(),
-        ...(catObj
-          ? {
-              category_name: catObj.name,
-              categorySourceId: catObj.id,
-              category_source_id: catObj.id,
-            }
-          : {}),
-        date: newDate || today,
-        client_source_id: newClientId || null,
-        clientSourceId: newClientId || null,
-        notes: newNotes.trim(),
-        amount: amountNum,
-        currency_code: currency,
-        currencyCode: currency,
-        billable: newBillable ? 1 : 0,
-        ...(taxObj
-          ? {
-              taxName1: taxObj.name,
-              ...(taxObj.percent !== null ? { taxPercent1: String(taxObj.percent) } : {}),
-            }
-          : {}),
-        // An explicit amount wins; with a rate and no amount the server derives it from the rate.
-        ...(taxNum > 0 ? { taxAmount1: taxNum.toFixed(2) } : {}),
-        // Pre-tax entry: the server adds the tax on top of the entered amount.
-        ...(taxObj || taxNum > 0 ? { taxInclusive: newTaxInclusive } : {}),
-      })) as { data?: { sourceId?: string; source_id?: string } };
+      const res = (await createExpense.mutateAsync(body)) as {
+        data?: { sourceId?: string; source_id?: string };
+      };
       createdId = String(res?.data?.sourceId ?? res?.data?.source_id ?? "");
     } catch (err) {
       toast(`Could not save expense: ${(err as Error).message}`, "error");
@@ -790,10 +859,62 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     setNewAmount("");
     setNewTaxAmount("");
     setNewTaxId("");
-    setNewTaxInclusive(true);
+    setNewTaxInclusive(expenseAmountsIncludeTax);
+    rememberExpenseCurrency(currency);
+    // The next expense isn't billable to this one's client unless it's picked again (#315).
+    setNewClientId("");
+    setNewProjectId("");
+    setNewBillable(false);
     setNewReceiptFile(null);
     setShowInlineNew(false);
   }
+
+  /**
+   * "Advanced expense settings": opens the full form with what's typed here (FreshBooks carries it
+   * over), for markup, a second tax or Make Recurring. A chosen receipt is uploaded first.
+   */
+  const [openingAdvanced, setOpeningAdvanced] = useState(false);
+  async function openAdvancedExpenseForm() {
+    setOpeningAdvanced(true);
+    let receipt = null;
+    try {
+      if (newReceiptFile) receipt = await uploadReceipt(newReceiptFile);
+    } catch (err) {
+      toast(`Couldn't upload the receipt: ${(err as Error).message}`, "error");
+      setOpeningAdvanced(false);
+      return;
+    }
+    const tax = taxOptions.find((t) => t.id === newTaxId);
+    saveExpenseDraft({
+      vendor: newVendor,
+      categorySourceId: newCategorySourceId,
+      date: newDate || today,
+      notes: newNotes,
+      amount: newAmount,
+      amountIncludesTax: newTaxInclusive,
+      currencyCode: newCurrency || baseCurrency,
+      tax:
+        tax || newTaxAmount.trim()
+          ? {
+              name: tax?.name ?? "Tax",
+              percent:
+                tax?.percent !== null && tax?.percent !== undefined ? String(tax.percent) : "",
+              amount: newTaxAmount.trim(),
+            }
+          : null,
+      clientSourceId: newClientId,
+      projectSourceId: newProjectId,
+      billable: newBillable,
+      receipt,
+    });
+    navigate({ to: "/expenses/new", search: { draft: true } });
+  }
+
+  const merchantSuggestions = useMemo(() => expenseMerchants(activeRows), [activeRows]);
+  const quickProjectOptions = useMemo(
+    () => expenseProjectsForClient(projectsQuery.data ?? [], newClientId, newProjectId),
+    [projectsQuery.data, newClientId, newProjectId],
+  );
 
   /** Opens a bulk edit for the selected expenses (FreshBooks: up to 50 at a time). */
   function openBulkEdit(mode: BulkEditMode, rows: ExpenseRow[], clear: () => void) {
@@ -802,6 +923,145 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       return;
     }
     setBulkEdit({ mode, rows, clear });
+  }
+
+  // Hover → Attach Receipt: one hidden file input, aimed at the row it was opened from.
+  const attachInputRef = useRef<HTMLInputElement>(null);
+  const [attachTarget, setAttachTarget] = useState<string | null>(null);
+  async function attachReceipt(file: File) {
+    const target = attachTarget;
+    setAttachTarget(null);
+    if (!target) return;
+    try {
+      await uploadFile(file, {
+        entityType: "expense",
+        entitySourceId: target,
+        relation: "receipt",
+      });
+      await qc.invalidateQueries({ queryKey: ["expenses"] });
+      await qc.invalidateQueries({ queryKey: ["expense-detail", target] });
+      toast(`Attached ${file.name}`, "success");
+    } catch (err) {
+      toast(`Could not upload ${file.name}: ${(err as Error).message}`, "error");
+    }
+  }
+
+  /** Duplicate: a copy of every field (category, taxes, client, project, billable), dated today. */
+  async function duplicateRow(e: ExpenseRow) {
+    try {
+      const { data } = await apiGet<{
+        data: { expense: Record<string, unknown>; taxes: Record<string, unknown>[] };
+      }>(`/api/expenses/${encodeURIComponent(expId(e))}`);
+      await createExpense.mutateAsync(duplicateExpenseBody(data.expense, data.taxes ?? [], today));
+      await qc.invalidateQueries({ queryKey: ["expenses"] });
+      toast("Duplicated expense", "success");
+    } catch (err) {
+      toast(`Could not duplicate expense: ${(err as Error).message}`, "error");
+    }
+  }
+
+  /** Bulk Archive, Restore or Delete: each selected expense, then one toast with the count. */
+  async function bulkEach(
+    rows: ExpenseRow[],
+    clear: () => void,
+    verb: string,
+    run: (row: ExpenseRow) => Promise<unknown>,
+  ) {
+    const results = await Promise.allSettled(rows.map(run));
+    const failed = results.filter((r) => r.status === "rejected");
+    clear();
+    await qc.invalidateQueries({ queryKey: ["expenses"] });
+    if (failed.length)
+      toast(
+        `${verb} ${rows.length - failed.length} expense(s); ${failed.length} failed: ${((failed[0] as PromiseRejectedResult).reason as Error)?.message ?? ""}`,
+        "error",
+      );
+    else toast(`${verb} ${rows.length} expense(s)`, "success");
+  }
+
+  // More Actions → Export Expenses / Export Expense Receipts: a dialog with range and currency.
+  const [exportMode, setExportMode] = useState<"csv" | "receipts" | null>(null);
+  const exportCurrencies = useMemo(
+    () => [...new Set(allRows.map((e) => expCurrency(e)))].sort(),
+    [allRows],
+  );
+  function exportExpensesCsv(filter: ExportFilter) {
+    const rows = expensesToExport(allRows, filter, defaultCurrency());
+    exportCsv(
+      "expenses",
+      rows.map((e) => ({
+        date: e.date,
+        merchant: e.vendor,
+        category: expCategoryName(e, categoryMap),
+        description: e.notes,
+        client: clientMap.get(String(e.client_source_id ?? "")) ?? "",
+        amount: e.amount,
+        tax: expTaxAmount(e).toFixed(2),
+        currency: expCurrency(e),
+        billable: e.billable ? "yes" : "no",
+        status: expenseTableVisibility(e) === 0 ? "active" : "archived",
+        source: expSourceLabel(e),
+        has_receipt: expHasReceipt(e) ? "yes" : "no",
+      })),
+    );
+    toast(`Exported ${rows.length} expenses to CSV`, "success");
+    setExportMode(null);
+  }
+  async function exportReceiptsZip(filter: ExportFilter) {
+    try {
+      const res = await ensureOk(
+        await fetch("/api/expenses/receipts-export", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", Accept: "application/zip" },
+          body: JSON.stringify({
+            ...(filter.start ? { start: filter.start } : {}),
+            ...(filter.end ? { end: filter.end } : {}),
+            ...(filter.currency ? { currency: filter.currency } : {}),
+            includeArchived: filter.includeArchived,
+          }),
+        }),
+      );
+      const blob = await res.blob();
+      const name =
+        /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ??
+        "Expense-Receipts.zip";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setExportMode(null);
+    } catch (err) {
+      toast(`Could not export receipts: ${(err as Error).message}`, "error");
+    }
+  }
+
+  /** Bulk Generate Invoice: one new invoice for the selected expenses' client, then open it. */
+  async function bulkGenerateInvoice(rows: ExpenseRow[], clear: () => void) {
+    const plan = bulkExpenseInvoice(rows, defaultCurrency());
+    if ("error" in plan) {
+      toast(plan.error, "error");
+      return;
+    }
+    try {
+      const res = await apiSend<{ data?: { sourceId?: string } }>(
+        "/api/resources/invoices",
+        "POST",
+        { ...plan.body, createDate: today },
+      );
+      clear();
+      await qc.invalidateQueries({ queryKey: ["expenses"] });
+      const invoiceId = res.data?.sourceId;
+      toast(`Invoice created for ${rows.length} expense(s)`, "success");
+      if (invoiceId)
+        navigate({ to: "/invoices/$invoiceId", params: { invoiceId: String(invoiceId) } });
+    } catch (err) {
+      toast(`Could not generate the invoice: ${(err as Error).message}`, "error");
+    }
   }
 
   async function bulkSetBillable(rows: ExpenseRow[], clear: () => void, billable: boolean) {
@@ -868,6 +1128,19 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             ) : null}
           </div>
           <div className="ui-cell-sub">{expSourceLabel(e)}</div>
+          {duplicateIds.has(expId(e)) ? (
+            <button
+              type="button"
+              className="link-btn"
+              style={{ fontSize: 12, color: "#b45309", padding: 0 }}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                setShowDuplicateModal(true);
+              }}
+            >
+              Potential Duplicate
+            </button>
+          ) : null}
         </div>
       ),
     },
@@ -965,35 +1238,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               <button type="button" onClick={() => setShowImportModal(true)}>
                 Import Expenses
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  exportCsv(
-                    "expenses",
-                    filteredRows
-                      .filter((e) => expenseTableVisibility(e) === 0)
-                      .map((e) => ({
-                        date: e.date,
-                        merchant: e.vendor,
-                        category: expCategoryName(e, categoryMap),
-                        description: e.notes,
-                        amount: e.amount,
-                        tax: expTaxAmount(e).toFixed(2),
-                        currency: expCurrency(e),
-                        source: expSourceLabel(e),
-                        has_receipt: expHasReceipt(e) ? "yes" : "no",
-                      })),
-                  );
-                  toast(
-                    `Exported ${filteredRows.filter((e) => expenseTableVisibility(e) === 0).length} expenses to CSV`,
-                    "success",
-                  );
-                }}
-              >
+              <button type="button" onClick={() => setExportMode("csv")}>
                 Export Expenses
+              </button>
+              <button type="button" onClick={() => setExportMode("receipts")}>
+                Export Expense Receipts
               </button>
               <button type="button" onClick={() => setShowCategoriesModal(true)}>
                 Manage Categories{categoriesQuery.data ? ` (${categoriesQuery.data.length})` : ""}
+              </button>
+              <button type="button" onClick={() => setShowDuplicateModal(true)}>
+                Review Duplicates{duplicateCount ? ` (${duplicateCount})` : ""}
               </button>
             </Dropdown>
 
@@ -1140,9 +1395,16 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 className="input"
                 placeholder="e.g. Acme Supplies"
                 value={newVendor}
+                list="quick-expense-merchants"
+                autoComplete="off"
                 onChange={(e) => setNewVendor(e.target.value)}
                 autoFocus
               />
+              <datalist id="quick-expense-merchants">
+                {merchantSuggestions.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
             </div>
 
             <div className="field">
@@ -1157,17 +1419,20 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   );
                 }}
               >
-                <option value="">
-                  {categoryOptions.length === 0
-                    ? "No categories yet (Manage Categories)"
-                    : "Uncategorized"}
-                </option>
+                <option value="">Uncategorized Expenses</option>
                 {categoryOptions.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
                 ))}
               </select>
+              <NewExpenseCategory
+                categories={categoriesQuery.data ?? []}
+                onCreated={(id, name) => {
+                  setNewCategorySourceId(id);
+                  setNewCategoryLabel(name);
+                }}
+              />
             </div>
 
             <div className="field">
@@ -1192,13 +1457,12 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
 
             <div className="field">
               <label>Amount *</label>
-              <input
-                type="number"
-                step="0.01"
+              <DecimalInput
                 className="input"
+                aria-label="Amount"
                 placeholder="0.00"
                 value={newAmount}
-                onChange={(e) => setNewAmount(e.target.value)}
+                onValueChange={(_, text) => setNewAmount(text)}
               />
             </div>
 
@@ -1221,10 +1485,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   ))}
                 </select>
               )}
-              <input
-                type="number"
-                step="0.01"
+              <DecimalInput
                 className="input"
+                aria-label="Tax amount"
                 placeholder={(() => {
                   const t = taxOptions.find((x) => x.id === newTaxId);
                   const amt = parseAmount(newAmount);
@@ -1234,7 +1497,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   return fromMinor(Math.round((toMinor(amt) * t.percent) / divisor)).toFixed(2);
                 })()}
                 value={newTaxAmount}
-                onChange={(e) => setNewTaxAmount(e.target.value)}
+                onValueChange={(_, text) => setNewTaxAmount(text)}
               />
               {newTaxId || newTaxAmount.trim() ? (
                 <label
@@ -1288,12 +1551,41 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 className="select"
                 style={{ width: 210 }}
                 value={newClientId}
-                onChange={(e) => setNewClientId(e.target.value)}
+                onChange={(e) => {
+                  setNewClientId(e.target.value);
+                  setNewProjectId(
+                    projectAfterClientChange(
+                      projectsQuery.data ?? [],
+                      newProjectId,
+                      e.target.value,
+                    ),
+                  );
+                }}
               >
                 <option value="">Assign to Client (optional)</option>
                 {(clientsQuery.data ?? []).map((c) => (
                   <option key={c.sourceId} value={c.sourceId}>
                     {clientDisplayLabel(c)}
+                  </option>
+                ))}
+              </select>
+              {/* FreshBooks' Quick Expense can assign a project too (its client comes with it). */}
+              <select
+                className="select"
+                style={{ width: 190 }}
+                aria-label="Project"
+                value={newProjectId}
+                onChange={(e) => {
+                  setNewProjectId(e.target.value);
+                  setNewClientId(
+                    clientForProject(projectsQuery.data ?? [], e.target.value, newClientId),
+                  );
+                }}
+              >
+                <option value="">Assign to Project (optional)</option>
+                {quickProjectOptions.map((p) => (
+                  <option key={p.sourceId} value={p.sourceId}>
+                    {p.title ?? p.sourceId}
                   </option>
                 ))}
               </select>
@@ -1333,6 +1625,15 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <button
+                type="button"
+                className="btn ghost sm"
+                disabled={openingAdvanced}
+                onClick={() => void openAdvancedExpenseForm()}
+                title="Open the full expense form with these values, for markup, a second tax or Make Recurring"
+              >
+                {openingAdvanced ? "Opening…" : "Advanced expense settings"}
+              </button>
               <button type="button" className="btn" onClick={() => setShowInlineNew(false)}>
                 Cancel
               </button>
@@ -1446,21 +1747,78 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             label: "Mark Not Billable",
             onClick: (rows, clear) => bulkSetBillable(rows, clear, false),
           },
+          {
+            label: "Generate Invoice",
+            icon: <FileText size={13} />,
+            onClick: (rows, clear) => void bulkGenerateInvoice(rows, clear),
+          },
+          {
+            label: "Mark as Bill Payment",
+            isVisible: (rows) => canPayBills && rows.every((r) => expenseTableVisibility(r) !== 1),
+            onClick: (rows, clear) => {
+              if (rows.length > MAX_BULK_EXPENSES) {
+                toast(`Select up to ${MAX_BULK_EXPENSES} expenses at a time`, "error");
+                return;
+              }
+              setBillPayment({ rows, clear });
+            },
+          },
+          // A custom bar replaces ListTable's default one, so Edit, Duplicate, Archive and Delete
+          // are listed here (#276).
+          {
+            label: "Edit",
+            icon: <Pencil size={13} />,
+            isVisible: (rows) => rows.length === 1,
+            onClick: (rows, clear) => {
+              setActiveExpenseId(expId(rows[0]));
+              clear();
+            },
+          },
+          {
+            label: "Duplicate",
+            icon: <Copy size={13} />,
+            isVisible: (rows) => rows.length === 1,
+            onClick: (rows, clear) => {
+              clear();
+              void duplicateRow(rows[0]);
+            },
+          },
+          {
+            label: "Archive",
+            icon: <Archive size={13} />,
+            isVisible: (rows) => rows.some((r) => expenseTableVisibility(r) === 0),
+            onClick: (rows, clear) =>
+              void bulkEach(
+                rows.filter((r) => expenseTableVisibility(r) === 0),
+                clear,
+                "Archived",
+                (r) =>
+                  updateExpense.mutateAsync({
+                    sourceId: expId(r),
+                    patch: { visibilityState: VIS_ARCHIVED },
+                  }),
+              ),
+          },
+          {
+            label: "Restore",
+            icon: <RotateCcw size={13} />,
+            isVisible: (rows) => rows.every((r) => expenseTableVisibility(r) !== 0),
+            onClick: (rows, clear) =>
+              void bulkEach(rows, clear, "Restored", (r) =>
+                updateExpense.mutateAsync({ sourceId: expId(r), patch: { visibilityState: 0 } }),
+              ),
+          },
+          {
+            label: "Delete",
+            icon: <Trash2 size={13} />,
+            danger: true,
+            onClick: (rows, clear) => {
+              if (!window.confirm(`Delete ${rows.length} expense(s)? You can restore them later.`))
+                return;
+              void bulkEach(rows, clear, "Deleted", (r) => deleteExpenseItem.mutateAsync(expId(r)));
+            },
+          },
         ]}
-        onBulkArchive={async (rows) => {
-          const results = await Promise.allSettled(
-            rows.map((r) =>
-              updateExpense.mutateAsync({
-                sourceId: expId(r),
-                patch: { visibilityState: VIS_ARCHIVED },
-              }),
-            ),
-          );
-          const failed = results.filter((r) => r.status === "rejected").length;
-          if (failed)
-            toast(`Archived ${rows.length - failed} expense(s); ${failed} failed`, "error");
-          else toast(`Archived ${rows.length} expense(s)`, "success");
-        }}
         searchPlaceholder="Search"
         filterPredicate={(e, q) => {
           const cat = expCategoryName(e, categoryMap);
@@ -1470,7 +1828,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           return hay.includes(q.toLowerCase());
         }}
         advancedSearchContent={
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 12 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 12 }}>
+            <div className="field">
+              <label htmlFor="expense-filter-merchant">Merchant</label>
+              <input
+                id="expense-filter-merchant"
+                className="input"
+                value={filterMerchant}
+                onChange={(e) => setFilterMerchant(e.target.value)}
+                placeholder="Any merchant"
+              />
+            </div>
             <div className="field">
               <label>Category</label>
               <select
@@ -1564,6 +1932,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   setFilterBillable("");
                   setFilterDateFrom("");
                   setFilterDateTo("");
+                  setFilterMerchant("");
                 }}
               >
                 Reset Filters
@@ -1572,19 +1941,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           </div>
         }
         onEditRow={(e) => setActiveExpenseId(expId(e))}
-        onDuplicateRow={async (e) => {
-          await createExpense.mutateAsync({
-            vendor: e.vendor,
-            category_name: expCategoryName(e, categoryMap),
-            category_source_id: e.category_source_id,
-            date: today,
-            notes: e.notes,
-            amount: Number(e.amount ?? 0),
-            currency_code: expCurrency(e),
-          });
-          await qc.invalidateQueries({ queryKey: ["expenses"] });
-          toast("Duplicated expense", "success");
-        }}
+        onDuplicateRow={duplicateRow}
         onArchiveRow={async (e) => {
           const isArchived = expenseTableVisibility(e) !== 0;
           try {
@@ -1616,6 +1973,20 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         confirmDelete={false}
         moreRowActions={[
           {
+            label: "Mark as Bill Payment",
+            isVisible: (e) => canPayBills && expenseTableVisibility(e) !== 1,
+            onClick: (e) => setBillPayment({ rows: [e], clear: () => {} }),
+          },
+          {
+            label: "Attach Receipt",
+            icon: <Paperclip size={13} />,
+            isVisible: (e) => !expHasReceipt(e),
+            onClick: (e) => {
+              setAttachTarget(expId(e));
+              attachInputRef.current?.click();
+            },
+          },
+          {
             label: "Restore",
             isVisible: (e) => expenseTableVisibility(e) !== 0,
             onClick: async (e) => {
@@ -1639,6 +2010,28 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         emptyMessage="No matching expenses found."
       />
 
+      <input
+        ref={attachInputRef}
+        type="file"
+        accept="image/*,application/pdf"
+        hidden
+        onChange={(ev) => {
+          const file = ev.target.files?.[0];
+          ev.target.value = "";
+          if (file) void attachReceipt(file);
+        }}
+      />
+
+      {exportMode && (
+        <ExportExpensesModal
+          mode={exportMode}
+          today={today}
+          currencies={exportCurrencies}
+          onClose={() => setExportMode(null)}
+          onExport={exportMode === "csv" ? exportExpensesCsv : exportReceiptsZip}
+        />
+      )}
+
       {/* Live Expense & Receipt Attachment Viewer Drawer */}
       {activeExpenseId && (
         <ExpenseDetailReceiptDrawer
@@ -1653,6 +2046,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           }}
         />
       )}
+
+      {duplicates.dialog}
 
       {/* Duplicate Expenses Reviewer Modal */}
       {showDuplicateModal && (
@@ -1683,6 +2078,14 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             }
           }}
           onClose={() => setShowDuplicateModal(false)}
+          sensitivity={duplicateSensitivity}
+          onSensitivityChange={async (sensitivity) => {
+            try {
+              await saveDuplicateSettings.mutateAsync({ sensitivity });
+            } catch (err) {
+              toast(`Could not save the sensitivity: ${(err as Error).message}`, "error");
+            }
+          }}
         />
       )}
 
@@ -1784,6 +2187,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             }}
           />
         </LocalModal>
+      )}
+
+      {billPayment && (
+        <MarkAsBillPaymentModal
+          rows={billPayment.rows}
+          onClose={() => setBillPayment(null)}
+          onDone={() => {
+            billPayment.clear();
+            setBillPayment(null);
+          }}
+        />
       )}
 
       {/* Bulk edit: category, merchant, client/project or taxes */}
@@ -1983,8 +2397,9 @@ function ExpenseDetailReceiptDrawer({
 
   async function handleSave() {
     const total = parseAmount(amount);
-    if (total === null || total <= 0) {
-      toast("Enter a total amount greater than zero", "error");
+    // A $0 grand total records a full refund (FreshBooks: How do I manage my expenses?).
+    if (total === null || total < 0) {
+      toast("Enter the total amount (0 for a full refund)", "error");
       return;
     }
     const taxPatch: Record<string, unknown> = {};
@@ -2234,13 +2649,11 @@ function ExpenseDetailReceiptDrawer({
             <div style={{ display: "grid", gridTemplateColumns: "1.3fr 0.7fr", gap: 12 }}>
               <div className="field">
                 <label htmlFor={idFor("amount")}>Total Amount</label>
-                <input
+                <DecimalInput
                   id={idFor("amount")}
-                  type="number"
-                  step="0.01"
                   className="input"
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
+                  onValueChange={(_, text) => setAmount(text)}
                 />
               </div>
               <div className="field">
@@ -2593,12 +3006,17 @@ function DuplicateExpensesModal({
   onKeepAll,
   onArchiveDuplicate,
   onClose,
+  sensitivity,
+  onSensitivityChange,
 }: {
   groups: DuplicateGroup[];
   categoryMap: Map<string, string>;
   onKeepAll: (group: DuplicateGroup) => void;
   onArchiveDuplicate: (duplicateItem: ExpenseRow) => void;
   onClose: () => void;
+  /** How alike expenses must be to be flagged (Settings, per business). */
+  sensitivity: DuplicateSensitivity;
+  onSensitivityChange: (s: DuplicateSensitivity) => void;
 }) {
   return (
     <LocalModal
@@ -2611,10 +3029,34 @@ function DuplicateExpensesModal({
         </button>
       }
     >
-      <p style={{ margin: "0 0 14px", fontSize: 13.5, color: "#475569" }}>
-        These expenses share the same date, amount, currency and merchant. Archive the copies you
-        don&apos;t need, or keep them all.
+      <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "#475569" }}>
+        These expenses look like the same spending: the same amount and currency close together from
+        the same or a similar merchant, or the same receipt file. Archive the copies you don&apos;t
+        need, or keep them all.
       </p>
+      <label
+        style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, margin: "0 0 14px" }}
+      >
+        <span style={{ fontWeight: 600 }}>Sensitivity</span>
+        <select
+          className="select"
+          aria-label="Duplicate detection sensitivity"
+          value={sensitivity}
+          onChange={(e) => onSensitivityChange(e.target.value as DuplicateSensitivity)}
+          style={{ maxWidth: 160 }}
+        >
+          {DUPLICATE_SENSITIVITIES.map((s) => (
+            <option key={s} value={s}>
+              {s === "off" ? "Off" : SENSITIVITY_RULES[s].label}
+            </option>
+          ))}
+        </select>
+        <span className="muted" style={{ fontSize: 12 }}>
+          {sensitivity === "off"
+            ? "Expenses aren't checked for duplicates."
+            : SENSITIVITY_RULES[sensitivity].description}
+        </span>
+      </label>
 
       <div
         style={{
@@ -2648,9 +3090,14 @@ function DuplicateExpensesModal({
                   marginBottom: 10,
                 }}
               >
-                <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
-                  {formatDate(group.date)} · {money(group.amount, group.currency)} {group.currency}{" "}
-                  · {group.items.length} expenses
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                    {formatDate(group.date)} · {money(group.amount, group.currency)}{" "}
+                    {group.currency} · {group.items.length} expenses
+                  </div>
+                  <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                    Why: {group.reasons.join(" · ")} ({group.score}% match)
+                  </div>
                 </div>
                 <button type="button" className="btn sm" onClick={() => onKeepAll(group)}>
                   Keep All
@@ -3106,6 +3553,8 @@ type ExpenseDraft = {
   mediaType: string | null;
   fields: Record<string, unknown>;
   createdAt: string;
+  /** Expenses (or other receipts waiting) it looks like (#301). */
+  duplicates?: DuplicateHit[];
 };
 
 function useExpenseDrafts() {
@@ -3151,6 +3600,14 @@ function ExpenseDraftsPanel({ onReview }: { onReview: (draft: ExpenseDraft) => v
                 {draftText(d, "date") ? formatDate(draftText(d, "date")) : "No date"}
                 {d.staffName ? ` · from ${d.staffName}` : ""}
               </span>
+              {d.duplicates?.length ? (
+                <span
+                  style={DUPLICATE_BADGE_STYLE}
+                  title={`${duplicateHitHeadline(d.duplicates[0])} ${duplicateReasonsText(d.duplicates[0].reasons)}`}
+                >
+                  Possible duplicate
+                </span>
+              ) : null}
               <span style={{ marginLeft: "auto" }}>
                 {money(draftText(d, "amount") || "0", currency)} {currency}
               </span>
@@ -3164,6 +3621,16 @@ function ExpenseDraftsPanel({ onReview }: { onReview: (draft: ExpenseDraft) => v
     </div>
   );
 }
+
+const DUPLICATE_BADGE_STYLE = {
+  padding: "1px 6px",
+  borderRadius: 4,
+  fontSize: 11,
+  fontWeight: 600,
+  background: "#fef2f2",
+  color: "#b91c1c",
+  border: "1px solid #fecaca",
+} as const;
 
 const REVIEW_BADGE_STYLE = {
   padding: "1px 6px",
@@ -3192,6 +3659,7 @@ function UploadReceiptToExpenseModal({
   const toast = useToast();
   const qc = useQueryClient();
   const createExpense = useCreateResource("expenses");
+  const duplicates = useDuplicateExpenseCheck();
   const today = useToday();
   const [file, setFile] = useState<File | null>(null);
   const [vendor, setVendor] = useState(() =>
@@ -3340,6 +3808,24 @@ function UploadReceiptToExpenseModal({
       toast("Enter an amount greater than zero", "error");
       return;
     }
+    const cat0 = categoryOptions.find((c) => c.id === category);
+    // Warn before saving one that looks like an expense already in the books, or the same receipt
+    // uploaded before (#301).
+    const decision = await duplicates.check({
+      vendor: vendor.trim(),
+      date: date || today,
+      amount: amountNum,
+      currencyCode: currency,
+      ...(cat0 ? { categorySourceId: cat0.id } : {}),
+      ...(tax ? { taxName1: tax.name, taxAmount1: tax.amount } : {}),
+      taxInclusive: true,
+      ...(draft
+        ? { draftSourceId: draft.sourceId }
+        : uploadedId || initialFile?.sourceId
+          ? { receiptFileSourceId: uploadedId ?? initialFile?.sourceId }
+          : {}),
+    });
+    if (decision !== "save") return;
     if (draft) {
       await saveDraft(draft, amountNum);
       return;
@@ -3403,176 +3889,178 @@ function UploadReceiptToExpenseModal({
   }
 
   return (
-    <LocalModal
-      title={draft ? "Review Emailed Receipt" : "Create Expense from Receipt"}
-      onClose={onClose}
-      footer={
-        <>
-          {draft ? (
-            <button
-              className="btn"
-              style={{ marginRight: "auto" }}
-              disabled={busy}
-              onClick={() => void discardDraft(draft)}
-            >
-              Discard
-            </button>
-          ) : null}
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn primary" disabled={busy || scanning} onClick={handleSave}>
-            {busy ? "Saving..." : draft ? "Save Expense" : "Create Expense"}
-          </button>
-        </>
-      }
-    >
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {draft ? (
-          <div className="notice" role="status">
-            Read from an emailed receipt
-            {draft.staffName ? ` sent by ${draft.staffName}` : ""}. It isn't in your books until you
-            save it.{" "}
-            {draft.fileSourceId ? (
-              <a
-                href={`/api/files/${encodeURIComponent(draft.fileSourceId)}/content`}
-                target="_blank"
-                rel="noreferrer"
+    <>
+      <LocalModal
+        title={draft ? "Review Emailed Receipt" : "Create Expense from Receipt"}
+        onClose={onClose}
+        footer={
+          <>
+            {draft ? (
+              <button
+                className="btn"
+                style={{ marginRight: "auto" }}
+                disabled={busy}
+                onClick={() => void discardDraft(draft)}
               >
-                View receipt
-              </a>
+                Discard
+              </button>
             ) : null}
-          </div>
-        ) : null}
-        {!initialFile && !draft && (
-          <div className="field">
-            <CameraCaptureButton
-              onFile={(f) => void pickFile(f)}
-              disabled={scanning}
-              label={file ? "Retake photo" : "Take a photo"}
-            />
-            <label htmlFor="receipt-file-input">Receipt File (PDF, JPG, PNG)</label>
-            <input
-              id="receipt-file-input"
-              type="file"
-              accept={RECEIPT_ACCEPT}
-              className="input"
-              onChange={(e) => void pickFile(e.target.files?.[0] ?? null)}
-            />
-            {file ? (
-              <span className="field-hint">
-                {file.name || "Photo"} ({Math.max(1, Math.round(file.size / 1024))} KB)
-              </span>
-            ) : null}
-          </div>
-        )}
-
-        {scanning ? (
-          <div className="notice" role="status">
-            Reading the receipt…
-          </div>
-        ) : scanNote ? (
-          <div className="notice" role="status">
-            {scanNote}
-          </div>
-        ) : !scanAvailable && scanStatus.data?.reason ? (
-          <div className="muted" style={{ fontSize: 12.5 }}>
-            {scanStatus.data.reason}
-          </div>
-        ) : null}
-
-        <div className="field">
-          <label>Merchant *</label>
-          <input
-            className="input"
-            value={vendor}
-            onChange={(e) => setVendor(e.target.value)}
-            placeholder="Merchant name"
-          />
-        </div>
-
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-          <div className="field">
-            <label>Category</label>
-            <select
-              className="select"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-            >
-              <option value="">Uncategorized</option>
-              {categoryOptions.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label>Date</label>
-            <input
-              type="date"
-              className="input"
-              value={date || today}
-              onChange={(e) => setDate(e.target.value)}
-            />
-          </div>
-        </div>
-
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 100px", gap: 10 }}>
-          <div className="field">
-            <label>Amount *</label>
-            <input
-              type="number"
-              step="0.01"
-              className="input"
-              placeholder="0.00"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label>Currency</label>
-            <select
-              className="select"
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-            >
-              {currencyOptions(currency, defaultCurrency()).map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {tax ? (
-          <div className="muted" style={{ fontSize: 13, display: "flex", gap: 8 }}>
-            <span>
-              Includes {tax.name}: {money(tax.amount, currency)}
-            </span>
-            <button
-              type="button"
-              className="btn btn-link"
-              style={{ padding: 0, fontSize: 13 }}
-              onClick={() => setTax(null)}
-            >
-              Remove tax
+            <button className="btn" onClick={onClose}>
+              Cancel
             </button>
-          </div>
-        ) : null}
+            <button className="btn primary" disabled={busy || scanning} onClick={handleSave}>
+              {busy ? "Saving..." : draft ? "Save Expense" : "Create Expense"}
+            </button>
+          </>
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          {draft ? (
+            <div className="notice" role="status">
+              Read from an emailed receipt
+              {draft.staffName ? ` sent by ${draft.staffName}` : ""}. It isn't in your books until
+              you save it.{" "}
+              {draft.fileSourceId ? (
+                <a
+                  href={`/api/files/${encodeURIComponent(draft.fileSourceId)}/content`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  View receipt
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+          {!initialFile && !draft && (
+            <div className="field">
+              <CameraCaptureButton
+                onFile={(f) => void pickFile(f)}
+                disabled={scanning}
+                label={file ? "Retake photo" : "Take a photo"}
+              />
+              <label htmlFor="receipt-file-input">Receipt File (PDF, JPG, PNG)</label>
+              <input
+                id="receipt-file-input"
+                type="file"
+                accept={RECEIPT_ACCEPT}
+                className="input"
+                onChange={(e) => void pickFile(e.target.files?.[0] ?? null)}
+              />
+              {file ? (
+                <span className="field-hint">
+                  {file.name || "Photo"} ({Math.max(1, Math.round(file.size / 1024))} KB)
+                </span>
+              ) : null}
+            </div>
+          )}
 
-        <div className="field">
-          <label>Notes</label>
-          <input
-            className="input"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Optional description..."
-          />
+          {scanning ? (
+            <div className="notice" role="status">
+              Reading the receipt…
+            </div>
+          ) : scanNote ? (
+            <div className="notice" role="status">
+              {scanNote}
+            </div>
+          ) : !scanAvailable && scanStatus.data?.reason ? (
+            <div className="muted" style={{ fontSize: 12.5 }}>
+              {scanStatus.data.reason}
+            </div>
+          ) : null}
+
+          <div className="field">
+            <label>Merchant *</label>
+            <input
+              className="input"
+              value={vendor}
+              onChange={(e) => setVendor(e.target.value)}
+              placeholder="Merchant name"
+            />
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <div className="field">
+              <label>Category</label>
+              <select
+                className="select"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+              >
+                <option value="">Uncategorized</option>
+                {categoryOptions.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label>Date</label>
+              <input
+                type="date"
+                className="input"
+                value={date || today}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 100px", gap: 10 }}>
+            <div className="field">
+              <label>Amount *</label>
+              <DecimalInput
+                className="input"
+                aria-label="Amount"
+                placeholder="0.00"
+                value={amount}
+                onValueChange={(_, text) => setAmount(text)}
+              />
+            </div>
+            <div className="field">
+              <label>Currency</label>
+              <select
+                className="select"
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value)}
+              >
+                {currencyOptions(currency, defaultCurrency()).map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {tax ? (
+            <div className="muted" style={{ fontSize: 13, display: "flex", gap: 8 }}>
+              <span>
+                Includes {tax.name}: {money(tax.amount, currency)}
+              </span>
+              <button
+                type="button"
+                className="btn btn-link"
+                style={{ padding: 0, fontSize: 13 }}
+                onClick={() => setTax(null)}
+              >
+                Remove tax
+              </button>
+            </div>
+          ) : null}
+
+          <div className="field">
+            <label>Notes</label>
+            <input
+              className="input"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Optional description..."
+            />
+          </div>
         </div>
-      </div>
-    </LocalModal>
+      </LocalModal>
+      {duplicates.dialog}
+    </>
   );
 }
 
@@ -3586,6 +4074,8 @@ export function BillsPage() {
   const billPaymentsQuery = useResourceList<GenericRow>("billPayments");
   const qc = useQueryClient();
   const deleteBill = useDeleteResource("bills");
+  // Roles without Delete Records (Manager, Accountant) get no Delete; the server refuses it too.
+  const canDeleteBills = useCanRequest()("DELETE", "/api/resources/bills/x");
   const createBillPayment = useCreateResource("billPayments");
   const vendorNameById = useMemo(
     () => new Map((vendorsQuery.data ?? []).map((v) => [v.sourceId, String(v.title ?? "")])),
@@ -3903,31 +4393,44 @@ export function BillsPage() {
           </div>
         }
         onEditRow={(b) => setEditingBill(b)}
-        onDeleteRow={async (b) => {
-          const label = String(parseRaw(b).bill_number ?? b.title ?? "this bill");
-          if (!window.confirm(`Delete ${label} and its recorded payments? This cannot be undone.`))
-            return;
-          try {
-            await deleteBill.mutateAsync(b.sourceId);
-            toast("Bill deleted", "success");
-          } catch (err) {
-            toast(`Could not delete bill: ${(err as Error).message}`, "error");
-          }
-        }}
-        onBulkDelete={async (rows) => {
-          if (
-            !window.confirm(
-              `Delete ${rows.length} bill(s) and their recorded payments? This cannot be undone.`,
-            )
-          )
-            return;
-          const results = await Promise.allSettled(
-            rows.map((b) => deleteBill.mutateAsync(b.sourceId)),
-          );
-          const failed = results.filter((r) => r.status === "rejected").length;
-          if (failed) toast(`Deleted ${rows.length - failed} bill(s); ${failed} failed`, "error");
-          else toast(`Deleted ${rows.length} bill(s)`, "success");
-        }}
+        onDeleteRow={
+          !canDeleteBills
+            ? undefined
+            : async (b) => {
+                const label = String(parseRaw(b).bill_number ?? b.title ?? "this bill");
+                if (
+                  !window.confirm(
+                    `Delete ${label} and its recorded payments? This cannot be undone.`,
+                  )
+                )
+                  return;
+                try {
+                  await deleteBill.mutateAsync(b.sourceId);
+                  toast("Bill deleted", "success");
+                } catch (err) {
+                  toast(`Could not delete bill: ${(err as Error).message}`, "error");
+                }
+              }
+        }
+        onBulkDelete={
+          !canDeleteBills
+            ? undefined
+            : async (rows) => {
+                if (
+                  !window.confirm(
+                    `Delete ${rows.length} bill(s) and their recorded payments? This cannot be undone.`,
+                  )
+                )
+                  return;
+                const results = await Promise.allSettled(
+                  rows.map((b) => deleteBill.mutateAsync(b.sourceId)),
+                );
+                const failed = results.filter((r) => r.status === "rejected").length;
+                if (failed)
+                  toast(`Deleted ${rows.length - failed} bill(s); ${failed} failed`, "error");
+                else toast(`Deleted ${rows.length} bill(s)`, "success");
+              }
+        }
         resourceLabel="Bills"
         showArchivedToggle
         emptyMessage="No bills found. Click '+ New Bill' to record a vendor bill."
@@ -3971,11 +4474,11 @@ export function BillsPage() {
               <h4 style={{ margin: 0, fontSize: 15 }}>Record a Bill Payment</h4>
               <div className="field">
                 <label>Payment Amount</label>
-                <input
-                  inputMode="decimal"
+                <DecimalInput
                   className="input"
+                  aria-label="Payment Amount"
                   value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value)}
+                  onValueChange={(_, text) => setPayAmount(text)}
                 />
               </div>
               <div className="field">
@@ -4142,6 +4645,7 @@ export function VendorsPage() {
   const createVendor = useCreateResource("billVendors");
   const updateVendor = useUpdateResource("billVendors");
   const deleteVendor = useDeleteResource("billVendors");
+  const canDeleteVendors = useCanRequest()("DELETE", "/api/resources/billVendors/x");
   const today = useToday();
   const baseCurrency = useBaseCurrency();
 
@@ -4423,29 +4927,39 @@ export function VendorsPage() {
             .includes(q.toLowerCase());
         }}
         onEditRow={(v) => openEditVendor(v)}
-        onDeleteRow={async (v) => {
-          if (
-            !window.confirm(
-              `Delete vendor ${String(v.title ?? "")}? Existing bills keep their vendor name.`,
-            )
-          )
-            return;
-          try {
-            await deleteVendor.mutateAsync(v.sourceId);
-            toast("Vendor deleted", "success");
-          } catch (err) {
-            toast(`Could not delete vendor: ${(err as Error).message}`, "error");
-          }
-        }}
-        onBulkDelete={async (rows) => {
-          if (!window.confirm(`Delete ${rows.length} vendor(s)? This cannot be undone.`)) return;
-          const results = await Promise.allSettled(
-            rows.map((v) => deleteVendor.mutateAsync(v.sourceId)),
-          );
-          const failed = results.filter((r) => r.status === "rejected").length;
-          if (failed) toast(`Deleted ${rows.length - failed} vendor(s); ${failed} failed`, "error");
-          else toast(`Deleted ${rows.length} vendor(s)`, "success");
-        }}
+        onDeleteRow={
+          !canDeleteVendors
+            ? undefined
+            : async (v) => {
+                if (
+                  !window.confirm(
+                    `Delete vendor ${String(v.title ?? "")}? Existing bills keep their vendor name.`,
+                  )
+                )
+                  return;
+                try {
+                  await deleteVendor.mutateAsync(v.sourceId);
+                  toast("Vendor deleted", "success");
+                } catch (err) {
+                  toast(`Could not delete vendor: ${(err as Error).message}`, "error");
+                }
+              }
+        }
+        onBulkDelete={
+          !canDeleteVendors
+            ? undefined
+            : async (rows) => {
+                if (!window.confirm(`Delete ${rows.length} vendor(s)? This cannot be undone.`))
+                  return;
+                const results = await Promise.allSettled(
+                  rows.map((v) => deleteVendor.mutateAsync(v.sourceId)),
+                );
+                const failed = results.filter((r) => r.status === "rejected").length;
+                if (failed)
+                  toast(`Deleted ${rows.length - failed} vendor(s); ${failed} failed`, "error");
+                else toast(`Deleted ${rows.length} vendor(s)`, "success");
+              }
+        }
         resourceLabel="Vendors"
         showArchivedToggle
         emptyMessage="No vendors yet. Click '+ New Vendor' to add your first vendor."

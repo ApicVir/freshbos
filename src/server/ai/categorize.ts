@@ -14,6 +14,7 @@
  *
  * Only the merchant, a scrubbed description, the amount, currency and date are sent to the model.
  */
+import { JSON_LIST_SQL, jsonListParam } from "../../db/sql-lists";
 import { choice, decide } from "@tanstack/ai";
 import { eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
@@ -162,13 +163,14 @@ function pendingExpenses(
   const ids = [...uncategorizedIds];
   const filters = [
     "COALESCE(e.visibility_state, 0) != 1",
-    `(e.category_source_id IS NULL OR TRIM(e.category_source_id) = ''${ids.length ? ` OR e.category_source_id IN (${ids.map(() => "?").join(",")})` : ""})`,
+    `(e.category_source_id IS NULL OR TRIM(e.category_source_id) = ''${ids.length ? ` OR e.category_source_id IN ${JSON_LIST_SQL}` : ""})`,
     "NOT EXISTS (SELECT 1 FROM ai_category_suggestions s WHERE s.expense_source_id = e.source_id)",
   ];
-  const params: unknown[] = [...ids];
+  // Lists are one JSON parameter each: Durable Object SQLite allows 100 bound parameters.
+  const params: unknown[] = ids.length ? [jsonListParam(ids)] : [];
   if (only?.length) {
-    filters.push(`e.source_id IN (${only.map(() => "?").join(",")})`);
-    params.push(...only);
+    filters.push(`e.source_id IN ${JSON_LIST_SQL}`);
+    params.push(jsonListParam(only));
   }
   return sqlite
     .prepare(

@@ -190,7 +190,7 @@ describe("invoice totals", () => {
     expect(capped.amount).toBe("0.00");
   });
 
-  it("supports negative (credit) lines and never produces a negative total", () => {
+  it("supports negative (credit) lines and refuses a total below zero", () => {
     const db = setup();
     const withCredit = newInvoice(db, {
       lines: [
@@ -200,8 +200,17 @@ describe("invoice totals", () => {
     });
     expect(withCredit.amount).toBe("75.00");
 
-    const allCredit = newInvoice(db, { lines: [{ name: "Refund", qty: 1, unitCost: -10 }] });
-    expect(allCredit.amount).toBe("0.00");
+    // A total below zero would be stored as 0.00 and no longer match its lines (#269).
+    expect(() => newInvoice(db, { lines: [{ name: "Refund", qty: 1, unitCost: -10 }] })).toThrow(
+      "The total can't be less than zero (the lines come to -10.00)",
+    );
+    const writtenOff = newInvoice(db, {
+      lines: [
+        { name: "Work", qty: 1, unitCost: 100 },
+        { name: "Bad debt", qty: 1, unitCost: -100 },
+      ],
+    });
+    expect(writtenOff.amount).toBe("0.00");
   });
 
   it("drops empty lines and turns a bare amount into a single line", () => {
@@ -266,7 +275,11 @@ describe("invoice totals", () => {
 describe("invoice status", () => {
   it("starts as a draft unless created as sent; a sent invoice past its due date is overdue", () => {
     const db = setup();
-    const draft = newInvoice(db, { dueDate: PAST, lines: [{ name: "A", qty: 1, unitCost: 10 }] });
+    const draft = newInvoice(db, {
+      createDate: PAST,
+      dueDate: PAST,
+      lines: [{ name: "A", qty: 1, unitCost: 10 }],
+    });
     expect([draft.status, draft.v3Status, draft.displayStatus, draft.paymentStatus]).toEqual([
       "draft",
       "draft",
@@ -615,10 +628,16 @@ describe("credit notes", () => {
       dueDate: FUTURE,
       lines: [{ name: "B", qty: 1, unitCost: 50 }],
     });
+    // Asking for more than is left is refused, not cut down; without an amount, what's left is used.
+    await expect(
+      executeResourceAction(db, "creditNotes", cn.sourceId, "apply_credit", {
+        invoiceSourceId: inv2.sourceId,
+        amount: 999,
+      }),
+    ).rejects.toThrow(/The credit only has 10.00 remaining/);
     const res2 = any(
       await executeResourceAction(db, "creditNotes", cn.sourceId, "apply_credit", {
         invoiceSourceId: inv2.sourceId,
-        amount: 999,
       }),
     );
     expect(res2.payment.amount).toBe("10.00");
@@ -1082,5 +1101,35 @@ describe("deposit requested", () => {
     expect(invoice(db, inv.sourceId).rawJson).toMatchObject({ allowPartialPayments: false });
     updateTypedResource(db, "invoices", inv.sourceId, { allowPartialPayments: null });
     expect(invoice(db, inv.sourceId).rawJson).not.toHaveProperty("allowPartialPayments");
+  });
+});
+
+describe("invoice dates and totals (#269)", () => {
+  it("refuses a due date before the date of issue, on create and on update", () => {
+    const db = setup();
+    const lines = [{ name: "A", qty: 1, unitCost: 10 }];
+    expect(() =>
+      newInvoice(db, { createDate: "2026-06-01", dueDate: "2026-01-01", lines }),
+    ).toThrow("The due date can't be before the date of issue");
+    const inv = newInvoice(db, { createDate: "2026-06-01", dueDate: "2026-06-15", lines });
+    expect(() =>
+      updateTypedResource(db, "invoices", inv.sourceId, { dueDate: "2026-05-31" }),
+    ).toThrow("The due date can't be before the date of issue");
+    expect(() =>
+      updateTypedResource(db, "invoices", inv.sourceId, { createDate: "2026-07-01" }),
+    ).toThrow("The due date can't be before the date of issue");
+    // The same day is fine.
+    const same = any(updateTypedResource(db, "invoices", inv.sourceId, { dueDate: "2026-06-01" }));
+    expect(same.dueDate).toBe("2026-06-01");
+  });
+
+  it("refuses edited lines that total below zero", () => {
+    const db = setup();
+    const inv = newInvoice(db, { lines: [{ name: "Work", qty: 1, unitCost: 100 }] });
+    expect(() =>
+      updateTypedResource(db, "invoices", inv.sourceId, {
+        lines: [{ name: "Refund", qty: 1, unitCost: -200, taxName1: "GST", taxPercent1: 5 }],
+      }),
+    ).toThrow("the lines come to -210.00");
   });
 });

@@ -22,16 +22,19 @@ export function pdfOpResponse(result: OpResult<BinaryResult>): Response {
  * Packs the PDFs of a portal download into one ZIP, here in the Worker, and sends it as an
  * attachment (nosniff, never cached).
  */
-export function zipOpResponse(result: OpResult<{ files: PortalDownloadFile[] }>): Response {
+export function zipOpResponse(
+  result: OpResult<{ files: PortalDownloadFile[]; filenamePrefix?: string }>,
+): Response {
   if (!result.ok) return opResponse(result);
   const zip = createZip(result.data.files.map((f) => ({ name: f.name, data: f.bytes })));
   const day = new Date().toISOString().slice(0, 10);
+  const prefix = (result.data.filenamePrefix ?? "Documents").replaceAll(/[^A-Za-z0-9-]/g, "");
   return new Response(zip as unknown as BodyInit, {
     status: 200,
     headers: {
       "Content-Type": "application/zip",
       "Content-Length": String(zip.byteLength),
-      "Content-Disposition": `attachment; filename="Documents-${day}.zip"`,
+      "Content-Disposition": `attachment; filename="${prefix}-${day}.zip"`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     },

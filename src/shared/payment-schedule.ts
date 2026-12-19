@@ -110,9 +110,10 @@ export function validatePaymentSchedule(
     if (!(Number(inst.value) > 0)) return `Installment ${i + 1} needs an amount.`;
   }
   if (schedule.mode === "percent") {
-    // In hundredths of a percent, so 33.33 + 33.33 + 33.34 adds up exactly.
-    const total = list.reduce((sum, i) => sum + Math.round(Number(i.value) * 100), 0);
-    if (total !== 10_000) return "The installments must add up to 100%.";
+    // In ten-thousandths of a percent (what a percent is kept to), so 33.33 + 33.33 + 33.34 and
+    // 33.3333 + 33.3333 + 33.3334 both add up exactly.
+    const total = list.reduce((sum, i) => sum + Math.round(Number(i.value) * 10_000), 0);
+    if (total !== 1_000_000) return "The installments must add up to 100%.";
   } else {
     const total = list.reduce((sum, i) => sum + parseMinor(i.value), 0);
     if (total !== baseMinor)
@@ -232,9 +233,9 @@ export function addMonths(date: string, months: number): string {
 
 /**
  * The schedule for a duplicate of an invoice issued on `fromDate`, issued on `toDate`: each installment
- * moves by the same number of days, percents stay as they are. Fixed amounts stay too, unless the
- * original had a late fee added (the copy's total then differs), when they become the same split in
- * percents. Null when the invoice has no schedule.
+ * moves by the same number of days; percents and fixed amounts stay as they are (a copy leaves the
+ * original's late fee out, so its total is the one the amounts add up to). Null when the invoice has no
+ * schedule.
  */
 export function copiedSchedule(
   rawJson: unknown,
@@ -250,19 +251,59 @@ export function copiedSchedule(
     const t = Date.parse(`${date}T00:00:00Z`);
     return Number.isNaN(t) ? date : new Date(t + offset * 86_400_000).toISOString().slice(0, 10);
   };
-  const raw = isRecord(rawJson) ? rawJson : {};
-  let installments = schedule.installments.map((i) => ({ ...i, dueDate: shift(i.dueDate) }));
-  let mode = schedule.mode;
-  if (mode === "amount" && raw.late_fee_applied) {
-    const amounts = installments.map((i) => parseMinor(i.value));
-    const total = amounts.reduce((a, b) => a + b, 0);
-    if (total > 0) {
-      // In hundredths of a percent; the last takes the rounding so they add up to 100.
-      const shares = amounts.map((a) => Math.floor((a * 10_000) / total));
-      shares[shares.length - 1] += 10_000 - shares.reduce((a, b) => a + b, 0);
-      installments = installments.map((i, n) => ({ ...i, value: String(shares[n] / 100) }));
-      mode = "percent";
-    }
+  return {
+    mode: schedule.mode,
+    installments: schedule.installments.map((i) => ({ ...i, dueDate: shift(i.dueDate) })),
+  };
+}
+
+/** Amounts as percents of their sum, in hundredths of a percent, adding up to exactly 100 (the last takes the rounding). */
+function percentShares(amounts: number[]): string[] {
+  const total = amounts.reduce((a, b) => a + b, 0);
+  if (total <= 0 || !amounts.length) return amounts.map(() => "0");
+  const shares = amounts.map((a) => Math.floor((a * 10_000) / total));
+  shares[shares.length - 1] += 10_000 - shares.reduce((a, b) => a + b, 0);
+  return shares.map((s) => String(s / 100));
+}
+
+/**
+ * The editor's schedule switched between percents and fixed amounts, keeping the split: amounts become
+ * percents that add up to exactly 100 (3 × $100 of $300 is 33.33, 33.33, 33.34), percents become the
+ * amounts they come to. Unchanged when the invoice has no total yet.
+ */
+export function convertedSchedule(
+  schedule: PaymentSchedule,
+  mode: ScheduleMode,
+  baseMinor: number,
+): PaymentSchedule {
+  if (schedule.mode === mode) return schedule;
+  const amounts = installmentAmountsMinor(schedule, baseMinor);
+  if (baseMinor <= 0) return { mode, installments: schedule.installments.map((i) => ({ ...i })) };
+  const values =
+    mode === "amount" ? amounts.map((a) => (a / 100).toFixed(2)) : percentShares(amounts);
+  return {
+    mode,
+    installments: schedule.installments.map((inst, i) => ({
+      dueDate: inst.dueDate,
+      value: values[i],
+    })),
+  };
+}
+
+/**
+ * The editor's installments after choosing a new count: the dates already chosen are kept, and each new
+ * installment comes a month after the one before it (so 2 → 4 adds the next two months, in order).
+ * Values come from `even` (evenSchedule for the new count).
+ */
+export function resizedInstallments(
+  current: ScheduleInstallment[],
+  even: ScheduleInstallment[],
+): ScheduleInstallment[] {
+  const out: ScheduleInstallment[] = [];
+  for (const [i, inst] of even.entries()) {
+    const kept = current[i]?.dueDate;
+    const dueDate = kept || (i > 0 ? addMonths(out[i - 1].dueDate, 1) : inst.dueDate);
+    out.push({ dueDate, value: inst.value });
   }
-  return { mode, installments };
+  return out;
 }

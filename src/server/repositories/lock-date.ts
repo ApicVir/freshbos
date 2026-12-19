@@ -124,7 +124,11 @@ const TRANSACTION_DATES: Record<string, { label: string; date: DateReader }> = {
 TRANSACTION_DATES.otherIncome = TRANSACTION_DATES.otherIncomes;
 
 /** Bank transaction matches that post to the books themselves (ledger.ts). */
-export const POSTING_BANK_MATCH_TYPES: readonly string[] = ["owner_equity", "loan"];
+export const POSTING_BANK_MATCH_TYPES: readonly string[] = [
+  "owner_equity",
+  "loan",
+  "expense_refund",
+];
 
 function bankTransactionDate(db: DatabaseClient, sourceId: string): string | null | undefined {
   return db

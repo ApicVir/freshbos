@@ -13,7 +13,7 @@ import { businessSettings, businesses } from "../db/schema";
 import { EMPTY_BUSINESS_PROFILE } from "../shared/business";
 import type { BusinessProfile } from "../shared/business";
 import { documentBrandFrom } from "../shared/document-style";
-import { timeEntryFormat } from "../shared/time-entry-times";
+import { timeEntryFormat, timeWeekStart } from "../shared/time-entry-times";
 import {
   fiscalStartFromStored,
   fiscalStartMonthFromEnd,
@@ -179,7 +179,7 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     allowPartial: false,
     allowTips: false,
   },
-  "time-tracking": { format: "decimal", roundTo: "none", entryFormat: "duration" },
+  "time-tracking": { format: "decimal", roundTo: "none", entryFormat: "duration", weekStart: "0" },
   "recurring-templates": { autoApplyCredits: true },
   accounting: { advancedAccounting: false, financialLockDate: "" },
   apps: { connectedApps: [] },
@@ -590,7 +590,23 @@ export function getBusinessProfile(db: DatabaseClient): BusinessProfile {
     fiscalYearStartDay: fiscalStart.day,
     documentBrand: documentBrandFrom(all),
     timeEntryFormat: timeEntryFormat(all["time-tracking"]?.entryFormat),
+    timeWeekStart: timeWeekStart(all["time-tracking"]?.weekStart),
+    expenseAmountsIncludeTax: expenseAmountsIncludeTax(db),
   };
+}
+
+/**
+ * Business-wide default for expense tax entry (finance.expenseAmountsIncludeTax). Older installs kept
+ * it at the top level of raw_json. Default: true, the receipt's total with tax included (FreshBooks).
+ */
+export function expenseAmountsIncludeTax(db: DatabaseClient): boolean {
+  const finance = (readSettings(db) as Record<string, any>).finance;
+  const fromSettings =
+    finance && typeof finance === "object" ? finance.expenseAmountsIncludeTax : undefined;
+  if (fromSettings !== undefined) return fromSettings !== false;
+  const raw = db.select({ rawJson: businessSettings.rawJson }).from(businessSettings).limit(1).get()
+    ?.rawJson as Record<string, unknown> | null | undefined;
+  return !(raw && typeof raw === "object" && raw.expenseAmountsIncludeTax === false);
 }
 
 const PROFILE_TO_SETTINGS: Record<keyof BusinessProfile, [string, string] | null> = {
@@ -612,6 +628,8 @@ const PROFILE_TO_SETTINGS: Record<keyof BusinessProfile, [string, string] | null
   fiscalYearStartDay: null,
   documentBrand: null,
   timeEntryFormat: null,
+  timeWeekStart: null,
+  expenseAmountsIncludeTax: null,
 };
 
 export function updateBusinessProfile(

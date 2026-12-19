@@ -218,6 +218,8 @@ export default defineConfig(({ mode, command }) => ({
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
     exclude: ["node_modules", "dist", "data", ".cloudflare", ".wrangler"],
     environment: "node",
+    // Durable Object SQLite's 100-parameter limit, enforced on better-sqlite3 (src/test-setup.ts).
+    setupFiles: ["src/test-setup.ts"],
     env: {
       // Make sure a developer's local .env never points tests at a real database.
       DATABASE_URL: ":memory:",

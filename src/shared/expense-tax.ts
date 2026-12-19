@@ -99,10 +99,29 @@ export function splitExpenseTotal<T extends ExpenseTaxLine>(
   const totalMinor = cents(total);
   const fixedMinor = taxes.reduce((sum, t) => (rateOf(t) > 0 ? sum : sum + cents(t.amount)), 0);
   const rates = taxes.map((t) => rateOf(t) / 100);
-  const { compounded } = lineCompounding(
+  const { compounded, swap } = lineCompounding(
     { taxName1: taxes[0]?.name, taxName2: taxes[1]?.name },
     isCompound,
   );
+  if (compounded && taxes.length === 2 && rates[0] > 0 && rates[1] > 0) {
+    // The compound tax is backed out of the total first, then the primary tax out of what's left,
+    // the same way the API splits it (expenseAmounts in resources.ts), so a tax-included total
+    // gives the same cents on every path (#315).
+    const compoundAt = swap ? 0 : 1;
+    const primaryAt = 1 - compoundAt;
+    const backOut = (minor: number, percent: number) =>
+      Math.round((minor * percent) / (100 + percent));
+    const minor = [0, 0];
+    minor[compoundAt] = backOut(totalMinor, rateOf(taxes[compoundAt]));
+    minor[primaryAt] = backOut(totalMinor - minor[compoundAt], rateOf(taxes[primaryAt]));
+    const taxMinor = minor[0] + minor[1];
+    return {
+      subtotal: fixed(totalMinor - taxMinor),
+      tax: fixed(taxMinor),
+      total: fixed(totalMinor),
+      taxes: taxes.map((t, i) => ({ ...t, amount: fixed(minor[i]) })),
+    };
+  }
   const factor =
     compounded && taxes.length === 2
       ? (1 + rates[0]) * (1 + rates[1])

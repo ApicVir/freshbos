@@ -17,6 +17,7 @@ import {
   DollarSign,
   FileDown,
   FileEdit,
+  FileText,
   FolderPlus,
   History,
   Info,
@@ -76,6 +77,7 @@ import {
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import {
+  isOnlinePayment,
   isStripePayment,
   refundedLabel,
   RefundPaymentModal,
@@ -95,10 +97,11 @@ import {
   MAX_MARK_PAID,
   MAX_PRINT,
   apiLineFromPaper,
-  badDebtLine,
+  badDebtLines,
   draftsToMarkSent,
   filterExport,
   hasAutomaticReminders,
+  remindersScheduleText,
   remindersToTurnOn,
   invoicesPrintUrl,
   isDraftInvoice,
@@ -116,7 +119,7 @@ import type { GenerateNowResult } from "./documents/generate-now";
 import {
   copiedDocumentFields,
   copiedInvoiceSettings,
-  copyLine,
+  copyLines,
   invoiceDeposit,
   documentStyle,
 } from "./documents/line-taxes";
@@ -145,15 +148,22 @@ import {
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
 import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
-import { AGING_RANGES, agingRangeFor } from "../lib/invoice-search";
+import {
+  AGING_RANGES,
+  agingRangeFor,
+  invoicesFromTemplate,
+  templateFilterLabel,
+} from "../lib/invoice-search";
 import { daysOverdue, receivableBalance, summarizeReceivables } from "../../shared/receivables";
 import type { InvoiceBucket, InvoiceListSearch } from "../lib/invoice-search";
+import { DecimalInput } from "../components/decimal-input";
 
 // Only statuses displayStatus() can actually return.
 const INVOICE_STATUSES = [
   "Outstanding",
   "Paid",
   "Partially Paid",
+  "Deposit Paid",
   "Sent",
   "Viewed",
   "Draft",
@@ -220,13 +230,22 @@ function statusBeforeDeletion(inv: InvoiceRow): string {
   return String(row.v3Status || row.displayStatus || "sent").toLowerCase();
 }
 
+/** Whether the invoice asks for a deposit and the payments so far cover it. */
+function depositPaid(inv: InvoiceRow): boolean {
+  const total = Number(inv.amount ?? 0);
+  const paid = Math.max(0, total - Number(inv.outstanding ?? total));
+  return invoiceDeposit((inv.rawJson ?? {}) as Raw, total, paid).depositStatus === "paid";
+}
+
 export function displayStatus(inv: InvoiceRow, today: string): string {
   const ps = (inv.paymentStatus ?? "").toLowerCase();
   if (ps === "paid" || ps === "auto-paid") return "Paid";
   // A partly paid invoice past its due date is overdue (as on the Clients page and the dashboard).
   if (ps === "partial" || ps === "partially paid") {
     const due = Number(inv.outstanding ?? 0);
-    return due > 0 && daysOverdue(inv, today) > 0 ? "Overdue" : "Partially Paid";
+    if (due > 0 && daysOverdue(inv, today) > 0) return "Overdue";
+    // FreshBooks moves an invoice from Sent to Deposit Paid once its deposit is paid in full.
+    return depositPaid(inv) ? "Deposit Paid" : "Partially Paid";
   }
   const s = statusBeforeDeletion(inv);
   if (s === "paid") return "Paid";
@@ -246,7 +265,8 @@ export function invoiceBadgeLabel(inv: InvoiceRow, today: string): string {
   const st = displayStatus(inv, today);
   const raw = (inv.rawJson ?? {}) as Raw;
   const rawSt = String(raw.display_status ?? inv.status ?? "").toLowerCase();
-  if (st === "Paid" || st === "Partially Paid" || st === "Draft") return st;
+  if (st === "Paid" || st === "Partially Paid" || st === "Deposit Paid" || st === "Draft")
+    return st;
   if (rawSt === "viewed") return "Viewed";
   return st === "Overdue" ? "Overdue" : "Sent";
 }
@@ -313,6 +333,12 @@ export function InvoicesPage() {
   const setStatusFilter = (status: string) =>
     setSearch({ status: status ? status.toLowerCase() : undefined });
   const clientFilter = search.client ?? "";
+  const templateFilter = search.template ?? "";
+  const filterTemplate = useResource<{
+    profileNumber?: string | null;
+    description?: string | null;
+    clientSourceId?: string | null;
+  }>("recurringProfiles", templateFilter || undefined);
   const setClientFilter = (client: string) => setSearch({ client: client || undefined });
   const [currencyFilter, setCurrencyFilter] = useState("");
   const dateFrom = search.from ?? "";
@@ -406,6 +432,8 @@ export function InvoicesPage() {
         }
       }
       if (clientFilter && inv.clientSourceId !== clientFilter) return false;
+      // "View invoices from this template" (the server says which template made each invoice).
+      if (templateFilter && invoicesFromTemplate([inv], templateFilter).length === 0) return false;
       if (currencyFilter && cur !== currencyFilter.toUpperCase()) return false;
       if (dateFrom && (inv.createDate ?? "") < dateFrom) return false;
       if (dateTo && (inv.createDate ?? "") > dateTo) return false;
@@ -420,13 +448,15 @@ export function InvoicesPage() {
     kpiCurrency,
     statusFilter,
     clientFilter,
+    templateFilter,
     currencyFilter,
     dateFrom,
     dateTo,
     today,
   ]);
 
-  const archivedFiltered = archived.data ?? [];
+  // The template filter applies to the archived and deleted lists too.
+  const archivedFiltered = invoicesFromTemplate(archived.data ?? [], templateFilter || undefined);
 
   const recent = useMemo(
     () =>
@@ -441,7 +471,7 @@ export function InvoicesPage() {
   const duplicate = (i: InvoiceRow) =>
     run(async () => {
       const raw = (i.rawJson ?? {}) as Raw;
-      const lines = ((raw.lines as Raw[] | undefined) ?? []).map(copyLine);
+      const lines = copyLines(raw.lines);
       const created = await createInvoice.mutateAsync({
         clientSourceId: i.clientSourceId,
         currencyCode: i.currencyCode ?? defaultCurrency(),
@@ -1050,6 +1080,26 @@ export function InvoicesPage() {
             </RecentCardsSection>
           )}
 
+          {templateFilter ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+              <span className="badge blue">
+                Invoices from recurring template{" "}
+                {templateFilterLabel(
+                  templateFilter,
+                  filterTemplate.data?.data,
+                  names.get(filterTemplate.data?.data?.clientSourceId ?? ""),
+                )}
+              </span>
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={() => setSearch({ template: undefined })}
+              >
+                Show all invoices
+              </button>
+            </div>
+          ) : null}
+
           {/* Active KPI Filter Pill if toggled */}
           {(kpiBucketFilter || agingFilter) && (
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
@@ -1286,6 +1336,7 @@ export function InvoicesPage() {
         <BulkMarkPaidModal
           count={bulkPaid.rows.length}
           today={today}
+          issueDates={bulkPaid.rows.map((r) => r.createDate)}
           onClose={() => setBulkPaid(null)}
           onConfirm={async ({ date, method }) => {
             const unpaid = bulkPaid.rows;
@@ -1808,6 +1859,8 @@ export function InvoiceDetailPage() {
   const canEditInvoice = canRequest("PUT", `/api/resources/invoices/${invoiceId}`);
   const canSendInvoice = canRequest("POST", "/api/emails/send");
   const canCreateInvoice = canRequest("POST", "/api/resources/invoices");
+  // Remove Payment: not for roles without Delete Records, and never for an online payment (refund it).
+  const canDeletePayments = canRequest("DELETE", "/api/resources/payments/x");
   const canCreateTemplate = canRequest("POST", "/api/resources/recurringProfiles");
   const canDeleteInvoice = canRequest("DELETE", `/api/resources/invoices/${invoiceId}`);
   const [showApplyCredit, setShowApplyCredit] = useState(false);
@@ -1884,8 +1937,8 @@ export function InvoiceDetailPage() {
     ? "Deleted"
     : st === "Paid"
       ? "Paid"
-      : st === "Partially Paid"
-        ? "Partially Paid"
+      : st === "Partially Paid" || st === "Deposit Paid"
+        ? st
         : st === "Draft"
           ? "Draft"
           : rawDisp === "viewed"
@@ -1905,9 +1958,11 @@ export function InvoiceDetailPage() {
           ? "This invoice has been paid in full."
           : st === "Partially Paid"
             ? "This invoice has been partially paid."
-            : st === "Draft"
-              ? "This invoice is currently in draft."
-              : "This invoice has been sent.";
+            : st === "Deposit Paid"
+              ? "The deposit on this invoice has been paid."
+              : st === "Draft"
+                ? "This invoice is currently in draft."
+                : "This invoice has been sent.";
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceId] });
@@ -1940,19 +1995,21 @@ export function InvoiceDetailPage() {
       refresh();
       qc.invalidateQueries({ queryKey: ["resources", "sentEmails"] });
       toast("Payment reminder sent", "success");
-      // FreshBooks: a one-off reminder, "or set up automatic reminders" for this invoice.
+      // FreshBooks: a one-off reminder, "or set up automatic reminders" for this invoice. The
+      // question names the days, since with every reminder off in Settings all of them are offered.
+      if (hasAutomaticReminders(inv)) return;
+      const settings = normalizeRemindersSettings(
+        await apiGet<Record<string, unknown>>("/api/settings/reminders").catch(() => ({})),
+      );
+      const reminders = remindersToTurnOn(settings.reminders);
       if (
-        !hasAutomaticReminders(inv) &&
         window.confirm(
-          "Reminder sent. Turn on automatic reminders for this invoice, on the schedule in Settings → Reminders?",
+          `Reminder sent. Also send automatic reminders for this invoice, ${remindersScheduleText(reminders)}?`,
         )
       ) {
-        const settings = normalizeRemindersSettings(
-          await apiGet<Record<string, unknown>>("/api/settings/reminders").catch(() => ({})),
-        );
         await updateInvoice.mutateAsync({
           sourceId: inv.sourceId,
-          body: { lateReminders: remindersToTurnOn(settings.reminders) },
+          body: { lateReminders: reminders },
         });
         refresh();
         toast("Automatic reminders turned on", "success");
@@ -1981,7 +2038,7 @@ export function InvoiceDetailPage() {
         ...copiedDocumentFields(inv, raw),
         ...copiedInvoiceSettings(inv, raw),
         ...duplicatedScheduleFields(raw, inv.createDate, today),
-        lines: rawLines.map(copyLine),
+        lines: copyLines(rawLines),
       });
       toast("Invoice duplicated", "success");
       const id = r.data?.sourceId;
@@ -2031,17 +2088,18 @@ export function InvoiceDetailPage() {
     document.body.removeChild(a);
   };
 
-  // FreshBooks' Mark as Bad Debt in one step: a negative "Bad Debt" line (same tax as the other lines)
-  // brings the amount due to 0, and the server then counts the invoice as settled.
+  // FreshBooks' Mark as Bad Debt in one step: a negative "Bad Debt" line (same tax as the other lines;
+  // one per tax when they differ) brings the amount due to 0 with no tax left charged, and the server
+  // then counts the invoice as settled.
   const markBadDebt = () => {
-    const line = badDebtLine(paperLines, {
+    const badDebt = badDebtLines(paperLines, {
       discountPercent: amt(raw.discountPercent ?? raw.discount_value ?? 0),
       discountAmount: Math.abs(amt(inv.discountTotal ?? 0)),
       paid: amountPaid,
     });
-    if (!line) {
+    if (!badDebt) {
       toast(
-        "This invoice's lines have different taxes or a fixed discount. Edit it and add a negative Bad Debt line instead.",
+        "This invoice has part paid with lines taxed differently, or a fixed discount. Edit it and add negative Bad Debt lines instead.",
         "default",
       );
       return;
@@ -2049,14 +2107,16 @@ export function InvoiceDetailPage() {
     const amount = money(amountDue, currency);
     if (
       !window.confirm(
-        `Write off ${amount} as bad debt? A "Bad Debt" line of ${amount} is added, and the invoice is settled.`,
+        badDebt.length === 1
+          ? `Write off ${amount} as bad debt? A "Bad Debt" line of ${amount} is added, and the invoice is settled.`
+          : `Write off ${amount} as bad debt? A "Bad Debt" line is added for each tax on the invoice, so no tax is left charged, and the invoice is settled.`,
       )
     )
       return;
     return run(async () => {
       await updateInvoice.mutateAsync({
         sourceId: inv.sourceId,
-        body: { lines: [...paperLines.map(apiLineFromPaper), apiLineFromPaper(line)] },
+        body: { lines: [...paperLines, ...badDebt].map(apiLineFromPaper) },
       });
       refresh();
       toast("Marked as bad debt", "success");
@@ -2591,32 +2651,36 @@ export function InvoiceDetailPage() {
                             Refund
                           </button>
                         ) : null}
-                        <button
-                          type="button"
-                          className="btn ghost sm"
-                          title="Remove Payment"
-                          onClick={async () => {
-                            if (
-                              !window.confirm(
-                                `Remove this ${moneyCode(p.amount, p.currencyCode ?? currency)} payment?`,
+                        {canDeletePayments && !isOnlinePayment(p) ? (
+                          <button
+                            type="button"
+                            className="btn ghost sm"
+                            title="Remove Payment"
+                            onClick={async () => {
+                              if (
+                                !window.confirm(
+                                  `Remove this ${moneyCode(p.amount, p.currencyCode ?? currency)} payment?`,
+                                )
                               )
-                            )
-                              return;
-                            try {
-                              // The server recomputes the invoice balance and status.
-                              await deletePayment.mutateAsync(p.sourceId);
-                              refresh();
-                              toast("Payment removed", "default");
-                            } catch (err) {
-                              toast(
-                                err instanceof Error ? err.message : "Couldn't remove the payment",
-                                "error",
-                              );
-                            }
-                          }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                                return;
+                              try {
+                                // The server recomputes the invoice balance and status.
+                                await deletePayment.mutateAsync(p.sourceId);
+                                refresh();
+                                toast("Payment removed", "default");
+                              } catch (err) {
+                                toast(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Couldn't remove the payment",
+                                  "error",
+                                );
+                              }
+                            }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        ) : null}
                       </td>
                     </tr>
                   );
@@ -2711,7 +2775,11 @@ export function InvoiceDetailPage() {
 
       {/* Modals */}
       {showChargeCard ? (
-        <ChargeCardModal invoiceSourceId={inv.sourceId} onClose={() => setShowChargeCard(false)} />
+        <ChargeCardModal
+          invoiceSourceId={inv.sourceId}
+          onClose={() => setShowChargeCard(false)}
+          onSendInvoice={canSendInvoice ? () => setShowEmail(true) : undefined}
+        />
       ) : null}
       {showPayment && (
         <PaymentModal
@@ -2920,15 +2988,11 @@ function ApplyCreditModal({
                   <label htmlFor="apply-credit-amount">
                     Amount to apply ({invoice.currencyCode})
                   </label>
-                  <input
+                  <DecimalInput
                     id="apply-credit-amount"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max={maxApplicable}
                     className="input"
                     value={creditAmount}
-                    onChange={(e) => setCreditAmount(e.target.value)}
+                    onValueChange={(_, text) => setCreditAmount(text)}
                   />
                 </div>
                 <div className="field full">
@@ -2983,6 +3047,25 @@ interface RecurringProfileRow {
   discountValue?: string | null;
   discountTotal?: string | null;
   rawJson?: Raw | null;
+  /** When it last issued an invoice (the list adds it); null before its first. */
+  lastIssueDate?: string | null;
+}
+
+/** A template's status as a word: "Active", "Paused", "Completed" (stored in either case). */
+function templateStatusLabel(status: string | null | undefined): string {
+  const s = String(status || "Active").trim();
+  if (/^disabled$/i.test(s)) return "Paused";
+  return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+}
+
+/** The template's first line's item name (FreshBooks' Description column), else its description. */
+function templateDescription(r: RecurringProfileRow): string {
+  const lines = Array.isArray(r.linesJson) ? (r.linesJson as Raw[]) : [];
+  const raw = (r.rawJson ?? {}) as Raw;
+  const rawLines = Array.isArray(raw.lines) ? (raw.lines as Raw[]) : [];
+  const first = lines[0] ?? rawLines[0];
+  const name = first && typeof first.name === "string" ? first.name.trim() : "";
+  return name || (raw.description as string) || r.description || "Recurring billing template";
 }
 
 function frequencyLabelOf(value: string | null | undefined): string {
@@ -3003,9 +3086,15 @@ export function RecurringTemplatesPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
-  // Archived templates are listed too: like FreshBooks, an archived template still bills (#244).
+  // The active list, or the archived or deleted one (FreshBooks: Archive tidies the list away but
+  // the template still bills while Active; deleted templates never bill and can be restored).
+  const [view, setView] = useState<"active" | "archived" | "deleted">("active");
   const templates = useResourceList<RecurringProfileRow>("recurringProfiles", undefined, {
-    list: { includeArchived: true },
+    list: view === "active" ? undefined : { visibilityState: view === "archived" ? 2 : 1 },
+  });
+  // Archived templates still bill, so they count in the recurring revenue.
+  const archivedTemplates = useResourceList<RecurringProfileRow>("recurringProfiles", undefined, {
+    list: { visibilityState: 2 },
   });
   const clients = useResourceList<ClientRow>("clients");
   const updateTemplate = useUpdateResource("recurringProfiles");
@@ -3024,13 +3113,17 @@ export function RecurringTemplatesPage() {
 
   const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
   const rows = templates.data ?? [];
+  const billing = useMemo(
+    () => [...(view === "active" ? rows : []), ...(archivedTemplates.data ?? [])],
+    [view, rows, archivedTemplates.data],
+  );
 
   // Recurring revenue per currency; currencies are never merged or converted.
   const totalsByCurrency = useMemo(
     () =>
       [
         ...sumByCurrency(
-          rows.filter((r) => String(r.status ?? "Active").toLowerCase() === "active"),
+          billing.filter((r) => String(r.status ?? "Active").toLowerCase() === "active"),
           (r) =>
             r.currencyCode ?? ((r.rawJson as Raw)?.currency_code as string) ?? business.currency,
           (r) => Number(r.amount ?? 0),
@@ -3038,8 +3131,27 @@ export function RecurringTemplatesPage() {
       ].sort((a, b) =>
         a[0] === business.currency ? -1 : b[0] === business.currency ? 1 : a[0].localeCompare(b[0]),
       ),
-    [rows, business.currency],
+    [billing, business.currency],
   );
+
+  // A resumed or restored template picks up at its next date on or after today: the dates it
+  // missed aren't billed (#325), so say when the next invoice is.
+  const nextInvoiceNote = (saved: unknown) => {
+    const row = (saved ?? {}) as RecurringProfileRow;
+    const active = /^active$/i.test(String(row.status ?? "Active"));
+    return active && row.nextDate && Number(row.visibilityState ?? 0) !== 1
+      ? ` Next invoice: ${formatDate(row.nextDate)}.`
+      : "";
+  };
+  const setVisibility = (tpl: RecurringProfileRow, visibilityState: 0 | 2, done: string) =>
+    run(async () => {
+      const res = await updateTemplate.mutateAsync({
+        sourceId: tpl.sourceId,
+        body: { visibilityState },
+      });
+      qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
+      toast(`${done}.${visibilityState === 0 ? nextInvoiceNote(res.data) : ""}`, "success");
+    }, "Couldn't change the template");
 
   // Same path as the scheduled run (src/server/recurring): template lines, placeholders and payment terms.
   const generateInvoiceNow = (tpl: RecurringProfileRow) =>
@@ -3063,10 +3175,12 @@ export function RecurringTemplatesPage() {
 
   const setTemplateStatus = (tpl: RecurringProfileRow, status: "Active" | "Paused") =>
     run(async () => {
-      await updateTemplate.mutateAsync({ sourceId: tpl.sourceId, body: { status } });
+      const res = await updateTemplate.mutateAsync({ sourceId: tpl.sourceId, body: { status } });
       qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
       toast(
-        status === "Paused" ? "Recurring template paused" : "Recurring template resumed",
+        status === "Paused"
+          ? "Recurring template paused."
+          : `Recurring template resumed.${nextInvoiceNote(res.data)}`,
         "success",
       );
     }, "Couldn't change the template's status");
@@ -3094,12 +3208,9 @@ export function RecurringTemplatesPage() {
       header: "Description",
       width: "26%",
       render: (r: RecurringProfileRow) => {
-        const raw = (r.rawJson ?? {}) as Raw;
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <div className="cell-sub">
-              {(raw.description as string) || "Recurring billing template"}
-            </div>
+            <div className="cell-sub">{templateDescription(r)}</div>
             {Number(r.visibilityState ?? 0) === 2 ? (
               <div
                 className="cell-sub"
@@ -3117,11 +3228,19 @@ export function RecurringTemplatesPage() {
       header: "Last Issued / Next Issue Date",
       width: "20%",
       render: (r: RecurringProfileRow) => {
-        const raw = (r.rawJson ?? {}) as Raw;
+        const next = /^completed$/i.test(r.status ?? "") ? null : templateNextDate(r);
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <div className="cell-main">{formatDate(r.createDate)}</div>
-            <div className="cell-sub">Next: {formatDate(templateNextDate(r) || r.createDate)}</div>
+            <div className="cell-main">
+              {r.lastIssueDate ? formatDate(r.lastIssueDate) : "Not issued yet"}
+            </div>
+            <div className="cell-sub">
+              {next
+                ? `Next: ${formatDate(next)}`
+                : /^completed$/i.test(r.status ?? "")
+                  ? "No more invoices"
+                  : "Next: not set"}
+            </div>
           </div>
         );
       },
@@ -3160,7 +3279,7 @@ export function RecurringTemplatesPage() {
             {moneyCode(r.amount ?? 0, r.currencyCode ?? defaultCurrency())}
           </div>
           <div className="cell-sub">
-            <StatusBadge status={r.status || "Active"} />
+            <StatusBadge status={templateStatusLabel(r.status)} />
           </div>
         </div>
       ),
@@ -3228,7 +3347,7 @@ export function RecurringTemplatesPage() {
           {
             title: "Save a Template",
             description:
-              "Store the client, amount, description and how often you bill. Use ::month:: and ::year:: to name the period.",
+              "Build it like an invoice: the client, lines, taxes and notes, then how often to bill. Add unbilled time and expenses to each invoice, and use ::month:: and ::year:: to name the period.",
             ctaLabel: "Create Template",
             illustration: "timer-clock",
             onCtaClick: () => {
@@ -3251,11 +3370,20 @@ export function RecurringTemplatesPage() {
 
       {/* All Recurring Templates Table */}
       <DataTable<RecurringProfileRow>
-        title="All Recurring Templates"
+        title={
+          view === "archived"
+            ? "Archived Recurring Templates"
+            : view === "deleted"
+              ? "Deleted Recurring Templates"
+              : "All Recurring Templates"
+        }
         onQuickAdd={() => {
           newTemplate();
         }}
         rows={rows}
+        // Rows are already split into the active, archived and deleted lists here.
+        getVisibilityState={() => 0}
+        showArchivedToggle={false}
         columns={columns}
         rowKey={(r) => r.sourceId}
         loading={templates.isLoading}
@@ -3272,22 +3400,58 @@ export function RecurringTemplatesPage() {
               .includes(q.toLowerCase()),
           );
         }}
-        emptyMessage="No recurring templates yet. Click + to create one."
+        emptyMessage={
+          view === "active"
+            ? "No recurring templates yet. Click + to create one."
+            : `No ${view} recurring templates.`
+        }
         onEditRow={(r) => {
           editTemplate(r);
         }}
-        onDeleteRow={(r) => {
-          if (!window.confirm(`Delete recurring template ${r.sourceNumber ?? r.sourceId}?`)) return;
-          deleteTemplate.mutate(r.sourceId, {
-            onSuccess: () => toast("Recurring template deleted", "success"),
-            onError: (err) =>
-              toast(err instanceof Error ? err.message : "Couldn't delete the template", "error"),
-          });
-        }}
+        // One confirmation, ours: a deleted template can be restored, so it isn't "can't be undone".
+        confirmDelete={false}
+        onDeleteRow={
+          view === "deleted"
+            ? undefined
+            : (r) => {
+                if (
+                  !window.confirm(
+                    `Delete recurring template ${r.sourceNumber ?? r.sourceId}? It stops issuing invoices. You can restore it from the deleted templates.`,
+                  )
+                )
+                  return;
+                deleteTemplate.mutate(r.sourceId, {
+                  onSuccess: () => toast("Recurring template deleted", "success"),
+                  onError: (err) =>
+                    toast(
+                      err instanceof Error ? err.message : "Couldn't delete the template",
+                      "error",
+                    ),
+                });
+              }
+        }
         moreRowActions={[
+          {
+            label: "View Invoices",
+            icon: <FileText size={14} />,
+            onClick: (r) => navigate({ to: "/invoices", search: { template: r.sourceId } }),
+          },
+          {
+            label: "Archive",
+            icon: <Archive size={14} />,
+            isVisible: () => view === "active",
+            onClick: (r) => setVisibility(r, 2, "Recurring template archived"),
+          },
+          {
+            label: "Restore",
+            icon: <RotateCcw size={14} />,
+            isVisible: () => view !== "active",
+            onClick: (r) => setVisibility(r, 0, "Recurring template restored"),
+          },
           {
             label: "Generate Invoice Now",
             icon: <Play size={14} />,
+            isVisible: () => view !== "deleted",
             onClick: (r) => generateInvoiceNow(r),
           },
           // Pause / Resume sends only the status, so nothing else on the template changes.
@@ -3305,6 +3469,28 @@ export function RecurringTemplatesPage() {
           },
         ]}
       />
+      <div style={{ textAlign: "center", margin: "14px 0 8px" }}>
+        {view !== "active" ? (
+          <button type="button" className="btn ghost sm" onClick={() => setView("active")}>
+            Back to active recurring templates
+          </button>
+        ) : (
+          <>
+            <button type="button" className="btn ghost sm" onClick={() => setView("archived")}>
+              View archived recurring templates
+            </button>
+            <button type="button" className="btn ghost sm" onClick={() => setView("deleted")}>
+              View deleted recurring templates
+            </button>
+          </>
+        )}
+      </div>
+      {view === "archived" ? (
+        <p className="muted" style={{ fontSize: 12.5, textAlign: "center" }}>
+          As in FreshBooks, an archived template still makes invoices while it's Active. Pause it to
+          stop billing.
+        </p>
+      ) : null}
     </>
   );
 }
@@ -3489,7 +3675,7 @@ export function RetainersPage() {
             )}
           </div>
           <div className="cell-sub">
-            <StatusBadge status={r.status || "Active"} />
+            <StatusBadge status={templateStatusLabel(r.status)} />
           </div>
         </div>
       ),
@@ -3958,46 +4144,43 @@ function NewRetainerModal({
               </div>
               <div className="field">
                 <label>Number of Invoices</label>
-                <input
+                <DecimalInput
                   aria-label="Number of Invoices"
-                  type="number"
-                  min={0}
+                  maxDecimals={0}
+                  maxIntegerDigits={4}
                   className="input"
                   placeholder="Infinite"
                   value={numberOfInvoices}
-                  onChange={(e) => setNumberOfInvoices(e.target.value)}
+                  onValueChange={(_, text) => setNumberOfInvoices(text)}
                 />
               </div>
               <div className="field">
                 <label>Included Hours per Period</label>
-                <input
+                <DecimalInput
                   aria-label="Included Hours per Period"
-                  type="number"
+                  maxDecimals={2}
+                  maxIntegerDigits={6}
                   className="input"
                   value={monthlyHours}
-                  onChange={(e) => setMonthlyHours(e.target.value)}
+                  onValueChange={(_, text) => setMonthlyHours(text)}
                 />
               </div>
               <div className="field">
                 <label>Excess Hourly Rate</label>
-                <input
+                <DecimalInput
                   aria-label="Excess Hourly Rate"
-                  type="number"
-                  step="0.01"
                   className="input"
                   value={excessRate}
-                  onChange={(e) => setExcessRate(e.target.value)}
+                  onValueChange={(_, text) => setExcessRate(text)}
                 />
               </div>
               <div className="field">
                 <label>Retainer Fee Amount</label>
-                <input
+                <DecimalInput
                   aria-label="Retainer Fee Amount"
-                  type="number"
-                  step="0.01"
                   className="input"
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
+                  onValueChange={(_, text) => setAmount(text)}
                   required
                   aria-invalid={amountProblem ? true : undefined}
                 />

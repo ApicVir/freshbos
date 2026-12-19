@@ -38,6 +38,7 @@ import { Route as appSettingsRouteImport } from "./routes/app/settings"
 import { Route as appTaxPaymentsRouteImport } from "./routes/app/tax-payments"
 import { Route as appTeamMembersRouteImport } from "./routes/app/team-members"
 import { Route as appTimeTrackingRouteImport } from "./routes/app/time-tracking"
+import { Route as appTimerRouteImport } from "./routes/app/timer"
 import { Route as appUploadsRouteImport } from "./routes/app/uploads"
 import { Route as appVendorsRouteImport } from "./routes/app/vendors"
 import { Route as ApiSplatRouteImport } from "./routes/api/$"
@@ -115,7 +116,9 @@ import { Route as ApiExpensesSourceIdRouteImport } from "./routes/api/expenses/$
 import { Route as ApiExpensesBulkUpdateRouteImport } from "./routes/api/expenses/bulk-update"
 import { Route as ApiExpensesDraftsRouteImport } from "./routes/api/expenses/drafts"
 import { Route as ApiExpensesDuplicatesRouteImport } from "./routes/api/expenses/duplicates"
+import { Route as ApiExpensesMarkBillPaymentRouteImport } from "./routes/api/expenses/mark-bill-payment"
 import { Route as ApiExpensesMileageRouteImport } from "./routes/api/expenses/mileage"
+import { Route as ApiExpensesReceiptsExportRouteImport } from "./routes/api/expenses/receipts-export"
 import { Route as ApiExpensesRecurringRouteImport } from "./routes/api/expenses/recurring"
 import { Route as ApiExpensesScanReceiptRouteImport } from "./routes/api/expenses/scan-receipt"
 import { Route as ApiFilesSourceIdRouteImport } from "./routes/api/files/$sourceId"
@@ -124,6 +127,7 @@ import { Route as ApiImportFreshbooksRouteImport } from "./routes/api/import/fre
 import { Route as ApiIntegrationsWebhooksRouteImport } from "./routes/api/integrations/webhooks"
 import { Route as ApiInvoicesPrintRouteImport } from "./routes/api/invoices/print"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
+import { Route as ApiPortalCardSetupRouteImport } from "./routes/api/portal/card-setup"
 import { Route as ApiPortalCheckoutRouteImport } from "./routes/api/portal/checkout"
 import { Route as ApiPortalCommentsRouteImport } from "./routes/api/portal/comments"
 import { Route as ApiPortalDocumentsRouteImport } from "./routes/api/portal/documents"
@@ -174,6 +178,7 @@ import { Route as ApiBankingReconciliationsSourceIdRouteImport } from "./routes/
 import { Route as ApiBankingSimplefinConnectRouteImport } from "./routes/api/banking/simplefin/connect"
 import { Route as ApiBillsSourceIdFilesRouteImport } from "./routes/api/bills/$sourceId/files"
 import { Route as ApiCheckoutLinksSourceIdShareLinkRouteImport } from "./routes/api/checkout-links/$sourceId/share-link"
+import { Route as ApiClientsSourceIdCardRequestRouteImport } from "./routes/api/clients/$sourceId/card-request"
 import { Route as ApiClientsSourceIdMergeRouteImport } from "./routes/api/clients/$sourceId/merge"
 import { Route as ApiClientsSourceIdPortalInviteRouteImport } from "./routes/api/clients/$sourceId/portal-invite"
 import { Route as ApiClientsSourceIdPortalTeamRouteImport } from "./routes/api/clients/$sourceId/portal-team"
@@ -188,6 +193,7 @@ import { Route as ApiExpensesAiStatusRouteImport } from "./routes/api/expenses/a
 import { Route as ApiExpensesAiSuggestionsRouteImport } from "./routes/api/expenses/ai/suggestions"
 import { Route as ApiExpensesAiTestRouteImport } from "./routes/api/expenses/ai/test"
 import { Route as ApiExpensesDraftsSourceIdRouteImport } from "./routes/api/expenses/drafts/$sourceId"
+import { Route as ApiExpensesDuplicatesCheckRouteImport } from "./routes/api/expenses/duplicates/check"
 import { Route as ApiExpensesMileageSourceIdRouteImport } from "./routes/api/expenses/mileage/$sourceId"
 import { Route as ApiExpensesMileagePreviewRouteImport } from "./routes/api/expenses/mileage/preview"
 import { Route as ApiExpensesMileageRatesRouteImport } from "./routes/api/expenses/mileage/rates"
@@ -406,6 +412,11 @@ const appTeamMembersRoute = appTeamMembersRouteImport.update({
 const appTimeTrackingRoute = appTimeTrackingRouteImport.update({
   id: "/time-tracking",
   path: "/time-tracking",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const appTimerRoute = appTimerRouteImport.update({
+  id: "/timer",
+  path: "/timer",
   getParentRoute: () => rootRouteImport,
 } as any)
 const appUploadsRoute = appUploadsRouteImport.update({
@@ -798,11 +809,23 @@ const ApiExpensesDuplicatesRoute = ApiExpensesDuplicatesRouteImport.update({
   path: "/duplicates",
   getParentRoute: () => ApiExpensesRoute,
 } as any)
+const ApiExpensesMarkBillPaymentRoute =
+  ApiExpensesMarkBillPaymentRouteImport.update({
+    id: "/mark-bill-payment",
+    path: "/mark-bill-payment",
+    getParentRoute: () => ApiExpensesRoute,
+  } as any)
 const ApiExpensesMileageRoute = ApiExpensesMileageRouteImport.update({
   id: "/mileage",
   path: "/mileage",
   getParentRoute: () => ApiExpensesRoute,
 } as any)
+const ApiExpensesReceiptsExportRoute =
+  ApiExpensesReceiptsExportRouteImport.update({
+    id: "/receipts-export",
+    path: "/receipts-export",
+    getParentRoute: () => ApiExpensesRoute,
+  } as any)
 const ApiExpensesRecurringRoute = ApiExpensesRecurringRouteImport.update({
   id: "/recurring",
   path: "/recurring",
@@ -844,6 +867,11 @@ const ApiNotificationsMarkReadRoute =
     path: "/mark-read",
     getParentRoute: () => ApiNotificationsRoute,
   } as any)
+const ApiPortalCardSetupRoute = ApiPortalCardSetupRouteImport.update({
+  id: "/api/portal/card-setup",
+  path: "/api/portal/card-setup",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPortalCheckoutRoute = ApiPortalCheckoutRouteImport.update({
   id: "/api/portal/checkout",
   path: "/api/portal/checkout",
@@ -1118,6 +1146,12 @@ const ApiCheckoutLinksSourceIdShareLinkRoute =
     path: "/api/checkout-links/$sourceId/share-link",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiClientsSourceIdCardRequestRoute =
+  ApiClientsSourceIdCardRequestRouteImport.update({
+    id: "/api/clients/$sourceId/card-request",
+    path: "/api/clients/$sourceId/card-request",
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiClientsSourceIdMergeRoute = ApiClientsSourceIdMergeRouteImport.update({
   id: "/api/clients/$sourceId/merge",
   path: "/api/clients/$sourceId/merge",
@@ -1196,6 +1230,12 @@ const ApiExpensesDraftsSourceIdRoute =
     id: "/$sourceId",
     path: "/$sourceId",
     getParentRoute: () => ApiExpensesDraftsRoute,
+  } as any)
+const ApiExpensesDuplicatesCheckRoute =
+  ApiExpensesDuplicatesCheckRouteImport.update({
+    id: "/check",
+    path: "/check",
+    getParentRoute: () => ApiExpensesDuplicatesRoute,
   } as any)
 const ApiExpensesMileageSourceIdRoute =
   ApiExpensesMileageSourceIdRouteImport.update({
@@ -1665,6 +1705,7 @@ export interface FileRoutesByFullPath {
   "/tax-payments": typeof appTaxPaymentsRoute
   "/team-members": typeof appTeamMembersRoute
   "/time-tracking": typeof appTimeTrackingRoute
+  "/timer": typeof appTimerRoute
   "/uploads": typeof appUploadsRoute
   "/vendors": typeof appVendorsRoute
   "/api/$": typeof ApiSplatRoute
@@ -1741,8 +1782,10 @@ export interface FileRoutesByFullPath {
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
-  "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
+  "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRouteWithChildren
+  "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
+  "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
   "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
@@ -1751,6 +1794,7 @@ export interface FileRoutesByFullPath {
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/comments": typeof ApiPortalCommentsRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
@@ -1801,6 +1845,7 @@ export interface FileRoutesByFullPath {
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
   "/api/clients/$sourceId/merge": typeof ApiClientsSourceIdMergeRoute
   "/api/clients/$sourceId/portal-invite": typeof ApiClientsSourceIdPortalInviteRoute
   "/api/clients/$sourceId/portal-team": typeof ApiClientsSourceIdPortalTeamRouteWithChildren
@@ -1815,6 +1860,7 @@ export interface FileRoutesByFullPath {
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
   "/api/expenses/drafts/$sourceId": typeof ApiExpensesDraftsSourceIdRoute
+  "/api/expenses/duplicates/check": typeof ApiExpensesDuplicatesCheckRoute
   "/api/expenses/mileage/$sourceId": typeof ApiExpensesMileageSourceIdRoute
   "/api/expenses/mileage/preview": typeof ApiExpensesMileagePreviewRoute
   "/api/expenses/mileage/rates": typeof ApiExpensesMileageRatesRoute
@@ -1920,6 +1966,7 @@ export interface FileRoutesByTo {
   "/tax-payments": typeof appTaxPaymentsRoute
   "/team-members": typeof appTeamMembersRoute
   "/time-tracking": typeof appTimeTrackingRoute
+  "/timer": typeof appTimerRoute
   "/uploads": typeof appUploadsRoute
   "/vendors": typeof appVendorsRoute
   "/api/$": typeof ApiSplatRoute
@@ -1996,8 +2043,10 @@ export interface FileRoutesByTo {
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
-  "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
+  "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRouteWithChildren
+  "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
+  "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
   "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
@@ -2006,6 +2055,7 @@ export interface FileRoutesByTo {
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/comments": typeof ApiPortalCommentsRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
@@ -2056,6 +2106,7 @@ export interface FileRoutesByTo {
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
   "/api/clients/$sourceId/merge": typeof ApiClientsSourceIdMergeRoute
   "/api/clients/$sourceId/portal-invite": typeof ApiClientsSourceIdPortalInviteRoute
   "/api/clients/$sourceId/portal-team": typeof ApiClientsSourceIdPortalTeamRouteWithChildren
@@ -2070,6 +2121,7 @@ export interface FileRoutesByTo {
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
   "/api/expenses/drafts/$sourceId": typeof ApiExpensesDraftsSourceIdRoute
+  "/api/expenses/duplicates/check": typeof ApiExpensesDuplicatesCheckRoute
   "/api/expenses/mileage/$sourceId": typeof ApiExpensesMileageSourceIdRoute
   "/api/expenses/mileage/preview": typeof ApiExpensesMileagePreviewRoute
   "/api/expenses/mileage/rates": typeof ApiExpensesMileageRatesRoute
@@ -2176,6 +2228,7 @@ export interface FileRoutesById {
   "/tax-payments": typeof appTaxPaymentsRoute
   "/team-members": typeof appTeamMembersRoute
   "/time-tracking": typeof appTimeTrackingRoute
+  "/timer": typeof appTimerRoute
   "/uploads": typeof appUploadsRoute
   "/vendors": typeof appVendorsRoute
   "/api/$": typeof ApiSplatRoute
@@ -2252,8 +2305,10 @@ export interface FileRoutesById {
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
-  "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
+  "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRouteWithChildren
+  "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
+  "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
   "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
@@ -2262,6 +2317,7 @@ export interface FileRoutesById {
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/comments": typeof ApiPortalCommentsRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
@@ -2312,6 +2368,7 @@ export interface FileRoutesById {
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
   "/api/clients/$sourceId/merge": typeof ApiClientsSourceIdMergeRoute
   "/api/clients/$sourceId/portal-invite": typeof ApiClientsSourceIdPortalInviteRoute
   "/api/clients/$sourceId/portal-team": typeof ApiClientsSourceIdPortalTeamRouteWithChildren
@@ -2326,6 +2383,7 @@ export interface FileRoutesById {
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
   "/api/expenses/drafts/$sourceId": typeof ApiExpensesDraftsSourceIdRoute
+  "/api/expenses/duplicates/check": typeof ApiExpensesDuplicatesCheckRoute
   "/api/expenses/mileage/$sourceId": typeof ApiExpensesMileageSourceIdRoute
   "/api/expenses/mileage/preview": typeof ApiExpensesMileagePreviewRoute
   "/api/expenses/mileage/rates": typeof ApiExpensesMileageRatesRoute
@@ -2433,6 +2491,7 @@ export interface FileRouteTypes {
     | "/tax-payments"
     | "/team-members"
     | "/time-tracking"
+    | "/timer"
     | "/uploads"
     | "/vendors"
     | "/api/$"
@@ -2510,7 +2569,9 @@ export interface FileRouteTypes {
     | "/api/expenses/bulk-update"
     | "/api/expenses/drafts"
     | "/api/expenses/duplicates"
+    | "/api/expenses/mark-bill-payment"
     | "/api/expenses/mileage"
+    | "/api/expenses/receipts-export"
     | "/api/expenses/recurring"
     | "/api/expenses/scan-receipt"
     | "/api/files/$sourceId"
@@ -2519,6 +2580,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/portal/card-setup"
     | "/api/portal/checkout"
     | "/api/portal/comments"
     | "/api/portal/documents"
@@ -2569,6 +2631,7 @@ export interface FileRouteTypes {
     | "/api/banking/simplefin/connect"
     | "/api/bills/$sourceId/files"
     | "/api/checkout-links/$sourceId/share-link"
+    | "/api/clients/$sourceId/card-request"
     | "/api/clients/$sourceId/merge"
     | "/api/clients/$sourceId/portal-invite"
     | "/api/clients/$sourceId/portal-team"
@@ -2583,6 +2646,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
     | "/api/expenses/drafts/$sourceId"
+    | "/api/expenses/duplicates/check"
     | "/api/expenses/mileage/$sourceId"
     | "/api/expenses/mileage/preview"
     | "/api/expenses/mileage/rates"
@@ -2688,6 +2752,7 @@ export interface FileRouteTypes {
     | "/tax-payments"
     | "/team-members"
     | "/time-tracking"
+    | "/timer"
     | "/uploads"
     | "/vendors"
     | "/api/$"
@@ -2765,7 +2830,9 @@ export interface FileRouteTypes {
     | "/api/expenses/bulk-update"
     | "/api/expenses/drafts"
     | "/api/expenses/duplicates"
+    | "/api/expenses/mark-bill-payment"
     | "/api/expenses/mileage"
+    | "/api/expenses/receipts-export"
     | "/api/expenses/recurring"
     | "/api/expenses/scan-receipt"
     | "/api/files/$sourceId"
@@ -2774,6 +2841,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/portal/card-setup"
     | "/api/portal/checkout"
     | "/api/portal/comments"
     | "/api/portal/documents"
@@ -2824,6 +2892,7 @@ export interface FileRouteTypes {
     | "/api/banking/simplefin/connect"
     | "/api/bills/$sourceId/files"
     | "/api/checkout-links/$sourceId/share-link"
+    | "/api/clients/$sourceId/card-request"
     | "/api/clients/$sourceId/merge"
     | "/api/clients/$sourceId/portal-invite"
     | "/api/clients/$sourceId/portal-team"
@@ -2838,6 +2907,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
     | "/api/expenses/drafts/$sourceId"
+    | "/api/expenses/duplicates/check"
     | "/api/expenses/mileage/$sourceId"
     | "/api/expenses/mileage/preview"
     | "/api/expenses/mileage/rates"
@@ -2943,6 +3013,7 @@ export interface FileRouteTypes {
     | "/tax-payments"
     | "/team-members"
     | "/time-tracking"
+    | "/timer"
     | "/uploads"
     | "/vendors"
     | "/api/$"
@@ -3020,7 +3091,9 @@ export interface FileRouteTypes {
     | "/api/expenses/bulk-update"
     | "/api/expenses/drafts"
     | "/api/expenses/duplicates"
+    | "/api/expenses/mark-bill-payment"
     | "/api/expenses/mileage"
+    | "/api/expenses/receipts-export"
     | "/api/expenses/recurring"
     | "/api/expenses/scan-receipt"
     | "/api/files/$sourceId"
@@ -3029,6 +3102,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/portal/card-setup"
     | "/api/portal/checkout"
     | "/api/portal/comments"
     | "/api/portal/documents"
@@ -3079,6 +3153,7 @@ export interface FileRouteTypes {
     | "/api/banking/simplefin/connect"
     | "/api/bills/$sourceId/files"
     | "/api/checkout-links/$sourceId/share-link"
+    | "/api/clients/$sourceId/card-request"
     | "/api/clients/$sourceId/merge"
     | "/api/clients/$sourceId/portal-invite"
     | "/api/clients/$sourceId/portal-team"
@@ -3093,6 +3168,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
     | "/api/expenses/drafts/$sourceId"
+    | "/api/expenses/duplicates/check"
     | "/api/expenses/mileage/$sourceId"
     | "/api/expenses/mileage/preview"
     | "/api/expenses/mileage/rates"
@@ -3199,6 +3275,7 @@ export interface RootRouteChildren {
   appTaxPaymentsRoute: typeof appTaxPaymentsRoute
   appTeamMembersRoute: typeof appTeamMembersRoute
   appTimeTrackingRoute: typeof appTimeTrackingRoute
+  appTimerRoute: typeof appTimerRoute
   appUploadsRoute: typeof appUploadsRoute
   appVendorsRoute: typeof appVendorsRoute
   ApiSplatRoute: typeof ApiSplatRoute
@@ -3270,6 +3347,7 @@ export interface RootRouteChildren {
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
   ApiIntegrationsWebhooksRoute: typeof ApiIntegrationsWebhooksRouteWithChildren
   ApiInvoicesPrintRoute: typeof ApiInvoicesPrintRoute
+  ApiPortalCardSetupRoute: typeof ApiPortalCardSetupRoute
   ApiPortalCheckoutRoute: typeof ApiPortalCheckoutRoute
   ApiPortalCommentsRoute: typeof ApiPortalCommentsRoute
   ApiPortalDocumentsRoute: typeof ApiPortalDocumentsRoute
@@ -3309,6 +3387,7 @@ export interface RootRouteChildren {
   ApiBankingSimplefinConnectRoute: typeof ApiBankingSimplefinConnectRoute
   ApiBillsSourceIdFilesRoute: typeof ApiBillsSourceIdFilesRouteWithChildren
   ApiCheckoutLinksSourceIdShareLinkRoute: typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  ApiClientsSourceIdCardRequestRoute: typeof ApiClientsSourceIdCardRequestRoute
   ApiClientsSourceIdMergeRoute: typeof ApiClientsSourceIdMergeRoute
   ApiClientsSourceIdPortalInviteRoute: typeof ApiClientsSourceIdPortalInviteRoute
   ApiClientsSourceIdPortalTeamRoute: typeof ApiClientsSourceIdPortalTeamRouteWithChildren
@@ -3542,6 +3621,13 @@ declare module "@tanstack/react-router" {
       path: "/time-tracking"
       fullPath: "/time-tracking"
       preLoaderRoute: typeof appTimeTrackingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/timer": {
+      id: "/timer"
+      path: "/timer"
+      fullPath: "/timer"
+      preLoaderRoute: typeof appTimerRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/uploads": {
@@ -4083,11 +4169,25 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiExpensesDuplicatesRouteImport
       parentRoute: typeof ApiExpensesRoute
     }
+    "/api/expenses/mark-bill-payment": {
+      id: "/api/expenses/mark-bill-payment"
+      path: "/mark-bill-payment"
+      fullPath: "/api/expenses/mark-bill-payment"
+      preLoaderRoute: typeof ApiExpensesMarkBillPaymentRouteImport
+      parentRoute: typeof ApiExpensesRoute
+    }
     "/api/expenses/mileage": {
       id: "/api/expenses/mileage"
       path: "/mileage"
       fullPath: "/api/expenses/mileage"
       preLoaderRoute: typeof ApiExpensesMileageRouteImport
+      parentRoute: typeof ApiExpensesRoute
+    }
+    "/api/expenses/receipts-export": {
+      id: "/api/expenses/receipts-export"
+      path: "/receipts-export"
+      fullPath: "/api/expenses/receipts-export"
+      preLoaderRoute: typeof ApiExpensesReceiptsExportRouteImport
       parentRoute: typeof ApiExpensesRoute
     }
     "/api/expenses/recurring": {
@@ -4145,6 +4245,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/notifications/mark-read"
       preLoaderRoute: typeof ApiNotificationsMarkReadRouteImport
       parentRoute: typeof ApiNotificationsRoute
+    }
+    "/api/portal/card-setup": {
+      id: "/api/portal/card-setup"
+      path: "/api/portal/card-setup"
+      fullPath: "/api/portal/card-setup"
+      preLoaderRoute: typeof ApiPortalCardSetupRouteImport
+      parentRoute: typeof rootRouteImport
     }
     "/api/portal/checkout": {
       id: "/api/portal/checkout"
@@ -4496,6 +4603,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiCheckoutLinksSourceIdShareLinkRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/clients/$sourceId/card-request": {
+      id: "/api/clients/$sourceId/card-request"
+      path: "/api/clients/$sourceId/card-request"
+      fullPath: "/api/clients/$sourceId/card-request"
+      preLoaderRoute: typeof ApiClientsSourceIdCardRequestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/clients/$sourceId/merge": {
       id: "/api/clients/$sourceId/merge"
       path: "/api/clients/$sourceId/merge"
@@ -4593,6 +4707,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/expenses/drafts/$sourceId"
       preLoaderRoute: typeof ApiExpensesDraftsSourceIdRouteImport
       parentRoute: typeof ApiExpensesDraftsRoute
+    }
+    "/api/expenses/duplicates/check": {
+      id: "/api/expenses/duplicates/check"
+      path: "/check"
+      fullPath: "/api/expenses/duplicates/check"
+      preLoaderRoute: typeof ApiExpensesDuplicatesCheckRouteImport
+      parentRoute: typeof ApiExpensesDuplicatesRoute
     }
     "/api/expenses/mileage/$sourceId": {
       id: "/api/expenses/mileage/$sourceId"
@@ -5158,6 +5279,19 @@ const ApiExpensesDraftsRouteChildren: ApiExpensesDraftsRouteChildren = {
 const ApiExpensesDraftsRouteWithChildren =
   ApiExpensesDraftsRoute._addFileChildren(ApiExpensesDraftsRouteChildren)
 
+interface ApiExpensesDuplicatesRouteChildren {
+  ApiExpensesDuplicatesCheckRoute: typeof ApiExpensesDuplicatesCheckRoute
+}
+
+const ApiExpensesDuplicatesRouteChildren: ApiExpensesDuplicatesRouteChildren = {
+  ApiExpensesDuplicatesCheckRoute: ApiExpensesDuplicatesCheckRoute,
+}
+
+const ApiExpensesDuplicatesRouteWithChildren =
+  ApiExpensesDuplicatesRoute._addFileChildren(
+    ApiExpensesDuplicatesRouteChildren,
+  )
+
 interface ApiExpensesMileageRouteChildren {
   ApiExpensesMileageSourceIdRoute: typeof ApiExpensesMileageSourceIdRoute
   ApiExpensesMileagePreviewRoute: typeof ApiExpensesMileagePreviewRoute
@@ -5203,8 +5337,10 @@ interface ApiExpensesRouteChildren {
   ApiExpensesSourceIdRoute: typeof ApiExpensesSourceIdRoute
   ApiExpensesBulkUpdateRoute: typeof ApiExpensesBulkUpdateRoute
   ApiExpensesDraftsRoute: typeof ApiExpensesDraftsRouteWithChildren
-  ApiExpensesDuplicatesRoute: typeof ApiExpensesDuplicatesRoute
+  ApiExpensesDuplicatesRoute: typeof ApiExpensesDuplicatesRouteWithChildren
+  ApiExpensesMarkBillPaymentRoute: typeof ApiExpensesMarkBillPaymentRoute
   ApiExpensesMileageRoute: typeof ApiExpensesMileageRouteWithChildren
+  ApiExpensesReceiptsExportRoute: typeof ApiExpensesReceiptsExportRoute
   ApiExpensesRecurringRoute: typeof ApiExpensesRecurringRouteWithChildren
   ApiExpensesScanReceiptRoute: typeof ApiExpensesScanReceiptRoute
   ApiExpensesAiRunRoute: typeof ApiExpensesAiRunRoute
@@ -5217,8 +5353,10 @@ const ApiExpensesRouteChildren: ApiExpensesRouteChildren = {
   ApiExpensesSourceIdRoute: ApiExpensesSourceIdRoute,
   ApiExpensesBulkUpdateRoute: ApiExpensesBulkUpdateRoute,
   ApiExpensesDraftsRoute: ApiExpensesDraftsRouteWithChildren,
-  ApiExpensesDuplicatesRoute: ApiExpensesDuplicatesRoute,
+  ApiExpensesDuplicatesRoute: ApiExpensesDuplicatesRouteWithChildren,
+  ApiExpensesMarkBillPaymentRoute: ApiExpensesMarkBillPaymentRoute,
   ApiExpensesMileageRoute: ApiExpensesMileageRouteWithChildren,
+  ApiExpensesReceiptsExportRoute: ApiExpensesReceiptsExportRoute,
   ApiExpensesRecurringRoute: ApiExpensesRecurringRouteWithChildren,
   ApiExpensesScanReceiptRoute: ApiExpensesScanReceiptRoute,
   ApiExpensesAiRunRoute: ApiExpensesAiRunRoute,
@@ -5753,6 +5891,7 @@ const rootRouteChildren: RootRouteChildren = {
   appTaxPaymentsRoute: appTaxPaymentsRoute,
   appTeamMembersRoute: appTeamMembersRoute,
   appTimeTrackingRoute: appTimeTrackingRoute,
+  appTimerRoute: appTimerRoute,
   appUploadsRoute: appUploadsRoute,
   appVendorsRoute: appVendorsRoute,
   ApiSplatRoute: ApiSplatRoute,
@@ -5824,6 +5963,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
   ApiIntegrationsWebhooksRoute: ApiIntegrationsWebhooksRouteWithChildren,
   ApiInvoicesPrintRoute: ApiInvoicesPrintRoute,
+  ApiPortalCardSetupRoute: ApiPortalCardSetupRoute,
   ApiPortalCheckoutRoute: ApiPortalCheckoutRoute,
   ApiPortalCommentsRoute: ApiPortalCommentsRoute,
   ApiPortalDocumentsRoute: ApiPortalDocumentsRoute,
@@ -5868,6 +6008,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBillsSourceIdFilesRoute: ApiBillsSourceIdFilesRouteWithChildren,
   ApiCheckoutLinksSourceIdShareLinkRoute:
     ApiCheckoutLinksSourceIdShareLinkRoute,
+  ApiClientsSourceIdCardRequestRoute: ApiClientsSourceIdCardRequestRoute,
   ApiClientsSourceIdMergeRoute: ApiClientsSourceIdMergeRoute,
   ApiClientsSourceIdPortalInviteRoute: ApiClientsSourceIdPortalInviteRoute,
   ApiClientsSourceIdPortalTeamRoute:

@@ -52,6 +52,7 @@ import type { EmailTemplateId } from "../../shared/email-templates";
 import { portalUrlFor } from "../services/document-assets";
 import { clientDocumentLocale } from "../document-locale";
 import { APP_NAME } from "../../shared/app-info";
+import { localDateTimeISO } from "../../shared/business";
 
 import { listTeamMembers } from "../services/auth-service";
 import {
@@ -149,6 +150,7 @@ const NOTIFYING_EVENTS = new Set([
   "payments.recorded_as_credit",
   "invoice.autobill_failed",
   "invoice.autobill_retrying",
+  "invoice.card_charge_failed",
   "estimate.accepted",
   "recurring.invoice_sent",
   "recurring.send_failed",
@@ -211,6 +213,9 @@ export function queueNotificationEmails(
   }
 }
 
+/** The "paymentFailed" switch, as Settings → Notifications names it. */
+const PAYMENT_FAILED_SETTING = "A payment with a saved card or bank account is declined";
+
 type Context = {
   deps: Deps;
   /** Every settings section, for the email templates. */
@@ -223,6 +228,8 @@ type Context = {
   owners: Array<{ email: string; firstName: string }>;
   /** Owner notifications as push messages, collected while the emails are built. */
   pushes: OwnerPush[];
+  /** The business's IANA timezone ("" for UTC): client email dates are its calendar days. */
+  timeZone: string;
 };
 
 function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
@@ -247,6 +254,7 @@ function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
     appLink: (path) => (base ? `${base}${path}` : null),
     owners,
     pushes,
+    timeZone: profile.timezone,
   };
 }
 
@@ -354,7 +362,7 @@ function buildMessages(
         vars: {
           invoice_number: number,
           amount_paid: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
-          payment_date: clientDate(new Date().toISOString(), locale),
+          payment_date: clientDate(ctx, new Date().toISOString(), locale),
           amount_outstanding: formatMoney(0, text(p.currencyCode), locale),
           link: "",
         },
@@ -401,6 +409,11 @@ function buildMessages(
 
   if (type === "invoice.autobill_failed" || type === "invoice.autobill_retrying") {
     return autoBillFailureMessages(ctx, type, p);
+  }
+
+  if (type === "invoice.card_charge_failed") {
+    // Declines staff saw in the Charge Card modal email no one; a bank debit that fails days later does.
+    return p.later === true ? cardChargeFailureMessages(ctx, p) : [];
   }
 
   if (type === "estimate.accepted") {
@@ -658,8 +671,16 @@ export function resolveShareLinks(body: string): { sent: string; stored: string 
 }
 
 /** "Jan 5, 2027" in the client's locale (calendar dates: no timezone shift). */
-function clientDate(iso: string | null | undefined, locale: string): string {
-  return iso ? formatEmailDate(iso, locale) : "";
+/**
+ * A date for a client email. A moment (an ISO timestamp, or "now") is the business's calendar day in
+ * its timezone, not UTC's: a payment at 19:47 in New York on Dec 18 is "Dec 18", not "Dec 19".
+ */
+function clientDate(ctx: Context, iso: string | null | undefined, locale: string): string {
+  if (!iso) return "";
+  const day = /^\d{4}-\d{2}-\d{2}T/.test(iso)
+    ? localDateTimeISO(iso, ctx.timeZone || "UTC").slice(0, 10)
+    : iso;
+  return formatEmailDate(day, locale);
 }
 
 /**
@@ -728,7 +749,7 @@ function creditMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[]
     vars: {
       credit_number: text(credit.creditNumber),
       credit_amount: formatMoney(Number(credit.amount) || 0, currency, locale),
-      credit_date: clientDate(credit.date, locale),
+      credit_date: clientDate(ctx, credit.date, locale),
     },
   });
   return [
@@ -775,7 +796,7 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
       builtIn: defaultClientEmail({ language, kind: "refund", refundOf: "invoice" }),
       vars: {
         refund_amount: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
-        refund_date: clientDate(text(refund?.date) || new Date().toISOString(), locale),
+        refund_date: clientDate(ctx, text(refund?.date) || new Date().toISOString(), locale),
         invoice_number: text(inv?.invoiceNumber) || text(p.invoiceNumber),
         credit_number: "",
       },
@@ -811,7 +832,7 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
     builtIn: defaultClientEmail({ language, kind: "refund", refundOf: "credit" }),
     vars: {
       refund_amount: formatMoney(Number(refund.amount) || 0, currency, locale),
-      refund_date: clientDate(refund.date, locale),
+      refund_date: clientDate(ctx, refund.date, locale),
       invoice_number: "",
       credit_number: text(credit.creditNumber) || credit.sourceId,
     },
@@ -1049,7 +1070,7 @@ function autoBillFailureMessages(
                   : "The invoice is still unpaid. The client can pay it with the invoice's link.",
               ...(link ? ["", `View the invoice: ${link}`] : []),
             ],
-            "An automatic payment fails",
+            PAYMENT_FAILED_SETTING,
           ),
         }),
       ),
@@ -1058,61 +1079,157 @@ function autoBillFailureMessages(
 
   // The client hears about charges that were attempted (not "no card saved" or "Stripe is off"),
   // from the "Failed automatic payment" template, in their language.
-  const clientEmail = parseAddress(text(client?.email));
-  if (p.attempted === true && !draft && clientEmail && ctx.settings.clientPaymentFailed) {
-    const { language, locale } = clientDocumentLocale(db, client?.sourceId);
-    const t = documentTranslator(language);
-    // "Visa ending 4242" in the client's words, while the method charged is still the saved one.
-    const saved = getSavedCard(db, client?.sourceId);
-    const method =
-      saved && cardLabel(saved) === text(p.card)
-        ? isBankMethodType(saved.methodType)
-          ? saved.last4
-            ? t("cardEnding", { brand: t("bankAccount"), last4: saved.last4 })
-            : t("bankAccount")
-          : t("cardEnding", {
-              brand: saved.brand
-                ? saved.brand.charAt(0).toUpperCase() + saved.brand.slice(1)
-                : "Card",
-              last4: saved.last4 ?? "",
-            })
-        : text(p.card) || t(bank ? "bankAccount" : "savedCard");
-    const retryDate = retrying ? clientDate(text(p.retryAt) || null, locale) : "";
-    const email = composeClientEmail(ctx, "payment_failed", {
-      client,
-      builtIn: defaultClientEmail({ language, kind: "payment_failed" }),
-      vars: {
-        invoice_number: number,
-        amount_due: formatMoney(
-          Number(inv.outstanding ?? inv.amount) || 0,
-          text(inv.currencyCode) || getBusinessProfile(db).currency,
-          locale,
-        ),
-        payment_method: method,
-        // Written to the client: "Your bank needs you to confirm…", not the owner's wording.
-        reason:
-          p.code === "authentication_required"
-            ? t("paymentFailedConfirmReason")
-            : text(p.reason ?? (retrying ? p.message : "")),
-        retry_date: retryDate,
-        next_step: retrying
-          ? t("paymentFailedRetry", { method, date: retryDate })
-          : t("paymentFailedDeclined"),
-        link: ctx.appLink("") ? shareLinkMarker("invoice", inv.sourceId) : "",
-      },
-    });
-    out.push({
+  if (p.attempted === true && !draft) {
+    const email = clientFailedPaymentEmail(ctx, inv, client, {
+      card: text(p.card),
+      bank,
+      code: text(p.code),
+      reason: text(p.reason ?? (retrying ? p.message : "")),
+      retryAt: retrying ? text(p.retryAt) || null : undefined,
       dedupeKey: `client:autobill_${retrying ? "retrying" : "failed"}:${inv.sourceId}:${attempt}`,
-      kind: "payment_failed_client",
-      recipient: "client",
-      toEmail: clientEmail,
-      clientSourceId: client?.sourceId ?? null,
-      entityType: "invoice",
-      entitySourceId: inv.sourceId,
-      ...email,
     });
+    if (email) out.push(email);
   }
   return out;
+}
+
+/**
+ * A saved bank debit (or card charge) staff started with Charge Card that Stripe failed later
+ * (payment_intent.payment_failed): the owner hears, as for a failed AutoPay charge, and the client
+ * gets the "Failed Payment" email with the invoice's pay link. The webhook records this once per
+ * PaymentIntent, and the dedupe keys hold to that too.
+ */
+function cardChargeFailureMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const inv = loadInvoice(db, p.invoiceSourceId);
+  if (!inv) return [];
+  const client = loadClient(db, inv.clientSourceId);
+  const who = clientName(client, inv.organization);
+  const number = inv.invoiceNumber || inv.sourceId;
+  const bank = p.method === "bank";
+  const card = text(p.card);
+  const amount = ctx.money(text(p.amount) || inv.outstanding || inv.amount, inv.currencyCode);
+  const reason = text(p.message);
+  const key = text(p.paymentIntentId) || inv.sourceId;
+  const path = `/invoices/${inv.sourceId}`;
+  const link = ctx.appLink(path);
+  const what = bank ? "debit" : "charge";
+  const email = clientFailedPaymentEmail(ctx, inv, client, {
+    card,
+    bank,
+    code: "",
+    reason,
+    dedupeKey: `client:card_charge_failed:${key}`,
+  });
+  const out = toOwners(
+    ctx,
+    "paymentFailed",
+    `card_charge_failed:${key}`,
+    {
+      path,
+      summary: `The ${what} of ${amount}${card ? ` from ${card}` : ""} for invoice ${number} didn't go through.`,
+    },
+    (owner) => ({
+      kind: "payment_failed",
+      entityType: "notification",
+      entitySourceId: inv.sourceId,
+      clientSourceId: inv.clientSourceId,
+      subject: `${who} has had an unsuccessful payment on invoice ${number}`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `The ${amount} ${what}${card ? ` from ${card}` : ""} for invoice ${number}, started with Charge Card, didn't go through.`,
+          "",
+          reason || "The payment failed.",
+          "",
+          email
+            ? "The invoice is still unpaid. The client was emailed its link to pay it another way, or you can charge it again with Charge Card."
+            : "The invoice is still unpaid. The client can pay it with the invoice's link, or you can charge it again with Charge Card.",
+          ...(link ? ["", `View the invoice: ${link}`] : []),
+        ],
+        PAYMENT_FAILED_SETTING,
+      ),
+    }),
+  );
+  if (email) out.push(email);
+  return out;
+}
+
+type InvoiceRow = NonNullable<ReturnType<typeof loadInvoice>>;
+type ClientRow = ReturnType<typeof loadClient>;
+
+/**
+ * The client's "Failed Payment" email (the "Failed automatic payment" template, in their language)
+ * with the invoice's pay link, or null when they have no address or the setting is off.
+ * `retryAt` set (even null) means the charge will be tried again.
+ */
+function clientFailedPaymentEmail(
+  ctx: Context,
+  inv: InvoiceRow,
+  client: ClientRow,
+  f: {
+    card: string;
+    bank: boolean;
+    code: string;
+    reason: string;
+    retryAt?: string | null;
+    dedupeKey: string;
+  },
+): QueuedEmail | null {
+  const { db } = ctx.deps;
+  const clientEmail = parseAddress(text(client?.email));
+  if (!clientEmail || !ctx.settings.clientPaymentFailed) return null;
+  const retrying = f.retryAt !== undefined;
+  const number = inv.invoiceNumber || inv.sourceId;
+  const { language, locale } = clientDocumentLocale(db, client?.sourceId);
+  const t = documentTranslator(language);
+  // "Visa ending 4242" in the client's words, while the method charged is still the saved one.
+  const saved = getSavedCard(db, client?.sourceId);
+  const method =
+    saved && cardLabel(saved) === f.card
+      ? isBankMethodType(saved.methodType)
+        ? saved.last4
+          ? t("cardEnding", { brand: t("bankAccount"), last4: saved.last4 })
+          : t("bankAccount")
+        : t("cardEnding", {
+            brand: saved.brand
+              ? saved.brand.charAt(0).toUpperCase() + saved.brand.slice(1)
+              : "Card",
+            last4: saved.last4 ?? "",
+          })
+      : f.card || t(f.bank ? "bankAccount" : "savedCard");
+  const retryDate = retrying ? clientDate(ctx, f.retryAt ?? null, locale) : "";
+  const email = composeClientEmail(ctx, "payment_failed", {
+    client,
+    builtIn: defaultClientEmail({ language, kind: "payment_failed" }),
+    vars: {
+      invoice_number: number,
+      amount_due: formatMoney(
+        Number(inv.outstanding ?? inv.amount) || 0,
+        text(inv.currencyCode) || getBusinessProfile(db).currency,
+        locale,
+      ),
+      payment_method: method,
+      // Written to the client: "Your bank needs you to confirm…", not the owner's wording.
+      reason: f.code === "authentication_required" ? t("paymentFailedConfirmReason") : f.reason,
+      retry_date: retryDate,
+      next_step: retrying
+        ? t("paymentFailedRetry", { method, date: retryDate })
+        : t("paymentFailedDeclined"),
+      link: ctx.appLink("") ? shareLinkMarker("invoice", inv.sourceId) : "",
+    },
+  });
+  return {
+    dedupeKey: f.dedupeKey,
+    kind: "payment_failed_client",
+    recipient: "client",
+    toEmail: clientEmail,
+    clientSourceId: client?.sourceId ?? null,
+    entityType: "invoice",
+    entitySourceId: inv.sourceId,
+    ...email,
+  };
 }
 
 function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>): QueuedEmail[] {
@@ -1202,7 +1319,7 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
       vars: {
         invoice_number: number,
         amount_paid: formatMoney(Number(payment?.amount ?? p.amount) || 0, text(currency), locale),
-        payment_date: clientDate(payment?.date || new Date().toISOString(), locale),
+        payment_date: clientDate(ctx, payment?.date || new Date().toISOString(), locale),
         amount_outstanding: formatMoney(
           Math.max(0, outstandingNum),
           text(inv.currencyCode || currency),

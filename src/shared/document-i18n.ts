@@ -218,6 +218,21 @@ const EN = {
     "Remove this card? Recurring invoices will then need to be paid with their pay link.",
   cardRemoved: "Your card was removed.",
   removeCardError: "Couldn't remove the card. Please try again.",
+  addPaymentMethod: "Add a payment method",
+  updatePaymentMethod: "Update payment method",
+  addPaymentMethodIntro:
+    "Save a card or bank account for automatic payments of your invoices. Nothing is charged now.",
+  openingPaymentPage: "Opening the secure payment page…",
+  addPaymentMethodError: "The secure payment page couldn't be opened. Please try again later.",
+  paymentMethodSaved: "Your payment method was saved.",
+  paymentMethodVerifying:
+    "Your bank account is being verified. It shows here once your bank confirms it.",
+  paymentMethodRequested: "{business} asked you to add a payment method for automatic payments.",
+  cardRequestSubject: "{business} asks for your payment details",
+  cardRequestIntro:
+    "{business} would like you to add a card or bank account for automatic payments of your invoices. You enter it on Stripe's secure payment page, and nothing is charged now.",
+  cardRequestLink:
+    "Add your payment details with this link. It signs you in to your client account, works once and expires in 7 days:",
   portalEmailFooter:
     "See all your invoices, estimates and payments from {business} in your client account:",
   emailPayNowLink: "Pay now: view and pay invoice {number} online at",
@@ -371,6 +386,8 @@ const EN = {
   installmentDueBanner:
     "Payment schedule: installment {n} of {count}, {amount}, is due on {date}. Pay it now, or the full {total}.",
   payInstallment: "Pay installment {amount}",
+  chooseInstallments: "Choose the installments to pay",
+  payInstallments: "Pay {count} installments {amount}",
   portalInstallmentOption: "Next installment {amount}",
   reminderInstallmentLine:
     "This is installment {n} of {count} on the invoice's payment schedule, due on {date}.",
@@ -398,7 +415,7 @@ const EN = {
   receiptAsCredit:
     "The invoice was withdrawn before your payment arrived, so the payment was added to your account as a credit of {amount}. It will be applied to your future invoices.",
   paymentFailedConfirmReason:
-    "Your bank needs you to confirm this payment, so it couldn't be charged automatically. Please pay the invoice online.",
+    "Your bank needs you to confirm this payment, so it couldn't be charged automatically.",
   creditSubject: "{business} has issued you a credit of {amount}",
   creditLine: "{business} has issued you a credit of {amount} on {date}.",
   creditNumberLine: "Credit number: {number}",
@@ -591,6 +608,23 @@ const FR: Dictionary = {
     "Supprimer cette carte ? Les factures récurrentes devront alors être payées avec leur lien de paiement.",
   cardRemoved: "Votre carte a été supprimée.",
   removeCardError: "Impossible de supprimer la carte. Veuillez réessayer.",
+  addPaymentMethod: "Ajouter un moyen de paiement",
+  updatePaymentMethod: "Modifier le moyen de paiement",
+  addPaymentMethodIntro:
+    "Enregistrez une carte ou un compte bancaire pour le paiement automatique de vos factures. Rien n'est débité maintenant.",
+  openingPaymentPage: "Ouverture de la page de paiement sécurisée…",
+  addPaymentMethodError:
+    "La page de paiement sécurisée n'a pas pu s'ouvrir. Veuillez réessayer plus tard.",
+  paymentMethodSaved: "Votre moyen de paiement a été enregistré.",
+  paymentMethodVerifying:
+    "Votre compte bancaire est en cours de vérification. Il s'affichera ici dès que votre banque l'aura confirmé.",
+  paymentMethodRequested:
+    "{business} vous demande d'ajouter un moyen de paiement pour les paiements automatiques.",
+  cardRequestSubject: "{business} vous demande vos informations de paiement",
+  cardRequestIntro:
+    "{business} souhaite que vous ajoutiez une carte ou un compte bancaire pour le paiement automatique de vos factures. Vous le saisissez sur la page de paiement sécurisée de Stripe, et rien n'est débité maintenant.",
+  cardRequestLink:
+    "Ajoutez vos informations de paiement avec ce lien. Il vous connecte à votre espace client, ne fonctionne qu'une fois et expire dans 7 jours :",
   portalEmailFooter:
     "Retrouvez toutes vos factures, devis et paiements de {business} dans votre espace client :",
   emailPayNowLink: "Payer maintenant : consultez et réglez la facture {number} en ligne sur",
@@ -749,6 +783,8 @@ const FR: Dictionary = {
   installmentDueBanner:
     "Échéancier : l'échéance {n} sur {count}, de {amount}, est due le {date}. Payez-la maintenant, ou la totalité de {total}.",
   payInstallment: "Payer l'échéance {amount}",
+  chooseInstallments: "Choisissez les échéances à payer",
+  payInstallments: "Payer {count} échéances {amount}",
   portalInstallmentOption: "Prochaine échéance {amount}",
   reminderInstallmentLine:
     "Il s'agit de l'échéance {n} sur {count} de l'échéancier de paiement de la facture, due le {date}.",
@@ -776,7 +812,7 @@ const FR: Dictionary = {
   receiptAsCredit:
     "La facture a été retirée avant l'arrivée de votre paiement : celui-ci a donc été ajouté à votre compte sous forme de crédit de {amount}. Il sera appliqué à vos prochaines factures.",
   paymentFailedConfirmReason:
-    "Votre banque doit confirmer ce paiement avec vous, il n'a donc pas pu être prélevé automatiquement. Veuillez payer la facture en ligne.",
+    "Votre banque doit confirmer ce paiement avec vous, il n'a donc pas pu être prélevé automatiquement.",
   creditSubject: "{business} vous a accordé un crédit de {amount}",
   creditLine: "{business} vous a accordé un crédit de {amount} le {date}.",
   creditNumberLine: "Numéro de crédit : {number}",
@@ -965,6 +1001,22 @@ const ES: Dictionary = {
     "¿Eliminar esta tarjeta? Las facturas recurrentes tendrán que pagarse con su enlace de pago.",
   cardRemoved: "Su tarjeta se ha eliminado.",
   removeCardError: "No se pudo eliminar la tarjeta. Inténtelo de nuevo.",
+  addPaymentMethod: "Añadir un método de pago",
+  updatePaymentMethod: "Actualizar método de pago",
+  addPaymentMethodIntro:
+    "Guarde una tarjeta o cuenta bancaria para el pago automático de sus facturas. No se cobra nada ahora.",
+  openingPaymentPage: "Abriendo la página de pago segura…",
+  addPaymentMethodError: "No se pudo abrir la página de pago segura. Inténtelo de nuevo más tarde.",
+  paymentMethodSaved: "Su método de pago se ha guardado.",
+  paymentMethodVerifying:
+    "Su cuenta bancaria se está verificando. Aparecerá aquí cuando su banco la confirme.",
+  paymentMethodRequested:
+    "{business} le pide que añada un método de pago para los pagos automáticos.",
+  cardRequestSubject: "{business} le solicita sus datos de pago",
+  cardRequestIntro:
+    "{business} quiere que añada una tarjeta o cuenta bancaria para el pago automático de sus facturas. Los introduce en la página de pago segura de Stripe y no se cobra nada ahora.",
+  cardRequestLink:
+    "Añada sus datos de pago con este enlace. Inicia sesión en su cuenta de cliente, funciona una sola vez y caduca en 7 días:",
   portalEmailFooter:
     "Vea todas sus facturas, presupuestos y pagos de {business} en su cuenta de cliente:",
   emailPayNowLink: "Pagar ahora: vea y pague la factura {number} en línea en",
@@ -1121,6 +1173,8 @@ const ES: Dictionary = {
   installmentDueBanner:
     "Calendario de pagos: la cuota {n} de {count}, de {amount}, vence el {date}. Páguela ahora o el total de {total}.",
   payInstallment: "Pagar cuota {amount}",
+  chooseInstallments: "Elija las cuotas que desea pagar",
+  payInstallments: "Pagar {count} cuotas {amount}",
   portalInstallmentOption: "Próxima cuota {amount}",
   reminderInstallmentLine:
     "Esta es la cuota {n} de {count} del calendario de pagos de la factura, con vencimiento el {date}.",
@@ -1148,7 +1202,7 @@ const ES: Dictionary = {
   receiptAsCredit:
     "La factura se retiró antes de que llegara su pago, así que el pago se añadió a su cuenta como un crédito de {amount}. Se aplicará a sus próximas facturas.",
   paymentFailedConfirmReason:
-    "Su banco necesita que confirme este pago, por lo que no se pudo cobrar automáticamente. Pague la factura en línea.",
+    "Su banco necesita que confirme este pago, por lo que no se pudo cobrar automáticamente.",
   creditSubject: "{business} le ha concedido un crédito de {amount}",
   creditLine: "{business} le ha concedido un crédito de {amount} el {date}.",
   creditNumberLine: "Número de crédito: {number}",
@@ -1343,6 +1397,23 @@ const DE: Dictionary = {
     "Diese Karte entfernen? Wiederkehrende Rechnungen müssen dann über ihren Zahlungslink bezahlt werden.",
   cardRemoved: "Ihre Karte wurde entfernt.",
   removeCardError: "Die Karte konnte nicht entfernt werden. Bitte versuchen Sie es erneut.",
+  addPaymentMethod: "Zahlungsmethode hinzufügen",
+  updatePaymentMethod: "Zahlungsmethode ändern",
+  addPaymentMethodIntro:
+    "Speichern Sie eine Karte oder ein Bankkonto für die automatische Zahlung Ihrer Rechnungen. Jetzt wird nichts belastet.",
+  openingPaymentPage: "Die sichere Zahlungsseite wird geöffnet…",
+  addPaymentMethodError:
+    "Die sichere Zahlungsseite konnte nicht geöffnet werden. Bitte versuchen Sie es später erneut.",
+  paymentMethodSaved: "Ihre Zahlungsmethode wurde gespeichert.",
+  paymentMethodVerifying:
+    "Ihr Bankkonto wird überprüft. Es erscheint hier, sobald Ihre Bank es bestätigt.",
+  paymentMethodRequested:
+    "{business} bittet Sie, eine Zahlungsmethode für automatische Zahlungen hinzuzufügen.",
+  cardRequestSubject: "{business} bittet um Ihre Zahlungsdaten",
+  cardRequestIntro:
+    "{business} möchte, dass Sie eine Karte oder ein Bankkonto für die automatische Zahlung Ihrer Rechnungen hinzufügen. Sie geben die Daten auf der sicheren Zahlungsseite von Stripe ein, und jetzt wird nichts belastet.",
+  cardRequestLink:
+    "Fügen Sie Ihre Zahlungsdaten über diesen Link hinzu. Er meldet Sie in Ihrem Kundenkonto an, funktioniert einmal und läuft in 7 Tagen ab:",
   portalEmailFooter:
     "Alle Ihre Rechnungen, Angebote und Zahlungen von {business} finden Sie in Ihrem Kundenkonto:",
   emailPayNowLink: "Jetzt bezahlen: Rechnung {number} online ansehen und bezahlen unter",
@@ -1506,6 +1577,8 @@ const DE: Dictionary = {
   installmentDueBanner:
     "Zahlungsplan: Rate {n} von {count} über {amount} ist am {date} fällig. Zahlen Sie sie jetzt oder den vollen Betrag von {total}.",
   payInstallment: "Rate {amount} bezahlen",
+  chooseInstallments: "Wählen Sie die zu zahlenden Raten",
+  payInstallments: "{count} Raten {amount} bezahlen",
   portalInstallmentOption: "Nächste Rate {amount}",
   reminderInstallmentLine:
     "Dies ist Rate {n} von {count} des Zahlungsplans der Rechnung, fällig am {date}.",
@@ -1533,7 +1606,7 @@ const DE: Dictionary = {
   receiptAsCredit:
     "Die Rechnung wurde zurückgezogen, bevor Ihre Zahlung einging. Die Zahlung wurde Ihrem Konto daher als Guthaben von {amount} gutgeschrieben und wird mit Ihren nächsten Rechnungen verrechnet.",
   paymentFailedConfirmReason:
-    "Ihre Bank möchte, dass Sie diese Zahlung bestätigen, daher konnte sie nicht automatisch abgebucht werden. Bitte bezahlen Sie die Rechnung online.",
+    "Ihre Bank möchte, dass Sie diese Zahlung bestätigen, daher konnte sie nicht automatisch abgebucht werden.",
   creditSubject: "{business} hat Ihnen eine Gutschrift über {amount} ausgestellt",
   creditLine: "{business} hat Ihnen am {date} eine Gutschrift über {amount} ausgestellt.",
   creditNumberLine: "Gutschriftsnummer: {number}",
@@ -1724,6 +1797,22 @@ const IT: Dictionary = {
     "Rimuovere questa carta? Le fatture ricorrenti dovranno poi essere pagate con il relativo link di pagamento.",
   cardRemoved: "La tua carta è stata rimossa.",
   removeCardError: "Impossibile rimuovere la carta. Riprova.",
+  addPaymentMethod: "Aggiungi un metodo di pagamento",
+  updatePaymentMethod: "Aggiorna il metodo di pagamento",
+  addPaymentMethodIntro:
+    "Salva una carta o un conto bancario per il pagamento automatico delle tue fatture. Ora non viene addebitato nulla.",
+  openingPaymentPage: "Apertura della pagina di pagamento sicura…",
+  addPaymentMethodError: "Impossibile aprire la pagina di pagamento sicura. Riprova più tardi.",
+  paymentMethodSaved: "Il tuo metodo di pagamento è stato salvato.",
+  paymentMethodVerifying:
+    "Il tuo conto bancario è in fase di verifica. Apparirà qui quando la tua banca lo avrà confermato.",
+  paymentMethodRequested:
+    "{business} ti chiede di aggiungere un metodo di pagamento per i pagamenti automatici.",
+  cardRequestSubject: "{business} ti chiede i tuoi dati di pagamento",
+  cardRequestIntro:
+    "{business} vorrebbe che aggiungessi una carta o un conto bancario per il pagamento automatico delle tue fatture. Li inserisci nella pagina di pagamento sicura di Stripe e ora non viene addebitato nulla.",
+  cardRequestLink:
+    "Aggiungi i tuoi dati di pagamento con questo link. Ti fa accedere al tuo account cliente, funziona una sola volta e scade tra 7 giorni:",
   portalEmailFooter:
     "Vedi tutte le tue fatture, i preventivi e i pagamenti di {business} nel tuo account cliente:",
   emailPayNowLink: "Paga ora: visualizza e paga la fattura {number} online su",
@@ -1879,6 +1968,8 @@ const IT: Dictionary = {
   installmentDueBanner:
     "Piano di pagamento: la rata {n} di {count}, di {amount}, scade il {date}. Pagala ora o paga l'intero importo di {total}.",
   payInstallment: "Paga la rata {amount}",
+  chooseInstallments: "Scegli le rate da pagare",
+  payInstallments: "Paga {count} rate {amount}",
   portalInstallmentOption: "Prossima rata {amount}",
   reminderInstallmentLine:
     "Questa è la rata {n} di {count} del piano di pagamento della fattura, in scadenza il {date}.",
@@ -1906,7 +1997,7 @@ const IT: Dictionary = {
   receiptAsCredit:
     "La fattura è stata ritirata prima dell'arrivo del suo pagamento, quindi il pagamento è stato aggiunto al suo conto come credito di {amount}. Verrà applicato alle sue prossime fatture.",
   paymentFailedConfirmReason:
-    "La sua banca chiede di confermare questo pagamento, quindi non è stato possibile addebitarlo automaticamente. Paghi la fattura online.",
+    "La sua banca chiede di confermare questo pagamento, quindi non è stato possibile addebitarlo automaticamente.",
   creditSubject: "{business} ti ha concesso un credito di {amount}",
   creditLine: "{business} ti ha concesso un credito di {amount} il {date}.",
   creditNumberLine: "Numero del credito: {number}",
@@ -2099,6 +2190,23 @@ const NL: Dictionary = {
     "Deze kaart verwijderen? Terugkerende facturen moeten dan met hun betaallink worden betaald.",
   cardRemoved: "Uw kaart is verwijderd.",
   removeCardError: "De kaart kon niet worden verwijderd. Probeer het opnieuw.",
+  addPaymentMethod: "Betaalmethode toevoegen",
+  updatePaymentMethod: "Betaalmethode wijzigen",
+  addPaymentMethodIntro:
+    "Sla een kaart of bankrekening op voor automatische betaling van uw facturen. Er wordt nu niets afgeschreven.",
+  openingPaymentPage: "De beveiligde betaalpagina wordt geopend…",
+  addPaymentMethodError:
+    "De beveiligde betaalpagina kon niet worden geopend. Probeer het later opnieuw.",
+  paymentMethodSaved: "Uw betaalmethode is opgeslagen.",
+  paymentMethodVerifying:
+    "Uw bankrekening wordt geverifieerd. Hij verschijnt hier zodra uw bank hem bevestigt.",
+  paymentMethodRequested:
+    "{business} vraagt u een betaalmethode toe te voegen voor automatische betalingen.",
+  cardRequestSubject: "{business} vraagt om uw betaalgegevens",
+  cardRequestIntro:
+    "{business} vraagt u een kaart of bankrekening toe te voegen voor automatische betaling van uw facturen. U voert die in op de beveiligde betaalpagina van Stripe, en er wordt nu niets afgeschreven.",
+  cardRequestLink:
+    "Voeg uw betaalgegevens toe met deze link. Hij logt u in op uw klantaccount, werkt één keer en verloopt over 7 dagen:",
   portalEmailFooter:
     "Bekijk al uw facturen, offertes en betalingen van {business} in uw klantaccount:",
   emailPayNowLink: "Nu betalen: bekijk en betaal factuur {number} online op",
@@ -2252,6 +2360,8 @@ const NL: Dictionary = {
   installmentDueBanner:
     "Betalingsschema: termijn {n} van {count}, {amount}, vervalt op {date}. Betaal deze nu, of het volledige bedrag van {total}.",
   payInstallment: "Termijn {amount} betalen",
+  chooseInstallments: "Kies de termijnen die u wilt betalen",
+  payInstallments: "{count} termijnen {amount} betalen",
   portalInstallmentOption: "Volgende termijn {amount}",
   reminderInstallmentLine:
     "Dit is termijn {n} van {count} van het betalingsschema van de factuur, te betalen op {date}.",
@@ -2278,7 +2388,7 @@ const NL: Dictionary = {
   receiptAsCredit:
     "De factuur is ingetrokken voordat uw betaling binnenkwam. De betaling is daarom als tegoed van {amount} aan uw account toegevoegd en wordt verrekend met uw volgende facturen.",
   paymentFailedConfirmReason:
-    "Uw bank wil dat u deze betaling bevestigt, dus kon deze niet automatisch worden afgeschreven. Betaal de factuur online.",
+    "Uw bank wil dat u deze betaling bevestigt, dus kon deze niet automatisch worden afgeschreven.",
   creditSubject: "{business} heeft u een tegoed van {amount} gegeven",
   creditLine: "{business} heeft u op {date} een tegoed van {amount} gegeven.",
   creditNumberLine: "Tegoednummer: {number}",
@@ -2466,6 +2576,23 @@ const PT: Dictionary = {
     "Remover este cartão? As faturas recorrentes terão então de ser pagas com o respetivo link de pagamento.",
   cardRemoved: "O seu cartão foi removido.",
   removeCardError: "Não foi possível remover o cartão. Tente novamente.",
+  addPaymentMethod: "Adicionar um método de pagamento",
+  updatePaymentMethod: "Atualizar método de pagamento",
+  addPaymentMethodIntro:
+    "Guarde um cartão ou conta bancária para o pagamento automático das suas faturas. Nada é cobrado agora.",
+  openingPaymentPage: "A abrir a página de pagamento segura…",
+  addPaymentMethodError:
+    "Não foi possível abrir a página de pagamento segura. Tente novamente mais tarde.",
+  paymentMethodSaved: "O seu método de pagamento foi guardado.",
+  paymentMethodVerifying:
+    "A sua conta bancária está a ser verificada. Aparece aqui assim que o seu banco a confirmar.",
+  paymentMethodRequested:
+    "{business} pediu-lhe que adicione um método de pagamento para pagamentos automáticos.",
+  cardRequestSubject: "{business} pede os seus dados de pagamento",
+  cardRequestIntro:
+    "{business} gostaria que adicionasse um cartão ou conta bancária para o pagamento automático das suas faturas. Introduz os dados na página de pagamento segura da Stripe e nada é cobrado agora.",
+  cardRequestLink:
+    "Adicione os seus dados de pagamento com este link. Inicia sessão na sua conta de cliente, funciona uma vez e expira em 7 dias:",
   portalEmailFooter:
     "Veja todas as suas faturas, orçamentos e pagamentos de {business} na sua conta de cliente:",
   emailPayNowLink: "Pagar agora: veja e pague a fatura {number} online em",
@@ -2619,6 +2746,8 @@ const PT: Dictionary = {
   installmentDueBanner:
     "Plano de pagamento: a prestação {n} de {count}, de {amount}, vence a {date}. Pague-a agora ou o total de {total}.",
   payInstallment: "Pagar prestação {amount}",
+  chooseInstallments: "Escolha as prestações a pagar",
+  payInstallments: "Pagar {count} prestações {amount}",
   portalInstallmentOption: "Próxima prestação {amount}",
   reminderInstallmentLine:
     "Esta é a prestação {n} de {count} do plano de pagamento da fatura, com vencimento a {date}.",
@@ -2645,7 +2774,7 @@ const PT: Dictionary = {
   receiptAsCredit:
     "A fatura foi retirada antes de o seu pagamento chegar, por isso o pagamento foi adicionado à sua conta como um crédito de {amount}. Será aplicado às suas próximas faturas.",
   paymentFailedConfirmReason:
-    "O seu banco precisa que confirme este pagamento, por isso não foi possível cobrá-lo automaticamente. Pague a fatura online.",
+    "O seu banco precisa que confirme este pagamento, por isso não foi possível cobrá-lo automaticamente.",
   creditSubject: "{business} concedeu-lhe um crédito de {amount}",
   creditLine: "{business} concedeu-lhe um crédito de {amount} em {date}.",
   creditNumberLine: "Número do crédito: {number}",
@@ -2834,6 +2963,22 @@ const SV: Dictionary = {
     "Ta bort det här kortet? Återkommande fakturor måste då betalas via sin betalningslänk.",
   cardRemoved: "Ditt kort har tagits bort.",
   removeCardError: "Det gick inte att ta bort kortet. Försök igen.",
+  addPaymentMethod: "Lägg till en betalningsmetod",
+  updatePaymentMethod: "Uppdatera betalningsmetod",
+  addPaymentMethodIntro:
+    "Spara ett kort eller bankkonto för automatisk betalning av dina fakturor. Inget debiteras nu.",
+  openingPaymentPage: "Öppnar den säkra betalningssidan…",
+  addPaymentMethodError: "Den säkra betalningssidan kunde inte öppnas. Försök igen senare.",
+  paymentMethodSaved: "Din betalningsmetod har sparats.",
+  paymentMethodVerifying:
+    "Ditt bankkonto verifieras. Det visas här när din bank har bekräftat det.",
+  paymentMethodRequested:
+    "{business} ber dig lägga till en betalningsmetod för automatiska betalningar.",
+  cardRequestSubject: "{business} ber om dina betalningsuppgifter",
+  cardRequestIntro:
+    "{business} vill att du lägger till ett kort eller bankkonto för automatisk betalning av dina fakturor. Du anger det på Stripes säkra betalningssida, och inget debiteras nu.",
+  cardRequestLink:
+    "Lägg till dina betalningsuppgifter med den här länken. Den loggar in dig på ditt kundkonto, fungerar en gång och upphör om 7 dagar:",
   portalEmailFooter:
     "Se alla dina fakturor, offerter och betalningar från {business} i ditt kundkonto:",
   emailPayNowLink: "Betala nu: visa och betala faktura {number} online på",
@@ -2986,6 +3131,8 @@ const SV: Dictionary = {
   installmentDueBanner:
     "Betalningsplan: delbetalning {n} av {count}, {amount}, förfaller den {date}. Betala den nu, eller hela beloppet {total}.",
   payInstallment: "Betala delbetalning {amount}",
+  chooseInstallments: "Välj delbetalningarna att betala",
+  payInstallments: "Betala {count} delbetalningar {amount}",
   portalInstallmentOption: "Nästa delbetalning {amount}",
   reminderInstallmentLine:
     "Detta är delbetalning {n} av {count} i fakturans betalningsplan, som förfaller den {date}.",
@@ -3012,7 +3159,7 @@ const SV: Dictionary = {
   receiptAsCredit:
     "Fakturan drogs tillbaka innan din betalning kom in, så betalningen har lagts till på ditt konto som en kredit på {amount}. Den dras av från dina kommande fakturor.",
   paymentFailedConfirmReason:
-    "Din bank vill att du bekräftar den här betalningen, så den kunde inte dras automatiskt. Betala fakturan online.",
+    "Din bank vill att du bekräftar den här betalningen, så den kunde inte dras automatiskt.",
   creditSubject: "{business} har gett dig en kredit på {amount}",
   creditLine: "{business} har gett dig en kredit på {amount} den {date}.",
   creditNumberLine: "Kreditnummer: {number}",
@@ -3201,6 +3348,22 @@ const DA: Dictionary = {
     "Fjern dette kort? Tilbagevendende fakturaer skal så betales via deres betalingslink.",
   cardRemoved: "Dit kort er fjernet.",
   removeCardError: "Kortet kunne ikke fjernes. Prøv igen.",
+  addPaymentMethod: "Tilføj en betalingsmetode",
+  updatePaymentMethod: "Opdater betalingsmetode",
+  addPaymentMethodIntro:
+    "Gem et kort eller en bankkonto til automatisk betaling af dine fakturaer. Der trækkes intet nu.",
+  openingPaymentPage: "Åbner den sikre betalingsside…",
+  addPaymentMethodError: "Den sikre betalingsside kunne ikke åbnes. Prøv igen senere.",
+  paymentMethodSaved: "Din betalingsmetode er gemt.",
+  paymentMethodVerifying:
+    "Din bankkonto bliver bekræftet. Den vises her, når din bank har bekræftet den.",
+  paymentMethodRequested:
+    "{business} beder dig tilføje en betalingsmetode til automatiske betalinger.",
+  cardRequestSubject: "{business} beder om dine betalingsoplysninger",
+  cardRequestIntro:
+    "{business} vil gerne have, at du tilføjer et kort eller en bankkonto til automatisk betaling af dine fakturaer. Du indtaster det på Stripes sikre betalingsside, og der trækkes intet nu.",
+  cardRequestLink:
+    "Tilføj dine betalingsoplysninger med dette link. Det logger dig ind på din kundekonto, virker én gang og udløber om 7 dage:",
   portalEmailFooter:
     "Se alle dine fakturaer, tilbud og betalinger fra {business} på din kundekonto:",
   emailPayNowLink: "Betal nu: se og betal faktura {number} online på",
@@ -3353,6 +3516,8 @@ const DA: Dictionary = {
   installmentDueBanner:
     "Betalingsplan: rate {n} af {count} på {amount} forfalder den {date}. Betal den nu, eller hele beløbet på {total}.",
   payInstallment: "Betal rate {amount}",
+  chooseInstallments: "Vælg de rater, der skal betales",
+  payInstallments: "Betal {count} rater {amount}",
   portalInstallmentOption: "Næste rate {amount}",
   reminderInstallmentLine:
     "Dette er rate {n} af {count} i fakturaens betalingsplan, med forfald den {date}.",
@@ -3379,7 +3544,7 @@ const DA: Dictionary = {
   receiptAsCredit:
     "Fakturaen blev trukket tilbage, før din betaling kom ind, så betalingen er tilføjet din konto som en kredit på {amount}. Den bliver modregnet i dine kommende fakturaer.",
   paymentFailedConfirmReason:
-    "Din bank vil have dig til at bekræfte denne betaling, så den kunne ikke trækkes automatisk. Betal venligst fakturaen online.",
+    "Din bank vil have dig til at bekræfte denne betaling, så den kunne ikke trækkes automatisk.",
   creditSubject: "{business} har givet dig en kredit på {amount}",
   creditLine: "{business} har givet dig en kredit på {amount} den {date}.",
   creditNumberLine: "Kreditnummer: {number}",
@@ -3568,6 +3733,22 @@ const NB: Dictionary = {
     "Fjerne dette kortet? Gjentakende fakturaer må da betales med betalingslenken sin.",
   cardRemoved: "Kortet ditt er fjernet.",
   removeCardError: "Kortet kunne ikke fjernes. Prøv igjen.",
+  addPaymentMethod: "Legg til en betalingsmetode",
+  updatePaymentMethod: "Oppdater betalingsmetode",
+  addPaymentMethodIntro:
+    "Lagre et kort eller en bankkonto for automatisk betaling av fakturaene dine. Ingenting trekkes nå.",
+  openingPaymentPage: "Åpner den sikre betalingssiden…",
+  addPaymentMethodError: "Den sikre betalingssiden kunne ikke åpnes. Prøv igjen senere.",
+  paymentMethodSaved: "Betalingsmetoden din er lagret.",
+  paymentMethodVerifying:
+    "Bankkontoen din blir bekreftet. Den vises her når banken din har bekreftet den.",
+  paymentMethodRequested:
+    "{business} ber deg legge til en betalingsmetode for automatiske betalinger.",
+  cardRequestSubject: "{business} ber om betalingsopplysningene dine",
+  cardRequestIntro:
+    "{business} ønsker at du legger til et kort eller en bankkonto for automatisk betaling av fakturaene dine. Du legger det inn på Stripes sikre betalingsside, og ingenting trekkes nå.",
+  cardRequestLink:
+    "Legg til betalingsopplysningene dine med denne lenken. Den logger deg inn på kundekontoen din, virker én gang og utløper om 7 dager:",
   portalEmailFooter: "Se alle fakturaer, tilbud og betalinger fra {business} på kundekontoen din:",
   emailPayNowLink: "Betal nå: se og betal faktura {number} på nett på",
   emailViewInvoiceLink: "Se faktura {number} på nett på",
@@ -3718,6 +3899,8 @@ const NB: Dictionary = {
   installmentDueBanner:
     "Betalingsplan: avdrag {n} av {count} på {amount} forfaller {date}. Betal det nå, eller hele beløpet på {total}.",
   payInstallment: "Betal avdrag {amount}",
+  chooseInstallments: "Velg avdragene du vil betale",
+  payInstallments: "Betal {count} avdrag {amount}",
   portalInstallmentOption: "Neste avdrag {amount}",
   reminderInstallmentLine:
     "Dette er avdrag {n} av {count} i fakturaens betalingsplan, med forfall {date}.",
@@ -3745,7 +3928,7 @@ const NB: Dictionary = {
   receiptAsCredit:
     "Fakturaen ble trukket tilbake før betalingen din kom inn, så betalingen er lagt til kontoen din som en kreditt på {amount}. Den blir trukket fra dine neste fakturaer.",
   paymentFailedConfirmReason:
-    "Banken din vil at du skal bekrefte denne betalingen, så den kunne ikke trekkes automatisk. Betal fakturaen på nett.",
+    "Banken din vil at du skal bekrefte denne betalingen, så den kunne ikke trekkes automatisk.",
   creditSubject: "{business} har gitt deg en kreditt på {amount}",
   creditLine: "{business} har gitt deg en kreditt på {amount} den {date}.",
   creditNumberLine: "Kredittnummer: {number}",
@@ -3936,6 +4119,22 @@ const HR: Dictionary = {
     "Ukloniti ovu karticu? Ponavljajući računi tada će se morati platiti putem poveznice za plaćanje.",
   cardRemoved: "Vaša kartica je uklonjena.",
   removeCardError: "Karticu nije moguće ukloniti. Pokušajte ponovno.",
+  addPaymentMethod: "Dodajte način plaćanja",
+  updatePaymentMethod: "Ažurirajte način plaćanja",
+  addPaymentMethodIntro:
+    "Spremite karticu ili bankovni račun za automatsko plaćanje vaših računa. Sada se ništa ne naplaćuje.",
+  openingPaymentPage: "Otvaranje sigurne stranice za plaćanje…",
+  addPaymentMethodError:
+    "Sigurna stranica za plaćanje nije se mogla otvoriti. Pokušajte ponovno kasnije.",
+  paymentMethodSaved: "Vaš način plaćanja je spremljen.",
+  paymentMethodVerifying:
+    "Vaš bankovni račun se provjerava. Prikazat će se ovdje kada ga vaša banka potvrdi.",
+  paymentMethodRequested: "{business} vas moli da dodate način plaćanja za automatska plaćanja.",
+  cardRequestSubject: "{business} traži vaše podatke za plaćanje",
+  cardRequestIntro:
+    "{business} želi da dodate karticu ili bankovni račun za automatsko plaćanje vaših računa. Podatke unosite na Stripeovoj sigurnoj stranici za plaćanje i sada se ništa ne naplaćuje.",
+  cardRequestLink:
+    "Dodajte svoje podatke za plaćanje putem ove poveznice. Prijavljuje vas u vaš klijentski račun, radi jednom i istječe za 7 dana:",
   portalEmailFooter:
     "Sve svoje račune, ponude i uplate od {business} pogledajte u svom klijentskom računu:",
   emailPayNowLink: "Platite sada: pogledajte i platite račun {number} online na",
@@ -4091,6 +4290,8 @@ const HR: Dictionary = {
   installmentDueBanner:
     "Plan otplate: rata {n} od {count}, {amount}, dospijeva {date}. Platite je sada ili cijeli iznos od {total}.",
   payInstallment: "Plati ratu {amount}",
+  chooseInstallments: "Odaberite rate za plaćanje",
+  payInstallments: "Plati rate ({count}) {amount}",
   portalInstallmentOption: "Sljedeća rata {amount}",
   reminderInstallmentLine: "Ovo je rata {n} od {count} plana otplate računa, s dospijećem {date}.",
   // Client notification emails: receipts, credits and refunds
@@ -4117,7 +4318,7 @@ const HR: Dictionary = {
   receiptAsCredit:
     "Račun je povučen prije nego što je vaše plaćanje stiglo, pa je plaćanje dodano na vaš račun kao kredit od {amount}. Primijenit će se na vaše buduće račune.",
   paymentFailedConfirmReason:
-    "Vaša banka traži da potvrdite ovo plaćanje, pa ga nije bilo moguće automatski naplatiti. Platite račun online.",
+    "Vaša banka traži da potvrdite ovo plaćanje, pa ga nije bilo moguće automatski naplatiti.",
   creditSubject: "{business} vam je odobrio kredit od {amount}",
   creditLine: "{business} vam je dana {date} odobrio kredit od {amount}.",
   creditNumberLine: "Broj kredita: {number}",
@@ -4305,6 +4506,21 @@ const ET: Dictionary = {
     "Kas eemaldada see kaart? Korduvad arved tuleb siis tasuda nende makselingi kaudu.",
   cardRemoved: "Sinu kaart eemaldati.",
   removeCardError: "Kaarti ei õnnestunud eemaldada. Proovi uuesti.",
+  addPaymentMethod: "Lisa makseviis",
+  updatePaymentMethod: "Uuenda makseviisi",
+  addPaymentMethodIntro:
+    "Salvesta kaart või pangakonto oma arvete automaatseks tasumiseks. Praegu midagi ei võeta.",
+  openingPaymentPage: "Turvalise makselehe avamine…",
+  addPaymentMethodError: "Turvalist makselehte ei õnnestunud avada. Proovi hiljem uuesti.",
+  paymentMethodSaved: "Sinu makseviis on salvestatud.",
+  paymentMethodVerifying:
+    "Sinu pangakontot kontrollitakse. See ilmub siia, kui pank on selle kinnitanud.",
+  paymentMethodRequested: "{business} palub sul lisada makseviisi automaatsete maksete jaoks.",
+  cardRequestSubject: "{business} palub sinu makseandmeid",
+  cardRequestIntro:
+    "{business} soovib, et lisaksid kaardi või pangakonto oma arvete automaatseks tasumiseks. Sisestad selle Stripe'i turvalisel maksele lehel ja praegu midagi ei võeta.",
+  cardRequestLink:
+    "Lisa oma makseandmed selle lingi kaudu. See logib sind kliendikontole sisse, töötab üks kord ja aegub 7 päeva pärast:",
   portalEmailFooter:
     "Kõiki oma arveid, pakkumisi ja makseid ettevõttelt {business} näed oma kliendikontol:",
   emailPayNowLink: "Maksa kohe: vaata ja maksa arve {number} veebis aadressil",
@@ -4456,6 +4672,8 @@ const ET: Dictionary = {
   installmentDueBanner:
     "Maksegraafik: osamakse {n}/{count} summas {amount} tuleb tasuda {date}. Makske see kohe või kogu summa {total}.",
   payInstallment: "Maksa osamakse {amount}",
+  chooseInstallments: "Valige makstavad osamaksed",
+  payInstallments: "Maksa {count} osamakset {amount}",
   portalInstallmentOption: "Järgmine osamakse {amount}",
   reminderInstallmentLine: "See on arve maksegraafiku osamakse {n}/{count}, maksetähtaeg {date}.",
   // Client notification emails: receipts, credits and refunds
@@ -4479,7 +4697,7 @@ const ET: Dictionary = {
   receiptAsCredit:
     "Arve võeti tagasi enne teie makse saabumist, seega lisati makse teie kontole krediidina summas {amount}. See arvestatakse teie järgmiste arvete tasumisel.",
   paymentFailedConfirmReason:
-    "Teie pank soovib, et kinnitaksite selle makse, seega ei saanud seda automaatselt võtta. Palun tasuge arve veebis.",
+    "Teie pank soovib, et kinnitaksite selle makse, seega ei saanud seda automaatselt võtta.",
   creditSubject: "{business} andis teile krediiti summas {amount}",
   creditLine: "{business} andis teile {date} krediiti summas {amount}.",
   creditNumberLine: "Krediidi number: {number}",
@@ -4669,6 +4887,23 @@ const EL: Dictionary = {
     "Να αφαιρεθεί αυτή η κάρτα; Τα επαναλαμβανόμενα τιμολόγια θα πρέπει τότε να πληρώνονται με τον σύνδεσμο πληρωμής τους.",
   cardRemoved: "Η κάρτα σας αφαιρέθηκε.",
   removeCardError: "Δεν ήταν δυνατή η αφαίρεση της κάρτας. Δοκιμάστε ξανά.",
+  addPaymentMethod: "Προσθήκη τρόπου πληρωμής",
+  updatePaymentMethod: "Ενημέρωση τρόπου πληρωμής",
+  addPaymentMethodIntro:
+    "Αποθηκεύστε μια κάρτα ή έναν τραπεζικό λογαριασμό για την αυτόματη πληρωμή των τιμολογίων σας. Δεν χρεώνεται τίποτα τώρα.",
+  openingPaymentPage: "Άνοιγμα της ασφαλούς σελίδας πληρωμής…",
+  addPaymentMethodError:
+    "Δεν ήταν δυνατό να ανοίξει η ασφαλής σελίδα πληρωμής. Δοκιμάστε ξανά αργότερα.",
+  paymentMethodSaved: "Ο τρόπος πληρωμής σας αποθηκεύτηκε.",
+  paymentMethodVerifying:
+    "Ο τραπεζικός σας λογαριασμός επαληθεύεται. Θα εμφανιστεί εδώ μόλις τον επιβεβαιώσει η τράπεζά σας.",
+  paymentMethodRequested:
+    "Η {business} σάς ζητά να προσθέσετε έναν τρόπο πληρωμής για αυτόματες πληρωμές.",
+  cardRequestSubject: "Η {business} ζητά τα στοιχεία πληρωμής σας",
+  cardRequestIntro:
+    "Η {business} θα ήθελε να προσθέσετε μια κάρτα ή έναν τραπεζικό λογαριασμό για την αυτόματη πληρωμή των τιμολογίων σας. Τα εισάγετε στην ασφαλή σελίδα πληρωμής της Stripe και δεν χρεώνεται τίποτα τώρα.",
+  cardRequestLink:
+    "Προσθέστε τα στοιχεία πληρωμής σας με αυτόν τον σύνδεσμο. Σας συνδέει στον λογαριασμό πελάτη σας, λειτουργεί μία φορά και λήγει σε 7 ημέρες:",
   portalEmailFooter:
     "Δείτε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας από {business} στον λογαριασμό πελάτη σας:",
   emailPayNowLink: "Πληρωμή τώρα: δείτε και πληρώστε το τιμολόγιο {number} online στο",
@@ -4829,6 +5064,8 @@ const EL: Dictionary = {
   installmentDueBanner:
     "Πρόγραμμα πληρωμών: η δόση {n} από {count}, ύψους {amount}, λήγει στις {date}. Πληρώστε τη τώρα ή ολόκληρο το ποσό των {total}.",
   payInstallment: "Πληρωμή δόσης {amount}",
+  chooseInstallments: "Επιλέξτε τις δόσεις προς πληρωμή",
+  payInstallments: "Πληρωμή {count} δόσεων {amount}",
   portalInstallmentOption: "Επόμενη δόση {amount}",
   reminderInstallmentLine:
     "Αυτή είναι η δόση {n} από {count} του προγράμματος πληρωμών του τιμολογίου, με λήξη στις {date}.",
@@ -4856,7 +5093,7 @@ const EL: Dictionary = {
   receiptAsCredit:
     "Το τιμολόγιο αποσύρθηκε πριν φτάσει η πληρωμή σας, οπότε η πληρωμή προστέθηκε στον λογαριασμό σας ως πίστωση ύψους {amount}. Θα χρησιμοποιηθεί στα επόμενα τιμολόγιά σας.",
   paymentFailedConfirmReason:
-    "Η τράπεζά σας ζητά να επιβεβαιώσετε αυτή την πληρωμή, γι' αυτό δεν ήταν δυνατή η αυτόματη χρέωση. Πληρώστε το τιμολόγιο online.",
+    "Η τράπεζά σας ζητά να επιβεβαιώσετε αυτή την πληρωμή, γι' αυτό δεν ήταν δυνατή η αυτόματη χρέωση.",
   creditSubject: "Η {business} σας χορήγησε πίστωση {amount}",
   creditLine: "Η {business} σας χορήγησε πίστωση {amount} στις {date}.",
   creditNumberLine: "Αριθμός πίστωσης: {number}",
@@ -5046,6 +5283,23 @@ const RO: Dictionary = {
     "Eliminați acest card? Facturile recurente vor trebui apoi plătite prin linkul lor de plată.",
   cardRemoved: "Cardul dumneavoastră a fost eliminat.",
   removeCardError: "Cardul nu a putut fi eliminat. Încercați din nou.",
+  addPaymentMethod: "Adăugați o metodă de plată",
+  updatePaymentMethod: "Actualizați metoda de plată",
+  addPaymentMethodIntro:
+    "Salvați un card sau un cont bancar pentru plata automată a facturilor dvs. Acum nu se debitează nimic.",
+  openingPaymentPage: "Se deschide pagina de plată securizată…",
+  addPaymentMethodError:
+    "Pagina de plată securizată nu a putut fi deschisă. Încercați din nou mai târziu.",
+  paymentMethodSaved: "Metoda dvs. de plată a fost salvată.",
+  paymentMethodVerifying:
+    "Contul dvs. bancar este în curs de verificare. Va apărea aici după ce banca îl confirmă.",
+  paymentMethodRequested:
+    "{business} vă roagă să adăugați o metodă de plată pentru plățile automate.",
+  cardRequestSubject: "{business} vă solicită datele de plată",
+  cardRequestIntro:
+    "{business} dorește să adăugați un card sau un cont bancar pentru plata automată a facturilor dvs. Le introduceți pe pagina de plată securizată Stripe și acum nu se debitează nimic.",
+  cardRequestLink:
+    "Adăugați datele de plată folosind acest link. Vă conectează la contul de client, funcționează o singură dată și expiră în 7 zile:",
   portalEmailFooter:
     "Vedeți toate facturile, ofertele și plățile de la {business} în contul dumneavoastră de client:",
   emailPayNowLink: "Plătiți acum: vedeți și plătiți factura {number} online la",
@@ -5205,6 +5459,8 @@ const RO: Dictionary = {
   installmentDueBanner:
     "Grafic de plată: rata {n} din {count}, de {amount}, este scadentă la {date}. Plătiți-o acum sau întreaga sumă de {total}.",
   payInstallment: "Plătiți rata {amount}",
+  chooseInstallments: "Alegeți ratele de plătit",
+  payInstallments: "Plătiți {count} rate {amount}",
   portalInstallmentOption: "Următoarea rată {amount}",
   reminderInstallmentLine:
     "Aceasta este rata {n} din {count} din graficul de plată al facturii, scadentă la {date}.",
@@ -5232,7 +5488,7 @@ const RO: Dictionary = {
   receiptAsCredit:
     "Factura a fost retrasă înainte de sosirea plății dvs., așa că plata a fost adăugată în contul dvs. ca un credit de {amount}. Va fi aplicat facturilor dvs. viitoare.",
   paymentFailedConfirmReason:
-    "Banca dvs. vă cere să confirmați această plată, așa că nu a putut fi încasată automat. Vă rugăm să plătiți factura online.",
+    "Banca dvs. vă cere să confirmați această plată, așa că nu a putut fi încasată automat.",
   creditSubject: "{business} v-a acordat un credit de {amount}",
   creditLine: "{business} v-a acordat un credit de {amount} pe {date}.",
   creditNumberLine: "Număr credit: {number}",
@@ -5423,6 +5679,22 @@ const RU: Dictionary = {
     "Удалить эту карту? Тогда регулярные счета нужно будет оплачивать по ссылке на оплату.",
   cardRemoved: "Ваша карта удалена.",
   removeCardError: "Не удалось удалить карту. Попробуйте ещё раз.",
+  addPaymentMethod: "Добавить способ оплаты",
+  updatePaymentMethod: "Изменить способ оплаты",
+  addPaymentMethodIntro:
+    "Сохраните карту или банковский счёт для автоматической оплаты ваших счетов. Сейчас ничего не списывается.",
+  openingPaymentPage: "Открываем защищённую страницу оплаты…",
+  addPaymentMethodError: "Не удалось открыть защищённую страницу оплаты. Попробуйте позже.",
+  paymentMethodSaved: "Ваш способ оплаты сохранён.",
+  paymentMethodVerifying:
+    "Ваш банковский счёт проверяется. Он появится здесь, когда банк его подтвердит.",
+  paymentMethodRequested:
+    "{business} просит вас добавить способ оплаты для автоматических платежей.",
+  cardRequestSubject: "{business} запрашивает ваши платёжные данные",
+  cardRequestIntro:
+    "{business} просит вас добавить карту или банковский счёт для автоматической оплаты ваших счетов. Вы вводите данные на защищённой странице оплаты Stripe, и сейчас ничего не списывается.",
+  cardRequestLink:
+    "Добавьте платёжные данные по этой ссылке. Она выполняет вход в ваш клиентский кабинет, работает один раз и действует 7 дней:",
   portalEmailFooter:
     "Все ваши счета, сметы и платежи от {business} доступны в вашем личном кабинете клиента:",
   emailPayNowLink: "Оплатить сейчас: посмотрите и оплатите счёт {number} онлайн по ссылке",
@@ -5575,6 +5847,8 @@ const RU: Dictionary = {
   installmentDueBanner:
     "График платежей: платёж {n} из {count} на сумму {amount} подлежит оплате {date}. Оплатите его сейчас или всю сумму {total}.",
   payInstallment: "Оплатить платёж {amount}",
+  chooseInstallments: "Выберите платежи для оплаты",
+  payInstallments: "Оплатить платежи ({count}) {amount}",
   portalInstallmentOption: "Следующий платёж {amount}",
   reminderInstallmentLine:
     "Это платёж {n} из {count} по графику платежей счёта, срок оплаты {date}.",
@@ -5601,7 +5875,7 @@ const RU: Dictionary = {
   receiptAsCredit:
     "Счёт был отозван до поступления вашего платежа, поэтому платёж зачислен на ваш счёт как кредит на сумму {amount}. Он будет учтён в ваших следующих счетах.",
   paymentFailedConfirmReason:
-    "Ваш банк просит вас подтвердить этот платёж, поэтому его не удалось списать автоматически. Пожалуйста, оплатите счёт онлайн.",
+    "Ваш банк просит вас подтвердить этот платёж, поэтому его не удалось списать автоматически.",
   creditSubject: "{business} предоставил(а) вам кредит на сумму {amount}",
   creditLine: "{business} предоставил(а) вам кредит на сумму {amount} {date}.",
   creditNumberLine: "Номер кредита: {number}",
@@ -5743,10 +6017,20 @@ export type Translate = (key: DocumentStringKey, vars?: Record<string, string | 
 
 /** A translator for one language; {placeholders} are filled from `vars`. Unknown languages read English. */
 export function documentTranslator(language: string | null | undefined): Translate {
-  const dict = DOCUMENT_STRINGS[normalizeDocumentLanguage(language) ?? "en"];
+  const lang = normalizeDocumentLanguage(language) ?? "en";
+  const dict = DOCUMENT_STRINGS[lang];
   return (key, vars) => {
-    const template = dict[key] ?? EN[key];
+    let template = dict[key] ?? EN[key];
     if (!vars) return template;
+    // French elides "de" before a vowel: "d'Acme Studio", not "de Acme Studio".
+    if (lang === "fr")
+      template = template.replaceAll(
+        /(^|[^\p{L}])de \{(\w+)\}/gu,
+        (match, before: string, name: string) =>
+          name in vars && /^[aeiouàâäéèêëîïôöùûüæœ]/i.test(String(vars[name]).trim())
+            ? `${before}d'{${name}}`
+            : match,
+      );
     return template.replaceAll(/\{(\w+)\}/g, (match, name: string) =>
       name in vars ? String(vars[name]) : match,
     );
@@ -5899,7 +6183,8 @@ export type ClientEmailKind =
   | "credit_issued"
   | "refund"
   | "comment_reply"
-  | "portal_invite";
+  | "portal_invite"
+  | "card_request";
 
 /**
  * The built-in text of a client email (src/shared/email-templates.ts) in the client's language, as
@@ -6051,6 +6336,17 @@ export function defaultClientEmail(opts: {
         ),
       };
     }
+    case "card_request":
+      return {
+        subject: t("cardRequestSubject", { business }),
+        body: lines(
+          t("cardRequestIntro", { business }),
+          "",
+          `${t("cardRequestLink")}\n{{sign_in_link}}`,
+          "",
+          `${t("portalInviteLater")}\n{{account_link}}`,
+        ),
+      };
     case "portal_invite":
       return {
         subject: t("portalInviteSubject", { business }),

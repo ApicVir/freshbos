@@ -26,7 +26,7 @@
  * The kept client's profile (name, address, currency, language) is left as it is.
  */
 import { readdressDocuments } from "../repositories/document-client";
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { clientContacts, clients, estimates, invoices } from "../../db/schema";
 import {
@@ -295,6 +295,10 @@ export function mergeClientRecords(ctx: OpContext, keep: ClientRow, dup: ClientR
       counts.savedCard = 1;
     }
   }
+  // Cards being saved without a payment (card-setup.ts) are recorded on the client that's kept.
+  sqlite
+    .prepare("UPDATE stripe_card_setups SET client_source_id = ? WHERE client_source_id = ?")
+    .run(keep.sourceId, dup.sourceId);
 
   // Delete the duplicate (FreshBooks: "delete the duplicate client profile"), noting where it went.
   const raw = isRecord(dup.rawJson) ? dup.rawJson : {};

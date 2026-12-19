@@ -445,6 +445,16 @@ export function checkApiEndpointPermission(
     };
   }
 
+  // Requesting a client's card details emails them a sign-in link too: owners and admins only.
+  if (/^\/api\/clients\/[^/]+\/card-request$/.test(pathname)) {
+    if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true };
+    return {
+      allowed: false,
+      requiredModule: "clients",
+      reason: "Only owners and admins can request card details",
+    };
+  }
+
   // Sending an email (an invoice, estimate or statement) is a change, not a read: members with
   // read-only Invoices (Accountants, as in FreshBooks) can read the email history but not send.
   if (

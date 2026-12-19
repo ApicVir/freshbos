@@ -163,6 +163,33 @@ export function billCostLines(
   return out;
 }
 
+/**
+ * A bill's lines as the audit trail keeps them (#278): the same stored lines the ledger posts
+ * (`billCostLines`), each with its category (by name, else its ID, for imported category objects),
+ * description, quantity, rate, amount and taxes, so a change on any line has a before and after.
+ */
+export function billAuditLines(rawJson: unknown): JsonRecord[] {
+  const raw = asRecord(rawJson);
+  const lines = Array.isArray(raw.lines) ? raw.lines.filter(isRecord) : [];
+  const money = (v: unknown) => (isRecord(v) ? text(v.amount) : text(v));
+  return lines.map((l) => {
+    const category = billLineCategory(l);
+    return {
+      category: category.name ?? category.sourceId,
+      description: text(l.description),
+      quantity: text(l.quantity ?? l.qty),
+      unitCostAmount: money(l.unit_cost ?? l.unitCost),
+      amount: money(l.amount ?? l.subtotal),
+      taxName1: text(l.tax_name1 ?? l.taxName1),
+      taxRate1: text(l.tax_percent1 ?? l.taxPercent1),
+      taxAmount1: money(l.tax_amount1 ?? l.taxAmount1),
+      taxName2: text(l.tax_name2 ?? l.taxName2),
+      taxRate2: text(l.tax_percent2 ?? l.taxPercent2),
+      taxAmount2: money(l.tax_amount2 ?? l.taxAmount2),
+    };
+  });
+}
+
 /** The bill's total tax, in minor units. */
 export function billTaxMinor(rawJson: unknown): number {
   return billTaxes(rawJson).reduce((s, t) => s + t.amountMinor, 0);

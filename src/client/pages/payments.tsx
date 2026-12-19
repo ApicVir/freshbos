@@ -44,18 +44,20 @@ import type { ListColumn, FilterField, PaperDocumentData } from "../components/k
 import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { DatePicker } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
-import { Field, Modal, TextField } from "../components/form-bits";
+import { DecimalField, Field, Modal, TextField } from "../components/form-bits";
 import {
+  isOnlinePayment,
   isStripePayment,
   RefundPaymentModal,
   useCanRefundPayments,
 } from "../components/refund-payment-modal";
 import { useToast } from "../components/toast";
+import { useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, formatDateShort, money } from "../lib/format";
 import { useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
-import { moneyAmountProblem } from "../../shared/money";
+import { moneyAmountProblem, QTY_DECIMALS, UNIT_COST_DECIMALS } from "../../shared/money";
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
 import { fetchShareLink } from "./documents/share-link";
 import {
@@ -63,8 +65,10 @@ import {
   creditDraftToApiLines,
   creditDraftTotals,
   creditNotePreviewLines,
+  creditNoteToDrafts,
   emptyCreditLine,
 } from "./documents/credit-note-lines";
+import { isOverpaymentCreditType } from "../../shared/credits";
 import type { CreditLineDraft } from "./documents/credit-note-lines";
 import { compoundTaxLookup } from "../../shared/document-math";
 import {
@@ -73,6 +77,7 @@ import {
   refundedAmountOf,
 } from "../lib/online-payment-status";
 import type { OnlineStatus } from "../lib/online-payment-status";
+import { DecimalInput } from "../components/decimal-input";
 
 const PAYMENT_METHOD_OPTIONS = [
   "Check",
@@ -194,6 +199,12 @@ export function PaymentsPage() {
   const updatePayment = useUpdateResource("payments");
   const deletePayment = useDeleteResource("payments");
   const canRefund = useCanRefundPayments();
+  // Roles without Delete Records (Manager, Accountant) get no Delete; the server refuses it too.
+  const can = useCanRequest();
+  const canDeletePayments = can("DELETE", "/api/resources/payments/x");
+  const canDeleteOtherIncome = can("DELETE", "/api/resources/otherIncomes/x");
+  const canDeleteCredits = can("DELETE", "/api/resources/creditNotes/x");
+  const canEditCredits = can("PUT", "/api/resources/creditNotes/x");
   const [refunding, setRefunding] = useState<PaymentRowExtended | null>(null);
 
   const createOtherIncome = useCreateResource("otherIncomes");
@@ -203,6 +214,7 @@ export function PaymentsPage() {
   const createCreditNote = useCreateResource("creditNotes");
   const qc = useQueryClient();
   const deleteCreditNote = useDeleteResource("creditNotes");
+  const updateCreditNote = useUpdateResource("creditNotes");
 
   const [tab, setTab] = useState<PaymentsSubTab>("invoice");
 
@@ -235,6 +247,8 @@ export function PaymentsPage() {
   // Credit Note modals state
   const [viewingCreditNote, setViewingCreditNote] = useState<GenericRow | null>(null);
   const [showNewCreditNote, setShowNewCreditNote] = useState(false);
+  // A credit note being edited (date, lines, description), as in FreshBooks (QA round 3).
+  const [editingCreditNote, setEditingCreditNote] = useState<GenericRow | null>(null);
   const [applyingCreditNote, setApplyingCreditNote] = useState<GenericRow | null>(null);
 
   // Import CSV modal state
@@ -1017,15 +1031,14 @@ export function PaymentsPage() {
                   <div className="field">
                     <label>Amount ({payCurrency})</label>
                     <div style={{ display: "flex", gap: 4 }}>
-                      <input
-                        type="number"
-                        step="0.01"
+                      <DecimalInput
                         className="input"
+                        aria-label={`Amount (${payCurrency})`}
                         style={{ textAlign: "right", flex: 1 }}
                         placeholder="0.00"
                         value={payAmount}
                         disabled={Boolean(editingGateway)}
-                        onChange={(e) => setPayAmount(e.target.value)}
+                        onValueChange={(_, text) => setPayAmount(text)}
                       />
                       <select
                         className="select"
@@ -1099,37 +1112,47 @@ export function PaymentsPage() {
             }
           }}
           onEditRow={(p) => openInlineEditPayment(p)}
-          onDeleteRow={async (p) => {
-            const effect = p.invoiceSourceId
-              ? " The linked invoice will show this amount as unpaid again."
-              : "";
-            if (
-              !window.confirm(
-                `Delete this payment of ${money(p.amount, p.currencyCode ?? undefined)}?${effect}`,
-              )
-            )
-              return;
-            try {
-              await deletePayment.mutateAsync(p.sourceId);
-              toast("Payment deleted", "success");
-            } catch (err) {
-              toast(`Could not delete payment: ${(err as Error).message}`, "error");
-            }
-          }}
-          onBulkDelete={async (rows) => {
-            const linked = rows.filter((r) => r.invoiceSourceId).length;
-            const effect = linked
-              ? ` ${linked} linked invoice(s) will show these amounts as unpaid again.`
-              : "";
-            if (!window.confirm(`Delete ${rows.length} payment(s)?${effect}`)) return;
-            const results = await Promise.allSettled(
-              rows.map((r) => deletePayment.mutateAsync(r.sourceId)),
-            );
-            const failed = results.filter((r) => r.status === "rejected").length;
-            if (failed)
-              toast(`Deleted ${rows.length - failed} payment(s); ${failed} failed`, "error");
-            else toast(`Deleted ${rows.length} payment(s)`, "success");
-          }}
+          // Online (Stripe, PayPal) payments can only be refunded, never deleted (FreshBooks).
+          canDeleteRow={(p) => !isOnlinePayment(p)}
+          onDeleteRow={
+            !canDeletePayments
+              ? undefined
+              : async (p) => {
+                  const effect = p.invoiceSourceId
+                    ? " The linked invoice will show this amount as unpaid again."
+                    : "";
+                  if (
+                    !window.confirm(
+                      `Delete this payment of ${money(p.amount, p.currencyCode ?? undefined)}?${effect}`,
+                    )
+                  )
+                    return;
+                  try {
+                    await deletePayment.mutateAsync(p.sourceId);
+                    toast("Payment deleted", "success");
+                  } catch (err) {
+                    toast(`Could not delete payment: ${(err as Error).message}`, "error");
+                  }
+                }
+          }
+          onBulkDelete={
+            !canDeletePayments
+              ? undefined
+              : async (rows) => {
+                  const linked = rows.filter((r) => r.invoiceSourceId).length;
+                  const effect = linked
+                    ? ` ${linked} linked invoice(s) will show these amounts as unpaid again.`
+                    : "";
+                  if (!window.confirm(`Delete ${rows.length} payment(s)?${effect}`)) return;
+                  const results = await Promise.allSettled(
+                    rows.map((r) => deletePayment.mutateAsync(r.sourceId)),
+                  );
+                  const failed = results.filter((r) => r.status === "rejected").length;
+                  if (failed)
+                    toast(`Deleted ${rows.length - failed} payment(s); ${failed} failed`, "error");
+                  else toast(`Deleted ${rows.length} payment(s)`, "success");
+                }
+          }
           moreRowActions={[
             {
               label: "Refund",
@@ -1322,14 +1345,13 @@ export function PaymentsPage() {
                   <div className="field">
                     <label>Amount ({otherCurrency})</label>
                     <div style={{ display: "flex", gap: 4 }}>
-                      <input
-                        type="number"
-                        step="0.01"
+                      <DecimalInput
                         className="input"
+                        aria-label={`Amount (${otherCurrency})`}
                         style={{ textAlign: "right", flex: 1 }}
                         placeholder="0.00"
                         value={otherAmount}
-                        onChange={(e) => setOtherAmount(e.target.value)}
+                        onValueChange={(_, text) => setOtherAmount(text)}
                       />
                       <select
                         className="select"
@@ -1380,29 +1402,38 @@ export function PaymentsPage() {
             setOtherNote(String(raw?.note ?? ""));
             setInlineOtherOpen(true);
           }}
-          onDeleteRow={async (r) => {
-            if (!window.confirm("Delete this income entry? This cannot be undone.")) return;
-            try {
-              await deleteOtherIncome.mutateAsync(r.sourceId);
-              toast("Other income entry deleted", "success");
-            } catch (err) {
-              toast(`Could not delete income entry: ${(err as Error).message}`, "error");
-            }
-          }}
-          onBulkDelete={async (rows) => {
-            if (
-              !window.confirm(
-                `Delete ${rows.length} income entr${rows.length === 1 ? "y" : "ies"}? This cannot be undone.`,
-              )
-            )
-              return;
-            const results = await Promise.allSettled(
-              rows.map((r) => deleteOtherIncome.mutateAsync(r.sourceId)),
-            );
-            const failed = results.filter((r) => r.status === "rejected").length;
-            if (failed) toast(`Deleted ${rows.length - failed} entries; ${failed} failed`, "error");
-            else toast(`Deleted ${rows.length} entries`, "success");
-          }}
+          onDeleteRow={
+            !canDeleteOtherIncome
+              ? undefined
+              : async (r) => {
+                  if (!window.confirm("Delete this income entry? This cannot be undone.")) return;
+                  try {
+                    await deleteOtherIncome.mutateAsync(r.sourceId);
+                    toast("Other income entry deleted", "success");
+                  } catch (err) {
+                    toast(`Could not delete income entry: ${(err as Error).message}`, "error");
+                  }
+                }
+          }
+          onBulkDelete={
+            !canDeleteOtherIncome
+              ? undefined
+              : async (rows) => {
+                  if (
+                    !window.confirm(
+                      `Delete ${rows.length} income entr${rows.length === 1 ? "y" : "ies"}? This cannot be undone.`,
+                    )
+                  )
+                    return;
+                  const results = await Promise.allSettled(
+                    rows.map((r) => deleteOtherIncome.mutateAsync(r.sourceId)),
+                  );
+                  const failed = results.filter((r) => r.status === "rejected").length;
+                  if (failed)
+                    toast(`Deleted ${rows.length - failed} entries; ${failed} failed`, "error");
+                  else toast(`Deleted ${rows.length} entries`, "success");
+                }
+          }
           loading={otherIncomesQuery.isLoading}
           emptyMessage="No other income recorded yet. Click [+] above to log non-invoice income."
           resourceLabel="Other Income"
@@ -1419,31 +1450,49 @@ export function PaymentsPage() {
           onQuickAdd={() => setShowNewCreditNote(true)}
           quickAddTitle="New Credit Note"
           onRowClick={(r) => setViewingCreditNote(r)}
-          onEditRow={(r) => setViewingCreditNote(r)}
-          onDeleteRow={async (r) => {
-            if (
-              !window.confirm(
-                "Delete this credit note permanently? Credit already applied to invoices stays recorded as payments.",
-              )
-            )
-              return;
-            try {
-              await deleteCreditNote.mutateAsync(r.sourceId);
-              toast("Credit note deleted", "success");
-            } catch (err) {
-              toast(`Could not delete credit note: ${(err as Error).message}`, "error");
-            }
-          }}
-          onBulkDelete={async (rows) => {
-            if (!window.confirm(`Delete ${rows.length} credit note(s) permanently?`)) return;
-            const results = await Promise.allSettled(
-              rows.map((r) => deleteCreditNote.mutateAsync(r.sourceId)),
-            );
-            const failed = results.filter((r) => r.status === "rejected").length;
-            if (failed)
-              toast(`Deleted ${rows.length - failed} credit note(s); ${failed} failed`, "error");
-            else toast(`Deleted ${rows.length} credit note(s)`, "success");
-          }}
+          onEditRow={(r) =>
+            // An overpayment credit follows its invoice's payments: it is viewed, not edited.
+            isOverpaymentCreditType(
+              (r as unknown as { creditType?: string | null }).creditType ?? r.rawJson?.credit_type,
+            ) || !canEditCredits
+              ? setViewingCreditNote(r)
+              : setEditingCreditNote(r)
+          }
+          onDeleteRow={
+            !canDeleteCredits
+              ? undefined
+              : async (r) => {
+                  if (
+                    !window.confirm(
+                      "Delete this credit note permanently? Credit already applied to invoices stays recorded as payments.",
+                    )
+                  )
+                    return;
+                  try {
+                    await deleteCreditNote.mutateAsync(r.sourceId);
+                    toast("Credit note deleted", "success");
+                  } catch (err) {
+                    toast(`Could not delete credit note: ${(err as Error).message}`, "error");
+                  }
+                }
+          }
+          onBulkDelete={
+            !canDeleteCredits
+              ? undefined
+              : async (rows) => {
+                  if (!window.confirm(`Delete ${rows.length} credit note(s) permanently?`)) return;
+                  const results = await Promise.allSettled(
+                    rows.map((r) => deleteCreditNote.mutateAsync(r.sourceId)),
+                  );
+                  const failed = results.filter((r) => r.status === "rejected").length;
+                  if (failed)
+                    toast(
+                      `Deleted ${rows.length - failed} credit note(s); ${failed} failed`,
+                      "error",
+                    );
+                  else toast(`Deleted ${rows.length} credit note(s)`, "success");
+                }
+          }
           moreRowActions={[
             {
               label: "View Credit Note Sheet",
@@ -1473,6 +1522,28 @@ export function PaymentsPage() {
             setViewingCreditNote(null);
             setApplyingCreditNote(cn);
           }}
+        />
+      )}
+
+      {/* Modal: Edit Credit Note */}
+      {editingCreditNote && (
+        <NewCreditNoteModal
+          existing={editingCreditNote}
+          clients={clientsQuery.data ?? []}
+          onClose={() => setEditingCreditNote(null)}
+          onSave={async (payload) => {
+            try {
+              await updateCreditNote.mutateAsync({
+                sourceId: editingCreditNote.sourceId,
+                body: payload,
+              });
+              toast("Credit note updated", "success");
+              setEditingCreditNote(null);
+            } catch (err) {
+              toast(`Could not update credit note: ${(err as Error).message}`, "error");
+            }
+          }}
+          saving={updateCreditNote.isPending}
         />
       )}
 
@@ -1720,27 +1791,48 @@ function CreditNotePreviewModal({
 
 // ---------- New Credit Note Modal ----------
 function NewCreditNoteModal({
+  existing,
   clients,
   onClose,
   onSave,
   saving,
 }: {
+  /** Edit this credit note instead of making a new one: its client, number and currency stay. */
+  existing?: GenericRow | null;
   clients: ClientRow[];
   onClose: () => void;
   onSave: (body: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
   const today = useToday();
-  const [clientSourceId, setClientSourceId] = useState("");
+  const editing = Boolean(existing);
+  const existingRaw = existing ? (parseMaybeJson(existing.rawJson) ?? {}) : {};
+  const field = (key: string) =>
+    existing ? (existing as unknown as Record<string, unknown>)[key] : undefined;
+  const [clientSourceId, setClientSourceId] = useState(() => existing?.clientSourceId ?? "");
   // Blank = the server assigns the next unused number.
-  const [creditNumber, setCreditNumber] = useState("");
-  const [issueDate, setIssueDate] = useState(() => today);
-  const [creditType, setCreditType] = useState("credit");
-  const [currencyCode, setCurrencyCode] = useState(() => defaultCurrency());
-  const [description, setDescription] = useState("");
+  const [creditNumber, setCreditNumber] = useState(() =>
+    existing ? String(existing.sourceNumber ?? existingRaw.credit_number ?? "") : "",
+  );
+  const [issueDate, setIssueDate] = useState(() =>
+    existing ? String(existing.issueDate ?? existingRaw.create_date ?? today).slice(0, 10) : today,
+  );
+  const [creditType, setCreditType] = useState(() =>
+    String(field("creditType") ?? existingRaw.credit_type ?? "credit"),
+  );
+  const [currencyCode, setCurrencyCode] = useState(
+    () => existing?.currencyCode || defaultCurrency(),
+  );
+  const [description, setDescription] = useState(() =>
+    existing ? String(field("description") ?? existingRaw.description ?? "") : "",
+  );
   // Line items with taxes, like an invoice (FreshBooks credit notes are itemized and taxable).
-  const [lines, setLines] = useState<CreditLineDraft[]>(() => [emptyCreditLine("line-1")]);
-  const [notes, setNotes] = useState("");
+  const [lines, setLines] = useState<CreditLineDraft[]>(() =>
+    existing ? creditNoteToDrafts(existing) : [emptyCreditLine("line-1")],
+  );
+  const [notes, setNotes] = useState(() =>
+    existing ? String(field("notes") ?? existingRaw.notes ?? "") : "",
+  );
   const taxesQuery = useResourceList<GenericRow>("taxes");
   const taxOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -1775,7 +1867,9 @@ function NewCreditNoteModal({
 
   return (
     <Modal
-      title="New Credit Note"
+      title={
+        editing ? `Edit Credit Note #${creditNumber || existing?.sourceId}` : "New Credit Note"
+      }
       onClose={onClose}
       footer={
         <>
@@ -1788,28 +1882,39 @@ function NewCreditNoteModal({
             disabled={saving || !clientSourceId || problem !== null}
             title={!clientSourceId ? "Select a client" : (problem ?? undefined)}
             onClick={() =>
-              onSave({
-                ...(creditNumber.trim() ? { creditNumber: creditNumber.trim() } : {}),
-                title: clientDisplay,
-                organization: clientDisplay,
-                current_organization: clientDisplay,
-                clientSourceId,
-                type: creditType,
-                credit_type: creditType,
-                issueDate,
-                create_date: issueDate,
-                currencyCode,
-                currency_code: currencyCode,
-                // The server works out the amount and the taxes from the lines.
-                lines: creditDraftToApiLines(lines, currencyCode),
-                amount: totals.total.toFixed(2),
-                description: description || "Credit Note",
-                notes,
-                status: "created",
-                display_status: "created",
-                // Emails the client the credit (src/server/notifications).
-                sendClientNotification: notifyClient,
-              })
+              onSave(
+                editing
+                  ? {
+                      // The server refuses a date after the credit was first used, a total below
+                      // what was used (#232) and dates in a locked period.
+                      date: issueDate,
+                      lines: creditDraftToApiLines(lines, currencyCode),
+                      description: description || "Credit Note",
+                      notes,
+                    }
+                  : {
+                      ...(creditNumber.trim() ? { creditNumber: creditNumber.trim() } : {}),
+                      title: clientDisplay,
+                      organization: clientDisplay,
+                      current_organization: clientDisplay,
+                      clientSourceId,
+                      type: creditType,
+                      credit_type: creditType,
+                      issueDate,
+                      create_date: issueDate,
+                      currencyCode,
+                      currency_code: currencyCode,
+                      // The server works out the amount and the taxes from the lines.
+                      lines: creditDraftToApiLines(lines, currencyCode),
+                      amount: totals.total.toFixed(2),
+                      description: description || "Credit Note",
+                      notes,
+                      status: "created",
+                      display_status: "created",
+                      // Emails the client the credit (src/server/notifications).
+                      sendClientNotification: notifyClient,
+                    },
+              )
             }
           >
             {saving ? "Saving…" : "Save Credit Note"}
@@ -1827,6 +1932,7 @@ function NewCreditNoteModal({
           <select
             className="select"
             value={clientSourceId}
+            disabled={editing}
             onChange={(e) => {
               setClientSourceId(e.target.value);
               const cl = clients.find((c) => c.sourceId === e.target.value);
@@ -1841,17 +1947,24 @@ function NewCreditNoteModal({
             ))}
           </select>
         </Field>
-        <TextField
-          label="Credit Note Number"
-          value={creditNumber}
-          onChange={setCreditNumber}
-          placeholder="Assigned automatically"
-        />
+        {editing ? (
+          <Field label="Credit Note Number">
+            <input className="input" value={creditNumber} disabled readOnly />
+          </Field>
+        ) : (
+          <TextField
+            label="Credit Note Number"
+            value={creditNumber}
+            onChange={setCreditNumber}
+            placeholder="Assigned automatically"
+          />
+        )}
         <TextField label="Issue Date" type="date" value={issueDate} onChange={setIssueDate} />
         <Field label="Credit Type">
           <select
             className="select"
             value={creditType}
+            disabled={editing}
             onChange={(e) => setCreditType(e.target.value)}
           >
             <option value="credit">Credit Note</option>
@@ -1862,6 +1975,7 @@ function NewCreditNoteModal({
           <select
             className="select"
             value={currencyCode}
+            disabled={editing}
             onChange={(e) => setCurrencyCode(e.target.value)}
           >
             {currencyOptions(currencyCode, defaultCurrency()).map((c) => (
@@ -1944,23 +2058,22 @@ function NewCreditNoteModal({
                 value={l.name}
                 onChange={(e) => updateLine(l.id, { name: e.target.value })}
               />
-              <input
+              <DecimalInput
                 className="input"
-                type="number"
-                step="0.01"
+                allowNegative
+                maxDecimals={UNIT_COST_DECIMALS}
                 aria-label={`Line ${idx + 1} rate`}
                 placeholder="Rate"
                 value={l.rate}
-                onChange={(e) => updateLine(l.id, { rate: e.target.value })}
+                onValueChange={(_, text) => updateLine(l.id, { rate: text })}
               />
-              <input
+              <DecimalInput
                 className="input"
-                type="number"
-                step="1"
+                maxDecimals={QTY_DECIMALS}
                 aria-label={`Line ${idx + 1} quantity`}
                 placeholder="Qty"
                 value={l.qty}
-                onChange={(e) => updateLine(l.id, { qty: e.target.value })}
+                onValueChange={(_, text) => updateLine(l.id, { qty: text })}
               />
               {taxSelect(1)}
               {taxSelect(2)}
@@ -2013,24 +2126,26 @@ function NewCreditNoteModal({
           </div>
         </div>
       </div>
-      <label
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          fontSize: 13.5,
-          cursor: "pointer",
-          marginTop: 12,
-        }}
-      >
-        <input
-          type="checkbox"
-          className="ui-checkbox"
-          checked={notifyClient}
-          onChange={(e) => setNotifyClient(e.target.checked)}
-        />
-        <span>Email the client about this credit</span>
-      </label>
+      {!editing && (
+        <label
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: 13.5,
+            cursor: "pointer",
+            marginTop: 12,
+          }}
+        >
+          <input
+            type="checkbox"
+            className="ui-checkbox"
+            checked={notifyClient}
+            onChange={(e) => setNotifyClient(e.target.checked)}
+          />
+          <span>Email the client about this credit</span>
+        </label>
+      )}
     </Modal>
   );
 }
@@ -2171,9 +2286,8 @@ function ApplyCreditToInvoiceModal({
               ))}
             </select>
           </Field>
-          <TextField
+          <DecimalField
             label={`Amount to Apply (${currency})`}
-            type="number"
             value={amount}
             onChange={setAmount}
           />
@@ -3012,6 +3126,7 @@ export function CheckoutLinksPage() {
   const createCheckoutLink = useCreateResource("checkoutLinks");
   const updateCheckoutLink = useUpdateResource("checkoutLinks");
   const deleteCheckoutLink = useDeleteResource("checkoutLinks");
+  const canDeleteLinks = useCanRequest()("DELETE", "/api/resources/checkoutLinks/x");
 
   const [showNewModal, setShowNewModal] = useState(false);
   const [editingLink, setEditingLink] = useState<CheckoutLinkRow | null>(null);
@@ -3232,34 +3347,43 @@ export function CheckoutLinksPage() {
           setEditingLink(r);
           setShowNewModal(true);
         }}
-        onDeleteRow={async (r) => {
-          if (
-            !window.confirm(
-              "Delete this checkout link? Anyone with the link will no longer be able to pay through it.",
-            )
-          )
-            return;
-          try {
-            await deleteCheckoutLink.mutateAsync(r.sourceId);
-            toast("Checkout link deleted", "success");
-          } catch (err) {
-            toast(`Could not delete checkout link: ${(err as Error).message}`, "error");
-          }
-        }}
-        onBulkDelete={async (rows) => {
-          if (
-            !window.confirm(
-              `Delete ${rows.length} checkout link(s)? Their public URLs will stop working.`,
-            )
-          )
-            return;
-          const results = await Promise.allSettled(
-            rows.map((r) => deleteCheckoutLink.mutateAsync(r.sourceId)),
-          );
-          const failed = results.filter((r) => r.status === "rejected").length;
-          if (failed) toast(`Deleted ${rows.length - failed} link(s); ${failed} failed`, "error");
-          else toast(`Deleted ${rows.length} link(s)`, "success");
-        }}
+        onDeleteRow={
+          !canDeleteLinks
+            ? undefined
+            : async (r) => {
+                if (
+                  !window.confirm(
+                    "Delete this checkout link? Anyone with the link will no longer be able to pay through it.",
+                  )
+                )
+                  return;
+                try {
+                  await deleteCheckoutLink.mutateAsync(r.sourceId);
+                  toast("Checkout link deleted", "success");
+                } catch (err) {
+                  toast(`Could not delete checkout link: ${(err as Error).message}`, "error");
+                }
+              }
+        }
+        onBulkDelete={
+          !canDeleteLinks
+            ? undefined
+            : async (rows) => {
+                if (
+                  !window.confirm(
+                    `Delete ${rows.length} checkout link(s)? Their public URLs will stop working.`,
+                  )
+                )
+                  return;
+                const results = await Promise.allSettled(
+                  rows.map((r) => deleteCheckoutLink.mutateAsync(r.sourceId)),
+                );
+                const failed = results.filter((r) => r.status === "rejected").length;
+                if (failed)
+                  toast(`Deleted ${rows.length - failed} link(s); ${failed} failed`, "error");
+                else toast(`Deleted ${rows.length} link(s)`, "success");
+              }
+        }
         moreRowActions={[
           {
             label: "Open Checkout Page ↗",
@@ -3399,12 +3523,10 @@ function CheckoutLinkModal({
           onChange={setName}
         />
         <Field label="Amount" required>
-          <input
-            type="number"
-            step="0.01"
+          <DecimalInput
             className="input"
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onValueChange={(_, text) => setAmount(text)}
           />
         </Field>
         <Field label="Currency">

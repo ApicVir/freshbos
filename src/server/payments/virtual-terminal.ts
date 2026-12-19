@@ -5,8 +5,10 @@
  *
  * The card is typed into Stripe Elements, Stripe's own field in the browser, and confirmed there
  * against a PaymentIntent Freshbos made (src/server/ops/virtual-terminal.ts); the card number never
- * reaches Freshbos. The payment is recorded once, from a PaymentIntent read from Stripe (the confirm
- * call) or Stripe's verified webhook (payment_intent.succeeded), whichever comes first.
+ * reaches Freshbos. Or staff charge the client's saved card or bank account off-session (metadata
+ * saved_method = "1"). The payment is recorded once, from a PaymentIntent read from Stripe (the
+ * confirm call, or the charge's own answer) or Stripe's verified webhook (payment_intent.succeeded),
+ * whichever comes first.
  */
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { eq } from "drizzle-orm";
@@ -20,7 +22,13 @@ import { recordStripeEventOnce } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import { fromStripeAmount } from "../stripe";
 import type { SavedCardDetails } from "../stripe";
-import { cardLabel, storeSavedCard } from "./saved-cards";
+import {
+  cardChargeStateOf,
+  cardLabel,
+  paymentTypeFor,
+  setCardChargeState,
+  storeSavedCard,
+} from "./saved-cards";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 
@@ -59,16 +67,26 @@ export function recordVirtualTerminalPayment(
     const today = todayISO(profile.timezone);
     const audit = trackAutomaticChanges(db);
     audit.watch("invoices", inv.sourceId);
+    const by = meta.charged_by ? String(meta.charged_by) : "staff";
+    const saved = meta.saved_method === "1";
+    const methodType = saved ? String(meta.payment_method_type ?? "card") : "card";
+    const what = !saved
+      ? "Card"
+      : paymentTypeFor(methodType) === "Credit Card"
+        ? "Saved card"
+        : "Saved bank account";
+    // The pending Charge Card state (a saved method) is done with: the invoice can be paid again.
+    if (cardChargeStateOf(inv)) setCardChargeState(db, inv.sourceId, null);
     const payment = createTypedResource(db, "payments", {
       invoiceSourceId: inv.sourceId,
       clientSourceId: inv.clientSourceId,
       amount: Number(amountText),
       currencyCode: currency,
       date: today,
-      type: "Credit Card",
+      type: paymentTypeFor(methodType),
       gateway: "Stripe",
       transactionId: paymentIntentId,
-      note: `Card charged by ${meta.charged_by ? String(meta.charged_by) : "staff"} (Stripe ${paymentIntentId})`,
+      note: `${what} charged by ${by} (Stripe ${paymentIntentId})`,
     }) as Record<string, unknown>;
     db.insert(onlinePaymentOrders)
       .values({
@@ -84,7 +102,11 @@ export function recordVirtualTerminalPayment(
         feeAmount: null,
         netAmount: null,
         currencyCode: currency,
-        rawJson: { payment_intent: paymentIntentId, virtual_terminal: true },
+        rawJson: {
+          payment_intent: paymentIntentId,
+          virtual_terminal: true,
+          ...(saved ? { saved_method: true } : {}),
+        },
       })
       .onConflictDoNothing()
       .run();
@@ -110,6 +132,62 @@ export function recordVirtualTerminalPayment(
       amount: amountText,
       currencyCode: currency,
       virtualTerminal: true,
+      ...(saved ? { savedMethod: true } : {}),
+    });
+    return true;
+  });
+}
+
+/**
+ * payment_intent.payment_failed for a saved method staff charged with Charge Card: a bank debit that
+ * failed days later (a card's decline is answered straight away, in the modal). The invoice can be
+ * paid again, and Charge Card shows why it failed. Returns false when there was nothing to update.
+ */
+export function recordVirtualTerminalFailure(
+  deps: { db: DatabaseClient; recordEvent: RecordEvent },
+  intent: Record<string, any>,
+  actor: string,
+): boolean {
+  const { db, recordEvent } = deps;
+  const meta = isRecord(intent.metadata) ? intent.metadata : {};
+  if (meta.freshbos_kind !== VIRTUAL_TERMINAL_KIND || meta.saved_method !== "1") return false;
+  const paymentIntentId = String(intent.id ?? "");
+  return inTransaction(db, () => {
+    const inv = db
+      .select()
+      .from(invoices)
+      .where(eq(invoices.sourceId, String(meta.invoice_source_id ?? "")))
+      .get();
+    if (!inv) return false;
+    const state = cardChargeStateOf(inv);
+    // Only the charge still waiting: a repeated event, or a later charge's state, is left alone.
+    if (
+      state?.status !== "pending" ||
+      (state.paymentIntentId && state.paymentIntentId !== paymentIntentId)
+    )
+      return false;
+    const message = String(intent.last_payment_error?.message ?? "The payment failed").slice(
+      0,
+      300,
+    );
+    setCardChargeState(db, inv.sourceId, {
+      ...state,
+      status: "failed",
+      paymentIntentId,
+      message,
+    });
+    recordEvent("invoice.card_charge_failed", actor, {
+      invoiceSourceId: inv.sourceId,
+      invoiceNumber: inv.invoiceNumber,
+      organization: inv.organization,
+      card: state.card,
+      method: state.method,
+      amount: state.amount,
+      message,
+      paymentIntentId,
+      // A failure that came later from Stripe, not one staff saw in the modal: it emails the owner
+      // and the client (src/server/notifications/notification-emails.ts).
+      later: true,
     });
     return true;
   });

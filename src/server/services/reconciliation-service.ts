@@ -4,7 +4,8 @@
  * Two parts:
  *  1. Matching. Each bank transaction is accounted for by a record in the books: an expense
  *     (bank_transactions.matched_expense_source_id), an invoice payment, other income, a bill
- *     payment or a sales tax payment or refund (bank_transaction_matches), or it is marked as a transfer, owner's equity or a loan.
+ *     payment, a sales tax payment or refund, or a refund paid to a client from their credit
+ *     (bank_transaction_matches), or it is marked as a transfer, owner's equity or a loan.
  *  2. Reconciling a statement period. Per bank account: pick the statement end date and ending
  *     balance, tick off the transactions that cleared, and finish when the difference is zero.
  *     Finishing locks the period (src/server/repositories/reconciliation-lock.ts); the latest
@@ -23,12 +24,16 @@ import {
   bankTransactionMatches,
   bankTransactions,
   billPayments,
+  clients,
+  creditNotes,
   expenses,
   invoices,
   otherIncomes,
   payments,
   taxPayments,
 } from "../../db/schema";
+import { creditRefunds, isOverpaymentCreditType } from "../../shared/credits";
+import { billPaymentLabel, clientDisplayName } from "../repositories/record-labels";
 import { currencyDecimals, formatMinor, parseMinor, parseScaled } from "../../shared/money";
 import { createTypedResource, inTransaction, updateTypedResource } from "../repositories/resources";
 import { getBusinessProfile } from "../settings-store";
@@ -58,9 +63,14 @@ export const RECORD_MATCH_TYPES = [
   "other_income",
   "bill_payment",
   "tax_payment",
+  "credit_refund",
 ] as const;
 /** Ways to account for a bank transaction that has no record in the books. */
-export const MARK_MATCH_TYPES = ["transfer", "owner_equity", "loan"] as const;
+/**
+ * Ways to account for a bank transaction that has no record in the books. `expense_refund`: money
+ * back from a vendor (FreshBooks marks a deposit as an expense refund): it lowers expenses.
+ */
+export const MARK_MATCH_TYPES = ["transfer", "owner_equity", "loan", "expense_refund"] as const;
 export const MATCH_TYPES = [...RECORD_MATCH_TYPES, ...MARK_MATCH_TYPES] as const;
 export type MatchType = (typeof MATCH_TYPES)[number];
 type RecordMatchType = (typeof RECORD_MATCH_TYPES)[number];
@@ -81,6 +91,7 @@ const MARK_LABELS: Record<(typeof MARK_MATCH_TYPES)[number], string> = {
   transfer: "Transfer",
   owner_equity: "Owner's equity",
   loan: "Loan",
+  expense_refund: "Expense refund",
 };
 
 // ---------------------------------------------------------------------------
@@ -268,12 +279,16 @@ function loadRecord(
           .where(eq(invoices.sourceId, p.invoiceSourceId))
           .get()
       : undefined;
+    const client = clientNameOf(db, p.clientSourceId);
+    const detail = [client, inv?.number ? `Invoice #${inv.number}` : null]
+      .filter(Boolean)
+      .join(", ");
     return {
       sourceId,
       amountMinor: parseMinor(p.amount, decimals),
       currencyCode: cur(p.currencyCode),
       date: (p.date ?? "").slice(0, 10),
-      label: `Payment${inv?.number ? ` — Invoice #${inv.number}` : ""}`,
+      label: `Payment${detail ? ` — ${detail}` : ""}`,
     };
   }
   if (type === "other_income") {
@@ -301,6 +316,32 @@ function loadRecord(
       label: `${refund ? "Sales tax refund" : "Sales tax payment"} — ${t.taxName}`,
     };
   }
+  if (type === "credit_refund") {
+    const ref = parseCreditRefundId(sourceId);
+    if (!ref) return null;
+    const cn = db
+      .select()
+      .from(creditNotes)
+      .where(eq(creditNotes.sourceId, ref.creditNoteSourceId))
+      .get();
+    if (!cn || cn.visibilityState === 1) return null;
+    const r = creditRefunds(cn.rawJson).find((x) => x.id === ref.refundId);
+    if (!r) return null;
+    const what = isOverpaymentCreditType(cn.creditType) ? "Overpayment credit" : "Credit";
+    const detail = [
+      clientNameOf(db, cn.clientSourceId),
+      `${what} #${cn.creditNumber || cn.sourceId}`,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    return {
+      sourceId,
+      amountMinor: parseMinor(r.amount, decimals),
+      currencyCode: cur(cn.currencyCode),
+      date: (r.date ?? "").slice(0, 10),
+      label: `Credit refund — ${detail}`,
+    };
+  }
   const b = db.select().from(billPayments).where(eq(billPayments.sourceId, sourceId)).get();
   if (!b || b.visibilityState === 1) return null;
   return {
@@ -308,8 +349,29 @@ function loadRecord(
     amountMinor: parseMinor(b.amount, decimals),
     currencyCode: cur(b.currencyCode),
     date: (b.date ?? "").slice(0, 10),
-    label: "Bill payment",
+    label: billPaymentLabel(db, sourceId),
   };
+}
+
+function clientNameOf(db: DatabaseClient, clientSourceId: string | null | undefined) {
+  if (!clientSourceId) return null;
+  return clientDisplayName(
+    db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get(),
+  );
+}
+
+/**
+ * A refund paid to a client from their credit is stored on the credit (raw_json.refunds), so it is
+ * matched by `<credit note source id>:<refund id>`.
+ */
+export function creditRefundMatchId(creditNoteSourceId: string, refundId: string): string {
+  return `${creditNoteSourceId}:${refundId}`;
+}
+
+function parseCreditRefundId(id: string) {
+  const at = id.lastIndexOf(":");
+  if (at <= 0 || at === id.length - 1) return null;
+  return { creditNoteSourceId: id.slice(0, at), refundId: id.slice(at + 1) };
 }
 
 /** How a bank transaction is accounted for, or null when it is unmatched. */
@@ -367,7 +429,12 @@ function matchedRecordIds(db: DatabaseClient, type: RecordMatchType): Set<string
 // Matching
 // ---------------------------------------------------------------------------
 
-const MONEY_OUT_TYPES: RecordMatchType[] = ["expense", "bill_payment", "tax_payment"];
+const MONEY_OUT_TYPES: RecordMatchType[] = [
+  "expense",
+  "bill_payment",
+  "tax_payment",
+  "credit_refund",
+];
 const MONEY_IN_TYPES: RecordMatchType[] = ["payment", "other_income", "tax_payment"];
 
 /** Whether a record moves money into the account (payments, other income, tax refunds). */
@@ -431,6 +498,12 @@ export function findMatchCandidates(db: DatabaseClient, txSourceId: string) {
 }
 
 function recordIds(db: DatabaseClient, type: RecordMatchType): string[] {
+  if (type === "credit_refund")
+    return db
+      .select({ id: creditNotes.sourceId, rawJson: creditNotes.rawJson })
+      .from(creditNotes)
+      .all()
+      .flatMap((cn) => creditRefunds(cn.rawJson).map((r) => creditRefundMatchId(cn.id, r.id)));
   const table =
     type === "expense"
       ? expenses
@@ -489,7 +562,7 @@ export function matchBankTransaction(
       if (moneyOut && !MONEY_OUT_TYPES.includes(recType))
         throw fail(
           400,
-          "Money leaving the account can only match an expense, a bill payment or a tax payment",
+          "Money leaving the account can only match an expense, a bill payment, a tax payment or a client credit refund",
         );
       if (!moneyOut && !MONEY_IN_TYPES.includes(recType))
         throw fail(400, "Money coming in can only match a payment, other income or a tax refund");
@@ -514,6 +587,9 @@ export function matchBankTransaction(
       if (!alreadyOurs && matchedRecordIds(db, recType).has(recordId))
         throw fail(409, "That record is already matched to another bank transaction");
     }
+
+    if (type === "expense_refund" && txMinor > 0)
+      throw fail(400, "An expense refund is money coming in; this transaction is money going out");
 
     // Lock Date (#211): marking a line as owner's equity or a loan posts it on its date, and
     // replacing such a mark (or the expense made from the line) removes a posting.
@@ -620,7 +696,8 @@ export function suggestExpenseForTransaction(db: DatabaseClient, txSourceId: str
     categoryName: cat.categorySourceId ? cat.categoryName : null,
     /** How the category was found: "merchant:…", "historical:…", "plaid:…", "keyword:…" or "none". */
     source: cat.matchedRule,
-    suggested: Boolean(cat.categorySourceId),
+    // Only a real match is a suggestion: the "none" fallback is just the Uncategorized category.
+    suggested: Boolean(cat.categorySourceId) && cat.matchedRule !== "none",
     taxName1: cat.taxAmount1 > 0 ? cat.taxName1 : null,
     taxPercent1: cat.taxAmount1 > 0 ? String(cat.taxRate1) : null,
   };

@@ -144,6 +144,7 @@ describe("recording tax payments", () => {
       currencyCode: "USD",
       matched: false,
       reconciled: false,
+      locked: false,
     });
     expect(listTaxPayments(db)).toHaveLength(1);
     expect(updateTaxPayment(db, p.sourceId, { amount: "100.50" }).amountMinor).toBe(10050);
@@ -290,9 +291,12 @@ describe("lock date", () => {
     );
     expectStatus(() => updateTaxPayment(db, p.sourceId, { amount: "1" }), 409, /locked/);
     expectStatus(() => deleteTaxPayment(db, p.sourceId), 409, /locked/);
+    // The list says so, so the page hides Edit and Delete (QA round 3).
+    expect(getTaxPayment(db, p.sourceId).locked).toBe(true);
     // Moving a later payment into the locked period is refused too.
     const later = createTaxPayment(db, { taxName: "GST", date: "2026-05-20", amount: "1" });
     expectStatus(() => updateTaxPayment(db, later.sourceId, { date: "2026-04-15" }), 409);
+    expect(getTaxPayment(db, later.sourceId).locked).toBe(false);
   });
 
   it("accepts paying a locked quarter's tax after the lock, without changing its summary", () => {

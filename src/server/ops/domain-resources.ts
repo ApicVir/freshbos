@@ -54,7 +54,7 @@ import {
   checkApiEndpointPermission,
   updateTeamMemberRecord,
 } from "../services/auth-service";
-import { generateNow } from "../recurring/recurring";
+import { generateNow, resumeTemplateSchedule } from "../recurring/recurring";
 import { getStripeCheckoutConfig } from "./public-shared";
 import { sendReminderNow } from "../reminders/reminders";
 import {
@@ -610,6 +610,12 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         ? {}
         : { changes: diffValues(existingRecord, updated as Record<string, unknown>) }),
     });
+    // A template resumed or restored picks up from today, without billing the dates it missed (#325).
+    if (
+      (resource === "recurringProfiles" || resource === "invoiceProfiles") &&
+      resumeTemplateSchedule(db, sourceId, existingRecord)
+    )
+      return { ok: true as const, data: getResource(db, resource, sourceId) ?? updated };
     // A retainer resumed or moved to an earlier start issues its started periods now too.
     if (resource === "retainers") {
       await catchUpRetainer(ctx, sourceId);
@@ -939,6 +945,7 @@ export const action = defineOp({
           sent: issued.sent,
           sendError: issued.sendError ?? null,
           autoBill: issued.autoBill ?? null,
+          settledAtZero: issued.settledAtZero ?? false,
           data: issued.invoiceSourceId
             ? getResource(ctx.db, "invoices", issued.invoiceSourceId)
             : null,
@@ -1025,6 +1032,11 @@ export const action = defineOp({
       return result;
     }
     const before = auditSnapshot(ctx.db, resource, input.sourceId);
+    const templateBefore =
+      (resource === "recurringProfiles" || resource === "invoiceProfiles") &&
+      RESTORE_ACTIONS.has(input.action)
+        ? (getResource(ctx.db, resource, input.sourceId) as Record<string, unknown> | undefined)
+        : undefined;
     // Email errors (not configured 503 / invalid recipient 400 / delivery failure 502) keep their status.
     const result = await executeResourceAction(
       ctx.db,
@@ -1034,6 +1046,8 @@ export const action = defineOp({
       body,
       { actor: actorOf(ctx), emailAttachments },
     );
+    // A restored template picks up from today, without billing the dates it missed (#325).
+    if (templateBefore && result.ok) resumeTemplateSchedule(ctx.db, input.sourceId, templateBefore);
     ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {
       userSourceId: ctx.session?.userSourceId ?? null,
       resource,

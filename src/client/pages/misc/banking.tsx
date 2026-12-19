@@ -22,6 +22,7 @@ import { PageHeader, StatusBadge } from "../../components/ui";
 import { Field, Modal, TextField } from "../../components/form-bits";
 import { Select, Toggle } from "../../components/inputs";
 import type { Option } from "../../components/inputs";
+import { PLAID_SANDBOX_BANKS } from "./plaid-sandbox";
 import { useToast } from "../../components/toast";
 import { formatDate, money } from "../../lib/format";
 import { useBusinessProfile } from "../../lib/business";
@@ -31,7 +32,10 @@ import { APP_NAME } from "../../../shared/app-info";
 import { currencyOptions } from "../settings/options";
 import { loginEffect } from "./bank-login-effect";
 import { BankExpenseDialog } from "./BankExpenseDialog";
+import { useDuplicateExpenseCheck } from "../../components/duplicate-expense-check";
 import { hasCategorySuggestion } from "./bank-expense";
+import { ImportFromField } from "./ImportFromField";
+import { isBeforeImportFrom } from "../../../shared/bank-import-from";
 
 type Row = GenericRow & Record<string, unknown>;
 
@@ -48,6 +52,8 @@ export type BankConnection = {
   lastSyncedAt: string | null;
   /** Why a feed needs reconnecting (bank-refresh.ts), when it does. */
   connectionError: string | null;
+  /** "Start importing from" (#286): nothing dated before it is imported. */
+  importFrom: string | null;
 };
 
 type BankTx = {
@@ -64,6 +70,14 @@ type BankTx = {
   status: string;
   /** Why it wasn't made into an expense automatically (a transfer, a card payment...), if so. */
   reviewReason: string | null;
+  /** An expense entered by hand that looks like this charge (#301): match it instead. */
+  suggestedExpense: {
+    sourceId: string;
+    vendor: string | null;
+    date: string | null;
+    amount: string;
+    reasons: string[];
+  } | null;
 };
 
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -113,6 +127,7 @@ function toConnection(row: Row): BankConnection {
       raw.connection_error && typeof raw.connection_error === "object"
         ? str((raw.connection_error as Record<string, unknown>).message) || null
         : null,
+    importFrom: str(raw.importFrom) || null,
   };
 }
 
@@ -131,6 +146,20 @@ function toTx(row: Row): BankTx {
       str(row.matchedExpenseSourceId ?? raw.matched_expense_source_id) || null,
     status: str(row.status ?? raw.status),
     reviewReason: str(raw.reviewReason) || null,
+    suggestedExpense:
+      raw.suggestedExpenseSourceId &&
+      raw.suggestedExpense &&
+      typeof raw.suggestedExpense === "object"
+        ? {
+            sourceId: str(raw.suggestedExpenseSourceId),
+            vendor: str((raw.suggestedExpense as Record<string, unknown>).vendor) || null,
+            date: str((raw.suggestedExpense as Record<string, unknown>).date) || null,
+            amount: str((raw.suggestedExpense as Record<string, unknown>).amount),
+            reasons: Array.isArray((raw.suggestedExpense as Record<string, unknown>).reasons)
+              ? ((raw.suggestedExpense as Record<string, unknown>).reasons as unknown[]).map(str)
+              : [],
+          }
+        : null,
   };
 }
 
@@ -179,6 +208,8 @@ export function BankingPage() {
   const setShowConnectModal = (show: boolean) => setConnectTab(show ? "manual" : null);
   const [chooseAccountsFor, setChooseAccountsFor] = useState<string | null>(null);
   const [reconnectingId, setReconnectingId] = useState<string | null>(null);
+  /** A Plaid feed whose Reconnect asks how far back to import first. */
+  const [reconnectAsk, setReconnectAsk] = useState<BankConnection | null>(null);
   const [disconnecting, setDisconnecting] = useState<BankConnection | null>(null);
   const [removing, setRemoving] = useState<BankConnection | null>(null);
 
@@ -242,21 +273,27 @@ export function BankingPage() {
    * access token (this account's, or another account's on the same login); once the login was revoked
    * it's a new login, which the server matches to the existing accounts. SimpleFIN: a new token.
    */
-  const handleReconnect = async (conn: BankConnection) => {
+  const handleReconnect = (conn: BankConnection) => {
     if (conn.provider === "simplefin") {
       setConnectTab("simplefin");
       return;
     }
+    setReconnectAsk(conn);
+  };
+
+  const runReconnect = async (conn: BankConnection, importFrom: string | null) => {
+    setReconnectAsk(null);
     setReconnectingId(conn.sourceId);
     try {
-      const { updateMode, result } = await runPlaidLink(conn.sourceId);
+      const { updateMode, result } = await runPlaidLink(conn.sourceId, importFrom);
       if (!result) return;
       if (updateMode) {
         await postJson(`/api/banking/connections/${encodeURIComponent(conn.sourceId)}/sync`, {
           reconnect: true,
+          importFrom,
         });
       } else {
-        await exchangePlaidToken(result.publicToken, result.metadata);
+        await exchangePlaidToken(result.publicToken, result.metadata, importFrom);
       }
       await invalidateBankingQueries();
       toast(`Reconnected ${conn.institutionName}`, "success");
@@ -400,6 +437,14 @@ export function BankingPage() {
         />
       )}
 
+      {reconnectAsk && (
+        <ReconnectModal
+          conn={reconnectAsk}
+          onClose={() => setReconnectAsk(null)}
+          onContinue={(importFrom) => void runReconnect(reconnectAsk, importFrom)}
+        />
+      )}
+
       {chooseAccountsFor && (
         <ChooseAccountsModal
           connectionSourceId={chooseAccountsFor}
@@ -472,7 +517,41 @@ function ConnectionCard({
   const visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
   const currency = conn.currencyCode || undefined;
 
+  // Before a bank line becomes an expense: an expense entered by hand for the same spending is
+  // offered as its match instead (#301).
+  const duplicates = useDuplicateExpenseCheck();
+  const matchTo = async (tx: BankTx, expenseSourceId: string) => {
+    try {
+      await postJson(`/api/banking/transactions/${encodeURIComponent(tx.sourceId)}/match`, {
+        type: "expense",
+        sourceId: expenseSourceId,
+      });
+      await onChanged();
+      toast(`Matched "${tx.merchant}" to the expense already in your books`, "success");
+    } catch (err) {
+      toast(`Couldn't match it: ${errMsg(err)}`, "error");
+    }
+  };
+  /** True when the expense should be created; false when it was matched or cancelled. */
+  const clearOfDuplicates = async (tx: BankTx): Promise<boolean> => {
+    const decision = await duplicates.check(
+      {
+        vendor: tx.merchant,
+        amount: Math.abs(tx.amount).toFixed(2),
+        currencyCode: tx.currencyCode || currency,
+        date: tx.date,
+        taxInclusive: true,
+        onlyUnmatchedManual: true,
+      },
+      { allowMatch: true },
+    );
+    if (decision === "save") return true;
+    if (typeof decision === "object") await matchTo(tx, decision.match);
+    return false;
+  };
+
   const handleConvert = async (tx: BankTx) => {
+    if (!(await clearOfDuplicates(tx))) return;
     setConvertingId(tx.sourceId);
     try {
       // The server creates the expense and matches it in one step, and refuses a transaction that is
@@ -502,6 +581,7 @@ function ConnectionCard({
 
   return (
     <section className="card" style={{ overflow: "hidden" }}>
+      {duplicates.dialog}
       {dialogTx ? (
         <BankExpenseDialog
           transactionSourceId={dialogTx.sourceId}
@@ -707,7 +787,35 @@ function ConnectionCard({
                         </span>
                       ) : isCharge ? (
                         <>
-                          {tx.reviewReason ? (
+                          {tx.suggestedExpense ? (
+                            // Held because an expense entered by hand looks like it (#301).
+                            <div
+                              style={{ fontSize: 11.5, marginBottom: 4 }}
+                              title={`Why: ${tx.suggestedExpense.reasons.join(" · ")}`}
+                            >
+                              <span className="muted">Possible duplicate of </span>
+                              <Link
+                                to="/expenses/$expenseId"
+                                params={{ expenseId: tx.suggestedExpense.sourceId }}
+                              >
+                                {money(
+                                  Number(tx.suggestedExpense.amount),
+                                  tx.currencyCode || currency,
+                                )}{" "}
+                                {tx.suggestedExpense.vendor || "expense"}
+                                {tx.suggestedExpense.date
+                                  ? ` (${formatDate(tx.suggestedExpense.date)})`
+                                  : ""}
+                              </Link>{" "}
+                              <button
+                                type="button"
+                                className="btn sm primary"
+                                onClick={() => matchTo(tx, tx.suggestedExpense!.sourceId)}
+                              >
+                                Match
+                              </button>
+                            </div>
+                          ) : tx.reviewReason ? (
                             <div
                               className="muted"
                               style={{ fontSize: 11.5, marginBottom: 4 }}
@@ -732,7 +840,9 @@ function ConnectionCard({
                                 type="button"
                                 className="btn sm ghost"
                                 aria-label={`Choose the category and details for ${tx.merchant || "this transaction"}`}
-                                onClick={() => setDialogTx(tx)}
+                                onClick={async () => {
+                                  if (await clearOfDuplicates(tx)) setDialogTx(tx);
+                                }}
                               >
                                 Edit…
                               </button>
@@ -741,7 +851,9 @@ function ConnectionCard({
                             <button
                               type="button"
                               className="btn sm"
-                              onClick={() => setDialogTx(tx)}
+                              onClick={async () => {
+                                if (await clearOfDuplicates(tx)) setDialogTx(tx);
+                              }}
                             >
                               Create expense…
                             </button>
@@ -1099,6 +1211,42 @@ function ChooseAccountsModal({
   );
 }
 
+/** Reconnect a Plaid feed: how far back to import, then Plaid Link (#286). */
+function ReconnectModal({
+  conn,
+  onClose,
+  onContinue,
+}: {
+  conn: BankConnection;
+  onClose: () => void;
+  onContinue: (importFrom: string | null) => void;
+}) {
+  const [importFrom, setImportFrom] = useState<string | null>(conn.importFrom);
+  return (
+    <Modal
+      title={`Reconnect ${conn.institutionName}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn primary" onClick={() => onContinue(importFrom)}>
+            Continue to Plaid
+          </button>
+        </>
+      }
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+          Sign in to your bank again in Plaid. Transactions already imported are not imported twice.
+        </p>
+        <ImportFromField value={importFrom} onChange={setImportFrom} />
+      </div>
+    </Modal>
+  );
+}
+
 function ErrorNote({ message }: { message: string }) {
   return (
     <div
@@ -1175,6 +1323,10 @@ function ImportBankStatementModal({
     amountSign: string;
   } | null>(null);
   const [amountSign, setAmountSign] = useState<AmountSignChoice>("auto");
+  // Rows before the account's "start importing from" date are skipped (#286).
+  const [importFrom, setImportFrom] = useState<string | null>(
+    connections.find((c) => c.sourceId === accountId)?.importFrom ?? null,
+  );
   const [busy, setBusy] = useState<"preview" | "import" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -1297,15 +1449,18 @@ function ImportBankStatementModal({
         defaultCurrency: currencyForImport,
         autoConvertExpenses: createExpenses,
         amountSign,
+        importFrom,
       });
       const imported = num(res.importedTransactionsCount);
       const skipped = num(res.skippedDuplicatesCount);
+      const beforeStart = num(res.skippedBeforeStartCount);
       const created = num(res.createdExpensesCount);
       // Charges inside the lock date are imported but not turned into expenses: say how many and why.
       const warning = typeof res.warning === "string" ? res.warning : "";
       await onImported(
         `Imported ${imported} transaction(s)` +
           (skipped ? `, skipped ${skipped} duplicate(s)` : "") +
+          (beforeStart ? `, skipped ${beforeStart} before ${importFrom}` : "") +
           (created ? `, created ${created} expense(s)` : "") +
           (warning ? `. ${warning}` : ""),
         warning ? "default" : "success",
@@ -1317,7 +1472,8 @@ function ImportBankStatementModal({
     }
   };
 
-  const newCount = preview?.filter((r) => !r.isDuplicate).length ?? 0;
+  const beforeStart = (r: PreviewRow) => isBeforeImportFrom(r.date, importFrom);
+  const newCount = preview?.filter((r) => !r.isDuplicate && !beforeStart(r)).length ?? 0;
 
   return (
     <Modal
@@ -1364,6 +1520,7 @@ function ImportBankStatementModal({
               options={accountOptions}
               onChange={(v) => {
                 setAccountId(v);
+                setImportFrom(connections.find((c) => c.sourceId === v)?.importFrom ?? null);
                 resetPreview();
               }}
               placeholder="Choose an account…"
@@ -1422,6 +1579,18 @@ function ImportBankStatementModal({
             resetPreview();
           }}
           placeholder="Paste OFX/QFX or CSV statement contents here"
+        />
+
+        <ImportFromField
+          key={accountId}
+          label="Skip transactions before"
+          value={importFrom}
+          onChange={setImportFrom}
+          hint={
+            importFrom
+              ? `Rows dated before ${importFrom} aren't imported.`
+              : "Imports every row in the file."
+          }
         />
 
         <Toggle
@@ -1499,7 +1668,10 @@ function ImportBankStatementModal({
                 </thead>
                 <tbody>
                   {preview.map((r, i) => (
-                    <tr key={`${r.fitId}-${i}`} style={{ opacity: r.isDuplicate ? 0.5 : 1 }}>
+                    <tr
+                      key={`${r.fitId}-${i}`}
+                      style={{ opacity: r.isDuplicate || beforeStart(r) ? 0.5 : 1 }}
+                    >
                       <td>{r.date}</td>
                       <td>{r.merchant || r.description}</td>
                       <td className="muted">{r.categoryName || "—"}</td>
@@ -1510,7 +1682,13 @@ function ImportBankStatementModal({
                         {money(Math.abs(r.amount), r.currencyCode || currencyForImport)}
                       </td>
                       <td className="muted">
-                        {r.isDuplicate ? "Duplicate" : r.amount < 0 ? "Money in" : "Money out"}
+                        {r.isDuplicate
+                          ? "Duplicate"
+                          : beforeStart(r)
+                            ? "Before start date"
+                            : r.amount < 0
+                              ? "Money in"
+                              : "Money out"}
                       </td>
                     </tr>
                   ))}
@@ -1560,14 +1738,17 @@ function loadPlaidLink(): Promise<void> {
  * Opens Plaid Link and resolves when it closes: the public token on success, null when the user left.
  * With `connectionSourceId`, Link opens in update mode to sign in to that account's bank again.
  */
-async function runPlaidLink(connectionSourceId?: string): Promise<{
+async function runPlaidLink(
+  connectionSourceId?: string,
+  importFrom?: string | null,
+): Promise<{
   updateMode: boolean;
   result: { publicToken: string; metadata: PlaidLinkMetadata } | null;
 }> {
-  const raw = await postJson<Record<string, unknown>>(
-    "/api/banking/plaid/link-token",
-    connectionSourceId ? { connectionSourceId } : {},
-  );
+  const raw = await postJson<Record<string, unknown>>("/api/banking/plaid/link-token", {
+    ...(connectionSourceId ? { connectionSourceId } : {}),
+    ...(importFrom ? { importFrom } : {}),
+  });
   const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<string, unknown>;
   const linkToken = str(res.link_token ?? res.linkToken);
   if (!linkToken) throw new Error("Plaid did not return a link token");
@@ -1598,11 +1779,16 @@ type PlaidConnectResult = {
 };
 
 /** Exchanges Link's public token; the server reuses accounts already in the books. */
-async function exchangePlaidToken(publicToken: string, metadata: PlaidLinkMetadata) {
+async function exchangePlaidToken(
+  publicToken: string,
+  metadata: PlaidLinkMetadata,
+  importFrom: string | null,
+) {
   const picked = (metadata.accounts ?? []).map((a) => str(a.id)).filter(Boolean);
   const raw = await postJson<Record<string, unknown>>("/api/banking/plaid/exchange", {
     publicToken,
     institutionName: metadata.institution?.name ?? undefined,
+    importFrom,
     ...(picked.length ? { accountIds: picked } : {}),
   });
   return ((raw.data as Record<string, unknown> | undefined) ?? raw) as PlaidConnectResult;
@@ -1614,14 +1800,6 @@ function connectionWithSkippedAccounts(res: PlaidConnectResult): string | null {
   if (!accounts.some((a) => !a.connectionSourceId)) return null;
   return accounts.find((a) => a.connectionSourceId)?.connectionSourceId ?? null;
 }
-
-/** Plaid's sandbox test institutions (https://plaid.com/docs/sandbox/institutions/). */
-const PLAID_SANDBOX_BANKS: Option[] = [
-  { value: "ins_109508", label: "First Platypus Bank (US)" },
-  { value: "ins_109509", label: "First Gingham Credit Union (US)" },
-  { value: "ins_109511", label: "Tattersall Federal Credit Union (US)" },
-  { value: "ins_43", label: "Tartan-Dominion Bank of Canada (CA)" },
-];
 
 function ConnectBankModal({
   initialTab = "manual",
@@ -1647,6 +1825,8 @@ function ConnectBankModal({
   const [accountType, setAccountType] = useState("checking");
   const [currencyCode, setCurrencyCode] = useState(businessCurrency);
 
+  // SimpleFIN and Plaid: how far back to import (#286)
+  const [importFrom, setImportFrom] = useState<string | null>(null);
   // SimpleFIN
   const [simplefinToken, setSimplefinToken] = useState("");
   // Plaid sandbox test bank
@@ -1707,6 +1887,7 @@ function ConnectBankModal({
     try {
       const raw = await postJson<Record<string, unknown>>("/api/banking/simplefin/connect", {
         setupToken: simplefinToken.trim(),
+        importFrom,
       });
       const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<
         string,
@@ -1726,9 +1907,9 @@ function ConnectBankModal({
     setBusy(true);
     setError(null);
     try {
-      const { result } = await runPlaidLink();
+      const { result } = await runPlaidLink(undefined, importFrom);
       if (!result) return;
-      const res = await exchangePlaidToken(result.publicToken, result.metadata);
+      const res = await exchangePlaidToken(result.publicToken, result.metadata, importFrom);
       await onConnected(
         `Connected ${res.institutionName || result.metadata.institution?.name || "bank"} via Plaid`,
         connectionWithSkippedAccounts(res),
@@ -1746,6 +1927,7 @@ function ConnectBankModal({
     try {
       const raw = await postJson<Record<string, unknown>>("/api/banking/plaid/sandbox-connect", {
         institutionId: sandboxInstitution,
+        importFrom,
       });
       const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as PlaidConnectResult;
       await onConnected(
@@ -1922,6 +2104,7 @@ function ConnectBankModal({
               type="password"
               placeholder="Paste setup token"
             />
+            <ImportFromField value={importFrom} onChange={setImportFrom} />
           </>
         ) : null}
 
@@ -1951,6 +2134,9 @@ function ConnectBankModal({
                 .
               </div>
             )}
+            {plaidConfigured ? (
+              <ImportFromField value={importFrom} onChange={setImportFrom} />
+            ) : null}
             {plaidConfigured && plaidEnv === "sandbox" ? (
               <Field label="Sandbox test bank (for Connect sandbox test bank)">
                 <Select

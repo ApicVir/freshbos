@@ -3,6 +3,8 @@ import {
   copiedDocumentFields,
   copiedInvoiceSettings,
   copyLine,
+  copyLines,
+  documentDeposit,
   invoiceDeposit,
 } from "./line-taxes";
 
@@ -85,5 +87,22 @@ describe("copiedInvoiceSettings", () => {
     const none = copiedInvoiceSettings({ lateRemindersJson: null, lateFeeJson: null }, {});
     expect(none.lateReminders).toEqual([]);
     expect(none.lateFee).toMatchObject({ enabled: false });
+  });
+});
+
+describe("#314", () => {
+  it("leaves the original's late fee out of a duplicate's lines", () => {
+    const lines = copyLines([
+      { name: "Consulting", qty: 1, unitCost: 1000 },
+      { name: "Frais de retard", qty: 1, unitCost: 25, late_fee: true },
+      { name: "Late Fee", qty: 1, unitCost: 25 },
+    ]);
+    expect(lines.map((l) => l.name)).toEqual(["Consulting"]);
+  });
+
+  it("never shows a flat deposit larger than the invoice", () => {
+    expect(documentDeposit({ depositAmount: 1500 }, 1000)).toEqual({ depositAmount: 1000 });
+    expect(documentDeposit({ depositAmount: 800 }, 500)).toEqual({ depositAmount: 500 });
+    expect(invoiceDeposit({ depositAmount: 1500 }, 1000, 1000).depositStatus).toBe("paid");
   });
 });

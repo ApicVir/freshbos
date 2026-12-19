@@ -4,13 +4,26 @@ import {
   createTypedResource,
   deleteTypedResource,
   inTransaction,
+  previewExpenseTotal,
   updateTypedResource,
 } from "../repositories/resources";
+import {
+  duplicateSettings,
+  expenseDuplicateGroups,
+  fileHash,
+  findExpenseDuplicates,
+} from "../repositories/expense-duplicates";
+import { toMinor } from "../../shared/business";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { REVIEW_FLAG } from "../receipts/types";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
 import { actorOf, asClientError, PathId } from "./domain-shared";
-import { assertClientRefsVisible, assertMayDelete, scopedExpensesSql } from "./record-scope";
+import {
+  assertClientRefsVisible,
+  assertMayDelete,
+  ownExpensesSql,
+  scopedExpensesSql,
+} from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -60,51 +73,86 @@ export const ExpenseWriteSchema = z.object({
   visibilityState: z.number().int().min(0).max(2).optional(),
 });
 
-/** Active expenses grouped by date + amount + currency; groups with more than one entry (or a flagged duplicate). */
+/**
+ * GET /api/expenses/duplicates: groups of active expenses that look like duplicates (#301): the same
+ * amount and currency within a few days from the same or a similar merchant, or the same receipt
+ * file, at the business's sensitivity. Each group says why (score and reasons). Groups reviewed with
+ * "Keep all" are left out.
+ */
 export const duplicates = defineOp({
   access: "session",
   run: (ctx) => {
-    const own = scopedExpensesSql(ctx, "e");
-    const activeExpenses = ctx.sqlite
-      .prepare(
-        `SELECT e.*, c.category AS category_name
-         FROM expenses e
-         LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
-         WHERE COALESCE(e.visibility_state, 0) = 0${own ? ` AND ${own.clause}` : ""}
-         ORDER BY e.date DESC, e.updated_at DESC`,
-      )
-      .all(...(own?.params ?? [])) as Array<Record<string, unknown>>;
+    const groups = expenseDuplicateGroups(ctx, { scope: scopedExpensesSql(ctx, "e") }).map((g) => {
+      const first = g.expenses[0] ?? {};
+      return {
+        key: g.signature,
+        signature: g.signature,
+        date: String(first.date ?? ""),
+        amount: Number(first.amount ?? 0).toFixed(2),
+        currencyCode: String(first.currency_code ?? ""),
+        vendor: (first.vendor as string | null) ?? null,
+        score: g.score,
+        reasons: g.reasons,
+        expenses: g.expenses,
+      };
+    });
+    return {
+      data: groups,
+      count: groups.length,
+      sensitivity: duplicateSettings(ctx.db).sensitivity,
+    };
+  },
+});
 
-    const bySignature = new Map<string, Array<Record<string, unknown>>>();
-    for (const exp of activeExpenses) {
-      const key = `${exp.date ?? ""}|${Number(exp.amount ?? 0).toFixed(2)}|${exp.currency_code ?? ""}`;
-      const list = bySignature.get(key) ?? [];
-      list.push(exp);
-      bySignature.set(key, list);
-    }
+export const DuplicateCheckInput = ExpenseWriteSchema.extend({
+  /** The expense being edited (it isn't its own duplicate). */
+  excludeSourceId: z.string().trim().max(100).optional(),
+  /** The emailed receipt being reviewed (its own draft isn't a duplicate). */
+  draftSourceId: z.string().trim().max(200).optional(),
+  /**
+   * A bank line about to become an expense: only expenses entered by hand and not matched to a bank
+   * line yet (those are what the line can be matched to instead).
+   */
+  onlyUnmatchedManual: z.boolean().optional(),
+});
 
-    const groups: Array<{
-      key: string;
-      date: string;
-      amount: string;
-      currencyCode: string;
-      vendor: string | null;
-      expenses: Array<Record<string, unknown>>;
-    }> = [];
-    for (const [key, list] of bySignature.entries()) {
-      if (list.length > 1 || list.some((item) => Boolean(item.is_duplicate))) {
-        const first = list[0];
-        groups.push({
-          key,
-          date: String(first.date ?? ""),
-          amount: Number(first.amount ?? 0).toFixed(2),
-          currencyCode: String(first.currency_code ?? ""),
-          vendor: (first.vendor as string | null) ?? null,
-          expenses: list,
-        });
-      }
-    }
-    return { data: groups, count: groups.length };
+/**
+ * POST /api/expenses/duplicates/check: before saving an expense (typed, from a receipt, from a bank
+ * line or an emailed receipt), the saved expenses and receipts waiting for review it looks like,
+ * best first, with a score and the reasons. Nothing is saved.
+ */
+export const duplicateCheck = defineOp({
+  access: "session",
+  input: DuplicateCheckInput,
+  run: (ctx, { excludeSourceId, draftSourceId, onlyUnmatchedManual, ...body }) => {
+    const preview = previewExpenseTotal(ctx.db, body);
+    const draftFile = draftSourceId
+      ? (
+          ctx.sqlite
+            .prepare("SELECT file_source_id FROM expense_drafts WHERE source_id = ?")
+            .get(draftSourceId) as { file_source_id: string | null } | undefined
+        )?.file_source_id
+      : null;
+    const hash = fileHash(ctx.sqlite, body.receiptFileSourceId ?? draftFile);
+    if (!preview && !hash) return { data: [], sensitivity: duplicateSettings(ctx.db).sensitivity };
+    const matches = findExpenseDuplicates(
+      ctx,
+      {
+        date: preview?.date ?? null,
+        amountMinor: preview ? toMinor(preview.total) : 0,
+        currency: preview?.currencyCode ?? "",
+        vendor: preview?.vendor ?? null,
+        receiptHashes: hash ? [hash] : [],
+      },
+      {
+        scope: scopedExpensesSql(ctx, "e"),
+        draftScope: ownExpensesSql(ctx, "d"),
+        excludeSourceId: excludeSourceId ?? null,
+        excludeDraftSourceId: draftSourceId ?? null,
+        onlyUnmatchedManual: Boolean(onlyUnmatchedManual),
+      },
+    );
+    return { data: matches.slice(0, 5), sensitivity: duplicateSettings(ctx.db).sensitivity };
   },
 });
 
@@ -134,6 +182,25 @@ export const list = defineOp({
       params.push(`%${vendor}%`);
     }
     if (category) {
+      // A name no category has is a mistake (a typo, or a guess), not "no expenses": say which exist.
+      const known = sqlite
+        .prepare(
+          "SELECT 1 AS x FROM expense_categories WHERE source_id = ? OR category LIKE ? LIMIT 1",
+        )
+        .get(category, `%${category}%`);
+      if (!known) {
+        const names = (
+          sqlite
+            .prepare(
+              "SELECT category FROM expense_categories WHERE COALESCE(visibility_state, 0) = 0 AND category IS NOT NULL ORDER BY category COLLATE NOCASE",
+            )
+            .all() as Array<{ category: string }>
+        ).map((r) => r.category);
+        throw new OpError(
+          400,
+          `No expense category is called "${category}". The categories are: ${names.join(", ") || "(none)"}.`,
+        );
+      }
       // A category id, or its name: exact (any case), else part of a name ("software" finds
       // "Software & Subscriptions"), so an assistant asking by name gets the expenses.
       clauses.push(
@@ -158,6 +225,7 @@ export const list = defineOp({
           ea.file_source_id AS file_source_id,
           f.original_filename,
           f.media_type,
+          f.sha256 AS receipt_sha256,
           f.storage_status,
           ${STAFF_NAME_SQL} AS staff_name
         FROM expenses e
@@ -379,5 +447,104 @@ export const bulkUpdate = defineOp({
       });
     }
     return { ok: true as const, updated: ids.length };
+  },
+});
+
+/** Most receipts in one Export Expense Receipts download (one ZIP, built in the Worker). */
+export const MAX_RECEIPT_EXPORT = 300;
+
+const DateParam = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Dates must be YYYY-MM-DD")
+  .optional();
+
+export const ExportReceiptsInput = z.object({
+  start: DateParam,
+  end: DateParam,
+  currency: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z]{3}$/)
+    .transform((v) => v.toUpperCase())
+    .optional(),
+  includeArchived: z.boolean().default(true),
+});
+
+/** A file name part: letters, digits, dot, dash and underscore. */
+const safePart = (value: unknown) =>
+  String(value ?? "")
+    .replaceAll(/[^\p{L}\p{N}._-]+/gu, "-")
+    .replaceAll(/^[-.]+|[-.]+$/g, "");
+
+async function readBytes(body: Uint8Array | ReadableStream): Promise<Uint8Array> {
+  if (body instanceof Uint8Array) return body;
+  return new Uint8Array(await new Response(body).arrayBuffer());
+}
+
+/**
+ * POST /api/expenses/receipts-export: the receipts of the expenses in a date range (and currency),
+ * active and archived, as one ZIP (FreshBooks: Expenses → More Actions → Export Expense Receipts).
+ * Each file is named date_merchant_amount, so it can be matched to its expense. The member's
+ * own-records scope applies, as on the list.
+ */
+export const exportReceipts = defineOp({
+  access: "session",
+  input: ExportReceiptsInput,
+  run: async (ctx, { start, end, currency, includeArchived }) => {
+    const clauses = ["f.local_path IS NOT NULL", "COALESCE(e.visibility_state, 0) != 1"];
+    const params: unknown[] = [];
+    const own = scopedExpensesSql(ctx, "e");
+    if (own) {
+      clauses.push(own.clause);
+      params.push(...own.params);
+    }
+    if (!includeArchived) clauses.push("COALESCE(e.visibility_state, 0) = 0");
+    if (start) {
+      clauses.push("e.date >= ?");
+      params.push(start);
+    }
+    if (end) {
+      clauses.push("substr(e.date, 1, 10) <= ?");
+      params.push(end);
+    }
+    if (currency) {
+      clauses.push("UPPER(e.currency_code) = ?");
+      params.push(currency);
+    }
+    const rows = ctx.sqlite
+      .prepare(
+        `SELECT e.source_id, e.date, e.vendor, e.amount, f.local_path, f.original_filename
+         FROM expenses e
+         JOIN expense_attachments ea ON ea.expense_source_id = e.source_id
+         JOIN files f ON f.source_id = ea.file_source_id
+         WHERE ${clauses.join(" AND ")}
+         ORDER BY e.date, e.source_id`,
+      )
+      .all(...params) as Array<Record<string, unknown>>;
+    if (rows.length === 0) throw new OpError(404, "No receipts in that range.");
+    if (rows.length > MAX_RECEIPT_EXPORT)
+      throw new OpError(
+        400,
+        `That range has ${rows.length} receipts. Choose a shorter range (up to ${MAX_RECEIPT_EXPORT} at a time).`,
+      );
+    const used = new Set<string>();
+    const files: Array<{ name: string; bytes: Uint8Array }> = [];
+    for (const r of rows) {
+      // Only keys recorded in the database are read from storage.
+      const obj = await ctx.storage.get(String(r.local_path));
+      if (!obj) continue;
+      const ext = /\.([A-Za-z0-9]{1,5})$/.exec(String(r.original_filename ?? ""))?.[1] ?? "bin";
+      const base =
+        [safePart(String(r.date ?? "").slice(0, 10)), safePart(r.vendor), safePart(r.amount)]
+          .filter(Boolean)
+          .join("_") || `expense-${safePart(r.source_id)}`;
+      let name = `${base}.${ext.toLowerCase()}`;
+      for (let i = 2; used.has(name.toLowerCase()); i++) name = `${base}-${i}.${ext.toLowerCase()}`;
+      used.add(name.toLowerCase());
+      files.push({ name, bytes: await readBytes(obj.body) });
+    }
+    if (files.length === 0) throw new OpError(404, "The receipt files are missing from storage.");
+    return { files, filenamePrefix: "Expense-Receipts" };
   },
 });

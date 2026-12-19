@@ -33,11 +33,10 @@ import { formatMinor, parseMinor, parseScaled } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { INLINE_SAFE_TYPES } from "../file-storage";
 import {
-  autoBillStateOf,
   clientUsesAutoBill,
   getSavedCard,
-  isAutoBillPending,
   padPayerType,
+  savedChargePending,
 } from "../payments/saved-cards";
 import { listDocumentAttachments } from "../repositories/files";
 import { invoiceLateFeeMinor, invoiceSchedule } from "../repositories/payment-schedule";
@@ -97,6 +96,7 @@ import { readDocumentAttachment } from "./document-attachments";
 import { canSeeClient } from "./record-scope";
 import {
   FIRST_CHECK_MS,
+  isCheckoutRecorded,
   rememberedCheckout,
   settlePriorCheckout,
 } from "../payments/checkout-reconcile";
@@ -279,6 +279,7 @@ export const getInvoice = defineOp({
       .where(
         and(eq(payments.invoiceSourceId, inv.sourceId), sql`${payments.visibilityState} IS NOT 1`),
       )
+      .orderBy(asc(payments.id))
       .all();
     const payable = isInvoicePayable(inv);
     const stripeAvailable = Boolean(getStripeCheckoutConfig(ctx)) && payable;
@@ -324,6 +325,9 @@ export const getInvoice = defineOp({
           type: p.type ?? "",
           currencyCode: p.currencyCode ?? "",
         })),
+        // A Stripe Checkout the client finished whose payment isn't recorded yet (webhook on its
+        // way, or a bank debit clearing): back from Stripe, the page says "being processed" only then.
+        checkoutPending: stripeCheckoutPending(ctx, inv.rawJson),
         business: publicBusiness(ctx),
         onlinePayment: {
           available: onlinePaymentAvailable,
@@ -356,15 +360,19 @@ export const getInvoice = defineOp({
                 due: formatMinor(choices.installment.dueMinor),
               }
             : null,
+          // The installments still owed on, from the next: the client may tick several to pay at once.
+          openInstallments: choices.openInstallments.map((i) => ({
+            position: i.position,
+            dueDate: i.dueDate,
+            due: formatMinor(i.dueMinor),
+          })),
         },
         // The installments and how far each is paid, for the "Payment Schedule" table.
         paymentSchedule: schedule ? publicSchedule(schedule.installments) : null,
         // "Visa ending 4242" while the saved card is being charged (auto-bill), so the portal can say so.
-        autoBillCharging: isAutoBillPending(inv)
-          ? (autoBillStateOf(inv)?.card ?? "saved card")
-          : null,
+        autoBillCharging: savedChargePending(inv)?.card ?? null,
         // "bank" while a saved bank account is debited: it takes days to clear.
-        autoBillMethod: isAutoBillPending(inv) ? (autoBillStateOf(inv)?.method ?? "card") : null,
+        autoBillMethod: savedChargePending(inv)?.method ?? null,
         paymentInstructions: paymentInstructions(ctx, inv.terms),
         pdfUrl: `/api/public/invoices/${encodeURIComponent(token)}/pdf`,
         // The client's language and locale: the portal shows the document the way the PDF does.
@@ -492,6 +500,11 @@ export function invoicePaymentChoices(ctx: OpContext, inv: InvoiceRow): PaymentC
           dueDate: schedule.next.dueDate,
         }
       : null,
+    openInstallments: (schedule?.installments ?? []).map((i) => ({
+      position: i.position,
+      dueDate: i.dueDate,
+      dueMinor: i.dueMinor,
+    })),
     allowPartial: partialPaymentsAllowed(
       inv.rawJson,
       settingsOf(ctx)["payment-options"]?.allowPartial,
@@ -1159,3 +1172,10 @@ export const checkoutLinkCheckout = defineOp({
     }
   },
 });
+
+/** True while the Checkout remembered on an invoice has no recorded payment. */
+function stripeCheckoutPending(ctx: OpContext, rawJson: unknown): boolean {
+  const raw = isRecord(rawJson) ? rawJson : {};
+  const id = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
+  return Boolean(id && !isCheckoutRecorded(ctx.sqlite, id));
+}

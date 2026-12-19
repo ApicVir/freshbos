@@ -27,11 +27,13 @@ import {
   billLinesBody,
   billLineAmountMinor,
   billLinesFromRaw,
-  billLineTaxMinor,
+  billLineTaxesMinor,
   billTotalsMinor,
   blankBillLine,
 } from "./bill-lines";
 import type { BillLineDraft, BillTaxOption } from "./bill-lines";
+import { DecimalInput } from "../components/decimal-input";
+import { QTY_DECIMALS, UNIT_COST_DECIMALS } from "../../shared/money";
 
 type Json = Record<string, unknown>;
 
@@ -194,6 +196,7 @@ export function useBillForm({
         .map((t) => ({
           name: String(t.name ?? t.title ?? "").trim(),
           percent: t.amount === null || t.amount === undefined ? null : String(t.amount),
+          compound: Boolean((t as Json).compound ?? rawOf(t).compound),
         }))
         .filter((t) => t.name),
     [taxesQuery.data],
@@ -311,6 +314,8 @@ export function useBillForm({
             quantity: "1",
             taxName: "",
             taxAmount: taxCents ? fromMinor(taxCents).toFixed(2) : "",
+            taxName2: "",
+            taxAmount2: "",
           },
           ...lines.slice(1),
         ]);
@@ -560,11 +565,19 @@ export function useBillForm({
         </datalist>
         {lines.map((l, i) => {
           const n = lines.length > 1 ? ` (line ${i + 1})` : "";
-          const autoTax = billLineTaxMinor({ ...l, taxAmount: "" }, taxes);
-          const taxChoices =
-            l.taxName && !taxes.some((t) => t.name === l.taxName)
-              ? [...taxes, { name: l.taxName, percent: null }]
+          // What each tax comes to at its rate (shown as the placeholder when none is typed).
+          const autoTax = [
+            billLineTaxesMinor({ ...l, taxAmount: "" }, taxes)[0],
+            billLineTaxesMinor({ ...l, taxAmount2: "" }, taxes)[1],
+          ];
+          const choicesWith = (name: string) =>
+            name && !taxes.some((t) => t.name === name)
+              ? [...taxes, { name, percent: null }]
               : taxes;
+          const taxChoices = choicesWith(l.taxName);
+          // The second tax leaves out the first (#310), as invoice lines do.
+          const taxChoices2 = choicesWith(l.taxName2).filter((t) => t.name !== l.taxName);
+          const showTax2 = Boolean(l.taxName || l.taxName2 || l.taxAmount2);
           return (
             <div className="bill-line" key={l.key}>
               <input
@@ -582,46 +595,84 @@ export function useBillForm({
                 value={l.description}
                 onChange={(e) => updateLine(l.key, { description: e.target.value })}
               />
-              <input
+              <DecimalInput
                 className="input num"
-                inputMode="decimal"
+                maxDecimals={UNIT_COST_DECIMALS}
                 aria-label={`Rate${n}`}
                 placeholder="0.00"
                 value={l.rate}
-                onChange={(e) => updateLine(l.key, { rate: e.target.value })}
+                onValueChange={(_, text) => updateLine(l.key, { rate: text })}
               />
-              <input
+              <DecimalInput
                 className="input num"
-                inputMode="decimal"
+                maxDecimals={QTY_DECIMALS}
                 aria-label={`Qty${n}`}
                 placeholder="1"
                 value={l.quantity}
-                onChange={(e) => updateLine(l.key, { quantity: e.target.value })}
+                onValueChange={(_, text) => updateLine(l.key, { quantity: text })}
               />
               <output className="num bill-line-amount" aria-label={`Amount${n}`}>
                 {money(fromMinor(billLineAmountMinor(l)), cur)}
               </output>
-              <select
-                className="select"
-                aria-label={`Tax${n}`}
-                value={l.taxName}
-                onChange={(e) => updateLine(l.key, { taxName: e.target.value, taxAmount: "" })}
-              >
-                <option value="">No tax</option>
-                {taxChoices.map((t) => (
-                  <option key={t.name} value={t.name}>
-                    {t.percent ? `${t.name} (${t.percent}%)` : t.name}
-                  </option>
-                ))}
-              </select>
-              <input
-                className="input num"
-                inputMode="decimal"
-                aria-label={`Tax amount${n}`}
-                placeholder={autoTax ? fromMinor(autoTax).toFixed(2) : "0.00"}
-                value={l.taxAmount}
-                onChange={(e) => updateLine(l.key, { taxAmount: e.target.value })}
-              />
+              <div className="bill-line-taxes">
+                <select
+                  className="select"
+                  aria-label={`Tax${n}`}
+                  value={l.taxName}
+                  onChange={(e) =>
+                    updateLine(l.key, {
+                      taxName: e.target.value,
+                      taxAmount: "",
+                      // Picking the second tax as the first moves it up.
+                      ...(e.target.value && e.target.value === l.taxName2
+                        ? { taxName2: "", taxAmount2: "" }
+                        : {}),
+                    })
+                  }
+                >
+                  <option value="">No tax</option>
+                  {taxChoices.map((t) => (
+                    <option key={t.name} value={t.name}>
+                      {t.percent ? `${t.name} (${t.percent}%)` : t.name}
+                    </option>
+                  ))}
+                </select>
+                {showTax2 ? (
+                  <select
+                    className="select"
+                    aria-label={`Second tax${n}`}
+                    value={l.taxName2}
+                    onChange={(e) =>
+                      updateLine(l.key, { taxName2: e.target.value, taxAmount2: "" })
+                    }
+                  >
+                    <option value="">No second tax</option>
+                    {taxChoices2.map((t) => (
+                      <option key={t.name} value={t.name}>
+                        {t.percent ? `${t.name} (${t.percent}%)` : t.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+              </div>
+              <div className="bill-line-taxes">
+                <DecimalInput
+                  className="input num"
+                  aria-label={`Tax amount${n}`}
+                  placeholder={autoTax[0] ? fromMinor(autoTax[0]).toFixed(2) : "0.00"}
+                  value={l.taxAmount}
+                  onValueChange={(_, text) => updateLine(l.key, { taxAmount: text })}
+                />
+                {showTax2 ? (
+                  <DecimalInput
+                    className="input num"
+                    aria-label={`Second tax amount${n}`}
+                    placeholder={autoTax[1] ? fromMinor(autoTax[1]).toFixed(2) : "0.00"}
+                    value={l.taxAmount2}
+                    onValueChange={(_, text) => updateLine(l.key, { taxAmount2: text })}
+                  />
+                ) : null}
+              </div>
               <button
                 type="button"
                 className="btn ghost sm"

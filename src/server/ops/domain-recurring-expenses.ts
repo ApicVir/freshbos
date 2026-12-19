@@ -9,6 +9,8 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { expenseCategories, recurringExpenses } from "../../db/schema";
 import { parseFrequency } from "../recurring/recurring";
+import { resumeNextDate } from "../recurring/recurring-expenses";
+import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { actorOf, PathId } from "./domain-shared";
 import { hasDuplicateTax } from "../repositories/validation";
 import { ExpenseWriteSchema } from "./domain-expenses";
@@ -85,9 +87,10 @@ function checkTemplate(ctx: OpContext, template: Template): void {
   if (template.amount === undefined || template.amount === "" || !Number.isFinite(amount))
     throw new OpError(400, "Enter the expense amount");
   if (amount <= 0) throw new OpError(400, "The amount must be greater than zero");
-  if (!template.categorySourceId) throw new OpError(400, "Choose a category");
   if (hasDuplicateTax(template))
     throw new OpError(400, "The same tax can't be charged twice. Pick a different second tax.");
+  // No category is allowed, as in FreshBooks: the expenses go under Uncategorized Expenses (#315).
+  if (!template.categorySourceId) return;
   const category = ctx.db
     .select()
     .from(expenseCategories)
@@ -246,6 +249,25 @@ export const update = defineOp({
     if (body.status !== undefined) {
       set.status = body.status;
       if (body.status === "active") set.lastError = null;
+      // Resuming a template the owner paused starts from today, not from the dates it was paused
+      // for. One paused by a failed run (lastError) keeps its date, which is created on resume.
+      if (
+        body.status === "active" &&
+        current.status === "paused" &&
+        !current.lastError &&
+        set.nextDate === undefined
+      ) {
+        const row = ctx.db
+          .select({ anchorDay: recurringExpenses.anchorDay })
+          .from(recurringExpenses)
+          .where(eq(recurringExpenses.sourceId, sourceId))
+          .get();
+        const resumed = resumeNextDate(
+          { ...current, anchorDay: row?.anchorDay ?? null },
+          businessToday(loadReportBusinessInfo(ctx.db)),
+        );
+        if (resumed) set.nextDate = resumed;
+      }
     }
     // A completed template that's given more to do (a new date, more expenses, a later end) runs again.
     const next = set.nextDate ?? current.nextDate;

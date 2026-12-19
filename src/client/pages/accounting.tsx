@@ -27,6 +27,7 @@ import {
 } from "./reporting/bank-connections";
 import type { BankConnectionRow } from "./reporting/bank-connections";
 import { currencyChoices } from "./reporting/currencies";
+import { DecimalInput } from "../components/decimal-input";
 
 // ---------- 9 Accounting Reports Metadata ----------
 
@@ -714,13 +715,12 @@ export function AccountingPage() {
                 Opening Balance Amount
                 {openingBalFor.currencyCode ? ` (${openingBalFor.currencyCode})` : ""}
               </label>
-              <input
-                type="number"
-                step="0.01"
+              <DecimalInput
+                allowNegative
                 className="input"
                 placeholder="0.00"
                 value={openingBalance}
-                onChange={(e) => setOpeningBalance(e.target.value)}
+                onValueChange={(_, text) => setOpeningBalance(text)}
               />
             </div>
             <div className="field" style={{ marginBottom: 14 }}>
@@ -1378,35 +1378,29 @@ export function JournalEntriesPage() {
                       />
                     </td>
                     <td className="num">
-                      <input
-                        type="number"
-                        step="0.01"
+                      <DecimalInput
                         className="input"
+                        aria-label={`Line ${idx + 1} debit`}
                         style={{ width: "100%", textAlign: "right" }}
                         placeholder="0.00"
                         value={line.debit}
-                        onChange={(e) =>
+                        onValueChange={(_, text) =>
                           setDraftLines((prev) =>
-                            prev.map((l, i) =>
-                              i === idx ? { ...l, debit: e.target.value, credit: "" } : l,
-                            ),
+                            prev.map((l, i) => (i === idx ? { ...l, debit: text, credit: "" } : l)),
                           )
                         }
                       />
                     </td>
                     <td className="num">
-                      <input
-                        type="number"
-                        step="0.01"
+                      <DecimalInput
                         className="input"
+                        aria-label={`Line ${idx + 1} credit`}
                         style={{ width: "100%", textAlign: "right" }}
                         placeholder="0.00"
                         value={line.credit}
-                        onChange={(e) =>
+                        onValueChange={(_, text) =>
                           setDraftLines((prev) =>
-                            prev.map((l, i) =>
-                              i === idx ? { ...l, credit: e.target.value, debit: "" } : l,
-                            ),
+                            prev.map((l, i) => (i === idx ? { ...l, credit: text, debit: "" } : l)),
                           )
                         }
                       />

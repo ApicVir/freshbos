@@ -31,6 +31,8 @@ export type InvoiceListSearch = {
   from?: string;
   /** Created on or before (YYYY-MM-DD). */
   to?: string;
+  /** Recurring template source id: the invoices it made ("View invoices from this template"). */
+  template?: string;
 };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -61,5 +63,29 @@ export function validateInvoiceListSearch(search: Record<string, unknown>): Invo
   if (from && ISO_DATE.test(from)) out.from = from;
   const to = str(search.to);
   if (to && ISO_DATE.test(to)) out.to = to;
+  const template = str(search.template);
+  if (template) out.template = template;
   return out;
+}
+
+/** The invoices a recurring template made (`template` search param), or every row without one. */
+export function invoicesFromTemplate<T extends { recurringProfileSourceId?: string | null }>(
+  rows: T[],
+  template: string | undefined,
+): T[] {
+  return template ? rows.filter((r) => r.recurringProfileSourceId === template) : rows;
+}
+
+/**
+ * How the list names the template it's filtered to: its number and client ("0000003 · Acme Inc."),
+ * else its description, else the id while it loads.
+ */
+export function templateFilterLabel(
+  template: string,
+  tpl: { profileNumber?: string | null; description?: string | null } | null | undefined,
+  clientName?: string | null,
+): string {
+  const number = tpl?.profileNumber || template;
+  const detail = clientName || tpl?.description || "";
+  return detail ? `${number} · ${detail}` : number;
 }

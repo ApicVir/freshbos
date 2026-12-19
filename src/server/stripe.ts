@@ -389,6 +389,128 @@ export async function chargeSavedCard(
   };
 }
 
+/**
+ * A Checkout Session in setup mode: the client saves a card (or a bank account, when the account
+ * offers one in this currency) for later off-session charges, and nothing is charged now
+ * (https://docs.stripe.com/payments/checkout/save-and-reuse). Checkout picks the payment methods the
+ * owner turned on in the Stripe dashboard for `currency`, which setup mode requires. The SetupIntent
+ * attaches the method to `customerId` and carries `metadata`, so `setup_intent.succeeded` can be
+ * matched to the client too.
+ */
+export async function createStripeSetupCheckoutSession(
+  config: StripeConfig,
+  input: {
+    currency: string;
+    customerId: string;
+    successUrl: string;
+    cancelUrl: string;
+    locale?: string | null;
+    description?: string | null;
+    /** Who a Canadian PAD mandate is with: an individual ("personal") or a business. */
+    payerType?: "personal" | "business";
+    metadata: Record<string, string>;
+  },
+): Promise<{ id: string; url: string; expiresAt: number | null }> {
+  const params = new URLSearchParams();
+  params.set("mode", "setup");
+  params.set("currency", input.currency.toLowerCase());
+  params.set("customer", input.customerId);
+  params.set("success_url", input.successUrl);
+  params.set("cancel_url", input.cancelUrl);
+  if (input.locale) params.set("locale", input.locale);
+  if (input.description)
+    params.set("setup_intent_data[description]", input.description.slice(0, 500));
+  const cur = input.currency.toUpperCase();
+  if (cur === "CAD" || cur === "USD") {
+    // Canadian PAD can only be saved under a mandate that says how it's used (as in payment mode);
+    // setup mode also needs the currency the debits will be in.
+    params.set("payment_method_options[acss_debit][currency]", cur.toLowerCase());
+    params.set("payment_method_options[acss_debit][mandate_options][payment_schedule]", "sporadic");
+    params.set(
+      "payment_method_options[acss_debit][mandate_options][transaction_type]",
+      input.payerType ?? "business",
+    );
+  }
+  for (const [k, v] of Object.entries(input.metadata)) {
+    params.set(`metadata[${k}]`, v);
+    params.set(`setup_intent_data[metadata][${k}]`, v);
+  }
+  const { ok, status, json } = await stripeCall(config, "POST", "/v1/checkout/sessions", params);
+  if (!ok || typeof json.id !== "string" || typeof json.url !== "string")
+    throw stripeError(status, json);
+  return {
+    id: json.id,
+    url: json.url,
+    expiresAt: typeof json.expires_at === "number" ? json.expires_at : null,
+  };
+}
+
+/** A SetupIntent with its payment method expanded, or null when Stripe has no such one. */
+export async function getStripeSetupIntent(
+  config: StripeConfig,
+  setupIntentId: string,
+): Promise<Record<string, any> | null> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/setup_intents/${encodeURIComponent(setupIntentId)}?expand[]=payment_method`,
+  );
+  if (status === 404) return null;
+  if (!ok) throw stripeError(status, json);
+  return json;
+}
+
+/** A setup-mode Checkout Session with its SetupIntent (and payment method) expanded, or null. */
+export async function getStripeSetupCheckoutSession(
+  config: StripeConfig,
+  sessionId: string,
+): Promise<Record<string, any> | null> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/checkout/sessions/${encodeURIComponent(sessionId)}?expand[]=setup_intent.payment_method`,
+  );
+  if (status === 404) return null;
+  if (!ok) throw stripeError(status, json);
+  return json;
+}
+
+/**
+ * The card or bank account a succeeded SetupIntent saved (with `payment_method` expanded), in the
+ * shape AutoPay stores. Null when it isn't a method AutoPay can charge, or has no customer.
+ */
+export function savedMethodFromSetupIntent(json: Record<string, any>): SavedCardDetails | null {
+  const pm = json.payment_method;
+  const customerId = typeof json.customer === "string" ? json.customer : json.customer?.id;
+  if (!customerId || !pm || typeof pm !== "object" || !pm.id) return null;
+  const type = String(pm.type ?? "");
+  if (!(SAVABLE_METHOD_TYPES as readonly string[]).includes(type)) return null;
+  const details = (pm[type] ?? {}) as Record<string, any>;
+  if (type === "card") {
+    return {
+      customerId,
+      paymentMethodId: String(pm.id),
+      methodType: "card",
+      brand: str(details.brand),
+      last4: str(details.last4),
+      expMonth: Number.isFinite(Number(details.exp_month)) ? Number(details.exp_month) : null,
+      expYear: Number.isFinite(Number(details.exp_year)) ? Number(details.exp_year) : null,
+    };
+  }
+  const mandate = typeof json.mandate === "string" ? json.mandate : json.mandate?.id;
+  return {
+    customerId,
+    paymentMethodId: String(pm.id),
+    methodType: type as SavedMethodType,
+    brand: null,
+    last4: str(details.last4),
+    expMonth: null,
+    expYear: null,
+    bankName: str(details.bank_name),
+    mandateId: str(mandate),
+  };
+}
+
 /** Removes a saved card from its Stripe customer. A card that's already gone counts as removed. */
 export async function detachStripePaymentMethod(
   config: StripeConfig,

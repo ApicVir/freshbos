@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
   bankConnectionCredentials,
@@ -14,12 +14,23 @@ import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
 import { formatMinor, inclusiveTaxMinor, normalizeMoney, parseMinor } from "../../shared/money";
 import { countryToCode } from "../../shared/countries";
 import {
+  isBeforeImportFrom,
+  normalizeImportFrom,
+  plaidDaysRequested,
+} from "../../shared/bank-import-from";
+import {
+  legacySimplefinTransactionId,
+  simplefinConnectionId,
+  simplefinTransactionId,
+} from "../../shared/simplefin-ids";
+import {
   forgetBankTransaction,
   isBankTransactionReconciled,
   nonExpenseMatchedTransactionIds,
 } from "../repositories/reconciliation-lock";
 import { assertDateUnlocked, financialLockDate, isDateLocked } from "../repositories/lock-date";
 import { createTypedResource } from "../repositories/resources";
+import { lookalikeManualExpense } from "../repositories/expense-duplicates";
 import { readSettings } from "../settings-store";
 import { parseCsvStatement } from "./bank-statement-csv";
 import type { AmountSign, CsvStatementParse } from "./bank-statement-csv";
@@ -176,6 +187,36 @@ const KEYWORD_HINTS: Array<{ keywords: string[]; categoryNames: string[] }> = [
     categoryNames: ["Subscriptions", "Software"],
   },
   { keywords: ["stripe fee", "paypal fee"], categoryNames: ["Bank Fees", "Merchant Fees"] },
+  {
+    // The wording banks use for their own charges (QA round 3): "MONTHLY SERVICE FEE", "NSF FEE", …
+    keywords: [
+      "bank fee",
+      "bank charge",
+      "service fee",
+      "service charge",
+      "monthly fee",
+      "account fee",
+      "maintenance fee",
+      "overdraft fee",
+      "overdraft charge",
+      "overdraft interest",
+      "nsf fee",
+      "nsf charge",
+      "returned item fee",
+      "stop payment fee",
+      "wire fee",
+      "wire transfer fee",
+      "atm fee",
+      "interac fee",
+      "e transfer fee",
+      "foreign transaction fee",
+      "international transaction fee",
+      "cheque fee",
+      "check fee",
+      "statement fee",
+    ],
+    categoryNames: ["Bank Fees", "Bank Fees and Charges", "Bank Charges", "Bank Service Charges"],
+  },
   {
     keywords: ["uber eats", "doordash", "deliveroo"],
     categoryNames: ["Restaurants/Dining", "Meals", "Meals & Entertainment"],
@@ -499,6 +540,34 @@ export function reviewReasonOf(rawJson: unknown): string | null {
   return typeof raw.reviewReason === "string" && raw.reviewReason ? raw.reviewReason : null;
 }
 
+/** The review reason of a charge held back because an expense entered by hand looks like it. */
+export const POSSIBLE_DUPLICATE_REASON = "possible duplicate";
+
+/**
+ * A bank charge that would become an expense, checked against the expenses entered by hand (#301):
+ * when one looks like the same spending, the line is held for review (reviewReason "possible
+ * duplicate") with that expense suggested as its match, instead of booking the money twice. Returns
+ * the raw JSON fields to store on the transaction, or null when nothing looks like it.
+ */
+export function duplicateHold(
+  db: DatabaseClient,
+  tx: { date: string | null; amount: number; currencyCode: string; merchant: string | null },
+): Record<string, unknown> | null {
+  const match = lookalikeManualExpense(db, tx);
+  if (!match) return null;
+  return {
+    reviewReason: POSSIBLE_DUPLICATE_REASON,
+    suggestedExpenseSourceId: match.sourceId,
+    suggestedExpense: {
+      vendor: match.vendor,
+      date: match.date,
+      amount: match.amount,
+      score: match.score,
+      reasons: match.reasons,
+    },
+  };
+}
+
 export function categorizeTransaction(
   db: DatabaseClient,
   input: {
@@ -800,16 +869,32 @@ export function runExpenseCategorizer(
     if (dryRun) continue;
 
     let matchedExpId = tx.matchedExpenseSourceId;
+    let hold: Record<string, unknown> | null = null;
     // A transfer or card payment held back for review stays unmatched.
+    const conn = tx.bankConnectionSourceId
+      ? connectionsById.get(tx.bankConnectionSourceId)
+      : undefined;
     if (
       !matchedExpId &&
       Number(tx.amount) > 0 &&
       !reviewReasonOf(tx.rawJson) &&
       canAutoCreateExpense(db, tx.date)
     ) {
-      const conn = tx.bankConnectionSourceId
-        ? connectionsById.get(tx.bankConnectionSourceId)
-        : undefined;
+      // An expense entered by hand for the same spending: held with a Match suggestion (#301).
+      hold = duplicateHold(db, {
+        date: tx.date,
+        amount: Math.abs(Number(tx.amount)),
+        currencyCode: tx.currencyCode || conn?.currencyCode || defaults.baseCurrency,
+        merchant: tx.merchant || cleanMerchantDisplayName(tx.description),
+      });
+    }
+    if (
+      !hold &&
+      !matchedExpId &&
+      Number(tx.amount) > 0 &&
+      !reviewReasonOf(tx.rawJson) &&
+      canAutoCreateExpense(db, tx.date)
+    ) {
       matchedExpId = createExpenseFromBankTx(db, {
         txSourceId: tx.sourceId,
         date: tx.date || todayISO(defaults.timezone),
@@ -834,6 +919,7 @@ export function runExpenseCategorizer(
           taxRate1: pred.taxRate1,
           taxAmount1: pred.taxAmount1,
           matchedRule: pred.matchedRule,
+          ...hold,
         },
       })
       .where(eq(bankTransactions.sourceId, tx.sourceId))
@@ -1302,6 +1388,8 @@ export function parseAndImportBankStatement(
     defaultCurrency?: string;
     autoConvertExpenses?: boolean;
     amountSign?: AmountSign;
+    /** Skip rows dated before this (YYYY-MM-DD); null imports every row. Default: the account's start date. */
+    importFrom?: string | null;
   },
 ) {
   const parsed = parseStatementRaw(db, payload);
@@ -1352,11 +1440,19 @@ export function parseAndImportBankStatement(
   let importedTransactionsCount = 0;
   let createdExpensesCount = 0;
   let skippedDuplicatesCount = 0;
+  // Rows dated before the account's "start importing from" date (#286).
+  let skippedBeforeStartCount = 0;
+  const importFrom =
+    payload.importFrom === undefined ? importFromOf(conn) : normalizeImportFrom(payload.importFrom);
   // Charges dated in the locked period: imported, but left unmatched without an expense.
   let lockedPeriodCount = 0;
   const importedRows: Array<Record<string, unknown>> = [];
 
   for (const row of parsed.transactions) {
+    if (isBeforeImportFrom(row.date, importFrom)) {
+      skippedBeforeStartCount++;
+      continue;
+    }
     if (row.isDuplicate) {
       skippedDuplicatesCount++;
       continue;
@@ -1385,9 +1481,20 @@ export function parseAndImportBankStatement(
     }
 
     let matchedExpenseId = row.matchedExpenseSourceId ?? null;
-    const reviewReason = row.isCharge
+    const skipReason = row.isCharge
       ? autoExpenseSkipReason({ description: row.description, merchant: row.merchant })
       : null;
+    // An expense entered by hand for the same spending: held with a Match suggestion (#301).
+    const hold =
+      !skipReason && !matchedExpenseId && autoConvertExpenses && row.isCharge && row.amount > 0
+        ? duplicateHold(db, {
+            date: row.date,
+            amount: row.amount,
+            currencyCode: row.currencyCode,
+            merchant: row.merchant,
+          })
+        : null;
+    const reviewReason = skipReason ?? (hold ? POSSIBLE_DUPLICATE_REASON : null);
     const wouldConvert =
       !matchedExpenseId && autoConvertExpenses && row.isCharge && row.amount > 0 && !reviewReason;
     const locked = wouldConvert && !canAutoCreateExpense(db, row.date);
@@ -1435,6 +1542,7 @@ export function parseAndImportBankStatement(
       confidence: row.confidence,
       matchedRule: row.matchedRule,
       ...(reviewReason ? { reviewReason } : {}),
+      ...hold,
     };
 
     db.insert(bankTransactions)
@@ -1487,6 +1595,8 @@ export function parseAndImportBankStatement(
     importedTransactionsCount,
     createdExpensesCount,
     skippedDuplicatesCount,
+    skippedBeforeStartCount,
+    importFrom,
     lockedPeriodCount,
     ...(lockedPeriodCount > 0
       ? {
@@ -1495,6 +1605,24 @@ export function parseAndImportBankStatement(
       : {}),
     transactions: importedRows,
   };
+}
+
+/** A bank account's "start importing from" date (#286), or null to import everything. */
+export function importFromOf(
+  conn: Pick<typeof bankConnections.$inferSelect, "rawJson"> | null | undefined,
+): string | null {
+  return normalizeImportFrom(isRecord(conn?.rawJson) ? conn.rawJson.importFrom : null);
+}
+
+/** raw_json with the start date set (a date), removed (null) or kept as it was (undefined). */
+function withImportFrom(
+  raw: Record<string, unknown>,
+  importFrom: string | null | undefined,
+): Record<string, unknown> {
+  if (importFrom === undefined) return raw;
+  const { importFrom: _old, ...rest } = raw;
+  const date = normalizeImportFrom(importFrom);
+  return date ? { ...rest, importFrom: date } : rest;
 }
 
 // ============================================================================
@@ -1662,7 +1790,11 @@ async function plaidItemCredentials(
  * deleted its own copy) and is marked connected. Nothing changes when the login is gone at Plaid;
  * that account reconnects through a new Link instead (see createPlaidLinkToken).
  */
-export async function relinkPlaidConnection(db: DatabaseClient, connectionSourceId: string) {
+export async function relinkPlaidConnection(
+  db: DatabaseClient,
+  connectionSourceId: string,
+  opts: { importFrom?: string | null } = {},
+) {
   const conn = db
     .select()
     .from(bankConnections)
@@ -1674,8 +1806,25 @@ export async function relinkPlaidConnection(db: DatabaseClient, connectionSource
   if (!creds) return false;
   if (creds.fromSourceId !== conn.sourceId)
     await storeBankCredentials(db, conn.sourceId, "plaid", { accessToken: creds.accessToken });
+  if (opts.importFrom !== undefined) {
+    // The start date chosen on Reconnect applies to every account on the login.
+    for (const row of db.select().from(bankConnections).all()) {
+      const r = isRecord(row.rawJson) ? row.rawJson : {};
+      const sameLogin = r.provider === "plaid" && Boolean(raw.itemId) && r.itemId === raw.itemId;
+      if (row.sourceId !== conn.sourceId && !sameLogin) continue;
+      db.update(bankConnections)
+        .set({ rawJson: withImportFrom(r, opts.importFrom) })
+        .where(eq(bankConnections.sourceId, row.sourceId))
+        .run();
+    }
+  }
   if (conn.status === UNLINKED_STATUS) {
-    const next = { ...raw };
+    const fresh = db
+      .select({ rawJson: bankConnections.rawJson })
+      .from(bankConnections)
+      .where(eq(bankConnections.sourceId, conn.sourceId))
+      .get();
+    const next = { ...(isRecord(fresh?.rawJson) ? fresh.rawJson : {}) };
     delete next.disconnected_at;
     delete next.connection_error;
     db.update(bankConnections)
@@ -1813,6 +1962,21 @@ export async function syncBankConnection(db: DatabaseClient, connectionSourceId:
       !reviewReasonOf(tx.rawJson) &&
       canAutoCreateExpense(db, tx.date)
     ) {
+      const currencyCode = tx.currencyCode || conn.currencyCode || defaults.baseCurrency;
+      // An expense entered by hand for the same spending: held with a Match suggestion (#301).
+      const hold = duplicateHold(db, {
+        date: tx.date,
+        amount: Math.abs(Number(tx.amount)),
+        currencyCode,
+        merchant: tx.merchant || cleanMerchantDisplayName(tx.description),
+      });
+      if (hold) {
+        db.update(bankTransactions)
+          .set({ rawJson: { ...(isRecord(tx.rawJson) ? tx.rawJson : {}), ...hold } })
+          .where(eq(bankTransactions.sourceId, tx.sourceId))
+          .run();
+        continue;
+      }
       const cat = categorizeTransaction(db, {
         merchant: tx.merchant,
         description: tx.description,
@@ -1930,7 +2094,7 @@ async function simpleFinFetch(url: URL, init: RequestInit, label: string): Promi
 
 export async function connectSimpleFin(
   db: DatabaseClient,
-  input: { setupToken?: string; accessUrl?: string },
+  input: { setupToken?: string; accessUrl?: string; importFrom?: string | null },
 ) {
   // Fail before claiming the (single-use) setup token if credentials can't be stored.
   await requireEncryptionKey();
@@ -1966,7 +2130,25 @@ export async function connectSimpleFin(
   }
 
   assertAllowedSimpleFinUrl(accessUrl);
-  return fetchAndImportSimpleFinAccounts(db, accessUrl, "connect");
+  return fetchAndImportSimpleFinAccounts(db, accessUrl, "connect", input.importFrom);
+}
+
+/**
+ * The bank connection of a SimpleFIN account: the one that already holds its SimpleFIN account id
+ * (raw_json.simplefinAccountId, whatever id it was stored under), or its URL-safe id (#309).
+ */
+function simplefinConnectionSourceId(db: DatabaseClient, accountId: string): string {
+  const row = db
+    .select({ sourceId: bankConnections.sourceId })
+    .from(bankConnections)
+    .where(
+      and(
+        sql`CASE WHEN json_valid(${bankConnections.rawJson}) THEN json_extract(${bankConnections.rawJson}, '$.provider') END = 'simplefin'`,
+        sql`CASE WHEN json_valid(${bankConnections.rawJson}) THEN json_extract(${bankConnections.rawJson}, '$.simplefinAccountId') END = ${accountId}`,
+      ),
+    )
+    .get();
+  return row?.sourceId ?? simplefinConnectionId(accountId);
 }
 
 /**
@@ -1977,9 +2159,20 @@ async function fetchAndImportSimpleFinAccounts(
   db: DatabaseClient,
   accessUrl: string,
   mode: "connect" | "sync",
+  /** Connect: the start date chosen (undefined keeps an account's own). */
+  importFrom?: string | null,
 ) {
   const defaults = getBankingDefaults(db);
   const parsedUrl = assertAllowedSimpleFinUrl(`${accessUrl.replace(/\/$/, "")}/accounts`);
+  const startDate = normalizeImportFrom(importFrom);
+  if (mode === "connect" && startDate) {
+    // SimpleFIN's start-date is a Unix time; a day early covers any time zone, and the rows before the
+    // start date are skipped below.
+    parsedUrl.searchParams.set(
+      "start-date",
+      String(Math.floor(Date.parse(`${startDate}T00:00:00Z`) / 1000) - 86_400),
+    );
+  }
   const headers: Record<string, string> = { Accept: "application/json" };
   if (parsedUrl.username || parsedUrl.password) {
     const auth = Buffer.from(
@@ -2019,15 +2212,17 @@ async function fetchAndImportSimpleFinAccounts(
   let totalCreatedExpenses = 0;
 
   for (const acct of accountsList) {
-    const connId = `simplefin-${acct.id}`;
-    if (mode === "sync") {
-      const current = db
-        .select({ status: bankConnections.status })
-        .from(bankConnections)
-        .where(eq(bankConnections.sourceId, connId))
-        .get();
-      if (!current || current.status === UNLINKED_STATUS) continue;
-    }
+    const connId = simplefinConnectionSourceId(db, acct.id);
+    const current = db
+      .select({ status: bankConnections.status, rawJson: bankConnections.rawJson })
+      .from(bankConnections)
+      .where(eq(bankConnections.sourceId, connId))
+      .get();
+    if (mode === "sync" && (!current || current.status === UNLINKED_STATUS)) continue;
+    const accountImportFrom =
+      mode === "connect" && importFrom !== undefined
+        ? normalizeImportFrom(importFrom)
+        : importFromOf(current);
     const instName = acct.org?.name || acct.org?.domain || "SimpleFIN";
     const acctName = acct.name || "SimpleFIN account";
     const currency = (
@@ -2049,6 +2244,7 @@ async function fetchAndImportSimpleFinAccounts(
       currency_code: currency,
       balance,
       org: acct.org,
+      ...(accountImportFrom ? { importFrom: accountImportFrom } : {}),
     };
 
     db.insert(bankConnections)
@@ -2082,18 +2278,22 @@ async function fetchAndImportSimpleFinAccounts(
     await storeBankCredentials(db, connId, "simplefin", { accessUrl });
 
     for (const tx of acct.transactions ?? []) {
-      const txId = `sfin-${acct.id}-${tx.id}`;
-      const existing = db
-        .select()
-        .from(bankTransactions)
-        .where(eq(bankTransactions.sourceId, txId))
-        .get();
-      if (existing) continue;
-
       // `posted` is a Unix time: take the date where the business is, not in UTC.
       const date = tx.posted
         ? todayISO(defaults.timezone, new Date(tx.posted * 1000))
         : todayISO(defaults.timezone);
+      if (isBeforeImportFrom(date, accountImportFrom)) continue;
+      const txId = simplefinTransactionId(acct.id, tx.id);
+      // Also under the id an older version gave it (before #309), so nothing is imported twice.
+      const existing = db
+        .select({ sourceId: bankTransactions.sourceId })
+        .from(bankTransactions)
+        .where(
+          inArray(bankTransactions.sourceId, [txId, legacySimplefinTransactionId(acct.id, tx.id)]),
+        )
+        .get();
+      if (existing) continue;
+
       const rawAmt = Number(tx.amount ?? 0);
       // SimpleFIN amounts are negative for money leaving the account.
       const isCharge = rawAmt < 0;
@@ -2111,9 +2311,15 @@ async function fetchAndImportSimpleFinAccounts(
         currencyCode: currency,
       });
 
-      const reviewReason = isCharge
+      const skipReason = isCharge
         ? autoExpenseSkipReason({ description, merchant, accountType: null })
         : null;
+      // An expense entered by hand for the same spending: held with a Match suggestion (#301).
+      const hold =
+        isCharge && chargeAmt > 0 && !skipReason
+          ? duplicateHold(db, { date, amount: chargeAmt, currencyCode: currency, merchant })
+          : null;
+      const reviewReason = skipReason ?? (hold ? POSSIBLE_DUPLICATE_REASON : null);
       let matchedExpId: string | null = null;
       if (isCharge && chargeAmt > 0 && !reviewReason && canAutoCreateExpense(db, date)) {
         matchedExpId = createExpenseFromBankTx(db, {
@@ -2151,6 +2357,7 @@ async function fetchAndImportSimpleFinAccounts(
             taxRate1: cat.taxRate1,
             taxAmount1: cat.taxAmount1,
             ...(reviewReason ? { reviewReason } : {}),
+            ...hold,
           },
         })
         .run();
@@ -2299,7 +2506,7 @@ async function plaidPost<T extends Record<string, unknown>>(
  */
 export async function createPlaidLinkToken(
   db: DatabaseClient,
-  input?: { connectionSourceId?: string | null },
+  input?: { connectionSourceId?: string | null; importFrom?: string | null },
 ) {
   const { clientId, secret, env, baseUrl } = resolvePlaidCreds(db);
   const defaults = getBankingDefaults(db);
@@ -2317,6 +2524,10 @@ export async function createPlaidLinkToken(
     // Once the login was revoked (the last account on it disconnected), Link connects it anew.
     accessToken = (await plaidItemCredentials(db, conn))?.accessToken;
   }
+  // A new login asks Plaid for enough history to reach the chosen start date (#286; up to 730 days).
+  const daysRequested = accessToken
+    ? undefined
+    : plaidDaysRequested(input?.importFrom, todayISO(defaults.timezone));
   const data = await plaidPost(baseUrl, "/link/token/create", {
     client_id: clientId,
     secret,
@@ -2324,6 +2535,7 @@ export async function createPlaidLinkToken(
     client_name: defaults.businessName || APP_NAME,
     // Update mode takes the existing login's access token instead of products.
     ...(accessToken ? { access_token: accessToken } : { products: ["transactions"] }),
+    ...(daysRequested ? { transactions: { days_requested: daysRequested } } : {}),
     country_codes: plaidCountryCodes(defaults),
     language: "en",
   });
@@ -2332,7 +2544,7 @@ export async function createPlaidLinkToken(
 
 export async function connectPlaidSandbox(
   db: DatabaseClient,
-  input: { institutionId?: string; institutionName?: string },
+  input: { institutionId?: string; institutionName?: string; importFrom?: string | null },
 ) {
   const { clientId, secret, env, baseUrl } = resolvePlaidCreds(db);
   if (env !== "sandbox") {
@@ -2358,6 +2570,7 @@ export async function connectPlaidSandbox(
     publicToken: sbData.public_token,
     // Named after the test bank (e.g. First Platypus Bank), as Plaid reports it.
     institutionName: input.institutionName || undefined,
+    importFrom: input.importFrom,
   });
 }
 
@@ -2486,6 +2699,8 @@ export async function exchangePlaidPublicToken(
     institutionName?: string;
     /** Plaid account ids to import; by default bank and credit card accounts (see above). */
     accountIds?: string[];
+    /** Start importing from (YYYY-MM-DD); null for everything; undefined keeps a reused account's. */
+    importFrom?: string | null;
   },
 ) {
   const creds = resolvePlaidCreds(db);
@@ -2575,7 +2790,7 @@ export async function exchangePlaidPublicToken(
       ? (prevRaw.previousPlaidAccountIds as string[])
       : [];
     const connRaw = {
-      ...keptRaw,
+      ...withImportFrom(keptRaw, input.importFrom),
       source_id: connId,
       provider: "plaid",
       env,
@@ -2973,6 +3188,8 @@ async function syncPlaidConnection(
     // chosen) is skipped, never filed under the account being synced.
     const targetConn = activeByPlaidAccount.get(ptx.account_id);
     if (!targetConn) continue;
+    // Before the account's "start importing from" date (#286): already in the books.
+    if (isBeforeImportFrom(ptx.date, importFromOf(targetConn))) continue;
     // Reconnected through a new Plaid login: its transactions come again with new ids. One already
     // imported through the old login (same day, amount and description) stands for it.
     if (takeRelinkedDuplicate(db, targetConn, ptx, consumedDuplicates)) continue;
@@ -2996,7 +3213,7 @@ async function syncPlaidConnection(
       plaidCategory: ptx.personal_finance_category ?? null,
     });
     const targetRaw = isRecord(targetConn.rawJson) ? targetConn.rawJson : {};
-    const reviewReason = isCharge
+    const skipReason = isCharge
       ? autoExpenseSkipReason({
           description,
           merchant,
@@ -3005,6 +3222,12 @@ async function syncPlaidConnection(
           accountType: typeof targetRaw.plaidType === "string" ? targetRaw.plaidType : null,
         })
       : null;
+    // An expense entered by hand for the same spending: held with a Match suggestion (#301).
+    const hold =
+      isCharge && chargeAmt > 0 && !skipReason
+        ? duplicateHold(db, { date: ptx.date, amount: chargeAmt, currencyCode: currency, merchant })
+        : null;
+    const reviewReason = skipReason ?? (hold ? POSSIBLE_DUPLICATE_REASON : null);
 
     let matchedExpId: string | null = null;
     if (isCharge && chargeAmt > 0 && !reviewReason && canAutoCreateExpense(db, ptx.date)) {
@@ -3042,6 +3265,7 @@ async function syncPlaidConnection(
           taxRate1: cat.taxRate1,
           taxAmount1: cat.taxAmount1,
           ...(reviewReason ? { reviewReason } : {}),
+          ...hold,
         },
       })
       .run();
