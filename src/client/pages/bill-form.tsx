@@ -13,6 +13,7 @@ import {
   apiGet,
   apiSend,
   useCreateResource,
+  useOpenedVersion,
   useResourceList,
   useUpdateResource,
 } from "../lib/api";
@@ -179,8 +180,11 @@ export function useBillForm({
     "taxes",
   );
   const categoriesQuery = useResourceList<GenericRow>("expenseCategories");
-  const createBill = useCreateResource("bills");
+  // A new bill form makes one bill however often Save is clicked.
+  const createBill = useCreateResource("bills", { idempotent: !bill });
   const updateBill = useUpdateResource("bills");
+  // Saves are refused (409) if the bill changed elsewhere after this form opened.
+  const openedVersion = useOpenedVersion("bills", bill?.sourceId);
   const createVendor = useCreateResource("billVendors");
 
   const taxes: BillTaxOption[] = useMemo(
@@ -377,7 +381,11 @@ export function useBillForm({
       };
       let savedId: string;
       if (bill) {
-        await updateBill.mutateAsync({ sourceId: bill.sourceId, body: payload });
+        await updateBill.mutateAsync({
+          sourceId: bill.sourceId,
+          body: payload,
+          expectedVersion: openedVersion.current,
+        });
         savedId = bill.sourceId;
       } else {
         const create = (extra: Json = {}) =>

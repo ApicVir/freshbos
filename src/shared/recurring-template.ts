@@ -7,6 +7,8 @@
  * so the form disables Amount there.
  */
 
+import { normalizeMoney } from "./money";
+
 type Rec = Record<string, unknown>;
 
 const isRec = (v: unknown): v is Rec => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -55,7 +57,9 @@ export function changedAmountAndDescription(
   initial: RecurringTemplateShape | null | undefined,
   form: { amount: string; description: string },
 ): { amount?: string; description?: string } {
-  const amount = (Number(form.amount || 0) || 0).toFixed(2);
+  // Exact half-up to the cent (55.555 → 55.56), never through a binary float's toFixed. The form
+  // refuses more than 2 decimals before it gets here (moneyAmountProblem).
+  const amount = normalizeMoney(form.amount.trim() || 0);
   if (!initial) return { amount, description: form.description };
   const out: { amount?: string; description?: string } = {};
   if (cents(amount) !== cents(initial.amount)) out.amount = amount;

@@ -12,6 +12,7 @@ import {
   useCreateResource,
   useResource,
   useResourceList,
+  useLoadedVersion,
   useUpdateResource,
 } from "../lib/api";
 import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
@@ -596,7 +597,8 @@ const renderUnbilledImport: PaperDocumentEditorProps["renderUnbilledImport"] = (
 export function InvoiceFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
-  const createInvoice = useCreateResource<InvoiceRow>("invoices");
+  // One request id for this new invoice: Save clicked twice still makes one invoice.
+  const createInvoice = useCreateResource<InvoiceRow>("invoices", { idempotent: true });
   const {
     paperClients,
     catalogItems,
@@ -746,6 +748,8 @@ export function InvoiceEditPage() {
   const toast = useToast();
   const { data, isLoading, error } = useResource<InvoiceRow>("invoices", invoiceId);
   const updateInvoice = useUpdateResource<InvoiceRow>("invoices");
+  // Saves are refused (409) if the invoice changed in another tab since this page loaded it.
+  const loadedVersion = useLoadedVersion(data?.version);
   const invoiceAttachments = useDocumentAttachments("invoice", invoiceId);
   const {
     paperClients,
@@ -834,7 +838,11 @@ export function InvoiceEditPage() {
   const handleSave = async (doc: PaperDocumentData) => {
     const body = paperDocToApiBody(doc);
     try {
-      await updateInvoice.mutateAsync({ sourceId: invoiceId, body });
+      await updateInvoice.mutateAsync({
+        sourceId: invoiceId,
+        body,
+        expectedVersion: loadedVersion.current,
+      });
     } catch (err) {
       toast(`Couldn't save the invoice: ${errorMessage(err)}`, "error");
       return;
@@ -883,6 +891,7 @@ export function InvoiceEditPage() {
             await updateInvoice.mutateAsync({
               sourceId: invoiceId,
               body: paperDocToApiBody(pendingSendDoc),
+              expectedVersion: loadedVersion.current,
             });
             const sendRes = await apiSend(
               `/api/resources/invoices/${invoiceId}/actions/send_by_email`,
@@ -905,7 +914,8 @@ export function InvoiceEditPage() {
 export function EstimateFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
-  const createEstimate = useCreateResource<EstimateRow>("estimates");
+  // One request id for this new estimate: Save clicked twice still makes one estimate.
+  const createEstimate = useCreateResource<EstimateRow>("estimates", { idempotent: true });
   const {
     paperClients,
     catalogItems,
@@ -1070,6 +1080,8 @@ export function EstimateEditPage() {
   const toast = useToast();
   const { data, isLoading, error } = useResource<EstimateRow>("estimates", estimateId);
   const updateEstimate = useUpdateResource<EstimateRow>("estimates");
+  // Saves are refused (409) if the estimate changed in another tab since this page loaded it.
+  const loadedVersion = useLoadedVersion(data?.version);
   const estimateAttachments = useDocumentAttachments("estimate", estimateId);
   const {
     paperClients,
@@ -1141,7 +1153,11 @@ export function EstimateEditPage() {
   const handleSave = async (doc: PaperDocumentData) => {
     const body = paperDocToApiBody(doc);
     try {
-      await updateEstimate.mutateAsync({ sourceId: estimateId, body });
+      await updateEstimate.mutateAsync({
+        sourceId: estimateId,
+        body,
+        expectedVersion: loadedVersion.current,
+      });
     } catch (err) {
       toast(
         `Couldn't save the ${doc.type === "proposal" ? "proposal" : "estimate"}: ${errorMessage(err)}`,
@@ -1195,6 +1211,7 @@ export function EstimateEditPage() {
             await updateEstimate.mutateAsync({
               sourceId: estimateId,
               body: paperDocToApiBody(pendingSendDoc),
+              expectedVersion: loadedVersion.current,
             });
             const sendRes = await apiSend(
               `/api/resources/estimates/${estimateId}/actions/send_by_email`,
@@ -1807,7 +1824,7 @@ export function newClientValues(business: { currency?: string; locale?: string }
 export function ClientFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
-  const create = useCreateResource<ClientRow>("clients");
+  const create = useCreateResource<ClientRow>("clients", { idempotent: true });
   const business = useBusinessProfile();
   // Wait for the business profile, so the form starts in the business currency.
   if (business.isLoading) return <Loading />;
@@ -1834,6 +1851,7 @@ export function ClientEditPage() {
   const toast = useToast();
   const { data, isLoading, error } = useResource<ClientRow>("clients", clientId);
   const update = useUpdateResource<ClientRow>("clients");
+  const loadedVersion = useLoadedVersion(data?.version);
   if (isLoading) return <Loading />;
   if (!data?.data)
     return (
@@ -1890,7 +1908,11 @@ export function ClientEditPage() {
       saving={update.isPending}
       onCancel={back}
       onSubmit={async (v) => {
-        await update.mutateAsync({ sourceId: clientId, body: clientValuesToPayload(v) });
+        await update.mutateAsync({
+          sourceId: clientId,
+          body: clientValuesToPayload(v),
+          expectedVersion: loadedVersion.current,
+        });
         toast("Client saved", "success");
         back();
       }}
@@ -2735,7 +2757,7 @@ export function newExpenseValues(
 export function ExpenseFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
-  const create = useCreateResource("expenses");
+  const create = useCreateResource("expenses", { idempotent: true });
   const createRecurring = useCreateRecurringExpense();
   const today = useToday();
   // "New Recurring Expense" opens this form with ?recurring=true (see validateNewExpenseSearch).
@@ -2883,6 +2905,7 @@ export function ExpenseEditPage() {
   const toast = useToast();
   const { data, isLoading, error } = useResource<ExpenseDetail>("expenses", expenseId);
   const update = useUpdateResource("expenses");
+  const loadedVersion = useLoadedVersion(data?.version);
   const today = useToday();
   if (isLoading) return <Loading />;
   if (!data?.data)
@@ -2945,7 +2968,11 @@ export function ExpenseEditPage() {
           receiptFileSourceId,
         );
         if (!receiptFileSourceId && receipt && !v.receiptUrl) body.receiptFileSourceId = null;
-        await update.mutateAsync({ sourceId: expenseId, body });
+        await update.mutateAsync({
+          sourceId: expenseId,
+          body,
+          expectedVersion: loadedVersion.current,
+        });
         toast("Expense saved", "success");
         back();
       }}

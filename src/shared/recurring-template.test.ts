@@ -23,6 +23,16 @@ describe("recurring template form (#244)", () => {
     });
   });
 
+  it("rounds the amount exactly, half up, never through a float's toFixed", () => {
+    // (55.555).toFixed(2) is "55.55"; the form refuses 3 decimals, and this rounds the same as the server.
+    expect(changedAmountAndDescription(null, { amount: "55.555", description: "" }).amount).toBe(
+      "55.56",
+    );
+    expect(changedAmountAndDescription(null, { amount: "1.005", description: "" }).amount).toBe(
+      "1.01",
+    );
+  });
+
   it("locks the amount for templates with several lines, a tax or a discount", () => {
     const line = { name: "Hosting", qty: 1, unitCost: 100, taxRate1: 0 };
     expect(amountLockedReason(null)).toBeNull();
