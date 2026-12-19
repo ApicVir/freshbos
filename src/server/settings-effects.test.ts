@@ -188,9 +188,9 @@ describe("Time Tracking → Round time", () => {
         }),
       );
 
-    // No rounding (the default): 0.3333 h + 0.8333 h.
+    // No rounding (the default): 0.333333 h + 0.833333 h.
     let lines = (await preview()).preview.lines as Array<{ qty: number }>;
-    expect(lines.map((l) => l.qty)).toEqual([0.3333, 0.8333]);
+    expect(lines.map((l) => l.qty)).toEqual([0.333333, 0.833333]);
     expect(valueUnbilledTime(db).total.amount).toBe(116.66);
 
     expect((await app.request("PUT", "/api/settings/time-tracking", { roundTo: "7" })).status).toBe(
