@@ -60,3 +60,34 @@ export function toPayPalValue(minor: number, currency: string): string {
   const decimals = paypalDecimals(currency);
   return formatMinor(parseMinor(formatMinor(minor, moneyScale(currency)), decimals), decimals);
 }
+
+/**
+ * A Stripe fee filled by converting it from the account's settlement currency (#476): Stripe's own
+ * figures, kept in an online payment order's raw JSON (`stripe_fee`, status "converted"), as a note
+ * for the approximate fee shown in the payment's currency. Null for any other order.
+ */
+export function stripeConvertedFeeNote(
+  raw: unknown,
+  paymentCurrency?: string | null,
+): string | null {
+  if (!raw || typeof raw !== "object") return null;
+  const sf = (raw as Record<string, unknown>).stripe_fee;
+  if (!sf || typeof sf !== "object") return null;
+  const { status, currency, fee, net, exchange_rate } = sf as Record<string, unknown>;
+  if (status !== "converted" || typeof currency !== "string") return null;
+  const cur = currency.toUpperCase();
+  const amount = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v)
+      ? `${formatMinor(v, stripeUnit(cur).exponent)} ${cur}`
+      : null;
+  const parts = [
+    `Approximate: Stripe charged the fee in ${cur}`,
+    amount(fee) ? `fee ${amount(fee)}` : null,
+    amount(net) ? `net ${amount(net)}` : null,
+  ].filter(Boolean);
+  const rate =
+    typeof exchange_rate === "number" && exchange_rate > 0 && paymentCurrency
+      ? `, converted at 1 ${paymentCurrency.toUpperCase()} = ${exchange_rate} ${cur}`
+      : "";
+  return `${parts.join(", ")}${rate}.`;
+}

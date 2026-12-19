@@ -661,6 +661,12 @@ export type StripeBalanceTransaction = {
   amount: number;
   fee: number;
   net: number;
+  /**
+   * Stripe's rate from the charge's currency to the settlement currency, when the money was
+   * converted (a EUR charge settled in USD): charge amount × exchange_rate = `amount`. Null otherwise.
+   * https://docs.stripe.com/api/balance_transactions/object#balance_transaction_object-exchange_rate
+   */
+  exchangeRate: number | null;
 };
 
 /** A balance transaction object from the API, or null when it isn't one (an unexpanded id, null). */
@@ -672,7 +678,12 @@ export function parseBalanceTransaction(obj: unknown): StripeBalanceTransaction 
   const fee = Number(bt.fee);
   const net = Number(bt.net);
   if (![amount, fee, net].every(Number.isFinite)) return null;
-  return { id: bt.id, currency: bt.currency.toUpperCase(), amount, fee, net };
+  const rate =
+    bt.exchange_rate === null || bt.exchange_rate === undefined
+      ? Number.NaN
+      : Number(bt.exchange_rate);
+  const exchangeRate = Number.isFinite(rate) && rate > 0 ? rate : null;
+  return { id: bt.id, currency: bt.currency.toUpperCase(), amount, fee, net, exchangeRate };
 }
 
 /** The balance transaction of a PaymentIntent's charge, when `latest_charge.balance_transaction` is expanded. */

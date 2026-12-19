@@ -63,6 +63,7 @@ import {
   useCanRefundPayments,
 } from "../components/refund-payment-modal";
 import { useToast } from "../components/toast";
+import { stripeConvertedFeeNote } from "../../shared/gateway-amounts";
 import { useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, formatDateShort, money } from "../lib/format";
@@ -3050,8 +3051,13 @@ export function OnlinePaymentsPage() {
                       <td>
                         <StatusBadge status={tx.normalizedStatus} />
                       </td>
-                      <td style={{ color: "var(--text-muted)" }}>
-                        {tx.feeAmount ? money(tx.feeAmount, cur) : "—"}
+                      <td
+                        style={{ color: "var(--text-muted)" }}
+                        title={stripeConvertedFeeNote(parseMaybeJson(tx.rawJson), cur) ?? undefined}
+                      >
+                        {tx.feeAmount
+                          ? `${stripeConvertedFeeNote(parseMaybeJson(tx.rawJson), cur) ? "≈ " : ""}${money(tx.feeAmount, cur)}`
+                          : "—"}
                       </td>
                       <td className="num">
                         <span style={{ fontWeight: 600, color: "var(--ui-navy)" }}>
@@ -3173,8 +3179,19 @@ export function OnlinePaymentsPage() {
             <dt>Processing Fee</dt>
             <dd>
               {selectedTx.feeAmount
-                ? money(selectedTx.feeAmount, selectedTx.currencyCode ?? undefined)
+                ? `${stripeConvertedFeeNote(parseMaybeJson(selectedTx.rawJson), selectedTx.currencyCode) ? "≈ " : ""}${money(selectedTx.feeAmount, selectedTx.currencyCode ?? undefined)}`
                 : "—"}
+              {stripeConvertedFeeNote(
+                parseMaybeJson(selectedTx.rawJson),
+                selectedTx.currencyCode,
+              ) && (
+                <div className="cell-sub">
+                  {stripeConvertedFeeNote(
+                    parseMaybeJson(selectedTx.rawJson),
+                    selectedTx.currencyCode,
+                  )}
+                </div>
+              )}
             </dd>
             <dt>Net Amount</dt>
             <dd style={{ color: "var(--ui-green)", fontWeight: 700 }}>
