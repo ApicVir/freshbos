@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   apiLineFromPaper,
-  badDebtLine,
+  badDebtLines,
+  remindersScheduleText,
   draftsToMarkSent,
   exportPresetRange,
   filterExport,
@@ -84,6 +85,11 @@ describe("Assign to Project", () => {
 describe("Mark as Bad Debt", () => {
   const totalWith = (lines: any[], line: any, discountPercent = 0) =>
     computeDocumentTotals([...lines, line], { discountPercent }).total;
+  const badDebtLine = (lines: any[], opts: Parameters<typeof badDebtLines>[1]) => {
+    const out = badDebtLines(lines, opts);
+    if (out) expect(out).toHaveLength(1);
+    return out?.[0] ?? null;
+  };
 
   it("writes off the unpaid amount with an untaxed line", () => {
     const lines = [{ name: "Work", qty: 1, rate: 250 }];
@@ -112,11 +118,38 @@ describe("Mark as Bad Debt", () => {
       { name: "A", qty: 1, rate: 10, taxName1: "HST", taxPercent1: 13 },
       { name: "B", qty: 1, rate: 10 },
     ];
-    expect(badDebtLine(mixed, { paid: 0 })).toBeNull();
+    // Part paid: which tax the payment covered is the owner's call.
+    expect(badDebtLines(mixed, { paid: 5 })).toBeNull();
     expect(
       badDebtLine([{ name: "A", qty: 1, rate: 10 }], { paid: 0, discountAmount: 5 }),
     ).toBeNull();
     expect(badDebtLine([{ name: "A", qty: 1, rate: 10 }], { paid: 10 })).toBeNull();
+  });
+
+  it("reverses each tax when lines are taxed differently, so no tax is left (R3-Sales bug 2)", () => {
+    // $100 untaxed work plus a $25 late fee taxed GST 5% and PST 7% compound: 128.09 due.
+    const lines = [
+      { name: "Work", qty: 1, rate: 100 },
+      {
+        name: "Late Fee",
+        qty: 1,
+        rate: 25,
+        lateFee: true,
+        taxName1: "GST",
+        taxPercent1: 5,
+        taxName2: "PST",
+        taxPercent2: 7,
+        compoundedTax: true,
+      },
+    ];
+    expect(computeDocumentTotals(lines, {}).total).toBe(128.09);
+    const out = badDebtLines(lines, { paid: 0 })!;
+    expect(out.map((l) => [l.rate, l.taxName1 ?? null])).toEqual([
+      [-100, null],
+      [-25, "GST"],
+    ]);
+    const after = computeDocumentTotals([...lines, ...out], {});
+    expect([after.subtotal, after.taxTotal, after.total]).toEqual([0, 0, 0]);
   });
 
   it("sends the existing lines with their time, expense and late fee links", () => {
@@ -217,5 +250,22 @@ describe("Send Reminder offers automatic reminders", () => {
     const some = [{ ...off[0], enabled: true }, off[1]];
     expect(remindersToTurnOn(some)).toEqual(some);
     expect(remindersToTurnOn([]).length).toBeGreaterThan(0);
+  });
+});
+
+describe("Send Reminder's offer of automatic reminders", () => {
+  const r = (delay: number, when: "before" | "after" = "after", enabled = true) => ({
+    position: 1,
+    enabled,
+    delay,
+    when,
+    body: "",
+  });
+  it("names the days it turns on", () => {
+    expect(remindersScheduleText([r(1), r(7), r(14)])).toBe("1, 7 and 14 days after the due date");
+    expect(remindersScheduleText([r(1)])).toBe("1 day after the due date");
+    expect(remindersScheduleText([r(3, "before"), r(0), r(7), r(9, "after", false)])).toBe(
+      "on the due date, 3 days before the due date, 7 days after the due date",
+    );
   });
 });

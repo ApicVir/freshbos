@@ -1065,6 +1065,8 @@ export interface PaperDocumentEditorProps {
   saveLabel?: string;
   /** Called with the client's source id when the client changes (and with the first one). */
   onClientChange?: (clientSourceId: string | undefined) => void;
+  /** Called with the "Online Payments" setting when it changes (and with the first value). */
+  onOnlinePaymentsChange?: (enabled: boolean) => void;
 }
 
 const ACCENT_SWATCHES = [
@@ -1097,6 +1099,7 @@ export function PaperDocumentEditor({
   settingsSlot,
   saveLabel,
   onClientChange,
+  onOnlinePaymentsChange,
 }: PaperDocumentEditorProps) {
   const todayIso = useToday();
   // Save and Send run once at a time: clicks while one is running (even in the same tick, before
@@ -1228,6 +1231,11 @@ export function PaperDocumentEditor({
   const [onlinePaymentsEnabled, setOnlinePaymentsEnabled] = useState<boolean>(
     initialData?.onlinePaymentsEnabled ?? true,
   );
+  useEffect(() => {
+    onOnlinePaymentsChange?.(onlinePaymentsEnabled);
+    // Only when the setting changes; the callback may be a new function each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onlinePaymentsEnabled]);
 
   const [notes, setNotes] = useState(initialData?.notes ?? "");
   const [terms, setTerms] = useState(initialData?.terms ?? "");
@@ -3036,7 +3044,18 @@ export function PaperDocumentEditor({
                         setLateEdited((e) => ({ ...e, fee: true }));
                       }}
                     />
-                    {lateEdited.fee &&
+                    {/* Shown after a change, and on opening when a fee was missed (its date is
+                        past the grace period and the invoice has no late fee line). */}
+                    {(lateEdited.fee ||
+                      (!lines.some((l) => l.lateFee) &&
+                        isIsoDate(dueDate) &&
+                        lateFeeOn(effectiveLateFee) &&
+                        lateFeeDate(dueDate, effectiveLateFee!) <
+                          new Date(
+                            Date.parse(`${todayIso}T00:00:00Z`) - REMINDER_GRACE_DAYS * 86_400_000,
+                          )
+                            .toISOString()
+                            .slice(0, 10))) &&
                     lateFeeOn(effectiveLateFee) &&
                     isIsoDate(dueDate) &&
                     lateFeeDate(dueDate, effectiveLateFee!) < todayIso ? (

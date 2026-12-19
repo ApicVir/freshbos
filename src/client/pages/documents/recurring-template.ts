@@ -110,6 +110,28 @@ export function templateSettingsFrom(
   };
 }
 
+/**
+ * FreshBooks doesn't backdate a recurring template: its next issue date must be today or later.
+ * A past date would bill every missed period at once. An existing template may keep a past date it
+ * already has (the schedule catches it up); only a new or changed date is checked.
+ */
+export function pastNextDateProblem(
+  nextDate: string,
+  today: string,
+  savedNextDate?: string | null,
+): string | null {
+  if (!nextDate || nextDate >= today || nextDate === savedNextDate) return null;
+  return "The next issue date can't be in the past. Choose today or a later date.";
+}
+
+/** Why the delivery settings can't be saved, or null. (The schedule is checked by scheduleProblem.) */
+export function templateSettingsProblem(settings: TemplateSettingsValues): string | null {
+  const due = settings.dueOffsetDays.trim();
+  if (!/^\d+$/.test(due) || Number(due) > 365)
+    return "Payment due must be a whole number of days from 0 to 365 after the issue date.";
+  return null;
+}
+
 /** Invoice-only fields the editor's body carries that a template doesn't keep. */
 const INVOICE_ONLY_KEYS = [
   "invoiceNumber",

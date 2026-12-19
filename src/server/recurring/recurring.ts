@@ -45,6 +45,7 @@ import {
 } from "../repositories/resources";
 import { unbilledExpenseLines } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
+import { clientDocumentLocale } from "../document-locale";
 import { readSettings } from "../settings-store";
 import { sendEmail } from "../services/email-service";
 import type { StripeConfig } from "../stripe";
@@ -506,7 +507,10 @@ async function issueOne(
   if (!claimRun(deps.sqlite, "recurring_runs", profile.sourceId, issueDate))
     return { ...base, skipped: "already-issued" };
 
-  const fill = (v: string | null) => (v ? fillDatePlaceholders(v, issueDate, opts.locale) : v);
+  // Placeholders are filled in the client's language ("Période décembre 2026" for a French client),
+  // like the rest of the invoice; otherwise in the business's locale.
+  const locale = clientDocumentLocale(deps.db, profile.clientSourceId).locale || opts.locale;
+  const fill = (v: string | null) => (v ? fillDatePlaceholders(v, issueDate, locale) : v);
   const invoice = createTypedResource(deps.db, "invoices", {
     clientSourceId: profile.clientSourceId,
     currencyCode: profile.currencyCode,
@@ -514,13 +518,14 @@ async function issueOne(
     dueDate: addDays(issueDate, dueOffsetDays(profile)),
     status: "draft",
     lines: [
-      ...templateLines(profile, issueDate, opts.locale),
+      ...templateLines(profile, issueDate, locale),
       ...unbilledLines(deps, profile, issueDate),
     ],
     ...discountCopied(profile),
     notes: fill(profile.notes),
     terms: fill(profile.terms),
-    poNumber: profile.poNumber,
+    // FreshBooks fills placeholders wherever they're typed, the PO number included.
+    poNumber: fill(profile.poNumber),
     description: fill(profile.description),
     presentation: profile.presentationJson ?? undefined,
     recurringProfileSourceId: profile.sourceId,
@@ -565,7 +570,7 @@ async function issueOne(
     clientSourceId: profile.clientSourceId,
     includePdf: profile.includePdf !== false,
     recurringProfileSourceId: profile.sourceId,
-    email: templateEmail(profile.rawJson, issueDate, opts.locale),
+    email: templateEmail(profile.rawJson, issueDate, locale),
     recordEvent: opts.recordEvent,
   });
   audit.record(opts.recordEvent, RECURRING_ACTOR, "recurring");
@@ -805,18 +810,22 @@ export async function generateNow(
     throw Object.assign(new Error("An invoice was already issued from this template today"), {
       status: 409,
     });
-  // Counts as one of the template's invoices. When today is the scheduled date, this is that run, so
-  // the schedule moves on to the next date. A missed earlier date isn't skipped: the scheduler still
-  // issues it.
+  // Counts as one of the template's invoices. When the next issue date is today, this is that run,
+  // so the schedule moves on to the next date. When it is already past (a template dated in the past,
+  // or paused through its dates), this invoice stands in for those missed dates too: the schedule
+  // moves on to its first date after today, so the scheduler doesn't also bill them and the client
+  // never gets two invoices for one period.
   const raw = isRecord(profile.rawJson) ? { ...profile.rawJson } : {};
   const issued = (profile.occurrences ?? 0) + 1;
   const total = profile.totalOccurrences ?? 0;
   const finished = total > 0 && issued >= total;
   const anchorDay = Number(raw.anchor_day) || parseISO(profile.nextDate ?? "")?.d;
-  const next =
-    profile.nextDate && profile.nextDate === today
-      ? nextIssueDate(profile.nextDate, profile.frequency, anchorDay)
-      : profile.nextDate;
+  let next = profile.nextDate;
+  for (let i = 0; next && next <= today && i < 100_000; i++) {
+    const after = nextIssueDate(next, profile.frequency, anchorDay);
+    if (!after || after === next) break;
+    next = after;
+  }
   deps.db
     .update(recurringProfiles)
     .set({

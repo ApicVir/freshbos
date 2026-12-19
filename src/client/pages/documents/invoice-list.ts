@@ -1,11 +1,7 @@
 // Pure helpers for the invoice list's bulk actions and CSV export, Assign to Project and Mark as Bad
 // Debt (src/client/pages/invoices.tsx).
 import { fromMinor, toMinor } from "../../../shared/business";
-import {
-  defaultRemindersSettings,
-  isLateFeeLine,
-  normalizeReminders,
-} from "../../../shared/late-payments";
+import { defaultRemindersSettings, normalizeReminders } from "../../../shared/late-payments";
 import type { LateReminder } from "../../../shared/late-payments";
 import { computeDocumentTotals } from "./totals";
 import type { TotalsLine } from "./totals";
@@ -96,72 +92,110 @@ export type BadDebtSourceLine = TotalsLine & {
   taxPercent2?: number | null;
 };
 
-/** The taxes every line of an invoice shares (late fees aside), or null when they differ. */
-function sharedTaxes(
-  lines: BadDebtSourceLine[],
-): Pick<
+type LineTaxes = Pick<
   TotalsLine,
   "taxName1" | "taxPercent1" | "taxName2" | "taxPercent2" | "compoundedTax"
-> | null {
-  const key = (l: BadDebtSourceLine) =>
-    JSON.stringify([
-      l.taxName1 || null,
-      l.taxName1 ? Number(l.taxPercent1 ?? 0) : 0,
-      l.taxName2 || null,
-      l.taxName2 ? Number(l.taxPercent2 ?? 0) : 0,
-      Boolean(l.compoundedTax),
-    ]);
-  const billed = lines.filter((l) => !isLateFeeLine(l));
-  if (billed.length === 0) return {};
-  const first = key(billed[0]);
-  if (!billed.every((l) => key(l) === first)) return null;
-  const l = billed[0];
+>;
+type BadDebtLine = TotalsLine & { name: string; description: string; qty: number; rate: number };
+
+/** A line's taxes, and a key that is equal for lines taxed the same way. */
+function lineTaxes(l: BadDebtSourceLine): { key: string; taxes: LineTaxes } {
+  const key = JSON.stringify([
+    l.taxName1 || null,
+    l.taxName1 ? Number(l.taxPercent1 ?? 0) : 0,
+    l.taxName2 || null,
+    l.taxName2 ? Number(l.taxPercent2 ?? 0) : 0,
+    Boolean(l.compoundedTax),
+  ]);
   return {
-    ...(l.taxName1 ? { taxName1: l.taxName1, taxPercent1: Number(l.taxPercent1 ?? 0) } : {}),
-    ...(l.taxName2 ? { taxName2: l.taxName2, taxPercent2: Number(l.taxPercent2 ?? 0) } : {}),
-    ...(l.compoundedTax ? { compoundedTax: true } : {}),
+    key,
+    taxes: {
+      ...(l.taxName1 ? { taxName1: l.taxName1, taxPercent1: Number(l.taxPercent1 ?? 0) } : {}),
+      ...(l.taxName2 ? { taxName2: l.taxName2, taxPercent2: Number(l.taxPercent2 ?? 0) } : {}),
+      ...(l.compoundedTax ? { compoundedTax: true } : {}),
+    },
   };
+}
+
+/** The invoice's lines grouped by how they're taxed (late fees included: their tax is charged too). */
+function taxGroups(
+  lines: BadDebtSourceLine[],
+): Array<{ taxes: LineTaxes; lines: BadDebtSourceLine[] }> {
+  const groups = new Map<string, { taxes: LineTaxes; lines: BadDebtSourceLine[] }>();
+  for (const l of lines) {
+    const { key, taxes } = lineTaxes(l);
+    const g = groups.get(key) ?? { taxes, lines: [] };
+    g.lines.push(l);
+    groups.set(key, g);
+  }
+  return [...groups.values()];
 }
 
 /**
  * Mark as Bad Debt (FreshBooks: add a "Bad Debt" line with the unpaid amount as a negative rate, with
- * the same tax as the other lines, so the amount due is 0). Returns the line that brings the invoice's
- * total down to what was paid, or null when no single line can: the lines carry different taxes, or
- * the invoice has a fixed-amount discount. Then the line has to be added by hand in the editor.
+ * the same tax as the other lines, so the amount due is 0 and no sales tax is left charged). Returns
+ * the lines that bring the invoice's total down to what was paid:
+ *
+ * - Lines that all share one tax: one Bad Debt line with that tax, for the unpaid amount.
+ * - Lines taxed differently (a taxed late fee on untaxed work, say) and nothing paid: one Bad Debt
+ *   line per tax, each reversing that tax's lines, so every tax nets to zero.
+ *
+ * Null when no such lines can: different taxes with part paid (which tax the payment covered is the
+ * owner's call), or a fixed-amount discount. Then the lines have to be added by hand in the editor.
  */
-export function badDebtLine(
+export function badDebtLines(
   lines: BadDebtSourceLine[],
   opts: { discountPercent?: number; discountAmount?: number; paid: number },
-): (TotalsLine & { name: string; description: string; qty: number; rate: number }) | null {
+): BadDebtLine[] | null {
   const discountPercent = Number(opts.discountPercent ?? 0);
   if (!discountPercent && Number(opts.discountAmount ?? 0) > 0) return null;
-  const taxes = sharedTaxes(lines);
-  if (!taxes) return null;
   const totalOf = (extra: TotalsLine[]) =>
     toMinor(computeDocumentTotals([...lines, ...extra], { discountPercent }).total);
   const targetMinor = toMinor(opts.paid);
   const writeOffMinor = totalOf([]) - targetMinor;
   if (writeOffMinor <= 0) return null;
-  const t1 = taxes.taxName1 ? Number(taxes.taxPercent1 ?? 0) / 100 : 0;
-  const t2 = taxes.taxName2 ? Number(taxes.taxPercent2 ?? 0) / 100 : 0;
-  const factor =
-    (1 - discountPercent / 100) * (taxes.compoundedTax ? (1 + t1) * (1 + t2) : 1 + t1 + t2);
-  if (factor <= 0) return null;
-  const guess = Math.round(-writeOffMinor / factor);
-  // Rounding per line can leave a cent either way: try the nearest rates until the total lands.
-  for (let step = 0; step <= 20; step++) {
-    for (const minor of step === 0 ? [guess] : [guess - step, guess + step]) {
-      const line = {
-        name: "Bad Debt",
-        description: "Written off as uncollectible",
-        qty: 1,
-        rate: fromMinor(minor),
-        ...taxes,
-      };
-      if (totalOf([line]) === targetMinor) return line;
+  const groups = taxGroups(lines).filter(
+    (g) => toMinor(computeDocumentTotals(g.lines, {}).subtotal) !== 0,
+  );
+  const line = (rateMinor: number, taxes: LineTaxes): BadDebtLine => ({
+    name: "Bad Debt",
+    description: "Written off as uncollectible",
+    qty: 1,
+    rate: fromMinor(rateMinor),
+    ...taxes,
+  });
+  // Rounding per line can leave a cent either way: move the first line's rate until the total lands.
+  const landed = (draft: BadDebtLine[]): BadDebtLine[] | null => {
+    const first = toMinor(draft[0].rate);
+    for (let step = 0; step <= 20; step++) {
+      for (const minor of step === 0 ? [first] : [first - step, first + step]) {
+        const tried = [line(minor, lineTaxes(draft[0]).taxes), ...draft.slice(1)];
+        if (totalOf(tried) === targetMinor) return tried;
+      }
     }
+    return null;
+  };
+
+  if (groups.length <= 1) {
+    const taxes = groups[0]?.taxes ?? {};
+    const t1 = taxes.taxName1 ? Number(taxes.taxPercent1 ?? 0) / 100 : 0;
+    const t2 = taxes.taxName2 ? Number(taxes.taxPercent2 ?? 0) / 100 : 0;
+    const factor =
+      (1 - discountPercent / 100) * (taxes.compoundedTax ? (1 + t1) * (1 + t2) : 1 + t1 + t2);
+    if (factor <= 0) return null;
+    return landed([line(Math.round(-writeOffMinor / factor), taxes)]);
   }
-  return null;
+  // Different taxes: only a full write-off says how much of each tax to reverse.
+  if (targetMinor !== 0) return null;
+  // The largest group first, so a rounding cent lands on it.
+  const reversals = groups
+    .map((g) => ({
+      minor: -toMinor(computeDocumentTotals(g.lines, {}).subtotal),
+      taxes: g.taxes,
+    }))
+    .sort((a, b) => a.minor - b.minor)
+    .map((g) => line(g.minor, g.taxes));
+  return landed(reversals);
 }
 
 /** An editor line (mapRawLinesToPaperLines) in the shape the invoice update API accepts, with its links kept. */
@@ -289,4 +323,21 @@ export const MAX_MARK_PAID = 30;
 export function remindersToTurnOn(settingsReminders: LateReminder[]): LateReminder[] {
   const list = settingsReminders.length ? settingsReminders : defaultRemindersSettings().reminders;
   return list.some((r) => r.enabled) ? list : list.map((r) => ({ ...r, enabled: true }));
+}
+
+/** "1, 7 and 14 days after the due date": when the reminders that are on are sent. */
+export function remindersScheduleText(reminders: LateReminder[]): string {
+  const on = reminders.filter((r) => r.enabled);
+  const list = (nums: number[]) =>
+    nums.length <= 1
+      ? String(nums[0] ?? "")
+      : `${nums.slice(0, -1).join(", ")} and ${nums[nums.length - 1]}`;
+  const part = (when: "before" | "after") => {
+    const days = on.filter((r) => r.when === when && r.delay > 0).map((r) => r.delay);
+    if (!days.length) return null;
+    return `${list(days)} day${days.length === 1 && days[0] === 1 ? "" : "s"} ${when} the due date`;
+  };
+  return [on.some((r) => r.delay === 0) ? "on the due date" : null, part("before"), part("after")]
+    .filter(Boolean)
+    .join(", ");
 }

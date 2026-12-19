@@ -25,6 +25,7 @@ export function RecurringTemplateSettings({
   showStatus = false,
   clientSourceId,
   templateSourceId,
+  onlinePaymentsEnabled = true,
 }: {
   value: TemplateSettingsValues;
   onChange: (v: TemplateSettingsValues) => void;
@@ -35,6 +36,8 @@ export function RecurringTemplateSettings({
   clientSourceId?: string;
   /** A saved template: links to the invoices it made. */
   templateSourceId?: string;
+  /** The editor's "Online Payments" setting: AutoPay charges online, so it needs it on. */
+  onlinePaymentsEnabled?: boolean;
 }) {
   const id = useId();
   const client = useResource<Record<string, unknown>>("clients", clientSourceId);
@@ -120,15 +123,21 @@ export function RecurringTemplateSettings({
             <label style={label}>
               <input
                 type="checkbox"
-                checked={value.autoBill}
+                checked={onlinePaymentsEnabled && value.autoBill}
+                disabled={!onlinePaymentsEnabled}
                 onChange={(e) => set("autoBill", e.target.checked)}
               />
               Charge the client's saved card automatically
             </label>
-            {value.autoBill && clientSourceId ? (
+            {onlinePaymentsEnabled && value.autoBill && clientSourceId ? (
               // The card AutoPay charges, and Request card details when there's none yet.
               <SavedCardBar clientSourceId={clientSourceId} forAutoPay />
             ) : null}
+            {onlinePaymentsEnabled ? null : (
+              <div className="muted" style={{ fontSize: 12 }}>
+                Turn on Online Payments to charge the client's card automatically.
+              </div>
+            )}
           </div>
           {value.sendEmail ? (
             <fieldset style={{ border: "none", padding: 0, margin: 0, display: "grid", gap: 8 }}>
@@ -292,7 +301,7 @@ export function RecurringTemplateSettings({
           ) : null}
           <div className="muted" style={{ fontSize: 12 }}>
             Each invoice is created early on its issue date (business time zone). Use ::month::,
-            ::quarter:: and ::year:: in lines, notes and terms to name the period.
+            ::quarter:: and ::year:: in lines, notes, terms and the PO number to name the period.
           </div>
         </>
       ) : null}

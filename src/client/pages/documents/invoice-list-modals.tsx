@@ -90,17 +90,21 @@ export function ExportInvoicesModal({
 export function BulkMarkPaidModal({
   count,
   today,
+  issueDates = [],
   onConfirm,
   onClose,
 }: {
   count: number;
   today: string;
+  /** The invoices' issue dates: a payment dated before one of them is pointed out. */
+  issueDates?: Array<string | null | undefined>;
   onConfirm: (opts: { date: string; method: string }) => void | Promise<void>;
   onClose: () => void;
 }) {
   const [date, setDate] = useState(today);
   const [method, setMethod] = useState("Bank Transfer");
   const [busy, setBusy] = useState(false);
+  const early = issueDates.filter((d) => d && date && date < d.slice(0, 10)).length;
   return (
     <Modal
       title="Mark as Paid"
@@ -114,6 +118,13 @@ export function BulkMarkPaidModal({
             className="btn primary"
             disabled={busy || !date}
             onClick={async () => {
+              if (
+                early > 0 &&
+                !window.confirm(
+                  `The payment date is before the issue date of ${early} of these invoices. Record it anyway?`,
+                )
+              )
+                return;
               setBusy(true);
               try {
                 await onConfirm({ date, method });
@@ -133,6 +144,11 @@ export function BulkMarkPaidModal({
       <Field label="Payment Date">
         <DatePicker value={date} onChange={setDate} />
       </Field>
+      {early > 0 ? (
+        <p className="muted" role="status" style={{ marginTop: 0, color: "#b45309" }}>
+          This date is before the issue date of {early} of the selected invoice(s).
+        </p>
+      ) : null}
       <Field label="Payment Method">
         <Select value={method} options={PAYMENT_METHODS} onChange={setMethod} />
       </Field>
