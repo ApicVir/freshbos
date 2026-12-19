@@ -352,12 +352,15 @@ describe("estimates", () => {
 describe("invoice viewed", () => {
   it("is off by default; when on, emails the owner on the first view only", async () => {
     const s = await setup();
-    const view = (id: string) =>
-      s.t.request(
+    // The client opens the link: signed out (a team member's view isn't counted, #762).
+    const view = (id: string) => {
+      s.t.setCookie("");
+      return s.t.request(
         "POST",
         `/api/public/invoices/${getOrCreatePublicToken(s.t.sqlite, "invoice", id)}/viewed`,
         {},
       );
+    };
     expect((await view(s.sentInvoice(100))).status).toBe(200);
     await s.deliver();
     expect(s.sends).toHaveLength(0);
