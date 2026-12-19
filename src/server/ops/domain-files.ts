@@ -12,6 +12,7 @@ import {
   cleanRelation,
   deleteFileRecord,
   fileEntityExists,
+  INLINE_IMAGE_RELATION,
   isFileEntityType,
   linkFileToEntity,
 } from "../repositories/files";
@@ -108,6 +109,10 @@ function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boo
     } else if (link.entityType === "bill") {
       const path = `/api/bills/${encodeURIComponent(link.entitySourceId)}/files`;
       if (!checkApiEndpointPermission(ACCESS_METHOD[access], path, perms).allowed) return false;
+    } else if (link.entityType === "business" || link.entityType === "logo") {
+      // The business profile and its logo: anyone on the team reads them (the logo is on every
+      // document); only those who may change Settings (owners and admins) attach or change them.
+      if (access !== "read" && !mayChangeBusinessProfile(ctx)) return false;
     } else if (link.entityType === "client") {
       // A client's files: members who see only the clients they work with (employees) read the
       // files of those clients, and change none (their clients are read-only to them).
@@ -166,13 +171,22 @@ function rawJsonOf(value: unknown): Record<string, unknown> {
   }
 }
 
+/** Owners and admins: the members who may change the business profile and Settings. */
+function mayChangeBusinessProfile(ctx: OpContext): boolean {
+  const perms = ctx.session?.member.permissions;
+  return (
+    Boolean(perms) && checkApiEndpointPermission("PUT", "/api/business-profile", perms!).allowed
+  );
+}
+
 /**
  * A file linked to nothing yet: an upload waiting to become a receipt or a bill's document, a
- * receipt emailed in, an image in a rich-text field. A document uploaded for a new bill needs the
- * Bills permission. Listing them (the Expenses → Uploads inbox) shows members who see only their
- * own expenses (employees) only what they uploaded themselves; other people's receipts and
- * uploads stay out of their list. Opening one by its (random) id stays open to the team, as
- * images in rich text are shared that way.
+ * receipt emailed in, an image pasted into rich text that hasn't been saved with its record. A
+ * document uploaded for a new bill needs the Bills permission. Members who see only their own
+ * expenses (employees) list and open only what they uploaded themselves; other people's receipts
+ * and uploads stay hidden, even by id. Images in a saved record are linked to it
+ * (syncInlineImageLinks) and follow that record's permission instead. A logo upload is readable by
+ * the team (it's on every document).
  */
 function unlinkedAllowed(
   ctx: OpContext,
@@ -186,7 +200,10 @@ function unlinkedAllowed(
     return checkApiEndpointPermission(ACCESS_METHOD[access], "/api/bills/upload/files", perms)
       .allowed;
   }
-  if (!listing) return true;
+  if (raw.entityType === "business" || raw.entityType === "logo") {
+    return access === "read" || mayChangeBusinessProfile(ctx);
+  }
+  if (listing && raw.inlineImage === true) return false;
   const scope = scopeOf(ctx);
   if (scope.expenses === "all") return true;
   return typeof raw.uploadedBy === "string" && scope.ownerIds.has(raw.uploadedBy);
@@ -263,6 +280,11 @@ export const upload = defineOp({
   input: UploadInput,
   run: async (ctx, input) => {
     if (
+      (input.entityType === "business" || input.entityType === "logo") &&
+      !mayChangeBusinessProfile(ctx)
+    )
+      throw new OpError(403, "Only owners and admins can change the business logo");
+    if (
       input.entitySourceId &&
       !linksAllowed(
         ctx,
@@ -320,6 +342,11 @@ export async function storeUpload(
       // Who uploaded it: an unlinked upload is listed only to its uploader (and to members who
       // see every expense).
       ...(ctx.session ? { uploadedBy: ctx.session.member.userSourceId } : {}),
+      // An image pasted into rich text: linked to its record when that's saved, deleted after a
+      // grace period if it never is (purgeOrphanInlineImages).
+      ...(relation === INLINE_IMAGE_RELATION && !entitySourceId
+        ? { inlineImage: true, uploadedAt: new Date().toISOString() }
+        : {}),
       ...extraRaw,
     },
   });

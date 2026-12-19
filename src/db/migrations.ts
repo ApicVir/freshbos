@@ -1,5 +1,6 @@
 import { storedEmailBody } from "../shared/account-emails";
 import { formatMinor, parseScaled } from "../shared/money";
+import { proposalSectionFileIds } from "../shared/rich-text";
 import { simplefinConnectionId, simplefinTransactionId } from "../shared/simplefin-ids";
 import { BASELINE_SCHEMA_SQL } from "./schema-sql";
 
@@ -1516,6 +1517,50 @@ export const MIGRATIONS: Migration[] = [
         );
         CREATE INDEX IF NOT EXISTS agreement_events_agreement_idx ON agreement_events (agreement_source_id, id);
       `);
+    },
+  },
+  {
+    id: 40,
+    name: "link_proposal_images_to_estimates",
+    // Images pasted into proposal sections were stored as unlinked uploads, which any member could
+    // open by id. Saving an estimate now links them to it (relation `inline-image`, #379), so the
+    // estimate's own permission applies. This links the images of estimates saved before that.
+    // Ids of files that no longer exist are skipped; existing links are kept; safe to re-run.
+    up(db) {
+      const rows = db
+        .prepare(
+          "SELECT source_id, proposal_sections_json, raw_json FROM estimates WHERE proposal_sections_json IS NOT NULL OR raw_json LIKE '%data-file-id%'",
+        )
+        .all() as Array<{
+        source_id: string;
+        proposal_sections_json: string | null;
+        raw_json: string | null;
+      }>;
+      const fileExists = db.prepare("SELECT 1 FROM files WHERE source_id = ?");
+      const linked = db.prepare(
+        "SELECT 1 FROM file_links WHERE file_source_id = ? AND entity_type = 'estimate' AND entity_source_id = ? AND relation = 'inline-image'",
+      );
+      const link = db.prepare(
+        "INSERT INTO file_links (file_source_id, entity_type, entity_source_id, relation) VALUES (?, 'estimate', ?, 'inline-image')",
+      );
+      const parse = (text: string | null): unknown => {
+        try {
+          return text ? (JSON.parse(text) as unknown) : null;
+        } catch {
+          return null;
+        }
+      };
+      for (const row of rows) {
+        let sections = parse(row.proposal_sections_json);
+        if (!sections) {
+          const raw = parse(row.raw_json) as Record<string, unknown> | null;
+          sections = raw?.proposalSections ?? raw?.proposal_sections ?? null;
+        }
+        for (const id of proposalSectionFileIds(sections)) {
+          if (fileExists.all(id).length === 0 || linked.all(id, row.source_id).length > 0) continue;
+          link.run(id, row.source_id);
+        }
+      }
     },
   },
 ];

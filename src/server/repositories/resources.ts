@@ -120,7 +120,7 @@ import {
   pickBillTax,
 } from "./bill-tax";
 import { assertDateUnlocked, assertTransactionUnlocked } from "./lock-date";
-import { setExpenseReceipt } from "./files";
+import { setExpenseReceipt, syncInlineImageLinks } from "./files";
 import { teamNames } from "./team-names";
 import { readdressClientDrafts, readdressForClient } from "./document-client";
 import {
@@ -6002,6 +6002,12 @@ function createTypedResourceImpl(
           .run();
       }
 
+      syncInlineImageLinks(
+        db,
+        "estimate",
+        sourceId,
+        proposal?.isProposal ? proposal.sections : null,
+      );
       return getResource(db, "estimates", sourceId);
     }
 
@@ -8061,6 +8067,13 @@ function updateTypedResourceImpl(
       // Moved to another client: the estimate is for them now (src/server/repositories/document-client.ts).
       if (clientSourceId !== (existing.clientSourceId ?? null))
         readdressForClient(db, "estimates", sourceId, clientSourceId);
+      if (proposal)
+        syncInlineImageLinks(
+          db,
+          "estimate",
+          sourceId,
+          proposal.isProposal ? proposal.sections : null,
+        );
       return getResource(db, "estimates", sourceId);
     }
 
