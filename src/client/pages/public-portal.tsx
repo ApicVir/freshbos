@@ -223,7 +223,12 @@ type PublicInvoicePayload = {
   /** A finished Stripe Checkout whose payment isn't recorded yet. */
   checkoutPending?: boolean;
   /** The gateways the client can pay with (Stripe: card or bank; PayPal). */
-  onlinePayment?: { available?: boolean; providers?: Array<"stripe" | "paypal"> };
+  onlinePayment?: {
+    available?: boolean;
+    providers?: Array<"stripe" | "paypal">;
+    /** Why card payment isn't offered: the Stripe account can't charge this currency (#461). */
+    cardUnavailable?: { code: "currency_unsupported"; currency: string } | null;
+  };
   /** The saved card being charged automatically ("Visa ending 4242"), or null. */
   autoBillCharging?: string | null;
   autoBillMethod?: "card" | "bank" | null;
@@ -477,6 +482,7 @@ export function PublicInvoicePortalPage() {
         ? t("payError")
         : "";
   const instructions = str(payload.paymentInstructions);
+  const cardUnavailable = payload.onlinePayment?.cardUnavailable ?? null;
   const canPayOnline =
     outstanding > 0 && payload.checkoutEnabled !== false && payState !== "unavailable";
   const autoBillCard = outstanding > 0 ? str(payload.autoBillCharging) : "";
@@ -765,6 +771,12 @@ export function PublicInvoicePortalPage() {
           </div>
         ) : null}
         {payState === "error" ? <DocumentStatusBanner status="overdue" message={payError} /> : null}
+        {outstanding > 0 && cardUnavailable && !autoBillCard ? (
+          <DocumentStatusBanner
+            status="sent"
+            message={t("cardCurrencyUnavailable", { currency: cardUnavailable.currency })}
+          />
+        ) : null}
         {paypalError ? <DocumentStatusBanner status="overdue" message={paypalError} /> : null}
         {canPayOnline && !autoBillCard && providers.length > 1 ? (
           <div

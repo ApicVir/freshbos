@@ -21,6 +21,7 @@
  *   client are emailed and the invoice goes out with the usual pay link. The owner can retry by hand
  *   (Retry payment). See ./autobill-retries.ts.
  */
+import { stripeCurrencyProblem } from "./stripe-currencies";
 import { and, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
@@ -461,7 +462,10 @@ export function cancelScheduledRetries(db: DatabaseClient, invoiceSourceId: stri
 export type AutoBillResult =
   | { status: "charging"; paymentIntentId: string; card: string }
   | { status: "failed"; message: string; card: string | null; retrying?: boolean }
-  | { status: "skipped"; reason: "stripe-off" | "no-card" | "nothing-due" | "online-off" };
+  | {
+      status: "skipped";
+      reason: "stripe-off" | "no-card" | "nothing-due" | "online-off" | "currency-unsupported";
+    };
 
 /** The idempotency key of a charge attempt: the first keeps the key earlier versions used. */
 export function autoBillIdempotencyKey(invoiceSourceId: string, attempt: number): string {
@@ -526,6 +530,12 @@ export async function autoBillInvoice(
   const label = cardLabel(card);
   const method = isBankMethodType(card.methodType) ? ("bank" as const) : ("card" as const);
   const currency = (inv.currencyCode || loadReportBusinessInfo(db).baseCurrency).toUpperCase();
+  // The Stripe account can't charge this currency (#461): don't try, and tell the owner why.
+  const currencyProblem = stripeCurrencyProblem(db, stripe, currency);
+  if (currencyProblem) {
+    notify(currencyProblem, label);
+    return { status: "skipped", reason: "currency-unsupported" };
+  }
   const amount = formatMinor(amountMinor);
   // Pending before the charge: Stripe's webhook can arrive before its answer to this request.
   setAutoBillState(db, invoiceSourceId, {

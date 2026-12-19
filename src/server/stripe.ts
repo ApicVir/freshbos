@@ -603,6 +603,41 @@ export async function createCardPaymentIntent(
   return { id: json.id, clientSecret: json.client_secret, status: String(json.status ?? "") };
 }
 
+/** The Stripe account's country and default currency (GET /v1/account). */
+export async function getStripeAccountCountry(
+  config: StripeConfig,
+): Promise<{ country: string | null; defaultCurrency: string | null }> {
+  const { ok, status, json } = await stripeCall(config, "GET", "/v1/account");
+  if (!ok) throw stripeError(status, json);
+  return {
+    country: typeof json.country === "string" && json.country ? json.country : null,
+    defaultCurrency:
+      typeof json.default_currency === "string" && json.default_currency
+        ? json.default_currency
+        : null,
+  };
+}
+
+/**
+ * The currencies an account in this country can charge: the country spec's
+ * `supported_payment_currencies` (GET /v1/country_specs/{country}), lower-case as Stripe gives them.
+ */
+export async function getStripeCountryCurrencies(
+  config: StripeConfig,
+  country: string,
+): Promise<string[]> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/country_specs/${encodeURIComponent(country.toUpperCase())}`,
+  );
+  if (!ok) throw stripeError(status, json);
+  const list = json.supported_payment_currencies;
+  if (!Array.isArray(list) || list.length === 0)
+    throw new Error("Stripe didn't list the currencies for the account's country");
+  return list.filter((c): c is string => typeof c === "string" && /^[a-z]{3}$/i.test(c));
+}
+
 /** A PaymentIntent with its payment method and charge, or null when Stripe has no such one. */
 export async function getStripePaymentIntentFull(
   config: StripeConfig,

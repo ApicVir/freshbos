@@ -85,7 +85,8 @@ import {
 import type { PitrStorage, RestoreCarry } from "../backups/restore-points";
 import type { SerializedRequest, SerializedResponse } from "../auth/handler";
 import { executeOp } from "../ops/execute";
-import { getPayPalConfig, getStripeCheckoutConfig } from "../ops/public-shared";
+import { getPayPalConfig, getStripeCheckoutConfig, getStripeConfig } from "../ops/public-shared";
+import { runStripeCurrenciesStep, stripeCurrenciesPendingAt } from "../payments/stripe-currencies";
 import { paypalReconcilePendingAt, runPayPalReconcileStep } from "../ops/paypal";
 import { prepareSetupCode } from "../ops/setup";
 import { ingestReceiptEmail } from "../receipts/inbox";
@@ -198,6 +199,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     pending = earliest(earliest(pending, this.webhooksAt()), this.bankRefreshAt());
     pending = earliest(earliest(pending, this.autoBillRetriesAt()), this.checkoutsAt());
     pending = earliest(earliest(pending, this.agreementsAt()), this.stripeFeesAt());
+    pending = earliest(pending, this.stripeCurrenciesAt());
     if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
   }
 
@@ -310,6 +312,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private agreementsAt(): number | null {
     try {
       return agreementsPendingAt(this.db);
+    } catch {
+      return null;
+    }
+  }
+
+  /** When the Stripe account's currency list is next due a refresh (#461), or null. Never throws. */
+  private stripeCurrenciesAt(): number | null {
+    try {
+      return stripeCurrenciesPendingAt(this.db, getStripeConfig(this.services));
     } catch {
       return null;
     }
@@ -462,6 +473,11 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       recordEvent: this.services.recordEvent,
       linkBase: this.config.runtimeEnv.appUrl?.replace(/\/$/, "") ?? null,
     });
+    // The currencies the Stripe account can charge: read daily (#461). Never throws.
+    const stripeCurrenciesAt = await runStripeCurrenciesStep(
+      this.db,
+      getStripeConfig(this.services),
+    );
     // Images pasted into proposals whose estimate was never saved, past their grace period.
     let orphanImagesAt: number | null = null;
     try {
@@ -487,7 +503,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     const next = earliest(
       earliest(
         earliest(importAt, aiAt),
-        earliest(earliest(earliest(webhooksAt, bankAt), agreementsAt), orphanImagesAt),
+        earliest(
+          earliest(earliest(webhooksAt, bankAt), agreementsAt),
+          earliest(orphanImagesAt, stripeCurrenciesAt),
+        ),
       ),
       earliest(
         earliest(earliest(recurringAt, recurringExpensesAt), earliest(remindersAt, notifyAt)),

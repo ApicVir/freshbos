@@ -25,11 +25,18 @@ import {
   isValidCurrency,
   isValidTimezone,
   fiscalYearFrom,
+  getBusinessProfile,
   readSettings,
   redactSettings,
   writeSettingsSection,
 } from "../settings-store";
-import { getPayPalStatus, getStripeStatus, stripeKeyModeMismatch } from "./public-shared";
+import {
+  getPayPalStatus,
+  getStripeConfig,
+  getStripeStatus,
+  stripeKeyModeMismatch,
+} from "./public-shared";
+import { stripeAccountCurrencies, stripeCurrencyWarning } from "../payments/stripe-currencies";
 import { plaidStatus } from "../services/banking-service";
 import { TIME_ROUNDING_CHOICES } from "../../shared/time-rates";
 import { TIME_ENTRY_FORMATS } from "../../shared/time-entry-times";
@@ -60,6 +67,17 @@ function isValidLocale(tag: string): boolean {
 const isRecord = (v: unknown): v is Record<string, any> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+function stripeCurrenciesStatus(services: Parameters<typeof getStripeConfig>[0]) {
+  const cached = stripeAccountCurrencies(services.db, getStripeConfig(services));
+  if (!cached) return null;
+  return {
+    country: cached.country,
+    currencies: cached.currencies,
+    fetchedAt: cached.fetchedAt ? new Date(cached.fetchedAt).toISOString() : null,
+    error: cached.error,
+  };
+}
+
 /** GET /api/settings: every section, redacted, plus whether email and Stripe are usable. */
 export const getAll = defineOp({
   access: "session",
@@ -78,8 +96,11 @@ export const getAll = defineOp({
     const stripe = getStripeStatus({ db, env });
     const paypal = getPayPalStatus({ db });
     const plaid = plaidStatus(db, env.vars);
+    const { stripeAccount: _cache, ...paymentsSection } = isRecord(all.payments)
+      ? all.payments
+      : ({} as Record<string, any>);
     all.payments = {
-      ...(isRecord(all.payments) ? all.payments : {}),
+      ...paymentsSection,
       /** "Pay now" is offered: Stripe is switched on and both the secret key and the webhook secret are set. */
       stripeConfigured: stripe.ready,
       stripeSecretKeyConfigured: stripe.secretKeySet,
@@ -89,6 +110,17 @@ export const getAll = defineOp({
       stripePublishableKeyFromEnv: env.stripePublishableKey ?? null,
       /** The publishable and secret keys in effect are from different modes (live vs test). */
       stripeKeyModeMismatch: stripeKeyModeMismatch({ db, env }),
+      /**
+       * The currencies the Stripe account can charge (#461), read from Stripe and cached; null when
+       * not known yet. `stripeAccount` (the raw cache) is replaced by this.
+       */
+      stripeCurrencies: stripeCurrenciesStatus({ db, env }),
+      /** Open invoices and clients in currencies the Stripe account can't charge, or null. */
+      stripeCurrencyWarning: stripeCurrencyWarning(
+        db,
+        getStripeConfig({ db, env }),
+        getBusinessProfile(db).currency || "USD",
+      ),
       /** PayPal is offered to clients: switched on, with the client ID, secret and webhook ID. */
       paypalConfigured: paypal.ready,
       paypalCredentialsConfigured: paypal.credentialsSet,
@@ -160,7 +192,7 @@ function validateEmailTemplates(value: unknown): Record<string, SavedEmailTempla
 export const updateSection = defineOp({
   access: "session",
   input: UpdateSectionInput,
-  run: (ctx, { section, body }) => {
+  run: async (ctx, { section, body }) => {
     const auth = ctx.session!;
     if (!isEditableSection(section))
       throw new OpError(400, `Unknown settings section '${section}'`);
@@ -183,6 +215,11 @@ export const updateSection = defineOp({
         throw new OpError(400, 'Fiscal year end must be a date such as "June 30" or "06-30"');
       }
       if (section === "payments") {
+        // The Stripe account's currency list is read from Stripe, never written through the API.
+        if ("stripeAccount" in body) {
+          const { stripeAccount: _ignored, ...rest } = body;
+          body = rest;
+        }
         const key = typeof body.stripeSecretKey === "string" ? body.stripeSecretKey.trim() : "";
         if (key && !STRIPE_SECRET_KEY_RE.test(key)) {
           throw new OpError(
@@ -289,6 +326,9 @@ export const updateSection = defineOp({
     );
     // A new lock date records the settings the newly locked dates post with (#170).
     if (section === "accounting") syncPeriodCloses(ctx.db);
+    // A new Stripe key (or Stripe just set up): read the account's currencies now, in the alarm (#461).
+    if (section === "payments" && getStripeConfig(ctx))
+      await ctx.services.scheduleAlarm?.(Date.now());
     ctx.services.recordEvent(`settings.${section}.update`, "settings-api", {
       userSourceId: auth.userSourceId,
       section,

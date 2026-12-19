@@ -65,6 +65,7 @@ import {
   getStripeConfig,
   isInvoiceDraft,
   isInvoicePayable,
+  assertStripeCurrency,
   prefillEmail,
   publicBase,
   publicRateLimit,
@@ -189,6 +190,8 @@ export const portalCheckout = defineOp({
           code: "mixed_currency",
         });
       const currency = [...currencies][0];
+      // A currency the Stripe account can't charge: refused before Stripe is asked (#461).
+      assertStripeCurrency(ctx, stripe, currency);
       const totalMinor = allocations.reduce((s, a) => s + a.amountMinor, 0);
       const saveCard = clientUsesAutoBill(ctx.db, client.sourceId);
       try {

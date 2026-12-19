@@ -262,6 +262,10 @@ const CLIENT_ERROR_KEYS: Record<string, DocumentStringKey> = {
 export function clientPayError(t: Translate, res: { status: number; data: object }): string {
   if (res.status === 429) return t("tooManyAttempts");
   const code = (res.data as { code?: unknown }).code;
+  // The Stripe account can't charge the invoice's currency (#461).
+  const currency = (res.data as { currency?: unknown }).currency;
+  if (code === "currency_unsupported" && typeof currency === "string")
+    return t("cardCurrencyUnavailable", { currency });
   const key = typeof code === "string" ? CLIENT_ERROR_KEYS[code] : undefined;
   return t(key ?? "payError");
 }

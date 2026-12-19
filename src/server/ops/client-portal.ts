@@ -20,6 +20,7 @@
  * - The per-document share links (/view/invoice/:token) keep working on their own; the portal links
  *   to them.
  */
+import { CURRENCY_UNSUPPORTED, stripeCanCharge } from "../payments/stripe-currencies";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import { inJsonArray } from "../../db/sql-lists";
 import { z } from "zod";
@@ -488,18 +489,23 @@ export const portalDocuments = defineOp({
       .all()
       .filter((inv) => !isDeleted(inv) && !isInvoiceDraft(inv));
     const outstanding = new Map<string, number>();
-    const onlinePayment = Boolean(getStripeCheckoutConfig(ctx));
+    const stripeConfig = getStripeCheckoutConfig(ctx);
+    const onlinePayment = Boolean(stripeConfig);
     const invoiceList = invoiceRows.map((inv) => {
       const currencyCode = inv.currencyCode || fallbackCurrency;
       const outstandingMinor = Math.max(0, invoiceOutstandingMinor(inv));
       addTo(outstanding, currencyCode, outstandingMinor);
       const token = getOrCreatePublicToken(sqlite, "invoice", inv.sourceId);
-      const payable = onlinePayment && isInvoicePayable(inv);
+      // A currency the Stripe account can't charge isn't payable here (#461); its page says why.
+      const currencyUnsupported =
+        onlinePayment && isInvoicePayable(inv) && !stripeCanCharge(db, stripeConfig, currencyCode);
+      const payable = onlinePayment && isInvoicePayable(inv) && !currencyUnsupported;
       const choices = payable ? invoicePaymentChoices(ctx, inv) : null;
       return {
         // The share token identifies the invoice when paying several at once.
         token,
         payable,
+        unpayableReason: currencyUnsupported ? CURRENCY_UNSUPPORTED : null,
         // What may be paid on it: the balance, the deposit still due, or (partial payments on) an amount between.
         payment: choices
           ? {
