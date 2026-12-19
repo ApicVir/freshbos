@@ -183,7 +183,13 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     allowPartial: false,
     allowTips: false,
   },
-  "time-tracking": { format: "decimal", roundTo: "none", entryFormat: "duration", weekStart: "0" },
+  "time-tracking": {
+    format: "decimal",
+    roundTo: "none",
+    entryFormat: "duration",
+    weekStart: "0",
+    defaultProjectServiceIds: [],
+  },
   "recurring-templates": { autoApplyCredits: true },
   accounting: { advancedAccounting: false, financialLockDate: "" },
   apps: { connectedApps: [] },
@@ -600,6 +606,9 @@ export function getBusinessProfile(db: DatabaseClient): BusinessProfile {
     documentBrand: documentBrandFrom(all),
     timeEntryFormat: timeEntryFormat(all["time-tracking"]?.entryFormat),
     timeWeekStart: timeWeekStart(all["time-tracking"]?.weekStart),
+    defaultProjectServiceIds: Array.isArray(all["time-tracking"]?.defaultProjectServiceIds)
+      ? all["time-tracking"].defaultProjectServiceIds.map(String)
+      : [],
     expenseAmountsIncludeTax: expenseAmountsIncludeTax(db),
   };
 }
@@ -639,6 +648,7 @@ const PROFILE_TO_SETTINGS: Record<keyof BusinessProfile, [string, string] | null
   documentBrand: null,
   timeEntryFormat: null,
   timeWeekStart: null,
+  defaultProjectServiceIds: null,
   expenseAmountsIncludeTax: null,
 };
 

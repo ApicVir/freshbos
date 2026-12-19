@@ -69,6 +69,7 @@ import { localeOptions } from "../lib/locale-options";
 import { defaultLocale } from "../lib/format";
 import { useSession } from "../lib/session";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
+import { ServicesChecklist } from "./ops/project-services-picker";
 
 /** Settings → Business → Date Format: Automatic (the locale's) or one of FreshBooks' formats. */
 function dateFormatOptions(locale: string) {
@@ -809,6 +810,9 @@ function useNormalizedSettings() {
             : "none",
           entryFormat: tt.entryFormat === "startEnd" ? "startEnd" : "duration",
           weekStart: String(timeWeekStart(tt.weekStart)),
+          defaultProjectServiceIds: Array.isArray(tt.defaultProjectServiceIds)
+            ? tt.defaultProjectServiceIds.map(String)
+            : [],
         },
         "recurring-templates": {
           autoApplyCredits: rt.autoApplyCredits !== false,
@@ -1246,6 +1250,10 @@ export function SettingsDetailPage() {
 
   const { data: taxesRaw = [], isLoading: taxesLoading } =
     useResourceList<Record<string, unknown>>("taxes");
+  // Settings → Time Tracking → Default services for new projects.
+  const { data: serviceOptions = [] } = useResourceList("services", undefined, {
+    enabled: section === "time-tracking",
+  });
   const createTax = useCreateResource("taxes");
   const updateTax = useUpdateResource("taxes");
   const deleteTax = useDeleteResource("taxes");
@@ -2855,6 +2863,24 @@ export function SettingsDetailPage() {
                   onChange={set("roundTo")}
                 />
               </Field>
+            </div>
+            {sectionHeading(
+              "Project Services",
+              "The services a new project starts with. You can still add or remove services on each project.",
+            )}
+            <div className="form-grid">
+              <ServicesChecklist
+                legend="Default services for new projects"
+                emptyLabel="None selected"
+                services={serviceOptions}
+                value={(Array.isArray(form.defaultProjectServiceIds)
+                  ? (form.defaultProjectServiceIds as unknown[])
+                  : []
+                )
+                  .map(String)
+                  .filter((id) => serviceOptions.some((o) => String(o.sourceId) === id))}
+                onChange={set("defaultProjectServiceIds")}
+              />
             </div>
           </div>
         );

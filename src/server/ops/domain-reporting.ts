@@ -119,6 +119,8 @@ export const ReportInput = z.object({
   paymentFor: reportParam,
   /** Time Entry Details: one team member's time (their user id, #588). */
   teamMember: z.string().max(200).optional(),
+  /** Time Entry Details and Project Profitability: one project's source id. */
+  project: z.string().max(100).optional(),
   /** Audit Log: the previous page's `nextCursor`, for older events. */
   cursor: z.string().max(300).optional(),
 });

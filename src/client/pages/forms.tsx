@@ -55,6 +55,8 @@ import { isNotesOnlyPayment, owedBeforePayment, paymentEditBody } from "../lib/p
 import type { EditablePayment } from "../lib/payment-edit";
 import type { PaymentPrefill } from "./documents/payment-prefill";
 import { useCurrentUser } from "./ops/shared";
+import { ServicesChecklist } from "./ops/project-services-picker";
+import { projectServiceIds } from "./ops/project-services";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { defaultCurrency, defaultLocale, money, moneyWithCode } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
@@ -4184,6 +4186,12 @@ export function ProjectFormPage() {
   const [sendInvite, setSendInvite] = useState(true);
   const clientRetainer = useClientRetainer(f.client_id);
   const currentUserId = useCurrentUser().id;
+  // The project's services: Settings → Time Tracking's defaults until picked here.
+  const serviceOptions = useResourceList<GenericRow>("services").data ?? [];
+  const defaultServiceIds = (useBusinessProfile().defaultProjectServiceIds ?? []).filter((id) =>
+    serviceOptions.some((o) => String(o.sourceId) === id),
+  );
+  const [serviceIds, setServiceIds] = useState<string[] | null>(null);
 
   useEffect(() => {
     setF((prev) => ({ ...prev, project_type: initialProjectType }));
@@ -4214,6 +4222,8 @@ export function ProjectFormPage() {
           ...(managerId !== null ? { projectManagerId: managerId || null } : {}),
           clientAccess: Boolean(f.client_id) && clientAccess,
           ...(f.client_id && clientAccess && sendInvite ? { sendClientInvite: true } : {}),
+          // Left alone, the server starts the project with the default services.
+          ...(serviceIds !== null ? { serviceIds } : {}),
         });
         toast(...projectSavedMessage("Project created", res));
         navigate({ to: "/projects" });
@@ -4298,6 +4308,13 @@ export function ProjectFormPage() {
           value={f.description}
           onChange={(v) => set("description", v)}
           full
+        />
+        <ServicesChecklist
+          legend="Services"
+          hint="The services time on this project is logged to. With none selected, every service is offered."
+          services={serviceOptions}
+          value={serviceIds ?? defaultServiceIds}
+          onChange={setServiceIds}
         />
         <ProjectTeamFields
           managerId={managerId ?? currentUserId}
@@ -4407,6 +4424,10 @@ export function ProjectEditPage() {
   const [clientAccess, setClientAccess] = useState(false);
   const [sendInvite, setSendInvite] = useState(true);
   const clientRetainer = useClientRetainer(f.client_id);
+  const serviceOptions = useResourceList<GenericRow>("services").data ?? [];
+  // The project's services as loaded; sent only when changed.
+  const [serviceIds, setServiceIds] = useState<string[]>([]);
+  const [loadedServiceIds, setLoadedServiceIds] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
   // The hours budget as loaded: the field shows it rounded to 2 decimals, so it's only sent when
   // edited (saving unchanged would turn 1h20m into 1h19m48s, #275).
@@ -4451,6 +4472,9 @@ export function ProjectEditPage() {
     setApplyToRetainer(Boolean(row.retainerId));
     setManagerId(String(row.projectManagerId ?? ""));
     setClientAccess(Boolean(row.clientAccess));
+    const svcIds = projectServiceIds(row);
+    setServiceIds(svcIds);
+    setLoadedServiceIds(svcIds);
     setReady(true);
   }
   if (isLoading) return <Loading />;
@@ -4493,6 +4517,14 @@ export function ProjectEditPage() {
             projectManagerId: managerId || null,
             clientAccess: Boolean(f.client_id) && clientAccess,
             ...(invitesNow && sendInvite ? { sendClientInvite: true } : {}),
+            ...([...serviceIds].sort().join() !== [...loadedServiceIds].sort().join()
+              ? {
+                  // A service deleted since it was picked comes off the project.
+                  serviceIds: serviceIds.filter((id) =>
+                    serviceOptions.some((o) => String(o.sourceId) === id),
+                  ),
+                }
+              : {}),
           },
         });
         toast(...projectSavedMessage("Project saved", res));
@@ -4585,6 +4617,13 @@ export function ProjectEditPage() {
           <DatePicker value={f.due_date} onChange={set("due_date")} />
         </Field>
         <TextField label="Description" value={f.description} onChange={set("description")} full />
+        <ServicesChecklist
+          legend="Services"
+          hint="The services time on this project is logged to. With none selected, every service is offered."
+          services={serviceOptions}
+          value={serviceIds}
+          onChange={setServiceIds}
+        />
         <ProjectTeamFields
           managerId={managerId}
           onManager={setManagerId}

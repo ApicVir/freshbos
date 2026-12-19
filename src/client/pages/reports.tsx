@@ -1090,6 +1090,11 @@ function ReportDetailView() {
   const appliedAccount = reportId === "general-ledger" ? (search.account ?? "") : "";
   // Audit Log only: one record's changes, when opened from an invoice's View Audit Log.
   const appliedRecord = reportId === "audit-log" ? (search.record ?? "") : "";
+  // Time Entry Details and Project Profitability only: one project, from its Reports tab.
+  const appliedProject =
+    reportId === "time-entry-details" || reportId === "project-profitability"
+      ? (search.project ?? "")
+      : "";
   // Payments Collected only: invoice payments or other income (FreshBooks' "Payment For").
   const appliedPaymentFor: ReportPaymentFor | "" =
     reportId === "payments-collected" ? (search.paymentFor ?? "") : "";
@@ -1177,6 +1182,7 @@ function ReportDetailView() {
     if (draftTeamMember && isTimeEntryReport) next.teamMember = draftTeamMember;
     if (appliedAccount) next.account = appliedAccount;
     if (appliedRecord) next.record = appliedRecord;
+    if (appliedProject) next.project = appliedProject;
     applySearch(next);
     setDrawerOpenState(false);
     toast(
@@ -1195,6 +1201,7 @@ function ReportDetailView() {
     if (appliedCompare) qs.set("compare", appliedCompare);
     if (appliedAccount) qs.set("account", appliedAccount);
     if (appliedRecord) qs.set("record", appliedRecord);
+    if (appliedProject) qs.set("project", appliedProject);
     if (appliedPaymentFor) qs.set("paymentFor", appliedPaymentFor);
     if (appliedTeamMember) qs.set("teamMember", appliedTeamMember);
     return qs;
@@ -1225,6 +1232,7 @@ function ReportDetailView() {
       appliedCompare,
       appliedAccount,
       appliedRecord,
+      appliedProject,
       appliedPaymentFor,
       appliedTeamMember,
       auditCursor,
@@ -1565,6 +1573,17 @@ function ReportDetailView() {
                   onClick={() => applySearch({ ...search, record: undefined })}
                 >
                   Show all records
+                </button>
+              </div>
+            ) : null}
+            {appliedProject ? (
+              <div className="no-print" style={{ fontSize: 13 }}>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={() => applySearch({ ...search, project: undefined })}
+                >
+                  Show all projects
                 </button>
               </div>
             ) : null}

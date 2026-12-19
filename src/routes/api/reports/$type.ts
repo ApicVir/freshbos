@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { query } from "../../../server/ops/domain-http";
 import { apiHandlers, callDb } from "../../../server/rpc";
 
-/** GET /api/reports/:type?start=&end=&currency=&method=&asOf=&compare=&account=&record=&paymentFor=&teamMember=&cursor= */
+/** GET /api/reports/:type?start=&end=&currency=&method=&asOf=&compare=&account=&record=&paymentFor=&teamMember=&project=&cursor= */
 export const Route = createFileRoute("/api/reports/$type")({
   server: {
     handlers: apiHandlers({
@@ -19,6 +19,7 @@ export const Route = createFileRoute("/api/reports/$type")({
           record: query(request, "record"),
           paymentFor: query(request, "paymentFor"),
           teamMember: query(request, "teamMember"),
+          project: query(request, "project"),
           cursor: query(request, "cursor"),
         }),
     }),
