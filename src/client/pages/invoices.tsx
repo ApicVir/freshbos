@@ -77,7 +77,13 @@ import { duplicatedScheduleFields, invoiceScheduleRows } from "./documents/sched
 import { paymentPrefill } from "./documents/payment-prefill";
 import { buildZip } from "../../shared/zip";
 import { depositSettingsOf, invoiceListStatus } from "../../shared/invoice-list";
-import { moneyAmountProblem, moneyDecimals, moneyText, normalizeMoney } from "../../shared/money";
+import {
+  moneyAmountProblem,
+  normalizeMoney,
+  settleAmountProblem,
+  settleAmountText,
+  settleDecimals,
+} from "../../shared/money";
 import {
   AssignProjectModal,
   CURRENCIES,
@@ -3108,7 +3114,7 @@ function ApplyCreditModal({
   const maxApplicable = Math.min(amountDue, selected ? remainingOf(selected) : 0);
   const creditCurrency = invoice.currencyCode || defaultCurrency();
   const [creditAmount, setCreditAmount] = useState(
-    maxApplicable > 0 ? moneyText(maxApplicable, creditCurrency) : "",
+    maxApplicable > 0 ? settleAmountText(maxApplicable, creditCurrency) : "",
   );
   // Opened before the credits loaded (R5 bug 3): the select shows the first credit, so pick it and
   // fill in its amount when they arrive, as if the modal had opened with them.
@@ -3117,7 +3123,7 @@ function ApplyCreditModal({
     if (!firstCredit || clientCredits.some((c) => c.sourceId === selectedCreditId)) return;
     setSelectedCreditId(firstCredit.sourceId);
     const max = Math.min(amountDue, remainingOf(firstCredit));
-    setCreditAmount((current) => current || (max > 0 ? moneyText(max, creditCurrency) : ""));
+    setCreditAmount((current) => current || (max > 0 ? settleAmountText(max, creditCurrency) : ""));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [firstCredit?.sourceId, selectedCreditId]);
 
@@ -3129,7 +3135,11 @@ function ApplyCreditModal({
       toast("Choose a credit to apply", "error");
       return;
     }
-    const problem = moneyAmountProblem(creditAmount, creditCurrency);
+    // A pre-#459 JPY or UGX fraction can be applied when it is exactly what's left (#508).
+    const problem = settleAmountProblem(creditAmount, creditCurrency, [
+      amountDue,
+      remainingOf(selected),
+    ]);
     if (problem) {
       toast(problem, "error");
       return;
@@ -3207,7 +3217,7 @@ function ApplyCreditModal({
                       setSelectedCreditId(e.target.value);
                       const next = clientCredits.find((c) => c.sourceId === e.target.value);
                       const max = Math.min(amountDue, next ? remainingOf(next) : 0);
-                      setCreditAmount(max > 0 ? moneyText(max, creditCurrency) : "");
+                      setCreditAmount(max > 0 ? settleAmountText(max, creditCurrency) : "");
                     }}
                   >
                     {clientCredits.map((c) => (
@@ -3225,7 +3235,10 @@ function ApplyCreditModal({
                   <DecimalInput
                     id="apply-credit-amount"
                     className="input"
-                    maxDecimals={moneyDecimals(creditCurrency)}
+                    maxDecimals={settleDecimals(creditCurrency, [
+                      amountDue,
+                      selected ? remainingOf(selected) : null,
+                    ])}
                     value={creditAmount}
                     onValueChange={(_, text) => setCreditAmount(text)}
                   />

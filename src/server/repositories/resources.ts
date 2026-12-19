@@ -1,4 +1,5 @@
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
+import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import {
   currencyDecimalsProblem,
   isKnownCurrency,
@@ -96,7 +97,9 @@ import {
   MAX_MONEY_MINOR,
   MAX_MONEY_TEXT,
   maxMoneyMinor,
+  isWholeUnitResidue,
   moneyAmountProblem,
+  settleAmountProblem,
   moneyScale,
   normalizeHourlyRate,
   normalizeUnitCost,
@@ -3529,9 +3532,7 @@ function computeDocumentLinesAndTotals(
       const { taxName1, taxRate1, taxName2, taxRate2, compoundedTax } = lineTaxSlots(l, isCompound);
       // Stored lines (re-used for a discount-only update) carry the link as modernTimeEntriesJson.
       const teList = l.modernTimeEntries ?? l.modern_time_entries ?? l.modernTimeEntriesJson;
-      const modernTimeEntries = Array.isArray(teList)
-        ? (teList as unknown[]).map((x) => (isRecord(x) ? String(x.id ?? x.sourceId) : String(x)))
-        : [];
+      const modernTimeEntries = lineTimeEntryIds(teList);
       const lineRaw = isRecord(l.rawJson) ? l.rawJson : {};
       return {
         position: idx + 1,
@@ -4334,7 +4335,7 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
       if (String(raw.project_id) === projectSourceId) billedMinor += amountMinor;
       continue;
     }
-    const ids = Array.isArray(l.entries) ? (l.entries as unknown[]).map(String) : [];
+    const ids = lineTimeEntryIds(l.entries);
     if (ids.length === 0) continue;
     const mine = ids.filter((id) => seconds.has(id));
     if (mine.length === 0) continue;
@@ -4526,8 +4527,7 @@ function relinkRestoredInvoice(db: DatabaseClient, invoiceSourceId: string): Set
   const expenseIds = new Set<string>();
   const projectIds = new Set<string>();
   for (const l of lines) {
-    if (Array.isArray(l.modernTimeEntriesJson))
-      for (const id of l.modernTimeEntriesJson as unknown[]) timeIds.add(String(id));
+    for (const id of lineTimeEntryIds(l.modernTimeEntriesJson)) timeIds.add(id);
     if (l.expenseSourceId) expenseIds.add(l.expenseSourceId);
     const raw = isRecord(l.rawJson) ? l.rawJson : {};
     if (raw.project_id !== undefined && raw.project_id !== null && String(raw.project_id) !== "")
@@ -5330,6 +5330,12 @@ function keepBillPaymentAsSupplierCredit(
     .where(eq(billPayments.sourceId, sourceId))
     .run();
   return { ok: true, data: getResource(db, "billPayments", sourceId) };
+}
+
+/** An amount from a request body (a number, text or a { amount, code } object) as MoneyInput. */
+function moneyInput(value: unknown): string | number | null {
+  const v = isRecord(value) ? value.amount : value;
+  return typeof v === "string" || typeof v === "number" ? v : null;
 }
 
 /**
@@ -6796,7 +6802,10 @@ function createTypedResourceImpl(
             (isRecord(body.amount) ? body.amount.code : null) ??
             invoiceCurrency,
         ) ?? baseCurrency;
-      const amountVal = checkedPaymentAmount(body.amount, currency);
+      // A fraction in a whole-unit currency is accepted only as the exact residue left to settle
+      // (checked below, once the invoice and credit are known; #508).
+      const residue = isWholeUnitResidue(moneyInput(body.amount), currency);
+      const amountVal = checkedPaymentAmount(body.amount, residue ? null : currency);
       const dateVal = str(body.date) ?? today;
       // One active invoice, its client and a valid funding credit, or nothing is written (#231).
       const { invRow, clientSourceId, cn } = resolvePaymentLinks(
@@ -6830,6 +6839,13 @@ function createTypedResourceImpl(
           ),
           { details: { code: "balance_changed", outstanding: fmt2(invOutstanding, currency) } },
         );
+      }
+      if (residue) {
+        const problem = settleAmountProblem(moneyInput(body.amount), currency, [
+          invOutstanding,
+          cn ? round2(num(cn.remainingAmount ?? cn.amount), currency) : null,
+        ]);
+        if (problem) throw httpError(400, problem);
       }
       if (cn) {
         assertCreditDatedBy(cn, dateVal, "applied");
@@ -8511,9 +8527,7 @@ function updateTypedResourceImpl(
           math.lines.forEach((l, i) => {
             const old = oldLines[i];
             if (!old || (old.name ?? null) !== (l.name ?? null)) return;
-            const ids = Array.isArray(old.modernTimeEntriesJson)
-              ? (old.modernTimeEntriesJson as unknown[]).map(String)
-              : [];
+            const ids = lineTimeEntryIds(old.modernTimeEntriesJson);
             if (ids.length && l.modernTimeEntries.length === 0) l.modernTimeEntries = ids;
             const oldRaw = isRecord(old.rawJson) ? old.rawJson : {};
             if (!l.projectSourceId && oldRaw.project_id)
@@ -8889,9 +8903,15 @@ function updateTypedResourceImpl(
         str(body.currencyCode ?? body.currency_code) ??
         (existing.currencyCode as string) ??
         baseCurrency;
+      // An amount sent back unchanged is kept, even a fraction in a whole-unit currency saved before
+      // #459 (#508): only a new amount must be in whole units.
+      const unchangedResidue =
+        isWholeUnitResidue(moneyInput(body.amount), currency) &&
+        settleAmountProblem(moneyInput(body.amount), currency, [existing.amount as string]) ===
+          null;
       const amountVal =
         body.amount !== undefined
-          ? fmt2(checkedPaymentAmount(body.amount, currency), currency)
+          ? fmt2(checkedPaymentAmount(body.amount, unchangedResidue ? null : currency), currency)
           : (existing.amount as string);
       const type = str(body.type) ?? (existing.type as string | null);
       const dateVal = str(body.date) ?? (existing.date as string | null);
@@ -12345,6 +12365,15 @@ function executeSyncResourceAction(
         return { ok: false, error: "Payments can't be duplicated. Record a new payment instead." };
       const orig = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
       if (!orig) return { ok: false, error: `${resource} not found` };
+      // An overpayment credit is the part of a payment above its invoice's total, kept in step with
+      // that invoice's payments: a copy would be a second, spendable credit for money received once
+      // (#508). FreshBooks makes overpayments only from payments, so record a new payment instead.
+      if (resource === "creditNotes" && isOverpaymentCreditType(orig.creditType))
+        return {
+          ok: false,
+          error:
+            "Overpayment credits can't be duplicated: they follow the payment they came from. Record a new payment instead.",
+        };
 
       if (resource === "invoices") {
         const dup = createTypedResource(db, "invoices", {
@@ -12521,8 +12550,14 @@ function executeSyncResourceAction(
             replayed: true,
           };
       }
+      // A fraction in a whole-unit currency is checked below: only the exact residue of the credit
+      // or the invoice may be applied (#508).
+      const applyResidue = isWholeUnitResidue(moneyInput(body.amount), inv.currencyCode);
       if (body.amount !== undefined && body.amount !== null && body.amount !== "") {
-        const problem = moneyAmountProblem(body.amount as string | number, inv.currencyCode);
+        const problem = moneyAmountProblem(
+          body.amount as string | number,
+          applyResidue ? null : inv.currencyCode,
+        );
         if (problem) throw httpError(400, problem);
       }
 
@@ -12584,6 +12619,13 @@ function executeSyncResourceAction(
       const requestedMinor = requested
         ? parseMinor(body.amount as string | number, 3)
         : Math.min(maxCreditMinor, maxInvoiceMinor);
+      if (applyResidue) {
+        const problem = settleAmountProblem(moneyInput(body.amount), inv.currencyCode, [
+          fromMinor(maxCreditMinor, 3),
+          fromMinor(maxInvoiceMinor, 3),
+        ]);
+        if (problem) throw httpError(400, problem);
+      }
       // An amount asked for is applied as asked or refused, never quietly cut down (as the form does).
       if (requested && requestedMinor > maxCreditMinor && maxCreditMinor > 0)
         throw httpError(
@@ -12643,7 +12685,11 @@ function executeSyncResourceAction(
         toMinor(num(cn.amount), 3) - creditUsage(db, cn).usedMinor,
       );
       const requested = body.amount !== undefined ? num(body.amount) : fromMinor(remainingMinor, 3);
-      if (body.amount !== undefined) assertCentsAmount(requested, currency);
+      // The exact remaining residue of a whole-unit credit saved before #459 can be refunded (#508).
+      if (body.amount !== undefined) {
+        const problem = settleAmountProblem(requested, currency, [fromMinor(remainingMinor, 3)]);
+        if (problem) throw httpError(400, problem);
+      }
       const amountMinor = toMinor(requested, 3);
       if (!(amountMinor > 0)) throw httpError(400, "Refund amount must be greater than 0");
       if (amountMinor > remainingMinor) {

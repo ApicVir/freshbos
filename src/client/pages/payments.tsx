@@ -80,7 +80,8 @@ import { useToday } from "../lib/business";
 import { thousandthsToAmount } from "../../shared/client-balances";
 import {
   fromThousandths,
-  moneyAmountProblem,
+  settleAmountProblem,
+  settleDecimals,
   moneyDecimals,
   QTY_DECIMALS,
   storedMoney,
@@ -555,7 +556,11 @@ export function PaymentsPage() {
       toast("Please enter a payment amount greater than zero", "error");
       return;
     }
-    const problem = moneyAmountProblem(parsed, payCurrency);
+    // A pre-#459 fraction in JPY or UGX can be paid when it is exactly what's owed (#508).
+    const problem = settleAmountProblem(parsed, payCurrency, [
+      payInvoiceSourceId ? invoiceById.get(payInvoiceSourceId)?.outstanding : null,
+      editingLoaded?.fields.amount ?? null,
+    ]);
     if (problem) {
       toast(problem, "error");
       return;
@@ -1295,7 +1300,12 @@ export function PaymentsPage() {
                         className="input"
                         aria-label={`Amount (${payCurrency})`}
                         style={{ textAlign: "right", flex: 1 }}
-                        maxDecimals={moneyDecimals(payCurrency)}
+                        maxDecimals={settleDecimals(payCurrency, [
+                          payInvoiceSourceId
+                            ? invoiceById.get(payInvoiceSourceId)?.outstanding
+                            : null,
+                          editingLoaded?.fields.amount ?? null,
+                        ])}
                         placeholder={moneyDecimals(payCurrency) === 0 ? "0" : "0.00"}
                         value={payAmount}
                         disabled={Boolean(editingGateway)}

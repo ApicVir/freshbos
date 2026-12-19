@@ -378,3 +378,63 @@ export function moneyAmountProblem(value: MoneyInput, currencyCode?: string | nu
   if (minor > BigInt(MAX_MONEY_MINOR)) return `Amounts can be at most ${MAX_MONEY_TEXT}`;
   return null;
 }
+
+/**
+ * True when an amount's only problem is a fraction in a whole-unit currency (JPY, UGX, ISK…):
+ * "0.50" ISK, but not "0.505" ISK or "1.50" USD.
+ */
+export function isWholeUnitResidue(value: MoneyInput, currencyCode?: string | null): boolean {
+  if (moneyDecimals(currencyCode) !== 0) return false;
+  return (
+    moneyAmountProblem(value, currencyCode) !== null && moneyAmountProblem(value, null) === null
+  );
+}
+
+/**
+ * moneyAmountProblem for an amount that settles a balance (a payment, an applied credit, a refund).
+ * Records saved before whole-unit rounding (#459) can leave a fraction in JPY, UGX or ISK (a ¥1,234.50
+ * payment leaves ¥8,765.50 due; a 0.50 ISK credit), and that exact residue must still be payable,
+ * appliable and refundable or the record is stuck (#508). So a fraction in a whole-unit currency is
+ * accepted when it is exactly one of `balances` (what is left to settle); any other amount is
+ * checked as usual.
+ */
+export function settleAmountProblem(
+  value: MoneyInput,
+  currencyCode: string | null | undefined,
+  balances: MoneyInput[],
+): string | null {
+  const problem = moneyAmountProblem(value, currencyCode);
+  if (!problem || !isWholeUnitResidue(value, currencyCode)) return problem;
+  const minor = parseMinor(value, 3);
+  return balances.some(
+    (b) => b !== null && b !== undefined && b !== "" && parseMinor(b, 3) === minor,
+  )
+    ? null
+    : problem;
+}
+
+/**
+ * The decimals an amount field settling these balances takes: the currency's own, or 2 when one of
+ * the balances is a pre-#459 fraction in a whole-unit currency, so it can be typed exactly (#508).
+ */
+export function settleDecimals(
+  currencyCode: string | null | undefined,
+  balances: MoneyInput[],
+): number {
+  const decimals = moneyDecimals(currencyCode);
+  if (decimals !== 0) return decimals;
+  return balances.some(
+    (b) => b !== null && b !== undefined && b !== "" && isWholeUnitResidue(b, currencyCode),
+  )
+    ? 2
+    : 0;
+}
+
+/**
+ * A balance as the text an amount field starts with: in the currency's decimals (moneyText), or
+ * exactly when it is a pre-#459 fraction in a whole-unit currency (0.50 ISK, not 1) (#508).
+ */
+export function settleAmountText(value: MoneyInput, currencyCode?: string | null): string {
+  const text = moneyText(value, currencyCode);
+  return parseMinor(text, 3) === parseMinor(value, 3) ? text : normalizeMoney(value, 2);
+}

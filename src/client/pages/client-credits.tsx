@@ -14,7 +14,12 @@ import {
   refundCredit,
 } from "../lib/credits";
 import { creditRefunds } from "../../shared/credits";
-import { fromThousandths, moneyAmountProblem, toThousandths } from "../../shared/money";
+import {
+  fromThousandths,
+  settleAmountProblem,
+  settleDecimals,
+  toThousandths,
+} from "../../shared/money";
 import { formatDate, money } from "../lib/format";
 import { useToday } from "../lib/business";
 import { useToast } from "../components/toast";
@@ -317,7 +322,11 @@ function ApplyToInvoiceModal({
 
   const save = async () => {
     if (inFlight.current) return;
-    const problem = moneyAmountProblem(amount, currency);
+    // A pre-#459 JPY or UGX fraction can be applied when it is exactly what's left (#508).
+    const problem = settleAmountProblem(amount, currency, [
+      fromThousandths(remaining),
+      selected ? fromThousandths(invoiceOutstandingThousandths(selected)) : null,
+    ]);
     if (problem) return toast(problem, "error");
     const cents = toThousandths(amount);
     if (!selected) return toast("Choose an invoice", "error");
@@ -386,7 +395,15 @@ function ApplyToInvoiceModal({
             />
           </Field>
           <Field label={`Amount to apply (${currency})`}>
-            <MoneyInput value={amount} onChange={setAmount} currency={currency} />
+            <MoneyInput
+              value={amount}
+              onChange={setAmount}
+              currency={currency}
+              maxDecimals={settleDecimals(currency, [
+                fromThousandths(remaining),
+                selected ? fromThousandths(invoiceOutstandingThousandths(selected)) : null,
+              ])}
+            />
           </Field>
         </>
       )}
@@ -470,7 +487,12 @@ function RefundCreditModal({
         <DatePicker value={date} onChange={setDate} />
       </Field>
       <Field label={`Refund Amount (${currency})`}>
-        <MoneyInput value={amount} onChange={setAmount} currency={currency} />
+        <MoneyInput
+          value={amount}
+          onChange={setAmount}
+          currency={currency}
+          maxDecimals={settleDecimals(currency, [fromThousandths(remaining)])}
+        />
       </Field>
       <Field label="Method">
         <Select value={method} options={REFUND_METHODS} onChange={setMethod} />

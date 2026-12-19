@@ -1,4 +1,5 @@
 import { and, desc, sql } from "drizzle-orm";
+import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import type { DatabaseClient } from "../../db/client";
 import { allocateBillCash, billsOutstandingAsOf } from "./bill-tax";
 import { transactionMatch } from "../services/reconciliation-service";
@@ -4489,7 +4490,7 @@ function buildReport(
         lineSource.set(`${l.invoiceSourceId}:${l.sourceId ?? String(l.id)}`, {
           projectId: pid,
           expenseSourceId: l.expenseSourceId,
-          entryIds: Array.isArray(l.entries) ? (l.entries as unknown[]).map(String) : [],
+          entryIds: lineTimeEntryIds(l.entries),
         });
       }
       /** Each project's share of a line, in minor units (empty when the line is no project's). */
