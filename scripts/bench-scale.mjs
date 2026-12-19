@@ -145,6 +145,19 @@ function endpoints(ctx) {
   list.push(["client picker, search", "/api/clients/pick?q=globex&limit=20", "page"]);
   list.push(["client picker, by id", `/api/clients/pick?ids=${ctx.clientId}`, "page"]);
   list.push(["owed invoice picker", "/api/invoices/list?owed=1&q=10&limit=20", "list"]);
+  list.push(["owed invoice picker, open", "/api/invoices/list?owed=1&limit=20", "page"]);
+  list.push([
+    "owed invoice picker, by name",
+    "/api/invoices/list?owed=1&q=globex&limit=20",
+    "page",
+  ]);
+  // A payments CSV import's 200 invoice numbers (#505).
+  const numbers = JSON.stringify(Array.from({ length: 200 }, (_, i) => String(100_000 + i * 37)));
+  list.push([
+    "invoices by number (import)",
+    `/api/invoices/list?numbers=${encodeURIComponent(numbers)}`,
+    "page",
+  ]);
   list.push(["credit notes page", "/api/credit-notes/list?limit=30", "list"]);
   list.push(["other income page", "/api/other-income/list?limit=30", "list"]);
   list.push(["vendors bill totals", "/api/bills/vendors", "list"]);

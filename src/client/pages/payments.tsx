@@ -294,14 +294,21 @@ function useCreditNotesByIds(ids: Array<string | null | undefined>) {
   });
 }
 
-/** Every active invoice as a few fields, only while `enabled` (matching an imported file's numbers). */
-function useAllInvoiceNumbers(enabled: boolean) {
-  return useQuery({
-    queryKey: ["resources", "invoices", "all-light"],
-    enabled,
-    queryFn: () =>
-      apiGet<{ data: { rows: InvoiceRow[] } }>("/api/invoices/list?all=1").then((r) => r.data.rows),
-  });
+/**
+ * The active invoices with these numbers (an imported file's), read 200 numbers at a time: never
+ * every invoice (#505).
+ */
+async function fetchInvoicesByNumbers(numbers: string[]): Promise<InvoiceRow[]> {
+  const wanted = Array.from(new Set(numbers.map((n) => n.trim()).filter(Boolean)));
+  const out: InvoiceRow[] = [];
+  for (let i = 0; i < wanted.length; i += 200) {
+    const part = wanted.slice(i, i + 200);
+    const res = await apiGet<{ data: { rows: InvoiceRow[] } }>(
+      `/api/invoices/list?numbers=${encodeURIComponent(JSON.stringify(part))}`,
+    );
+    out.push(...res.data.rows);
+  }
+  return out;
 }
 
 type PaymentsSubTab = "invoice" | "checkout" | "other" | "credit_notes";
@@ -388,7 +395,6 @@ export function PaymentsPage() {
 
   // Import CSV modal state
   const [showImportModal, setShowImportModal] = useState(false);
-  const allInvoicesForImport = useAllInvoiceNumbers(showImportModal);
 
   const otherIncomesQuery = useOtherIncomePage(otherTable, tab === "other" || otherForm !== null);
   // The clients of the rows on screen only (#492): payments, credits, other income, owed invoices.
@@ -1809,7 +1815,7 @@ export function PaymentsPage() {
       {/* Modal: Import Payments CSV */}
       {showImportModal && (
         <ImportPaymentsCsvModal
-          invoices={allInvoicesForImport.data ?? []}
+          findInvoices={fetchInvoicesByNumbers}
           onClose={() => setShowImportModal(false)}
           onImport={async (items) => {
             let ok = 0;
@@ -2501,11 +2507,12 @@ function ApplyCreditToInvoiceModal({
 
 // ---------- Import Payments CSV Modal ----------
 function ImportPaymentsCsvModal({
-  invoices,
+  findInvoices,
   onClose,
   onImport,
 }: {
-  invoices: InvoiceRow[];
+  /** The invoices with these numbers (the file's), looked up on the server. */
+  findInvoices: (numbers: string[]) => Promise<InvoiceRow[]>;
   onClose: () => void;
   onImport: (rows: Array<Record<string, unknown>>) => Promise<void>;
 }) {
@@ -2531,6 +2538,15 @@ function ImportPaymentsCsvModal({
       setErrors([`Couldn't read "${file.name}": ${e instanceof Error ? e.message : String(e)}`]);
       return;
     }
+    const numberCols = ["invoice", "invoice number", "invoice #", "invoice_number"];
+    let invoices: InvoiceRow[];
+    try {
+      invoices = await findInvoices(parsed.map((r) => col(r, ...numberCols)));
+    } catch (e) {
+      setRows([]);
+      setErrors([`Couldn't match the invoices: ${e instanceof Error ? e.message : String(e)}`]);
+      return;
+    }
     const byNumber = new Map<string, InvoiceRow>();
     for (const inv of invoices) {
       if (inv.invoiceNumber) byNumber.set(inv.invoiceNumber.trim().toLowerCase(), inv);
@@ -2540,7 +2556,7 @@ function ImportPaymentsCsvModal({
     const ready: Array<Record<string, unknown>> = [];
     parsed.forEach((r, idx) => {
       const line = idx + 2;
-      const invNum = col(r, "invoice", "invoice number", "invoice #", "invoice_number");
+      const invNum = col(r, ...numberCols);
       const date = col(r, "date", "payment date");
       const amountText = col(r, "amount");
       const method = col(r, "method", "type", "payment method");

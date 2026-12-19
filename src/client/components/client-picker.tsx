@@ -42,9 +42,41 @@ type PickerProps<T> = {
 };
 
 /**
+ * The rows a picker lists: the fixed options matching the search, then the search results, then
+ * "create". With no search, the chosen record (`selected`) leads the list when it isn't among the
+ * results (they are only the first page), so reopening the picker highlights it (#505).
+ */
+export function pickerItems<T>({
+  options,
+  hits,
+  q,
+  value,
+  selected,
+  create,
+}: {
+  options: Option[];
+  hits: PickerHit<T>[];
+  q: string;
+  value: string;
+  selected?: PickerHit<T>;
+  create: boolean;
+}): Item<T>[] {
+  const s = q.trim().toLowerCase();
+  const list: Item<T>[] = options
+    .filter((o) => !s || o.label.toLowerCase().includes(s))
+    .map((o) => ({ kind: "option", value: o.value, label: o.label }));
+  const listed = (v: string) => list.some((i) => i.value === v) || hits.some((h) => h.value === v);
+  if (!s && value && selected?.value === value && !listed(value))
+    list.push({ kind: "hit", ...selected });
+  for (const h of hits) list.push({ kind: "hit", ...h });
+  if (create) list.push({ kind: "create", value: "__create__", label: "" });
+  return list;
+}
+
+/**
  * A type-ahead dropdown over a server search. It reports the (debounced) search and whether it is
- * open through `onSearch`; the owner searches and passes back `hits`. `selectedLabel` names the
- * chosen value when it isn't one of them.
+ * open through `onSearch`; the owner searches and passes back `hits`. `selected` is the chosen
+ * record (read by id): it names the value when it isn't among the hits, and leads the list.
  */
 export function AsyncPicker<T>({
   value,
@@ -59,13 +91,13 @@ export function AsyncPicker<T>({
   hits,
   fetching = false,
   onSearch,
-  selectedLabel,
+  selected,
   searchLabel = "Search",
 }: PickerProps<T> & {
   hits: PickerHit<T>[];
   fetching?: boolean;
   onSearch: (q: string, open: boolean) => void;
-  selectedLabel?: string;
+  selected?: PickerHit<T>;
   searchLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -79,18 +111,14 @@ export function AsyncPicker<T>({
   const label =
     fixed?.label ??
     results.hits.find((h) => h.value === value)?.label ??
-    selectedLabel ??
+    (selected?.value === value ? selected.label : undefined) ??
     (value ? "…" : "");
 
-  const items = useMemo<Item<T>[]>(() => {
-    const s = q.trim().toLowerCase();
-    const list: Item<T>[] = options
-      .filter((o) => !s || o.label.toLowerCase().includes(s))
-      .map((o) => ({ kind: "option", value: o.value, label: o.label }));
-    for (const h of results.hits) list.push({ kind: "hit", ...h });
-    if (createLabel && onCreate) list.push({ kind: "create", value: "__create__", label: "" });
-    return list;
-  }, [options, results.hits, q, createLabel, onCreate]);
+  const create = Boolean(createLabel && onCreate);
+  const items = useMemo(
+    () => pickerItems({ options, hits: results.hits, q, value, selected, create }),
+    [options, results.hits, q, value, selected, create],
+  );
 
   const pick = (item: Item<T>) => {
     setOpen(false);
@@ -223,6 +251,18 @@ export function ClientPicker({
       })),
     [found.data],
   );
+  const chosenHit = useMemo(
+    () =>
+      chosen
+        ? {
+            value: chosen.sourceId,
+            label: chosen.name,
+            sublabel: chosen.email && chosen.email !== chosen.name ? chosen.email : undefined,
+            item: chosen,
+          }
+        : undefined,
+    [chosen],
+  );
   return (
     <AsyncPicker<PickedClient>
       {...rest}
@@ -231,7 +271,7 @@ export function ClientPicker({
       hits={hits}
       fetching={found.isFetching}
       onSearch={onSearch}
-      selectedLabel={chosen?.name}
+      selected={chosenHit}
       searchLabel="Search clients"
     />
   );
@@ -280,6 +320,11 @@ export function OwedInvoicePicker({
     () => (found.data ?? []).map((i) => ({ value: i.sourceId, label: label(i), item: i })),
     [found.data, label],
   );
+  const selectedHit = useMemo(
+    () =>
+      selected ? { value: selected.sourceId, label: label(selected), item: selected } : undefined,
+    [selected, label],
+  );
   return (
     <AsyncPicker<OwedInvoice>
       {...rest}
@@ -288,7 +333,7 @@ export function OwedInvoicePicker({
       hits={hits}
       fetching={found.isFetching}
       onSearch={onSearch}
-      selectedLabel={selected ? label(selected) : undefined}
+      selected={selectedHit}
       searchLabel="Search invoices"
     />
   );
