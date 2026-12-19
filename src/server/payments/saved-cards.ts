@@ -488,7 +488,7 @@ export async function autoBillInvoice(
   }
   const message =
     result.code === "authentication_required"
-      ? "The client's bank wants them to confirm this payment, so they need to pay with the invoice's link."
+      ? "The client's bank wants them to confirm this payment themselves."
       : result.message.replace(/^Stripe: /, "").slice(0, 300);
   const next = recordAutoBillFailure(db, invoiceSourceId, {
     attempt,

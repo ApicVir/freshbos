@@ -16,7 +16,7 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { payments } from "../../db/schema";
-import { formatMinor, parseMinor } from "../../shared/money";
+import { formatMinor, moneyAmountProblem, parseMinor } from "../../shared/money";
 import {
   applyStripeRefunds,
   isSharedCharge,
@@ -266,10 +266,11 @@ async function createRefund(
   }
   if (state.refundableMinor <= 0)
     throw new OpError(409, "This payment has already been refunded in full");
-  const amountMinor =
-    amount === undefined || amount === null || amount === ""
-      ? state.refundableMinor
-      : parseMinor(amount);
+  const fullRefund = amount === undefined || amount === null || amount === "";
+  // Typed amounts follow the same rules as payments: 1.005 is refused, not rounded to 1.01.
+  const amountProblem = fullRefund ? null : moneyAmountProblem(amount);
+  if (amountProblem) throw new OpError(400, amountProblem);
+  const amountMinor = fullRefund ? state.refundableMinor : parseMinor(amount);
   if (!(amountMinor > 0)) throw new OpError(400, "Refund amount must be greater than 0");
   if (amountMinor > state.refundableMinor)
     throw new OpError(

@@ -134,6 +134,25 @@ export const list = defineOp({
       params.push(`%${vendor}%`);
     }
     if (category) {
+      // A name no category has is a mistake (a typo, or a guess), not "no expenses": say which exist.
+      const known = sqlite
+        .prepare(
+          "SELECT 1 AS x FROM expense_categories WHERE source_id = ? OR category LIKE ? LIMIT 1",
+        )
+        .get(category, `%${category}%`);
+      if (!known) {
+        const names = (
+          sqlite
+            .prepare(
+              "SELECT category FROM expense_categories WHERE COALESCE(visibility_state, 0) = 0 AND category IS NOT NULL ORDER BY category COLLATE NOCASE",
+            )
+            .all() as Array<{ category: string }>
+        ).map((r) => r.category);
+        throw new OpError(
+          400,
+          `No expense category is called "${category}". The categories are: ${names.join(", ") || "(none)"}.`,
+        );
+      }
       // A category id, or its name: exact (any case), else part of a name ("software" finds
       // "Software & Subscriptions"), so an assistant asking by name gets the expenses.
       clauses.push(

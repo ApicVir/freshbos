@@ -77,6 +77,7 @@ import {
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import {
+  isOnlinePayment,
   isStripePayment,
   refundedLabel,
   RefundPaymentModal,
@@ -1844,6 +1845,8 @@ export function InvoiceDetailPage() {
   const canEditInvoice = canRequest("PUT", `/api/resources/invoices/${invoiceId}`);
   const canSendInvoice = canRequest("POST", "/api/emails/send");
   const canCreateInvoice = canRequest("POST", "/api/resources/invoices");
+  // Remove Payment: not for roles without Delete Records, and never for an online payment (refund it).
+  const canDeletePayments = canRequest("DELETE", "/api/resources/payments/x");
   const canCreateTemplate = canRequest("POST", "/api/resources/recurringProfiles");
   const canDeleteInvoice = canRequest("DELETE", `/api/resources/invoices/${invoiceId}`);
   const [showApplyCredit, setShowApplyCredit] = useState(false);
@@ -2627,32 +2630,36 @@ export function InvoiceDetailPage() {
                             Refund
                           </button>
                         ) : null}
-                        <button
-                          type="button"
-                          className="btn ghost sm"
-                          title="Remove Payment"
-                          onClick={async () => {
-                            if (
-                              !window.confirm(
-                                `Remove this ${moneyCode(p.amount, p.currencyCode ?? currency)} payment?`,
+                        {canDeletePayments && !isOnlinePayment(p) ? (
+                          <button
+                            type="button"
+                            className="btn ghost sm"
+                            title="Remove Payment"
+                            onClick={async () => {
+                              if (
+                                !window.confirm(
+                                  `Remove this ${moneyCode(p.amount, p.currencyCode ?? currency)} payment?`,
+                                )
                               )
-                            )
-                              return;
-                            try {
-                              // The server recomputes the invoice balance and status.
-                              await deletePayment.mutateAsync(p.sourceId);
-                              refresh();
-                              toast("Payment removed", "default");
-                            } catch (err) {
-                              toast(
-                                err instanceof Error ? err.message : "Couldn't remove the payment",
-                                "error",
-                              );
-                            }
-                          }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                                return;
+                              try {
+                                // The server recomputes the invoice balance and status.
+                                await deletePayment.mutateAsync(p.sourceId);
+                                refresh();
+                                toast("Payment removed", "default");
+                              } catch (err) {
+                                toast(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Couldn't remove the payment",
+                                  "error",
+                                );
+                              }
+                            }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        ) : null}
                       </td>
                     </tr>
                   );

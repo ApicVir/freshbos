@@ -608,6 +608,8 @@ describe("failed automatic charges, worded for who reads them", () => {
       "Reason: Your bank needs you to confirm this payment, so it couldn't be charged automatically.",
     );
     expect(client.text).not.toContain("The client's bank");
+    // QA round 3: "Please pay the invoice online." was said twice in a row.
+    expect(client.text.match(/pay the invoice online/gi)).toHaveLength(1);
   });
 
   it("sends no pay link for an invoice that is still a draft, and tells the owner to send it", async () => {
@@ -633,6 +635,25 @@ describe("failed automatic charges, worded for who reads them", () => {
 });
 
 describe("money for a deleted invoice", () => {
+  // QA round 3: paid at 19:47 in New York on Dec 18, the receipt said "Dec 19" (UTC's day).
+  it("dates the client's receipt in the business's timezone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-19T00:47:00Z"));
+    try {
+      const s = await setup();
+      writeSettingsSection(s.t.db, "business", { timezone: "America/New_York" });
+      const inv = s.sentInvoice(100);
+      expect((await s.t.request("DELETE", `/api/resources/invoices/${inv}`)).status).toBe(200);
+      expect((await s.webhook(s.paidOnline(inv, 10000))).status).toBe(200);
+      await s.deliver();
+      const receipt = s.sends.find((m) => to(m) === "ap@example.com")!;
+      expect(receipt.text).toContain("Dec 18, 2026");
+      expect(receipt.text).not.toContain("Dec 19");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a Stripe payment as the client's credit, tells the owner, and acknowledges Stripe once", async () => {
     const s = await setup();
     const inv = s.sentInvoice(100);

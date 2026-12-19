@@ -97,6 +97,7 @@ import { readDocumentAttachment } from "./document-attachments";
 import { canSeeClient } from "./record-scope";
 import {
   FIRST_CHECK_MS,
+  isCheckoutRecorded,
   rememberedCheckout,
   settlePriorCheckout,
 } from "../payments/checkout-reconcile";
@@ -279,6 +280,7 @@ export const getInvoice = defineOp({
       .where(
         and(eq(payments.invoiceSourceId, inv.sourceId), sql`${payments.visibilityState} IS NOT 1`),
       )
+      .orderBy(asc(payments.id))
       .all();
     const payable = isInvoicePayable(inv);
     const stripeAvailable = Boolean(getStripeCheckoutConfig(ctx)) && payable;
@@ -324,6 +326,9 @@ export const getInvoice = defineOp({
           type: p.type ?? "",
           currencyCode: p.currencyCode ?? "",
         })),
+        // A Stripe Checkout the client finished whose payment isn't recorded yet (webhook on its
+        // way, or a bank debit clearing): back from Stripe, the page says "being processed" only then.
+        checkoutPending: stripeCheckoutPending(ctx, inv.rawJson),
         business: publicBusiness(ctx),
         onlinePayment: {
           available: onlinePaymentAvailable,
@@ -1159,3 +1164,10 @@ export const checkoutLinkCheckout = defineOp({
     }
   },
 });
+
+/** True while the Checkout remembered on an invoice has no recorded payment. */
+function stripeCheckoutPending(ctx: OpContext, rawJson: unknown): boolean {
+  const raw = isRecord(rawJson) ? rawJson : {};
+  const id = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
+  return Boolean(id && !isCheckoutRecorded(ctx.sqlite, id));
+}

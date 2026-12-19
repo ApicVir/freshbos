@@ -46,11 +46,13 @@ import { DatePicker } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
 import { Field, Modal, TextField } from "../components/form-bits";
 import {
+  isOnlinePayment,
   isStripePayment,
   RefundPaymentModal,
   useCanRefundPayments,
 } from "../components/refund-payment-modal";
 import { useToast } from "../components/toast";
+import { useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, formatDateShort, money } from "../lib/format";
 import { useToday } from "../lib/business";
@@ -194,6 +196,11 @@ export function PaymentsPage() {
   const updatePayment = useUpdateResource("payments");
   const deletePayment = useDeleteResource("payments");
   const canRefund = useCanRefundPayments();
+  // Roles without Delete Records (Manager, Accountant) get no Delete; the server refuses it too.
+  const can = useCanRequest();
+  const canDeletePayments = can("DELETE", "/api/resources/payments/x");
+  const canDeleteOtherIncome = can("DELETE", "/api/resources/otherIncomes/x");
+  const canDeleteCredits = can("DELETE", "/api/resources/creditNotes/x");
   const [refunding, setRefunding] = useState<PaymentRowExtended | null>(null);
 
   const createOtherIncome = useCreateResource("otherIncomes");
@@ -1099,37 +1106,47 @@ export function PaymentsPage() {
             }
           }}
           onEditRow={(p) => openInlineEditPayment(p)}
-          onDeleteRow={async (p) => {
-            const effect = p.invoiceSourceId
-              ? " The linked invoice will show this amount as unpaid again."
-              : "";
-            if (
-              !window.confirm(
-                `Delete this payment of ${money(p.amount, p.currencyCode ?? undefined)}?${effect}`,
-              )
-            )
-              return;
-            try {
-              await deletePayment.mutateAsync(p.sourceId);
-              toast("Payment deleted", "success");
-            } catch (err) {
-              toast(`Could not delete payment: ${(err as Error).message}`, "error");
-            }
-          }}
-          onBulkDelete={async (rows) => {
-            const linked = rows.filter((r) => r.invoiceSourceId).length;
-            const effect = linked
-              ? ` ${linked} linked invoice(s) will show these amounts as unpaid again.`
-              : "";
-            if (!window.confirm(`Delete ${rows.length} payment(s)?${effect}`)) return;
-            const results = await Promise.allSettled(
-              rows.map((r) => deletePayment.mutateAsync(r.sourceId)),
-            );
-            const failed = results.filter((r) => r.status === "rejected").length;
-            if (failed)
-              toast(`Deleted ${rows.length - failed} payment(s); ${failed} failed`, "error");
-            else toast(`Deleted ${rows.length} payment(s)`, "success");
-          }}
+          // Online (Stripe, PayPal) payments can only be refunded, never deleted (FreshBooks).
+          canDeleteRow={(p) => !isOnlinePayment(p)}
+          onDeleteRow={
+            !canDeletePayments
+              ? undefined
+              : async (p) => {
+                  const effect = p.invoiceSourceId
+                    ? " The linked invoice will show this amount as unpaid again."
+                    : "";
+                  if (
+                    !window.confirm(
+                      `Delete this payment of ${money(p.amount, p.currencyCode ?? undefined)}?${effect}`,
+                    )
+                  )
+                    return;
+                  try {
+                    await deletePayment.mutateAsync(p.sourceId);
+                    toast("Payment deleted", "success");
+                  } catch (err) {
+                    toast(`Could not delete payment: ${(err as Error).message}`, "error");
+                  }
+                }
+          }
+          onBulkDelete={
+            !canDeletePayments
+              ? undefined
+              : async (rows) => {
+                  const linked = rows.filter((r) => r.invoiceSourceId).length;
+                  const effect = linked
+                    ? ` ${linked} linked invoice(s) will show these amounts as unpaid again.`
+                    : "";
+                  if (!window.confirm(`Delete ${rows.length} payment(s)?${effect}`)) return;
+                  const results = await Promise.allSettled(
+                    rows.map((r) => deletePayment.mutateAsync(r.sourceId)),
+                  );
+                  const failed = results.filter((r) => r.status === "rejected").length;
+                  if (failed)
+                    toast(`Deleted ${rows.length - failed} payment(s); ${failed} failed`, "error");
+                  else toast(`Deleted ${rows.length} payment(s)`, "success");
+                }
+          }
           moreRowActions={[
             {
               label: "Refund",
@@ -1380,29 +1397,38 @@ export function PaymentsPage() {
             setOtherNote(String(raw?.note ?? ""));
             setInlineOtherOpen(true);
           }}
-          onDeleteRow={async (r) => {
-            if (!window.confirm("Delete this income entry? This cannot be undone.")) return;
-            try {
-              await deleteOtherIncome.mutateAsync(r.sourceId);
-              toast("Other income entry deleted", "success");
-            } catch (err) {
-              toast(`Could not delete income entry: ${(err as Error).message}`, "error");
-            }
-          }}
-          onBulkDelete={async (rows) => {
-            if (
-              !window.confirm(
-                `Delete ${rows.length} income entr${rows.length === 1 ? "y" : "ies"}? This cannot be undone.`,
-              )
-            )
-              return;
-            const results = await Promise.allSettled(
-              rows.map((r) => deleteOtherIncome.mutateAsync(r.sourceId)),
-            );
-            const failed = results.filter((r) => r.status === "rejected").length;
-            if (failed) toast(`Deleted ${rows.length - failed} entries; ${failed} failed`, "error");
-            else toast(`Deleted ${rows.length} entries`, "success");
-          }}
+          onDeleteRow={
+            !canDeleteOtherIncome
+              ? undefined
+              : async (r) => {
+                  if (!window.confirm("Delete this income entry? This cannot be undone.")) return;
+                  try {
+                    await deleteOtherIncome.mutateAsync(r.sourceId);
+                    toast("Other income entry deleted", "success");
+                  } catch (err) {
+                    toast(`Could not delete income entry: ${(err as Error).message}`, "error");
+                  }
+                }
+          }
+          onBulkDelete={
+            !canDeleteOtherIncome
+              ? undefined
+              : async (rows) => {
+                  if (
+                    !window.confirm(
+                      `Delete ${rows.length} income entr${rows.length === 1 ? "y" : "ies"}? This cannot be undone.`,
+                    )
+                  )
+                    return;
+                  const results = await Promise.allSettled(
+                    rows.map((r) => deleteOtherIncome.mutateAsync(r.sourceId)),
+                  );
+                  const failed = results.filter((r) => r.status === "rejected").length;
+                  if (failed)
+                    toast(`Deleted ${rows.length - failed} entries; ${failed} failed`, "error");
+                  else toast(`Deleted ${rows.length} entries`, "success");
+                }
+          }
           loading={otherIncomesQuery.isLoading}
           emptyMessage="No other income recorded yet. Click [+] above to log non-invoice income."
           resourceLabel="Other Income"
@@ -1420,30 +1446,41 @@ export function PaymentsPage() {
           quickAddTitle="New Credit Note"
           onRowClick={(r) => setViewingCreditNote(r)}
           onEditRow={(r) => setViewingCreditNote(r)}
-          onDeleteRow={async (r) => {
-            if (
-              !window.confirm(
-                "Delete this credit note permanently? Credit already applied to invoices stays recorded as payments.",
-              )
-            )
-              return;
-            try {
-              await deleteCreditNote.mutateAsync(r.sourceId);
-              toast("Credit note deleted", "success");
-            } catch (err) {
-              toast(`Could not delete credit note: ${(err as Error).message}`, "error");
-            }
-          }}
-          onBulkDelete={async (rows) => {
-            if (!window.confirm(`Delete ${rows.length} credit note(s) permanently?`)) return;
-            const results = await Promise.allSettled(
-              rows.map((r) => deleteCreditNote.mutateAsync(r.sourceId)),
-            );
-            const failed = results.filter((r) => r.status === "rejected").length;
-            if (failed)
-              toast(`Deleted ${rows.length - failed} credit note(s); ${failed} failed`, "error");
-            else toast(`Deleted ${rows.length} credit note(s)`, "success");
-          }}
+          onDeleteRow={
+            !canDeleteCredits
+              ? undefined
+              : async (r) => {
+                  if (
+                    !window.confirm(
+                      "Delete this credit note permanently? Credit already applied to invoices stays recorded as payments.",
+                    )
+                  )
+                    return;
+                  try {
+                    await deleteCreditNote.mutateAsync(r.sourceId);
+                    toast("Credit note deleted", "success");
+                  } catch (err) {
+                    toast(`Could not delete credit note: ${(err as Error).message}`, "error");
+                  }
+                }
+          }
+          onBulkDelete={
+            !canDeleteCredits
+              ? undefined
+              : async (rows) => {
+                  if (!window.confirm(`Delete ${rows.length} credit note(s) permanently?`)) return;
+                  const results = await Promise.allSettled(
+                    rows.map((r) => deleteCreditNote.mutateAsync(r.sourceId)),
+                  );
+                  const failed = results.filter((r) => r.status === "rejected").length;
+                  if (failed)
+                    toast(
+                      `Deleted ${rows.length - failed} credit note(s); ${failed} failed`,
+                      "error",
+                    );
+                  else toast(`Deleted ${rows.length} credit note(s)`, "success");
+                }
+          }
           moreRowActions={[
             {
               label: "View Credit Note Sheet",
@@ -3012,6 +3049,7 @@ export function CheckoutLinksPage() {
   const createCheckoutLink = useCreateResource("checkoutLinks");
   const updateCheckoutLink = useUpdateResource("checkoutLinks");
   const deleteCheckoutLink = useDeleteResource("checkoutLinks");
+  const canDeleteLinks = useCanRequest()("DELETE", "/api/resources/checkoutLinks/x");
 
   const [showNewModal, setShowNewModal] = useState(false);
   const [editingLink, setEditingLink] = useState<CheckoutLinkRow | null>(null);
@@ -3232,34 +3270,43 @@ export function CheckoutLinksPage() {
           setEditingLink(r);
           setShowNewModal(true);
         }}
-        onDeleteRow={async (r) => {
-          if (
-            !window.confirm(
-              "Delete this checkout link? Anyone with the link will no longer be able to pay through it.",
-            )
-          )
-            return;
-          try {
-            await deleteCheckoutLink.mutateAsync(r.sourceId);
-            toast("Checkout link deleted", "success");
-          } catch (err) {
-            toast(`Could not delete checkout link: ${(err as Error).message}`, "error");
-          }
-        }}
-        onBulkDelete={async (rows) => {
-          if (
-            !window.confirm(
-              `Delete ${rows.length} checkout link(s)? Their public URLs will stop working.`,
-            )
-          )
-            return;
-          const results = await Promise.allSettled(
-            rows.map((r) => deleteCheckoutLink.mutateAsync(r.sourceId)),
-          );
-          const failed = results.filter((r) => r.status === "rejected").length;
-          if (failed) toast(`Deleted ${rows.length - failed} link(s); ${failed} failed`, "error");
-          else toast(`Deleted ${rows.length} link(s)`, "success");
-        }}
+        onDeleteRow={
+          !canDeleteLinks
+            ? undefined
+            : async (r) => {
+                if (
+                  !window.confirm(
+                    "Delete this checkout link? Anyone with the link will no longer be able to pay through it.",
+                  )
+                )
+                  return;
+                try {
+                  await deleteCheckoutLink.mutateAsync(r.sourceId);
+                  toast("Checkout link deleted", "success");
+                } catch (err) {
+                  toast(`Could not delete checkout link: ${(err as Error).message}`, "error");
+                }
+              }
+        }
+        onBulkDelete={
+          !canDeleteLinks
+            ? undefined
+            : async (rows) => {
+                if (
+                  !window.confirm(
+                    `Delete ${rows.length} checkout link(s)? Their public URLs will stop working.`,
+                  )
+                )
+                  return;
+                const results = await Promise.allSettled(
+                  rows.map((r) => deleteCheckoutLink.mutateAsync(r.sourceId)),
+                );
+                const failed = results.filter((r) => r.status === "rejected").length;
+                if (failed)
+                  toast(`Deleted ${rows.length - failed} link(s); ${failed} failed`, "error");
+                else toast(`Deleted ${rows.length} link(s)`, "success");
+              }
+        }
         moreRowActions={[
           {
             label: "Open Checkout Page ↗",

@@ -615,10 +615,16 @@ describe("credit notes", () => {
       dueDate: FUTURE,
       lines: [{ name: "B", qty: 1, unitCost: 50 }],
     });
+    // Asking for more than is left is refused, not cut down; without an amount, what's left is used.
+    await expect(
+      executeResourceAction(db, "creditNotes", cn.sourceId, "apply_credit", {
+        invoiceSourceId: inv2.sourceId,
+        amount: 999,
+      }),
+    ).rejects.toThrow(/The credit only has 10.00 remaining/);
     const res2 = any(
       await executeResourceAction(db, "creditNotes", cn.sourceId, "apply_credit", {
         invoiceSourceId: inv2.sourceId,
-        amount: 999,
       }),
     );
     expect(res2.payment.amount).toBe("10.00");

@@ -179,6 +179,8 @@ export interface ListTableProps<T> {
   onAddPaymentRow?: (row: T) => void;
   onArchiveRow?: (row: T) => void;
   onDeleteRow?: (row: T) => void;
+  /** Rows that can't be deleted (an online payment) get no Delete action, alone or in a selection. */
+  canDeleteRow?: (row: T) => boolean;
   onSendEmailRow?: (row: T) => void;
   moreRowActions?: RowAction<T>[];
   /** Archived & Deleted toggle + Feedback footer */
@@ -221,6 +223,7 @@ export function ListTable<T>({
   onAddPaymentRow,
   onArchiveRow,
   onDeleteRow,
+  canDeleteRow,
   onSendEmailRow,
   moreRowActions,
   resourceLabel,
@@ -377,6 +380,9 @@ export function ListTable<T>({
         ? "Delete this item? This can't be undone."
         : `Delete ${count} items? This can't be undone.`,
     );
+
+  const deletable = (row: T) =>
+    Boolean(onDeleteRow || onBulkDelete) && (!canDeleteRow || canDeleteRow(row));
 
   const deleteOne = (row: T) => {
     if (!onDeleteRow || !confirmed(1)) return;
@@ -759,7 +765,7 @@ export function ListTable<T>({
                   <Archive size={13} /> Archive
                 </button>
               )}
-              {(onBulkDelete || onDeleteRow) && (
+              {(onBulkDelete || onDeleteRow) && selectedRows.every(deletable) && (
                 <button
                   type="button"
                   className="btn sm danger"
@@ -946,16 +952,19 @@ export function ListTable<T>({
                                   <Archive />
                                 </button>
                               )}
-                              {onDeleteRow && !moreRowActions && !onSendEmailRow && (
-                                <button
-                                  type="button"
-                                  className="ui-row-hover-btn"
-                                  title="Delete"
-                                  onClick={() => deleteOne(row)}
-                                >
-                                  <Trash2 />
-                                </button>
-                              )}
+                              {onDeleteRow &&
+                                deletable(row) &&
+                                !moreRowActions &&
+                                !onSendEmailRow && (
+                                  <button
+                                    type="button"
+                                    className="ui-row-hover-btn"
+                                    title="Delete"
+                                    onClick={() => deleteOne(row)}
+                                  >
+                                    <Trash2 />
+                                  </button>
+                                )}
                               {(moreRowActions ||
                                 onSendEmailRow ||
                                 (onDeleteRow && (moreRowActions || onSendEmailRow))) && (
@@ -992,7 +1001,7 @@ export function ListTable<T>({
                                             {act.label}
                                           </button>
                                         ))}
-                                      {onDeleteRow && (
+                                      {onDeleteRow && deletable(row) && (
                                         <button
                                           type="button"
                                           style={{ color: "var(--red)" }}

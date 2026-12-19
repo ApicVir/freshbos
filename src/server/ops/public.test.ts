@@ -1071,6 +1071,12 @@ describe("Stripe Checkout for an invoice", () => {
     expect(data(await pay(30)).url).toBe("https://checkout.stripe.com/c/cs_2");
     expect(stripe.sessions.get("cs_1")!.status).toBe("expired");
 
+    // Back from Stripe before the webhook: the page says "being processed" (QA round 3: it said so
+    // after the payment was recorded too).
+    const view = async () =>
+      data(await t.run("public.invoice", { token }, "GET", `/api/public/invoices/${token}`)).data;
+    expect((await view()).checkoutPending).toBe(true);
+
     // cs_2 is paid and recorded; the remaining 50.00 gets a new Checkout.
     stripe.pay("cs_2", "paid");
     const event = JSON.stringify({
@@ -1097,6 +1103,7 @@ describe("Stripe Checkout for an invoice", () => {
         "/api/webhooks/stripe",
       ),
     ).toMatchObject({ ok: true });
+    expect((await view()).checkoutPending).toBe(false);
     expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_3");
     expect(stripe.created).toEqual([8000, 3000, 5000]);
   });
