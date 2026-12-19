@@ -26,6 +26,7 @@ import { usePageTitle } from "../lib/page-title";
 import { NotFoundScreen } from "../components/route-status";
 import { fiscalYearLabel, fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
 import { DialogBox } from "../components/form-bits";
+import { DatePicker } from "../components/date-input";
 
 type ReportColumn = {
   key: string;
@@ -1940,12 +1941,10 @@ function ReportDetailView() {
                   >
                     As of
                   </label>
-                  <input
+                  <DatePicker
                     id="report-as-of"
-                    type="date"
-                    className="input"
                     value={draftEnd}
-                    onChange={(e) => setDraftEnd(e.target.value)}
+                    onChange={(v) => setDraftEnd(v)}
                     style={{ width: "100%" }}
                   />
                   <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>
@@ -2003,13 +2002,12 @@ function ReportDetailView() {
                       >
                         Start Date
                       </label>
-                      <input
-                        type="date"
-                        className="input"
+                      <DatePicker
+                        aria-label="Start Date"
                         value={draftStart}
-                        onChange={(e) => {
+                        onChange={(v) => {
                           setDraftPreset("custom");
-                          setDraftStart(e.target.value);
+                          setDraftStart(v);
                         }}
                       />
                     </div>
@@ -2024,13 +2022,12 @@ function ReportDetailView() {
                       >
                         End Date
                       </label>
-                      <input
-                        type="date"
-                        className="input"
+                      <DatePicker
+                        aria-label="End Date"
                         value={draftEnd}
-                        onChange={(e) => {
+                        onChange={(v) => {
                           setDraftPreset("custom");
-                          setDraftEnd(e.target.value);
+                          setDraftEnd(v);
                         }}
                       />
                     </div>

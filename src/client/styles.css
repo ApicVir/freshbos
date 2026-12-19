@@ -2937,12 +2937,6 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
 .cal-select:focus {
   border-color: var(--border);
 }
-.cal-typed {
-  width: 100%;
-  height: 30px;
-  font-size: 12.5px;
-  margin-bottom: 8px;
-}
 .cal-nav {
   width: 28px;
   height: 28px;
@@ -2956,11 +2950,6 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
 }
 .cal-nav:hover {
   background: var(--gray-soft);
-}
-.cal-grid {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 2px;
 }
 .cal-dow {
   text-align: center;
@@ -2981,9 +2970,9 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
 .cal-day:hover {
   background: var(--accent-soft);
 }
+/* Days of the next and previous month: lighter than this month's, still 4.5:1 (WCAG 1.4.3). */
 .cal-day.muted {
-  color: var(--text-faint);
-  opacity: 0.5;
+  color: var(--text-muted);
 }
 .cal-day.today {
   font-weight: 800;
@@ -4429,4 +4418,69 @@ main.content:focus {
   .report-fav-empty {
     display: none !important;
   }
+}
+
+/* The shared date field (#504): a YYYY-MM-DD text box with a calendar button inside its right edge. */
+.date-input {
+  min-width: 140px;
+}
+.date-input-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.date-input-box .input {
+  width: 100%;
+  padding-right: 34px;
+  font-variant-numeric: tabular-nums;
+}
+.date-input-box .cal-anchor {
+  position: static;
+}
+.date-input-box .cal-btn {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.cal-anchor {
+  position: relative;
+  display: inline-flex;
+}
+.cal-btn {
+  width: 28px;
+  height: 28px;
+  max-height: calc(100% - 4px);
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.cal-btn:hover {
+  background: var(--gray-soft);
+  color: var(--text);
+}
+.cal-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.ctl-pop.cal-pop {
+  right: auto;
+  width: max-content;
+  max-height: none;
+  overflow: visible;
+}
+.cal-grid {
+  border-collapse: separate;
+  border-spacing: 2px;
+  width: 100%;
+}
+.cal-grid td {
+  padding: 0;
+}
+.cal-grid .cal-day {
+  width: 100%;
 }

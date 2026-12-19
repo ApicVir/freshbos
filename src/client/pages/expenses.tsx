@@ -121,6 +121,7 @@ import type { ExportFilter } from "./expense-export";
 import { inlineExpenseBody } from "./expense-inline-body";
 import { DecimalInput } from "../components/decimal-input";
 import { DialogBox } from "../components/form-bits";
+import { DatePicker } from "../components/date-input";
 
 // ─── Local Types & Hooks for Expenses / Files ────────────────────────────────
 
@@ -1530,12 +1531,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
 
             <div className="field">
               <label htmlFor="inline-expense-date">Date</label>
-              <input
+              <DatePicker
                 id="inline-expense-date"
-                type="date"
-                className="input"
                 value={newDate || today}
-                onChange={(e) => setNewDate(e.target.value)}
+                onChange={(v) => setNewDate(v)}
               />
             </div>
 
@@ -2008,23 +2007,19 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
 
             <div className="field">
               <label htmlFor="expense-filter-date-from">Date From</label>
-              <input
+              <DatePicker
                 id="expense-filter-date-from"
-                type="date"
-                className="input"
                 value={filterDateFrom}
-                onChange={(e) => setFilterDateFrom(e.target.value)}
+                onChange={(v) => setFilterDateFrom(v)}
               />
             </div>
 
             <div className="field">
               <label htmlFor="expense-filter-date-to">Date To</label>
-              <input
+              <DatePicker
                 id="expense-filter-date-to"
-                type="date"
-                className="input"
                 value={filterDateTo}
-                onChange={(e) => setFilterDateTo(e.target.value)}
+                onChange={(v) => setFilterDateTo(v)}
               />
             </div>
 
@@ -2753,13 +2748,7 @@ function ExpenseDetailReceiptDrawer({
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
               <div className="field">
                 <label htmlFor={idFor("date")}>Date</label>
-                <input
-                  id={idFor("date")}
-                  type="date"
-                  className="input"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                />
+                <DatePicker id={idFor("date")} value={date} onChange={(v) => setDate(v)} />
               </div>
 
               <div className="field">
@@ -4330,12 +4319,7 @@ function UploadReceiptToExpenseModal({
             </div>
             <div className="field">
               <label>Date</label>
-              <input
-                type="date"
-                className="input"
-                value={date || today}
-                onChange={(e) => setDate(e.target.value)}
-              />
+              <DatePicker aria-label="Date" value={date || today} onChange={(v) => setDate(v)} />
             </div>
           </div>
 
@@ -4886,12 +4870,10 @@ export function BillsPage() {
               </div>
               <div className="field">
                 <label htmlFor="bill-payment-date">Payment Date</label>
-                <input
+                <DatePicker
                   id="bill-payment-date"
-                  type="date"
-                  className="input"
                   value={payDate}
-                  onChange={(e) => setPayDate(e.target.value)}
+                  onChange={(v) => setPayDate(v)}
                 />
               </div>
               <div className="field">

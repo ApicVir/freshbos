@@ -29,6 +29,7 @@ import type { BankConnectionRow } from "./reporting/bank-connections";
 import { currencyChoices } from "./reporting/currencies";
 import { DecimalInput } from "../components/decimal-input";
 import { DialogBox } from "../components/form-bits";
+import { DatePicker } from "../components/date-input";
 
 // ---------- 9 Accounting Reports Metadata ----------
 
@@ -731,11 +732,10 @@ export function AccountingPage() {
             </div>
             <div className="field" style={{ marginBottom: 14 }}>
               <label>As of</label>
-              <input
-                type="date"
-                className="input"
+              <DatePicker
+                aria-label="As of"
                 value={openingBalanceDate}
-                onChange={(e) => setOpeningBalanceDate(e.target.value)}
+                onChange={(v) => setOpeningBalanceDate(v)}
               />
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
@@ -1298,12 +1298,7 @@ export function JournalEntriesPage() {
               </div>
               <div className="field">
                 <label>Date *</label>
-                <input
-                  type="date"
-                  className="input"
-                  value={entryDate}
-                  onChange={(e) => setEntryDate(e.target.value)}
-                />
+                <DatePicker aria-label="Date" value={entryDate} onChange={(v) => setEntryDate(v)} />
               </div>
               <div className="field">
                 <label>Currency</label>

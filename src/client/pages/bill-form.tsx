@@ -34,6 +34,7 @@ import {
 import type { BillLineDraft, BillTaxOption } from "./bill-lines";
 import { DecimalInput } from "../components/decimal-input";
 import { QTY_DECIMALS, UNIT_COST_DECIMALS } from "../../shared/money";
+import { DatePicker } from "../components/date-input";
 
 type Json = Record<string, unknown>;
 
@@ -515,23 +516,11 @@ export function useBillForm({
         </div>
         <div className="field">
           <label htmlFor="bill-issue-date">Issue Date</label>
-          <input
-            id="bill-issue-date"
-            type="date"
-            className="input"
-            value={issueDate}
-            onChange={(e) => setIssueDate(e.target.value)}
-          />
+          <DatePicker id="bill-issue-date" value={issueDate} onChange={(v) => setIssueDate(v)} />
         </div>
         <div className="field">
           <label htmlFor="bill-due-date">Due Date</label>
-          <input
-            id="bill-due-date"
-            type="date"
-            className="input"
-            value={dueDate}
-            onChange={(e) => setDueDate(e.target.value)}
-          />
+          <DatePicker id="bill-due-date" value={dueDate} onChange={(v) => setDueDate(v)} />
         </div>
         <div className="field">
           <label htmlFor="bill-currency">Currency</label>

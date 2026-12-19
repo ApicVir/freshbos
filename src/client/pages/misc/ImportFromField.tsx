@@ -63,6 +63,7 @@ export function ImportFromField({
         {preset === "custom" ? (
           <div style={{ minWidth: 160 }}>
             <DatePicker
+              aria-label={`${label}: date`}
               value={custom}
               onChange={(v) => {
                 setCustom(v);

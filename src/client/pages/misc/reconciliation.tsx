@@ -10,7 +10,7 @@ import type { GenericRow } from "../../lib/api";
 import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../../shared/uncategorized";
 import { PageHeader, StatusBadge } from "../../components/ui";
 import { Field, Modal } from "../../components/form-bits";
-import { MoneyInput } from "../../components/inputs";
+import { DatePicker, MoneyInput } from "../../components/inputs";
 import { useToast } from "../../components/toast";
 import { formatDate, money } from "../../lib/format";
 import { useCanRequest } from "../../lib/can";
@@ -715,12 +715,7 @@ function DateField({
 }) {
   return (
     <Field label={label} required={required}>
-      <input
-        className="input"
-        type="date"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
+      <DatePicker value={value} onChange={(v) => onChange(v)} />
     </Field>
   );
 }
