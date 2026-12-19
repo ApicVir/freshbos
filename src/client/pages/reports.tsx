@@ -1523,12 +1523,13 @@ function ReportDetailView() {
           transition: "max-width 0.2s ease",
         }}
       >
-        {/* Paper Header */}
+        {/* Paper Header: the pills wrap under the title on phones (#686). */}
         <div
           style={{
             display: "flex",
             alignItems: "flex-start",
             justifyContent: "space-between",
+            flexWrap: "wrap",
             gap: 16,
             marginBottom: 28,
           }}
@@ -1593,7 +1594,10 @@ function ReportDetailView() {
             </div>
           </div>
 
-          <div className="no-print" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div
+            className="no-print"
+            style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}
+          >
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}

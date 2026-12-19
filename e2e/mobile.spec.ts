@@ -1,15 +1,51 @@
 import type { Page } from "@playwright/test";
-import { api, createClient, createInvoice, expect, test } from "./helpers";
+import {
+  api,
+  create,
+  createClient,
+  createInvoice,
+  expect,
+  simulatedEmailsSince,
+  test,
+} from "./helpers";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
 /** The page doesn't scroll sideways: nothing is wider than the 390px screen. */
 async function expectNoSideScroll(page: Page) {
-  const overflow = await page.evaluate(() => {
+  const screen = page.viewportSize()?.width ?? 0;
+  const { overflow, culprits } = await page.evaluate((width) => {
     const doc = document.scrollingElement ?? document.documentElement;
-    return doc.scrollWidth - doc.clientWidth;
-  });
-  expect(overflow, `${page.url()} scrolls sideways by ${overflow}px`).toBeLessThanOrEqual(1);
+    // The elements sticking out past the screen's right edge, to say what to fix.
+    // (Elements inside a scroller that clips them don't count.)
+    const clipped = (el: Element) => {
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement)
+        if (getComputedStyle(p).overflowX !== "visible") return true;
+      return false;
+    };
+    const culprits = [...document.querySelectorAll("body *")]
+      .filter((el) => el.getBoundingClientRect().right > width + 1 && !clipped(el))
+      .slice(0, 5)
+      .map((el) => {
+        const cls = typeof el.className === "string" ? el.className.split(" ")[0] : "";
+        const r = Math.round(el.getBoundingClientRect().right);
+        return `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ""}→${r}px`;
+      });
+    return { overflow: doc.scrollWidth - doc.clientWidth, culprits };
+  }, screen);
+  expect(
+    overflow,
+    `${page.url()} scrolls sideways by ${overflow}px (${culprits.join(", ")})`,
+  ).toBeLessThanOrEqual(1);
+}
+
+/** The element is fully inside the screen's width. */
+async function expectOnScreen(page: Page, locator: import("@playwright/test").Locator) {
+  const width = page.viewportSize()?.width ?? 0;
+  const box = await locator.boundingBox();
+  expect(box, "element is rendered").not.toBeNull();
+  expect(box!.x, "left edge on screen").toBeGreaterThanOrEqual(-1);
+  expect(box!.x + box!.width, "right edge on screen").toBeLessThanOrEqual(width + 1);
 }
 
 test("key pages work at 390px wide", async ({ page }) => {
@@ -29,6 +65,7 @@ test("key pages work at 390px wide", async ({ page }) => {
     ["/reports", "Reports"],
     ["/reports/profit-loss", "Profit and Loss"],
     ["/settings", "Settings"],
+    ["/accounting", "Accounting"],
   ];
   for (const [path, heading] of pages) {
     await page.goto(path);
@@ -105,5 +142,94 @@ test.describe("at 320px wide (#523)", () => {
     const m = await menu.boundingBox();
     expect(m?.x ?? -1).toBeGreaterThanOrEqual(0);
     expect((m?.x ?? 0) + (m?.width ?? 0)).toBeLessThanOrEqual(320);
+  });
+});
+
+test.describe("phones, part 2 (#686)", () => {
+  test("Accounting's bank accounts table scrolls inside its card at 390px", async ({ page }) => {
+    await create(page, "bankConnections", {
+      institutionName: "Acme Bank of Examples",
+      accountName: "Acme Everyday Checking",
+      accountMask: "1234",
+      balance: 110,
+    });
+    await page.goto("/accounting");
+    await expect(page.getByText("Acme Bank of Examples").first()).toBeVisible();
+    await expectNoSideScroll(page);
+    await expectOnScreen(page, page.getByRole("button", { name: /menu/i }).first());
+  });
+
+  test.describe("at 320px", () => {
+    test.use({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
+
+    test("staff pages don't scroll sideways", async ({ page }) => {
+      await create(page, "bankConnections", {
+        institutionName: "Acme Bank of Examples",
+        accountName: "Acme Everyday Checking",
+        balance: 110,
+      });
+      const client = await createClient(page);
+      const invoice = await createInvoice(page, client.sourceId, 1234.5);
+      for (const path of [
+        "/accounting",
+        `/clients/${client.sourceId}`,
+        `/invoices/${invoice.sourceId}`,
+        `/invoices/${invoice.sourceId}/edit`,
+        "/reports/general-ledger",
+        "/reports/accounts-aging",
+        "/settings/payments",
+      ]) {
+        await page.goto(path);
+        await expect(page.getByRole("heading", { level: 1 }).first(), path).toBeVisible();
+        await expectNoSideScroll(page);
+      }
+
+      // The invoice's actions fit, and More Actions opens on screen.
+      await page.goto(`/invoices/${invoice.sourceId}`);
+      await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+      await expectOnScreen(page, page.getByRole("button", { name: /^Send/ }).first());
+      await page.getByRole("button", { name: "More Actions" }).first().click();
+      const menu = page.getByRole("menu").first();
+      await expect(menu).toBeVisible();
+      await expectOnScreen(page, menu);
+      // It ends above the bottom of the screen (scrolling inside itself when it's long).
+      const m = await menu.boundingBox();
+      expect((m?.y ?? 0) + (m?.height ?? 0)).toBeLessThanOrEqual(640);
+      const del = menu.getByRole("menuitem", { name: "Delete" });
+      await del.scrollIntoViewIfNeeded();
+      await expect(del).toBeInViewport();
+    });
+
+    test("the signed-in client portal doesn't scroll sideways", async ({ page, browser }) => {
+      const client = await createClient(page);
+      await createInvoice(page, client.sourceId, 1234.5);
+      const context = await browser.newContext({
+        storageState: { cookies: [], origins: [] },
+        viewport: { width: 320, height: 640 },
+        isMobile: true,
+        hasTouch: true,
+      });
+      const clientPage = await context.newPage();
+      const since = Date.now() - 1000;
+      await clientPage.goto("/portal");
+      await clientPage.getByLabel("Email").fill(client.email);
+      await clientPage.getByRole("button", { name: "Email me a sign-in link" }).click();
+      await expect(clientPage.getByRole("main")).toContainText(/emailed a sign-in link/);
+      let signIn: string | undefined;
+      await expect
+        .poll(() => {
+          signIn = simulatedEmailsSince(since)
+            .map((text) => /https?:\/\/\S+\/portal#token=\S+/.exec(text)?.[0])
+            .find(Boolean);
+          return signIn;
+        })
+        .toBeTruthy();
+      await clientPage.goto(signIn!);
+      await clientPage.getByRole("button", { name: "Continue" }).click();
+      await expect(clientPage.getByRole("main")).toContainText(client.organization);
+      await expect(clientPage.getByRole("main")).toContainText("$1,234.50");
+      await expectNoSideScroll(clientPage);
+      await context.close();
+    });
   });
 });

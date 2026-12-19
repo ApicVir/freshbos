@@ -2552,14 +2552,16 @@ export function SettingsDetailPage() {
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
+                flexWrap: "wrap",
                 gap: 16,
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 14, minWidth: 0 }}>
                 <div
                   style={{
                     width: 48,
                     height: 48,
+                    flex: "none",
                     borderRadius: 10,
                     background: "#635bff",
                     color: "#fff",
@@ -2573,7 +2575,7 @@ export function SettingsDetailPage() {
                   S
                 </div>
                 <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <span style={{ fontSize: 16, fontWeight: 700, color: "#18294a" }}>Stripe</span>
                     <StatusPill tone={savedEnabled ? "ok" : "muted"}>
                       {savedEnabled ? "Configured" : "Not connected"}
@@ -2690,14 +2692,16 @@ export function SettingsDetailPage() {
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
+                flexWrap: "wrap",
                 gap: 16,
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 14, minWidth: 0 }}>
                 <div
                   style={{
                     width: 48,
                     height: 48,
+                    flex: "none",
                     borderRadius: 10,
                     background: "#003087",
                     color: "#fff",
@@ -2711,7 +2715,7 @@ export function SettingsDetailPage() {
                   P
                 </div>
                 <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <span style={{ fontSize: 16, fontWeight: 700, color: "#18294a" }}>PayPal</span>
                     <StatusPill tone={allSettings?.payments.paypalConfigured ? "ok" : "muted"}>
                       {allSettings?.payments.paypalConfigured ? "Configured" : "Not connected"}

@@ -296,6 +296,10 @@ export function onTabListKeyDown(e: ReactKeyboardEvent<HTMLElement>) {
 export function Dropdown({ label, children }: { label: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useMenuDismiss(open, () => setOpen(false));
+  const menuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (open && menuRef.current) keepMenuOnScreen(menuRef.current);
+  }, [open]);
   const cleanLabel = typeof label === "string" ? label.replace(/\s*[▾▼⌄]+$/, "") : label;
   return (
     <div className="dropdown" ref={ref}>
@@ -310,12 +314,38 @@ export function Dropdown({ label, children }: { label: ReactNode; children: Reac
         <ChevronDown size={15} />
       </button>
       {open && (
-        <div className="menu" role="menu" onClick={() => setOpen(false)}>
+        <div className="menu" role="menu" ref={menuRef} onClick={() => setOpen(false)}>
           {children}
         </div>
       )}
     </div>
   );
+}
+
+/**
+ * A menu opened under a button near the screen's left edge would start off-screen (it's aligned to
+ * the button's right edge), and a long one would end below the fold on a phone (#686): align it to
+ * the button's left edge instead, and let it scroll inside the screen's height.
+ */
+export function keepMenuOnScreen(menu: HTMLElement, margin = 8) {
+  menu.style.left = "";
+  menu.style.right = "";
+  menu.style.maxHeight = "";
+  menu.style.overflowY = "";
+  const r = menu.getBoundingClientRect();
+  if (r.left < margin) {
+    menu.style.left = "0";
+    menu.style.right = "auto";
+    const after = menu.getBoundingClientRect();
+    if (after.right > window.innerWidth - margin)
+      menu.style.left = `${margin - after.left + menu.offsetLeft}px`;
+  }
+  const top = menu.getBoundingClientRect().top;
+  const room = window.innerHeight - top - margin;
+  if (r.height > room && room >= 160) {
+    menu.style.maxHeight = `${room}px`;
+    menu.style.overflowY = "auto";
+  }
 }
 
 // ---------- Sortable table ----------

@@ -399,7 +399,7 @@ export function AccountingPage() {
             </h2>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
             <Link
               to="/banking"
               style={{
@@ -444,79 +444,84 @@ export function AccountingPage() {
           ) : (bankConnections.data ?? []).length === 0 ? (
             <NoBankConnections />
           ) : (
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th style={{ width: "36%" }}>Your Bank Accounts</th>
-                  <th style={{ width: "26%" }}>Transactions</th>
-                  <th className="num">Bank Balance</th>
-                  <th className="num">Opening Balance</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(bankConnections.data ?? []).map((c) => {
-                  const raw = (c.rawJson ?? {}) as {
-                    openingBalance?: string | number;
-                    openingBalanceDate?: string;
-                  };
-                  const cur = c.currencyCode || undefined;
-                  const badge = statusBadge(c.status);
-                  const txCount = txCountByConnection.get(c.sourceId) ?? 0;
-                  return (
-                    <tr key={c.sourceId} style={{ cursor: "default" }}>
-                      <td>
-                        <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-                          <Landmark
-                            size={16}
-                            style={{ color: "var(--ui-navy)", marginTop: 3, flex: "none" }}
-                          />
-                          <div>
-                            <div style={{ fontWeight: 700, color: "var(--ui-navy)" }}>
-                              {c.institutionName || "Bank account"}
-                            </div>
-                            <div style={{ color: "var(--text)", fontSize: 13.5, marginTop: 2 }}>
-                              {connectionLabel(c)}
-                              {cur ? ` · ${cur}` : ""}
-                            </div>
-                            <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-                              <span className={badge.className}>{badge.label}</span> · Updated{" "}
-                              {relativeTime(c.lastSyncedAt)}
+            // Scrolls inside the card on phones instead of widening the page (#686).
+            <div className="table-wrap">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th style={{ width: "36%" }}>Your Bank Accounts</th>
+                    <th style={{ width: "26%" }}>Transactions</th>
+                    <th className="num">Bank Balance</th>
+                    <th className="num">Opening Balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(bankConnections.data ?? []).map((c) => {
+                    const raw = (c.rawJson ?? {}) as {
+                      openingBalance?: string | number;
+                      openingBalanceDate?: string;
+                    };
+                    const cur = c.currencyCode || undefined;
+                    const badge = statusBadge(c.status);
+                    const txCount = txCountByConnection.get(c.sourceId) ?? 0;
+                    return (
+                      <tr key={c.sourceId} style={{ cursor: "default" }}>
+                        <td>
+                          <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+                            <Landmark
+                              size={16}
+                              style={{ color: "var(--ui-navy)", marginTop: 3, flex: "none" }}
+                            />
+                            <div>
+                              <div style={{ fontWeight: 700, color: "var(--ui-navy)" }}>
+                                {c.institutionName || "Bank account"}
+                              </div>
+                              <div style={{ color: "var(--text)", fontSize: 13.5, marginTop: 2 }}>
+                                {connectionLabel(c)}
+                                {cur ? ` · ${cur}` : ""}
+                              </div>
+                              <div
+                                style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}
+                              >
+                                <span className={badge.className}>{badge.label}</span> · Updated{" "}
+                                {relativeTime(c.lastSyncedAt)}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      </td>
-                      <td style={{ verticalAlign: "middle" }}>
-                        <Link to="/banking" style={{ color: "var(--accent)", fontWeight: 500 }}>
-                          {txCount} transaction{txCount === 1 ? "" : "s"}
-                        </Link>
-                      </td>
-                      <td className="num" style={{ verticalAlign: "middle", fontWeight: 600 }}>
-                        {c.balance != null && c.balance !== "" ? money(c.balance, cur) : "-"}
-                      </td>
-                      <td className="num" style={{ verticalAlign: "middle" }}>
-                        <button
-                          type="button"
-                          style={{
-                            border: 0,
-                            background: "transparent",
-                            color: "var(--accent)",
-                            fontWeight: 600,
-                            fontSize: 14,
-                            cursor: "pointer",
-                            padding: 0,
-                          }}
-                          onClick={() => openOpeningBalance(c)}
-                        >
-                          {raw.openingBalance !== undefined
-                            ? `${money(raw.openingBalance, cur)}${raw.openingBalanceDate ? ` (${formatDate(raw.openingBalanceDate)})` : ""}`
-                            : "Set opening balance"}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        </td>
+                        <td style={{ verticalAlign: "middle" }}>
+                          <Link to="/banking" style={{ color: "var(--accent)", fontWeight: 500 }}>
+                            {txCount} transaction{txCount === 1 ? "" : "s"}
+                          </Link>
+                        </td>
+                        <td className="num" style={{ verticalAlign: "middle", fontWeight: 600 }}>
+                          {c.balance != null && c.balance !== "" ? money(c.balance, cur) : "-"}
+                        </td>
+                        <td className="num" style={{ verticalAlign: "middle" }}>
+                          <button
+                            type="button"
+                            style={{
+                              border: 0,
+                              background: "transparent",
+                              color: "var(--accent)",
+                              fontWeight: 600,
+                              fontSize: 14,
+                              cursor: "pointer",
+                              padding: 0,
+                            }}
+                            onClick={() => openOpeningBalance(c)}
+                          >
+                            {raw.openingBalance !== undefined
+                              ? `${money(raw.openingBalance, cur)}${raw.openingBalanceDate ? ` (${formatDate(raw.openingBalanceDate)})` : ""}`
+                              : "Set opening balance"}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       </section>

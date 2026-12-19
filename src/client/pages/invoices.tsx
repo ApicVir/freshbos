@@ -2456,7 +2456,10 @@ export function InvoiceDetailPage() {
         </h1>
 
         {isDeleted ? (
-          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div
+            className="actions"
+            style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}
+          >
             <Dropdown label="More Actions">
               <button onClick={duplicate}>
                 <Copy size={15} /> Duplicate
@@ -2478,7 +2481,10 @@ export function InvoiceDetailPage() {
             </button>
           </div>
         ) : (
-          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div
+            className="actions"
+            style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}
+          >
             <Dropdown label="More Actions">
               {canCreateInvoice && (
                 <button onClick={duplicate}>

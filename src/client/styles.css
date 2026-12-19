@@ -1772,6 +1772,9 @@ a {
 
 .table-wrap {
   overflow-x: auto;
+  /* Keeps absolutely positioned bits (.sr-only labels in the last column) inside the scroller, so
+     a wide table never widens the page on a phone (#686). */
+  position: relative;
 }
 table.tbl,
 table.ui-table,
@@ -3744,6 +3747,9 @@ input[data-refused] {
 .ui-paper-lines-fieldset:disabled button {
   cursor: not-allowed;
 }
+.ui-paper-line-phone-label {
+  display: none;
+}
 @media (max-width: 640px) {
   .ui-paper-editor .page-header {
     flex-wrap: wrap;
@@ -3799,6 +3805,22 @@ input[data-refused] {
     grid-column: 3;
     grid-row: 3;
     justify-self: end;
+  }
+  /* The column headings are hidden on phones: each rate and qty box gets its own (#686). */
+  .ui-paper-line-phone-label {
+    display: block;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    margin-bottom: 2px;
+  }
+  .ui-paper-editor-layout .ui-paper-meta-grid .date-input {
+    min-width: 0;
+  }
+}
+/* The smallest phones: Billed To, the dates and the number stack, so a date box isn't cut off. */
+@media (max-width: 380px) {
+  .ui-paper-editor-layout .ui-paper-meta-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
   }
 }
 /* Page headers on phones: the title and the action buttons wrap instead of pushing the page wider. */
@@ -4591,4 +4613,15 @@ main.content:focus {
 }
 .cal-grid .cal-day {
   width: 100%;
+}
+
+/* Phones (#686): the client view's card and its summary stack in one column. */
+@media (max-width: 760px) {
+  .client-overview-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+/* Long webhook URLs and event names break instead of widening Settings on a phone (#686). */
+.settings-detail-body code {
+  overflow-wrap: anywhere;
 }
