@@ -502,6 +502,8 @@ export class DirectoryService {
     twoFactorRequired: boolean;
     cookies: string[];
     businessId: string | null;
+    /** Better Auth's sign-in limiter refused the try (#754): seconds until it may be tried again. */
+    retryAfterSeconds?: number;
   }> {
     const failed = { ok: false, twoFactorRequired: false, cookies: [], businessId: null };
     const user = this.findUserByEmail(email);
@@ -527,6 +529,7 @@ export class DirectoryService {
         body: JSON.stringify({ email: email.trim().toLowerCase(), password, rememberMe: true }),
       }),
     );
+    if (response.status === 429) return { ...failed, retryAfterSeconds: retryAfterOf(response) };
     if (!response.ok) return failed;
     const body = (await response.json().catch(() => ({}))) as { twoFactorRedirect?: boolean };
     const lastUsed = [...businesses].sort((a, b) =>
@@ -677,7 +680,13 @@ export class DirectoryService {
     profile: IdentityProfile,
     password: string,
     request: RequestInfo,
-  ): Promise<{ ok: boolean; twoFactorRequired: boolean; cookies: string[] }> {
+  ): Promise<{
+    ok: boolean;
+    twoFactorRequired: boolean;
+    cookies: string[];
+    /** Better Auth's sign-in limiter refused the try (#754): seconds until it may be tried again. */
+    retryAfterSeconds?: number;
+  }> {
     const email = this.ensureMember(businessId, userId, profile);
     if (!hasCredential(this.sqlite, userId)) {
       verifyPassword(this.sqlite, "__none__", password);
@@ -696,6 +705,13 @@ export class DirectoryService {
         body: JSON.stringify({ email, password, rememberMe: true }),
       }),
     );
+    if (response.status === 429)
+      return {
+        ok: false,
+        twoFactorRequired: false,
+        cookies: [],
+        retryAfterSeconds: retryAfterOf(response),
+      };
     if (!response.ok) return { ok: false, twoFactorRequired: false, cookies: [] };
     const body = (await response.json().catch(() => ({}))) as { twoFactorRedirect?: boolean };
     return {
@@ -1051,4 +1067,10 @@ export function localDirectoryClient(service: DirectoryService): DirectoryClient
   return directoryClient(async (method, args) =>
     copy(await invokeDirectory(service, method, copy(args))),
   );
+}
+
+/** Seconds from a Better Auth 429 (`X-Retry-After`), at least 1. */
+function retryAfterOf(response: Response): number {
+  const seconds = Number(response.headers.get("x-retry-after"));
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 60;
 }
