@@ -1953,8 +1953,8 @@ export function TeamMembersPage() {
     teamMembers.filter((m) => m.role === "Owner" && m.status === "Active").length <= 1;
 
   /**
-   * Archive (or restore) one member. Each action does only what it says: Archive on a selection that
-   * includes archived members used to restore them (#342).
+   * Archive, or restore (and undelete), one member. Each action does only what it says: Archive on a
+   * selection that included archived members used to restore them (#342).
    */
   const setMemberArchived = async (member: TeamMemberRow, archive: boolean) => {
     if ((member.visibilityState !== 0) === archive) return;
@@ -2294,7 +2294,7 @@ export function TeamMembersPage() {
             label: "Undelete",
             icon: <RotateCcw size={14} />,
             isVisible: (m) => canEditTeam && m.status === "Deleted",
-            onClick: (m) => void handleArchiveMember(m),
+            onClick: (m) => void handleRestoreMember(m),
           },
         ]}
         resourceLabel="Team Members"
