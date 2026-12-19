@@ -2280,10 +2280,13 @@ export function ClientDetailPage() {
           ]}
           rowKey={(r) => r.sourceId}
           onRowClick={(r) =>
-            navigate({ to: "/recurring-templates", search: { templateId: r.sourceId } })
+            navigate({
+              to: "/recurring-templates/$templateId/edit",
+              params: (p) => ({ ...p, templateId: r.sourceId }),
+            })
           }
           onQuickAdd={() =>
-            navigate({ to: "/recurring-templates", search: { clientId: effectiveClientId } })
+            navigate({ to: "/recurring-templates/new", search: { clientId: effectiveClientId } })
           }
           showSearch={false}
           showArchivedToggle={false}

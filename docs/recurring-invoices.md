@@ -2,17 +2,18 @@
 
 Recurring templates bill a client on a schedule, like FreshBooks recurring templates. Find them under **Invoices → Recurring Templates**.
 
+Templates open in the invoice editor, as in FreshBooks: the lines (with items, taxes and descriptions), discount, notes, terms, PO number, currency and online payments are the invoice each issue date creates. **Recurring Template Settings** in the editor's side panel hold the schedule. Start one with **New Recurring Template**, **Create New… → Recurring Template** on the dashboard, **+** on a client's Recurring Templates tab, or **Make Recurring** on an invoice (or its duplicate), which starts from that invoice's client and lines. On a new invoice, the **Make Recurring** switch in the side panel saves a template instead of a single invoice.
+
 Each template has:
 
-- **A client, an amount and a line description.** Use `::month::`, `::quarter::`, `::year::` and `::day::` in the description, notes or terms to name the period. Offsets work too: `::month+1::`, `::quarter-1::`, `::year-1::`. They are filled in from each invoice's issue date, so "Hosting for ::month:: ::year::" becomes "Hosting for January 2027", and "Support for ::quarter::" on an invoice issued in June becomes "Support for Q2".
-- **Changing the amount or description.** On a template with one untaxed line and no discount, a new amount re-prices that line (its quantity stays when the amount divides evenly), and a new description renames it. A template with several lines, a tax or a discount keeps its lines: change those in the template's lines rather than the total, so the invoices it creates always add up to what the template shows. Saving the template without changing them never re-prices it.
-- **A frequency:** weekly, every 2 or 4 weeks, monthly, every 2 months, quarterly, every 6 months, yearly or every 2 years. Monthly and yearly templates keep their day of the month and clamp to short months: a template on the 31st bills on Feb 28.
-- **A next issue date.** Early that morning (in the business time zone) the invoice is created, and the date moves on by the frequency.
+- **Lines, taxes and a discount**, like any invoice. Use `::month::`, `::quarter::`, `::year::` and `::day::` in the lines, notes or terms to name the period. Offsets work too: `::month+1::`, `::quarter-1::`, `::year-1::`. They are filled in from each invoice's issue date, so "Hosting for ::month:: ::year::" becomes "Hosting for January 2027", and "Support for ::quarter::" on an invoice issued in June becomes "Support for Q2". Saving a template without changing its lines never re-prices it. Through the API, an `amount` without `lines` re-prices only a template with one untaxed line and no discount; other templates refuse it, so the invoices always add up to what the template shows.
+- **How often:** weekly, monthly, yearly, or custom: every 1 to 366 days, weeks, months or years. Monthly and yearly templates keep their day of the month and clamp to short months: a template on the 31st bills on Feb 28.
+- **A next issue date.** Early that morning (in the business time zone) the invoice is created, and the date moves on by the frequency. A new template whose next issue date is today creates its first invoice right away.
 - **What happens to each invoice:** either it's emailed to the client automatically (with the PDF attached if you choose) and marked sent, or it's saved as a draft for you to review and send.
-- **Number of invoices:** stop after N invoices (the template is then marked completed), or leave it blank to bill until you stop it.
+- **How many:** infinite, or a number of invoices (the template is then marked completed).
 - **Payment due:** the number of days after issue that each invoice is due (30 by default).
 - **Currency:** the client's currency, as on a new invoice, unless you pick another.
-- **Accept online payments:** on by default. Turn it off and the template's invoices have no Pay button (and no AutoPay), like turning off online payments on a single invoice.
+- **Online payments:** on by default. Turn it off and the template's invoices have no Pay button (and no AutoPay), like turning off online payments on a single invoice.
 
 **Generate Invoice Now** issues an invoice immediately, dated today, and handles it the way the template says: it's emailed (or saved as a draft) and, with AutoPay on, charged to the client's saved card. If today is the template's next issue date, this is that invoice and the date moves on. Otherwise the schedule is left as it is, and a missed earlier date is still issued.
 
