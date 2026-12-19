@@ -1668,7 +1668,42 @@ export const MIGRATIONS: Migration[] = [
       mergeUncategorizedCategories(db);
     },
   },
+  {
+    id: 45,
+    name: "relabel_imported_other_income_categories",
+    // FreshBooks' API names other-income categories by key (`online_sales`); its screens show the
+    // labels (#466). Imports before #457 stored the keys. Relabels only imported rows whose category
+    // is still the key FreshBooks sent: rows made or renamed in Freshbos are left alone. A label
+    // only: amounts and accounts don't change, so locked periods keep their numbers.
+    up(db) {
+      const update = db.prepare(
+        `UPDATE other_incomes SET category_name = ?
+          WHERE category_name = ?
+            AND EXISTS (
+              SELECT 1 FROM source_records s
+               WHERE s.endpoint_id IN ('otherIncomes', 'otherIncome')
+                 AND s.source_id = other_incomes.source_id
+                 AND json_valid(s.raw_json)
+                 AND json_extract(s.raw_json, '$.category_name') = other_incomes.category_name
+            )`,
+      );
+      for (const [key, label] of Object.entries(FRESHBOOKS_OTHER_INCOME_CATEGORY_LABELS))
+        update.run(label, key);
+    },
+  },
 ];
+
+/**
+ * Migration 45: the labels FreshBooks shows for its other-income category keys.
+ * https://www.freshbooks.com/api/other-income. Kept here so it stays what the migration ran.
+ */
+export const FRESHBOOKS_OTHER_INCOME_CATEGORY_LABELS: Readonly<Record<string, string>> = {
+  advertising: "Advertising & Affiliate Income",
+  in_person_sales: "In-Person Sales",
+  online_sales: "Online Sales",
+  rentals: "Rental Income",
+  other: "Other",
+};
 
 /** Migration 43's indexes (also in ./schema.ts). Each is `IF NOT EXISTS`, so safe to re-run. */
 export const LARGE_BOOKS_INDEXES_SQL = `
