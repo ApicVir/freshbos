@@ -1792,9 +1792,11 @@ function RevenueStreamsCard({
                 >
                   <div
                     style={{
-                      width: `${Math.max(3, s.pct)}%`,
+                      // A client below zero has a negative share: a short red bar (#660).
+                      width: `${Math.min(100, Math.max(3, Math.abs(s.pct)))}%`,
                       height: "100%",
-                      background: SPENDING_COLORS[idx % SPENDING_COLORS.length],
+                      background:
+                        s.amount < 0 ? "#f87171" : SPENDING_COLORS[idx % SPENDING_COLORS.length],
                     }}
                   />
                 </div>

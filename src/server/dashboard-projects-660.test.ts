@@ -1,0 +1,238 @@
+// #660: leftovers from #580, #581 and #593. The dashboard's expense figures follow one rule
+// (Spending's), Spending agrees with the Profit and Loss widget, Unbilled Time includes a flat-rate
+// project's remaining price as Generate Invoice offers it, and a project moved to a client in another
+// currency neither subtracts billing in the old currency nor strands the old currency's expenses.
+// Fictional data only.
+import { eq } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import * as schema from "../db/schema";
+import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
+
+let app: ReturnType<typeof createTestApp>;
+beforeEach(async () => {
+  app = createTestApp();
+  const r = await app.request("POST", "/api/setup", {
+    business: { ...TEST_BUSINESS, timezone: "UTC" },
+    owner: TEST_OWNER,
+  });
+  expect(r.status).toBe(200);
+});
+afterEach(() => app.close());
+
+async function call(method: string, path: string, body?: unknown) {
+  const r = await app.request(method, "/api/" + path, body);
+  if (r.status < 200 || r.status >= 300)
+    throw Error(method + " " + path + " " + r.status + " " + r.json.error);
+  return r.json;
+}
+async function api(method: string, path: string, body?: unknown) {
+  const json = await call(method, path, body);
+  return json.data ?? json;
+}
+
+describe("dashboard expense figures (#660)", () => {
+  async function seedExpenses() {
+    const add = (date: string, amount: number, extra: Record<string, unknown> = {}) =>
+      api("POST", "resources/expenses", { vendor: "Paper Co.", date, amount, ...extra });
+    // 2026: 410 paid, one of them 200.00 with 13% tax included (23.01 recoverable).
+    await add("2026-03-10", 200, {
+      taxName1: "HST",
+      taxPercent1: "13",
+      taxAmount1: "23.01",
+      taxInclusive: true,
+    });
+    await add("2026-04-10", 100);
+    const a1 = await add("2026-05-10", 60);
+    const a2 = await add("2026-06-10", 50);
+    await api("PUT", `expenses/${a1.sourceId}`, { visibilityState: 2 });
+    await api("PUT", `expenses/${a2.sourceId}`, { visibilityState: 2 });
+    // 2025: 999. A deleted one counts nowhere.
+    await add("2025-07-10", 999);
+    const gone = await add("2026-07-10", 30);
+    await api("DELETE", `expenses/${gone.sourceId}`);
+  }
+
+  it("expensesTotal follows Spending: archived counted, deleted not, the selected year", async () => {
+    await seedExpenses();
+    const y2026 = await api("GET", "dashboard?year=2026");
+    const y2025 = await api("GET", "dashboard?year=2025");
+    const all = await api("GET", "dashboard");
+    const spending = (s: { spendingByCategory: Array<{ amount: number }> }) =>
+      Math.round(s.spendingByCategory.reduce((t, c) => t + c.amount * 100, 0)) / 100;
+
+    // Net of the 23.01 recoverable tax, as Profit and Loss counts it.
+    expect(y2026.expenses.total).toBe(386.99);
+    expect(y2026.byCurrency.USD.expensesTotal).toBe(386.99);
+    expect(spending(y2026)).toBe(386.99);
+    expect(y2026.expenses.count).toBe(4);
+    expect(y2025.expenses.total).toBe(999);
+    expect(y2025.byCurrency.USD.expensesTotal).toBe(999);
+    expect(all.expenses.total).toBe(1385.99);
+    expect(all.byCurrency.USD.expensesTotal).toBe(1385.99);
+    expect(spending(all)).toBe(1385.99);
+  });
+
+  it("Spending matches the Profit and Loss widget's Total Expenses (recoverable tax left out)", async () => {
+    await seedExpenses();
+    const w = await api("GET", "dashboard/widgets?spendingPeriod=2026");
+    expect(w.spending.total).toBe(386.99);
+    const summary = await api("GET", "dashboard?year=2026");
+    const pnl = summary.profitAndLoss.months.reduce(
+      (t: number, m: { expenses: number }) => t + Math.round(m.expenses * 100),
+      0,
+    );
+    expect(pnl / 100).toBe(386.99);
+    expect(w.spending.total).toBe(pnl / 100);
+  });
+});
+
+describe("flat-rate projects on the dashboard and across currencies (#660)", () => {
+  async function client(organization: string, currencyCode: string) {
+    return api("POST", "resources/clients", { organization, currencyCode });
+  }
+  async function billTwoHours(clientSourceId: string) {
+    const p = await api("POST", "resources/projects", {
+      title: "Website",
+      clientSourceId,
+      rate: 100,
+    });
+    await api("POST", "resources/timeEntries", {
+      projectSourceId: p.sourceId,
+      startedAt: "2026-04-01T09:00:00Z",
+      duration: 7200,
+    });
+    const inv = await call("POST", `resources/projects/${p.sourceId}/actions/generate_invoice`, {});
+    expect(inv.data.amount).toBe("200.00");
+    return p;
+  }
+
+  it("Unbilled Time includes a flat-rate project's remaining price, as Generate Invoice does", async () => {
+    const acme = await client("Acme Inc.", "USD");
+    const p = await billTwoHours(acme.sourceId);
+    await api("PUT", `resources/projects/${p.sourceId}`, {
+      projectType: "fixed_price",
+      fixedPrice: 1000,
+    });
+    const preview = await call(
+      "POST",
+      `resources/projects/${p.sourceId}/actions/generate_invoice`,
+      { preview: true },
+    );
+    expect(preview.preview.total).toBe(800);
+
+    const card = await api("GET", "dashboard/unbilled-time?currency=USD");
+    expect(card.unbilledTime.billableAmount).toBe(800);
+    expect(card.unbilledTime.byClient).toEqual([
+      expect.objectContaining({ clientSourceId: acme.sourceId, currency: "USD", amount: 800 }),
+    ]);
+    // Not dated: a year filter doesn't drop it.
+    const y = await api("GET", "dashboard?year=2026&currency=USD");
+    expect(y.unbilledTime.billableAmount).toBe(800);
+  });
+
+  it("billing in another currency isn't taken off the price; it's noted", async () => {
+    const acme = await client("Acme Inc.", "USD");
+    const globex = await client("Globex", "EUR");
+    const p = await billTwoHours(acme.sourceId);
+    await api("PUT", `resources/projects/${p.sourceId}`, {
+      clientSourceId: globex.sourceId,
+      projectType: "fixed_price",
+      fixedPrice: 1000,
+    });
+    const preview = await call(
+      "POST",
+      `resources/projects/${p.sourceId}/actions/generate_invoice`,
+      { preview: true },
+    );
+    expect(preview.preview.clientSourceId).toBe(globex.sourceId);
+    expect(preview.preview.currencyCode).toBe("EUR");
+    expect(preview.preview.total).toBe(1000);
+    expect(JSON.stringify(preview.preview.lines)).toContain(
+      "200.00 USD billed before in another currency, not subtracted",
+    );
+    const card = await api("GET", "dashboard/unbilled-time?currency=EUR");
+    expect(card.unbilledTime.billableAmount).toBe(1000);
+
+    // Billed in EUR, it's billed in full; a further EUR invoice is "already billed".
+    const inv = await call("POST", `resources/projects/${p.sourceId}/actions/generate_invoice`, {});
+    expect(inv.data.amount).toBe("1000.00");
+    const again = await app.request(
+      "POST",
+      `/api/resources/projects/${p.sourceId}/actions/generate_invoice`,
+      {},
+    );
+    expect(again.json.code).toBe("already_billed");
+  });
+
+  it("unbilled expenses in the old currency stay with the old client, and the response says so", async () => {
+    const acme = await client("Acme Inc.", "USD");
+    const globex = await client("Globex", "EUR");
+    const initech = await client("Initech", "USD");
+    const p = await api("POST", "resources/projects", {
+      title: "Website",
+      clientSourceId: acme.sourceId,
+      rate: 100,
+    });
+    const usd = await api("POST", "resources/expenses", {
+      vendor: "Example Supplies",
+      date: "2026-04-02",
+      amount: 50,
+      currencyCode: "USD",
+      projectSourceId: p.sourceId,
+      clientSourceId: acme.sourceId,
+      billable: true,
+    });
+    const eur = await api("POST", "resources/expenses", {
+      vendor: "Example Supplies",
+      date: "2026-04-03",
+      amount: 20,
+      currencyCode: "EUR",
+      projectSourceId: p.sourceId,
+      clientSourceId: acme.sourceId,
+      billable: true,
+    });
+
+    const moved = await call("PUT", `resources/projects/${p.sourceId}`, {
+      clientSourceId: globex.sourceId,
+    });
+    expect(moved.data.clientSourceId).toBe(globex.sourceId);
+    expect(moved.data.expensesKeptWithPreviousClient).toBeUndefined();
+    expect(moved.expensesKeptWithPreviousClient).toEqual([
+      { sourceId: usd.sourceId, amount: "50.00", currencyCode: "USD" },
+    ]);
+    const clientOf = (id: string) =>
+      app.db
+        .select({ c: schema.expenses.clientSourceId })
+        .from(schema.expenses)
+        .where(eq(schema.expenses.sourceId, id))
+        .get()?.c;
+    expect(clientOf(usd.sourceId)).toBe(acme.sourceId);
+    expect(clientOf(eur.sourceId)).toBe(globex.sourceId);
+
+    // Still billable: on the old client's Generate Invoice, in its currency.
+    const summary = await call("POST", "resources/timeEntries/all/actions/unbilled_summary", {});
+    const rows = (summary.data ?? summary.clients ?? summary) as Array<{
+      clientSourceId: string;
+      expenseCount: number;
+      expenseAmount: number;
+    }>;
+    expect(rows.find((r) => r.clientSourceId === acme.sourceId)).toMatchObject({
+      expenseCount: 1,
+      expenseAmount: 50,
+    });
+    expect(rows.find((r) => r.clientSourceId === globex.sourceId)).toMatchObject({
+      expenseCount: 1,
+      expenseAmount: 20,
+    });
+
+    // A move to a client in the same currency takes them, as before (#343).
+    const back = await call("PUT", `resources/projects/${p.sourceId}`, {
+      clientSourceId: initech.sourceId,
+    });
+    expect(back.expensesKeptWithPreviousClient).toEqual([
+      { sourceId: eur.sourceId, amount: "20.00", currencyCode: "EUR" },
+    ]);
+    expect(clientOf(eur.sourceId)).toBe(globex.sourceId);
+    expect(clientOf(usd.sourceId)).toBe(acme.sourceId);
+  });
+});

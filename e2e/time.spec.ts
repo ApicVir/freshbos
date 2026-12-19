@@ -76,6 +76,10 @@ test("Day, Week and Month views show a failed load with Retry", async ({ page })
   );
   await page.goto("/time-tracking");
   const failed = page.getByRole("alert").filter({ hasText: "Couldn't load time entries." });
+  // While the 500 is retried, the day says it's loading, not "No time logged" and 0:00 (#660).
+  await expect(page.getByText("Loading…").first()).toBeVisible();
+  await expect(page.getByText(/No time logged on/)).toHaveCount(0);
+  await expect(page.getByText(/Daily Total: \d+:\d\d/)).toHaveCount(0);
   // A 500 is retried twice before the query fails.
   await expect(failed).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText(/No time logged on/)).toHaveCount(0);
@@ -95,4 +99,29 @@ test("Day, Week and Month views show a failed load with Retry", async ({ page })
   await expect(failed).toHaveCount(0);
   await page.getByRole("tab", { name: "Day" }).click();
   await expect(page.getByText(/Daily Total: \d+:\d\d/)).toBeVisible();
+});
+
+// At 390px the Week view's load error and Retry sit outside the wide week table, in full (#660).
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("Week shows a failed load with Retry in full", async ({ page }) => {
+    await page.route(/\/api\/time-entries\/list\?.*window=1/, (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Internal error" }),
+      }),
+    );
+    await page.goto("/time-tracking");
+    await page.getByRole("tab", { name: "Week" }).click();
+    const failed = page.getByRole("alert").filter({ hasText: "Couldn't load time entries." });
+    await expect(failed).toBeVisible({ timeout: 20_000 });
+    // Not inside the week table, which is wider than the screen and scrolls sideways.
+    await expect(page.locator("table").getByRole("alert")).toHaveCount(0);
+    const retry = failed.getByRole("button", { name: "Retry" });
+    await expect(retry).toBeInViewport({ ratio: 1 });
+    const box = await retry.boundingBox();
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  });
 });

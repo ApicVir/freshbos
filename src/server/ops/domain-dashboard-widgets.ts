@@ -2,7 +2,8 @@
  * GET /api/dashboard/widgets: what the dashboard page used to work out in the browser from every
  * invoice, payment, expense and time entry (a few hundred megabytes in large books): the currencies
  * and fiscal years in use, whether the business is still empty, Outstanding Invoices in a currency
- * and Spending by category for a currency and fiscal year. Same rules as before
+ * and Spending by category for a currency and fiscal year (each expense less its recoverable tax, as
+ * the Profit and Loss report counts it). Same rules as before
  * (src/shared/receivables.ts, src/shared/uncategorized.ts), and the same records a member sees.
  */
 import { sql } from "drizzle-orm";
@@ -20,6 +21,7 @@ import type { ReceivableInvoiceFields } from "../../shared/receivables";
 import { inJsonArray } from "../../db/sql-lists";
 import { UNCATEGORIZED_LABEL, isUncategorizedName } from "../../shared/uncategorized";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
+import { expenseCost, loadRecoverableExpenseTaxMinor } from "../repositories/income";
 import { filterVisible, scopedExpensesSql } from "./record-scope";
 import { defineOp } from "./types";
 import type { OpContext } from "./types";
@@ -111,7 +113,7 @@ export const dashboardWidgets = defineOp({
     const own = scopedExpensesSql(ctx, "e");
     const expenseRows = ctx.sqlite
       .prepare(
-        `SELECT e.amount, e.currency_code, e.date,
+        `SELECT e.source_id, e.amount, e.currency_code, e.date,
            coalesce(p.source_id, c.source_id) AS category_id,
            coalesce(p.category, c.category) AS category_name
          FROM expenses e
@@ -120,6 +122,7 @@ export const dashboardWidgets = defineOp({
          WHERE coalesce(e.visibility_state, 0) <> 1${own ? ` AND ${own.clause}` : ""}`,
       )
       .all(...(own?.params ?? [])) as Array<{
+      source_id: string;
       amount: string | null;
       currency_code: string | null;
       date: string | null;
@@ -179,12 +182,16 @@ export const dashboardWidgets = defineOp({
     const range = explicit ?? (/^\d{4}$/.test(period) ? fiscalYearDates(period, fiscal) : null);
     const byCategory = new Map<string, { name: string; minor: number }>();
     let totalMinor = 0;
+    // Each expense at its cost, as the Profit and Loss report counts it: less the tax on it that is
+    // recoverable (claimed back), so Spending and the Profit and Loss widget agree (#660).
+    const recoverableTaxMinor = loadRecoverableExpenseTaxMinor(db, info.expenseTaxRecoverable);
     for (const e of expenseRows) {
       if ((e.currency_code || base).toUpperCase() !== spendingCurrency) continue;
       const date = (e.date ?? "").slice(0, 10);
       if (range && (!date || date < range.start || date > range.end)) continue;
-      const amount = Number(e.amount ?? 0);
-      if (!Number.isFinite(amount) || amount <= 0) continue;
+      const paid = Number(e.amount ?? 0);
+      if (!Number.isFinite(paid) || paid <= 0) continue;
+      const amount = expenseCost(paid, recoverableTaxMinor.get(e.source_id) ?? 0, spendingCurrency);
       const named = e.category_name || "";
       // Every kind of uncategorized expense is one slice (#430), as in reports.
       const uncategorized = !named || isUncategorizedName(named);

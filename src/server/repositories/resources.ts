@@ -160,7 +160,7 @@ import { setExpenseReceipt, syncInlineImageLinks } from "./files";
 import { teamNames } from "./team-names";
 import { readdressClientDrafts, readdressForClient } from "./document-client";
 import {
-  flatProjectBalance,
+  flatProjectBilling,
   flatProjectsWithoutTime,
   inTimeInvoiceRange,
   projectServiceAmounts,
@@ -178,6 +178,7 @@ import {
   syncTimeEntryRetainer,
 } from "./retainer-usage";
 import { monthlyProfitLoss, summarizeUnbilledTime } from "./reports";
+import { expenseCost, loadRecoverableExpenseTaxMinor } from "./income";
 import { transactionMatch } from "../services/reconciliation-service";
 import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import { entryHours, isFlatRateProject, normalizeBillingMethod } from "../../shared/time-rates";
@@ -3262,7 +3263,8 @@ export function getRawSourceRecord(db: DatabaseClient, endpointId: string, sourc
 export type DashboardOptions = {
   /**
    * Calendar year for the period widgets: monthly P&L (this year and the one before), spending by
-   * category and unbilled time. Default: the current year for P&L, all time for the others.
+   * category, the expense totals and unbilled time. Default: the current year for P&L, all time for
+   * the others.
    */
   year?: number;
   /** Client Access: only records of clients this allows are counted (records with no client pass). */
@@ -3358,8 +3360,16 @@ export function summarizeDashboard(
     .all()
     .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
 
-  const activeExpenses = db
+  // Expenses: one rule for every expense figure here (expenses.total, byCurrency.expensesTotal and
+  // Spending, #660), the Spending widget's: archived ones still count, as in the Expense Report and
+  // Profit and Loss (#352), deleted ones don't, in the selected period, each at its cost for profit
+  // and loss (its amount less the tax on it that is recoverable), so Spending matches the Profit and
+  // Loss widget's Total Expenses.
+  const curOf = (c: string | null | undefined) => (c || baseCurrency).toUpperCase();
+  const recoverableTaxMinor = loadRecoverableExpenseTaxMinor(db, biz.expenseTaxRecoverable);
+  const undeletedExpenses = db
     .select({
+      sourceId: expenses.sourceId,
       clientSourceId: expenses.clientSourceId,
       currencyCode: expenses.currencyCode,
       amount: expenses.amount,
@@ -3367,9 +3377,19 @@ export function summarizeDashboard(
       categorySourceId: expenses.categorySourceId,
     })
     .from(expenses)
-    .where(sql`coalesce(${expenses.visibilityState}, 0) not in (1, 2)`)
+    .where(sql`coalesce(${expenses.visibilityState}, 0) <> 1`)
     .all()
     .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
+  const periodExpensesAll = undeletedExpenses
+    .filter((e) => inSelectedYear(e.date))
+    .map((e) => ({
+      ...e,
+      cost: expenseCost(
+        num(e.amount),
+        recoverableTaxMinor.get(e.sourceId) ?? 0,
+        curOf(e.currencyCode),
+      ),
+    }));
 
   const byCurrency: Record<
     string,
@@ -3384,14 +3404,13 @@ export function summarizeDashboard(
     }
   > = {};
 
-  const curOf = (c: string | null | undefined) => (c || baseCurrency).toUpperCase();
   const availableCurrencies = Array.from(
     new Set([
       baseCurrency,
       currency,
       ...activeInvoices.map((i) => curOf(i.currencyCode)),
       ...issuedInvoices.map((i) => curOf(i.currencyCode)),
-      ...activeExpenses.map((e) => curOf(e.currencyCode)),
+      ...undeletedExpenses.map((e) => curOf(e.currencyCode)),
       ...activePayments.map((p) => curOf(p.currencyCode)),
     ]),
   ).sort();
@@ -3399,7 +3418,7 @@ export function summarizeDashboard(
   for (const curr of availableCurrencies) {
     const currInvs = activeInvoices.filter((i) => curOf(i.currencyCode) === curr);
     const currIssued = issuedInvoices.filter((i) => curOf(i.currencyCode) === curr);
-    const currExps = activeExpenses.filter((e) => curOf(e.currencyCode) === curr);
+    const currExps = periodExpensesAll.filter((e) => curOf(e.currencyCode) === curr);
     const currPays = activePayments.filter((p) => curOf(p.currencyCode) === curr);
 
     const owed = receivablesIn(curr);
@@ -3425,7 +3444,7 @@ export function summarizeDashboard(
       draft: round2(draft, curr),
       paid: round2(paid, curr),
       invoicedTotal: round2(invoicedTotal, curr),
-      expensesTotal: sumMoney(currExps.map((e) => num(e.amount))),
+      expensesTotal: sumMoney(currExps.map((e) => e.cost)),
       paymentsTotal: sumMoney(currPays.map((p) => num(p.amount))),
     };
   }
@@ -3433,7 +3452,6 @@ export function summarizeDashboard(
   const currInvoices = activeInvoices.filter((i) => curOf(i.currencyCode) === currency);
   const currEstimates = activeEstimates.filter((e) => curOf(e.currencyCode) === currency);
   const currPayments = activePayments.filter((p) => curOf(p.currencyCode) === currency);
-  const currExpenses = activeExpenses.filter((e) => curOf(e.currencyCode) === currency);
   const emptyTotals = {
     overdue: 0,
     outstanding: 0,
@@ -3485,21 +3503,8 @@ export function summarizeDashboard(
   };
   const catSums = new Map<string, { categoryId: string; categoryName: string; amount: number }>();
 
-  // Archived expenses still count, as in the Expense Report and Profit and Loss (#352); deleted
-  // ones don't.
-  const periodExpenses = db
-    .select({
-      clientSourceId: expenses.clientSourceId,
-      currencyCode: expenses.currencyCode,
-      amount: expenses.amount,
-      date: expenses.date,
-      categorySourceId: expenses.categorySourceId,
-    })
-    .from(expenses)
-    .where(sql`coalesce(${expenses.visibilityState}, 0) <> 1`)
-    .all()
-    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null))
-    .filter((e) => curOf(e.currencyCode) === currency && inSelectedYear(e.date));
+  // The selected period's expenses in the currency, archived ones included (see undeletedExpenses).
+  const periodExpenses = periodExpensesAll.filter((e) => curOf(e.currencyCode) === currency);
   for (const exp of periodExpenses) {
     // Every uncategorized source shares one slice (#315): no category, or a category named
     // Uncategorized / Uncategorized Expenses.
@@ -3509,11 +3514,11 @@ export function summarizeDashboard(
     const catId = uncategorized ? "uncategorized" : parent!.sourceId;
     const catName = uncategorized ? UNCATEGORIZED_LABEL : (named ?? UNCATEGORIZED_LABEL);
     const entry = catSums.get(catId) ?? { categoryId: catId, categoryName: catName, amount: 0 };
-    entry.amount = addMoney(entry.amount, num(exp.amount));
+    entry.amount = addMoney(entry.amount, exp.cost);
     catSums.set(catId, entry);
   }
 
-  const totalSpending = sumMoney(periodExpenses.map((e) => num(e.amount)));
+  const totalSpending = sumMoney(periodExpenses.map((e) => e.cost));
   const spendingByCategory = Array.from(catSums.values())
     .sort((a, b) => b.amount - a.amount)
     .map((item) => ({
@@ -3551,9 +3556,10 @@ export function summarizeDashboard(
       count: currPayments.length,
       total: sumMoney(currPayments.map((p) => num(p.amount))),
     },
+    // The selected period's, as Spending counts them (#660).
     expenses: {
-      count: currExpenses.length,
-      total: sumMoney(currExpenses.map((e) => num(e.amount))),
+      count: periodExpenses.length,
+      total: totalSpending,
     },
     byCurrency,
     outstandingInvoices,
@@ -4799,14 +4805,23 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
       })`,
     )
     .all();
-  // Worked in thousandths, so a three-decimal currency's fils are kept (#491).
+  // Worked in thousandths, so a three-decimal currency's fils are kept (#491). Also kept per
+  // invoice currency: a flat-rate project only takes off its price what was billed in its client's
+  // currency (flatProjectBilling, #660).
   let billedMinor = 0;
+  const billedByCurrency = new Map<string, number>();
+  const baseCode = loadReportBusinessInfo(db).baseCurrency.toUpperCase();
+  const addBilled = (minor: number, currencyCode: string | null) => {
+    billedMinor += minor;
+    const code = (currencyCode || baseCode).toUpperCase();
+    billedByCurrency.set(code, (billedByCurrency.get(code) ?? 0) + minor);
+  };
   let secById: Map<string, number> | null = null;
   for (const l of lineRows) {
     const raw = isRecord(l.raw) ? l.raw : {};
     const amountMinor = toThousandths(l.amount);
     if (raw.project_id !== undefined && raw.project_id !== null && String(raw.project_id) !== "") {
-      if (String(raw.project_id) === projectSourceId) billedMinor += amountMinor;
+      if (String(raw.project_id) === projectSourceId) addBilled(amountMinor, l.currencyCode);
       continue;
     }
     const ids = lineTimeEntryIds(l.entries);
@@ -4814,7 +4829,7 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
     const mine = ids.filter((id) => seconds.has(id));
     if (mine.length === 0) continue;
     if (mine.length === ids.length) {
-      billedMinor += amountMinor;
+      addBilled(amountMinor, l.currencyCode);
       continue;
     }
     // Every entry's seconds, read once for all the shared lines (not once per line).
@@ -4828,10 +4843,12 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
     const total = ids.reduce((s, id) => s + (secs.get(id) ?? 0), 0);
     const part = mine.reduce((s, id) => s + (secs.get(id) ?? 0), 0);
     // A share of a line, rounded to what the invoice's currency can hold (a cent, or a fils for KWD).
-    billedMinor +=
+    addBilled(
       total > 0
         ? toThousandths(roundMoney((amountMinor * part) / total / 1000, l.currencyCode))
-        : 0;
+        : 0,
+      l.currencyCode,
+    );
   }
   const billedAmount = fromThousandths(billedMinor);
 
@@ -4852,6 +4869,11 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
   raw.logged_duration = loggedDuration;
   raw.billed_status = billedStatus;
   raw.billed_amount = billedAmount;
+  raw.billed_by_currency = Object.fromEntries(
+    Array.from(billedByCurrency)
+      .filter(([, minor]) => minor !== 0)
+      .map(([code, minor]) => [code, fromThousandths(minor)]),
+  );
 
   db.update(projects)
     .set({
@@ -10344,10 +10366,17 @@ function updateTypedResourceImpl(
         .where(eq(projects.sourceId, sourceId))
         .run();
       if (flatToHourly) keepFlatTimeNonBillable(db, sourceId);
-      if (clientChanged) moveProjectToClient(db, sourceId, prevClient, clientSourceId);
+      const keptExpenses = clientChanged
+        ? moveProjectToClient(db, sourceId, prevClient, clientSourceId)
+        : [];
       // A flat price change or type change moves the billed status.
       recomputeProjectTotals(db, sourceId);
-      return getResource(db, "projects", sourceId);
+      const saved = getResource(db, "projects", sourceId);
+      // Unbilled expenses in another currency than the new client's stayed with the old client:
+      // the response says so, for the Edit Project form to tell the user (#660).
+      return keptExpenses.length > 0 && saved
+        ? { ...saved, expensesKeptWithPreviousClient: keptExpenses }
+        : saved;
     }
 
     case "services": {
@@ -12217,22 +12246,32 @@ function generateInvoiceFromTime(
       };
     // Billed before: the rest of the price when its invoices bill less than it (the price was
     // raised, or the project was hourly before), else only on "Bill it again" (rebill) (#343).
-    const balance = flatProjectBalance(p);
-    const partly = num(p.billedAmount) > 0 && balance > 0 && body.rebill !== true;
-    if (num(p.billedAmount) > 0 && balance <= 0 && body.rebill !== true) {
+    // Only invoices in this invoice's currency count: billing in another currency (the project
+    // moved to a client in another currency) isn't taken off the price, and is noted (#660).
+    const billing = flatProjectBilling(p, currencyCode);
+    const balance = billing.balance;
+    const partly = billing.billed > 0 && balance > 0 && body.rebill !== true;
+    if (billing.billed > 0 && balance <= 0 && body.rebill !== true) {
       alreadyBilled.push({
         projectSourceId: pid,
         title: p.title ?? "",
-        billedAmount: fromThousandths(toThousandths(p.billedAmount ?? 0)),
+        billedAmount: fromThousandths(toThousandths(billing.billed)),
       });
       continue;
     }
     const lineAmount = partly ? balance : price;
+    const elsewhere = billing.billedElsewhere
+      .map(
+        (b) =>
+          `${fromThousandths(toThousandths(b.amount))} ${b.currency} billed before in another currency, not subtracted`,
+      )
+      .join("; ");
+    const description = partly
+      ? `Flat-rate project: the rest of ${fromThousandths(toThousandths(price))} (${fromThousandths(toThousandths(billing.billed))} billed before)`
+      : "Flat-rate project";
     lines.push({
       name: p.title || "Flat-rate project",
-      description: partly
-        ? `Flat-rate project: the rest of ${fromThousandths(toThousandths(price))} (${fromThousandths(toThousandths(p.billedAmount ?? 0))} billed before)`
-        : "Flat-rate project",
+      description: elsewhere ? `${description} (${elsewhere})` : description,
       qty: 1,
       unitCost: lineAmount,
       amount: lineAmountIn(1, lineAmount, currencyCode),
@@ -12427,14 +12466,16 @@ export function unbilledTimeLinesForClient(
  * already sent stay with the original client, so time on an invoice stays too. Retainer time is
  * applied again (to the new client's retainer when the project applies its time to one, else it
  * bills by the hour), except time in a period whose excess hours are already invoiced, which is
- * locked. Expenses that are still unbilled and were the old client's move with the project.
+ * locked. Expenses that are still unbilled and were the old client's move with the project, except
+ * ones in another currency than the new client's: the new client's invoices can't bill them, so
+ * they stay with the old client, who can still invoice them (#660). Returns those kept expenses.
  */
 function moveProjectToClient(
   db: DatabaseClient,
   projectSourceId: string,
   fromClient: string | null,
   toClient: string | null,
-): void {
+): Array<{ sourceId: string; amount: string; currencyCode: string }> {
   const entries = db
     .select()
     .from(timeEntries)
@@ -12464,7 +12505,24 @@ function moveProjectToClient(
         (e.clientSourceId ?? null) === fromClient &&
         fromClient !== toClient,
     );
+  // Only a move between two clients keeps expenses back: to or from an internal project (no client)
+  // there is no other client to bill them, so they move as before.
+  const base = loadReportBusinessInfo(db).baseCurrency.toUpperCase();
+  const currencyOfClient = (id: string | null) =>
+    id
+      ? (
+          db.select({ c: clients.currencyCode }).from(clients).where(eq(clients.sourceId, id)).get()
+            ?.c || base
+        ).toUpperCase()
+      : null;
+  const toCurrency = currencyOfClient(toClient);
+  const kept: Array<{ sourceId: string; amount: string; currencyCode: string }> = [];
   for (const e of unbilledExpenses) {
+    const code = (e.currencyCode || base).toUpperCase();
+    if (fromClient && toCurrency && code !== toCurrency) {
+      kept.push({ sourceId: e.sourceId, amount: String(e.amount ?? "0"), currencyCode: code });
+      continue;
+    }
     const raw = isRecord(e.rawJson) ? { ...e.rawJson } : {};
     raw.clientid = toClient ? Number(toClient) || 0 : 0;
     db.update(expenses)
@@ -12472,6 +12530,7 @@ function moveProjectToClient(
       .where(eq(expenses.sourceId, e.sourceId))
       .run();
   }
+  return kept;
 }
 
 /**

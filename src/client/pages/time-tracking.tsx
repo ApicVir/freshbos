@@ -311,6 +311,15 @@ export function windowLoadFailed(query: { data?: unknown; isError: boolean }): b
   return query.isError && !query.data;
 }
 
+/**
+ * True while the calendar views' entries are first loading, retries included: a failing load is
+ * retried twice before it gives up, and until then the views say they're loading rather than show
+ * an empty day and 0:00 totals (#660).
+ */
+export function windowLoading(query: { data?: unknown; isError: boolean }): boolean {
+  return !query.isError && !query.data;
+}
+
 function fetchTimeEntriesSummary(
   member: string,
   opts: { latestBefore?: string } = {},
@@ -427,9 +436,10 @@ export function TimeTrackingPage() {
   // The Day, Week and Month views show the failed load with Retry, like the All tab, instead of an
   // empty day and 0:00 totals (#540).
   const windowFailed = windowLoadFailed(entriesQuery);
+  const windowPending = windowLoading(entriesQuery);
   const retryWindow = () => void entriesQuery.refetch();
-  /** A total, or "—" while the entries it adds up couldn't be loaded. */
-  const totalText = (sec: number) => (windowFailed ? "—" : formatHMM(sec));
+  /** A total, or "—" while the entries it adds up are loading or couldn't be loaded. */
+  const totalText = (sec: number) => (windowFailed || windowPending ? "—" : formatHMM(sec));
   const [allTable, setAllTable] = useState<ListServerQuery | null>(null);
   const listQuery = useTimeEntriesPage(memberFilter, allTable);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
@@ -1860,7 +1870,8 @@ export function TimeTrackingPage() {
 
           {/* Day Entries List */}
           {windowFailed && <LoadError what="time entries" onRetry={retryWindow} />}
-          {!windowFailed && dayEntries.length === 0 && !showInlineNew && (
+          {windowPending && <Loading />}
+          {!windowFailed && !windowPending && dayEntries.length === 0 && !showInlineNew && (
             <p className="muted" style={{ padding: "14px 12px", margin: 0 }}>
               {summaryQuery.data?.hasEntries === false
                 ? "You haven't tracked any time yet. Click “New Entry” to log time, or start the timer."
@@ -2192,6 +2203,9 @@ export function TimeTrackingPage() {
             </div>
           )}
 
+          {/* Outside the wide table, so it shows in full on a phone (#660). */}
+          {windowFailed && <LoadError what="time entries" onRetry={retryWindow} />}
+          {windowPending && <Loading />}
           <div className="table-wrap">
             <table className="tbl">
               <thead>
@@ -2210,14 +2224,7 @@ export function TimeTrackingPage() {
                 </tr>
               </thead>
               <tbody>
-                {windowFailed && (
-                  <tr>
-                    <td colSpan={9}>
-                      <LoadError what="time entries" onRetry={retryWindow} />
-                    </td>
-                  </tr>
-                )}
-                {!windowFailed && weekMatrixRows.length === 0 && (
+                {!windowFailed && !windowPending && weekMatrixRows.length === 0 && (
                   <tr>
                     <td colSpan={9} className="muted" style={{ padding: 18, textAlign: "center" }}>
                       No time logged this week. Use “Add Row” to pick a client, project and service,
@@ -2350,6 +2357,7 @@ export function TimeTrackingPage() {
       {view === "Month" && (
         <section>
           {windowFailed && <LoadError what="time entries" onRetry={retryWindow} />}
+          {windowPending && <Loading />}
           <div className="card" style={{ overflow: "hidden", marginBottom: 18 }}>
             <div
               style={{
@@ -2587,7 +2595,7 @@ export function TimeTrackingPage() {
                   })}
                 </tbody>
               </table>
-            ) : windowFailed ? null : (
+            ) : windowFailed || windowPending ? null : (
               // A failed load is shown above with Retry, not as an empty day (#540).
               <p className="muted" style={{ margin: 0 }}>
                 No entries logged on {formatDayLabel(selectedDate)}. Click “New Entry” to add one.

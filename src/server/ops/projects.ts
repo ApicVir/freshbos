@@ -702,8 +702,8 @@ export function unbilledByClient(
   // Flat-rate projects with a price and no unbilled time still bill their price once (#242).
   for (const proj of flatProjectsWithoutTime(ctx.db)) {
     if (!proj.clientSourceId || !allow(proj.clientSourceId)) continue;
-    const amount = flatProjectBalance(proj);
     const c = clientEntry(proj.clientSourceId);
+    const amount = flatProjectBalance(proj, c.currencyCode);
     const p = projectEntry(c, proj.sourceId);
     p.amount = addMoney(p.amount, amount);
     c.amount = addMoney(c.amount, amount);
