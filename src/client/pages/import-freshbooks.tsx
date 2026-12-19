@@ -40,8 +40,12 @@ type ResourceProgress = {
   conflicts?: number;
   locked?: number;
   failed?: number;
+  /** Deleted in FreshBooks since an earlier import, and marked deleted here. */
+  deleted?: { count: number; ids: string[] };
+  /** Deleted in FreshBooks, but kept here because something made in Freshbos uses it. */
+  inUse?: number;
   notImported?: Array<{
-    reason: "conflict" | "locked" | "failed";
+    reason: "conflict" | "locked" | "failed" | "in_use";
     message: string;
     count: number;
     ids: string[];
@@ -672,13 +676,14 @@ function ImportControls({
 }
 
 function notImportedCount(r: ResourceProgress): number {
-  return (r.conflicts ?? 0) + (r.locked ?? 0) + (r.failed ?? 0);
+  return (r.conflicts ?? 0) + (r.locked ?? 0) + (r.failed ?? 0) + (r.inUse ?? 0);
 }
 
 const NOT_IMPORTED_LABEL = {
   conflict: "Kept your record",
   locked: "Lock date",
   failed: "Could not be saved",
+  in_use: "Used in Freshbos",
 } as const;
 
 /**
@@ -692,6 +697,7 @@ function ImportSummary({ job }: { job: Job }) {
   const notImported = job.progress.resources.flatMap((r) =>
     (r.notImported ?? []).map((n) => ({ ...n, resource: r.label })),
   );
+  const deleted = job.progress.resources.filter((r) => r.deleted?.count);
   const files = job.progress.files;
   const missing = notImported.reduce((n, x) => n + x.count, 0) + files.failed;
   return (
@@ -731,13 +737,31 @@ function ImportSummary({ job }: { job: Job }) {
           ) : null}
         </ul>
       ) : null}
+      {deleted.length ? (
+        <div className="notice" style={{ display: "grid", gap: 6 }}>
+          <strong>Deleted in FreshBooks</strong>
+          <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4, fontSize: 13 }}>
+            {deleted.map((r) => (
+              <li key={r.id}>
+                {r.label}: {r.deleted!.count} deleted in FreshBooks since an earlier import, so
+                marked deleted here too.{" "}
+                <span className="muted">
+                  FreshBooks id{r.deleted!.ids.length === 1 ? "" : "s"}: {r.deleted!.ids.join(", ")}
+                  {r.deleted!.count > r.deleted!.ids.length ? ", …" : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {notImported.length || skippedResources.length ? (
         <div className="notice warn" style={{ display: "grid", gap: 6 }}>
           <strong>Skipped, and why</strong>
           <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4, fontSize: 13 }}>
             {notImported.map((n) => (
               <li key={`${n.resource}-${n.reason}-${n.message}`}>
-                {n.resource}: {n.count} not imported ({NOT_IMPORTED_LABEL[n.reason]}). {n.message}{" "}
+                {n.resource}: {n.count} {n.reason === "in_use" ? "kept" : "not imported"} (
+                {NOT_IMPORTED_LABEL[n.reason]}). {n.message}{" "}
                 <span className="muted">
                   FreshBooks id{n.ids.length === 1 ? "" : "s"}: {n.ids.join(", ")}
                   {n.count > n.ids.length ? ", …" : ""}

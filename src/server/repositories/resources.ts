@@ -3998,7 +3998,7 @@ function ensureBillPaidElsewhere(db: DatabaseClient, billSourceId: string): numb
  * A bill's paid and outstanding amounts and status, from the payments it still has. Run after a
  * payment is added or deleted, or the bill's total changes, so deleting a payment reopens the bill.
  */
-function recomputeBillPaid(db: DatabaseClient, billSourceId: string) {
+export function recomputeBillPaid(db: DatabaseClient, billSourceId: string) {
   const bill = db.select().from(bills).where(eq(bills.sourceId, billSourceId)).get();
   if (!bill) return;
   const paidMinor = recordedBillPaidMinor(db, billSourceId) + billPaidElsewhereMinor(bill.rawJson);

@@ -20,18 +20,21 @@
  * - Receipts and the logo are downloaded into the FILES bucket through FileStorage.
  */
 import type { SqliteDatabase } from "../../db/d1-adapter";
-import { isRecord, resolveImportIdentity, stringOrNull } from "../../importers/context";
-import type { ImportContext, ImportIdentity } from "../../importers/context";
+import { isRecord, resolveImportIdentity, sourceId, stringOrNull } from "../../importers/context";
+import type { ImportContext, ImportIdentity, JsonRecord } from "../../importers/context";
 import {
   cleanupStaleRows,
+  DELETION_ENDPOINTS,
+  hasEarlierImports,
   importBusinessSettings,
+  importDeletedRecords,
   importLogoFile,
   importRecordBatch,
   linkTimeEntriesToInvoices,
   logoFileSourceId,
   recordSourceExport,
 } from "../../importers/records";
-import type { BatchResult, ImportMode } from "../../importers/records";
+import type { BatchResult, DeletedBatchResult, ImportMode } from "../../importers/records";
 import { allFreshBooksEndpoints } from "../../shared/freshbooks-endpoints";
 import type { EndpointDefinition } from "../../shared/types";
 import { ALLOWED_UPLOAD_TYPES, sniffMediaType } from "../file-storage";
@@ -120,13 +123,17 @@ export type ResourceProgress = {
   locked?: number;
   /** Not imported: writing it failed. */
   failed?: number;
+  /** Deleted in FreshBooks since an earlier import, and marked deleted here (#389). */
+  deleted?: { count: number; ids: string[] };
+  /** Deleted in FreshBooks, but kept here because something made in Freshbos uses it. */
+  inUse?: number;
   /** Why records were not imported, with a few of their FreshBooks ids (for the summary). */
   notImported?: NotImported[];
   error?: string;
 };
 
 export type NotImported = {
-  reason: "conflict" | "locked" | "failed";
+  reason: "conflict" | "locked" | "failed" | "in_use";
   message: string;
   count: number;
   /** Up to MAX_EXAMPLE_IDS FreshBooks ids. */
@@ -191,6 +198,11 @@ export type ImportJobDeps = {
   now?: () => number;
   /** Runs once the job completes (the Durable Object records imported invoices' stock: inventory.ts). */
   onCompleted?: () => void;
+  /**
+   * Runs after records deleted in FreshBooks were marked deleted here, with FreshBooks' copies, so
+   * the Durable Object can bring the balances that depend on them up to date (#389).
+   */
+  onRecordsDeleted?: (endpointId: string, records: JsonRecord[]) => void;
 };
 
 export class ImportJobError extends Error {
@@ -637,6 +649,7 @@ async function prepareList(
   step: Extract<Step, { kind: "list" }>,
 ): Promise<Commit> {
   const { endpoint } = step;
+  if (row.cursor === DELETED_PHASE) return prepareDeleted(deps, client, row, step);
   let page;
   try {
     page = await client.fetchPage(endpoint, row.page, 100);
@@ -670,8 +683,109 @@ async function prepareList(
     addBatch(state, resource, result, new Date(nowOf(deps)).toISOString());
     const more =
       endpoint.supportsPagination && row.page < (fetched.pages || 1) && fetched.data.length > 0;
+    if (more) return { advance: false, page: row.page + 1 };
+    // Then the records deleted in FreshBooks since an earlier import (#389).
+    return checksDeletions(deps.sqlite, endpoint.id, row.id)
+      ? { advance: false, page: 1, cursor: DELETED_PHASE }
+      : { advance: true };
+  };
+}
+
+/** The cursor of a list step while it pages through FreshBooks' deleted records (#389). */
+const DELETED_PHASE = "deleted";
+
+function checksDeletions(sqlite: SqliteDatabase, endpointId: string, jobId: string): boolean {
+  return (
+    (DELETION_ENDPOINTS as readonly string[]).includes(endpointId) &&
+    hasEarlierImports(sqlite, endpointId, jobId)
+  );
+}
+
+/**
+ * One page of a resource's deleted records (`search[vis_state]=1`): those imported earlier are
+ * marked deleted here unless locked or used (importDeletedRecords). An account that refuses the
+ * filter just ends the step: deletions are a refinement, not a reason to stop the import.
+ */
+async function prepareDeleted(
+  deps: ImportJobDeps,
+  client: FreshBooksClient,
+  row: JobRow,
+  step: Extract<Step, { kind: "list" }>,
+): Promise<Commit> {
+  const { endpoint } = step;
+  let page;
+  try {
+    page = await client.fetchPageWithoutIncludes(endpoint, row.page, 100, { vis_state: 1 });
+  } catch (error) {
+    if (!isSkippable(error)) throw error;
+    return (state) => {
+      state.errors.push({
+        at: new Date(nowOf(deps)).toISOString(),
+        step: step.label,
+        message: `Could not check for records deleted in FreshBooks: ${errorMessage(error)}`,
+      });
+      return { advance: true };
+    };
+  }
+  const fetched = page;
+  return (state) => {
+    const result = importDeletedRecords(
+      importContext(deps, row, identityOf(row)),
+      { exportId: row.id },
+      endpoint.id,
+      fetched.data,
+    );
+    const resource = state.progress.resources.find((r) => r.id === step.id)!;
+    addDeleted(state, resource, result, new Date(nowOf(deps)).toISOString());
+    if (result.deleted.length) deps.onRecordsDeleted?.(endpoint.id, result.deleted);
+    const more =
+      endpoint.supportsPagination && row.page < (fetched.pages || 1) && fetched.data.length > 0;
     return more ? { advance: false, page: row.page + 1 } : { advance: true };
   };
+}
+
+/** Adds what a page of deleted records did to a resource's summary. */
+function addDeleted(
+  state: StepState,
+  resource: ResourceProgress,
+  result: DeletedBatchResult,
+  at: string,
+) {
+  if (result.deleted.length) {
+    const ids = result.deleted.map((raw) => sourceId(raw));
+    const entry = (resource.deleted ??= { count: 0, ids: [] });
+    entry.count += ids.length;
+    for (const id of ids) if (entry.ids.length < MAX_EXAMPLE_IDS) entry.ids.push(id);
+    state.errors.push({
+      at,
+      step: resource.label,
+      message: `Deleted in FreshBooks, so marked deleted here: ${ids.slice(0, MAX_EXAMPLE_IDS).join(", ")}${ids.length > MAX_EXAMPLE_IDS ? ", …" : ""}`,
+    });
+  }
+  if (result.locked.length) {
+    resource.locked = (resource.locked ?? 0) + result.locked.length;
+    noteNotImported(
+      state,
+      resource,
+      at,
+      "locked",
+      result.locked,
+      "Deleted in FreshBooks, but dated on or before the lock date (Settings → Accounting), so it was kept here.",
+    );
+  }
+  const byWhy = new Map<string, string[]>();
+  for (const u of result.inUse) byWhy.set(u.why, [...(byWhy.get(u.why) ?? []), u.id]);
+  for (const [why, ids] of byWhy) {
+    resource.inUse = (resource.inUse ?? 0) + ids.length;
+    noteNotImported(
+      state,
+      resource,
+      at,
+      "in_use",
+      ids,
+      `Deleted in FreshBooks, but kept here because ${why} uses it. Delete it in Freshbos if it should go.`,
+    );
+  }
 }
 
 async function prepareDependent(
@@ -827,31 +941,38 @@ async function prepareFiles(
   };
 }
 
+/** Lists records that were not imported (or kept), with why and a few of their ids. */
+function noteNotImported(
+  state: StepState,
+  resource: ResourceProgress,
+  at: string,
+  reason: NotImported["reason"],
+  ids: string[],
+  message: string,
+  detail = message,
+) {
+  if (!ids.length) return;
+  const list = (resource.notImported ??= []);
+  let entry = list.find((n) => n.reason === reason && n.message === message);
+  if (!entry) {
+    entry = { reason, message, count: 0, ids: [] };
+    list.push(entry);
+  }
+  entry.count += ids.length;
+  for (const id of ids) if (entry.ids.length < MAX_EXAMPLE_IDS) entry.ids.push(id);
+  state.errors.push({
+    at,
+    step: resource.label,
+    message: `${detail}: ${ids.slice(0, MAX_EXAMPLE_IDS).join(", ")}${ids.length > MAX_EXAMPLE_IDS ? ", …" : ""}`,
+  });
+}
+
 /** Adds a batch's counts to a resource, and reports the records it did not import and why. */
 function addBatch(state: StepState, resource: ResourceProgress, result: BatchResult, at: string) {
   resource.imported += result.imported;
   resource.skipped += result.skipped;
-  const note = (
-    reason: NotImported["reason"],
-    ids: string[],
-    message: string,
-    detail = message,
-  ) => {
-    if (!ids.length) return;
-    const list = (resource.notImported ??= []);
-    let entry = list.find((n) => n.reason === reason && n.message === message);
-    if (!entry) {
-      entry = { reason, message, count: 0, ids: [] };
-      list.push(entry);
-    }
-    entry.count += ids.length;
-    for (const id of ids) if (entry.ids.length < MAX_EXAMPLE_IDS) entry.ids.push(id);
-    state.errors.push({
-      at,
-      step: resource.label,
-      message: `${detail}: ${ids.slice(0, MAX_EXAMPLE_IDS).join(", ")}${ids.length > MAX_EXAMPLE_IDS ? ", …" : ""}`,
-    });
-  };
+  const note = (reason: NotImported["reason"], ids: string[], message: string, detail = message) =>
+    noteNotImported(state, resource, at, reason, ids, message, detail);
   if (result.conflicts.length) {
     resource.conflicts = (resource.conflicts ?? 0) + result.conflicts.length;
     note(

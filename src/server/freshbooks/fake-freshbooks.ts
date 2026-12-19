@@ -1676,11 +1676,31 @@ export function createFakeFreshBooks(options: FakeFreshBooksOptions = {}) {
     };
   };
 
-  /** A list, with its deleted records when the options ask for them. */
-  const all = (key: keyof FreshBooksFixtures["deleted"]): unknown[] => [
-    ...(data[key] as unknown[]),
-    ...(options.includeDeleted ? (data.deleted[key] as unknown[]) : []),
-  ];
+  /**
+   * A list, with its deleted records when the options ask for them. `search[vis_state]=1` lists
+   * only the deleted records, as FreshBooks does (https://www.freshbooks.com/api/active_deleted).
+   */
+  const all = (key: keyof FreshBooksFixtures["deleted"], url: URL): unknown[] =>
+    url.searchParams.get("search[vis_state]") === "1"
+      ? (data.deleted[key] as unknown[])
+      : [
+          ...(data[key] as unknown[]),
+          ...(options.includeDeleted ? (data.deleted[key] as unknown[]) : []),
+        ];
+
+  /**
+   * Deletes a record in "FreshBooks": it leaves its list and is only listed with
+   * `search[vis_state]=1` from then on. Returns the deleted copy.
+   */
+  const deleteRecord = (key: keyof FreshBooksFixtures["deleted"], id: number | string) => {
+    const list = data[key] as Array<Record<string, unknown>>;
+    const index = list.findIndex((r) => String(r.id ?? r.incomeid ?? r.creditid) === String(id));
+    if (index < 0) throw new Error(`No ${key} ${id} in the fake FreshBooks`);
+    const [record] = list.splice(index, 1);
+    const deleted = { ...record, vis_state: 1 };
+    (data.deleted[key] as unknown[]).push(deleted);
+    return deleted;
+  };
 
   /** Accounting-style list: `response.result.<key>` with page/pages. */
   const accountingList = (key: string, items: unknown[], page: number) => {
@@ -1782,15 +1802,15 @@ export function createFakeFreshBooks(options: FakeFreshBooksOptions = {}) {
     const biz = (prefix: string) => `/${prefix}/business/${FAKE_BUSINESS_ID}`;
     switch (path) {
       case `${acct}/users/clients`:
-        return accountingList("clients", all("clients"), page);
+        return accountingList("clients", all("clients", url), page);
       case `${acct}/invoices/invoices`:
-        return accountingList("invoices", all("invoices"), page);
+        return accountingList("invoices", all("invoices", url), page);
       case `${acct}/estimates/estimates`:
-        return accountingList("estimates", all("estimates"), page);
+        return accountingList("estimates", all("estimates", url), page);
       case `${acct}/payments/payments`:
-        return accountingList("payments", all("payments"), page);
+        return accountingList("payments", all("payments", url), page);
       case `${acct}/expenses/expenses`:
-        return accountingList("expenses", all("expenses"), page);
+        return accountingList("expenses", all("expenses", url), page);
       case `${acct}/expense_profiles/expense_profiles`:
         return accountingList("expense_profiles", data.expenseProfiles, page);
       case `${acct}/expenses/categories`:
@@ -1802,15 +1822,15 @@ export function createFakeFreshBooks(options: FakeFreshBooksOptions = {}) {
       case `${acct}/projects/tasks`:
         return accountingList("tasks", data.tasks, page);
       case `${acct}/bills/bills`:
-        return accountingList("bills", all("bills"), page);
+        return accountingList("bills", all("bills", url), page);
       case `${acct}/bill_payments/bill_payments`:
-        return accountingList("bill_payments", all("billPayments"), page);
+        return accountingList("bill_payments", all("billPayments", url), page);
       case `${acct}/bill_vendors/bill_vendors`:
         return accountingList("bill_vendors", data.billVendors, page);
       case `${acct}/credit_notes/credit_notes`:
-        return accountingList("credit_notes", all("creditNotes"), page);
+        return accountingList("credit_notes", all("creditNotes", url), page);
       case `${acct}/other_incomes/other_incomes`:
-        return accountingList("other_income", all("otherIncomes"), page);
+        return accountingList("other_income", all("otherIncomes", url), page);
       case `${acct}/invoice_profiles/invoice_profiles`:
         return accountingList("invoice_profiles", data.invoiceProfiles, page);
       case `${biz("projects")}/projects`:
@@ -1871,7 +1891,7 @@ export function createFakeFreshBooks(options: FakeFreshBooksOptions = {}) {
     return handle(method, url, headers, rawBody || null);
   };
 
-  return { fetch, calls, state, data };
+  return { fetch, calls, state, data, deleteRecord };
 }
 
 /** The resource a request is for (`clients`, `invoices`, `time_entries`, ...), for failure injection. */

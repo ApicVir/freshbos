@@ -284,16 +284,23 @@ export class FreshBooksClient {
     };
   }
 
-  async fetchPage(endpoint: EndpointDefinition, page = 1, perPage = 100): Promise<FreshBooksPage> {
-    return this.fetchPageWithOptions(endpoint, page, perPage, true);
+  /** One page of a list. `search` adds filters, e.g. `{ vis_state: 1 }` for deleted records. */
+  async fetchPage(
+    endpoint: EndpointDefinition,
+    page = 1,
+    perPage = 100,
+    search: Record<string, string | number> = {},
+  ): Promise<FreshBooksPage> {
+    return this.fetchPageWithOptions(endpoint, page, perPage, true, search);
   }
 
   async fetchPageWithoutIncludes(
     endpoint: EndpointDefinition,
     page = 1,
     perPage = 100,
+    search: Record<string, string | number> = {},
   ): Promise<FreshBooksPage> {
-    return this.fetchPageWithOptions(endpoint, page, perPage, false);
+    return this.fetchPageWithOptions(endpoint, page, perPage, false, search);
   }
 
   private async fetchPageWithOptions(
@@ -301,8 +308,10 @@ export class FreshBooksClient {
     page: number,
     perPage: number,
     withIncludes: boolean,
+    search: Record<string, string | number> = {},
   ): Promise<FreshBooksPage> {
     const query: Query = {};
+    for (const [key, value] of Object.entries(search)) query[`search[${key}]`] = value;
     if (endpoint.supportsPagination) {
       query.page = page;
       query.per_page = Math.min(perPage, 100);
