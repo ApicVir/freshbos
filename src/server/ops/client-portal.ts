@@ -906,6 +906,8 @@ export const portalProjectFileDelete = defineOp({
       projectSourceId: project.sourceId,
       clientSourceId: client.sourceId,
       fileSourceId,
+      // Named in the owner's bell ("Acme Inc. removed a file from Website").
+      filename: file.filename,
     });
     return { ok: true as const, data: portalFiles(ctx, project.sourceId, session.email) };
   },
