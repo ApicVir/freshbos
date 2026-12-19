@@ -93,6 +93,10 @@ const PUBLIC_ROUTES: Record<string, string> = {
   "public/logo": "the business logo shown on public documents",
   recovery: "recovery mode; SETUP_TOKEN is the credential",
   setup: "first-run setup; SETUP_TOKEN or one-time code",
+  "businesses/$businessId/accept":
+    "your own invitation: the directory says who you are, the business has your invited member record",
+  "businesses/$businessId/decline":
+    "your own invitation: the directory says who you are, the business has your invited member record",
   "setup/status": "first-run setup state",
   "webhooks/paypal": "signature-verified webhook",
   "webhooks/plaid": "signature-verified webhook",

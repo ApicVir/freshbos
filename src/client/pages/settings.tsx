@@ -3206,7 +3206,7 @@ export function SettingsDetailPage() {
  * Profile & password (never goes through /api/settings)
  * ========================================================================== */
 
-function ProfileSection() {
+export function ProfileSection() {
   const toast = useToast();
   const qc = useQueryClient();
   const { data: user, isLoading, isError } = useSessionUser();

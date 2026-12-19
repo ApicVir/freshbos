@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from "./routes/__root"
 import { Route as appIndexRouteImport } from "./routes/app/index"
+import { Route as appAccountRouteImport } from "./routes/app/account"
 import { Route as appAccountingRouteImport } from "./routes/app/accounting"
 import { Route as appAccountsRouteImport } from "./routes/app/accounts"
 import { Route as appAgreementsRouteImport } from "./routes/app/agreements"
@@ -223,6 +224,9 @@ import { Route as ApiBankingReconciliationsSourceIdRouteImport } from "./routes/
 import { Route as ApiBankingSimplefinConnectRouteImport } from "./routes/api/banking/simplefin/connect"
 import { Route as ApiBankingTransactionsListRouteImport } from "./routes/api/banking/transactions/list"
 import { Route as ApiBillsSourceIdFilesRouteImport } from "./routes/api/bills/$sourceId/files"
+import { Route as ApiBusinessesBusinessIdAcceptRouteImport } from "./routes/api/businesses/$businessId/accept"
+import { Route as ApiBusinessesBusinessIdDeclineRouteImport } from "./routes/api/businesses/$businessId/decline"
+import { Route as ApiBusinessesBusinessIdLeaveRouteImport } from "./routes/api/businesses/$businessId/leave"
 import { Route as ApiCheckoutLinksSourceIdShareLinkRouteImport } from "./routes/api/checkout-links/$sourceId/share-link"
 import { Route as ApiClientsSourceIdCardRequestRouteImport } from "./routes/api/clients/$sourceId/card-request"
 import { Route as ApiClientsSourceIdMergeRouteImport } from "./routes/api/clients/$sourceId/merge"
@@ -341,6 +345,11 @@ import { Route as ApiResourcesResourceSourceIdActionsActionRouteImport } from ".
 const appIndexRoute = appIndexRouteImport.update({
   id: "/",
   path: "/",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const appAccountRoute = appAccountRouteImport.update({
+  id: "/account",
+  path: "/account",
   getParentRoute: () => rootRouteImport,
 } as any)
 const appAccountingRoute = appAccountingRouteImport.update({
@@ -1455,6 +1464,24 @@ const ApiBillsSourceIdFilesRoute = ApiBillsSourceIdFilesRouteImport.update({
   path: "/api/bills/$sourceId/files",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiBusinessesBusinessIdAcceptRoute =
+  ApiBusinessesBusinessIdAcceptRouteImport.update({
+    id: "/$businessId/accept",
+    path: "/$businessId/accept",
+    getParentRoute: () => ApiBusinessesRoute,
+  } as any)
+const ApiBusinessesBusinessIdDeclineRoute =
+  ApiBusinessesBusinessIdDeclineRouteImport.update({
+    id: "/$businessId/decline",
+    path: "/$businessId/decline",
+    getParentRoute: () => ApiBusinessesRoute,
+  } as any)
+const ApiBusinessesBusinessIdLeaveRoute =
+  ApiBusinessesBusinessIdLeaveRouteImport.update({
+    id: "/$businessId/leave",
+    path: "/$businessId/leave",
+    getParentRoute: () => ApiBusinessesRoute,
+  } as any)
 const ApiCheckoutLinksSourceIdShareLinkRoute =
   ApiCheckoutLinksSourceIdShareLinkRouteImport.update({
     id: "/api/checkout-links/$sourceId/share-link",
@@ -2130,6 +2157,7 @@ const ApiResourcesResourceSourceIdActionsActionRoute =
 
 export interface FileRoutesByFullPath {
   "/": typeof appIndexRoute
+  "/account": typeof appAccountRoute
   "/accounting": typeof appAccountingRoute
   "/accounts": typeof appAccountsRoute
   "/agreements": typeof appAgreementsRoute
@@ -2168,7 +2196,7 @@ export interface FileRoutesByFullPath {
   "/api/agreements": typeof ApiAgreementsRouteWithChildren
   "/api/backups": typeof ApiBackupsRouteWithChildren
   "/api/business-profile": typeof ApiBusinessProfileRoute
-  "/api/businesses": typeof ApiBusinessesRoute
+  "/api/businesses": typeof ApiBusinessesRouteWithChildren
   "/api/dashboard": typeof ApiDashboardRouteWithChildren
   "/api/emails": typeof ApiEmailsRouteWithChildren
   "/api/expenses": typeof ApiExpensesRouteWithChildren
@@ -2343,6 +2371,9 @@ export interface FileRoutesByFullPath {
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/banking/transactions/list": typeof ApiBankingTransactionsListRoute
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
+  "/api/businesses/$businessId/accept": typeof ApiBusinessesBusinessIdAcceptRoute
+  "/api/businesses/$businessId/decline": typeof ApiBusinessesBusinessIdDeclineRoute
+  "/api/businesses/$businessId/leave": typeof ApiBusinessesBusinessIdLeaveRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
   "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
   "/api/clients/$sourceId/merge": typeof ApiClientsSourceIdMergeRoute
@@ -2460,6 +2491,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   "/": typeof appIndexRoute
+  "/account": typeof appAccountRoute
   "/accounting": typeof appAccountingRoute
   "/accounts": typeof appAccountsRoute
   "/agreements": typeof appAgreementsRoute
@@ -2498,7 +2530,7 @@ export interface FileRoutesByTo {
   "/api/agreements": typeof ApiAgreementsRouteWithChildren
   "/api/backups": typeof ApiBackupsRouteWithChildren
   "/api/business-profile": typeof ApiBusinessProfileRoute
-  "/api/businesses": typeof ApiBusinessesRoute
+  "/api/businesses": typeof ApiBusinessesRouteWithChildren
   "/api/dashboard": typeof ApiDashboardRouteWithChildren
   "/api/emails": typeof ApiEmailsRouteWithChildren
   "/api/expenses": typeof ApiExpensesRouteWithChildren
@@ -2673,6 +2705,9 @@ export interface FileRoutesByTo {
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/banking/transactions/list": typeof ApiBankingTransactionsListRoute
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
+  "/api/businesses/$businessId/accept": typeof ApiBusinessesBusinessIdAcceptRoute
+  "/api/businesses/$businessId/decline": typeof ApiBusinessesBusinessIdDeclineRoute
+  "/api/businesses/$businessId/leave": typeof ApiBusinessesBusinessIdLeaveRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
   "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
   "/api/clients/$sourceId/merge": typeof ApiClientsSourceIdMergeRoute
@@ -2791,6 +2826,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   "/": typeof appIndexRoute
+  "/account": typeof appAccountRoute
   "/accounting": typeof appAccountingRoute
   "/accounts": typeof appAccountsRoute
   "/agreements": typeof appAgreementsRoute
@@ -2829,7 +2865,7 @@ export interface FileRoutesById {
   "/api/agreements": typeof ApiAgreementsRouteWithChildren
   "/api/backups": typeof ApiBackupsRouteWithChildren
   "/api/business-profile": typeof ApiBusinessProfileRoute
-  "/api/businesses": typeof ApiBusinessesRoute
+  "/api/businesses": typeof ApiBusinessesRouteWithChildren
   "/api/dashboard": typeof ApiDashboardRouteWithChildren
   "/api/emails": typeof ApiEmailsRouteWithChildren
   "/api/expenses": typeof ApiExpensesRouteWithChildren
@@ -3004,6 +3040,9 @@ export interface FileRoutesById {
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/banking/transactions/list": typeof ApiBankingTransactionsListRoute
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
+  "/api/businesses/$businessId/accept": typeof ApiBusinessesBusinessIdAcceptRoute
+  "/api/businesses/$businessId/decline": typeof ApiBusinessesBusinessIdDeclineRoute
+  "/api/businesses/$businessId/leave": typeof ApiBusinessesBusinessIdLeaveRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
   "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
   "/api/clients/$sourceId/merge": typeof ApiClientsSourceIdMergeRoute
@@ -3123,6 +3162,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | "/"
+    | "/account"
     | "/accounting"
     | "/accounts"
     | "/agreements"
@@ -3336,6 +3376,9 @@ export interface FileRouteTypes {
     | "/api/banking/simplefin/connect"
     | "/api/banking/transactions/list"
     | "/api/bills/$sourceId/files"
+    | "/api/businesses/$businessId/accept"
+    | "/api/businesses/$businessId/decline"
+    | "/api/businesses/$businessId/leave"
     | "/api/checkout-links/$sourceId/share-link"
     | "/api/clients/$sourceId/card-request"
     | "/api/clients/$sourceId/merge"
@@ -3453,6 +3496,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | "/"
+    | "/account"
     | "/accounting"
     | "/accounts"
     | "/agreements"
@@ -3666,6 +3710,9 @@ export interface FileRouteTypes {
     | "/api/banking/simplefin/connect"
     | "/api/banking/transactions/list"
     | "/api/bills/$sourceId/files"
+    | "/api/businesses/$businessId/accept"
+    | "/api/businesses/$businessId/decline"
+    | "/api/businesses/$businessId/leave"
     | "/api/checkout-links/$sourceId/share-link"
     | "/api/clients/$sourceId/card-request"
     | "/api/clients/$sourceId/merge"
@@ -3783,6 +3830,7 @@ export interface FileRouteTypes {
   id:
     | "__root__"
     | "/"
+    | "/account"
     | "/accounting"
     | "/accounts"
     | "/agreements"
@@ -3996,6 +4044,9 @@ export interface FileRouteTypes {
     | "/api/banking/simplefin/connect"
     | "/api/banking/transactions/list"
     | "/api/bills/$sourceId/files"
+    | "/api/businesses/$businessId/accept"
+    | "/api/businesses/$businessId/decline"
+    | "/api/businesses/$businessId/leave"
     | "/api/checkout-links/$sourceId/share-link"
     | "/api/clients/$sourceId/card-request"
     | "/api/clients/$sourceId/merge"
@@ -4114,6 +4165,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   appIndexRoute: typeof appIndexRoute
+  appAccountRoute: typeof appAccountRoute
   appAccountingRoute: typeof appAccountingRoute
   appAccountsRoute: typeof appAccountsRoute
   appAgreementsRoute: typeof appAgreementsRoute
@@ -4152,7 +4204,7 @@ export interface RootRouteChildren {
   ApiAgreementsRoute: typeof ApiAgreementsRouteWithChildren
   ApiBackupsRoute: typeof ApiBackupsRouteWithChildren
   ApiBusinessProfileRoute: typeof ApiBusinessProfileRoute
-  ApiBusinessesRoute: typeof ApiBusinessesRoute
+  ApiBusinessesRoute: typeof ApiBusinessesRouteWithChildren
   ApiDashboardRoute: typeof ApiDashboardRouteWithChildren
   ApiEmailsRoute: typeof ApiEmailsRouteWithChildren
   ApiExpensesRoute: typeof ApiExpensesRouteWithChildren
@@ -4325,6 +4377,13 @@ declare module "@tanstack/react-router" {
       path: "/"
       fullPath: "/"
       preLoaderRoute: typeof appIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/account": {
+      id: "/account"
+      path: "/account"
+      fullPath: "/account"
+      preLoaderRoute: typeof appAccountRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/accounting": {
@@ -5818,6 +5877,27 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiBillsSourceIdFilesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/businesses/$businessId/accept": {
+      id: "/api/businesses/$businessId/accept"
+      path: "/$businessId/accept"
+      fullPath: "/api/businesses/$businessId/accept"
+      preLoaderRoute: typeof ApiBusinessesBusinessIdAcceptRouteImport
+      parentRoute: typeof ApiBusinessesRoute
+    }
+    "/api/businesses/$businessId/decline": {
+      id: "/api/businesses/$businessId/decline"
+      path: "/$businessId/decline"
+      fullPath: "/api/businesses/$businessId/decline"
+      preLoaderRoute: typeof ApiBusinessesBusinessIdDeclineRouteImport
+      parentRoute: typeof ApiBusinessesRoute
+    }
+    "/api/businesses/$businessId/leave": {
+      id: "/api/businesses/$businessId/leave"
+      path: "/$businessId/leave"
+      fullPath: "/api/businesses/$businessId/leave"
+      preLoaderRoute: typeof ApiBusinessesBusinessIdLeaveRouteImport
+      parentRoute: typeof ApiBusinessesRoute
+    }
     "/api/checkout-links/$sourceId/share-link": {
       id: "/api/checkout-links/$sourceId/share-link"
       path: "/api/checkout-links/$sourceId/share-link"
@@ -6691,6 +6771,22 @@ const ApiBackupsRouteWithChildren = ApiBackupsRoute._addFileChildren(
   ApiBackupsRouteChildren,
 )
 
+interface ApiBusinessesRouteChildren {
+  ApiBusinessesBusinessIdAcceptRoute: typeof ApiBusinessesBusinessIdAcceptRoute
+  ApiBusinessesBusinessIdDeclineRoute: typeof ApiBusinessesBusinessIdDeclineRoute
+  ApiBusinessesBusinessIdLeaveRoute: typeof ApiBusinessesBusinessIdLeaveRoute
+}
+
+const ApiBusinessesRouteChildren: ApiBusinessesRouteChildren = {
+  ApiBusinessesBusinessIdAcceptRoute: ApiBusinessesBusinessIdAcceptRoute,
+  ApiBusinessesBusinessIdDeclineRoute: ApiBusinessesBusinessIdDeclineRoute,
+  ApiBusinessesBusinessIdLeaveRoute: ApiBusinessesBusinessIdLeaveRoute,
+}
+
+const ApiBusinessesRouteWithChildren = ApiBusinessesRoute._addFileChildren(
+  ApiBusinessesRouteChildren,
+)
+
 interface ApiDashboardRouteChildren {
   ApiDashboardLayoutRoute: typeof ApiDashboardLayoutRoute
   ApiDashboardRevenueExpensesRoute: typeof ApiDashboardRevenueExpensesRoute
@@ -7438,6 +7534,7 @@ const ApiPortalProjectsProjectSourceIdFilesRouteWithChildren =
 
 const rootRouteChildren: RootRouteChildren = {
   appIndexRoute: appIndexRoute,
+  appAccountRoute: appAccountRoute,
   appAccountingRoute: appAccountingRoute,
   appAccountsRoute: appAccountsRoute,
   appAgreementsRoute: appAgreementsRoute,
@@ -7476,7 +7573,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAgreementsRoute: ApiAgreementsRouteWithChildren,
   ApiBackupsRoute: ApiBackupsRouteWithChildren,
   ApiBusinessProfileRoute: ApiBusinessProfileRoute,
-  ApiBusinessesRoute: ApiBusinessesRoute,
+  ApiBusinessesRoute: ApiBusinessesRouteWithChildren,
   ApiDashboardRoute: ApiDashboardRouteWithChildren,
   ApiEmailsRoute: ApiEmailsRouteWithChildren,
   ApiExpensesRoute: ApiExpensesRouteWithChildren,

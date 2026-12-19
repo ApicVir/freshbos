@@ -107,6 +107,13 @@ export function createTestApp(
     directory: options.directory ?? createTestDirectory({ fetch: options.fetch }),
     backends: new Map(),
   };
+  world.spawn ??= (name) =>
+    createTestApp(envOverrides, {
+      world,
+      doName: name,
+      businessId: name.replace(/^business:/, ""),
+      fetch: options.fetch,
+    }).backend;
   const directory = world.directory;
   const doName = options.doName ?? PRIMARY_DO_NAME;
   const deps: AppDeps = {
@@ -151,7 +158,10 @@ export function createTestApp(
         headers: {
           ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
           ...(cookie ? { Cookie: cookie } : {}),
-          ...(options.businessId ? { "X-Freshbos-Business": options.businessId } : {}),
+          ...(options.businessId &&
+          !Object.keys(headers).some((h) => h.toLowerCase() === "x-freshbos-business")
+            ? { "X-Freshbos-Business": options.businessId }
+            : {}),
           ...headers,
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,

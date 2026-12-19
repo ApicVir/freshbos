@@ -263,6 +263,7 @@ export async function executeOp(
             }
           : services;
       const ctx: OpContext = {
+        principalUserId: principal?.userId ?? null,
         db: services.db,
         sqlite: services.sqlite,
         storage: services.storage,

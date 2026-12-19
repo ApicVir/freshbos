@@ -4,7 +4,18 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { businesses } from "../../db/schema";
-import { ROLE_DEFINITIONS, getPrimaryBusiness } from "../services/auth-service";
+import {
+  activateInvitedMember,
+  deleteTeamMemberRecord,
+  getPrimaryBusiness,
+  getTeamMemberByUserId,
+  ROLE_DEFINITIONS,
+  TeamMemberError,
+} from "../services/auth-service";
+import { markHasPassword } from "../services/auth-store";
+import { computeNeedsSetup } from "./session";
+import { establishBusiness, SetupInput } from "./setup";
+import type { OpContext } from "./types";
 import {
   getBusinessProfile,
   isValidCurrency,
@@ -60,17 +71,159 @@ export const updateProfile = defineOp({
   },
 });
 
-/** GET /api/businesses: the one business of this install (single tenant), named from the profile. */
+/**
+ * GET /api/businesses: the signed-in person's businesses (FreshBooks' business switcher): the ones
+ * they belong to, with their role, and the ones they're invited to. `current` is this business.
+ */
 export const listBusinesses = defineOp({
   access: "session",
-  run: async ({ db, services }) => {
-    const biz = getPrimaryBusiness(db);
-    const row = biz
-      ? db.select().from(businesses).where(eq(businesses.sourceId, biz.sourceId)).get()
-      : null;
-    // The id that names this business in requests (?business=, X-Freshbos-Business, #290).
-    const businessId = await services.identity.businessId();
-    const data = row ? [{ ...row, businessId, name: getBusinessProfile(db).name || row.name }] : [];
-    return { ok: true as const, data, activeBusiness: data[0] ?? null };
+  run: async (ctx) => {
+    const auth = ctx.session!;
+    const current = await ctx.services.identity.businessId();
+    const list = await ctx.services.identity.listBusinessesOf(auth.userSourceId);
+    const name = getBusinessProfile(ctx.db).name;
+    const data = list.map((b) => ({
+      ...b,
+      name: b.businessId === current ? name || b.name : b.name,
+      current: b.businessId === current,
+    }));
+    return {
+      ok: true as const,
+      data,
+      current,
+      activeBusiness: data.find((b) => b.current) ?? null,
+      /** Any owner may create another business (Wes's decision on #290). */
+      canCreate: auth.member.role === "owner",
+    };
+  },
+});
+
+export const CreateBusinessInput = SetupInput.shape.business;
+
+/**
+ * POST /api/businesses: an owner creates another business, with themselves as its owner. The route
+ * then sets it up in its own Durable Object (initialize).
+ */
+export const createBusiness = defineOp({
+  access: "session",
+  input: CreateBusinessInput,
+  run: async (ctx, input) => {
+    const auth = ctx.session!;
+    if (auth.member.role !== "owner")
+      throw new OpError(403, "Only an owner can create a business.");
+    const created = await ctx.services.identity.createBusiness(auth.userSourceId, input.name);
+    ctx.services.recordEvent("business.created", "settings-api", {
+      userSourceId: auth.userSourceId,
+      businessId: created.businessId,
+      name: input.name,
+    });
+    ctx.setStatus(201);
+    return {
+      ok: true as const,
+      businessId: created.businessId,
+      owner: {
+        firstName: auth.member.firstName || auth.member.fullName || "Owner",
+        lastName: auth.member.lastName,
+        email: auth.member.email,
+      },
+    };
+  },
+});
+
+export const InitializeBusinessInput = z.object({
+  business: SetupInput.shape.business,
+  owner: z.object({
+    firstName: z.string().trim().min(1).max(100),
+    lastName: z.string().trim().max(100).default(""),
+    email: z.string().trim().toLowerCase().max(254),
+  }),
+});
+
+/**
+ * Sets up a business just created (createBusiness), in its own object: the business, and its
+ * creator as owner with the login they already have. Only its creator (a member in the directory)
+ * may, and only once.
+ */
+export const initializeBusiness = defineOp({
+  access: "public",
+  input: InitializeBusinessInput,
+  run: async (ctx, input) => {
+    const userId = ctx.principalUserId;
+    if (!userId) throw new OpError(401, "unauthorized");
+    if (!(await computeNeedsSetup(ctx.services)))
+      throw new OpError(409, "This business is already set up.");
+    const owner = establishBusiness(ctx.db, input, { userSourceId: userId });
+    if (owner.userSourceId !== userId) throw new OpError(409, "This business is already set up.");
+    markHasPassword(ctx.sqlite, userId);
+    ctx.services.recordEvent("setup.completed", "auth-api", { userSourceId: userId });
+    return { ok: true as const, businessId: await ctx.services.identity.businessId() };
+  },
+});
+
+/** The invited member here, for the person signed in (an invitation is answered before joining). */
+async function invitedMember(ctx: OpContext) {
+  const who = await ctx.services.identity.whoIs({
+    url: ctx.request.url,
+    forwardedProto: ctx.request.forwardedProto,
+    authorization: ctx.request.authorization,
+    cookie: ctx.request.cookie,
+  });
+  if (!who) throw new OpError(401, "unauthorized");
+  const member = getTeamMemberByUserId(ctx.db, who.userId);
+  if (!member || member.status !== "Invited")
+    throw new OpError(404, "No invitation to this business.");
+  return member;
+}
+
+/** POST /api/businesses/:id/accept: joins a business you were invited to (FreshBooks: Accept). */
+export const acceptInvitation = defineOp({
+  access: "public",
+  run: async (ctx) => {
+    const member = await invitedMember(ctx);
+    if (!(await ctx.services.identity.acceptInvitation(member.userSourceId)))
+      throw new OpError(404, "No invitation to this business.");
+    activateInvitedMember(ctx.db, member.userSourceId);
+    ctx.services.recordEvent("auth.invite_accepted", "auth-api", {
+      userSourceId: member.userSourceId,
+    });
+    return { ok: true as const, businessId: await ctx.services.identity.businessId() };
+  },
+});
+
+/** POST /api/businesses/:id/decline: turns an invitation down. */
+export const declineInvitation = defineOp({
+  access: "public",
+  run: async (ctx) => {
+    const member = await invitedMember(ctx);
+    await ctx.services.identity.declineInvitation(member.userSourceId);
+    deleteTeamMemberRecord(ctx.db, member.userSourceId);
+    ctx.services.recordEvent("team_members.invite_declined", "auth-api", {
+      userSourceId: member.userSourceId,
+    });
+    return { ok: true as const };
+  },
+});
+
+/** POST /api/businesses/:id/leave: leaves a business (anyone but its last owner). */
+export const leaveBusiness = defineOp({
+  access: "session",
+  run: async (ctx) => {
+    const auth = ctx.session!;
+    try {
+      deleteTeamMemberRecord(ctx.db, auth.userSourceId);
+    } catch (err) {
+      if (err instanceof TeamMemberError)
+        throw new OpError(
+          400,
+          err.message === "Cannot delete the last owner"
+            ? "You're the last owner of this business. Make someone else an owner first."
+            : err.message,
+        );
+      throw err;
+    }
+    await ctx.services.identity.removeMember(auth.userSourceId);
+    // Still signed in: their other businesses stay open.
+    ctx.services.recordEvent("team_members.left", "team-api", { userSourceId: auth.userSourceId });
+    return { ok: true as const };
   },
 });
