@@ -23,6 +23,7 @@ import {
   moneyAmountProblem,
   toThousandths,
 } from "../../shared/money";
+import { refundAmountProblem } from "../../shared/gateway-amounts";
 import {
   applyStripeRefunds,
   isSharedCharge,
@@ -284,6 +285,17 @@ async function createRefund(
       400,
       `You can refund up to ${fromThousandths(state.refundableMinor)} ${state.currency} of this payment`,
     );
+  // A part the gateway can't refund exactly (KWD 1.005 on Stripe, HUF 10.50 on PayPal) is refused
+  // here, not rounded by Stripe or refused by PayPal: what Freshbos records is what was refunded (#546).
+  const stepProblem = fullRefund
+    ? null
+    : refundAmountProblem(
+        currencyMinor(fromThousandths(amountMinor), state.currency),
+        currencyMinor(fromThousandths(state.refundableMinor), state.currency),
+        state.currency,
+        gateway.name === "PayPal" ? "paypal" : "stripe",
+      );
+  if (stepProblem) throw new OpError(400, stepProblem, { code: "invalid_amount" });
 
   // Check the invoice can take the refund before any money moves: a payment whose overpayment
   // became a credit that was already used can't shrink below it.

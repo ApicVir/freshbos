@@ -843,6 +843,8 @@ export function recordSystemOtherIncome(
     amountMinor: number;
     currency: string;
     note: string;
+    /** Kept on the record's raw JSON: what it was booked for (a Card Rounding's payment). */
+    extra?: Record<string, unknown>;
   },
 ): Record<string, unknown> {
   const currency = input.currency.toUpperCase();
@@ -862,6 +864,7 @@ export function recordSystemOtherIncome(
     clientid: null,
     vis_state: 0,
     updated: nowFb,
+    ...input.extra,
   };
   db.insert(otherIncomes)
     .values({

@@ -151,6 +151,15 @@ invoice's payments or the Payments list (**Refund**). The payment's amount drops
 by what was refunded and the invoice goes back to Partially Paid, Sent or
 Overdue, as in FreshBooks.
 
+A partial refund has to be an amount the gateway can refund exactly: Stripe
+refunds KWD, BHD, JOD, OMR and TND in steps of 0.010 and UGX and ISK in whole
+units, and PayPal refunds HUF and TWD in whole units. Other amounts are refused
+before anything is sent. A full refund always returns what was charged. When a
+charge was rounded up to the gateway's step (a KWD 24.696 balance charged
+24.700), the extra was booked as Card Rounding income; a refund comes off the
+payment first, and once it goes past the payment (a full refund) the Card
+Rounding income drops to 0 too, as the client got it back.
+
 Saved cards and bank accounts stay in Stripe. Freshbos keeps Stripe's customer
 and payment method IDs, plus the card brand and expiry or the bank's name, the
 last 4 digits, and a bank account's mandate ID, so you can see what is on file.

@@ -11,13 +11,24 @@
  * counts against what can be refunded. Every sync recomputes from the full list of refunds, so a
  * webhook delivered twice, or a refund recorded both from the app and from its webhook, is counted
  * once. The gateway order (online_payment_orders) shows Paid, Partially Refunded or Refunded.
+ *
+ * Card Rounding (#523, #535, #546): a KWD 24.696 balance is charged 24.700, recorded as a 24.696
+ * payment and 0.004 of Card Rounding income. A refund comes off the payment first; only what is
+ * refunded past it (a full refund gives the client back 24.700) reverses the rounding income, which
+ * drops to 0.000: the client got those fils back, so they were never income (Dr Other Income /
+ * Cr Cash, like the payment's own reversal). A partial refund within the invoice part leaves it.
  */
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { and, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
-import { invoices, onlinePaymentOrders, payments } from "../../db/schema";
+import { invoices, onlinePaymentOrders, otherIncomes, payments } from "../../db/schema";
 import { todayISO } from "../../shared/business";
-import { fromThousandths, toThousandths } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  fromThousandths,
+  toThousandths,
+} from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import { loadReportBusinessInfo } from "../repositories/business-info";
 import {
@@ -26,7 +37,11 @@ import {
   recomputeInvoiceBalances,
 } from "../repositories/resources";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
-import { assertPaymentAmountChangeable } from "../repositories/reconciliation-lock";
+import {
+  assertPaymentAmountChangeable,
+  isRecordReconciled,
+} from "../repositories/reconciliation-lock";
+import { CARD_ROUNDING_CATEGORY } from "./unapplied-payment";
 import type { StripeRefund } from "../stripe";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
@@ -150,6 +165,31 @@ export function stripeOrderForPaymentIntent(
   );
 }
 
+type IncomeRow = typeof otherIncomes.$inferSelect;
+
+/**
+ * The Card Rounding income booked with a payment's charge (#523, #535), found by the charge it names
+ * (`card_rounding.transaction_id`, or the note of one booked before that was kept); null if none.
+ */
+export function cardRoundingIncomeFor(db: DatabaseClient, order: OrderRow): IncomeRow | null {
+  // The PaymentIntent or PayPal capture: what the payment and its rounding were recorded under.
+  const tx = order.chargeId;
+  if (!tx) return null;
+  const rows = db
+    .select()
+    .from(otherIncomes)
+    .where(eq(otherIncomes.categoryName, CARD_ROUNDING_CATEGORY))
+    .all();
+  return (
+    rows.find((r) => {
+      if ((r.visibilityState ?? 0) === 1) return false;
+      const meta = isRecord(r.rawJson) ? r.rawJson.card_rounding : null;
+      if (isRecord(meta)) return meta.transaction_id === tx;
+      return (r.note ?? "").endsWith(` ${tx})`);
+    }) ?? null
+  );
+}
+
 export type RefundState = {
   paymentSourceId: string;
   invoiceSourceId: string | null;
@@ -265,13 +305,46 @@ export function applyStripeRefunds(
     const appliedMinor = refunds
       .filter((r) => COUNTED.has(r.status))
       .reduce((s, r) => s + toThousandths(r.amount), 0);
-    const deltaMinor = appliedMinor - prevAppliedMinor;
+    const chargedMinor = toThousandths(order.amount);
+    // The Card Rounding the charge booked comes back only once the refunds pass the invoice part.
+    const rounding = cardRoundingIncomeFor(db, order);
+    const roundingMeta =
+      rounding && isRecord(rounding.rawJson) && isRecord(rounding.rawJson.card_rounding)
+        ? rounding.rawJson.card_rounding
+        : {};
+    const roundingBookedMinor = rounding
+      ? toThousandths((roundingMeta.original_amount as string | undefined) ?? rounding.amount)
+      : 0;
+    const roundingRefunded = (refundedMinor: number) =>
+      Math.min(
+        roundingBookedMinor,
+        Math.max(0, refundedMinor - (chargedMinor - roundingBookedMinor)),
+      );
+    const roundingNowMinor = roundingRefunded(appliedMinor);
+    const roundingAmountMinor = roundingBookedMinor - roundingNowMinor;
+    const roundingChanges =
+      rounding !== null && toThousandths(rounding.amount) !== roundingAmountMinor;
+    // What comes off the payment: the refunds, less the part that gives back the rounding.
+    const deltaMinor =
+      appliedMinor - roundingNowMinor - (prevAppliedMinor - roundingRefunded(prevAppliedMinor));
     // A payment in a finished bank reconciliation is locked: its amount can't drop. The webhook
     // acknowledges and notifies the owner; the app refuses before any money moves.
     if (deltaMinor !== 0) {
       assertPaymentAmountChangeable(db, payment.sourceId);
       // Same for a payment dated in locked books (Settings → Accounting).
       assertTransactionUnlocked(db, "payments", payment.sourceId);
+    }
+    // And for the rounding income, which is reversed with it.
+    if (rounding && roundingChanges) {
+      if (isRecordReconciled(db, "otherIncomes", rounding.sourceId))
+        throw Object.assign(
+          new Error(
+            "This payment's Card Rounding income is in a finished reconciliation. Undo the reconciliation first.",
+          ),
+          { status: 409 },
+        );
+      assertTransactionUnlocked(db, "otherIncomes", rounding.sourceId);
+      audit.watch("otherIncomes", rounding.sourceId);
     }
     const amountMinor = Math.max(0, toThousandths(payment.amount) - deltaMinor);
     const currency = (payment.currencyCode || order.currencyCode || "").toUpperCase();
@@ -285,7 +358,31 @@ export function applyStripeRefunds(
       .where(eq(payments.sourceId, payment.sourceId))
       .run();
 
-    const chargedMinor = toThousandths(order.amount);
+    if (rounding && roundingChanges) {
+      const roundingRaw = isRecord(rounding.rawJson) ? rounding.rawJson : {};
+      const roundingCurrency = (rounding.currencyCode || currency).toUpperCase();
+      // In the currency's own decimals, as it was booked (KWD 0.000, HUF 0.00).
+      const roundingAmount = formatCurrencyMinor(
+        currencyMinor(fromThousandths(roundingAmountMinor), roundingCurrency),
+        roundingCurrency,
+      );
+      db.update(otherIncomes)
+        .set({
+          amount: roundingAmount,
+          rawJson: {
+            ...roundingRaw,
+            amount: { amount: roundingAmount, code: roundingCurrency },
+            card_rounding: {
+              ...roundingMeta,
+              original_amount: fromThousandths(roundingBookedMinor),
+              refunded_amount: fromThousandths(roundingNowMinor),
+            },
+          },
+        })
+        .where(eq(otherIncomes.sourceId, rounding.sourceId))
+        .run();
+    }
+
     const orderStatus =
       appliedMinor <= 0 ? "paid" : appliedMinor >= chargedMinor ? "refunded" : "partially_refunded";
     const orderRaw = isRecord(order.rawJson) ? order.rawJson : {};
