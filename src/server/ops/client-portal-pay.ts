@@ -112,7 +112,7 @@ function oneAtATimeAll<T>(keys: string[], fn: () => Promise<T>): Promise<T> {
 }
 
 /** The signed-in client's invoices for these tokens, with the amount to pay on each, checked. */
-function allocate(
+export function allocate(
   ctx: OpContext,
   clientSourceId: string,
   items: z.infer<typeof PortalCheckoutInput>["invoices"],
@@ -157,7 +157,7 @@ function allocate(
   });
 }
 
-function currencyOf(ctx: OpContext, inv: InvoiceRow): string {
+export function currencyOf(ctx: OpContext, inv: InvoiceRow): string {
   return (inv.currencyCode || getBusinessProfile(ctx.db).currency || "USD").toUpperCase();
 }
 

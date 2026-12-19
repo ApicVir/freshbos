@@ -253,6 +253,7 @@ const CLIENT_ERROR_KEYS: Record<string, DocumentStringKey> = {
   mixed_currency: "portalOneCurrency",
   payment_unavailable: "payError",
   rate_limited: "tooManyAttempts",
+  no_saved_method: "payError",
 };
 
 /**

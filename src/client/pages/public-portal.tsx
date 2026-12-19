@@ -49,6 +49,7 @@ import {
 } from "./documents/portal-data";
 import type { Raw } from "./documents/portal-data";
 import { documentDeposit, documentStyle } from "./documents/line-taxes";
+import { payWithSavedMethod, savedMethodName, useSavedMethod } from "./documents/saved-method-pay";
 import { storedDocumentTotals } from "./documents/totals";
 import { DecimalInput } from "../components/decimal-input";
 
@@ -389,6 +390,11 @@ export function PublicInvoicePortalPage() {
   const [installmentsThrough, setInstallmentsThrough] = useState(1);
   // Stripe (card or bank) or PayPal, when both are on.
   const [provider, setProvider] = useState<"stripe" | "paypal" | null>(null);
+  // Signed in to the client portal as this invoice's client: pay with the saved card (#553).
+  const [savedVersion, setSavedVersion] = useState(0);
+  const [payingSaved, setPayingSaved] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<{ paid: boolean; message: string } | null>(null);
+  const savedMethod = useSavedMethod(Boolean(token), token, savedVersion);
   useMarkViewed("invoices", token, Boolean(q.data?.data?.invoice));
   // Back from PayPal (?paypal=return&token=<order id>): capture the approved order, then reload.
   const paypalOrder = searchParam("paypal") === "return" ? searchParam("token") : null;
@@ -625,6 +631,40 @@ export function PublicInvoicePortalPage() {
     }
   };
 
+  const canPaySaved =
+    canPayOnline &&
+    !autoBillCard &&
+    payProvider === "stripe" &&
+    Boolean(savedMethod) &&
+    tipToAdd === 0 &&
+    !amountProblem;
+  const payWithSaved = async () => {
+    if (!savedMethod) return;
+    setPayError("");
+    setSavedNotice(null);
+    setPayingSaved(true);
+    const outcome = await payWithSavedMethod(t, savedMethod, {
+      token,
+      amount: allowPartial && payAmount.trim() ? moneyText(chosenAmount, currency) : undefined,
+      formatAmount: (amount) => fmtMoney(num(amount), currency),
+    });
+    setPayingSaved(false);
+    if (outcome.kind === "confirm") {
+      // The bank wants the cardholder to confirm the payment: Stripe Checkout asks them.
+      await startCheckout();
+      return;
+    }
+    setSavedVersion((v) => v + 1);
+    if (outcome.kind === "error") {
+      setPayState("error");
+      setPayError(outcome.message);
+      return;
+    }
+    setSavedNotice({ paid: outcome.kind === "paid", message: outcome.message });
+    setPayAmount("");
+    await q.refetch().catch(() => undefined);
+  };
+
   const actions = (
     <>
       {/* FreshBooks puts a link to the client's other outstanding invoices at the top of an emailed
@@ -654,6 +694,18 @@ export function PublicInvoicePortalPage() {
               })}
         </button>
       ) : null}
+      {canPaySaved && savedMethod ? (
+        <button
+          type="button"
+          className="btn"
+          disabled={payState === "redirecting" || payingSaved}
+          onClick={payWithSaved}
+        >
+          {payingSaved
+            ? t("payingWithSaved", { method: savedMethodName(t, savedMethod) })
+            : t("payWithSaved", { method: savedMethodName(t, savedMethod) })}
+        </button>
+      ) : null}
     </>
   );
 
@@ -672,6 +724,12 @@ export function PublicInvoicePortalPage() {
           />
         ) : null}
         {partialReceived ? <DocumentStatusBanner status="paid" message={partialReceived} /> : null}
+        {savedNotice ? (
+          <DocumentStatusBanner
+            status={savedNotice.paid ? "paid" : "sent"}
+            message={savedNotice.message}
+          />
+        ) : null}
         {cancelledPayment && !partialReceived ? (
           <DocumentStatusBanner status="sent" message={t("paymentCancelled")} />
         ) : null}
