@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { normalizeOnlineStatus, refundedAmountOf } from "./online-payment-status";
+import { normalizeOnlineStatus, refundedAmountOf } from "./online-payment-list";
 
 describe("online payment status", () => {
   it("lists a partly refunded payment as partially refunded, not refunded", () => {

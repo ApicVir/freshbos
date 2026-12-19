@@ -24,6 +24,7 @@ export const Route = createFileRoute("/api/resources/$resource")({
           clientSourceId: query(request, "clientSourceId") ?? query(request, "clientid"),
           projectSourceId: query(request, "projectSourceId") ?? query(request, "projectid"),
           invoiceSourceId: query(request, "invoiceSourceId") ?? query(request, "invoiceid"),
+          entitySourceId: query(request, "entitySourceId"),
           currencyCode: query(request, "currency") ?? query(request, "currencyCode"),
           from: queryValue(request, "from"),
           to: queryValue(request, "to"),

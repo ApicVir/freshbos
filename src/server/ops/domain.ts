@@ -3,6 +3,8 @@
  * notifications, apps), registered in ./index.ts with one spread.
  */
 import * as listPages from "./domain-list-pages";
+import * as documentListPages from "./domain-list-pages-documents";
+import * as clientListPages from "./domain-list-pages-clients";
 import * as dashboardWidgets from "./domain-dashboard-widgets";
 import * as activity from "./domain-activity";
 import * as ai from "./domain-ai";
@@ -35,8 +37,12 @@ export const domainOps = {
   "dashboard.summary": reporting.dashboard,
   "invoices.listPage": listPages.invoicesPage,
   "payments.listPage": listPages.paymentsPage,
+  "onlinePayments.listPage": listPages.onlinePaymentsPage,
   "expenses.listPage": listPages.expensesPage,
   "timeEntries.listPage": listPages.timeEntriesPage,
+  "estimates.listPage": documentListPages.estimatesPage,
+  "bills.listPage": documentListPages.billsPage,
+  "clients.listPage": clientListPages.clientsPage,
   "dashboard.widgets": dashboardWidgets.dashboardWidgets,
   "reports.run": reporting.report,
   "documents.invoice": reporting.invoiceDocument,

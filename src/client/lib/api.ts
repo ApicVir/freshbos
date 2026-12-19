@@ -293,6 +293,8 @@ export type ResourceListOptions = {
   clientSourceId?: string;
   projectSourceId?: string;
   invoiceSourceId?: string;
+  /** Only the rows about one record: an invoice's or estimate's sent emails and audit entries. */
+  entitySourceId?: string;
   currencyCode?: string;
   /** Page size (the server reads only that page). Omit for every matching row. */
   limit?: number;
@@ -312,6 +314,7 @@ export function resourceListUrl(
   if (list?.clientSourceId) qs.set("clientSourceId", list.clientSourceId);
   if (list?.projectSourceId) qs.set("projectSourceId", list.projectSourceId);
   if (list?.invoiceSourceId) qs.set("invoiceSourceId", list.invoiceSourceId);
+  if (list?.entitySourceId) qs.set("entitySourceId", list.entitySourceId);
   if (list?.currencyCode) qs.set("currency", list.currencyCode);
   if (list?.limit !== undefined) qs.set("limit", String(list.limit));
   const search = qs.toString();

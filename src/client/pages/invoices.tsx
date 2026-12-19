@@ -1910,12 +1910,23 @@ export function InvoiceDetailPage() {
   const canRefund = useCanRefundPayments();
   const [refunding, setRefunding] = useState<PaymentRow | null>(null);
   const [editingPayment, setEditingPayment] = useState<PaymentRow | null>(null);
-  const clients = useResourceList<ClientRow>("clients");
-  const creditNotes = useResourceList<GenericRow>("creditNotes");
-  const auditLogs = useResourceList<GenericRow>("auditLogs");
+  // Only this invoice's client, their credits, and this invoice's emails and audit entries: never
+  // every record of large books (#488).
+  const invoiceClientId = data?.data?.clientSourceId ?? undefined;
+  const clientDetail = useResource<ClientRow>("clients", invoiceClientId);
+  const clients = { data: clientDetail.data?.data ? [clientDetail.data.data] : [] };
+  const creditNotes = useResourceList<GenericRow>("creditNotes", undefined, {
+    enabled: Boolean(invoiceClientId),
+    list: { clientSourceId: invoiceClientId },
+  });
+  const auditLogs = useResourceList<GenericRow>("auditLogs", undefined, {
+    list: { entitySourceId: invoiceId },
+  });
   // Audited edits, deletions and restores, with the values before and after (#171).
   const recordChanges = useRecordChanges("invoices", invoiceId, data ?? null);
-  const sentEmails = useResourceList<GenericRow>("sentEmails");
+  const sentEmails = useResourceList<GenericRow>("sentEmails", undefined, {
+    list: { entitySourceId: invoiceId },
+  });
   const createAuditLog = useCreateResource<GenericRow>("auditLogs");
   const currentUserName = useCurrentUserName();
   const today = useToday();

@@ -48,6 +48,7 @@ const SIZES = {
   estimates: 2_000,
   projects: 200,
   recurringProfiles: 100,
+  creditNotes: 2_000,
 };
 const N = Object.fromEntries(
   Object.entries(SIZES).map(([k, v]) => [k, Math.max(1, Math.round(v * scale))]),
@@ -475,6 +476,83 @@ function fillDatabase(file, t) {
     }
     step("invoices", N.invoices);
     step("payments", paymentCount);
+
+    // Online payments (a gateway order for each card payment), and the emails sent for each invoice.
+    const insertOrder = db.prepare(
+      `INSERT INTO online_payment_orders (source_id, payment_source_id, invoice_source_id, client_source_id,
+         gateway, charge_id, transaction_date, status, amount, fee_amount, net_amount, currency_code, raw_json)
+       VALUES (?, ?, ?, ?, 'stripe', ?, ?, ?, ?, ?, ?, 'USD', ?)`,
+    );
+    let orders = 0;
+    for (const p of db
+      .prepare(
+        "SELECT source_id, invoice_source_id, client_source_id, amount, date FROM payments WHERE type = 'Credit Card'",
+      )
+      .all()) {
+      const fee = Math.round((Number(p.amount) * 0.029 + 0.3) * 100) / 100;
+      const refunded = rand() < 0.02;
+      insertOrder.run(
+        `scale-order-${orders}`,
+        p.source_id,
+        p.invoice_source_id,
+        p.client_source_id,
+        `ch_scale_${orders}`,
+        p.date,
+        refunded ? "refunded" : "succeeded",
+        p.amount,
+        money(fee),
+        money(Number(p.amount) - fee),
+        JSON.stringify({
+          id: `scale-order-${orders}`,
+          card_type: "visa",
+          ...(refunded ? { refunded_amount: p.amount } : {}),
+        }),
+      );
+      orders += 1;
+    }
+    step("online orders", orders);
+    const insertEmail = db.prepare(
+      `INSERT INTO sent_emails (source_id, client_source_id, entity_type, entity_source_id, to_email,
+         subject, body, status, sent_at, raw_json)
+       VALUES (?, ?, 'invoice', ?, ?, ?, ?, 'sent', ?, '{}')`,
+    );
+    let emails = 0;
+    for (const inv of db
+      .prepare(
+        "SELECT source_id, client_source_id, invoice_number, create_date FROM invoices WHERE status <> 'draft'",
+      )
+      .all()) {
+      insertEmail.run(
+        `scale-email-${emails}`,
+        inv.client_source_id,
+        inv.source_id,
+        "client@example.com",
+        `Invoice ${inv.invoice_number} from Acme Scale Co.`,
+        "Here is your invoice.",
+        `${inv.create_date}T12:00:00.000Z`,
+      );
+      emails += 1;
+    }
+    step("sent emails", emails);
+    const insertCredit = db.prepare(
+      `INSERT INTO credit_notes (source_id, client_source_id, credit_number, credit_type, description,
+         amount, paid_amount, remaining_amount, currency_code, date, status, visibility_state, raw_json)
+       VALUES (?, ?, ?, 'prepayment', 'Prepayment', ?, '0.00', ?, 'USD', ?, ?, 0, '{}')`,
+    );
+    for (let i = 0; i < N.creditNotes; i += 1) {
+      const amount = money(20 + rand() * 500);
+      const used = rand() < 0.7;
+      insertCredit.run(
+        `scale-credit-${i}`,
+        pick(clientIds),
+        String(700000 + i),
+        amount,
+        used ? "0.00" : amount,
+        spreadDate(i, N.creditNotes),
+        used ? "applied" : "created",
+      );
+    }
+    step("credit notes", N.creditNotes);
 
     // Estimates
     const estimateRow = one("estimates", t.estimate.sourceId);

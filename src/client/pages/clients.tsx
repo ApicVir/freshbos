@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { LinkedAgreements } from "../components/linked-agreements";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
@@ -54,7 +54,7 @@ import {
   SendEmailModal,
   StackedCell,
 } from "../components/kit";
-import type { ListColumn, PaperDocumentData } from "../components/kit";
+import type { ListColumn, ListServerQuery, PaperDocumentData } from "../components/kit";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import {
   endSentence,
@@ -105,6 +105,8 @@ import {
   sumCents,
 } from "./ops/clients";
 import type { ClientBalances } from "./ops/clients";
+import { balancesFromJson } from "../../shared/client-list";
+import type { ClientBalancesJson, SentEmailListRow } from "../../shared/client-list";
 import { expenseBilledAmount, isUnbilledBillableExpense } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { DecimalInput } from "../components/decimal-input";
@@ -113,13 +115,101 @@ import { DialogBox } from "../components/form-bits";
 type CurrencyCode = string;
 
 /** All clients including archived (server vis_state 2) and deleted (1). Shares the resources cache key. */
-function useAllClients() {
+function useAllClients(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["resources", "clients", "__all"],
     queryFn: () =>
       apiGet<{ data: ClientRow[] }>("/api/resources/clients?visibilityState=all").then(
         (r) => r.data,
       ),
+  });
+}
+
+/** The Clients list's own filters (the Advanced Search and the cards' currency). */
+type ClientListParams = {
+  company?: string;
+  contact?: string;
+  email?: string;
+  currency?: string;
+  balanceStatus?: string;
+  kpiCurrency: string;
+};
+
+/** A client row as GET /api/clients/list sends it: with its balances (src/shared/client-list.ts). */
+type ListedClient = ClientRow & { balances?: ClientBalancesJson };
+
+/** What GET /api/clients/list answers (src/server/ops/domain-list-pages-clients.ts). */
+type ClientsPageData = {
+  rows: ListedClient[];
+  total: number;
+  invoiceCounts: Record<string, number>;
+  kpis: { currency: string; overdue: number; outstanding: number; draft: number };
+  balanceCurrencies: string[];
+  clientCurrencies: string[];
+  recent: ListedClient[];
+};
+
+const DEFAULT_QUERY: ListServerQuery = {
+  search: "",
+  sortKey: null,
+  sortDir: -1,
+  page: 1,
+  pageSize: 30,
+  filters: {},
+  view: "active",
+};
+
+function clientsListUrl(
+  params: Partial<ClientListParams> & { tab?: "emails" },
+  table: ListServerQuery | null,
+  opts: { all?: boolean; full?: boolean } = {},
+): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
+  if (table?.view && table.view !== "active") qs.set("view", table.view);
+  if (table?.search) qs.set("q", table.search);
+  if (table?.sortKey) {
+    qs.set("sort", table.sortKey);
+    qs.set("dir", table.sortDir === 1 ? "asc" : "desc");
+  }
+  if (opts.all) {
+    qs.set("all", "1");
+    if (opts.full) qs.set("full", "1");
+  } else if (table) {
+    qs.set("offset", String((table.page - 1) * table.pageSize));
+    qs.set("limit", String(table.pageSize));
+  }
+  return `/api/clients/list?${qs.toString()}`;
+}
+
+/** The client row without its listed balances (what Export Clients writes). */
+function withoutBalances(c: ListedClient): ClientRow {
+  const { balances: _balances, ...row } = c;
+  return row;
+}
+
+/** One page of the Clients list, its cards and recent clients, from the server. */
+function useClientsPage(params: ClientListParams, table: ListServerQuery | null) {
+  return useQuery({
+    // Under ["resources", "clients"], so every client change refreshes it.
+    queryKey: ["resources", "clients", "page", params, table],
+    enabled: table !== null,
+    queryFn: () =>
+      apiGet<{ data: ClientsPageData }>(clientsListUrl(params, table)).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** One page of the Sent Emails tab (the first page until the tab is opened, for its count). */
+function useClientEmailsPage(table: ListServerQuery | null) {
+  return useQuery({
+    queryKey: ["resources", "sentEmails", "clients-page", table],
+    queryFn: () =>
+      apiGet<{ data: { rows: Array<SentEmailListRow & { body: string }>; total: number } }>(
+        clientsListUrl({ tab: "emails" }, table ?? DEFAULT_QUERY),
+      ).then((r) => r.data),
+    placeholderData: (previous) => previous,
   });
 }
 
@@ -199,15 +289,6 @@ type SentEmailItem = {
 export function ClientsPage() {
   const navigate = useNavigate();
   const toast = useToast();
-
-  const { data: clientsData, isLoading } = useAllClients();
-  // Archived invoices too: an archived unpaid invoice is still owed (src/shared/receivables.ts).
-  const invoicesQuery = useResourceList<InvoiceRow>("invoices", undefined, {
-    list: { includeArchived: true },
-  });
-  const sentEmailsQuery = useResourceList<GenericRow>("sentEmails");
-  const creditNotesQuery = useResourceList<GenericRow>("creditNotes");
-  const today = useToday();
   const baseCurrency = useBaseCurrency();
 
   const createClient = useCreateResource("clients");
@@ -249,139 +330,67 @@ export function ClientsPage() {
   const [statementClient, setStatementClient] = useState<ClientRow | null>(null);
   const [previewEmail, setPreviewEmail] = useState<SentEmailItem | null>(null);
 
+  // Every client only for what needs them all (duplicates on import, the merge picker).
+  const { data: clientsData } = useAllClients(importModalOpen || mergePair !== null);
   const allClients = useMemo(() => clientsData ?? [], [clientsData]);
-  const activeClients = useMemo(
-    () => allClients.filter((c) => tableVisibility(c) === 0),
-    [allClients],
-  );
-  const clientMap = useMemo(() => clientNameMap(allClients), [allClients]);
 
-  // Balances computed from this app's own invoices and credit notes, per currency.
-  const balances = useMemo(() => {
-    const byId = new Map(allClients.map((c) => [c.sourceId, c]));
-    return computeClientBalances(
-      invoicesQuery.data ?? [],
-      creditNotesQuery.data ?? [],
-      today,
-      (cid) => {
-        const c = byId.get(cid);
-        return c ? clientCurrency(c) : baseCurrency;
-      },
-    );
-  }, [allClients, invoicesQuery.data, creditNotesQuery.data, today, baseCurrency]);
-  const bal = (c: ClientRow): ClientBalances | undefined => balances.get(c.sourceId);
+  // The list is filtered, sorted, paged and totalled on the server (src/server/ops/
+  // domain-list-pages-clients.ts, rules in src/shared/client-list.ts): never every client, invoice
+  // and credit note of large books.
+  const [tableQuery, setTableQuery] = useState<ListServerQuery | null>(null);
+  const [emailQuery, setEmailQuery] = useState<ListServerQuery | null>(null);
+  const listParams: ClientListParams = { ...appliedAdv, kpiCurrency };
+  const clientsPage = useClientsPage(listParams, tableQuery);
+  const pageData = clientsPage.data;
+  const emailsPage = useClientEmailsPage(emailQuery);
+  // Active invoices per client seen so far (the delete warning).
+  const invoiceCounts = useRef(new Map<string, number>());
+  useEffect(() => {
+    for (const [id, n] of Object.entries(pageData?.invoiceCounts ?? {}))
+      invoiceCounts.current.set(id, n);
+  }, [pageData?.invoiceCounts]);
+
+  const bal = (c: ClientRow): ClientBalances | undefined =>
+    (c as ListedClient).balances ? balancesFromJson((c as ListedClient).balances) : undefined;
   const hasAny = (m: Map<string, number> | undefined) => sumCents(m) > 0;
 
   const kpiCurrencies = useMemo(() => {
-    const present: string[] = [];
-    for (const b of balances.values()) {
-      for (const m of [b.outstanding, b.overdue, b.draft])
-        for (const k of m.keys()) present.push(k);
-    }
+    const present = pageData?.balanceCurrencies ?? [];
     return currencyOptions(baseCurrency, ...present).filter(
       (c) => c === baseCurrency || present.includes(c),
     );
-  }, [balances, baseCurrency]);
+  }, [pageData?.balanceCurrencies, baseCurrency]);
 
   // Currency-scoped KPI totals (never mixing currencies)
-  const kpiTotals = useMemo(() => {
-    let overdue = 0;
-    let outstanding = 0;
-    let draft = 0;
-    for (const b of balances.values()) {
-      overdue += sumCents(b.overdue, kpiCurrency);
-      outstanding += sumCents(b.outstanding, kpiCurrency);
-      draft += sumCents(b.draft, kpiCurrency);
-    }
-    return {
-      overdue: fromMinor(overdue),
-      outstanding: fromMinor(outstanding),
-      draft: fromMinor(draft),
-    };
-  }, [balances, kpiCurrency]);
+  const kpiTotals = pageData?.kpis ?? { overdue: 0, outstanding: 0, draft: 0 };
 
   // Recently active clients
-  const recentClients = useMemo(() => {
-    const sorted = [...activeClients].sort((a, b) =>
-      (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
+  const recentClients = pageData?.recent ?? [];
+
+  /** Every client matching the list (select all), or every active client whole (export). */
+  const allMatching = async (opts: { full?: boolean } = {}) => {
+    const res = await apiGet<{
+      data: { rows: ListedClient[]; invoiceCounts: Record<string, number> };
+    }>(
+      clientsListUrl(
+        opts.full ? { kpiCurrency } : listParams,
+        opts.full ? { ...(tableQuery ?? DEFAULT_QUERY), search: "", view: "active" } : tableQuery,
+        { all: true, full: opts.full },
+      ),
     );
-    return sorted.slice(0, 4);
-  }, [activeClients]);
+    for (const [id, n] of Object.entries(res.data.invoiceCounts)) invoiceCounts.current.set(id, n);
+    return res.data.rows;
+  };
 
-  // Pre-filter rows by our independent Advanced Search fields
-  const advFilteredClients = useMemo(() => {
-    return allClients.filter((c) => {
-      if (appliedAdv.company) {
-        const q = appliedAdv.company.toLowerCase();
-        const org = (c.organization || clientDisplayName(c)).toLowerCase();
-        if (!org.includes(q)) return false;
-      }
-      if (appliedAdv.contact) {
-        const q = appliedAdv.contact.toLowerCase();
-        const contact = fullName(c.firstName, c.lastName).toLowerCase();
-        if (!contact.includes(q) && !clientDisplayName(c).toLowerCase().includes(q)) return false;
-      }
-      if (appliedAdv.email) {
-        const q = appliedAdv.email.toLowerCase();
-        if (!(c.email ?? "").toLowerCase().includes(q)) return false;
-      }
-      if (appliedAdv.currency) {
-        if (clientCurrency(c) !== appliedAdv.currency.toUpperCase()) return false;
-      }
-      if (appliedAdv.balanceStatus) {
-        const status = appliedAdv.balanceStatus;
-        const b = bal(c);
-        if (status === "overdue" && !hasAny(b?.overdue)) return false;
-        if (status === "outstanding" && !hasAny(b?.outstanding)) return false;
-        if (status === "draft" && !hasAny(b?.draft)) return false;
-        if (status === "credit" && !hasAny(b?.credit)) return false;
-        if (status === "zero" && hasAny(b?.outstanding)) return false;
-      }
-      return true;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allClients, appliedAdv, balances]);
-
-  // Sent Emails: only emails that were actually recorded as sent.
-  const sentEmails = useMemo<SentEmailItem[]>(() => {
-    const list: SentEmailItem[] = [];
-    for (const row of sentEmailsQuery.data ?? []) {
-      const raw = (row.rawJson ?? {}) as Raw;
-      const rec = row as unknown as Record<string, unknown>;
-      const cid = row.clientSourceId ?? (raw.clientSourceId as string | null) ?? null;
-      const cName = (cid && clientMap.get(cid)) || (raw.clientName as string) || "—";
-      const previewUrl = safeExternalUrl(rec.previewUrl ?? raw.preview_url);
-      const rawType = String(rec.type ?? raw.type ?? "").toLowerCase();
-      const type: SentEmailItem["type"] = rawType.includes("estimate")
-        ? "Estimate"
-        : rawType.includes("remind")
-          ? "Reminder"
-          : rawType.includes("statement")
-            ? "Statement"
-            : "Invoice";
-      list.push({
-        id: row.sourceId,
-        clientSourceId: cid,
-        clientName: cName,
-        toEmail: String(rec.toEmail ?? raw.to_email ?? raw.toEmail ?? raw.to ?? "") || "—",
-        subject: String(rec.subject ?? raw.subject ?? row.title ?? "") || "(no subject)",
-        type,
-        sentDate: String(
-          row.issueDate ??
-            (rec.sentAt as string) ??
-            (raw.sent_at as string) ??
-            (raw.sentAt as string) ??
-            row.updatedAt ??
-            "",
-        ),
-        status: row.status?.toLowerCase() === "viewed" ? "Viewed" : "Sent",
-        body: String(rec.body ?? raw.body ?? raw.message ?? ""),
-        previewUrl,
-        attachmentFilename: (raw.attachment_filename as string | undefined) ?? null,
-      });
-    }
-    return list.sort((a, b) => b.sentDate.localeCompare(a.sentDate));
-  }, [sentEmailsQuery.data, clientMap]);
+  // Sent Emails: only emails that were actually recorded as sent, a page at a time.
+  const sentEmails = useMemo<SentEmailItem[]>(
+    () =>
+      (emailsPage.data?.rows ?? []).map((e) => ({
+        ...e,
+        previewUrl: safeExternalUrl(e.previewUrl),
+      })),
+    [emailsPage.data],
+  );
 
   const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -404,10 +413,7 @@ export function ClientsPage() {
     }
   };
 
-  const invoiceCountFor = (c: ClientRow) =>
-    (invoicesQuery.data ?? []).filter(
-      (i) => i.clientSourceId === c.sourceId && (i.visibilityState ?? 0) === 0,
-    ).length;
+  const invoiceCountFor = (c: ClientRow) => invoiceCounts.current.get(c.sourceId) ?? 0;
 
   const deleteClients = async (rows: ClientRow[]) => {
     if (rows.length === 0) return;
@@ -574,12 +580,19 @@ export function ClientsPage() {
               )}
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  let activeClients: ListedClient[];
+                  try {
+                    activeClients = await allMatching({ full: true });
+                  } catch (err) {
+                    toast(`Could not export clients: ${errMsg(err)}`, "error");
+                    return;
+                  }
                   exportCsv(
                     "clients",
                     // Every client field (Import Clients reads them all back), then the balances.
                     activeClients.map((c) => ({
-                      ...clientCsvRow(c as unknown as Record<string, unknown>),
+                      ...clientCsvRow(withoutBalances(c) as unknown as Record<string, unknown>),
                       Currency: clientCurrency(c),
                       Credit: fromMinor(sumCents(bal(c)?.credit, clientCurrency(c))),
                       Outstanding: fromMinor(sumCents(bal(c)?.outstanding, clientCurrency(c))),
@@ -773,7 +786,7 @@ export function ClientsPage() {
       <FolderSubTabs
         tabs={[
           { value: "clients", label: "Clients" },
-          { value: "emails", label: "Sent Emails", count: sentEmails.length },
+          { value: "emails", label: "Sent Emails", count: emailsPage.data?.total ?? 0 },
         ]}
         value={tab}
         onChange={setTab}
@@ -785,6 +798,8 @@ export function ClientsPage() {
           rows={sentEmails}
           columns={emailColumns}
           rowKey={(e) => e.id}
+          loading={emailsPage.isLoading}
+          server={{ total: emailsPage.data?.total ?? 0, onQueryChange: setEmailQuery }}
           searchPlaceholder="Search sent emails..."
           selectable={false}
           showArchivedToggle={false}
@@ -882,10 +897,15 @@ export function ClientsPage() {
 
           <DataTable<ClientRow>
             title="All Clients"
-            rows={advFilteredClients}
+            rows={pageData?.rows ?? []}
             columns={columns}
             rowKey={(c) => c.sourceId}
-            loading={isLoading}
+            loading={clientsPage.isLoading}
+            server={{
+              total: pageData?.total ?? 0,
+              onQueryChange: setTableQuery,
+              selectAll: () => allMatching(),
+            }}
             onQuickAdd={canAddClient ? () => navigate({ to: "/clients/new" }) : undefined}
             quickAddTitle="New Client"
             searchPlaceholder="Search"
@@ -1009,11 +1029,13 @@ export function ClientsPage() {
                       onChange={(e) => setAdvCurrency(e.target.value)}
                     >
                       <option value="">All Currencies</option>
-                      {currencyOptions(baseCurrency, ...allClients.map(clientCurrency)).map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
+                      {currencyOptions(baseCurrency, ...(pageData?.clientCurrencies ?? [])).map(
+                        (c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ),
+                      )}
                     </select>
                   </div>
                   <div className="field">
@@ -1262,17 +1284,24 @@ export function ClientDetailPage() {
   const [mergeOpen, setMergeOpen] = useState(false);
 
   const { data, isLoading } = useResource<ClientRow>("clients", clientId);
-  const allClientsQuery = useResourceList<ClientRow>("clients");
+  // Only this client's records, never every record of large books (#488).
+  const forClient = { clientSourceId: clientId };
   // Archived invoices too: an archived unpaid invoice is still owed (src/shared/receivables.ts).
   const invoicesQuery = useResourceList<InvoiceRow>("invoices", undefined, {
-    list: { includeArchived: true },
+    list: { clientSourceId: forClient.clientSourceId, includeArchived: true },
   });
-  const estimatesQuery = useResourceList<EstimateRow>("estimates");
+  const estimatesQuery = useResourceList<EstimateRow>("estimates", undefined, {
+    list: { clientSourceId: forClient.clientSourceId },
+  });
   const expensesQuery = useExpenses();
   const projectsQuery = useResourceList<GenericRow>("projects");
-  const timeEntriesQuery = useResourceList<GenericRow>("timeEntries");
+  const timeEntriesQuery = useResourceList<GenericRow>("timeEntries", undefined, {
+    list: { clientSourceId: forClient.clientSourceId },
+  });
   const contactsQuery = useResourceList<GenericRow>("clientContacts");
-  const creditsQuery = useResourceList<GenericRow>("creditNotes");
+  const creditsQuery = useResourceList<GenericRow>("creditNotes", undefined, {
+    list: { clientSourceId: forClient.clientSourceId },
+  });
   // Archived templates still bill (as in FreshBooks), so they're listed with the rest.
   const recurringQuery = useResourceList<GenericRow>("recurringProfiles", undefined, {
     list: { includeArchived: true },
@@ -1301,6 +1330,12 @@ export function ClientDetailPage() {
 
   const client = data?.data;
   const raw = ((client?.rawJson ?? data?.raw ?? {}) as Raw) || {};
+  // The client a merged duplicate went to, and every client only while Merge is open.
+  const mergedIntoQuery = useResource<ClientRow>(
+    "clients",
+    typeof raw.merged_into === "string" && raw.merged_into ? raw.merged_into : undefined,
+  );
+  const allClientsQuery = useAllClients(mergeOpen);
 
   // Relationship form state
   const [relNote, setRelNote] = useState<string | null>(null);
@@ -1328,9 +1363,7 @@ export function ClientDetailPage() {
   // A duplicate removed by Merge Clients (src/server/ops/client-merge.ts records where it went).
   const mergedIntoId =
     typeof raw.merged_into === "string" && raw.merged_into ? raw.merged_into : null;
-  const mergedInto = mergedIntoId
-    ? (allClientsQuery.data ?? []).find((c) => c.sourceId === mergedIntoId)
-    : undefined;
+  const mergedInto = mergedIntoId ? mergedIntoQuery.data?.data : undefined;
   const defaultCur = clientCurrency(client);
   const activeCurrency = revenueCurrency || defaultCur;
 
@@ -1410,7 +1443,6 @@ export function ClientDetailPage() {
   })();
 
   // Credits (both for this client AND account-wide credit notes)
-  const allClientNames = clientNameMap(allClientsQuery.data);
   const allCredits = creditsQuery.data ?? [];
 
   // Outstanding Revenue metrics in activeCurrency, computed from this client's invoices (in cents).

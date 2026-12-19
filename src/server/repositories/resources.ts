@@ -245,6 +245,11 @@ export type ListResourcesOptions = {
   clientSourceId?: string | null;
   projectSourceId?: string | null;
   invoiceSourceId?: string | null;
+  /**
+   * Only the rows about one record (an invoice's or estimate's sent emails and audit entries): the
+   * row's entitySourceId, invoiceSourceId, or an invoice / estimate id in its raw JSON.
+   */
+  entitySourceId?: string | null;
   currencyCode?: string | null;
   /** Only rows whose primary date (date / createDate / startedAt / issueDate) is on or after this YYYY-MM-DD. */
   from?: string | null;
@@ -911,6 +916,38 @@ function matchesVisibility(
   return effectiveVis !== 1 && effectiveVis !== 2;
 }
 
+/** Keys that name the record a sent email or audit entry is about. */
+const ENTITY_KEYS = [
+  "entitySourceId",
+  "invoiceSourceId",
+  "invoiceId",
+  "invoiceid",
+  "estimateSourceId",
+  "estimateId",
+  "estimateid",
+];
+
+/** Whether a sent email or audit entry is about the record `id` (ListResourcesOptions.entitySourceId). */
+function isAboutEntity(row: Record<string, unknown>, id: string): boolean {
+  const raw = isRecord(row.rawJson) ? row.rawJson : {};
+  return ENTITY_KEYS.some((k) => String(row[k] ?? raw[k] ?? "") === id);
+}
+
+/** Rows to read for a client's or one record's list: the SQL side of applyCommonFilters' filters. */
+function ownerSql(
+  opts: ListResourcesOptions | undefined,
+  columns: { client?: SQLWrapper; invoice?: SQLWrapper; entity?: SQLWrapper },
+): SQL | undefined {
+  const parts: SQL[] = [];
+  if (opts?.clientSourceId && columns.client)
+    parts.push(sql`${columns.client} = ${String(opts.clientSourceId)}`);
+  if (opts?.invoiceSourceId && columns.invoice)
+    parts.push(sql`${columns.invoice} = ${String(opts.invoiceSourceId)}`);
+  if (opts?.entitySourceId && columns.entity)
+    parts.push(sql`${columns.entity} = ${String(opts.entitySourceId)}`);
+  return parts.length ? and(...parts) : undefined;
+}
+
 function matchesQuery(row: Record<string, unknown>, query?: string): boolean {
   if (!query || !query.trim()) return true;
   const q = query.trim().toLowerCase();
@@ -999,6 +1036,7 @@ function applyCommonFilters<T extends Record<string, unknown>>(
     ) {
       return false;
     }
+    if (opts?.entitySourceId && !isAboutEntity(row, String(opts.entitySourceId))) return false;
     if (opts?.status && opts.status !== "all") {
       const target = opts.status.toLowerCase();
       const candidates = [
@@ -1308,6 +1346,7 @@ export function listPageFromSql(
 ): Array<Record<string, unknown>> | undefined {
   if (opts?.limit === undefined || opts.limit === null) return undefined;
   if (query?.trim() || (opts.status && opts.status !== "all")) return undefined;
+  if (opts.entitySourceId) return undefined;
   const limit = Math.max(0, Math.floor(Number(opts.limit)) || 0);
   const offset = Math.max(0, Math.floor(Number(opts.offset ?? 0)) || 0);
   const from = opts.from?.slice(0, 10) || undefined;
@@ -1564,6 +1603,9 @@ function listResourcesUnpaged(
       const rows = db
         .select()
         .from(sentEmails)
+        .where(
+          ownerSql(opts, { client: sentEmails.clientSourceId, entity: sentEmails.entitySourceId }),
+        )
         .orderBy(desc(sentEmails.sentAt), desc(sentEmails.id))
         .all();
       return applyCommonFilters(rows, query, { ...opts, visibilityState: "all" });
@@ -1645,14 +1687,25 @@ function listResourcesUnpaged(
     }
 
     case "estimates": {
+      // A client's estimates: only theirs, and only their lines.
+      const owner = ownerSql(opts, { client: estimates.clientSourceId });
       const rows = db
         .select()
         .from(estimates)
+        .where(owner)
         .orderBy(desc(estimates.createDate), desc(estimates.id))
         .all();
       const allLines = db
         .select()
         .from(estimateLines)
+        .where(
+          owner
+            ? inJsonArray(
+                estimateLines.estimateSourceId,
+                rows.map((r) => r.sourceId),
+              )
+            : undefined,
+        )
         .orderBy(asc(estimateLines.position), asc(estimateLines.id))
         .all();
       const linesByEst = new Map<string, Array<typeof estimateLines.$inferSelect>>();
@@ -1677,7 +1730,14 @@ function listResourcesUnpaged(
     }
 
     case "payments": {
-      const rows = db.select().from(payments).orderBy(desc(payments.date), desc(payments.id)).all();
+      const rows = db
+        .select()
+        .from(payments)
+        .where(
+          ownerSql(opts, { client: payments.clientSourceId, invoice: payments.invoiceSourceId }),
+        )
+        .orderBy(desc(payments.date), desc(payments.id))
+        .all();
       return applyCommonFilters(rows, query, opts);
     }
 
@@ -1928,6 +1988,12 @@ function listResourcesUnpaged(
       const rows = db
         .select()
         .from(timeEntries)
+        .where(
+          ownerSql(opts, {
+            client: timeEntries.clientSourceId,
+            invoice: timeEntries.invoiceSourceId,
+          }),
+        )
         .orderBy(desc(timeEntries.startedAt), desc(timeEntries.id))
         .all();
       const names = timeEntryNames(db);
@@ -2011,12 +2077,26 @@ function listResourcesUnpaged(
     }
 
     case "creditNotes": {
+      // A client's credits: only theirs, and only their lines.
+      const owner = ownerSql(opts, { client: creditNotes.clientSourceId });
       const rows = db
         .select()
         .from(creditNotes)
+        .where(owner)
         .orderBy(desc(creditNotes.date), desc(creditNotes.id))
         .all();
-      const lines = db.select().from(creditNoteLines).all();
+      const lines = db
+        .select()
+        .from(creditNoteLines)
+        .where(
+          owner
+            ? inJsonArray(
+                creditNoteLines.creditNoteSourceId,
+                rows.map((r) => r.sourceId),
+              )
+            : undefined,
+        )
+        .all();
       const linesByCredit = new Map<string, Array<typeof creditNoteLines.$inferSelect>>();
       for (const l of lines) {
         const list = linesByCredit.get(l.creditNoteSourceId) ?? [];
@@ -2299,7 +2379,19 @@ function listResourcesUnpaged(
       const rows = db
         .select()
         .from(businessResources)
-        .where(eq(businessResources.endpointId, resource))
+        .where(
+          and(
+            eq(businessResources.endpointId, resource),
+            ownerSql(opts, {
+              client: businessResources.clientSourceId,
+              invoice: businessResources.invoiceSourceId,
+            }),
+            // One record's entries (applyCommonFilters decides; this only skips the rest).
+            opts?.entitySourceId
+              ? sql`(${businessResources.invoiceSourceId} = ${String(opts.entitySourceId)} or instr(${businessResources.rawJson}, ${String(opts.entitySourceId)}) > 0)`
+              : undefined,
+          ),
+        )
         .orderBy(desc(businessResources.updatedAt))
         .all();
       return applyCommonFilters(rows, query, opts);

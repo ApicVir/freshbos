@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
+import type { ListServerQuery } from "../components/kit";
 import { LinkedAgreements } from "../components/linked-agreements";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import {
   Archive,
@@ -22,6 +23,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  apiGet,
   apiSend,
   clientNameMap,
   emailGreetingName,
@@ -49,7 +51,7 @@ import { DocumentAttachments, useDocumentAttachments } from "./documents/attachm
 import { DocumentComments } from "./documents/comments";
 import { ConvertToProjectModal } from "./documents/convert-to-project";
 import { fetchShareLink } from "./documents/share-link";
-import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
+import { useDocumentLifecycle } from "./documents/lifecycle";
 import type { HiddenView } from "./documents/lifecycle";
 import {
   copiedDocumentFields,
@@ -73,6 +75,7 @@ import {
 } from "./documents/portal-data";
 import { useBusinessProfile } from "../lib/business";
 import { defaultCurrency, formatDate, money } from "../lib/format";
+import { estimateListStatus } from "../../shared/estimate-list";
 
 const ESTIMATE_STATUSES = ["Accepted", "Draft", "Invoiced", "Sent", "Viewed", "Declined"];
 
@@ -89,16 +92,14 @@ async function postResourceAction<T = unknown>(
   return apiSend<T>(`/api/resources/${resource}/${sourceId}/actions/${action}`, "POST", body);
 }
 
+/** The status the list shows (src/shared/estimate-list.ts, which the server's list uses too). */
 function displayEstimateStatus(est: EstimateRow): string {
   const raw = (est.rawJson ?? {}) as Raw;
-  // uiStatus keeps the status a deleted estimate had (and gets back on restore).
-  const s = String(est.uiStatus || raw.display_status || est.status || "draft").toLowerCase();
-  if (s === "accepted") return "Accepted";
-  if (s === "invoiced") return "Invoiced";
-  if (s === "viewed") return "Viewed";
-  if (s === "sent") return "Sent";
-  if (s === "declined") return "Declined";
-  return "Draft";
+  return estimateListStatus({
+    uiStatus: est.uiStatus,
+    status: est.status,
+    rawDisplayStatus: raw.display_status,
+  });
 }
 
 function estimateDescription(est: EstimateRow): string {
@@ -116,6 +117,56 @@ function estimateDescription(est: EstimateRow): string {
   return "";
 }
 
+type EstimateListParams = {
+  view: "active" | "archived" | "deleted";
+  status?: string;
+  client?: string;
+  currency?: string;
+  docType?: string;
+};
+
+/** What GET /api/estimates/list answers (src/server/ops/domain-list-pages-documents.ts). */
+type EstimatesPageData = { rows: EstimateRow[]; total: number; recent: EstimateRow[] };
+
+const ESTIMATE_SORT_KEYS: Record<string, string> = {
+  client: "client",
+  date: "date",
+  amount: "amount",
+};
+
+function estimatesListUrl(
+  params: EstimateListParams,
+  table: ListServerQuery | null,
+  opts: { all?: boolean } = {},
+): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
+  if (table?.search) qs.set("q", table.search);
+  const sort = table?.sortKey ? ESTIMATE_SORT_KEYS[table.sortKey] : undefined;
+  if (sort) {
+    qs.set("sort", sort);
+    qs.set("dir", table?.sortDir === 1 ? "asc" : "desc");
+  }
+  if (opts.all) qs.set("all", "1");
+  else if (table) {
+    qs.set("offset", String((table.page - 1) * table.pageSize));
+    qs.set("limit", String(table.pageSize));
+  }
+  return `/api/estimates/list?${qs.toString()}`;
+}
+
+/** One page of the Estimates list and the recent estimates, from the server. */
+function useEstimatesPage(params: EstimateListParams, table: ListServerQuery | null) {
+  return useQuery({
+    // Under ["resources", "estimates"], so every estimate change refreshes it.
+    queryKey: ["resources", "estimates", "page", params, table],
+    enabled: table !== null,
+    queryFn: () =>
+      apiGet<{ data: EstimatesPageData }>(estimatesListUrl(params, table)).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+}
+
 export function EstimatesPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -125,7 +176,6 @@ export function EstimatesPage() {
   // Staff can only mark estimates accepted on the client's behalf; that is never a client signature.
   const staffAcceptBody = { onBehalfOfClient: true, actorName: currentUserName || undefined };
 
-  const estimates = useResourceList<EstimateRow>("estimates");
   const clients = useResourceList<ClientRow>("clients");
   const createEstimate = useCreateResource<EstimateRow>("estimates");
   const updateEstimate = useUpdateResource("estimates");
@@ -133,7 +183,6 @@ export function EstimatesPage() {
   // The archived or deleted list (FreshBooks: deleted documents can be viewed and restored), or null for the active one.
   const [hiddenView, setHiddenView] = useState<HiddenView | null>(null);
   const showArchived = hiddenView !== null;
-  const archived = useArchivedDocuments<EstimateRow>("estimates", hiddenView);
 
   // Filters
   const [statusFilter, setStatusFilter] = useState("");
@@ -152,33 +201,19 @@ export function EstimatesPage() {
     return m;
   }, [clients.data]);
 
-  const rows = estimates.data ?? [];
-
-  const filtered = useMemo(() => {
-    return rows.filter((e) => {
-      const st = displayEstimateStatus(e);
-      const cur = (e.currencyCode ?? defaultCurrency()).toUpperCase();
-      const raw = (e.rawJson ?? {}) as Raw;
-      const docType = isProposalDocument(e as unknown as Raw) ? "proposal" : "estimate";
-
-      if (statusFilter && st.toLowerCase() !== statusFilter.toLowerCase()) return false;
-      if (clientFilter && e.clientSourceId !== clientFilter) return false;
-      if (currencyFilter && cur !== currencyFilter.toUpperCase()) return false;
-      if (docTypeFilter && docType !== docTypeFilter) return false;
-
-      return true;
-    });
-  }, [rows, statusFilter, clientFilter, currencyFilter, docTypeFilter]);
-
-  const recent = useMemo(
-    () =>
-      [...rows]
-        .sort((a, b) =>
-          (b.createDate ?? b.updatedAt ?? "").localeCompare(a.createDate ?? a.updatedAt ?? ""),
-        )
-        .slice(0, 4),
-    [rows],
-  );
+  // The list is filtered, sorted and paged on the server (src/server/ops/domain-list-pages-documents.ts),
+  // with the same rules (src/shared/estimate-list.ts): never every estimate of large books.
+  const [tableQuery, setTableQuery] = useState<ListServerQuery | null>(null);
+  const listFilters: EstimateListParams = {
+    view: hiddenView ?? "active",
+    status: statusFilter || undefined,
+    client: clientFilter || undefined,
+    currency: currencyFilter || undefined,
+    docType: docTypeFilter || undefined,
+  };
+  const estimatesPage = useEstimatesPage(listFilters, tableQuery);
+  const pageData = estimatesPage.data;
+  const recent = pageData?.recent ?? [];
 
   const duplicate = (e: EstimateRow) =>
     run(async () => {
@@ -504,10 +539,19 @@ export function EstimatesPage() {
                   : "All Estimates and Proposals"
             }
             onQuickAdd={() => navigate({ to: "/estimates/new" })}
-            rows={showArchived ? (archived.data ?? []) : filtered}
+            rows={pageData?.rows ?? []}
             columns={columns}
             rowKey={(e) => e.sourceId}
-            loading={showArchived ? archived.isLoading : estimates.isLoading}
+            loading={estimatesPage.isLoading}
+            server={{
+              total: pageData?.total ?? 0,
+              onQueryChange: setTableQuery,
+              // Every matching estimate, as the few fields the list keeps.
+              selectAll: () =>
+                apiGet<{ data: { rows: EstimateRow[] } }>(
+                  estimatesListUrl(listFilters, tableQuery, { all: true }),
+                ).then((r) => r.data.rows),
+            }}
             emptyMessage={hiddenView ? `No ${hiddenView} estimates or proposals.` : undefined}
             onRowClick={(e) =>
               navigate({
@@ -522,20 +566,6 @@ export function EstimatesPage() {
                 : bulkActions
             }
             searchPlaceholder="Search"
-            filterPredicate={(e, q) => {
-              const raw = (e.rawJson ?? {}) as Raw;
-              const cName =
-                names.get(e.clientSourceId ?? "") ||
-                (raw.current_organization as string) ||
-                (raw.organization as string) ||
-                "";
-              const num = e.estimateNumber ?? e.sourceId ?? "";
-              const desc = estimateDescription(e);
-              const st = displayEstimateStatus(e);
-              return [cName, num, desc, st, String(e.amount ?? "")].some((v) =>
-                v.toLowerCase().includes(q.toLowerCase()),
-              );
-            }}
             advancedSearchContent={
               <div>
                 <div
@@ -745,8 +775,12 @@ export function EstimateDetailPage() {
 
   const { data, isLoading, error } = useResource<EstimateRow>("estimates", estimateId);
   const run = useRunAction();
-  const clients = useResourceList<ClientRow>("clients");
-  const auditLogs = useResourceList<GenericRow>("auditLogs");
+  // Only this estimate's client and audit entries, never every record of large books (#488).
+  const clientDetail = useResource<ClientRow>("clients", data?.data?.clientSourceId ?? undefined);
+  const clients = { data: clientDetail.data?.data ? [clientDetail.data.data] : [] };
+  const auditLogs = useResourceList<GenericRow>("auditLogs", undefined, {
+    list: { entitySourceId: estimateId },
+  });
   // Audited edits, deletions and restores, with the values before and after (#171).
   const recordChanges = useRecordChanges("estimates", estimateId, data ?? null);
   const createAuditLog = useCreateResource<GenericRow>("auditLogs");

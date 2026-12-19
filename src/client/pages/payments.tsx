@@ -71,7 +71,7 @@ import {
 } from "../components/refund-payment-modal";
 import { useToast } from "../components/toast";
 import { stripeConvertedFeeNote } from "../../shared/gateway-amounts";
-import { useCanRequest } from "../lib/can";
+import { useCanRead, useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, formatDateShort, money } from "../lib/format";
 import { useToday } from "../lib/business";
@@ -95,12 +95,8 @@ import {
 import { isOverpaymentCreditType } from "../../shared/credits";
 import type { CreditLineDraft } from "./documents/credit-note-lines";
 import { compoundTaxLookup } from "../../shared/document-math";
-import {
-  normalizeOnlineStatus,
-  ONLINE_STATUSES,
-  refundedAmountOf,
-} from "../lib/online-payment-status";
-import type { OnlineStatus } from "../lib/online-payment-status";
+import { ONLINE_STATUSES, parseMaybeJson } from "../../shared/online-payment-list";
+import type { OnlineTx, OnlineTxSummary } from "../../shared/online-payment-list";
 import { DecimalInput } from "../components/decimal-input";
 import {
   ImportOtherIncomeCsvModal,
@@ -133,38 +129,6 @@ type PaymentRowExtended = PaymentRow & {
   orderJson?: unknown;
   visibilityState?: number | null;
 };
-
-type OnlineOrderRow = {
-  id?: number;
-  sourceId: string;
-  paymentSourceId?: string | null;
-  invoiceSourceId?: string | null;
-  clientSourceId?: string | null;
-  gateway?: string | null;
-  chargeId?: string | null;
-  transactionDate?: string | null;
-  status?: string | null;
-  amount?: string | null;
-  feeAmount?: string | null;
-  netAmount?: string | null;
-  currencyCode?: string | null;
-  cardType?: string | null;
-  rawJson?: Raw;
-};
-
-function parseMaybeJson(val: unknown): Raw | null {
-  if (!val) return null;
-  if (typeof val === "object") return val as Raw;
-  if (typeof val === "string") {
-    try {
-      const parsed = JSON.parse(val);
-      return typeof parsed === "object" && parsed !== null ? (parsed as Raw) : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
 
 function getPaymentNote(p: PaymentRowExtended): string {
   return paymentNote(p);
@@ -2592,26 +2556,22 @@ function ImportPaymentsCsvModal({
 // 2. ONLINE PAYMENTS PAGE (`/online-payments`)
 // ============================================================================
 
-function str(v: unknown): string | null {
-  if (v === null || v === undefined) return null;
-  const s = String(v).trim();
-  return s ? s : null;
-}
-
-type OnlineTx = OnlineOrderRow & {
-  normalizedStatus: OnlineStatus;
-  /** What was refunded, when the payment was refunded in full or in part. */
-  refundedAmount: string | null;
+type OnlinePaymentsData = {
+  rows: OnlineTx[];
+  total: number;
+  summary: OnlineTxSummary;
 };
+
+function onlinePaymentsUrl(params: Record<string, string | number | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params))
+    if (v !== undefined && v !== "") qs.set(k, String(v));
+  return `/api/online-payments/list?${qs.toString()}`;
+}
 
 export function OnlinePaymentsPage() {
   const navigate = useNavigate();
   const toast = useToast();
-
-  const onlineOrdersQuery = useResourceList<OnlineOrderRow>("onlinePaymentOrders");
-  const paymentsQuery = useResourceList<PaymentRowExtended>("payments");
-  const clientsQuery = useResourceList<ClientRow>("clients");
-  const invoicesQuery = useResourceList<InvoiceRow>("invoices");
 
   const [statusFilter, setStatusFilter] = useState<(typeof ONLINE_STATUSES)[number]>("All");
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
@@ -2624,164 +2584,65 @@ export function OnlinePaymentsPage() {
   const [pageSize, setPageSize] = useState(30);
   const [selectedTx, setSelectedTx] = useState<OnlineTx | null>(null);
 
-  const clientNames = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
-  const invoiceNumbers = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const i of invoicesQuery.data ?? []) {
-      m.set(i.sourceId, i.invoiceNumber ?? i.sourceId);
-    }
-    return m;
-  }, [invoicesQuery.data]);
-
-  // Online transactions: stored gateway orders, plus recorded payments that carry gateway data.
-  // Only values that were actually stored are shown; nothing is estimated or defaulted.
-  const allTransactions = useMemo<OnlineTx[]>(() => {
-    const directOrders = onlineOrdersQuery.data ?? [];
-    if (directOrders.length > 0) {
-      return directOrders.map((o) => {
-        const raw = parseMaybeJson(o.rawJson);
-        return {
-          ...o,
-          gateway: str(o.gateway),
-          chargeId: str(o.chargeId),
-          feeAmount: str(o.feeAmount),
-          netAmount: str(o.netAmount),
-          cardType: str(o.cardType) ?? str(raw?.card_type) ?? str(raw?.brand),
-          currencyCode: str(o.currencyCode),
-          normalizedStatus: normalizeOnlineStatus(o.status, "Unknown"),
-          refundedAmount: refundedAmountOf(raw),
-        };
-      });
-    }
-
-    const fromPayments: OnlineTx[] = [];
-    for (const p of paymentsQuery.data ?? []) {
-      const raw = parseMaybeJson(p.rawJson);
-      const order = parseMaybeJson(p.orderJson) ?? parseMaybeJson(raw?.order);
-      const gateway = str(p.gateway) ?? str(raw?.gateway);
-      if (!gateway && !p.orderId && !order) continue;
-      const fee = str(order?.fee) ?? str(raw?.fee);
-      fromPayments.push({
-        sourceId: String(p.orderId ?? order?.orderid ?? p.sourceId),
-        paymentSourceId: p.sourceId,
-        invoiceSourceId: p.invoiceSourceId,
-        clientSourceId: p.clientSourceId,
-        gateway,
-        chargeId: str(order?.order_number) ?? str(p.transactionId),
-        transactionDate: p.date ?? str(order?.created_at)?.slice(0, 10) ?? null,
-        status: str(order?.status),
-        // A recorded payment means the money was received.
-        normalizedStatus: normalizeOnlineStatus(order?.status, "Succeeded"),
-        refundedAmount: null,
-        amount: p.amount,
-        feeAmount: fee,
-        netAmount: null,
-        currencyCode: str(p.currencyCode),
-        cardType: str(order?.card_type) ?? str(raw?.card_type),
-        rawJson: (order ?? raw ?? {}) as Raw,
-      });
-    }
-    return fromPayments;
-  }, [onlineOrdersQuery.data, paymentsQuery.data]);
-
-  const statusCounts = useMemo(() => {
-    const counts: Record<string, number> = { All: allTransactions.length };
-    for (const tx of allTransactions)
-      counts[tx.normalizedStatus] = (counts[tx.normalizedStatus] ?? 0) + 1;
-    return counts;
-  }, [allTransactions]);
-
-  const currenciesPresent = useMemo(
-    () =>
-      Array.from(
-        new Set(allTransactions.map((tx) => tx.currencyCode).filter(Boolean) as string[]),
-      ).sort(),
-    [allTransactions],
-  );
-
-  const filteredTransactions = useMemo(() => {
-    return allTransactions
-      .filter((tx) => {
-        if (statusFilter !== "All" && tx.normalizedStatus !== statusFilter) return false;
-        if (currencyFilter && tx.currencyCode !== currencyFilter) return false;
-        if (clientQuery.trim()) {
-          const q = clientQuery.trim().toLowerCase();
-          const cName = (clientNames.get(tx.clientSourceId ?? "") ?? "").toLowerCase();
-          const invNum = (
-            invoiceNumbers.get(tx.invoiceSourceId ?? "") ??
-            tx.invoiceSourceId ??
-            ""
-          ).toLowerCase();
-          const chId = (tx.chargeId ?? "").toLowerCase();
-          if (!cName.includes(q) && !invNum.includes(q) && !chId.includes(q)) return false;
-        }
-        if (dateFrom && (tx.transactionDate ?? "") < dateFrom) return false;
-        if (dateTo && (tx.transactionDate ?? "") > dateTo) return false;
-        return true;
-      })
-      .sort((a, b) => {
-        const da = a.transactionDate ?? "";
-        const db = b.transactionDate ?? "";
-        return sortAsc ? da.localeCompare(db) : db.localeCompare(da);
-      });
-  }, [
-    allTransactions,
-    statusFilter,
-    currencyFilter,
-    clientQuery,
-    dateFrom,
-    dateTo,
-    sortAsc,
-    clientNames,
-    invoiceNumbers,
-  ]);
-
-  const totalCount = filteredTransactions.length;
+  // Matched to clients and invoices, filtered, sorted and paged on the server
+  // (src/server/ops/domain-list-pages.ts): never every payment, client and invoice (#488).
+  const filters = {
+    status: statusFilter === "All" ? undefined : statusFilter,
+    currency: currencyFilter || undefined,
+    q: clientQuery.trim() || undefined,
+    dateFrom: dateFrom || undefined,
+    dateTo: dateTo || undefined,
+    dir: sortAsc ? "asc" : undefined,
+  };
+  const canRead = useCanRead();
+  const listQuery = useQuery({
+    // Under ["resources", "payments"], so a payment change refreshes it.
+    queryKey: ["resources", "payments", "online", filters, page, pageSize],
+    enabled: canRead("/api/online-payments/list"),
+    queryFn: () =>
+      apiGet<{ data: OnlinePaymentsData }>(
+        onlinePaymentsUrl({ ...filters, offset: (page - 1) * pageSize, limit: pageSize }),
+      ).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+  const summary: OnlineTxSummary = listQuery.data?.summary ?? {
+    count: 0,
+    statusCounts: {},
+    currencies: [],
+    gateways: [],
+    totals: [],
+  };
+  const statusCounts = summary.statusCounts;
+  const currenciesPresent = summary.currencies;
+  const gateways = summary.gateways;
+  const totalCount = listQuery.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
   const safePage = Math.min(page, pageCount);
   const startIdx = (safePage - 1) * pageSize;
-  const pageRows = filteredTransactions.slice(startIdx, startIdx + pageSize);
-
-  // Collected totals per currency (succeeded transactions only), summed in cents.
-  const totalsByCurrency = useMemo(() => {
-    const m = new Map<string, { grossCents: number; feeCents: number; hasFees: boolean }>();
-    for (const tx of allTransactions) {
-      if (tx.normalizedStatus !== "Succeeded") continue;
-      const cur = tx.currencyCode ?? "";
-      const prev = m.get(cur) ?? { grossCents: 0, feeCents: 0, hasFees: false };
-      prev.grossCents += toMinor(tx.amount);
-      if (tx.feeAmount !== null && tx.feeAmount !== undefined) {
-        prev.feeCents += toMinor(tx.feeAmount);
-        prev.hasFees = true;
-      }
-      m.set(cur, prev);
-    }
-    return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [allTransactions]);
-
-  const gateways = useMemo(
-    () => Array.from(new Set(allTransactions.map((tx) => tx.gateway).filter(Boolean) as string[])),
-    [allTransactions],
-  );
+  const pageRows = listQuery.data?.rows ?? [];
 
   return (
     <>
       <PageHeader
         title="Online Payments"
         actions={
-          allTransactions.length > 0 ? (
+          summary.count > 0 ? (
             <button
               type="button"
               className="btn"
               style={{ fontWeight: 700, padding: "8px 18px", borderColor: "var(--ui-navy)" }}
-              onClick={() => {
+              onClick={async () => {
+                // Every matching transaction, read when exporting.
+                const every = await apiGet<{ data: { rows: OnlineTx[] } }>(
+                  onlinePaymentsUrl({ ...filters, all: 1 }),
+                ).then((r) => r.data.rows);
                 exportCsv(
                   "online-payments",
-                  filteredTransactions.map((tx) => ({
+                  every.map((tx) => ({
                     transactionDate: tx.transactionDate,
-                    client: clientNames.get(tx.clientSourceId ?? "") ?? "",
+                    client: tx.clientName,
                     invoice: tx.invoiceSourceId
-                      ? `Invoice #${invoiceNumbers.get(tx.invoiceSourceId) ?? tx.invoiceSourceId}`
+                      ? `Invoice #${tx.invoiceNumber ?? tx.invoiceSourceId}`
                       : "",
                     gateway: tx.gateway ?? "",
                     cardType: tx.cardType ?? "",
@@ -2793,10 +2654,7 @@ export function OnlinePaymentsPage() {
                     currency: tx.currencyCode ?? "",
                   })),
                 );
-                toast(
-                  `Exported ${filteredTransactions.length} online transactions to CSV`,
-                  "success",
-                );
+                toast(`Exported ${every.length} online transactions to CSV`, "success");
               }}
             >
               Export CSV
@@ -2835,33 +2693,33 @@ export function OnlinePaymentsPage() {
             </div>
             <div>
               <div style={{ fontWeight: 700, fontSize: 15, color: "var(--ui-navy)" }}>
-                {allTransactions.length === 0
+                {summary.count === 0
                   ? "No online payments yet"
                   : gateways.length > 0
                     ? `Online payments via ${gateways.join(", ")}`
                     : "Online payments"}
               </div>
               <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
-                {allTransactions.length === 0
+                {summary.count === 0
                   ? "When Stripe is configured in Settings, clients can pay invoices online and the payments show up here."
-                  : `${allTransactions.length} online transaction${allTransactions.length === 1 ? "" : "s"} recorded`}
+                  : `${summary.count} online transaction${summary.count === 1 ? "" : "s"} recorded`}
               </div>
             </div>
           </div>
 
-          {totalsByCurrency.length > 0 && (
+          {summary.totals.length > 0 && (
             <div style={{ display: "flex", alignItems: "center", gap: 32, flexWrap: "wrap" }}>
-              {totalsByCurrency.map(([cur, t]) => (
+              {summary.totals.map(({ currency: cur, ...t }) => (
                 <div key={cur || "unknown"}>
                   <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
                     Total Collected{cur ? ` (${cur})` : ""}
                   </div>
                   <div style={{ fontSize: 22, fontWeight: 700, color: "var(--ui-navy)" }}>
-                    {money(fromMinor(t.grossCents), cur || undefined)}
+                    {money(t.gross, cur || undefined)}
                   </div>
                   {t.hasFees && (
                     <div className="muted" style={{ fontSize: 12 }}>
-                      Fees recorded: {money(fromMinor(t.feeCents), cur || undefined)}
+                      Fees recorded: {money(t.fees, cur || undefined)}
                     </div>
                   )}
                 </div>
@@ -3024,12 +2882,12 @@ export function OnlinePaymentsPage() {
           </div>
         )}
 
-        {paymentsQuery.isLoading || onlineOrdersQuery.isLoading ? (
+        {listQuery.isLoading ? (
           <Loading />
         ) : pageRows.length === 0 ? (
           <EmptyState
             message={
-              allTransactions.length === 0
+              summary.count === 0
                 ? "No online payments yet."
                 : `No ${statusFilter === "All" ? "" : `${statusFilter.toLowerCase()} `}online transactions match these filters.`
             }
@@ -3053,9 +2911,9 @@ export function OnlinePaymentsPage() {
               </thead>
               <tbody>
                 {pageRows.map((tx) => {
-                  const clientName = clientNames.get(tx.clientSourceId ?? "") ?? "—";
+                  const clientName = tx.clientName || "—";
                   const invNum = tx.invoiceSourceId
-                    ? (invoiceNumbers.get(tx.invoiceSourceId) ?? tx.invoiceSourceId)
+                    ? (tx.invoiceNumber ?? tx.invoiceSourceId)
                     : null;
                   const cur = tx.currencyCode ?? undefined;
                   const sourceSub = [tx.cardType, tx.gateway].filter(Boolean).join(" · ");
@@ -3215,11 +3073,11 @@ export function OnlinePaymentsPage() {
             <dt>Transaction Date</dt>
             <dd>{formatDate(selectedTx.transactionDate)}</dd>
             <dt>Client</dt>
-            <dd>{clientNames.get(selectedTx.clientSourceId ?? "") ?? "—"}</dd>
+            <dd>{selectedTx.clientName || "—"}</dd>
             <dt>Source</dt>
             <dd>
               {selectedTx.invoiceSourceId
-                ? `Invoice #${invoiceNumbers.get(selectedTx.invoiceSourceId) ?? selectedTx.invoiceSourceId}`
+                ? `Invoice #${selectedTx.invoiceNumber ?? selectedTx.invoiceSourceId}`
                 : "—"}
             </dd>
             <dt>Gateway & Card</dt>

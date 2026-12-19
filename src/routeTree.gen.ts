@@ -119,11 +119,14 @@ import { Route as ApiBankingImportStatementRouteImport } from "./routes/api/bank
 import { Route as ApiBankingParsePreviewRouteImport } from "./routes/api/banking/parse-preview"
 import { Route as ApiBankingReconciliationsRouteImport } from "./routes/api/banking/reconciliations"
 import { Route as ApiBankingTransferSuggestionsRouteImport } from "./routes/api/banking/transfer-suggestions"
+import { Route as ApiBillsListRouteImport } from "./routes/api/bills/list"
 import { Route as ApiBillsScanRouteImport } from "./routes/api/bills/scan"
 import { Route as ApiBillsUploadsRouteImport } from "./routes/api/bills/uploads"
+import { Route as ApiClientsListRouteImport } from "./routes/api/clients/list"
 import { Route as ApiDashboardWidgetsRouteImport } from "./routes/api/dashboard/widgets"
 import { Route as ApiEmailsSendRouteImport } from "./routes/api/emails/send"
 import { Route as ApiEmailsTemplatesRouteImport } from "./routes/api/emails/templates"
+import { Route as ApiEstimatesListRouteImport } from "./routes/api/estimates/list"
 import { Route as ApiExpensesSourceIdRouteImport } from "./routes/api/expenses/$sourceId"
 import { Route as ApiExpensesBulkUpdateRouteImport } from "./routes/api/expenses/bulk-update"
 import { Route as ApiExpensesDraftsRouteImport } from "./routes/api/expenses/drafts"
@@ -141,6 +144,7 @@ import { Route as ApiIntegrationsWebhooksRouteImport } from "./routes/api/integr
 import { Route as ApiInvoicesListRouteImport } from "./routes/api/invoices/list"
 import { Route as ApiInvoicesPrintRouteImport } from "./routes/api/invoices/print"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
+import { Route as ApiOnlinePaymentsListRouteImport } from "./routes/api/online-payments/list"
 import { Route as ApiPaymentsListRouteImport } from "./routes/api/payments/list"
 import { Route as ApiPortalAgreementsRouteImport } from "./routes/api/portal/agreements"
 import { Route as ApiPortalCardSetupRouteImport } from "./routes/api/portal/card-setup"
@@ -871,6 +875,11 @@ const ApiBankingTransferSuggestionsRoute =
     path: "/api/banking/transfer-suggestions",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiBillsListRoute = ApiBillsListRouteImport.update({
+  id: "/api/bills/list",
+  path: "/api/bills/list",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiBillsScanRoute = ApiBillsScanRouteImport.update({
   id: "/api/bills/scan",
   path: "/api/bills/scan",
@@ -879,6 +888,11 @@ const ApiBillsScanRoute = ApiBillsScanRouteImport.update({
 const ApiBillsUploadsRoute = ApiBillsUploadsRouteImport.update({
   id: "/api/bills/uploads",
   path: "/api/bills/uploads",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiClientsListRoute = ApiClientsListRouteImport.update({
+  id: "/api/clients/list",
+  path: "/api/clients/list",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiDashboardWidgetsRoute = ApiDashboardWidgetsRouteImport.update({
@@ -895,6 +909,11 @@ const ApiEmailsTemplatesRoute = ApiEmailsTemplatesRouteImport.update({
   id: "/templates",
   path: "/templates",
   getParentRoute: () => ApiEmailsRoute,
+} as any)
+const ApiEstimatesListRoute = ApiEstimatesListRouteImport.update({
+  id: "/api/estimates/list",
+  path: "/api/estimates/list",
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiExpensesSourceIdRoute = ApiExpensesSourceIdRouteImport.update({
   id: "/$sourceId",
@@ -984,6 +1003,11 @@ const ApiNotificationsMarkReadRoute =
     path: "/mark-read",
     getParentRoute: () => ApiNotificationsRoute,
   } as any)
+const ApiOnlinePaymentsListRoute = ApiOnlinePaymentsListRouteImport.update({
+  id: "/api/online-payments/list",
+  path: "/api/online-payments/list",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPaymentsListRoute = ApiPaymentsListRouteImport.update({
   id: "/api/payments/list",
   path: "/api/payments/list",
@@ -2078,11 +2102,14 @@ export interface FileRoutesByFullPath {
   "/api/banking/parse-preview": typeof ApiBankingParsePreviewRoute
   "/api/banking/reconciliations": typeof ApiBankingReconciliationsRouteWithChildren
   "/api/banking/transfer-suggestions": typeof ApiBankingTransferSuggestionsRoute
+  "/api/bills/list": typeof ApiBillsListRoute
   "/api/bills/scan": typeof ApiBillsScanRoute
   "/api/bills/uploads": typeof ApiBillsUploadsRoute
+  "/api/clients/list": typeof ApiClientsListRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
+  "/api/estimates/list": typeof ApiEstimatesListRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
@@ -2100,6 +2127,7 @@ export interface FileRoutesByFullPath {
   "/api/invoices/list": typeof ApiInvoicesListRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/online-payments/list": typeof ApiOnlinePaymentsListRoute
   "/api/payments/list": typeof ApiPaymentsListRoute
   "/api/portal/agreements": typeof ApiPortalAgreementsRouteWithChildren
   "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
@@ -2383,11 +2411,14 @@ export interface FileRoutesByTo {
   "/api/banking/parse-preview": typeof ApiBankingParsePreviewRoute
   "/api/banking/reconciliations": typeof ApiBankingReconciliationsRouteWithChildren
   "/api/banking/transfer-suggestions": typeof ApiBankingTransferSuggestionsRoute
+  "/api/bills/list": typeof ApiBillsListRoute
   "/api/bills/scan": typeof ApiBillsScanRoute
   "/api/bills/uploads": typeof ApiBillsUploadsRoute
+  "/api/clients/list": typeof ApiClientsListRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
+  "/api/estimates/list": typeof ApiEstimatesListRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
@@ -2405,6 +2436,7 @@ export interface FileRoutesByTo {
   "/api/invoices/list": typeof ApiInvoicesListRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/online-payments/list": typeof ApiOnlinePaymentsListRoute
   "/api/payments/list": typeof ApiPaymentsListRoute
   "/api/portal/agreements": typeof ApiPortalAgreementsRouteWithChildren
   "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
@@ -2689,11 +2721,14 @@ export interface FileRoutesById {
   "/api/banking/parse-preview": typeof ApiBankingParsePreviewRoute
   "/api/banking/reconciliations": typeof ApiBankingReconciliationsRouteWithChildren
   "/api/banking/transfer-suggestions": typeof ApiBankingTransferSuggestionsRoute
+  "/api/bills/list": typeof ApiBillsListRoute
   "/api/bills/scan": typeof ApiBillsScanRoute
   "/api/bills/uploads": typeof ApiBillsUploadsRoute
+  "/api/clients/list": typeof ApiClientsListRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
+  "/api/estimates/list": typeof ApiEstimatesListRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
@@ -2711,6 +2746,7 @@ export interface FileRoutesById {
   "/api/invoices/list": typeof ApiInvoicesListRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/online-payments/list": typeof ApiOnlinePaymentsListRoute
   "/api/payments/list": typeof ApiPaymentsListRoute
   "/api/portal/agreements": typeof ApiPortalAgreementsRouteWithChildren
   "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
@@ -2996,11 +3032,14 @@ export interface FileRouteTypes {
     | "/api/banking/parse-preview"
     | "/api/banking/reconciliations"
     | "/api/banking/transfer-suggestions"
+    | "/api/bills/list"
     | "/api/bills/scan"
     | "/api/bills/uploads"
+    | "/api/clients/list"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
+    | "/api/estimates/list"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
     | "/api/expenses/drafts"
@@ -3018,6 +3057,7 @@ export interface FileRouteTypes {
     | "/api/invoices/list"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/online-payments/list"
     | "/api/payments/list"
     | "/api/portal/agreements"
     | "/api/portal/card-setup"
@@ -3301,11 +3341,14 @@ export interface FileRouteTypes {
     | "/api/banking/parse-preview"
     | "/api/banking/reconciliations"
     | "/api/banking/transfer-suggestions"
+    | "/api/bills/list"
     | "/api/bills/scan"
     | "/api/bills/uploads"
+    | "/api/clients/list"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
+    | "/api/estimates/list"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
     | "/api/expenses/drafts"
@@ -3323,6 +3366,7 @@ export interface FileRouteTypes {
     | "/api/invoices/list"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/online-payments/list"
     | "/api/payments/list"
     | "/api/portal/agreements"
     | "/api/portal/card-setup"
@@ -3606,11 +3650,14 @@ export interface FileRouteTypes {
     | "/api/banking/parse-preview"
     | "/api/banking/reconciliations"
     | "/api/banking/transfer-suggestions"
+    | "/api/bills/list"
     | "/api/bills/scan"
     | "/api/bills/uploads"
+    | "/api/clients/list"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
+    | "/api/estimates/list"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
     | "/api/expenses/drafts"
@@ -3628,6 +3675,7 @@ export interface FileRouteTypes {
     | "/api/invoices/list"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/online-payments/list"
     | "/api/payments/list"
     | "/api/portal/agreements"
     | "/api/portal/card-setup"
@@ -3906,12 +3954,16 @@ export interface RootRouteChildren {
   ApiBankingParsePreviewRoute: typeof ApiBankingParsePreviewRoute
   ApiBankingReconciliationsRoute: typeof ApiBankingReconciliationsRouteWithChildren
   ApiBankingTransferSuggestionsRoute: typeof ApiBankingTransferSuggestionsRoute
+  ApiBillsListRoute: typeof ApiBillsListRoute
   ApiBillsScanRoute: typeof ApiBillsScanRoute
   ApiBillsUploadsRoute: typeof ApiBillsUploadsRoute
+  ApiClientsListRoute: typeof ApiClientsListRoute
+  ApiEstimatesListRoute: typeof ApiEstimatesListRoute
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
   ApiIntegrationsWebhooksRoute: typeof ApiIntegrationsWebhooksRouteWithChildren
   ApiInvoicesListRoute: typeof ApiInvoicesListRoute
   ApiInvoicesPrintRoute: typeof ApiInvoicesPrintRoute
+  ApiOnlinePaymentsListRoute: typeof ApiOnlinePaymentsListRoute
   ApiPaymentsListRoute: typeof ApiPaymentsListRoute
   ApiPortalAgreementsRoute: typeof ApiPortalAgreementsRouteWithChildren
   ApiPortalCardSetupRoute: typeof ApiPortalCardSetupRoute
@@ -4765,6 +4817,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiBankingTransferSuggestionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/bills/list": {
+      id: "/api/bills/list"
+      path: "/api/bills/list"
+      fullPath: "/api/bills/list"
+      preLoaderRoute: typeof ApiBillsListRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/bills/scan": {
       id: "/api/bills/scan"
       path: "/api/bills/scan"
@@ -4777,6 +4836,13 @@ declare module "@tanstack/react-router" {
       path: "/api/bills/uploads"
       fullPath: "/api/bills/uploads"
       preLoaderRoute: typeof ApiBillsUploadsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/clients/list": {
+      id: "/api/clients/list"
+      path: "/api/clients/list"
+      fullPath: "/api/clients/list"
+      preLoaderRoute: typeof ApiClientsListRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/dashboard/widgets": {
@@ -4799,6 +4865,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/emails/templates"
       preLoaderRoute: typeof ApiEmailsTemplatesRouteImport
       parentRoute: typeof ApiEmailsRoute
+    }
+    "/api/estimates/list": {
+      id: "/api/estimates/list"
+      path: "/api/estimates/list"
+      fullPath: "/api/estimates/list"
+      preLoaderRoute: typeof ApiEstimatesListRouteImport
+      parentRoute: typeof rootRouteImport
     }
     "/api/expenses/$sourceId": {
       id: "/api/expenses/$sourceId"
@@ -4918,6 +4991,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/notifications/mark-read"
       preLoaderRoute: typeof ApiNotificationsMarkReadRouteImport
       parentRoute: typeof ApiNotificationsRoute
+    }
+    "/api/online-payments/list": {
+      id: "/api/online-payments/list"
+      path: "/api/online-payments/list"
+      fullPath: "/api/online-payments/list"
+      preLoaderRoute: typeof ApiOnlinePaymentsListRouteImport
+      parentRoute: typeof rootRouteImport
     }
     "/api/payments/list": {
       id: "/api/payments/list"
@@ -6983,12 +7063,16 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBankingParsePreviewRoute: ApiBankingParsePreviewRoute,
   ApiBankingReconciliationsRoute: ApiBankingReconciliationsRouteWithChildren,
   ApiBankingTransferSuggestionsRoute: ApiBankingTransferSuggestionsRoute,
+  ApiBillsListRoute: ApiBillsListRoute,
   ApiBillsScanRoute: ApiBillsScanRoute,
   ApiBillsUploadsRoute: ApiBillsUploadsRoute,
+  ApiClientsListRoute: ApiClientsListRoute,
+  ApiEstimatesListRoute: ApiEstimatesListRoute,
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
   ApiIntegrationsWebhooksRoute: ApiIntegrationsWebhooksRouteWithChildren,
   ApiInvoicesListRoute: ApiInvoicesListRoute,
   ApiInvoicesPrintRoute: ApiInvoicesPrintRoute,
+  ApiOnlinePaymentsListRoute: ApiOnlinePaymentsListRoute,
   ApiPaymentsListRoute: ApiPaymentsListRoute,
   ApiPortalAgreementsRoute: ApiPortalAgreementsRouteWithChildren,
   ApiPortalCardSetupRoute: ApiPortalCardSetupRoute,

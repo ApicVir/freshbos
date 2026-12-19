@@ -162,6 +162,8 @@ export const ListResourcesInput = z.object({
   clientSourceId: optionalText,
   projectSourceId: optionalText,
   invoiceSourceId: optionalText,
+  /** Only the rows about one record (its sent emails, its audit entries). */
+  entitySourceId: optionalText,
   currencyCode: optionalText,
   from: optionalText,
   to: optionalText,
