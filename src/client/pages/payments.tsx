@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpDown,
   BarChart3,
@@ -50,7 +50,14 @@ import {
   PaperDocumentSheet,
   StackedCell,
 } from "../components/kit";
-import type { ListColumn, FilterField, PaperDocumentData } from "../components/kit";
+import type {
+  ListColumn,
+  FilterField,
+  ListServerQuery,
+  PaperDocumentData,
+} from "../components/kit";
+import type { PaymentListRow } from "../../shared/payment-list";
+import { paymentGatewayInfo, paymentNote } from "../../shared/payment-list";
 import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { DatePicker } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
@@ -159,11 +166,7 @@ function parseMaybeJson(val: unknown): Raw | null {
 }
 
 function getPaymentNote(p: PaymentRowExtended): string {
-  if (p.note && String(p.note).trim()) return String(p.note).trim();
-  const raw = parseMaybeJson(p.rawJson);
-  if (raw?.note && String(raw.note).trim()) return String(raw.note).trim();
-  if (raw?.notes && String(raw.notes).trim()) return String(raw.notes).trim();
-  return "";
+  return paymentNote(p);
 }
 
 function getPaymentGatewayInfo(p: PaymentRowExtended): {
@@ -171,21 +174,7 @@ function getPaymentGatewayInfo(p: PaymentRowExtended): {
   gatewayName: string | null;
   chargeId: string | null;
 } {
-  const raw = parseMaybeJson(p.rawJson);
-  const order = parseMaybeJson(p.orderJson) ?? parseMaybeJson(raw?.order);
-  const gateway =
-    p.gateway ||
-    (raw?.gateway ? String(raw.gateway) : null) ||
-    (order || p.orderId ? "Online" : null);
-  const chargeId =
-    (order?.order_number ? String(order.order_number) : null) ||
-    (p.transactionId ? String(p.transactionId) : null) ||
-    (p.orderId ? `Order #${p.orderId}` : null);
-  return {
-    isOnline: Boolean(gateway || order || p.orderId),
-    gatewayName: gateway,
-    chargeId,
-  };
+  return paymentGatewayInfo(p);
 }
 
 /**
@@ -207,6 +196,83 @@ export function paymentOrigin(p: PaymentRowExtended): {
 // 1. PAYMENTS PAGE (`/payments`)
 // ============================================================================
 
+/** A page of payments from GET /api/payments/list, each with its client's name and invoice number. */
+type PaymentsPageData = {
+  rows: Array<PaymentRowExtended & { clientName?: string; invoiceNumber?: string | null }>;
+  total: number;
+  currencies: string[];
+};
+
+const PAYMENT_SORT_KEYS = new Set(["client_invoice", "date", "type_gateway", "amount"]);
+
+function paymentsListUrl(
+  table: ListServerQuery | null,
+  checkout: boolean,
+  opts: { all?: boolean; ignorePaging?: boolean } = {},
+): string {
+  const qs = new URLSearchParams();
+  qs.set("view", table?.view ?? "active");
+  if (table?.search) qs.set("q", table.search);
+  for (const [k, v] of Object.entries(table?.filters ?? {})) if (v) qs.set(k, v);
+  if (checkout) qs.set("checkout", "1");
+  if (table?.sortKey && PAYMENT_SORT_KEYS.has(table.sortKey)) {
+    qs.set("sort", table.sortKey);
+    qs.set("dir", table.sortDir === 1 ? "asc" : "desc");
+  }
+  if (opts.all) qs.set("all", "1");
+  else if (table) {
+    qs.set("offset", String((table.page - 1) * table.pageSize));
+    qs.set("limit", String(table.pageSize));
+  }
+  return `/api/payments/list?${qs.toString()}`;
+}
+
+function usePaymentsPage(table: ListServerQuery | null, checkout: boolean) {
+  return useQuery({
+    // Under ["resources", "payments"], so every payment change refreshes it.
+    queryKey: ["resources", "payments", "page", checkout, table],
+    enabled: table !== null,
+    queryFn: () =>
+      apiGet<{ data: PaymentsPageData }>(paymentsListUrl(table, checkout)).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/**
+ * Every payment matching a table's search and filters (every active one without a table), as the
+ * few fields the server lists (Select all, the CSV export).
+ */
+async function allPayments(
+  table: ListServerQuery | null = null,
+  checkout = false,
+): Promise<Array<PaymentListRow & PaymentRowExtended>> {
+  const res = await apiGet<{ data: { rows: Array<PaymentListRow & PaymentRowExtended> } }>(
+    paymentsListUrl(table, checkout, { all: true }),
+  );
+  return res.data.rows;
+}
+
+/** Invoices still owed on, in any currency, as a few fields (GET /api/invoices/list?owed=1). */
+function useOwedInvoices() {
+  return useQuery({
+    queryKey: ["resources", "invoices", "owed"],
+    queryFn: () =>
+      apiGet<{ data: { rows: InvoiceRow[] } }>("/api/invoices/list?all=1&owed=1").then(
+        (r) => r.data.rows,
+      ),
+  });
+}
+
+/** Every active invoice as a few fields, only while `enabled` (matching an imported file's numbers). */
+function useAllInvoiceNumbers(enabled: boolean) {
+  return useQuery({
+    queryKey: ["resources", "invoices", "all-light"],
+    enabled,
+    queryFn: () =>
+      apiGet<{ data: { rows: InvoiceRow[] } }>("/api/invoices/list?all=1").then((r) => r.data.rows),
+  });
+}
+
 type PaymentsSubTab = "invoice" | "checkout" | "other" | "credit_notes";
 
 export function PaymentsPage() {
@@ -215,15 +281,15 @@ export function PaymentsPage() {
   const today = useToday();
   const baseCurrency = useBaseCurrency();
 
-  // Deleted payments too, for the "or deleted" list and its Restore (R5 bug 5).
-  const paymentsQuery = useResourceList<PaymentRowExtended>("payments", undefined, {
-    list: { includeArchived: true, includeDeleted: true },
-  });
-  const invoicesQuery = useResourceList<InvoiceRow>("invoices");
-  // Every invoice's number, archived and deleted ones too, so a payment never shows an internal id.
-  const allInvoicesQuery = useResourceList<InvoiceRow>("invoices", undefined, {
-    list: { includeArchived: true, includeDeleted: true },
-  });
+  // The Invoice Payments and Checkout Link Payments lists are filtered, sorted and paged on the
+  // server (src/server/ops/domain-list-pages.ts): never every payment of large books. Each row
+  // comes with its client's name and its invoice's number.
+  const [paymentsTable, setPaymentsTable] = useState<ListServerQuery | null>(null);
+  const [checkoutTable, setCheckoutTable] = useState<ListServerQuery | null>(null);
+  const paymentsQuery = usePaymentsPage(paymentsTable, false);
+  const checkoutPaymentsQuery = usePaymentsPage(checkoutTable, true);
+  // Invoices still owed on (to record a payment against, or apply a credit to), as a few fields.
+  const invoicesQuery = useOwedInvoices();
   const clientsQuery = useResourceList<ClientRow>("clients");
   // Archived and deleted entries too, for the View Archived / deleted lists (FreshBooks keeps them).
   const otherIncomesQuery = useResourceList<GenericRow>("otherIncomes", undefined, {
@@ -292,6 +358,7 @@ export function PaymentsPage() {
 
   // Import CSV modal state
   const [showImportModal, setShowImportModal] = useState(false);
+  const allInvoicesForImport = useAllInvoiceNumbers(showImportModal);
 
   const clientNames = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
   const clientById = useMemo(() => {
@@ -318,18 +385,16 @@ export function PaymentsPage() {
 
   const invoiceNumbers = useMemo(() => {
     const m = new Map<string, string>();
-    for (const i of [...(allInvoicesQuery.data ?? []), ...(invoicesQuery.data ?? [])]) {
-      m.set(i.sourceId, i.invoiceNumber ?? i.sourceId);
-    }
+    for (const p of [
+      ...(paymentsQuery.data?.rows ?? []),
+      ...(checkoutPaymentsQuery.data?.rows ?? []),
+    ])
+      if (p.invoiceSourceId && p.invoiceNumber) m.set(p.invoiceSourceId, p.invoiceNumber);
+    for (const i of invoicesQuery.data ?? []) m.set(i.sourceId, i.invoiceNumber ?? i.sourceId);
     return m;
-  }, [invoicesQuery.data, allInvoicesQuery.data]);
+  }, [invoicesQuery.data, paymentsQuery.data, checkoutPaymentsQuery.data]);
 
-  const paymentRows = paymentsQuery.data ?? [];
-  // Active payments: the CSV export and the checkout-link list leave archived and deleted ones out.
-  const activePaymentRows = useMemo(
-    () => (paymentsQuery.data ?? []).filter((p) => Number(p.visibilityState ?? 0) === 0),
-    [paymentsQuery.data],
-  );
+  const paymentRows = paymentsQuery.data?.rows ?? [];
   const isDeletedPayment = (p: PaymentRowExtended) => Number(p.visibilityState ?? 0) === 1;
   // A deleted payment comes back with its invoice and credit, or the server says why it can't.
   const restorePayment = async (p: PaymentRowExtended) => {
@@ -696,7 +761,7 @@ export function PaymentsPage() {
       key: "currency",
       label: "Currency",
       type: "select",
-      options: currencyOptions(baseCurrency, ...paymentRows.map((p) => p.currencyCode)),
+      options: currencyOptions(baseCurrency, ...(paymentsQuery.data?.currencies ?? [])),
       match: (row: PaymentRowExtended, val: string) =>
         (row.currencyCode || baseCurrency).toUpperCase() === val.toUpperCase(),
     },
@@ -863,18 +928,6 @@ export function PaymentsPage() {
     },
   ];
 
-  // Checkout Link Payments filtered list
-  const checkoutLinkPaymentRows = useMemo(() => {
-    return activePaymentRows.filter((p) => {
-      const raw = parseMaybeJson(p.rawJson);
-      return Boolean(
-        raw?.checkoutLinkId ||
-        raw?.checkout_link_id ||
-        (p.note && p.note.toLowerCase().includes("checkout link")),
-      );
-    });
-  }, [activePaymentRows]);
-
   return (
     <>
       <PageHeader
@@ -888,22 +941,23 @@ export function PaymentsPage() {
           <Dropdown label="More Actions">
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
+                // Every active payment, as the few fields the export writes.
+                const active = await allPayments();
                 exportCsv(
                   "invoice-payments",
-                  activePaymentRows.map((p) => ({
+                  active.map((p) => ({
                     date: p.date,
-                    client: clientNames.get(p.clientSourceId ?? "") ?? "",
-                    invoiceNumber:
-                      invoiceNumbers.get(p.invoiceSourceId ?? "") ?? p.invoiceSourceId ?? "",
+                    client: p.clientName,
+                    invoiceNumber: p.invoiceNumber ?? p.invoiceSourceId ?? "",
                     method: p.type ?? "",
-                    gateway: getPaymentGatewayInfo(p).gatewayName ?? "",
-                    notes: getPaymentNote(p),
+                    gateway: p.gatewayName,
+                    notes: p.note,
                     amount: p.amount,
                     currency: p.currencyCode ?? "",
                   })),
                 );
-                toast(`Exported ${activePaymentRows.length} invoice payments to CSV`, "success");
+                toast(`Exported ${active.length} invoice payments to CSV`, "success");
               }}
             >
               <Download size={15} /> Export Invoice Payments (CSV)
@@ -1056,14 +1110,10 @@ export function PaymentsPage() {
           quickAddTitle="Add a new payment"
           searchPlaceholder="Search"
           filterFields={paymentFilterFields}
-          filterPredicate={(p, q) => {
-            const client = clientNames.get(p.clientSourceId ?? "") ?? "";
-            const inv = invoiceNumbers.get(p.invoiceSourceId ?? "") ?? p.invoiceSourceId ?? "";
-            const note = getPaymentNote(p);
-            const gw = getPaymentGatewayInfo(p).gatewayName ?? "";
-            return [client, inv, p.type ?? "", note, gw, p.amount ?? "", p.currencyCode ?? ""].some(
-              (v) => v.toLowerCase().includes(q),
-            );
+          server={{
+            total: paymentsQuery.data?.total ?? 0,
+            onQueryChange: setPaymentsTable,
+            selectAll: () => allPayments(paymentsTable, false),
           }}
           noticeBanner={
             inlinePaymentOpen ? (
@@ -1400,12 +1450,17 @@ export function PaymentsPage() {
 
           <DataTable<PaymentRowExtended>
             title="All Checkout Link Payments"
-            rows={checkoutLinkPaymentRows}
+            rows={checkoutPaymentsQuery.data?.rows ?? []}
             columns={paymentColumns}
             rowKey={(p) => p.sourceId}
             onQuickAdd={() => navigate({ to: "/checkout-links" })}
             quickAddTitle="Create a Checkout Link"
-            loading={paymentsQuery.isLoading}
+            loading={checkoutPaymentsQuery.isLoading}
+            server={{
+              total: checkoutPaymentsQuery.data?.total ?? 0,
+              onQueryChange: setCheckoutTable,
+              selectAll: () => allPayments(checkoutTable, true),
+            }}
             emptyMessage="No checkout link payments recorded yet. Create a Checkout Link to start collecting payments."
             resourceLabel="Checkout Link Payments"
           />
@@ -1716,7 +1771,7 @@ export function PaymentsPage() {
       {/* Modal: Import Payments CSV */}
       {showImportModal && (
         <ImportPaymentsCsvModal
-          invoices={invoicesQuery.data ?? []}
+          invoices={allInvoicesForImport.data ?? []}
           onClose={() => setShowImportModal(false)}
           onImport={async (items) => {
             let ok = 0;

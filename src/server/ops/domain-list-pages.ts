@@ -7,7 +7,16 @@
  */
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { clients, invoices, recurringRuns } from "../../db/schema";
+import { clients, invoices, payments, recurringRuns } from "../../db/schema";
+import { inJsonArray } from "../../db/sql-lists";
+import {
+  filterPaymentList,
+  isCheckoutLinkPayment,
+  paymentGatewayInfo,
+  paymentNote,
+  sortPaymentList,
+} from "../../shared/payment-list";
+import type { PaymentListRow } from "../../shared/payment-list";
 import { filterInvoiceList, invoiceListTotals, sortInvoiceList } from "../../shared/invoice-list";
 import type { InvoiceListRow } from "../../shared/invoice-list";
 import { AGING_RANGES, receivableBalance } from "../../shared/receivables";
@@ -44,6 +53,8 @@ export const InvoicesPageInput = z.object({
   limit: z.number().int().min(1).max(500).optional(),
   /** Every matching invoice, as the few columns the list filters on (select all, export). */
   all: z.boolean().optional(),
+  /** Only invoices still owed on, in any currency (an invoice to record a payment against). */
+  owed: z.boolean().optional(),
 });
 
 /** Every invoice the member may see, as the few columns the list needs. */
@@ -129,7 +140,9 @@ export const invoicesPage = defineOp({
     const archivedOwed = all.filter((r) => viewOf(r) === "archived" && receivableBalance(r) > 0);
     const matching = sortInvoiceList(
       filterInvoiceList(
-        view === "active" ? active : all.filter((r) => viewOf(r) === view),
+        (view === "active" ? active : all.filter((r) => viewOf(r) === view)).filter(
+          (r) => !input.owed || receivableBalance(r) > 0,
+        ),
         archivedOwed,
         {
           view,
@@ -178,3 +191,150 @@ export const invoicesPage = defineOp({
     };
   },
 });
+
+// ---------------------------------------------------------------------------
+// Payments (Invoice Payments and Checkout Link Payments)
+// ---------------------------------------------------------------------------
+
+export const PaymentsPageInput = z.object({
+  view: z.enum(["active", "archived", "deleted"]).optional(),
+  q: text,
+  clientOrInvoice: text,
+  method: text,
+  currency: z.string().trim().max(10).optional(),
+  dateFrom: isoDate,
+  dateTo: isoDate,
+  checkout: z.boolean().optional(),
+  sort: z.enum(["client_invoice", "date", "type_gateway", "amount"]).optional(),
+  dir: z.enum(["asc", "desc"]).optional(),
+  offset: z.number().int().min(0).max(10_000_000).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+  all: z.boolean().optional(),
+});
+
+/** Every payment the member may see, as the few columns the list needs. */
+function paymentListRows(ctx: OpContext): PaymentListRow[] {
+  const { db } = ctx;
+  const names = clientNames(ctx);
+  const json = (path: string) =>
+    sql<unknown>`case when json_valid(${payments.rawJson}) then json_extract(${payments.rawJson}, ${path}) end`;
+  const rows = db
+    .select({
+      sourceId: payments.sourceId,
+      invoiceSourceId: payments.invoiceSourceId,
+      clientSourceId: payments.clientSourceId,
+      type: payments.type,
+      gateway: payments.gateway,
+      note: payments.note,
+      orderId: payments.orderId,
+      transactionId: payments.transactionId,
+      orderJson: payments.orderJson,
+      amount: payments.amount,
+      currencyCode: payments.currencyCode,
+      date: payments.date,
+      visibilityState: payments.visibilityState,
+      invoiceNumber: sql<
+        string | null
+      >`(select i.invoice_number from ${invoices} i where i.source_id = ${payments.invoiceSourceId})`,
+      rawNote: json("$.note"),
+      rawNotes: json("$.notes"),
+      rawGateway: json("$.gateway"),
+      rawOrder: json("$.order"),
+      rawCheckout: sql<unknown>`coalesce(${json("$.checkoutLinkId")}, ${json("$.checkout_link_id")})`,
+    })
+    .from(payments)
+    .all();
+  return filterVisible(ctx, "payments", rows).map((p) => {
+    const raw = {
+      note: p.rawNote,
+      notes: p.rawNotes,
+      gateway: p.rawGateway,
+      order: p.rawOrder,
+      checkoutLinkId: p.rawCheckout,
+    };
+    const shown = { ...p, rawJson: raw };
+    return {
+      sourceId: p.sourceId,
+      invoiceSourceId: p.invoiceSourceId,
+      clientSourceId: p.clientSourceId,
+      type: p.type,
+      amount: p.amount,
+      currencyCode: p.currencyCode,
+      date: p.date,
+      visibilityState: p.visibilityState,
+      clientName: names.get(p.clientSourceId ?? "") ?? "",
+      invoiceNumber: p.invoiceNumber ?? null,
+      note: paymentNote(shown),
+      gatewayName: paymentGatewayInfo(shown).gatewayName ?? "",
+      checkout: isCheckoutLinkPayment(shown),
+    };
+  });
+}
+
+export const paymentsPage = defineOp({
+  access: "session",
+  input: PaymentsPageInput,
+  run: (ctx, input) => {
+    const base = loadReportBusinessInfo(ctx.db).baseCurrency.toUpperCase();
+    const every = paymentListRows(ctx);
+    const matching = sortPaymentList(
+      filterPaymentList(every, { ...input, defaultCurrency: base }),
+      input.sort ?? "date",
+      input.dir === "asc" ? 1 : -1,
+    );
+    if (input.all) return { data: { rows: matching, total: matching.length } };
+    const offset = input.offset ?? 0;
+    const page = matching.slice(offset, offset + (input.limit ?? 30));
+    const byId = new Map(page.map((r) => [r.sourceId, r]));
+    const full = ctx.db
+      .select()
+      .from(payments)
+      .where(
+        inJsonArray(
+          payments.sourceId,
+          page.map((r) => r.sourceId),
+        ),
+      )
+      .all();
+    const fullById = new Map(full.map((r) => [r.sourceId, r]));
+    return {
+      data: {
+        rows: page.flatMap((r) => {
+          const row = fullById.get(r.sourceId);
+          const listed = byId.get(r.sourceId)!;
+          return row
+            ? [{ ...row, clientName: listed.clientName, invoiceNumber: listed.invoiceNumber }]
+            : [];
+        }),
+        total: matching.length,
+        currencies: Array.from(
+          new Set([base, ...every.map((r) => (r.currencyCode || base).toUpperCase())]),
+        ).sort(),
+        hasHidden: every.some((r) => Number(r.visibilityState ?? 0) !== 0),
+      },
+    };
+  },
+});
+
+/** Each client's name as the lists show it. */
+function clientNames(ctx: OpContext): Map<string, string> {
+  return new Map(
+    ctx.db
+      .select({
+        sourceId: clients.sourceId,
+        organization: clients.organization,
+        firstName: clients.firstName,
+        lastName: clients.lastName,
+        email: clients.email,
+      })
+      .from(clients)
+      .all()
+      .map((c) => [
+        c.sourceId,
+        c.organization ||
+          [c.firstName, c.lastName].filter(Boolean).join(" ") ||
+          c.email ||
+          c.sourceId,
+      ]),
+  );
+}

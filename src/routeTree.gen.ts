@@ -140,6 +140,7 @@ import { Route as ApiIntegrationsWebhooksRouteImport } from "./routes/api/integr
 import { Route as ApiInvoicesListRouteImport } from "./routes/api/invoices/list"
 import { Route as ApiInvoicesPrintRouteImport } from "./routes/api/invoices/print"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
+import { Route as ApiPaymentsListRouteImport } from "./routes/api/payments/list"
 import { Route as ApiPortalAgreementsRouteImport } from "./routes/api/portal/agreements"
 import { Route as ApiPortalCardSetupRouteImport } from "./routes/api/portal/card-setup"
 import { Route as ApiPortalCheckoutRouteImport } from "./routes/api/portal/checkout"
@@ -976,6 +977,11 @@ const ApiNotificationsMarkReadRoute =
     path: "/mark-read",
     getParentRoute: () => ApiNotificationsRoute,
   } as any)
+const ApiPaymentsListRoute = ApiPaymentsListRouteImport.update({
+  id: "/api/payments/list",
+  path: "/api/payments/list",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPortalAgreementsRoute = ApiPortalAgreementsRouteImport.update({
   id: "/api/portal/agreements",
   path: "/api/portal/agreements",
@@ -2081,6 +2087,7 @@ export interface FileRoutesByFullPath {
   "/api/invoices/list": typeof ApiInvoicesListRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/payments/list": typeof ApiPaymentsListRoute
   "/api/portal/agreements": typeof ApiPortalAgreementsRouteWithChildren
   "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
@@ -2383,6 +2390,7 @@ export interface FileRoutesByTo {
   "/api/invoices/list": typeof ApiInvoicesListRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/payments/list": typeof ApiPaymentsListRoute
   "/api/portal/agreements": typeof ApiPortalAgreementsRouteWithChildren
   "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
@@ -2686,6 +2694,7 @@ export interface FileRoutesById {
   "/api/invoices/list": typeof ApiInvoicesListRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/payments/list": typeof ApiPaymentsListRoute
   "/api/portal/agreements": typeof ApiPortalAgreementsRouteWithChildren
   "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
@@ -2990,6 +2999,7 @@ export interface FileRouteTypes {
     | "/api/invoices/list"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/payments/list"
     | "/api/portal/agreements"
     | "/api/portal/card-setup"
     | "/api/portal/checkout"
@@ -3292,6 +3302,7 @@ export interface FileRouteTypes {
     | "/api/invoices/list"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/payments/list"
     | "/api/portal/agreements"
     | "/api/portal/card-setup"
     | "/api/portal/checkout"
@@ -3594,6 +3605,7 @@ export interface FileRouteTypes {
     | "/api/invoices/list"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/payments/list"
     | "/api/portal/agreements"
     | "/api/portal/card-setup"
     | "/api/portal/checkout"
@@ -3876,6 +3888,7 @@ export interface RootRouteChildren {
   ApiIntegrationsWebhooksRoute: typeof ApiIntegrationsWebhooksRouteWithChildren
   ApiInvoicesListRoute: typeof ApiInvoicesListRoute
   ApiInvoicesPrintRoute: typeof ApiInvoicesPrintRoute
+  ApiPaymentsListRoute: typeof ApiPaymentsListRoute
   ApiPortalAgreementsRoute: typeof ApiPortalAgreementsRouteWithChildren
   ApiPortalCardSetupRoute: typeof ApiPortalCardSetupRoute
   ApiPortalCheckoutRoute: typeof ApiPortalCheckoutRoute
@@ -4873,6 +4886,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/notifications/mark-read"
       preLoaderRoute: typeof ApiNotificationsMarkReadRouteImport
       parentRoute: typeof ApiNotificationsRoute
+    }
+    "/api/payments/list": {
+      id: "/api/payments/list"
+      path: "/api/payments/list"
+      fullPath: "/api/payments/list"
+      preLoaderRoute: typeof ApiPaymentsListRouteImport
+      parentRoute: typeof rootRouteImport
     }
     "/api/portal/agreements": {
       id: "/api/portal/agreements"
@@ -6928,6 +6948,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiIntegrationsWebhooksRoute: ApiIntegrationsWebhooksRouteWithChildren,
   ApiInvoicesListRoute: ApiInvoicesListRoute,
   ApiInvoicesPrintRoute: ApiInvoicesPrintRoute,
+  ApiPaymentsListRoute: ApiPaymentsListRoute,
   ApiPortalAgreementsRoute: ApiPortalAgreementsRouteWithChildren,
   ApiPortalCardSetupRoute: ApiPortalCardSetupRoute,
   ApiPortalCheckoutRoute: ApiPortalCheckoutRoute,

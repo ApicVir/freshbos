@@ -28,6 +28,7 @@ export const Route = createFileRoute("/api/invoices/list")({
           offset: queryInt(request, "offset"),
           limit: queryInt(request, "limit"),
           all: queryFlag(request, "all") || undefined,
+          owed: queryFlag(request, "owed") || undefined,
         }),
     }),
   },
