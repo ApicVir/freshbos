@@ -34,6 +34,12 @@ import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../servic
 import { pauseRecurringExpensesOf, stopRecurringExpensesOf } from "../recurring/recurring-expenses";
 import { getBusinessProfile } from "../settings-store";
 import { emailLinkBase, INACTIVE_STATUSES } from "./session";
+import {
+  applyProfileRatesToProjects,
+  freezeMemberRates,
+  memberProjectIds,
+  snapshotMemberRates,
+} from "../repositories/project-member-rates";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -73,9 +79,54 @@ const MEMBER_AUDIT_FIELDS = [
   "role",
   "status",
   "billableRate",
+  "costRate",
+  "capacityHours",
   "currencyCode",
   "clientAccess",
 ] as const;
+
+/** Cost rates are for owners and admins (members who edit the team), as in FreshBooks. */
+function seesCostRates(ctx: OpContext): boolean {
+  return ctx.session?.member.permissions.capabilities.canEditTeamRoles === true;
+}
+
+/** The member as the caller may see it: no cost rate for members who don't manage the team. */
+function visibleMember(ctx: OpContext, member: TeamMemberRecord): TeamMemberRecord {
+  return seesCostRates(ctx) ? member : { ...member, costRate: 0 };
+}
+
+/**
+ * Keeps project rates going forward (#559): a project the member joins gets their current profile
+ * rates; a profile rate change keeps the old rate on the projects they're already on, unless
+ * `applyRatesToExistingProjects` is true (the editor's explicit choice to re-price their unbilled
+ * time on every project). Time already on an invoice keeps its invoiced amount either way.
+ */
+function syncProjectRates(
+  ctx: OpContext,
+  before: TeamMemberRecord | null,
+  after: TeamMemberRecord,
+  body: Record<string, unknown>,
+): void {
+  const joined = after.assignedProjectIds.filter(
+    (id) => !before || !before.assignedProjectIds.includes(id),
+  );
+  if (before) {
+    const changing = {
+      billable: before.billableRate !== after.billableRate,
+      cost: before.costRate !== after.costRate,
+    };
+    if (changing.billable || changing.cost) {
+      if (body.applyRatesToExistingProjects === true) {
+        applyProfileRatesToProjects(ctx.db, after.userSourceId, changing);
+      } else {
+        const existing = memberProjectIds(ctx.db, before);
+        for (const id of joined) existing.delete(id);
+        freezeMemberRates(ctx.db, before, changing, existing);
+      }
+    }
+  }
+  snapshotMemberRates(ctx.db, after, joined);
+}
 
 function findMember(ctx: OpContext, sourceId: string): TeamMemberRecord {
   const found = findTeamMemberByIdentifier(ctx.db, sourceId);
@@ -156,9 +207,9 @@ export const roles = defineOp({
 /** GET /api/team-members */
 export const list = defineOp({
   access: "session",
-  run: ({ db }) => ({
+  run: (ctx) => ({
     ok: true as const,
-    data: listTeamMembers(db),
+    data: listTeamMembers(ctx.db).map((m) => visibleMember(ctx, m)),
     roles: Object.values(ROLE_DEFINITIONS),
   }),
 });
@@ -167,7 +218,10 @@ export const list = defineOp({
 export const get = defineOp({
   access: "session",
   input: MemberIdInput,
-  run: (ctx, { sourceId }) => ({ ok: true as const, data: findMember(ctx, sourceId) }),
+  run: (ctx, { sourceId }) => ({
+    ok: true as const,
+    data: visibleMember(ctx, findMember(ctx, sourceId)),
+  }),
 });
 
 /** POST /api/team-members: invite a member (status Invited, no password until they accept). 201. */
@@ -189,6 +243,7 @@ export const create = defineOp({
     }
     const fields: Record<string, unknown> = { ...body };
     delete fields.message;
+    if (!seesCostRates(ctx)) delete fields.costRate;
     // Inviting a deleted member's email again brings that member back (Invited), so their past
     // time, expenses and name stay linked to one person instead of a new user.
     const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
@@ -225,6 +280,7 @@ export const create = defineOp({
             ceiling: ceilingFor(auth),
           }),
         );
+    syncProjectRates(ctx, deleted ?? null, created, fields);
     const invite = await sendInvite(ctx, auth.member, created, inviteMessage(body));
     ctx.services.recordEvent("team_members.create", "team-api", {
       userSourceId: auth.userSourceId,
@@ -234,7 +290,8 @@ export const create = defineOp({
       ...(deleted ? { undeleted: true } : {}),
     });
     ctx.setStatus(201);
-    return { ok: true as const, data: created, member: created, ...invite };
+    const shown = visibleMember(ctx, created);
+    return { ok: true as const, data: shown, member: shown, ...invite };
   },
 });
 
@@ -317,6 +374,7 @@ export const update = defineOp({
     const updated = asBadRequest(() =>
       updateTeamMemberRecord(ctx.db, member.userSourceId, body, { ceiling: ceilingFor(auth) }),
     );
+    syncProjectRates(ctx, member, updated, body);
     // A suspended or archived member loses every way in: sessions and personal access tokens.
     // (Tokens are not restored on reactivation; the member creates new ones.)
     if (INACTIVE_STATUSES.has(updated.status)) {
@@ -346,7 +404,8 @@ export const update = defineOp({
         MEMBER_AUDIT_FIELDS,
       ),
     });
-    return { ok: true as const, data: updated, member: updated };
+    const shown = visibleMember(ctx, updated);
+    return { ok: true as const, data: shown, member: shown };
   },
 });
 

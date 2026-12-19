@@ -3,6 +3,7 @@ import type { GenericRow } from "./api";
 import { projectClientId, projectsForClient } from "../pages/ops/projects";
 import { readStorage, writeStorage } from "./storage";
 import { clientIdParam } from "./new-document-search";
+import { projectExpenseMarkup } from "../../shared/project-settings";
 
 /** The search params /expenses/new accepts. `draft`: open with the quick panel's values (#315). */
 export type NewExpenseSearch = { recurring?: true; draft?: true; projectId?: string };
@@ -153,6 +154,28 @@ export function clientForProject(
   if (!projectId) return clientId;
   const project = projects.find((p) => String(p.sourceId) === projectId);
   return (project && projectClientId(project)) || clientId;
+}
+
+/**
+ * The markup to show when the expense's project changes (#578): the new project's default expense
+ * markup, unless a markup was typed (anything other than blank, 0 or the previous project's
+ * default stays).
+ */
+export function markupForProject(
+  projects: GenericRow[],
+  projectId: string,
+  markup: string,
+  previousProjectId = "",
+): string {
+  const markupOf = (id: string) => {
+    const p = id ? projects.find((x) => String(x.sourceId) === id) : undefined;
+    return p ? projectExpenseMarkup(p) : 0;
+  };
+  const current = Number(markup || 0);
+  const untouched = !(current > 0) || current === markupOf(previousProjectId);
+  if (!untouched) return markup;
+  const next = markupOf(projectId);
+  return next > 0 ? String(next) : current > 0 ? "0" : markup;
 }
 
 type Row = Record<string, unknown>;

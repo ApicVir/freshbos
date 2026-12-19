@@ -53,7 +53,10 @@ export type RateInputs = {
   project?: RateProject | null;
   serviceRate?: number | string | null;
   taskRate?: number | string | null;
-  /** The billable rate of the team member who logged the time. */
+  /**
+   * The billable rate of the team member who logged the time: their rate on the entry's project
+   * (copied from their profile when they joined it, #559), else their profile rate.
+   */
   teamMemberRate?: number | string | null;
   /** The business default hourly rate (Settings). */
   businessRate?: number | string | null;

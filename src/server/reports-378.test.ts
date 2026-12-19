@@ -94,7 +94,8 @@ describe("#378 Profitability: revenue by each line's project", () => {
     await sendGenerated("resources/projects/p-flat/actions/generate_invoice", {});
     const r = report("profitability-summary");
     expect(cell(r, "Flat site", 2)).toBe(3000);
-    expect(cell(r, "Flat site", 4)).toBe(2900);
+    expect(cell(r, "Flat site", 4)).toBe(0); // no labour
+    expect(cell(r, "Flat site", 5)).toBe(2900);
   });
 
   it("counts a flat-rate project's price when its time is non-billable", async () => {

@@ -1743,6 +1743,60 @@ export const MIGRATIONS: Migration[] = [
         db.exec(`ALTER TABLE client_portal_members ADD COLUMN access TEXT NOT NULL DEFAULT 'full'`);
     },
   },
+  {
+    id: 50,
+    name: "project_member_rates",
+    // Team member rates per project (#559) and per-project cost rates (#578), also in
+    // ./schema.ts. Each member already on a project gets their current profile billable rate there,
+    // so nothing re-prices on upgrade and a later profile rate change applies to new projects only.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS project_member_rates (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_source_id TEXT NOT NULL,
+          user_source_id TEXT NOT NULL,
+          billable_rate REAL,
+          cost_rate REAL,
+          updated_at TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS project_member_rates_project_user_unique
+          ON project_member_rates (project_source_id, user_source_id);
+      `);
+      const rows = db
+        .prepare(
+          `SELECT u.source_id AS user_id, u.raw_json AS user_raw, m.raw_json AS member_raw
+             FROM users u LEFT JOIN memberships m ON m.user_source_id = u.source_id`,
+        )
+        .all() as Array<{ user_id: string; user_raw: unknown; member_raw: unknown }>;
+      const insert = db.prepare(
+        `INSERT OR IGNORE INTO project_member_rates
+           (project_source_id, user_source_id, billable_rate, cost_rate, updated_at)
+         VALUES (?, ?, ?, NULL, ?)`,
+      );
+      const parse = (v: unknown): Record<string, unknown> => {
+        if (typeof v !== "string") return {};
+        try {
+          const o = JSON.parse(v);
+          return o && typeof o === "object" && !Array.isArray(o) ? o : {};
+        } catch {
+          return {};
+        }
+      };
+      const now = new Date().toISOString().slice(0, 19);
+      for (const r of rows) {
+        const u = parse(r.user_raw);
+        const m = parse(r.member_raw);
+        const rate = Number(m.billableRate ?? m.rate ?? u.billableRate ?? 0);
+        if (!(Number.isFinite(rate) && rate > 0)) continue;
+        const projects = Array.isArray(m.assignedProjectIds)
+          ? m.assignedProjectIds
+          : Array.isArray(u.assignedProjectIds)
+            ? u.assignedProjectIds
+            : [];
+        for (const pid of projects) if (String(pid)) insert.run(String(pid), r.user_id, rate, now);
+      }
+    },
+  },
 ];
 
 /** Migration 48's index (also in ./schema.ts). */

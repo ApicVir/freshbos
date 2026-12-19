@@ -54,6 +54,8 @@ import {
 } from "./ops/shared";
 import { TeamMemberSelect } from "./ops/team-member-select";
 import { ProjectTeamModal } from "./ops/project-team-modal";
+import { ProjectTeamRatesModal, ServiceBudgetsModal } from "./ops/project-rates-modals";
+import { projectServiceBudgets } from "../../shared/project-settings";
 import { useSession } from "../lib/session";
 import {
   entryDate,
@@ -945,6 +947,8 @@ export function ProjectDetailPage() {
   const [newDate, setNewDate] = useState("");
   const [newMemberId, setNewMemberId] = useState("");
   const [showTeamModal, setShowTeamModal] = useState(false);
+  const [showRatesModal, setShowRatesModal] = useState(false);
+  const [showBudgetsModal, setShowBudgetsModal] = useState(false);
   // Assigning team members edits their team member records: owners and admins.
   const sessionPerms = useSession().state?.permissions;
   const canManageTeam =
@@ -999,6 +1003,7 @@ export function ProjectDetailPage() {
     entryCount: 0,
   };
 
+  const serviceBudgets = projectServiceBudgets(project);
   const projectServices: Array<{ id: number | string; name: string; billable?: boolean }> =
     Array.isArray(r.services) && r.services.length > 0
       ? (r.services as Array<{ id: number | string; name: string; billable?: boolean }>)
@@ -1373,9 +1378,14 @@ export function ProjectDetailPage() {
           >
             <h2 style={{ margin: 0, fontSize: 17 }}>Team</h2>
             {canManageTeam ? (
-              <button type="button" className="btn sm" onClick={() => setShowTeamModal(true)}>
-                <Users size={14} /> Manage Team
-              </button>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button type="button" className="btn sm" onClick={() => setShowRatesModal(true)}>
+                  Team Rates
+                </button>
+                <button type="button" className="btn sm" onClick={() => setShowTeamModal(true)}>
+                  <Users size={14} /> Manage Team
+                </button>
+              </div>
             ) : null}
           </div>
           <p className="muted" style={{ margin: 0 }}>
@@ -1384,6 +1394,34 @@ export function ProjectDetailPage() {
               : "No team members on this project yet."}
           </p>
         </section>
+      ) : null}
+      {showRatesModal ? (
+        <ProjectTeamRatesModal
+          projectId={String(project.sourceId)}
+          projectTitle={project.title ?? "Project"}
+          currency={baseCurrency}
+          onClose={() => setShowRatesModal(false)}
+        />
+      ) : null}
+      {showBudgetsModal ? (
+        <ServiceBudgetsModal
+          project={project}
+          services={projectServices.map((s) => ({ id: String(s.id), name: s.name }))}
+          saving={updateProject.isPending}
+          onClose={() => setShowBudgetsModal(false)}
+          onSave={async (serviceBudgets) => {
+            try {
+              await updateProject.mutateAsync({
+                sourceId: effectiveProjectId,
+                body: { serviceBudgets },
+              });
+              toast("Service budgets saved", "success");
+              setShowBudgetsModal(false);
+            } catch (err) {
+              toast(err instanceof Error ? err.message : "Service budgets not saved", "error");
+            }
+          }}
+        />
       ) : null}
       {showTeamModal ? (
         <ProjectTeamModal
@@ -1630,6 +1668,13 @@ export function ProjectDetailPage() {
         <section className="card">
           <div className="card-head">
             <h2>Project Services & Rates ({projectServices.length})</h2>
+            {canEditProject && projectServices.length ? (
+              <div className="actions">
+                <button type="button" className="btn sm" onClick={() => setShowBudgetsModal(true)}>
+                  Set Hour Budgets
+                </button>
+              </div>
+            ) : null}
           </div>
           <div className="table-wrap">
             <table className="tbl">
@@ -1639,6 +1684,7 @@ export function ProjectDetailPage() {
                   <th>Service ID</th>
                   <th>Billable</th>
                   <th className="num">Hours Logged</th>
+                  <th className="num">Budget</th>
                 </tr>
               </thead>
               <tbody>
@@ -1659,6 +1705,21 @@ export function ProjectDetailPage() {
                       </td>
                       <td className="num" style={{ fontWeight: 600 }}>
                         {formatDuration(svcSec)}
+                      </td>
+                      <td className="num">
+                        {serviceBudgets[String(svc.id)] ? (
+                          <span
+                            style={
+                              svcSec / 3600 > serviceBudgets[String(svc.id)]
+                                ? { color: "var(--danger, #b91c1c)", fontWeight: 600 }
+                                : undefined
+                            }
+                          >
+                            {hoursOf(svcSec)} of {serviceBudgets[String(svc.id)]} hrs
+                          </span>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
                       </td>
                     </tr>
                   );

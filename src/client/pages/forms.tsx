@@ -86,11 +86,13 @@ import {
   expenseMerchants,
   expenseProjectsForClient,
   lastExpenseCurrency,
+  markupForProject,
   projectAfterClientChange,
   readExpenseDraft,
   rememberExpenseCurrency,
 } from "../lib/expense-form";
 import type { QuickExpenseDraft } from "../lib/expense-form";
+import { projectExpenseMarkup } from "../../shared/project-settings";
 import { NewExpenseCategory } from "../components/new-expense-category";
 import { invoiceProjectChoices } from "./documents/invoice-list";
 import { expenseEntryTotals, expenseTaxesForEntry } from "../../shared/expense-tax";
@@ -2714,6 +2716,24 @@ function ExpenseForm({
 
   const categories = useResourceList<GenericRow>("expenseCategories");
   const projects = useResourceList<GenericRow>("projects");
+  // A new expense started on a project (its Expenses tab) starts with the project's markup (#578).
+  const presetMarkupDone = useRef(allowZero || !initial.projectSourceId);
+  useEffect(() => {
+    if (presetMarkupDone.current || !projects.data) return;
+    presetMarkupDone.current = true;
+    setF((s) =>
+      s.projectSourceId === initial.projectSourceId
+        ? {
+            ...s,
+            markupPercent: markupForProject(
+              projects.data ?? [],
+              s.projectSourceId,
+              s.markupPercent,
+            ),
+          }
+        : s,
+    );
+  }, [projects.data, initial.projectSourceId]);
 
   // Category is optional, as in FreshBooks: a blank one is reported under Uncategorized Expenses.
   // Every category named Uncategorized is that one choice (#430); an expense already in one keeps it.
@@ -3145,6 +3165,12 @@ function ExpenseForm({
                       ...s,
                       projectSourceId: v,
                       clientSourceId: clientForProject(projects.data ?? [], v, s.clientSourceId),
+                      markupPercent: markupForProject(
+                        projects.data ?? [],
+                        v,
+                        s.markupPercent,
+                        s.projectSourceId,
+                      ),
                     }))
                   }
                 />
@@ -4130,6 +4156,7 @@ export function ProjectFormPage() {
     fixed_price: "",
     rate: "",
     budget_hours: "",
+    expense_markup: "",
     due_date: "",
     description: "",
   });
@@ -4162,6 +4189,7 @@ export function ProjectFormPage() {
           billingMethod: flat ? "project_rate" : f.billing_method,
           ...(flat ? { fixedPrice: f.fixed_price || "0" } : { rate: f.rate || "0" }),
           budgetHours: f.budget_hours || null,
+          ...(f.expense_markup ? { expenseMarkupPercent: f.expense_markup } : {}),
           clientSourceId: f.client_id || null,
           retainerId: clientRetainer && applyToRetainer ? clientRetainer.sourceId : null,
           // Left alone, the server makes whoever creates the project its manager.
@@ -4235,6 +4263,14 @@ export function ProjectFormPage() {
           maxDecimals={2}
           maxIntegerDigits={6}
           placeholder="e.g. 40"
+        />
+        <DecimalField
+          label="Expense Markup (%)"
+          value={f.expense_markup}
+          onChange={(v) => set("expense_markup", v)}
+          maxDecimals={2}
+          maxIntegerDigits={4}
+          placeholder="0"
         />
         <Field label="End / Due Date">
           <DatePicker value={f.due_date} onChange={(v) => set("due_date", v)} />
@@ -4345,6 +4381,7 @@ export function ProjectEditPage() {
     fixed_price: "",
     rate: "",
     budget_hours: "",
+    expense_markup: "",
     due_date: "",
   });
   const [applyToRetainer, setApplyToRetainer] = useState(false);
@@ -4384,6 +4421,7 @@ export function ProjectEditPage() {
       fixed_price: String(amt(row.fixedPriceAmount ?? row.flatRate ?? r.fixed_price)),
       rate: row.rateAmount != null || r.rate != null ? String(amt(row.rateAmount ?? r.rate)) : "",
       budget_hours: budgetSec > 0 ? String(Math.round((budgetSec / 3600) * 100) / 100) : "",
+      expense_markup: projectExpenseMarkup(row) ? String(projectExpenseMarkup(row)) : "",
       due_date: String(r.due_date ?? data.data.dueDate ?? ""),
     });
     setLoadedBudget(budgetSec > 0 ? String(Math.round((budgetSec / 3600) * 100) / 100) : "");
@@ -4432,6 +4470,7 @@ export function ProjectEditPage() {
               ? { fixedPrice: f.fixed_price || "0" }
               : { rate: f.rate || "0", billingMethod: f.billing_method }),
             ...(f.budget_hours !== loadedBudget ? { budgetHours: f.budget_hours || null } : {}),
+            expenseMarkupPercent: f.expense_markup || 0,
             retainerId: clientRetainer && applyToRetainer ? clientRetainer.sourceId : null,
             projectManagerId: managerId || null,
             clientAccess: Boolean(f.client_id) && clientAccess,
@@ -4515,6 +4554,14 @@ export function ProjectEditPage() {
           maxDecimals={2}
           maxIntegerDigits={6}
           placeholder="e.g. 40"
+        />
+        <DecimalField
+          label="Expense Markup (%)"
+          value={f.expense_markup}
+          onChange={set("expense_markup")}
+          maxDecimals={2}
+          maxIntegerDigits={4}
+          placeholder="0"
         />
         <Field label="Due Date">
           <DatePicker value={f.due_date} onChange={set("due_date")} />

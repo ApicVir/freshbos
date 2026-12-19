@@ -1,6 +1,11 @@
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
 import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import {
+  parseMarkupPercent,
+  parseServiceBudgets,
+  projectExpenseMarkup,
+} from "../../shared/project-settings";
+import {
   currencyDecimalsProblem,
   isKnownCurrency,
   unknownCurrencyMessage,
@@ -6256,6 +6261,54 @@ function releaseInvoicedExpenses(
 }
 
 /** Markup percent for a billable expense (0 to 1000). */
+/** The project's default expense markup (0 for none or no project). */
+function projectDefaultMarkup(db: DatabaseClient, projectSourceId: string | null): number {
+  if (!projectSourceId) return 0;
+  const p = db
+    .select({ rawJson: projects.rawJson })
+    .from(projects)
+    .where(eq(projects.sourceId, projectSourceId))
+    .get();
+  return p ? projectExpenseMarkup(p) : 0;
+}
+
+/**
+ * A project's default expense markup and hours budget per service (#578), from a create/update
+ * body: only the keys sent, as raw JSON fields (src/shared/project-settings.ts).
+ */
+function checkedProjectSettings(
+  db: DatabaseClient,
+  body: Record<string, unknown>,
+): { expense_markup_percent?: number; service_budgets?: Record<string, number> } {
+  const out: { expense_markup_percent?: number; service_budgets?: Record<string, number> } = {};
+  const markupIn = body.expenseMarkupPercent ?? body.expense_markup_percent;
+  if (markupIn !== undefined) {
+    const markup = parseMarkupPercent(markupIn);
+    if (typeof markup === "string") throw httpError(400, markup);
+    out.expense_markup_percent = markup;
+  }
+  const budgetsIn = body.serviceBudgets ?? body.service_budgets;
+  if (budgetsIn !== undefined) {
+    const budgets = parseServiceBudgets(budgetsIn);
+    if (typeof budgets === "string") throw httpError(400, budgets);
+    const ids = Object.keys(budgets);
+    if (ids.length) {
+      const known = new Set(
+        db
+          .select({ id: services.sourceId })
+          .from(services)
+          .where(inJsonArray(services.sourceId, ids))
+          .all()
+          .map((r) => r.id),
+      );
+      if (ids.some((id) => !known.has(id)))
+        throw httpError(400, "A service budget is for a service that doesn't exist");
+    }
+    out.service_budgets = budgets;
+  }
+  return out;
+}
+
 function checkedMarkup(value: unknown): string {
   const n = round2(num(value));
   if (n < 0 || n > 1000) throw httpError(400, "Markup must be between 0 and 1000%");
@@ -7473,7 +7526,16 @@ function createTypedResourceImpl(
       const billable = Boolean(body.billable ?? false);
       const vendor = str(body.vendor);
       const notes = str(body.notes ?? body.description) ?? "";
-      const markupPercent = checkedMarkup(body.markupPercent ?? body.markup_percent ?? 0);
+      // Not sent: the project's default markup for its expenses (#578).
+      const markupIn = body.markupPercent ?? body.markup_percent;
+      const markupPercent = checkedMarkup(
+        markupIn !== undefined && markupIn !== null && markupIn !== ""
+          ? markupIn
+          : projectDefaultMarkup(
+              db,
+              str(body.projectSourceId ?? body.projectid ?? body.project_id),
+            ),
+      );
       // A row from Import from File (CSV) shows "Imported from File" as its source.
       const fromBulkImport = Boolean(body.fromBulkImport ?? body.from_bulk_import ?? false);
 
@@ -7740,7 +7802,9 @@ function createTypedResourceImpl(
         body.rateAmount !== undefined || body.rate !== undefined
           ? fmt2(body.rateAmount ?? body.rate, currency)
           : null;
+      const projectSettings = checkedProjectSettings(db, body);
       const rawJson = {
+        ...projectSettings,
         id: numId,
         title,
         description: str(body.description) ?? "",
@@ -10131,6 +10195,7 @@ function updateTypedResourceImpl(
 
       const nextRaw = {
         ...prevRaw,
+        ...checkedProjectSettings(db, body),
         vis_state:
           visIn !== undefined && visIn !== null
             ? Number(visIn)

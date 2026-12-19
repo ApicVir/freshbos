@@ -32,7 +32,7 @@ import {
   onTabListKeyDown,
   useMenuDismiss,
 } from "../components/ui";
-import { Field, Modal, TextField, focusFirstInvalid } from "../components/form-bits";
+import { DecimalField, Field, Modal, TextField, focusFirstInvalid } from "../components/form-bits";
 import { MoneyInput, Select, Toggle } from "../components/inputs";
 import type { Option } from "../components/inputs";
 import { ListTable as RecordTable, OnboardingBanner, SegmentedPillSwitch } from "../components/kit";
@@ -1520,6 +1520,10 @@ type TeamMemberRow = {
   phone?: string;
   address?: string;
   billableRate: number;
+  /** Cost Rate (#560): owners and admins only; 0 for everyone else. */
+  costRate: number;
+  /** Weekly Capacity in hours (#560). */
+  capacityHours: number;
   status: string;
   avatarBg: string;
   avatarColor: string;
@@ -1768,6 +1772,8 @@ export function TeamMembersPage() {
         phone: String(m.phone || ""),
         address: String(m.address || ""),
         billableRate: parseNum(m.billableRate ?? 0),
+        costRate: parseNum(m.costRate ?? 0),
+        capacityHours: parseNum(m.capacityHours ?? 0),
         status: String(m.status || "Active"),
         avatarBg: style.bg,
         avatarColor: style.color,
@@ -1807,6 +1813,9 @@ export function TeamMembersPage() {
     role: string;
     jobTitle: string;
     billableRate: string;
+    costRate: string;
+    capacityHours: string;
+    applyRatesToExistingProjects: boolean;
     status: string;
     modules: Record<string, boolean>;
     capabilities: Record<string, boolean>;
@@ -1846,6 +1855,13 @@ export function TeamMembersPage() {
       role: roleKey,
       jobTitle: values.jobTitle.trim(),
       billableRate: parseNum(values.billableRate),
+      // Cost rates are for owners and admins: sent only when it changed (others never see it).
+      ...(parseNum(values.costRate) !== (existing?.costRate ?? 0)
+        ? { costRate: parseNum(values.costRate) }
+        : {}),
+      capacityHours: parseNum(values.capacityHours),
+      // Rate changes apply to new projects only unless the editor chose otherwise (#559).
+      ...(values.applyRatesToExistingProjects ? { applyRatesToExistingProjects: true } : {}),
       ...(modalState?.mode === "create" ? {} : { status: values.status || "Active" }),
       // Invites without changes carry no custom set; edits send it only when access changed
       // (null puts the member back on their role's defaults).
@@ -2712,6 +2728,9 @@ function TeamMemberFormModal({
     role: string;
     jobTitle: string;
     billableRate: string;
+    costRate: string;
+    capacityHours: string;
+    applyRatesToExistingProjects: boolean;
     status: string;
     modules: Record<string, boolean>;
     capabilities: Record<string, boolean>;
@@ -2752,6 +2771,19 @@ function TeamMemberFormModal({
   const [billableRate, setBillableRate] = useState(
     member?.billableRate ? String(member.billableRate) : "",
   );
+  const [costRate, setCostRate] = useState(member?.costRate ? String(member.costRate) : "");
+  const [capacityHours, setCapacityHours] = useState(
+    member?.capacityHours ? String(member.capacityHours) : "",
+  );
+  const [applyRatesToExistingProjects, setApplyRatesToExistingProjects] = useState(false);
+  // Cost rates are for owners and admins (members who edit the team), as in FreshBooks.
+  const seesCostRates = session?.permissions?.capabilities?.canEditTeamRoles === true;
+  const amountOf = (v: string) => Number(parseLocalizedAmount(v, defaultLocale()) ?? v) || 0;
+  const ratesChanged =
+    mode === "edit" &&
+    Boolean(member) &&
+    (amountOf(billableRate) !== (member?.billableRate ?? 0) ||
+      (seesCostRates && amountOf(costRate) !== (member?.costRate ?? 0)));
 
   const initialPreset = ROLE_PRESETS[member?.role ?? "Employee"] || ROLE_PRESETS.Employee;
   const [modules, setModules] = useState<Record<string, boolean>>(() => ({
@@ -2843,8 +2875,17 @@ function TeamMemberFormModal({
       parseLocalizedAmount(billableRate, defaultLocale()) ?? billableRate,
       "the billable rate",
     );
-    if (rateIssue) {
-      toast(rateIssue, "error");
+    const costIssue = hourlyRateProblem(
+      parseLocalizedAmount(costRate, defaultLocale()) ?? costRate,
+      "the cost rate",
+    );
+    if (rateIssue || costIssue) {
+      toast(rateIssue || costIssue || "", "error");
+      return;
+    }
+    const capacity = Number(capacityHours.trim() || 0);
+    if (!Number.isFinite(capacity) || capacity < 0 || capacity > 168) {
+      toast("Capacity must be between 0 and 168 hours a week", "error");
       return;
     }
     const resolvedUsername =
@@ -2861,6 +2902,9 @@ function TeamMemberFormModal({
         role,
         jobTitle: jobTitle.trim(),
         billableRate,
+        costRate: seesCostRates ? costRate : String(member?.costRate ?? 0),
+        capacityHours,
+        applyRatesToExistingProjects: ratesChanged && applyRatesToExistingProjects,
         status,
         modules,
         capabilities,
@@ -3070,7 +3114,7 @@ function TeamMemberFormModal({
             <Field
               label={`Billable Rate (${businessCurrency} per hour, optional)`}
               hint={
-                'Used on projects billed at "Team member rates". A change also applies to their time that isn\'t invoiced yet; time already on an invoice keeps its rate.'
+                'Used on projects billed at "Team member rates". Copied to each project they join: a change applies to new projects moving forward, and each project\'s Team rates can be set on the project.'
               }
             >
               <MoneyInput
@@ -3079,6 +3123,35 @@ function TeamMemberFormModal({
                 currency={businessCurrency}
               />
             </Field>
+            {seesCostRates ? (
+              <Field
+                label={`Cost Rate (${businessCurrency} per hour, optional)`}
+                hint="What this team member costs you per hour. Project Profitability subtracts their logged hours at this rate as labour cost. Only owners and admins see it."
+              >
+                <MoneyInput value={costRate} onChange={setCostRate} currency={businessCurrency} />
+              </Field>
+            ) : null}
+            <DecimalField
+              label="Capacity (hours per week, optional)"
+              value={capacityHours}
+              onChange={setCapacityHours}
+              placeholder="e.g. 40"
+              maxDecimals={2}
+              maxIntegerDigits={3}
+            />
+            {ratesChanged && (member?.assignedProjectIds.length ?? 0) > 0 ? (
+              <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={applyRatesToExistingProjects}
+                  onChange={(e) => setApplyRatesToExistingProjects(e.target.checked)}
+                />
+                <span>
+                  Also apply the new rate to their existing projects. Their time on those projects
+                  that isn't invoiced yet is re-priced; time already on an invoice keeps its rate.
+                </span>
+              </label>
+            ) : null}
             <TextField
               label="Job Title"
               value={jobTitle}
