@@ -17,7 +17,7 @@ import type { ChartAccount } from "../repositories/account-mapping";
 import { ensureDefaultChartOfAccounts } from "../repositories/chart-of-accounts";
 import { loadReportBusinessInfo } from "../repositories/business-info";
 import { createTypedResource, getResource, inTransaction } from "../repositories/resources";
-import { isCreditAccount } from "../../shared/bank-account-type";
+import { isCreditAccount } from "../../shared/bank-account-kind";
 
 const httpError = (status: number, message: string) =>
   Object.assign(new Error(message), { status });

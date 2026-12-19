@@ -1320,7 +1320,10 @@ function ServiceFormModal({
         <Field label="Hourly Rate">
           <MoneyInput value={rate} onChange={setRate} currency={currency} />
         </Field>
-        <Field label="Currency">
+        <Field
+          label="Currency"
+          hint={`The rate values time billed in ${currency} only. Rates aren't converted: time for a client billed in another currency isn't billed at it, so give that client's project its own rate.`}
+        >
           <Select
             value={currency}
             options={currencyOptions(currency)}
@@ -3201,9 +3204,7 @@ function TeamMemberFormModal({
             </fieldset>
             <Field
               label={`Billable Rate (${businessCurrency} per hour, optional)`}
-              hint={
-                'Used on projects billed at "Team member rates". Copied to each project they join: a change applies to new projects moving forward, and each project\'s Team rates can be set on the project.'
-              }
+              hint={`Used on projects billed at "Team member rates", for time billed in ${businessCurrency}: rates aren't converted, so set a project's rate in its client's currency in the project's Team Rates. Copied to each project they join: a change applies to new projects moving forward.`}
             >
               <MoneyInput
                 value={billableRate}

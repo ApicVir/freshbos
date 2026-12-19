@@ -327,7 +327,10 @@ export const forgotPassword = defineOp({
     const body = `Hi ${member.firstName || "there"},\n\nSomeone asked to reset the password for your ${APP_NAME} account${
       businessName ? ` at ${businessName}` : ""
     }. Use this link to choose a new password:\n\n${url}\n\nThe link works once and expires in 30 minutes. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`;
-    const toEmail = member.email;
+    // Always to the address the person signs in with, never one a business set for them.
+    const loginEmail = await ctx.services.identity.loginEmailOf(member.userSourceId);
+    if (loginEmail?.endsWith("@users.invalid")) return generic;
+    const toEmail = loginEmail ?? member.email;
     runAfterResponse(ctx.services, "Password reset email", () =>
       sendEmail(db, {
         entityType: "auth_password_reset",
@@ -389,6 +392,10 @@ export const resetPassword = defineOp({
     if (!policy.ok) throw new OpError(400, policy.error);
     if (!(await identity.peekUserToken(input.token))) throw new OpError(400, INVALID_LINK);
 
+    const peeked = await identity.peekUserToken(input.token);
+    // An invite link never sets the password of a login that already has one of its own.
+    if (peeked?.purpose === "invite" && (await identity.hasCredential(peeked.userSourceId)))
+      throw new OpError(400, INVALID_LINK);
     const consumed = await identity.consumeUserToken(input.token);
     if (!consumed) throw new OpError(400, INVALID_LINK);
     const member = getTeamMemberByUserId(db, consumed.userSourceId);

@@ -49,6 +49,10 @@ export type TimeRateResolver = {
   project: (id: string | null | undefined) => ProjectRow | undefined;
   /** The seconds an entry bills: its logged time, rounded up per Settings → Time Tracking. */
   billedSeconds: (seconds: number) => number;
+  /** The currency an entry bills in (its client's, else its project's client's, else base). */
+  currencyOf: (te: RateEntry) => string;
+  /** The business's base currency: the default hourly rate's and task rates' currency. */
+  baseCurrency: string;
 };
 
 /** Settings → Time Tracking → Round time, in minutes (0 = exact time). */
@@ -62,12 +66,36 @@ function n(v: unknown): number {
   return Number.isFinite(x) ? x : 0;
 }
 
+/**
+ * What to do about time with no hourly rate (#788): for time billed in the base currency, set a
+ * rate somewhere; for time billed in another currency, say that rates aren't converted, so the
+ * default hourly rate and rates in other currencies aren't used, and where to set one in it.
+ */
+export function noRateAdvice(currencies: Iterable<string>, baseCurrency: string): string {
+  const base = baseCurrency.toUpperCase();
+  const foreign = [...new Set([...currencies].map((c) => c.toUpperCase()))]
+    .filter((c) => c !== base)
+    .sort();
+  if (foreign.length === 0)
+    return "Set a rate on the project, service or team member, or a default hourly rate in Settings.";
+  const list = foreign.join(", ");
+  return `Time billed in ${list} needs a rate in ${list}: rates aren't converted, so the default hourly rate and ${base} service, task and team member rates aren't used for it. Set a ${list} rate on the project, a ${list} service rate, or the member's rate in the project's Team Rates.`;
+}
+
 /** Loads every rate once; `rateFor` then values entries without more queries. */
 export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
-  const businessRate = loadReportBusinessInfo(db).defaultHourlyRate ?? 0;
-  const serviceRate = new Map<string, number>();
+  const info = loadReportBusinessInfo(db);
+  const base = info.baseCurrency.toUpperCase();
+  const businessRate = info.defaultHourlyRate ?? 0;
+  // Every rate keeps its currency (#756, #788): it values only time billed in that currency, and is
+  // never billed as a plain number in another (a USD rate is never billed as yen).
+  // Service rates: per service, by currency (a rate with no currency is in the base currency).
+  const serviceRate = new Map<string, Map<string, number>>();
   for (const r of db.select().from(serviceRates).all()) {
-    if (!serviceRate.has(r.serviceSourceId)) serviceRate.set(r.serviceSourceId, n(r.amount));
+    const byCurrency = serviceRate.get(r.serviceSourceId) ?? new Map<string, number>();
+    serviceRate.set(r.serviceSourceId, byCurrency);
+    const code = (r.currencyCode || base).toUpperCase();
+    if (!byCurrency.has(code)) byCurrency.set(code, n(r.amount));
   }
   const projectById = new Map(
     db
@@ -76,12 +104,19 @@ export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
       .all()
       .map((p) => [p.sourceId, p]),
   );
+  // Task rates: in the currency FreshBooks sent with them (raw rate.code), else the base currency.
   const taskRate = new Map(
     db
       .select()
       .from(tasks)
       .all()
-      .map((t) => [t.sourceId, n(t.rateAmount)]),
+      .map((t) => {
+        const raw = (t.rawJson ?? {}) as Record<string, unknown>;
+        const rate =
+          raw.rate && typeof raw.rate === "object" ? (raw.rate as Record<string, unknown>) : {};
+        const code = typeof rate.code === "string" && rate.code ? rate.code.toUpperCase() : base;
+        return [t.sourceId, { rate: n(t.rateAmount), code }] as const;
+      }),
   );
   // The member's rate on the entry's project (#559), else their profile rate.
   const memberRates = memberRateBook(db);
@@ -91,19 +126,26 @@ export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
   return {
     project,
     billedSeconds: (seconds) => roundTimeSeconds(seconds, roundTo),
+    currencyOf,
+    baseCurrency: base,
     rateFor: (te, explicitRate) => {
       const p = project(te.projectSourceId);
+      const currency = currencyOf(te).toUpperCase();
+      const task = te.taskSourceId ? taskRate.get(te.taskSourceId) : undefined;
       return rateForEntry({
         project: p
           ? { billingMethod: p.billingMethod, projectType: p.projectType, rate: p.rateAmount }
           : null,
-        serviceRate: te.serviceSourceId ? serviceRate.get(te.serviceSourceId) : null,
-        taskRate: te.taskSourceId ? taskRate.get(te.taskSourceId) : null,
-        // Only a rate in the currency the time bills in (#756).
-        teamMemberRate: te.identitySourceId
-          ? memberRates.billableRate(te.projectSourceId, te.identitySourceId, currencyOf(te))
+        // Only rates in the currency the time bills in (#756, #788). The project's own rate is
+        // asked for in its client's currency when the client changes (#719).
+        serviceRate: te.serviceSourceId
+          ? (serviceRate.get(te.serviceSourceId)?.get(currency) ?? null)
           : null,
-        businessRate,
+        taskRate: task && task.code === currency ? task.rate : null,
+        teamMemberRate: te.identitySourceId
+          ? memberRates.billableRate(te.projectSourceId, te.identitySourceId, currency)
+          : null,
+        businessRate: currency === base ? businessRate : 0,
         explicitRate,
       });
     },

@@ -19,8 +19,8 @@ import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { defaultCurrency, formatDate, money } from "../lib/format";
 import { fromMinor as fromMinorAt, toMinor as toMinorAt } from "../../shared/business";
-import { isCreditAccount } from "../../shared/bank-account-type";
 import { moneyScale, storedMoney } from "../../shared/money";
+import { isCreditAccount } from "../../shared/bank-account-kind";
 import { useBusinessProfile, useToday } from "../lib/business";
 import {
   apiErrorMessage,
@@ -252,9 +252,9 @@ export function AccountingPage() {
   const [openingBalanceDate, setOpeningBalanceDate] = useState<string>("");
   const today = useToday();
   const bankConnections = useResourceList<BankConnectionRow>("bankConnections");
-  const bankTransactions = useResourceList<GenericRow & { bankConnectionSourceId?: string | null }>(
-    "bankTransactions",
-  );
+  const bankTransactions = useResourceList<
+    GenericRow & { bankConnectionSourceId?: string | null; date?: string | null; amount?: unknown }
+  >("bankTransactions");
   const updateConnection = useUpdateResource("bankConnections");
   const txCountByConnection = useMemo(() => {
     const m = new Map<string, number>();
@@ -293,6 +293,30 @@ export function AccountingPage() {
       setSavingAccountFor(null);
     }
   };
+  /**
+   * A manually added account has no balance from a bank: it is its opening balance plus the
+   * transactions from the opening date on, in minor units (#757). Positive amounts are money out.
+   */
+  const manualBalance = (c: BankConnectionRow): string | null => {
+    const raw = (c.rawJson ?? {}) as {
+      openingBalance?: string | number;
+      openingBalanceDate?: string;
+    };
+    if (c.status !== "manual" || raw.openingBalance === undefined) return null;
+    const scale = moneyScale(c.currencyCode);
+    const owed = isCreditAccount(c.accountType, c.rawJson);
+    let minor = toMinorAt(Number(raw.openingBalance) || 0, scale);
+    for (const t of bankTransactions.data ?? []) {
+      const id =
+        t.bankConnectionSourceId ?? (t.rawJson?.bankConnectionSourceId as string | undefined);
+      if (id !== c.sourceId) continue;
+      if (raw.openingBalanceDate && String(t.date ?? "").slice(0, 10) < raw.openingBalanceDate)
+        continue;
+      const amount = toMinorAt(Number(t.amount) || 0, scale);
+      minor += owed ? amount : -amount;
+    }
+    return storedMoney(fromMinorAt(minor, scale), c.currencyCode);
+  };
   const openOpeningBalance = (c: BankConnectionRow) => {
     const raw = (c.rawJson ?? {}) as {
       openingBalance?: string | number;
@@ -302,22 +326,33 @@ export function AccountingPage() {
     setOpeningBalanceDate(raw.openingBalanceDate ?? today);
     setOpeningBalFor(c);
   };
-  const saveOpeningBalance = async () => {
+  const saveOpeningBalance = async (clear = false) => {
     if (!openingBalFor) return;
+    // An empty amount (or Remove) clears the opening balance and its opening entry (#757).
+    const empty = clear || openingBalance.trim() === "";
     const amount = Number(openingBalance);
-    if (!Number.isFinite(amount)) {
+    if (!empty && !Number.isFinite(amount)) {
       toast("Enter a valid opening balance", "error");
+      return;
+    }
+    if (!empty && openingBalanceDate > today) {
+      toast("The opening balance can't be dated in the future", "error");
       return;
     }
     try {
       await updateConnection.mutateAsync({
         sourceId: openingBalFor.sourceId,
-        body: {
-          openingBalance: storedMoney(amount, openingBalFor.currencyCode),
-          openingBalanceDate: openingBalanceDate || today,
-        },
+        body: empty
+          ? { openingBalance: null }
+          : {
+              openingBalance: storedMoney(amount, openingBalFor.currencyCode),
+              openingBalanceDate: openingBalanceDate || today,
+            },
       });
-      toast(`Opening balance saved for ${connectionLabel(openingBalFor)}`, "success");
+      toast(
+        `Opening balance ${empty ? "removed" : "saved"} for ${connectionLabel(openingBalFor)}`,
+        "success",
+      );
       setOpeningBalFor(null);
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not save the opening balance", "error");
@@ -565,7 +600,11 @@ export function AccountingPage() {
                           </td>
                         )}
                         <td className="num" style={{ verticalAlign: "middle", fontWeight: 600 }}>
-                          {c.balance != null && c.balance !== "" ? money(c.balance, cur) : "-"}
+                          {manualBalance(c) !== null
+                            ? money(manualBalance(c) as string, cur)
+                            : c.balance != null && c.balance !== ""
+                              ? money(c.balance, cur)
+                              : "-"}
                         </td>
                         <td className="num" style={{ verticalAlign: "middle" }}>
                           <button
@@ -793,12 +832,13 @@ export function AccountingPage() {
           >
             <h3 style={{ marginTop: 0 }}>Set Opening Balance — {connectionLabel(openingBalFor)}</h3>
             <div className="field" style={{ marginBottom: 14 }}>
-              <label>
+              <label htmlFor="opening-balance-amount">
                 Opening Balance Amount
                 {openingBalFor.currencyCode ? ` (${openingBalFor.currencyCode})` : ""}
               </label>
               <DecimalInput
                 currency={openingBalFor.currencyCode || defaultCurrency()}
+                id="opening-balance-amount"
                 allowNegative
                 className="input"
                 placeholder="0.00"
@@ -815,6 +855,18 @@ export function AccountingPage() {
               />
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              {(openingBalFor.rawJson as { openingBalance?: unknown } | null)?.openingBalance !==
+              undefined ? (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ marginRight: "auto" }}
+                  disabled={updateConnection.isPending}
+                  onClick={() => void saveOpeningBalance(true)}
+                >
+                  Remove
+                </button>
+              ) : null}
               <button type="button" className="btn" onClick={() => setOpeningBalFor(null)}>
                 Cancel
               </button>
@@ -822,7 +874,7 @@ export function AccountingPage() {
                 type="button"
                 className="btn primary"
                 disabled={updateConnection.isPending}
-                onClick={saveOpeningBalance}
+                onClick={() => void saveOpeningBalance()}
               >
                 {updateConnection.isPending ? "Saving…" : "Save Opening Balance"}
               </button>

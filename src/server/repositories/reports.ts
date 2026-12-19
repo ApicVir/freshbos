@@ -93,6 +93,7 @@ import {
   flatProjectBalance,
   flatProjectsWithoutTime,
   invoicedValueByEntry,
+  noRateAdvice,
   timeRateResolver,
   timeEntryValue,
   valueUnbilledTime,
@@ -4783,7 +4784,7 @@ function buildReport(
         footnotes: [
           ...(unratedBillable > 0
             ? [
-                `${unratedBillable} billable ${unratedBillable === 1 ? "entry has" : "entries have"} no hourly rate. Set a rate on the project, service or team member, or a default hourly rate in Settings.`,
+                `${unratedBillable} billable ${unratedBillable === 1 ? "entry has" : "entries have"} no hourly rate. ${noRateAdvice([currency], baseCurrency)}`,
               ]
             : []),
           ...(otherCurrencies.length > 0

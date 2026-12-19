@@ -23,6 +23,7 @@ import { inJsonArray } from "../../db/sql-lists";
 import type { DatabaseClient } from "../../db/client";
 import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import {
+  bankConnections,
   bankTransactionMatches,
   bankTransactionMatchRecords,
   bankTransactions,
@@ -62,6 +63,7 @@ import type { BillLineCategory } from "./bill-tax";
 import { loadBusinessTaxRecoverable } from "./business-info";
 import { groupTaxLines, loadExpenseTaxSplit, loadTaxLines } from "./tax-lines";
 import { loadReportRefunds } from "./report-refunds";
+import { isCreditAccount, openingBalanceMinor, openingBalanceOf } from "./opening-balance";
 import type { ReportRefundLine } from "./report-refunds";
 import type { TaxLine } from "./tax-lines";
 
@@ -1228,6 +1230,39 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
         ...(moneyOut ? { credit: amount } : { debit: amount }),
       });
     }
+  }
+
+  // ---- Bank account opening balances (Accounting → Your Bank Accounts, #757) ----
+  // Money in the account: Dr Cash / Cr Opening Balance Equity on the opening date. A card or
+  // loan's balance owed is the reverse (its transactions post through Cash too).
+  for (const conn of db.select().from(bankConnections).all()) {
+    const opening = openingBalanceOf(conn.rawJson);
+    if (!opening) continue;
+    const currencyCode = cur(conn.currencyCode);
+    const minor = openingBalanceMinor(opening, currencyCode);
+    if (minor === 0) continue;
+    const owed = isCreditAccount(conn.accountType, conn.rawJson);
+    const amount = major(Math.abs(minor), currencyCode);
+    const moneyIn = owed ? minor < 0 : minor > 0;
+    const name = [conn.institutionName, conn.accountName].filter(Boolean).join(" — ");
+    const common = {
+      entryId: `opening-${conn.sourceId}`,
+      date: opening.date,
+      currencyCode,
+      description: `Opening balance${name ? ` — ${name}` : ""}`,
+      detailType: "opening-balance",
+    };
+    // In a bank account or card with a ledger account of its own, the balance opens there.
+    const account = accounts.bank(conn.sourceId, opening.date);
+    const where = account
+      ? { role: account.accountType === "liability" ? ("ap" as const) : ("cash" as const), account }
+      : { role: "cash" as const };
+    post({ ...common, ...where, ...(moneyIn ? { debit: amount } : { credit: amount }) });
+    post({
+      ...common,
+      role: "openingBalance",
+      ...(moneyIn ? { credit: amount } : { debit: amount }),
+    });
   }
 
   return result.result();

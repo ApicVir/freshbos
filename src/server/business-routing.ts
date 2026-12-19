@@ -77,3 +77,12 @@ export async function requestBucketKey(request: Request, key: string): Promise<s
   if (!target) throw new Error("Unknown business");
   return businessBucketKey(target.businessId, key);
 }
+
+/**
+ * Whether `/api/mcp/<businessId>` is an MCP endpoint (#755): a business other than #1 that exists.
+ * Business #1's endpoint is `/api/mcp` only.
+ */
+export async function isBusinessMcpEndpoint(businessId: string): Promise<boolean> {
+  const target = await targetOf(businessId);
+  return Boolean(target && target.doName !== PRIMARY_DO_NAME);
+}

@@ -407,6 +407,29 @@ describe("a card transaction matched to several records", () => {
   });
 });
 
+describe("opening balances", () => {
+  it("opens the balance in the account's own account, or the card's", async () => {
+    const checking = await bankAccount("Checking");
+    const card = await bankAccount("Card", "credit card", "2222");
+    for (const [id, amount] of [
+      [checking, "1000.00"],
+      [card, "250.00"],
+    ])
+      await api("PUT", `resources/bankConnections/${id}`, {
+        openingBalance: amount,
+        openingBalanceDate: "2026-01-01",
+      });
+    const cashOnly = balances();
+    expect(cashOnly["Cash (1000)"]).toBe(750);
+    await ownAccount(checking);
+    await ownAccount(card);
+    const own = balances();
+    expect(own["Cash (1000)"]).toBeUndefined();
+    expect(own[CHECKING]).toBe(1000);
+    expect(own[CARD]).toBe(-250);
+  });
+});
+
 describe("choosing the account", () => {
   it("adds one account per bank account, and one parent for cards", async () => {
     const card = await bankAccount("Card", "credit card", "2222");

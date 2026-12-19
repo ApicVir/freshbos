@@ -94,8 +94,11 @@ export const listBusinesses = defineOp({
       data,
       current,
       activeBusiness: data.find((b) => b.current) ?? null,
-      /** Any owner may create another business (Wes's decision on #290). */
-      canCreate: auth.member.role === "owner",
+      /**
+       * Anyone signed in may start a business of their own, which they then own (FreshBooks: Create
+       * a New Business from the business menu, for any user, #755). Nothing here changes.
+       */
+      canCreate: true,
     };
   },
 });
@@ -139,7 +142,7 @@ export function emailSetupToCopy(db: OpContext["db"]): EmailSetup | null {
 }
 
 /**
- * POST /api/businesses: an owner creates another business, with themselves as its owner. The route
+ * POST /api/businesses: anyone signed in creates another business, with themselves as its owner. The route
  * then sets it up in its own Durable Object (initialize).
  */
 export const createBusiness = defineOp({
@@ -147,8 +150,9 @@ export const createBusiness = defineOp({
   input: CreateBusinessInput,
   run: async (ctx, input) => {
     const auth = ctx.session!;
-    if (auth.member.role !== "owner")
-      throw new OpError(403, "Only an owner can create a business.");
+    // A personal access token or a connected app acts in this business only: never makes another.
+    if (auth.apiTokenId || auth.oauthGrantId)
+      throw new OpError(403, "Create a business while signed in to Freshbos.");
     const created = await ctx.services.identity.createBusiness(auth.userSourceId, input.name);
     ctx.services.recordEvent("business.created", "settings-api", {
       userSourceId: auth.userSourceId,

@@ -43,7 +43,7 @@ import {
   recordHistory,
 } from "../audit/record-changes";
 import { isUnscoped, SCOPED_RESOURCES } from "../services/record-scope";
-import { isCreditAccount } from "../../shared/bank-account-type";
+import { isCreditAccount } from "../../shared/bank-account-kind";
 import { checkedBankAccountMapping } from "../repositories/account-mapping";
 import {
   assertBankMatchUnlocked,
@@ -79,6 +79,7 @@ import { recordLockedSkips } from "../recurring/locked-skips";
 import { transactionsMatchedTo } from "../repositories/bank-match-records";
 import type { LockedSkip } from "../recurring/locked-skips";
 import { getBusinessProfile } from "../settings-store";
+import { nextOpeningBalanceRaw } from "../repositories/opening-balance";
 import { loadDocumentAttachments } from "./document-attachments";
 import { assertFileAllowed } from "./domain-files";
 import { createDocumentNote } from "./document-notes";
@@ -785,22 +786,6 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     const currencyCode = stringOrNull(
       body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode,
     );
-    // Set on the Accounting page; it has no column of its own.
-    const openingBalance: Record<string, string> = {};
-    if (body.openingBalance !== undefined) {
-      const amount = body.openingBalance;
-      const problem =
-        typeof amount === "number" || (typeof amount === "string" && amount.trim())
-          ? moneyAmountProblem(amount, currencyCode)
-          : "Enter the opening balance as a number, like 125.50";
-      if (problem) throw new OpError(400, problem);
-      openingBalance.openingBalance = storedMoney(amount as string | number, currencyCode);
-    }
-    if (body.openingBalanceDate !== undefined) {
-      if (!isRealIsoDate(body.openingBalanceDate))
-        throw new OpError(400, "openingBalanceDate must be a date (YYYY-MM-DD)");
-      openingBalance.openingBalanceDate = body.openingBalanceDate;
-    }
     const accountType = stringOrNull(
       body.accountType ?? body.account_type ?? existingRecord.accountType,
     );
@@ -812,6 +797,14 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         rawJson: currentRaw,
       },
       accountType,
+    );
+    // Set on the Accounting page; it has no column of its own. It posts an opening entry (#757).
+    const nextRaw = nextOpeningBalanceRaw(
+      db,
+      currentRaw as Record<string, unknown>,
+      body,
+      currencyCode,
+      (message) => new OpError(400, message),
     );
     // The ledger account its transactions post to moves balances in the books, so it takes the
     // permission the chart of accounts does.
@@ -852,7 +845,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
             : stringOrNull(existingRecord.balance),
         status,
         accountSourceId,
-        rawJson: { ...currentRaw, ...openingBalance, locallyUpdated: true },
+        rawJson: { ...nextRaw, locallyUpdated: true },
       })
       .where(eq(bankConnections.sourceId, sourceId))
       .run();
