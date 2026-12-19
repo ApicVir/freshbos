@@ -35,7 +35,8 @@ import {
 } from "../lib/api";
 import { Loading } from "../components/ui";
 import { DecimalField, Field, Modal, TextField, focusFirstInvalid } from "../components/form-bits";
-import { DatePicker, Select, Toggle } from "../components/inputs";
+import { DatePicker, MoneyInput, Select, Toggle } from "../components/inputs";
+import { checkedHourlyRate } from "../../shared/money";
 import { PaymentTermsField } from "../components/payment-terms-field";
 import {
   MAX_PAYMENT_TERMS_DAYS,
@@ -859,6 +860,10 @@ function useNormalizedSettings() {
           defaultProjectServiceIds: Array.isArray(tt.defaultProjectServiceIds)
             ? tt.defaultProjectServiceIds.map(String)
             : [],
+          // Kept in business settings, in the base currency (#795).
+          defaultHourlyRate:
+            Number(tt.defaultHourlyRate) > 0 ? String(Number(tt.defaultHourlyRate)) : "",
+          defaultHourlyRateCurrency: s(tt.defaultHourlyRateCurrency),
         },
         "recurring-templates": {
           autoApplyCredits: rt.autoApplyCredits !== false,
@@ -998,7 +1003,12 @@ export function SettingsPage() {
           settings["time-tracking"].roundTo === "none"
             ? "Exact time"
             : `Rounded up to ${settings["time-tracking"].roundTo} min`,
-        ].join(" · ");
+          settings["time-tracking"].defaultHourlyRate
+            ? `Default rate ${settings["time-tracking"].defaultHourlyRate} ${settings["time-tracking"].defaultHourlyRateCurrency}/hr`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
       case "invoices":
         return `Payment terms: ${paymentTermsLabel(Number(settings.invoices.paymentTermsDays))}`;
       case "recurring-templates":
@@ -1373,6 +1383,11 @@ export function SettingsDetailPage() {
   const editable = EDITABLE_SECTIONS.has(section);
   const set = (k: string) => (v: unknown) => setForm((f) => ({ ...f, [k]: v }));
   const str = (k: string) => (form[k] === null || form[k] === undefined ? "" : String(form[k]));
+  const loadedDefaultRate = String(
+    (allSettings as unknown as Record<string, Record<string, unknown>> | undefined)?.[
+      "time-tracking"
+    ]?.defaultHourlyRate ?? "",
+  );
   const bool = (k: string) => Boolean(form[k]);
 
   const fieldError = (k: string) => (invalid?.field === k ? invalid.message : null);
@@ -1394,6 +1409,11 @@ export function SettingsDetailPage() {
         "paymentTermsDays",
         `Payment terms must be a whole number of days from 0 (due on receipt) to ${MAX_PAYMENT_TERMS_DAYS}`,
       );
+    // A rate as loaded is saved as it is (an imported one may have more decimals).
+    if (section === "time-tracking" && str("defaultHourlyRate") !== loadedDefaultRate) {
+      const checked = checkedHourlyRate(str("defaultHourlyRate"), "the default hourly rate");
+      if ("error" in checked) return at("defaultHourlyRate", checked.error);
+    }
     if (section === "brand" && !isValidHex(str("accentColor")))
       return at("accentColor", "Accent color must be a hex value like #0075dd");
     if (section === "payments") {
@@ -2966,6 +2986,25 @@ export function SettingsDetailPage() {
                   value={str("roundTo") || "none"}
                   options={TIME_ROUNDING_OPTIONS}
                   onChange={set("roundTo")}
+                />
+              </Field>
+            </div>
+            {sectionHeading(
+              "Default Hourly Rate",
+              "The rate for billable time with no project, service, task or team member rate: the last one tried before time shows as having no rate.",
+            )}
+            <div className="form-grid" style={{ marginBottom: 20 }}>
+              <Field
+                label={`Default hourly rate (${str("defaultHourlyRateCurrency") || "base currency"} per hour, optional)`}
+                full
+                error={fieldError("defaultHourlyRate")}
+                hint={`In your base currency, ${str("defaultHourlyRateCurrency") || "the business's currency"}: it values only time billed in it. Rates aren't converted, so time for clients billed in another currency needs a rate in that currency on its project, service or Team Rates. Leave blank for none.`}
+              >
+                <MoneyInput
+                  value={str("defaultHourlyRate")}
+                  onChange={set("defaultHourlyRate")}
+                  currency={str("defaultHourlyRateCurrency") || undefined}
+                  ariaLabel="Default hourly rate"
                 />
               </Field>
             </div>
