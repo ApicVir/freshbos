@@ -93,6 +93,10 @@ import { getPayPalConfig, getStripeCheckoutConfig, getStripeConfig } from "../op
 import { runFeeExpensesStep } from "../payments/fee-expenses";
 import { runStripeCurrenciesStep, stripeCurrenciesPendingAt } from "../payments/stripe-currencies";
 import { paypalReconcilePendingAt, runPayPalReconcileStep } from "../ops/paypal";
+import {
+  runSavedChargeReconcileStep,
+  savedChargesPendingAt,
+} from "../payments/saved-charge-reconcile";
 import { prepareSetupCode } from "../ops/setup";
 import { ingestReceiptEmail } from "../receipts/inbox";
 import type { InboundReceiptEmail, IngestResult } from "../receipts/types";
@@ -372,7 +376,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     try {
       return earliest(
         getStripeCheckoutConfig(this.services)
-          ? earliest(checkoutReconcilePendingAt(this.db), cardSetupPendingAt(this.db))
+          ? earliest(
+              earliest(checkoutReconcilePendingAt(this.db), cardSetupPendingAt(this.db)),
+              savedChargesPendingAt(this.db),
+            )
           : null,
         getPayPalConfig(this.services) ? paypalReconcilePendingAt(this.db) : null,
       );
@@ -555,6 +562,13 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       services: this.services,
       paypal: getPayPalConfig(this.services),
     });
+    // Saved-method charges whose answer was lost and whose webhook never came (#659). Never throws.
+    const savedChargesAt = await runSavedChargeReconcileStep({
+      db: this.db,
+      sqlite: this.sqlite!,
+      services: this.services,
+      stripe: getStripeCheckoutConfig(this.services),
+    });
     // Stripe's processing fee on recent payments recorded without one (#447). Never throws.
     const stripeFeesAt = await runStripeFeeStep({
       db: this.db,
@@ -619,7 +633,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       ),
       earliest(
         earliest(earliest(recurringAt, recurringExpensesAt), earliest(remindersAt, notifyAt)),
-        earliest(retriesAt, earliest(earliest(checkoutsAt, cardSetupsAt), paypalAt)),
+        earliest(
+          earliest(retriesAt, savedChargesAt),
+          earliest(earliest(checkoutsAt, cardSetupsAt), paypalAt),
+        ),
       ),
     );
     const nextWithFees = earliest(earliest(next, earliest(stripeFeesAt, feeExpensesAt)), alertsAt);

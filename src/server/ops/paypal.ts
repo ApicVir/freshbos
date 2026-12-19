@@ -87,12 +87,18 @@ type OrderNote = {
   viewed_check_at?: number;
   /** Nothing more to do: captured and recorded, voided, expired, or not capturable. */
   settled?: boolean;
+  /**
+   * A capture was asked for and PayPal's answer was lost (#659): it may have taken the money, so the
+   * invoice can't be paid or charged another way until PayPal says (the return page, the webhook, or
+   * the reconcile step reading the order back). paypalCaptureUnknown in ../payments/saved-cards.ts.
+   */
+  capturing?: boolean;
 };
 
 /** What capturing and recording a PayPal order needs: an op's context, or the alarm's. */
 export type PayPalRecorder = Pick<OpContext, "db" | "sqlite"> & {
   /** The env and database too: Stripe's settings, to cancel a Charge Card PaymentIntent (#632). */
-  services: Pick<OpContext["services"], "recordEvent" | "db" | "env">;
+  services: Pick<OpContext["services"], "recordEvent" | "db" | "env" | "scheduleAlarm">;
 };
 
 function paypalOrdersOf(inv: Pick<InvoiceRow, "rawJson">): OrderNote[] {
@@ -338,19 +344,42 @@ async function captureForInvoice(
       throw new OpError(409, "This PayPal payment was replaced by a newer one. Please pay again.", {
         code: "stale_order",
       });
-    if (!isInvoicePayable(inv) || orderInvoiceMinor(note) > invoiceOutstandingMinor(inv))
+    // A capture of this same order whose answer was lost is finished, not refused (#659): it holds
+    // the invoice itself, and PayPal-Request-Id makes asking again the same capture.
+    const payable = note.capturing
+      ? isInvoicePayable(inv, { ignorePayPal: true })
+      : isInvoicePayable(inv);
+    if (!payable || orderInvoiceMinor(note) > invoiceOutstandingMinor(inv))
       throw new OpError(409, "This invoice has already been paid.", { code: "not_payable" });
     // A Charge Card PaymentIntent staff opened for a typed card after this order was made: canceled
     // in Stripe before PayPal takes the money, so staff's confirm fails (#632). One that went through
     // first is recorded now, and this order isn't captured (an approved order costs nothing).
     await cancelTypedCharge(ctx, inv.sourceId);
   }
+  // Held from here until PayPal says what the capture did (#659): its answer may be lost.
+  updateOrderNote(ctx, invoiceSourceId, orderId, { capturing: true });
   let order: PayPalOrder;
   try {
-    order = await capturePayPalOrder(paypal, orderId);
+    order = await captureKnowingly(paypal, orderId);
   } catch (err) {
-    throw paypalFailure(err);
+    if (isPayPalRefusal(err)) {
+      // PayPal refused it: nothing was captured.
+      updateOrderNote(ctx, invoiceSourceId, orderId, { capturing: false });
+      throw paypalFailure(err);
+    }
+    // Still unknown: the invoice stays held; the reconcile step reads the order back soon.
+    updateOrderNote(ctx, invoiceSourceId, orderId, {
+      check_at: Date.now() + PAYPAL_UNKNOWN_CHECK_MS,
+    });
+    await ctx.services.scheduleAlarm?.(Date.now() + PAYPAL_UNKNOWN_CHECK_MS);
+    throw new OpError(
+      502,
+      "PayPal didn't answer, so it's not known yet whether this payment went through. Refresh the page in a few minutes to see it.",
+      { code: "payment_in_progress" },
+    );
   }
+  if (!order.captures.some((c) => c.status === "PENDING"))
+    updateOrderNote(ctx, invoiceSourceId, orderId, { capturing: false });
   if (order.customId && order.customId !== invoiceSourceId)
     throw new OpError(409, "This PayPal payment isn't for this invoice.");
   let recorded = 0;
@@ -375,11 +404,46 @@ async function captureForInvoice(
   };
 }
 
+/** PayPal answered no (not its own error, a conflict or rate limiting, which say nothing). */
+function isPayPalRefusal(err: unknown): err is PayPalError {
+  return err instanceof PayPalError && err.status < 500 && err.status !== 409 && err.status !== 429;
+}
+
+/** A capture whose answer is lost is looked at again this soon. */
+const PAYPAL_UNKNOWN_CHECK_MS = 5 * 60 * 1000;
+
+/**
+ * Captures, asking again with the same PayPal-Request-Id when the answer is lost (a timeout or a
+ * network error), then reading the order back. Throws PayPalError when PayPal refused the capture,
+ * anything else when it's still not known what happened.
+ */
+async function captureKnowingly(paypal: PayPalConfig, orderId: string): Promise<PayPalOrder> {
+  for (let tries = 0; tries < 2; tries++) {
+    try {
+      return await capturePayPalOrder(paypal, orderId);
+    } catch (err) {
+      if (isPayPalRefusal(err)) throw err;
+    }
+  }
+  // Read it back: captured means done; otherwise still not known (a capture may be in flight).
+  const order = await getPayPalOrder(paypal, orderId);
+  if (order.status === "COMPLETED") return order;
+  throw new Error("PayPal's capture answer was lost");
+}
+
 /**
  * Records a completed PayPal capture as a payment on its invoice, once. Returns false when it was
  * recorded before, or doesn't belong to an invoice here.
  */
 export function recordPayPalCapture(ctx: PayPalRecorder, capture: PayPalCapture): boolean {
+  const recorded = recordPayPalCaptureOnce(ctx, capture);
+  // PayPal said what the capture did: the order no longer holds the invoice (#659).
+  if (capture.customId && capture.orderId)
+    updateOrderNote(ctx, capture.customId, capture.orderId, { capturing: false });
+  return recorded;
+}
+
+function recordPayPalCaptureOnce(ctx: PayPalRecorder, capture: PayPalCapture): boolean {
   const { db, sqlite, services } = ctx;
   const recorded = inTransaction(db, () => {
     const inv = loadInvoice(ctx, capture.customId);
@@ -528,7 +592,7 @@ export async function reconcilePayPalOrder(
   const note = inv ? currentOrder(inv) : null;
   if (!inv || !note || note.settled || orderRecorded(ctx, note.id)) return "settled";
   const settle = () => {
-    updateOrderNote(ctx, invoiceSourceId, note.id, { settled: true });
+    updateOrderNote(ctx, invoiceSourceId, note.id, { settled: true, capturing: false });
     return "settled" as const;
   };
   const later = (ms = PAYPAL_RECHECK_MS) => {

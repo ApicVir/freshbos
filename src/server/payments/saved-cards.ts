@@ -41,7 +41,7 @@ import { currencyMinor, formatCurrencyMinor, parseMinor } from "../../shared/mon
 import { isRecord } from "../app-helpers";
 import { loadReportBusinessInfo } from "../repositories/business-info";
 import { inTransaction } from "../repositories/resources";
-import { chargeSavedCard, detachStripePaymentMethod, isBankMethodType } from "../stripe";
+import { chargeSavedCardPatiently, detachStripePaymentMethod, isBankMethodType } from "../stripe";
 import type { SavedCardDetails, StripeConfig } from "../stripe";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
@@ -371,7 +371,8 @@ export function claimSavedCharge(
       if (!inv) continue;
       const mine = cardChargeStateOf(inv);
       const sameRequest = mine?.status === "pending" && mine.requestId === state.requestId;
-      if (savedChargePending(inv) && !sameRequest) return invoiceSourceId;
+      if ((savedChargePending(inv) && !sameRequest) || paypalCaptureUnknown(inv))
+        return invoiceSourceId;
     }
     for (const { invoiceSourceId, state } of claims) {
       const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
@@ -427,6 +428,17 @@ export function clearCardChargeFor(
     state.paymentIntentId === paymentIntentId ||
     (state.paymentIntentId === null && Boolean(requestId) && state.requestId === requestId);
   if (ours) setCardChargeState(db, invoiceSourceId, null);
+}
+
+/**
+ * A PayPal capture for the invoice whose answer was lost (src/server/ops/paypal.ts, #659): it may
+ * have taken the money, so nothing else may charge the invoice until PayPal says.
+ */
+export function paypalCaptureUnknown(inv: { rawJson: unknown }): boolean {
+  const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+  const list = Array.isArray(raw.paypal_orders) ? raw.paypal_orders : [];
+  const last = list[list.length - 1];
+  return isRecord(last) && last.capturing === true && last.settled !== true;
 }
 
 /** Whether a saved card or bank account is being charged for the invoice (see savedChargePending). */
@@ -631,7 +643,8 @@ export async function autoBillInvoice(
   // Already being charged (Charge Card, the client portal, or an earlier AutoPay charge still with
   // Stripe): never a second charge. Read fresh, and nothing below awaits before this charge's own
   // pending state is set, so no other charge can start in between (#597).
-  if (savedChargePending(inv)) return { status: "skipped", reason: "already-charging" };
+  if (savedChargePending(inv) || paypalCaptureUnknown(inv))
+    return { status: "skipped", reason: "already-charging" };
   const invoiceDraft = opts.invoiceDraft ?? isDraftInvoice(inv);
   const notify = (message: string, card: string | null) =>
     opts.recordEvent?.("invoice.autobill_failed", "recurring", {
@@ -708,7 +721,7 @@ export async function autoBillInvoice(
     message: undefined,
   });
   const charge = () =>
-    chargeSavedCard(stripe, {
+    chargeSavedCardPatiently(stripe, {
       amount,
       currency,
       customerId: card.customerId,
@@ -729,14 +742,7 @@ export async function autoBillInvoice(
     });
   // Stripe may have charged the card even when its answer didn't arrive. Asking again with the same
   // idempotency key returns that charge (or makes it once), so a lost answer isn't taken for a decline.
-  let result = await charge();
-  for (
-    let tries = 1;
-    tries < 3 && result.outcome === "failed" && result.code === "network_error";
-    tries++
-  ) {
-    result = await charge();
-  }
+  const result = await charge();
   if (result.outcome === "failed" && result.code === "network_error") {
     // Still no answer: the charge may have gone through. Keep the pay link off and let the owner check
     // Stripe; payment_intent.succeeded or payment_failed settles it when it arrives. Never retried

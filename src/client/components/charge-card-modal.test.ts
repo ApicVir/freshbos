@@ -6,6 +6,8 @@ import {
   queriesChangedByCharge,
   savedMethodText,
   typedChargeFailure,
+  typedChargeOutcome,
+  pendingCheckMessage,
 } from "./charge-card-modal";
 
 describe("Charge Card", () => {
@@ -81,5 +83,24 @@ describe("Charge Card with a typed card", () => {
       "Your card was declined.",
     );
     expect(typedChargeFailure(null, "Your card was declined.")).toBe("Your card was declined.");
+  });
+});
+
+describe("Charge Card after Stripe.js reports an error (#659)", () => {
+  it("closes as charged when the PaymentIntent went through, and keeps the request when unknown", () => {
+    expect(typedChargeOutcome("succeeded")).toBe("charged");
+    expect(typedChargeOutcome("processing")).toBe("processing");
+    expect(typedChargeOutcome("requires_payment_method")).toBe("not_charged");
+    expect(typedChargeOutcome("canceled")).toBe("not_charged");
+    // Freshbos couldn't read it back: not known, so the next click reuses this charge.
+    expect(typedChargeOutcome(null)).toBe("unknown");
+  });
+});
+
+describe("Check with Stripe (#659)", () => {
+  it("says what Stripe found", () => {
+    expect(pendingCheckMessage("recorded")).toMatch(/recorded/);
+    expect(pendingCheckMessage("cleared")).toMatch(/Nothing was charged/);
+    expect(pendingCheckMessage("waiting")).toMatch(/Try again/);
   });
 });

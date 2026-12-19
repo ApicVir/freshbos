@@ -74,6 +74,7 @@ export const domainOps = {
   "invoices.chargeInfo": virtualTerminal.info,
   "invoices.chargeCard": virtualTerminal.create,
   "invoices.chargeConfirm": virtualTerminal.confirm,
+  "invoices.chargeCheckPending": virtualTerminal.checkPending,
 
   "payments.refundInfo": paymentRefunds.get,
   "payments.refund": paymentRefunds.create,

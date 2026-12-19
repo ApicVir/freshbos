@@ -29,6 +29,7 @@ import {
   forgetMethodWithoutMandate,
   getSavedCard,
   isSavedCardExpired,
+  paypalCaptureUnknown,
   savedCardDto,
   savedChargePending,
   updateOwnCardCharge,
@@ -43,7 +44,12 @@ import {
 } from "../payments/virtual-terminal";
 import { settlePriorCheckout } from "../payments/checkout-reconcile";
 import {
-  chargeSavedCard,
+  reconcileSavedCharge,
+  SAVED_CHARGE_FIRST_CHECK_MS,
+} from "../payments/saved-charge-reconcile";
+import type { SavedChargeOutcome } from "../payments/saved-charge-reconcile";
+import {
+  chargeSavedCardPatiently,
   expireStripeCheckoutSession,
   createCardPaymentIntent,
   isBankMethodType,
@@ -186,6 +192,12 @@ async function createCharge(ctx: OpContext, input: z.infer<typeof ChargeInput>) 
     );
   if (savedChargePending(inv))
     throw new OpError(409, "The client's saved payment method is being charged for this invoice.");
+  if (paypalCaptureUnknown(inv))
+    throw new OpError(
+      409,
+      "A PayPal payment for this invoice is being confirmed with PayPal. Try again in a few minutes.",
+      { code: "payment_in_progress" },
+    );
   const save = Boolean(saveCard && inv.clientSourceId);
   const currency = (inv.currencyCode || settingsOf(ctx).business?.currency || "USD").toUpperCase();
   const { amountMinor, chargeText } = chargeAmountMinor(inv, amount, currency);
@@ -513,7 +525,7 @@ export async function chargeSavedMethod(
       savedMethod: label,
     });
     const charge = () =>
-      chargeSavedCard(stripe, {
+      chargeSavedCardPatiently(stripe, {
         amount: amountText,
         currency,
         customerId: card.customerId,
@@ -535,19 +547,16 @@ export async function chargeSavedMethod(
         },
       });
     // A lost answer isn't a decline: asking again with the same key returns the first charge.
-    let result = await charge();
-    for (
-      let tries = 1;
-      tries < 3 && result.outcome === "failed" && result.code === "network_error";
-      tries++
-    )
-      result = await charge();
-    if (result.outcome === "failed" && result.code === "network_error")
-      // Still unknown: it stays pending (no pay link, no second charge) until Stripe's webhook says.
+    const result = await charge();
+    if (result.outcome === "failed" && result.code === "network_error") {
+      // Still unknown: it stays pending (no pay link, no second charge) until Stripe's webhook says,
+      // or the alarm asks Stripe about it (../payments/saved-charge-reconcile.ts).
+      await ctx.services.scheduleAlarm?.(Date.now() + SAVED_CHARGE_FIRST_CHECK_MS);
       throw new OpError(
         502,
-        "Stripe couldn't be reached, so it's not known yet whether the client was charged. Check the payment in Stripe before charging again.",
+        "Stripe couldn't be reached, so it's not known yet whether the client was charged. Freshbos checks with Stripe again shortly; or check the payment in Stripe, then use Check with Stripe in Charge Card.",
       );
+    }
     const data = { card: label, amount: amountText };
     if (result.outcome === "started") {
       if (result.status === "processing") {
@@ -661,5 +670,39 @@ export const confirm = defineOp({
       recorded,
       outstanding: formatCurrencyMinor(invoiceOutstandingMinor(now), now.currencyCode),
     };
+  },
+});
+
+/**
+ * POST /api/invoices/:sourceId/charge/pending (owners and admins): a saved-method charge left pending
+ * because Stripe's answer was lost. Stripe is asked about it now, rather than waiting for the alarm:
+ * one that went through is recorded, one still processing keeps waiting, and one Stripe has no
+ * record of (or that didn't take money) is cleared, so the invoice can be paid or charged again.
+ */
+export const checkPending = defineOp({
+  access: "session",
+  input: ChargeInfoInput,
+  run: async (ctx, { sourceId }) => {
+    requireAdmin(ctx);
+    loadInvoice(ctx, sourceId);
+    const stripe = getStripeCheckoutConfig(ctx);
+    if (!stripe) throw new OpError(409, "Stripe isn't set up.");
+    return oneAtATime(ctx.db, sourceId, async () => {
+      let outcome: SavedChargeOutcome;
+      try {
+        outcome = await reconcileSavedCharge(ctx, stripe, sourceId, { force: true });
+      } catch (err) {
+        throw new OpError(
+          502,
+          err instanceof Error ? err.message : "Stripe couldn't be reached. Try again.",
+        );
+      }
+      ctx.services.recordEvent("invoice.saved_charge_checked", "domain-api", {
+        userSourceId: sessionOf(ctx).userSourceId,
+        invoiceSourceId: sourceId,
+        outcome,
+      });
+      return { ok: true as const, outcome };
+    });
   },
 });

@@ -149,23 +149,8 @@ async function handleWebhook(
     await refreshStripeAccountCurrencies(db, stripe);
     return { ok: true as const };
   }
-  if (type === "payment_intent.succeeded" || type === "payment_intent.payment_failed") {
-    const intent = event.data?.object ?? {};
-    if (intent.metadata?.freshbos_kind === VIRTUAL_TERMINAL_KIND)
-      return virtualTerminalEvent(ctx, stripe, type, intent);
-    if (intent.metadata?.freshbos_kind === PORTAL_SAVED_KIND) {
-      // Several invoices paid together with the saved method in the client portal (#604).
-      const deps = { db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent };
-      const done =
-        type === "payment_intent.succeeded"
-          ? recordPortalSavedPayment(deps, intent, "stripe-webhook")
-          : recordPortalSavedFailure(deps, intent, "stripe-webhook");
-      return { ok: true as const, ...(done ? {} : { ignored: true }) };
-    }
-    if (type === "payment_intent.payment_failed" && isCheckoutKind(intent.metadata?.freshbos_kind))
-      return checkoutDeclinedEvent(ctx, String(event.id ?? ""), intent, null);
-    return autoBillEvent(ctx, type, String(event.id ?? ""), intent);
-  }
+  if (type === "payment_intent.succeeded" || type === "payment_intent.payment_failed")
+    return paymentIntentEvent(ctx, stripe, type, String(event.id ?? ""), event.data?.object ?? {});
   if (type === "checkout.session.async_payment_failed") {
     // A bank debit paid at Checkout failed days later (#572).
     const session = event.data?.object ?? {};
@@ -229,6 +214,36 @@ async function handleWebhook(
     id: event.id ? String(event.id) : null,
     type,
   });
+}
+
+/** What recording a PaymentIntent's outcome needs: an op's context, or the alarm's. */
+export type IntentRecorder = Pick<OpContext, "db" | "sqlite" | "services">;
+
+/**
+ * payment_intent.succeeded / payment_failed: from Stripe's webhook, or from the alarm reading a
+ * saved-method charge whose answer was lost (../payments/saved-charge-reconcile.ts, #659).
+ */
+export async function paymentIntentEvent(
+  ctx: IntentRecorder,
+  stripe: StripeConfig,
+  type: "payment_intent.succeeded" | "payment_intent.payment_failed",
+  eventId: string,
+  intent: Record<string, any>,
+) {
+  if (intent.metadata?.freshbos_kind === VIRTUAL_TERMINAL_KIND)
+    return virtualTerminalEvent(ctx, stripe, type, intent);
+  if (intent.metadata?.freshbos_kind === PORTAL_SAVED_KIND) {
+    // Several invoices paid together with the saved method in the client portal (#604).
+    const deps = { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent };
+    const done =
+      type === "payment_intent.succeeded"
+        ? recordPortalSavedPayment(deps, intent, "stripe-webhook")
+        : recordPortalSavedFailure(deps, intent, "stripe-webhook");
+    return { ok: true as const, ...(done ? {} : { ignored: true }) };
+  }
+  if (type === "payment_intent.payment_failed" && isCheckoutKind(intent.metadata?.freshbos_kind))
+    return checkoutDeclinedEvent(ctx, eventId, intent, null);
+  return autoBillEvent(ctx, type, eventId, intent);
 }
 
 /**
@@ -624,7 +639,7 @@ async function cardSavedBySession(
  * A saved bank account debited from Charge card can fail days later: that clears its pending state.
  */
 async function virtualTerminalEvent(
-  ctx: OpContext,
+  ctx: IntentRecorder,
   stripe: StripeConfig,
   type: string,
   intent: Record<string, any>,
@@ -685,7 +700,7 @@ function checkoutInvoiceIds(meta: Record<string, unknown>): string[] {
  * [number]. This payment was declined."). Once per Stripe event.
  */
 function checkoutDeclinedEvent(
-  ctx: OpContext,
+  ctx: IntentRecorder,
   eventId: string,
   intent: Record<string, any> | null,
   session: Record<string, any> | null,
@@ -737,7 +752,12 @@ function checkoutDeclinedEvent(
 }
 
 /** payment_intent.succeeded / payment_failed for a saved card charged by auto-bill. */
-function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Record<string, any>) {
+function autoBillEvent(
+  ctx: IntentRecorder,
+  type: string,
+  eventId: string,
+  intent: Record<string, any>,
+) {
   const { db, sqlite, services } = ctx;
   const meta = isRecord(intent.metadata) ? intent.metadata : {};
   // Checkout payments also send payment_intent events; those are recorded from the session.
