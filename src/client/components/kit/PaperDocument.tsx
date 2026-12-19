@@ -1083,6 +1083,19 @@ export interface PaperDocumentEditorProps {
   onClientChange?: (clientSourceId: string | undefined) => void;
   /** Called with the "Online Payments" setting when it changes (and with the first value). */
   onOnlinePaymentsChange?: (enabled: boolean) => void;
+  /**
+   * Why the lines can't change (a converted estimate, #528). The lines, Add a Line, discount and
+   * deposit are read-only and say why; notes, terms and dates stay editable.
+   */
+  linesLockedReason?: string;
+}
+
+/** `list` with the item at `from` moved to `to`. */
+export function moveItem<T>(list: T[], from: number, to: number): T[] {
+  const next = list.slice();
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
 }
 
 const ACCENT_SWATCHES = [
@@ -1117,6 +1130,7 @@ export function PaperDocumentEditor({
   saveLabel,
   onClientChange,
   onOnlinePaymentsChange,
+  linesLockedReason,
 }: PaperDocumentEditorProps) {
   const todayIso = useToday();
   // Save and Send run once at a time: clicks while one is running (even in the same tick, before
@@ -1534,6 +1548,23 @@ export function PaperDocumentEditor({
 
   function removeLine(idx: number) {
     setLines((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx)));
+  }
+
+  // Reordering lines (#518): drag a line's handle, or focus it and press the Up or Down arrow.
+  // The saved order is the order on screen. Each move is announced for screen readers.
+  const [lineMoveNote, setLineMoveNote] = useState("");
+  const [dragLine, setDragLine] = useState<number | null>(null);
+  const [dropLine, setDropLine] = useState<number | null>(null);
+  const lineHandles = useRef<Array<HTMLButtonElement | null>>([]);
+  function moveLine(from: number, to: number, focus = false) {
+    if (from === to || to < 0 || to >= lines.length) return;
+    const moved = lines[from];
+    setLines(moveItem(lines, from, to));
+    setLineMoveNote(
+      `Moved ${moved.name.trim() || "the line"} to line ${to + 1} of ${lines.length}.`,
+    );
+    // Keep focus on the moved line's handle so the arrows keep moving it.
+    if (focus) requestAnimationFrame(() => lineHandles.current[to]?.focus());
   }
 
   async function handleSaveInlineClient() {
@@ -2080,613 +2111,511 @@ export function PaperDocumentEditor({
 
           <hr className="ui-paper-divider" />
 
-          {/* Editable Line Items Grid */}
-          <datalist id="ui-catalog-items-list">
-            {catalogItems.map((ci) => (
-              <option key={ci.id} value={ci.name}>
-                {ci.description
-                  ? `${ci.description} — ${formatMoney(ci.rate, currencyCode)}`
-                  : formatMoney(ci.rate, currencyCode)}
-              </option>
-            ))}
-          </datalist>
-
-          <div style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}>
+          {/* Editable Line Items Grid: read-only, with the reason, when the lines are locked (#528). */}
+          {linesLockedReason ? (
             <div
-              className="ui-paper-line-grid ui-paper-line-head"
-              style={{
-                padding: "6px 0 10px",
-                borderBottom: "1px solid var(--border)",
-                fontSize: 12.5,
-                fontWeight: 500,
-                color: accentColor,
-                minWidth: 0,
-                width: "100%",
-                maxWidth: "100%",
-                boxSizing: "border-box",
-              }}
+              id="ui-paper-lines-locked"
+              className="notice warn"
+              role="note"
+              style={{ marginBottom: 12 }}
             >
-              <div
-                style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}
-              >
-                Description
-              </div>
-              <div
-                style={{
-                  minWidth: 0,
-                  width: "100%",
-                  maxWidth: "100%",
-                  boxSizing: "border-box",
-                  textAlign: "right",
-                }}
-              >
-                Rate
-              </div>
-              <div
-                style={{
-                  minWidth: 0,
-                  width: "100%",
-                  maxWidth: "100%",
-                  boxSizing: "border-box",
-                  textAlign: "right",
-                }}
-              >
-                Qty
-              </div>
-              <div
-                style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}
-              >
-                Tax
-              </div>
-              <div
-                style={{
-                  minWidth: 0,
-                  width: "100%",
-                  maxWidth: "100%",
-                  boxSizing: "border-box",
-                  textAlign: "right",
-                }}
-              >
-                Line Total
-              </div>
-              <div
-                style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}
-              />
+              {linesLockedReason}
             </div>
+          ) : null}
+          <fieldset
+            className="ui-paper-lines-fieldset"
+            disabled={Boolean(linesLockedReason)}
+            title={linesLockedReason}
+            aria-describedby={linesLockedReason ? "ui-paper-lines-locked" : undefined}
+            style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+          >
+            <legend className="sr-only">Lines and totals</legend>
+            <div role="status" className="sr-only">
+              {lineMoveNote}
+            </div>
+            <span id="ui-paper-line-handle-hint" hidden>
+              Press the Up or Down arrow to move the line.
+            </span>
+            <datalist id="ui-catalog-items-list">
+              {catalogItems.map((ci) => (
+                <option key={ci.id} value={ci.name}>
+                  {ci.description
+                    ? `${ci.description} — ${formatMoney(ci.rate, currencyCode)}`
+                    : formatMoney(ci.rate, currencyCode)}
+                </option>
+              ))}
+            </datalist>
 
-            {lines.map((line, idx) => {
-              const lineTotal = totals.lineTotals[idx] ?? 0;
-              return (
+            <div style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}>
+              <div
+                className="ui-paper-line-grid ui-paper-line-head"
+                style={{
+                  padding: "6px 0 10px",
+                  borderBottom: "1px solid var(--border)",
+                  fontSize: 12.5,
+                  fontWeight: 500,
+                  color: accentColor,
+                  minWidth: 0,
+                  width: "100%",
+                  maxWidth: "100%",
+                  boxSizing: "border-box",
+                }}
+              >
                 <div
-                  key={line.id ?? idx}
-                  className="ui-paper-line-grid"
+                  style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}
+                >
+                  Description
+                </div>
+                <div
                   style={{
-                    padding: "12px 0",
-                    borderBottom: "1px solid var(--border)",
                     minWidth: 0,
                     width: "100%",
                     maxWidth: "100%",
                     boxSizing: "border-box",
+                    textAlign: "right",
                   }}
                 >
-                  <div
-                    style={{
-                      minWidth: 0,
-                      width: "100%",
-                      maxWidth: "100%",
-                      boxSizing: "border-box",
-                    }}
-                  >
-                    <input
-                      type="text"
-                      list="ui-catalog-items-list"
-                      className="input"
-                      placeholder="Item name (e.g. Consulting services)"
-                      style={{
-                        fontWeight: 600,
-                        marginBottom: 6,
-                        minWidth: 0,
-                        width: "100%",
-                        maxWidth: "100%",
-                        boxSizing: "border-box",
-                      }}
-                      value={line.name}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        const matched = catalogItems.find(
-                          (c) => c.name.toLowerCase() === val.toLowerCase(),
-                        );
-                        if (matched) {
-                          updateLine(idx, {
-                            name: matched.name,
-                            description: matched.description ?? line.description,
-                            rate: matched.rate,
-                            taxName1: matched.taxName1,
-                            taxPercent1: matched.taxPercent1,
-                            itemSourceId: matched.itemSourceId,
-                          });
-                        } else {
-                          updateLine(idx, { name: val, itemSourceId: undefined });
-                        }
-                      }}
-                    />
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="Optional line item description..."
-                      style={{
-                        fontSize: 12.5,
-                        color: "#475569",
-                        height: 30,
-                        minWidth: 0,
-                        width: "100%",
-                        maxWidth: "100%",
-                        boxSizing: "border-box",
-                      }}
-                      value={line.description ?? ""}
-                      onChange={(e) => updateLine(idx, { description: e.target.value })}
-                    />
-                  </div>
-                  <div
-                    style={{
-                      minWidth: 0,
-                      width: "100%",
-                      maxWidth: "100%",
-                      boxSizing: "border-box",
-                    }}
-                  >
-                    <DecimalInput
-                      allowNegative
-                      maxDecimals={UNIT_COST_DECIMALS}
-                      aria-label="Rate"
-                      className="input"
-                      style={{
-                        textAlign: "right",
-                        padding: "0 8px",
-                        minWidth: 0,
-                        width: "100%",
-                        maxWidth: "100%",
-                        boxSizing: "border-box",
-                      }}
-                      value={line.rate}
-                      onValueChange={(rate) => updateLine(idx, { rate })}
-                    />
-                  </div>
-                  <div
-                    style={{
-                      minWidth: 0,
-                      width: "100%",
-                      maxWidth: "100%",
-                      boxSizing: "border-box",
-                    }}
-                  >
-                    <DecimalInput
-                      maxDecimals={QTY_DECIMALS}
-                      aria-label="Qty"
-                      className="input"
-                      style={{
-                        textAlign: "right",
-                        padding: "0 8px",
-                        minWidth: 0,
-                        width: "100%",
-                        maxWidth: "100%",
-                        boxSizing: "border-box",
-                      }}
-                      value={line.qty}
-                      onValueChange={(qty) => updateLine(idx, { qty })}
-                    />
-                    {(() => {
-                      const short = stockShortfall(line);
-                      return short ? (
-                        <div
-                          role="status"
-                          className="badge amber"
-                          title={`Only ${short.available} in stock. Sending this invoice takes the stock below zero.`}
-                          style={{ marginTop: 4, fontSize: 11, whiteSpace: "nowrap" }}
-                        >
-                          Only {short.available} in stock
-                        </div>
-                      ) : null;
-                    })()}
-                  </div>
-                  <div
-                    style={{
-                      minWidth: 0,
-                      width: "100%",
-                      maxWidth: "100%",
-                      boxSizing: "border-box",
-                    }}
-                  >
-                    {([1, 2] as const).map((slot) => {
-                      const name = slot === 1 ? line.taxName1 : line.taxName2;
-                      const pct = slot === 1 ? line.taxPercent1 : line.taxPercent2;
-                      if (slot === 2 && !line.taxName1 && !line.taxName2) return null;
-                      // The same tax can't be charged twice on one line: each list leaves out
-                      // the tax picked in the other slot.
-                      const other = (slot === 1 ? line.taxName2 : line.taxName1)
-                        ?.trim()
-                        .toLowerCase();
-                      const choices = other
-                        ? availableTaxes.filter((t) => t.name.trim().toLowerCase() !== other)
-                        : availableTaxes;
-                      // A long tax name is cut short, never its rate (#269): the select's own
-                      // text is hidden and this label shows the name (with an ellipsis) and rate.
-                      return (
-                        <div
-                          key={slot}
-                          className="ui-paper-tax-select"
-                          style={{ marginTop: slot === 2 ? 4 : 0 }}
-                        >
-                          <select
-                            className="select"
-                            aria-label={slot === 1 ? "Tax" : "Second tax"}
-                            title={name ? `${name} (${pct ?? 0}%)` : undefined}
-                            data-labelled={name ? "" : undefined}
-                            style={{
-                              fontSize: 12,
-                              padding: "4px 6px",
-                              minWidth: 0,
-                              width: "100%",
-                              maxWidth: "100%",
-                              boxSizing: "border-box",
-                            }}
-                            value={name ? `${name}:${pct ?? 0}` : ""}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              const idxColon = val.lastIndexOf(":");
-                              const tName = val ? val.slice(0, idxColon) : undefined;
-                              const tPct = val ? Number(val.slice(idxColon + 1)) : undefined;
-                              updateLine(
-                                idx,
-                                slot === 1
-                                  ? { taxName1: tName, taxPercent1: tPct }
-                                  : { taxName2: tName, taxPercent2: tPct },
-                              );
-                            }}
-                          >
-                            <option value="">
-                              {slot === 1
-                                ? availableTaxes.length
-                                  ? "No Tax"
-                                  : "No taxes set up"
-                                : "No 2nd Tax"}
-                            </option>
-                            {name &&
-                            !availableTaxes.some((t) => t.name === name && t.percent === pct) ? (
-                              <option value={`${name}:${pct ?? 0}`}>
-                                {name} ({pct ?? 0}%)
-                              </option>
-                            ) : null}
-                            {choices.map((t) => (
-                              <option key={t.id} value={`${t.name}:${t.percent}`}>
-                                {t.name} ({t.percent}%)
-                              </option>
-                            ))}
-                          </select>
-                          {name ? (
-                            <span className="ui-paper-tax-label" aria-hidden="true">
-                              <span className="ui-paper-tax-name">{name}</span>
-                              <span>({pct ?? 0}%)</span>
-                            </span>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <div
-                    style={{
-                      minWidth: 0,
-                      width: "100%",
-                      maxWidth: "100%",
-                      boxSizing: "border-box",
-                      textAlign: "right",
-                      paddingTop: 8,
-                      fontWeight: 600,
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {formatMoney(lineTotal, currencyCode)}
-                  </div>
-                  <div
-                    style={{
-                      minWidth: 0,
-                      width: "100%",
-                      maxWidth: "100%",
-                      boxSizing: "border-box",
-                      display: "flex",
-                      justifyContent: "center",
-                      paddingTop: 6,
-                    }}
-                  >
-                    {lines.length > 1 ? (
-                      <button
-                        type="button"
-                        onClick={() => removeLine(idx)}
-                        title="Delete line"
-                        style={{
-                          border: "none",
-                          background: "transparent",
-                          color: "var(--text-faint)",
-                          cursor: "pointer",
-                          fontSize: 14,
-                          padding: 2,
-                        }}
-                      >
-                        ✕
-                      </button>
-                    ) : null}
-                  </div>
+                  Rate
                 </div>
-              );
-            })}
-          </div>
-
-          <div style={{ marginTop: 12 }}>
-            <button
-              type="button"
-              onClick={addLine}
-              style={{
-                width: "100%",
-                padding: "10px 14px",
-                border: "1.5px dashed #cbd5e1",
-                borderRadius: 6,
-                background: "#f8fafc",
-                color: "var(--accent)",
-                fontWeight: 600,
-                fontSize: 13.5,
-                cursor: "pointer",
-              }}
-            >
-              + Add a Line
-            </button>
-            {docType === "invoice" &&
-              renderUnbilledImport?.({
-                clientId: selectedClient?.id,
-                currencyCode,
-                lines,
-                addLines: (added) => setLines((prev) => appendLines(prev, added)),
-              })}
-          </div>
-
-          {/* Totals & Interactive Discount / Deposit Controls */}
-          <div className="ui-paper-totals-wrap">
-            <div className="ui-paper-totals">
-              <div className="ui-paper-totals-row">
-                <span className="ui-paper-totals-label">Subtotal</span>
-                <span className="ui-paper-totals-val">{formatMoney(subtotal, currencyCode)}</span>
+                <div
+                  style={{
+                    minWidth: 0,
+                    width: "100%",
+                    maxWidth: "100%",
+                    boxSizing: "border-box",
+                    textAlign: "right",
+                  }}
+                >
+                  Qty
+                </div>
+                <div
+                  style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}
+                >
+                  Tax
+                </div>
+                <div
+                  style={{
+                    minWidth: 0,
+                    width: "100%",
+                    maxWidth: "100%",
+                    boxSizing: "border-box",
+                    textAlign: "right",
+                  }}
+                >
+                  Line Total
+                </div>
+                <div
+                  style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}
+                />
               </div>
 
-              {/* Add a Discount Link / Editor */}
-              <div className="ui-paper-totals-row">
-                {discountEditorOpen || discountPercent > 0 || discountFlatInput > 0 ? (
-                  <>
-                    <span
-                      className="ui-paper-totals-label"
-                      style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+              {lines.map((line, idx) => {
+                const lineTotal = totals.lineTotals[idx] ?? 0;
+                return (
+                  <div
+                    key={line.id ?? idx}
+                    className={`ui-paper-line-grid${dragLine === idx ? " is-dragging" : ""}${
+                      dropLine === idx && dragLine !== null && dragLine !== idx
+                        ? " is-drop-target"
+                        : ""
+                    }`}
+                    onDragOver={(e) => {
+                      if (dragLine === null) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      if (dropLine !== idx) setDropLine(idx);
+                    }}
+                    onDrop={(e) => {
+                      if (dragLine === null) return;
+                      e.preventDefault();
+                      moveLine(dragLine, idx);
+                      setDragLine(null);
+                      setDropLine(null);
+                    }}
+                    style={{
+                      padding: "12px 0",
+                      borderBottom: "1px solid var(--border)",
+                      minWidth: 0,
+                      width: "100%",
+                      maxWidth: "100%",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    <div
+                      style={{
+                        minWidth: 0,
+                        width: "100%",
+                        maxWidth: "100%",
+                        boxSizing: "border-box",
+                      }}
                     >
-                      Discount
-                      <select
-                        className="select"
-                        aria-label="Discount type"
-                        style={{ width: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
-                        value={discountMode}
-                        onChange={(e) => setDiscountMode(e.target.value as "percent" | "amount")}
-                      >
-                        <option value="percent">%</option>
-                        <option value="amount">{currencyCode}</option>
-                      </select>
-                      {discountMode === "percent" ? (
-                        <DecimalInput
-                          maxDecimals={4}
-                          maxIntegerDigits={3}
-                          className="input"
-                          aria-label="Discount percent"
-                          style={{ width: 64, height: 26, padding: "2px 6px", fontSize: 12 }}
-                          value={discountPercentInput}
-                          onValueChange={(v) => setDiscountPercent(Math.min(100, v))}
-                        />
-                      ) : (
-                        <DecimalInput
-                          className="input"
-                          aria-label="Discount amount"
-                          style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
-                          value={discountFlat}
-                          onValueChange={(v) => {
-                            setDiscountFlat(v);
-                            setCapNote(null);
+                      <input
+                        type="text"
+                        list="ui-catalog-items-list"
+                        className="input"
+                        placeholder="Item name (e.g. Consulting services)"
+                        style={{
+                          fontWeight: 600,
+                          marginBottom: 6,
+                          minWidth: 0,
+                          width: "100%",
+                          maxWidth: "100%",
+                          boxSizing: "border-box",
+                        }}
+                        value={line.name}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const matched = catalogItems.find(
+                            (c) => c.name.toLowerCase() === val.toLowerCase(),
+                          );
+                          if (matched) {
+                            updateLine(idx, {
+                              name: matched.name,
+                              description: matched.description ?? line.description,
+                              rate: matched.rate,
+                              taxName1: matched.taxName1,
+                              taxPercent1: matched.taxPercent1,
+                              itemSourceId: matched.itemSourceId,
+                            });
+                          } else {
+                            updateLine(idx, { name: val, itemSourceId: undefined });
+                          }
+                        }}
+                      />
+                      <input
+                        type="text"
+                        className="input"
+                        placeholder="Optional line item description..."
+                        style={{
+                          fontSize: 12.5,
+                          color: "#475569",
+                          height: 30,
+                          minWidth: 0,
+                          width: "100%",
+                          maxWidth: "100%",
+                          boxSizing: "border-box",
+                        }}
+                        value={line.description ?? ""}
+                        onChange={(e) => updateLine(idx, { description: e.target.value })}
+                      />
+                    </div>
+                    <div
+                      style={{
+                        minWidth: 0,
+                        width: "100%",
+                        maxWidth: "100%",
+                        boxSizing: "border-box",
+                      }}
+                    >
+                      <DecimalInput
+                        allowNegative
+                        maxDecimals={UNIT_COST_DECIMALS}
+                        aria-label="Rate"
+                        className="input"
+                        style={{
+                          textAlign: "right",
+                          padding: "0 8px",
+                          minWidth: 0,
+                          width: "100%",
+                          maxWidth: "100%",
+                          boxSizing: "border-box",
+                        }}
+                        value={line.rate}
+                        onValueChange={(rate) => updateLine(idx, { rate })}
+                      />
+                    </div>
+                    <div
+                      style={{
+                        minWidth: 0,
+                        width: "100%",
+                        maxWidth: "100%",
+                        boxSizing: "border-box",
+                      }}
+                    >
+                      <DecimalInput
+                        maxDecimals={QTY_DECIMALS}
+                        aria-label="Qty"
+                        className="input"
+                        style={{
+                          textAlign: "right",
+                          padding: "0 8px",
+                          minWidth: 0,
+                          width: "100%",
+                          maxWidth: "100%",
+                          boxSizing: "border-box",
+                        }}
+                        value={line.qty}
+                        onValueChange={(qty) => updateLine(idx, { qty })}
+                      />
+                      {(() => {
+                        const short = stockShortfall(line);
+                        return short ? (
+                          <div
+                            role="status"
+                            className="badge amber"
+                            title={`Only ${short.available} in stock. Sending this invoice takes the stock below zero.`}
+                            style={{ marginTop: 4, fontSize: 11, whiteSpace: "nowrap" }}
+                          >
+                            Only {short.available} in stock
+                          </div>
+                        ) : null;
+                      })()}
+                    </div>
+                    <div
+                      style={{
+                        minWidth: 0,
+                        width: "100%",
+                        maxWidth: "100%",
+                        boxSizing: "border-box",
+                      }}
+                    >
+                      {([1, 2] as const).map((slot) => {
+                        const name = slot === 1 ? line.taxName1 : line.taxName2;
+                        const pct = slot === 1 ? line.taxPercent1 : line.taxPercent2;
+                        if (slot === 2 && !line.taxName1 && !line.taxName2) return null;
+                        // The same tax can't be charged twice on one line: each list leaves out
+                        // the tax picked in the other slot.
+                        const other = (slot === 1 ? line.taxName2 : line.taxName1)
+                          ?.trim()
+                          .toLowerCase();
+                        const choices = other
+                          ? availableTaxes.filter((t) => t.name.trim().toLowerCase() !== other)
+                          : availableTaxes;
+                        // A long tax name is cut short, never its rate (#269): the select's own
+                        // text is hidden and this label shows the name (with an ellipsis) and rate.
+                        return (
+                          <div
+                            key={slot}
+                            className="ui-paper-tax-select"
+                            style={{ marginTop: slot === 2 ? 4 : 0 }}
+                          >
+                            <select
+                              className="select"
+                              aria-label={slot === 1 ? "Tax" : "Second tax"}
+                              title={name ? `${name} (${pct ?? 0}%)` : undefined}
+                              data-labelled={name ? "" : undefined}
+                              style={{
+                                fontSize: 12,
+                                padding: "4px 6px",
+                                minWidth: 0,
+                                width: "100%",
+                                maxWidth: "100%",
+                                boxSizing: "border-box",
+                              }}
+                              value={name ? `${name}:${pct ?? 0}` : ""}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const idxColon = val.lastIndexOf(":");
+                                const tName = val ? val.slice(0, idxColon) : undefined;
+                                const tPct = val ? Number(val.slice(idxColon + 1)) : undefined;
+                                updateLine(
+                                  idx,
+                                  slot === 1
+                                    ? { taxName1: tName, taxPercent1: tPct }
+                                    : { taxName2: tName, taxPercent2: tPct },
+                                );
+                              }}
+                            >
+                              <option value="">
+                                {slot === 1
+                                  ? availableTaxes.length
+                                    ? "No Tax"
+                                    : "No taxes set up"
+                                  : "No 2nd Tax"}
+                              </option>
+                              {name &&
+                              !availableTaxes.some((t) => t.name === name && t.percent === pct) ? (
+                                <option value={`${name}:${pct ?? 0}`}>
+                                  {name} ({pct ?? 0}%)
+                                </option>
+                              ) : null}
+                              {choices.map((t) => (
+                                <option key={t.id} value={`${t.name}:${t.percent}`}>
+                                  {t.name} ({t.percent}%)
+                                </option>
+                              ))}
+                            </select>
+                            {name ? (
+                              <span className="ui-paper-tax-label" aria-hidden="true">
+                                <span className="ui-paper-tax-name">{name}</span>
+                                <span>({pct ?? 0}%)</span>
+                              </span>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div
+                      style={{
+                        minWidth: 0,
+                        width: "100%",
+                        maxWidth: "100%",
+                        boxSizing: "border-box",
+                        textAlign: "right",
+                        paddingTop: 8,
+                        fontWeight: 600,
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {formatMoney(lineTotal, currencyCode)}
+                    </div>
+                    <div
+                      style={{
+                        minWidth: 0,
+                        width: "100%",
+                        maxWidth: "100%",
+                        boxSizing: "border-box",
+                        display: "flex",
+                        justifyContent: "center",
+                        gap: 4,
+                        paddingTop: 6,
+                      }}
+                    >
+                      {lines.length > 1 ? (
+                        <button
+                          type="button"
+                          className="ui-paper-line-action ui-paper-line-handle"
+                          ref={(el) => {
+                            lineHandles.current[idx] = el;
                           }}
-                          // More than the subtotal is saved as the subtotal: show that here.
-                          onBlur={() => {
-                            if (discountFlat > subtotal && subtotal >= 0) {
-                              setDiscountFlat(subtotal);
-                              setCapNote(
-                                `A discount can't be more than the subtotal, so it's ${formatMoney(subtotal, currencyCode)}.`,
-                              );
+                          draggable={!linesLockedReason}
+                          aria-label={`Reorder line ${idx + 1}${line.name.trim() ? ` (${line.name.trim()})` : ""}`}
+                          aria-describedby="ui-paper-line-handle-hint"
+                          title="Drag to reorder, or press the Up or Down arrow"
+                          onKeyDown={(e) => {
+                            if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                              e.preventDefault();
+                              moveLine(idx, idx + (e.key === "ArrowUp" ? -1 : 1), true);
                             }
                           }}
-                        />
-                      )}
-                    </span>
-                    <span className="ui-paper-totals-val" style={{ color: "#dc2626" }}>
-                      -{formatMoney(discountAmount, currencyCode)}
-                    </span>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setDiscountEditorOpen(true)}
-                    style={{
-                      border: "none",
-                      background: "transparent",
-                      color: "var(--accent)",
-                      fontSize: 13,
-                      fontWeight: 600,
-                      cursor: "pointer",
-                      padding: 0,
-                    }}
-                  >
-                    Add a Discount
-                  </button>
-                )}
-              </div>
+                          onDragStart={(e) => {
+                            setDragLine(idx);
+                            e.dataTransfer.effectAllowed = "move";
+                            e.dataTransfer.setData("text/plain", String(idx));
+                            const row = e.currentTarget.closest(".ui-paper-line-grid");
+                            if (row) e.dataTransfer.setDragImage(row, 16, 16);
+                          }}
+                          onDragEnd={() => {
+                            setDragLine(null);
+                            setDropLine(null);
+                          }}
+                        >
+                          <span aria-hidden="true">☰</span>
+                        </button>
+                      ) : null}
+                      {lines.length > 1 ? (
+                        <button
+                          type="button"
+                          className="ui-paper-line-action"
+                          onClick={() => removeLine(idx)}
+                          aria-label={`Delete line ${idx + 1}`}
+                          title="Delete line"
+                        >
+                          ✕
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
 
-              {computedTaxes.map((tax, i) => (
-                <div key={i} className="ui-paper-totals-row">
-                  <span className="ui-paper-totals-label">
-                    {tax.name} ({tax.percent}%
-                    {tax.registrationNumber ? ` #${tax.registrationNumber}` : ""})
-                  </span>
-                  <span className="ui-paper-totals-val">
-                    {formatMoney(tax.amount, currencyCode)}
-                  </span>
+            <div style={{ marginTop: 12 }}>
+              <button
+                type="button"
+                onClick={addLine}
+                style={{
+                  width: "100%",
+                  padding: "10px 14px",
+                  border: "1.5px dashed #cbd5e1",
+                  borderRadius: 6,
+                  background: "#f8fafc",
+                  color: "var(--accent)",
+                  fontWeight: 600,
+                  fontSize: 13.5,
+                  cursor: "pointer",
+                }}
+              >
+                + Add a Line
+              </button>
+              {docType === "invoice" &&
+                renderUnbilledImport?.({
+                  clientId: selectedClient?.id,
+                  currencyCode,
+                  lines,
+                  addLines: (added) => setLines((prev) => appendLines(prev, added)),
+                })}
+            </div>
+
+            {/* Totals & Interactive Discount / Deposit Controls */}
+            <div className="ui-paper-totals-wrap">
+              <div className="ui-paper-totals">
+                <div className="ui-paper-totals-row">
+                  <span className="ui-paper-totals-label">Subtotal</span>
+                  <span className="ui-paper-totals-val">{formatMoney(subtotal, currencyCode)}</span>
                 </div>
-              ))}
 
-              <div className="ui-paper-totals-row is-total">
-                <span
-                  className="ui-paper-totals-label"
-                  style={{ fontWeight: 600, color: "#1e293b" }}
-                >
-                  Total
-                </span>
-                {/* What the lines add up to, even below zero: the save is refused, not clamped. */}
-                <span
-                  className="ui-paper-totals-val"
-                  style={signedTotal < 0 ? { color: "#b91c1c" } : undefined}
-                >
-                  {formatMoney(signedTotal < 0 ? signedTotal : total, currencyCode)}
-                </span>
-              </div>
-              {totalProblem ? (
-                <div role="alert" style={{ color: "#b91c1c", fontSize: 12, margin: "4px 0 8px" }}>
-                  {totalProblem}
-                </div>
-              ) : null}
-              {capNote ? (
-                <div role="status" style={{ color: "#b45309", fontSize: 12, margin: "4px 0 8px" }}>
-                  {capNote}
-                </div>
-              ) : null}
-
-              <div className="ui-paper-totals-row">
-                <span className="ui-paper-totals-label">Amount Paid</span>
-                <span className="ui-paper-totals-val">
-                  {formatMoney(
-                    docType === "invoice"
-                      ? splitInvoicePayments(amountPaid, total).applied
-                      : amountPaid,
-                    currencyCode,
-                  )}
-                </span>
-              </div>
-
-              <div className="ui-paper-totals-row is-amount-due">
-                <span className="ui-paper-totals-label">{labels.bottomTotalLabel}</span>
-                <span className="ui-paper-totals-val">{formatMoney(amountDue, currencyCode)}</span>
-              </div>
-
-              {/* Request a Deposit Link / Editor */}
-              {(docType === "invoice" || docType === "estimate" || docType === "proposal") &&
-              !recurringTemplate &&
-              !(docType === "invoice" && schedule) &&
-              // FreshBooks: Request a Deposit goes away once a payment is recorded on the invoice.
-              !(docType === "invoice" && amountPaid > 0 && !hasDeposit && !depositEditorOpen) ? (
-                <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
-                  {depositEditorOpen || hasDeposit ? (
+                {/* Add a Discount Link / Editor */}
+                <div className="ui-paper-totals-row">
+                  {discountEditorOpen || discountPercent > 0 || discountFlatInput > 0 ? (
                     <>
                       <span
                         className="ui-paper-totals-label"
                         style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                       >
-                        Deposit
+                        Discount
                         <select
                           className="select"
-                          aria-label="Deposit type"
+                          aria-label="Discount type"
                           style={{ width: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
-                          value={depositMode}
-                          onChange={(e) => {
-                            const next = switchDepositMode(
-                              {
-                                mode: depositMode,
-                                percent: depositPercent,
-                                flat: depositFlat,
-                                amount: depositAmount,
-                                base: totals.depositBase,
-                              },
-                              e.target.value as "percent" | "amount",
-                            );
-                            setDepositMode(next.mode);
-                            setDepositPercent(next.percent);
-                            setDepositFlat(next.flat);
-                            // Keep the editor open even while the new value is still 0.
-                            setDepositEditorOpen(true);
-                          }}
+                          value={discountMode}
+                          onChange={(e) => setDiscountMode(e.target.value as "percent" | "amount")}
                         >
                           <option value="percent">%</option>
                           <option value="amount">{currencyCode}</option>
                         </select>
-                        {depositMode === "percent" ? (
+                        {discountMode === "percent" ? (
                           <DecimalInput
                             maxDecimals={4}
                             maxIntegerDigits={3}
                             className="input"
-                            aria-label="Deposit percent"
+                            aria-label="Discount percent"
                             style={{ width: 64, height: 26, padding: "2px 6px", fontSize: 12 }}
-                            value={depositPercent}
-                            onValueChange={(v) => setDepositPercent(Math.min(100, v))}
+                            value={discountPercentInput}
+                            onValueChange={(v) => setDiscountPercent(Math.min(100, v))}
                           />
                         ) : (
                           <DecimalInput
                             className="input"
-                            aria-label="Deposit amount"
+                            aria-label="Discount amount"
                             style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
-                            value={depositFlat}
+                            value={discountFlat}
                             onValueChange={(v) => {
-                              setDepositFlat(v);
+                              setDiscountFlat(v);
                               setCapNote(null);
                             }}
-                            // More than the total is saved as the total: show that here.
+                            // More than the subtotal is saved as the subtotal: show that here.
                             onBlur={() => {
-                              if (depositFlat > total && total >= 0) {
-                                setDepositFlat(total);
+                              if (discountFlat > subtotal && subtotal >= 0) {
+                                setDiscountFlat(subtotal);
                                 setCapNote(
-                                  `A deposit can't be more than the total, so it's ${formatMoney(total, currencyCode)}.`,
+                                  `A discount can't be more than the subtotal, so it's ${formatMoney(subtotal, currencyCode)}.`,
                                 );
                               }
                             }}
                           />
                         )}
-                        <button
-                          type="button"
-                          aria-label="Remove deposit"
-                          title="Remove deposit"
-                          onClick={() => {
-                            setDepositPercent(0);
-                            setDepositFlat(0);
-                            setDepositEditorOpen(false);
-                          }}
-                          style={{
-                            border: "none",
-                            background: "transparent",
-                            color: "var(--text-faint)",
-                            cursor: "pointer",
-                            fontSize: 14,
-                            padding: 2,
-                          }}
-                        >
-                          ✕
-                        </button>
                       </span>
-                      <span className="ui-paper-totals-val" style={{ fontWeight: 600 }}>
-                        {formatMoney(depositAmount, currencyCode)}
+                      <span className="ui-paper-totals-val" style={{ color: "#dc2626" }}>
+                        -{formatMoney(discountAmount, currencyCode)}
                       </span>
                     </>
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setDepositEditorOpen(true)}
+                      onClick={() => setDiscountEditorOpen(true)}
                       style={{
                         border: "none",
                         background: "transparent",
@@ -2697,34 +2626,210 @@ export function PaperDocumentEditor({
                         padding: 0,
                       }}
                     >
-                      Request a Deposit
+                      Add a Discount
                     </button>
                   )}
                 </div>
-              ) : null}
 
-              {/* Add a Payment Schedule (invoices; not together with a deposit) */}
-              {docType === "invoice" && !recurringTemplate && !schedule && !hasDeposit ? (
-                <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
-                  <button
-                    type="button"
-                    onClick={() => setSchedule(evenSchedule(2, dueDate || todayIso))}
-                    style={{
-                      border: "none",
-                      background: "transparent",
-                      color: "var(--accent)",
-                      fontSize: 13,
-                      fontWeight: 600,
-                      cursor: "pointer",
-                      padding: 0,
-                    }}
+                {computedTaxes.map((tax, i) => (
+                  <div key={i} className="ui-paper-totals-row">
+                    <span className="ui-paper-totals-label">
+                      {tax.name} ({tax.percent}%
+                      {tax.registrationNumber ? ` #${tax.registrationNumber}` : ""})
+                    </span>
+                    <span className="ui-paper-totals-val">
+                      {formatMoney(tax.amount, currencyCode)}
+                    </span>
+                  </div>
+                ))}
+
+                <div className="ui-paper-totals-row is-total">
+                  <span
+                    className="ui-paper-totals-label"
+                    style={{ fontWeight: 600, color: "#1e293b" }}
                   >
-                    Add a Payment Schedule
-                  </button>
+                    Total
+                  </span>
+                  {/* What the lines add up to, even below zero: the save is refused, not clamped. */}
+                  <span
+                    className="ui-paper-totals-val"
+                    style={signedTotal < 0 ? { color: "#b91c1c" } : undefined}
+                  >
+                    {formatMoney(signedTotal < 0 ? signedTotal : total, currencyCode)}
+                  </span>
                 </div>
-              ) : null}
+                {totalProblem ? (
+                  <div role="alert" style={{ color: "#b91c1c", fontSize: 12, margin: "4px 0 8px" }}>
+                    {totalProblem}
+                  </div>
+                ) : null}
+                {capNote ? (
+                  <div
+                    role="status"
+                    style={{ color: "#b45309", fontSize: 12, margin: "4px 0 8px" }}
+                  >
+                    {capNote}
+                  </div>
+                ) : null}
+
+                <div className="ui-paper-totals-row">
+                  <span className="ui-paper-totals-label">Amount Paid</span>
+                  <span className="ui-paper-totals-val">
+                    {formatMoney(
+                      docType === "invoice"
+                        ? splitInvoicePayments(amountPaid, total).applied
+                        : amountPaid,
+                      currencyCode,
+                    )}
+                  </span>
+                </div>
+
+                <div className="ui-paper-totals-row is-amount-due">
+                  <span className="ui-paper-totals-label">{labels.bottomTotalLabel}</span>
+                  <span className="ui-paper-totals-val">
+                    {formatMoney(amountDue, currencyCode)}
+                  </span>
+                </div>
+
+                {/* Request a Deposit Link / Editor */}
+                {(docType === "invoice" || docType === "estimate" || docType === "proposal") &&
+                !recurringTemplate &&
+                !(docType === "invoice" && schedule) &&
+                // FreshBooks: Request a Deposit goes away once a payment is recorded on the invoice.
+                !(docType === "invoice" && amountPaid > 0 && !hasDeposit && !depositEditorOpen) ? (
+                  <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
+                    {depositEditorOpen || hasDeposit ? (
+                      <>
+                        <span
+                          className="ui-paper-totals-label"
+                          style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                        >
+                          Deposit
+                          <select
+                            className="select"
+                            aria-label="Deposit type"
+                            style={{ width: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
+                            value={depositMode}
+                            onChange={(e) => {
+                              const next = switchDepositMode(
+                                {
+                                  mode: depositMode,
+                                  percent: depositPercent,
+                                  flat: depositFlat,
+                                  amount: depositAmount,
+                                  base: totals.depositBase,
+                                },
+                                e.target.value as "percent" | "amount",
+                              );
+                              setDepositMode(next.mode);
+                              setDepositPercent(next.percent);
+                              setDepositFlat(next.flat);
+                              // Keep the editor open even while the new value is still 0.
+                              setDepositEditorOpen(true);
+                            }}
+                          >
+                            <option value="percent">%</option>
+                            <option value="amount">{currencyCode}</option>
+                          </select>
+                          {depositMode === "percent" ? (
+                            <DecimalInput
+                              maxDecimals={4}
+                              maxIntegerDigits={3}
+                              className="input"
+                              aria-label="Deposit percent"
+                              style={{ width: 64, height: 26, padding: "2px 6px", fontSize: 12 }}
+                              value={depositPercent}
+                              onValueChange={(v) => setDepositPercent(Math.min(100, v))}
+                            />
+                          ) : (
+                            <DecimalInput
+                              className="input"
+                              aria-label="Deposit amount"
+                              style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
+                              value={depositFlat}
+                              onValueChange={(v) => {
+                                setDepositFlat(v);
+                                setCapNote(null);
+                              }}
+                              // More than the total is saved as the total: show that here.
+                              onBlur={() => {
+                                if (depositFlat > total && total >= 0) {
+                                  setDepositFlat(total);
+                                  setCapNote(
+                                    `A deposit can't be more than the total, so it's ${formatMoney(total, currencyCode)}.`,
+                                  );
+                                }
+                              }}
+                            />
+                          )}
+                          <button
+                            type="button"
+                            aria-label="Remove deposit"
+                            title="Remove deposit"
+                            onClick={() => {
+                              setDepositPercent(0);
+                              setDepositFlat(0);
+                              setDepositEditorOpen(false);
+                            }}
+                            style={{
+                              border: "none",
+                              background: "transparent",
+                              color: "var(--text-faint)",
+                              cursor: "pointer",
+                              fontSize: 14,
+                              padding: 2,
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </span>
+                        <span className="ui-paper-totals-val" style={{ fontWeight: 600 }}>
+                          {formatMoney(depositAmount, currencyCode)}
+                        </span>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setDepositEditorOpen(true)}
+                        style={{
+                          border: "none",
+                          background: "transparent",
+                          color: "var(--accent)",
+                          fontSize: 13,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          padding: 0,
+                        }}
+                      >
+                        Request a Deposit
+                      </button>
+                    )}
+                  </div>
+                ) : null}
+
+                {/* Add a Payment Schedule (invoices; not together with a deposit) */}
+                {docType === "invoice" && !recurringTemplate && !schedule && !hasDeposit ? (
+                  <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
+                    <button
+                      type="button"
+                      onClick={() => setSchedule(evenSchedule(2, dueDate || todayIso))}
+                      style={{
+                        border: "none",
+                        background: "transparent",
+                        color: "var(--accent)",
+                        fontSize: 13,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        padding: 0,
+                      }}
+                    >
+                      Add a Payment Schedule
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             </div>
-          </div>
+          </fieldset>
 
           {docType === "invoice" && schedule ? (
             <div

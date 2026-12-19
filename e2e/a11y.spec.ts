@@ -62,12 +62,22 @@ test("owner pages have no serious accessibility violations", async ({ page }, te
     rateAmount: 90,
   });
 
+  // Two lines, so the editor shows each line's reorder handle (#518).
+  const estimate = await create(page, "estimates", {
+    clientSourceId: client.sourceId,
+    lines: [
+      { name: "Consulting", qty: 1, unitCost: 100 },
+      { name: "Hosting", qty: 2, unitCost: 25 },
+    ],
+  });
+
   const pages = [
     "/",
     "/invoices",
     "/invoices/new",
     `/invoices/${invoice.sourceId}`,
     `/invoices/${invoice.sourceId}/edit`,
+    `/estimates/${estimate.sourceId}/edit`,
     "/estimates",
     "/clients",
     `/clients/${client.sourceId}`,

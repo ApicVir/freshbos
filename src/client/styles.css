@@ -3662,9 +3662,46 @@ input[data-refused] {
   grid-template-columns: minmax(0, 2fr) minmax(76px, 0.9fr) minmax(54px, 0.6fr) minmax(
       128px,
       1.3fr
-    ) minmax(82px, 0.85fr) 28px;
+    ) minmax(82px, 0.85fr) 52px;
   gap: 8px;
   align-items: start;
+}
+/* Reordering lines (#518): the drag handle, the line being dragged and where it will land. */
+.ui-paper-line-action {
+  /* 24px targets (WCAG 2.5.8). */
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  font-size: 14px;
+  padding: 0;
+  border-radius: 4px;
+}
+.ui-paper-line-handle {
+  cursor: grab;
+}
+.ui-paper-line-action:hover,
+.ui-paper-line-action:focus-visible {
+  color: var(--text);
+  background: var(--surface-muted, #f1f5f9);
+}
+.ui-paper-line-handle:active {
+  cursor: grabbing;
+}
+.ui-paper-line-grid.is-dragging {
+  opacity: 0.5;
+}
+.ui-paper-line-grid.is-drop-target {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.ui-paper-lines-fieldset:disabled .ui-paper-line-handle,
+.ui-paper-lines-fieldset:disabled button {
+  cursor: not-allowed;
 }
 @media (max-width: 640px) {
   .ui-paper-editor .page-header {

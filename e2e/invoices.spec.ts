@@ -88,6 +88,43 @@ test("invoice with lines, discount and a compound tax totals to the cent", async
   await expect(view).toContainText(new RegExp(`${pst} \\(10%\\)\\s*\\$23\\.72`));
 });
 
+/** #518 lines reorder by keyboard (and drag), #517 typed lines are added to Items. */
+test("reorder lines with the keyboard; typed lines become items", async ({ page }) => {
+  const client = await createClient(page);
+  const first = uniq("Strategy session");
+  const second = uniq("Brand workshop");
+  await page.goto("/invoices/new");
+  await pickClient(page, client.organization);
+  const names = page.getByRole("combobox", { name: "Item name (e.g. Consulting services)" });
+  const rates = page.getByRole("textbox", { name: "Rate" });
+  await names.nth(0).fill(first);
+  await rates.nth(0).fill("100");
+  await page.getByRole("button", { name: "+ Add a Line" }).click();
+  await names.nth(1).fill(second);
+  await rates.nth(1).fill("250");
+
+  const handle = page.getByRole("button", { name: `Reorder line 2 (${second})` });
+  await handle.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByRole("status").filter({ hasText: "Moved" })).toHaveText(
+    `Moved ${second} to line 1 of 2.`,
+  );
+  await expect(names.nth(0)).toHaveValue(second);
+  // Focus stays on the moved line's handle.
+  await expect(page.getByRole("button", { name: `Reorder line 1 (${second})` })).toBeFocused();
+
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/invoices\/\d+$/);
+  const id = page.url().split("/").pop();
+  const { data: invoice } = await api(page, "GET", `/api/resources/invoices/${id}`);
+  expect(invoice.lines.map((l: { name: string }) => l.name)).toEqual([second, first]);
+
+  const { data: allItems } = await api(page, "GET", "/api/resources/items");
+  const itemNames = (allItems as Array<{ name: string }>).map((i) => i.name);
+  expect(itemNames).toContain(first);
+  expect(itemNames).toContain(second);
+});
+
 test("send an invoice by email: it is marked sent and the email is logged", async ({ page }) => {
   const client = await createClient(page);
   const invoice = await createInvoice(page, client.sourceId, 240, { status: "draft" });

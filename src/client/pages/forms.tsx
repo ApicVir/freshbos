@@ -1755,14 +1755,11 @@ export function EstimateEditPage() {
 
   return (
     <>
-      {est.invoiced ? (
-        <div className="notice warn" role="note" style={{ margin: "0 auto 12px", maxWidth: 1100 }}>
-          {CONVERTED_ESTIMATE_LOCKED}
-        </div>
-      ) : null}
       <PaperDocumentEditor
         type={isProposal ? "proposal" : "estimate"}
         mode="edit"
+        // The lines are read-only, with the reason (#528); the server refuses the change anyway.
+        linesLockedReason={est.invoiced ? CONVERTED_ESTIMATE_LOCKED : undefined}
         initialData={initialData}
         clients={paperClients}
         onSearchClients={searchPaperClients}

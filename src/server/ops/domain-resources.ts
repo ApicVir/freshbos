@@ -45,6 +45,7 @@ import {
   bankTransactionPosts,
 } from "../repositories/lock-date";
 import { copyPreviousWeek } from "../repositories/time-copy";
+import { addTypedLinesToItems } from "../repositories/typed-line-items";
 import { canSeeProject } from "../services/record-scope";
 import type { ListPageScope, ResourceName } from "../repositories/resources";
 import {
@@ -491,6 +492,32 @@ export const create = defineOp({
   },
 });
 
+/** Typed invoice and estimate lines become Items for future use (#517, typed-line-items.ts). */
+function addedItems(
+  db: DatabaseClient,
+  resource: string,
+  sourceId: string | null,
+  body: Record<string, unknown>,
+): string[] {
+  if ((resource !== "invoices" && resource !== "estimates") || !sourceId) return [];
+  const wrapped = body[resource === "invoices" ? "invoice" : "estimate"];
+  const lines =
+    wrapped && typeof wrapped === "object"
+      ? (wrapped as Record<string, unknown>).lines
+      : body.lines;
+  if (!Array.isArray(body.lines) && !Array.isArray(lines)) return [];
+  return addTypedLinesToItems(db, resource, sourceId);
+}
+
+function recordNewItems(ctx: OpContext, sourceIds: string[]) {
+  for (const sourceId of sourceIds)
+    ctx.services.recordEvent("items.create", "local-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
+      resource: "items",
+      sourceId,
+    });
+}
+
 async function createResource(ctx: OpContext, input: z.infer<typeof CreateResourceInput>) {
   const resource = writableResource(input.resource);
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
@@ -512,6 +539,7 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
     data = createBankTransaction(ctx, body, defaultCurrency);
   } else if (isTypedResource(resource)) {
     const before = auditSnapshot(ctx.db, resource, null);
+    let newItems: string[] = [];
     const created = await asClientError(() =>
       // Settings → Accounting → Lock Date: a transaction dated in the locked period is rolled back.
       inTransaction(ctx.db, () => {
@@ -519,9 +547,11 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
           | Record<string, unknown>
           | undefined;
         assertTransactionUnlocked(ctx.db, resource, stringOrNull(row?.sourceId));
+        newItems = addedItems(ctx.db, resource, stringOrNull(row?.sourceId), body);
         return row;
       }),
     );
+    recordNewItems(ctx, newItems);
     // Client Access: a member who sees only specific clients keeps seeing a client they add.
     if (resource === "clients" && created?.sourceId) {
       const access = scopeOf(ctx).clientAccess;
@@ -687,13 +717,16 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     // Lock Date: neither the date it has nor the date it would get may be in the locked period.
     assertTransactionUnlocked(db, resource, sourceId);
     const before = auditSnapshot(db, resource, sourceId);
+    let newItems: string[] = [];
     const updated = await asClientError(() =>
       inTransaction(db, () => {
         const row = updateTypedResource(db, resource, sourceId, body);
         assertTransactionUnlocked(db, resource, sourceId);
+        newItems = addedItems(db, resource, sourceId, body);
         return row;
       }),
     );
+    recordNewItems(ctx, newItems);
     const audited = recordAudit(db, resource, sourceId, before);
     ctx.services.recordEvent(`${resource}.update`, "local-api", {
       userSourceId: ctx.session?.userSourceId ?? null,
