@@ -859,9 +859,10 @@ function InvoiceTable({
     setPaying(false);
   };
 
-  // The account holder's saved card or bank account pays one invoice at a time (#553), when the
-  // server says it can pay this one (theirs, payable, a currency the method takes).
-  const savedTarget = chosen.length === 1 && !chosen.some(invalid) ? chosen[0] : null;
+  // The account holder's saved card or bank account pays the selection in one charge (#553, #604),
+  // when the server says it can pay these (theirs, payable, a currency the method takes; one
+  // currency, so asking about the first is enough).
+  const savedTarget = chosen.length > 0 && !mixed && !chosen.some(invalid) ? chosen[0] : null;
   const savedTakes = useSavedMethod(Boolean(savedTarget), savedTarget?.token, savedVersion);
 
   const payWithSaved = async () => {
@@ -870,8 +871,7 @@ function InvoiceTable({
     setNotice(null);
     setPayingSaved(true);
     const outcome = await payWithSavedMethod(t, savedTakes, {
-      token: savedTarget.token,
-      amount: selected[savedTarget.token],
+      invoices: chosen.map((r) => ({ token: r.token, amount: selected[r.token] })),
       formatAmount: (amount) => money(amount, savedTarget.currencyCode, locale),
     });
     setPayingSaved(false);

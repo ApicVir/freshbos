@@ -14,6 +14,11 @@
  * dashboard: see src/server/payments/refunds.ts), and charge.updated (Stripe's fee on a payment, once
  * its balance transaction is ready: see src/server/payments/stripe-fees.ts).
  */
+import {
+  PORTAL_SAVED_KIND,
+  recordPortalSavedFailure,
+  recordPortalSavedPayment,
+} from "../payments/portal-saved-multi";
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -144,6 +149,15 @@ async function handleWebhook(
     const intent = event.data?.object ?? {};
     if (intent.metadata?.freshbos_kind === VIRTUAL_TERMINAL_KIND)
       return virtualTerminalEvent(ctx, stripe, type, intent);
+    if (intent.metadata?.freshbos_kind === PORTAL_SAVED_KIND) {
+      // Several invoices paid together with the saved method in the client portal (#604).
+      const deps = { db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent };
+      const done =
+        type === "payment_intent.succeeded"
+          ? recordPortalSavedPayment(deps, intent, "stripe-webhook")
+          : recordPortalSavedFailure(deps, intent, "stripe-webhook");
+      return { ok: true as const, ...(done ? {} : { ignored: true }) };
+    }
     return autoBillEvent(ctx, type, String(event.id ?? ""), intent);
   }
   if (type === "setup_intent.succeeded" || type === "setup_intent.setup_failed")

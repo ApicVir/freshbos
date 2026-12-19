@@ -101,10 +101,10 @@ export const PortalCheckoutInput = z.object({
   email: z.unknown().optional(),
 });
 
-type Allocation = { inv: InvoiceRow; amountMinor: number };
+export type Allocation = { inv: InvoiceRow; amountMinor: number };
 
 /** Holds every key (sorted, so two callers can't wait on each other) while `fn` runs. */
-function oneAtATimeAll<T>(keys: string[], fn: () => Promise<T>): Promise<T> {
+export function oneAtATimeAll<T>(keys: string[], fn: () => Promise<T>): Promise<T> {
   const sorted = [...new Set(keys)].sort();
   const run = (i: number): Promise<T> =>
     i >= sorted.length ? fn() : oneAtATime(sorted[i], () => run(i + 1));
