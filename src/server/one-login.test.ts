@@ -224,6 +224,72 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
     expect(profile).toMatchObject({ country: "CA", currency: "CAD", timezone: "America/Toronto" });
   });
 
+  it("lets a new person invited to a second business set their password there (#749)", async () => {
+    const { acme, globex, globexId } = await install();
+    const invited = await globex.request("POST", "/api/team-members", {
+      firstName: "Lee",
+      email: "lee@example.com",
+      role: "employee",
+    });
+    expect(invited.status, JSON.stringify(invited.json)).toBe(201);
+    const link = new URL(invited.json.inviteUrl as string);
+    expect(link.searchParams.get("business")).toBe(globexId);
+    const token = link.searchParams.get("reset")!;
+    acme.setCookie("");
+    // Without its business (business #1): refused, and the link still works.
+    const lost = await acme.request(
+      "POST",
+      "/api/auth/reset-password",
+      { token, password: "A-good-new-password-1" },
+      ip(),
+    );
+    expect(lost.status).toBe(404);
+    const there = { ...ip(), "x-freshbos-business": globexId };
+    const check = await acme.request(
+      "GET",
+      `/api/auth/reset-password?token=${encodeURIComponent(token)}`,
+      undefined,
+      there,
+    );
+    expect(check.json).toMatchObject({ valid: true, business: "Globex Ltd." });
+    const set = await acme.request(
+      "POST",
+      "/api/auth/reset-password",
+      { token, password: "A-good-new-password-1" },
+      there,
+    );
+    expect(set.status, JSON.stringify(set.json)).toBe(200);
+  });
+
+  it("shows a repeat invitation in the switcher after a decline or leaving (#750)", async () => {
+    const { acme, globex, globexId } = await install();
+    const invite = () =>
+      globex.request("POST", "/api/team-members", {
+        firstName: "Jane",
+        email: TEST_OWNER.email,
+        role: "contractor",
+      });
+    const pending = async () =>
+      (await acme.request("GET", "/api/businesses")).json.data.find(
+        (b: any) => b.businessId === globexId,
+      )?.status;
+    expect((await invite()).status).toBe(201);
+    expect(await pending()).toBe("invited");
+    expect((await acme.request("POST", `/api/businesses/${globexId}/decline`, {})).status).toBe(
+      200,
+    );
+    expect(await pending()).toBeUndefined();
+    const again = await invite();
+    expect(again.status, JSON.stringify(again.json)).toBe(201);
+    expect(again.json.existingAccount).toBe(true);
+    expect(await pending()).toBe("invited");
+    // Accepted, left, invited once more.
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+    expect((await acme.request("POST", `/api/businesses/${globexId}/leave`, {})).status).toBe(200);
+    expect((await invite()).status).toBe(201);
+    expect(await pending()).toBe("invited");
+  });
+
   it("signs someone in to the business they used last", async () => {
     const { acme, globexId } = await install();
     // Sam belongs only to Globex, and signs in at the plain address (business #1).

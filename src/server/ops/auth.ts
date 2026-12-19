@@ -26,7 +26,7 @@ import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../servic
 import { getBusinessProfile, isValidTimezone } from "../settings-store";
 import { buildSessionPayload, emailLinkBase, INACTIVE_STATUSES, toSessionUser } from "./session";
 import { accessItems, markAccessReview } from "./access-review";
-import { nonPrimaryBusinessId } from "../business-context";
+import { businessLinkParam, nonPrimaryBusinessId } from "../business-context";
 import { BUSINESS_COOKIE } from "../business-id";
 import type { PersonalProfile } from "../directory/service";
 import { defineOp, OpError } from "./types";
@@ -332,7 +332,7 @@ export const forgotPassword = defineOp({
     if (!member || INACTIVE_STATUSES.has(member.status) || !member.email) return generic;
 
     const { token } = await ctx.services.identity.createUserToken(member.userSourceId, "reset");
-    const url = `${base}/login?reset=${encodeURIComponent(token)}`;
+    const url = `${base}/login?reset=${encodeURIComponent(token)}${businessLinkParam(sqlite)}`;
     const businessName = getBusinessProfile(db).name;
     // Sent after the response, so a request for a real account answers as fast as one for an
     // unknown address (no timing difference to probe for accounts).
@@ -376,6 +376,8 @@ export const checkResetToken = defineOp({
       purpose: found.purpose,
       email: member?.email ?? "",
       firstName: member?.firstName ?? "",
+      /** The business the link is for (#749): the invite page names it. */
+      business: member ? getBusinessProfile(ctx.db).name : "",
     };
   },
 });
@@ -402,17 +404,24 @@ export const resetPassword = defineOp({
     const policy = validatePasswordPolicy(input.password ?? input.newPassword);
     if (!input.token) throw new OpError(400, "Token is required");
     if (!policy.ok) throw new OpError(400, policy.error);
-    if (!(await identity.peekUserToken(input.token))) throw new OpError(400, INVALID_LINK);
-
     const peeked = await identity.peekUserToken(input.token);
+    if (!peeked) throw new OpError(400, INVALID_LINK);
     // An invite link never sets the password of a login that already has one of its own.
-    if (peeked?.purpose === "invite" && (await identity.hasCredential(peeked.userSourceId)))
+    if (peeked.purpose === "invite" && (await identity.hasCredential(peeked.userSourceId)))
       throw new OpError(400, INVALID_LINK);
+    // Checked before the link is used up (#749): a request that reached a business the person
+    // isn't in (a link without its `&business=`) leaves the link working.
+    const found = getTeamMemberByUserId(db, peeked.userSourceId);
+    if (!found)
+      throw new OpError(
+        404,
+        "This link is for another business. Open it again from the email, without changing it.",
+      );
+    if (INACTIVE_STATUSES.has(found.status)) throw new OpError(403, "This account is disabled.");
     const consumed = await identity.consumeUserToken(input.token);
-    if (!consumed) throw new OpError(400, INVALID_LINK);
-    const member = getTeamMemberByUserId(db, consumed.userSourceId);
-    if (!member || INACTIVE_STATUSES.has(member.status))
-      throw new OpError(403, "This account is disabled.");
+    if (!consumed || consumed.userSourceId !== found.userSourceId)
+      throw new OpError(400, INVALID_LINK);
+    const member = found;
     await identity.setPassword(member.userSourceId, policy.password, { revokeSessions: true });
     markHasPassword(sqlite, member.userSourceId);
     if (consumed.purpose === "invite") activateInvitedMember(db, member.userSourceId);
