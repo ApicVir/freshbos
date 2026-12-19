@@ -182,16 +182,87 @@ const sameCurrency = (a: string | null | undefined, b: string | null | undefined
   (a || base).toUpperCase() === (b || base).toUpperCase();
 
 /**
- * Whether a payment can settle its bill (#233): the bill is in the books and the payment is in the
- * bill's currency. New payments are checked when they are recorded; this keeps payments stored
- * before that (or imported) from settling a deleted bill, or a bill in another currency.
+ * Why a stored bill payment doesn't pay its bill, or null when it does (#233, #257). This is the one
+ * settlement decision every report reads: the ledger, Accounts Payable Aging, a bill's paid and
+ * outstanding amounts and status, vendor balances and the cash basis.
+ *
+ * - `no-bill`: the payment names no bill.
+ * - `unknown-bill`: the bill it names doesn't exist.
+ * - `bill-not-posted`: the bill is deleted or a draft.
+ * - `other-currency`: the payment is in another currency than the bill.
+ * - `other-vendor`: the payment is to another vendor than the bill's.
+ *
+ * New payments are checked when they are recorded, so only payments stored by older versions (or
+ * imported) can have a problem. Such a payment pays no bill and Freshbos doesn't guess which bill
+ * it was for: the cash that left is a Supplier Credit (money the supplier owes back, or an advance)
+ * until it is linked to the right bill, and it is listed under Bills → Payments to review.
  */
+export type BillPaymentProblem =
+  | "no-bill"
+  | "unknown-bill"
+  | "bill-not-posted"
+  | "other-currency"
+  | "other-vendor";
+
+export function billPaymentProblem(
+  p: Pick<BillPaymentRow, "billSourceId" | "vendorSourceId" | "currencyCode">,
+  bill:
+    | Pick<BillRow, "visibilityState" | "issueDate" | "status" | "currencyCode" | "vendorSourceId">
+    | undefined,
+  baseCurrency: string,
+): BillPaymentProblem | null {
+  if (!p.billSourceId) return "no-bill";
+  if (!bill) return "unknown-bill";
+  if (!isPostedBill(bill)) return "bill-not-posted";
+  return billPaymentMismatch(p, bill, baseCurrency);
+}
+
+/**
+ * The part of billPaymentProblem that compares a payment with the bill it names: its currency and
+ * its vendor. A bill's own paid amount and status use this, whether or not the bill is posted.
+ */
+export function billPaymentMismatch(
+  p: Pick<BillPaymentRow, "vendorSourceId" | "currencyCode">,
+  bill: Pick<BillRow, "currencyCode" | "vendorSourceId">,
+  baseCurrency: string,
+): "other-currency" | "other-vendor" | null {
+  if (!sameCurrency(p.currencyCode, bill.currencyCode, baseCurrency)) return "other-currency";
+  // A payment stored without a vendor is the bill's: only two different vendors conflict.
+  if (p.vendorSourceId && bill.vendorSourceId && p.vendorSourceId !== bill.vendorSourceId)
+    return "other-vendor";
+  return null;
+}
+
+/** Why a payment doesn't pay its bill, in words, for the review list and the ledger. */
+export function billPaymentProblemText(problem: BillPaymentProblem): string {
+  switch (problem) {
+    case "no-bill":
+      return "It isn't linked to a bill.";
+    case "unknown-bill":
+      return "The bill it names doesn't exist.";
+    case "bill-not-posted":
+      return "Its bill is deleted or a draft.";
+    case "other-currency":
+      return "It is in another currency than its bill.";
+    case "other-vendor":
+      return "It is to another vendor than its bill's.";
+  }
+}
+
+/** Whether a payment pays its bill: billPaymentProblem finds nothing wrong. */
 export function paymentSettlesBill(
-  p: Pick<BillPaymentRow, "currencyCode">,
-  b: Pick<BillRow, "visibilityState" | "issueDate" | "status" | "currencyCode">,
+  p: Pick<BillPaymentRow, "billSourceId" | "vendorSourceId" | "currencyCode">,
+  b: Pick<BillRow, "visibilityState" | "issueDate" | "status" | "currencyCode" | "vendorSourceId">,
   baseCurrency: string,
 ): boolean {
-  return isPostedBill(b) && sameCurrency(p.currencyCode, b.currencyCode, baseCurrency);
+  return billPaymentProblem(p, b, baseCurrency) === null;
+}
+
+/** Bills by id, for billPaymentProblem. */
+function billsById(db: DatabaseClient): Map<string, BillRow> {
+  const out = new Map<string, BillRow>();
+  for (const b of db.select().from(bills).all()) out.set(b.sourceId, b);
+  return out;
 }
 
 /**
@@ -203,9 +274,10 @@ export function paymentSettlesBill(
  *
  * What is paid beyond the bill's total, over all its payments and whatever the dates, is the
  * step's `excessMinor`: money the supplier owes back, so it is neither cost nor tax (#233). A
- * payment that can't settle its bill (the bill deleted or a draft, or the payment in another
- * currency) is all excess. Freshbos refuses such payments now; this keeps reports right for ones
- * stored earlier. A payment with no known bill is all cost. Deleted payments are left out.
+ * payment that doesn't pay its bill (billPaymentProblem: no bill, an unknown, deleted or draft
+ * bill, another currency or another vendor) is all excess (#257): a Supplier Credit, not a cost.
+ * Freshbos refuses such payments now; this keeps reports right for ones stored earlier. Deleted
+ * payments are left out.
  */
 export function allocateBillCash(
   db: DatabaseClient,
@@ -229,11 +301,7 @@ export function allocateBillCash(
     const entry = { id: p.sourceId, date: day(p.date), amountMinor: parseMinor(p.amount) };
     if (!Number.isFinite(entry.amountMinor)) entry.amountMinor = 0;
     const bill = p.billSourceId ? billRows.get(p.billSourceId) : undefined;
-    if (!bill) {
-      byPayment.set(p.sourceId, allocateCash(0, 0, [entry]).steps[0]);
-      continue;
-    }
-    if (!paymentSettlesBill(p, bill, baseCurrency)) {
+    if (!bill || billPaymentProblem(p, bill, baseCurrency) !== null) {
       // Nothing of it pays the bill: a cap of 0 makes all of it excess.
       byPayment.set(p.sourceId, allocateCash(0, 0, [entry], { capAtTotal: true }).steps[0]);
       continue;
@@ -260,12 +328,84 @@ export function allocateBillCash(
 export function billPaymentSettlement(
   db: DatabaseClient,
   baseCurrency: string,
-): Map<string, { settledMinor: number; excessMinor: number }> {
+): Map<string, { settledMinor: number; excessMinor: number; problem: BillPaymentProblem | null }> {
   const noTax = { recoverable: () => false };
-  const out = new Map<string, { settledMinor: number; excessMinor: number }>();
+  const rows = billsById(db);
+  const problems = new Map<string, BillPaymentProblem | null>();
+  for (const p of db.select().from(billPayments).all())
+    problems.set(
+      p.sourceId,
+      billPaymentProblem(p, p.billSourceId ? rows.get(p.billSourceId) : undefined, baseCurrency),
+    );
+  const out = new Map<
+    string,
+    { settledMinor: number; excessMinor: number; problem: BillPaymentProblem | null }
+  >();
   for (const [id, step] of allocateBillCash(db, noTax, baseCurrency).byPayment)
-    out.set(id, { settledMinor: step.allocatedMinor, excessMinor: step.excessMinor });
+    out.set(id, {
+      settledMinor: step.allocatedMinor,
+      excessMinor: step.excessMinor,
+      problem: problems.get(id) ?? null,
+    });
   return out;
+}
+
+/** A stored bill payment that pays no bill (#257), for Bills → Payments to review. */
+export type BillPaymentToReview = {
+  sourceId: string;
+  date: string | null;
+  amount: string | null;
+  currencyCode: string | null;
+  vendorSourceId: string | null;
+  billSourceId: string | null;
+  /** The bill's number when the bill it names exists. */
+  billNumber: string | null;
+  /** The vendor of the bill it names, when that bill exists. */
+  billVendorSourceId: string | null;
+  problem: BillPaymentProblem;
+  reason: string;
+};
+
+/**
+ * Stored bill payments that pay no bill and haven't been reviewed yet (#257): each one is held as
+ * a Supplier Credit until it is linked to the right bill, or kept as a Supplier Credit. Newest first.
+ */
+export function billPaymentsToReview(
+  db: DatabaseClient,
+  baseCurrency: string,
+): BillPaymentToReview[] {
+  const rows = billsById(db);
+  const out: BillPaymentToReview[] = [];
+  for (const p of db.select().from(billPayments).all()) {
+    if (p.visibilityState === 1 || billPaymentReviewed(p.rawJson)) continue;
+    const bill = p.billSourceId ? rows.get(p.billSourceId) : undefined;
+    const problem = billPaymentProblem(p, bill, baseCurrency);
+    if (!problem) continue;
+    out.push({
+      sourceId: p.sourceId,
+      date: p.date,
+      amount: p.amount,
+      currencyCode: p.currencyCode,
+      vendorSourceId: p.vendorSourceId,
+      billSourceId: p.billSourceId,
+      billNumber: bill?.billNumber ?? null,
+      billVendorSourceId: bill?.vendorSourceId ?? null,
+      problem,
+      reason: billPaymentProblemText(problem),
+    });
+  }
+  return out.sort((a, b) =>
+    (b.date ?? "") !== (a.date ?? "")
+      ? (b.date ?? "") < (a.date ?? "")
+        ? -1
+        : 1
+      : Number(b.sourceId) - Number(a.sourceId),
+  );
+}
+
+/** Whether a payment that pays no bill was reviewed and kept as a Supplier Credit (#257). */
+export function billPaymentReviewed(rawJson: unknown): boolean {
+  return asRecord(rawJson).review === "supplier_credit";
 }
 
 const day = (d: string | null | undefined) => (d ?? "").slice(0, 10);
@@ -280,8 +420,9 @@ function postedBills(db: DatabaseClient, currency: string, baseCurrency: string)
 }
 
 /**
- * Bill payments (not deleted) in `currency` by bill, dated on or before `end`. A payment in another
- * currency than its bill doesn't settle it (#233).
+ * Bill payments (not deleted) in `currency` by bill, dated on or before `end`. Only a payment that
+ * pays its bill counts (billPaymentProblem, #233, #257): one to another vendor, or in another
+ * currency, doesn't lower the bill it names.
  */
 function paidMinorByBill(
   db: DatabaseClient,
@@ -290,9 +431,11 @@ function paidMinorByBill(
   end: string,
 ): Map<string, number> {
   const paid = new Map<string, number>();
+  const rows = billsById(db);
   for (const p of db.select().from(billPayments).all()) {
     if (p.visibilityState === 1 || !p.billSourceId || !p.date) continue;
     if ((p.currencyCode || baseCurrency).toUpperCase() !== currency) continue;
+    if (billPaymentProblem(p, rows.get(p.billSourceId), baseCurrency) !== null) continue;
     const d = day(p.date);
     if (d > end) continue;
     paid.set(p.billSourceId, (paid.get(p.billSourceId) ?? 0) + parseMinor(p.amount));

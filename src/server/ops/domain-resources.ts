@@ -757,6 +757,8 @@ const ACTION_RESOURCES: Record<string, readonly string[]> = {
   mark_unbilled: ["timeEntries"],
   copy_previous_week: ["timeEntries"],
   send_reminder: ["invoices"],
+  link_bill: ["billPayments"],
+  keep_supplier_credit: ["billPayments"],
 };
 
 /** Every action executeResourceAction implements. Anything else is a 400, never a silent "success". */
@@ -791,6 +793,9 @@ export const KNOWN_ACTIONS = new Set([
   "copy_previous_week",
   // A one-off late-payment reminder (src/server/reminders).
   "send_reminder",
+  // Bills → Payments to review (#257): a stored bill payment that pays no bill.
+  "link_bill",
+  "keep_supplier_credit",
 ]);
 
 /** Actions that bring back a deleted or archived record. */

@@ -1264,7 +1264,9 @@ export function runReport(
           if (!inRange(bp.date, period.start, period.end)) continue;
           const step = billCash.byPayment.get(bp.sourceId);
           const date = (bp.date ?? "").slice(0, 10);
+          // A payment that pays no bill (#257) is a Supplier Credit, not a cost: its step is all excess.
           const paidMinor = step ? step.netMinor : toMinor(n(bp.amount));
+          if (paidMinor === 0) continue;
           const lines = bp.billSourceId ? billCostLinesById.get(`bill-${bp.billSourceId}`) : null;
           if (!lines?.length) {
             extraLines.push({

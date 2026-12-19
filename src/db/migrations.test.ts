@@ -245,4 +245,31 @@ describe("migrateDatabase", () => {
         .get(),
     ).toEqual({ expense_source_id: "61" });
   });
+  it("takes other vendors' payments out of a bill's stored paid amount (migration 35)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    sqlite.exec(`
+      DELETE FROM schema_migrations WHERE id = 35;
+      INSERT INTO bills (source_id, vendor_source_id, amount, paid_amount, outstanding_amount, currency_code, status, issue_date, raw_json) VALUES
+        ('1', 'v1', '100.00', '30.00', '70.00', 'CAD', 'partial', '2026-11-20', '{"status":"partial"}'),
+        ('2', 'v2', '100.00', '10.00', '90.00', 'CAD', 'partial', '2026-11-20', '{"status":"partial"}'),
+        ('3', 'v1', '100.00', '50.00', '50.00', 'CAD', 'partial', '2026-11-20', '{"paid_elsewhere":"40.00"}');
+      INSERT INTO bill_payments (source_id, bill_source_id, vendor_source_id, amount, currency_code, date, visibility_state, raw_json) VALUES
+        ('1', '1', 'v1', '20.00', 'CAD', '2026-11-20', 0, '{}'),
+        ('2', '1', 'v2', '10.00', 'CAD', '2026-11-20', 0, '{}'),
+        ('3', '2', 'v2', '10.00', 'CAD', '2026-11-20', 0, '{}'),
+        ('4', '3', 'v9', '10.00', 'CAD', '2026-11-20', 0, '{}');
+    `);
+    expect(migrateDatabase(sqlite)).toEqual(["35_bill_paid_without_other_vendor_payments"]);
+    const rows = sqlite
+      .prepare(
+        "SELECT source_id, paid_amount, outstanding_amount, status FROM bills ORDER BY source_id",
+      )
+      .all();
+    expect(rows).toEqual([
+      { source_id: "1", paid_amount: "20.00", outstanding_amount: "80.00", status: "partial" },
+      { source_id: "2", paid_amount: "10.00", outstanding_amount: "90.00", status: "partial" },
+      { source_id: "3", paid_amount: "40.00", outstanding_amount: "60.00", status: "partial" },
+    ]);
+  });
 });

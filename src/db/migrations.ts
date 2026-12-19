@@ -1173,6 +1173,86 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: 35,
+    name: "bill_paid_without_other_vendor_payments",
+    // Before v0.5.1 a bill payment could name one vendor's bill and another vendor, and the bill's
+    // paid amount and status counted it. Such a payment pays no bill now (#257): it is a Supplier
+    // Credit, listed under Bills → Payments to review. This works out again the paid and
+    // outstanding amounts and status of each bill such a payment named, from the payments that do
+    // pay it plus what FreshBooks says was paid elsewhere (as recomputeBillPaid does), so the Bills
+    // list, vendor balances and Accounts Payable Aging agree with the ledger. Nothing else changes.
+    up(db) {
+      const rows = db
+        .prepare(
+          `SELECT b.source_id AS id, b.amount, b.paid_amount AS paid, b.status, b.raw_json AS raw,
+             b.currency_code AS currency,
+             SUM(CASE WHEN p.vendor_source_id IS NOT NULL AND p.vendor_source_id <> ''
+                   AND b.vendor_source_id IS NOT NULL AND b.vendor_source_id <> ''
+                   AND p.vendor_source_id <> b.vendor_source_id
+                 THEN CAST(p.amount AS REAL) * 100 ELSE 0 END) AS other,
+             SUM(CASE WHEN p.vendor_source_id IS NOT NULL AND p.vendor_source_id <> ''
+                   AND b.vendor_source_id IS NOT NULL AND b.vendor_source_id <> ''
+                   AND p.vendor_source_id <> b.vendor_source_id
+                 THEN 0 ELSE CAST(p.amount AS REAL) * 100 END) AS own
+           FROM bills b JOIN bill_payments p ON p.bill_source_id = b.source_id
+           WHERE COALESCE(p.visibility_state, 0) <> 1
+             AND UPPER(COALESCE(p.currency_code, b.currency_code, '')) =
+                 UPPER(COALESCE(b.currency_code, p.currency_code, ''))
+           GROUP BY b.source_id`,
+        )
+        .all() as Array<{
+        id: string;
+        amount: string | null;
+        paid: string | null;
+        status: string | null;
+        raw: string | null;
+        currency: string | null;
+        other: number;
+        own: number;
+      }>;
+      const update = db.prepare(
+        "UPDATE bills SET paid_amount = ?, outstanding_amount = ?, status = ?, raw_json = ? WHERE source_id = ?",
+      );
+      const cents = (v: unknown) => Math.round(Number(v ?? 0) * 100) || 0;
+      for (const row of rows) {
+        const other = Math.round(row.other);
+        if (other <= 0) continue;
+        const own = Math.round(row.own);
+        let raw: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(row.raw ?? "{}") as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+            raw = parsed as Record<string, unknown>;
+        } catch {
+          // Keep an unreadable raw_json as an empty object, like the app reads it.
+        }
+        // What was paid with no payment recorded here: kept, or what the stored paid amount has
+        // beyond the recorded payments (all of them, as it was worked out before).
+        const elsewhere =
+          raw.paid_elsewhere !== undefined && raw.paid_elsewhere !== null
+            ? Math.max(0, cents(raw.paid_elsewhere))
+            : Math.max(0, cents(row.paid) - own - other);
+        const paid = own + elsewhere;
+        const owed = Math.max(0, cents(row.amount) - paid);
+        const prev = (row.status ?? "").toLowerCase();
+        const status =
+          paid <= 0 ? (prev === "draft" ? "draft" : "unpaid") : owed <= 0 ? "paid" : "partial";
+        const money = (minor: number) => ({
+          amount: (minor / 100).toFixed(2),
+          code: row.currency ?? "",
+        });
+        const next = { ...raw, paid: money(paid), outstanding: money(owed), status };
+        update.run(
+          (paid / 100).toFixed(2),
+          (owed / 100).toFixed(2),
+          status,
+          JSON.stringify(next),
+          row.id,
+        );
+      }
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

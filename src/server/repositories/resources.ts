@@ -107,7 +107,13 @@ import {
   overpaymentInvoiceSourceId,
 } from "../../shared/credits";
 import { validateResourceBody } from "./validation";
-import { billTaxMinor, pickBillTax } from "./bill-tax";
+import {
+  billPaymentMismatch,
+  billPaymentProblem,
+  billPaymentsToReview,
+  billTaxMinor,
+  pickBillTax,
+} from "./bill-tax";
 import { assertDateUnlocked, assertTransactionUnlocked } from "./lock-date";
 import { setExpenseReceipt } from "./files";
 import { teamNames } from "./team-names";
@@ -1459,11 +1465,22 @@ function listResourcesUnpaged(
         .from(billPayments)
         .orderBy(desc(billPayments.date), desc(billPayments.id))
         .all();
+      // A stored payment that pays no bill (#257) says why, until it is linked or kept as a
+      // Supplier Credit: Bills → Payments to review lists these.
+      const toReview = new Map(
+        billPaymentsToReview(db, loadReportBusinessInfo(db).baseCurrency).map((p) => [
+          p.sourceId,
+          p,
+        ]),
+      );
       return applyCommonFilters(
         rows.map((r) => ({
           ...r,
           title: r.note || r.type || "Bill Payment",
           issueDate: r.date,
+          needsReview: toReview.has(r.sourceId),
+          reviewProblem: toReview.get(r.sourceId)?.problem ?? null,
+          reviewReason: toReview.get(r.sourceId)?.reason ?? null,
         })),
         query,
         opts,
@@ -3716,18 +3733,13 @@ function expenseAmountsIncludeTax(db: DatabaseClient): boolean {
 
 /** What a bill's payments recorded here add up to (deleted payments left out). */
 function recordedBillPaidMinor(db: DatabaseClient, billSourceId: string): number {
-  // A payment in another currency than the bill doesn't pay it (#233): new ones are refused, and
-  // ones stored before that are Supplier Credits in the ledger (see billPaymentSettlement).
+  // Only a payment that pays its bill counts (billPaymentProblem): one in another currency (#233)
+  // or to another vendor (#257) is a Supplier Credit in the ledger, not a payment on this bill.
   const base = loadReportBusinessInfo(db).baseCurrency;
-  const billCurrency = (
-    db
-      .select({ currencyCode: bills.currencyCode })
-      .from(bills)
-      .where(eq(bills.sourceId, billSourceId))
-      .get()?.currencyCode || base
-  ).toUpperCase();
+  const bill = db.select().from(bills).where(eq(bills.sourceId, billSourceId)).get();
+  if (!bill) return 0;
   return db
-    .select({ amount: billPayments.amount, currencyCode: billPayments.currencyCode })
+    .select()
     .from(billPayments)
     .where(
       and(
@@ -3736,7 +3748,7 @@ function recordedBillPaidMinor(db: DatabaseClient, billSourceId: string): number
       ),
     )
     .all()
-    .filter((p) => (p.currencyCode || base).toUpperCase() === billCurrency)
+    .filter((p) => billPaymentMismatch(p, bill, base) === null)
     .reduce((s, p) => s + toMinor(num(p.amount)), 0);
 }
 
@@ -4098,6 +4110,76 @@ function checkedBillPayment(
     currency,
     amountVal: fromMinor(amountMinor).toFixed(2),
   };
+}
+
+/**
+ * Bills → Payments to review (#257): link a stored payment that pays no bill to the bill it was
+ * for. The person picks the bill; Freshbos never guesses it. The same checks as a new payment
+ * (checkedBillPayment): a posted bill in the payment's currency that still owes at least the
+ * payment. The payment takes the bill's vendor, and both bills' paid amounts and status follow.
+ */
+function linkBillPaymentToBill(
+  db: DatabaseClient,
+  sourceId: string,
+  body: Body,
+  baseCurrency: string,
+) {
+  const p = db.select().from(billPayments).where(eq(billPayments.sourceId, sourceId)).get();
+  if (!p || p.visibilityState === 1) throw httpError(404, "Bill payment not found");
+  assertTransactionUnlocked(db, "billPayments", sourceId);
+  const previousBill = p.billSourceId;
+  // Checked as if new: the payment doesn't count on any bill until it is linked.
+  db.update(billPayments)
+    .set({ billSourceId: null })
+    .where(eq(billPayments.sourceId, sourceId))
+    .run();
+  const checked = checkedBillPayment(
+    db,
+    {
+      billSourceId: body.billSourceId ?? body.billid ?? body.bill_id,
+      currencyCode: p.currencyCode || baseCurrency,
+      amount: p.amount,
+    },
+    baseCurrency,
+  );
+  const raw = isRecord(p.rawJson) ? { ...p.rawJson } : {};
+  delete raw.review;
+  db.update(billPayments)
+    .set({
+      billSourceId: checked.billSourceId,
+      vendorSourceId: checked.vendorSourceId,
+      rawJson: { ...raw, billid: checked.billSourceId, vendorid: checked.vendorSourceId },
+    })
+    .where(eq(billPayments.sourceId, sourceId))
+    .run();
+  recomputeBillPaid(db, checked.billSourceId);
+  if (previousBill && previousBill !== checked.billSourceId) recomputeBillPaid(db, previousBill);
+  return { ok: true, data: getResource(db, "billPayments", sourceId) };
+}
+
+/**
+ * Bills → Payments to review (#257): keep a stored payment that pays no bill as a Supplier Credit
+ * (money the supplier owes back, or an advance). It stays a Supplier Credit in the ledger; this only
+ * takes it off the review list. Linking it to a bill later still works.
+ */
+function keepBillPaymentAsSupplierCredit(
+  db: DatabaseClient,
+  sourceId: string,
+  baseCurrency: string,
+) {
+  const p = db.select().from(billPayments).where(eq(billPayments.sourceId, sourceId)).get();
+  if (!p || p.visibilityState === 1) throw httpError(404, "Bill payment not found");
+  const bill = p.billSourceId
+    ? db.select().from(bills).where(eq(bills.sourceId, p.billSourceId)).get()
+    : undefined;
+  if (billPaymentProblem(p, bill, baseCurrency) === null)
+    throw httpError(409, "This payment pays its bill, so there is nothing to review");
+  const raw = isRecord(p.rawJson) ? p.rawJson : {};
+  db.update(billPayments)
+    .set({ rawJson: { ...raw, review: "supplier_credit" } })
+    .where(eq(billPayments.sourceId, sourceId))
+    .run();
+  return { ok: true, data: getResource(db, "billPayments", sourceId) };
 }
 
 /**
@@ -10709,6 +10791,11 @@ function executeSyncResourceAction(
         return { ok: false, error: "Retainers are invoiced through the retainer action." };
       return generateInvoiceFromTime(db, resource, sourceId, body, today);
     }
+
+    case "link_bill":
+      return linkBillPaymentToBill(db, sourceId, body, baseCurrency);
+    case "keep_supplier_credit":
+      return keepBillPaymentAsSupplierCredit(db, sourceId, baseCurrency);
 
     case "resolve_duplicate": {
       const exp = db.select().from(expenses).where(eq(expenses.sourceId, sourceId)).get();
