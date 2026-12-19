@@ -12,6 +12,7 @@ import {
   Copy,
   Download,
   FilePlus,
+  Pencil,
   Play,
   Plus,
   Sparkles,
@@ -56,15 +57,21 @@ import {
 import { TeamMemberSelect } from "./ops/team-member-select";
 import { useSession } from "../lib/session";
 import { useNewDocumentClientId } from "../lib/new-document-search";
-import { clockString, entryStartMinutes, startEndToEntry } from "../../shared/time-entry-times";
+import {
+  clockString,
+  entryStartMinutes,
+  parseDurationInput,
+  startEndToEntry,
+} from "../../shared/time-entry-times";
+import { isFlatRateProject } from "../../shared/time-rates";
 
 type ViewMode = "Day" | "Week" | "Month" | "All";
 
-/** Short weekday names (Sunday first) in the business locale. */
-function localDayNames(): string[] {
+/** Short weekday names in the business locale, from the week's first day (0 = Sunday). */
+function localDayNames(weekStart = 0): string[] {
   const fmt = new Intl.DateTimeFormat(defaultLocale() || undefined, { weekday: "short" });
   // 2023-01-01 was a Sunday.
-  return Array.from({ length: 7 }, (_, i) => fmt.format(new Date(2023, 0, 1 + i)));
+  return Array.from({ length: 7 }, (_, i) => fmt.format(new Date(2023, 0, 1 + weekStart + i)));
 }
 
 function entryRaw(e: GenericRow): Raw {
@@ -178,18 +185,8 @@ function formatHMM(seconds: number): string {
   return `${h}:${String(m).padStart(2, "0")}`;
 }
 
-/** Strict duration parser: "" -> 0, "1:30" / "0:90" / "1.5" -> seconds, anything else -> null. */
-function parseDurationStrict(val: string): number | null {
-  const trimmed = val.trim();
-  if (!trimmed) return 0;
-  const hms = /^(\d+):(\d{1,2}):(\d{1,2})$/.exec(trimmed);
-  if (hms) return Number(hms[1]) * 3600 + Number(hms[2]) * 60 + Number(hms[3]);
-  // Minutes may run past 59 ("0:90" = 1:30).
-  const hm = /^(\d+):(\d+)$/.exec(trimmed);
-  if (hm) return Number(hm[1]) * 3600 + Number(hm[2]) * 60;
-  if (/^\d*\.?\d+$/.test(trimmed)) return Math.round(Number(trimmed) * 3600);
-  return null;
-}
+/** Strict duration parser: "" -> 0, "1:30" / "0:90" / "1.5" / "1h30m" -> seconds, else null. */
+const parseDurationStrict = parseDurationInput;
 
 function toISODate(d: Date): string {
   const y = d.getFullYear();
@@ -213,22 +210,27 @@ function addDays(iso: string, delta: number): string {
   return toISODate(d);
 }
 
-function getWeekDays(anchorISO: string): Array<{
+/** The week `anchorISO` falls in, from Settings → Time Tracking → Week starts on (0 = Sunday). */
+function getWeekDays(
+  anchorISO: string,
+  weekStart = 0,
+): Array<{
   iso: string;
   dayName: string;
   dayNum: number;
 }> {
   const d = parseISODate(anchorISO);
-  const dow = d.getDay(); // 0 = Sun
-  const sun = new Date(d);
-  sun.setDate(d.getDate() - dow);
+  const back = (d.getDay() - weekStart + 7) % 7;
+  const first = new Date(d);
+  first.setDate(d.getDate() - back);
+  const names = localDayNames(weekStart);
 
   return Array.from({ length: 7 }, (_, i) => {
-    const cur = new Date(sun);
-    cur.setDate(sun.getDate() + i);
+    const cur = new Date(first);
+    cur.setDate(first.getDate() + i);
     return {
       iso: toISODate(cur),
-      dayName: localDayNames()[i],
+      dayName: names[i],
       dayNum: cur.getDate(),
     };
   });
@@ -275,6 +277,7 @@ export function TimeTrackingPage() {
   const userNames = useUserNameMap();
   const timeLog = useTimeLogMembers();
   const startEndMode = business.timeEntryFormat === "startEnd";
+  const weekStart = business.timeWeekStart ?? 0;
 
   const [view, setView] = useState<ViewMode>("Day");
   // Follows "today" in the business timezone until the user picks another date.
@@ -305,7 +308,7 @@ export function TimeTrackingPage() {
   const [editStartEnd, setEditStartEnd] = useState("");
   /** The date of the entry being edited (YYYY-MM-DD); the server keeps its time of day. */
   const [editDate, setEditDate] = useState("");
-  const [newBillable, setNewBillable] = useState(true);
+  const [newBillable, setNewBillable] = useState(Boolean(presetClientId));
   /** Team member the entry is logged for ("" = the default below). Only owners, admins and managers pick. */
   const [newMemberId, setNewMemberId] = useState("");
   const [newApplyToRetainer, setNewApplyToRetainer] = useState(true);
@@ -361,9 +364,11 @@ export function TimeTrackingPage() {
     return memberDisplayName(userNames, currentUser, id, e.memberName);
   };
 
-  // Team members that actually logged time (from each entry's own identity).
+  // FreshBooks lists every team member under "Hours Logged By" (not only those who logged time),
+  // plus anyone whose time is listed (a former member).
   const memberOptions = useMemo(() => {
     const ids = new Map<string, unknown>();
+    for (const m of timeLog.members) ids.set(m.id, m.name);
     for (const e of allEntries) {
       const id = entryIdentityId(e);
       if (id && !ids.get(id)) ids.set(id, e.memberName);
@@ -375,7 +380,7 @@ export function TimeTrackingPage() {
       }))
       .map((m) => ({ ...m, name: m.name || `User ${m.id}` }))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [allEntries, userNames, currentUser.id, currentUser.name]);
+  }, [allEntries, timeLog.members, userNames, currentUser.id, currentUser.name]);
 
   // New entries go to the member picked in "Hours Logged By" (as in FreshBooks), else to you.
   const defaultMemberId =
@@ -415,6 +420,20 @@ export function TimeTrackingPage() {
     const proj = projectMap.get(pid);
     const projRawObj = (proj?.rawJson ?? {}) as Raw;
     return String(proj?.clientSourceId ?? projRawObj.client_id ?? "");
+  };
+
+  /**
+   * FreshBooks: time for an internal client (none) or on a flat-rate project starts Non-Billable;
+   * client time on an hourly project starts Billable. The checkbox can still change it.
+   */
+  const defaultBillable = (clientId: string, projectId: string): boolean => {
+    const proj = projectId ? projectMap.get(projectId) : undefined;
+    if (
+      proj &&
+      (isFlatRateProject(proj as { projectType?: string | null }) || (proj as Raw).internal)
+    )
+      return false;
+    return Boolean(clientId || (projectId ? projectClientId(projectId) : ""));
   };
 
   /**
@@ -472,7 +491,7 @@ export function TimeTrackingPage() {
     return serviceMap.get(sid) ?? "Unknown service";
   };
 
-  const weekDays = useMemo(() => getWeekDays(selectedDate), [selectedDate]);
+  const weekDays = useMemo(() => getWeekDays(selectedDate, weekStart), [selectedDate, weekStart]);
 
   const weekTotalSec = useMemo(() => {
     return weekDays.reduce((sum, wd) => {
@@ -579,7 +598,7 @@ export function TimeTrackingPage() {
     setNewStart("");
     setNewEnd("");
     setEditStartEnd("");
-    setNewBillable(true);
+    setNewBillable(false);
     setNewApplyToRetainer(true);
     setNewMemberId("");
   };
@@ -622,6 +641,37 @@ export function TimeTrackingPage() {
     setNewApplyToRetainer(entryAppliesToRetainer(e));
     setNewMemberId(entryIdentityId(e));
     setEditDate(date ?? "");
+  };
+
+  /** Timer on a logged entry (FreshBooks: "Start Timer Today" / "Resume Timer on [Day]"). */
+  const [playMenuFor, setPlayMenuFor] = useState<string | null>(null);
+  const canResume = (e: GenericRow) => !entryIsBilled(e) && rightsOf(e).canEdit;
+  const timerFromEntry = (e: GenericRow, resume: boolean) => {
+    setPlayMenuFor(null);
+    const preset = {
+      clientSourceId: entryClientId(e),
+      projectSourceId: entryProjectId(e),
+      serviceSourceId: entryServiceId(e),
+      note: entryNote(e),
+      billable: entryIsBillable(e),
+    };
+    openFloatingTimer(
+      true,
+      resume && canResume(e)
+        ? {
+            ...preset,
+            resumeEntryId: e.sourceId,
+            resumeLabel: formatDayLabel(entryDateISO(e)),
+            elapsedSec: entryDurationSec(e),
+          }
+        : preset,
+    );
+  };
+  const onPlayEntry = (e: GenericRow) => {
+    // Today's own unbilled time resumes; older time asks whether to resume it or start today.
+    if (entryDateISO(e) === today && canResume(e)) return timerFromEntry(e, true);
+    if (!canResume(e)) return timerFromEntry(e, false);
+    setPlayMenuFor((cur) => (cur === e.sourceId ? null : e.sourceId));
   };
 
   const cancelEditEntry = () => {
@@ -729,7 +779,9 @@ export function TimeTrackingPage() {
             const cid = e.target.value;
             setNewClientId(cid);
             // A project of another client no longer fits.
-            if (cid && newProjectId && projectClientId(newProjectId) !== cid) setNewProjectId("");
+            const keepProject = !(cid && newProjectId && projectClientId(newProjectId) !== cid);
+            if (!keepProject) setNewProjectId("");
+            setNewBillable(defaultBillable(cid, keepProject ? newProjectId : ""));
           }}
         >
           <option value="">{internalLabel}</option>
@@ -745,7 +797,10 @@ export function TimeTrackingPage() {
         <select
           className="select"
           value={newProjectId}
-          onChange={(e) => setNewProjectId(e.target.value)}
+          onChange={(e) => {
+            setNewProjectId(e.target.value);
+            setNewBillable(defaultBillable(newClientId, e.target.value));
+          }}
         >
           <option value="">No Project</option>
           {projectsForClient(projectsQuery.data ?? [], newClientId).map((p) => (
@@ -824,6 +879,7 @@ export function TimeTrackingPage() {
             value={newDuration}
             onChange={(e) => setNewDuration(e.target.value)}
             placeholder="H:MM"
+            title="1:30, 1.5 or 1h30m"
           />
         </div>
       )}
@@ -1032,8 +1088,8 @@ export function TimeTrackingPage() {
           projectSourceId: row.projectId || null,
           serviceSourceId: row.serviceId || null,
           duration: newSec,
-          // Client work is billable; internal time (no client) is not.
-          billable: Boolean(row.clientId),
+          // Client work is billable; internal time (no client) and flat-rate projects are not.
+          billable: defaultBillable(row.clientId, row.projectId),
           billed: false,
           isLogged: true,
           note: "",
@@ -1075,13 +1131,54 @@ export function TimeTrackingPage() {
     }
   };
 
+  /**
+   * FreshBooks: "Copy over all rows from the most recent timesheet": the rows (client, project,
+   * service) of the latest earlier week with time, even weeks ago, added here blank to fill in.
+   */
+  const handleCopyLastTimesheetRows = () => {
+    const thisWeek = weekDays[0].iso;
+    let latest = "";
+    for (const e of filteredByMember) {
+      const d = entryDateISO(e);
+      if (d && d < thisWeek && d > latest) latest = d;
+    }
+    if (!latest) {
+      toast("There's no earlier timesheet to copy rows from", "error");
+      return;
+    }
+    const days = new Set(getWeekDays(latest, weekStart).map((d) => d.iso));
+    const rows = new Map<string, { projectId: string; clientId: string; serviceId: string }>();
+    for (const e of filteredByMember) {
+      if (!days.has(entryDateISO(e))) continue;
+      const row = {
+        projectId: entryProjectId(e),
+        clientId: entryEffectiveClientId(e),
+        serviceId: entryServiceId(e),
+      };
+      rows.set(`${row.projectId}::${row.clientId}::${row.serviceId}`, row);
+    }
+    setCustomWeekRows((prev) => {
+      const have = new Set(prev.map((r) => `${r.projectId}::${r.clientId}::${r.serviceId}`));
+      return [
+        ...prev,
+        ...Array.from(rows.entries())
+          .filter(([k]) => !have.has(k))
+          .map(([, r]) => r),
+      ];
+    });
+    toast(
+      `Copied ${rows.size} ${rows.size === 1 ? "row" : "rows"} from the week of ${formatDayLabel(getWeekDays(latest, weekStart)[0].iso)}`,
+      "success",
+    );
+  };
+
   // ---------- Month Calendar Grid ----------
   const monthCalendar = useMemo(() => {
     const dt = parseISODate(selectedDate);
     const year = dt.getFullYear();
     const month = dt.getMonth();
     const firstOfMonth = new Date(year, month, 1, 12, 0, 0);
-    const startOffset = firstOfMonth.getDay();
+    const startOffset = (firstOfMonth.getDay() - weekStart + 7) % 7;
     const gridStart = new Date(year, month, 1 - startOffset, 12, 0, 0);
 
     const cells: Array<{
@@ -1128,8 +1225,9 @@ export function TimeTrackingPage() {
         year: "numeric",
       }),
       cells,
+      monthTotalSec: cells.filter((c) => c.inMonth).reduce((sum, c) => sum + c.totalSec, 0),
     };
-  }, [selectedDate, entriesByDate, business.locale]);
+  }, [selectedDate, entriesByDate, business.locale, weekStart]);
 
   // ---------- All View Columns ----------
   const allColumns: ListColumn<GenericRow>[] = [
@@ -1444,6 +1542,34 @@ export function TimeTrackingPage() {
         </div>
       )}
 
+      {/* FreshBooks: "You are viewing [name]'s timesheet" when Hours Logged By is someone else. */}
+      {view !== "All" && memberFilter && memberFilter !== currentUser.id && (
+        <div
+          className="card pad"
+          role="status"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            marginBottom: 14,
+            background: "var(--accent-soft)",
+            borderColor: "#9ec5fe",
+          }}
+        >
+          <span>
+            You are viewing{" "}
+            <strong>
+              {memberOptions.find((m) => m.id === memberFilter)?.name ?? "a team member"}
+            </strong>
+            ’s timesheet.
+          </span>
+          <button type="button" className="btn sm" onClick={() => setMemberFilter(currentUser.id)}>
+            View My Timesheet
+          </button>
+        </div>
+      )}
+
       {/* ==================== 1. DAY VIEW ==================== */}
       {view === "Day" && (
         <section>
@@ -1652,7 +1778,7 @@ export function TimeTrackingPage() {
                           {note ? ` · ${note}` : ""}
                         </div>
                       </td>
-                      <td className="num" style={{ width: 180 }}>
+                      <td className="num" style={{ width: 250 }}>
                         <div
                           style={{
                             display: "inline-flex",
@@ -1682,6 +1808,53 @@ export function TimeTrackingPage() {
                               }
                             />
                           </div>
+                          <span style={{ position: "relative", display: "inline-flex" }}>
+                            <button
+                              type="button"
+                              className="btn ghost sm"
+                              title={
+                                entryDateISO(e) === today && canResume(e)
+                                  ? "Resume Timer"
+                                  : "Start Timer"
+                              }
+                              aria-label="Start or resume a timer for this entry"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                onPlayEntry(e);
+                              }}
+                            >
+                              <Play size={14} />
+                            </button>
+                            {playMenuFor === e.sourceId && (
+                              <div
+                                className="menu"
+                                style={{ right: 0, top: "100%", minWidth: 210 }}
+                                onClick={(ev) => ev.stopPropagation()}
+                              >
+                                <button type="button" onClick={() => timerFromEntry(e, false)}>
+                                  <Play size={14} /> Start Timer Today
+                                </button>
+                                <button type="button" onClick={() => timerFromEntry(e, true)}>
+                                  <Clock size={14} /> Resume Timer on{" "}
+                                  {formatDayLabel(entryDateISO(e))}
+                                </button>
+                              </div>
+                            )}
+                          </span>
+                          {rightsOf(e).canEdit ? (
+                            <button
+                              type="button"
+                              className="btn ghost sm tt-row-edit"
+                              title="Edit entry"
+                              aria-label="Edit entry"
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                startEditEntry(e);
+                              }}
+                            >
+                              <Pencil size={14} />
+                            </button>
+                          ) : null}
                           {rightsOf(e).canDelete ? (
                             <button
                               type="button"
@@ -1756,6 +1929,14 @@ export function TimeTrackingPage() {
                 }
               >
                 <Copy size={14} /> Copy Previous Week
+              </button>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={handleCopyLastTimesheetRows}
+                title="Add the rows of your most recent timesheet to this week, with no hours"
+              >
+                <Copy size={14} /> Copy Rows from Last Timesheet
               </button>
               <button type="button" className="btn sm" onClick={() => setShowAddRow((v) => !v)}>
                 <Plus size={14} /> Add Row
@@ -2014,12 +2195,12 @@ export function TimeTrackingPage() {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
+                gridTemplateColumns: "repeat(7, minmax(0, 1fr)) 96px",
                 background: "#f1f5f9",
                 borderBottom: "1px solid var(--border)",
               }}
             >
-              {localDayNames().map((dn) => (
+              {localDayNames(weekStart).map((dn) => (
                 <div
                   key={dn}
                   style={{
@@ -2033,17 +2214,35 @@ export function TimeTrackingPage() {
                   {dn}
                 </div>
               ))}
+              <div
+                style={{
+                  padding: "10px 12px",
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  color: "var(--ui-navy)",
+                  textAlign: "right",
+                }}
+              >
+                Week
+              </div>
             </div>
 
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
+                gridTemplateColumns: "repeat(7, minmax(0, 1fr)) 96px",
               }}
             >
-              {monthCalendar.cells.map((cell) => {
+              {monthCalendar.cells.map((cell, i) => {
                 const isSelected = cell.iso === selectedDate;
-                return (
+                // FreshBooks' month view totals each week at the end of its row.
+                const weekTotal =
+                  i % 7 === 6
+                    ? monthCalendar.cells
+                        .slice(i - 6, i + 1)
+                        .reduce((sum, c) => sum + c.totalSec, 0)
+                    : null;
+                return [
                   <button
                     key={cell.iso}
                     type="button"
@@ -2121,9 +2320,39 @@ export function TimeTrackingPage() {
                         </div>
                       </div>
                     )}
-                  </button>
-                );
+                  </button>,
+                  weekTotal !== null ? (
+                    <div
+                      key={`week-${cell.iso}`}
+                      style={{
+                        padding: 10,
+                        borderBottom: "1px solid var(--border)",
+                        background: "#f8fafc",
+                        textAlign: "right",
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: weekTotal > 0 ? "var(--ui-navy)" : "var(--text-muted)",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                      aria-label={`Week total ${formatHMM(weekTotal)}`}
+                    >
+                      {weekTotal > 0 ? formatHMM(weekTotal) : "—"}
+                    </div>
+                  ) : null,
+                ];
               })}
+            </div>
+            <div
+              style={{
+                background: "#f1f3f6",
+                borderTop: "1px solid var(--border)",
+                padding: "12px 14px",
+                textAlign: "right",
+                fontSize: 14,
+                color: "var(--ui-navy)",
+              }}
+            >
+              Monthly Total: {formatHMM(monthCalendar.monthTotalSec)}
             </div>
           </div>
 
@@ -2141,18 +2370,17 @@ export function TimeTrackingPage() {
                 Entries for {formatDayLabel(selectedDate)} ({formatHMM(dayTotalSec)})
               </h3>
               <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => {
-                    setView("Day");
-                    setShowInlineNew(true);
-                  }}
-                >
-                  <Plus size={14} /> Log Time on This Day
+                <button type="button" className="btn sm" onClick={toggleInlineNew}>
+                  <Plus size={14} /> New Entry
                 </button>
               </div>
             </div>
+            {showInlineNew &&
+              renderEntryForm({
+                onSave: handleCreateInlineEntry,
+                onCancel: () => setShowInlineNew(false),
+                saving: createEntry.isPending,
+              })}
             {dayEntries.length > 0 ? (
               <table className="tbl">
                 <thead>
@@ -2202,8 +2430,7 @@ export function TimeTrackingPage() {
               </table>
             ) : (
               <p className="muted" style={{ margin: 0 }}>
-                No entries logged on {formatDayLabel(selectedDate)}. Click “Log Time on This Day” to
-                add one.
+                No entries logged on {formatDayLabel(selectedDate)}. Click “New Entry” to add one.
               </p>
             )}
           </div>
@@ -2219,6 +2446,7 @@ export function TimeTrackingPage() {
           columns={allColumns}
           rowKey={(e) => e.sourceId}
           onRowClick={startEditEntry}
+          onEditRow={(e) => startEditEntry(e)}
           searchPlaceholder="Search note, client, or project"
           dashedAddRow={{
             label: "New Time Entry",
@@ -2268,18 +2496,29 @@ export function TimeTrackingPage() {
               label: "Mark as Billed",
               icon: <CheckCircle2 size={13} />,
               onClick: async (selected, clear) => {
-                let failed = 0;
-                for (const e of selected) {
-                  try {
-                    await updateEntry.mutateAsync({ sourceId: e.sourceId, body: { billed: true } });
-                  } catch {
-                    failed++;
-                  }
+                const ids = selected.filter((e) => !entryIsBilled(e)).map((e) => e.sourceId);
+                if (!ids.length) {
+                  toast("The selected entries are already billed", "error");
+                  return;
                 }
-                if (failed)
-                  toast(`${failed} of ${selected.length} entries could not be updated`, "error");
-                else toast(`Marked ${selected.length} time entries as Billed`, "success");
-                clear();
+                // One request: the server marks all of them or none (Non-Billable time can't be).
+                try {
+                  const res = await apiSend<{ ok: boolean; error?: string }>(
+                    `/api/resources/timeEntries/${encodeURIComponent(ids[0])}/actions/mark_billed`,
+                    "POST",
+                    { timeEntryIds: ids },
+                  );
+                  if (!res.ok) throw new Error(res.error || "Couldn't mark the entries as billed");
+                  toast(
+                    `Marked ${ids.length} time ${ids.length === 1 ? "entry" : "entries"} as Billed`,
+                    "success",
+                  );
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : String(err), "error");
+                } finally {
+                  await qc.invalidateQueries({ queryKey: ["resources"] });
+                  clear();
+                }
               },
             },
             {

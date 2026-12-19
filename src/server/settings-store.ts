@@ -13,7 +13,7 @@ import { businessSettings, businesses } from "../db/schema";
 import { EMPTY_BUSINESS_PROFILE } from "../shared/business";
 import type { BusinessProfile } from "../shared/business";
 import { documentBrandFrom } from "../shared/document-style";
-import { timeEntryFormat } from "../shared/time-entry-times";
+import { timeEntryFormat, timeWeekStart } from "../shared/time-entry-times";
 import {
   fiscalStartFromStored,
   fiscalStartMonthFromEnd,
@@ -179,7 +179,7 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     allowPartial: false,
     allowTips: false,
   },
-  "time-tracking": { format: "decimal", roundTo: "none", entryFormat: "duration" },
+  "time-tracking": { format: "decimal", roundTo: "none", entryFormat: "duration", weekStart: "0" },
   "recurring-templates": { autoApplyCredits: true },
   accounting: { advancedAccounting: false, financialLockDate: "" },
   apps: { connectedApps: [] },
@@ -590,6 +590,7 @@ export function getBusinessProfile(db: DatabaseClient): BusinessProfile {
     fiscalYearStartDay: fiscalStart.day,
     documentBrand: documentBrandFrom(all),
     timeEntryFormat: timeEntryFormat(all["time-tracking"]?.entryFormat),
+    timeWeekStart: timeWeekStart(all["time-tracking"]?.weekStart),
   };
 }
 
@@ -612,6 +613,7 @@ const PROFILE_TO_SETTINGS: Record<keyof BusinessProfile, [string, string] | null
   fiscalYearStartDay: null,
   documentBrand: null,
   timeEntryFormat: null,
+  timeWeekStart: null,
 };
 
 export function updateBusinessProfile(

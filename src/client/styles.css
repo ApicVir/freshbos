@@ -4046,3 +4046,14 @@ main.content:focus {
     display: none;
   }
 }
+
+/* The timer's pop-out window (/timer): the timer fills the window. */
+.ui-floating-timer.ui-floating-timer-popout {
+  position: static;
+  width: auto;
+  max-width: 420px;
+  margin: 0 auto;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+}

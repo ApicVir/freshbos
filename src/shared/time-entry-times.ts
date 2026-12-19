@@ -15,6 +15,39 @@ export function timeEntryFormat(value: unknown): TimeEntryFormat {
   return value === "startEnd" ? "startEnd" : "duration";
 }
 
+/** Settings → Time Tracking → "Week starts on": 0 = Sunday … 6 = Saturday (FreshBooks: Sunday). */
+export function timeWeekStart(value: unknown): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 && n <= 6 ? n : 0;
+}
+
+/**
+ * Seconds for a typed duration, as FreshBooks' time fields take it: "1:30", "0:90", "1:30:15",
+ * "1.5", "1h30m", "1h 30m", "2h", "45m", "90 min". "" is 0; anything else is null.
+ */
+export function parseDurationInput(value: string): number | null {
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed) return 0;
+  const hms = /^(\d+):(\d{1,2}):(\d{1,2})$/.exec(trimmed);
+  if (hms) return Number(hms[1]) * 3600 + Number(hms[2]) * 60 + Number(hms[3]);
+  // Minutes may run past 59 ("0:90" = 1:30).
+  const hm = /^(\d+):(\d+)$/.exec(trimmed);
+  if (hm) return Number(hm[1]) * 3600 + Number(hm[2]) * 60;
+  if (/^\d*\.?\d+$/.test(trimmed)) return Math.round(Number(trimmed) * 3600);
+  const units =
+    /^(?:(\d*\.?\d+)\s*(?:h|hr|hrs|hour|hours))?\s*(?:(\d+)\s*(?:m|min|mins|minute|minutes))?$/.exec(
+      trimmed,
+    );
+  if (units && (units[1] !== undefined || units[2] !== undefined))
+    return Math.round(Number(units[1] ?? 0) * 3600) + Number(units[2] ?? 0) * 60;
+  return null;
+}
+
+/** A timer's seconds rounded to the nearest minute (at least one), as FreshBooks' timer logs them. */
+export function timerMinuteSeconds(seconds: number): number {
+  return Math.max(60, Math.round(Math.max(0, seconds) / 60) * 60);
+}
+
 /**
  * Minutes after midnight for a typed clock time: "9:30", "09:30", "13:05", "930", "9", "9am", "9:30 pm",
  * "12 AM" (midnight). Null when it isn't a time of day.
