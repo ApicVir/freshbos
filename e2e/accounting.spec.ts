@@ -102,7 +102,9 @@ test("the lock date blocks a backdated edit", async ({ page }) => {
 
   await page.goto("/settings/accounting");
   await expect(page.getByRole("main")).toContainText("Lock Your Books");
-  await expect(page.getByRole("textbox", { name: "Lock date" })).toHaveValue(`${LOCK_YEAR}-06-30`);
+  await expect(page.getByRole("textbox", { name: "Lock date" })).toHaveValue(
+    `06/30/${LOCK_YEAR}`, // the business's date format (en-US), #544
+  );
 
   await page.goto(`/expenses/${expense.sourceId}/edit`);
   await page.getByRole("textbox", { name: /Amount \(USD\)/ }).fill("45");

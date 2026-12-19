@@ -1,44 +1,98 @@
-// The shared date field (#504): one labelled text box for YYYY-MM-DD and a calendar button.
+// The shared date field (#504): one labelled text box for a date in the business's format (#544)
+// and a calendar button.
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { fieldDateFormat } from "../../shared/field-date-format";
+import { setFormatDefaults } from "../lib/format";
 import { DatePicker, parseTypedDate, typedDateProblem } from "./date-input";
 import { Field } from "./form-bits";
 
+const US = fieldDateFormat("en-US");
+const GB = fieldDateFormat("en-GB");
+const DE = fieldDateFormat("de-DE");
+const CA = fieldDateFormat("en-CA");
+
+describe("the business's date format", () => {
+  it("writes dates as digits in the locale's order", () => {
+    expect(US.format("2026-03-31")).toBe("03/31/2026");
+    expect(US.pattern).toBe("MM/DD/YYYY");
+    expect(GB.format("2026-03-31")).toBe("31/03/2026");
+    expect(GB.pattern).toBe("DD/MM/YYYY");
+    expect(DE.format("2026-03-31")).toBe("31.03.2026");
+    expect(DE.pattern).toBe("DD.MM.YYYY");
+    expect(CA.format("2026-03-31")).toBe("2026-03-31");
+    expect(CA.pattern).toBe("YYYY-MM-DD");
+    // An unknown locale falls back rather than throwing.
+    expect(fieldDateFormat("not a locale").format("2026-03-31")).toBe("03/31/2026");
+  });
+});
+
 describe("typed dates", () => {
-  it("accepts a real calendar date and normalizes it", () => {
-    expect(parseTypedDate("2020-12-31")).toBe("2020-12-31");
-    expect(parseTypedDate(" 2020/1/5 ")).toBe("2020-01-05");
-    expect(parseTypedDate("2024-02-29")).toBe("2024-02-29");
+  it("accepts a real calendar date in the business's format and normalizes it", () => {
+    expect(parseTypedDate("12/31/2020", US)).toBe("2020-12-31");
+    expect(parseTypedDate("1/5/2020", US)).toBe("2020-01-05");
+    expect(parseTypedDate("31/12/2020", GB)).toBe("2020-12-31");
+    expect(parseTypedDate("5/1/2020", GB)).toBe("2020-01-05");
+    expect(parseTypedDate("31.12.2020", DE)).toBe("2020-12-31");
+    expect(parseTypedDate("02/29/2024", US)).toBe("2024-02-29");
+  });
+
+  it("always accepts YYYY-MM-DD (and YYYY/M/D), whatever the format", () => {
+    for (const fmt of [US, GB, DE, CA]) {
+      expect(parseTypedDate("2020-12-31", fmt)).toBe("2020-12-31");
+      expect(parseTypedDate(" 2020/1/5 ", fmt)).toBe("2020-01-05");
+    }
   });
 
   it("refuses dates that don't exist and anything that isn't a date", () => {
-    expect(parseTypedDate("2026-02-30")).toBeNull();
-    expect(parseTypedDate("2025-02-29")).toBeNull();
-    expect(parseTypedDate("2026-13-01")).toBeNull();
-    expect(parseTypedDate("12/31/2020")).toBeNull();
-    expect(parseTypedDate("")).toBeNull();
+    expect(parseTypedDate("2026-02-30", US)).toBeNull();
+    expect(parseTypedDate("02/30/2026", US)).toBeNull();
+    expect(parseTypedDate("30/02/2026", GB)).toBeNull();
+    expect(parseTypedDate("02/29/2025", US)).toBeNull();
+    expect(parseTypedDate("13/01/2026", US)).toBeNull();
+    // A two-digit year is ambiguous: not taken.
+    expect(parseTypedDate("12/31/20", US)).toBeNull();
+    expect(parseTypedDate("12/31/2020", CA)).toBeNull();
+    expect(parseTypedDate("", US)).toBeNull();
   });
 
   it("says why, in the API's words for an impossible date", () => {
-    expect(typedDateProblem("2026-02-30")).toBe("2026-02-30 isn't a real date.");
-    expect(typedDateProblem("2026/2/30")).toBe("2026-02-30 isn't a real date.");
-    expect(typedDateProblem("next tuesday")).toMatch(/YYYY-MM-DD/);
-    expect(typedDateProblem("2026-02-28")).toBeNull();
-    expect(typedDateProblem("")).toBeNull();
+    expect(typedDateProblem("2026-02-30", US)).toBe("2026-02-30 isn't a real date.");
+    expect(typedDateProblem("02/30/2026", US)).toBe("02/30/2026 isn't a real date.");
+    expect(typedDateProblem("next tuesday", US)).toBe(
+      "Type the date as MM/DD/YYYY, like 03/31/2026, or as YYYY-MM-DD.",
+    );
+    expect(typedDateProblem("next tuesday", CA)).toBe(
+      "Type the date as YYYY-MM-DD, like 2026-03-31.",
+    );
+    expect(typedDateProblem("02/28/2026", US)).toBeNull();
+    expect(typedDateProblem("", US)).toBeNull();
   });
 });
 
 describe("DatePicker", () => {
+  beforeEach(() => setFormatDefaults({ locale: "en-US" }));
+  afterEach(() => setFormatDefaults({ locale: "en-US" }));
+
+  it("shows the date in the business's format, with its pattern as the placeholder", () => {
+    setFormatDefaults({ locale: "en-GB" });
+    const html = renderToStaticMarkup(
+      <DatePicker value="2026-03-31" onChange={() => {}} aria-label="Due Date" />,
+    );
+    expect(html).toContain('value="31/03/2026"');
+    expect(html).toContain('placeholder="DD/MM/YYYY"');
+  });
+
   it("is one text box and a Choose date button, with no part names of its own", () => {
     const html = renderToStaticMarkup(
       <DatePicker value="2026-03-31" onChange={() => {}} aria-label="Due Date" />,
     );
     expect(html).toContain('type="text"');
     expect(html).toContain('aria-label="Due Date"');
-    expect(html).toContain('value="2026-03-31"');
-    expect(html).toContain('placeholder="YYYY-MM-DD"');
+    expect(html).toContain('value="03/31/2026"');
+    expect(html).toContain('placeholder="MM/DD/YYYY"');
     expect(html).toMatch(/<button[^>]*aria-label="Choose date"[^>]*aria-haspopup="dialog"/);
     expect(html).not.toContain('type="date"');
     expect(html).not.toMatch(/aria-label="(Year|Month|Day)"/);

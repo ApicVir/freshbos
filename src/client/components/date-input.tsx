@@ -1,47 +1,57 @@
 /**
- * The one date field (#504): a labelled text box that takes a typed YYYY-MM-DD date, and a
- * "Choose date" button that opens a calendar.
+ * The one date field (#504): a labelled text box that shows and takes dates in the business's
+ * number and date format (06/30/2026 in en-US, 30/06/2026 in en-GB; #544) or as YYYY-MM-DD, and a
+ * "Choose date" button that opens a calendar. Values in and out are always YYYY-MM-DD.
  *
  * Chrome's `<input type="date">` exposes its year, month and day parts with names of their own, so
  * a labelled native date input is read as "Year Year" or "Month Month" by screen readers, and the
  * parts' order follows the browser's locale rather than the business's. This field is a plain text
- * box with one name (its label), so a screen reader says the label once, and the person can type
- * the date in the order the app stores it.
+ * box with one name (its label), so a screen reader says the label once, and the person types the
+ * date in the business's order, the same order it is shown in.
  *
- * Every keystroke that makes a real date reports it. Leaving the field (or Enter) tidies "2026/1/5"
- * into "2026-01-05". A date that can't exist ("2026-02-30") or isn't a date is refused, the way the
- * API refuses it (src/shared/iso-date.ts): the field goes back to the date it holds, says why under
- * the field (role="alert", and it describes the field), and stays invalid until the next edit, so
- * the date saved is always the date shown.
+ * Every keystroke that makes a whole date (written the way the field shows dates, or YYYY-MM-DD)
+ * reports it. Leaving the field (or Enter) tidies "6/5/2026" or "2026/6/5" into the business's
+ * format. A date that can't exist ("02/30/2026") or isn't a date is refused, the way the API
+ * refuses it (src/shared/iso-date.ts): the field goes back to the date it holds, says why under the
+ * field (role="alert", and it describes the field), and stays invalid until the next edit, so the
+ * date saved is always the date shown.
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Calendar as CalIcon, ChevronLeft, ChevronRight } from "lucide-react";
-import { invalidDateMessage, isRealIsoDate } from "../../shared/iso-date";
+import { fieldDateFormat, fieldDateProblem, parseFieldDate } from "../../shared/field-date-format";
+import type { FieldDateFormat } from "../../shared/field-date-format";
+import { isRealIsoDate } from "../../shared/iso-date";
 import { defaultLocale } from "../lib/format";
 import { withDescription } from "./decimal-input";
 
 // useLayoutEffect warns during SSR; the attributes it sets only matter in the browser.
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
-const TYPED = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/;
+/** The business's date format (its locale), which date fields show and take. */
+function businessDateFormat(): FieldDateFormat {
+  return fieldDateFormat(defaultLocale());
+}
 
-/** A typed date (YYYY-MM-DD, or YYYY/M/D) as YYYY-MM-DD when it is a real calendar date, else null. */
-export function parseTypedDate(text: string): string | null {
-  const m = TYPED.exec(text.trim());
-  if (!m) return null;
-  const iso = `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
-  return isRealIsoDate(iso) ? iso : null;
+/**
+ * A typed date (in the business's format, or YYYY-MM-DD / YYYY/M/D) as YYYY-MM-DD when it is a
+ * real calendar date, else null.
+ */
+export function parseTypedDate(text: string, fmt = businessDateFormat()): string | null {
+  return parseFieldDate(text, fmt);
 }
 
 /** Why typed text isn't a date the field can take, or null when it is one (or is empty). */
-export function typedDateProblem(text: string): string | null {
+export function typedDateProblem(text: string, fmt = businessDateFormat()): string | null {
+  return fieldDateProblem(text, fmt);
+}
+
+/** True when `text` is a whole date as typed: YYYY-MM-DD, or exactly how the field shows it. */
+function wholeDate(text: string, fmt: FieldDateFormat): string | null {
   const t = text.trim();
-  if (!t || parseTypedDate(t)) return null;
-  const m = TYPED.exec(t);
-  if (m)
-    return `${invalidDateMessage(`${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`)}.`;
-  return "Type the date as YYYY-MM-DD, like 2026-03-31.";
+  if (isRealIsoDate(t)) return t;
+  const parsed = parseFieldDate(t, fmt);
+  return parsed && fmt.format(parsed) === t ? parsed : null;
 }
 
 /** First day of the week for a locale (0 = Sunday … 6 = Saturday), from Intl week info when the browser has it. */
@@ -374,14 +384,14 @@ export type DatePickerProps = {
 };
 
 /**
- * The shared date field: a text box for YYYY-MM-DD and a calendar button. Put it in a `Field` (or
+ * The shared date field: a text box for a date in the business's format and a calendar button. Put it in a `Field` (or
  * give it an `id` its `<label>` points at, or an `aria-label`): the text box is the labelled
  * control, so a Field's hint and error describe it and its error marks it invalid (#443).
  */
 export function DatePicker({
   value,
   onChange,
-  placeholder = "YYYY-MM-DD",
+  placeholder,
   id,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledby,
@@ -394,23 +404,31 @@ export function DatePicker({
   calendarLabel = "Choose date",
 }: DatePickerProps) {
   const current = value ?? "";
-  const [text, setText] = useState(current);
+  const fmt = businessDateFormat();
+  const shown = (iso: string) => (iso ? fmt.format(iso) : "");
+  const [text, setText] = useState(() => shown(current));
   // Why the last typed text was refused: said under the field until the next edit.
   const [problem, setProblem] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const problemId = useId();
 
   // A new value from outside (a picked day, a reset form) replaces the text; the value this field
-  // just reported doesn't, so "2026/1/5" stays as typed until the field is left.
+  // just reported doesn't, so "2026-01-05" stays as typed until the field is left. When the
+  // business's format arrives (or changes), a field that isn't being typed in is rewritten in it.
   useEffect(() => {
     setText((t) => {
-      const shown = t.trim() ? parseTypedDate(t) : "";
-      if (shown === current) return t;
+      const typed = t.trim() ? parseFieldDate(t, fmt) : "";
+      if (typed === current)
+        return typeof document !== "undefined" && document.activeElement === input.current
+          ? t
+          : shown(current);
       setProblem(null);
       input.current?.setCustomValidity("");
-      return current;
+      return shown(current);
     });
-  }, [current]);
+    // `shown` follows `fmt`, which is keyed by its locale.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current, fmt.locale]);
 
   // After every render: describe the field by the refusal while there is one, and keep an
   // aria-invalid that a surrounding Field set (React drops it when `problem` clears).
@@ -433,18 +451,18 @@ export function DatePicker({
   const commit = () => {
     const t = text.trim();
     if (!t) return;
-    const parsed = parseTypedDate(t);
+    const parsed = parseFieldDate(t, fmt);
     if (parsed) {
-      if (parsed !== text) setText(parsed);
+      if (shown(parsed) !== text) setText(shown(parsed));
       if (parsed !== current) onChange(parsed);
       return;
     }
-    const why = typedDateProblem(t) ?? "";
-    const kept = current ? ` It's still ${current}.` : "";
+    const why = fieldDateProblem(t, fmt) ?? "";
+    const kept = current ? ` It's still ${shown(current)}.` : "";
     const message = `${why}${kept}`;
     setProblem(message);
     input.current?.setCustomValidity(message);
-    setText(current);
+    setText(shown(current));
   };
 
   return (
@@ -457,10 +475,10 @@ export function DatePicker({
           inputMode="numeric"
           autoComplete="off"
           spellCheck={false}
-          maxLength={10}
+          maxLength={20}
           className={`input ${className ?? ""}`}
           style={style}
-          placeholder={placeholder}
+          placeholder={placeholder ?? fmt.pattern}
           aria-label={ariaLabel}
           aria-labelledby={ariaLabelledby}
           aria-invalid={problem || ariaInvalid ? true : undefined}
@@ -478,9 +496,10 @@ export function DatePicker({
               if (current) onChange("");
               return;
             }
-            // Only a whole YYYY-MM-DD date is reported while typing: "2026-02-3" is on its way to
+            // Only a whole date is reported while typing: "2026-02-3" is on its way to
             // "2026-02-30", not February 3.
-            if (isRealIsoDate(t) && t !== current) onChange(t);
+            const whole = wholeDate(t, fmt);
+            if (whole && whole !== current) onChange(whole);
           }}
           onBlur={commit}
           onKeyDown={(e) => {
@@ -493,7 +512,7 @@ export function DatePicker({
           label={calendarLabel}
           onChange={(iso) => {
             clearProblem();
-            setText(iso);
+            setText(shown(iso));
             if (iso !== current) onChange(iso);
           }}
         />
