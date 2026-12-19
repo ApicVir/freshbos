@@ -7,6 +7,7 @@ import { createHash, createHmac } from "node:crypto";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { hashPassword, sha256Hex } from "../security/passwords";
 import { ensureAuthTables } from "../services/auth-store";
+import { TWO_FACTOR_MAX_FAILURES } from "./handler";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 type App = ReturnType<typeof createTestApp>;
@@ -340,5 +341,43 @@ describe("two-factor authentication", () => {
     const after = seen.slice(2);
     expect(after.some((e) => e.type === "auth.two_factor.failed" && e.user === id)).toBe(true);
     expect(after.some((e) => e.type === "auth.two_factor.locked" && e.user === id)).toBe(true);
+  });
+
+  it("locks a member's codes after too many wrong ones, across new sign-ins and addresses", async () => {
+    const app = await setupOwner();
+    const { secret } = await enableTwoFactor(app);
+    let wrong = 0;
+    // Each sign-in gets a fresh two_factor cookie (and its own tries); the member's count carries on.
+    while (wrong < TWO_FACTOR_MAX_FAILURES) {
+      app.setCookie("");
+      expect((await login(app)).json.twoFactorRequired).toBe(true);
+      for (let i = 0; i < 3 && wrong < TWO_FACTOR_MAX_FAILURES; i++, wrong++) {
+        const res = await app.request(
+          "POST",
+          "/api/auth/two-factor/verify-totp",
+          { code: "000000" },
+          ip(),
+        );
+        expect(res.status).not.toBe(200);
+      }
+    }
+    app.setCookie("");
+    expect((await login(app)).json.twoFactorRequired).toBe(true);
+    const locked = await app.request(
+      "POST",
+      "/api/auth/two-factor/verify-totp",
+      { code: totp(secret) },
+      ip(),
+    );
+    expect(locked.status).toBe(429);
+    expect(app.getCookie()).not.toContain("freshbos_session=");
+    // Backup codes are locked too.
+    const backup = await app.request(
+      "POST",
+      "/api/auth/two-factor/verify-backup-code",
+      { code: "abcde-fghij" },
+      ip(),
+    );
+    expect(backup.status).toBe(429);
   });
 });
