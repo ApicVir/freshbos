@@ -1714,6 +1714,19 @@ function listResourcesUnpaged(
         .from(recurringProfiles)
         .orderBy(desc(recurringProfiles.createDate), desc(recurringProfiles.id))
         .all();
+      // The date each template last issued an invoice (null before its first).
+      const lastIssued = new Map(
+        db
+          .select({
+            profile: recurringRuns.profileSourceId,
+            last: sql<string>`max(${recurringRuns.issueDate})`,
+          })
+          .from(recurringRuns)
+          .where(sql`${recurringRuns.invoiceSourceId} IS NOT NULL`)
+          .groupBy(recurringRuns.profileSourceId)
+          .all()
+          .map((r) => [r.profile, r.last] as const),
+      );
       return applyCommonFilters(
         rows.map((r) => ({
           ...r,
@@ -1721,6 +1734,7 @@ function listResourcesUnpaged(
           sourceNumber: r.profileNumber,
           issueDate: r.createDate,
           dueDate: r.nextDate,
+          lastIssueDate: lastIssued.get(r.sourceId) ?? null,
         })),
         query,
         opts,

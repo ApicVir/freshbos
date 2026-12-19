@@ -42,7 +42,7 @@ import { useCurrentUser } from "./ops/shared";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { defaultCurrency, defaultLocale, money } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
-import { formatUnitCost, UNIT_COST_DECIMALS } from "../../shared/money";
+import { formatUnitCost, normalizeUnitCost, UNIT_COST_DECIMALS } from "../../shared/money";
 import { expenseBilledAmount } from "../../shared/project-expenses";
 import { compoundTaxLookup } from "../../shared/document-math";
 import { useBusinessProfile, useToday } from "../lib/business";
@@ -97,7 +97,12 @@ import {
 import type { ScheduleValues } from "./recurring-schedule";
 import { RecurringTemplateSettings } from "./documents/recurring-template-settings";
 import { CLIENT_REQUEST_ID_KEY, EXPECTED_VERSION_KEY } from "../../shared/record-version";
-import { templateBody, templateSettingsFrom } from "./documents/recurring-template";
+import {
+  templateBody,
+  templateSettingsFrom,
+  pastNextDateProblem,
+  templateSettingsProblem,
+} from "./documents/recurring-template";
 import type { TemplateSettingsValues } from "./documents/recurring-template";
 import { generateNowMessage } from "./documents/generate-now";
 import type { GenerateNowResult } from "./documents/generate-now";
@@ -278,7 +283,8 @@ function lineExpenseId(l: Raw): string | undefined {
 export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
   const arr = (raw?.lines as Raw[] | undefined) ?? [];
   return arr.map((l, idx) => {
-    const rate = amt(l.rate ?? l.unitCost ?? l.unit_cost ?? 0);
+    // At most UNIT_COST_DECIMALS, as stored: a 33.335 rate never shows as 33.334999084472656.
+    const rate = normalizeUnitCost(amt(l.rate ?? l.unitCost ?? l.unit_cost ?? 0));
     const qty = amt(l.qty ?? l.quantity ?? 1);
     const lineTotal = amt(l.lineTotal ?? l.amount) || rate * qty;
     const taxName1 = l.taxName1 ? String(l.taxName1) : undefined;
@@ -633,6 +639,7 @@ export function InvoiceFormPage() {
   );
   const saveRecurring = useSaveRecurringTemplate();
   const [recurringClientId, setRecurringClientId] = useState<string | undefined>();
+  const [recurringOnlinePayments, setRecurringOnlinePayments] = useState(true);
 
   const handleSaveDraft = async (doc: PaperDocumentData) => {
     if (!doc.client?.id) {
@@ -712,13 +719,19 @@ export function InvoiceFormPage() {
         attachmentsSlot={<DocumentAttachments kind="invoice" sourceId={undefined} compact />}
         renderUnbilledImport={renderUnbilledImport}
         saveLabel={makeRecurring ? "Save Recurring Template" : undefined}
+        // A template has no dates, deposit, payment schedule, partial payments, reminders or late
+        // fee of its own (each invoice it makes gets the client's), so they're hidden, as in the
+        // template editor, rather than shown and dropped.
+        recurringTemplate={makeRecurring}
         onClientChange={setRecurringClientId}
+        onOnlinePaymentsChange={setRecurringOnlinePayments}
         settingsSlot={
           <RecurringTemplateSettings
             value={recurring}
             onChange={setRecurring}
             enabled={makeRecurring}
             onToggle={setMakeRecurring}
+            onlinePaymentsEnabled={recurringOnlinePayments}
             clientSourceId={recurringClientId}
           />
         }
@@ -869,6 +882,16 @@ export function InvoiceEditPage() {
   };
 
   const back = () => navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId }) });
+  // Who Send To… addresses: the client picked in the editor, from the client list (the editor can
+  // open before the list arrives, so its own copy may have no email), as on the invoice page.
+  const sendClient = (doc: PaperDocumentData): PaperClientInfo | undefined => {
+    const id = doc.client?.id ?? inv.clientSourceId ?? undefined;
+    const row = clientsList.find((c) => c.sourceId === id);
+    const fromList = row ? mapClientRowToPaperClient(row, raw) : undefined;
+    return fromList
+      ? { ...doc.client, ...fromList, email: fromList.email || doc.client?.email }
+      : doc.client;
+  };
 
   const handleSave = async (doc: PaperDocumentData) => {
     const body = paperDocToApiBody(doc);
@@ -912,14 +935,15 @@ export function InvoiceEditPage() {
           documentType="Invoice"
           attachmentCount={invoiceAttachments.data?.length ?? 0}
           documentNumber={pendingSendDoc.documentNumber}
-          recipientEmail={pendingSendDoc.client?.email ?? ""}
-          clientSourceId={pendingSendDoc.client?.id}
-          recipientName={emailGreetingName(pendingSendDoc.client)}
-          language={pendingSendDoc.client?.language}
-          amountFormatted={money(
+          recipientEmail={sendClient(pendingSendDoc)?.email ?? ""}
+          clientSourceId={sendClient(pendingSendDoc)?.id}
+          recipientName={emailGreetingName(sendClient(pendingSendDoc))}
+          language={sendClient(pendingSendDoc)?.language}
+          // As on the invoice page: "$100.00 USD".
+          amountFormatted={`${money(
             pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
-          )}
+          )} ${pendingSendDoc.currencyCode ?? defaultCurrency()}`}
           amount={pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0}
           currencyCode={pendingSendDoc.currencyCode ?? defaultCurrency()}
           onSent={async (emailPayload) => {
@@ -965,7 +989,12 @@ function useSaveRecurringTemplate() {
   return async (
     doc: PaperDocumentData,
     settings: TemplateSettingsValues,
-    existing: { sourceId: string; createDate?: string | null; occurrences?: number | null } | null,
+    existing: {
+      sourceId: string;
+      createDate?: string | null;
+      occurrences?: number | null;
+      nextDate?: string | null;
+    } | null,
     /** The version the edit form loaded: the save is refused (409) if it changed since. */
     expectedVersion?: string,
   ) => {
@@ -973,7 +1002,10 @@ function useSaveRecurringTemplate() {
       toast("Please select or add a client before saving", "error");
       return;
     }
-    const problem = scheduleProblem(settings.schedule, "invoice");
+    const problem =
+      scheduleProblem(settings.schedule, "invoice") ??
+      templateSettingsProblem(settings) ??
+      pastNextDateProblem(settings.schedule.nextDate, today, existing?.nextDate);
     if (problem) {
       toast(problem, "error");
       return;
@@ -998,12 +1030,23 @@ function useSaveRecurringTemplate() {
       qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
       qc.invalidateQueries({ queryKey: ["resource", "recurringProfiles"] });
       const id = res.data?.sourceId;
-      if (!existing && id && String(body.nextDate) <= today) {
-        const run = await apiSend<GenerateNowResult>(
-          `/api/resources/recurringProfiles/${encodeURIComponent(id)}/actions/generate_now`,
-          "POST",
-          {},
-        );
+      // Only a template that starts today issues now (a past date is refused above). The schedule
+      // may already have issued it in the meantime: that is the same invoice, not a second one.
+      if (!existing && id && String(body.nextDate) === today) {
+        let run: GenerateNowResult;
+        try {
+          run = await apiSend<GenerateNowResult>(
+            `/api/resources/recurringProfiles/${encodeURIComponent(id)}/actions/generate_now`,
+            "POST",
+            {},
+          );
+        } catch (err) {
+          if ((err as { status?: number })?.status !== 409) throw err;
+          qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+          toast("Recurring template created. Today's invoice has been issued.", "success");
+          navigate({ to: "/recurring-templates" });
+          return;
+        }
         qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
         const { message, tone } = generateNowMessage(run);
         toast(`Recurring template created. ${message}`, tone);
@@ -1073,6 +1116,7 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
   const tpl = template.data?.data;
   const loadedVersion = useLoadedVersion(template.data?.version);
   const [clientId, setClientId] = useState<string | undefined>();
+  const [onlinePayments, setOnlinePayments] = useState(true);
   const [settings, setSettings] = useState<TemplateSettingsValues | null>(null);
   const effectiveSettings = settings ?? templateSettingsFrom(tpl, today);
 
@@ -1173,10 +1217,12 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
       onSend={onSave}
       onCreateInlineClient={createInlineClient}
       onClientChange={setClientId}
+      onOnlinePaymentsChange={setOnlinePayments}
       settingsSlot={
         <RecurringTemplateSettings
           value={effectiveSettings}
           onChange={setSettings}
+          onlinePaymentsEnabled={onlinePayments}
           showStatus={Boolean(tpl)}
           clientSourceId={clientId}
           templateSourceId={tpl?.sourceId}

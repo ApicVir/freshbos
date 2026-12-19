@@ -97,10 +97,11 @@ import {
   MAX_MARK_PAID,
   MAX_PRINT,
   apiLineFromPaper,
-  badDebtLine,
+  badDebtLines,
   draftsToMarkSent,
   filterExport,
   hasAutomaticReminders,
+  remindersScheduleText,
   remindersToTurnOn,
   invoicesPrintUrl,
   isDraftInvoice,
@@ -1324,6 +1325,7 @@ export function InvoicesPage() {
         <BulkMarkPaidModal
           count={bulkPaid.rows.length}
           today={today}
+          issueDates={bulkPaid.rows.map((r) => r.createDate)}
           onClose={() => setBulkPaid(null)}
           onConfirm={async ({ date, method }) => {
             const unpaid = bulkPaid.rows;
@@ -1980,19 +1982,21 @@ export function InvoiceDetailPage() {
       refresh();
       qc.invalidateQueries({ queryKey: ["resources", "sentEmails"] });
       toast("Payment reminder sent", "success");
-      // FreshBooks: a one-off reminder, "or set up automatic reminders" for this invoice.
+      // FreshBooks: a one-off reminder, "or set up automatic reminders" for this invoice. The
+      // question names the days, since with every reminder off in Settings all of them are offered.
+      if (hasAutomaticReminders(inv)) return;
+      const settings = normalizeRemindersSettings(
+        await apiGet<Record<string, unknown>>("/api/settings/reminders").catch(() => ({})),
+      );
+      const reminders = remindersToTurnOn(settings.reminders);
       if (
-        !hasAutomaticReminders(inv) &&
         window.confirm(
-          "Reminder sent. Turn on automatic reminders for this invoice, on the schedule in Settings → Reminders?",
+          `Reminder sent. Also send automatic reminders for this invoice, ${remindersScheduleText(reminders)}?`,
         )
       ) {
-        const settings = normalizeRemindersSettings(
-          await apiGet<Record<string, unknown>>("/api/settings/reminders").catch(() => ({})),
-        );
         await updateInvoice.mutateAsync({
           sourceId: inv.sourceId,
-          body: { lateReminders: remindersToTurnOn(settings.reminders) },
+          body: { lateReminders: reminders },
         });
         refresh();
         toast("Automatic reminders turned on", "success");
@@ -2071,17 +2075,18 @@ export function InvoiceDetailPage() {
     document.body.removeChild(a);
   };
 
-  // FreshBooks' Mark as Bad Debt in one step: a negative "Bad Debt" line (same tax as the other lines)
-  // brings the amount due to 0, and the server then counts the invoice as settled.
+  // FreshBooks' Mark as Bad Debt in one step: a negative "Bad Debt" line (same tax as the other lines;
+  // one per tax when they differ) brings the amount due to 0 with no tax left charged, and the server
+  // then counts the invoice as settled.
   const markBadDebt = () => {
-    const line = badDebtLine(paperLines, {
+    const badDebt = badDebtLines(paperLines, {
       discountPercent: amt(raw.discountPercent ?? raw.discount_value ?? 0),
       discountAmount: Math.abs(amt(inv.discountTotal ?? 0)),
       paid: amountPaid,
     });
-    if (!line) {
+    if (!badDebt) {
       toast(
-        "This invoice's lines have different taxes or a fixed discount. Edit it and add a negative Bad Debt line instead.",
+        "This invoice has part paid with lines taxed differently, or a fixed discount. Edit it and add negative Bad Debt lines instead.",
         "default",
       );
       return;
@@ -2089,14 +2094,16 @@ export function InvoiceDetailPage() {
     const amount = money(amountDue, currency);
     if (
       !window.confirm(
-        `Write off ${amount} as bad debt? A "Bad Debt" line of ${amount} is added, and the invoice is settled.`,
+        badDebt.length === 1
+          ? `Write off ${amount} as bad debt? A "Bad Debt" line of ${amount} is added, and the invoice is settled.`
+          : `Write off ${amount} as bad debt? A "Bad Debt" line is added for each tax on the invoice, so no tax is left charged, and the invoice is settled.`,
       )
     )
       return;
     return run(async () => {
       await updateInvoice.mutateAsync({
         sourceId: inv.sourceId,
-        body: { lines: [...paperLines.map(apiLineFromPaper), apiLineFromPaper(line)] },
+        body: { lines: [...paperLines, ...badDebt].map(apiLineFromPaper) },
       });
       refresh();
       toast("Marked as bad debt", "success");
@@ -3023,6 +3030,25 @@ interface RecurringProfileRow {
   discountValue?: string | null;
   discountTotal?: string | null;
   rawJson?: Raw | null;
+  /** When it last issued an invoice (the list adds it); null before its first. */
+  lastIssueDate?: string | null;
+}
+
+/** A template's status as a word: "Active", "Paused", "Completed" (stored in either case). */
+function templateStatusLabel(status: string | null | undefined): string {
+  const s = String(status || "Active").trim();
+  if (/^disabled$/i.test(s)) return "Paused";
+  return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+}
+
+/** The template's first line's item name (FreshBooks' Description column), else its description. */
+function templateDescription(r: RecurringProfileRow): string {
+  const lines = Array.isArray(r.linesJson) ? (r.linesJson as Raw[]) : [];
+  const raw = (r.rawJson ?? {}) as Raw;
+  const rawLines = Array.isArray(raw.lines) ? (raw.lines as Raw[]) : [];
+  const first = lines[0] ?? rawLines[0];
+  const name = first && typeof first.name === "string" ? first.name.trim() : "";
+  return name || (raw.description as string) || r.description || "Recurring billing template";
 }
 
 function frequencyLabelOf(value: string | null | undefined): string {
@@ -3151,12 +3177,9 @@ export function RecurringTemplatesPage() {
       header: "Description",
       width: "26%",
       render: (r: RecurringProfileRow) => {
-        const raw = (r.rawJson ?? {}) as Raw;
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <div className="cell-sub">
-              {(raw.description as string) || "Recurring billing template"}
-            </div>
+            <div className="cell-sub">{templateDescription(r)}</div>
             {Number(r.visibilityState ?? 0) === 2 ? (
               <div
                 className="cell-sub"
@@ -3174,11 +3197,19 @@ export function RecurringTemplatesPage() {
       header: "Last Issued / Next Issue Date",
       width: "20%",
       render: (r: RecurringProfileRow) => {
-        const raw = (r.rawJson ?? {}) as Raw;
+        const next = /^completed$/i.test(r.status ?? "") ? null : templateNextDate(r);
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <div className="cell-main">{formatDate(r.createDate)}</div>
-            <div className="cell-sub">Next: {formatDate(templateNextDate(r) || r.createDate)}</div>
+            <div className="cell-main">
+              {r.lastIssueDate ? formatDate(r.lastIssueDate) : "Not issued yet"}
+            </div>
+            <div className="cell-sub">
+              {next
+                ? `Next: ${formatDate(next)}`
+                : /^completed$/i.test(r.status ?? "")
+                  ? "No more invoices"
+                  : "Next: not set"}
+            </div>
           </div>
         );
       },
@@ -3217,7 +3248,7 @@ export function RecurringTemplatesPage() {
             {moneyCode(r.amount ?? 0, r.currencyCode ?? defaultCurrency())}
           </div>
           <div className="cell-sub">
-            <StatusBadge status={r.status || "Active"} />
+            <StatusBadge status={templateStatusLabel(r.status)} />
           </div>
         </div>
       ),
@@ -3346,11 +3377,17 @@ export function RecurringTemplatesPage() {
         onEditRow={(r) => {
           editTemplate(r);
         }}
+        // One confirmation, ours: a deleted template can be restored, so it isn't "can't be undone".
+        confirmDelete={false}
         onDeleteRow={
           view === "deleted"
             ? undefined
             : (r) => {
-                if (!window.confirm(`Delete recurring template ${r.sourceNumber ?? r.sourceId}?`))
+                if (
+                  !window.confirm(
+                    `Delete recurring template ${r.sourceNumber ?? r.sourceId}? It stops issuing invoices. You can restore it from the deleted templates.`,
+                  )
+                )
                   return;
                 deleteTemplate.mutate(r.sourceId, {
                   onSuccess: () => toast("Recurring template deleted", "success"),
@@ -3607,7 +3644,7 @@ export function RetainersPage() {
             )}
           </div>
           <div className="cell-sub">
-            <StatusBadge status={r.status || "Active"} />
+            <StatusBadge status={templateStatusLabel(r.status)} />
           </div>
         </div>
       ),

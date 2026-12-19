@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { frequencyCode, templateBody, templateSettingsFrom } from "./recurring-template";
+import {
+  frequencyCode,
+  pastNextDateProblem,
+  templateBody,
+  templateSettingsFrom,
+  templateSettingsProblem,
+} from "./recurring-template";
 import { frequencyLabel, scheduleFromCode, scheduleProblem } from "../recurring-schedule";
 
 describe("recurring template settings (#244)", () => {
@@ -152,5 +158,23 @@ describe("recurring template unbilled line and email (#244)", () => {
       isNew: true,
     });
     expect(off.unbilled).toBeNull();
+  });
+
+  // R3-Sales QA: a past date billed every missed period at once; "-5" days was saved as 5.
+  it("refuses a new or changed next issue date in the past, as FreshBooks does", () => {
+    expect(pastNextDateProblem("2026-12-01", "2026-12-18")).toMatch(/can't be in the past/);
+    expect(pastNextDateProblem("2026-12-18", "2026-12-18")).toBeNull();
+    expect(pastNextDateProblem("2027-01-01", "2026-12-18")).toBeNull();
+    // An existing template keeps the past date it already has (the schedule catches it up).
+    expect(pastNextDateProblem("2026-12-01", "2026-12-18", "2026-12-01")).toBeNull();
+    expect(pastNextDateProblem("2026-11-01", "2026-12-18", "2026-12-01")).toMatch(/past/);
+  });
+
+  it("refuses payment terms that aren't 0 to 365 days", () => {
+    const base = templateSettingsFrom(null, "2027-01-01");
+    for (const bad of ["-5", "1.5", "", "366", "abc"])
+      expect(templateSettingsProblem({ ...base, dueOffsetDays: bad })).toMatch(/0 to 365/);
+    for (const ok of ["0", "30", "365"])
+      expect(templateSettingsProblem({ ...base, dueOffsetDays: ok })).toBeNull();
   });
 });
