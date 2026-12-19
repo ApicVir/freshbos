@@ -32,6 +32,7 @@ import { PaperDocumentSheet } from "../components/kit";
 import { NotificationSettings } from "./notification-settings";
 import { APP_NAME } from "../../shared/app-info";
 import { MIN_PASSWORD_LENGTH } from "../../shared/password-policy";
+import { timeWeekStart } from "../../shared/time-entry-times";
 import { ROLE_DEFINITIONS } from "../../shared/roles";
 import {
   browserTimeZone,
@@ -577,6 +578,17 @@ const TIME_ENTRY_FORMAT_OPTIONS = [
 ];
 
 /** Settings → Time Tracking → Round time (minutes; the server accepts the same list). */
+/** FreshBooks: the timesheet's week can start on any day (Sunday by default). */
+const WEEK_START_OPTIONS = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+].map((label, i) => ({ value: String(i), label }));
+
 const TIME_ROUNDING_OPTIONS = [
   { value: "none", label: "Don't round (bill the exact time)" },
   { value: "1", label: "Up to the next minute" },
@@ -713,6 +725,7 @@ function useNormalizedSettings() {
             ? s(tt.roundTo)
             : "none",
           entryFormat: tt.entryFormat === "startEnd" ? "startEnd" : "duration",
+          weekStart: String(timeWeekStart(tt.weekStart)),
         },
         "recurring-templates": {
           autoApplyCredits: rt.autoApplyCredits !== false,
@@ -2672,6 +2685,13 @@ export function SettingsDetailPage() {
                   value={str("entryFormat") || "duration"}
                   options={TIME_ENTRY_FORMAT_OPTIONS}
                   onChange={set("entryFormat")}
+                />
+              </Field>
+              <Field label="Week starts on" full>
+                <Select
+                  value={str("weekStart") || "0"}
+                  options={WEEK_START_OPTIONS}
+                  onChange={set("weekStart")}
                 />
               </Field>
             </div>

@@ -1,9 +1,27 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Clock, Minimize2, Pause, Play, RotateCcw, X } from "lucide-react";
-import { clientNameMap, useCreateResource, useResourceList } from "../../lib/api";
+import {
+  Check,
+  Clock,
+  ExternalLink,
+  Minimize2,
+  Pause,
+  Play,
+  RotateCcw,
+  Square,
+  X,
+} from "lucide-react";
+import {
+  clientNameMap,
+  useCreateResource,
+  useResourceList,
+  useUpdateResource,
+} from "../../lib/api";
 import type { ClientRow, GenericRow } from "../../lib/api";
 import { useBusinessProfile } from "../../lib/business";
+import { useSession } from "../../lib/session";
 import { readStorage, writeStorage } from "../../lib/storage";
+import { isFlatRateProject } from "../../../shared/time-rates";
+import { timerMinuteSeconds } from "../../../shared/time-entry-times";
 import { Select } from "../inputs";
 import { useToast } from "../toast";
 
@@ -22,6 +40,24 @@ type StoredTimerState = {
   serviceSourceId: string;
   note: string;
   billable: boolean;
+  /** "Apply to retainer" when the client or project has one (FreshBooks' timer checkbox). */
+  applyToRetainer: boolean;
+  /** Resuming a logged entry ("Resume Timer on [Day]"): logging adds to it instead of a new one. */
+  resumeEntryId: string | null;
+  resumeLabel: string;
+};
+
+/** What "Start Timer" on a logged entry fills the timer with. */
+export type TimerPreset = {
+  clientSourceId?: string;
+  projectSourceId?: string;
+  serviceSourceId?: string;
+  note?: string;
+  billable?: boolean;
+  /** Resume this entry: the timer starts from its logged time. */
+  resumeEntryId?: string;
+  resumeLabel?: string;
+  elapsedSec?: number;
 };
 
 const DEFAULT_STATE: StoredTimerState = {
@@ -34,7 +70,11 @@ const DEFAULT_STATE: StoredTimerState = {
   projectSourceId: "",
   serviceSourceId: "",
   note: "",
-  billable: true,
+  // No client yet: internal time is Non-Billable (FreshBooks).
+  billable: false,
+  applyToRetainer: true,
+  resumeEntryId: null,
+  resumeLabel: "",
 };
 
 function loadTimerState(): StoredTimerState {
@@ -102,26 +142,40 @@ export function formatHMS(totalSeconds: number): string {
 }
 
 /**
- * Trigger opening and optionally starting the persistent bottom-right timer from anywhere.
+ * Trigger opening and optionally starting the persistent bottom-right timer from anywhere. A preset
+ * fills it from a logged entry ("Start Timer Today" / "Resume Timer on [Day]").
  */
-export function openFloatingTimer(autoStart = false) {
+export function openFloatingTimer(autoStart = false, preset?: TimerPreset) {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { autoStart } }));
+  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { autoStart, preset } }));
 }
+
+/** "HH:MM" for a timestamp, in the browser's clock (the time input's). */
+function clockOf(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+const NEW = "__new__";
 
 /**
  * Persistent bottom-right floating timer widget:
  * Live `00:00:00` counter, Client/Project/Service picker, Note, Start/Pause, and Log Time CTA.
  */
-export function FloatingTimer() {
+export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
   const toast = useToast();
   const [state, setState] = useState<StoredTimerState>(loadTimerState);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  /** Inline "+ New client / project / service" (FreshBooks creates them from the timer). */
+  const [creating, setCreating] = useState<"client" | "project" | "service" | null>(null);
+  const [newName, setNewName] = useState("");
 
-  const { timezone } = useBusinessProfile();
+  const { timezone, timeEntryFormat } = useBusinessProfile();
+  // Settings → Time Tracking → Start and end times: the timer has an editable start and no Pause.
+  const startEndMode = timeEntryFormat === "startEnd";
 
   // Only load pickers while the timer panel is actually visible.
-  const listsEnabled = state.open && !state.minimized;
+  const listsEnabled = popout || (state.open && !state.minimized);
   const { data: clients } = useResourceList<ClientRow>("clients", undefined, {
     enabled: listsEnabled,
   });
@@ -131,7 +185,14 @@ export function FloatingTimer() {
   const { data: services } = useResourceList<GenericRow>("services", undefined, {
     enabled: listsEnabled,
   });
+  const { data: retainers } = useResourceList<GenericRow>("retainers", undefined, {
+    enabled: listsEnabled,
+  });
   const createTimeEntry = useCreateResource("timeEntries");
+  const updateTimeEntry = useUpdateResource("timeEntries");
+  const createClient = useCreateResource<{ sourceId: string }>("clients");
+  const createProject = useCreateResource<{ sourceId: string }>("projects");
+  const createService = useCreateResource<{ sourceId: string }>("services");
 
   const cMap = clientNameMap(clients);
 
@@ -174,21 +235,46 @@ export function FloatingTimer() {
   // Listen for the global open-timer event
   useEffect(() => {
     const handler = (e: Event) => {
-      const detail = (e as CustomEvent<{ autoStart?: boolean }>).detail;
+      const detail = (e as CustomEvent<{ autoStart?: boolean; preset?: TimerPreset }>).detail;
+      const preset = detail?.preset;
+      if (preset) {
+        const busy = loadTimerState();
+        if (busy.running || busy.elapsedSec > 0) {
+          toast("The timer already has time on it. Log or reset it first.", "error");
+          setState((prev) => ({ ...prev, open: true, minimized: false }));
+          return;
+        }
+      }
       setState((prev) => {
-        const shouldStart = detail?.autoStart && !prev.running;
+        const base = preset
+          ? {
+              ...prev,
+              clientSourceId: preset.clientSourceId ?? "",
+              projectSourceId: preset.projectSourceId ?? "",
+              serviceSourceId: preset.serviceSourceId ?? "",
+              note: preset.note ?? "",
+              billable: preset.billable ?? prev.billable,
+              applyToRetainer: true,
+              resumeEntryId: preset.resumeEntryId ?? null,
+              resumeLabel: preset.resumeLabel ?? "",
+              elapsedSec: preset.elapsedSec ?? 0,
+              running: false,
+              startedAtMs: null,
+            }
+          : prev;
+        const shouldStart = detail?.autoStart && !base.running;
         return {
-          ...prev,
+          ...base,
           open: true,
           minimized: false,
-          running: shouldStart ? true : prev.running,
-          startedAtMs: shouldStart ? Date.now() : prev.startedAtMs,
+          running: shouldStart ? true : base.running,
+          startedAtMs: shouldStart ? Date.now() : base.startedAtMs,
         };
       });
     };
     window.addEventListener(OPEN_EVENT, handler);
     return () => window.removeEventListener(OPEN_EVENT, handler);
-  }, []);
+  }, [toast]);
 
   // Tick every second while running
   useEffect(() => {
@@ -211,18 +297,131 @@ export function FloatingTimer() {
       running: false,
       elapsedSec: 0,
       startedAtMs: null,
+      resumeEntryId: null,
+      resumeLabel: "",
     }));
   };
 
+  /** Start and End Time mode: the start time can be typed (today, in this browser's clock). */
+  const setStartClock = (hhmm: string) => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm);
+    if (!m) return;
+    const d = new Date();
+    d.setHours(Number(m[1]), Number(m[2]), 0, 0);
+    if (d.getTime() > Date.now()) return;
+    setState((prev) => ({ ...prev, running: true, elapsedSec: 0, startedAtMs: d.getTime() }));
+  };
+
+  /** The retainer this time draws down (same rule as the server), or null: hides the checkbox. */
+  const retainerFor = (clientId: string, projectId: string): GenericRow | null => {
+    const today = localDateTime(timezone).slice(0, 10);
+    const live = (r: GenericRow | undefined) =>
+      r &&
+      Number((r as Record<string, unknown>).visibilityState ?? 0) === 0 &&
+      String(r.status ?? "active").toLowerCase() === "active" &&
+      (!r.startDate || String(r.startDate).slice(0, 10) <= today);
+    const all = retainers ?? [];
+    const project = projectId ? (projects ?? []).find((p) => p.sourceId === projectId) : undefined;
+    if (project) {
+      const rid = String((project as Record<string, unknown>).retainerId ?? "");
+      const r = rid ? all.find((x) => x.sourceId === rid) : undefined;
+      return live(r) ? r! : null;
+    }
+    if (!clientId) return null;
+    return all.find((r) => String(r.clientSourceId ?? "") === clientId && live(r)) ?? null;
+  };
+
+  /** FreshBooks: internal time (no client) and flat-rate projects start Non-Billable. */
+  const defaultBillable = (clientId: string, projectId: string): boolean => {
+    const project = projectId ? (projects ?? []).find((p) => p.sourceId === projectId) : undefined;
+    if (project && isFlatRateProject(project as { projectType?: string | null })) return false;
+    return Boolean(clientId || (project ? projectClientId(project) : ""));
+  };
+
+  const createInline = async () => {
+    const name = newName.trim();
+    if (!name || !creating) return;
+    try {
+      if (creating === "client") {
+        const res = await createClient.mutateAsync({ organization: name });
+        setState((prev) => ({
+          ...prev,
+          clientSourceId: res.data.sourceId,
+          projectSourceId: "",
+          billable: true,
+        }));
+      } else if (creating === "project") {
+        const res = await createProject.mutateAsync({
+          title: name,
+          clientSourceId: state.clientSourceId || null,
+          projectType: "hourly_rate",
+        });
+        setState((prev) => ({
+          ...prev,
+          projectSourceId: res.data.sourceId,
+          billable: defaultBillable(prev.clientSourceId, ""),
+        }));
+      } else {
+        const res = await createService.mutateAsync({ name, billable: true });
+        setState((prev) => ({ ...prev, serviceSourceId: res.data.sourceId }));
+      }
+      toast(`Created ${creating} “${name}”`, "success");
+      setCreating(null);
+      setNewName("");
+    } catch (err) {
+      toast(`Couldn't create the ${creating}: ${(err as Error).message}`, "error");
+    }
+  };
+
+  const popOut = () => {
+    const w = window.open(
+      "/timer",
+      "freshbos-timer",
+      "popup=yes,width=380,height=560,resizable=yes,scrollbars=yes",
+    );
+    if (!w) {
+      toast("Your browser blocked the pop-out window. Allow pop-ups for this site.", "error");
+      return;
+    }
+    // The pop-out shows the same timer (shared through storage); hide this one.
+    setState((prev) => ({ ...prev, open: false }));
+  };
+
   const handleLogTime = async () => {
-    const duration = state.elapsedSec + runningDelta(state);
-    if (duration <= 0) return;
+    const tracked = state.elapsedSec + runningDelta(state);
+    if (tracked <= 0) return;
+    // FreshBooks' timer logs whole minutes (nearest minute, at least one).
+    const duration = timerMinuteSeconds(tracked);
+    const done = () =>
+      setState((prev) => ({
+        ...prev,
+        running: false,
+        elapsedSec: 0,
+        startedAtMs: null,
+        note: "",
+        resumeEntryId: null,
+        resumeLabel: "",
+      }));
+    if (state.resumeEntryId) {
+      try {
+        await updateTimeEntry.mutateAsync({
+          sourceId: state.resumeEntryId,
+          body: { duration, note: state.note },
+        });
+        toast(`Updated the entry to ${formatHMS(duration)}`, "success");
+        done();
+      } catch (err) {
+        toast(`Failed to log time: ${(err as Error).message}`, "error");
+      }
+      return;
+    }
     const project = (projects ?? []).find((p) => p.sourceId === state.projectSourceId);
     const clientSourceId = state.clientSourceId || (project ? projectClientId(project) : "");
     const clientName = clientSourceId ? cMap.get(clientSourceId) : undefined;
     const service = (services ?? []).find((s) => s.sourceId === state.serviceSourceId);
     const serviceName = service?.title ?? "";
-    const startedAt = localDateTime(timezone, new Date(Date.now() - duration * 1000));
+    const startedAt = localDateTime(timezone, new Date(Date.now() - tracked * 1000));
+    const retainer = state.billable ? retainerFor(clientSourceId, state.projectSourceId) : null;
 
     try {
       await createTimeEntry.mutateAsync({
@@ -234,6 +433,7 @@ export function FloatingTimer() {
         duration,
         note: state.note,
         billable: state.billable,
+        ...(retainer ? { applyToRetainer: state.applyToRetainer } : {}),
         isLogged: true,
         startedAt,
         issueDate: startedAt.slice(0, 10),
@@ -248,21 +448,15 @@ export function FloatingTimer() {
         },
       });
       toast(`Logged ${formatHMS(duration)} to Time Tracking`, "success");
-      setState((prev) => ({
-        ...prev,
-        running: false,
-        elapsedSec: 0,
-        startedAtMs: null,
-        note: "",
-      }));
+      done();
     } catch (err) {
       toast(`Failed to log time: ${(err as Error).message}`, "error");
     }
   };
 
-  if (!state.open) return null;
+  if (!state.open && !popout) return null;
 
-  if (state.minimized) {
+  if (state.minimized && !popout) {
     return (
       <button
         type="button"
@@ -277,7 +471,10 @@ export function FloatingTimer() {
   }
 
   return (
-    <aside className="ui-floating-timer" aria-label="Time Tracking Timer">
+    <aside
+      className={popout ? "ui-floating-timer ui-floating-timer-popout" : "ui-floating-timer"}
+      aria-label="Time Tracking Timer"
+    >
       <div
         style={{
           background: "var(--sidebar)",
@@ -294,7 +491,28 @@ export function FloatingTimer() {
           <Clock size={16} />
           <span>Timer</span>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <div
+          style={{
+            display: popout ? "none" : "flex",
+            alignItems: "center",
+            gap: 6,
+          }}
+        >
+          <button
+            type="button"
+            style={{
+              background: "transparent",
+              border: 0,
+              color: "#fff",
+              cursor: "pointer",
+              padding: 2,
+            }}
+            title="Pop out the timer into its own window"
+            aria-label="Pop out timer"
+            onClick={popOut}
+          >
+            <ExternalLink size={14} />
+          </button>
           <button
             type="button"
             style={{
@@ -360,23 +578,54 @@ export function FloatingTimer() {
             >
               <RotateCcw size={14} />
             </button>
-            <button
-              type="button"
-              className={`btn sm ${state.running ? "" : "primary"}`}
-              onClick={toggleRun}
-            >
-              {state.running ? (
-                <>
-                  <Pause size={14} /> Pause
-                </>
-              ) : (
-                <>
-                  <Play size={14} /> Start
-                </>
-              )}
-            </button>
+            {startEndMode && state.running ? (
+              // Start and End Time mode has no Pause: stopping logs the time from start to now.
+              <button
+                type="button"
+                className="btn sm"
+                onClick={handleLogTime}
+                disabled={createTimeEntry.isPending || updateTimeEntry.isPending}
+              >
+                <Square size={13} /> Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`btn sm ${state.running ? "" : "primary"}`}
+                onClick={toggleRun}
+              >
+                {state.running ? (
+                  <>
+                    <Pause size={14} /> Pause
+                  </>
+                ) : (
+                  <>
+                    <Play size={14} /> {state.elapsedSec > 0 ? "Resume" : "Start"}
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
+
+        {state.resumeEntryId ? (
+          <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+            Resuming the entry on {state.resumeLabel || "its day"}: logging updates it.
+          </p>
+        ) : null}
+
+        {startEndMode && !state.resumeEntryId ? (
+          <div className="field">
+            <label htmlFor="timer-start-time">Start time</label>
+            <input
+              id="timer-start-time"
+              type="time"
+              className="input"
+              value={state.startedAtMs ? clockOf(state.startedAtMs) : ""}
+              onChange={(e) => setStartClock(e.target.value)}
+            />
+          </div>
+        ) : null}
 
         {/* Client / Project Picker */}
         <div className="field">
@@ -385,21 +634,64 @@ export function FloatingTimer() {
             searchable
             value={state.clientSourceId}
             placeholder="Select a client…"
-            options={[{ value: "", label: "No client" }, ...clientOptions]}
-            onChange={(v) =>
+            options={[
+              { value: "", label: "No client" },
+              ...clientOptions,
+              { value: NEW, label: "+ New Client" },
+            ]}
+            onChange={(v) => {
+              if (v === NEW) {
+                setCreating("client");
+                setNewName("");
+                return;
+              }
               setState((prev) => {
                 const keepProject = (projects ?? []).some(
                   (p) => p.sourceId === prev.projectSourceId && (!v || projectClientId(p) === v),
                 );
+                const projectSourceId = keepProject ? prev.projectSourceId : "";
                 return {
                   ...prev,
                   clientSourceId: v,
-                  projectSourceId: keepProject ? prev.projectSourceId : "",
+                  projectSourceId,
+                  billable: defaultBillable(v, projectSourceId),
                 };
-              })
-            }
+              });
+            }}
           />
         </div>
+
+        {creating ? (
+          <div className="field">
+            <label htmlFor="timer-new-name">
+              New {creating} {creating === "client" ? "(company or name)" : "name"}
+            </label>
+            <div style={{ display: "flex", gap: 6 }}>
+              <input
+                id="timer-new-name"
+                className="input"
+                autoFocus
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void createInline();
+                  if (e.key === "Escape") setCreating(null);
+                }}
+              />
+              <button
+                type="button"
+                className="btn primary sm"
+                onClick={() => void createInline()}
+                disabled={!newName.trim()}
+              >
+                Add
+              </button>
+              <button type="button" className="btn sm" onClick={() => setCreating(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
           <div className="field">
@@ -409,6 +701,11 @@ export function FloatingTimer() {
               value={state.projectSourceId}
               onChange={(e) => {
                 const pid = e.target.value;
+                if (pid === NEW) {
+                  setCreating("project");
+                  setNewName("");
+                  return;
+                }
                 // Choosing a project fills in its client.
                 const project = (projects ?? []).find((p) => p.sourceId === pid);
                 const cid = project ? projectClientId(project) : "";
@@ -416,6 +713,7 @@ export function FloatingTimer() {
                   ...prev,
                   projectSourceId: pid,
                   clientSourceId: cid || prev.clientSourceId,
+                  billable: defaultBillable(cid || prev.clientSourceId, pid),
                 }));
               }}
             >
@@ -425,6 +723,7 @@ export function FloatingTimer() {
                   {p.title || p.sourceId}
                 </option>
               ))}
+              <option value={NEW}>+ New Project</option>
             </select>
           </div>
 
@@ -433,7 +732,15 @@ export function FloatingTimer() {
             <select
               className="select"
               value={state.serviceSourceId}
-              onChange={(e) => setState((prev) => ({ ...prev, serviceSourceId: e.target.value }))}
+              onChange={(e) => {
+                const sid = e.target.value;
+                if (sid === NEW) {
+                  setCreating("service");
+                  setNewName("");
+                  return;
+                }
+                setState((prev) => ({ ...prev, serviceSourceId: sid }));
+              }}
             >
               <option value="">{(services ?? []).length ? "No service" : "No services yet"}</option>
               {(services ?? []).map((s) => (
@@ -441,6 +748,7 @@ export function FloatingTimer() {
                   {s.title ?? s.sourceId}
                 </option>
               ))}
+              <option value={NEW}>+ New Service</option>
             </select>
           </div>
         </div>
@@ -480,12 +788,34 @@ export function FloatingTimer() {
             />
             <span>Billable</span>
           </label>
+          {state.billable && retainerFor(state.clientSourceId, state.projectSourceId) ? (
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                fontSize: 13,
+                cursor: "pointer",
+              }}
+              title="Draws down the client's retainer hours instead of billing this time hourly"
+            >
+              <input
+                type="checkbox"
+                className="ui-checkbox"
+                checked={state.applyToRetainer}
+                onChange={(e) =>
+                  setState((prev) => ({ ...prev, applyToRetainer: e.target.checked }))
+                }
+              />
+              <span>Apply to retainer</span>
+            </label>
+          ) : null}
 
           <button
             type="button"
             className="btn primary sm"
             onClick={handleLogTime}
-            disabled={createTimeEntry.isPending || liveSeconds <= 0}
+            disabled={createTimeEntry.isPending || updateTimeEntry.isPending || liveSeconds <= 0}
             title={liveSeconds <= 0 ? "Start the timer to track time" : undefined}
           >
             <Check size={14} /> Log Time
@@ -494,4 +824,16 @@ export function FloatingTimer() {
       </div>
     </aside>
   );
+}
+
+/** The timer's pop-out window (/timer): the same timer, shared with the app's tabs via storage. */
+export function TimerPopoutPage() {
+  const allowed = useSession().state?.permissions.modules.timeTracking === true;
+  if (!allowed)
+    return (
+      <p className="muted" style={{ padding: 20 }}>
+        Your role doesn't include Time Tracking.
+      </p>
+    );
+  return <FloatingTimer popout />;
 }

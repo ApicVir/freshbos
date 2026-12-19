@@ -3,7 +3,10 @@ import {
   clockString,
   entryStartMinutes,
   parseClockTime,
+  parseDurationInput,
   startEndToEntry,
+  timerMinuteSeconds,
+  timeWeekStart,
   timeEntryFormat,
   timeInvoiceFormat,
 } from "./time-entry-times";
@@ -58,4 +61,35 @@ it("formats default safely", () => {
   expect(timeInvoiceFormat(undefined)).toBe("detailed");
   expect(timeInvoiceFormat("grouped")).toBe("grouped");
   expect(timeInvoiceFormat("summary")).toBeNull();
+});
+
+describe("parseDurationInput", () => {
+  it("reads H:MM, decimals and 1h30m (#275)", () => {
+    expect(parseDurationInput("1:30")).toBe(5400);
+    expect(parseDurationInput("0:90")).toBe(5400);
+    expect(parseDurationInput("1.5")).toBe(5400);
+    expect(parseDurationInput("1h30m")).toBe(5400);
+    expect(parseDurationInput("1h 30m")).toBe(5400);
+    expect(parseDurationInput("2h")).toBe(7200);
+    expect(parseDurationInput("45m")).toBe(2700);
+    expect(parseDurationInput("90 min")).toBe(5400);
+    expect(parseDurationInput("1.5h")).toBe(5400);
+    expect(parseDurationInput("")).toBe(0);
+    expect(parseDurationInput("abc")).toBeNull();
+    expect(parseDurationInput("h")).toBeNull();
+  });
+});
+
+describe("timer rounding and week start", () => {
+  it("rounds a timer to the nearest minute, at least one", () => {
+    expect(timerMinuteSeconds(89)).toBe(60);
+    expect(timerMinuteSeconds(90)).toBe(120);
+    expect(timerMinuteSeconds(5)).toBe(60);
+  });
+  it("reads the week start day, Sunday by default", () => {
+    expect(timeWeekStart(1)).toBe(1);
+    expect(timeWeekStart("6")).toBe(6);
+    expect(timeWeekStart(undefined)).toBe(0);
+    expect(timeWeekStart(9)).toBe(0);
+  });
 });

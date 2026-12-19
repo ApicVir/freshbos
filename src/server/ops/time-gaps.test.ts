@@ -100,6 +100,23 @@ describe("start and end times", () => {
     ).toBe("startEnd");
   });
 
+  it("has a week start day on the business profile (#275)", async () => {
+    expect(
+      (await as(employeeCookie).request("GET", "/api/business-profile")).json.timeWeekStart,
+    ).toBe(0);
+    const bad = await as(ownerCookie).request("PUT", "/api/settings/time-tracking", {
+      weekStart: "9",
+    });
+    expect(bad.status).toBe(400);
+    const ok = await as(ownerCookie).request("PUT", "/api/settings/time-tracking", {
+      weekStart: "1",
+    });
+    expect(ok.status).toBe(200);
+    expect(
+      (await as(employeeCookie).request("GET", "/api/business-profile")).json.timeWeekStart,
+    ).toBe(1);
+  });
+
   it("logs a start and end time as a start and a duration", async () => {
     const res = await post(employeeCookie, "/api/resources/timeEntries", {
       projectSourceId: assigned,

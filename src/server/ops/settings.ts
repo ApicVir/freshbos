@@ -213,6 +213,13 @@ export const updateSection = defineOp({
       }
       if (
         section === "time-tracking" &&
+        body.weekStart !== undefined &&
+        !/^[0-6]$/.test(String(body.weekStart))
+      ) {
+        throw new OpError(400, "Week starts on must be a day from 0 (Sunday) to 6 (Saturday)");
+      }
+      if (
+        section === "time-tracking" &&
         body.roundTo !== undefined &&
         !TIME_ROUNDING_CHOICES.includes(String(body.roundTo))
       ) {

@@ -34,6 +34,8 @@ export type BusinessProfile = {
   documentBrand: DocumentBrand;
   /** Settings → Time Tracking → Track time as: a duration, or start and end times. Read-only here. */
   timeEntryFormat: "duration" | "startEnd";
+  /** Settings → Time Tracking → Week starts on: 0 = Sunday … 6 = Saturday. Read-only here. */
+  timeWeekStart: number;
 };
 
 export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
@@ -55,6 +57,7 @@ export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
   fiscalYearStartDay: 1,
   documentBrand: DEFAULT_DOCUMENT_BRAND,
   timeEntryFormat: "duration",
+  timeWeekStart: 0,
 };
 
 /** Today's date (YYYY-MM-DD) in the given IANA timezone. Use instead of new Date().toISOString().slice(0,10). */

@@ -259,6 +259,8 @@ function AuthGate({ pathname }: { pathname: string }) {
 
   // The OAuth consent screen (connecting an MCP app) stands alone, without the app's navigation.
   if (pathname === "/oauth/consent") return <Outlet />;
+  // The timer's pop-out window stands alone too.
+  if (pathname === "/timer") return <Outlet />;
 
   return <AuthenticatedShell session={session} user={state.user} />;
 }

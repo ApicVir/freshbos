@@ -38,6 +38,7 @@ import { Route as appSettingsRouteImport } from "./routes/app/settings"
 import { Route as appTaxPaymentsRouteImport } from "./routes/app/tax-payments"
 import { Route as appTeamMembersRouteImport } from "./routes/app/team-members"
 import { Route as appTimeTrackingRouteImport } from "./routes/app/time-tracking"
+import { Route as appTimerRouteImport } from "./routes/app/timer"
 import { Route as appUploadsRouteImport } from "./routes/app/uploads"
 import { Route as appVendorsRouteImport } from "./routes/app/vendors"
 import { Route as ApiSplatRouteImport } from "./routes/api/$"
@@ -407,6 +408,11 @@ const appTeamMembersRoute = appTeamMembersRouteImport.update({
 const appTimeTrackingRoute = appTimeTrackingRouteImport.update({
   id: "/time-tracking",
   path: "/time-tracking",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const appTimerRoute = appTimerRouteImport.update({
+  id: "/timer",
+  path: "/timer",
   getParentRoute: () => rootRouteImport,
 } as any)
 const appUploadsRoute = appUploadsRouteImport.update({
@@ -1672,6 +1678,7 @@ export interface FileRoutesByFullPath {
   "/tax-payments": typeof appTaxPaymentsRoute
   "/team-members": typeof appTeamMembersRoute
   "/time-tracking": typeof appTimeTrackingRoute
+  "/timer": typeof appTimerRoute
   "/uploads": typeof appUploadsRoute
   "/vendors": typeof appVendorsRoute
   "/api/$": typeof ApiSplatRoute
@@ -1928,6 +1935,7 @@ export interface FileRoutesByTo {
   "/tax-payments": typeof appTaxPaymentsRoute
   "/team-members": typeof appTeamMembersRoute
   "/time-tracking": typeof appTimeTrackingRoute
+  "/timer": typeof appTimerRoute
   "/uploads": typeof appUploadsRoute
   "/vendors": typeof appVendorsRoute
   "/api/$": typeof ApiSplatRoute
@@ -2185,6 +2193,7 @@ export interface FileRoutesById {
   "/tax-payments": typeof appTaxPaymentsRoute
   "/team-members": typeof appTeamMembersRoute
   "/time-tracking": typeof appTimeTrackingRoute
+  "/timer": typeof appTimerRoute
   "/uploads": typeof appUploadsRoute
   "/vendors": typeof appVendorsRoute
   "/api/$": typeof ApiSplatRoute
@@ -2443,6 +2452,7 @@ export interface FileRouteTypes {
     | "/tax-payments"
     | "/team-members"
     | "/time-tracking"
+    | "/timer"
     | "/uploads"
     | "/vendors"
     | "/api/$"
@@ -2699,6 +2709,7 @@ export interface FileRouteTypes {
     | "/tax-payments"
     | "/team-members"
     | "/time-tracking"
+    | "/timer"
     | "/uploads"
     | "/vendors"
     | "/api/$"
@@ -2955,6 +2966,7 @@ export interface FileRouteTypes {
     | "/tax-payments"
     | "/team-members"
     | "/time-tracking"
+    | "/timer"
     | "/uploads"
     | "/vendors"
     | "/api/$"
@@ -3212,6 +3224,7 @@ export interface RootRouteChildren {
   appTaxPaymentsRoute: typeof appTaxPaymentsRoute
   appTeamMembersRoute: typeof appTeamMembersRoute
   appTimeTrackingRoute: typeof appTimeTrackingRoute
+  appTimerRoute: typeof appTimerRoute
   appUploadsRoute: typeof appUploadsRoute
   appVendorsRoute: typeof appVendorsRoute
   ApiSplatRoute: typeof ApiSplatRoute
@@ -3555,6 +3568,13 @@ declare module "@tanstack/react-router" {
       path: "/time-tracking"
       fullPath: "/time-tracking"
       preLoaderRoute: typeof appTimeTrackingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/timer": {
+      id: "/timer"
+      path: "/timer"
+      fullPath: "/timer"
+      preLoaderRoute: typeof appTimerRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/uploads": {
@@ -5775,6 +5795,7 @@ const rootRouteChildren: RootRouteChildren = {
   appTaxPaymentsRoute: appTaxPaymentsRoute,
   appTeamMembersRoute: appTeamMembersRoute,
   appTimeTrackingRoute: appTimeTrackingRoute,
+  appTimerRoute: appTimerRoute,
   appUploadsRoute: appUploadsRoute,
   appVendorsRoute: appVendorsRoute,
   ApiSplatRoute: ApiSplatRoute,
