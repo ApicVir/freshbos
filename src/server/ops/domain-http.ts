@@ -223,6 +223,12 @@ export async function readUpload(request: Request): Promise<z.infer<typeof Uploa
   });
 }
 
+/** importFrom of a statement import: omitted (the account's start date), or a date, or "" / null for none. */
+function optionalDate(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
 /**
  * POST /api/banking/parse-preview and /import-statement: a multipart form (`file` or `statement`, or
  * `content`) or JSON (`content`, `csv`, `ofx` or `base64`), plus the statement options.
@@ -249,6 +255,8 @@ export async function readStatement(request: Request): Promise<StatementInput> {
       accountName: field(form.get("accountName")),
       defaultCurrency: field(form.get("defaultCurrency")),
       autoConvertExpenses: auto !== null ? auto !== "false" && auto !== "0" : true,
+      amountSign: field(form.get("amountSign")) as StatementInput["amountSign"],
+      importFrom: optionalDate(field(form.get("importFrom"))),
     };
   } else {
     const body = parseJsonObject(raw);
@@ -267,6 +275,8 @@ export async function readStatement(request: Request): Promise<StatementInput> {
       defaultCurrency: textOf(body.defaultCurrency ?? body.currencyCode),
       autoConvertExpenses:
         body.autoConvertExpenses !== undefined ? Boolean(body.autoConvertExpenses) : true,
+      amountSign: textOf(body.amountSign) as StatementInput["amountSign"],
+      importFrom: optionalDate(body.importFrom),
     };
   }
   const parsed = StatementInput.safeParse(input);

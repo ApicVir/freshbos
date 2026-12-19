@@ -46,18 +46,28 @@ function requireLiveBankingAccess(ctx: OpContext) {
   bankingEnv(ctx);
 }
 
+/** "Start importing from" (#286): a YYYY-MM-DD date, or null for everything the bank sends. */
+const ImportFrom = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a YYYY-MM-DD date")
+  .nullable()
+  .optional();
+
 export const SyncBody = z.object({
   /** After Plaid Link update mode: put a Disconnected account back on its login first. */
   reconnect: z.boolean().optional(),
+  /** With `reconnect`: the start date chosen on Reconnect, for every account on the login. */
+  importFrom: ImportFrom,
 });
 export const SyncInput = SyncBody.extend({ sourceId: PathId });
 
 export const sync = defineOp({
   access: "session",
   input: SyncInput,
-  run: async (ctx, { sourceId, reconnect }) => {
+  run: async (ctx, { sourceId, reconnect, importFrom }) => {
     requireLiveBankingAccess(ctx);
-    if (reconnect) await asClientError(() => relinkPlaidConnection(ctx.db, sourceId));
+    if (reconnect)
+      await asClientError(() => relinkPlaidConnection(ctx.db, sourceId, { importFrom }));
     // A connection that needs reconnecting is marked Disconnected and the owner is told once.
     const result = await asClientError(() =>
       syncAndTrackHealth(
@@ -149,6 +159,8 @@ export const StatementInput = z.object({
   autoConvertExpenses: z.boolean().optional(),
   /** How to read a CSV's single signed Amount column; "auto" detects it. */
   amountSign: z.enum(AMOUNT_SIGNS).optional(),
+  /** Skip rows before this date; null imports all; omitted uses the account's start date. */
+  importFrom: ImportFrom,
 });
 export type StatementInput = z.infer<typeof StatementInput>;
 
@@ -192,6 +204,7 @@ export const importStatement = defineOp({
 export const SimpleFinConnectInput = z.object({
   setupToken: z.string().max(4000).optional(),
   accessUrl: z.string().max(4000).optional(),
+  importFrom: ImportFrom,
 });
 
 export const simplefinConnect = defineOp({
@@ -215,6 +228,8 @@ export const simplefinConnect = defineOp({
 export const PlaidLinkTokenInput = z.object({
   /** Reconnect this account's login (Plaid Link update mode) instead of connecting a new one. */
   connectionSourceId: z.string().max(300).optional(),
+  /** A new login asks Plaid for enough history to reach this date. */
+  importFrom: ImportFrom,
 });
 
 export const plaidLinkToken = defineOp({
@@ -223,7 +238,10 @@ export const plaidLinkToken = defineOp({
   run: async (ctx, body) => {
     requireLiveBankingAccess(ctx);
     return asClientError(() =>
-      createPlaidLinkToken(ctx.db, { connectionSourceId: body?.connectionSourceId }),
+      createPlaidLinkToken(ctx.db, {
+        connectionSourceId: body?.connectionSourceId,
+        importFrom: body?.importFrom,
+      }),
     );
   },
 });
@@ -265,6 +283,7 @@ export const PlaidExchangeInput = z.object({
   institutionName: z.unknown().optional(),
   /** Plaid account ids to import (default: bank and credit card accounts). */
   accountIds: z.array(z.string().max(300)).max(100).optional(),
+  importFrom: ImportFrom,
 });
 
 export const plaidExchange = defineOp({
@@ -279,6 +298,7 @@ export const plaidExchange = defineOp({
         publicToken,
         institutionName: stringOrNull(body.institutionName) ?? undefined,
         accountIds: body.accountIds,
+        importFrom: body.importFrom,
       }),
     );
     ctx.services.recordEvent("banking.plaid.exchange", "banking-service", {
@@ -291,6 +311,7 @@ export const plaidExchange = defineOp({
 export const PlaidSandboxInput = z.object({
   institutionId: z.unknown().optional(),
   institutionName: z.unknown().optional(),
+  importFrom: ImportFrom,
 });
 
 export const plaidSandboxConnect = defineOp({
@@ -302,6 +323,7 @@ export const plaidSandboxConnect = defineOp({
       connectPlaidSandbox(ctx.db, {
         institutionId: stringOrNull(body.institutionId) ?? undefined,
         institutionName: stringOrNull(body.institutionName) ?? undefined,
+        importFrom: body.importFrom,
       }),
     );
     ctx.services.recordEvent("banking.plaid.sandbox_connect", "banking-service", {
