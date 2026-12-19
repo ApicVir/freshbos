@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
+import { currencyDecimalsProblem } from "../../shared/currencies";
 import { Check, X } from "lucide-react";
 import {
   clientNameMap,
@@ -73,7 +74,8 @@ export function OtherIncomeForm({
   const toast = useToast();
   const today = useToday();
   const baseCurrency = useBaseCurrency();
-  const create = useCreateResource("otherIncomes");
+  // One request id per new entry: Save clicked several times records it once.
+  const create = useCreateResource("otherIncomes", { idempotent: true });
   const update = useUpdateResource("otherIncomes");
   const opened = useOpenedVersion("otherIncomes", row?.sourceId);
   const taxesQuery = useResourceList<
@@ -167,6 +169,11 @@ export function OtherIncomeForm({
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       toast("Please enter the date the income was received", "error");
+      return;
+    }
+    const decimals = currencyDecimalsProblem(fromMinor(toMinor(amt)).toFixed(2), currency);
+    if (decimals) {
+      toast(decimals, "error");
       return;
     }
     const taxes: OtherIncomeTax[] = [];

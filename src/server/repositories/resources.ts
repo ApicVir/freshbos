@@ -1,4 +1,9 @@
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
+import {
+  currencyDecimalsProblem,
+  isKnownCurrency,
+  unknownCurrencyMessage,
+} from "../../shared/currencies";
 import { and, asc, desc, eq, getTableName, isNull, sql } from "drizzle-orm";
 import { assertRecordDeletable, assertRecordUpdatable } from "./reconciliation-lock";
 import {
@@ -707,6 +712,41 @@ function assertOtherIncomeTaxFits(amount: unknown, taxesJson: unknown) {
   const taxMinor = otherIncomeTaxes(taxesJson).reduce((n, t) => n + t.amountMinor, 0);
   if (taxMinor > 0 && taxMinor > toMinor(num(amount)))
     throw httpError(400, "The tax can't be more than the amount, which includes it.");
+}
+
+/**
+ * The date of an other-income entry from a request body: a real YYYY-MM-DD day. An empty value is
+ * refused rather than read as today, on create as on update.
+ */
+function otherIncomeDateFromBody(value: unknown): string {
+  const v = str(value);
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v.slice(0, 10)))
+    throw httpError(400, "Enter the date as YYYY-MM-DD");
+  if (!isRealIsoDay(v)) throw httpError(400, invalidDateMessage(v));
+  return v.slice(0, 10);
+}
+
+/** A currency code from a request body: a known ISO 4217 code, upper-cased. */
+function otherIncomeCurrencyFromBody(value: unknown): string {
+  const code = str(value)?.toUpperCase() ?? "";
+  if (!/^[A-Z]{3}$/.test(code))
+    throw httpError(400, "Enter the currency as a three-letter code, such as USD");
+  if (!isKnownCurrency(code)) throw httpError(400, unknownCurrencyMessage(code));
+  return code;
+}
+
+/**
+ * Other income is money received: more than zero, at most two decimals, and whole units in a
+ * currency without decimals (JPY). The form checks the same; this covers the API and MCP.
+ */
+function assertOtherIncomeAmount(amount: unknown, currency: string) {
+  const v = isRecord(amount) ? amount.amount : amount;
+  if (v === undefined || v === null || v === "") throw httpError(400, "Enter the amount");
+  if (typeof v !== "string" && typeof v !== "number")
+    throw httpError(400, "Enter the amount as a number, like 125.50");
+  const problem = moneyAmountProblem(v) ?? currencyDecimalsProblem(v, currency);
+  if (problem) throw httpError(400, problem);
+  if (toMinor(num(v)) <= 0) throw httpError(400, "Enter an amount greater than zero");
 }
 
 function moneyObj(amount: unknown, code: string) {
@@ -6963,9 +7003,12 @@ function createTypedResourceImpl(
       const paymentType =
         str(body.paymentType ?? body.payment_type ?? body.type) ?? "Bank Transfer";
       const sourceName = str(body.sourceName ?? body.source ?? body.title) ?? "Other Income";
-      const dateVal = str(body.date) ?? today;
-      const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const amountVal = fmt2(body.amount ?? 0);
+      const dateVal = body.date === undefined ? today : otherIncomeDateFromBody(body.date);
+      const currencySent = body.currencyCode ?? body.currency_code;
+      const currency =
+        currencySent === undefined ? baseCurrency : otherIncomeCurrencyFromBody(currencySent);
+      assertOtherIncomeAmount(body.amount, currency);
+      const amountVal = fmt2(body.amount);
       const note = str(body.note ?? body.notes) ?? "";
       // `taxesJson` is the stored column: Duplicate copies it, so the copy keeps its sales tax.
       const taxes = otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson);
@@ -9429,19 +9472,20 @@ function updateTypedResourceImpl(
       const amountSent = body.amount !== undefined;
       const amount = amountSent ? fmt2(body.amount) : (existing.amount as string | null);
       // Every listed entry counts in the reports for its date: the date can change, not go (#362).
-      let date = existing.date as string | null;
-      if (body.date !== undefined) {
-        const v = str(body.date);
-        if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v.slice(0, 10)))
-          throw httpError(400, "Enter the date as YYYY-MM-DD");
-        date = v.slice(0, 10);
-      }
+      const date =
+        body.date !== undefined
+          ? otherIncomeDateFromBody(body.date)
+          : (existing.date as string | null);
       const currencySent = (body.currencyCode ?? body.currency_code) !== undefined;
       const currencyCode = currencySent
-        ? (str(body.currencyCode ?? body.currency_code)?.toUpperCase() ?? null)
+        ? otherIncomeCurrencyFromBody(body.currencyCode ?? body.currency_code)
         : (existing.currencyCode as string | null);
-      if (currencySent && (!currencyCode || !/^[A-Z]{3}$/.test(currencyCode)))
-        throw httpError(400, "Enter the currency as a three-letter code, such as USD");
+      if (amountSent) assertOtherIncomeAmount(body.amount, currencyCode || baseCurrency);
+      else if (currencySent) {
+        // A new currency must fit the amount already there (1000.50 can't become JPY).
+        const problem = currencyDecimalsProblem(amount ?? "0", currencyCode || baseCurrency);
+        if (problem) throw httpError(400, problem);
+      }
       const taxesSent = (body.taxes ?? body.taxesJson) !== undefined;
       const previousTaxes = otherIncomeTaxes(existing.taxesJson);
       // The sales tax is part of the amount: a new amount without its tax would leave the old tax
