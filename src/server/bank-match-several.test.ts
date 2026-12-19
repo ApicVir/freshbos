@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { eq } from "drizzle-orm";
-import { expenses } from "../db/schema";
+import { bankTransactions, expenses } from "../db/schema";
 import { runReport } from "./repositories/reports";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 
@@ -301,16 +301,44 @@ describe("matching one bank transaction to several records", () => {
 
   it("doesn't book an expense for the whole amount beside the records after a sync", async () => {
     const count = async () => ((await api("GET", "resources/expenses")) as unknown[]).length;
-    for (const undo of ["delete", "unmatch"]) {
-      const tx = await line(undo === "delete" ? 50 : 70);
-      const records = [await fee(undo === "delete" ? "30.00" : "50.00"), await fee("20.00")];
+    const tx = await line(50);
+    const records = [await fee("30.00"), await fee("20.00")];
+    await several(tx, records);
+    await api("DELETE", `resources/expenses/${records[1]!.sourceId}`);
+    const before = await count();
+    await api("POST", `banking/connections/${bank}/sync`);
+    expect(await count()).toBe(before);
+    expect((await txRow(tx)).status).toBe("unmatched");
+  });
+
+  it("marks a deleted record only, and forgets it once the transaction is matched again", async () => {
+    const deletedMatch = (id: string) => {
+      const raw = app.db
+        .select({ rawJson: bankTransactions.rawJson })
+        .from(bankTransactions)
+        .where(eq(bankTransactions.sourceId, id))
+        .get()?.rawJson as Record<string, unknown> | null | undefined;
+      return raw?.deletedMatch;
+    };
+    // A manual Unmatch leaves the line like any other unmatched line.
+    const tx = await line(70);
+    const records = [await fee("50.00"), await fee("20.00")];
+    await several(tx, records);
+    await request("POST", `banking/transactions/${tx}/unmatch`);
+    expect((await txRow(tx)).status).toBe("unmatched");
+    expect(deletedMatch(tx)).toBeUndefined();
+
+    // Deleting a record marks it; matching it again, to several or to one, clears the mark.
+    for (const again of ["several", "one"]) {
+      const records = [await fee("40.00"), await fee("30.00")];
       await several(tx, records);
-      if (undo === "delete") await api("DELETE", `resources/expenses/${records[1]!.sourceId}`);
-      else await request("POST", `banking/transactions/${tx}/unmatch`);
-      const before = await count();
-      await api("POST", `banking/connections/${bank}/sync`);
-      expect(await count()).toBe(before);
-      expect((await txRow(tx)).status).toBe("unmatched");
+      await api("DELETE", `resources/expenses/${records[1]!.sourceId}`);
+      expect(deletedMatch(tx)).toEqual({ matchType: "multiple" });
+      if (again === "several") await several(tx, [records[0]!, await fee("30.00")]);
+      else await request("POST", `banking/transactions/${tx}/match`, await fee("70.00"));
+      expect(deletedMatch(tx)).toBeUndefined();
+      await request("POST", `banking/transactions/${tx}/unmatch`);
+      expect(deletedMatch(tx)).toBeUndefined();
     }
   });
 

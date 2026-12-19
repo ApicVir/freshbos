@@ -43,6 +43,7 @@ import {
   matchedRecords,
   MULTIPLE_MATCH,
   multipleMatchIds,
+  clearDeletedMultipleMatch,
   removeMultipleMatch,
   saveMultipleMatch,
   transactionsMatchedTo,
@@ -746,6 +747,7 @@ export function matchBankTransaction(
       tx,
       type === "expense" && recordId ? [recordId] : [],
     );
+    clearDeletedMultipleMatch(db, tx.sourceId);
     if (type === "expense") {
       db.update(bankTransactions)
         .set({ matchedExpenseSourceId: recordId, status: "imported" })
