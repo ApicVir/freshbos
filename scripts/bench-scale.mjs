@@ -64,6 +64,14 @@ function endpoints(ctx) {
   list.push(["invoices page", "/api/invoices/list?limit=30", "list"]);
   list.push(["invoices page, overdue", "/api/invoices/list?limit=30&bucket=overdue", "list"]);
   list.push(["invoices page, search", "/api/invoices/list?limit=30&q=1001", "list"]);
+  list.push(["payments page", "/api/payments/list?limit=30", "list"]);
+  list.push(["expenses page", "/api/expenses/page?limit=30", "list"]);
+  list.push(["time entries page", "/api/time-entries/list?limit=30", "list"]);
+  list.push([
+    "time entries, a month",
+    `/api/time-entries/list?window=1&from=${yearsAgo(0).slice(0, 8)}01&to=${yearsAgo(0)}`,
+    "list",
+  ]);
   list.push(["list expenses (all)", "/api/expenses", "heavy"]);
   list.push(["search invoices", "/api/resources/invoices?q=100123&limit=20", "page"]);
   list.push(["search clients", "/api/resources/clients?q=Globex&limit=20", "page"]);

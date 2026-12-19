@@ -50,7 +50,8 @@ import {
   RecentCardsSection,
   RecentReceiptCard,
 } from "../components/kit";
-import type { ListColumn } from "../components/kit";
+import type { ListColumn, ListServerQuery } from "../components/kit";
+import type { ExpenseListRow } from "../../shared/expense-list";
 import { Dropdown, PageHeader, StatusBadge } from "../components/ui";
 import { CameraCaptureButton } from "../components/camera-capture";
 import { useToast } from "../components/toast";
@@ -545,6 +546,78 @@ export function expenseMerchantMatches(e: { vendor?: unknown }, query: string): 
   );
 }
 
+type ExpenseListParams = {
+  category?: string;
+  client?: string;
+  billable?: string;
+  receipt?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  merchant?: string;
+};
+
+/** What GET /api/expenses/page answers (src/server/ops/domain-list-pages.ts). */
+type ExpensesPageData = {
+  rows: ExpenseRow[];
+  total: number;
+  recent: ExpenseRow[];
+  categoryUsage: Record<string, number>;
+  merchants: string[];
+  currencies: string[];
+};
+
+const EXPENSE_SORT_KEYS = new Set(["merchant", "date", "amount"]);
+
+function expensesPageUrl(
+  params: ExpenseListParams,
+  table: ListServerQuery | null,
+  opts: { all?: boolean } = {},
+): string {
+  const qs = new URLSearchParams();
+  qs.set("view", table?.view ?? "active");
+  for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+  if (table?.search) qs.set("q", table.search);
+  if (table?.sortKey && EXPENSE_SORT_KEYS.has(table.sortKey)) {
+    qs.set("sort", table.sortKey);
+    qs.set("dir", table.sortDir === 1 ? "asc" : "desc");
+  }
+  if (opts.all) qs.set("all", "1");
+  else if (table) {
+    qs.set("offset", String((table.page - 1) * table.pageSize));
+    qs.set("limit", String(table.pageSize));
+  }
+  return `/api/expenses/page?${qs.toString()}`;
+}
+
+function useExpensesPage(params: ExpenseListParams, table: ListServerQuery | null) {
+  return useQuery({
+    // Under ["expenses"], so every expense change refreshes it.
+    queryKey: ["expenses", "page", params, table],
+    enabled: table !== null,
+    queryFn: () =>
+      apiGet<{ data: ExpensesPageData }>(expensesPageUrl(params, table)).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** A listed expense (a few fields) as the row bulk actions take. */
+function listRowAsExpense(r: ExpenseListRow): ExpenseRow {
+  return {
+    source_id: r.sourceId,
+    sourceId: r.sourceId,
+    vendor: r.vendor,
+    notes: r.notes,
+    amount: r.amount,
+    currency_code: r.currencyCode,
+    date: r.date,
+    client_source_id: r.clientSourceId,
+    billable: r.billable,
+    has_receipt: r.hasReceipt,
+    visibility_state: r.visibilityState,
+    category_name: r.categoryName,
+  } as unknown as ExpenseRow;
+}
+
 /**
  * The Expenses list. `openExpenseId` (from /expenses/:id) opens that expense's drawer; closing it
  * goes back to /expenses.
@@ -554,7 +627,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const toast = useToast();
   const qc = useQueryClient();
 
-  const expensesQuery = useExpenses({ includeArchived: true });
+  // The list is filtered, sorted and paged on the server (src/server/ops/domain-list-pages.ts):
+  // never every expense of large books.
+  const [expensesTable, setExpensesTable] = useState<ListServerQuery | null>(null);
   const deleteExpenseItem = useDeleteExpenseItem();
   const categoriesQuery = useResourceList<GenericRow>("expenseCategories");
   const clientsQuery = useResourceList<ClientRow>("clients");
@@ -689,17 +764,6 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     [categoryOptions],
   );
 
-  // How many (not deleted) expenses use each category, for the Manage Categories rules.
-  const categoryUsage = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const e of expensesQuery.data ?? []) {
-      if (Number(e.visibility_state ?? 0) === VIS_DELETED) continue;
-      const id = String(e.category_source_id ?? "");
-      if (id) m.set(id, (m.get(id) ?? 0) + 1);
-    }
-    return m;
-  }, [expensesQuery.data]);
-
   // The user's configured tax rates (Settings -> Taxes). Never assume a built-in rate.
   const taxOptions = useMemo(
     () =>
@@ -713,48 +777,64 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     [taxesQuery.data],
   );
 
-  const allRows = expensesQuery.data ?? [];
-  const activeRows = useMemo(
-    () => allRows.filter((e) => Number(e.visibility_state ?? 0) === 0),
-    [allRows],
+  const listFilters = {
+    category: filterCategory || undefined,
+    client: filterClient || undefined,
+    billable: filterBillable || undefined,
+    receipt: filterReceipt || undefined,
+    dateFrom: filterDateFrom || undefined,
+    dateTo: filterDateTo || undefined,
+    merchant: filterMerchant || undefined,
+  };
+  const expensesQuery = useExpensesPage(listFilters, expensesTable);
+  const pageData = expensesQuery.data;
+  const filteredRows = pageData?.rows ?? [];
+  const recentExpenses = pageData?.recent ?? [];
+  // How many (not deleted) expenses use each category, for the Manage Categories rules.
+  const categoryUsage = useMemo(
+    () => new Map(Object.entries(pageData?.categoryUsage ?? {})),
+    [pageData?.categoryUsage],
   );
 
-  // Duplicate groups (#301): the same amount and currency within a few days from the same or a
-  // similar merchant, or the same receipt file, at the business's sensitivity. A group the user
-  // chose to keep stays dismissed until its membership changes (another matching expense is added).
-  const duplicateGroups = useMemo<DuplicateGroup[]>(() => {
-    const byId = new Map(activeRows.map((e) => [expId(e), e]));
-    return findDuplicateGroups(
-      activeRows
-        .filter((e) => e.date && toMinor(e.amount ?? 0) > 0)
-        .map((e) => ({
-          sourceId: expId(e),
-          date: String(e.date),
-          amountMinor: toMinor(e.amount ?? 0),
-          currency: expCurrency(e),
-          vendor: e.vendor ? String(e.vendor) : null,
-          receiptHashes: e.receipt_sha256 ? [String(e.receipt_sha256)] : [],
-        })),
-      duplicateSensitivity,
-    )
-      .filter((g) => !ignoredDuplicateGroups.has(g.signature))
-      .map((g) => {
-        const items = g.sourceIds
-          .map((id) => byId.get(id)!)
-          .sort((x, y) => String(y.date ?? "").localeCompare(String(x.date ?? "")));
-        return {
-          key: g.signature,
-          signature: g.signature,
-          date: String(items[0].date ?? ""),
-          amount: Number(items[0].amount ?? 0),
-          currency: expCurrency(items[0]),
-          score: g.score,
-          reasons: g.reasons,
-          items,
-        };
-      })
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [activeRows, ignoredDuplicateGroups, duplicateSensitivity]);
+  // Duplicate groups (#301), found on the server (GET /api/expenses/duplicates) at the business's
+  // sensitivity. A group the user chose to keep stays dismissed until its membership changes.
+  const duplicatesQuery = useQuery({
+    queryKey: ["expenses", "duplicates"],
+    queryFn: () =>
+      apiGet<{
+        data: Array<{
+          signature: string;
+          date: string;
+          amount: string;
+          currencyCode: string;
+          score: DuplicateGroup["score"];
+          reasons: DuplicateGroup["reasons"];
+          expenses: ExpenseRow[];
+        }>;
+      }>("/api/expenses/duplicates").then((r) => r.data),
+  });
+  const duplicateGroups = useMemo<DuplicateGroup[]>(
+    () =>
+      (duplicatesQuery.data ?? [])
+        .filter((g) => !ignoredDuplicateGroups.has(g.signature))
+        .map((g) => {
+          const items = [...g.expenses].sort((x, y) =>
+            String(y.date ?? "").localeCompare(String(x.date ?? "")),
+          );
+          return {
+            key: g.signature,
+            signature: g.signature,
+            date: String(items[0]?.date ?? g.date),
+            amount: Number(items[0]?.amount ?? g.amount ?? 0),
+            currency: items[0] ? expCurrency(items[0]) : g.currencyCode,
+            score: g.score,
+            reasons: g.reasons,
+            items,
+          };
+        })
+        .sort((a, b) => b.date.localeCompare(a.date)),
+    [duplicatesQuery.data, ignoredDuplicateGroups],
+  );
 
   const duplicateCount = duplicateGroups.length;
   // Expenses in an open duplicate group show a "Potential Duplicate" link on their row.
@@ -762,35 +842,6 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     () => new Set(duplicateGroups.flatMap((g) => g.items.map((e) => expId(e)))),
     [duplicateGroups],
   );
-
-  // Filtered rows
-  const filteredRows = useMemo(() => {
-    return allRows.filter((e) => {
-      const cat = expCategoryName(e, categoryMap);
-      if (filterCategory && cat !== filterCategory) return false;
-      if (filterClient && String(e.client_source_id ?? "") !== filterClient) return false;
-      if (filterBillable === "billable" && !e.billable) return false;
-      if (filterBillable === "non-billable" && Boolean(e.billable)) return false;
-      if (filterReceipt === "with-receipt" && !expHasReceipt(e)) return false;
-      if (filterReceipt === "no-receipt" && expHasReceipt(e)) return false;
-      if (filterDateFrom && String(e.date ?? "") < filterDateFrom) return false;
-      if (filterDateTo && String(e.date ?? "") > filterDateTo) return false;
-      if (filterMerchant && !expenseMerchantMatches(e, filterMerchant)) return false;
-      return true;
-    });
-  }, [
-    allRows,
-    filterCategory,
-    filterClient,
-    filterBillable,
-    filterReceipt,
-    filterDateFrom,
-    filterDateTo,
-    filterMerchant,
-    categoryMap,
-  ]);
-
-  const recentExpenses = useMemo(() => activeRows.slice(0, 4), [activeRows]);
 
   // Save Inline New Expense
   async function handleCreateInlineExpense() {
@@ -916,7 +967,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     navigate({ to: "/expenses/new", search: { draft: true } });
   }
 
-  const merchantSuggestions = useMemo(() => expenseMerchants(activeRows), [activeRows]);
+  const merchantSuggestions = pageData?.merchants ?? [];
   const quickProjectOptions = useMemo(
     () => expenseProjectsForClient(projectsQuery.data ?? [], newClientId, newProjectId),
     [projectsQuery.data, newClientId, newProjectId],
@@ -987,12 +1038,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
 
   // More Actions → Export Expenses / Export Expense Receipts: a dialog with range and currency.
   const [exportMode, setExportMode] = useState<"csv" | "receipts" | null>(null);
-  const exportCurrencies = useMemo(
-    () => [...new Set(allRows.map((e) => expCurrency(e)))].sort(),
-    [allRows],
-  );
-  function exportExpensesCsv(filter: ExportFilter) {
-    const rows = expensesToExport(allRows, filter, defaultCurrency());
+  const exportCurrencies = pageData?.currencies ?? [];
+  async function exportExpensesCsv(filter: ExportFilter) {
+    // Every expense, archived ones too, read a page at a time (GET /api/expenses streams them).
+    const every = (await apiGet<{ data: ExpenseRow[] }>("/api/expenses?includeArchived=true")).data;
+    const rows = expensesToExport(every, filter, defaultCurrency());
     exportCsv(
       "expenses",
       rows.map((e) => ({
@@ -1757,6 +1807,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         rows={filteredRows}
         columns={columns}
         rowKey={(e) => expId(e)}
+        server={{
+          total: pageData?.total ?? 0,
+          onQueryChange: setExpensesTable,
+          // Every match, as the rows bulk actions need (ids, receipt, visibility).
+          selectAll: async () =>
+            (
+              await apiGet<{ data: { rows: ExpenseListRow[] } }>(
+                expensesPageUrl(listFilters, expensesTable, { all: true }),
+              )
+            ).data.rows.map(listRowAsExpense),
+        }}
         onRowClick={(e) => setActiveExpenseId(expId(e))}
         selectable
         bulkActions={[
@@ -1858,13 +1919,6 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           },
         ]}
         searchPlaceholder="Search"
-        filterPredicate={(e, q) => {
-          const cat = expCategoryName(e, categoryMap);
-          const clientName = clientMap.get(String(e.client_source_id ?? "")) ?? "";
-          const hay =
-            `${e.vendor ?? ""} ${cat} ${e.notes ?? ""} ${clientName} ${e.date ?? ""} ${e.amount ?? ""}`.toLowerCase();
-          return hay.includes(q.toLowerCase());
-        }}
         advancedSearchContent={
           <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 12 }}>
             <div className="field">
@@ -2075,7 +2129,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       {activeExpenseId && (
         <ExpenseDetailReceiptDrawer
           sourceId={activeExpenseId}
-          fallbackRow={allRows.find((r) => expId(r) === activeExpenseId)}
+          fallbackRow={filteredRows.find((r) => expId(r) === activeExpenseId)}
           categoryOptions={categoryOptions}
           clients={clientsQuery.data ?? []}
           projects={projectsQuery.data ?? []}

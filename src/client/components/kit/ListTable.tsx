@@ -175,6 +175,10 @@ export type ListServerQuery = {
   sortDir: 1 | -1;
   page: number;
   pageSize: number;
+  /** The Advanced Search fields (filterFields) that have a value. */
+  filters: Record<string, string>;
+  /** The Archived / Deleted toggle. */
+  view: "active" | "archived" | "deleted";
 };
 
 /**
@@ -318,14 +322,25 @@ export function ListTable<T>({
 
   // Server mode: the server filters, sorts and pages; tell it what this table asks for.
   const onQueryChange = server?.onQueryChange;
+  const filtersKey = JSON.stringify(
+    Object.fromEntries(Object.entries(appliedFilters).filter(([, v]) => Boolean(v))),
+  );
   useEffect(() => {
-    onQueryChange?.({ search: search.trim(), sortKey, sortDir, page, pageSize });
-  }, [onQueryChange, search, sortKey, sortDir, page, pageSize]);
+    onQueryChange?.({
+      search: search.trim(),
+      sortKey,
+      sortDir,
+      page,
+      pageSize,
+      filters: JSON.parse(filtersKey) as Record<string, string>,
+      view: viewMode,
+    });
+  }, [onQueryChange, search, sortKey, sortDir, page, pageSize, filtersKey, viewMode]);
   // Rows selected on other pages (server mode), and "every matching row" once chosen.
   const [pickedRows, setPickedRows] = useState<Map<string, T>>(new Map());
   const [allMatching, setAllMatching] = useState<T[] | null>(null);
   const [selectingAll, setSelectingAll] = useState(false);
-  const queryKey = JSON.stringify([search.trim(), sortKey, sortDir]);
+  const queryKey = JSON.stringify([search.trim(), sortKey, sortDir, filtersKey, viewMode]);
   const lastQueryKey = useRef(queryKey);
   useEffect(() => {
     // A new search or sort is a new list: what was selected no longer applies.

@@ -1451,6 +1451,21 @@ function formatInvoicesForList(
   });
 }
 
+/** These time entries as the time entry list shows them, in the order of `ids`. */
+export function timeEntryListRowsByIds(
+  db: DatabaseClient,
+  ids: string[],
+): Array<Record<string, unknown>> {
+  if (ids.length === 0) return [];
+  const found = db.select().from(timeEntries).where(inJsonArray(timeEntries.sourceId, ids)).all();
+  const byId = new Map(found.map((r) => [r.sourceId, r]));
+  const names = timeEntryNames(db);
+  return ids.flatMap((id) => {
+    const r = byId.get(id);
+    return r ? [formatTimeEntryRow(r, names)] : [];
+  });
+}
+
 /** These invoices as the invoice list shows them, in the order of `ids` (missing ones left out). */
 export function invoiceListRowsByIds(
   db: DatabaseClient,

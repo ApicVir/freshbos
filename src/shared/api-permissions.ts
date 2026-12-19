@@ -91,6 +91,7 @@ const RESOURCE_MODULES: Array<{
       "/api/resources/creditnotes",
       "/api/resources/creditnotelines",
       "/api/checkout-links",
+      "/api/payments/list",
     ],
     module: "payments",
     alt: "invoices",
@@ -107,6 +108,7 @@ const RESOURCE_MODULES: Array<{
   {
     prefixes: [
       "/api/resources/timeentries",
+      "/api/time-entries/list",
       "/api/resources/services",
       "/api/resources/servicerates",
       "/api/resources/tasks",

@@ -5,16 +5,31 @@
  * one page of whole rows, the total, the cards' totals and the four most recent invoices. With
  * `all`, it sends every matching invoice as those few columns (select all, export).
  */
-import { sql } from "drizzle-orm";
+import { desc, sql } from "drizzle-orm";
 import { z } from "zod";
-import { clients, invoices, recurringRuns } from "../../db/schema";
+import { clients, invoices, payments, projects, recurringRuns, services } from "../../db/schema";
+import { filterTimeEntryList, sortTimeEntryList } from "../../shared/time-entry-list";
+import type { TimeEntryListRow } from "../../shared/time-entry-list";
+import { inJsonArray } from "../../db/sql-lists";
+import {
+  filterPaymentList,
+  isCheckoutLinkPayment,
+  paymentGatewayInfo,
+  paymentNote,
+  sortPaymentList,
+} from "../../shared/payment-list";
+import type { PaymentListRow } from "../../shared/payment-list";
 import { filterInvoiceList, invoiceListTotals, sortInvoiceList } from "../../shared/invoice-list";
 import type { InvoiceListRow } from "../../shared/invoice-list";
 import { AGING_RANGES, receivableBalance } from "../../shared/receivables";
 import type { AgingKey } from "../../shared/receivables";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
-import { invoiceListRowsByIds } from "../repositories/resources";
-import { filterVisible } from "./record-scope";
+import { invoiceListRowsByIds, timeEntryListRowsByIds } from "../repositories/resources";
+import { filterVisible, scopedExpensesSql } from "./record-scope";
+import { expenseRowsByIds } from "./domain-expenses";
+import { filterExpenseList, sortExpenseList } from "../../shared/expense-list";
+import type { ExpenseListRow } from "../../shared/expense-list";
+import { UNCATEGORIZED_LABEL, isUncategorizedName } from "../../shared/uncategorized";
 import { defineOp } from "./types";
 import type { OpContext } from "./types";
 
@@ -44,6 +59,8 @@ export const InvoicesPageInput = z.object({
   limit: z.number().int().min(1).max(500).optional(),
   /** Every matching invoice, as the few columns the list filters on (select all, export). */
   all: z.boolean().optional(),
+  /** Only invoices still owed on, in any currency (an invoice to record a payment against). */
+  owed: z.boolean().optional(),
 });
 
 /** Every invoice the member may see, as the few columns the list needs. */
@@ -98,6 +115,8 @@ function invoiceListRows(ctx: OpContext): InvoiceListRow[] {
       depositAmount: sql<unknown>`coalesce(${json("$.depositAmount")}, ${json("$.deposit_amount")})`,
     })
     .from(invoices)
+    // The order the list had before any sort (ties keep it).
+    .orderBy(desc(invoices.createDate), desc(invoices.id))
     .all();
   const visible = filterVisible(ctx, "invoices", rows);
   return visible.map(({ template, depositPercent, depositAmount, description, ...r }) => ({
@@ -129,7 +148,9 @@ export const invoicesPage = defineOp({
     const archivedOwed = all.filter((r) => viewOf(r) === "archived" && receivableBalance(r) > 0);
     const matching = sortInvoiceList(
       filterInvoiceList(
-        view === "active" ? active : all.filter((r) => viewOf(r) === view),
+        (view === "active" ? active : all.filter((r) => viewOf(r) === view)).filter(
+          (r) => !input.owed || receivableBalance(r) > 0,
+        ),
         archivedOwed,
         {
           view,
@@ -174,6 +195,437 @@ export const invoicesPage = defineOp({
         recent: invoiceListRowsByIds(ctx.db, recent),
         hasArchived: all.some((r) => viewOf(r) !== "active"),
         today,
+      },
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Payments (Invoice Payments and Checkout Link Payments)
+// ---------------------------------------------------------------------------
+
+export const PaymentsPageInput = z.object({
+  view: z.enum(["active", "archived", "deleted"]).optional(),
+  q: text,
+  clientOrInvoice: text,
+  method: text,
+  currency: z.string().trim().max(10).optional(),
+  dateFrom: isoDate,
+  dateTo: isoDate,
+  checkout: z.boolean().optional(),
+  sort: z.enum(["client_invoice", "date", "type_gateway", "amount"]).optional(),
+  dir: z.enum(["asc", "desc"]).optional(),
+  offset: z.number().int().min(0).max(10_000_000).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+  all: z.boolean().optional(),
+});
+
+/** Every payment the member may see, as the few columns the list needs. */
+function paymentListRows(ctx: OpContext): PaymentListRow[] {
+  const { db } = ctx;
+  const names = clientNames(ctx);
+  const json = (path: string) =>
+    sql<unknown>`case when json_valid(${payments.rawJson}) then json_extract(${payments.rawJson}, ${path}) end`;
+  const rows = db
+    .select({
+      sourceId: payments.sourceId,
+      invoiceSourceId: payments.invoiceSourceId,
+      clientSourceId: payments.clientSourceId,
+      type: payments.type,
+      gateway: payments.gateway,
+      note: payments.note,
+      orderId: payments.orderId,
+      transactionId: payments.transactionId,
+      orderJson: payments.orderJson,
+      amount: payments.amount,
+      currencyCode: payments.currencyCode,
+      date: payments.date,
+      visibilityState: payments.visibilityState,
+      invoiceNumber: sql<
+        string | null
+      >`(select i.invoice_number from ${invoices} i where i.source_id = ${payments.invoiceSourceId})`,
+      rawNote: json("$.note"),
+      rawNotes: json("$.notes"),
+      rawGateway: json("$.gateway"),
+      rawOrder: json("$.order"),
+      rawCheckout: sql<unknown>`coalesce(${json("$.checkoutLinkId")}, ${json("$.checkout_link_id")})`,
+    })
+    .from(payments)
+    // The order the list had before any sort (ties keep it).
+    .orderBy(desc(payments.date), desc(payments.id))
+    .all();
+  return filterVisible(ctx, "payments", rows).map((p) => {
+    const raw = {
+      note: p.rawNote,
+      notes: p.rawNotes,
+      gateway: p.rawGateway,
+      order: p.rawOrder,
+      checkoutLinkId: p.rawCheckout,
+    };
+    const shown = { ...p, rawJson: raw };
+    return {
+      sourceId: p.sourceId,
+      invoiceSourceId: p.invoiceSourceId,
+      clientSourceId: p.clientSourceId,
+      type: p.type,
+      amount: p.amount,
+      currencyCode: p.currencyCode,
+      date: p.date,
+      visibilityState: p.visibilityState,
+      clientName: names.get(p.clientSourceId ?? "") ?? "",
+      invoiceNumber: p.invoiceNumber ?? null,
+      note: paymentNote(shown),
+      gatewayName: paymentGatewayInfo(shown).gatewayName ?? "",
+      checkout: isCheckoutLinkPayment(shown),
+    };
+  });
+}
+
+export const paymentsPage = defineOp({
+  access: "session",
+  input: PaymentsPageInput,
+  run: (ctx, input) => {
+    const base = loadReportBusinessInfo(ctx.db).baseCurrency.toUpperCase();
+    const every = paymentListRows(ctx);
+    const matching = sortPaymentList(
+      filterPaymentList(every, { ...input, defaultCurrency: base }),
+      input.sort ?? "date",
+      input.dir === "asc" ? 1 : -1,
+    );
+    if (input.all) return { data: { rows: matching, total: matching.length } };
+    const offset = input.offset ?? 0;
+    const page = matching.slice(offset, offset + (input.limit ?? 30));
+    const byId = new Map(page.map((r) => [r.sourceId, r]));
+    const full = ctx.db
+      .select()
+      .from(payments)
+      .where(
+        inJsonArray(
+          payments.sourceId,
+          page.map((r) => r.sourceId),
+        ),
+      )
+      .all();
+    const fullById = new Map(full.map((r) => [r.sourceId, r]));
+    return {
+      data: {
+        rows: page.flatMap((r) => {
+          const row = fullById.get(r.sourceId);
+          const listed = byId.get(r.sourceId)!;
+          return row
+            ? [{ ...row, clientName: listed.clientName, invoiceNumber: listed.invoiceNumber }]
+            : [];
+        }),
+        total: matching.length,
+        currencies: Array.from(
+          new Set([base, ...every.map((r) => (r.currencyCode || base).toUpperCase())]),
+        ).sort(),
+        hasHidden: every.some((r) => Number(r.visibilityState ?? 0) !== 0),
+      },
+    };
+  },
+});
+
+/** Each client's name as the lists show it. */
+function clientNames(ctx: OpContext): Map<string, string> {
+  return new Map(
+    ctx.db
+      .select({
+        sourceId: clients.sourceId,
+        organization: clients.organization,
+        firstName: clients.firstName,
+        lastName: clients.lastName,
+        email: clients.email,
+      })
+      .from(clients)
+      .all()
+      .map((c) => [
+        c.sourceId,
+        c.organization ||
+          [c.firstName, c.lastName].filter(Boolean).join(" ") ||
+          c.email ||
+          c.sourceId,
+      ]),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Expenses
+// ---------------------------------------------------------------------------
+
+export const ExpensesPageInput = z.object({
+  view: z.enum(["active", "archived", "deleted"]).optional(),
+  q: text,
+  category: text,
+  client: text,
+  billable: z.enum(["billable", "non-billable", ""]).optional(),
+  receipt: z.enum(["with-receipt", "no-receipt", ""]).optional(),
+  dateFrom: isoDate,
+  dateTo: isoDate,
+  merchant: text,
+  sort: z.enum(["merchant", "date", "amount"]).optional(),
+  dir: z.enum(["asc", "desc"]).optional(),
+  offset: z.number().int().min(0).max(10_000_000).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+  all: z.boolean().optional(),
+});
+
+/** Every expense the member may see, as the few columns the list needs. */
+function expenseListRows(ctx: OpContext): ExpenseListRow[] {
+  const names = clientNames(ctx);
+  const own = scopedExpensesSql(ctx, "e");
+  const raw = (path: string) =>
+    `CASE WHEN json_valid(e.raw_json) THEN json_extract(e.raw_json, '${path}') END`;
+  const rows = ctx.sqlite
+    .prepare(
+      `SELECT
+         e.source_id, e.vendor, e.notes, e.amount, e.currency_code, e.date, e.client_source_id,
+         e.billable, e.has_receipt, coalesce(e.visibility_state, 0) AS vis,
+         coalesce(
+           nullif(c.category, ''),
+           nullif(cast(${raw("$.category_name")} AS text), ''),
+           (SELECT category FROM expense_categories WHERE source_id = cast(${raw("$.categoryid")} AS text))
+         ) AS category_name,
+         EXISTS (SELECT 1 FROM expense_attachments ea WHERE ea.expense_source_id = e.source_id)
+           OR coalesce(${raw("$.has_receipt")}, 0) IN (1, 'true')
+           OR coalesce(json_array_length(CASE WHEN json_valid(e.raw_json) AND json_type(e.raw_json, '$.attachment') = 'array' THEN json_extract(e.raw_json, '$.attachment') END), 0) > 0
+           AS any_receipt
+       FROM expenses e
+       LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
+       ${own ? `WHERE ${own.clause}` : ""}
+       ORDER BY e.date DESC, e.updated_at DESC, e.id DESC`,
+    )
+    .all(...(own?.params ?? [])) as Array<{
+    source_id: string;
+    vendor: string | null;
+    notes: string | null;
+    amount: string | null;
+    currency_code: string | null;
+    date: string | null;
+    client_source_id: string | null;
+    billable: number | null;
+    has_receipt: number | null;
+    vis: number;
+    category_name: string | null;
+    any_receipt: number;
+  }>;
+  const base = loadReportBusinessInfo(ctx.db).baseCurrency;
+  return rows.map((e) => ({
+    sourceId: e.source_id,
+    vendor: e.vendor ?? "",
+    notes: e.notes ?? "",
+    amount: e.amount,
+    currencyCode: e.currency_code || base,
+    date: e.date,
+    clientSourceId: e.client_source_id,
+    clientName: names.get(e.client_source_id ?? "") ?? "",
+    categoryName:
+      !e.category_name || isUncategorizedName(e.category_name)
+        ? UNCATEGORIZED_LABEL
+        : e.category_name,
+    billable: Boolean(e.billable),
+    hasReceipt: Boolean(e.has_receipt) || Boolean(e.any_receipt),
+    visibilityState: Number(e.vis ?? 0),
+  }));
+}
+
+export const expensesPage = defineOp({
+  access: "session",
+  input: ExpensesPageInput,
+  run: (ctx, input) => {
+    const every = expenseListRows(ctx);
+    const matching = sortExpenseList(
+      filterExpenseList(every, input),
+      input.sort ?? "date",
+      input.dir === "asc" ? 1 : -1,
+    );
+    if (input.all) return { data: { rows: matching, total: matching.length } };
+    const offset = input.offset ?? 0;
+    const page = matching.slice(offset, offset + (input.limit ?? 30)).map((r) => r.sourceId);
+    const active = every.filter((e) => e.visibilityState === 0);
+    // How many (not deleted) expenses use each category, for Manage Categories.
+    const categoryUsage: Record<string, number> = {};
+    for (const r of ctx.sqlite
+      .prepare(
+        "SELECT category_source_id AS id, count(*) AS n FROM expenses WHERE coalesce(visibility_state, 0) <> 1 AND category_source_id IS NOT NULL GROUP BY category_source_id",
+      )
+      .all() as Array<{ id: string; n: number }>)
+      categoryUsage[r.id] = r.n;
+    const newest = [...active].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+    // Merchants already used, most recent first, each once (the Merchant field's suggestions).
+    const seen = new Set<string>();
+    const merchants: string[] = [];
+    for (const e of newest) {
+      const name = e.vendor.trim();
+      if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      merchants.push(name);
+      if (merchants.length >= 200) break;
+    }
+    return {
+      data: {
+        rows: expenseRowsByIds(ctx, page),
+        total: matching.length,
+        recent: expenseRowsByIds(
+          ctx,
+          newest.slice(0, 4).map((e) => e.sourceId),
+        ),
+        categoryUsage,
+        merchants,
+        currencies: Array.from(new Set(every.map((e) => e.currencyCode.toUpperCase()))).sort(),
+        hasExpenses: every.length > 0,
+      },
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Time Tracking (the All list, and the entries a calendar shows)
+// ---------------------------------------------------------------------------
+
+export const TimeEntriesPageInput = z.object({
+  member: text,
+  q: text,
+  status: z.enum(["Billed", "Unbilled", "Billable", "Non-Billable"]).optional(),
+  project: text,
+  /** The calendar's days: every entry from `from` to `to`, whole (`window`). */
+  from: isoDate,
+  to: isoDate,
+  window: z.boolean().optional(),
+  /** The day of the member's latest entry before this day (Copy last timesheet's rows). */
+  latestBefore: isoDate,
+  sort: z.enum(["date", "clientProject", "serviceNote", "durationStatus"]).optional(),
+  dir: z.enum(["asc", "desc"]).optional(),
+  offset: z.number().int().min(0).max(10_000_000).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+  all: z.boolean().optional(),
+});
+
+/** Every time entry the member may see, as the few columns the list needs. */
+function timeEntryListRows(
+  ctx: OpContext,
+  between?: { from?: string; to?: string },
+): TimeEntryListRow[] {
+  const { db } = ctx;
+  const clientName = clientNames(ctx);
+  const projectsById = new Map(
+    db
+      .select({
+        sourceId: projects.sourceId,
+        title: projects.title,
+        clientSourceId: projects.clientSourceId,
+      })
+      .from(projects)
+      .all()
+      .map((p) => [p.sourceId, p]),
+  );
+  const serviceTitle = new Map(
+    db
+      .select({ sourceId: services.sourceId, title: services.name })
+      .from(services)
+      .all()
+      .map((s) => [s.sourceId, s.title ?? s.sourceId]),
+  );
+  const raw = (path: string) =>
+    `CASE WHEN json_valid(t.raw_json) THEN json_extract(t.raw_json, '${path}') END`;
+  const day = `substr(coalesce(${raw("$.local_started_at")}, ${raw("$.started_at")}, t.started_at, ${raw("$.created_at")}, ''), 1, 10)`;
+  const where: string[] = [];
+  const params: string[] = [];
+  if (between?.from) {
+    where.push(`${day} >= ?`);
+    params.push(between.from);
+  }
+  if (between?.to) {
+    where.push(`${day} <= ?`);
+    params.push(between.to);
+  }
+  const rows = ctx.sqlite
+    .prepare(
+      `SELECT t.source_id, coalesce(t.identity_source_id, cast(${raw("$.identity_id")} AS text), '') AS identity,
+         ${day} AS day, t.client_source_id, t.project_source_id, t.service_source_id,
+         coalesce(t.note, ${raw("$.note")}, '') AS note, coalesce(t.duration, ${raw("$.duration")}, 0) AS duration,
+         coalesce(t.billed, ${raw("$.billed")}, 0) AS billed, coalesce(t.billable, ${raw("$.billable")}, 1) AS billable,
+         ${raw("$.service_name")} AS service_name
+       FROM time_entries t
+       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+       ORDER BY t.started_at DESC, t.id DESC`,
+    )
+    .all(...params) as Array<{
+    source_id: string;
+    identity: string;
+    day: string;
+    client_source_id: string | null;
+    project_source_id: string | null;
+    service_source_id: string | null;
+    note: string;
+    duration: number;
+    billed: number;
+    billable: number;
+    service_name: string | null;
+  }>;
+  const listed = rows.map((t) => {
+    const project = t.project_source_id ? projectsById.get(t.project_source_id) : undefined;
+    const client = t.client_source_id || project?.clientSourceId || "";
+    return {
+      sourceId: t.source_id,
+      identitySourceId: t.identity,
+      date: t.day,
+      clientSourceId: t.client_source_id,
+      projectSourceId: t.project_source_id,
+      serviceSourceId: t.service_source_id,
+      clientName: client ? (clientName.get(client) ?? "") : "",
+      projectName: t.project_source_id ? (project?.title ?? "Unknown project") : "No Project",
+      serviceName:
+        t.service_name ||
+        (t.service_source_id
+          ? (serviceTitle.get(t.service_source_id) ?? "Unknown service")
+          : "No service"),
+      note: String(t.note ?? ""),
+      duration: Number(t.duration) || 0,
+      billed: Boolean(Number(t.billed)) || String(t.billed) === "true",
+      billable: !(t.billable === 0 || String(t.billable) === "false"),
+    };
+  });
+  return filterVisible(ctx, "timeEntries", listed);
+}
+
+export const timeEntriesPage = defineOp({
+  access: "session",
+  input: TimeEntriesPageInput,
+  run: (ctx, input) => {
+    if (input.window) {
+      // A calendar's days: whole entries, the member's only.
+      const ids = filterTimeEntryList(timeEntryListRows(ctx, { from: input.from, to: input.to }), {
+        member: input.member,
+      }).map((r) => r.sourceId);
+      return { data: { rows: timeEntryListRowsByIds(ctx.db, ids), total: ids.length } };
+    }
+    const every = timeEntryListRows(ctx);
+    const mine = filterTimeEntryList(every, { member: input.member });
+    const matching = sortTimeEntryList(
+      filterTimeEntryList(mine, input),
+      input.sort ?? "date",
+      input.dir === "asc" ? 1 : -1,
+    );
+    if (input.all) return { data: { rows: matching, total: matching.length } };
+    const offset = input.offset ?? 0;
+    const page = matching.slice(offset, offset + (input.limit ?? 30)).map((r) => r.sourceId);
+    let latest = "";
+    let latestBefore = "";
+    for (const e of mine) {
+      if (e.date > latest) latest = e.date;
+      if (input.latestBefore && e.date < input.latestBefore && e.date > latestBefore)
+        latestBefore = e.date;
+    }
+    return {
+      data: {
+        rows: timeEntryListRowsByIds(ctx.db, page),
+        total: matching.length,
+        latestDate: latest || null,
+        latestBefore: latestBefore || null,
+        // Everyone whose time is listed (a former member too), for "Hours Logged By".
+        memberIds: Array.from(new Set(every.map((e) => e.identitySourceId).filter(Boolean))),
+        hasEntries: every.length > 0,
       },
     };
   },
