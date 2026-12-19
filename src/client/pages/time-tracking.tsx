@@ -650,6 +650,11 @@ export function TimeTrackingPage() {
 
   /** Timer on a logged entry (FreshBooks: "Start Timer Today" / "Resume Timer on [Day]"). */
   const [playMenuFor, setPlayMenuFor] = useState<string | null>(null);
+  // Only one row's menu is open at a time, so the open row's wrapper takes this ref: Escape
+  // closes it and refocuses its button, arrow keys move between its items.
+  const playMenuRef = useMenuDismiss<HTMLSpanElement>(playMenuFor !== null, () =>
+    setPlayMenuFor(null),
+  );
   const canResume = (e: GenericRow) => !entryIsBilled(e) && rightsOf(e).canEdit;
   const timerFromEntry = (e: GenericRow, resume: boolean) => {
     setPlayMenuFor(null);
@@ -1820,10 +1825,19 @@ export function TimeTrackingPage() {
                               }
                             />
                           </div>
-                          <span style={{ position: "relative", display: "inline-flex" }}>
+                          <span
+                            style={{ position: "relative", display: "inline-flex" }}
+                            ref={playMenuFor === e.sourceId ? playMenuRef : undefined}
+                          >
                             <button
                               type="button"
                               className="btn ghost sm"
+                              aria-expanded={
+                                // Older unbilled time opens a menu (Start Today / Resume).
+                                canResume(e) && entryDateISO(e) !== today
+                                  ? playMenuFor === e.sourceId
+                                  : undefined
+                              }
                               title={
                                 entryDateISO(e) === today && canResume(e)
                                   ? "Resume Timer"

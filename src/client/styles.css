@@ -842,6 +842,28 @@ a {
   font-size: 16px;
   font-weight: 700;
 }
+/* A collapsible card section's header: the whole row is one button (aria-expanded). */
+.card-head:has(> .section-toggle) {
+  padding: 0;
+}
+.section-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.section-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .card-head .actions {
   margin-left: auto;
   display: flex;
@@ -1882,7 +1904,11 @@ table.ui-table tbody tr:hover .row-actions {
   z-index: 15;
 }
 table.tbl tbody tr:hover .ui-row-hover-pill,
-table.ui-table tbody tr:hover .ui-row-hover-pill {
+table.ui-table tbody tr:hover .ui-row-hover-pill,
+/* Keyboard users reach the row's actions too: shown while focus is in the row or a menu is open. */
+table.tbl tbody tr:focus-within .ui-row-hover-pill,
+table.ui-table tbody tr:focus-within .ui-row-hover-pill,
+.ui-row-hover-pill:has([aria-expanded="true"]) {
   display: inline-flex;
 }
 .ui-row-hover-btn {

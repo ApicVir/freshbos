@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { apiGet, apiSend, useCreateResource, useResourceList } from "../../lib/api";
 import type { GenericRow } from "../../lib/api";
-import { PageHeader, StatusBadge } from "../../components/ui";
+import { PageHeader, StatusBadge, onTabListKeyDown } from "../../components/ui";
 import { Field, Modal, TextField } from "../../components/form-bits";
 import { Select, Toggle } from "../../components/inputs";
 import type { Option } from "../../components/inputs";
@@ -2297,6 +2297,7 @@ function ConnectBankModal({
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <div
           role="tablist"
+          onKeyDown={onTabListKeyDown}
           style={{
             display: "grid",
             gridTemplateColumns: `repeat(${TABS.length}, 1fr)`,
@@ -2312,6 +2313,7 @@ function ConnectBankModal({
               type="button"
               role="tab"
               aria-selected={modeTab === t.id}
+              tabIndex={modeTab === t.id ? 0 : -1}
               onClick={() => switchTab(t.id)}
               style={{
                 border: 0,

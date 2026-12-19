@@ -25,7 +25,7 @@ import { APP_NAME } from "../../shared/app-info";
 import { MCP_EXAMPLE_PROMPTS, TOKEN_PLACEHOLDER, mcpClientGuides } from "../../shared/mcp-connect";
 import type { McpClientGuide } from "../../shared/mcp-connect";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
-import { Loading } from "../components/ui";
+import { Loading, onTabListKeyDown } from "../components/ui";
 import { useToast } from "../components/toast";
 import { useSession } from "../lib/session";
 import { DecimalInput } from "../components/decimal-input";
@@ -497,6 +497,7 @@ function ConnectGuides({ guides }: { guides: McpClientGuide[] }) {
         className="tabs"
         role="tablist"
         aria-label="AI assistant"
+        onKeyDown={onTabListKeyDown}
         style={{ flexWrap: "wrap", marginBottom: 0 }}
       >
         {guides.map((g) => (
@@ -506,6 +507,7 @@ function ConnectGuides({ guides }: { guides: McpClientGuide[] }) {
             role="tab"
             id={`mcp-tab-${g.id}`}
             aria-selected={g.id === active.id}
+            tabIndex={g.id === active.id ? 0 : -1}
             aria-controls="mcp-tab-panel"
             className={`tab ${g.id === active.id ? "active" : ""}`}
             style={{ padding: "8px 12px" }}

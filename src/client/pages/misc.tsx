@@ -21,7 +21,13 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import type { GenericRow, Raw } from "../lib/api";
-import { Dropdown, PageHeader, StatusBadge, useMenuDismiss } from "../components/ui";
+import {
+  Dropdown,
+  PageHeader,
+  StatusBadge,
+  onTabListKeyDown,
+  useMenuDismiss,
+} from "../components/ui";
 import { Field, Modal, TextField } from "../components/form-bits";
 import { MoneyInput, Select, Toggle } from "../components/inputs";
 import type { Option } from "../components/inputs";
@@ -836,6 +842,7 @@ export function ItemsPage() {
       <div
         role="tablist"
         aria-label="Filter items by status"
+        onKeyDown={onTabListKeyDown}
         style={{
           display: "flex",
           alignItems: "center",
@@ -851,6 +858,7 @@ export function ItemsPage() {
           type="button"
           role="tab"
           aria-selected={statusFilter === "all"}
+          tabIndex={statusFilter === "all" ? 0 : -1}
           onClick={() => setStatusFilter("all")}
           style={{
             border: 0,
@@ -869,6 +877,7 @@ export function ItemsPage() {
           type="button"
           role="tab"
           aria-selected={statusFilter === "archived"}
+          tabIndex={statusFilter === "archived" ? 0 : -1}
           onClick={() => setStatusFilter("archived")}
           style={{
             border: 0,

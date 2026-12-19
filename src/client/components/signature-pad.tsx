@@ -5,6 +5,7 @@
  */
 import { useEffect, useId, useRef } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { onTabListKeyDown } from "./ui";
 
 export type SignatureValue = { type: "typed" | "drawn"; text: string; image: string | null };
 
@@ -104,6 +105,7 @@ export function SignaturePad({
       role="tab"
       id={`${id}-${type}`}
       aria-selected={value.type === type}
+      tabIndex={value.type === type ? 0 : -1}
       aria-controls={`${id}-panel`}
       className={`btn sm${value.type === type ? " primary" : ""}`}
       onClick={() => onChange({ ...value, type })}
@@ -117,6 +119,7 @@ export function SignaturePad({
       <div
         role="tablist"
         aria-label={`${labels.typeTab} / ${labels.drawTab}`}
+        onKeyDown={onTabListKeyDown}
         style={{ display: "flex", gap: 6 }}
       >
         {tab("typed", labels.typeTab)}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { ChevronDown, Inbox, Search } from "lucide-react";
 
 // ---------- Page header ----------
@@ -162,6 +162,35 @@ export function useMenuDismiss<T extends HTMLElement = HTMLDivElement>(
     };
   }, [open]);
   return ref;
+}
+
+/**
+ * Keyboard support for a `role="tablist"` (ARIA tabs pattern): Left/Right (and Up/Down) move to
+ * the previous/next tab, Home/End to the first/last, wrapping around; the tab moved to is focused
+ * and selected (clicked). Pair it with a roving tabIndex: 0 on the selected tab, -1 on the rest.
+ */
+export function onTabListKeyDown(e: ReactKeyboardEvent<HTMLElement>) {
+  const tabs = Array.from(
+    e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]:not([disabled])'),
+  );
+  const at = tabs.indexOf(e.target as HTMLElement);
+  if (at === -1 || tabs.length === 0) return;
+  const n = tabs.length;
+  const next =
+    e.key === "ArrowRight" || e.key === "ArrowDown"
+      ? (at + 1) % n
+      : e.key === "ArrowLeft" || e.key === "ArrowUp"
+        ? (at - 1 + n) % n
+        : e.key === "Home"
+          ? 0
+          : e.key === "End"
+            ? n - 1
+            : -1;
+  if (next === -1) return;
+  e.preventDefault();
+  tabs[next].focus();
+  tabs[next].scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  tabs[next].click();
 }
 
 export function Dropdown({ label, children }: { label: ReactNode; children: ReactNode }) {
