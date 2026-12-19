@@ -125,6 +125,51 @@ test("reorder lines with the keyboard; typed lines become items", async ({ page 
   expect(itemNames).toContain(second);
 });
 
+/** #519: Edit Client, Remove Client, Create Tax and the business details link in the editor. */
+test("edit or remove the client and create a tax from the invoice editor", async ({ page }) => {
+  const client = await createClient(page);
+  await page.goto("/invoices/new");
+  await pickClient(page, client.organization);
+  const main = page.getByRole("main");
+
+  // Edit Client saves the client and shows the new address on the document.
+  await page.getByRole("button", { name: "Edit Client" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit Client" });
+  await dialog.getByLabel("City").fill("Shelbyville");
+  await dialog.getByRole("button", { name: "Save Client" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(main).toContainText("Shelbyville");
+  const { data: saved } = await api(page, "GET", `/api/resources/clients/${client.sourceId}`);
+  expect(saved.pCity ?? saved.rawJson?.p_city).toBe("Shelbyville");
+
+  // Create Tax adds the tax and picks it on the line.
+  const taxName = uniq("VAT");
+  await page.getByRole("textbox", { name: "Rate" }).first().fill("100");
+  await page
+    .getByRole("combobox", { name: "Tax", exact: true })
+    .first()
+    .selectOption({ label: "+ Create Tax" });
+  const taxDialog = page.getByRole("dialog", { name: "Create Tax" });
+  await taxDialog.getByLabel("Tax Name").fill(taxName);
+  await taxDialog.getByLabel("Rate (%)").fill("20");
+  await taxDialog.getByRole("button", { name: "Create Tax" }).click();
+  await expect(taxDialog).toBeHidden();
+  await expect(page.getByRole("combobox", { name: "Tax", exact: true }).first()).toHaveValue(
+    `${taxName}:20`,
+  );
+  await expect(main).toContainText("$120.00");
+
+  // The business details link goes to Settings → Business.
+  await expect(page.getByRole("link", { name: "Edit business details" })).toHaveAttribute(
+    "href",
+    "/settings/business",
+  );
+
+  // Remove Client clears it.
+  await page.getByRole("button", { name: "Remove Client" }).click();
+  await expect(page.getByRole("button", { name: "Add a Client", exact: true })).toBeFocused();
+});
+
 test("send an invoice by email: it is marked sent and the email is logged", async ({ page }) => {
   const client = await createClient(page);
   const invoice = await createInvoice(page, client.sourceId, 240, { status: "draft" });

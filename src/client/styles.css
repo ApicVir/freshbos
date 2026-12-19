@@ -3666,6 +3666,36 @@ input[data-refused] {
   gap: 8px;
   align-items: start;
 }
+/* The chosen client's actions and the business details link in the editor (#519). */
+.ui-paper-client-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+.ui-paper-client-actions button {
+  border: none;
+  background: transparent;
+  padding: 0;
+  min-height: 24px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ui-paper-client-actions button:hover,
+.ui-paper-edit-business:hover {
+  text-decoration: underline;
+}
+.ui-paper-edit-business {
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
 /* Reordering lines (#518): the drag handle, the line being dragged and where it will land. */
 .ui-paper-line-action {
   /* 24px targets (WCAG 2.5.8). */

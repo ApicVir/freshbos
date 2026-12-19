@@ -134,6 +134,23 @@ test("open dialogs and menus have no serious accessibility violations", async ({
   const apply = page.getByRole("dialog", { name: /^Apply Credit to Invoice/ });
   await expect(apply).toBeVisible();
   await expectNoSeriousViolations(page, "Apply Credit dialog", testInfo);
+  await page.keyboard.press("Escape");
+
+  // The editor's Edit Client and Create Tax dialogs (#519).
+  await visit(page, `/invoices/${invoice.sourceId}/edit`);
+  await page.getByRole("button", { name: "Edit Client" }).click();
+  const editClient = page.getByRole("dialog", { name: "Edit Client" });
+  await expect(editClient).toBeVisible();
+  await expectNoSeriousViolations(page, "Edit Client dialog", testInfo);
+  await page.keyboard.press("Escape");
+  await expect(editClient).toBeHidden();
+  await page
+    .getByRole("combobox", { name: "Tax", exact: true })
+    .first()
+    .selectOption({ label: "+ Create Tax" });
+  const createTax = page.getByRole("dialog", { name: "Create Tax" });
+  await expect(createTax).toBeVisible();
+  await expectNoSeriousViolations(page, "Create Tax dialog", testInfo);
 });
 
 test("a dialog opens with Enter, keeps Tab inside, and Escape returns focus", async ({ page }) => {
