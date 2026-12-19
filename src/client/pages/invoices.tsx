@@ -3134,11 +3134,23 @@ export function RecurringTemplatesPage() {
     [billing, business.currency],
   );
 
+  // A resumed or restored template picks up at its next date on or after today: the dates it
+  // missed aren't billed (#325), so say when the next invoice is.
+  const nextInvoiceNote = (saved: unknown) => {
+    const row = (saved ?? {}) as RecurringProfileRow;
+    const active = /^active$/i.test(String(row.status ?? "Active"));
+    return active && row.nextDate && Number(row.visibilityState ?? 0) !== 1
+      ? ` Next invoice: ${formatDate(row.nextDate)}.`
+      : "";
+  };
   const setVisibility = (tpl: RecurringProfileRow, visibilityState: 0 | 2, done: string) =>
     run(async () => {
-      await updateTemplate.mutateAsync({ sourceId: tpl.sourceId, body: { visibilityState } });
+      const res = await updateTemplate.mutateAsync({
+        sourceId: tpl.sourceId,
+        body: { visibilityState },
+      });
       qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
-      toast(done, "success");
+      toast(`${done}.${visibilityState === 0 ? nextInvoiceNote(res.data) : ""}`, "success");
     }, "Couldn't change the template");
 
   // Same path as the scheduled run (src/server/recurring): template lines, placeholders and payment terms.
@@ -3163,10 +3175,12 @@ export function RecurringTemplatesPage() {
 
   const setTemplateStatus = (tpl: RecurringProfileRow, status: "Active" | "Paused") =>
     run(async () => {
-      await updateTemplate.mutateAsync({ sourceId: tpl.sourceId, body: { status } });
+      const res = await updateTemplate.mutateAsync({ sourceId: tpl.sourceId, body: { status } });
       qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
       toast(
-        status === "Paused" ? "Recurring template paused" : "Recurring template resumed",
+        status === "Paused"
+          ? "Recurring template paused."
+          : `Recurring template resumed.${nextInvoiceNote(res.data)}`,
         "success",
       );
     }, "Couldn't change the template's status");
