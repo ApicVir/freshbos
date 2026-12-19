@@ -1,6 +1,9 @@
 // Editors for late-payment reminders and late fees, used by Settings → Reminders, the invoice editor
 // ("Settings for this invoice") and the client form. Shapes and rules: src/shared/late-payments.ts.
+import { useMemo } from "react";
 import { Toggle } from "./inputs";
+import { useResourceList } from "../lib/api";
+import { compoundTaxLookup, lineCompounding } from "../../shared/document-math";
 import {
   MAX_REMINDER_DAYS,
   defaultLateFee,
@@ -107,6 +110,64 @@ const FEE_KINDS = [
   { value: "flat", label: "Flat amount" },
 ];
 
+/** A sales tax from Settings → Taxes, offered for the late fee. */
+export type LateFeeTaxOption = { name: string; percent: string; compound: boolean };
+
+type TaxRow = {
+  title?: unknown;
+  name?: unknown;
+  amount?: unknown;
+  compound?: unknown;
+  rawJson?: unknown;
+};
+
+/** The saved taxes (Settings → Taxes), once each, as the late fee's tax choices. */
+export function lateFeeTaxOptions(rows: ReadonlyArray<TaxRow>): LateFeeTaxOption[] {
+  const seen = new Set<string>();
+  const out: LateFeeTaxOption[] = [];
+  for (const t of rows) {
+    const raw = (t.rawJson && typeof t.rawJson === "object" ? t.rawJson : {}) as TaxRow;
+    const name = String(raw.name ?? t.name ?? t.title ?? "").trim();
+    const n = Number(raw.amount ?? t.amount ?? 0);
+    const percent = String(Number.isFinite(n) ? n : 0);
+    if (!name || seen.has(`${name}:${percent}`)) continue;
+    seen.add(`${name}:${percent}`);
+    out.push({ name, percent, compound: Boolean(t.compound ?? raw.compound) });
+  }
+  return out;
+}
+
+/**
+ * The late fee with its two tax slots set (null clears one). Which tax compounds follows the taxes'
+ * Compound setting, the rule invoice lines use (lineCompounding): a compound tax over a primary one
+ * goes second and is charged on the fee plus the first tax.
+ */
+export function setLateFeeTaxes(
+  fee: LateFee,
+  first: { name: string; percent: string } | null,
+  second: { name: string; percent: string } | null,
+  options: ReadonlyArray<LateFeeTaxOption>,
+): LateFee {
+  const [a, b] = first ? [first, second] : [second, null];
+  const { swap, compounded } = lineCompounding(
+    { taxName1: a?.name, taxName2: b?.name },
+    compoundTaxLookup(options),
+  );
+  const [t1, t2] = swap ? [b, a] : [a, b];
+  return {
+    ...fee,
+    first_tax_name: t1?.name ?? null,
+    first_tax_percent: t1?.percent ?? "0",
+    second_tax_name: t2?.name ?? null,
+    second_tax_percent: t2?.percent ?? "0",
+    compounded_taxes: compounded,
+  };
+}
+
+function feeTax(name: string | null, percent: string): { name: string; percent: string } | null {
+  return name && Number(percent) > 0 ? { name, percent: String(Number(percent)) } : null;
+}
+
 export function LateFeeEditor({
   value,
   onChange,
@@ -119,6 +180,18 @@ export function LateFeeEditor({
   const fee = { ...defaultLateFee(), ...(value ?? {}) };
   const set = (patch: Partial<LateFee>) => onChange({ ...fee, ...patch });
   const kind = fee.type === "flat" ? "flat" : `percent:${fee.calculation_type}`;
+  const taxRows = useResourceList<TaxRow>("taxes");
+  const taxOptions = useMemo(() => lateFeeTaxOptions(taxRows.data ?? []), [taxRows.data]);
+  const taxes = [
+    feeTax(fee.first_tax_name, fee.first_tax_percent),
+    feeTax(fee.second_tax_name, fee.second_tax_percent),
+  ] as const;
+  const setTax = (slot: 0 | 1, v: string) => {
+    const i = v.lastIndexOf(":");
+    const picked = v ? { name: v.slice(0, i), percent: v.slice(i + 1) } : null;
+    const next = slot === 0 ? [picked, taxes[1]] : [taxes[0], picked];
+    onChange(setLateFeeTaxes(fee, next[0], next[1], taxOptions));
+  };
   return (
     <div style={{ display: "grid", gap: 10 }}>
       <Toggle
@@ -176,28 +249,49 @@ export function LateFeeEditor({
             />
             days after the due date, once
           </label>
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 74px", gap: 8 }}>
-            <input
-              className="input"
-              aria-label="Late fee tax name"
-              placeholder="Tax on the fee (optional)"
-              style={smallInput}
-              value={fee.first_tax_name ?? ""}
-              onChange={(e) => set({ first_tax_name: e.target.value || null })}
-            />
-            <input
-              className="input"
-              type="number"
-              min={0}
-              max={100}
-              step="0.001"
-              aria-label="Late fee tax %"
-              placeholder="%"
-              style={smallInput}
-              value={fee.first_tax_percent === "0" ? "" : fee.first_tax_percent}
-              onChange={(e) => set({ first_tax_percent: e.target.value || "0" })}
-            />
-          </div>
+          {([0, 1] as const).map((slot) => {
+            if (slot === 1 && !taxes[0]) return null;
+            const current = taxes[slot];
+            const other = taxes[slot === 0 ? 1 : 0]?.name.trim().toLowerCase();
+            // The same tax can't be charged twice: each list leaves out the other slot's tax.
+            const choices = taxOptions.filter((t) => t.name.trim().toLowerCase() !== other);
+            return (
+              <select
+                key={slot}
+                className="select"
+                aria-label={slot === 0 ? "Late fee tax" : "Late fee second tax"}
+                style={smallInput}
+                value={current ? `${current.name}:${current.percent}` : ""}
+                onChange={(e) => setTax(slot, e.target.value)}
+              >
+                <option value="">
+                  {slot === 0
+                    ? taxOptions.length
+                      ? "No tax on the fee"
+                      : "No tax on the fee (add taxes in Settings → Taxes)"
+                    : "No second tax"}
+                </option>
+                {current &&
+                !taxOptions.some(
+                  (t) => t.name === current.name && t.percent === current.percent,
+                ) ? (
+                  <option value={`${current.name}:${current.percent}`}>
+                    {current.name} ({current.percent}%)
+                  </option>
+                ) : null}
+                {choices.map((t) => (
+                  <option key={`${t.name}:${t.percent}`} value={`${t.name}:${t.percent}`}>
+                    {t.name} ({t.percent}%){t.compound ? ", compound" : ""}
+                  </option>
+                ))}
+              </select>
+            );
+          })}
+          {fee.compounded_taxes && taxes[0] && taxes[1] ? (
+            <div style={{ fontSize: 11.5, color: "#64748b" }}>
+              {taxes[1].name} is compound: charged on the fee plus {taxes[0].name}.
+            </div>
+          ) : null}
         </>
       ) : null}
     </div>

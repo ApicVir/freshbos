@@ -10,6 +10,8 @@
  *   line is marked as the late fee (see isLateFeeLine), and its name and description are in the
  *   client's language ("Frais de retard" for a French client).
  * - Each invoice carries its own settings (see ./config.ts for where they come from).
+ * - A reminder goes to whoever the invoice was last emailed to, To and Cc, else the client's primary
+ *   email (see invoiceRecipients).
  * - The reminder email is in the client's language while the business uses the built-in text. A
  *   subject or message the business customised (Settings → Reminders) is sent as written, the way
  *   saved email templates are (Settings → Email). Amounts and dates use the client's formatting.
@@ -27,9 +29,9 @@
  * burst of reminders or back-dates fees.
  */
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
-import { clients, invoiceAutomationRuns, invoices } from "../../db/schema";
+import { clients, invoiceAutomationRuns, invoices, sentEmails } from "../../db/schema";
 import {
   DEFAULT_REMINDER_BODY,
   DEFAULT_REMINDER_SUBJECT,
@@ -721,6 +723,35 @@ function normalizeAmount(v: string | null): string {
   return formatMinor(parseMinor(v));
 }
 
+/**
+ * Who a reminder goes to: whoever the invoice was last emailed to, To and Cc (FreshBooks: "Payment
+ * reminders are sent to whoever the invoice was initially sent to, including any secondary
+ * contacts"). Null when it was never emailed from here: the client's primary email is used.
+ */
+export function invoiceRecipients(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+): { to: string; cc: string | null } | null {
+  const rows = db
+    .select()
+    .from(sentEmails)
+    .where(
+      and(
+        eq(sentEmails.entityType, "invoice"),
+        eq(sentEmails.entitySourceId, invoiceSourceId),
+        eq(sentEmails.status, "sent"),
+      ),
+    )
+    .orderBy(desc(sentEmails.sentAt), desc(sentEmails.id))
+    .all();
+  // The invoice email itself, not a reminder, receipt or other notification filed under it.
+  const last = rows.find((r) => {
+    const raw = r.rawJson as Record<string, unknown> | null;
+    return !raw?.type && Boolean(r.toEmail?.trim());
+  });
+  return last ? { to: last.toEmail!, cc: last.ccEmail?.trim() || null } : null;
+}
+
 async function sendReminderEmail(
   deps: ReminderDeps,
   inv: InvoiceRow,
@@ -732,11 +763,14 @@ async function sendReminderEmail(
   },
 ) {
   const msg = composeReminder(deps, inv, opts);
+  // An address given for this send (Send Reminder) wins; otherwise the invoice's last recipients.
+  const recipients = opts.toEmail ? null : invoiceRecipients(deps.db, inv.sourceId);
   return sendEmail(deps.db, {
     entityType: "invoice",
     entitySourceId: inv.sourceId,
     clientSourceId: inv.clientSourceId,
-    toEmail: opts.toEmail ?? null,
+    toEmail: opts.toEmail || recipients?.to || null,
+    ccEmail: recipients?.cc ?? null,
     subject: msg.subject,
     body: msg.body,
     attachPdf: msg.attachPdf,

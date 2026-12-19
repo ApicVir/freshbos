@@ -2908,6 +2908,7 @@ export function PaperDocumentEditor({
                 {openSettingAccordion === "reminders" ? (
                   <div style={{ padding: "12px 18px 16px", background: "#f8fafc" }}>
                     <ReminderRowsEditor
+                      showMessages
                       value={effectiveReminders}
                       onChange={(v) => {
                         setLateReminders(v);

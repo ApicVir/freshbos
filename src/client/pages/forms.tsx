@@ -1735,6 +1735,7 @@ function ClientLatePaymentSettings({
         {f.lateReminders !== null ? (
           <>
             <ReminderRowsEditor
+              showMessages
               value={f.lateReminders}
               onChange={(v) =>
                 setF((s) => ({
