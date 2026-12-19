@@ -54,6 +54,17 @@ describe("document headers", () => {
     expect(local.headers.get("strict-transport-security")).toBeNull();
   });
 
+  it("keep client portal and signing pages out of the browser's caches", () => {
+    for (const path of ["/portal", "/portal/agreements/abc", "/sign/tok"]) {
+      const res = withDocumentHeaders(html(), new Request(`https://books.example.com${path}`));
+      expect(res.headers.get("cache-control"), path).toBe("private, no-store");
+    }
+    for (const path of ["/", "/invoices", "/portals"]) {
+      const res = withDocumentHeaders(html(), new Request(`https://books.example.com${path}`));
+      expect(res.headers.get("cache-control"), path).toBeNull();
+    }
+  });
+
   it("leave other responses alone", () => {
     const res = withDocumentHeaders(
       new Response("{}", { headers: { "content-type": "application/json" } }),

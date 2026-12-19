@@ -4,7 +4,7 @@
  * PNG data URL from the canvas; the server checks it (src/shared/agreements.ts checkSignature).
  */
 import { useEffect, useId, useRef } from "react";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import type { PointerEvent as ReactPointerEvent, Ref } from "react";
 import { onTabListKeyDown } from "./ui";
 
 export type SignatureValue = { type: "typed" | "drawn"; text: string; image: string | null };
@@ -25,10 +25,19 @@ export function SignaturePad({
   value,
   onChange,
   labels,
+  invalid = null,
+  errorId,
+  nameRef,
 }: {
   value: SignatureValue;
   onChange: (v: SignatureValue) => void;
   labels: SignatureLabels;
+  /** The part an error message is about: marked aria-invalid and described by `errorId`. */
+  invalid?: "name" | "drawing" | null;
+  /** The id of the element with the error message. */
+  errorId?: string;
+  /** The full-name field, so the page can move focus to it. */
+  nameRef?: Ref<HTMLInputElement>;
 }) {
   const id = useId();
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -133,7 +142,10 @@ export function SignaturePad({
           {labels.typeLabel}
         </label>
         <input
+          ref={nameRef}
           id={`${id}-name`}
+          aria-invalid={invalid === "name" || undefined}
+          aria-describedby={invalid === "name" ? errorId : undefined}
           className="input"
           autoComplete="name"
           value={value.text}
@@ -167,7 +179,9 @@ export function SignaturePad({
               height={HEIGHT}
               role="img"
               aria-labelledby={`${id}-draw`}
-              aria-describedby={`${id}-hint`}
+              aria-describedby={
+                invalid === "drawing" && errorId ? `${id}-hint ${errorId}` : `${id}-hint`
+              }
               onPointerDown={onDown}
               onPointerMove={onMove}
               onPointerUp={onUp}

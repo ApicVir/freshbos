@@ -46,7 +46,21 @@ export function withDocumentHeaders(
   res.headers.set("X-Content-Type-Options", "nosniff");
   if (!res.headers.has("Referrer-Policy")) res.headers.set("Referrer-Policy", "same-origin");
   if (request && isHttps(request)) res.headers.set("Strict-Transport-Security", HSTS);
+  // Client portal and signing pages show a signed-in client's documents: never kept in the
+  // browser's cache (or back/forward cache), so Back after signing out on a shared computer
+  // doesn't show the previous client's agreement.
+  if (request && isPrivatePage(request)) res.headers.set("Cache-Control", "private, no-store");
   return res;
+}
+
+/** Pages that show one client's documents: the client portal and the signing pages. */
+export function isPrivatePage(request: Request): boolean {
+  try {
+    const path = new URL(request.url).pathname;
+    return /^\/(portal|sign)(\/|$)/.test(path);
+  } catch {
+    return false;
+  }
 }
 
 function isHttps(request: Request): boolean {

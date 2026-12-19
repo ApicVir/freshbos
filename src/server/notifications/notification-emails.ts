@@ -301,9 +301,14 @@ function toOwners(
   key: string,
   push: { path: string; summary: string },
   build: (owner: { firstName: string }) => Omit<QueuedEmail, "dedupeKey" | "recipient" | "toEmail">,
+  /** An owner not to email: the one who did it (e.g. countersigned last). */
+  except?: string | null,
 ): QueuedEmail[] {
   if (!ctx.settings[setting]) return [];
-  const emails = ctx.settings.enabled ? ctx.owners.map((owner) => build(owner)) : [];
+  const owners = except
+    ? ctx.owners.filter((o) => o.email.toLowerCase() !== except.toLowerCase())
+    : ctx.owners;
+  const emails = ctx.settings.enabled ? owners.map((owner) => build(owner)) : [];
   const sample = emails[0] ?? build({ firstName: "" });
   ctx.pushes.push({
     key,
@@ -314,9 +319,9 @@ function toOwners(
   });
   return emails.map((email, i) => ({
     ...email,
-    dedupeKey: `owner:${key}:${ctx.owners[i].email.toLowerCase()}`,
+    dedupeKey: `owner:${key}:${owners[i].email.toLowerCase()}`,
     recipient: "owner" as const,
-    toEmail: ctx.owners[i].email,
+    toEmail: owners[i].email,
   }));
 }
 
@@ -657,19 +662,27 @@ function agreementMessages(ctx: Context, type: string, p: Record<string, unknown
   } else {
     return [];
   }
-  return toOwners(ctx, "agreementActivity", key, { path, summary }, (owner) => ({
-    kind,
-    entityType: "notification",
-    entitySourceId: row.sourceId,
-    clientSourceId: row.clientSourceId,
-    subject,
-    body: ownerBody(
-      ctx,
-      owner,
-      [...lines, ...(link ? ["", `View the agreement: ${link}`] : [])],
-      AGREEMENT_SETTING,
-    ),
-  }));
+  return toOwners(
+    ctx,
+    "agreementActivity",
+    key,
+    { path, summary },
+    (owner) => ({
+      kind,
+      entityType: "notification",
+      entitySourceId: row.sourceId,
+      clientSourceId: row.clientSourceId,
+      subject,
+      body: ownerBody(
+        ctx,
+        owner,
+        [...lines, ...(link ? ["", `View the agreement: ${link}`] : [])],
+        AGREEMENT_SETTING,
+      ),
+    }),
+    // Countersigning completed it: the owner who did that isn't told it's signed.
+    type === "agreements.completed" ? text(p.countersignerEmail) || null : null,
+  );
 }
 
 /**

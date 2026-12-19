@@ -425,7 +425,9 @@ export function DocumentStatusBanner({
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+        {/* Decoration: the message says it all, so screen readers skip the glyph. */}
         <span
+          aria-hidden="true"
           style={{
             display: "inline-flex",
             width: 22,

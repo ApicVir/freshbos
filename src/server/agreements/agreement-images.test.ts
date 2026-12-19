@@ -10,68 +10,23 @@ import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { tinyGif, tinyPng } from "../test-images";
+import { readablePdf } from "../pdf-test-text";
 
 let t: ReturnType<typeof createTestApp>;
 let owner = "";
 let sends: Array<{ to: string[]; text: string }>;
 let png: Uint8Array;
 
-function crc32(bytes: Uint8Array): number {
-  let c = ~0;
-  for (const b of bytes) {
-    c ^= b;
-    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
-  }
-  return ~c >>> 0;
-}
-function chunk(type: string, data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, data.length);
-  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-  out.set(data, 8);
-  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
-  return out;
-}
-/** A real 3×2 RGB PNG. */
-async function tinyPng(): Promise<Uint8Array> {
-  const ihdr = new Uint8Array(13);
-  const v = new DataView(ihdr.buffer);
-  v.setUint32(0, 3);
-  v.setUint32(4, 2);
-  ihdr.set([8, 2, 0, 0, 0], 8);
-  const raw = new Uint8Array([
-    0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90,
-  ]);
-  const idat = new Uint8Array(
-    await new Response(
-      new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate")),
-    ).arrayBuffer(),
-  );
-  const parts = [
-    new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", ihdr),
-    chunk("IDAT", idat),
-    chunk("IEND", new Uint8Array()),
-  ];
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let off = 0;
-  for (const p of parts) {
-    out.set(p, off);
-    off += p.length;
-  }
-  return out;
-}
-
-async function storeImage(sourceId: string, bytes: Uint8Array) {
+async function storeImage(sourceId: string, bytes: Uint8Array, filename = `${sourceId}.png`) {
   await t.storage.put(`uploads/${sourceId}`, bytes, "image/png");
   t.db
     .insert(files)
     .values({
       sourceId,
-      originalFilename: `${sourceId}.png`,
+      originalFilename: filename,
       localPath: `uploads/${sourceId}`,
-      mediaType: "image/png",
+      mediaType: filename.endsWith(".gif") ? "image/gif" : "image/png",
       storageStatus: "stored",
       rawJson: {},
     })
@@ -193,5 +148,32 @@ describe("images in agreements", () => {
       consent: true,
     });
     expect(res.status).toBe(409);
+  });
+
+  it("won't send an agreement with an image the signed PDF can't show (GIF, WebP)", async () => {
+    await storeImage("img-anim", tinyGif(), "banner.gif");
+    t.setCookie(owner);
+    const created = await t.request("POST", "/api/agreements", {
+      title: "Website agreement",
+      bodyHtml:
+        '<p>Terms.</p><img data-file-id="img-logo" alt="Map"><img data-file-id="img-anim" alt="Banner">',
+      signers: [{ name: "Sam Client", email: "sam@example.com" }],
+    });
+    expect(created.status, JSON.stringify(created.json)).toBe(201);
+    const id = created.json.data.sourceId as string;
+    // The draft's PDF says where the image is, rather than leaving it out without a trace.
+    const res = await t.app.request(`https://books.example.com/api/agreements/${id}/pdf`, {
+      headers: { Cookie: owner },
+    });
+    expect(res.status).toBe(200);
+    expect(readablePdf(new Uint8Array(await res.arrayBuffer()))).toContain(
+      "([Image not shown in this PDF: Banner]) Tj",
+    );
+    const sent = await t.request("POST", `/api/agreements/${id}/send`, {});
+    expect(sent.status).toBe(400);
+    expect(sent.json.code).toBe("unsupported_image");
+    expect(sent.json.error).toContain('"banner.gif"');
+    expect(sends).toEqual([]);
+    expect((await t.request("GET", `/api/agreements/${id}`)).json.data.status).toBe("draft");
   });
 });

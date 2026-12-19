@@ -22,6 +22,7 @@ import {
   agreementsPendingAt,
   drawnSignatureHasInk,
   expiryAt,
+  pdfFilename,
   runAgreementsStep,
 } from "./agreements";
 import type { AgreementDeps } from "./agreements";
@@ -810,5 +811,17 @@ describe("agreement permissions", () => {
     // Signing links can't be used to read anything in the app.
     t.setCookie("");
     expect((await t.request("GET", `/api/agreements/${a.sourceId}`)).status).toBe(401);
+  });
+});
+
+describe("agreement PDF file names", () => {
+  it("are in the agreement's language, in plain ASCII", () => {
+    const row = (language: string | null) =>
+      ({ language, agreementNumber: "AGR-0047" }) as Parameters<typeof pdfFilename>[0];
+    expect(pdfFilename(row("fr"), true)).toBe("Contrat-AGR-0047-signe.pdf");
+    expect(pdfFilename(row("de"), false)).toBe("Vereinbarung-AGR-0047.pdf");
+    expect(pdfFilename(row(null), true)).toBe("Agreement-AGR-0047-signed.pdf");
+    // No Latin letters: English.
+    expect(pdfFilename(row("ru"), true)).toBe("Agreement-AGR-0047-signed.pdf");
   });
 });

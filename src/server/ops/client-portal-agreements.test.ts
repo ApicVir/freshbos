@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { files } from "../../db/schema";
 import { resetRateLimit } from "../services/auth-store";
 import { setup } from "./client-portal-test-setup";
+import { tinyPng } from "../test-images";
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
@@ -17,7 +18,7 @@ async function sendAgreement(
   s: Setup,
   clientSourceId: string,
   signers: Array<{ name: string; email: string }>,
-  opts: { send?: boolean; bodyHtml?: string } = {},
+  opts: { send?: boolean; bodyHtml?: string; signingOrder?: boolean } = {},
 ): Promise<string> {
   s.t.setCookie(s.staffCookie);
   const res = await s.t.request("POST", "/api/agreements", {
@@ -25,6 +26,7 @@ async function sendAgreement(
     bodyHtml: opts.bodyHtml ?? "<p>{{client.name}} hires {{business.name}}.</p>",
     clientSourceId,
     signers,
+    ...(opts.signingOrder ? { signingOrder: true } : {}),
   });
   expect(res.status, JSON.stringify(res.json)).toBe(201);
   const id = res.json.data.sourceId as string;
@@ -127,6 +129,10 @@ describe("agreements in the client portal", () => {
     expect(detail.events.map((e: any) => e.action)).toEqual(
       expect.arrayContaining(["viewed", "signed"]),
     );
+    // The audit trail says it was signed in the client portal, not through the emailed link.
+    const signedLine = detail.trail.find((e: any) => e.text.startsWith("Signed by"));
+    expect(signedLine.text).toBe("Signed by Alex Payable (typed signature)");
+    expect(signedLine.details).toMatch(/^Client portal/);
 
     const list = await ap.call("GET", "/api/portal/agreements");
     expect(list.json.data[0]).toMatchObject({
@@ -190,6 +196,48 @@ describe("agreements in the client portal", () => {
     expect(detail.signers[0]).toMatchObject({ status: "declined", declineReason: "Wrong dates" });
   });
 
+  it("won't let a later signer decline before their turn in the signing order", async () => {
+    const s = await setup();
+    resetRateLimit("public:agreement-sign:unknown");
+    const id = await sendAgreement(
+      s,
+      "c-acme",
+      [
+        { name: "Alex Payable", email: "ap@acme.example.com" },
+        { name: "Sam Contact", email: "sam@acme.example.com" },
+      ],
+      { signingOrder: true },
+    );
+    const sam = await s.signIn("sam@acme.example.com");
+    const early = await sam.call("POST", `/api/portal/agreements/${id}/decline`, {
+      reason: "No",
+    });
+    expect(early.status).toBe(409);
+    expect(early.json.code).toBe("not_your_turn");
+    s.t.setCookie(s.staffCookie);
+    let detail = (await s.t.request("GET", `/api/agreements/${id}`)).json.data;
+    expect(detail.status).toBe("sent");
+    expect(detail.events.map((e: any) => e.action)).not.toContain("declined");
+
+    // Once the first signer signed, it's Sam's turn: declining works.
+    const ap = await s.signIn("ap@acme.example.com");
+    const view = await ap.call("GET", `/api/portal/agreements/${id}`);
+    expect(
+      (
+        await ap.call("POST", `/api/portal/agreements/${id}/sign`, {
+          signature: SIGNATURE,
+          consent: true,
+          contentHash: view.json.data.agreement.contentHash,
+        })
+      ).status,
+    ).toBe(200);
+    const sam2 = await s.signIn("sam@acme.example.com");
+    expect((await sam2.call("POST", `/api/portal/agreements/${id}/decline`, {})).status).toBe(200);
+    s.t.setCookie(s.staffCookie);
+    detail = (await s.t.request("GET", `/api/agreements/${id}`)).json.data;
+    expect(detail.status).toBe("declined");
+  });
+
   it("downloads the signed PDF only once everyone signed", async () => {
     const { s, acme } = await world();
     const ap = await s.signIn("ap@acme.example.com");
@@ -231,7 +279,7 @@ describe("agreements in the client portal", () => {
 
   it("serves the images the agreement text shows, for the client's own agreements only", async () => {
     const s = await setup();
-    await s.t.storage.put("uploads/img-map", new Uint8Array([0x89, 0x50, 0x4e, 0x47]), "image/png");
+    await s.t.storage.put("uploads/img-map", await tinyPng(), "image/png");
     s.t.db
       .insert(files)
       .values({

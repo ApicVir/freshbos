@@ -96,6 +96,7 @@ import {
   agreementImageDigests,
   loadAgreementPdfImages,
   storedFileExists,
+  undrawableAgreementImages,
 } from "./agreement-images";
 import type { AgreementPdfSignature } from "../services/pdf-service";
 import { getBusinessProfile } from "../settings-store";
@@ -117,7 +118,15 @@ export type AgreementDeps = {
 /** Who did something: a team member, or a signer through their link. */
 export type Actor = { userSourceId?: string | null; name: string; email?: string | null };
 /** Where a signer's request came from, for the audit trail. */
-export type RequestInfo = { ip: string | null; userAgent: string | null };
+export type RequestInfo = {
+  ip: string | null;
+  userAgent: string | null;
+  /** Signed in the client portal rather than through the emailed link (shown in the audit trail). */
+  via?: "portal";
+};
+
+/** The event detail that marks an action taken in the client portal. */
+const VIA_PORTAL = "portal";
 
 /** An error the API returns with this status. */
 export class AgreementError extends Error {
@@ -996,6 +1005,13 @@ export async function sendAgreement(deps: AgreementDeps, sourceId: string, actor
       `Unknown merge field${rendered.unknown.length === 1 ? "" : "s"}: ${rendered.unknown.map((k) => `{{${k}}}`).join(", ")}`,
     );
   if (!rendered.html.trim()) throw new AgreementError(400, "Write the agreement first.");
+  const undrawable = await undrawableAgreementImages(db, deps.storage, rendered.html);
+  if (undrawable.length)
+    throw new AgreementError(
+      400,
+      `The signed PDF can only show PNG and JPEG images. Replace ${undrawable.map((n) => `"${n}"`).join(", ")} with a PNG or JPEG.`,
+      "unsupported_image",
+    );
   requireEmail(deps);
 
   const contentHash = await computeContentHash(deps, {
@@ -1244,6 +1260,7 @@ export function markViewed(deps: AgreementDeps, token: string, req: RequestInfo)
     email: signer.email,
     ip: req.ip,
     userAgent: req.userAgent,
+    detail: req.via === "portal" ? VIA_PORTAL : null,
   });
   deps.recordEvent("agreements.viewed", "public-portal", {
     sourceId: row.sourceId,
@@ -1353,7 +1370,9 @@ export async function signAsSigner(
     email: signer.email,
     ip: req.ip,
     userAgent: req.userAgent,
-    detail: checked.signature.type,
+    // "typed" or "drawn", then "portal" when signed in the client portal.
+    detail:
+      req.via === "portal" ? `${checked.signature.type} ${VIA_PORTAL}` : checked.signature.type,
     contentHash: row.contentHash,
   });
   deps.recordEvent("agreements.signed", "public-portal", {
@@ -1402,6 +1421,12 @@ export async function declineAsSigner(
   if (row.status !== "sent")
     throw new AgreementError(409, "This agreement can no longer be declined.");
   if (found.signer.status === "signed") throw new AgreementError(409, "You already signed it.");
+  // Signing order: a later signer can't decline (and so end the agreement for everyone) before
+  // their turn, the same rule as signing.
+  const signers = loadSigners(deps.db, row.sourceId);
+  const signer = signers.find((s) => s.sourceId === found.signer.sourceId) ?? found.signer;
+  if (!isTurn(row, signers, signer))
+    throw new AgreementError(409, "Another signer signs first.", "not_your_turn");
   const why =
     typeof reason === "string"
       ? reason
@@ -1481,7 +1506,7 @@ export async function countersign(
     userSourceId: actor.userSourceId ?? null,
     sourceId,
   });
-  await completeAgreement(deps, sourceId);
+  await completeAgreement(deps, sourceId, { countersignerEmail: actor.email ?? null });
   return requireAgreement(deps.db, sourceId);
 }
 
@@ -1495,7 +1520,12 @@ export function auditTrail(
   row: AgreementRow,
   t: AgreementTranslate = agreementTranslator(agreementLanguage(db, row)),
 ) {
-  const method = (d: string | null) => (d === "drawn" ? t("methodDrawn") : t("methodTyped"));
+  const method = (d: string | null) =>
+    d?.split(" ")[0] === "drawn" ? t("methodDrawn") : t("methodTyped");
+  // Signed or opened in the client portal rather than through the emailed link.
+  const inPortal = (ev: { action: string; detail: string | null }) =>
+    (ev.action === "signed" || ev.action === "viewed") &&
+    (ev.detail ?? "").split(" ").includes(VIA_PORTAL);
   const lines: Array<{ at: string; text: string; details: string }> = [];
   for (const ev of loadEvents(db, row.sourceId)) {
     const name = ev.actor ?? "";
@@ -1539,7 +1569,13 @@ export function auditTrail(
         text = null;
     }
     if (!text) continue;
-    const details = [ev.ip ? `IP ${ev.ip}` : "", ev.userAgent ?? ""].filter(Boolean).join(" · ");
+    const details = [
+      inPortal(ev) ? t("viaPortal") : "",
+      ev.ip ? `IP ${ev.ip}` : "",
+      ev.userAgent ?? "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
     lines.push({ at: ev.createdAt, text, details });
   }
   return lines;
@@ -1619,16 +1655,32 @@ export async function renderAgreementPdf(
   return new Uint8Array(bytes);
 }
 
+/**
+ * The PDF's file name in the agreement's language ("Contrat-AGR-0042-signe.pdf"), as plain ASCII
+ * (accents dropped); a language without Latin letters falls back to English.
+ */
 export function pdfFilename(row: AgreementRow, signed: boolean) {
-  const base = `Agreement-${row.agreementNumber}`.replaceAll(/[^A-Za-z0-9-]/g, "");
-  return `${base}${signed ? "-signed" : ""}.pdf`;
+  const at = agreementTranslator(row.language);
+  const ascii = (text: string) =>
+    text
+      .normalize("NFD")
+      .replaceAll(/[^A-Za-z0-9-]/g, "")
+      .replaceAll(/^-+|-+$/g, "");
+  const word = ascii(at("agreement")) || "Agreement";
+  const suffix = ascii(at("fileSigned")) || "signed";
+  const number = ascii(row.agreementNumber ?? "");
+  return `${word}-${number}${signed ? `-${suffix}` : ""}.pdf`;
 }
 
 /**
  * Everyone signed: renders and stores the signed PDF with its SHA-256, emails it to every signer,
  * and runs the "when signed" action.
  */
-export async function completeAgreement(deps: AgreementDeps, sourceId: string) {
+export async function completeAgreement(
+  deps: AgreementDeps,
+  sourceId: string,
+  opts: { countersignerEmail?: string | null } = {},
+) {
   const { db } = deps;
   const completedAt = nowIso();
   setAgreement(db, sourceId, { status: "completed", completedAt });
@@ -1653,6 +1705,8 @@ export async function completeAgreement(deps: AgreementDeps, sourceId: string) {
     clientSourceId: done.clientSourceId,
     signedPdfHash: pdfHash,
     onSigned: result,
+    // The owner who countersigned, last, knows: they aren't emailed that it's signed.
+    countersignerEmail: opts.countersignerEmail ?? null,
   });
 }
 
