@@ -1,5 +1,6 @@
 /** Sent emails (/api/emails, /api/emails/send) and per-user notifications (/api/notifications*). */
 import { quoteWording, usesQuotes } from "../../shared/document-i18n";
+import { formatBusinessDate } from "../../shared/field-date-format";
 import { statementPeriodProblem } from "../../shared/client-statement";
 import { and, desc, eq, gte, lt, notLike } from "drizzle-orm";
 import { AUTOMATIC_AUDIT_PREFIX } from "../audit/record-changes";
@@ -456,6 +457,9 @@ function buildNotification(
   const quotes = usesQuotes(profile.locale);
   const money = (amount: unknown, currency: unknown) =>
     formatMoney(Number(amount) || 0, String(currency || profile.currency), profile.locale);
+  // Dates in the business's date format (#692).
+  const day = (value: unknown) =>
+    formatBusinessDate(String(value), profile.locale || "en-US", profile.dateFormat);
 
   const invoiceOf = (id: string | null) =>
     id
@@ -570,7 +574,7 @@ function buildNotification(
         `${who} is now late to pay invoice ${p.invoiceNumber ?? ""}${p.outstanding ? ` (${money(p.outstanding, p.currencyCode)})` : ""}`
           .replaceAll(/\s+/g, " ")
           .trim();
-      message = p.dueDate ? `It was due ${String(p.dueDate)}.` : "";
+      message = p.dueDate ? `It was due ${day(p.dueDate)}.` : "";
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
       if (entitySourceId)
         action = { label: "Follow-up", linkUrl: `/invoices/${entitySourceId}?email=send` };

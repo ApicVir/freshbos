@@ -188,6 +188,7 @@ import {
 import { entryHours, isFlatRateProject, normalizeBillingMethod } from "../../shared/time-rates";
 import { startEndToEntry, timeInvoiceFormat } from "../../shared/time-entry-times";
 import { timeInvoiceLines } from "../../shared/time-invoice-lines";
+import { formatBusinessDate } from "../../shared/field-date-format";
 
 /**
  * Sum money values in integer thousandths (no spread, safe for large arrays). Thousandths hold
@@ -12327,6 +12328,7 @@ function generateInvoiceFromTime(
   }
   // Detailed: a line per entry. Grouped: a line per project and service (or task). Simple: a line per
   // project (src/shared/time-invoice-lines.ts).
+  const dayFormat = getBusinessProfile(db);
   const genLines: GenLine[] = [
     ...lines,
     ...timeInvoiceLines(
@@ -12353,6 +12355,8 @@ function generateInvoiceFromTime(
         };
       }),
       currencyCode,
+      // Dates in the line text in the business's date format (#692).
+      (iso) => formatBusinessDate(iso, dayFormat.locale || "en-US", dayFormat.dateFormat),
     ).map(({ hours: _h, ...l }) => l),
   ];
 

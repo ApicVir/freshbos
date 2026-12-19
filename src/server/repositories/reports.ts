@@ -2553,7 +2553,7 @@ function buildReport(
         b.remittedMinor += tp.amountMinor;
         if (tp.periodEnd && tp.periodEnd < period.start)
           earlierPeriodPayments.push(
-            `${tp.taxName} ${formatMinor(tp.amountMinor, currencyDecimals(currency))} on ${tp.date} (for ${tp.periodStart ?? "…"} – ${tp.periodEnd})`,
+            `${tp.taxName} ${formatMinor(tp.amountMinor, currencyDecimals(currency))} on ${humanDate(tp.date, locale)} (for ${tp.periodStart ? humanDate(tp.periodStart, locale) : "…"} – ${humanDate(tp.periodEnd, locale)})`,
           );
       }
       const decimals = currencyDecimals(currency);
@@ -2810,7 +2810,7 @@ function buildReport(
 
       if (rows.length === 0) {
         rows.push({
-          label: `No ledger activity in ${currency} as of ${period.end}`,
+          label: `No ledger activity in ${currency} as of ${humanDate(period.end, locale)}`,
           cells: ["—", 0, 0],
           kind: "line",
         });
@@ -2826,7 +2826,7 @@ function buildReport(
       return {
         ...base,
         title: "Trial Balance",
-        subtitle: `As of ${period.end} (${currency})`,
+        subtitle: `As of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "account", label: "Account" },
           { key: "type", label: "Type" },
@@ -2908,7 +2908,7 @@ function buildReport(
       return {
         ...base,
         title: "Account Balances",
-        subtitle: `As of ${period.end} (${currency})`,
+        subtitle: `As of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "account", label: "Account" },
           { key: "accountSourceId", label: "Account ID" },
@@ -3221,7 +3221,7 @@ function buildReport(
       return {
         ...base,
         title: "Balance Sheet",
-        subtitle: `As of ${period.end} (${currency})`,
+        subtitle: `As of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "account", label: "Account" },
           { key: "balance", label: "Balance", num: true },
@@ -3890,7 +3890,7 @@ function buildReport(
           if (r.table === "payments") {
             const p = payById.get(r.sourceId);
             if (!p) return [];
-            const note = `Refund of the ${p.date} payment`;
+            const note = `Refund of the ${p.date ? humanDate(p.date, locale) : ""} payment`;
             return [
               {
                 date: r.date,
@@ -4043,7 +4043,7 @@ function buildReport(
       return {
         ...base,
         title: "Accounts Aging",
-        subtitle: `Unpaid Invoices Aging as of ${period.end} (${currency})`,
+        subtitle: `Unpaid Invoices Aging as of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "client", label: "Client" },
           { key: "cur", label: "Current", num: true },
@@ -4117,7 +4117,7 @@ function buildReport(
       return {
         ...base,
         title: "Accounts Payable Aging",
-        subtitle: `Unpaid Bills by Vendor as of ${period.end} (${currency})`,
+        subtitle: `Unpaid Bills by Vendor as of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "vendor", label: "Vendor" },
           { key: "cur", label: "Current", num: true },
@@ -5463,7 +5463,7 @@ function buildReport(
       return {
         ...base,
         title: isDetails ? "Recurring Revenue Details" : "Recurring Revenue Annual",
-        subtitle: `Active recurring invoice profiles as of ${period.end} (${currency})`,
+        subtitle: `Active recurring invoice profiles as of ${humanDate(period.end, locale)} (${currency})`,
         columns: [
           { key: "client", label: "Client" },
           { key: "profile", label: isDetails ? "Profile" : "Profiles" },

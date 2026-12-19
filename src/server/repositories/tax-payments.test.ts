@@ -228,7 +228,7 @@ describe("reports", () => {
     expect(row(summary, /^GST/)).toEqual(["13%", 1000, 130, 26, 104, 85, 19]);
     expect(card(summary, "Tax Payments")).toBe(85);
     expect(card(summary, "Balance Owing")).toBe(19);
-    expect(summary.footnotes?.join(" ")).toMatch(/for 2025-10-01 – 2025-12-31/);
+    expect(summary.footnotes?.join(" ")).toMatch(/for 10\/01\/2025 – 12\/31\/2025/);
 
     const report = runReport(db, "tax-payments", Q1);
     expect(report.rows.filter((r) => r.kind === "line")).toHaveLength(2);
@@ -318,7 +318,7 @@ describe("lock date", () => {
     // Q1 shows it, and the balance sheet's GST payable falls by it on its date.
     const q1 = runReport(db, "tax-summary", Q1);
     expect(card(q1, "Tax Payments")).toBe(65);
-    expect(q1.footnotes?.join(" ")).toMatch(/2026-01-15 \(for 2025-10-01 – 2025-12-31\)/);
+    expect(q1.footnotes?.join(" ")).toMatch(/01\/15\/2026 \(for 10\/01\/2025 – 12\/31\/2025\)/);
     expect(taxPayable(db, "2026-01-14")).toBe(65);
     expect(taxPayable(db, "2026-01-15")).toBe(0);
     // It's dated after the lock, so it can still be changed.

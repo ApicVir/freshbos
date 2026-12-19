@@ -8,6 +8,7 @@ import { useToast } from "../../components/toast";
 import { apiGet, apiSend, ensureOk, errorMessage } from "../../lib/api";
 import { useCanRequest } from "../../lib/can";
 import { formatFileSize } from "../../lib/format";
+import { useEstimateWording } from "../../lib/estimate-wording";
 import { RECEIPT_ACCEPT } from "../ops/shared";
 import {
   MAX_PROJECT_FILE_BYTES,
@@ -84,7 +85,9 @@ export function DocumentAttachments({
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const { data: attachments = [], isLoading } = useDocumentAttachments(kind, sourceId);
-  const label = kind;
+  // "quote" in English (UK) and other quote locales (#692).
+  const w = useEstimateWording(kind === "estimate");
+  const label = w(kind);
   const isProject = kind === "project";
   const title = isProject ? "Files" : "Attachments";
 
