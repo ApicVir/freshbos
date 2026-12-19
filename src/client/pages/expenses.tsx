@@ -1748,7 +1748,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 disabled={createExpense.isPending}
                 onClick={handleCreateInlineExpense}
               >
-                <Check size={15} /> {createExpense.isPending ? "Saving..." : "Save Expense"}
+                <Check size={15} /> {createExpense.isPending ? "Saving…" : "Save Expense"}
               </button>
             </div>
           </div>
@@ -2127,6 +2127,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         showArchivedToggle
         pageSizeDefault={30}
         loading={expensesQuery.isLoading}
+        loadError={expensesQuery.data ? undefined : expensesQuery.error}
+        onRetry={() => void expensesQuery.refetch()}
         emptyMessage="No matching expenses found."
       />
 
@@ -2707,7 +2709,7 @@ function ExpenseDetailReceiptDrawer({
               disabled={updateExpense.isPending}
               onClick={handleSave}
             >
-              <Check size={15} /> {updateExpense.isPending ? "Saving..." : "Save Changes"}
+              <Check size={15} /> {updateExpense.isPending ? "Saving…" : "Save Changes"}
             </button>
             <button type="button" className="btn ghost" onClick={onClose} aria-label="Close">
               <X size={18} />
@@ -4232,7 +4234,7 @@ function UploadReceiptToExpenseModal({
               Cancel
             </button>
             <button className="btn primary" disabled={busy || scanning} onClick={handleSave}>
-              {busy ? "Saving..." : draft ? "Save Expense" : "Create Expense"}
+              {busy ? "Saving…" : draft ? "Save Expense" : "Create Expense"}
             </button>
           </>
         }
@@ -4745,6 +4747,8 @@ export function BillsPage() {
         defaultSortKey="dates"
         rowKey={(b) => b.sourceId}
         loading={billsPage.isLoading}
+        loadError={billsPage.data ? undefined : billsPage.error}
+        onRetry={() => void billsPage.refetch()}
         server={{
           total: pageData?.total ?? 0,
           onQueryChange: setTableQuery,
@@ -4762,8 +4766,9 @@ export function BillsPage() {
         advancedSearchContent={
           <div style={{ display: "flex", gap: 12, alignItems: "end" }}>
             <div className="field" style={{ width: 220 }}>
-              <label>Bill Status</label>
+              <label htmlFor="expense-adv-bill-status">Bill Status</label>
               <select
+                id="expense-adv-bill-status"
                 className="select"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
@@ -6015,6 +6020,8 @@ export function UploadsPage() {
           }}
           pageSizeDefault={30}
           loading={filesQuery.isLoading}
+          loadError={filesQuery.data ? undefined : filesQuery.error}
+          onRetry={() => void filesQuery.refetch()}
           emptyMessage="No files match your search."
         />
       ) : (

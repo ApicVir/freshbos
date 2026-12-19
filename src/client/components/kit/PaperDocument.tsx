@@ -72,6 +72,7 @@ import { splitInvoicePayments } from "../../../shared/overpayment";
 import "../../pages/documents/documents.css";
 import { RichTextEditor, RichTextView } from "./RichText";
 import { DatePicker } from "../date-input";
+import { UnsavedChangesGuard } from "../unsaved-changes";
 
 /**
  * The big Amount Due figure shrinks to fit its box (#269): styles.css sizes it from the box's width
@@ -1121,13 +1122,22 @@ export function PaperDocumentEditor({
   // Save and Send run once at a time: clicks while one is running (even in the same tick, before
   // `saving` re-renders the buttons disabled) are ignored, so they can't make duplicates.
   const submitting = useRef(false);
+  // Unsaved-changes tracking (see markStart below): the saved document and the one on screen.
+  const savedKey = useRef<string | null>(null);
+  const currentKey = useRef("");
   const [submittingNow, setSubmittingNow] = useState(false);
   const submitOnce = async (fn: () => void | Promise<void>) => {
     if (submitting.current) return;
     submitting.current = true;
     setSubmittingNow(true);
+    // What is being saved or sent is no longer "unsaved": the page may move on once it's done.
+    const before = savedKey.current;
+    savedKey.current = currentKey.current;
     try {
       await fn();
+    } catch (err) {
+      savedKey.current = before;
+      throw err;
     } finally {
       submitting.current = false;
       setSubmittingNow(false);
@@ -1562,8 +1572,23 @@ export function PaperDocumentEditor({
 
   const fontStack = documentFontStack(fontFamily);
 
+  // Unsaved changes (#523): the document as it was when the person first touched the editor (after
+  // the client, currency and settings have loaded in), compared with the document now.
+  const docKey = JSON.stringify(buildPayload());
+  useEffect(() => {
+    currentKey.current = docKey;
+  }, [docKey]);
+  const markStart = () => {
+    if (savedKey.current === null) savedKey.current = currentKey.current;
+  };
+  const isDirty = () => savedKey.current !== null && savedKey.current !== currentKey.current;
+
   return (
-    <div className="ui-paper-editor">
+    <div className="ui-paper-editor" onPointerDownCapture={markStart} onKeyDownCapture={markStart}>
+      <UnsavedChangesGuard
+        isDirty={isDirty}
+        message={`Leave this page? Your changes to this ${labels.title.toLowerCase()} haven't been saved.`}
+      />
       {/* Top action header */}
       <div className="page-header" style={{ marginBottom: 20 }}>
         <h1 className="page-title" style={{ fontSize: 26 }}>
@@ -1580,7 +1605,7 @@ export function PaperDocumentEditor({
             title={loading ? "Loading clients, items and taxes…" : (saveProblem ?? undefined)}
             onClick={requireClient(() => onSaveDraft(buildPayload()))}
           >
-            {saving || submittingNow ? "Saving..." : (saveLabel ?? "Save")}
+            {saving || submittingNow ? "Saving…" : (saveLabel ?? "Save")}
           </button>
           {recurringTemplate ? null : (
             <button

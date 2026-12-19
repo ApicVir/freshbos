@@ -1463,6 +1463,8 @@ export function PaymentsPage() {
             },
           ]}
           loading={paymentsQuery.isLoading}
+          loadError={paymentsQuery.data ? undefined : paymentsQuery.error}
+          onRetry={() => void paymentsQuery.refetch()}
           resourceLabel="Invoice Payments"
         />
       )}
@@ -1509,6 +1511,8 @@ export function PaymentsPage() {
             onQuickAdd={() => navigate({ to: "/checkout-links" })}
             quickAddTitle="Create a Checkout Link"
             loading={checkoutPaymentsQuery.isLoading}
+            loadError={checkoutPaymentsQuery.data ? undefined : checkoutPaymentsQuery.error}
+            onRetry={() => void checkoutPaymentsQuery.refetch()}
             server={{
               total: checkoutPaymentsQuery.data?.total ?? 0,
               onQueryChange: setCheckoutTable,
@@ -1638,6 +1642,8 @@ export function PaymentsPage() {
                 }
           }
           loading={otherIncomesQuery.isLoading}
+          loadError={otherIncomesQuery.data ? undefined : otherIncomesQuery.error}
+          onRetry={() => void otherIncomesQuery.refetch()}
           emptyMessage="No other income recorded yet. Click [+] above to log non-invoice income."
           resourceLabel="Other Income"
         />
@@ -1717,6 +1723,8 @@ export function PaymentsPage() {
             },
           ]}
           loading={creditNotesQuery.isLoading}
+          loadError={creditNotesQuery.data ? undefined : creditNotesQuery.error}
+          onRetry={() => void creditNotesQuery.refetch()}
           emptyMessage="No credit notes found."
           resourceLabel="Credit Notes"
         />
@@ -3025,10 +3033,17 @@ export function OnlinePaymentsPage() {
             <table className="tbl">
               <thead>
                 <tr>
-                  <th className="sortable" onClick={() => setSortAsc((v) => !v)}>
-                    <span className="th-active">
-                      Transaction Date <span className="arrow">{sortAsc ? "▲" : "▼"}</span>
-                    </span>
+                  <th className="sortable" aria-sort={sortAsc ? "ascending" : "descending"}>
+                    <button
+                      type="button"
+                      className="th-sort th-active"
+                      onClick={() => setSortAsc((v) => !v)}
+                    >
+                      Transaction Date{" "}
+                      <span className="arrow" aria-hidden="true">
+                        {sortAsc ? "▲" : "▼"}
+                      </span>
+                    </button>
                   </th>
                   <th>Client</th>
                   <th>Source</th>
@@ -3552,6 +3567,8 @@ export function CheckoutLinksPage() {
           },
         ]}
         loading={checkoutLinksQuery.isLoading}
+        loadError={checkoutLinksQuery.data ? undefined : checkoutLinksQuery.error}
+        onRetry={() => void checkoutLinksQuery.refetch()}
         emptyMessage="No checkout links yet. Click 'New Checkout Link' or [+] to create your first payment link."
         resourceLabel="Checkout Links"
       />

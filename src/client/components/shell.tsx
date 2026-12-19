@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PushSettings } from "./push-settings";
 import { TwoFactorSettings } from "./two-factor-settings";
 import type { FormEvent, ReactNode } from "react";
@@ -43,6 +43,7 @@ import { NoAccessScreen } from "./route-status";
 import { ApiError, apiGet, apiSend, errorMessage, useExpenses, useResourceList } from "../lib/api";
 import { useBusinessProfile } from "../lib/business";
 import { useDebouncedValue } from "../lib/use-debounced-value";
+import { shortcutIgnoredFor } from "../lib/shortcut-target";
 import { money as formatMoney } from "../lib/format";
 import { timezoneOptions } from "../lib/locale-options";
 import { MIN_PASSWORD_LENGTH, passwordProblem, useSession } from "../lib/session";
@@ -219,6 +220,16 @@ function AuthGate({ pathname }: { pathname: string }) {
   useEffect(() => {
     if (state?.authenticated && pathname === "/login") navigate({ to: "/" });
   }, [state?.authenticated, pathname, navigate]);
+  // Signed out on an address that isn't a page: go to /login, rather than a sign-in form under a
+  // tab titled after the mistyped address (#523). Real pages keep their address, to return to.
+  const unknownPath = useRouterState({
+    select: (s) => s.matches.some((m) => m.status === "notFound" || m._notFound === true),
+  });
+  const signedOut = Boolean(state && !state.needsSetup && !state.authenticated);
+  useEffect(() => {
+    if (signedOut && unknownPath && pathname !== "/login")
+      void navigate({ to: "/login", replace: true });
+  }, [signedOut, unknownPath, pathname, navigate]);
 
   if (session.isLoading) {
     return (
@@ -311,6 +322,9 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
   const [navOpen, setNavOpen] = useState(false);
   const currentPath = useRouterState({ select: (s) => s.location.pathname });
   useEffect(() => setNavOpen(false), [currentPath]);
+  // On narrow screens the closed sidebar sits off-canvas: keep it out of the tab order and away
+  // from screen readers until it's opened (#523).
+  const offCanvasNav = useMediaQuery(OFF_CANVAS_NAV_QUERY);
   useEffect(() => {
     if (!navOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -341,10 +355,7 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName?.toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable)
-        return;
+      if (shortcutIgnoredFor(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === "?") {
@@ -394,7 +405,7 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
       <a className="skip-link" href="#main-content">
         Skip to main content
       </a>
-      <Sidebar session={session} permissions={permissions} />
+      <Sidebar session={session} permissions={permissions} inert={offCanvasNav && !navOpen} />
       {navOpen ? (
         <div className="sidebar-scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />
       ) : null}
@@ -490,12 +501,32 @@ function ShortcutsModal({
   );
 }
 
+/** Matches the styles.css breakpoint where the sidebar becomes an off-canvas drawer. */
+const OFF_CANVAS_NAV_QUERY = "(max-width: 900px)";
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(
+    () => typeof window !== "undefined" && window.matchMedia?.(query).matches === true,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia?.(query);
+    if (!mq) return;
+    const update = () => setMatches(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, [query]);
+  return matches;
+}
+
 function Sidebar({
   session,
   permissions,
+  inert = false,
 }: {
   session: SessionHandle;
   permissions: SessionPermissions;
+  inert?: boolean;
 }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const profile = useBusinessProfile();
@@ -521,7 +552,7 @@ function Sidebar({
   );
 
   return (
-    <aside className="sidebar" id="app-sidebar" aria-label="Sidebar">
+    <aside className="sidebar" id="app-sidebar" aria-label="Sidebar" inert={inert}>
       {canUse(permissions, "settings") ? (
         <Link
           to="/settings/$section"
@@ -1062,6 +1093,41 @@ function TopBar({
     };
   }, [typed, clientsQuery.data, invoicesQuery.data, estimatesQuery.data, expensesQuery.data]);
 
+  // Every result's page, in the order shown: Arrow keys move the highlight, Enter opens it (#523).
+  const resultPaths = useMemo(
+    () =>
+      searchResults
+        ? [
+            ...searchResults.clients.map(
+              (c) => `/clients/${encodeURIComponent(String(c.sourceId ?? c.id ?? ""))}`,
+            ),
+            ...searchResults.invoices.map(
+              (i) => `/invoices/${encodeURIComponent(String(i.sourceId ?? i.id ?? ""))}`,
+            ),
+            ...searchResults.estimates.map(
+              (e) => `/estimates/${encodeURIComponent(String(e.sourceId ?? e.id ?? ""))}`,
+            ),
+            ...searchResults.expenses.map(
+              (x) => `/expenses/${encodeURIComponent(String(x.sourceId ?? x.source_id ?? ""))}`,
+            ),
+          ]
+        : [],
+    [searchResults],
+  );
+  const [activeResult, setActiveResult] = useState(0);
+  useEffect(() => setActiveResult(0), [resultPaths]);
+  const resultIdBase = useId();
+  /** Props that mark a result as highlighted (and give it an id for aria-activedescendant). */
+  const resultProps = (to: string) => {
+    const index = resultPaths.indexOf(to);
+    return {
+      id: `${resultIdBase}-r${index}`,
+      className: `global-search-item${index === activeResult ? " is-active" : ""}`,
+      onMouseEnter: () => setActiveResult(index),
+      onClick: () => go(to),
+    };
+  };
+
   const searchLoading =
     search.trim() !== typed ||
     clientsQuery.isLoading ||
@@ -1097,8 +1163,26 @@ function TopBar({
             placeholder="Search clients, invoices, estimates, expenses…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            role="combobox"
+            aria-expanded={resultPaths.length > 0}
+            aria-controls={`${resultIdBase}-results`}
+            aria-autocomplete="list"
+            aria-activedescendant={
+              resultPaths.length > 0 ? `${resultIdBase}-r${activeResult}` : undefined
+            }
             onKeyDown={(e) => {
               if (e.key === "Escape") setOpen(null);
+              else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                if (resultPaths.length === 0) return;
+                e.preventDefault();
+                const step = e.key === "ArrowDown" ? 1 : -1;
+                setActiveResult((i) => (i + step + resultPaths.length) % resultPaths.length);
+              } else if (e.key === "Enter") {
+                const to = resultPaths[activeResult];
+                if (!to || search.trim() !== typed) return;
+                e.preventDefault();
+                go(to);
+              }
             }}
           />
           {searchResults ? (
@@ -1118,7 +1202,7 @@ function TopBar({
                   {searchLoading ? "Searching…" : `No matching records for “${search}”`}
                 </div>
               ) : (
-                <div className="global-search-results">
+                <div className="global-search-results" id={`${resultIdBase}-results`}>
                   {searchResults.clients.length > 0 ? (
                     <div>
                       <div className="global-search-group-lbl">Clients</div>
@@ -1134,8 +1218,7 @@ function TopBar({
                           <button
                             key={id}
                             type="button"
-                            className="global-search-item"
-                            onClick={() => go(`/clients/${encodeURIComponent(id)}`)}
+                            {...resultProps(`/clients/${encodeURIComponent(id)}`)}
                           >
                             <span>{name}</span>
                             <span className="muted" style={{ fontSize: 12 }}>
@@ -1157,8 +1240,7 @@ function TopBar({
                           <button
                             key={id}
                             type="button"
-                            className="global-search-item"
-                            onClick={() => go(`/invoices/${encodeURIComponent(id)}`)}
+                            {...resultProps(`/invoices/${encodeURIComponent(id)}`)}
                           >
                             <span>
                               #{String(inv.invoice_number ?? inv.invoiceNumber ?? id)}
@@ -1185,8 +1267,7 @@ function TopBar({
                           <button
                             key={id}
                             type="button"
-                            className="global-search-item"
-                            onClick={() => go(`/estimates/${encodeURIComponent(id)}`)}
+                            {...resultProps(`/estimates/${encodeURIComponent(id)}`)}
                           >
                             <span>
                               #{String(est.estimate_number ?? est.estimateNumber ?? id)}
@@ -1212,8 +1293,7 @@ function TopBar({
                           <button
                             key={id}
                             type="button"
-                            className="global-search-item"
-                            onClick={() => go(`/expenses/${encodeURIComponent(id)}`)}
+                            {...resultProps(`/expenses/${encodeURIComponent(id)}`)}
                           >
                             <span>
                               {exp.vendor || "Expense"} —{" "}
@@ -1394,7 +1474,7 @@ function TopBar({
                 void onLogout();
               }}
             >
-              <LogOut size={16} /> Log out
+              <LogOut size={16} /> Sign out
             </button>
           </div>
         )}

@@ -19,7 +19,7 @@ const ALLOWED_LINES = [
   /\bDEFAULT_ACCENT\s*=/,
   /^\s*"#[0-9a-f]{6}",(\s*\/\/.*)?$/i, // a swatch in a colour-picker list
   /placeholder="#[0-9a-f]{6}"/i,
-  /hex (value|colour)/i,
+  /hex (value|colou?r)/i,
 ];
 
 function sources(dir: string, ext: RegExp): string[] {

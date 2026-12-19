@@ -481,7 +481,7 @@ export function ProjectsPage() {
                   aria-expanded={createMenuOpen}
                   onClick={() => setCreateMenuOpen((v) => !v)}
                 >
-                  Create New ...
+                  Create New…
                 </button>
                 <button
                   type="button"
@@ -742,6 +742,8 @@ export function ProjectsPage() {
           },
         ]}
         loading={projects.isLoading}
+        loadError={projects.data ? undefined : projects.error}
+        onRetry={() => void projects.refetch()}
         emptyMessage="No projects yet. Use “Create New” to start your first project."
       />
 

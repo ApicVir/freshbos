@@ -433,7 +433,7 @@ export function PublicInvoicePortalPage() {
   if (q.isError || !q.data?.data?.invoice) {
     return (
       <PortalMessage title={errorTitle(q.error, "Invoice")}>
-        This link may have expired or been revoked. Please contact the sender for a new link.
+        This link may have expired or been revoked. Contact the sender for a new link.
       </PortalMessage>
     );
   }
@@ -972,7 +972,7 @@ export function PublicEstimatePortalPage() {
   if (q.isError || !payload?.estimate) {
     return (
       <PortalMessage title={errorTitle(q.error, "Estimate")}>
-        This link may have expired or been revoked. Please contact the sender for a new link.
+        This link may have expired or been revoked. Contact the sender for a new link.
       </PortalMessage>
     );
   }
@@ -1302,7 +1302,7 @@ export function PublicCheckoutPage() {
       <PortalMessage
         title={q.isError ? errorTitle(q.error, "Checkout link") : "Checkout link not found"}
       >
-        This checkout link may have been deactivated. Please contact the seller.
+        This checkout link may have been turned off. Contact the seller for a new link.
       </PortalMessage>
     );
   }

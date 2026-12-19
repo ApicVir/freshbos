@@ -32,7 +32,7 @@ setup("first-run setup, sign out and sign in", async ({ page }) => {
 
     // Sign out.
     await page.getByRole("button", { name: "Account menu" }).click();
-    await page.getByRole("button", { name: "Log out" }).click();
+    await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   } else {
     // A retry after setup already ran: just sign in.

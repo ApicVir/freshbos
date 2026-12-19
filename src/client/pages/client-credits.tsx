@@ -512,7 +512,7 @@ function RefundCreditModal({
           className="input"
           value={note}
           onChange={(e) => setNote(e.target.value)}
-          placeholder="e.g. Cheque #"
+          placeholder="e.g. Check #"
         />
       </Field>
       <label

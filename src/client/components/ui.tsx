@@ -79,6 +79,23 @@ export function EmptyState({ message = "No records to show." }: { message?: stri
   );
 }
 
+/**
+ * A list or panel whose data failed to load. Shown in place of the empty state and zero totals,
+ * so a failed request never looks like empty books (#523).
+ */
+export function LoadError({ what, onRetry }: { what?: string; onRetry?: () => void }) {
+  return (
+    <div className="empty load-error" role="alert">
+      <p>Couldn't load {what || "this"}.</p>
+      {onRetry && (
+        <button type="button" className="btn sm" onClick={onRetry}>
+          Retry
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function Loading() {
   return <div className="spinner">Loading…</div>;
 }
@@ -359,11 +376,32 @@ export function DataTable<T>({
               <th
                 key={c.key}
                 className={`${c.num ? "num" : ""} ${c.sortable ? "sortable" : ""}`}
-                onClick={() => toggleSort(c)}
+                aria-sort={
+                  c.sortable
+                    ? sortKey === c.key
+                      ? dir === 1
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                    : undefined
+                }
               >
-                {c.header}
-                {c.sortable && sortKey === c.key && (
-                  <span className="arrow"> {dir === 1 ? "▲" : "▼"}</span>
+                {c.sortable ? (
+                  <button
+                    type="button"
+                    className={`th-sort${sortKey === c.key ? " th-active" : ""}`}
+                    onClick={() => toggleSort(c)}
+                  >
+                    {c.header}
+                    {sortKey === c.key && (
+                      <span className="arrow" aria-hidden="true">
+                        {" "}
+                        {dir === 1 ? "▲" : "▼"}
+                      </span>
+                    )}
+                  </button>
+                ) : (
+                  c.header
                 )}
               </th>
             ))}

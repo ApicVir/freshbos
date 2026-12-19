@@ -794,7 +794,7 @@ export function ItemsPage() {
                     else setServiceModalState({ mode: "create" });
                   }}
                 >
-                  Create New ...
+                  Create New…
                 </button>
                 <button
                   type="button"
@@ -975,6 +975,8 @@ export function ItemsPage() {
             showArchivedToggle={false}
             pageSizeDefault={30}
             loading={itemsQuery.isLoading}
+            loadError={itemsQuery.data ? undefined : itemsQuery.error}
+            onRetry={() => void itemsQuery.refetch()}
             emptyMessage={
               statusFilter === "archived"
                 ? "No archived items found."
@@ -1069,6 +1071,8 @@ export function ItemsPage() {
             showArchivedToggle={false}
             pageSizeDefault={30}
             loading={servicesQuery.isLoading}
+            loadError={servicesQuery.data ? undefined : servicesQuery.error}
+            onRetry={() => void servicesQuery.refetch()}
             emptyMessage={
               statusFilter === "archived"
                 ? "No archived services found."
