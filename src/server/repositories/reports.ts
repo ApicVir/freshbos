@@ -49,7 +49,7 @@ import {
 import type { CategorySetting } from "./account-mapping";
 import { invoiceLineBasesMinor, isSalesCreditNote, loadTaxLines } from "./tax-lines";
 import type { TaxLine } from "./tax-lines";
-import type { LedgerLine } from "./ledger";
+import type { LedgerLine, LedgerScope } from "./ledger";
 import {
   allocateInvoiceCash,
   loadSalesCreditCash,
@@ -811,16 +811,20 @@ function loadEnrichedPaymentsUncached(
   return result;
 }
 
+/** Tests turn this off to check that a scoped ledger gives the same reports as the whole one. */
+export const LEDGER_SCOPING = { enabled: true };
+
 /** Ledger lines built from the same invoice, line and payment arrays (they are only reused in one request). */
 const ledgerByInputs = new WeakMap<
   EnrichedInvoice[],
-  WeakMap<EnrichedPayment[], WeakMap<EnrichedInvoiceLine[], EnrichedJournalDetail[]>>
+  WeakMap<EnrichedPayment[], WeakMap<EnrichedInvoiceLine[], Map<string, EnrichedJournalDetail[]>>>
 >();
 
 /**
  * All ledger lines: stored journal lines plus balanced lines derived from the app's own
- * transactions. Built once per set of inputs: several reports (and the dashboard) read it more
- * than once. Callers must not change the lines.
+ * transactions; with a `scope`, a report's view of them (src/server/repositories/ledger.ts
+ * LedgerScope). Built once per set of inputs and scope: several reports (and the dashboard) read
+ * it more than once. Callers must not change the lines.
  */
 function loadEnrichedJournalDetails(
   db: DatabaseClient,
@@ -828,18 +832,24 @@ function loadEnrichedJournalDetails(
   enrichedPayments: EnrichedPayment[],
   invoiceLinesForLedger: EnrichedInvoiceLine[],
   baseCurrency: string,
+  scope?: LedgerScope,
 ): EnrichedJournalDetail[] {
   const byPayments = memoOn(ledgerByInputs, enrichedInvoices, () => new WeakMap());
   const byLines = memoOn(byPayments, enrichedPayments, () => new WeakMap());
-  return memoOn(byLines, invoiceLinesForLedger, () =>
-    loadLedgerLines(db, {
-      baseCurrency,
-      expenseTaxRecoverable: loadReportBusinessInfo(db).expenseTaxRecoverable,
-      invoices: enrichedInvoices,
-      invoiceLines: invoiceLinesForLedger,
-      payments: enrichedPayments,
-    }),
-  );
+  const byScope = memoOn(byLines, invoiceLinesForLedger, () => new Map());
+  const key = scope ? `${scope.currency}|${scope.end}|${scope.foldBefore}` : "";
+  const hit = byScope.get(key);
+  if (hit) return hit;
+  const lines = loadLedgerLines(db, {
+    baseCurrency,
+    expenseTaxRecoverable: loadReportBusinessInfo(db).expenseTaxRecoverable,
+    invoices: enrichedInvoices,
+    invoiceLines: invoiceLinesForLedger,
+    payments: enrichedPayments,
+    scope,
+  });
+  byScope.set(key, lines);
+  return lines;
 }
 
 /**
@@ -1116,6 +1126,36 @@ export function runReport(
   const getPayments = lazy(() =>
     visible(loadEnrichedPayments(db, getInvoiceData().invoices, baseCurrency)),
   );
+  /**
+   * The ledger as this report sees it: its currency, up to its end date, with lines before the
+   * fiscal year its period starts in summed into opening lines (memory, in large books).
+   */
+  const endYearStart = fiscalYearStart(
+    period.end,
+    business.fiscalYearStartMonth,
+    business.fiscalYearStartDay,
+  );
+  const ledgerScope: LedgerScope = {
+    currency,
+    end: period.end,
+    // A report as of a date only sums each account (this fiscal year's income and expense apart).
+    foldBefore: AS_OF_REPORTS.has(type)
+      ? endYearStart
+      : [
+          period.start,
+          fiscalYearStart(period.start, business.fiscalYearStartMonth, business.fiscalYearStartDay),
+          endYearStart,
+        ].sort()[0],
+  };
+  const getLedger = () =>
+    loadEnrichedJournalDetails(
+      db,
+      getInvoiceData().invoices,
+      getPayments(),
+      getInvoiceData().lines,
+      baseCurrency,
+      LEDGER_SCOPING.enabled ? ledgerScope : undefined,
+    );
   const getCreditRows = lazy(() =>
     db
       .select()
@@ -1364,13 +1404,7 @@ export function runReport(
         amount: number;
       };
       const extraLines: ExtraLine[] = [];
-      const ledgerLines = loadEnrichedJournalDetails(
-        db,
-        getInvoiceData().invoices,
-        getPayments(),
-        getInvoiceData().lines,
-        baseCurrency,
-      );
+      const ledgerLines = getLedger();
       /** Where a bill's cost goes, per line (P&L kind, group and category). */
       const billLineOf = (d: (typeof ledgerLines)[number]) => ({
         kind: (isCogsLine(d) ? "cogs" : "expense") as ExtraLine["kind"],
@@ -2283,13 +2317,7 @@ export function runReport(
       const subById = new Map(subAccounts.map((s) => [s.sourceId, s]));
 
       const details = pointInTimeLines(
-        loadEnrichedJournalDetails(
-          db,
-          getInvoiceData().invoices,
-          getPayments(),
-          getInvoiceData().lines,
-          baseCurrency,
-        ),
+        getLedger(),
         period.end,
         fiscalYearStart(period.end, business.fiscalYearStartMonth, business.fiscalYearStartDay),
         currency,
@@ -2404,13 +2432,7 @@ export function runReport(
       // Per-account balances as of period.end, used by the Chart of Accounts page.
       // cells: [accountSourceId, subAccountSourceId, accountNumber, accountType, balance]
       const lines = pointInTimeLines(
-        loadEnrichedJournalDetails(
-          db,
-          getInvoiceData().invoices,
-          getPayments(),
-          getInvoiceData().lines,
-          baseCurrency,
-        ),
+        getLedger(),
         period.end,
         fiscalYearStart(period.end, business.fiscalYearStartMonth, business.fiscalYearStartDay),
         currency,
@@ -2486,13 +2508,7 @@ export function runReport(
     }
 
     case "general-ledger": {
-      const allDetails = loadEnrichedJournalDetails(
-        db,
-        getInvoiceData().invoices,
-        getPayments(),
-        getInvoiceData().lines,
-        baseCurrency,
-      );
+      const allDetails = getLedger();
       // Drill-down from the Chart of Accounts: one account (with its sub-accounts), or one
       // sub-account as "sub:<id>" (account and sub-account ids are separate sequences).
       const accountFilter = params.account?.trim() || "";
@@ -2556,6 +2572,10 @@ export function runReport(
       const sortedGroups = Array.from(byAcct.values())
         .filter((g) => g.entries.length > 0 || Math.abs(g.openingDebit - g.openingCredit) >= 0.005)
         .sort((a, b) => (Number(a.accountNumber) || 0) - (Number(b.accountNumber) || 0));
+      // Too many lines to show (years of a busy business's books): each account's starting and
+      // ending balance and totals; one account (from the Chart of Accounts) or a shorter period
+      // shows every line.
+      const summaryOnly = !accountFilter && details.length > REPORT_LIMITS.maxLines;
 
       const rows: ReportRow[] = [];
       let grandDebit = 0;
@@ -2593,6 +2613,7 @@ export function runReport(
           subDebit = addMoney(subDebit, e.debitAmount);
           subCredit = addMoney(subCredit, e.creditAmount);
           running = addMoney(running, net(e.debitAmount, e.creditAmount));
+          if (summaryOnly) continue;
 
           const clientLabel = e.clientSourceId ? clientName(e.clientSourceId) : "";
           const descParts = [
@@ -2643,7 +2664,9 @@ export function runReport(
                   ? `${sortedGroups[0].accountName} — ${sortedGroups[0].subAccountName}`
                   : sortedGroups[0].accountName
               } (${currency})`
-            : `Complete Double-Entry Transaction Record (${currency})`,
+            : summaryOnly
+              ? `Balances by account (${currency}): ${details.length.toLocaleString("en-US")} lines, more than ${REPORT_LIMITS.maxLines.toLocaleString("en-US")}; pick a shorter period or one account to see each line`
+              : `Complete Double-Entry Transaction Record (${currency})`,
         columns: [
           { key: "date", label: "Date" },
           { key: "desc", label: "Transaction / Description" },
@@ -2662,13 +2685,7 @@ export function runReport(
 
     case "balance-sheet": {
       const details = pointInTimeLines(
-        loadEnrichedJournalDetails(
-          db,
-          getInvoiceData().invoices,
-          getPayments(),
-          getInvoiceData().lines,
-          baseCurrency,
-        ),
+        getLedger(),
         period.end,
         fiscalYearStart(period.end, business.fiscalYearStartMonth, business.fiscalYearStartDay),
         currency,
@@ -2822,13 +2839,7 @@ export function runReport(
           .map((m) => [m.sourceId, m]),
       );
 
-      const details = loadEnrichedJournalDetails(
-        db,
-        getInvoiceData().invoices,
-        getPayments(),
-        getInvoiceData().lines,
-        baseCurrency,
-      )
+      const details = getLedger()
         .filter(
           (d) =>
             d.currencyCode === currency && inRange(d.userEnteredDate, period.start, period.end),
@@ -2850,8 +2861,19 @@ export function runReport(
       let totalDebitMinor = 0;
       let totalCreditMinor = 0;
       let lastEntry: string | null = null;
+      // Newest first, whole entries: past REPORT_LIMITS.maxLines only the totals count the rest.
+      let shownLines = 0;
+      let capped = false;
 
       for (const d of details) {
+        if (!capped && d.entryId !== lastEntry && shownLines >= REPORT_LIMITS.maxLines)
+          capped = true;
+        if (capped) {
+          totalDebitMinor += toMinor(d.debitAmount);
+          totalCreditMinor += toMinor(d.creditAmount);
+          continue;
+        }
+        shownLines += 1;
         if (d.entryId !== lastEntry) {
           lastEntry = d.entryId;
           const header = manualHeaders.get(d.entryId);
@@ -2891,7 +2913,10 @@ export function runReport(
       return {
         ...base,
         title: type === "manual-journal-entry" ? "Manual Journal Entries" : "Journal Entry",
-        subtitle: `Journal Entries & Adjustments (${currency})`,
+        subtitle:
+          details.length > shownLines
+            ? `Journal Entries & Adjustments (${currency}): the latest ${shownLines.toLocaleString("en-US")} of ${details.length.toLocaleString("en-US")} lines; pick a shorter period to see the rest`
+            : `Journal Entries & Adjustments (${currency})`,
         columns: [
           { key: "date", label: "Date" },
           { key: "code", label: "Account #" },
@@ -3053,13 +3078,7 @@ export function runReport(
           );
         }
       } else {
-        for (const d of loadEnrichedJournalDetails(
-          db,
-          getInvoiceData().invoices,
-          getPayments(),
-          getInvoiceData().lines,
-          baseCurrency,
-        )) {
+        for (const d of getLedger()) {
           if (d.detailType !== "credit-note" || d.accountType !== "income") continue;
           if (d.currencyCode !== currency || !inRange(d.userEnteredDate, period.start, period.end))
             continue;
@@ -3130,13 +3149,7 @@ export function runReport(
       // Other income assigned to a client (FreshBooks' "Assign to Client") is that client's.
       const otherIncome = { monthly: makeSeries(), total: 0 };
       {
-        for (const d of loadEnrichedJournalDetails(
-          db,
-          getInvoiceData().invoices,
-          getPayments(),
-          getInvoiceData().lines,
-          baseCurrency,
-        )) {
+        for (const d of getLedger()) {
           if (d.accountType !== "income" || d.detailType === "credit-note") continue;
           if (d.invoiceSourceId || d.paymentSourceId || d.expenseSourceId) continue;
           if (d.currencyCode !== currency || !inRange(d.userEnteredDate, period.start, period.end))
@@ -3675,13 +3688,9 @@ export function runReport(
     case "cash-flow": {
       // Built from the ledger's cash and bank accounts, so it includes manual journal
       // entries to cash and its closing balance matches Cash on the balance sheet.
-      const cashLines = loadEnrichedJournalDetails(
-        db,
-        getInvoiceData().invoices,
-        getPayments(),
-        getInvoiceData().lines,
-        baseCurrency,
-      ).filter((d) => d.currencyCode === currency && Boolean(d.userEnteredDate) && isCashLine(d));
+      const cashLines = getLedger().filter(
+        (d) => d.currencyCode === currency && Boolean(d.userEnteredDate) && isCashLine(d),
+      );
       let openingMinor = 0;
       let inMinor = 0;
       let outMinor = 0;
@@ -3783,13 +3792,7 @@ export function runReport(
       const byClient = new Map<string, ClientCredit>();
       const start = period.start;
       const end = period.end;
-      for (const d of loadEnrichedJournalDetails(
-        db,
-        getInvoiceData().invoices,
-        getPayments(),
-        getInvoiceData().lines,
-        baseCurrency,
-      )) {
+      for (const d of getLedger()) {
         if (d.currencyCode !== currency || d.accountType !== "liability") continue;
         const credit = toMinor(d.creditAmount);
         const debit = toMinor(d.debitAmount);
@@ -5036,6 +5039,13 @@ export function runReport(
 
 /** Most rows the audit log shows at once; the subtitle says when a period holds more. */
 export const AUDIT_LOG_MAX_ROWS = 1000;
+
+/**
+ * Ledger lines the General Ledger and Journal Entry reports list one by one (a response, and the
+ * browser table, of every line of years of busy books is tens of megabytes). Past it the General
+ * Ledger shows balances by account and the Journal Entry the latest lines; totals count every line.
+ */
+export const REPORT_LIMITS = { maxLines: 20_000 };
 
 /**
  * A stored time as an instant. App events use ISO strings; FreshBooks-style "YYYY-MM-DD HH:MM:SS"
