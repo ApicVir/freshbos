@@ -206,6 +206,8 @@ export function applyPersonalProfile(
   if (profile.phone !== member.phone) updates.phone = profile.phone;
   if (profile.timezone && profile.timezone !== current.timezone)
     updates.timezone = profile.timezone;
+  if (profile.language !== null && profile.language !== current.language)
+    updates.language = profile.language;
   const email = profile.email.trim().toLowerCase();
   if (email && email !== member.email.toLowerCase()) updates.email = email;
   if (!Object.keys(updates).length) return false;
@@ -593,7 +595,9 @@ export const updateProfile = defineOp({
       lastName: updated.lastName,
       email: updated.email,
       phone: updated.phone,
-      timezone: (toSessionUser(ctx.services, updated).timezone as string) ?? "",
+      timezone: toSessionUser(ctx.services, updated).timezone ?? "",
+      // The language is the person's too; their job title stays a role in each business.
+      language: toSessionUser(ctx.services, updated).language ?? "",
     });
     if (!saved.ok) console.warn("Profile not saved for the other businesses:", saved.error);
     ctx.services.recordEvent("auth.profile.update", "auth-api", {
