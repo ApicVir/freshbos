@@ -164,6 +164,7 @@ import {
   documentAuditEvents,
   historyDate,
   emailHistoryText,
+  createdAmount,
   recordChangeEvents,
   sortHistory,
   useCurrentUserName,
@@ -2343,7 +2344,7 @@ export function InvoiceDetailPage() {
               sortKey: inv.createDate,
               date: formatDate(inv.createDate),
               actor: "",
-              text: `Invoice ${inv.invoiceNumber ?? inv.sourceId} created for ${moneyCode(totalAmount, currency)}`,
+              text: `Invoice ${inv.invoiceNumber ?? inv.sourceId} created for ${moneyCode(createdAmount(recordChanges, totalAmount), currency)}`,
             },
           ]
         : []),
@@ -2375,6 +2376,7 @@ export function InvoiceDetailPage() {
             type: (e.rawJson as Raw | undefined)?.type,
             status: e.status,
             toEmail: e.toEmail,
+            ccEmail: e.ccEmail,
           }),
         })),
       // A late fee added by the reminders scheduler (src/server/reminders).

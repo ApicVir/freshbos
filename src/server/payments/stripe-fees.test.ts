@@ -159,6 +159,18 @@ describe("Stripe processing fees (#447)", () => {
     expect(s.order("stripe-kwd").netAmount).toBe("9.680");
   });
 
+  it("keeps a UGX fee in whole shillings (#704)", async () => {
+    const s = await setup();
+    s.addOrder({ sourceId: "stripe-ugx", chargeId: "pi_ugx", amount: "10000", currency: "UGX" });
+    // Stripe counts UGX in hundredths: a 359.75 UGX fee is 35,975.
+    fakeStripe({
+      pi_ugx: { id: "txn_u", currency: "ugx", amount: 1_000_000, fee: 35_975, net: 964_025 },
+    });
+    await runStripeFeeStep({ db: s.t.db, stripe: s.stripe });
+    expect(s.order("stripe-ugx").feeAmount).toBe("360.00");
+    expect(s.order("stripe-ugx").netAmount).toBe("9640.00");
+  });
+
   it("splits one charge's fee across the invoices it paid", async () => {
     const s = await setup();
     s.addOrder({ sourceId: "stripe-cs_p-0", chargeId: "pi_p", amount: "100.00" });

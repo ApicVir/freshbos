@@ -542,6 +542,10 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   };
 
   // ---- Invoices: Dr AR (gross) / Cr Sales (net) / Cr Sales Tax Payable (per tax) ----
+  // An invoice's description is its first line's name: only name it on a one-line invoice (#704).
+  const invoiceLineCount = new Map<string, number>();
+  for (const l of opts.invoiceLines)
+    invoiceLineCount.set(l.invoiceSourceId, (invoiceLineCount.get(l.invoiceSourceId) ?? 0) + 1);
   for (const inv of opts.invoices) {
     if (inv.visibilityState === 1) continue;
     const status = (inv.status ?? "").toLowerCase();
@@ -563,7 +567,10 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     post({
       ...common,
       role: "revenue",
-      description: inv.description ? `${label} — ${inv.description}` : label,
+      description:
+        inv.description && (invoiceLineCount.get(inv.sourceId) ?? 0) <= 1
+          ? `${label} — ${inv.description}`
+          : label,
       detailType: "sales",
       credit: sub(inv.amount, taxTotal),
     });

@@ -453,6 +453,7 @@ export function McpSettingsPage() {
                   className="btn btn-secondary"
                   onClick={() => handleRevoke(t)}
                   disabled={revokingId === t.id}
+                  aria-label={`Revoke ${t.name}`}
                   style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                 >
                   <Trash2 size={13} /> {revokingId === t.id ? "Revoking..." : "Revoke"}

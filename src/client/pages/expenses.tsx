@@ -233,7 +233,7 @@ function LocalModal({
           }}
         >
           <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: "#0f172a" }}>{title}</h3>
-          <button type="button" className="btn ghost sm" onClick={onClose}>
+          <button type="button" className="btn ghost sm" onClick={onClose} aria-label="Close">
             <X size={16} />
           </button>
         </div>

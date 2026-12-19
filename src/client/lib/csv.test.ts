@@ -29,6 +29,12 @@ describe("toCsv", () => {
 });
 
 describe("parseCsv", () => {
+  it(String.raw`reads a line break inside a quoted field as \n, even in a \r\n file (#704)`, () => {
+    expect(parseCsv('Name,Notes\r\nAcme,"line one\r\nline two\rthree"\r\n')).toEqual([
+      { Name: "Acme", Notes: "line one\nline two\nthree" },
+    ]);
+  });
+
   it("strips a UTF-8 BOM from the first header", () => {
     expect(parseCsv("﻿name,amount\nAcme,10")).toEqual([{ name: "Acme", amount: "10" }]);
   });

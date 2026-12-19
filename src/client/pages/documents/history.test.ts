@@ -1,9 +1,57 @@
 import { describe, expect, it } from "vite-plus/test";
-import { emailHistoryText, historyDate, historySortKey, sortHistory } from "./history";
+import {
+  createdAmount,
+  emailHistoryText,
+  historyDate,
+  historySortKey,
+  sortHistory,
+} from "./history";
+import type { RecordChange } from "./history";
 
 const ev = (sortKey: string, text: string) => ({ sortKey, date: "", actor: "", text });
 
 describe("invoice History", () => {
+  it("lists Cc recipients of a sent email (#704)", () => {
+    expect(
+      emailHistoryText({
+        status: "sent",
+        toEmail: "jane@example.com",
+        ccEmail: "ops@example.com, books@example.com",
+      }),
+    ).toBe("Invoice sent by email to jane@example.com, cc ops@example.com, books@example.com");
+  });
+
+  it("says the amount a document was created for, not its current amount (#704)", () => {
+    const change = (
+      action: RecordChange["action"],
+      changes: RecordChange["changes"],
+    ): RecordChange => ({
+      id: 1,
+      at: "",
+      localAt: "",
+      timeZone: "UTC",
+      type: "invoices",
+      action,
+      actor: "",
+      changes,
+      summary: "",
+    });
+    expect(
+      createdAmount(
+        [
+          change("create", [{ field: "amount", from: null, to: "10.00" }]),
+          change("update", [{ field: "amount", from: "10.00", to: "12.35" }]),
+        ],
+        12.35,
+      ),
+    ).toBe(10);
+    // Created before auditing: the first audited edit says what it was.
+    expect(
+      createdAmount([change("update", [{ field: "amount", from: "8.00", to: "12.35" }])], 12.35),
+    ).toBe(8);
+    expect(createdAmount([], 12.35)).toBe(12.35);
+  });
+
   it("labels each logged email by what it was", () => {
     const to = "jane@example.com";
     expect(emailHistoryText({ type: null, status: "sent", toEmail: to })).toBe(

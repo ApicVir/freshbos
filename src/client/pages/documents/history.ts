@@ -166,10 +166,15 @@ const EMAIL_KINDS: Record<string, string> = {
 
 /** "Payment receipt sent by email to jane@example.com", or the failure, for a logged email. */
 export function emailHistoryText(
-  email: { type?: unknown; status?: unknown; toEmail?: unknown },
+  email: { type?: unknown; status?: unknown; toEmail?: unknown; ccEmail?: unknown },
   documentLabel = "Invoice",
 ): string {
-  const to = String(email.toEmail || "the client");
+  // Cc recipients are listed too (#704): "to jane@example.com, cc ops@example.com".
+  const cc = String(email.ccEmail ?? "")
+    .split(/[,;]/)
+    .map((a) => a.trim())
+    .filter(Boolean);
+  const to = `${String(email.toEmail || "the client")}${cc.length ? `, cc ${cc.join(", ")}` : ""}`;
   const status = String(email.status ?? "sent");
   const type = typeof email.type === "string" && email.type ? email.type : null;
   const what = type ? (EMAIL_KINDS[type] ?? null) : documentLabel;
@@ -211,6 +216,22 @@ export function useRecordChanges(
     retry: false,
   });
   return q.data ?? [];
+}
+
+/**
+ * A document's amount when it was created (#704), from its audited changes: the amount the create
+ * saved, else what the first audited edit of the amount changed it from. `current` when neither says.
+ */
+export function createdAmount(changes: RecordChange[], current: number): number {
+  const amountOf = (v: unknown) => (v === null || v === undefined || v === "" ? null : Number(v));
+  const created = changes.find((c) => c.action === "create");
+  const atCreate = amountOf(created?.changes.find((f) => f.field === "amount")?.to);
+  if (atCreate !== null && Number.isFinite(atCreate)) return atCreate;
+  for (const c of changes) {
+    const before = amountOf(c.changes.find((f) => f.field === "amount")?.from);
+    if (before !== null && Number.isFinite(before)) return before;
+  }
+  return current;
 }
 
 /** Audited edits, deletions and restores as history rows (the document shows its own creation). */
