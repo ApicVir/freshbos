@@ -50,6 +50,8 @@ export function createTestApp(
   envOverrides: Partial<RuntimeEnv> = {},
   options: {
     adminToken?: string | null;
+    /** BACKUP_TOKEN: only the export ops accept it. */
+    backupToken?: string | null;
     /** Fake outbound HTTP for integrations that run in the Durable Object (FreshBooks import). */
     fetch?: AppDeps["fetch"];
     /** Records alarm requests (the Durable Object would call ctx.storage.setAlarm). */
@@ -137,7 +139,13 @@ export function createTestApp(
   const vars: Record<string, string> = env.production ? {} : { ENVIRONMENT: "development" };
   if (env.appUrl) vars.APP_URL = env.appUrl;
   if (env.allowedOrigins.length) vars.ALLOWED_ORIGINS = env.allowedOrigins.join(",");
-  const backend: StartBackend = { services, adminToken: options.adminToken ?? null, vars, world };
+  const backend: StartBackend = {
+    services,
+    adminToken: options.adminToken ?? null,
+    backupToken: options.backupToken ?? null,
+    vars,
+    world,
+  };
   world.backends.set(doName, backend);
   /** `app.request(url, init)` for raw requests (non-JSON bodies, binary responses). */
   const app = {
