@@ -650,7 +650,10 @@ function buildNotification(
     } else if (ev.type === "invoice.autobill_failed") {
       entityType = "invoice";
       entitySourceId = stringOrNull(p.invoiceSourceId);
-      title = `Automatic charge didn't go through${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
+      title =
+        p.unknown === true
+          ? `Automatic charge being confirmed${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`
+          : `Automatic charge didn't go through${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
       message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The saved card wasn't charged."}`;
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
     } else if (ev.type === "invoice.card_charge_failed") {

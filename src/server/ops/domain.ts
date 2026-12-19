@@ -12,6 +12,7 @@ import * as dashboardWidgets from "./domain-dashboard-widgets";
 import * as dashboardLayout from "./dashboard-layout";
 import * as dashboardRevenueExpenses from "./dashboard-revenue-expenses";
 import * as activity from "./domain-activity";
+import * as paypal from "./paypal";
 import * as ai from "./domain-ai";
 import * as banking from "./domain-banking";
 import * as bankingList from "./domain-banking-list";
@@ -78,6 +79,8 @@ export const domainOps = {
   "invoices.chargeCard": virtualTerminal.create,
   "invoices.chargeConfirm": virtualTerminal.confirm,
   "invoices.chargeCheckPending": virtualTerminal.checkPending,
+  "invoices.paypalHold": paypal.paypalHold,
+  "invoices.releasePayPalHold": paypal.releasePayPalHold,
 
   "payments.refundInfo": paymentRefunds.get,
   "payments.refund": paymentRefunds.create,

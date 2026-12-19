@@ -314,6 +314,7 @@ import { Route as ApiIntegrationsWebhooksIdRollSecretRouteImport } from "./route
 import { Route as ApiIntegrationsWebhooksIdTestRouteImport } from "./routes/api/integrations/webhooks/$id/test"
 import { Route as ApiInvoicesSourceIdAttachmentsFileSourceIdRouteImport } from "./routes/api/invoices/$sourceId/attachments/$fileSourceId"
 import { Route as ApiInvoicesSourceIdChargeConfirmRouteImport } from "./routes/api/invoices/$sourceId/charge/confirm"
+import { Route as ApiInvoicesSourceIdChargePaypalHoldRouteImport } from "./routes/api/invoices/$sourceId/charge/paypal-hold"
 import { Route as ApiInvoicesSourceIdChargePendingRouteImport } from "./routes/api/invoices/$sourceId/charge/pending"
 import { Route as ApiPortalAgreementsSourceIdDeclineRouteImport } from "./routes/api/portal/agreements/$sourceId/decline"
 import { Route as ApiPortalAgreementsSourceIdPdfRouteImport } from "./routes/api/portal/agreements/$sourceId/pdf"
@@ -1995,6 +1996,12 @@ const ApiInvoicesSourceIdChargeConfirmRoute =
     path: "/confirm",
     getParentRoute: () => ApiInvoicesSourceIdChargeRoute,
   } as any)
+const ApiInvoicesSourceIdChargePaypalHoldRoute =
+  ApiInvoicesSourceIdChargePaypalHoldRouteImport.update({
+    id: "/paypal-hold",
+    path: "/paypal-hold",
+    getParentRoute: () => ApiInvoicesSourceIdChargeRoute,
+  } as any)
 const ApiInvoicesSourceIdChargePendingRoute =
   ApiInvoicesSourceIdChargePendingRouteImport.update({
     id: "/pending",
@@ -2500,6 +2507,7 @@ export interface FileRoutesByFullPath {
   "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/invoices/$sourceId/charge/confirm": typeof ApiInvoicesSourceIdChargeConfirmRoute
+  "/api/invoices/$sourceId/charge/paypal-hold": typeof ApiInvoicesSourceIdChargePaypalHoldRoute
   "/api/invoices/$sourceId/charge/pending": typeof ApiInvoicesSourceIdChargePendingRoute
   "/api/portal/agreements/$sourceId/decline": typeof ApiPortalAgreementsSourceIdDeclineRoute
   "/api/portal/agreements/$sourceId/pdf": typeof ApiPortalAgreementsSourceIdPdfRoute
@@ -2840,6 +2848,7 @@ export interface FileRoutesByTo {
   "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/invoices/$sourceId/charge/confirm": typeof ApiInvoicesSourceIdChargeConfirmRoute
+  "/api/invoices/$sourceId/charge/paypal-hold": typeof ApiInvoicesSourceIdChargePaypalHoldRoute
   "/api/invoices/$sourceId/charge/pending": typeof ApiInvoicesSourceIdChargePendingRoute
   "/api/portal/agreements/$sourceId/decline": typeof ApiPortalAgreementsSourceIdDeclineRoute
   "/api/portal/agreements/$sourceId/pdf": typeof ApiPortalAgreementsSourceIdPdfRoute
@@ -3181,6 +3190,7 @@ export interface FileRoutesById {
   "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/invoices/$sourceId/charge/confirm": typeof ApiInvoicesSourceIdChargeConfirmRoute
+  "/api/invoices/$sourceId/charge/paypal-hold": typeof ApiInvoicesSourceIdChargePaypalHoldRoute
   "/api/invoices/$sourceId/charge/pending": typeof ApiInvoicesSourceIdChargePendingRoute
   "/api/portal/agreements/$sourceId/decline": typeof ApiPortalAgreementsSourceIdDeclineRoute
   "/api/portal/agreements/$sourceId/pdf": typeof ApiPortalAgreementsSourceIdPdfRoute
@@ -3523,6 +3533,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/invoices/$sourceId/charge/confirm"
+    | "/api/invoices/$sourceId/charge/paypal-hold"
     | "/api/invoices/$sourceId/charge/pending"
     | "/api/portal/agreements/$sourceId/decline"
     | "/api/portal/agreements/$sourceId/pdf"
@@ -3863,6 +3874,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/invoices/$sourceId/charge/confirm"
+    | "/api/invoices/$sourceId/charge/paypal-hold"
     | "/api/invoices/$sourceId/charge/pending"
     | "/api/portal/agreements/$sourceId/decline"
     | "/api/portal/agreements/$sourceId/pdf"
@@ -4203,6 +4215,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/invoices/$sourceId/charge/confirm"
+    | "/api/invoices/$sourceId/charge/paypal-hold"
     | "/api/invoices/$sourceId/charge/pending"
     | "/api/portal/agreements/$sourceId/decline"
     | "/api/portal/agreements/$sourceId/pdf"
@@ -6585,6 +6598,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiInvoicesSourceIdChargeConfirmRouteImport
       parentRoute: typeof ApiInvoicesSourceIdChargeRoute
     }
+    "/api/invoices/$sourceId/charge/paypal-hold": {
+      id: "/api/invoices/$sourceId/charge/paypal-hold"
+      path: "/paypal-hold"
+      fullPath: "/api/invoices/$sourceId/charge/paypal-hold"
+      preLoaderRoute: typeof ApiInvoicesSourceIdChargePaypalHoldRouteImport
+      parentRoute: typeof ApiInvoicesSourceIdChargeRoute
+    }
     "/api/invoices/$sourceId/charge/pending": {
       id: "/api/invoices/$sourceId/charge/pending"
       path: "/pending"
@@ -7518,6 +7538,7 @@ const ApiInvoicesSourceIdAttachmentsRouteWithChildren =
 
 interface ApiInvoicesSourceIdChargeRouteChildren {
   ApiInvoicesSourceIdChargeConfirmRoute: typeof ApiInvoicesSourceIdChargeConfirmRoute
+  ApiInvoicesSourceIdChargePaypalHoldRoute: typeof ApiInvoicesSourceIdChargePaypalHoldRoute
   ApiInvoicesSourceIdChargePendingRoute: typeof ApiInvoicesSourceIdChargePendingRoute
 }
 
@@ -7525,6 +7546,8 @@ const ApiInvoicesSourceIdChargeRouteChildren: ApiInvoicesSourceIdChargeRouteChil
   {
     ApiInvoicesSourceIdChargeConfirmRoute:
       ApiInvoicesSourceIdChargeConfirmRoute,
+    ApiInvoicesSourceIdChargePaypalHoldRoute:
+      ApiInvoicesSourceIdChargePaypalHoldRoute,
     ApiInvoicesSourceIdChargePendingRoute:
       ApiInvoicesSourceIdChargePendingRoute,
   }
