@@ -834,8 +834,9 @@ export function ProjectsPage() {
                 <DatePicker aria-label="Date" value={logDate} onChange={(v) => setLogDate(v)} />
               </div>
               <div className="field">
-                <label>Duration (H:MM)</label>
+                <label htmlFor="project-log-duration">Duration</label>
                 <input
+                  id="project-log-duration"
                   className="input"
                   value={logDuration}
                   onChange={(e) => setLogDuration(e.target.value)}
@@ -853,8 +854,9 @@ export function ProjectsPage() {
                 />
               ) : null}
               <div className="field" style={{ gridColumn: "1 / -1" }}>
-                <label>Service</label>
+                <label htmlFor="project-log-service">Service</label>
                 <select
+                  id="project-log-service"
                   className="select"
                   value={logServiceId}
                   onChange={(e) => setLogServiceId(e.target.value)}
@@ -872,8 +874,9 @@ export function ProjectsPage() {
                 </select>
               </div>
               <div className="field" style={{ gridColumn: "1 / -1" }}>
-                <label>Note</label>
+                <label htmlFor="project-log-note">Note</label>
                 <textarea
+                  id="project-log-note"
                   className="input"
                   style={{ height: 72, padding: 10 }}
                   placeholder="What did you work on?"
@@ -1641,8 +1644,9 @@ export function ProjectDetailPage() {
                 <DatePicker aria-label="Date" value={newDate} onChange={(v) => setNewDate(v)} />
               </div>
               <div className="field">
-                <label>Service</label>
+                <label htmlFor="project-new-entry-service">Service</label>
                 <select
+                  id="project-new-entry-service"
                   className="select"
                   value={newServiceId}
                   onChange={(e) => setNewServiceId(e.target.value)}
@@ -1656,8 +1660,9 @@ export function ProjectDetailPage() {
                 </select>
               </div>
               <div className="field">
-                <label>Note</label>
+                <label htmlFor="project-new-entry-note">Note</label>
                 <input
+                  id="project-new-entry-note"
                   className="input"
                   placeholder="Add a description of your work…"
                   value={newNote}
@@ -1665,8 +1670,9 @@ export function ProjectDetailPage() {
                 />
               </div>
               <div className="field">
-                <label>Duration (H:MM)</label>
+                <label htmlFor="project-new-entry-duration">Duration</label>
                 <input
+                  id="project-new-entry-duration"
                   className="input"
                   value={newDuration}
                   onChange={(e) => setNewDuration(e.target.value)}

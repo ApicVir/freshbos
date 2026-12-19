@@ -1914,10 +1914,11 @@ table.ui-table tbody tr:hover .row-actions {
   right: 12px;
   top: 50%;
   transform: translateY(-50%);
-  /* Hidden but still in the layout, so Tab and Shift+Tab reach its buttons and focus() works. */
+  /* Hidden but still in the layout, so Tab and Shift+Tab reach its buttons and focus() works. It
+     takes clicks while hidden too: a pointer over it hovers the row, which shows it, so the first
+     click (or tap) lands on its buttons rather than on the badge under it (#717, #763). */
   display: inline-flex;
   opacity: 0;
-  pointer-events: none;
   align-items: center;
   background: #ffffff;
   border: 1px solid #8a99ad;
@@ -1933,7 +1934,6 @@ table.tbl tbody tr:focus-within .ui-row-hover-pill,
 table.ui-table tbody tr:focus-within .ui-row-hover-pill,
 .ui-row-hover-pill:has([aria-expanded="true"]) {
   opacity: 1;
-  pointer-events: auto;
 }
 /* A row's "Open" button for keyboard users: out of sight until it has focus. */
 .ui-row-open-cell {
