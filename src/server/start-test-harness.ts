@@ -64,6 +64,8 @@ export type StartBackend = {
 export type TestWorld = {
   directory: TestDirectory;
   backends: Map<string, StartBackend>;
+  /** Starts the object of a business created during the test. */
+  spawn?: (doName: string) => StartBackend;
 };
 
 /** Workers RPC: "Serialized RPC arguments or return values are limited to 32MiB". */
@@ -95,7 +97,11 @@ const currentBackend = () => (requestBackend.getStore() ?? last)?.backend ?? nul
  */
 function backendNamed(name: string): StartBackend {
   const requester = currentBackend()!;
-  const found = requester.world?.backends.get(name) ?? (name === "primary" ? requester : undefined);
+  const found =
+    requester.world?.backends.get(name) ??
+    (name === "primary" ? requester : undefined) ??
+    // A business created during the test (POST /api/businesses): its object starts now.
+    (name.startsWith("business:") ? requester.world?.spawn?.(name) : undefined);
   if (!found) throw new Error(`No Durable Object named ${name} in this test`);
   return found;
 }

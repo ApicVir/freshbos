@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { setTabBusiness } from "../lib/tab-business";
 import type { FormEvent, ReactNode } from "react";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { LogoMark } from "../components/Logo";
@@ -138,11 +139,14 @@ function LoginForm({
     }
     setSubmitting(true);
     try {
-      const res = await apiSend<{ twoFactorRequired?: boolean }>("/api/auth/login", "POST", {
-        identifier: identifier.trim(),
-        password,
-      });
+      const res = await apiSend<{ twoFactorRequired?: boolean; switchBusiness?: string }>(
+        "/api/auth/login",
+        "POST",
+        { identifier: identifier.trim(), password },
+      );
       setPassword("");
+      // Signed in to the business they used last (they aren't a member of this one, #290).
+      if (res.switchBusiness) setTabBusiness(res.switchBusiness);
       if (res.twoFactorRequired) {
         setNeedsSecondFactor(true);
         return;

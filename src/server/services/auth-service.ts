@@ -475,6 +475,8 @@ export function createTeamMemberRecord(
     status?: "Active" | "Invited";
     allowOwner?: boolean;
     ceiling?: ResolvedPermissions | null;
+    /** The person's id when they already have a login (another business, #290): one login, one id. */
+    userSourceId?: string;
   } = {},
 ): TeamMemberRecord {
   const email = cleanString(body.email, 254).toLowerCase();
@@ -516,7 +518,7 @@ export function createTeamMemberRecord(
   const business = getPrimaryBusiness(db);
   const businessSourceId = business?.sourceId ?? "";
   const accountSourceId = business?.accountId ?? null;
-  const userSourceId = `user-${crypto.randomUUID()}`;
+  const userSourceId = options.userSourceId ?? `user-${crypto.randomUUID()}`;
   const membershipSourceId = `team-${crypto.randomUUID()}`;
 
   db.insert(users)

@@ -343,6 +343,30 @@ export function createIdentity(deps: Deps) {
       dir.verifyTwoFactorCode(request, code),
     authRequest: (request: Parameters<DirectoryClient["authRequest"]>[0]) =>
       dir.authRequest(request),
+    // One login, several businesses (#290 stage 4).
+    findUserByEmail: (email: string) => dir.findUserByEmail(email),
+    listBusinessesOf: (userId: string) => dir.listBusinessesOf(userId),
+    async inviteMember(userId: string, roleLabel: string | null) {
+      return dir.inviteMember(await businessId(), userId, roleLabel);
+    },
+    async acceptInvitation(userId: string) {
+      return dir.acceptInvitation(await businessId(), userId);
+    },
+    async declineInvitation(userId: string) {
+      return dir.declineInvitation(await businessId(), userId);
+    },
+    async touchMembership(userId: string, roleLabel: string | null) {
+      return dir.touchMembership(await businessId(), userId, roleLabel);
+    },
+    whoIs: (meta: CredentialMeta) => dir.whoIs(meta),
+    signInAnywhere: (email: string, password: string, request: RequestInfo) =>
+      dir.signInAnywhere(email, password, request),
+    /** A new business, with `userId` (an owner here) as its first member. */
+    async createBusiness(userId: string, name: string) {
+      const created = await dir.createBusiness(name);
+      await dir.ensureMember(created.businessId, userId, profile(userId));
+      return created;
+    },
     async mirrorForBackup() {
       return mirrorIdentity({ ...deps, businessId: await businessId() });
     },

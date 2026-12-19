@@ -46,6 +46,7 @@ import { LogoMark } from "./Logo";
 import { NoAccessScreen } from "./route-status";
 import { ApiError, apiGet, apiSend, errorMessage, useExpenses, useResourceList } from "../lib/api";
 import { useBusinessProfile } from "../lib/business";
+import { BusinessSwitcher } from "./business-switcher";
 import { useDebouncedValue } from "../lib/use-debounced-value";
 import { shortcutIgnoredFor } from "../lib/shortcut-target";
 import { formatDate, money as formatMoney } from "../lib/format";
@@ -518,34 +519,13 @@ function Sidebar({
   );
   const visibleUtilityNav = UTILITY_NAV.filter((entry) => canUse(permissions, entry.moduleKey));
 
-  const businessHeader = (
-    <>
-      <span className="biz-avatar">{(businessName.trim()[0] || "?").toUpperCase()}</span>
-      <div style={{ textAlign: "left", minWidth: 0 }}>
-        <div className="biz-name">{businessName}</div>
-        {roleLabel ? <div className="biz-role">{roleLabel}</div> : null}
-      </div>
-    </>
-  );
-
   return (
     <aside className="sidebar" id="app-sidebar" aria-label="Sidebar" inert={inert}>
-      {canUse(permissions, "settings") ? (
-        <Link
-          to="/settings/$section"
-          params={{ section: "business" }}
-          className="biz-switcher"
-          style={{ width: "calc(100% - 24px)" }}
-          title="Business settings"
-        >
-          {businessHeader}
-          <ChevronRight size={16} style={{ marginLeft: "auto", opacity: 0.85, flexShrink: 0 }} />
-        </Link>
-      ) : (
-        <div className="biz-switcher" style={{ width: "calc(100% - 24px)", cursor: "default" }}>
-          {businessHeader}
-        </div>
-      )}
+      <BusinessSwitcher
+        businessName={businessName}
+        roleLabel={roleLabel}
+        canOpenSettings={canUse(permissions, "settings")}
+      />
       <nav className="nav" aria-label="Main">
         {visiblePrimaryNav.map((entry) => (
           <NavGroup key={entry.to} entry={entry} pathname={pathname} />
@@ -819,20 +799,16 @@ function AccountProfileModal({
         <TeamNotificationSettings />
 
         <div className="modal-foot" style={{ justifyContent: "space-between" }}>
-          {canUse(permissions, "settings") ? (
-            <button
-              type="button"
-              className="btn ghost sm"
-              onClick={() => {
-                onClose();
-                navigate({ to: "/settings/$section", params: { section: "profile" } });
-              }}
-            >
-              Open profile settings →
-            </button>
-          ) : (
-            <span />
-          )}
+          <button
+            type="button"
+            className="btn ghost sm"
+            onClick={() => {
+              onClose();
+              navigate({ to: "/account" });
+            }}
+          >
+            My Account →
+          </button>
           <button type="button" className="btn ghost" onClick={onClose}>
             Close
           </button>

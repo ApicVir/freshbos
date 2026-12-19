@@ -244,7 +244,9 @@ export function checkApiEndpointPermission(
     pathname === "/api/dashboard/layout" ||
     pathname === "/api/team-members/roles" ||
     (pathname === "/api/business-profile" && method === "GET") ||
-    (pathname === "/api/businesses" && method === "GET")
+    (pathname === "/api/businesses" && method === "GET") ||
+    // Your own invitations and memberships (#290): accept, decline, leave.
+    /^\/api\/businesses\/[^/]+\/(?:accept|decline|leave)$/.test(pathname)
   ) {
     return { allowed: true };
   }

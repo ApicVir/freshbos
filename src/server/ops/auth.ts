@@ -27,6 +27,7 @@ import { getBusinessProfile, isValidTimezone } from "../settings-store";
 import { buildSessionPayload, emailLinkBase, INACTIVE_STATUSES, toSessionUser } from "./session";
 import { accessItems, markAccessReview } from "./access-review";
 import { nonPrimaryBusinessId } from "../business-context";
+import { BUSINESS_COOKIE } from "../business-id";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -61,7 +62,15 @@ async function signedInPayload(ctx: OpContext, member: TeamMemberRecord) {
 /** GET /api/auth/session */
 export const session = defineOp({
   access: "public",
-  run: (ctx) => buildSessionPayload(ctx.services, ctx.session?.member ?? null),
+  run: async (ctx) => {
+    const payload = await buildSessionPayload(ctx.services, ctx.session?.member ?? null);
+    if (!ctx.session) return payload;
+    // The business opened last is where the next sign-in starts (#290).
+    await ctx.services.identity
+      .touchMembership(ctx.session.userSourceId, ctx.session.member.roleLabel)
+      .catch(() => undefined);
+    return { ...payload, businessId: await ctx.services.identity.businessId() };
+  },
 });
 
 export const LoginInput = z.object({
@@ -113,9 +122,26 @@ export const login = defineOp({
     const identity = ctx.services.identity;
     const member = findLoginMember(db, identifier);
     if (!member) {
-      // Always run the slow hash, so a missing account takes as long as a wrong password.
-      await identity.verifyPassword("__none__", password);
-      throw new OpError(401, GENERIC_LOGIN_ERROR);
+      // Someone of another business on this install (#290): one login, so sign them in and open the
+      // business they used last. Otherwise the slow hash runs anyway, so a missing account takes as
+      // long as a wrong password.
+      const elsewhere = identifier.includes("@")
+        ? await identity.signInAnywhere(identifier, password, requestInfo(ctx))
+        : (await identity.verifyPassword("__none__", password), null);
+      if (!elsewhere?.ok || !elsewhere.businessId) throw new OpError(401, GENERIC_LOGIN_ERROR);
+      resetDurableRateLimit(sqlite, `login-id:${identifier.toLowerCase()}`);
+      for (const cookie of elsewhere.cookies) ctx.appendHeader("Set-Cookie", cookie);
+      ctx.appendHeader(
+        "Set-Cookie",
+        `${BUSINESS_COOKIE}=${elsewhere.businessId}; Path=/; SameSite=Lax; Max-Age=31536000`,
+      );
+      return {
+        ok: true as const,
+        authenticated: false,
+        twoFactorRequired: elsewhere.twoFactorRequired,
+        /** Open this business: the person isn't a member of the one the request reached. */
+        switchBusiness: elsewhere.businessId,
+      };
     }
     if (INACTIVE_STATUSES.has(member.status)) {
       if (!(await identity.verifyPassword(member.userSourceId, password)))

@@ -271,6 +271,166 @@ export class DirectoryService {
     return row?.status === "active";
   }
 
+  // -------------------------------------------------------------------------
+  // One login, several businesses (#290 stage 4)
+  // -------------------------------------------------------------------------
+
+  /** The person who signs in with `email`, if anyone does. */
+  findUserByEmail(email: string): { userId: string } | null {
+    const row = this.sqlite
+      .prepare("SELECT id FROM auth_user WHERE email = ?")
+      .get(email.trim().toLowerCase()) as { id: string } | undefined;
+    return row ? { userId: row.id } : null;
+  }
+
+  /** A person's businesses: the ones they belong to, and the ones they're invited to. */
+  listBusinessesOf(userId: string): Array<{
+    businessId: string;
+    name: string;
+    primary: boolean;
+    status: "active" | "invited";
+    roleLabel: string | null;
+    lastUsedAt: string | null;
+  }> {
+    const rows = this.sqlite
+      .prepare(
+        `SELECT b.id, b.name, b.do_name, m.status, m.role_label, m.last_used_at
+         FROM business_memberships m JOIN businesses b ON b.id = m.business_id
+         WHERE m.user_id = ? AND b.status = 'active' AND m.status IN ('active', 'invited')
+         ORDER BY b.created_at`,
+      )
+      .all(userId) as Array<{
+      id: string;
+      name: string;
+      do_name: string;
+      status: "active" | "invited";
+      role_label: string | null;
+      last_used_at: string | null;
+    }>;
+    return rows.map((r) => ({
+      businessId: r.id,
+      name: r.name,
+      primary: r.do_name === "primary",
+      status: r.status,
+      roleLabel: r.role_label,
+      lastUsedAt: r.last_used_at,
+    }));
+  }
+
+  /**
+   * Invites someone who already has a login to the business: a pending membership, which they
+   * accept (or decline) from their business switcher. No second login is made.
+   */
+  inviteMember(businessId: string, userId: string, roleLabel: string | null): void {
+    this.sqlite
+      .prepare(
+        `INSERT INTO business_memberships (user_id, business_id, status, role_label, created_at)
+         VALUES (?, ?, 'invited', ?, ?)
+         ON CONFLICT(user_id, business_id) DO UPDATE SET status =
+           CASE WHEN business_memberships.status = 'active' THEN 'active' ELSE 'invited' END,
+           role_label = excluded.role_label`,
+      )
+      .run(userId, businessId, roleLabel, nowIso());
+  }
+
+  /** Accepts a pending invitation. False when there's none. */
+  acceptInvitation(businessId: string, userId: string): boolean {
+    const row = this.sqlite
+      .prepare("SELECT status FROM business_memberships WHERE user_id = ? AND business_id = ?")
+      .get(userId, businessId) as { status?: string } | undefined;
+    if (row?.status !== "invited") return row?.status === "active";
+    this.sqlite
+      .prepare(
+        "UPDATE business_memberships SET status = 'active', last_used_at = ? WHERE user_id = ? AND business_id = ?",
+      )
+      .run(nowIso(), userId, businessId);
+    return true;
+  }
+
+  /** Declines a pending invitation. False when there's none. */
+  declineInvitation(businessId: string, userId: string): boolean {
+    const row = this.sqlite
+      .prepare("SELECT status FROM business_memberships WHERE user_id = ? AND business_id = ?")
+      .get(userId, businessId) as { status?: string } | undefined;
+    if (row?.status !== "invited") return false;
+    this.sqlite
+      .prepare("DELETE FROM business_memberships WHERE user_id = ? AND business_id = ?")
+      .run(userId, businessId);
+    return true;
+  }
+
+  /** The business was opened: the next sign-in starts there. */
+  touchMembership(businessId: string, userId: string, roleLabel: string | null): void {
+    this.sqlite
+      .prepare(
+        "UPDATE business_memberships SET last_used_at = ?, role_label = COALESCE(?, role_label) WHERE user_id = ? AND business_id = ? AND status = 'active'",
+      )
+      .run(nowIso(), roleLabel, userId, businessId);
+  }
+
+  /** Who the request's credential belongs to, whatever business it is for (invitations, setup). */
+  async whoIs(meta: CredentialMeta): Promise<{ userId: string } | null> {
+    const raw = parseSessionTokenFromHeaders({
+      authorization: meta.authorization ?? undefined,
+      cookie: meta.cookie ?? undefined,
+    });
+    if (!raw || raw.startsWith(API_TOKEN_PREFIX) || looksLikeJwt(raw)) return null;
+    const token = readSessionToken(raw, this.secret());
+    const session = token ? getSession(this.sqlite, token) : null;
+    return session ? { userId: session.userSourceId } : null;
+  }
+
+  /**
+   * Email and password sign-in for someone who isn't a member of the business the request reached
+   * (they belong to another one): Better Auth's sign-in, then the business to open.
+   */
+  async signInAnywhere(
+    email: string,
+    password: string,
+    request: RequestInfo,
+  ): Promise<{
+    ok: boolean;
+    twoFactorRequired: boolean;
+    cookies: string[];
+    businessId: string | null;
+  }> {
+    const failed = { ok: false, twoFactorRequired: false, cookies: [], businessId: null };
+    const user = this.findUserByEmail(email);
+    if (!user || !hasCredential(this.sqlite, user.userId)) {
+      verifyPassword(this.sqlite, "__none__", password);
+      return failed;
+    }
+    const businesses = this.listBusinessesOf(user.userId).filter((b) => b.status === "active");
+    if (!businesses.length) {
+      verifyPassword(this.sqlite, "__none__", password);
+      return failed;
+    }
+    const origin = originOf(request.url, request.forwardedProto);
+    const response = await authFor(this.authDeps, origin).handler(
+      new Request(`${origin}/api/auth/sign-in/email`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin,
+          "user-agent": request.userAgent ?? "",
+          "cf-connecting-ip": request.clientIp,
+        },
+        body: JSON.stringify({ email: email.trim().toLowerCase(), password, rememberMe: true }),
+      }),
+    );
+    if (!response.ok) return failed;
+    const body = (await response.json().catch(() => ({}))) as { twoFactorRedirect?: boolean };
+    const lastUsed = [...businesses].sort((a, b) =>
+      String(b.lastUsedAt ?? "").localeCompare(String(a.lastUsedAt ?? "")),
+    )[0]!;
+    return {
+      ok: true,
+      twoFactorRequired: Boolean(body.twoFactorRedirect),
+      cookies: response.headers.getSetCookie(),
+      businessId: lastUsed.businessId,
+    };
+  }
+
   /** Creates or updates the person and makes them a member of the business. Returns their email. */
   ensureMember(businessId: string, userId: string, profile: IdentityProfile): string {
     const email = upsertAuthUser(this.sqlite, userId, profile);
@@ -703,6 +863,14 @@ export const DIRECTORY_METHODS = [
   "importLateCredential",
   "ensureMember",
   "removeMember",
+  "findUserByEmail",
+  "listBusinessesOf",
+  "inviteMember",
+  "acceptInvitation",
+  "declineInvitation",
+  "touchMembership",
+  "whoIs",
+  "signInAnywhere",
   "authenticate",
   "startSession",
   "signIn",

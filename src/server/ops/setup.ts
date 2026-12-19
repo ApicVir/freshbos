@@ -183,77 +183,7 @@ async function completeSetupRun(ctx: OpContext, input: z.infer<typeof SetupInput
     const policy = validatePasswordPolicy(input.owner.password);
     if (!policy.ok) throw new OpError(400, policy.error);
 
-    // Business: reuse an imported business row if there is one, otherwise create one.
-    let biz = getPrimaryBusiness(db);
-    if (!biz) {
-      const sourceId = `biz-${crypto.randomUUID()}`;
-      db.insert(businesses)
-        .values({
-          sourceId,
-          businessUuid: crypto.randomUUID(),
-          name: input.business.name,
-          defaultCurrencyCode: input.business.currency,
-          timezone: input.business.timezone,
-          country: input.business.country,
-          addressStreet: input.business.address1 ?? null,
-          addressCity: input.business.city ?? null,
-          addressProvince: input.business.province ?? null,
-          addressPostalCode: input.business.postalCode ?? null,
-          addressCountry: input.business.country,
-          phoneNumber: input.business.phone ?? null,
-          updatedAt: new Date().toISOString(),
-          rawJson: { createdBy: "setup" },
-        })
-        .run();
-      biz = { sourceId, accountId: null, name: input.business.name };
-    }
-    writeSettingsSection(db, "business", {
-      businessSourceId: biz.sourceId,
-      name: input.business.name,
-      // `||`: an empty business email from an API client falls back to the owner's, like a missing one.
-      email: input.business.email || input.owner.email,
-      businessPhone: input.business.phone ?? "",
-      country: input.business.country,
-      address1: input.business.address1 ?? "",
-      address2: input.business.address2 ?? "",
-      city: input.business.city ?? "",
-      province: input.business.province ?? "",
-      postalCode: input.business.postalCode ?? "",
-      timezone: input.business.timezone,
-      locale: input.business.locale ?? "",
-    });
-    writeSettingsSection(db, "finance", {
-      defaultCurrency: input.business.currency,
-      baseCurrencyCode: input.business.currency,
-      taxNumber: input.business.taxNumber ?? "",
-    });
-    ensureDefaultExpenseCategories(db);
-
-    // Owner: attach to an existing (e.g. imported) user with the same email, or create one.
-    const existing = findLoginMember(db, input.owner.email);
-    let owner: TeamMemberRecord;
-    if (existing) {
-      owner = updateTeamMemberRecord(db, existing.userSourceId, {
-        firstName: input.owner.firstName,
-        lastName: input.owner.lastName,
-        role: "owner",
-        status: "Active",
-        timezone: input.business.timezone,
-      });
-    } else {
-      owner = createTeamMemberRecord(
-        db,
-        {
-          firstName: input.owner.firstName,
-          lastName: input.owner.lastName,
-          email: input.owner.email,
-          role: "owner",
-          timezone: input.business.timezone,
-          language: input.business.locale?.split("-")[0],
-        },
-        { status: "Active", allowOwner: true },
-      );
-    }
+    const owner = establishBusiness(db, input);
     await services.identity.setPassword(owner.userSourceId, policy.password, {
       revokeSessions: true,
     });
@@ -268,4 +198,91 @@ async function completeSetupRun(ctx: OpContext, input: z.infer<typeof SetupInput
       user: toSessionUser(services, fresh),
     };
   }
+}
+
+/**
+ * The business and its owner, from first-run setup's answers: an imported business row and a user
+ * with the owner's email are reused. `userSourceId`: the owner already has a login (a business
+ * created by someone signed in to another one, #290), so their member record takes that id.
+ */
+export function establishBusiness(
+  db: OpContext["db"],
+  input: {
+    business: z.infer<typeof SetupInput>["business"];
+    owner: { firstName: string; lastName: string; email: string };
+  },
+  opts: { userSourceId?: string } = {},
+): TeamMemberRecord {
+  // Business: reuse an imported business row if there is one, otherwise create one.
+  let biz = getPrimaryBusiness(db);
+  if (!biz) {
+    const sourceId = `biz-${crypto.randomUUID()}`;
+    db.insert(businesses)
+      .values({
+        sourceId,
+        businessUuid: crypto.randomUUID(),
+        name: input.business.name,
+        defaultCurrencyCode: input.business.currency,
+        timezone: input.business.timezone,
+        country: input.business.country,
+        addressStreet: input.business.address1 ?? null,
+        addressCity: input.business.city ?? null,
+        addressProvince: input.business.province ?? null,
+        addressPostalCode: input.business.postalCode ?? null,
+        addressCountry: input.business.country,
+        phoneNumber: input.business.phone ?? null,
+        updatedAt: new Date().toISOString(),
+        rawJson: { createdBy: "setup" },
+      })
+      .run();
+    biz = { sourceId, accountId: null, name: input.business.name };
+  }
+  writeSettingsSection(db, "business", {
+    businessSourceId: biz.sourceId,
+    name: input.business.name,
+    // `||`: an empty business email from an API client falls back to the owner's, like a missing one.
+    email: input.business.email || input.owner.email,
+    businessPhone: input.business.phone ?? "",
+    country: input.business.country,
+    address1: input.business.address1 ?? "",
+    address2: input.business.address2 ?? "",
+    city: input.business.city ?? "",
+    province: input.business.province ?? "",
+    postalCode: input.business.postalCode ?? "",
+    timezone: input.business.timezone,
+    locale: input.business.locale ?? "",
+  });
+  writeSettingsSection(db, "finance", {
+    defaultCurrency: input.business.currency,
+    baseCurrencyCode: input.business.currency,
+    taxNumber: input.business.taxNumber ?? "",
+  });
+  ensureDefaultExpenseCategories(db);
+
+  // Owner: attach to an existing (e.g. imported) user with the same email, or create one.
+  const existing = findLoginMember(db, input.owner.email);
+  let owner: TeamMemberRecord;
+  if (existing) {
+    owner = updateTeamMemberRecord(db, existing.userSourceId, {
+      firstName: input.owner.firstName,
+      lastName: input.owner.lastName,
+      role: "owner",
+      status: "Active",
+      timezone: input.business.timezone,
+    });
+  } else {
+    owner = createTeamMemberRecord(
+      db,
+      {
+        firstName: input.owner.firstName,
+        lastName: input.owner.lastName,
+        email: input.owner.email,
+        role: "owner",
+        timezone: input.business.timezone,
+        language: input.business.locale?.split("-")[0],
+      },
+      { status: "Active", allowOwner: true, userSourceId: opts.userSourceId },
+    );
+  }
+  return owner;
 }

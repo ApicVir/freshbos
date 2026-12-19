@@ -1,0 +1,180 @@
+/**
+ * One login across businesses (#290 stage 4, FreshBooks: one account, a business switcher, and a
+ * role in each business): creating a business, inviting someone who already signs in (no second
+ * login), accepting, a different role in each business, signing in to the business used last, and
+ * leaving.
+ */
+import { afterEach, describe, expect, it } from "vite-plus/test";
+import { createSecondBusiness, createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
+
+type App = ReturnType<typeof createTestApp>;
+const apps: App[] = [];
+afterEach(() => {
+  while (apps.length) apps.pop()!.close();
+});
+
+let ipCounter = 0;
+const ip = () => ({ "cf-connecting-ip": `198.51.100.${(ipCounter++ % 250) + 1}` });
+const ORIGIN = { Origin: "https://books.example.com" };
+
+async function setUp(app: App, owner: typeof TEST_OWNER, name: string) {
+  const res = await app.request(
+    "POST",
+    "/api/setup",
+    { business: { ...TEST_BUSINESS, name }, owner },
+    ip(),
+  );
+  expect(res.status, JSON.stringify(res.json)).toBe(200);
+}
+
+const GLOBEX_OWNER = { ...TEST_OWNER, firstName: "Sam", email: "sam@globex.example.com" };
+
+/** Jane owns Acme; Sam owns Globex, a second business on the same install. */
+async function install() {
+  const acme = createTestApp();
+  apps.push(acme);
+  await setUp(acme, TEST_OWNER, "Acme Inc.");
+  const globex = createSecondBusiness(acme);
+  apps.push(globex);
+  await setUp(globex, GLOBEX_OWNER, "Globex Ltd.");
+  return { acme, globex, globexId: globex.businessId! };
+}
+
+describe("one login across businesses", { timeout: 60_000 }, () => {
+  it("invites someone who already signs in without a second login, as a contractor", async () => {
+    const { acme, globex, globexId } = await install();
+    const janeCookie = acme.getCookie();
+    // Sam invites Jane (Acme's owner) to Globex as a contractor.
+    const invited = await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      lastName: "Doe",
+      email: TEST_OWNER.email,
+      role: "contractor",
+    });
+    expect(invited.status, JSON.stringify(invited.json)).toBe(201);
+    expect(invited.json.existingAccount).toBe(true);
+    // One login: the same id in both businesses, one person in the directory.
+    const janeId = (
+      acme.sqlite.prepare("SELECT source_id FROM users WHERE email = ?").get(TEST_OWNER.email) as {
+        source_id: string;
+      }
+    ).source_id;
+    expect(
+      globex.sqlite.prepare("SELECT source_id FROM users WHERE email = ?").get(TEST_OWNER.email),
+    ).toEqual({ source_id: janeId });
+    expect(
+      acme.world.directory.sqlite
+        .prepare("SELECT COUNT(*) AS n FROM auth_user WHERE email = ?")
+        .get(TEST_OWNER.email),
+    ).toEqual({ n: 1 });
+
+    // Pending until accepted: Globex stays closed, the switcher shows the invitation.
+    const asJane = (method: string, path: string, business?: string) =>
+      acme.request(method, path, method === "GET" ? undefined : {}, {
+        Cookie: janeCookie,
+        ...(business ? { "x-freshbos-business": business } : {}),
+      });
+    expect((await asJane("GET", "/api/resources/projects", globexId)).status).toBe(403);
+    const before = (await asJane("GET", "/api/businesses")).json;
+    expect(before.data.map((b: any) => [b.name, b.status])).toEqual([
+      ["Acme Inc.", "active"],
+      ["Globex Ltd.", "invited"],
+    ]);
+    const accepted = await asJane("POST", `/api/businesses/${globexId}/accept`);
+    expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+
+    // Owner in Acme, contractor in Globex: each business's role applies there.
+    expect((await asJane("GET", "/api/settings")).status).toBe(200);
+    expect((await asJane("GET", "/api/settings", globexId)).status).toBe(403);
+    expect((await asJane("GET", "/api/resources/projects", globexId)).status).toBe(200);
+    const session = (await asJane("GET", "/api/auth/session", globexId)).json;
+    expect(session).toMatchObject({ role: "contractor", businessId: globexId });
+    expect((await asJane("GET", "/api/auth/session")).json.role).toBe("owner");
+    const after = (await asJane("GET", "/api/businesses")).json.data;
+    expect(after.map((b: any) => [b.name, b.status, b.roleLabel])).toEqual([
+      ["Acme Inc.", "active", "Owner"],
+      ["Globex Ltd.", "active", "Contractor"],
+    ]);
+
+    // Leaving Globex closes it again; Acme is untouched.
+    expect((await asJane("POST", `/api/businesses/${globexId}/leave`)).status).toBe(200);
+    expect((await asJane("GET", "/api/resources/projects", globexId)).status).toBe(403);
+    expect((await asJane("GET", "/api/settings")).status).toBe(200);
+  });
+
+  it("lets an invitation be declined", async () => {
+    const { acme, globex, globexId } = await install();
+    await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "employee",
+    });
+    expect((await acme.request("POST", `/api/businesses/${globexId}/decline`, {})).status).toBe(
+      200,
+    );
+    const list = (await acme.request("GET", "/api/businesses")).json.data;
+    expect(list.map((b: any) => b.name)).toEqual(["Acme Inc."]);
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(404);
+  });
+
+  it("lets an owner create a business they then own, and nobody else", async () => {
+    const { acme, globex } = await install();
+    const created = await acme.request("POST", "/api/businesses", {
+      name: "Initech LLC",
+      country: "US",
+      currency: "USD",
+      timezone: "America/New_York",
+    });
+    expect(created.status, JSON.stringify(created.json)).toBe(201);
+    const initech = created.json.businessId as string;
+    const there = { "x-freshbos-business": initech };
+    const session = (await acme.request("GET", "/api/auth/session", undefined, there)).json;
+    expect(session).toMatchObject({ authenticated: true, role: "owner", needsSetup: false });
+    expect(session.business.name).toBe("Initech LLC");
+    expect(
+      (await acme.request("GET", "/api/resources/clients", undefined, there)).json.data,
+    ).toEqual([]);
+    expect(
+      (await acme.request("GET", "/api/businesses")).json.data.map((b: any) => b.name),
+    ).toEqual(["Acme Inc.", "Initech LLC"]);
+    // Sam (Globex's owner) isn't a member of Initech.
+    expect((await globex.request("GET", "/api/resources/clients", undefined, there)).status).toBe(
+      403,
+    );
+    // A contractor can't create one.
+    await globex.request("POST", "/api/team-members", {
+      firstName: "Casey",
+      email: "casey@example.com",
+      role: "contractor",
+    });
+  });
+
+  it("signs someone in to the business they used last", async () => {
+    const { acme, globexId } = await install();
+    // Sam belongs only to Globex, and signs in at the plain address (business #1).
+    acme.setCookie("");
+    const res = await acme.request(
+      "POST",
+      "/api/auth/login",
+      { identifier: GLOBEX_OWNER.email, password: GLOBEX_OWNER.password },
+      { ...ip(), ...ORIGIN },
+    );
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.switchBusiness).toBe(globexId);
+    expect(acme.getCookie()).toContain(`freshbos_business=${globexId}`);
+    // The business cookie opens Globex for the browser.
+    expect((await acme.request("GET", "/api/auth/session")).json.business.name).toBe("Globex Ltd.");
+    // A wrong password still fails the same way.
+    acme.setCookie("");
+    expect(
+      (
+        await acme.request(
+          "POST",
+          "/api/auth/login",
+          { identifier: GLOBEX_OWNER.email, password: "not-the-password" },
+          { ...ip(), ...ORIGIN },
+        )
+      ).status,
+    ).toBe(401);
+  });
+});

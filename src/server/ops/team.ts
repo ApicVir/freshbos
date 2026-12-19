@@ -233,6 +233,43 @@ async function sendInvite(
   return { inviteUrl, emailSent, emailError };
 }
 
+/**
+ * Someone who already has a login (in another business) is invited without a second one: the
+ * invitation waits in their business switcher (FreshBooks: "You've been added to …"), and an email
+ * tells them. No set-password link.
+ */
+async function sendJoinNotice(
+  ctx: OpContext,
+  inviter: TeamMemberRecord,
+  member: TeamMemberRecord,
+  personalMessage = "",
+) {
+  await ctx.services.identity.inviteMember(member.userSourceId, member.roleLabel);
+  const base = emailLinkBase(ctx.env, ctx.request, true)!;
+  const signInUrl = `${base}/login`;
+  const businessName = getBusinessProfile(ctx.db).name || "their business";
+  let emailSent = false;
+  let emailError: string | null = null;
+  if (isEmailConfigured(ctx.db)) {
+    try {
+      await sendEmail(ctx.db, {
+        entityType: "team_invite",
+        entitySourceId: member.sourceId,
+        toEmail: member.email,
+        subject: `${inviter.fullName || "A teammate"} added you to ${businessName}`,
+        body: `Hi ${member.firstName || "there"},\n\n${inviter.fullName || "A teammate"} has invited you to join ${businessName} on ${APP_NAME} as ${member.roleLabel}.\n\n${personalMessage ? `${personalMessage}\n\n` : ""}Sign in with your ${APP_NAME} account and accept the invitation from the business menu:\n\n${signInUrl}\n\n${APP_NAME}`,
+        attachPdf: false,
+      });
+      emailSent = true;
+    } catch (err) {
+      emailError = err instanceof Error ? err.message : String(err);
+    }
+  } else {
+    emailError = new EmailNotConfiguredError(ctx.db).message;
+  }
+  return { inviteUrl: signInUrl, emailSent, emailError, existingAccount: true };
+}
+
 /** The inviter's own note for the invite email (FreshBooks: "Add a personal message"). */
 function inviteMessage(body: Record<string, unknown>): string {
   const raw = typeof body.message === "string" ? body.message : "";
@@ -298,6 +335,7 @@ export const create = defineOp({
           (m) => m.status === "Deleted" && m.email.toLowerCase() === email,
         )
       : undefined;
+    const existingLogin = email ? await ctx.services.identity.findUserByEmail(email) : null;
     if (deleted && deleted.role === "owner" && auth.member.role !== "owner")
       throw new OpError(403, "Only an owner can modify another owner");
     const created = deleted
@@ -324,10 +362,15 @@ export const create = defineOp({
             status: "Invited",
             allowOwner: auth.member.role === "owner",
             ceiling: ceilingFor(auth),
+            // Someone who already signs in (to another business) keeps their one login (#290).
+            userSourceId: existingLogin?.userId,
           }),
         );
     syncProjectRates(ctx, deleted ?? null, created, fields);
-    const invite = await sendInvite(ctx, auth.member, created, inviteMessage(body));
+    const invite =
+      existingLogin && !deleted
+        ? await sendJoinNotice(ctx, auth.member, created, inviteMessage(body))
+        : await sendInvite(ctx, auth.member, created, inviteMessage(body));
     recordProjectsAdded(ctx, auth, [], created);
     ctx.services.recordEvent("team_members.create", "team-api", {
       userSourceId: auth.userSourceId,
