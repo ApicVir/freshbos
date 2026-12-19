@@ -7,7 +7,7 @@
  * Payments are only recorded from verified webhooks; nothing here pretends a charge happened.
  */
 import { gatewayFetch } from "./gateway-fetch";
-import { fromStripeAmount, toStripeAmount } from "../shared/gateway-amounts";
+import { fromStripeAmount, toStripeAmount, toStripeAmountExact } from "../shared/gateway-amounts";
 
 export type StripeConfig = {
   secretKey: string;
@@ -113,7 +113,8 @@ export async function createStripeCheckoutSession(
     metadata: Record<string, string>;
     /**
      * One line per item instead of a single `productName` line (a portal payment of several
-     * invoices). `amount` must equal their sum.
+     * invoices). `amount` must equal their sum, and be one Stripe can charge; the lines are sent
+     * exactly.
      */
     lineItems?: Array<{ name: string; amount: number | string }>;
     /** Save the card on a Stripe customer for later off-session charges (the client's existing customer, if known). */
@@ -161,7 +162,12 @@ export async function createStripeCheckoutSession(
     );
     params.set(
       `line_items[${i}][price_data][unit_amount]`,
-      String(toStripeAmount(item.amount, input.currency)),
+      // Several lines: each exactly, as only their total must be on Stripe's step (#668).
+      String(
+        input.lineItems?.length
+          ? toStripeAmountExact(item.amount, input.currency)
+          : toStripeAmount(item.amount, input.currency),
+      ),
     );
     params.set(`line_items[${i}][quantity]`, "1");
   });
