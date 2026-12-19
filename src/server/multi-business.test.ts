@@ -321,3 +321,63 @@ describe("two businesses on one install", { timeout: 60_000 }, () => {
     );
   });
 });
+
+describe("a remembered business that is gone (#693)", { timeout: 30_000 }, () => {
+  it("falls back to business #1 and forgets it, so nobody is locked out", async () => {
+    const acme = createTestApp();
+    apps.push(acme);
+    await setUp(acme);
+    const owner = acme.getCookie();
+    const gone = `${owner}; freshbos_business=biz_0000000000`;
+    const session = await acme.request("GET", "/api/auth/session", undefined, { Cookie: gone });
+    expect(session.status).toBe(200);
+    expect(session.json.authenticated).toBe(true);
+    expect(session.headers.get("set-cookie")).toContain("freshbos_business=;");
+    expect(
+      (await acme.request("GET", "/api/resources/clients", undefined, { Cookie: gone })).status,
+    ).toBe(200);
+    // Not a business id at all: ignored the same way.
+    expect(
+      (
+        await acme.request("GET", "/api/resources/clients", undefined, {
+          Cookie: `${owner}; freshbos_business=nonsense`,
+        })
+      ).status,
+    ).toBe(200);
+    // A header naming a business that's gone still lets the tab check the session and sign out.
+    const header = { "x-freshbos-business": "biz_0000000000" };
+    expect((await acme.request("GET", "/api/resources/clients", undefined, header)).status).toBe(
+      404,
+    );
+    expect(
+      (await acme.request("GET", "/api/auth/session", undefined, header)).json.authenticated,
+    ).toBe(true);
+    expect((await acme.request("POST", "/api/auth/logout", {}, header)).status).toBe(200);
+  });
+
+  it("falls back from a business the person doesn't belong to", async () => {
+    const { acme, globexId } = await twoBusinesses();
+    const res = await acme.request("GET", "/api/resources/clients", undefined, {
+      Cookie: `${acme.getCookie()}; freshbos_business=${globexId}`,
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toContain("freshbos_business=;");
+  });
+
+  it("names business #1 by its own id", async () => {
+    const acme = createTestApp();
+    apps.push(acme);
+    await setUp(acme);
+    const list = (await acme.request("GET", "/api/businesses")).json;
+    const id = list.data[0].businessId as string;
+    expect(id).toMatch(/^biz_[a-f0-9]{10}$/);
+    expect((await acme.request("GET", `/api/resources/clients?business=${id}`)).status).toBe(200);
+    expect(
+      (
+        await acme.request("GET", "/api/resources/clients", undefined, {
+          "x-freshbos-business": id,
+        })
+      ).status,
+    ).toBe(200);
+  });
+});

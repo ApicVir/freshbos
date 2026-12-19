@@ -44,6 +44,27 @@ function cookieValue(cookie: string | null, name: string): string | null {
  * that isn't a business id.
  */
 export function requestedBusiness(request: Request): string | null | "invalid" {
+  return requestedBusinessWithSource(request).id;
+}
+
+/** Where the business a request names came from (see requestedBusiness). */
+export type BusinessSource = "path" | "header" | "query" | "cookie" | null;
+
+/**
+ * requestedBusiness, and where the id came from. Only the `freshbos_business` cookie may be stale
+ * (the business it remembers was archived, or the person left it): the Worker then ignores it.
+ */
+export function requestedBusinessWithSource(request: Request): {
+  id: string | null | "invalid";
+  source: BusinessSource;
+} {
+  return requestedBusinessOf(request);
+}
+
+function requestedBusinessOf(request: Request): {
+  id: string | null | "invalid";
+  source: BusinessSource;
+} {
   const url = new URL(request.url);
   const path = url.pathname;
   const publicToken = PUBLIC_TOKEN_PATH.exec(path);
@@ -52,19 +73,23 @@ export function requestedBusiness(request: Request): string | null | "invalid" {
     try {
       token = decodeURIComponent(token);
     } catch {
-      return null;
+      return { id: null, source: "path" };
     }
-    return businessOfToken(token);
+    return { id: businessOfToken(token), source: "path" };
   }
   const inPath = ID_IN_PATH.exec(path);
-  if (inPath) return isBusinessId(inPath[1]) ? inPath[1] : "invalid";
+  if (inPath) return { id: isBusinessId(inPath[1]) ? inPath[1] : "invalid", source: "path" };
   const named = (value: string | null): string | null | "invalid" =>
     value === null || value === "" ? null : isBusinessId(value) ? value : "invalid";
   const header = named(request.headers.get(BUSINESS_HEADER));
-  if (header !== null) return header;
+  if (header !== null) return { id: header, source: "header" };
   const query = named(url.searchParams.get(BUSINESS_QUERY));
-  if (query !== null) return query;
+  if (query !== null) return { id: query, source: "query" };
   // A client's page never follows the staff member's last choice of business.
-  if (CLIENT_FACING_PATH.test(path)) return null;
-  return named(cookieValue(request.headers.get("cookie"), BUSINESS_COOKIE));
+  if (CLIENT_FACING_PATH.test(path)) return { id: null, source: null };
+  const cookie = named(cookieValue(request.headers.get("cookie"), BUSINESS_COOKIE));
+  return { id: cookie, source: cookie === null ? null : "cookie" };
 }
+
+/** Forgets the remembered business (a stale `freshbos_business` cookie). */
+export const CLEAR_BUSINESS_COOKIE = `${BUSINESS_COOKIE}=; Path=/; SameSite=Lax; Max-Age=0`;
