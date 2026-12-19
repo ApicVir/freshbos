@@ -1,6 +1,6 @@
 /** #657: a Stripe customer no client matched can still be linked, to a client picked by hand. */
 import { describe, expect, it } from "vite-plus/test";
-import { linkable } from "./stripe-saved-cards";
+import { linkable, replacedMethodOf } from "./stripe-saved-cards";
 
 const row = (over: Record<string, unknown>) =>
   ({
@@ -36,5 +36,22 @@ describe("linkable", () => {
     expect(linkable(row({ status: "ready", candidates: [client] }))).toBe(true);
     expect(linkable(row({ status: "ambiguous", candidates: [client, client] }))).toBe(true);
     expect(linkable(row({ status: "expired", candidates: [client] }))).toBe(true);
+  });
+});
+
+describe("replacedMethodOf (#664)", () => {
+  it("uses the hand-picked client's saved card once it's looked up", () => {
+    const r = row({});
+    expect(replacedMethodOf(r, { clientSourceId: "102", label: "Amex ending 0005" })).toBe(
+      "Amex ending 0005",
+    );
+    expect(replacedMethodOf(r, { clientSourceId: "102", label: null })).toBeNull();
+    // Still loading: nothing to replace yet (and the row stays unticked meanwhile).
+    expect(replacedMethodOf(r, { clientSourceId: "102" })).toBeNull();
+  });
+  it("a hand pick overrides the matched client's card from the preview", () => {
+    const r = row({ status: "ambiguous", currentMethod: "Visa ending 1111" });
+    expect(replacedMethodOf(r, undefined)).toBe("Visa ending 1111");
+    expect(replacedMethodOf(r, { clientSourceId: "104", label: null })).toBeNull();
   });
 });

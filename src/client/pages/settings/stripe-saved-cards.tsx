@@ -9,7 +9,7 @@
  * API: /api/settings/stripe-saved-cards/preview and /apply (src/server/ops/stripe-card-link.ts).
  */
 import { useRef, useState } from "react";
-import { apiSend, errorMessage } from "../../lib/api";
+import { apiGet, apiSend, errorMessage } from "../../lib/api";
 import { MOVING_CARDS_GUIDE_URL } from "../../lib/docs-links";
 import { ClientPicker } from "../../components/client-picker";
 import { useToast } from "../../components/toast";
@@ -76,6 +76,22 @@ function initialChoices(rows: LinkRow[]) {
  * A row that can be ticked: it has a card, and a matched client or (no match) one the owner can pick
  * by hand (#657).
  */
+/**
+ * What a hand-picked client (the picker, or the menu of an ambiguous row) already has saved, as
+ * looked up after the pick (#664). `label` is undefined while it loads.
+ */
+export type HandPick = { clientSourceId: string; label?: string | null };
+
+/**
+ * The saved method linking this row would replace: for a client picked by hand, the one looked up
+ * for that client (null while it loads or when it has none); else the matched client's, from the
+ * preview.
+ */
+export function replacedMethodOf(r: LinkRow, hand: HandPick | undefined): string | null {
+  if (hand) return hand.label ?? null;
+  return r.currentMethod;
+}
+
 export function linkable(r: LinkRow): boolean {
   return Boolean(r.method) && r.status !== "linked_elsewhere" && r.status !== "linked";
 }
@@ -89,12 +105,53 @@ export function StripeSavedCardsLink() {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [picked, setPicked] = useState<Map<string, string>>(new Map());
   const [results, setResults] = useState<Map<string, ApplyResult>>(new Map());
+  const [hand, setHand] = useState<Map<string, HandPick>>(new Map());
   const stop = useRef(false);
+  /** The client last picked by hand per Stripe customer, so a slow lookup can't win over a newer pick. */
+  const latestPick = useRef(new Map<string, string>());
+
+  /**
+   * A client picked by hand: ticked when it has no saved card; when it has one, left unticked with
+   * "Replaces …", like a matched client with a card, so replacing it is a deliberate tick (#664).
+   */
+  async function chooseClient(customerId: string, clientSourceId: string) {
+    latestPick.current.set(customerId, clientSourceId);
+    setPicked((prev) => {
+      const next = new Map(prev);
+      if (clientSourceId) next.set(customerId, clientSourceId);
+      else next.delete(customerId);
+      return next;
+    });
+    toggle(customerId, false);
+    setHand((prev) => {
+      const next = new Map(prev);
+      if (clientSourceId) next.set(customerId, { clientSourceId });
+      else next.delete(customerId);
+      return next;
+    });
+    if (!clientSourceId) return;
+    let label: string | null = null;
+    try {
+      const res = await apiGet<{ data: { label: string } | null }>(
+        `/api/clients/${encodeURIComponent(clientSourceId)}/saved-card`,
+      );
+      label = res.data?.label ?? null;
+    } catch {
+      // Unknown: leave it unticked, as for a client with a card; Link reports what it finds.
+      label = "saved card (couldn't be checked)";
+    }
+    // Another client was picked meanwhile: its own lookup decides.
+    if (latestPick.current.get(customerId) !== clientSourceId) return;
+    setHand((prev) => new Map(prev).set(customerId, { clientSourceId, label }));
+    if (!label) toggle(customerId, true);
+  }
 
   async function findCards() {
     setLoading(true);
     setError(null);
     setResults(new Map());
+    setHand(new Map());
+    latestPick.current = new Map();
     stop.current = false;
     const all: LinkRow[] = [];
     try {
@@ -138,7 +195,7 @@ export function StripeSavedCardsLink() {
               customerId: r.customerId,
               paymentMethodId: r.method!.paymentMethodId,
               clientSourceId: picked.get(r.customerId)!,
-              replace: Boolean(r.currentMethod),
+              replace: Boolean(replacedMethodOf(r, hand.get(r.customerId))),
             })),
           },
         );
@@ -250,6 +307,8 @@ export function StripeSavedCardsLink() {
                 const can = linkable(r) && result?.status !== "linked";
                 const client = picked.get(r.customerId);
                 const clientInfo = r.candidates.find((c) => c.sourceId === client);
+                const handPick = hand.get(r.customerId);
+                const replaces = replacedMethodOf(r, handPick);
                 const currencyNote =
                   r.currency && clientInfo?.currency && r.currency !== clientInfo.currency
                     ? `Stripe customer is in ${r.currency}, client in ${clientInfo.currency}`
@@ -290,11 +349,7 @@ export function StripeSavedCardsLink() {
                           aria-label={`Client for ${r.email || r.customerId}`}
                           value={client ?? ""}
                           disabled={applying}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            setPicked((prev) => new Map(prev).set(r.customerId, v));
-                            toggle(r.customerId, Boolean(v));
-                          }}
+                          onChange={(e) => void chooseClient(r.customerId, e.target.value)}
                         >
                           <option value="">Choose a client…</option>
                           {r.candidates.map((c) => (
@@ -316,15 +371,7 @@ export function StripeSavedCardsLink() {
                           ariaLabel={`Client for ${r.email || r.name || r.customerId}`}
                           placeholder="Choose a client…"
                           disabled={applying}
-                          onChange={(v) => {
-                            setPicked((prev) => {
-                              const next = new Map(prev);
-                              if (v) next.set(r.customerId, v);
-                              else next.delete(r.customerId);
-                              return next;
-                            });
-                            toggle(r.customerId, Boolean(v));
-                          }}
+                          onChange={(v) => void chooseClient(r.customerId, v)}
                         />
                       ) : (
                         "—"
@@ -340,9 +387,14 @@ export function StripeSavedCardsLink() {
                       ) : (
                         <>
                           {STATUS_TEXT[r.status]}
-                          {r.currentMethod ? (
+                          {handPick && handPick.label === undefined ? (
+                            <div style={{ color: "#556b82", fontSize: 12 }}>
+                              Checking the client's saved card…
+                            </div>
+                          ) : replaces ? (
                             <div style={{ color: "#b45309", fontSize: 12 }}>
-                              Replaces the client's {r.currentMethod}
+                              Replaces the client's {replaces}
+                              {checked.has(r.customerId) ? "" : ". Tick to replace it."}
                             </div>
                           ) : null}
                           {currencyNote ? (
