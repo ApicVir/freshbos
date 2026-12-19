@@ -33,19 +33,9 @@ import { Modal } from "../components/form-bits";
 import { parseCsv, readFileText } from "../lib/csv";
 import type { OtherIncomeTax } from "./other-income";
 import { DatePicker } from "../components/date-input";
+import { paymentMethodOptions } from "./forms";
 
 type TaxSlot = { name: string; percent: string | null; amount: string };
-
-const PAYMENT_METHODS = [
-  "Check",
-  "Bank Transfer",
-  "Credit Card",
-  "Debit",
-  "PayPal",
-  "Cash",
-  "ACH",
-  "Credit",
-];
 
 function rawOf(row: GenericRow | null): Record<string, unknown> {
   const raw = row?.rawJson as unknown;
@@ -95,15 +85,14 @@ export function OtherIncomeForm({
   const initialCategory = String(
     rowRecord.categoryName ?? raw.category_name ?? raw.categoryName ?? "",
   );
+  const initialMethod = String(row?.type ?? raw.payment_type ?? "Bank Transfer");
   const initialTaxes = otherIncomeTaxesOf(rowRecord.taxesJson ?? raw.taxes);
   const [source, setSource] = useState(() =>
     String(rowRecord.sourceName ?? row?.title ?? raw.source ?? ""),
   );
   const [category, setCategory] = useState(() => initialCategory || DEFAULT_OTHER_INCOME_CATEGORY);
   const [date, setDate] = useState(() => String(row?.issueDate ?? raw.date ?? today));
-  const [method, setMethod] = useState(() =>
-    String(row?.type ?? raw.payment_type ?? "Bank Transfer"),
-  );
+  const [method, setMethod] = useState(initialMethod);
   const [amount, setAmount] = useState(() => (row ? String(row.amount ?? "") : ""));
   const [currency, setCurrency] = useState(() => row?.currencyCode || baseCurrency);
   const [note, setNote] = useState(() => String(rowRecord.note ?? raw.note ?? ""));
@@ -330,12 +319,9 @@ export function OtherIncomeForm({
             value={method}
             onChange={(e) => setMethod(e.target.value)}
           >
-            {(PAYMENT_METHODS.includes(method)
-              ? PAYMENT_METHODS
-              : [method, ...PAYMENT_METHODS]
-            ).map((m) => (
-              <option key={m} value={m}>
-                {m}
+            {paymentMethodOptions(initialMethod).map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
               </option>
             ))}
           </select>
