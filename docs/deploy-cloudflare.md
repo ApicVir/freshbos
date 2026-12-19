@@ -237,6 +237,20 @@ or one of your backup codes, which is then used up):
   to that moment and restarts it; **Undo the last restore** goes back to just
   before the restore. Not available in local development. See
   [updating.md](updating.md#restore-points).
+- **Restore to a moment.** Pick any date and time in the last 30 days (for
+  example, just before records were deleted or imported by mistake) and the
+  database goes back to about that moment, using Cloudflare's
+  `getBookmarkForTime`. Same password check, warning and **Undo the last
+  restore** as a restore point. Limits:
+  - Only the business you're in is restored. Sign-ins, passwords and
+    two-factor settings live in a separate login directory and stay as they
+    are; so do files in R2.
+  - Cloudflare finds the nearest point it has, so the result is _about_ the
+    moment you picked. Times within a few minutes of the 30-day edge are
+    refused, since the history may expire before the restore runs.
+  - If Freshbos was updated since that moment, the update's database changes
+    run again on the restored data when it restarts.
+  - Not available in local development.
 - **Download backup.** The same `database.sql` as `pnpm run backup` below,
   streamed to your computer. It holds password hashes, bank credentials and
   Settings secrets: keep it private. Each table's rows are counted as it is
