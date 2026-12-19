@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useState } from "react";
 import { useBlocker, useRouter } from "@tanstack/react-router";
 
 /**
@@ -39,7 +39,9 @@ export type UnsavedChanges = {
   isDirty: () => boolean;
   /**
    * Runs a save. While it runs, leaving isn't blocked (the save's own navigation away). A save that
-   * fails leaves the form dirty.
+   * resolves `true` counts the form as saved: it isn't dirty again until it changes, so the page it
+   * leaves for never gets a stale "Leave this page?" while the old form is still on screen (#634).
+   * Any other result (a save that failed and stayed) leaves the form dirty.
    */
   whileSaving: <T>(fn: () => T | Promise<T>) => Promise<T>;
   /** Forget the recorded form: the next interaction records it again (after a save that stays open). */
@@ -49,41 +51,54 @@ export type UnsavedChanges = {
 };
 
 /**
+ * The tracking itself, outside React: `current()` reads the form's values as now (a JSON key).
+ * useUnsavedChanges wraps it.
+ */
+export function createUnsavedChanges(current: () => string): UnsavedChanges {
+  let baseline: string | null = null;
+  let saving = false;
+  const markStart = () => {
+    if (baseline === null) baseline = current();
+  };
+  return {
+    markStart,
+    isDirty: () => !saving && baseline !== null && baseline !== current(),
+    whileSaving: async (fn) => {
+      saving = true;
+      let saved = false;
+      try {
+        const result = await fn();
+        saved = result === true;
+        return result;
+      } finally {
+        // Saved: what's on screen is what was saved, even before the form's values catch up.
+        if (saved) baseline = null;
+        // After the navigation the save started has checked the guard.
+        setTimeout(() => {
+          saving = false;
+        }, 0);
+      }
+    },
+    reset: () => {
+      baseline = null;
+    },
+    captureProps: { onPointerDownCapture: markStart, onKeyDownCapture: markStart },
+  };
+}
+
+/**
  * Unsaved-changes tracking for a form (#539), the same way as the invoice editor (#523): the form's
  * values are recorded when the person first interacts with it (after it has loaded), and it is dirty
  * when the values on screen differ. Pair it with UnsavedChangesGuard.
  */
 export function useUnsavedChanges(values: unknown): UnsavedChanges {
-  const baseline = useRef<string | null>(null);
-  const current = useRef("");
-  const saving = useRef(false);
+  const [{ box, tracker }] = useState(() => {
+    const box = { key: "" };
+    return { box, tracker: createUnsavedChanges(() => box.key) };
+  });
   const key = JSON.stringify(values ?? null);
   useEffect(() => {
-    current.current = key;
-  }, [key]);
-  return useMemo(() => {
-    const markStart = () => {
-      if (baseline.current === null) baseline.current = current.current;
-    };
-    return {
-      markStart,
-      isDirty: () =>
-        !saving.current && baseline.current !== null && baseline.current !== current.current,
-      whileSaving: async (fn) => {
-        saving.current = true;
-        try {
-          return await fn();
-        } finally {
-          // After the navigation the save started has checked the guard.
-          setTimeout(() => {
-            saving.current = false;
-          }, 0);
-        }
-      },
-      reset: () => {
-        baseline.current = null;
-      },
-      captureProps: { onPointerDownCapture: markStart, onKeyDownCapture: markStart },
-    };
-  }, []);
+    box.key = key;
+  }, [box, key]);
+  return tracker;
 }

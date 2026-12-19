@@ -716,15 +716,18 @@ function guardSave(
   toast: (msg: string, kind?: "default" | "success" | "error") => void,
   fn: () => unknown,
 ) {
-  return async () => {
+  // true once saved, false when it wasn't (FormShell keeps asking before leaving then, #634).
+  return async (): Promise<boolean> => {
     try {
-      await fn();
+      // A save that resolves false didn't save (and said why).
+      return (await fn()) !== false;
     } catch (err) {
-      if (err instanceof FieldProblem) return;
+      if (err instanceof FieldProblem) return false;
       toast(
         err instanceof FormProblem ? err.message : `Couldn't save: ${errorMessage(err)}`,
         "error",
       );
+      return false;
     }
   };
 }
@@ -2008,7 +2011,7 @@ function ClientForm({
   initial: ClientValues;
   title: string;
   saving: boolean;
-  onSubmit: (v: ClientValues) => void | Promise<void>;
+  onSubmit: (v: ClientValues) => void | boolean | Promise<void | boolean>;
   onCancel: () => void;
 }) {
   const toast = useToast();
@@ -2713,7 +2716,8 @@ function ExpenseForm({
   initial: ExpenseValues;
   title: string;
   saving: boolean;
-  onSubmit: (v: ExpenseValues) => void;
+  /** Resolve `false` when nothing was saved (the form stays dirty). */
+  onSubmit: (v: ExpenseValues) => void | boolean | Promise<void | boolean>;
   onCancel: () => void;
   /** Extra "Expense Settings" shown under the details (Make Recurring). */
   settings?: ReactNode;
@@ -3641,7 +3645,8 @@ export function ExpenseFormPage() {
             return;
           }
           const payload = expenseValuesToPayload(v);
-          if ((await duplicates.check(payload)) !== "save") return;
+          // Not saved (the duplicate prompt was cancelled): leaving still asks.
+          if ((await duplicates.check(payload)) !== "save") return false;
           await create.mutateAsync(payload);
           rememberExpenseCurrency(v.currencyCode);
           toast("Expense created", "success");

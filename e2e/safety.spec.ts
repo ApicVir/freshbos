@@ -89,12 +89,13 @@ test("forms ask before leaving with unsaved changes, but not after saving (#539)
   seen.length = 0;
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/items$/);
-  await page.waitForLoadState("networkidle");
+  // Leaving the page now doesn't ask either, even before the list replaces the form (#634):
+  // the goto below used to meet a "beforeunload" prompt (dismissed, so ERR_ABORTED) on slow runs.
   expect(seen).toEqual([]);
 
   // A settings section that was changed asks too; leaving after Cancel is answered yes goes.
-  await page.waitForLoadState("networkidle");
   await page.goto("/settings/business");
+  expect(seen).toEqual([]);
   const name = page.getByLabel("Business Name");
   await name.click();
   await name.press("End");
