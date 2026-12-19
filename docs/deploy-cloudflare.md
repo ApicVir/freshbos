@@ -154,6 +154,28 @@ run `pnpm run cf-typegen`.
 Add a custom domain to the Worker in the Cloudflare dashboard (Workers &
 Pages → your Worker → Settings → Domains & Routes), then set `APP_URL` to it.
 
+## Optional: rate-limit `/api/mcp` at Cloudflare
+
+Freshbos already limits `/api/mcp` itself: 120 messages a minute per member,
+and 30 requests a minute per IP address with no token or a bad one. Those
+requests still reach the Worker. To turn floods away before they do, and you
+have the Worker on a custom domain (a zone in your account), add a rate-limiting
+rule:
+
+1. In the Cloudflare dashboard, open the zone, then **Security → WAF → Rate
+   limiting rules → Create rule**.
+2. **If incoming requests match:** URI Path equals `/api/mcp`.
+3. **With the same characteristics:** IP.
+4. **When rate exceeds:** for example 60 requests per 10 seconds. Keep it well
+   above what an assistant sends: one conversation can call several tools a
+   second.
+5. **Then take action:** Block, for 10 seconds (or longer on paid plans).
+
+The Free plan allows one such rule, counted per IP and per 10 seconds.
+Business and Enterprise plans can also count only `401` responses (**Use custom counting expression**:
+`http.response.code eq 401`), so members are never counted. Rules don't apply
+to the `workers.dev` address.
+
 ## Email
 
 Pick the provider in Settings → Email, or pin it with `EMAIL_PROVIDER`.

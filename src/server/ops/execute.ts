@@ -18,6 +18,7 @@ import {
   SESSION_COOKIE_NAME,
   SESSION_TTL_MS,
   createSession,
+  durableRateLimit,
   getApiToken,
   getSession,
 } from "../services/auth-store";
@@ -32,6 +33,16 @@ import { OpError } from "./types";
 import type { OpContext, OpResult, RequestMeta } from "./types";
 
 const INACTIVE_STATUSES = new Set(["Suspended", "Archived", "Deleted"]);
+
+/**
+ * Requests to /api/mcp with no token or a bad one, per IP address per window. Only failed sign-ins
+ * count, so a member's own traffic (limited per member in ops/mcp.ts) never uses this up, and a
+ * valid token still works from an address that is over it. Past it, a failed request gets 429 with
+ * `Retry-After` instead of 401. Kept in the database, so restarting the Durable Object doesn't
+ * reset it.
+ */
+export const MCP_UNAUTHENTICATED_LIMIT = 30;
+export const MCP_UNAUTHENTICATED_WINDOW_MS = 60 * 1000;
 
 export type ExecuteDeps = {
   services: AppServices;
@@ -191,7 +202,25 @@ export async function executeOp(
         if (found?.refreshed && session && !viaBearer) setSessionCookie(session.token);
 
         if (op.access === "session") {
-          if ((!found && !apiToken && !oauth) || !member) return fail(401, "unauthorized");
+          if ((!found && !apiToken && !oauth) || !member) {
+            if (pathname === MCP_PATH) {
+              const limit = durableRateLimit(
+                services.sqlite,
+                `mcp-unauthenticated-ip:${meta.clientIp}`,
+                MCP_UNAUTHENTICATED_LIMIT,
+                MCP_UNAUTHENTICATED_WINDOW_MS,
+              );
+              if (!limit.allowed) {
+                const retryAfterSeconds = Math.max(1, Math.ceil(limit.retryAfterMs / 1000));
+                return fail(
+                  429,
+                  `Too many unauthorized MCP requests. Try again in ${retryAfterSeconds} seconds.`,
+                  { retryAfterSeconds },
+                );
+              }
+            }
+            return fail(401, "unauthorized");
+          }
           if (!active)
             return fail(403, `This account is ${member.status.toLowerCase()}.`, {
               status: member.status,
