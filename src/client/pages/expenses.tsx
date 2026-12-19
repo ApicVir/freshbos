@@ -33,7 +33,6 @@ import {
   ensureOk,
   apiGet,
   apiSend,
-  clientNameMap,
   useCreateResource,
   useDeleteResource,
   useExpenses,
@@ -42,7 +41,7 @@ import {
   useSettingsSection,
   useUpdateResource,
 } from "../lib/api";
-import type { ClientRow, ExpenseRow, GenericRow } from "../lib/api";
+import type { ExpenseRow, GenericRow } from "../lib/api";
 import { fetchClientNames, useClientNames } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
 import {
@@ -92,7 +91,7 @@ import {
 import { SafePdfFrame } from "./ops/FilePreview";
 import { BillDocuments, useBillForm } from "./bill-form";
 import { BillPaymentsToReview } from "./bill-payments-review";
-import { billVendorMatches, expenseVendorMatches, vendorContactName } from "./bill-vendors";
+import { expenseVendorMatches, vendorContactName } from "./bill-vendors";
 import { ExpensesSubTabs } from "./recurring-expenses";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
 import {
@@ -345,12 +344,6 @@ function expFileSourceId(e: ExpenseRow): string | null {
   return null;
 }
 
-function clientDisplayLabel(c: ClientRow): string {
-  return (
-    c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email || c.sourceId
-  );
-}
-
 function formatBytes(bytes: number | null | undefined): string {
   const b = Number(bytes ?? 0);
   if (!b || b <= 0) return "—";
@@ -442,11 +435,6 @@ function billOutstandingCents(b: GenericRow): number {
   return Math.max(0, total - paid);
 }
 
-function billDueDate(b: GenericRow): string {
-  const raw = parseRaw(b);
-  return String(b.dueDate ?? raw.due_date ?? "");
-}
-
 /** A bill's categories, one per line (FreshBooks bills have a category per line). */
 function billCategories(raw: Record<string, unknown>): string[] {
   const lines = Array.isArray(raw.lines) ? (raw.lines as Array<Record<string, unknown>>) : [];
@@ -455,21 +443,6 @@ function billCategories(raw: Record<string, unknown>): string[] {
     .filter((c, i, all) => c && all.indexOf(c) === i);
   if (names.length) return names;
   return raw.category ? [String(raw.category)] : [];
-}
-
-/** Sum open bills per currency: { outstanding, overdue } in cents. */
-function billTotalsByCurrency(bills: GenericRow[], today: string) {
-  const outstanding = new Map<string, number>();
-  const overdue = new Map<string, number>();
-  for (const b of bills) {
-    const due = billOutstandingCents(b);
-    if (due <= 0) continue;
-    const cur = billCurrency(b);
-    outstanding.set(cur, (outstanding.get(cur) ?? 0) + due);
-    const dueDt = billDueDate(b);
-    if (dueDt && dueDt < today) overdue.set(cur, (overdue.get(cur) ?? 0) + due);
-  }
-  return { outstanding, overdue };
 }
 
 /** Format a per-currency cents map, e.g. "$1,200.00 + €40.00". Shows zero in the base currency when empty. */
@@ -5001,7 +4974,6 @@ export function VendorsPage() {
   const updateVendor = useUpdateResource("billVendors");
   const deleteVendor = useDeleteResource("billVendors");
   const canDeleteVendors = useCanRequest()("DELETE", "/api/resources/billVendors/x");
-  const today = useToday();
   const baseCurrency = useBaseCurrency();
 
   const [showNewVendorModal, setShowNewVendorModal] = useState(false);

@@ -1,89 +1,104 @@
 /**
- * The client dropdown for large books (#492): it searches clients on the server as you type
- * (GET /api/clients/pick) instead of listing every client, and shows the chosen client by id. Same
- * look and keyboard support as Combobox (src/client/components/inputs.tsx, #417/#440): arrows,
- * Home/End, Enter picks, Escape or Tab closes, focus goes back to the trigger.
+ * Dropdowns for large books (#492): they search on the server as you type instead of listing every
+ * record, and show the chosen record by id. ClientPicker searches clients (GET /api/clients/pick);
+ * AsyncPicker is the same control for any search. Same look and keyboard support as Combobox
+ * (src/client/components/inputs.tsx, #417/#440): arrows, Home/End, Enter picks, Escape or Tab
+ * closes, focus goes back to the trigger.
  */
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { apiGet } from "../lib/api";
+import type { InvoiceRow } from "../lib/api";
+import { defaultCurrency, money } from "../lib/format";
 import { useClientSearch, usePickedClient } from "../lib/client-picker";
 import type { PickedClient } from "../lib/client-picker";
 import { useDebouncedValue } from "../lib/use-debounced-value";
 import { useListboxId, useListboxKeys, useOutside } from "./inputs";
 import type { Option } from "./inputs";
 
-type Item =
+/** A search result: its value, label, an optional second line, and the record. */
+export type PickerHit<T> = { value: string; label: string; sublabel?: string; item: T };
+
+type Item<T> =
   | { kind: "option"; value: string; label: string }
-  | { kind: "client"; value: string; label: string; sublabel?: string; client: PickedClient }
+  | { kind: "hit"; value: string; label: string; sublabel?: string; item: T }
   | { kind: "create"; value: "__create__"; label: string };
 
-export function ClientPicker({
-  value,
-  onChange,
-  placeholder = "Select a client…",
-  options = [],
-  createLabel,
-  onCreate,
-  includeArchived,
-  ariaLabel,
-  id,
-  disabled,
-  limit = 20,
-}: {
-  /** The chosen client's id (or one of `options`' values; "" for none). */
+type PickerProps<T> = {
+  /** The chosen value (a record's id, or one of `options`' values; "" for none). */
   value: string;
-  /** The picked id, with the client's row when a client was picked. */
-  onChange: (value: string, client?: PickedClient) => void;
+  /** The picked value, with the record when a search result was picked. */
+  onChange: (value: string, item?: T) => void;
   placeholder?: string;
-  /** Fixed choices listed before the clients ("All clients", "No client"…). */
+  /** Fixed choices listed before the results ("All clients", "No client"…). */
   options?: Option[];
   createLabel?: string;
   onCreate?: () => void;
-  /** Archived clients too (a filter over older records). */
-  includeArchived?: boolean;
   ariaLabel?: string;
   /** The trigger's id (for a <label htmlFor>). */
   id?: string;
   disabled?: boolean;
-  limit?: number;
+};
+
+/**
+ * A type-ahead dropdown over a server search. It reports the (debounced) search and whether it is
+ * open through `onSearch`; the owner searches and passes back `hits`. `selectedLabel` names the
+ * chosen value when it isn't one of them.
+ */
+export function AsyncPicker<T>({
+  value,
+  onChange,
+  placeholder = "Select…",
+  options = [],
+  createLabel,
+  onCreate,
+  ariaLabel,
+  id,
+  disabled,
+  hits,
+  fetching = false,
+  onSearch,
+  selectedLabel,
+  searchLabel = "Search",
+}: PickerProps<T> & {
+  hits: PickerHit<T>[];
+  fetching?: boolean;
+  onSearch: (q: string, open: boolean) => void;
+  selectedLabel?: string;
+  searchLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const ref = useOutside(open, () => setOpen(false));
   const listId = useListboxId();
   const search = useDebouncedValue(q, 200);
-  const results = useClientSearch(search, { enabled: open, limit, includeArchived });
-  const chosen = usePickedClient(
-    value && !options.some((o) => o.value === value) ? value : undefined,
-  );
+  useEffect(() => onSearch(search, open), [onSearch, search, open]);
+  const results = { hits, fetching };
   const fixed = options.find((o) => o.value === value);
-  const label = fixed?.label ?? chosen?.name ?? (value ? "…" : "");
+  const label =
+    fixed?.label ??
+    results.hits.find((h) => h.value === value)?.label ??
+    selectedLabel ??
+    (value ? "…" : "");
 
-  const items = useMemo<Item[]>(() => {
+  const items = useMemo<Item<T>[]>(() => {
     const s = q.trim().toLowerCase();
-    const list: Item[] = options
+    const list: Item<T>[] = options
       .filter((o) => !s || o.label.toLowerCase().includes(s))
       .map((o) => ({ kind: "option", value: o.value, label: o.label }));
-    for (const c of results.data ?? [])
-      list.push({
-        kind: "client",
-        value: c.sourceId,
-        label: c.name,
-        sublabel: c.email && c.email !== c.name ? c.email : undefined,
-        client: c,
-      });
+    for (const h of results.hits) list.push({ kind: "hit", ...h });
     if (createLabel && onCreate) list.push({ kind: "create", value: "__create__", label: "" });
     return list;
-  }, [options, results.data, q, createLabel, onCreate]);
+  }, [options, results.hits, q, createLabel, onCreate]);
 
-  const pick = (item: Item) => {
+  const pick = (item: Item<T>) => {
     setOpen(false);
     setQ("");
     if (item.kind === "create") onCreate?.();
-    else if (item.kind === "client") onChange(item.value, item.client);
+    else if (item.kind === "hit") onChange(item.value, item.item);
     else onChange(item.value);
   };
-
   const kb = useListboxKeys({
     open,
     setOpen,
@@ -92,7 +107,7 @@ export function ClientPicker({
     selectedIndex: items.findIndex((i) => i.kind !== "create" && i.value === value),
   });
   const choices = items.filter((i) => i.kind !== "create").length;
-  const loading = results.isFetching && !results.data;
+  const loading = results.fetching && results.hits.length === 0;
 
   return (
     <div className="ctl" ref={ref} onKeyDown={kb.onKeyDown}>
@@ -118,16 +133,16 @@ export function ClientPicker({
               autoFocus
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search clients…"
+              placeholder={`${searchLabel}…`}
               role="combobox"
-              aria-label="Search clients"
+              aria-label={searchLabel}
               aria-expanded
               aria-autocomplete="list"
               aria-controls={listId}
               aria-activedescendant={kb.active >= 0 ? `${listId}-${kb.active}` : undefined}
             />
           </div>
-          <div id={listId} role="listbox" ref={kb.listRef} aria-busy={results.isFetching}>
+          <div id={listId} role="listbox" ref={kb.listRef} aria-busy={results.fetching}>
             {choices === 0 && (
               <div className="ctl-empty" role="status">
                 {loading ? "Searching…" : "No matches"}
@@ -161,7 +176,7 @@ export function ClientPicker({
                 >
                   <span>
                     {item.label}
-                    {item.kind === "client" && item.sublabel && (
+                    {item.kind === "hit" && item.sublabel && (
                       <span className="faint" style={{ marginLeft: 6, fontSize: 12 }}>
                         {item.sublabel}
                       </span>
@@ -175,5 +190,104 @@ export function ClientPicker({
         </div>
       )}
     </div>
+  );
+}
+
+/** The client dropdown: searches clients on the server (GET /api/clients/pick). */
+export function ClientPicker({
+  value,
+  placeholder = "Select a client…",
+  includeArchived,
+  limit = 20,
+  ...rest
+}: PickerProps<PickedClient> & {
+  /** Archived clients too (a filter over older records). */
+  includeArchived?: boolean;
+  limit?: number;
+}) {
+  const [search, setSearch] = useState({ q: "", open: false });
+  const onSearch = useCallback((q: string, open: boolean) => setSearch({ q, open }), []);
+  const found = useClientSearch(search.q, { enabled: search.open, limit, includeArchived });
+  const chosen = usePickedClient(
+    value && !(rest.options ?? []).some((o) => o.value === value) ? value : undefined,
+  );
+  const hits = useMemo(
+    () =>
+      (found.data ?? []).map((c) => ({
+        value: c.sourceId,
+        label: c.name,
+        sublabel: c.email && c.email !== c.name ? c.email : undefined,
+        item: c,
+      })),
+    [found.data],
+  );
+  return (
+    <AsyncPicker<PickedClient>
+      {...rest}
+      value={value}
+      placeholder={placeholder}
+      hits={hits}
+      fetching={found.isFetching}
+      onSearch={onSearch}
+      selectedLabel={chosen?.name}
+      searchLabel="Search clients"
+    />
+  );
+}
+
+/** An invoice as the owed-invoice picker lists it. */
+export type OwedInvoice = InvoiceRow;
+
+/**
+ * Pick an invoice still owed on (record a payment, apply a credit): searched on the server
+ * (GET /api/invoices/list?owed=1&q=), never every invoice. `clientSourceId` keeps it to one client's.
+ */
+export function OwedInvoicePicker({
+  value,
+  selected,
+  clientSourceId,
+  currencyCode,
+  placeholder = "Select an outstanding invoice…",
+  label = (i) =>
+    `${i.invoiceNumber ?? i.sourceId} — ${money(i.outstanding, i.currencyCode ?? defaultCurrency())} due`,
+  ...rest
+}: PickerProps<OwedInvoice> & {
+  /** The chosen invoice (its label while the list is closed). */
+  selected?: OwedInvoice;
+  clientSourceId?: string;
+  currencyCode?: string;
+  label?: (invoice: OwedInvoice) => string;
+}) {
+  const [search, setSearch] = useState({ q: "", open: false });
+  const onSearch = useCallback((q: string, open: boolean) => setSearch({ q, open }), []);
+  const found = useQuery({
+    queryKey: ["resources", "invoices", "owed-pick", search.q, clientSourceId, currencyCode],
+    enabled: search.open,
+    queryFn: () => {
+      const qs = new URLSearchParams({ owed: "1", limit: "20" });
+      if (search.q) qs.set("q", search.q);
+      if (clientSourceId) qs.set("client", clientSourceId);
+      if (currencyCode) qs.set("currency", currencyCode);
+      return apiGet<{ data: { rows: OwedInvoice[] } }>(`/api/invoices/list?${qs}`).then(
+        (r) => r.data.rows,
+      );
+    },
+    placeholderData: keepPreviousData,
+  });
+  const hits = useMemo(
+    () => (found.data ?? []).map((i) => ({ value: i.sourceId, label: label(i), item: i })),
+    [found.data, label],
+  );
+  return (
+    <AsyncPicker<OwedInvoice>
+      {...rest}
+      value={value}
+      placeholder={placeholder}
+      hits={hits}
+      fetching={found.isFetching}
+      onSearch={onSearch}
+      selectedLabel={selected ? label(selected) : undefined}
+      searchLabel="Search invoices"
+    />
   );
 }

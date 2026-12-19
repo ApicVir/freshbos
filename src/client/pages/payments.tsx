@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -62,7 +62,7 @@ import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../compo
 import { DatePicker } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
 import { useClientsByIds, usePickedClient } from "../lib/client-picker";
-import { ClientPicker } from "../components/client-picker";
+import { ClientPicker, OwedInvoicePicker } from "../components/client-picker";
 import { overpaymentCents } from "../lib/payment-overpay";
 import { DecimalField, DialogBox, Field, Modal, TextField } from "../components/form-bits";
 import {
@@ -291,17 +291,6 @@ function useCreditNotesByIds(ids: Array<string | null | undefined>) {
   });
 }
 
-/** Invoices still owed on, in any currency, as a few fields (GET /api/invoices/list?owed=1). */
-function useOwedInvoices() {
-  return useQuery({
-    queryKey: ["resources", "invoices", "owed"],
-    queryFn: () =>
-      apiGet<{ data: { rows: InvoiceRow[] } }>("/api/invoices/list?all=1&owed=1").then(
-        (r) => r.data.rows,
-      ),
-  });
-}
-
 /** Every active invoice as a few fields, only while `enabled` (matching an imported file's numbers). */
 function useAllInvoiceNumbers(enabled: boolean) {
   return useQuery({
@@ -328,7 +317,8 @@ export function PaymentsPage() {
   const paymentsQuery = usePaymentsPage(paymentsTable, false);
   const checkoutPaymentsQuery = usePaymentsPage(checkoutTable, true);
   // Invoices still owed on (to record a payment against, or apply a credit to), as a few fields.
-  const invoicesQuery = useOwedInvoices();
+  // The invoice picked in the payment form (owed invoices are searched on the server, #492).
+  const [payInvoice, setPayInvoice] = useState<InvoiceRow | null>(null);
   // The Credit Notes and Other Income tabs, a page at a time from the server (#492).
   const [creditTable, setCreditTable] = useState<ListServerQuery | null>(null);
   const [otherTable, setOtherTable] = useState<ListServerQuery | null>(null);
@@ -404,7 +394,6 @@ export function PaymentsPage() {
     ...(checkoutPaymentsQuery.data?.rows ?? []).map((p) => p.clientSourceId),
     ...(creditNotesQuery.data?.rows ?? []).map((c) => c.clientSourceId),
     ...(otherIncomesQuery.data?.rows ?? []).map((r) => r.clientSourceId),
-    ...(invoicesQuery.data ?? []).map((i) => i.clientSourceId),
     viewingCreditNote?.clientSourceId,
     applyingCreditNote?.clientSourceId,
   ]);
@@ -414,21 +403,10 @@ export function PaymentsPage() {
     [screenClients.data],
   );
 
-  // The invoice of the payment being edited when the invoice list leaves it out (an archived
-  // invoice still takes payments, #217), fetched on its own so the edit can still be saved (#360).
-  const [editingInvoice, setEditingInvoice] = useState<InvoiceRow | null>(null);
-  const invoiceOptions = useMemo(() => {
-    const list = invoicesQuery.data ?? [];
-    return editingInvoice && !list.some((inv) => inv.sourceId === editingInvoice.sourceId)
-      ? [...list, editingInvoice]
-      : list;
-  }, [invoicesQuery.data, editingInvoice]);
-
-  const invoiceById = useMemo(() => {
-    const m = new Map<string, InvoiceRow>();
-    for (const inv of invoiceOptions) m.set(inv.sourceId, inv);
-    return m;
-  }, [invoiceOptions]);
+  const invoiceById = useMemo(
+    () => new Map(payInvoice ? [[payInvoice.sourceId, payInvoice]] : []),
+    [payInvoice],
+  );
 
   const invoiceNumbers = useMemo(() => {
     const m = new Map<string, string>();
@@ -437,9 +415,8 @@ export function PaymentsPage() {
       ...(checkoutPaymentsQuery.data?.rows ?? []),
     ])
       if (p.invoiceSourceId && p.invoiceNumber) m.set(p.invoiceSourceId, p.invoiceNumber);
-    for (const i of invoicesQuery.data ?? []) m.set(i.sourceId, i.invoiceNumber ?? i.sourceId);
     return m;
-  }, [invoicesQuery.data, paymentsQuery.data, checkoutPaymentsQuery.data]);
+  }, [paymentsQuery.data, checkoutPaymentsQuery.data]);
 
   const paymentRows = paymentsQuery.data?.rows ?? [];
   const isDeletedPayment = (p: PaymentRowExtended) => Number(p.visibilityState ?? 0) === 1;
@@ -463,6 +440,7 @@ export function PaymentsPage() {
     setEditingGateway(null);
     // Nothing pre-selected: the user picks the invoice the payment is for.
     setPayInvoiceSourceId("");
+    setPayInvoice(null);
     setPayClientSourceId("");
     setPayDate(today);
     setPayMethod("Check");
@@ -483,9 +461,10 @@ export function PaymentsPage() {
       );
       p = { ...row, ...detail.data };
       version = detail.version;
+      // The payment's invoice, read on its own: it may be paid or archived (#217, #360).
       const invoiceId = p.invoiceSourceId;
-      setEditingInvoice(
-        invoiceId && !(invoicesQuery.data ?? []).some((inv) => inv.sourceId === invoiceId)
+      setPayInvoice(
+        invoiceId
           ? (
               await apiGet<DetailResponse<InvoiceRow>>(
                 `/api/resources/invoices/${encodeURIComponent(invoiceId)}`,
@@ -533,9 +512,9 @@ export function PaymentsPage() {
     return Object.fromEntries(Object.entries(body).filter(([key, value]) => !same(key, value)));
   };
 
-  const handleSelectInvoiceForPayment = (invSourceId: string) => {
+  const handleSelectInvoiceForPayment = (invSourceId: string, inv?: InvoiceRow) => {
     setPayInvoiceSourceId(invSourceId);
-    const inv = invoiceById.get(invSourceId);
+    setPayInvoice(inv ?? null);
     if (inv) {
       if (inv.clientSourceId) setPayClientSourceId(inv.clientSourceId);
       if (inv.currencyCode) setPayCurrency(inv.currencyCode);
@@ -1239,50 +1218,27 @@ export function PaymentsPage() {
                   }}
                 >
                   <div className="field">
-                    <label>Client / Invoice</label>
-                    <select
-                      className="select"
+                    <label htmlFor="pay-invoice">Client / Invoice</label>
+                    <OwedInvoicePicker
+                      id="pay-invoice"
                       value={payInvoiceSourceId}
+                      selected={payInvoice ?? undefined}
                       disabled={Boolean(editingGateway)}
-                      onChange={(e) => handleSelectInvoiceForPayment(e.target.value)}
-                    >
-                      <option value="">
-                        {invoiceOptions.length === 0
-                          ? "No invoices yet: create one first"
-                          : "Select Invoice…"}
-                      </option>
-                      {/* Open invoices first (by client), then paid ones (needed when editing older payments). */}
-                      {[...invoiceOptions]
-                        .filter(
-                          (inv) =>
-                            Number(inv.visibilityState ?? 0) === 0 ||
-                            inv.sourceId === payInvoiceSourceId,
-                        )
-                        .sort((a, b) => {
-                          const ao = toMinor(a.outstanding ?? 0) > 0 ? 0 : 1;
-                          const bo = toMinor(b.outstanding ?? 0) > 0 ? 0 : 1;
-                          if (ao !== bo) return ao - bo;
-                          const an = clientNames.get(a.clientSourceId ?? "") ?? "";
-                          const bn = clientNames.get(b.clientSourceId ?? "") ?? "";
-                          return (
-                            an.localeCompare(bn) ||
-                            String(b.createDate ?? "").localeCompare(String(a.createDate ?? ""))
-                          );
-                        })
-                        .map((inv) => {
-                          const cName = clientNames.get(inv.clientSourceId ?? "") ?? "Client";
-                          const dueCents = toMinor(inv.outstanding ?? 0);
-                          return (
-                            <option key={inv.sourceId} value={inv.sourceId}>
-                              {cName}: #{inv.invoiceNumber ?? inv.sourceId} (
-                              {dueCents > 0
-                                ? `${money(fromMinor(dueCents), inv.currencyCode || undefined)} due`
-                                : `${money(inv.amount, inv.currencyCode || undefined)}, paid`}
-                              )
-                            </option>
-                          );
-                        })}
-                    </select>
+                      placeholder="Select Invoice…"
+                      label={(inv) => {
+                        const dueCents = toMinor(inv.outstanding ?? 0);
+                        const name =
+                          (inv as { clientName?: string }).clientName ||
+                          clientNames.get(inv.clientSourceId ?? "") ||
+                          "Client";
+                        return `${name}: #${inv.invoiceNumber ?? inv.sourceId} (${
+                          dueCents > 0
+                            ? `${money(fromMinor(dueCents), inv.currencyCode || undefined)} due`
+                            : `${money(inv.amount, inv.currencyCode || undefined)}, paid`
+                        })`;
+                      }}
+                      onChange={(id, inv) => handleSelectInvoiceForPayment(id, inv)}
+                    />
                   </div>
                   <div className="field">
                     <label>Payment Date</label>
@@ -1796,7 +1752,6 @@ export function PaymentsPage() {
       {applyingCreditNote && (
         <ApplyCreditToInvoiceModal
           creditNote={applyingCreditNote}
-          invoices={invoicesQuery.data ?? []}
           clientNames={clientNames}
           onClose={() => setApplyingCreditNote(null)}
           onApply={async ({ invoiceSourceId, clientSourceId, amount, currencyCode, date }) => {
@@ -1842,7 +1797,6 @@ export function PaymentsPage() {
           onDone={() => {
             setRefunding(null);
             void paymentsQuery.refetch();
-            void invoicesQuery.refetch();
           }}
         />
       ) : null}
@@ -2367,13 +2321,11 @@ function NewCreditNoteModal({
 // ---------- Apply Credit Note to Invoice Modal ----------
 function ApplyCreditToInvoiceModal({
   creditNote,
-  invoices,
   clientNames,
   onClose,
   onApply,
 }: {
   creditNote: GenericRow;
-  invoices: InvoiceRow[];
   clientNames: Map<string, string>;
   onClose: () => void;
   onApply: (args: {
@@ -2402,9 +2354,24 @@ function ApplyCreditToInvoiceModal({
     );
   // Only the credit's own client's open invoices in the same currency: never another client's,
   // and never a currency the credit can't pay without conversion.
+  // Read from the server for this client and currency only (#492).
+  const owedQuery = useQuery({
+    queryKey: ["resources", "invoices", "owed", creditNote.clientSourceId, currency],
+    enabled: Boolean(creditNote.clientSourceId),
+    queryFn: () =>
+      apiGet<{ data: { rows: InvoiceRow[] } }>(
+        `/api/invoices/list?${new URLSearchParams({
+          all: "1",
+          owed: "1",
+          client: creditNote.clientSourceId ?? "",
+          currency,
+        })}`,
+      ).then((r) => r.data.rows),
+  });
+  const invoices = owedQuery.data;
   const matchingInvoices = useMemo(
     () =>
-      invoices.filter(
+      (invoices ?? []).filter(
         (i) =>
           Boolean(creditNote.clientSourceId) &&
           i.clientSourceId === creditNote.clientSourceId &&
@@ -2416,12 +2383,20 @@ function ApplyCreditToInvoiceModal({
     [invoices, creditNote.clientSourceId, currency],
   );
 
-  const [invoiceId, setInvoiceId] = useState(matchingInvoices[0]?.sourceId ?? "");
+  const [pickedId, setInvoiceId] = useState("");
+  const invoiceId = pickedId || matchingInvoices[0]?.sourceId || "";
   const selectedInv = matchingInvoices.find((i) => i.sourceId === invoiceId);
   const maxCents = selectedInv
     ? Math.min(remainingCents, invoiceOutstandingCents(selectedInv))
     : remainingCents;
   const [amount, setAmount] = useState(() => fromMinor(maxCents).toFixed(2));
+  // Once the invoices arrive: at most what the first one owes.
+  const amountSeeded = useRef(false);
+  useEffect(() => {
+    if (amountSeeded.current || !selectedInv) return;
+    amountSeeded.current = true;
+    setAmount(fromMinor(maxCents).toFixed(2));
+  }, [selectedInv, maxCents]);
   const [saving, setSaving] = useState(false);
   const amountCents = /^\s*\d*\.?\d+\s*$/.test(amount) ? toMinor(amount) : Number.NaN;
   const amountError =
@@ -2472,6 +2447,8 @@ function ApplyCreditToInvoiceModal({
       </div>
       {remainingCents <= 0 ? (
         <EmptyState message="This credit note has been fully applied." />
+      ) : owedQuery.isLoading ? (
+        <div className="muted">Loading invoices…</div>
       ) : matchingInvoices.length === 0 ? (
         <EmptyState
           message={`This client has no open ${currency} invoices to apply the credit to.`}

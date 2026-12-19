@@ -21,6 +21,8 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import type { GenericRow, Raw } from "../lib/api";
+import { useClientSearch, useClientsByIds } from "../lib/client-picker";
+import { useDebouncedValue } from "../lib/use-debounced-value";
 import {
   Dropdown,
   PageHeader,
@@ -2382,24 +2384,25 @@ function ClientAccessPicker({
   value: ClientAccess;
   onChange: (next: ClientAccess) => void;
 }) {
-  const clientsQuery = useResourceList<GenericRow>("clients");
   const [search, setSearch] = useState("");
-  const clientRows = useMemo(
-    () =>
-      (clientsQuery.data ?? [])
-        .map((c) => {
-          const r = c as Raw;
-          const name =
-            String(r.organization ?? "").trim() ||
-            [r.firstName, r.lastName].filter(Boolean).join(" ").trim() ||
-            String(r.email ?? "") ||
-            String(r.sourceId);
-          return { id: String(r.sourceId), name };
-        })
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    [clientsQuery.data],
-  );
-  const shown = clientRows.filter((c) => c.name.toLowerCase().includes(search.toLowerCase()));
+  // The ticked clients, and the clients a search finds on the server: never every client (#492).
+  const found = useClientSearch(useDebouncedValue(search, 200), {
+    limit: 50,
+    includeArchived: true,
+  });
+  const ticked = useClientsByIds(value.clientIds);
+  const clientsQuery = { isLoading: found.isLoading || ticked.isLoading };
+  const shown = useMemo(() => {
+    const byId = new Map<string, { id: string; name: string }>();
+    const q = search.trim().toLowerCase();
+    for (const c of ticked.data ?? [])
+      if (!q || c.name.toLowerCase().includes(q))
+        byId.set(c.sourceId, { id: c.sourceId, name: c.name });
+    const rest = (found.data ?? [])
+      .filter((c) => !byId.has(c.sourceId))
+      .map((c) => ({ id: c.sourceId, name: c.name }));
+    return [...Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name)), ...rest];
+  }, [ticked.data, found.data, search]);
   const picked = new Set(value.clientIds);
   const toggle = (id: string, on: boolean) =>
     onChange({

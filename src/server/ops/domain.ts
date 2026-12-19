@@ -11,6 +11,7 @@ import * as dashboardWidgets from "./domain-dashboard-widgets";
 import * as activity from "./domain-activity";
 import * as ai from "./domain-ai";
 import * as banking from "./domain-banking";
+import * as bankingList from "./domain-banking-list";
 import * as attachments from "./document-attachments";
 import * as expenses from "./domain-expenses";
 import * as expenseBillPayment from "./expense-bill-payment";
@@ -119,6 +120,7 @@ export const domainOps = {
   "bills.attachDocument": attachments.attachBillDocument,
 
   "banking.sync": banking.sync,
+  "banking.transactionsPage": bankingList.bankTransactionsPage,
   "banking.disconnect": banking.disconnect,
   "banking.removalPreview": banking.removalPreview,
   "banking.removeConnection": banking.removeConnection,

@@ -192,7 +192,10 @@ export const invoicesPage = defineOp({
 
     const offset = input.offset ?? 0;
     const limit = input.limit ?? 30;
-    const page = matching.slice(offset, offset + limit).map((r) => r.sourceId);
+    const listed = matching.slice(offset, offset + limit);
+    const page = listed.map((r) => r.sourceId);
+    // Each row's client name, as the list shows it (an invoice picker labels rows with it).
+    const clientNameOf = new Map(listed.map((r) => [r.sourceId, r.clientName]));
     const recent = [...active]
       .sort((a, b) => (b.createDate ?? "").localeCompare(a.createDate ?? ""))
       .slice(0, 4)
@@ -202,7 +205,10 @@ export const invoicesPage = defineOp({
     ).sort();
     return {
       data: {
-        rows: invoiceListRowsByIds(ctx.db, page),
+        rows: invoiceListRowsByIds(ctx.db, page).map((r) => ({
+          ...r,
+          clientName: clientNameOf.get(String((r as { sourceId?: unknown }).sourceId)) ?? "",
+        })),
         total: matching.length,
         totals: {
           currency: kpiCurrency,

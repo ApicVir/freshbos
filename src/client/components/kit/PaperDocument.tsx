@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useCanRead } from "../../lib/can";
+import { useDebouncedValue } from "../../lib/use-debounced-value";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { defaultCurrency, formatDate, money as formatMoney, unitPrice } from "../../lib/format";
@@ -1031,6 +1032,11 @@ export interface PaperDocumentEditorProps {
   type?: PaperDocumentType;
   initialData?: Partial<PaperDocumentData>;
   clients?: PaperClientInfo[];
+  /**
+   * Searches clients on the server as the picker is typed in (large books, #492). Without it, the
+   * picker filters `clients`.
+   */
+  onSearchClients?: (q: string) => Promise<PaperClientInfo[]>;
   catalogItems?: CatalogItemOption[];
   availableTaxes?: TaxOption[];
   saving?: boolean;
@@ -1086,6 +1092,7 @@ export function PaperDocumentEditor({
   type = "invoice",
   initialData,
   clients = [],
+  onSearchClients,
   catalogItems = [],
   availableTaxes = [],
   saving = false,
@@ -1323,7 +1330,15 @@ export function PaperDocumentEditor({
   const labels = getDocLabels(docType, currencyCode);
   const company = useDocumentCompany(initialData?.company);
 
+  const remoteSearch = useDebouncedValue(clientSearch.trim(), 200);
+  const remoteClients = useQuery({
+    queryKey: ["resources", "clients", "paper-search", remoteSearch],
+    enabled: Boolean(onSearchClients) && clientPickerOpen,
+    queryFn: () => onSearchClients!(remoteSearch),
+    placeholderData: (previous) => previous,
+  });
   const filteredClients = useMemo(() => {
+    if (onSearchClients) return remoteClients.data ?? [];
     const q = clientSearch.trim().toLowerCase();
     if (!q) return clients.slice(0, 15);
     return clients
@@ -1332,7 +1347,7 @@ export function PaperDocumentEditor({
         return hay.includes(q);
       })
       .slice(0, 15);
-  }, [clients, clientSearch]);
+  }, [clients, clientSearch, onSearchClients, remoteClients.data]);
 
   const taxNumbers = useMemo(() => {
     const out: Record<string, string | undefined> = {};
