@@ -4845,11 +4845,16 @@ export function PaymentModal({
         return;
       }
     }
+    const body = paymentEditBody(edited, { amount, date, type, notes });
+    if (Object.keys(body).length === 0) {
+      onClose();
+      return;
+    }
     try {
       // The server keeps the invoice's paid/outstanding/status and any Overpayment credit in step.
       await update.mutateAsync({
         sourceId: edited.sourceId,
-        body: paymentEditBody(edited, { amount, date, type, notes }),
+        body,
         expectedVersion: openedVersion.current,
       });
       qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] });

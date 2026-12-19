@@ -65,3 +65,21 @@ describe("Add a Payment's amount (#360 item 11)", () => {
     ).toMatchObject({ amount: 500, kind: "balance", position: 3 });
   });
 });
+
+describe("Add a Payment's deposit with a late fee (#427, reported by tommyent)", () => {
+  it("leaves the late fee out of a percentage deposit, as the client portal does", () => {
+    const lines = [
+      { name: "Consulting", rate: 1000, qty: 1 },
+      { name: "Late fee", rate: 50, qty: 1, lateFee: true },
+    ];
+    expect(
+      paymentPrefill({
+        rawJson: { depositPercent: 30 },
+        lines,
+        amount: "1050",
+        outstanding: "1050",
+        today,
+      }),
+    ).toEqual({ amount: 300, kind: "deposit" });
+  });
+});

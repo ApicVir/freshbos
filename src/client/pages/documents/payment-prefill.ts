@@ -4,7 +4,7 @@
 import { depositProgress, requestedDepositMinor } from "../../../shared/deposit";
 import { formatMinor, parseMinor } from "../../../shared/money";
 import type { PaperLineItem } from "../../components/kit/PaperDocument";
-import { invoiceScheduleRows } from "./schedule";
+import { invoiceScheduleRows, lateFeeMinorOf } from "./schedule";
 
 export type PaymentPrefill = {
   amount: number;
@@ -52,10 +52,13 @@ export function paymentPrefill(input: {
     };
   }
 
-  // A deposit not yet paid in full: the rest of the deposit (payments count toward it first).
-  const deposit = requestedDepositMinor(input.rawJson, totalMinor, {
-    currencyCode: input.currency,
-  });
+  // A deposit not yet paid in full: the rest of the deposit (payments count toward it first). A
+  // percentage deposit is of the total without late fees, as the client portal has it (#427).
+  const deposit = requestedDepositMinor(
+    input.rawJson,
+    totalMinor - lateFeeMinorOf(input.lines ?? [], input.currency),
+    { currencyCode: input.currency },
+  );
   const paidMinor = Math.max(0, totalMinor - outstandingMinor);
   const { dueMinor } = depositProgress(deposit.amountMinor, paidMinor);
   if (dueMinor > 0 && dueMinor < outstandingMinor)

@@ -109,12 +109,26 @@ type OpenFields = Pick<
   | "outstanding"
   | "amount"
   | "dueDate"
->;
+> &
+  // The whole row's rawJson, or just its draft_until_paid flag (openInvoices' first pass).
+  ({ rawJson: unknown } | { draftUntilPaid: unknown });
+
+/**
+ * A draft: by status, or one that shows as sent only because a payment was recorded on it
+ * (`draft_until_paid`). The client was never sent it, so it gets no reminders (#427).
+ */
+function isDraft(inv: OpenFields): boolean {
+  if (inv.displayStatus === "draft" || inv.v3Status === "draft" || inv.status === "draft")
+    return true;
+  if ("draftUntilPaid" in inv)
+    return Number(inv.draftUntilPaid) === 1 || inv.draftUntilPaid === true;
+  const raw = inv.rawJson as Record<string, unknown> | null;
+  return Boolean(raw && typeof raw === "object" && raw.draft_until_paid === true);
+}
 
 function isOpen(inv: OpenFields): boolean {
   if ((inv.visibilityState ?? 0) !== 0) return false;
-  if (inv.displayStatus === "draft" || inv.v3Status === "draft" || inv.status === "draft")
-    return false;
+  if (isDraft(inv)) return false;
   if (inv.paymentStatus === "paid") return false;
   if (parseMinor(inv.outstanding ?? inv.amount) <= 0) return false;
   return isIsoDate(inv.dueDate);
@@ -139,6 +153,7 @@ function openInvoices(db: DatabaseClient): InvoiceRow[] {
       dueDate: invoices.dueDate,
       lateRemindersJson: invoices.lateRemindersJson,
       lateFeeJson: invoices.lateFeeJson,
+      draftUntilPaid: sql<unknown>`json_extract(${invoices.rawJson}, '$.draft_until_paid')`,
     })
     .from(invoices)
     .where(sql`coalesce(${invoices.visibilityState}, 0) = 0 and ${invoices.dueDate} is not null`)
@@ -886,14 +901,13 @@ export async function sendReminderNow(
   const inv = deps.db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
   if (!inv) throw Object.assign(new Error("Invoice not found"), { status: 404 });
   if (!isOpen(inv)) {
-    const why =
-      inv.displayStatus === "draft" || inv.v3Status === "draft"
-        ? "it's a draft: send it first"
-        : (inv.visibilityState ?? 0) !== 0
-          ? "it's archived or deleted"
-          : !isIsoDate(inv.dueDate)
-            ? "it has no due date"
-            : "nothing is owing on it";
+    const why = isDraft(inv)
+      ? "it's a draft: send it first"
+      : (inv.visibilityState ?? 0) !== 0
+        ? "it's archived or deleted"
+        : !isIsoDate(inv.dueDate)
+          ? "it has no due date"
+          : "nothing is owing on it";
     throw Object.assign(new Error(`No reminder sent for this invoice: ${why}`), { status: 400 });
   }
   const today = businessToday(loadReportBusinessInfo(deps.db));

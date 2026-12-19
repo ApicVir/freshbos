@@ -29,10 +29,14 @@ export async function markInvoicePaid(
   send: Send,
   inv: MarkPaidInvoice,
   fields: { date: string; type: string; note: string; sendClientNotification?: boolean },
-): Promise<MarkPaidResult> {
+  /** Stop, recording nothing, when the balance has risen above this (bulk Add Payments, #427). */
+  atMost?: string,
+): Promise<MarkPaidResult | { status: "balance_changed"; outstanding: string }> {
   let amount = Number(inv.outstanding ?? inv.amount ?? 0).toFixed(2);
   for (let attempt = 0; attempt < 3; attempt++) {
     if (Number(amount) <= 0) return { status: "already_paid" };
+    if (atMost !== undefined && Number(amount) > Number(atMost))
+      return { status: "balance_changed", outstanding: amount };
     try {
       await send("/api/resources/payments", "POST", {
         invoiceSourceId: inv.sourceId,
@@ -69,7 +73,7 @@ export type BulkPaymentResult =
 
 /**
  * One row of bulk Add a Payment (#360, FreshBooks' bulk payments). A row left at the invoice's full
- * balance pays whatever it owes now (as Mark as Paid). An amount the user typed is recorded only if
+ * balance pays whatever it owes now (as Mark as Paid), when that hasn't risen above what was shown. An amount the user typed is recorded only if
  * the balance is still the one they saw; otherwise nothing is recorded and the new balance is
  * returned, so a payment that landed meanwhile never turns a typed amount into an overpayment.
  */
@@ -86,7 +90,9 @@ export async function recordBulkPayment(
     note: entry.note,
     ...(entry.sendClientNotification ? { sendClientNotification: true } : {}),
   };
-  if (amount === listed) return markInvoicePaid(send, inv, fields);
+  // A row left at the balance pays what the invoice owes now, but only when that is no more than
+  // the list showed: a balance that rose (a payment deleted meanwhile) is reported, not paid (#427).
+  if (amount === listed) return markInvoicePaid(send, inv, fields, listed);
   try {
     await send("/api/resources/payments", "POST", {
       invoiceSourceId: inv.sourceId,

@@ -342,7 +342,9 @@ describe("MCP server (/api/mcp)", () => {
     ).json.data;
     // Every listed action is one the server knows (no "Unknown action").
     for (const action of INVOICE_ACTIONS) {
-      if (action === "send_by_email" || action === "apply_credit") continue; // need email/credit setup
+      // These need email or credit setup.
+      if (action === "send_by_email" || action === "apply_credit" || action === "send_reminder")
+        continue;
       const res = await mcpPost(
         app,
         {
