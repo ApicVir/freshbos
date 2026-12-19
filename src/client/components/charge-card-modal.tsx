@@ -226,7 +226,9 @@ export function ChargeCardModal({
     if (!info) return null;
     const outstandingMinor = currencyMinor(info.outstanding, currency);
     const amountMinor = amount.trim() ? currencyMinor(amount.trim(), currency) : outstandingMinor;
-    return cardAmountProblem(amountMinor, outstandingMinor, currency)?.message ?? null;
+    return (
+      cardAmountProblem(amountMinor, outstandingMinor, currency, "stripe", "staff")?.message ?? null
+    );
   };
 
   useEffect(() => {

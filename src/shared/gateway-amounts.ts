@@ -216,21 +216,56 @@ export function refundAmountProblem(
   return `${gateway === "paypal" ? "PayPal" : "Stripe"} refunds ${code} in steps of ${stripeChargeStepText(code, gateway)}: enter an amount in those steps, or refund the full payment.`;
 }
 
+/** Who a refusal is shown to: the client paying online, or staff charging a card (#545). */
+export type CardStepAudience = "client" | "staff";
+
+/**
+ * A balance split into the part the gateway can charge (whole steps, ¥8,765) and the fraction it
+ * can't (¥0.50). Minor units at the currency's scale.
+ */
+export function splitCardStep(
+  balanceMinor: number,
+  code: string,
+  gateway: ChargeGateway = "stripe",
+): { wholeMinor: number; fractionMinor: number } {
+  const step = chargeStepMinor(code, gateway);
+  const wholeMinor = Math.floor(balanceMinor / step) * step;
+  return { wholeMinor, fractionMinor: balanceMinor - wholeMinor };
+}
+
+/** The whole units of a split balance as text, without empty decimals ("8765 JPY", not "8765.00"). */
+export function wholeStepText(wholeMinor: number, code: string): string {
+  return `${formatCurrencyMinor(wholeMinor, code).replace(/\.0+$/, "")} ${code}`;
+}
+
 /**
  * Why a balance a card can't settle exactly can't be paid online: below the smallest amount a card is
- * charged in (a pre-#459 ¥0.50), or a whole-unit currency's balance with a fraction (¥8,765.50).
- * Staff settle the fraction with an exact payment; the rest can then be paid by card.
+ * charged in (KWD 0.005, a pre-#459 ¥0.50), or a whole-unit currency's balance with a fraction
+ * (¥8,765.50). Staff settle a balance below one step by recording it as a payment. A whole-unit
+ * fraction is settled the other way round (#545): charge the whole units by card first, then record
+ * the fraction as a payment, since a JPY, ISK or UGX payment of a fraction is refused while more
+ * than the fraction is still owed. Clients are told to contact the business; staff get those steps.
  */
 export function belowCardStepMessage(
   balanceMinor: number,
   code: string,
   gateway: ChargeGateway = "stripe",
+  audience: CardStepAudience = "client",
 ): string {
   const amount = `${formatCurrencyMinor(balanceMinor, code)} ${code}`;
   const payer = gateway === "paypal" ? "PayPal" : "a card";
-  if (balanceMinor < chargeStepMinor(code, gateway))
-    return `The ${amount} left on this invoice is less than the smallest amount ${payer} can be charged in ${code} (${stripeChargeStepText(code, gateway)}), so it can't be paid ${gateway === "paypal" ? "with PayPal" : "online"}. Please contact the business to settle it.`;
-  return `The ${amount} left on this invoice includes a fraction of a unit, which ${payer} can't be charged in ${code}, so it can't be paid ${gateway === "paypal" ? "with PayPal" : "online"}. Please contact the business to settle it.`;
+  const online = gateway === "paypal" ? "with PayPal" : "online";
+  if (balanceMinor < chargeStepMinor(code, gateway)) {
+    const why = `The ${amount} left on this invoice is less than the smallest amount ${payer} can be charged in ${code} (${stripeChargeStepText(code, gateway)})`;
+    return audience === "staff"
+      ? `${why}, so it can't be charged. Record it as a payment to settle the invoice.`
+      : `${why}, so it can't be paid ${online}. Please contact the business to settle it.`;
+  }
+  const why = `The ${amount} left on this invoice includes a fraction of a unit, which ${payer} can't be charged in ${code}`;
+  if (audience === "client")
+    return `${why}, so it can't be paid ${online}. Please contact the business to settle it.`;
+  const { wholeMinor, fractionMinor } = splitCardStep(balanceMinor, code, gateway);
+  return `${why}. Charge the whole ${wholeStepText(wholeMinor, code)} first, then record the ${formatCurrencyMinor(fractionMinor, code)} ${code} left as a payment.`;
 }
 
 /**
@@ -244,6 +279,7 @@ export function cardAmountProblem(
   outstandingMinor: number,
   currency: string,
   gateway: ChargeGateway = "stripe",
+  audience: CardStepAudience = "client",
 ): { status: 400 | 409; code: string; message: string } | null {
   const step = chargeStepMinor(currency, gateway);
   if (step === 1 || amountMinor % step === 0) return null;
@@ -259,7 +295,7 @@ export function cardAmountProblem(
     return {
       status: 409,
       code: "below_card_minimum",
-      message: belowCardStepMessage(amountMinor, currency, gateway),
+      message: belowCardStepMessage(amountMinor, currency, gateway, audience),
     };
   return null;
 }

@@ -271,7 +271,9 @@ function chargeAmountMinor(
       400,
       `You can charge up to ${formatCurrencyMinor(outstandingMinor, inv.currencyCode)} on this invoice`,
     );
-  const step = cardAmountProblem(amountMinor, outstandingMinor, currency);
+  // Staff get the next step (record the fraction, or charge the whole units first), not the client's
+  // "contact the business" (#545).
+  const step = cardAmountProblem(amountMinor, outstandingMinor, currency, "stripe", "staff");
   if (step) throw new OpError(step.status, step.message, { code: step.code });
   const chargeMinor = stripeCardCharge(amountMinor, 0, currency).chargeMinor;
   return { amountMinor, chargeText: formatCurrencyMinor(chargeMinor, currency) };

@@ -31,7 +31,12 @@ import {
   invoices,
   recurringProfiles,
 } from "../../db/schema";
-import { cardAmountProblem, stripeCardCharge } from "../../shared/gateway-amounts";
+import {
+  cardAmountProblem,
+  splitCardStep,
+  stripeCardCharge,
+  wholeStepText,
+} from "../../shared/gateway-amounts";
 import { currencyMinor, formatCurrencyMinor, parseMinor } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import { loadReportBusinessInfo } from "../repositories/business-info";
@@ -548,8 +553,15 @@ export async function autoBillInvoice(
   // owner settles the fraction with an exact payment.
   const balanceMinor = currencyMinor(outstanding ?? 0, currency);
   if (cardAmountProblem(balanceMinor, balanceMinor, currency)) {
+    // A whole-unit fraction (¥8,765.50) is settled by charging the whole units first: a ¥0.50 payment
+    // is refused while more is owed (#545). Below one step (KWD 0.005), recording it settles it.
+    const { wholeMinor, fractionMinor } = splitCardStep(balanceMinor, currency);
+    const next =
+      wholeMinor > 0
+        ? `Charge the whole ${wholeStepText(wholeMinor, currency)} to the card with Charge Card first, then record the ${formatCurrencyMinor(fractionMinor, currency)} ${currency} left as a payment.`
+        : "Record the fraction as a payment, then charge the rest.";
     notify(
-      `${label}: the ${formatCurrencyMinor(balanceMinor, currency)} ${currency} left on this invoice can't be charged to a card exactly (Stripe charges ${currency} in larger steps), so no card was charged. Record the fraction as a payment, then charge the rest.`,
+      `${label}: the ${formatCurrencyMinor(balanceMinor, currency)} ${currency} left on this invoice can't be charged to a card exactly (Stripe charges ${currency} in larger steps), so no card was charged. ${next}`,
       label,
     );
     return { status: "skipped", reason: "not-chargeable" };
