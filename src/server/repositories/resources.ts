@@ -3025,6 +3025,9 @@ function recurringTemplateMath(
 // Balance & Status Propagation Helpers
 // ----------------------------------------------------------------------------
 
+/** rawJson flag: the invoice shows as sent only because a payment was recorded on a draft. */
+const DRAFT_UNTIL_PAID = "draft_until_paid";
+
 export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: string) {
   const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
   const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
@@ -3053,8 +3056,13 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
   let displayStatus = inv.displayStatus || "sent";
   let datePaid: string | null = inv.datePaid;
   // displayStatus is what an update sets ("Mark as Sent"); v3Status is derived here, so it can't decide.
+  const prevRaw = isRecord(inv.rawJson) ? inv.rawJson : {};
+  // A payment on a draft shows it as sent, but it was never sent: if the payments go away it is a
+  // draft again, not Overdue, and no late reminder goes out (#360). Sending it clears the marker.
+  const draftUntilPaid = prevRaw[DRAFT_UNTIL_PAID] === true;
+  let keepDraftMarker = false;
   const wasDraft = inv.displayStatus
-    ? inv.displayStatus === "draft"
+    ? inv.displayStatus === "draft" || (draftUntilPaid && inv.displayStatus === "sent")
     : inv.status === "draft" || inv.v3Status === "draft";
   // A sent invoice that comes to 0 with nothing outstanding is settled, as after FreshBooks' Mark as
   // Bad Debt (a negative "Bad Debt" line, then a $0 payment): Paid, never Sent or Overdue.
@@ -3065,13 +3073,19 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
     v3Status = "paid";
     statusStr = "paid";
     statusInt = 4;
-    if (displayStatus === "draft") displayStatus = "sent";
+    if (wasDraft) {
+      displayStatus = "sent";
+      keepDraftMarker = true;
+    }
     datePaid = activePays[0]?.date ?? inv.datePaid ?? today;
   } else if (paidAmount > 0 && outstandingAmount > 0) {
     paymentStatus = "partial";
     v3Status = isOverdue ? "overdue" : "partial";
     statusStr = v3Status;
-    if (displayStatus === "draft") displayStatus = "sent";
+    if (wasDraft) {
+      displayStatus = "sent";
+      keepDraftMarker = true;
+    }
     statusInt = displayStatus === "viewed" ? 3 : 2;
     datePaid = null;
   } else {
@@ -3090,7 +3104,9 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
     datePaid = null;
   }
 
-  const raw = isRecord(inv.rawJson) ? { ...inv.rawJson } : {};
+  const raw: Record<string, unknown> = { ...prevRaw };
+  if (keepDraftMarker) raw[DRAFT_UNTIL_PAID] = true;
+  else delete raw[DRAFT_UNTIL_PAID];
   const updatedTs = fbTimestamp();
   raw.amount = moneyObj(totalAmount, currency);
   raw.paid = moneyObj(paidAmount, currency);
@@ -7601,6 +7617,8 @@ function updateTypedResourceImpl(
           ? { marked_sent_at: nowIso }
           : {}),
       };
+      // Marked as sent (or viewed) by hand: no longer a draft that only a payment made look sent.
+      if (reqStatus && displayStatus !== "draft") delete nextRaw[DRAFT_UNTIL_PAID];
 
       // A discount change re-spreads the discount over the lines, so each line's tax changes too:
       // rewrite the lines then as well, not only when new lines were sent.
@@ -10708,6 +10726,11 @@ async function executeAsyncResourceAction(
         const inv = db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get();
         if (inv) {
           const raw = isRecord(inv.rawJson) ? { ...inv.rawJson } : {};
+          // Emailed: it really was sent now, even if a payment had already marked a draft sent.
+          if (raw[DRAFT_UNTIL_PAID] === true && inv.status !== "draft") {
+            delete raw[DRAFT_UNTIL_PAID];
+            db.update(invoices).set({ rawJson: raw }).where(eq(invoices.sourceId, sourceId)).run();
+          }
           if (inv.status === "draft" || inv.v3Status === "draft" || Number(raw.status) === 1) {
             raw.status = 2;
             raw.display_status = "sent";
@@ -11063,6 +11086,7 @@ function executeSyncResourceAction(
         raw.status = 2;
         raw.display_status = "sent";
         raw.sentid = 1;
+        delete raw[DRAFT_UNTIL_PAID];
         db.update(invoices)
           .set({
             displayStatus: "sent",
