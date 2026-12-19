@@ -12,6 +12,12 @@
  * "," and "." are read the way the business locale writes numbers (readDecimal), typed or pasted:
  * "1,234.50" is 1234.50, never 1.2345. When the field is left it shows the number that is stored
  * ("1,234.50" → "1234.50"), and a key or paste it can't take is said, not silently dropped.
+ *
+ * A refused key stops the typing (R5 bug 1): the field turns red with the reason, and every key
+ * after it is refused too until the person deletes something or replaces the text. Otherwise the
+ * digits after a dropped key would still go in ("1,00.00" → "1,000", "-5" → "5", "12.345" → ...),
+ * and the amount saved would differ from the one typed by orders of magnitude. The field always
+ * shows exactly the number it reports.
  */
 import { useEffect, useRef, useState } from "react";
 import type { InputHTMLAttributes } from "react";
@@ -77,12 +83,15 @@ function validGroups(parts: string[], typing: boolean): boolean {
  * - one appears more than once: it groups thousands ("1,234,567");
  * - one appears once: it is the decimal separator, except the locale's thousands separator followed
  *   by exactly three digits ("1,234" is 1234 in English, 1.234 in German; "12,5" is 12.5 in both).
+ * In a whole-number field (`whole`, a JPY amount) the locale's thousands separator only groups:
+ * "1,2" is the start of "1,234", not 1.2.
  * Null when the text has anything but digits, separators and a leading "-".
  */
 export function readDecimal(
   text: string,
   decimalSeparator: DecimalSeparator = ".",
   typing = true,
+  whole = false,
 ): Reading | null {
   const negative = text.startsWith("-");
   const body = negative ? text.slice(1) : text;
@@ -103,6 +112,8 @@ export function readDecimal(
   const parts = body.split(sep);
   if (parts.length > 2)
     return { negative, int: parts.join(""), frac: null, grouped: validGroups(parts, typing) };
+  if (whole && sep !== decimalSeparator)
+    return { negative, int: parts.join(""), frac: null, grouped: validGroups(parts, typing) };
   const [head = "", tail = ""] = parts;
   if (sep !== decimalSeparator && tail.length === 3 && /^[1-9]\d{0,2}$/.test(head))
     return { negative, int: head + tail, frac: null, grouped: true };
@@ -110,8 +121,12 @@ export function readDecimal(
 }
 
 /** The number in the field's text: "" and a lone "-" or separator are 0; "12,5" is 12.5. */
-export function parseDecimalText(text: string, decimalSeparator: DecimalSeparator = "."): number {
-  const r = readDecimal(text.trim(), decimalSeparator, false);
+export function parseDecimalText(
+  text: string,
+  decimalSeparator: DecimalSeparator = ".",
+  whole = false,
+): number {
+  const r = readDecimal(text.trim(), decimalSeparator, false, whole);
   if (!r) return 0;
   const n = Number(`${r.negative ? "-" : ""}${r.int || "0"}.${r.frac || "0"}`);
   // "-" and "-0" are 0, not -0.
@@ -124,7 +139,7 @@ function ruleProblem(r: Reading, rules: DecimalRules): string | null {
   if (r.negative && !allowNegative) return "This amount can't be negative.";
   if (r.int.length > maxIntegerDigits)
     return `Up to ${maxIntegerDigits} digits before the decimal point.`;
-  if (r.frac !== null && maxDecimals === 0 && r.frac.length > 0) return "Enter a whole number.";
+  if (r.frac !== null && maxDecimals === 0) return "Enter a whole number.";
   if (r.frac !== null && r.frac.length > maxDecimals)
     return `Up to ${maxDecimals} ${maxDecimals === 1 ? "decimal" : "decimals"}.`;
   return null;
@@ -140,46 +155,74 @@ function plain(r: Reading): string {
  * accounting negative "(50.00)" as -50.00, and thousands separators read as typed text is. Null when
  * it has anything else (letters, "e").
  */
-function readPasted(raw: string, decimalSeparator: DecimalSeparator): Reading | null {
+function readPasted(
+  raw: string,
+  decimalSeparator: DecimalSeparator,
+  whole: boolean,
+): Reading | null {
   let text = raw.replaceAll(/[\s\p{Sc}']/gu, "").replaceAll(/^[A-Z]{3}|[A-Z]{3}$/g, "");
   const parens = /^\((.*)\)$/.exec(text);
   if (parens) text = `-${parens[1]}`;
   if (text.startsWith("-") && /^-[A-Z]{3}/.test(text)) text = `-${text.slice(4)}`;
-  const r = readDecimal(text, decimalSeparator, false);
+  const r = readDecimal(text, decimalSeparator, false, whole);
   return r && r.grouped && (r.int || r.frac) ? r : null;
 }
 
 export type DecimalChange = {
   /** What the field shows now: the new text, or the old one when the change was refused. */
   text: string;
-  /** Why a paste or a digit was refused, to tell the person. */
+  /** Why a paste or a key was refused, to tell the person. While set, further keys are refused. */
   refused?: string;
 };
+
+/** What to type instead, in the field's own separators: "Type a number like 1,234.50." */
+function example(sep: DecimalSeparator): string {
+  return sep === "," ? "1.234,50" : "1,234.50";
+}
 
 /**
  * The field after a change: `next` when it is (or can become) a number under the rules, pasted text
  * cleaned up when that makes it one, else `prev` with the reason.
+ *
+ * `blocked` is the reason an earlier key was refused: until the person deletes something or
+ * replaces the text, every added key is refused too, so the digits typed after a refused key never
+ * make a different number ("12.345" stays "12.34" and says why; it never becomes "12.35" or "1234").
  */
-export function decimalChange(next: string, prev: string, rules: DecimalRules = {}): DecimalChange {
+export function decimalChange(
+  next: string,
+  prev: string,
+  rules: DecimalRules = {},
+  blocked: string | null = null,
+): DecimalChange {
   const sep = rules.decimalSeparator ?? ".";
+  const whole = rules.maxDecimals === 0;
   const pasted = next.length - prev.length >= 2;
   if (!pasted) {
-    const r = readDecimal(next, sep, true);
-    // A key that isn't a digit, separator or leading minus is ignored (letters, "e", a second "-").
-    if (!r) return { text: prev };
-    const problem = ruleProblem(r, rules);
     const deleting = next.length < prev.length;
+    // A key typed after a refused one (not a deletion, not a replacement of the text) is refused.
+    if (blocked && next.length > prev.length) return { text: prev, refused: blocked };
+    const r = readDecimal(next, sep, true, whole);
+    // A key that isn't a digit, separator or leading minus (letters, "e", a second "-").
+    if (!r)
+      return deleting
+        ? { text: next }
+        : { text: prev, refused: `Type digits only, like ${example(sep)}.` };
+    const problem = ruleProblem(r, rules);
     if (problem) {
       // Deleting from text that already broke the rules (a stored 12.345 in a 2-decimal field) is fine.
-      const before = readDecimal(prev, sep, true);
+      const before = readDecimal(prev, sep, true, whole);
       if (deleting && before && ruleProblem(before, rules)) return { text: next };
       return { text: prev, refused: problem };
     }
-    // A separator that can't be a thousands separator there ("1.2.") is ignored; deleting is fine.
-    if (!r.grouped && !deleting) return { text: prev };
+    // A separator that can't be a thousands separator there ("1.2.", "1,00."); deleting is fine.
+    if (!r.grouped && !deleting)
+      return {
+        text: prev,
+        refused: `Check the separators: thousands go in groups of 3, like ${example(sep)}.`,
+      };
     return { text: next };
   }
-  const r = readPasted(next, sep);
+  const r = readPasted(next, sep, whole);
   if (!r) return { text: prev, refused: "Paste a number, like 1234.50." };
   const problem = ruleProblem(r, rules);
   return problem ? { text: prev, refused: problem } : { text: plain(r) };
@@ -194,12 +237,16 @@ export function acceptDecimalText(next: string, prev: string, rules: DecimalRule
  * The stored number's plain text when the field is left: "030" → "30", "12," → "12", "-" → "",
  * ",5" → "0.5", "1,234.50" → "1234.50".
  */
-export function tidyDecimalText(text: string, decimalSeparator: DecimalSeparator = "."): string {
-  const r = readDecimal(text.trim(), decimalSeparator, false);
+export function tidyDecimalText(
+  text: string,
+  decimalSeparator: DecimalSeparator = ".",
+  whole = false,
+): string {
+  const r = readDecimal(text.trim(), decimalSeparator, false, whole);
   if (!r) return text;
   if (!r.int && !r.frac) return "";
-  const whole = r.int.replace(/^0+(?=\d)/, "") || "0";
-  const out = r.frac ? `${whole}.${r.frac}` : whole;
+  const intText = r.int.replace(/^0+(?=\d)/, "") || "0";
+  const out = r.frac ? `${intText}.${r.frac}` : intText;
   return /^0(\.0*)?$/.test(out) ? out : (r.negative ? "-" : "") + out;
 }
 
@@ -247,23 +294,29 @@ export function DecimalInput({
   maxIntegerDigits,
   blankZero,
   onBlur,
+  onKeyDown,
+  onFocus,
   ...rest
 }: DecimalInputProps) {
   const decimalSeparator = localeDecimalSeparator(defaultLocale());
   const rules = { allowNegative, maxDecimals, maxIntegerDigits, decimalSeparator };
+  const whole = maxDecimals === 0;
   const [text, setText] = useState(() =>
     decimalTextOf(value, maxDecimals, blankZero, decimalSeparator),
   );
+  // Why the last key was refused: the field is red and takes no more keys until corrected.
+  const [blocked, setBlocked] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   // A new value from outside (an item picked, a mode switched) replaces the text; the value this
   // field just reported (the same number) doesn't, so "-", "0." and "030" stay as typed.
   useEffect(() => {
     const outside = typeof value === "string" ? parseDecimalText(value, ".") : (value ?? 0);
-    setText((current) =>
-      parseDecimalText(current, decimalSeparator) === outside
-        ? current
-        : decimalTextOf(value, maxDecimals, blankZero, decimalSeparator),
-    );
+    setText((current) => {
+      if (parseDecimalText(current, decimalSeparator, whole) === outside) return current;
+      setBlocked(null);
+      input.current?.setCustomValidity("");
+      return decimalTextOf(value, maxDecimals, blankZero, decimalSeparator);
+    });
   }, [value, maxDecimals, blankZero, decimalSeparator]);
   // A refused paste or digit is said in the browser's own bubble, and cleared by the next change.
   const tell = (message: string) => {
@@ -280,23 +333,43 @@ export function DecimalInput({
       inputMode="decimal"
       autoComplete="off"
       value={text}
+      aria-invalid={blocked ? true : rest["aria-invalid"]}
+      title={blocked ?? rest.title}
+      data-refused={blocked ? "" : undefined}
+      onKeyDown={(e) => {
+        // Backspace, Delete or Escape starts the correction, even in an empty field ("-" refused).
+        if (blocked && ["Backspace", "Delete", "Escape"].includes(e.key)) {
+          setBlocked(null);
+          e.currentTarget.setCustomValidity("");
+        }
+        onKeyDown?.(e);
+      }}
+      onFocus={(e) => {
+        // Coming back to the field to fix it: it takes keys again (the text is the number reported).
+        if (blocked) {
+          setBlocked(null);
+          e.currentTarget.setCustomValidity("");
+        }
+        onFocus?.(e);
+      }}
       onChange={(e) => {
         e.currentTarget.setCustomValidity("");
-        const change = decimalChange(e.target.value, text, rules);
+        const change = decimalChange(e.target.value, text, rules, blocked);
+        // A refused key keeps the field invalid (a form won't submit) until it is corrected.
+        setBlocked(change.refused ?? null);
         if (change.refused) tell(change.refused);
         if (change.text === text) return;
         setText(change.text);
-        const tidy = tidyDecimalText(change.text, decimalSeparator);
-        onValueChange(parseDecimalText(change.text, decimalSeparator), tidy || change.text);
+        const tidy = tidyDecimalText(change.text, decimalSeparator, whole);
+        onValueChange(parseDecimalText(change.text, decimalSeparator, whole), tidy || change.text);
       }}
       onBlur={(e) => {
-        e.currentTarget.setCustomValidity("");
         // Shows the number that is stored: "1,234.50" → "1234.50", "030" → "30".
-        const tidy = tidyDecimalText(text, decimalSeparator);
+        const tidy = tidyDecimalText(text, decimalSeparator, whole);
         const display = shown(tidy, decimalSeparator);
         if (display !== text) {
           setText(display);
-          onValueChange(parseDecimalText(display, decimalSeparator), tidy);
+          onValueChange(parseDecimalText(display, decimalSeparator, whole), tidy);
         }
         onBlur?.(e);
       }}
