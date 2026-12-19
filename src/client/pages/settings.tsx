@@ -1369,14 +1369,15 @@ export function SettingsDetailPage() {
   };
 
   const doSave = () => unsaved.whileSaving(saveSection);
-  const saveSection = async () => {
-    if (!editable) return;
+  // Resolves true once saved, false when it wasn't (the unsaved-changes guard, #645).
+  const saveSection = async (): Promise<boolean> => {
+    if (!editable) return false;
     const problem = validate();
     setInvalid(problem);
     if (problem) {
       toast(problem.message, "error");
       focusFirstInvalid();
-      return;
+      return false;
     }
     const payload: Record<string, unknown> = { ...form };
     // Secrets are write-only: "" means unchanged (omit it), null clears it. Never send the "is set" flags back.
@@ -1419,8 +1420,10 @@ export function SettingsDetailPage() {
       await qc.invalidateQueries({ queryKey: ["business-profile"] });
       await qc.invalidateQueries({ queryKey: ["auth-session"] });
       toast(`${meta?.title ?? "Settings"} saved`, "success");
+      return true;
     } catch (e) {
       toast(`Couldn't save settings: ${errMsg(e)}`, "error");
+      return false;
     }
   };
 
