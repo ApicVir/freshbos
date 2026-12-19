@@ -1,9 +1,18 @@
 /** Sent emails (/api/emails, /api/emails/send) and per-user notifications (/api/notifications*). */
 import { statementPeriodProblem } from "../../shared/client-statement";
-import { desc, eq, notLike } from "drizzle-orm";
+import { and, desc, eq, gte, lt, notLike } from "drizzle-orm";
 import { AUTOMATIC_AUDIT_PREFIX } from "../audit/record-changes";
 import { z } from "zod";
-import { agreements, appEvents, clients, invoices, retainers } from "../../db/schema";
+import {
+  agreements,
+  appEvents,
+  clients,
+  documentComments,
+  estimates,
+  invoices,
+  projects,
+  retainers,
+} from "../../db/schema";
 import { isAccountEmailType } from "../../shared/account-emails";
 import { resolveEmailTemplate } from "../../shared/email-templates";
 import { LOCKED_SKIP_EVENT, lockedSkipsNotification } from "../recurring/locked-skips";
@@ -13,7 +22,14 @@ import { getTeamMemberByUserId } from "../services/auth-service";
 import type { ModuleKey } from "../services/auth-service";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
 import { isoDateField, isRecord, sessionOf, stringOrNull } from "./domain-shared";
-import { assertClientRefsVisible, canSeeSentEmail, clientFilterOf } from "./record-scope";
+import {
+  assertClientRefsVisible,
+  assertVisible,
+  canSeeSentEmail,
+  clientFilterOf,
+  scopeOf,
+} from "./record-scope";
+import { isUnscoped } from "../services/record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -168,7 +184,14 @@ export const sendEmailOp = defineOp({
 // Notifications (read state is per user)
 // ---------------------------------------------------------------------------
 
+/** Notifications the bell shows. */
 const RECENT_EVENTS = 40;
+/** Events read per query while looking for the caller's notifications. */
+const EVENT_PAGE = 200;
+/** Most events read for one bell, so a very busy account can't make it slow. */
+const MAX_EVENTS_SCANNED = 5000;
+/** How far back the bell looks. FreshBooks: "Notifications older than 5 months are automatically deleted". */
+const NOTIFICATION_MONTHS = 5;
 
 /** The module a caller needs to see an event. Events that map to no module are shown only to members with Settings access. */
 function moduleForEvent(type: string, payload: Record<string, unknown>): ModuleKey | null {
@@ -180,6 +203,15 @@ function moduleForEvent(type: string, payload: Record<string, unknown>): ModuleK
   if (type.startsWith("agreements.") || type.startsWith("agreement_templates.")) return "estimates";
   if (type === "checkout_link.paid" || type.startsWith("payments.")) return "payments";
   if (type.startsWith("banking.")) return "banking";
+  // Comments on a document go to whoever works with that kind of document (#353).
+  if (type === "document.comment_added") {
+    const entity = String(payload.entityType ?? "");
+    if (entity === "invoice") return "invoices";
+    if (entity === "estimate") return "estimates";
+    if (entity === "project") return "projects";
+    return null;
+  }
+  if (type.startsWith("project.")) return "projects";
   if (
     type === "clients.card_saved" ||
     type === "clients.card_removed" ||
@@ -206,31 +238,74 @@ function moduleForEvent(type: string, payload: Record<string, unknown>): ModuleK
 /** Events that are never notifications: sign-ins happen all day and are not news. */
 const QUIET_EVENTS = new Set(["auth.login", "auth.two_factor.failed"]);
 
-/**
- * The recent events the caller is notified about: those their modules cover, minus quiet events
- * and things they did themselves (their own sign-in, settings change or new record).
- */
-function notificationEvents(ctx: OpContext) {
+type AppEventRow = typeof appEvents.$inferSelect;
+
+/** Whether the caller is told about `ev`: their modules cover it, it isn't quiet, and they didn't do it. */
+function concernsCaller(ctx: OpContext, ev: AppEventRow): boolean {
   const auth = sessionOf(ctx);
+  if (QUIET_EVENTS.has(ev.type)) return false;
+  const payload = isRecord(ev.payloadJson) ? ev.payloadJson : {};
+  if (payload.userSourceId && payload.userSourceId === auth.userSourceId) return false;
+  // A team reply recorded before replies carried their author (#353): not news to anyone.
+  if (
+    ev.type === "document.comment_added" &&
+    payload.authorType === "staff" &&
+    !payload.userSourceId
+  )
+    return false;
+  // Events carry client names and amounts: only show the ones the caller's modules cover.
   const modules = auth.member.permissions.modules;
-  return (
-    ctx.db
+  const module = moduleForEvent(ev.type, payload);
+  return module ? modules[module] === true : modules.settings === true;
+}
+
+/** The oldest event time the bell shows: five months ago. */
+function notificationCutoff(now = new Date()): string {
+  const d = new Date(now);
+  d.setUTCMonth(d.getUTCMonth() - NOTIFICATION_MONTHS);
+  return d.toISOString();
+}
+
+/**
+ * The caller's latest notifications, newest first: the events of the last five months that concern
+ * them and that `build` turns into an item (null: hidden from them, e.g. Client Access), up to
+ * `limit`. The events are read a page at a time and filtered before the limit, so a run of other
+ * work (41 new clients) can't push the caller's notifications out of the bell.
+ */
+function collectNotifications<T>(
+  ctx: OpContext,
+  build: (ev: AppEventRow) => T | null,
+  limit = RECENT_EVENTS,
+): T[] {
+  const cutoff = notificationCutoff();
+  const out: T[] = [];
+  let before: number | null = null;
+  let scanned = 0;
+  while (out.length < limit && scanned < MAX_EVENTS_SCANNED) {
+    const conditions = [
+      // The audit trail of automatic changes (src/server/audit/record-changes.ts) is not news.
+      notLike(appEvents.type, `${AUTOMATIC_AUDIT_PREFIX}%`),
+      gte(appEvents.receivedAt, cutoff),
+    ];
+    if (before !== null) conditions.push(lt(appEvents.id, before));
+    const page = ctx.db
       .select()
       .from(appEvents)
-      // The audit trail of automatic changes (src/server/audit/record-changes.ts) is not news.
-      .where(notLike(appEvents.type, `${AUTOMATIC_AUDIT_PREFIX}%`))
+      .where(and(...conditions))
       .orderBy(desc(appEvents.id))
-      .limit(RECENT_EVENTS)
-      .all()
-      .filter((ev) => {
-        if (QUIET_EVENTS.has(ev.type)) return false;
-        const payload = isRecord(ev.payloadJson) ? ev.payloadJson : {};
-        if (payload.userSourceId && payload.userSourceId === auth.userSourceId) return false;
-        // Events carry client names and amounts: only show the ones the caller's modules cover.
-        const module = moduleForEvent(ev.type, payload);
-        return module ? modules[module] === true : modules.settings === true;
-      })
-  );
+      .limit(EVENT_PAGE)
+      .all();
+    for (const ev of page) {
+      if (!concernsCaller(ctx, ev)) continue;
+      const item = build(ev);
+      if (item !== null) out.push(item);
+      if (out.length >= limit) break;
+    }
+    scanned += page.length;
+    if (page.length < EVENT_PAGE) break;
+    before = page[page.length - 1].id;
+  }
+  return out;
 }
 
 const EVENT_TITLES: Record<string, string> = {
@@ -338,309 +413,425 @@ export function eventTitle(type: string): string {
   return words || "Activity";
 }
 
+type NotificationItem = {
+  id: string;
+  eventId: number;
+  type: string;
+  title: string;
+  message: string;
+  entityType: string | null;
+  entitySourceId: string | null;
+  clientSourceId: string | null;
+  linkUrl: string;
+  createdAt: string;
+};
+
+/** The first lines of a comment, for a notification. */
+function preview(body: unknown, max = 140): string {
+  const flat = String(body ?? "")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+/** Turns an event into the caller's notification, or null when it's about something hidden from them. */
+function notificationBuilder(ctx: OpContext): (ev: AppEventRow) => NotificationItem | null {
+  const { db } = ctx;
+  const profile = getBusinessProfile(db);
+  const scoped = Boolean(clientFilterOf(ctx)) || !isUnscoped(scopeOf(ctx));
+  const build = buildNotification(ctx, profile);
+  return (ev) => {
+    const item = build(ev);
+    return !scoped || notificationVisible(ctx, item) ? item : null;
+  };
+}
+
+function buildNotification(
+  ctx: OpContext,
+  profile: ReturnType<typeof getBusinessProfile>,
+): (ev: AppEventRow) => NotificationItem {
+  const { db } = ctx;
+  const money = (amount: unknown, currency: unknown) =>
+    formatMoney(Number(amount) || 0, String(currency || profile.currency), profile.locale);
+
+  const invoiceOf = (id: string | null) =>
+    id
+      ? db
+          .select({ number: invoices.invoiceNumber, currencyCode: invoices.currencyCode })
+          .from(invoices)
+          .where(eq(invoices.sourceId, id))
+          .get()
+      : undefined;
+  // "Acme Inc." or "Jane Doe": who a client event is about.
+  const clientNameOf = (id: string | null) => {
+    if (!id) return null;
+    const c = db
+      .select({
+        organization: clients.organization,
+        firstName: clients.firstName,
+        lastName: clients.lastName,
+      })
+      .from(clients)
+      .where(eq(clients.sourceId, id))
+      .get();
+    if (!c) return null;
+    return (
+      c.organization?.trim() || [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || null
+    );
+  };
+  const retainerTitle = (id: string | null) =>
+    id
+      ? (db.select({ t: retainers.title }).from(retainers).where(eq(retainers.sourceId, id)).get()
+          ?.t ?? null)
+      : null;
+
+  return (ev) => {
+    const p = isRecord(ev.payloadJson) ? ev.payloadJson : {};
+    let title = eventTitle(ev.type);
+    let message = "";
+    let entityType: string | null = null;
+    let entitySourceId: string | null = null;
+    const clientSourceId: string | null = stringOrNull(p.clientSourceId);
+    let linkUrl = "/";
+
+    if (ev.type === "invoice.paid") {
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      title = `Payment received${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
+      // The balance when it was paid (src/server/app-context.ts): partial, or paid in full.
+      if (p.invoiceOutstanding !== undefined)
+        title =
+          Number(p.invoiceOutstanding) > 0
+            ? `Partial payment received${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`
+            : `Invoice ${p.invoiceNumber ?? ""} paid in full`.replaceAll(/\s+/g, " ");
+      message = p.autoBill
+        ? `${p.organization || "A client"}'s saved ${p.autoBillMethod === "bank" ? "bank account was debited" : "card was charged"} ${p.amount ? money(p.amount, p.currencyCode) : "for the invoice"}.`
+        : `${p.organization || "A client"} paid ${p.amount ? money(p.amount, p.currencyCode) : "an invoice"}.`;
+      linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
+    } else if (ev.type === "payments.refunded" || ev.type === "payments.refund_not_applied") {
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      const label = p.invoiceNumber ? ` on invoice ${p.invoiceNumber}` : "";
+      if (ev.type === "payments.refunded") {
+        title = `Payment ${p.full ? "refunded" : "partly refunded"}${label}`;
+        message = `${p.amount ? money(p.amount, p.currencyCode) : "A payment"} was refunded${p.source === "stripe" ? " in Stripe" : p.source === "paypal" ? " in PayPal" : ""}${p.organization ? ` to ${p.organization}` : ""}.`;
+      } else {
+        title = `A Stripe refund couldn't be recorded${label}`;
+        message = String(p.message ?? "");
+      }
+      linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
+    } else if (ev.type === LOCKED_SKIP_EVENT) {
+      ({ title, message } = lockedSkipsNotification(p));
+      linkUrl = "/settings/accounting";
+    } else if (ev.type === "invoice.autobill_retrying") {
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      title = `Automatic payment failed, retrying${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
+      message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The payment failed."} It will be tried again${typeof p.retryAt === "string" ? ` on ${p.retryAt.slice(0, 10)}` : " within 24 hours"}.`;
+      linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
+    } else if (ev.type === "invoice.autobill_failed") {
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      title = `Automatic charge didn't go through${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
+      message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The saved card wasn't charged."}`;
+      linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
+    } else if (ev.type === "invoice.card_charge_failed") {
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      title = `${p.method === "bank" ? "Bank debit" : "Card charge"} didn't go through${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
+      message = `${p.organization ? `${p.organization}: ` : ""}${p.card ? `${p.card}: ` : ""}${p.message ?? "The payment failed."}`;
+      linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
+    } else if (ev.type === "clients.card_saved" || ev.type === "clients.card_removed") {
+      entityType = "client";
+      entitySourceId = stringOrNull(p.clientSourceId);
+      title =
+        ev.type === "clients.card_saved"
+          ? "Payment method saved for automatic billing"
+          : p.reason === "mandate_inactive"
+            ? "Bank debit authorization revoked"
+            : "Saved payment method removed";
+      const who = clientNameOf(entitySourceId);
+      message = [who, p.card ? String(p.card) : ""].filter(Boolean).join(": ");
+      linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
+    } else if (
+      ev.type === "clients.card_setup_started" ||
+      ev.type === "clients.card_requested" ||
+      ev.type === "client_portal.login"
+    ) {
+      entityType = "client";
+      entitySourceId = stringOrNull(p.clientSourceId);
+      const who = clientNameOf(entitySourceId) ?? "A client";
+      if (ev.type === "clients.card_setup_started") {
+        title = `${who} started adding a payment method`;
+        message = "They were sent to Stripe's secure page. You're told again when it's saved.";
+      } else if (ev.type === "clients.card_requested") {
+        title = `Card details requested from ${who}`;
+      } else {
+        title = `${who} signed in to their client account`;
+      }
+      linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
+    } else if (ev.type === "clients.merged") {
+      entityType = "client";
+      entitySourceId = stringOrNull(p.clientSourceId);
+      title = "Clients merged";
+      message = `${p.mergedClientName || "A client"} was merged into ${p.clientName || "another client"}.`;
+      linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
+    } else if (
+      ev.type === "client_portal.team_invited" ||
+      ev.type === "client_portal.team_removed"
+    ) {
+      entityType = "client";
+      entitySourceId = stringOrNull(p.clientSourceId);
+      title =
+        ev.type === "client_portal.team_invited"
+          ? "Client invited a team member"
+          : "Client portal team member removed";
+      message = String(p.email ?? "");
+      linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
+    } else if (ev.type === "invoice.viewed") {
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      title = `Invoice ${p.invoiceNumber || ""} viewed`.replaceAll(/\s+/g, " ");
+      message = `${p.organization || "A client"} opened the invoice.`;
+      linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
+    } else if (ev.type === "estimate.viewed") {
+      entityType = "estimate";
+      entitySourceId = stringOrNull(p.estimateSourceId);
+      title = `Estimate ${p.estimateNumber || ""} viewed`.replaceAll(/\s+/g, " ");
+      message = `${p.organization || "A client"} opened the estimate.`;
+      linkUrl = entitySourceId ? `/estimates/${entitySourceId}` : "/estimates";
+    } else if (ev.type === "estimate.accepted" || ev.type === "estimates.mark_accepted") {
+      entityType = "estimate";
+      entitySourceId = stringOrNull(p.estimateSourceId ?? p.sourceId);
+      title = `Estimate ${p.estimateNumber || ""} accepted`.replaceAll(/\s+/g, " ");
+      message = p.signatureName ? `Accepted by ${p.signatureName}.` : "The estimate was accepted.";
+      linkUrl = entitySourceId ? `/estimates/${entitySourceId}` : "/estimates";
+    } else if (ev.type === "checkout_link.paid") {
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      title = "Checkout link payment received";
+      message = `${p.customerName || "A customer"} paid ${money(p.amount, p.currencyCode)}.`;
+      linkUrl = "/payments";
+    } else if (ev.type === "banking.connection_broken") {
+      entityType = "banking";
+      entitySourceId = stringOrNull(p.connectionSourceId);
+      title = "Bank connection needs attention";
+      message = `${p.institutionName || "A bank account"} stopped syncing. Reconnect it to keep importing transactions.`;
+      linkUrl = "/banking";
+    } else if (ev.type === "banking.sync" || ev.type === "banking.import_statement") {
+      entityType = "banking";
+      entitySourceId = stringOrNull(p.sourceId ?? p.bankConnectionSourceId);
+      title = ev.type === "banking.sync" ? "Bank feed synced" : "Bank statement imported";
+      message = `${p.syncedTransactions ?? p.importedTransactionsCount ?? 0} transactions processed.`;
+      linkUrl = "/accounting";
+    } else if (ev.type === "auth.invite_accepted" && typeof p.userSourceId === "string") {
+      const member = getTeamMemberByUserId(db, p.userSourceId);
+      if (member) message = `${member.fullName || member.email} joined as ${member.roleLabel}.`;
+      linkUrl = "/team-members";
+    } else if (
+      ev.type === "recurring.invoice_sent" ||
+      ev.type === "recurring.send_failed" ||
+      ev.type === "invoices.reminder" ||
+      ev.type === "invoices.late_fee"
+    ) {
+      // Sent on their own by the alarm: recurring templates, retainer periods, reminders, late fees.
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      const inv = invoiceOf(entitySourceId);
+      const number = inv?.number ?? "";
+      const retainerId = stringOrNull(p.retainerSourceId);
+      const kind = retainerId ? "Retainer invoice" : "Recurring invoice";
+      if (ev.type === "recurring.invoice_sent") {
+        title = `${kind} ${number} sent`.replaceAll(/\s+/g, " ").trim();
+        message = retainerId
+          ? `Created for the retainer "${retainerTitle(retainerId) || "Retainer"}" and emailed to the client.`
+          : "Created from a recurring template and emailed to the client.";
+      } else if (ev.type === "recurring.send_failed") {
+        title = `${kind} ${number} couldn't be emailed`.replaceAll(/\s+/g, " ").trim();
+        message = String(p.message ?? "");
+      } else if (ev.type === "invoices.reminder") {
+        title = `Payment reminder sent for invoice ${number}`.trim();
+      } else {
+        title = `Late fee added to invoice ${number}`.trim();
+        message = p.amount ? `${money(p.amount, inv?.currencyCode)} late fee.` : "";
+      }
+      linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
+    } else if (ev.type === "recurring.unbilled_skipped") {
+      // A template's unbilled line left time off (no rate, no flat-rate price): say why (#313).
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      const number = invoiceOf(entitySourceId)?.number ?? "";
+      title = `Recurring invoice ${number} left some time off`.replaceAll(/\s+/g, " ");
+      message = Array.isArray(p.reasons) ? p.reasons.map(String).join(" ") : "";
+      linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/recurring-templates";
+    } else if (ev.type === "recurring.error") {
+      // An issue date whose invoice couldn't be made; it is tried again (#313).
+      entityType = "recurring_template";
+      entitySourceId = stringOrNull(p.profileSourceId);
+      title = `A recurring invoice${p.label ? ` for ${String(p.label)}` : ""} couldn't be created`;
+      message = `${String(p.message ?? "")} It will be tried again tomorrow, or as soon as the template is saved.`;
+      linkUrl = entitySourceId
+        ? `/recurring-templates/${entitySourceId}/edit`
+        : "/recurring-templates";
+    } else if (ev.type === "stripe.checkout_failed") {
+      // A client's online payment couldn't start: tell the owner why (R5 bug 6).
+      ({ title, message } = checkoutFailedNotification(p));
+      const invoiceId = stringOrNull(p.invoiceSourceId);
+      const clientId = stringOrNull(p.clientSourceId);
+      entityType = invoiceId ? "invoice" : clientId ? "client" : null;
+      entitySourceId = invoiceId ?? clientId;
+      linkUrl = invoiceId
+        ? `/invoices/${invoiceId}`
+        : clientId
+          ? `/clients/${clientId}`
+          : "/settings/payments";
+    } else if (ev.type.startsWith("agreements.") && stringOrNull(p.sourceId)) {
+      // Agreements (#361): which one, who, and a link to it.
+      entityType = "agreement";
+      entitySourceId = stringOrNull(p.sourceId);
+      const a = db
+        .select({
+          number: agreements.agreementNumber,
+          title: agreements.title,
+          clientSourceId: agreements.clientSourceId,
+        })
+        .from(agreements)
+        .where(eq(agreements.sourceId, entitySourceId!))
+        .get();
+      const label = a
+        ? `${a.number}${a.title ? ` (${a.title})` : ""}`
+        : String(p.agreementNumber ?? "an agreement");
+      const who = String(p.signer ?? "").trim() || clientNameOf(a?.clientSourceId ?? null) || "";
+      const by = who || "A signer";
+      const agreementTitles: Record<string, string> = {
+        "agreements.signed": `${by} signed ${label}`,
+        "agreements.declined": `${by} declined ${label}`,
+        "agreements.viewed": `${by} viewed ${label}`,
+        "agreements.awaiting_countersign": `${label} is waiting for your countersignature`,
+        "agreements.completed": `${label} is signed by everyone`,
+        "agreements.expired": `${label} expired unsigned`,
+        "agreements.voided": `${label} was voided`,
+        "agreements.sent": `${label} was sent for signature`,
+        "agreements.invoice_sent": `Invoice sent because ${label} was signed`,
+        "agreements.recurring_activated": `Recurring template started because ${label} was signed`,
+      };
+      title = agreementTitles[ev.type] ?? title;
+      if (ev.type === "agreements.declined" && p.reason) message = String(p.reason).slice(0, 300);
+      linkUrl = `/agreements/${entitySourceId}`;
+    } else if (ev.type === "document.comment_added") {
+      // "[Client] commented on invoice 0042 ($500.00) - [preview]", as FreshBooks words it (#353).
+      const kind = String(p.entityType ?? "");
+      entityType = kind || null;
+      entitySourceId = stringOrNull(p.entitySourceId);
+      const commentId = stringOrNull(p.commentSourceId);
+      const comment = commentId
+        ? db
+            .select({
+              body: documentComments.body,
+              authorName: documentComments.authorName,
+              authorType: documentComments.authorType,
+            })
+            .from(documentComments)
+            .where(eq(documentComments.sourceId, commentId))
+            .get()
+        : undefined;
+      const fromClient = (comment?.authorType ?? p.authorType) === "client";
+      const who =
+        (fromClient ? clientNameOf(clientSourceId) : null) ||
+        comment?.authorName?.trim() ||
+        (fromClient ? "A client" : "A team member");
+      let what = "a document";
+      if (kind === "invoice" && entitySourceId) {
+        const inv = db
+          .select({
+            number: invoices.invoiceNumber,
+            amount: invoices.amount,
+            currencyCode: invoices.currencyCode,
+          })
+          .from(invoices)
+          .where(eq(invoices.sourceId, entitySourceId))
+          .get();
+        what = `invoice ${inv?.number ?? ""}${inv ? ` (${money(inv.amount, inv.currencyCode)})` : ""}`;
+        linkUrl = `/invoices/${entitySourceId}`;
+      } else if (kind === "estimate" && entitySourceId) {
+        const est = db
+          .select({
+            number: estimates.estimateNumber,
+            amount: estimates.amount,
+            currencyCode: estimates.currencyCode,
+          })
+          .from(estimates)
+          .where(eq(estimates.sourceId, entitySourceId))
+          .get();
+        what = `estimate ${est?.number ?? ""}${est ? ` (${money(est.amount, est.currencyCode)})` : ""}`;
+        linkUrl = `/estimates/${entitySourceId}`;
+      } else if (kind === "project" && entitySourceId) {
+        const proj = db
+          .select({ title: projects.title })
+          .from(projects)
+          .where(eq(projects.sourceId, entitySourceId))
+          .get();
+        what = `the project ${proj?.title || ""}`.trim();
+        linkUrl = `/projects/${entitySourceId}`;
+      }
+      title = `${who} ${kind === "project" ? "posted in" : "commented on"} ${what}`
+        .replaceAll(/\s+/g, " ")
+        .trim();
+      message = preview(comment?.body);
+    } else if (ev.type === "project.client_file_added") {
+      // "[Person] added files to [Project]" (FreshBooks).
+      entityType = "project";
+      entitySourceId = stringOrNull(p.projectSourceId);
+      const proj = entitySourceId
+        ? db
+            .select({ title: projects.title })
+            .from(projects)
+            .where(eq(projects.sourceId, entitySourceId))
+            .get()
+        : undefined;
+      const who = clientNameOf(clientSourceId) || stringOrNull(p.authorName) || "A client";
+      title = `${who} added a file to ${proj?.title || "a project"}`;
+      message = String(p.filename ?? "");
+      linkUrl = entitySourceId ? `/projects/${entitySourceId}` : "/projects";
+    } else if (ev.type === "emails.send" || ev.type === "invoices.send_by_email") {
+      entityType = stringOrNull(p.entityType) ?? "invoice";
+      entitySourceId = stringOrNull(p.sourceId);
+      title = "Email sent";
+      message = String(p.subject ?? "");
+      linkUrl = entitySourceId && entityType === "invoice" ? `/invoices/${entitySourceId}` : "/";
+    }
+
+    return {
+      id: `event-${ev.id}`,
+      eventId: ev.id,
+      type: ev.type,
+      title,
+      message,
+      entityType,
+      entitySourceId,
+      clientSourceId,
+      linkUrl,
+      createdAt: ev.receivedAt,
+    };
+  };
+}
+
 export const listNotifications = defineOp({
   access: "session",
   run: (ctx) => {
-    const { db, sqlite } = ctx;
     const auth = sessionOf(ctx);
-    const profile = getBusinessProfile(db);
-    const recentEvents = notificationEvents(ctx);
+    // Client Access and assigned projects: notifications about records the member can't see are left out.
+    const items = collectNotifications(ctx, notificationBuilder(ctx));
     const readIds = listReadNotificationIds(
-      sqlite,
+      ctx.sqlite,
       auth.userSourceId,
-      recentEvents.map((e) => e.id),
+      items.map((i) => i.eventId),
     );
-    const money = (amount: unknown, currency: unknown) =>
-      formatMoney(Number(amount) || 0, String(currency || profile.currency), profile.locale);
-
-    const invoiceOf = (id: string | null) =>
-      id
-        ? db
-            .select({ number: invoices.invoiceNumber, currencyCode: invoices.currencyCode })
-            .from(invoices)
-            .where(eq(invoices.sourceId, id))
-            .get()
-        : undefined;
-    // "Acme Inc." or "Jane Doe": who a client event is about.
-    const clientNameOf = (id: string | null) => {
-      if (!id) return null;
-      const c = db
-        .select({
-          organization: clients.organization,
-          firstName: clients.firstName,
-          lastName: clients.lastName,
-        })
-        .from(clients)
-        .where(eq(clients.sourceId, id))
-        .get();
-      if (!c) return null;
-      return (
-        c.organization?.trim() || [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || null
-      );
-    };
-    const retainerTitle = (id: string | null) =>
-      id
-        ? (db.select({ t: retainers.title }).from(retainers).where(eq(retainers.sourceId, id)).get()
-            ?.t ?? null)
-        : null;
-
-    const items = recentEvents.map((ev) => {
-      const p = isRecord(ev.payloadJson) ? ev.payloadJson : {};
-      let title = eventTitle(ev.type);
-      let message = "";
-      let entityType: string | null = null;
-      let entitySourceId: string | null = null;
-      let linkUrl = "/";
-
-      if (ev.type === "invoice.paid") {
-        entityType = "invoice";
-        entitySourceId = stringOrNull(p.invoiceSourceId);
-        title = `Payment received${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
-        message = p.autoBill
-          ? `${p.organization || "A client"}'s saved ${p.autoBillMethod === "bank" ? "bank account was debited" : "card was charged"} ${p.amount ? money(p.amount, p.currencyCode) : "for the invoice"}.`
-          : `${p.organization || "A client"} paid ${p.amount ? money(p.amount, p.currencyCode) : "an invoice"}.`;
-        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
-      } else if (ev.type === "payments.refunded" || ev.type === "payments.refund_not_applied") {
-        entityType = "invoice";
-        entitySourceId = stringOrNull(p.invoiceSourceId);
-        const label = p.invoiceNumber ? ` on invoice ${p.invoiceNumber}` : "";
-        if (ev.type === "payments.refunded") {
-          title = `Payment ${p.full ? "refunded" : "partly refunded"}${label}`;
-          message = `${p.amount ? money(p.amount, p.currencyCode) : "A payment"} was refunded${p.source === "stripe" ? " in Stripe" : p.source === "paypal" ? " in PayPal" : ""}${p.organization ? ` to ${p.organization}` : ""}.`;
-        } else {
-          title = `A Stripe refund couldn't be recorded${label}`;
-          message = String(p.message ?? "");
-        }
-        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
-      } else if (ev.type === LOCKED_SKIP_EVENT) {
-        ({ title, message } = lockedSkipsNotification(p));
-        linkUrl = "/settings/accounting";
-      } else if (ev.type === "invoice.autobill_retrying") {
-        entityType = "invoice";
-        entitySourceId = stringOrNull(p.invoiceSourceId);
-        title = `Automatic payment failed, retrying${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
-        message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The payment failed."} It will be tried again${typeof p.retryAt === "string" ? ` on ${p.retryAt.slice(0, 10)}` : " within 24 hours"}.`;
-        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
-      } else if (ev.type === "invoice.autobill_failed") {
-        entityType = "invoice";
-        entitySourceId = stringOrNull(p.invoiceSourceId);
-        title = `Automatic charge didn't go through${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
-        message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The saved card wasn't charged."}`;
-        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
-      } else if (ev.type === "invoice.card_charge_failed") {
-        entityType = "invoice";
-        entitySourceId = stringOrNull(p.invoiceSourceId);
-        title = `${p.method === "bank" ? "Bank debit" : "Card charge"} didn't go through${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
-        message = `${p.organization ? `${p.organization}: ` : ""}${p.card ? `${p.card}: ` : ""}${p.message ?? "The payment failed."}`;
-        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
-      } else if (ev.type === "clients.card_saved" || ev.type === "clients.card_removed") {
-        entityType = "client";
-        entitySourceId = stringOrNull(p.clientSourceId);
-        title =
-          ev.type === "clients.card_saved"
-            ? "Payment method saved for automatic billing"
-            : p.reason === "mandate_inactive"
-              ? "Bank debit authorization revoked"
-              : "Saved payment method removed";
-        const who = clientNameOf(entitySourceId);
-        message = [who, p.card ? String(p.card) : ""].filter(Boolean).join(": ");
-        linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
-      } else if (
-        ev.type === "clients.card_setup_started" ||
-        ev.type === "clients.card_requested" ||
-        ev.type === "client_portal.login"
-      ) {
-        entityType = "client";
-        entitySourceId = stringOrNull(p.clientSourceId);
-        const who = clientNameOf(entitySourceId) ?? "A client";
-        if (ev.type === "clients.card_setup_started") {
-          title = `${who} started adding a payment method`;
-          message = "They were sent to Stripe's secure page. You're told again when it's saved.";
-        } else if (ev.type === "clients.card_requested") {
-          title = `Card details requested from ${who}`;
-        } else {
-          title = `${who} signed in to their client account`;
-        }
-        linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
-      } else if (ev.type === "clients.merged") {
-        entityType = "client";
-        entitySourceId = stringOrNull(p.clientSourceId);
-        title = "Clients merged";
-        message = `${p.mergedClientName || "A client"} was merged into ${p.clientName || "another client"}.`;
-        linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
-      } else if (
-        ev.type === "client_portal.team_invited" ||
-        ev.type === "client_portal.team_removed"
-      ) {
-        entityType = "client";
-        entitySourceId = stringOrNull(p.clientSourceId);
-        title =
-          ev.type === "client_portal.team_invited"
-            ? "Client invited a team member"
-            : "Client portal team member removed";
-        message = String(p.email ?? "");
-        linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
-      } else if (ev.type === "invoice.viewed") {
-        entityType = "invoice";
-        entitySourceId = stringOrNull(p.invoiceSourceId);
-        title = `Invoice ${p.invoiceNumber || ""} viewed`.replaceAll(/\s+/g, " ");
-        message = `${p.organization || "A client"} opened the invoice.`;
-        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
-      } else if (ev.type === "estimate.viewed") {
-        entityType = "estimate";
-        entitySourceId = stringOrNull(p.estimateSourceId);
-        title = `Estimate ${p.estimateNumber || ""} viewed`.replaceAll(/\s+/g, " ");
-        message = `${p.organization || "A client"} opened the estimate.`;
-        linkUrl = entitySourceId ? `/estimates/${entitySourceId}` : "/estimates";
-      } else if (ev.type === "estimate.accepted" || ev.type === "estimates.mark_accepted") {
-        entityType = "estimate";
-        entitySourceId = stringOrNull(p.estimateSourceId ?? p.sourceId);
-        title = `Estimate ${p.estimateNumber || ""} accepted`.replaceAll(/\s+/g, " ");
-        message = p.signatureName
-          ? `Accepted by ${p.signatureName}.`
-          : "The estimate was accepted.";
-        linkUrl = entitySourceId ? `/estimates/${entitySourceId}` : "/estimates";
-      } else if (ev.type === "checkout_link.paid") {
-        entityType = "invoice";
-        entitySourceId = stringOrNull(p.invoiceSourceId);
-        title = "Checkout link payment received";
-        message = `${p.customerName || "A customer"} paid ${money(p.amount, p.currencyCode)}.`;
-        linkUrl = "/payments";
-      } else if (ev.type === "banking.connection_broken") {
-        entityType = "banking";
-        entitySourceId = stringOrNull(p.connectionSourceId);
-        title = "Bank connection needs attention";
-        message = `${p.institutionName || "A bank account"} stopped syncing. Reconnect it to keep importing transactions.`;
-        linkUrl = "/banking";
-      } else if (ev.type === "banking.sync" || ev.type === "banking.import_statement") {
-        entityType = "banking";
-        entitySourceId = stringOrNull(p.sourceId ?? p.bankConnectionSourceId);
-        title = ev.type === "banking.sync" ? "Bank feed synced" : "Bank statement imported";
-        message = `${p.syncedTransactions ?? p.importedTransactionsCount ?? 0} transactions processed.`;
-        linkUrl = "/accounting";
-      } else if (ev.type === "auth.invite_accepted" && typeof p.userSourceId === "string") {
-        const member = getTeamMemberByUserId(db, p.userSourceId);
-        if (member) message = `${member.fullName || member.email} joined as ${member.roleLabel}.`;
-        linkUrl = "/team-members";
-      } else if (
-        ev.type === "recurring.invoice_sent" ||
-        ev.type === "recurring.send_failed" ||
-        ev.type === "invoices.reminder" ||
-        ev.type === "invoices.late_fee"
-      ) {
-        // Sent on their own by the alarm: recurring templates, retainer periods, reminders, late fees.
-        entityType = "invoice";
-        entitySourceId = stringOrNull(p.invoiceSourceId);
-        const inv = invoiceOf(entitySourceId);
-        const number = inv?.number ?? "";
-        const retainerId = stringOrNull(p.retainerSourceId);
-        const kind = retainerId ? "Retainer invoice" : "Recurring invoice";
-        if (ev.type === "recurring.invoice_sent") {
-          title = `${kind} ${number} sent`.replaceAll(/\s+/g, " ").trim();
-          message = retainerId
-            ? `Created for the retainer "${retainerTitle(retainerId) || "Retainer"}" and emailed to the client.`
-            : "Created from a recurring template and emailed to the client.";
-        } else if (ev.type === "recurring.send_failed") {
-          title = `${kind} ${number} couldn't be emailed`.replaceAll(/\s+/g, " ").trim();
-          message = String(p.message ?? "");
-        } else if (ev.type === "invoices.reminder") {
-          title = `Payment reminder sent for invoice ${number}`.trim();
-        } else {
-          title = `Late fee added to invoice ${number}`.trim();
-          message = p.amount ? `${money(p.amount, inv?.currencyCode)} late fee.` : "";
-        }
-        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
-      } else if (ev.type === "recurring.unbilled_skipped") {
-        // A template's unbilled line left time off (no rate, no flat-rate price): say why (#313).
-        entityType = "invoice";
-        entitySourceId = stringOrNull(p.invoiceSourceId);
-        const number = invoiceOf(entitySourceId)?.number ?? "";
-        title = `Recurring invoice ${number} left some time off`.replaceAll(/\s+/g, " ");
-        message = Array.isArray(p.reasons) ? p.reasons.map(String).join(" ") : "";
-        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/recurring-templates";
-      } else if (ev.type === "recurring.error") {
-        // An issue date whose invoice couldn't be made; it is tried again (#313).
-        entityType = "recurring_template";
-        entitySourceId = stringOrNull(p.profileSourceId);
-        title = `A recurring invoice${p.label ? ` for ${String(p.label)}` : ""} couldn't be created`;
-        message = `${String(p.message ?? "")} It will be tried again tomorrow, or as soon as the template is saved.`;
-        linkUrl = entitySourceId
-          ? `/recurring-templates/${entitySourceId}/edit`
-          : "/recurring-templates";
-      } else if (ev.type === "stripe.checkout_failed") {
-        // A client's online payment couldn't start: tell the owner why (R5 bug 6).
-        ({ title, message } = checkoutFailedNotification(p));
-        const invoiceId = stringOrNull(p.invoiceSourceId);
-        const clientId = stringOrNull(p.clientSourceId);
-        entityType = invoiceId ? "invoice" : clientId ? "client" : null;
-        entitySourceId = invoiceId ?? clientId;
-        linkUrl = invoiceId
-          ? `/invoices/${invoiceId}`
-          : clientId
-            ? `/clients/${clientId}`
-            : "/settings/payments";
-      } else if (ev.type.startsWith("agreements.") && stringOrNull(p.sourceId)) {
-        // Agreements (#361): which one, who, and a link to it.
-        entityType = "agreement";
-        entitySourceId = stringOrNull(p.sourceId);
-        const a = db
-          .select({
-            number: agreements.agreementNumber,
-            title: agreements.title,
-            clientSourceId: agreements.clientSourceId,
-          })
-          .from(agreements)
-          .where(eq(agreements.sourceId, entitySourceId!))
-          .get();
-        const label = a
-          ? `${a.number}${a.title ? ` (${a.title})` : ""}`
-          : String(p.agreementNumber ?? "an agreement");
-        const who = String(p.signer ?? "").trim() || clientNameOf(a?.clientSourceId ?? null) || "";
-        const by = who || "A signer";
-        const agreementTitles: Record<string, string> = {
-          "agreements.signed": `${by} signed ${label}`,
-          "agreements.declined": `${by} declined ${label}`,
-          "agreements.viewed": `${by} viewed ${label}`,
-          "agreements.awaiting_countersign": `${label} is waiting for your countersignature`,
-          "agreements.completed": `${label} is signed by everyone`,
-          "agreements.expired": `${label} expired unsigned`,
-          "agreements.voided": `${label} was voided`,
-          "agreements.sent": `${label} was sent for signature`,
-          "agreements.invoice_sent": `Invoice sent because ${label} was signed`,
-          "agreements.recurring_activated": `Recurring template started because ${label} was signed`,
-        };
-        title = agreementTitles[ev.type] ?? title;
-        if (ev.type === "agreements.declined" && p.reason) message = String(p.reason).slice(0, 300);
-        linkUrl = `/agreements/${entitySourceId}`;
-      } else if (ev.type === "emails.send" || ev.type === "invoices.send_by_email") {
-        entityType = stringOrNull(p.entityType) ?? "invoice";
-        entitySourceId = stringOrNull(p.sourceId);
-        title = "Email sent";
-        message = String(p.subject ?? "");
-        linkUrl = entitySourceId && entityType === "invoice" ? `/invoices/${entitySourceId}` : "/";
-      }
-
-      return {
-        id: `event-${ev.id}`,
-        type: ev.type,
-        title,
-        message,
-        entityType,
-        entitySourceId,
-        linkUrl,
-        read: readIds.has(ev.id),
-        createdAt: ev.receivedAt,
-      };
-    });
-
-    // Client Access: notifications about clients (or their documents) the member can't see are left out.
-    const visibleItems = clientFilterOf(ctx)
-      ? items.filter((i) => notificationVisible(ctx, i))
-      : items;
+    const data = items.map(({ eventId, ...item }) => ({ ...item, read: readIds.has(eventId) }));
     return {
       ok: true as const,
-      unreadCount: visibleItems.filter((i) => !i.read).length,
-      data: visibleItems,
+      unreadCount: data.filter((i) => !i.read).length,
+      data,
     };
   },
 });
@@ -670,6 +861,18 @@ function notificationVisible(
         : item.entityType === "client"
           ? "clientSourceId"
           : null;
+  if (item.entityType === "project") {
+    // Assigned projects only (employees, contractors), and Client Access.
+    const project = ctx.db.select().from(projects).where(eq(projects.sourceId, id)).get();
+    if (!project) return true;
+    try {
+      assertVisible(ctx, "projects", project);
+      assertClientRefsVisible(ctx, { clientSourceId: project.clientSourceId ?? null });
+      return true;
+    } catch {
+      return false;
+    }
+  }
   if (!key) return true;
   try {
     assertClientRefsVisible(ctx, { [key]: id });
@@ -688,23 +891,20 @@ export const markRead = defineOp({
   access: "session",
   input: MarkReadInput,
   run: (ctx, body) => {
-    const { db, sqlite } = ctx;
+    const { sqlite } = ctx;
     const auth = sessionOf(ctx);
+    const build = notificationBuilder(ctx);
+    // "Mark all as read": the notifications the bell shows.
+    const shown = () => collectNotifications(ctx, build).map((i) => i.eventId);
     const ids =
       body.all || !body.ids || body.ids.length === 0
-        ? db
-            .select({ id: appEvents.id })
-            .from(appEvents)
-            .orderBy(desc(appEvents.id))
-            .limit(200)
-            .all()
-            .map((e) => e.id)
+        ? shown()
         : body.ids
             .slice(0, 500)
             .map((id) => Number(String(id).replace(/^event-/, "")))
             .filter((n) => Number.isInteger(n));
     markNotificationsRead(sqlite, auth.userSourceId, ids);
-    const recent = notificationEvents(ctx).map((e) => e.id);
+    const recent = body.all || !body.ids || body.ids.length === 0 ? ids : shown();
     const read = listReadNotificationIds(sqlite, auth.userSourceId, recent);
     return { ok: true as const, unreadCount: recent.filter((id) => !read.has(id)).length };
   },
