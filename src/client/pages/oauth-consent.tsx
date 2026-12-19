@@ -53,7 +53,9 @@ export function consentBusiness(resource: string | null, list: MyBusiness[]): My
       return null;
     }
   }
-  return (id ? list.find((b) => b.businessId === id) : list.find((b) => b.primary)) ?? null;
+  // Only a business the person belongs to (not one they're just invited to).
+  const active = list.filter((b) => b.status === "active");
+  return (id ? active.find((b) => b.businessId === id) : active.find((b) => b.primary)) ?? null;
 }
 
 export function OAuthConsentPage() {
@@ -135,6 +137,20 @@ export function OAuthConsentPage() {
         <p className="muted" style={{ fontSize: 13.5 }}>
           Start the connection again from the app. If it keeps failing, use a personal access token
           from Settings → AI Assistants &amp; MCP instead.
+        </p>
+      </AuthLayout>
+    );
+  }
+
+  // The app asks for a business the person doesn't belong to: nothing to approve here.
+  if (session?.user && businesses.data && !business) {
+    return (
+      <AuthLayout>
+        <h1 className="auth-title">Can't connect this app</h1>
+        <FormError message="This app asked for a business you don't belong to on this site." />
+        <p className="muted" style={{ fontSize: 13.5 }}>
+          Check the connector's address: each business has its own MCP endpoint, shown under
+          Settings → AI Assistants &amp; MCP in that business.
         </p>
       </AuthLayout>
     );
