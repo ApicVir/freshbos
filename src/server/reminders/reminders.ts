@@ -30,7 +30,7 @@
  */
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { and, desc, eq, sql } from "drizzle-orm";
-import type { SQL } from "drizzle-orm";
+import { INVOICE_REMINDERS_WHERE_SQL } from "../../db/invoice-reminders-index";
 import { inJsonArray } from "../../db/sql-lists";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { clients, invoiceAutomationRuns, invoices, sentEmails } from "../../db/schema";
@@ -138,33 +138,10 @@ function isOpen(inv: OpenFields): boolean {
 }
 
 /**
- * Whether a value at `path` of a JSON column may switch something on (normalizeReminders /
- * normalizeLateFee read it with bool()): anything but a JSON false or null, or a missing key.
- * Loose on purpose (a 0 or "false" passes): openInvoices' JavaScript check still decides.
- */
-const mayBeOn = (value: SQL) => sql`coalesce(${value} not in ('false', 'null'), 0)`;
-
-/**
- * Invoices with a reminder that may be on, in SQL (#530), so books without reminders read next to
- * nothing after every change: a JSON array with an item whose `enabled` isn't false, or a JSON
- * string (an encoded list, parsed again in JavaScript).
- */
-const mayHaveReminderSql = sql`(case when json_valid(${invoices.lateRemindersJson}) then
-  json_type(${invoices.lateRemindersJson}) = 'text'
-  or (json_type(${invoices.lateRemindersJson}) = 'array' and exists (
-    select 1 from json_each(${invoices.lateRemindersJson}) r
-    where r.type = 'object' and ${mayBeOn(sql`json_type(r.value, '$.enabled')`)})) else 0 end)`;
-
-/** Invoices with a late fee that may be on, in SQL (see mayHaveReminderSql). */
-const mayHaveLateFeeSql = sql`(case when json_valid(${invoices.lateFeeJson}) then
-  json_type(${invoices.lateFeeJson}) = 'text'
-  or (json_type(${invoices.lateFeeJson}) = 'object'
-    and ${mayBeOn(sql`json_type(${invoices.lateFeeJson}, '$.enabled')`)}) else 0 end)`;
-
-/**
  * Unpaid, sent invoices (not drafts, not archived or deleted) with a due date and a reminder or late
  * fee switched on: the only ones with steps to plan. Runs after every change (remindersPendingAt), so
- * a first pass reads only the few columns that decide it; whole rows are loaded for those left.
+ * a first pass reads only the few columns that decide it, from a partial index that holds just the
+ * invoices that may have one on (#534); whole rows are loaded for those left.
  */
 function openInvoices(db: DatabaseClient): InvoiceRow[] {
   const ids = db
@@ -183,14 +160,9 @@ function openInvoices(db: DatabaseClient): InvoiceRow[] {
       draftUntilPaid: sql<unknown>`json_extract(${invoices.rawJson}, '$.draft_until_paid')`,
     })
     .from(invoices)
-    .where(
-      sql`coalesce(${invoices.visibilityState}, 0) = 0 and ${invoices.dueDate} is not null
-        and coalesce(${invoices.paymentStatus}, '') <> 'paid'
-        and coalesce(${invoices.status}, '') <> 'draft'
-        and coalesce(${invoices.v3Status}, '') <> 'draft'
-        and coalesce(${invoices.displayStatus}, '') <> 'draft'
-        and (${mayHaveReminderSql} or ${mayHaveLateFeeSql})`,
-    )
+    // Word for word the WHERE of invoices_reminders_idx (migration 48), so SQLite reads that small
+    // index instead of every invoice (#534).
+    .where(sql.raw(INVOICE_REMINDERS_WHERE_SQL))
     .all()
     .filter(
       (inv) =>

@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { INVOICE_REMINDERS_WHERE_SQL } from "../../db/invoice-reminders-index";
 import * as schema from "../../db/schema";
 import {
   addIsoDays,
@@ -1126,5 +1127,36 @@ describe("which invoices are read after every change (#530)", () => {
     expect(
       set("late_fee_json", JSON.stringify({ enabled: true, type: "flat", value: "0", days: 0 })),
     ).toBeNull();
+    // Past the three items the index looks at (#534): the first three objects are the reminders.
+    expect(set("late_reminders_json", JSON.stringify([1, "x", null, { enabled: true }]))).toBe(
+      soon,
+    );
+    expect(set("late_reminders_json", JSON.stringify([7, { enabled: true }]))).toBe(soon);
+    const offThrice = [{ enabled: false }, { enabled: false }, { enabled: false }];
+    expect(
+      set("late_reminders_json", JSON.stringify([...offThrice, { enabled: true }])),
+    ).toBeNull();
+  });
+
+  it("reads them from a partial index, not every invoice (#534)", () => {
+    const s = setup();
+    s.invoice();
+    const plan = (
+      s.t.sqlite
+        .prepare(
+          `EXPLAIN QUERY PLAN SELECT "source_id", "late_reminders_json" FROM "invoices" WHERE ${INVOICE_REMINDERS_WHERE_SQL}`,
+        )
+        .all() as Array<{ detail: string }>
+    ).map((r) => r.detail);
+    expect(plan.join("\n")).toContain("invoices_reminders_idx");
+    const indexed = () =>
+      s.t.sqlite
+        .prepare(
+          `SELECT count(*) AS n FROM invoices INDEXED BY invoices_reminders_idx WHERE ${INVOICE_REMINDERS_WHERE_SQL}`,
+        )
+        .get() as { n: number };
+    expect(indexed().n).toBe(0);
+    s.invoice({ lateReminders: [ON(0)] });
+    expect(indexed().n).toBe(1);
   });
 });
