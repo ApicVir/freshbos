@@ -1648,16 +1648,6 @@ export const MIGRATIONS: Migration[] = [
     },
   },
   {
-    id: 44,
-    name: "merge_uncategorized_expense_categories",
-    // One "Uncategorized Expenses" category (#430): bank imports made an "Uncategorized" one next to
-    // FreshBooks' "Uncategorized Expenses". Merges them into one; a category that posts to another
-    // account (today or in a locked period) is left alone. See src/db/merge-uncategorized.ts.
-    up(db) {
-      mergeUncategorizedCategories(db);
-    },
-  },
-  {
     id: 43,
     name: "indexes_for_large_books",
     // Indexes for the lookups the app makes on every request at scale (a busy business after
@@ -1666,6 +1656,16 @@ export const MIGRATIONS: Migration[] = [
     // parent row reads the whole table. `pnpm run bench:scale` measures them (CONTRIBUTING.md).
     up(db) {
       db.exec(LARGE_BOOKS_INDEXES_SQL);
+    },
+  },
+  {
+    id: 44,
+    name: "merge_uncategorized_expense_categories",
+    // One "Uncategorized Expenses" category (#430): bank imports made an "Uncategorized" one next to
+    // FreshBooks' "Uncategorized Expenses". Merges them into one; a category that posts to another
+    // account (today or in a locked period) is left alone. See src/db/merge-uncategorized.ts.
+    up(db) {
+      mergeUncategorizedCategories(db);
     },
   },
 ];

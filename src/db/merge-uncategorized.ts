@@ -11,7 +11,8 @@
  * recorded settings. Reports already show every Uncategorized category as one row (#315), so
  * nothing moves there either. One that posts elsewhere is left as it is.
  *
- * Kept free of app imports so it stays what the migration ran. Safe to re-run.
+ * Kept free of app imports so it stays what the migration ran. Safe to re-run. A FreshBooks import
+ * runs it too, when it brings in an Uncategorized category and at the end of every import.
  */
 import type { MigratableDatabase } from "./migrations";
 
@@ -111,7 +112,16 @@ function columnsOf(db: MigratableDatabase, table: string): string[] {
   );
 }
 
-export function mergeUncategorizedCategories(db: MigratableDatabase): {
+export function mergeUncategorizedCategories(
+  db: MigratableDatabase,
+  options: {
+    /**
+     * Categories to keep before any other (a FreshBooks import keeps FreshBooks' own, so its
+     * expenses, which a re-import points back at it, stay where they are).
+     */
+    prefer?: (sourceId: string) => boolean;
+  } = {},
+): {
   keptSourceId: string | null;
   mergedSourceIds: string[];
   skippedSourceIds: string[];
@@ -134,9 +144,11 @@ export function mergeUncategorizedCategories(db: MigratableDatabase): {
   // Keep the one named exactly "Uncategorized Expenses" (FreshBooks' own), then one that isn't
   // hidden, then the oldest.
   const rank = (c: CategoryRow) =>
+    (options.prefer?.(c.source_id) ? 0 : 4) +
     ((c.category ?? "").trim().toLowerCase() === UNCATEGORIZED_CATEGORY_NAME.toLowerCase()
       ? 0
-      : 2) + ((c.visibility_state ?? 0) === 0 ? 0 : 1);
+      : 2) +
+    ((c.visibility_state ?? 0) === 0 ? 0 : 1);
   const kept = categories.reduce((best, c) => (rank(c) < rank(best) ? c : best));
   const now = new Date().toISOString().replace("T", " ").slice(0, 19);
   if ((kept.category ?? "").trim() !== UNCATEGORIZED_CATEGORY_NAME) {
@@ -240,4 +252,26 @@ export function mergeUncategorizedCategories(db: MigratableDatabase): {
     mergedSourceIds: [...merged.keys()],
     skippedSourceIds: skipped,
   };
+}
+
+/** Categories a FreshBooks import brought in (it records each one in source_records). */
+export function importedFromFreshBooks(db: MigratableDatabase): (sourceId: string) => boolean {
+  const ids = new Set(
+    (
+      db
+        .prepare("SELECT source_id FROM source_records WHERE endpoint_id = 'expenseCategories'")
+        .all() as Array<{ source_id: string }>
+    ).map((r) => String(r.source_id)),
+  );
+  return (sourceId) => ids.has(sourceId);
+}
+
+/** True when more than one Uncategorized category is in use (nothing to merge otherwise). */
+export function hasUncategorizedDuplicates(db: MigratableDatabase): boolean {
+  const names = db
+    .prepare(
+      "SELECT category FROM expense_categories WHERE COALESCE(visibility_state, 0) != 1 AND LOWER(TRIM(category)) LIKE 'uncategori%'",
+    )
+    .all() as Array<{ category: string | null }>;
+  return names.filter((r) => UNCATEGORIZED.test((r.category ?? "").trim())).length > 1;
 }

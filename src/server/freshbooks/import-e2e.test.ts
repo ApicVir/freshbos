@@ -671,4 +671,56 @@ describe("FreshBooks import end to end", () => {
       ),
     ).toEqual(before);
   });
+
+  it("keeps one Uncategorized Expenses: FreshBooks' own takes over the one a bank import made (#430)", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    const api = async (method: string, path: string, body?: unknown) => {
+      const res = await app.request(method, "/api/" + path, body);
+      expect(res.status, JSON.stringify(res.json)).toBeLessThan(300);
+      return res.json.data;
+    };
+    // Before the import: a bank line was filed under the category bank imports make.
+    const bankCategory = await api("POST", "resources/expenseCategories", {
+      category: "Uncategorized Expenses",
+    });
+    const local = await api("POST", "resources/expenses", {
+      vendor: "Example Shop",
+      currencyCode: "USD",
+      date: "2026-12-01",
+      amount: 12,
+      categorySourceId: bankCategory.sourceId,
+    });
+    fb.state.data.expenseCategories.push({
+      id: 5009,
+      categoryid: 5009,
+      category: "Uncategorized Expenses",
+      parentid: null,
+      is_cogs: false,
+      is_editable: false,
+      vis_state: 0,
+      created_at: "2024-01-01 00:00:00",
+      updated_at: "2024-01-01 00:00:00",
+    });
+    const uncategorized = () =>
+      app.sqlite
+        .prepare(
+          "SELECT source_id AS id, category FROM expense_categories WHERE COALESCE(visibility_state, 0) != 1 AND category LIKE 'Uncategori%'",
+        )
+        .all();
+    const categoryOfLocal = () =>
+      (
+        app.sqlite
+          .prepare("SELECT category_source_id AS c FROM expenses WHERE source_id = ?")
+          .get(local.sourceId) as { c: string }
+      ).c;
+
+    expect((await run()).status).toBe("completed");
+    expect(uncategorized()).toEqual([{ id: "5009", category: "Uncategorized Expenses" }]);
+    expect(categoryOfLocal()).toBe("5009");
+
+    // A re-import doesn't bring a second one back.
+    expect((await run("refresh")).status).toBe("completed");
+    expect(uncategorized()).toEqual([{ id: "5009", category: "Uncategorized Expenses" }]);
+    expect(categoryOfLocal()).toBe("5009");
+  });
 });

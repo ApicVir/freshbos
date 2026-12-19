@@ -30,6 +30,12 @@ function tableColumns(db: Database.Database): Record<string, string[]> {
 }
 
 describe("migrateDatabase", () => {
+  it("lists migrations in ascending id order (merges of parallel branches must keep it)", () => {
+    const ids = MIGRATIONS.map((m) => m.id);
+    expect(ids).toEqual([...ids].sort((a, b) => a - b));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it("creates an empty schema that matches the Drizzle schema exactly", () => {
     sqlite = new Database(":memory:");
     migrateDatabase(sqlite);
