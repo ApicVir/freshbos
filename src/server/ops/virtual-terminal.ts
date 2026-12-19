@@ -594,6 +594,7 @@ export async function chargeSavedMethod(
       amount: amountText,
       code: result.code,
       message,
+      paymentIntentId: result.paymentIntentId,
     });
     return {
       ok: true,
