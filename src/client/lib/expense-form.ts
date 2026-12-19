@@ -57,3 +57,35 @@ export function clientForProject(
   const project = projects.find((p) => String(p.sourceId) === projectId);
   return (project && projectClientId(project)) || clientId;
 }
+
+type Row = Record<string, unknown>;
+
+/**
+ * The New Expense body for Duplicate (#276): a copy of every field the expense has (category,
+ * taxes, client, project, billable and markup), dated `date`. `expense` and `taxes` are what
+ * GET /api/expenses/:id returns (database column names). The amount is the total paid and the
+ * taxes keep their amounts, so the copy books exactly what the original does.
+ */
+export function duplicateExpenseBody(expense: Row, taxes: Row[], date: string): Row {
+  const text = (v: unknown) => (v === null || v === undefined || v === "" ? null : String(v));
+  const ordered = [...taxes].sort((a, b) => Number(a.slot ?? 0) - Number(b.slot ?? 0)).slice(0, 2);
+  const body: Row = {
+    vendor: text(expense.vendor),
+    categorySourceId: text(expense.category_source_id),
+    date,
+    notes: text(expense.notes) ?? "",
+    amount: String(expense.amount ?? "0"),
+    taxInclusive: true,
+    currencyCode: text(expense.currency_code) ?? undefined,
+    clientSourceId: text(expense.client_source_id),
+    projectSourceId: text(expense.project_source_id),
+    billable: Boolean(Number(expense.billable ?? 0)),
+    markupPercent: Number(expense.markup_percent ?? 0) || 0,
+  };
+  ordered.forEach((t, i) => {
+    body[`taxName${i + 1}`] = text(t.tax_name);
+    body[`taxPercent${i + 1}`] = text(t.tax_percent);
+    body[`taxAmount${i + 1}`] = text(t.tax_amount);
+  });
+  return body;
+}

@@ -3729,7 +3729,7 @@ function relinkRestoredInvoice(db: DatabaseClient, invoiceSourceId: string): Set
     );
   }
   const touched = linkTimeEntriesToInvoice(db, invoiceSourceId, toLink);
-  for (const id of expensesToLink) markExpenseInvoiced(db, id, invoiceSourceId);
+  for (const id of expensesToLink) markExpenseInvoiced(db, id, invoiceSourceId, { newLine: false });
   for (const pid of projectIds) touched.add(pid);
   return touched;
 }
@@ -4469,10 +4469,39 @@ function writeExpenseTaxes(
  * Marks a billable expense as billed on an invoice (FreshBooks status 2), so it isn't billed twice.
  * Refuses an expense that is already on another invoice.
  */
-function markExpenseInvoiced(db: DatabaseClient, expenseSourceId: string, invoiceSourceId: string) {
+function markExpenseInvoiced(
+  db: DatabaseClient,
+  expenseSourceId: string,
+  invoiceSourceId: string,
+  { newLine = true }: { newLine?: boolean } = {},
+) {
   const exp = db.select().from(expenses).where(eq(expenses.sourceId, expenseSourceId)).get();
   if (!exp || exp.visibilityState === 1)
     throw httpError(400, `Expense ${expenseSourceId} not found`);
+  if (newLine) {
+    // Only a billable expense of the invoice's client, in its currency, can be rebilled on it
+    // (#276): the app's picker offers only those, and the API and MCP follow the same rule.
+    const inv = db
+      .select({ clientSourceId: invoices.clientSourceId, currencyCode: invoices.currencyCode })
+      .from(invoices)
+      .where(eq(invoices.sourceId, invoiceSourceId))
+      .get();
+    const label = exp.vendor ?? "expense";
+    if (!exp.billable)
+      throw httpError(400, `The ${label} expense isn't billable, so it can't go on an invoice`);
+    if (
+      inv &&
+      exp.clientSourceId &&
+      inv.clientSourceId &&
+      exp.clientSourceId !== inv.clientSourceId
+    )
+      throw httpError(400, `The ${label} expense belongs to another client`);
+    if (inv && exp.currencyCode && inv.currencyCode && exp.currencyCode !== inv.currencyCode)
+      throw httpError(
+        400,
+        `The ${label} expense is in ${exp.currencyCode}, so it can't go on a ${inv.currencyCode} invoice`,
+      );
+  }
   if (exp.invoiceSourceId && exp.invoiceSourceId !== invoiceSourceId) {
     const other = db
       .select({ v: invoices.visibilityState })
@@ -5606,7 +5635,9 @@ function createTypedResourceImpl(
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, expenses);
       const numId = Number(sourceId) || 0;
-      const categorySourceId = str(body.categorySourceId ?? body.categoryid);
+      const categorySourceId = str(
+        body.categorySourceId ?? body.categoryid ?? body.category_source_id,
+      );
       const catRow = requireExpenseCategory(db, categorySourceId);
       const currency =
         str(
@@ -5622,6 +5653,8 @@ function createTypedResourceImpl(
       const vendor = str(body.vendor);
       const notes = str(body.notes ?? body.description) ?? "";
       const markupPercent = checkedMarkup(body.markupPercent ?? body.markup_percent ?? 0);
+      // A row from Import from File (CSV) shows "Imported from File" as its source.
+      const fromBulkImport = Boolean(body.fromBulkImport ?? body.from_bulk_import ?? false);
 
       // Tax entry mode: by default the entered amount already includes tax (the total
       // paid) and tax is backed out of it. Send taxInclusive: false (or set the business
@@ -5665,7 +5698,7 @@ function createTypedResourceImpl(
         billable,
         is_cogs: Boolean(catRow?.isCogs),
         isduplicate: false,
-        from_bulk_import: false,
+        from_bulk_import: fromBulkImport,
         has_receipt: false,
         include_receipt: false,
         markup_percent: markupPercent,
@@ -5707,6 +5740,7 @@ function createTypedResourceImpl(
           hasReceipt: false,
           isCogs: Boolean(catRow?.isCogs),
           isDuplicate: Boolean(body.isDuplicate ?? body.isduplicate ?? false),
+          fromBulkImport,
           updatedAt: nowFb,
           visibilityState: 0,
           rawJson,
@@ -7622,14 +7656,13 @@ function updateTypedResourceImpl(
           : (existing.categorySourceId as string | null);
       if (categorySourceId !== existing.categorySourceId)
         requireExpenseCategory(db, categorySourceId);
-      const clientSourceId =
-        (body.clientSourceId ?? body.clientid) !== undefined
-          ? str(body.clientSourceId ?? body.clientid)
-          : (existing.clientSourceId as string | null);
-      const projectSourceId =
-        (body.projectSourceId ?? body.projectid) !== undefined
-          ? str(body.projectSourceId ?? body.projectid)
-          : (existing.projectSourceId as string | null);
+      // `has`, not `??`: null removes the client or project (#276).
+      const clientSourceId = has("clientSourceId", "clientid")
+        ? str(body.clientSourceId ?? body.clientid)
+        : (existing.clientSourceId as string | null);
+      const projectSourceId = has("projectSourceId", "projectid")
+        ? str(body.projectSourceId ?? body.projectid)
+        : (existing.projectSourceId as string | null);
       const invoiceSourceId = has("invoiceSourceId", "invoiceid")
         ? str(body.invoiceSourceId ?? body.invoiceid)
         : (existing.invoiceSourceId as string | null);
@@ -7755,6 +7788,39 @@ function updateTypedResourceImpl(
             : (existing.amount as string);
         subtotal = fromMinor(toMinor(num(amountVal)) - oldTaxMinor);
         if (subtotal < 0) throw httpError(400, "The amount can't be less than the expense's tax");
+      }
+
+      // An expense on an invoice keeps what it was billed at: the same rule one at a time as in
+      // bulk (src/server/ops/domain-expenses.ts bulkUpdate). Remove it from the invoice first.
+      if (existing.invoiceSourceId || oldStatus >= 2) {
+        const taxKey = (list: Array<{ name: string | null; amount: number }>) =>
+          list
+            .filter((t) => t.name || t.amount > 0)
+            .map((t) => `${t.name ?? ""}:${toMinor(t.amount)}`)
+            .join("|");
+        const changed: string[] = [];
+        if ((clientSourceId ?? null) !== ((existing.clientSourceId as string | null) ?? null))
+          changed.push("client");
+        if (toMinor(num(amountVal)) !== toMinor(oldTotal)) changed.push("amount");
+        if (currency !== ((existing.currencyCode as string | null) ?? currency))
+          changed.push("currency");
+        if (
+          newTaxes &&
+          taxKey(newTaxes) !==
+            taxKey(
+              [...oldTaxes]
+                .sort((a, b) => a.slot - b.slot)
+                .map((t) => ({ name: t.taxName, amount: num(t.taxAmount) })),
+            )
+        )
+          changed.push("taxes");
+        if (!billable) changed.push("billable status");
+        if (num(markupPercent) !== num(existing.markupPercent ?? 0)) changed.push("markup");
+        if (changed.length > 0)
+          throw httpError(
+            409,
+            `${vendor || "This expense"} is on an invoice, so its ${changed.join(", ")} can't change. Remove it from the invoice first.`,
+          );
       }
 
       const nextRaw: Record<string, unknown> = {

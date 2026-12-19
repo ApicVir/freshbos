@@ -61,6 +61,7 @@ import { splitExpenseTotal } from "../../shared/expense-tax";
 import { compoundTaxLookup } from "../../shared/document-math";
 import {
   clientForProject,
+  duplicateExpenseBody,
   expenseProjectsForClient,
   projectAfterClientChange,
 } from "../lib/expense-form";
@@ -804,6 +805,39 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     setBulkEdit({ mode, rows, clear });
   }
 
+  /** Duplicate: a copy of every field (category, taxes, client, project, billable), dated today. */
+  async function duplicateRow(e: ExpenseRow) {
+    try {
+      const { data } = await apiGet<{
+        data: { expense: Record<string, unknown>; taxes: Record<string, unknown>[] };
+      }>(`/api/expenses/${encodeURIComponent(expId(e))}`);
+      await createExpense.mutateAsync(duplicateExpenseBody(data.expense, data.taxes ?? [], today));
+      await qc.invalidateQueries({ queryKey: ["expenses"] });
+      toast("Duplicated expense", "success");
+    } catch (err) {
+      toast(`Could not duplicate expense: ${(err as Error).message}`, "error");
+    }
+  }
+
+  /** Bulk Archive, Restore or Delete: each selected expense, then one toast with the count. */
+  async function bulkEach(
+    rows: ExpenseRow[],
+    clear: () => void,
+    verb: string,
+    run: (row: ExpenseRow) => Promise<unknown>,
+  ) {
+    const results = await Promise.allSettled(rows.map(run));
+    const failed = results.filter((r) => r.status === "rejected");
+    clear();
+    await qc.invalidateQueries({ queryKey: ["expenses"] });
+    if (failed.length)
+      toast(
+        `${verb} ${rows.length - failed.length} expense(s); ${failed.length} failed: ${((failed[0] as PromiseRejectedResult).reason as Error)?.message ?? ""}`,
+        "error",
+      );
+    else toast(`${verb} ${rows.length} expense(s)`, "success");
+  }
+
   async function bulkSetBillable(rows: ExpenseRow[], clear: () => void, billable: boolean) {
     try {
       const n = await bulkUpdateExpenses(rows, { billable });
@@ -1446,21 +1480,62 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             label: "Mark Not Billable",
             onClick: (rows, clear) => bulkSetBillable(rows, clear, false),
           },
+          // A custom bar replaces ListTable's default one, so Edit, Duplicate, Archive and Delete
+          // are listed here (#276).
+          {
+            label: "Edit",
+            icon: <Pencil size={13} />,
+            isVisible: (rows) => rows.length === 1,
+            onClick: (rows, clear) => {
+              setActiveExpenseId(expId(rows[0]));
+              clear();
+            },
+          },
+          {
+            label: "Duplicate",
+            icon: <Copy size={13} />,
+            isVisible: (rows) => rows.length === 1,
+            onClick: (rows, clear) => {
+              clear();
+              void duplicateRow(rows[0]);
+            },
+          },
+          {
+            label: "Archive",
+            icon: <Archive size={13} />,
+            isVisible: (rows) => rows.some((r) => expenseTableVisibility(r) === 0),
+            onClick: (rows, clear) =>
+              void bulkEach(
+                rows.filter((r) => expenseTableVisibility(r) === 0),
+                clear,
+                "Archived",
+                (r) =>
+                  updateExpense.mutateAsync({
+                    sourceId: expId(r),
+                    patch: { visibilityState: VIS_ARCHIVED },
+                  }),
+              ),
+          },
+          {
+            label: "Restore",
+            icon: <RotateCcw size={13} />,
+            isVisible: (rows) => rows.every((r) => expenseTableVisibility(r) !== 0),
+            onClick: (rows, clear) =>
+              void bulkEach(rows, clear, "Restored", (r) =>
+                updateExpense.mutateAsync({ sourceId: expId(r), patch: { visibilityState: 0 } }),
+              ),
+          },
+          {
+            label: "Delete",
+            icon: <Trash2 size={13} />,
+            danger: true,
+            onClick: (rows, clear) => {
+              if (!window.confirm(`Delete ${rows.length} expense(s)? You can restore them later.`))
+                return;
+              void bulkEach(rows, clear, "Deleted", (r) => deleteExpenseItem.mutateAsync(expId(r)));
+            },
+          },
         ]}
-        onBulkArchive={async (rows) => {
-          const results = await Promise.allSettled(
-            rows.map((r) =>
-              updateExpense.mutateAsync({
-                sourceId: expId(r),
-                patch: { visibilityState: VIS_ARCHIVED },
-              }),
-            ),
-          );
-          const failed = results.filter((r) => r.status === "rejected").length;
-          if (failed)
-            toast(`Archived ${rows.length - failed} expense(s); ${failed} failed`, "error");
-          else toast(`Archived ${rows.length} expense(s)`, "success");
-        }}
         searchPlaceholder="Search"
         filterPredicate={(e, q) => {
           const cat = expCategoryName(e, categoryMap);
@@ -1572,19 +1647,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           </div>
         }
         onEditRow={(e) => setActiveExpenseId(expId(e))}
-        onDuplicateRow={async (e) => {
-          await createExpense.mutateAsync({
-            vendor: e.vendor,
-            category_name: expCategoryName(e, categoryMap),
-            category_source_id: e.category_source_id,
-            date: today,
-            notes: e.notes,
-            amount: Number(e.amount ?? 0),
-            currency_code: expCurrency(e),
-          });
-          await qc.invalidateQueries({ queryKey: ["expenses"] });
-          toast("Duplicated expense", "success");
-        }}
+        onDuplicateRow={duplicateRow}
         onArchiveRow={async (e) => {
           const isArchived = expenseTableVisibility(e) !== 0;
           try {
