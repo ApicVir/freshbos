@@ -540,7 +540,9 @@ function buildNotification(
     } else if (ev.type === "invoice.card_charge_failed") {
       entityType = "invoice";
       entitySourceId = stringOrNull(p.invoiceSourceId);
-      title = `${p.method === "bank" ? "Bank debit" : "Card charge"} didn't go through${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
+      // One debit for several invoices in the client portal: one notification listing them (#620).
+      const many = Array.isArray(p.invoiceSourceIds) && p.invoiceSourceIds.length > 1;
+      title = `${p.method === "bank" ? "Bank debit" : "Card charge"} didn't go through${p.invoiceNumber ? ` for invoice${many ? "s" : ""} ${p.invoiceNumber}` : ""}`;
       message = `${p.organization ? `${p.organization}: ` : ""}${p.card ? `${p.card}: ` : ""}${p.message ?? "The payment failed."}`;
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
     } else if (ev.type === "clients.card_saved" || ev.type === "clients.card_removed") {

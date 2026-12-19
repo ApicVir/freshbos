@@ -13,6 +13,8 @@ import {
   createClientPortalSession,
 } from "../services/client-portal-store";
 import { writeSettingsSection } from "../settings-store";
+import { configureEmailBinding } from "../services/email-service";
+import { deliverNotificationEmails } from "../notifications/notification-emails";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 const WEBHOOK_SECRET = "whsec_portal_saved";
@@ -20,6 +22,7 @@ let apps: Array<ReturnType<typeof createTestApp>> = [];
 afterEach(() => {
   for (const a of apps) a.close();
   apps = [];
+  configureEmailBinding(null);
   vi.unstubAllGlobals();
 });
 
@@ -704,6 +707,63 @@ describe("paying several invoices with the saved method in one charge (#604)", (
     expect(isInvoicePayable(s.inv("a2"))).toBe(true);
     expect((s.inv("a1").rawJson as any).card_charge.status).toBe("failed");
     expect(s.paymentsOf("a1")).toHaveLength(0);
+  });
+
+  it("a failed shared debit sends one notice to the owner and one to the client, listing the invoices (#620)", async () => {
+    const s = await setup();
+    const sends: Array<{ to: string; subject: string; text: string }> = [];
+    configureEmailBinding({
+      send: vi.fn(async (m) => {
+        sends.push({ to: m.to.join(","), subject: m.subject, text: String(m.text ?? "") });
+        return { messageId: `<m${sends.length}@example.com>` };
+      }),
+    });
+    writeSettingsSection(s.t.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "billing@example.com",
+    });
+    const stripe = fakeStripe({ offSession: "processing" });
+    storeSavedCard(s.t.db, "c-acme", bank);
+    await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.a2 }]);
+    const deliver = () => deliverNotificationEmails({ db: s.t.db, sqlite: s.t.sqlite });
+    await deliver();
+    expect(sends).toHaveLength(0);
+    const event = {
+      id: "evt_sharedfail",
+      type: "payment_intent.payment_failed",
+      data: {
+        object: {
+          ...stripe.intents.get("pi_ps1"),
+          status: "requires_payment_method",
+          last_payment_error: { message: "The account has insufficient funds." },
+        },
+      },
+    };
+    expect(await s.webhook(event)).toBe(200);
+    // Repeated, and under a new event id: nothing more.
+    expect(await s.webhook(event)).toBe(200);
+    expect(await s.webhook({ ...event, id: "evt_sharedfail2" })).toBe(200);
+    await deliver();
+    expect(sends).toHaveLength(2);
+    const owner = sends.find((m) => m.to !== "ap@acme.example.com")!;
+    expect(owner.subject).toBe("Acme Inc. has had an unsuccessful payment on invoices A1, A2");
+    expect(owner.text).toContain("$350.50");
+    expect(owner.text).toContain("Invoice A1");
+    expect(owner.text).toContain("Invoice A2");
+    expect(owner.text).toContain("The account has insufficient funds.");
+    const client = sends.find((m) => m.to === "ap@acme.example.com")!;
+    expect(client.text).toContain("A1, A2");
+    expect(client.text).toContain("$350.50");
+    expect(client.text).toContain("https://books.example.com/portal");
+    // Both invoices can be paid again.
+    expect(isInvoicePayable(s.inv("a1"))).toBe(true);
+    expect(isInvoicePayable(s.inv("a2"))).toBe(true);
+    // One in-app notification, too.
+    const notes = (await s.call("GET", "/api/notifications", undefined, s.staffCookie)).json
+      .data as Array<{ title: string }>;
+    expect(notes.filter((n) => n.title.startsWith("Bank debit didn't go through"))).toEqual([
+      expect.objectContaining({ title: "Bank debit didn't go through for invoices A1, A2" }),
+    ]);
   });
 
   it("a bank debit that clears is recorded once from the webhook", async () => {
