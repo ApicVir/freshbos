@@ -47,6 +47,25 @@ export function isOverpaymentCreditType(type: unknown): boolean {
   return t === "overpayment" || t === "overpaid";
 }
 
+/** True for FreshBooks' "Prepayment" credit type: money a client paid before there was an invoice. */
+export function isPrepaymentCreditType(type: unknown): boolean {
+  return (
+    String(type ?? "")
+      .trim()
+      .toLowerCase()
+      .replaceAll(/[\s_-]+/g, "") === "prepayment"
+  );
+}
+
+/**
+ * True for a credit that is money the client paid (an overpayment or a prepayment), held as a
+ * Client Credits liability until it pays an invoice or is refunded. Any other credit is a credit
+ * note: a reduction of sales.
+ */
+export function isMoneyOnAccountCreditType(type: unknown): boolean {
+  return isOverpaymentCreditType(type) || isPrepaymentCreditType(type);
+}
+
 /** The invoice an overpayment credit came from, or null (not an overpayment, or not linked). */
 export function overpaymentInvoiceSourceId(credit: {
   creditType?: unknown;
@@ -81,6 +100,6 @@ export function creditTypeLabel(type: unknown): string {
   const t = String(type ?? "")
     .trim()
     .toLowerCase();
-  if (t === "prepayment") return "Prepayment";
+  if (isPrepaymentCreditType(t)) return "Prepayment";
   return "Credit Note";
 }

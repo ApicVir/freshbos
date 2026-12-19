@@ -327,6 +327,12 @@ export type PostingSettings = {
   categories: CategorySetting[];
   /** In the order the accounts were added (the order role defaults use). */
   chart: ChartAccount[];
+  /**
+   * True when the period was closed after prepayment credits started posting as money received
+   * on account (#390). A period closed before that keeps the old posting (a sales reduction), so
+   * its numbers don't move.
+   */
+  prepaymentsAsCash?: boolean;
 };
 
 /** A locked range of dates (after the previous close, up to `through`) and its settings. */
@@ -388,6 +394,23 @@ function closeFor(closes: PeriodClose[], date: string | null | undefined): Perio
   const day = (date ?? "").slice(0, 10);
   if (!day || closes.length === 0) return null;
   return closes.find((c) => day <= c.through) ?? null;
+}
+
+/**
+ * Whether a prepayment credit (or a payment or refund of one) dated `date` is money on account:
+ * Dr Cash / Cr Client Credits, with income when it pays an invoice (#390). Dates in a period
+ * closed before that change keep the old treatment, a sales reduction.
+ */
+export function prepaymentsAsCashAt(close: PeriodClose | null): boolean {
+  return !close || close.settings.prepaymentsAsCash === true;
+}
+
+/** `prepaymentsAsCashAt` for each date, from the closed periods. */
+export function loadPrepaymentRule(
+  db: DatabaseClient,
+): (date: string | null | undefined) => boolean {
+  const closes = loadPeriodCloses(db);
+  return (date) => prepaymentsAsCashAt(closeFor(closes, date));
 }
 
 export type TaxRules = {

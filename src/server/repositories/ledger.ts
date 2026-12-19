@@ -38,10 +38,12 @@ import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import {
   creditRefunds,
   isOverpaymentCreditType,
+  isPrepaymentCreditType,
   overpaymentInvoiceSourceId,
 } from "../../shared/credits";
 import {
   createAccountMapper,
+  prepaymentsAsCashAt,
   loadCategoriesAt,
   loadTaxRules,
   normalizeAccountType,
@@ -558,9 +560,16 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     const status = (cn.v3Status ?? cn.status ?? "").toLowerCase();
     if (status === "draft") continue;
     const amount = num(cn.amount);
-    const label = isOverpaymentCreditType(cn.creditType)
+    const overpayment = isOverpaymentCreditType(cn.creditType);
+    const prepayment = isPrepaymentCreditType(cn.creditType);
+    // A prepayment is money on account (#390), except in a period closed before that change,
+    // which keeps the sales reduction it was closed with.
+    const prepaymentCash = prepayment && prepaymentsAsCashAt(rules.closeFor(cn.date));
+    const label = overpayment
       ? `Overpayment credit #${cn.creditNumber ?? cn.sourceId}`
-      : `Credit note #${cn.creditNumber ?? cn.sourceId}`;
+      : prepayment
+        ? `Prepayment #${cn.creditNumber ?? cn.sourceId}`
+        : `Credit note #${cn.creditNumber ?? cn.sourceId}`;
     const common = {
       date: cn.date.slice(0, 10),
       currencyCode: cur(cn.currencyCode),
@@ -594,9 +603,12 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     // invoice (Dr Cash / Cr AR on the payment), which leaves a credit balance in Accounts
     // Receivable; this entry moves it to the Client Credits liability: Dr AR / Cr Client Credits.
     // An overpayment credit with no overpaid invoice behind it (imported, or entered by hand) is
-    // money received on account: Dr Cash / Cr Client Credits. ----
-    if (isOverpaymentCreditType(cn.creditType)) {
-      const entryId = `overpay-${cn.sourceId}`;
+    // money received on account: Dr Cash / Cr Client Credits. So is a prepayment credit (#390):
+    // the client paid before there was an invoice, so it is cash in and a liability, and becomes
+    // income only when it pays an invoice (Dr Client Credits / Cr AR on that payment). ----
+    if (overpayment || prepaymentCash) {
+      const entryId = `${prepayment ? "prepay" : "overpay"}-${cn.sourceId}`;
+      const detailType = prepayment ? "prepayment" : "overpayment";
       const invId = overpaymentInvoiceSourceId(cn);
       const inv = invId ? invoiceById.get(invId) : undefined;
       // Each payment's excess moves on that payment's date, up to the credit's amount; any part of
@@ -613,7 +625,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
           ...oc,
           role: "ar",
           description: label,
-          detailType: "overpayment",
+          detailType,
           debit: fromMinor(minor),
           invoiceSourceId: inv?.sourceId ?? null,
         });
@@ -621,18 +633,18 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
           ...oc,
           role: "clientCredit",
           description: label,
-          detailType: "overpayment",
+          detailType,
           credit: fromMinor(minor),
         });
       });
       const cashPart = sub(amount, fromMinor(arMinor));
       const oc = { ...common, entryId: arMinor > 0 ? `${entryId}-cash` : entryId };
-      post({ ...oc, role: "cash", description: label, detailType: "overpayment", debit: cashPart });
+      post({ ...oc, role: "cash", description: label, detailType, debit: cashPart });
       post({
         ...oc,
         role: "clientCredit",
         description: label,
-        detailType: "overpayment",
+        detailType,
         credit: cashPart,
       });
       continue;

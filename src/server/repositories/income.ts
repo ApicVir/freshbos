@@ -16,12 +16,16 @@
  */
 import type { DatabaseClient } from "../../db/client";
 import { fromMinor, toMinor } from "../../shared/business";
-import { loadTaxRules } from "./account-mapping";
+import { loadPrepaymentRule, loadTaxRules } from "./account-mapping";
 import { allocateCash } from "./cash-allocation";
 import type { CashDocument, CashStep } from "./cash-allocation";
 import { creditNoteTaxLines, loadExpenseTaxSplit } from "./tax-lines";
 import { creditNotes } from "../../db/schema";
-import { creditRefunds, isOverpaymentCreditType } from "../../shared/credits";
+import {
+  creditRefunds,
+  isOverpaymentCreditType,
+  isPrepaymentCreditType,
+} from "../../shared/credits";
 
 export type IncomeInvoice = { amount: number; netAmount: number };
 
@@ -144,6 +148,9 @@ export function loadSalesCreditCash(
     .from(creditNotes)
     .all()
     .filter((cn) => cn.visibilityState !== 1 && !isOverpaymentCreditType(cn.creditType));
+  // A prepayment's refund only settles Client Credits too (#390), except in a period closed
+  // before that change, where it was income given back.
+  const prepaymentAsCash = loadPrepaymentRule(db);
   const taxMinor = new Map<string, number>();
   for (const tl of creditNoteTaxLines(db, baseCurrency))
     taxMinor.set(tl.sourceId, (taxMinor.get(tl.sourceId) ?? 0) - tl.owedMinor);
@@ -159,7 +166,9 @@ export function loadSalesCreditCash(
       amount,
       netAmount: fromMinor(toMinor(amount) - (taxMinor.get(cn.sourceId) ?? 0)),
     });
-    for (const r of creditRefunds(cn.rawJson))
+    const prepayment = isPrepaymentCreditType(cn.creditType);
+    for (const r of creditRefunds(cn.rawJson)) {
+      if (prepayment && prepaymentAsCash(r.date)) continue;
       refunds.push({
         id: `refund:${cn.sourceId}:${r.id}`,
         invoiceSourceId: null,
@@ -169,6 +178,7 @@ export function loadSalesCreditCash(
         date: r.date.slice(0, 10),
         amount: -amountOf(r.amount),
       });
+    }
   }
   return { refunds, totals };
 }

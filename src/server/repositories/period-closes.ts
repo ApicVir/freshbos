@@ -31,6 +31,7 @@ export function capturePostingSettings(db: DatabaseClient): PostingSettings {
     taxes: loadTaxSettings(db),
     categories: loadCategorySettings(db),
     chart: loadChart(db),
+    prepaymentsAsCash: true,
   };
 }
 
@@ -38,8 +39,11 @@ export function capturePostingSettings(db: DatabaseClient): PostingSettings {
  * Brings `period_closes` in line with the lock date: records today's settings for newly locked
  * dates, trims closes past a lock date that moved back, and removes them all when the books are
  * unlocked. Call it after the lock date changes; it does nothing when nothing changed.
+ *
+ * `atStartup`: the dates were locked by an older version (the start-up backfill), so they keep
+ * the posting rules of that version too: prepayment credits stay a sales reduction (#390).
  */
-export function syncPeriodCloses(db: DatabaseClient): void {
+export function syncPeriodCloses(db: DatabaseClient, opts: { atStartup?: boolean } = {}): void {
   const lock = financialLockDate(db);
   const rows = db
     .select({ id: periodCloses.id, through: periodCloses.throughDate })
@@ -64,7 +68,10 @@ export function syncPeriodCloses(db: DatabaseClient): void {
     db.insert(periodCloses)
       .values({
         throughDate: lock,
-        settingsJson: capturePostingSettings(db),
+        settingsJson: {
+          ...capturePostingSettings(db),
+          prepaymentsAsCash: !opts.atStartup,
+        },
         createdAt: new Date().toISOString(),
       })
       .run();
