@@ -5,6 +5,8 @@ export type GenerateNowResult = {
   sent?: boolean;
   sendError?: string | null;
   autoBill?: { status: string; reason?: string; message?: string } | null;
+  /** An unbilled-only template found nothing to bill: the invoice is zero and already paid. */
+  settledAtZero?: boolean;
 };
 
 /** What "Generate Invoice Now" did, delivered as the template says: emailed or a draft, and charged. */
@@ -14,6 +16,12 @@ export function generateNowMessage(res: GenerateNowResult): {
 } {
   const charged = res.autoBill?.status === "charging";
   const chargeFailed = res.autoBill?.status === "failed";
+  if (res.settledAtZero)
+    return {
+      message:
+        "Nothing was unbilled, so the invoice came to zero and was marked paid. It wasn't emailed or charged.",
+      tone: "success",
+    };
   const parts = [
     res.sent
       ? "Generated the invoice and emailed it to the client"

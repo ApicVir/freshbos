@@ -112,6 +112,8 @@ export type InvoiceRow = {
   id: number;
   sourceId: string;
   clientSourceId: string | null;
+  /** The recurring template that made it (lists only; src/server/repositories/resources.ts). */
+  recurringProfileSourceId?: string | null;
   invoiceNumber: string | null;
   status: string | null;
   paymentStatus: string | null;
