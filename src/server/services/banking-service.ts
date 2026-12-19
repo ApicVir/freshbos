@@ -14,6 +14,11 @@ import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
 import { formatMinor, inclusiveTaxMinor, normalizeMoney, parseMinor } from "../../shared/money";
 import { countryToCode } from "../../shared/countries";
 import {
+  isBeforeImportFrom,
+  normalizeImportFrom,
+  plaidDaysRequested,
+} from "../../shared/bank-import-from";
+import {
   legacySimplefinTransactionId,
   simplefinConnectionId,
   simplefinTransactionId,
@@ -1337,6 +1342,8 @@ export function parseAndImportBankStatement(
     defaultCurrency?: string;
     autoConvertExpenses?: boolean;
     amountSign?: AmountSign;
+    /** Skip rows dated before this (YYYY-MM-DD); null imports every row. Default: the account's start date. */
+    importFrom?: string | null;
   },
 ) {
   const parsed = parseStatementRaw(db, payload);
@@ -1387,11 +1394,19 @@ export function parseAndImportBankStatement(
   let importedTransactionsCount = 0;
   let createdExpensesCount = 0;
   let skippedDuplicatesCount = 0;
+  // Rows dated before the account's "start importing from" date (#286).
+  let skippedBeforeStartCount = 0;
+  const importFrom =
+    payload.importFrom === undefined ? importFromOf(conn) : normalizeImportFrom(payload.importFrom);
   // Charges dated in the locked period: imported, but left unmatched without an expense.
   let lockedPeriodCount = 0;
   const importedRows: Array<Record<string, unknown>> = [];
 
   for (const row of parsed.transactions) {
+    if (isBeforeImportFrom(row.date, importFrom)) {
+      skippedBeforeStartCount++;
+      continue;
+    }
     if (row.isDuplicate) {
       skippedDuplicatesCount++;
       continue;
@@ -1522,6 +1537,8 @@ export function parseAndImportBankStatement(
     importedTransactionsCount,
     createdExpensesCount,
     skippedDuplicatesCount,
+    skippedBeforeStartCount,
+    importFrom,
     lockedPeriodCount,
     ...(lockedPeriodCount > 0
       ? {
@@ -1530,6 +1547,24 @@ export function parseAndImportBankStatement(
       : {}),
     transactions: importedRows,
   };
+}
+
+/** A bank account's "start importing from" date (#286), or null to import everything. */
+export function importFromOf(
+  conn: Pick<typeof bankConnections.$inferSelect, "rawJson"> | null | undefined,
+): string | null {
+  return normalizeImportFrom(isRecord(conn?.rawJson) ? conn.rawJson.importFrom : null);
+}
+
+/** raw_json with the start date set (a date), removed (null) or kept as it was (undefined). */
+function withImportFrom(
+  raw: Record<string, unknown>,
+  importFrom: string | null | undefined,
+): Record<string, unknown> {
+  if (importFrom === undefined) return raw;
+  const { importFrom: _old, ...rest } = raw;
+  const date = normalizeImportFrom(importFrom);
+  return date ? { ...rest, importFrom: date } : rest;
 }
 
 // ============================================================================
@@ -1697,7 +1732,11 @@ async function plaidItemCredentials(
  * deleted its own copy) and is marked connected. Nothing changes when the login is gone at Plaid;
  * that account reconnects through a new Link instead (see createPlaidLinkToken).
  */
-export async function relinkPlaidConnection(db: DatabaseClient, connectionSourceId: string) {
+export async function relinkPlaidConnection(
+  db: DatabaseClient,
+  connectionSourceId: string,
+  opts: { importFrom?: string | null } = {},
+) {
   const conn = db
     .select()
     .from(bankConnections)
@@ -1709,8 +1748,25 @@ export async function relinkPlaidConnection(db: DatabaseClient, connectionSource
   if (!creds) return false;
   if (creds.fromSourceId !== conn.sourceId)
     await storeBankCredentials(db, conn.sourceId, "plaid", { accessToken: creds.accessToken });
+  if (opts.importFrom !== undefined) {
+    // The start date chosen on Reconnect applies to every account on the login.
+    for (const row of db.select().from(bankConnections).all()) {
+      const r = isRecord(row.rawJson) ? row.rawJson : {};
+      const sameLogin = r.provider === "plaid" && Boolean(raw.itemId) && r.itemId === raw.itemId;
+      if (row.sourceId !== conn.sourceId && !sameLogin) continue;
+      db.update(bankConnections)
+        .set({ rawJson: withImportFrom(r, opts.importFrom) })
+        .where(eq(bankConnections.sourceId, row.sourceId))
+        .run();
+    }
+  }
   if (conn.status === UNLINKED_STATUS) {
-    const next = { ...raw };
+    const fresh = db
+      .select({ rawJson: bankConnections.rawJson })
+      .from(bankConnections)
+      .where(eq(bankConnections.sourceId, conn.sourceId))
+      .get();
+    const next = { ...(isRecord(fresh?.rawJson) ? fresh.rawJson : {}) };
     delete next.disconnected_at;
     delete next.connection_error;
     db.update(bankConnections)
@@ -1965,7 +2021,7 @@ async function simpleFinFetch(url: URL, init: RequestInit, label: string): Promi
 
 export async function connectSimpleFin(
   db: DatabaseClient,
-  input: { setupToken?: string; accessUrl?: string },
+  input: { setupToken?: string; accessUrl?: string; importFrom?: string | null },
 ) {
   // Fail before claiming the (single-use) setup token if credentials can't be stored.
   await requireEncryptionKey();
@@ -2001,7 +2057,7 @@ export async function connectSimpleFin(
   }
 
   assertAllowedSimpleFinUrl(accessUrl);
-  return fetchAndImportSimpleFinAccounts(db, accessUrl, "connect");
+  return fetchAndImportSimpleFinAccounts(db, accessUrl, "connect", input.importFrom);
 }
 
 /**
@@ -2030,9 +2086,20 @@ async function fetchAndImportSimpleFinAccounts(
   db: DatabaseClient,
   accessUrl: string,
   mode: "connect" | "sync",
+  /** Connect: the start date chosen (undefined keeps an account's own). */
+  importFrom?: string | null,
 ) {
   const defaults = getBankingDefaults(db);
   const parsedUrl = assertAllowedSimpleFinUrl(`${accessUrl.replace(/\/$/, "")}/accounts`);
+  const startDate = normalizeImportFrom(importFrom);
+  if (mode === "connect" && startDate) {
+    // SimpleFIN's start-date is a Unix time; a day early covers any time zone, and the rows before the
+    // start date are skipped below.
+    parsedUrl.searchParams.set(
+      "start-date",
+      String(Math.floor(Date.parse(`${startDate}T00:00:00Z`) / 1000) - 86_400),
+    );
+  }
   const headers: Record<string, string> = { Accept: "application/json" };
   if (parsedUrl.username || parsedUrl.password) {
     const auth = Buffer.from(
@@ -2073,14 +2140,16 @@ async function fetchAndImportSimpleFinAccounts(
 
   for (const acct of accountsList) {
     const connId = simplefinConnectionSourceId(db, acct.id);
-    if (mode === "sync") {
-      const current = db
-        .select({ status: bankConnections.status })
-        .from(bankConnections)
-        .where(eq(bankConnections.sourceId, connId))
-        .get();
-      if (!current || current.status === UNLINKED_STATUS) continue;
-    }
+    const current = db
+      .select({ status: bankConnections.status, rawJson: bankConnections.rawJson })
+      .from(bankConnections)
+      .where(eq(bankConnections.sourceId, connId))
+      .get();
+    if (mode === "sync" && (!current || current.status === UNLINKED_STATUS)) continue;
+    const accountImportFrom =
+      mode === "connect" && importFrom !== undefined
+        ? normalizeImportFrom(importFrom)
+        : importFromOf(current);
     const instName = acct.org?.name || acct.org?.domain || "SimpleFIN";
     const acctName = acct.name || "SimpleFIN account";
     const currency = (
@@ -2102,6 +2171,7 @@ async function fetchAndImportSimpleFinAccounts(
       currency_code: currency,
       balance,
       org: acct.org,
+      ...(accountImportFrom ? { importFrom: accountImportFrom } : {}),
     };
 
     db.insert(bankConnections)
@@ -2135,6 +2205,11 @@ async function fetchAndImportSimpleFinAccounts(
     await storeBankCredentials(db, connId, "simplefin", { accessUrl });
 
     for (const tx of acct.transactions ?? []) {
+      // `posted` is a Unix time: take the date where the business is, not in UTC.
+      const date = tx.posted
+        ? todayISO(defaults.timezone, new Date(tx.posted * 1000))
+        : todayISO(defaults.timezone);
+      if (isBeforeImportFrom(date, accountImportFrom)) continue;
       const txId = simplefinTransactionId(acct.id, tx.id);
       // Also under the id an older version gave it (before #309), so nothing is imported twice.
       const existing = db
@@ -2146,10 +2221,6 @@ async function fetchAndImportSimpleFinAccounts(
         .get();
       if (existing) continue;
 
-      // `posted` is a Unix time: take the date where the business is, not in UTC.
-      const date = tx.posted
-        ? todayISO(defaults.timezone, new Date(tx.posted * 1000))
-        : todayISO(defaults.timezone);
       const rawAmt = Number(tx.amount ?? 0);
       // SimpleFIN amounts are negative for money leaving the account.
       const isCharge = rawAmt < 0;
@@ -2355,7 +2426,7 @@ async function plaidPost<T extends Record<string, unknown>>(
  */
 export async function createPlaidLinkToken(
   db: DatabaseClient,
-  input?: { connectionSourceId?: string | null },
+  input?: { connectionSourceId?: string | null; importFrom?: string | null },
 ) {
   const { clientId, secret, env, baseUrl } = resolvePlaidCreds(db);
   const defaults = getBankingDefaults(db);
@@ -2373,6 +2444,10 @@ export async function createPlaidLinkToken(
     // Once the login was revoked (the last account on it disconnected), Link connects it anew.
     accessToken = (await plaidItemCredentials(db, conn))?.accessToken;
   }
+  // A new login asks Plaid for enough history to reach the chosen start date (#286; up to 730 days).
+  const daysRequested = accessToken
+    ? undefined
+    : plaidDaysRequested(input?.importFrom, todayISO(defaults.timezone));
   const data = await plaidPost(baseUrl, "/link/token/create", {
     client_id: clientId,
     secret,
@@ -2380,6 +2455,7 @@ export async function createPlaidLinkToken(
     client_name: defaults.businessName || APP_NAME,
     // Update mode takes the existing login's access token instead of products.
     ...(accessToken ? { access_token: accessToken } : { products: ["transactions"] }),
+    ...(daysRequested ? { transactions: { days_requested: daysRequested } } : {}),
     country_codes: plaidCountryCodes(defaults),
     language: "en",
   });
@@ -2388,7 +2464,7 @@ export async function createPlaidLinkToken(
 
 export async function connectPlaidSandbox(
   db: DatabaseClient,
-  input: { institutionId?: string; institutionName?: string },
+  input: { institutionId?: string; institutionName?: string; importFrom?: string | null },
 ) {
   const { clientId, secret, env, baseUrl } = resolvePlaidCreds(db);
   if (env !== "sandbox") {
@@ -2414,6 +2490,7 @@ export async function connectPlaidSandbox(
     publicToken: sbData.public_token,
     // Named after the test bank (e.g. First Platypus Bank), as Plaid reports it.
     institutionName: input.institutionName || undefined,
+    importFrom: input.importFrom,
   });
 }
 
@@ -2542,6 +2619,8 @@ export async function exchangePlaidPublicToken(
     institutionName?: string;
     /** Plaid account ids to import; by default bank and credit card accounts (see above). */
     accountIds?: string[];
+    /** Start importing from (YYYY-MM-DD); null for everything; undefined keeps a reused account's. */
+    importFrom?: string | null;
   },
 ) {
   const creds = resolvePlaidCreds(db);
@@ -2631,7 +2710,7 @@ export async function exchangePlaidPublicToken(
       ? (prevRaw.previousPlaidAccountIds as string[])
       : [];
     const connRaw = {
-      ...keptRaw,
+      ...withImportFrom(keptRaw, input.importFrom),
       source_id: connId,
       provider: "plaid",
       env,
@@ -3029,6 +3108,8 @@ async function syncPlaidConnection(
     // chosen) is skipped, never filed under the account being synced.
     const targetConn = activeByPlaidAccount.get(ptx.account_id);
     if (!targetConn) continue;
+    // Before the account's "start importing from" date (#286): already in the books.
+    if (isBeforeImportFrom(ptx.date, importFromOf(targetConn))) continue;
     // Reconnected through a new Plaid login: its transactions come again with new ids. One already
     // imported through the old login (same day, amount and description) stands for it.
     if (takeRelinkedDuplicate(db, targetConn, ptx, consumedDuplicates)) continue;
