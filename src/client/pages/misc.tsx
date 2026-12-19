@@ -2833,6 +2833,8 @@ function TeamMemberFormModal({
     member?.clientAccess ?? defaultClientAccess,
   );
   const isSelf = Boolean(member && session?.user?.id === member.userSourceId);
+  // A set-up login's name and email are the person's own, changed in My Account (#753).
+  const ownDetails = mode === "edit" && Boolean(member?.hasPassword);
   const [firstName, setFirstName] = useState(member?.firstName ?? "");
   const [lastName, setLastName] = useState(member?.lastName ?? "");
   const [username, setUsername] = useState(member?.username ?? "");
@@ -3114,6 +3116,14 @@ function TeamMemberFormModal({
               required
               error={errors.firstName}
               placeholder="e.g. Sarah"
+              disabled={ownDetails}
+              hint={
+                ownDetails
+                  ? isSelf
+                    ? "Change your name and email in My Account."
+                    : "They change their name and email in My Account."
+                  : undefined
+              }
             />
             <TextField
               label="Last Name"
@@ -3121,6 +3131,7 @@ function TeamMemberFormModal({
               onChange={setLastName}
               required
               placeholder="e.g. Jenkins"
+              disabled={ownDetails}
             />
             <TextField
               label="Username"
@@ -3136,6 +3147,7 @@ function TeamMemberFormModal({
               required
               error={errors.email}
               placeholder="sarah@example.com"
+              disabled={ownDetails}
             />
             <TextField
               label="Phone"

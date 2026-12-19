@@ -234,13 +234,25 @@ export function applyPersonalProfile(
   return true;
 }
 
-/** POST /api/auth/profile/sync: this business takes the person's profile from the directory. */
+/**
+ * This business takes the signed-in person's profile from the directory (after a My Account save,
+ * src/routes/api/auth/profile.ts). Also where they're only invited, or their member record isn't
+ * active (#753): it is their own record, so the copy here never drifts.
+ */
 export const syncProfile = defineOp({
-  access: "session",
+  access: "public",
   run: async (ctx) => {
-    const auth = ctx.session!;
-    const profile = await ctx.services.identity.profileOf(auth.userSourceId);
-    const changed = profile ? applyPersonalProfile(ctx, auth.member, profile) : false;
+    const who = await ctx.services.identity.whoIs({
+      url: ctx.request.url,
+      forwardedProto: ctx.request.forwardedProto,
+      authorization: ctx.request.authorization,
+      cookie: ctx.request.cookie,
+    });
+    if (!who) throw new OpError(401, "unauthorized");
+    const member = getTeamMemberByUserId(ctx.db, who.userId);
+    if (!member) return { ok: true as const, changed: false };
+    const profile = await ctx.services.identity.profileOf(who.userId);
+    const changed = profile ? applyPersonalProfile(ctx, member, profile) : false;
     return { ok: true as const, changed };
   },
 });

@@ -300,6 +300,71 @@ describe("one profile across businesses (#729)", { timeout: 60_000 }, () => {
     expect((await login(TEST_OWNER.email)).status).toBe(401);
   });
 
+  it("brings a My Account change to a business that has only invited them (#753)", async () => {
+    const { acme, globex, globexId } = await install();
+    await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      lastName: "Doe",
+      email: TEST_OWNER.email,
+      role: "employee",
+    });
+    const saved = await acme.request("PUT", "/api/auth/profile", {
+      firstName: "Janet",
+      lastName: "Doe",
+      phone: "555-0199",
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    const janeId = (
+      globex.sqlite
+        .prepare("SELECT source_id FROM users WHERE email = ?")
+        .get(TEST_OWNER.email) as {
+        source_id: string;
+      }
+    ).source_id;
+    const invited = getTeamMemberByUserId(globex.db, janeId)!;
+    expect(invited).toMatchObject({ status: "Invited", firstName: "Janet", phone: "555-0199" });
+    // The switcher names their role in every business, however they joined.
+    const list = (await acme.request("GET", "/api/businesses")).json.data;
+    expect(list.find((b: any) => b.businessId === globexId)?.roleLabel).toBeTruthy();
+    expect(list.find((b: any) => b.current)?.roleLabel).toBeTruthy();
+  });
+
+  it("keeps a set-up login's name, email and phone to My Account, not a team edit (#753)", async () => {
+    const { globex, janeId, inGlobex } = await janeInBoth();
+    const before = inGlobex();
+    const edit = await globex.request("PUT", `/api/team-members/${janeId}`, {
+      firstName: "Someone",
+      role: "employee",
+    });
+    expect(edit.status, JSON.stringify(edit.json)).toBe(400);
+    expect(edit.json.error).toMatch(/My Account/);
+    expect(inGlobex()).toEqual(before);
+    // The same values (a form saved as it was) and other fields still save.
+    const same = await globex.request("PUT", `/api/team-members/${janeId}`, {
+      firstName: before.first_name,
+      lastName: before.last_name,
+      email: before.email.toUpperCase(),
+      jobTitle: "Designer",
+    });
+    expect(same.status, JSON.stringify(same.json)).toBe(200);
+    // Signing in through Globex never rewrites the person's sign-in name.
+    const name = () =>
+      (
+        globex.world.directory.sqlite
+          .prepare("SELECT name FROM auth_user WHERE id = ?")
+          .get(janeId) as { name: string }
+      ).name;
+    const was = name();
+    globex.sqlite
+      .prepare("UPDATE users SET first_name = 'Drifted' WHERE source_id = ?")
+      .run(janeId);
+    await globex.world.directory.client.ensureMember(globex.businessId!, janeId, {
+      name: "Drifted Doe",
+      email: TEST_OWNER.email,
+    });
+    expect(name()).toBe(was);
+  });
+
   it("catches a business up on the next page load when it missed the change", async () => {
     const { acme, globexId, janeId, inGlobex } = await janeInBoth();
     await acme.world.directory.client.updateProfile(janeId, {

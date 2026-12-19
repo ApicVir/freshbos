@@ -463,6 +463,40 @@ export const sendPasswordReset = defineOp({
   },
 });
 
+/**
+ * A person's name and sign-in email: the same in every business, changed only in My Account (#729,
+ * #753). Phone and address stay editable here, like the rest of the team record.
+ */
+const PERSONAL_FIELDS = ["firstName", "lastName", "email"] as const;
+
+/**
+ * Once someone has a login of their own (a password, or another business), their name and email are theirs (FreshBooks: only
+ * the team member edits them, from My Account). A team edit that changes them is refused, so no
+ * business's copy drifts from the others; the same values (a form saved as it was) pass.
+ */
+async function refusePersonalChanges(
+  ctx: OpContext,
+  auth: AuthInfo,
+  member: TeamMemberRecord,
+  body: Record<string, unknown>,
+): Promise<void> {
+  const changed = PERSONAL_FIELDS.filter((field) => {
+    if (body[field] === undefined) return false;
+    const next = String(body[field] ?? "").trim();
+    const current = String(member[field] ?? "").trim();
+    return field === "email" ? next.toLowerCase() !== current.toLowerCase() : next !== current;
+  });
+  if (!changed.length || !(await ctx.services.identity.hasEstablishedLogin(member.userSourceId)))
+    return;
+  throw new OpError(
+    400,
+    member.userSourceId === auth.userSourceId
+      ? "Change your name and email in My Account."
+      : `${member.fullName || "This member"} changes their name and email in My Account.`,
+    { fields: changed },
+  );
+}
+
 /** PUT /api/team-members/:sourceId: edit a member (role, status, details). Disabling signs them out. */
 export const update = defineOp({
   access: "session",
@@ -488,6 +522,7 @@ export const update = defineOp({
         400,
         "This person signs in with their own email. They can change it in My Account.",
       );
+    await refusePersonalChanges(ctx, auth, member, body);
     const updated = asBadRequest(() =>
       updateTeamMemberRecord(ctx.db, member.userSourceId, body, { ceiling: ceilingFor(auth) }),
     );

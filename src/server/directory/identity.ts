@@ -18,7 +18,11 @@ import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
 import { users } from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
 import { sha256Hex } from "../security/passwords";
-import { getPrimaryBusiness, touchLastLogin } from "../services/auth-service";
+import {
+  getPrimaryBusiness,
+  getTeamMemberByUserId,
+  touchLastLogin,
+} from "../services/auth-service";
 import type { AppServices } from "../app-context";
 import type { SerializedRequest, SerializedResponse } from "../auth/handler";
 import { getMeta } from "../services/auth-store";
@@ -70,6 +74,7 @@ export function identityProfile(db: DatabaseClient, userId: string): IdentityPro
   return {
     name: [row?.firstName, row?.lastName].filter(Boolean).join(" ").trim(),
     email: row?.email ?? "",
+    roleLabel: row ? (getTeamMemberByUserId(db, userId)?.roleLabel ?? null) : null,
   };
 }
 
@@ -379,7 +384,11 @@ export function createIdentity(deps: Deps) {
     /** A new business, with `userId` (an owner here) as its first member. */
     async createBusiness(userId: string, name: string) {
       const created = await dir.createBusiness(name);
-      await dir.ensureMember(created.businessId, userId, profile(userId));
+      // Its owner there, whatever their role here.
+      await dir.ensureMember(created.businessId, userId, {
+        ...profile(userId),
+        roleLabel: "Owner",
+      });
       return created;
     },
     async mirrorForBackup() {
