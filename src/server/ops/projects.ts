@@ -35,6 +35,7 @@ import {
   scopeWriteBody,
 } from "./record-scope";
 import {
+  flatProjectBalance,
   flatProjectsWithoutTime,
   inTimeInvoiceRange,
   timeInvoiceRange,
@@ -617,7 +618,7 @@ export function unbilledByClient(
   // Flat-rate projects with a price and no unbilled time still bill their price once (#242).
   for (const proj of flatProjectsWithoutTime(ctx.db)) {
     if (!proj.clientSourceId || !allow(proj.clientSourceId)) continue;
-    const amount = Number(proj.fixedPriceAmount ?? proj.flatRate) || 0;
+    const amount = flatProjectBalance(proj);
     const c = clientEntry(proj.clientSourceId);
     const p = projectEntry(c, proj.sourceId);
     p.amount = addMoney(p.amount, amount);

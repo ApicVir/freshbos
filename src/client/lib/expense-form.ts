@@ -2,9 +2,10 @@
 import type { GenericRow } from "./api";
 import { projectClientId, projectsForClient } from "../pages/ops/projects";
 import { readStorage, writeStorage } from "./storage";
+import { clientIdParam } from "./new-document-search";
 
 /** The search params /expenses/new accepts. `draft`: open with the quick panel's values (#315). */
-export type NewExpenseSearch = { recurring?: true; draft?: true };
+export type NewExpenseSearch = { recurring?: true; draft?: true; projectId?: string };
 
 /**
  * `?recurring=…` opens the form with Make Recurring on. TanStack Router JSON-encodes search
@@ -12,9 +13,12 @@ export type NewExpenseSearch = { recurring?: true; draft?: true };
  */
 export function validateNewExpenseSearch(search: Record<string, unknown>): NewExpenseSearch {
   const flag = (v: unknown) => v === true || v === 1 || v === "1" || v === "true" || v === '"1"';
+  // ?projectId= (a project's Expenses tab) starts the expense on that project.
+  const projectId = clientIdParam(search.projectId);
   return {
     ...(flag(search.recurring) ? { recurring: true as const } : {}),
     ...(flag(search.draft) ? { draft: true as const } : {}),
+    ...(projectId ? { projectId } : {}),
   };
 }
 

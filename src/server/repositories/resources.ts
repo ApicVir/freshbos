@@ -153,6 +153,7 @@ import { setExpenseReceipt, syncInlineImageLinks } from "./files";
 import { teamNames } from "./team-names";
 import { readdressClientDrafts, readdressForClient } from "./document-client";
 import {
+  flatProjectBalance,
   flatProjectsWithoutTime,
   inTimeInvoiceRange,
   timeInvoiceRange,
@@ -710,6 +711,23 @@ function projectVisibility(p: { active: boolean | null; rawJson: unknown }): num
   const raw = isRecord(p.rawJson) ? p.rawJson : {};
   if (Number(raw.vis_state) === 1) return 1;
   return p.active === false ? 2 : 0;
+}
+
+/**
+ * New time and timers go only on active projects: an archived project is one "you/your team no longer
+ * needs to track time to" (FreshBooks), and a deleted one is gone (#343). Restore it first.
+ */
+function assertProjectTakesTime(db: DatabaseClient, projectSourceId: string | null): void {
+  if (!projectSourceId) return;
+  const p = db
+    .select({ active: projects.active, rawJson: projects.rawJson })
+    .from(projects)
+    .where(eq(projects.sourceId, projectSourceId))
+    .get();
+  if (!p) throw httpError(400, "Project not found");
+  const vis = projectVisibility(p);
+  if (vis === 1) throw httpError(400, "This project is deleted. Restore it to track time to it.");
+  if (vis === 2) throw httpError(400, "This project is archived. Restore it to track time to it.");
 }
 
 /** "fixed_price" / "hourly_rate" from the project type (or an older billing-method value), else null. */
@@ -7853,6 +7871,7 @@ function createTypedResourceImpl(
       const sourceId = nextNumericSourceId(db, timeEntries);
       const numId = Number(sourceId) || 0;
       const projectSourceId = str(body.projectSourceId ?? body.project_id);
+      assertProjectTakesTime(db, projectSourceId);
       // Time on a project is for the project's client unless the entry names one.
       const clientSourceId =
         str(body.clientSourceId ?? body.client_id) ?? projectClientOf(db, projectSourceId);
@@ -10100,6 +10119,38 @@ function updateTypedResourceImpl(
         updated_at: nowIso.slice(0, 19),
       };
 
+      // A new client (FreshBooks: "Both billed and unbilled time entries will be reassigned to the
+      // new client", while invoices already sent stay with the original client, #343).
+      const prevClient = (existing.clientSourceId as string | null) ?? null;
+      const clientChanged = clientSourceId !== prevClient;
+      const retainerSent = body.retainerId !== undefined || body.retainer_id !== undefined;
+      const prevRetainer = (existing.retainerId as string | null) ?? null;
+      // "Apply time to retainer" stays only on the new client's own retainer.
+      const keptRetainer =
+        clientChanged && !retainerSent && prevRetainer
+          ? db
+              .select({ clientSourceId: retainers.clientSourceId })
+              .from(retainers)
+              .where(eq(retainers.sourceId, prevRetainer))
+              .get()?.clientSourceId === clientSourceId && clientSourceId
+            ? prevRetainer
+            : null
+          : undefined;
+      // Client Access is for the client it was turned on for: a new client would see the old
+      // client's posts and files. It turns off unless the same request turns it on (the Edit
+      // Project form clears the toggle when the client is changed).
+      const clientAccessSet =
+        body.clientAccess !== undefined
+          ? Boolean(body.clientAccess) && Boolean(clientSourceId)
+          : clientChanged
+            ? false
+            : undefined;
+      // Flat Rate -> Hourly: time logged before the switch stays non-billable; only new time bills
+      // by the hour (FreshBooks: "all previously logged time entries will stay as non-billable").
+      const flatToHourly =
+        isFlatRateProject({ projectType: existing.projectType as string | null }) &&
+        !isFlatRateProject({ projectType });
+
       db.update(projects)
         .set({
           title,
@@ -10115,11 +10166,9 @@ function updateTypedResourceImpl(
           complete,
           active,
           projectManagerId,
-          ...(body.clientAccess !== undefined
-            ? { clientAccess: Boolean(body.clientAccess) && Boolean(clientSourceId) }
-            : {}),
+          ...(clientAccessSet !== undefined ? { clientAccess: clientAccessSet } : {}),
           // null turns "Apply time to retainer" off, so check for the key rather than a value.
-          ...(body.retainerId !== undefined || body.retainer_id !== undefined
+          ...(retainerSent
             ? {
                 retainerId: projectRetainerId(
                   db,
@@ -10127,12 +10176,16 @@ function updateTypedResourceImpl(
                   clientSourceId,
                 ),
               }
-            : {}),
+            : keptRetainer !== undefined
+              ? { retainerId: keptRetainer }
+              : {}),
           updatedAt: nowIso.slice(0, 19),
           rawJson: nextRaw,
         })
         .where(eq(projects.sourceId, sourceId))
         .run();
+      if (flatToHourly) keepFlatTimeNonBillable(db, sourceId);
+      if (clientChanged) moveProjectToClient(db, sourceId, prevClient, clientSourceId);
       // A flat price change or type change moves the billed status.
       recomputeProjectTotals(db, sourceId);
       return getResource(db, "projects", sourceId);
@@ -10258,6 +10311,7 @@ function updateTypedResourceImpl(
       const projectChanged =
         (body.projectSourceId ?? body.project_id) !== undefined &&
         projectSourceId !== (existing.projectSourceId ?? null);
+      if (projectChanged) assertProjectTakesTime(db, projectSourceId);
       const clientSourceId =
         (body.clientSourceId ?? body.client_id) !== undefined
           ? str(body.clientSourceId ?? body.client_id)
@@ -11875,6 +11929,9 @@ function generateInvoiceFromTime(
     if (c) clientIds.add(c);
   }
   if (clientFilter) clientIds.add(clientFilter);
+  // A project's invoice is for the project's client, also when it bills only expenses (#343).
+  if (clientIds.size === 0 && filterProject?.clientSourceId)
+    clientIds.add(filterProject.clientSourceId);
   if (clientIds.size > 1) {
     return {
       ok: false,
@@ -11941,7 +11998,11 @@ function generateInvoiceFromTime(
         ok: false,
         error: `Set a flat-rate price on "${p.title ?? "the project"}" before invoicing it.`,
       };
-    if (num(p.billedAmount) > 0 && body.rebill !== true) {
+    // Billed before: the rest of the price when its invoices bill less than it (the price was
+    // raised, or the project was hourly before), else only on "Bill it again" (rebill) (#343).
+    const balance = flatProjectBalance(p);
+    const partly = num(p.billedAmount) > 0 && balance > 0 && body.rebill !== true;
+    if (num(p.billedAmount) > 0 && balance <= 0 && body.rebill !== true) {
       alreadyBilled.push({
         projectSourceId: pid,
         title: p.title ?? "",
@@ -11949,12 +12010,15 @@ function generateInvoiceFromTime(
       });
       continue;
     }
+    const lineAmount = partly ? balance : price;
     lines.push({
       name: p.title || "Flat-rate project",
-      description: "Flat-rate project",
+      description: partly
+        ? `Flat-rate project: the rest of ${fromThousandths(toThousandths(price))} (${fromThousandths(toThousandths(p.billedAmount ?? 0))} billed before)`
+        : "Flat-rate project",
       qty: 1,
-      unitCost: price,
-      amount: round2(price),
+      unitCost: lineAmount,
+      amount: round2(lineAmount),
       // The fixed price covers all of the project's unbilled time, whatever the date range: link it
       // so it is billed too and isn't offered again at $0 (#242).
       modernTimeEntries: allTe
@@ -12138,6 +12202,80 @@ export function unbilledTimeLinesForClient(
     ),
     skipped,
   };
+}
+
+/**
+ * A project moved to another client takes its time and unbilled expenses with it (#343). FreshBooks:
+ * "Both billed and unbilled time entries will be reassigned to the new client", while invoices
+ * already sent stay with the original client, so time on an invoice stays too. Retainer time is
+ * applied again (to the new client's retainer when the project applies its time to one, else it
+ * bills by the hour), except time in a period whose excess hours are already invoiced, which is
+ * locked. Expenses that are still unbilled and were the old client's move with the project.
+ */
+function moveProjectToClient(
+  db: DatabaseClient,
+  projectSourceId: string,
+  fromClient: string | null,
+  toClient: string | null,
+): void {
+  const entries = db
+    .select()
+    .from(timeEntries)
+    .where(eq(timeEntries.projectSourceId, projectSourceId))
+    .all();
+  for (const te of entries) {
+    if (te.invoiceSourceId) continue;
+    if (lockedRetainerExcessInvoice(db, te)) continue;
+    if ((te.clientSourceId ?? null) === toClient) continue;
+    const raw = isRecord(te.rawJson) ? { ...te.rawJson } : {};
+    raw.client_id = toClient ? Number(toClient) || toClient : null;
+    db.update(timeEntries)
+      .set({ clientSourceId: toClient, rawJson: raw })
+      .where(eq(timeEntries.sourceId, te.sourceId))
+      .run();
+    syncTimeEntryRetainer(db, te.sourceId);
+  }
+  const unbilledExpenses = db
+    .select()
+    .from(expenses)
+    .where(eq(expenses.projectSourceId, projectSourceId))
+    .all()
+    .filter(
+      (e) =>
+        !e.invoiceSourceId &&
+        Number(e.status ?? 0) < 2 &&
+        (e.clientSourceId ?? null) === fromClient &&
+        fromClient !== toClient,
+    );
+  for (const e of unbilledExpenses) {
+    const raw = isRecord(e.rawJson) ? { ...e.rawJson } : {};
+    raw.clientid = toClient ? Number(toClient) || 0 : 0;
+    db.update(expenses)
+      .set({ clientSourceId: toClient, rawJson: raw })
+      .where(eq(expenses.sourceId, e.sourceId))
+      .run();
+  }
+}
+
+/**
+ * A flat-rate project switched to hourly: its time not yet billed stays non-billable, so only time
+ * logged from now on bills by the hour (FreshBooks: "only new time entries logged moving forward will
+ * be billable, all previously logged time entries will stay as non-billable", #343).
+ */
+function keepFlatTimeNonBillable(db: DatabaseClient, projectSourceId: string): void {
+  const entries = db
+    .select()
+    .from(timeEntries)
+    .where(eq(timeEntries.projectSourceId, projectSourceId))
+    .all()
+    .filter((te) => !te.billed && !te.invoiceSourceId && te.billable !== false);
+  for (const te of entries) {
+    const raw = isRecord(te.rawJson) ? { ...te.rawJson, billable: false } : { billable: false };
+    db.update(timeEntries)
+      .set({ billable: false, rawJson: raw })
+      .where(eq(timeEntries.sourceId, te.sourceId))
+      .run();
+  }
 }
 
 /**
@@ -13370,6 +13508,7 @@ function executeSyncResourceAction(
       if (existing) {
         // Billed time is locked: a timer on it would change its duration and date (#275).
         assertTimerOnUnbilledTime(db, existing);
+        assertProjectTakesTime(db, existing.projectSourceId);
         const raw = isRecord(existing.rawJson) ? { ...existing.rawJson } : {};
         raw.is_logged = false;
         raw.started_at = nowIso;

@@ -323,6 +323,27 @@ export function EstimatesPage() {
         qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
       },
     },
+    // FreshBooks: tick one estimate, then Convert to Project from the checkbox actions (#343).
+    ...(showArchived
+      ? []
+      : [
+          {
+            label: "Convert to Project",
+            icon: <FolderPlus size={13} />,
+            isVisible: (selectedRows: EstimateRow[]) => selectedRows.length === 1,
+            onClick: (selectedRows: EstimateRow[], clearSelection: () => void) => {
+              const e = selectedRows[0];
+              if (!e) return;
+              clearSelection();
+              if (e.projectSourceId)
+                navigate({
+                  to: "/projects/$projectId",
+                  params: (p) => ({ ...p, projectId: String(e.projectSourceId) }),
+                });
+              else setProjectModalEst(e);
+            },
+          },
+        ]),
     ...(showArchived
       ? [
           {

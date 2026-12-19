@@ -3493,6 +3493,8 @@ export function ExpenseFormPage() {
   const [initial] = useState(() => {
     const base = newExpenseValues(today, clientId, expenseAmountsIncludeTax);
     base.currencyCode = lastExpenseCurrency(base.currencyCode);
+    // "New Expense" on a project's Expenses tab starts it on the project (?projectId=).
+    if (search.projectId) base.projectSourceId = search.projectId;
     const draft = search.draft ? readExpenseDraft() : null;
     return draft ? expenseValuesFromDraft(base, draft) : base;
   });
@@ -4248,6 +4250,8 @@ export function ProjectEditPage() {
   // The hours budget as loaded: the field shows it rounded to 2 decimals, so it's only sent when
   // edited (saving unchanged would turn 1h20m into 1h19m48s, #275).
   const [loadedBudget, setLoadedBudget] = useState("");
+  // The client and project type as loaded: a change moves the project's time (#343).
+  const [loaded, setLoaded] = useState({ client: "", type: "" });
   if (data?.data && !ready) {
     const row = data.data as GenericRow & {
       projectType?: string | null;
@@ -4277,6 +4281,10 @@ export function ProjectEditPage() {
       due_date: String(r.due_date ?? data.data.dueDate ?? ""),
     });
     setLoadedBudget(budgetSec > 0 ? String(Math.round((budgetSec / 3600) * 100) / 100) : "");
+    setLoaded({
+      client: String(row.clientSourceId ?? r.client_id ?? ""),
+      type: String(row.projectType ?? r.project_type ?? "hourly_rate"),
+    });
     setApplyToRetainer(Boolean(row.retainerId));
     setManagerId(String(row.projectManagerId ?? ""));
     setClientAccess(Boolean(row.clientAccess));
@@ -4336,9 +4344,19 @@ export function ProjectEditPage() {
           <ClientPicker
             value={f.client_id}
             options={[{ value: "", label: "Internal Project (No Client)" }]}
-            onChange={(v) => set("client_id")(v)}
+            onChange={(v) => {
+              set("client_id")(v);
+              // Client Access was for the old client: invite the new one on purpose (#343).
+              if (v !== f.client_id) setClientAccess(false);
+            }}
             placeholder="Internal Project"
           />
+          {loaded.client && f.client_id !== loaded.client ? (
+            <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+              The project&apos;s time that isn&apos;t on an invoice, and its unbilled expenses, move
+              to the new client. Invoices already made stay with the old client.
+            </div>
+          ) : null}
         </Field>
         <Field label="Project Type">
           <Select
@@ -4349,6 +4367,12 @@ export function ProjectEditPage() {
             ]}
             onChange={set("project_type")}
           />
+          {loaded.type === "fixed_price" && f.project_type === "hourly_rate" ? (
+            <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+              Time already logged stays non-billable. Only time logged from now on bills by the
+              hour.
+            </div>
+          ) : null}
         </Field>
         {f.project_type === "fixed_price" ? (
           <Field label="Flat Rate Amount">
