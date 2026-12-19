@@ -25,6 +25,7 @@ import {
   autoBillStateOf,
   cancelScheduledRetries,
   cardLabel,
+  detachReplacedMethod,
   forgetMandate,
   forgetPaymentMethod,
   paymentTypeFor,
@@ -32,6 +33,7 @@ import {
   setAutoBillState,
   storeSavedCard,
 } from "../payments/saved-cards";
+import type { SavedCardRow } from "../payments/saved-cards";
 import {
   applyStripeRefunds,
   isSharedCharge,
@@ -293,9 +295,26 @@ export async function recordCheckoutSession(
       ? await cardSavedBySession(ctx, stripe, session)
       : null;
 
+  // A card saved with the payment replaces the client's saved one, which is then detached in Stripe.
+  let replaced: { clientSourceId: string; card: SavedCardRow } | null = null;
+  const onReplaced = (clientSourceId: string, card: SavedCardRow) => {
+    replaced = { clientSourceId, card };
+  };
+  const detachReplaced = async () => {
+    const r = replaced as { clientSourceId: string; card: SavedCardRow } | null;
+    if (r)
+      await detachReplacedMethod(
+        stripe,
+        services.recordEvent,
+        "stripe-webhook",
+        r.clientSourceId,
+        r.card,
+      );
+  };
+
   if (kind === PORTAL_CHECKOUT_KIND) {
     // Several invoices paid together in the client portal: one payment per invoice, all or none.
-    return inTransaction(db, () => {
+    const result = inTransaction(db, () => {
       if (!recordStripeEventOnce(sqlite, eventKey, type))
         return { ok: true as const, duplicate: true };
       return recordPortalInvoicesPayment(ctx, {
@@ -304,13 +323,16 @@ export async function recordCheckoutSession(
         currency,
         amountMinor,
         savedCard,
+        onReplaced,
       });
     });
+    await detachReplaced();
+    return result;
   }
 
   // The marker and everything recorded for the payment commit together: when any step fails nothing is
   // kept, so Stripe's retry records the payment once instead of finding a payment without its marker.
-  return inTransaction(db, () => {
+  const result = inTransaction(db, () => {
     if (!recordStripeEventOnce(sqlite, eventKey, type))
       return { ok: true as const, duplicate: true };
     if (kind === "invoice") {
@@ -352,10 +374,12 @@ export async function recordCheckoutSession(
         note: `Paid online (Stripe ${chargeRef})`,
       });
       if (savedCard && inv.clientSourceId) {
-        storeSavedCard(db, inv.clientSourceId, savedCard);
+        const previous = storeSavedCard(db, inv.clientSourceId, savedCard);
+        if (previous) onReplaced(inv.clientSourceId, previous);
         services.recordEvent("clients.card_saved", "stripe-webhook", {
           clientSourceId: inv.clientSourceId,
           card: cardLabel(savedCard),
+          ...(previous ? { replaced: cardLabel(previous) } : {}),
         });
       }
       // The invoice was deleted (or can't take it): the money is the client's credit, the owner is
@@ -484,6 +508,8 @@ export async function recordCheckoutSession(
     }
     return { ok: true as const };
   });
+  await detachReplaced();
+  return result;
 }
 
 /** The card a Checkout payment saved for auto-bill. A failed lookup never fails the payment. */
@@ -534,8 +560,8 @@ async function virtualTerminalEvent(
       full = intent;
     }
   }
-  const recorded = recordVirtualTerminalPayment(
-    { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent },
+  const recorded = await recordVirtualTerminalPayment(
+    { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent, stripe },
     { ...intent, ...full, metadata: intent.metadata, status: intent.status },
     savedMethodFromPaymentIntent(full),
     "stripe-webhook",

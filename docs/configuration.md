@@ -142,13 +142,19 @@ file before any invoice, for AutoPay (and Retry payment) to charge:
   **Update payment method**). That opens Stripe Checkout in setup mode: Stripe
   collects the details and nothing is charged. The new method becomes the
   client's method for AutoPay, and the one it replaces is removed from Stripe.
-  Invited team members see the method but can't change it.
+  Clicking again while that Stripe page is still open (within 30 minutes) goes back
+  to the same page instead of starting another. Invited team members see the
+  method but can't change it.
 - Owners and admins click **Request card details** on the client's page, or on a
   recurring template with AutoPay on. The client is emailed a one-time link (7
   days) that signs them in to their client account at **Add a payment method**.
   The email is the **Payment details request** template in Settings → Email,
   translated into the client's language; the link is left out of the copy kept in
-  Sent Emails.
+  Sent Emails. Each new link replaces the one before, so at most one request is
+  emailed per client a minute: clicking again sooner doesn't send another.
+- A card saved any other way (paying an invoice online while AutoPay is on, or
+  **Charge Card** with **Save this card**) also replaces the saved one, and the
+  old one is removed from Stripe.
 - Checkout offers what you turned on in the Stripe dashboard for the client's
   currency: cards, and bank accounts (ACH, Canadian PAD, SEPA Direct Debit) under a
   mandate the client accepts on Stripe's page. Without bank debits turned on it's

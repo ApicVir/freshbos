@@ -10,7 +10,7 @@ import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
 import { STRIPE_API_VERSION } from "../stripe";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
-import { getSavedCard } from "./saved-cards";
+import { getSavedCard, storeSavedCard } from "./saved-cards";
 
 const WEBHOOK_SECRET = "whsec_test";
 let apps: Array<ReturnType<typeof createTestApp>> = [];
@@ -386,6 +386,41 @@ describe("saving a card at Checkout", () => {
     const reuse = stripe.posts("/v1/checkout/sessions")[2].params;
     expect(reuse.get("customer")).toBe("cus_1");
     expect(reuse.get("customer_creation")).toBeNull();
+  });
+
+  it("detaches the card a newly saved one replaces", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const invoiceId = s.sentInvoice(80);
+    storeSavedCard(s.t.db, s.client.sourceId, {
+      customerId: "cus_1",
+      paymentMethodId: "pm_old",
+      brand: "mastercard",
+      last4: "4444",
+      expMonth: 1,
+      expYear: 2031,
+    });
+    const completed = {
+      id: "evt_cs_replace",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_replace",
+          payment_status: "paid",
+          amount_total: 8000,
+          currency: "usd",
+          payment_intent: "pi_checkout_replace",
+          customer: "cus_1",
+          metadata: { freshbos_kind: "invoice", invoice_source_id: invoiceId, save_card: "1" },
+        },
+      },
+    };
+    expect((await s.webhook(completed)).status).toBe(200);
+    expect(getSavedCard(s.t.db, s.client.sourceId)?.paymentMethodId).toBe("pm_1");
+    expect(stripe.posts("/v1/payment_methods/pm_old/detach")).toHaveLength(1);
+    // A replay saves and detaches nothing more.
+    await s.webhook(completed);
+    expect(stripe.calls.filter((c) => c.path.endsWith("/detach"))).toHaveLength(1);
   });
 });
 

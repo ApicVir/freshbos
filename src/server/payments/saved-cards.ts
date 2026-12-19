@@ -33,7 +33,7 @@ import {
 import { formatMinor, parseMinor } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import { loadReportBusinessInfo } from "../repositories/business-info";
-import { chargeSavedCard, isBankMethodType } from "../stripe";
+import { chargeSavedCard, detachStripePaymentMethod, isBankMethodType } from "../stripe";
 import type { SavedCardDetails, StripeConfig } from "../stripe";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
@@ -66,12 +66,16 @@ export function padPayerType(
   return client && !(client.organization ?? "").trim() ? "personal" : "business";
 }
 
-/** Saves (or replaces) the client's card. */
+/**
+ * Saves (or replaces) the client's card. Returns the method it replaced, when it was a different one:
+ * pass it to detachReplacedMethod once the transaction is done.
+ */
 export function storeSavedCard(
   db: DatabaseClient,
   clientSourceId: string,
   card: SavedCardDetails,
-): void {
+): SavedCardRow | null {
+  const previous = getSavedCard(db, clientSourceId);
   const now = new Date().toISOString();
   const values = {
     provider: "stripe",
@@ -93,6 +97,30 @@ export function storeSavedCard(
       set: { ...values, createdAt: now },
     })
     .run();
+  return previous && previous.paymentMethodId !== card.paymentMethodId ? previous : null;
+}
+
+/**
+ * Takes the method a new one replaced off the client's Stripe customer, as when it's removed, so no
+ * old card stays attached in Stripe. A failure leaves it attached but unused by Freshbos, and is
+ * logged. Call it after the transaction that saved the new method.
+ */
+export async function detachReplacedMethod(
+  stripe: StripeConfig | null,
+  recordEvent: RecordEvent,
+  actor: string,
+  clientSourceId: string,
+  previous: SavedCardRow | null | undefined,
+): Promise<void> {
+  if (!stripe || !previous) return;
+  try {
+    await detachStripePaymentMethod(stripe, previous.paymentMethodId);
+  } catch (err) {
+    recordEvent("stripe.card_remove_failed", actor, {
+      clientSourceId,
+      message: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+    });
+  }
 }
 
 export function deleteSavedCard(db: DatabaseClient, clientSourceId: string): void {

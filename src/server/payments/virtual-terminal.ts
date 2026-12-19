@@ -21,14 +21,16 @@ import { createTypedResource, inTransaction } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import { fromStripeAmount } from "../stripe";
-import type { SavedCardDetails } from "../stripe";
+import type { SavedCardDetails, StripeConfig } from "../stripe";
 import {
   cardChargeStateOf,
   cardLabel,
+  detachReplacedMethod,
   paymentTypeFor,
   setCardChargeState,
   storeSavedCard,
 } from "./saved-cards";
+import type { SavedCardRow } from "./saved-cards";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 
@@ -37,27 +39,53 @@ export const VIRTUAL_TERMINAL_KIND = "virtual_terminal";
 /**
  * Records a succeeded virtual-terminal PaymentIntent as a payment on its invoice (and saves the card
  * when staff ticked "Save card"). Returns false when it was recorded before or isn't one of ours.
+ * A card saved this way replaces the client's saved one, which is detached in Stripe, as when the
+ * client replaces it themselves (./card-setup.ts).
  */
-export function recordVirtualTerminalPayment(
+export async function recordVirtualTerminalPayment(
+  deps: {
+    db: DatabaseClient;
+    sqlite: SqliteDatabase;
+    recordEvent: RecordEvent;
+    stripe: StripeConfig | null;
+  },
+  intent: Record<string, any>,
+  savedCard: SavedCardDetails | null,
+  actor: string,
+): Promise<boolean> {
+  const outcome = recordVirtualTerminalPaymentOnce(deps, intent, savedCard, actor);
+  if (outcome.replaced && outcome.clientSourceId)
+    await detachReplacedMethod(
+      deps.stripe,
+      deps.recordEvent,
+      actor,
+      outcome.clientSourceId,
+      outcome.replaced,
+    );
+  return outcome.recorded;
+}
+
+function recordVirtualTerminalPaymentOnce(
   deps: { db: DatabaseClient; sqlite: SqliteDatabase; recordEvent: RecordEvent },
   intent: Record<string, any>,
   savedCard: SavedCardDetails | null,
   actor: string,
-): boolean {
+): { recorded: boolean; replaced: SavedCardRow | null; clientSourceId: string | null } {
   const { db, sqlite, recordEvent } = deps;
+  const none = { recorded: false, replaced: null, clientSourceId: null };
   const meta = isRecord(intent.metadata) ? intent.metadata : {};
-  if (meta.freshbos_kind !== VIRTUAL_TERMINAL_KIND || intent.status !== "succeeded") return false;
+  if (meta.freshbos_kind !== VIRTUAL_TERMINAL_KIND || intent.status !== "succeeded") return none;
   const paymentIntentId = String(intent.id ?? "");
-  if (!paymentIntentId) return false;
+  if (!paymentIntentId) return none;
   return inTransaction(db, () => {
     const inv = db
       .select()
       .from(invoices)
       .where(eq(invoices.sourceId, String(meta.invoice_source_id ?? "")))
       .get();
-    if (!inv) return false;
+    if (!inv) return none;
     if (!recordStripeEventOnce(sqlite, `pi:${paymentIntentId}`, "payment_intent.succeeded"))
-      return false;
+      return none;
     const profile = getBusinessProfile(db);
     const currency = String(intent.currency ?? "").toUpperCase() || profile.currency;
     const amountMinor = parseMinor(
@@ -117,11 +145,13 @@ export function recordVirtualTerminalPayment(
       meta.charged_by ? `${String(meta.charged_by)} (Stripe)` : "Stripe",
       actor,
     );
+    let replaced: SavedCardRow | null = null;
     if (savedCard && inv.clientSourceId && meta.save_card === "1") {
-      storeSavedCard(db, inv.clientSourceId, savedCard);
+      replaced = storeSavedCard(db, inv.clientSourceId, savedCard);
       recordEvent("clients.card_saved", actor, {
         clientSourceId: inv.clientSourceId,
         card: cardLabel(savedCard),
+        ...(replaced ? { replaced: cardLabel(replaced) } : {}),
       });
     }
     recordEvent("invoice.paid", actor, {
@@ -134,7 +164,7 @@ export function recordVirtualTerminalPayment(
       virtualTerminal: true,
       ...(saved ? { savedMethod: true } : {}),
     });
-    return true;
+    return { recorded: true, replaced, clientSourceId: inv.clientSourceId };
   });
 }
 

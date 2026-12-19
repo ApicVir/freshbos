@@ -48,6 +48,9 @@ export function SavedCardBar({
   const can = useCanRequest();
   const [removing, setRemoving] = useState(false);
   const [requesting, setRequesting] = useState(false);
+  // Set the moment a click starts: a second click in the same tick, before React re-renders the
+  // disabled button, would otherwise send a second request (and a second email).
+  const busy = useRef(false);
   const path = `/api/clients/${encodeURIComponent(clientSourceId)}/saved-card`;
   const requestPath = `/api/clients/${encodeURIComponent(clientSourceId)}/card-request`;
   const canRead = can("GET", path);
@@ -64,14 +67,22 @@ export function SavedCardBar({
   const canRequestCard =
     autoBill.stripeReady && Boolean(cardRequest?.hasEmail) && can("POST", requestPath);
   const requestCard = async () => {
+    if (busy.current) return;
+    busy.current = true;
     setRequesting(true);
     try {
-      const res = await apiSend<{ email: string }>(requestPath, "POST", {});
+      const res = await apiSend<{ email: string; alreadySent?: boolean }>(requestPath, "POST", {});
       await qc.invalidateQueries({ queryKey: ["saved-card", clientSourceId] });
-      toast(`Card details requested from ${res.email}`, "success");
+      toast(
+        res.alreadySent
+          ? `Card details were just requested from ${res.email}. Wait a minute to send another email.`
+          : `Card details requested from ${res.email}`,
+        "success",
+      );
     } catch (err) {
       toast(errorMessage(err, "Couldn't send the request"), "error");
     } finally {
+      busy.current = false;
       setRequesting(false);
     }
   };
@@ -121,6 +132,8 @@ export function SavedCardBar({
       )
     )
       return;
+    if (busy.current) return;
+    busy.current = true;
     setRemoving(true);
     try {
       await apiSend(path, "DELETE");
@@ -129,6 +142,7 @@ export function SavedCardBar({
     } catch (err) {
       toast(errorMessage(err, "Couldn't remove the card"), "error");
     } finally {
+      busy.current = false;
       setRemoving(false);
     }
   };

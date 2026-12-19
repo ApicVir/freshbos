@@ -2,6 +2,7 @@
 // audit-log rows that belong to exactly this document, with the actor stored on the record.
 import { useQuery } from "@tanstack/react-query";
 import type { AuditAction, AuditFieldChange } from "../../../shared/audit-changes";
+import { todayISO } from "../../../shared/business";
 import { apiGet } from "../../lib/api";
 import { formatDate } from "../../lib/format";
 
@@ -45,6 +46,7 @@ export function documentAuditEvents(
   rows: AuditRow[] | undefined,
   entityType: "invoice" | "estimate",
   sourceId: string,
+  timeZone = "UTC",
 ): HistoryEvent[] {
   const idKeys =
     entityType === "invoice"
@@ -67,7 +69,7 @@ export function documentAuditEvents(
       const when = String(r.createdAt ?? r.created_at ?? a.issueDate ?? a.updatedAt ?? "");
       return {
         sortKey: when,
-        date: formatDate(when),
+        date: historyDate(when, timeZone),
         actor: String(r.actorName ?? r.userName ?? r.user_name ?? r.author ?? ""),
         text: String(r.description ?? a.title ?? ""),
       };
@@ -75,24 +77,67 @@ export function documentAuditEvents(
     .filter((e) => e.text);
 }
 
-/**
- * A comparable time ("YYYY-MM-DDTHH:MM:SS", UTC) for a history entry. Sources write times
- * differently ("2027-01-05", "2027-01-05 10:00:00", ISO with "Z" or an offset), and comparing them
- * as text grouped entries by source within a day. A date alone counts as the start of that day.
- */
-export function historySortKey(value: string): string {
-  const v = value.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return `${v}T00:00:00`;
-  const iso = v.replace(" ", "T");
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A moment written as ISO (with "Z" or an offset) or "YYYY-MM-DD HH:MM:SS" (UTC), in epoch ms. */
+function momentOf(value: string): number | null {
+  const iso = value.trim().replace(" ", "T");
   const zoned = /(Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}Z`;
   const ms = Date.parse(zoned);
-  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 19) : v;
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** "YYYY-MM-DDTHH:MM:SS" on the business's wall clock. */
+function wallClock(ms: number, timeZone: string): string {
+  const format = (tz: string) => {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(ms));
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+    return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}`;
+  };
+  try {
+    return format(timeZone);
+  } catch {
+    return format("UTC");
+  }
+}
+
+/**
+ * A comparable time ("YYYY-MM-DDTHH:MM:SS") for a history entry, on the business's wall clock.
+ * Sources write times differently: a date alone ("2027-01-05", an invoice or payment date) is
+ * already the business's own day and counts as its start; a moment ("2027-01-05 10:00:00" or ISO
+ * with "Z" or an offset) is converted to the business's time zone, so the two compare correctly.
+ */
+export function historySortKey(value: string, timeZone = "UTC"): string {
+  const v = value.trim();
+  if (DATE_ONLY.test(v)) return `${v}T00:00:00`;
+  const ms = momentOf(v);
+  return ms === null ? v : wallClock(ms, timeZone);
+}
+
+/**
+ * The date shown for a history entry: a moment's date in the business's time zone (an email sent at
+ * 10:30 pm in Toronto is that day's, not the next day's in UTC); a date alone as written.
+ */
+export function historyDate(value: string | null | undefined, timeZone = "UTC"): string {
+  const v = String(value ?? "").trim();
+  if (!v || DATE_ONLY.test(v)) return formatDate(v);
+  const ms = momentOf(v);
+  return formatDate(ms === null ? v.slice(0, 10) : todayISO(timeZone, new Date(ms)));
 }
 
 /** Entries oldest first, in the order they happened (ties keep their order). */
-export function sortHistory(events: HistoryEvent[]): HistoryEvent[] {
+export function sortHistory(events: HistoryEvent[], timeZone = "UTC"): HistoryEvent[] {
   return events
-    .map((e, i) => ({ e, i, key: historySortKey(e.sortKey) }))
+    .map((e, i) => ({ e, i, key: historySortKey(e.sortKey, timeZone) }))
     .sort((a, b) => a.key.localeCompare(b.key) || a.i - b.i)
     .map((x) => x.e);
 }

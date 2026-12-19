@@ -409,6 +409,8 @@ export async function createStripeSetupCheckoutSession(
     /** Who a Canadian PAD mandate is with: an individual ("personal") or a business. */
     payerType?: "personal" | "business";
     metadata: Record<string, string>;
+    /** Makes a retry of the same request return the same session. */
+    idempotencyKey?: string;
   },
 ): Promise<{ id: string; url: string; expiresAt: number | null }> {
   const params = new URLSearchParams();
@@ -435,7 +437,13 @@ export async function createStripeSetupCheckoutSession(
     params.set(`metadata[${k}]`, v);
     params.set(`setup_intent_data[metadata][${k}]`, v);
   }
-  const { ok, status, json } = await stripeCall(config, "POST", "/v1/checkout/sessions", params);
+  const { ok, status, json } = await stripeCall(
+    config,
+    "POST",
+    "/v1/checkout/sessions",
+    params,
+    input.idempotencyKey,
+  );
   if (!ok || typeof json.id !== "string" || typeof json.url !== "string")
     throw stripeError(status, json);
   return {
