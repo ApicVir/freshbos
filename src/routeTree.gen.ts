@@ -272,6 +272,8 @@ import { Route as ApiPublicCheckoutLinksSlugRouteImport } from "./routes/api/pub
 import { Route as ApiPublicEstimatesTokenRouteImport } from "./routes/api/public/estimates/$token"
 import { Route as ApiPublicInvoicesTokenRouteImport } from "./routes/api/public/invoices/$token"
 import { Route as ApiResourcesResourceSourceIdRouteImport } from "./routes/api/resources/$resource/$sourceId"
+import { Route as ApiSettingsStripeSavedCardsApplyRouteImport } from "./routes/api/settings/stripe-saved-cards/apply"
+import { Route as ApiSettingsStripeSavedCardsPreviewRouteImport } from "./routes/api/settings/stripe-saved-cards/preview"
 import { Route as ApiTaxPaymentsSourceIdHistoryRouteImport } from "./routes/api/tax-payments/$sourceId/history"
 import { Route as ApiTeamMembersSourceIdInviteRouteImport } from "./routes/api/team-members/$sourceId/invite"
 import { Route as ApiTeamMembersSourceIdPermissionsRouteImport } from "./routes/api/team-members/$sourceId/permissions"
@@ -1735,6 +1737,18 @@ const ApiResourcesResourceSourceIdRoute =
     path: "/$sourceId",
     getParentRoute: () => ApiResourcesResourceRoute,
   } as any)
+const ApiSettingsStripeSavedCardsApplyRoute =
+  ApiSettingsStripeSavedCardsApplyRouteImport.update({
+    id: "/stripe-saved-cards/apply",
+    path: "/stripe-saved-cards/apply",
+    getParentRoute: () => ApiSettingsRoute,
+  } as any)
+const ApiSettingsStripeSavedCardsPreviewRoute =
+  ApiSettingsStripeSavedCardsPreviewRouteImport.update({
+    id: "/stripe-saved-cards/preview",
+    path: "/stripe-saved-cards/preview",
+    getParentRoute: () => ApiSettingsRoute,
+  } as any)
 const ApiTaxPaymentsSourceIdHistoryRoute =
   ApiTaxPaymentsSourceIdHistoryRouteImport.update({
     id: "/history",
@@ -2372,6 +2386,8 @@ export interface FileRoutesByFullPath {
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
+  "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
+  "/api/settings/stripe-saved-cards/preview": typeof ApiSettingsStripeSavedCardsPreviewRoute
   "/api/tax-payments/$sourceId/history": typeof ApiTaxPaymentsSourceIdHistoryRoute
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
@@ -2699,6 +2715,8 @@ export interface FileRoutesByTo {
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
+  "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
+  "/api/settings/stripe-saved-cards/preview": typeof ApiSettingsStripeSavedCardsPreviewRoute
   "/api/tax-payments/$sourceId/history": typeof ApiTaxPaymentsSourceIdHistoryRoute
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
@@ -3027,6 +3045,8 @@ export interface FileRoutesById {
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
+  "/api/settings/stripe-saved-cards/apply": typeof ApiSettingsStripeSavedCardsApplyRoute
+  "/api/settings/stripe-saved-cards/preview": typeof ApiSettingsStripeSavedCardsPreviewRoute
   "/api/tax-payments/$sourceId/history": typeof ApiTaxPaymentsSourceIdHistoryRoute
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
@@ -3356,6 +3376,8 @@ export interface FileRouteTypes {
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
     | "/api/resources/$resource/$sourceId"
+    | "/api/settings/stripe-saved-cards/apply"
+    | "/api/settings/stripe-saved-cards/preview"
     | "/api/tax-payments/$sourceId/history"
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
@@ -3683,6 +3705,8 @@ export interface FileRouteTypes {
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
     | "/api/resources/$resource/$sourceId"
+    | "/api/settings/stripe-saved-cards/apply"
+    | "/api/settings/stripe-saved-cards/preview"
     | "/api/tax-payments/$sourceId/history"
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
@@ -4010,6 +4034,8 @@ export interface FileRouteTypes {
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
     | "/api/resources/$resource/$sourceId"
+    | "/api/settings/stripe-saved-cards/apply"
+    | "/api/settings/stripe-saved-cards/preview"
     | "/api/tax-payments/$sourceId/history"
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
@@ -6123,6 +6149,20 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiResourcesResourceSourceIdRouteImport
       parentRoute: typeof ApiResourcesResourceRoute
     }
+    "/api/settings/stripe-saved-cards/apply": {
+      id: "/api/settings/stripe-saved-cards/apply"
+      path: "/stripe-saved-cards/apply"
+      fullPath: "/api/settings/stripe-saved-cards/apply"
+      preLoaderRoute: typeof ApiSettingsStripeSavedCardsApplyRouteImport
+      parentRoute: typeof ApiSettingsRoute
+    }
+    "/api/settings/stripe-saved-cards/preview": {
+      id: "/api/settings/stripe-saved-cards/preview"
+      path: "/stripe-saved-cards/preview"
+      fullPath: "/api/settings/stripe-saved-cards/preview"
+      preLoaderRoute: typeof ApiSettingsStripeSavedCardsPreviewRouteImport
+      parentRoute: typeof ApiSettingsRoute
+    }
     "/api/tax-payments/$sourceId/history": {
       id: "/api/tax-payments/$sourceId/history"
       path: "/history"
@@ -6813,10 +6853,15 @@ const ApiNotificationsRouteWithChildren =
 
 interface ApiSettingsRouteChildren {
   ApiSettingsSectionRoute: typeof ApiSettingsSectionRoute
+  ApiSettingsStripeSavedCardsApplyRoute: typeof ApiSettingsStripeSavedCardsApplyRoute
+  ApiSettingsStripeSavedCardsPreviewRoute: typeof ApiSettingsStripeSavedCardsPreviewRoute
 }
 
 const ApiSettingsRouteChildren: ApiSettingsRouteChildren = {
   ApiSettingsSectionRoute: ApiSettingsSectionRoute,
+  ApiSettingsStripeSavedCardsApplyRoute: ApiSettingsStripeSavedCardsApplyRoute,
+  ApiSettingsStripeSavedCardsPreviewRoute:
+    ApiSettingsStripeSavedCardsPreviewRoute,
 }
 
 const ApiSettingsRouteWithChildren = ApiSettingsRoute._addFileChildren(

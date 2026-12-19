@@ -526,6 +526,105 @@ export function savedMethodFromSetupIntent(json: Record<string, any>): SavedCard
   };
 }
 
+/**
+ * A savable payment method (or a legacy `card_` Card) in the shape AutoPay stores, for `customerId`.
+ * Null when AutoPay can't charge it (another type) or it has no id.
+ */
+export function savedMethodFromPaymentMethod(
+  customerId: string,
+  pm: Record<string, any> | null | undefined,
+): SavedCardDetails | null {
+  if (!pm || typeof pm !== "object" || typeof pm.id !== "string" || !pm.id) return null;
+  // A legacy Card object (card_…): PaymentIntents take its id as the payment method.
+  if (pm.object === "card") {
+    return {
+      customerId,
+      paymentMethodId: pm.id,
+      methodType: "card",
+      brand: str(pm.brand)?.toLowerCase() ?? null,
+      last4: str(pm.last4),
+      expMonth: Number.isFinite(Number(pm.exp_month)) ? Number(pm.exp_month) : null,
+      expYear: Number.isFinite(Number(pm.exp_year)) ? Number(pm.exp_year) : null,
+    };
+  }
+  const type = String(pm.type ?? "");
+  if (!(SAVABLE_METHOD_TYPES as readonly string[]).includes(type)) return null;
+  const details = (pm[type] ?? {}) as Record<string, any>;
+  if (type === "card") {
+    return {
+      customerId,
+      paymentMethodId: pm.id,
+      methodType: "card",
+      brand: str(details.brand),
+      last4: str(details.last4),
+      expMonth: Number.isFinite(Number(details.exp_month)) ? Number(details.exp_month) : null,
+      expYear: Number.isFinite(Number(details.exp_year)) ? Number(details.exp_year) : null,
+    };
+  }
+  return {
+    customerId,
+    paymentMethodId: pm.id,
+    methodType: type as SavedMethodType,
+    brand: null,
+    last4: str(details.last4),
+    expMonth: null,
+    expYear: null,
+    bankName: str(details.bank_name),
+    mandateId: null,
+  };
+}
+
+/** One page of the account's customers, newest first, with their default card or payment method. */
+export async function listStripeCustomersPage(
+  config: StripeConfig,
+  input: { limit: number; startingAfter?: string | null },
+): Promise<{ data: Record<string, any>[]; hasMore: boolean }> {
+  const q = new URLSearchParams({ limit: String(input.limit) });
+  if (input.startingAfter) q.set("starting_after", input.startingAfter);
+  q.append("expand[]", "data.invoice_settings.default_payment_method");
+  q.append("expand[]", "data.default_source");
+  const { ok, status, json } = await stripeCall(config, "GET", `/v1/customers?${q.toString()}`);
+  if (!ok) throw stripeError(status, json);
+  const data = Array.isArray(json.data) ? (json.data as Record<string, any>[]) : [];
+  return { data, hasMore: Boolean(json.has_more) };
+}
+
+/** A customer's payment methods (the newest `limit`), every type. */
+export async function listStripeCustomerPaymentMethods(
+  config: StripeConfig,
+  customerId: string,
+  limit = 20,
+): Promise<Record<string, any>[]> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/customers/${encodeURIComponent(customerId)}/payment_methods?limit=${limit}`,
+  );
+  if (!ok) throw stripeError(status, json);
+  return Array.isArray(json.data) ? (json.data as Record<string, any>[]) : [];
+}
+
+/**
+ * A payment method attached to this customer, or null when Stripe has no such one on the customer
+ * (Stripe answers 404 for a method attached to someone else).
+ */
+export async function getStripeCustomerPaymentMethod(
+  config: StripeConfig,
+  customerId: string,
+  paymentMethodId: string,
+): Promise<Record<string, any> | null> {
+  // A legacy Card (card_…) is one of the customer's sources.
+  const kind = paymentMethodId.startsWith("card_") ? "sources" : "payment_methods";
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/customers/${encodeURIComponent(customerId)}/${kind}/${encodeURIComponent(paymentMethodId)}`,
+  );
+  if (status === 404) return null;
+  if (!ok) throw stripeError(status, json);
+  return json;
+}
+
 /** Removes a saved card from its Stripe customer. A card that's already gone counts as removed. */
 export async function detachStripePaymentMethod(
   config: StripeConfig,

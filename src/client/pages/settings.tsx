@@ -1,3 +1,4 @@
+import { StripeSavedCardsLink } from "./settings/stripe-saved-cards";
 import { EMAIL_PROVIDER_NAMES } from "../../shared/email-providers";
 import {
   DATE_FORMAT_CHOICES,
@@ -2676,6 +2677,7 @@ export function SettingsDetailPage() {
                 test). Use keys from the same mode, or Charge card fails.
               </div>
             ) : null}
+            {savedEnabled ? <StripeSavedCardsLink /> : null}
 
             <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
 

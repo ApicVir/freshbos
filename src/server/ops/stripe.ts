@@ -202,7 +202,11 @@ async function handleWebhook(
     const mandate = event.data?.object ?? {};
     const mandateId = stringOrNull(mandate.id);
     if (!mandateId || mandate.status !== "inactive") return { ok: true as const, ignored: true };
-    const removed = forgetMandate(db, mandateId);
+    const removed = forgetMandate(
+      db,
+      mandateId,
+      typeof mandate.payment_method === "string" ? mandate.payment_method : null,
+    );
     if (removed)
       services.recordEvent("clients.card_removed", "stripe-webhook", {
         clientSourceId: removed.clientSourceId,
