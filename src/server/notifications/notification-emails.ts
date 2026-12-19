@@ -1678,6 +1678,9 @@ function autoBillFailureMessages(
  */
 function cardChargeFailureMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
   const { db } = ctx.deps;
+  // One debit that paid several invoices in the client portal (#604): one notice listing them (#620).
+  const ids = Array.isArray(p.invoiceSourceIds) ? p.invoiceSourceIds.map(String) : [];
+  if (ids.length > 1) return sharedChargeFailureMessages(ctx, p, ids);
   const inv = loadInvoice(db, p.invoiceSourceId);
   if (!inv) return [];
   const client = loadClient(db, inv.clientSourceId);
@@ -1733,6 +1736,76 @@ function cardChargeFailureMessages(ctx: Context, p: Record<string, unknown>): Qu
   return out;
 }
 
+/**
+ * A saved bank debit the client started in the portal for several invoices that failed later: one
+ * email to each owner and one to the client, listing every invoice, instead of one per invoice (#620).
+ */
+function sharedChargeFailureMessages(
+  ctx: Context,
+  p: Record<string, unknown>,
+  ids: string[],
+): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const rows = ids.map((id) => loadInvoice(db, id)).filter((r): r is InvoiceRow => Boolean(r));
+  if (!rows.length) return [];
+  const first = rows[0];
+  const client = loadClient(db, first.clientSourceId);
+  const who = clientName(client, first.organization);
+  const list = rows.map((r) => r.invoiceNumber || r.sourceId).join(", ");
+  const bank = p.method === "bank";
+  const card = text(p.card);
+  const amount = ctx.money(text(p.amount), first.currencyCode);
+  const reason = text(p.message);
+  const key = text(p.paymentIntentId) || ids.join(",");
+  const what = bank ? "debit" : "charge";
+  const email = clientFailedPaymentEmail(ctx, first, client, {
+    card,
+    bank,
+    code: "",
+    reason,
+    dedupeKey: `client:card_charge_failed:${key}`,
+    many: { numbers: list, rows },
+  });
+  const path = first.clientSourceId ? `/clients/${first.clientSourceId}` : "/invoices";
+  const out = toOwners(
+    ctx,
+    "paymentFailed",
+    `card_charge_failed:${key}`,
+    {
+      path,
+      summary: `The ${what} of ${amount}${card ? ` from ${card}` : ""} for invoices ${list} didn't go through.`,
+    },
+    (owner) => ({
+      kind: "payment_failed",
+      entityType: "notification",
+      entitySourceId: first.sourceId,
+      clientSourceId: first.clientSourceId,
+      subject: `${who} has had an unsuccessful payment on invoices ${list}`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `The ${amount} ${what}${card ? ` from ${card}` : ""} that ${who} started in the client portal for ${rows.length} invoices didn't go through:`,
+          "",
+          ...rows.map((r) => {
+            const link = ctx.appLink(`/invoices/${r.sourceId}`);
+            return `- Invoice ${r.invoiceNumber || r.sourceId}${link ? `: ${link}` : ""}`;
+          }),
+          "",
+          reason || "The payment failed.",
+          "",
+          email
+            ? "The invoices are still unpaid. The client was emailed to pay them another way."
+            : "The invoices are still unpaid. The client can pay them in their client account, or you can charge them with Charge Card.",
+        ],
+        PAYMENT_FAILED_SETTING,
+      ),
+    }),
+  );
+  if (email) out.push(email);
+  return out;
+}
+
 type InvoiceRow = NonNullable<ReturnType<typeof loadInvoice>>;
 type ClientRow = ReturnType<typeof loadClient>;
 
@@ -1752,13 +1825,19 @@ function clientFailedPaymentEmail(
     reason: string;
     retryAt?: string | null;
     dedupeKey: string;
+    /** Several invoices paid by one charge (#620): listed, their total due, the client account link. */
+    many?: { numbers: string; rows: InvoiceRow[] };
   },
 ): QueuedEmail | null {
   const { db } = ctx.deps;
   const clientEmail = parseAddress(text(client?.email));
   if (!clientEmail || !ctx.settings.clientPaymentFailed) return null;
   const retrying = f.retryAt !== undefined;
-  const number = inv.invoiceNumber || inv.sourceId;
+  const number = f.many?.numbers ?? (inv.invoiceNumber || inv.sourceId);
+  const due = (f.many?.rows ?? [inv]).reduce(
+    (sum, r) => sum + (Number(r.outstanding ?? r.amount) || 0),
+    0,
+  );
   const { language, locale, quotes } = clientDocumentLocale(db, client?.sourceId);
   const t = documentTranslator(language, { quotes });
   // "Visa ending 4242" in the client's words, while the method charged is still the saved one.
@@ -1783,7 +1862,7 @@ function clientFailedPaymentEmail(
     vars: {
       invoice_number: number,
       amount_due: formatMoney(
-        Number(inv.outstanding ?? inv.amount) || 0,
+        due,
         text(inv.currencyCode) || getBusinessProfile(db).currency,
         locale,
       ),
@@ -1794,7 +1873,12 @@ function clientFailedPaymentEmail(
       next_step: retrying
         ? t("paymentFailedRetry", { method, date: retryDate })
         : t("paymentFailedDeclined"),
-      link: ctx.appLink("") ? shareLinkMarker("invoice", inv.sourceId) : "",
+      // Several invoices: the client account, where they're all listed to pay.
+      link: f.many
+        ? (ctx.appLink("/portal") ?? "")
+        : ctx.appLink("")
+          ? shareLinkMarker("invoice", inv.sourceId)
+          : "",
     },
   });
   return {

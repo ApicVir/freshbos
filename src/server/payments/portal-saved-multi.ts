@@ -11,7 +11,7 @@
 import { eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { invoices } from "../../db/schema";
-import { currencyMinor } from "../../shared/money";
+import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import { inTransaction } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
@@ -103,8 +103,9 @@ export function recordPortalSavedFailure(
   const allocations = portalAllocations(meta, String(intent.currency ?? "").toUpperCase());
   if (!paymentIntentId || !allocations) return false;
   const message = String(intent.last_payment_error?.message ?? "The payment failed").slice(0, 300);
+  const currency = String(intent.currency ?? "").toUpperCase();
   return inTransaction(deps.db, () => {
-    let updated = false;
+    const failed: Array<NonNullable<ReturnType<typeof pendingFor>>> = [];
     for (const a of allocations) {
       const found = pendingFor(deps.db, a.invoiceSourceId, paymentIntentId);
       if (!found) continue;
@@ -114,20 +115,26 @@ export function recordPortalSavedFailure(
         paymentIntentId,
         message,
       });
-      updated = true;
-      deps.recordEvent("invoice.card_charge_failed", actor, {
-        invoiceSourceId: found.inv.sourceId,
-        invoiceNumber: found.inv.invoiceNumber,
-        organization: found.inv.organization,
-        card: found.state.card,
-        method: found.state.method,
-        amount: found.state.amount,
-        message,
-        paymentIntentId,
-        portal: true,
-        later: true,
-      });
+      failed.push(found);
     }
-    return updated;
+    if (!failed.length) return false;
+    // One event for the one debit, listing the invoices: one notice to the owner and the client (#620).
+    const totalMinor = failed.reduce((sum, f) => sum + currencyMinor(f.state.amount, currency), 0);
+    const [first] = failed;
+    deps.recordEvent("invoice.card_charge_failed", actor, {
+      invoiceSourceId: first.inv.sourceId,
+      invoiceSourceIds: failed.map((f) => f.inv.sourceId),
+      invoiceNumber: failed.map((f) => f.inv.invoiceNumber ?? f.inv.sourceId).join(", "),
+      organization: first.inv.organization,
+      clientSourceId: first.inv.clientSourceId,
+      card: first.state.card,
+      method: first.state.method,
+      amount: formatCurrencyMinor(totalMinor, currency),
+      message,
+      paymentIntentId,
+      portal: true,
+      later: true,
+    });
+    return true;
   });
 }
