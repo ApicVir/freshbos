@@ -110,6 +110,19 @@ function loadStripeJs(): Promise<void> {
  * Due, Amount Paid and status banner, so it doesn't look like the charge failed and get charged
  * again), the lists, the client's saved card and AutoPay state.
  */
+/** Shown when the card's PaymentIntent was canceled because the invoice was paid another way. */
+export const PAID_ANOTHER_WAY =
+  "This invoice was just paid another way (the client paid it online, or AutoPay charged it), so nothing was charged.";
+
+/**
+ * Why a typed card wasn't charged, from the PaymentIntent's status Freshbos read back from Stripe:
+ * canceled means the client's Checkout, PayPal or saved card (or AutoPay) paid the invoice first and
+ * canceled this charge (#558, #632), which Stripe reports as a raw "unexpected state" error.
+ */
+export function typedChargeFailure(intentStatus: string | null, stripeMessage: string): string {
+  return intentStatus === "canceled" ? PAID_ANOTHER_WAY : stripeMessage;
+}
+
 export function queriesChangedByCharge(invoiceSourceId: string): ReadonlyArray<readonly unknown[]> {
   return [
     ["resource", "invoices", invoiceSourceId],
@@ -398,7 +411,23 @@ export function ChargeCardModal({
         redirect: "if_required",
         confirmParams: { return_url: window.location.href },
       });
-      if (result.error) throw new Error(result.error.message || "The card wasn't charged.");
+      if (result.error) {
+        // Ask Freshbos what became of it: canceled because the invoice was paid another way meanwhile.
+        const read = await apiSend<{ status?: string }>(`${path}/confirm`, "POST", {
+          paymentIntentId: res.data.paymentIntentId,
+        }).catch(() => null);
+        const why = typedChargeFailure(
+          read?.status ?? null,
+          result.error.message || "The card wasn't charged.",
+        );
+        if (why === PAID_ANOTHER_WAY)
+          await Promise.all(
+            queriesChangedByCharge(invoiceSourceId).map((queryKey) =>
+              qc.invalidateQueries({ queryKey }),
+            ),
+          );
+        throw new Error(why);
+      }
       const status = result.paymentIntent?.status ?? "";
       if (status === "succeeded" || status === "processing") {
         await apiSend(`${path}/confirm`, "POST", {
