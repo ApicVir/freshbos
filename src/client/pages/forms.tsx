@@ -968,7 +968,10 @@ export function InvoiceEditPage() {
       : [],
   };
 
-  const back = () => navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId }) });
+  // Replaces the edit form in the history: Back from the saved invoice goes to the list, not
+  // to the form again (QA R6 bug 5).
+  const back = () =>
+    navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId }), replace: true });
   // Who Send To… addresses: the client picked in the editor, from the client list (the editor can
   // open before the list arrives, so its own copy may have no email), as on the invoice page.
   const sendClient = (doc: PaperDocumentData): PaperClientInfo | undefined => {

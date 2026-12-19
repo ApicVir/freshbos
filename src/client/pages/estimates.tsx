@@ -546,6 +546,7 @@ export function EstimatesPage() {
             server={{
               total: pageData?.total ?? 0,
               onQueryChange: setTableQuery,
+              filters: listFilters,
               // Every matching estimate, as the few fields the list keeps.
               selectAll: () =>
                 apiGet<{ data: { rows: EstimateRow[] } }>(

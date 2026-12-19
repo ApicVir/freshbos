@@ -5,9 +5,15 @@
  *   /invoices?bucket=overdue&currency=EUR
  *   /invoices?aging=31-60&currency=EUR
  *   /invoices?status=draft&client=<clientSourceId>&from=2026-01-01&to=2026-03-31
+ *   /invoices?q=acme&sort=amount&dir=asc&page=3&per=15&cur=EUR&view=archived
+ *
+ * The table's search, sort, page and page size (q, sort, dir, page, per) are ListTable's
+ * (src/client/components/kit/list-url-state.ts), so Back from an invoice brings the list back.
  */
 import { AGING_RANGES } from "../../shared/receivables";
 import type { AgingKey } from "../../shared/receivables";
+import { validateListUrlState } from "../components/kit/list-url-state";
+import type { ListUrlState } from "../components/kit/list-url-state";
 
 // The aging ranges live with the receivables rule (src/shared/receivables.ts).
 export { AGING_RANGES, agingRangeFor } from "../../shared/receivables";
@@ -16,7 +22,11 @@ export type { AgingKey } from "../../shared/receivables";
 export const INVOICE_BUCKETS = ["overdue", "outstanding", "draft"] as const;
 export type InvoiceBucket = (typeof INVOICE_BUCKETS)[number];
 
-export type InvoiceListSearch = {
+export type InvoiceListSearch = Omit<ListUrlState, "view"> & {
+  /** The archived or deleted invoices instead of the active ones. */
+  view?: "archived" | "deleted";
+  /** Advanced Search → Currency: only invoices in this currency (not the cards' `currency`). */
+  cur?: string;
   /** KPI bucket. Scoped to `currency` (the KPI currency). */
   bucket?: InvoiceBucket;
   /** Outstanding invoices that are this many days past due. Scoped to `currency`. */
@@ -47,7 +57,9 @@ function str(value: unknown, max = 100): string | undefined {
 
 /** Keeps only well-formed params; anything else is dropped rather than rejected. */
 export function validateInvoiceListSearch(search: Record<string, unknown>): InvoiceListSearch {
-  const out: InvoiceListSearch = {};
+  const out: InvoiceListSearch = { ...validateListUrlState(search) };
+  const cur = str(search.cur);
+  if (cur && CURRENCY.test(cur)) out.cur = cur.toUpperCase();
   const bucket = str(search.bucket);
   if (bucket && (INVOICE_BUCKETS as readonly string[]).includes(bucket))
     out.bucket = bucket as InvoiceBucket;

@@ -1799,6 +1799,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         server={{
           total: pageData?.total ?? 0,
           onQueryChange: setExpensesTable,
+          // Advanced Search is this page's own: a change clears Select all (QA R6 bug 1).
+          filters: listFilters,
           // Every match, as the rows bulk actions need (ids, receipt, visibility).
           selectAll: async () =>
             (
@@ -4732,6 +4734,7 @@ export function BillsPage() {
           total: pageData?.total ?? 0,
           onQueryChange: setTableQuery,
           selectAll: allMatching,
+          filters: { status: listParams.status },
         }}
         onRowClick={(b) => {
           setActiveBill(b);

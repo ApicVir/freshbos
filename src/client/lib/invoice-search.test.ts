@@ -30,6 +30,33 @@ describe("validateInvoiceListSearch", () => {
     expect(validateInvoiceListSearch({ template: 7 })).toEqual({ template: "7" });
   });
 
+  it("keeps the table's search, sort, paging, currency filter and view (QA R6 bug 5)", () => {
+    expect(
+      validateInvoiceListSearch({
+        client: "60",
+        status: "overdue",
+        q: "R6-UI",
+        sort: "amount",
+        dir: "asc",
+        page: 3,
+        per: 15,
+        cur: "eur",
+        view: "deleted",
+      }),
+    ).toEqual({
+      client: "60",
+      status: "overdue",
+      q: "R6-UI",
+      sort: "amount",
+      dir: "asc",
+      page: 3,
+      per: 15,
+      cur: "EUR",
+      view: "deleted",
+    });
+    expect(validateInvoiceListSearch({ cur: "euros", view: "trash", per: 7 })).toEqual({});
+  });
+
   it("drops unknown or malformed values", () => {
     expect(
       validateInvoiceListSearch({
