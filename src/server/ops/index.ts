@@ -10,6 +10,7 @@ import * as backups from "./backups";
 import * as business from "./business";
 import { cardSetupOps } from "./card-setup";
 import { clientPortalOps } from "./client-portal";
+import { clientPortalAgreementOps } from "./client-portal-agreements";
 import { clientMergeOps } from "./client-merge";
 import { clientPortalDownloadOps } from "./client-portal-download";
 import { clientPortalPayOps } from "./client-portal-pay";
@@ -53,6 +54,7 @@ export const ops = {
   ...cardSetupOps,
   ...clientPortalTeamOps,
   ...clientPortalDownloadOps,
+  ...clientPortalAgreementOps,
   ...clientMergeOps,
   ...documentCommentOps,
   ...agreementOps,

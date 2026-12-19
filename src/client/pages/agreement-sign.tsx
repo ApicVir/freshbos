@@ -1,9 +1,12 @@
 // The signing page for agreements (#361): /sign/:token, one private link per signer. Public: it only
 // calls /api/public/agreements/:token, in the agreement's language (src/shared/agreement-i18n.ts).
+// The client portal shows the same page at /portal/agreements/:id (#408), through
+// /api/portal/agreements/:id, which signs as the signed-in address (read only if it isn't a signer).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { agreementTranslator } from "../../shared/agreement-i18n";
+import { documentTranslator } from "../../shared/document-i18n";
 import { DocumentStatusBanner } from "../components/kit";
 import { RichTextView } from "../components/kit/RichText";
 import { SignaturePad, signatureProblem } from "../components/signature-pad";
@@ -41,13 +44,14 @@ type PublicAgreement = {
     signedAt: string | null;
     isYou: boolean;
   }>;
+  /** Null in the client portal for an address that isn't one of the signers (read only). */
   you: {
     name: string;
     status: SignerStatus;
     signedAt: string | null;
     canSign: boolean;
     yourTurn: boolean;
-  };
+  } | null;
 };
 
 function fmtDate(locale: string, iso: string | null | undefined): string {
@@ -68,11 +72,28 @@ function fmtDate(locale: string, iso: string | null | undefined): string {
 
 export function AgreementSignPage() {
   const { token = "" } = useParams({ strict: false }) as { token?: string };
+  return (
+    <AgreementSigning url={token ? `/api/public/agreements/${encodeURIComponent(token)}` : ""} />
+  );
+}
+
+/** An agreement in the client portal (/portal/agreements/:agreementId). */
+export function PortalAgreementPage() {
+  const { agreementId = "" } = useParams({ strict: false }) as { agreementId?: string };
+  return (
+    <AgreementSigning
+      portal
+      url={agreementId ? `/api/portal/agreements/${encodeURIComponent(agreementId)}` : ""}
+    />
+  );
+}
+
+/** The agreement behind `url` (its API: GET, /viewed, /sign, /decline, /pdf). */
+function AgreementSigning({ url, portal = false }: { url: string; portal?: boolean }) {
   const qc = useQueryClient();
-  const url = `/api/public/agreements/${encodeURIComponent(token)}`;
   const q = useQuery({
-    enabled: Boolean(token),
-    queryKey: ["public-agreement", token],
+    enabled: Boolean(url),
+    queryKey: ["public-agreement", url],
     queryFn: () => publicGet<{ data: PublicAgreement }>(url).then((r) => r.data),
     retry: false,
   });
@@ -91,15 +112,20 @@ export function AgreementSignPage() {
   const viewed = useRef(false);
 
   useEffect(() => {
-    if (data && !signature.text && data.you.name)
-      setSignature((s) => (s.text ? s : { ...s, text: data.you.name }));
-    if (data && !viewed.current && data.you.canSign) {
+    const name = data?.you?.name;
+    if (name && !signature.text) setSignature((s) => (s.text ? s : { ...s, text: name }));
+    if (data && !viewed.current && data.you?.canSign) {
       viewed.current = true;
       void publicPost(`${url}/viewed`, {});
     }
   }, [data, signature.text, url]);
 
-  if (!token || q.isError) {
+  if (!url || q.isError) {
+    // The portal session ended: back to the sign-in page.
+    if (portal && q.error instanceof PublicFetchError && q.error.status === 401) {
+      window.location.assign("/portal");
+      return <Loading />;
+    }
     const notFound = q.error instanceof PublicFetchError && q.error.status === 404;
     const en = agreementTranslator("en");
     return (
@@ -108,8 +134,14 @@ export function AgreementSignPage() {
           className="card pad"
           style={{ textAlign: "center", padding: "48px 32px", maxWidth: 560, margin: "48px auto" }}
         >
-          <h2 style={{ marginTop: 0 }}>{notFound || !token ? en("notFound") : en("signError")}</h2>
-          <p className="muted">{en("notFoundHint")}</p>
+          <h2 style={{ marginTop: 0 }}>{notFound || !url ? en("notFound") : en("signError")}</h2>
+          {portal ? (
+            <a className="btn" href="/portal">
+              {documentTranslator("en")("backToAccount")}
+            </a>
+          ) : (
+            <p className="muted">{en("notFoundHint")}</p>
+          )}
         </div>
       </PortalShell>
     );
@@ -118,7 +150,8 @@ export function AgreementSignPage() {
 
   const { agreement, business, signers, you } = data;
   const locale = agreement.locale;
-  const reload = () => qc.invalidateQueries({ queryKey: ["public-agreement", token] });
+  const reload = () => qc.invalidateQueries({ queryKey: ["public-agreement", url] });
+  const dt = documentTranslator(agreement.language);
 
   const sign = async () => {
     setError("");
@@ -181,10 +214,11 @@ export function AgreementSignPage() {
     if (status === "declined")
       return {
         tone: "overdue",
-        text: you.status === "declined" ? t("declinedByYou") : t("declined"),
+        text: you?.status === "declined" ? t("declinedByYou") : t("declined"),
       };
     if (status === "awaiting_countersign")
       return { tone: "sent", text: t("awaitingCountersign", { business: business.name }) };
+    if (!you) return { tone: "sent", text: dt("agreementViewOnly") };
     if (you.status === "signed")
       return {
         tone: "paid",
@@ -220,9 +254,17 @@ export function AgreementSignPage() {
       title={`${agreement.title} · ${business.name}`}
       actions={
         <>
-          <a className="btn" href={`${url}/pdf`}>
-            {status === "completed" ? t("downloadSigned") : t("downloadPdf")}
-          </a>
+          {portal ? (
+            <a className="btn" href="/portal">
+              {dt("backToAccount")}
+            </a>
+          ) : null}
+          {/* The portal offers the signed PDF only. */}
+          {!portal || status === "completed" ? (
+            <a className="btn" href={`${url}/pdf`}>
+              {status === "completed" ? t("downloadSigned") : t("downloadPdf")}
+            </a>
+          ) : null}
           <button type="button" className="btn" onClick={() => window.print()}>
             {t("print")}
           </button>
@@ -251,9 +293,7 @@ export function AgreementSignPage() {
           </div>
           <RichTextView
             html={agreement.contentHtml}
-            imageSrc={(fileId) =>
-              `/api/public/agreements/${encodeURIComponent(token)}/images/${encodeURIComponent(fileId)}`
-            }
+            imageSrc={(fileId) => `${url}/images/${encodeURIComponent(fileId)}`}
           />
         </article>
 
@@ -277,7 +317,7 @@ export function AgreementSignPage() {
           </ol>
         </section>
 
-        {you.canSign ? (
+        {you?.canSign ? (
           <section
             className="card pad no-print"
             style={{ marginTop: 16, marginBottom: 32 }}
