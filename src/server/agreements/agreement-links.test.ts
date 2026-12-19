@@ -8,6 +8,7 @@ import * as schema from "../../db/schema";
 import { agreementTranslator } from "../../shared/agreement-i18n";
 import { createTypedResource } from "../repositories/resources";
 import { resetRateLimit } from "../services/auth-store";
+import { readablePdf } from "../pdf-test-text";
 import { generateAgreementPdfBuffer } from "../services/pdf-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { auditTrail, requireAgreement } from "./agreements";
@@ -91,20 +92,22 @@ describe("agreement links", () => {
 
   it("writes the PDF's labels with the language's punctuation, and the effective date in full", () => {
     const pdf = (language: string) =>
-      generateAgreementPdfBuffer(t.db, {
-        sourceId: "agr-test",
-        number: "AGR-0001",
-        title: "Contrat",
-        contentHtml: "<p>Conditions</p>",
-        contentHash: null,
-        language,
-        clientName: "Acme Inc.",
-        effectiveDate: "2027-01-04",
-        signers: [],
-        countersign: null,
-        events: [],
-        images: null,
-      })!.toString("latin1");
+      readablePdf(
+        generateAgreementPdfBuffer(t.db, {
+          sourceId: "agr-test",
+          number: "AGR-0001",
+          title: "Contrat",
+          contentHtml: "<p>Conditions</p>",
+          contentHash: null,
+          language,
+          clientName: "Acme Inc.",
+          effectiveDate: "2027-01-04",
+          signers: [],
+          countersign: null,
+          events: [],
+          images: null,
+        })!,
+      );
     const fr = pdf("fr");
     expect(fr).toContain("Préparé pour : Acme Inc.");
     expect(fr).toContain("Date d'entrée en vigueur : 4 janvier 2027");
