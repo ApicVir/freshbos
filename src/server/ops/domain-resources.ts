@@ -1109,10 +1109,11 @@ export const action = defineOp({
             : null,
         };
       } catch (err) {
-        const status = (err as { status?: number }).status;
+        const { status, details } = err as { status?: number; details?: Record<string, unknown> };
         throw new OpError(
           typeof status === "number" ? status : 400,
           err instanceof Error ? err.message : String(err),
+          details,
         );
       }
     }
@@ -1129,10 +1130,11 @@ export const action = defineOp({
         });
         return { ok: true, email, data: getResource(ctx.db, "invoices", input.sourceId) };
       } catch (err) {
-        const status = (err as { status?: number }).status;
+        const { status, details } = err as { status?: number; details?: Record<string, unknown> };
         throw new OpError(
           typeof status === "number" ? status : 400,
           err instanceof Error ? err.message : String(err),
+          details,
         );
       }
     }

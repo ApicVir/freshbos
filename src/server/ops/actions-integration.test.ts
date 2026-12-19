@@ -46,6 +46,24 @@ describe("actions over HTTP", () => {
     expect(res.json.invoiceSourceId).toBeTruthy();
   });
 
+  it("a second Generate Invoice Now the same day is a 409 that names today's invoice (#574)", async () => {
+    const { t, client } = await owner();
+    const tpl = (
+      await t.request("POST", "/api/resources/recurringProfiles", {
+        clientSourceId: client.sourceId,
+        nextDate: "2999-01-01",
+        amount: 100,
+      })
+    ).json.data;
+    const path = `/api/resources/recurringProfiles/${tpl.sourceId}/actions/generate_now`;
+    const first = await t.request("POST", path, {});
+    expect(first.status).toBe(200);
+    // As when the scheduler issued it first: the editor opens that invoice instead.
+    const again = await t.request("POST", path, {});
+    expect(again.status).toBe(409);
+    expect(again.json).toMatchObject({ invoiceSourceId: first.json.invoiceSourceId, sent: false });
+  });
+
   it("invoicing a client's unbilled time through timeEntries/all", async () => {
     const { t, client } = await owner();
     await t.request("POST", "/api/resources/timeEntries", {

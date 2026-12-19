@@ -1172,10 +1172,16 @@ function useSaveRecurringTemplate() {
           );
         } catch (err) {
           if ((err as { status?: number })?.status !== 409) throw err;
-          qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
-          toast("Recurring template created. Today's invoice has been issued.", "success");
-          navigate({ to: "/recurring-templates" });
-          return;
+          // The scheduler issued today's invoice between the save and this call (#574): the 409
+          // names it, so the editor opens it as if it had issued it itself.
+          const issued = (err as { body?: { invoiceSourceId?: unknown; sent?: unknown } }).body;
+          if (typeof issued?.invoiceSourceId !== "string") {
+            qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+            toast("Recurring template created. Today's invoice has been issued.", "success");
+            navigate({ to: "/recurring-templates" });
+            return;
+          }
+          run = { invoiceSourceId: issued.invoiceSourceId, sent: issued.sent === true };
         }
         qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
         const { message, tone } = generateNowMessage(run);

@@ -992,6 +992,26 @@ export function resumeClientTemplates(db: DatabaseClient, clientSourceId: string
   }
 }
 
+/** The invoice a template already issued for a date, and whether it went out (not a draft). */
+function alreadyIssuedToday(
+  sqlite: SqliteDatabase,
+  profileSourceId: string,
+  issueDate: string,
+): { invoiceSourceId: string; sent: boolean } | undefined {
+  const row = sqlite
+    .prepare(
+      `SELECT r.invoice_source_id AS id, COALESCE(i.v3_status, i.status) AS status FROM recurring_runs r
+       JOIN invoices i ON i.source_id = r.invoice_source_id
+       WHERE r.profile_source_id = ? AND r.issue_date = ?`,
+    )
+    .get(profileSourceId, issueDate) as { id?: string | null; status?: string | null } | undefined;
+  if (!row?.id) return undefined;
+  return {
+    invoiceSourceId: String(row.id),
+    sent: (row.status ?? "draft").toLowerCase() !== "draft",
+  };
+}
+
 /** "Generate now": issues the next invoice of a template immediately (dated today) and advances it. */
 export async function generateNow(
   deps: Deps,
@@ -1026,6 +1046,9 @@ export async function generateNow(
   if (result.skipped)
     throw Object.assign(new Error("An invoice was already issued from this template today"), {
       status: 409,
+      // Which invoice: the scheduler can issue today's invoice of a new template between its save and
+      // the editor's "issue it now" (#574), and the editor then opens that invoice instead.
+      details: alreadyIssuedToday(deps.sqlite, profileSourceId, today),
     });
   // Counts as one of the template's invoices. When the next issue date is today, this is that run,
   // so the schedule moves on to the next date. When it is already past (a template dated in the past,
