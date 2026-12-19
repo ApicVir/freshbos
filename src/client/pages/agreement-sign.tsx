@@ -191,7 +191,9 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
           className="card pad"
           style={{ textAlign: "center", padding: "48px 32px", maxWidth: 560, margin: "48px auto" }}
         >
-          <h2 style={{ marginTop: 0 }}>{notFound || !url ? en("notFound") : en("signError")}</h2>
+          <h1 style={{ marginTop: 0, fontSize: 22 }}>
+            {notFound || !url ? en("notFound") : en("signError")}
+          </h1>
           {portal ? (
             <a className="btn" href="/portal">
               {documentTranslator(language ?? "en")("backToAccount")}
@@ -260,12 +262,21 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
   const decline = async () => {
     setBusy(true);
     setError("");
-    const res = await publicPost(`${url}/decline`, { reason });
-    setBusy(false);
-    if (!res.ok) return setError(res.data.error || t("signError"));
-    setDeclining(false);
-    await reload();
-    focusStatus();
+    // try/finally like sign(): a network error must not leave the buttons disabled (#523).
+    try {
+      const res = await publicPost(`${url}/decline`, { reason });
+      if (!res.ok) {
+        setError(res.data.error || t("signError"));
+        return;
+      }
+      setDeclining(false);
+      await reload();
+      focusStatus();
+    } catch {
+      setError(t("signError"));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const status = agreement.status;

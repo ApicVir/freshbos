@@ -15,7 +15,7 @@ import {
 import { apiGet, useDashboardWidgets, useResourceList } from "../lib/api";
 import { useCanRead } from "../lib/can";
 import type { DashboardWidgets } from "../lib/api";
-import { Dropdown, Loading } from "../components/ui";
+import { Dropdown, LoadError, Loading } from "../components/ui";
 import {
   defaultCurrency,
   defaultLocale,
@@ -205,7 +205,7 @@ export function DashboardPage() {
                   fontWeight: 700,
                 }}
               >
-                Create New...
+                Create New…
               </span>
             }
           >
@@ -325,6 +325,8 @@ export function DashboardPage() {
                 : null
             }
             loading={widgets.isLoading}
+            loadError={widgets.data ? undefined : widgets.error}
+            onRetry={() => void widgets.refetch()}
             currency={outstandingCurrency}
             currencyOptions={currencyOptions}
             onCurrencyChange={(c) => {
@@ -365,6 +367,8 @@ export function DashboardPage() {
                 : null
             }
             loading={widgets.isLoading}
+            loadError={widgets.data ? undefined : widgets.error}
+            onRetry={() => void widgets.refetch()}
             currency={spendingCurrency}
             currencyOptions={currencyOptions}
             onCurrencyChange={setSpendingCurrency}
@@ -394,12 +398,17 @@ export function DashboardPage() {
 function OutstandingInvoicesCard({
   summary,
   loading,
+  loadError,
+  onRetry,
   currency,
   currencyOptions,
   onCurrencyChange,
 }: {
   summary: DashboardWidgets["outstanding"] | null;
   loading: boolean;
+  /** The widgets failed to load: say so instead of $0.00 in every bucket (#523). */
+  loadError?: unknown;
+  onRetry?: () => void;
   currency: CurrencyCode;
   currencyOptions: string[];
   onCurrencyChange: (c: CurrencyCode) => void;
@@ -494,6 +503,8 @@ function OutstandingInvoicesCard({
       <div className="card" style={{ padding: "22px 24px" }}>
         {loading ? (
           <Loading />
+        ) : loadError ? (
+          <LoadError what="outstanding invoices" onRetry={onRetry} />
         ) : (
           <div className="dash-split dash-split--outstanding">
             {/* Left Column: Scale Markers + Stacked Aging Bar + Total + Overdue/Outstanding Dots */}
@@ -1379,6 +1390,8 @@ function RevenueStreamsCard({ currency, year }: { currency: CurrencyCode; year: 
 function SpendingCard({
   spending,
   loading,
+  loadError,
+  onRetry,
   currency,
   currencyOptions,
   onCurrencyChange,
@@ -1388,6 +1401,8 @@ function SpendingCard({
 }: {
   spending: DashboardWidgets["spending"] | null;
   loading: boolean;
+  loadError?: unknown;
+  onRetry?: () => void;
   currency: CurrencyCode;
   currencyOptions: string[];
   onCurrencyChange: (c: CurrencyCode) => void;
@@ -1531,6 +1546,8 @@ function SpendingCard({
       <div className="card" style={{ padding: "22px 24px" }}>
         {loading ? (
           <Loading />
+        ) : loadError ? (
+          <LoadError what="spending" onRetry={onRetry} />
         ) : breakdown.categories.length === 0 ? (
           <div
             style={{

@@ -1297,7 +1297,7 @@ export function SettingsDetailPage() {
       if (v && !isValidEmail(v)) return at(k, `"${v}" is not a valid email address`);
     }
     if (section === "brand" && !isValidHex(str("accentColor")))
-      return at("accentColor", "Accent colour must be a hex value like #0075dd");
+      return at("accentColor", "Accent color must be a hex value like #0075dd");
     if (section === "payments") {
       const key = str("stripeSecretKey").trim();
       if (key && !/^(sk|rk)_(live|test)_[A-Za-z0-9_]{4,}$/.test(key)) {
@@ -2110,7 +2110,7 @@ export function SettingsDetailPage() {
                         cursor: "pointer",
                       }}
                       title={hex}
-                      aria-label={`Use accent colour ${hex}`}
+                      aria-label={`Use accent color ${hex}`}
                     />
                   ))}
                 </div>
@@ -2140,7 +2140,7 @@ export function SettingsDetailPage() {
                       borderColor: isValidHex(rawAccent) ? undefined : "#dc2626",
                     }}
                     placeholder={DEFAULT_ACCENT}
-                    aria-label="Accent colour hex value"
+                    aria-label="Accent color hex value"
                     aria-invalid={!isValidHex(rawAccent)}
                     aria-describedby={isValidHex(rawAccent) ? undefined : "accent-hex-error"}
                   />
@@ -2151,7 +2151,7 @@ export function SettingsDetailPage() {
                     role="alert"
                     style={{ fontSize: 12, color: "#dc2626", marginTop: 6 }}
                   >
-                    Use a 6-digit hex colour, e.g. #0075dd
+                    Use a 6-digit hex color, e.g. #0075dd
                   </div>
                 ) : null}
               </div>

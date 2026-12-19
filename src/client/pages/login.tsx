@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { LogoMark } from "../components/Logo";
-import { apiSend, errorMessage } from "../lib/api";
+import { ApiError, apiGet, apiSend, errorMessage } from "../lib/api";
+import { usePageTitle } from "../lib/page-title";
 import { passwordProblem, MIN_PASSWORD_LENGTH } from "../lib/session";
 
 /** Centered card layout shared by the login, password-reset and onboarding screens. */
@@ -64,6 +65,16 @@ export function LoginScreen({ onAuthenticated }: { onAuthenticated: () => Promis
   const [mode, setMode] = useState<"login" | "forgot" | "reset">(() =>
     readResetToken() ? "reset" : "login",
   );
+  // The tab says which screen this is, not "Sign in" for all of them (#523).
+  usePageTitle(
+    mode === "forgot"
+      ? "Reset password"
+      : mode === "reset"
+        ? isInviteLink()
+          ? "Set your password"
+          : "Choose a new password"
+        : "Sign in",
+  );
   return (
     <AuthLayout>
       {mode === "login" ? (
@@ -74,6 +85,10 @@ export function LoginScreen({ onAuthenticated }: { onAuthenticated: () => Promis
         <ResetPasswordForm
           token={readResetToken() ?? ""}
           invite={isInviteLink()}
+          onForgot={() => {
+            window.history.replaceState(null, "", "/login");
+            setMode("forgot");
+          }}
           onSignedIn={async () => {
             // The server signs the member in when they set their password: go straight into the app.
             window.history.replaceState(null, "", "/");
@@ -353,17 +368,40 @@ function ForgotPasswordForm({ onBack }: { onBack: () => void }) {
   );
 }
 
+/** What GET /api/auth/reset-password says about a link: still usable, used up or expired, or unknown. */
+export type ResetLinkState = "checking" | "valid" | "invalid" | "unknown";
+
+/** A 400 from the check means the link is used or expired; anything else (offline, 5xx) is unknown. */
+export function resetLinkStateFromError(err: unknown): ResetLinkState {
+  return err instanceof ApiError && err.status === 400 ? "invalid" : "unknown";
+}
+
 function ResetPasswordForm({
   token,
   invite,
   onDone,
+  onForgot,
   onSignedIn,
 }: {
   token: string;
   invite: boolean;
   onDone: () => void;
+  onForgot: () => void;
   onSignedIn: () => Promise<void>;
 }) {
+  // Check the link when the page opens, so a used or expired one says so straight away instead of
+  // after a new password has been typed (#523).
+  const [linkState, setLinkState] = useState<ResetLinkState>(token ? "checking" : "invalid");
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    apiGet<{ valid?: boolean }>(`/api/auth/reset-password?token=${encodeURIComponent(token)}`)
+      .then((r) => live && setLinkState(r.valid === false ? "invalid" : "valid"))
+      .catch((err) => live && setLinkState(resetLinkStateFromError(err)));
+    return () => {
+      live = false;
+    };
+  }, [token]);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -402,6 +440,33 @@ function ResetPasswordForm({
       setSubmitting(false);
     }
   };
+
+  if (linkState === "checking") {
+    return (
+      <div className="auth-form" aria-busy="true">
+        <p className="muted">Checking your link…</p>
+      </div>
+    );
+  }
+
+  if (linkState === "invalid") {
+    return (
+      <div className="auth-form">
+        <h1 className="auth-title">This link is invalid or has expired</h1>
+        <p className="muted" style={{ marginTop: 0 }}>
+          {invite
+            ? "It may have been used already. Ask the person who invited you to send a new one, or request a password reset link for your email."
+            : "Each link works once and expires after a short time. Request a new one with your email."}
+        </p>
+        <button type="button" className="btn primary auth-submit" onClick={onForgot}>
+          Request a new reset link
+        </button>
+        <button type="button" className="link-btn" onClick={onDone}>
+          Back to sign in
+        </button>
+      </div>
+    );
+  }
 
   if (done) {
     return (

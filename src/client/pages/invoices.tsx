@@ -428,6 +428,9 @@ export function InvoicesPage() {
   // Currencies offered in the KPI/filters: the business currency plus every currency actually used.
   const usedCurrencies = pageData?.currencies ?? [business.currency.toUpperCase()];
   const kpiTotals = pageData?.totals ?? { overdue: 0, outstanding: 0, draft: 0 };
+  // A failed load shows a dash, never $0: zeros would read as "no invoices" (#523).
+  const kpiMoney = (n: number) =>
+    !pageData && invoicesPage.isError ? "—" : formatMoneyWhole(n, kpiCurrency, business.locale);
   const recent = pageData?.recent ?? [];
   const pageRows = pageData?.rows ?? [];
   // The clients of the invoices on screen only (#492).
@@ -1012,7 +1015,7 @@ export function InvoicesPage() {
                     overflowWrap: "anywhere",
                   }}
                 >
-                  {formatMoneyWhole(kpiTotals.overdue, kpiCurrency, business.locale)}
+                  {kpiMoney(kpiTotals.overdue)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>overdue</div>
               </button>
@@ -1037,7 +1040,7 @@ export function InvoicesPage() {
                     overflowWrap: "anywhere",
                   }}
                 >
-                  {formatMoneyWhole(kpiTotals.outstanding, kpiCurrency, business.locale)}
+                  {kpiMoney(kpiTotals.outstanding)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>
                   total outstanding
@@ -1064,7 +1067,7 @@ export function InvoicesPage() {
                     overflowWrap: "anywhere",
                   }}
                 >
-                  {formatMoneyWhole(kpiTotals.draft, kpiCurrency, business.locale)}
+                  {kpiMoney(kpiTotals.draft)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>in draft</div>
               </button>
@@ -1169,6 +1172,8 @@ export function InvoicesPage() {
             columns={columns}
             rowKey={(i) => i.sourceId}
             loading={invoicesPage.isLoading}
+            loadError={pageData ? undefined : invoicesPage.error}
+            onRetry={() => void invoicesPage.refetch()}
             server={{
               total: pageData?.total ?? 0,
               onQueryChange: setTableQuery,
@@ -1188,7 +1193,22 @@ export function InvoicesPage() {
                   per: next.per,
                 }),
             }}
-            emptyMessage={hiddenView ? `No ${hiddenView} invoices.` : undefined}
+            emptyMessage={
+              hiddenView
+                ? `No ${hiddenView} invoices.`
+                : tableQuery?.search ||
+                    Object.entries(tableQuery?.filters ?? {}).some(([, v]) => v) ||
+                    statusFilter ||
+                    clientFilter ||
+                    templateFilter ||
+                    currencyFilter ||
+                    dateFrom ||
+                    dateTo ||
+                    kpiBucketFilter ||
+                    agingFilter
+                  ? undefined
+                  : "No invoices yet. Click + to create your first invoice."
+            }
             onRowClick={(i) =>
               navigate({
                 to: "/invoices/$invoiceId",
@@ -1209,8 +1229,9 @@ export function InvoicesPage() {
                   style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}
                 >
                   <div className="field">
-                    <label>Status</label>
+                    <label htmlFor="invoice-adv-status">Status</label>
                     <select
+                      id="invoice-adv-status"
                       className="select"
                       value={statusFilter}
                       onChange={(e) => setStatusFilter(e.target.value)}
@@ -1234,8 +1255,9 @@ export function InvoicesPage() {
                     />
                   </div>
                   <div className="field">
-                    <label>Currency</label>
+                    <label htmlFor="invoice-adv-currency">Currency</label>
                     <select
+                      id="invoice-adv-currency"
                       className="select"
                       value={currencyFilter}
                       onChange={(e) => setCurrencyFilter(e.target.value)}
@@ -2260,7 +2282,7 @@ export function InvoiceDetailPage() {
     });
     if (!badDebt) {
       toast(
-        "This invoice has part paid with lines taxed differently, or a fixed discount. Edit it and add negative Bad Debt lines instead.",
+        "This invoice is partly paid and has lines taxed differently, or a fixed discount. Edit it and add negative Bad Debt lines instead.",
         "default",
       );
       return;

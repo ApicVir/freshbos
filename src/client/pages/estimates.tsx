@@ -455,10 +455,10 @@ export function EstimatesPage() {
           marginBottom: 20,
         }}
       >
-        <h1 style={{ margin: 0 }}>Estimates and Proposals</h1>
+        <h1 style={{ margin: 0 }}>Estimates</h1>
         <div />
         <div className="actions" style={{ justifySelf: "end" }}>
-          <Dropdown label="Create New...">
+          <Dropdown label="Create New…">
             <button onClick={() => navigate({ to: "/estimates/new" })}>
               <FilePlus size={15} /> Estimate
             </button>
@@ -558,6 +558,8 @@ export function EstimatesPage() {
             columns={columns}
             rowKey={(e) => e.sourceId}
             loading={estimatesPage.isLoading}
+            loadError={estimatesPage.data ? undefined : estimatesPage.error}
+            onRetry={() => void estimatesPage.refetch()}
             server={{
               total: pageData?.total ?? 0,
               onQueryChange: setTableQuery,
@@ -589,8 +591,9 @@ export function EstimatesPage() {
                   style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12 }}
                 >
                   <div className="field">
-                    <label>Status</label>
+                    <label htmlFor="estimate-adv-status">Status</label>
                     <select
+                      id="estimate-adv-status"
                       className="select"
                       value={statusFilter}
                       onChange={(e) => setStatusFilter(e.target.value)}
@@ -614,8 +617,9 @@ export function EstimatesPage() {
                     />
                   </div>
                   <div className="field">
-                    <label>Currency</label>
+                    <label htmlFor="estimate-adv-currency">Currency</label>
                     <select
+                      id="estimate-adv-currency"
                       className="select"
                       value={currencyFilter}
                       onChange={(e) => setCurrencyFilter(e.target.value)}
@@ -629,8 +633,9 @@ export function EstimatesPage() {
                     </select>
                   </div>
                   <div className="field">
-                    <label>Document Type</label>
+                    <label htmlFor="estimate-adv-document-type">Document Type</label>
                     <select
+                      id="estimate-adv-document-type"
                       className="select"
                       value={docTypeFilter}
                       onChange={(e) =>

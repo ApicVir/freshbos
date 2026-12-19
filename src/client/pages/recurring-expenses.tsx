@@ -207,6 +207,8 @@ export function RecurringExpensesPage() {
         columns={columns}
         rowKey={(r) => r.sourceId}
         loading={list.isLoading}
+        loadError={list.data ? undefined : list.error}
+        onRetry={() => void list.refetch()}
         onRowClick={edit}
         onEditRow={edit}
         onQuickAdd={() => navigate({ to: "/expenses/new", search: { recurring: true } })}

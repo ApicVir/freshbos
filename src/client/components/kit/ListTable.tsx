@@ -20,9 +20,10 @@ import {
   X,
 } from "lucide-react";
 import { DatePicker } from "../date-input";
-import { EmptyState, Loading, StatusBadge, useMenuDismiss } from "../ui";
+import { EmptyState, LoadError, Loading, StatusBadge, useMenuDismiss } from "../ui";
 import { defaultCurrency, money } from "../../lib/format";
 import { useToast } from "../toast";
+import { useDebouncedValue } from "../../lib/use-debounced-value";
 import { FEEDBACK_URL } from "../../../shared/app-info";
 import {
   allMatchingSelection,
@@ -279,8 +280,17 @@ export interface ListTableProps<T> {
   showShareFeedback?: boolean;
   pageSizeDefault?: number;
   loading?: boolean;
+  /**
+   * The rows failed to load: show "Couldn't load" with Retry in place of the empty state, so a
+   * failed request never looks like an empty list.
+   */
+  loadError?: unknown;
+  onRetry?: () => void;
   emptyMessage?: string;
-  /** Ask before deleting rows (default true). Turn off only when the handler confirms itself. */
+  /**
+   * Ask before deleting rows (default false): every delete handler asks itself, with the record's
+   * name and whether it can be restored, so the table asking too meant two dialogs (#523).
+   */
   confirmDelete?: boolean;
   /** Rows filtered, sorted and paged by the server (see ListServerMode). */
   server?: ListServerMode<T>;
@@ -291,6 +301,20 @@ export interface ListTableProps<T> {
    * URL's, `onChange` gets the table's whenever they change (write them with `replace`).
    */
   urlState?: { values: ListUrlState; onChange: (next: ListUrlState) => void };
+}
+
+/** How long list search waits after the last keystroke before asking the server. */
+export const SEARCH_DEBOUNCE_MS = 250;
+
+/**
+ * The row Delete confirmation. Lists with a "deleted" view keep deleted rows there to restore
+ * (#523): say so rather than "can't be undone".
+ */
+export function deleteConfirmMessage(count: number, restorable: boolean): string {
+  const what = count === 1 ? "this item" : `${count} items`;
+  return restorable
+    ? `Delete ${what}? You can restore ${count === 1 ? "it" : "them"} from the deleted view.`
+    : `Delete ${what}? This can't be undone.`;
 }
 
 export function ListTable<T>({
@@ -330,8 +354,10 @@ export function ListTable<T>({
   showShareFeedback = false,
   pageSizeDefault = 30,
   loading = false,
+  loadError,
+  onRetry,
   emptyMessage = "No matching records found.",
-  confirmDelete = true,
+  confirmDelete = false,
   server,
   defaultSortKey,
   urlState,
@@ -425,12 +451,16 @@ export function ListTable<T>({
 
   // Server mode: the server filters, sorts and pages; tell it what this table asks for.
   const onQueryChange = server?.onQueryChange;
+  // Typing asks the server once the typing pauses, not once per keystroke (#523); clearing the
+  // box shows the whole list straight away.
+  const typedSearch = useDebouncedValue(search.trim(), SEARCH_DEBOUNCE_MS);
+  const serverSearch = search.trim() === "" ? "" : typedSearch;
   const filtersKey = JSON.stringify(
     Object.fromEntries(Object.entries(appliedFilters).filter(([, v]) => Boolean(v))),
   );
   useEffect(() => {
     onQueryChange?.({
-      search: search.trim(),
+      search: serverSearch,
       sortKey,
       sortDir,
       page,
@@ -438,7 +468,7 @@ export function ListTable<T>({
       filters: JSON.parse(filtersKey) as Record<string, string>,
       view: viewMode,
     });
-  }, [onQueryChange, search, sortKey, sortDir, page, pageSize, filtersKey, viewMode]);
+  }, [onQueryChange, serverSearch, sortKey, sortDir, page, pageSize, filtersKey, viewMode]);
   // Server mode: some rows (from any page), or every matching row except those unticked since.
   const [selection, setSelection] = useState<ServerSelection<T>>(emptySelection);
   const [selectingAll, setSelectingAll] = useState(false);
@@ -654,12 +684,7 @@ export function ListTable<T>({
   };
 
   const confirmed = (count: number) =>
-    !confirmDelete ||
-    window.confirm(
-      count === 1
-        ? "Delete this item? This can't be undone."
-        : `Delete ${count} items? This can't be undone.`,
-    );
+    !confirmDelete || window.confirm(deleteConfirmMessage(count, showArchivedToggle));
 
   const deletable = (row: T) =>
     Boolean(onDeleteRow || onBulkDelete) && (!canDeleteRow || canDeleteRow(row));
@@ -911,9 +936,10 @@ export function ListTable<T>({
                   ]
                 ).map((field) => (
                   <div className="field" key={field.key}>
-                    <label>{field.label}</label>
+                    <label htmlFor={`${rowIdBase}-adv-${field.key}`}>{field.label}</label>
                     {field.type === "select" || field.options ? (
                       <select
+                        id={`${rowIdBase}-adv-${field.key}`}
                         className="select"
                         value={draftFilters[field.key] ?? ""}
                         onChange={(e) =>
@@ -938,6 +964,7 @@ export function ListTable<T>({
                       />
                     ) : (
                       <input
+                        id={`${rowIdBase}-adv-${field.key}`}
                         className="input"
                         aria-label={field.label}
                         placeholder={field.placeholder ?? `Filter by ${field.label.toLowerCase()}…`}
@@ -1145,21 +1172,39 @@ export function ListTable<T>({
                     key={c.key}
                     style={c.width ? { width: c.width } : undefined}
                     className={`${c.num ? "num" : ""} ${c.sortable ? "sortable" : ""}`}
-                    onClick={() => {
-                      if (!c.sortable) return;
-                      if (sortKey === c.key) setSortDir((d) => (d === 1 ? -1 : 1));
-                      else {
-                        setSortKey(c.key);
-                        setSortDir(-1);
-                      }
-                    }}
+                    aria-sort={
+                      c.sortable
+                        ? isSorted
+                          ? sortDir === 1
+                            ? "ascending"
+                            : "descending"
+                          : "none"
+                        : undefined
+                    }
                   >
-                    <span className={isSorted ? "th-active" : ""}>
-                      {cleanHeader}
-                      {c.sortable && isSorted && (
-                        <span className="arrow">{sortDir === 1 ? "▲" : "▼"}</span>
-                      )}
-                    </span>
+                    {c.sortable ? (
+                      // A real button, so the sort can be changed from the keyboard (#523).
+                      <button
+                        type="button"
+                        className={`th-sort${isSorted ? " th-active" : ""}`}
+                        onClick={() => {
+                          if (sortKey === c.key) setSortDir((d) => (d === 1 ? -1 : 1));
+                          else {
+                            setSortKey(c.key);
+                            setSortDir(-1);
+                          }
+                        }}
+                      >
+                        {cleanHeader}
+                        {isSorted && (
+                          <span className="arrow" aria-hidden="true">
+                            {sortDir === 1 ? "▲" : "▼"}
+                          </span>
+                        )}
+                      </button>
+                    ) : (
+                      <span>{cleanHeader}</span>
+                    )}
                     {cleanSub && (
                       <>
                         {" / "}
@@ -1366,7 +1411,10 @@ export function ListTable<T>({
         </table>
 
         {loading && <Loading />}
-        {!loading && pageRows.length === 0 && <EmptyState message={emptyMessage} />}
+        {!loading && pageRows.length === 0 && loadError ? (
+          <LoadError what={effectiveResourceLabel.toLowerCase()} onRetry={onRetry} />
+        ) : null}
+        {!loading && pageRows.length === 0 && !loadError && <EmptyState message={emptyMessage} />}
       </div>
 
       {/* Pagination Footer (1-30 of 610 with page-range select dropdown) */}

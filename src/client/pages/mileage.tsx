@@ -174,7 +174,7 @@ export function MileagePage() {
   return (
     <>
       <PageHeader
-        title="Expenses"
+        title="Mileage"
         actions={
           <>
             <button
@@ -204,6 +204,8 @@ export function MileagePage() {
         columns={columns}
         rowKey={(t) => t.source_id}
         loading={trips.isLoading}
+        loadError={trips.data ? undefined : trips.error}
+        onRetry={() => void trips.refetch()}
         onRowClick={(t) => setEditing(t)}
         onEditRow={(t) => setEditing(t)}
         onDeleteRow={remove}

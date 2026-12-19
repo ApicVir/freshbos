@@ -49,7 +49,7 @@ const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: strin
     title: "Invoices",
     items: [
       { key: "recurringInvoiceSent", label: "A recurring invoice is sent" },
-      { key: "invoiceDeliveryFailed", label: "An invoice couldn't be delivered successfully" },
+      { key: "invoiceDeliveryFailed", label: "An invoice couldn't be delivered" },
       { key: "invoiceViewed", label: "A client views an invoice for the first time" },
     ],
   },

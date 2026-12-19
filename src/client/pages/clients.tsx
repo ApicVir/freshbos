@@ -901,6 +901,8 @@ export function ClientsPage() {
             columns={columns}
             rowKey={(c) => c.sourceId}
             loading={clientsPage.isLoading}
+            loadError={clientsPage.data ? undefined : clientsPage.error}
+            onRetry={() => void clientsPage.refetch()}
             server={{
               total: pageData?.total ?? 0,
               onQueryChange: setTableQuery,
@@ -996,8 +998,9 @@ export function ClientsPage() {
               <div>
                 <div className="adv-grid">
                   <div className="field">
-                    <label>Company name</label>
+                    <label htmlFor="client-adv-company-name">Company name</label>
                     <input
+                      id="client-adv-company-name"
                       className="input"
                       placeholder="e.g. Acme Inc."
                       value={advCompany}
@@ -1005,8 +1008,9 @@ export function ClientsPage() {
                     />
                   </div>
                   <div className="field">
-                    <label>Contact name</label>
+                    <label htmlFor="client-adv-contact-name">Contact name</label>
                     <input
+                      id="client-adv-contact-name"
                       className="input"
                       placeholder="e.g. Jane Doe"
                       value={advContact}
@@ -1014,8 +1018,9 @@ export function ClientsPage() {
                     />
                   </div>
                   <div className="field">
-                    <label>Contact email</label>
+                    <label htmlFor="client-adv-contact-email">Contact email</label>
                     <input
+                      id="client-adv-contact-email"
                       className="input"
                       placeholder="e.g. ap@example.com"
                       value={advEmail}
@@ -1023,8 +1028,9 @@ export function ClientsPage() {
                     />
                   </div>
                   <div className="field">
-                    <label>Currency</label>
+                    <label htmlFor="client-adv-currency">Currency</label>
                     <select
+                      id="client-adv-currency"
                       className="select"
                       value={advCurrency}
                       onChange={(e) => setAdvCurrency(e.target.value)}
@@ -1040,8 +1046,9 @@ export function ClientsPage() {
                     </select>
                   </div>
                   <div className="field">
-                    <label>Balance Status</label>
+                    <label htmlFor="client-adv-balance-status">Balance Status</label>
                     <select
+                      id="client-adv-balance-status"
                       className="select"
                       value={advBalanceStatus}
                       onChange={(e) => setAdvBalanceStatus(e.target.value)}
@@ -1714,7 +1721,7 @@ export function ClientDetailPage() {
               </Link>
             )}
 
-            <Dropdown label="Create New ...">
+            <Dropdown label="Create New…">
               <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
                 Invoice
               </Link>
