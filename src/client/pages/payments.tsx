@@ -442,6 +442,21 @@ export function PaymentsPage() {
   const paymentRows = paymentsQuery.data?.rows ?? [];
   const isDeletedPayment = (p: PaymentRowExtended) => Number(p.visibilityState ?? 0) === 1;
   // A deleted payment comes back with its invoice and credit, or the server says why it can't.
+  /** Restore deleted credit notes (#342): the deleted view lists them, so it offers Restore. */
+  const restoreCreditNotes = async (rows: GenericRow[]) => {
+    const results = await Promise.allSettled(
+      rows.map((r) =>
+        updateCreditNote.mutateAsync({ sourceId: r.sourceId, body: { visibilityState: 0 } }),
+      ),
+    );
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (rejected.length)
+      toast(
+        `Restored ${rows.length - rejected.length} credit note(s); ${rejected.length} failed: ${(rejected[0].reason as Error)?.message ?? ""}`,
+        "error",
+      );
+    else toast(`Restored ${rows.length} credit note(s)`, "success");
+  };
   const restorePayment = async (p: PaymentRowExtended) => {
     try {
       await updatePayment.mutateAsync({ sourceId: p.sourceId, body: { visibilityState: 0 } });
@@ -1689,7 +1704,7 @@ export function PaymentsPage() {
               : async (r) => {
                   if (
                     !window.confirm(
-                      "Delete this credit note permanently? Credit already applied to invoices stays recorded as payments.",
+                      "Delete this credit note? Credit already applied to invoices stays recorded as payments. You can restore it from the deleted view.",
                     )
                   )
                     return;
@@ -1705,7 +1720,12 @@ export function PaymentsPage() {
             !canDeleteCredits
               ? undefined
               : async (rows) => {
-                  if (!window.confirm(`Delete ${rows.length} credit note(s) permanently?`)) return;
+                  if (
+                    !window.confirm(
+                      `Delete ${rows.length} credit note(s)? You can restore them from the deleted view.`,
+                    )
+                  )
+                    return;
                   const results = await Promise.allSettled(
                     rows.map((r) => deleteCreditNote.mutateAsync(r.sourceId)),
                   );
@@ -1718,6 +1738,8 @@ export function PaymentsPage() {
                   else toast(`Deleted ${rows.length} credit note(s)`, "success");
                 }
           }
+          onRestoreRow={canEditCredits ? (r) => void restoreCreditNotes([r]) : undefined}
+          onBulkRestore={canEditCredits ? (rows) => void restoreCreditNotes(rows) : undefined}
           moreRowActions={[
             {
               label: "View Credit Note Sheet",
@@ -3300,7 +3322,10 @@ export function CheckoutLinksPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const baseCurrency = useBaseCurrency();
-  const checkoutLinksQuery = useResourceList<CheckoutLinkRow>("checkoutLinks");
+  // Archived and deleted links too, for the archived and deleted views (#342).
+  const checkoutLinksQuery = useResourceList<CheckoutLinkRow>("checkoutLinks", undefined, {
+    list: { includeArchived: true, includeDeleted: true },
+  });
   const createCheckoutLink = useCreateResource("checkoutLinks");
   const updateCheckoutLink = useUpdateResource("checkoutLinks");
   const deleteCheckoutLink = useDeleteResource("checkoutLinks");
@@ -3310,6 +3335,19 @@ export function CheckoutLinksPage() {
   const [editingLink, setEditingLink] = useState<CheckoutLinkRow | null>(null);
 
   const rows = checkoutLinksQuery.data ?? [];
+  const canEditLinks = useCanRequest()("PUT", "/api/resources/checkoutLinks/x");
+  /** Archive (visibilityState 2) or restore (0) links. An archived link's page stops taking payments. */
+  const setLinksVisibility = async (list: CheckoutLinkRow[], visibilityState: 0 | 2) => {
+    const verb = visibilityState === 0 ? "Restored" : "Archived";
+    const results = await Promise.allSettled(
+      list.map((r) =>
+        updateCheckoutLink.mutateAsync({ sourceId: r.sourceId, body: { visibilityState } }),
+      ),
+    );
+    const failed = results.filter((x) => x.status === "rejected").length;
+    if (failed) toast(`${verb} ${list.length - failed} link(s); ${failed} failed`, "error");
+    else toast(`${verb} ${list.length} link(s)`, "success");
+  };
 
   const getSlugValue = (link: CheckoutLinkRow) => {
     const raw = parseMaybeJson(link.rawJson);
@@ -3525,6 +3563,10 @@ export function CheckoutLinksPage() {
           setEditingLink(r);
           setShowNewModal(true);
         }}
+        onArchiveRow={canEditLinks ? (r) => void setLinksVisibility([r], 2) : undefined}
+        onBulkArchive={canEditLinks ? (list) => void setLinksVisibility(list, 2) : undefined}
+        onRestoreRow={canEditLinks ? (r) => void setLinksVisibility([r], 0) : undefined}
+        onBulkRestore={canEditLinks ? (list) => void setLinksVisibility(list, 0) : undefined}
         onDeleteRow={
           !canDeleteLinks
             ? undefined

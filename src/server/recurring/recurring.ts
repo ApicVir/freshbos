@@ -270,7 +270,31 @@ export function claimRun(
   return (res.changes ?? 0) > 0;
 }
 
-function isActive(p: Profile): boolean {
+/**
+ * Source ids of deleted clients (visibility_state 1). A deleted client's templates and retainers are
+ * stopped (#342): nothing is issued, emailed or charged to them. Archived clients still bill, as their
+ * archived templates do in FreshBooks.
+ */
+export function deletedClientIds(db: DatabaseClient): Set<string> {
+  return new Set(
+    db
+      .all<{ id: string }>(sql`SELECT source_id AS id FROM clients WHERE visibility_state = 1`)
+      .map((r) => r.id),
+  );
+}
+
+/** Why a client can't be billed by a template or retainer, or null when it can. */
+export function clientBillingBlock(db: DatabaseClient, clientSourceId: string): string | null {
+  const row = db.get<{ v: number | null }>(
+    sql`SELECT visibility_state AS v FROM clients WHERE source_id = ${clientSourceId}`,
+  );
+  if (!row) return "no longer exists";
+  if (Number(row.v ?? 0) === 1) return "was deleted. Restore the client to invoice them again";
+  return null;
+}
+
+function isActive(p: Profile, deletedClients?: Set<string>): boolean {
+  if (p.clientSourceId && deletedClients?.has(p.clientSourceId)) return false;
   // Deleted templates never run. Archived ones still do, as in FreshBooks ("Active and archived
   // recurring templates will continue to generate"); imported ones arrive Paused anyway.
   if ((p.visibilityState ?? 0) === 1) return false;
@@ -284,11 +308,12 @@ export function dueProfiles(
   db: DatabaseClient,
   today = businessToday(loadReportBusinessInfo(db)),
 ): Profile[] {
+  const deletedClients = deletedClientIds(db);
   return db
     .select()
     .from(recurringProfiles)
     .all()
-    .filter((p) => isActive(p) && p.nextDate! <= today && !failedToday(p, today));
+    .filter((p) => isActive(p, deletedClients) && p.nextDate! <= today && !failedToday(p, today));
 }
 
 /**
@@ -298,8 +323,9 @@ export function dueProfiles(
 export function recurringPendingAt(db: DatabaseClient, now = Date.now()): number | null {
   let earliest: string | null = null;
   const today = businessToday(loadReportBusinessInfo(db));
+  const deletedClients = deletedClientIds(db);
   for (const p of db.select().from(recurringProfiles).all()) {
-    if (!isActive(p)) continue;
+    if (!isActive(p, deletedClients)) continue;
     // A date that failed today is tried again tomorrow.
     const date = failedToday(p, today) ? addDays(today, 1) : p.nextDate!;
     if (!earliest || date < earliest) earliest = date;
@@ -950,6 +976,22 @@ export function resumeTemplateSchedule(
   return next;
 }
 
+/**
+ * A deleted client restored: their templates pick up from today, as a restored template does (#325),
+ * without billing the dates missed while the client was deleted (#342).
+ */
+export function resumeClientTemplates(db: DatabaseClient, clientSourceId: string): void {
+  const rows = db
+    .select()
+    .from(recurringProfiles)
+    .where(eq(recurringProfiles.clientSourceId, clientSourceId))
+    .all();
+  for (const p of rows) {
+    if (!running(p)) continue;
+    resumeTemplateSchedule(db, p.sourceId, { ...p, visibilityState: 1 });
+  }
+}
+
 /** "Generate now": issues the next invoice of a template immediately (dated today) and advances it. */
 export async function generateNow(
   deps: Deps,
@@ -962,11 +1004,11 @@ export async function generateNow(
     .where(eq(recurringProfiles.sourceId, profileSourceId))
     .get();
   if (!profile) throw Object.assign(new Error("Recurring template not found"), { status: 404 });
-  if (
-    profile.clientSourceId &&
-    !deps.db.select().from(clients).where(eq(clients.sourceId, profile.clientSourceId)).get()
-  ) {
-    throw Object.assign(new Error("This template's client no longer exists"), { status: 400 });
+  const clientBlock = profile.clientSourceId
+    ? clientBillingBlock(deps.db, profile.clientSourceId)
+    : null;
+  if (clientBlock) {
+    throw Object.assign(new Error(`This template's client ${clientBlock}.`), { status: 400 });
   }
   const today = businessToday(loadReportBusinessInfo(deps.db));
   const settings = readSettings(deps.db) as Record<string, unknown>;

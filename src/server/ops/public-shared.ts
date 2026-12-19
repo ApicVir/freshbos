@@ -513,7 +513,8 @@ export function findPublicCheckoutLink(
   if (!link && slug.length >= 16) {
     link = services.db.select().from(checkoutLinks).where(eq(checkoutLinks.urlSlug, slug)).get();
   }
-  if (!link || link.visibilityState === 1 || link.active === false) return null;
+  // Deleted or archived links stop taking payments (#342); restoring one brings its page back.
+  if (!link || (link.visibilityState ?? 0) !== 0 || link.active === false) return null;
   return link;
 }
 

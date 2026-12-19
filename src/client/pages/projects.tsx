@@ -730,6 +730,9 @@ export function ProjectsPage() {
           else toast(`Deleted ${rows.length} project(s)`, "success");
         }}
         getVisibilityState={projectTableVisibility}
+        onBulkRestore={async (rows) => {
+          for (const p of rows) await restoreProject(p);
+        }}
         moreRowActions={[
           {
             label: "Restore",

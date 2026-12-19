@@ -256,6 +256,8 @@ export interface ListTableProps<T> {
   bulkActions?: BulkAction<T>[];
   onBulkArchive?: (rows: T[]) => void;
   onBulkDelete?: (rows: T[]) => void;
+  /** Restore archived or deleted rows: offered for a selection with any (#342). */
+  onBulkRestore?: (rows: T[]) => void;
   onBulkMarkPaid?: (rows: T[]) => void;
   onBulkMarkSent?: (rows: T[]) => void;
   /** Floating hover action pill on rows */
@@ -263,6 +265,8 @@ export interface ListTableProps<T> {
   onDuplicateRow?: (row: T) => void;
   onAddPaymentRow?: (row: T) => void;
   onArchiveRow?: (row: T) => void;
+  /** Restore an archived or deleted row: the row's Restore in place of Archive. */
+  onRestoreRow?: (row: T) => void;
   onDeleteRow?: (row: T) => void;
   /** Rows that can't be deleted (an online payment) get no Delete action, alone or in a selection. */
   canDeleteRow?: (row: T) => boolean;
@@ -338,12 +342,14 @@ export function ListTable<T>({
   bulkActions,
   onBulkArchive,
   onBulkDelete,
+  onBulkRestore,
   onBulkMarkPaid,
   onBulkMarkSent,
   onEditRow,
   onDuplicateRow,
   onAddPaymentRow,
   onArchiveRow,
+  onRestoreRow,
   onDeleteRow,
   canDeleteRow,
   onSendEmailRow,
@@ -687,8 +693,12 @@ export function ListTable<T>({
   const confirmed = (count: number) =>
     !confirmDelete || window.confirm(deleteConfirmMessage(count, showArchivedToggle));
 
+  // A deleted row is restored, not deleted again; an archived or deleted one isn't archived (#342).
   const deletable = (row: T) =>
-    Boolean(onDeleteRow || onBulkDelete) && (!canDeleteRow || canDeleteRow(row));
+    Boolean(onDeleteRow || onBulkDelete) &&
+    defaultVisibilityExtractor(row) !== 2 &&
+    (!canDeleteRow || canDeleteRow(row));
+  const isActiveRow = (row: T) => defaultVisibilityExtractor(row) === 0;
 
   const deleteOne = (row: T) => {
     if (!onDeleteRow || !confirmed(1)) return;
@@ -696,6 +706,7 @@ export function ListTable<T>({
   };
 
   const canArchive = Boolean(onBulkArchive || onArchiveRow);
+  const canRestore = Boolean(onBulkRestore || onRestoreRow);
 
   /** The bulk bar's actions for this selection, in order: the page's own or the default set. */
   const bulkBarActions = (): BulkBarAction[] => {
@@ -716,7 +727,11 @@ export function ListTable<T>({
       items.push({ key: "mark-paid", label: "Mark as Paid", icon: <CheckCircle2 size={13} /> });
     if (onBulkMarkSent)
       items.push({ key: "mark-sent", label: "Mark as Sent", icon: <Send size={13} /> });
-    if (canArchive) items.push({ key: "archive", label: "Archive", icon: <Archive size={13} /> });
+    // Archive only active rows, Restore archived or deleted ones (#342).
+    if (canArchive && selectedRows.some(isActiveRow))
+      items.push({ key: "archive", label: "Archive", icon: <Archive size={13} /> });
+    if (canRestore && selectedRows.some((r) => !isActiveRow(r)))
+      items.push({ key: "restore", label: "Restore", icon: <RotateCcw size={13} /> });
     if ((onBulkDelete || onDeleteRow) && selectedRows.every(deletable))
       items.push({ key: "delete", label: "Delete", icon: <Trash2 size={13} />, danger: true });
     return items;
@@ -748,9 +763,19 @@ export function ListTable<T>({
       );
     } else if (key === "archive") {
       runSafely(() =>
-        runBulk((rowsToArchive) => {
+        runBulk((selected) => {
+          const rowsToArchive = selected.filter(isActiveRow);
           if (onBulkArchive) runSafely(() => onBulkArchive(rowsToArchive));
           else if (onArchiveRow) rowsToArchive.forEach((r) => runSafely(() => onArchiveRow(r)));
+          clearSelection();
+        }),
+      );
+    } else if (key === "restore") {
+      runSafely(() =>
+        runBulk((selected) => {
+          const rowsToRestore = selected.filter((r) => !isActiveRow(r));
+          if (onBulkRestore) runSafely(() => onBulkRestore(rowsToRestore));
+          else if (onRestoreRow) rowsToRestore.forEach((r) => runSafely(() => onRestoreRow(r)));
           clearSelection();
         }),
       );
@@ -785,6 +810,7 @@ export function ListTable<T>({
     onDuplicateRow ||
     onAddPaymentRow ||
     onArchiveRow ||
+    onRestoreRow ||
     onDeleteRow ||
     onSendEmailRow ||
     (moreRowActions && moreRowActions.length > 0),
@@ -1348,7 +1374,7 @@ export function ListTable<T>({
                                   <DollarSign />
                                 </button>
                               )}
-                              {onArchiveRow && (
+                              {onArchiveRow && isActiveRow(row) && (
                                 <button
                                   type="button"
                                   className="ui-row-hover-btn"
@@ -1356,6 +1382,16 @@ export function ListTable<T>({
                                   onClick={() => onArchiveRow(row)}
                                 >
                                   <Archive />
+                                </button>
+                              )}
+                              {onRestoreRow && !isActiveRow(row) && (
+                                <button
+                                  type="button"
+                                  className="ui-row-hover-btn"
+                                  title="Restore"
+                                  onClick={() => onRestoreRow(row)}
+                                >
+                                  <RotateCcw />
                                 </button>
                               )}
                               {onDeleteRow &&

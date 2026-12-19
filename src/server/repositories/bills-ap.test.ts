@@ -494,3 +494,37 @@ describe("tax on bills (#160)", () => {
     }).toEqual({ profit: 300, liability: 15, taxPaid: 25, netTaxOwing: 15 });
   });
 });
+
+describe("restoring a deleted bill (#342)", () => {
+  it("brings back the payments deleted with it, so a paid bill comes back paid", async () => {
+    for (const how of ["action", "put"]) {
+      const b = await bill(80);
+      await pay(b, 80, "2026-11-10");
+      expect(aging()).toBe(0);
+      await api("DELETE", `resources/bills/${b.sourceId}`);
+      if (how === "action") await api("POST", `resources/bills/${b.sourceId}/actions/restore`, {});
+      else await api("PUT", `resources/bills/${b.sourceId}`, { visibilityState: 0 });
+      const restored = await api("GET", `resources/bills/${b.sourceId}`);
+      expect(restored.status, how).toBe("paid");
+      const live = app.sqlite
+        .prepare(
+          "SELECT COUNT(*) AS n FROM bill_payments WHERE bill_source_id = ? AND coalesce(visibility_state, 0) <> 1",
+        )
+        .get(b.sourceId) as { n: number };
+      expect(live.n, how).toBe(1);
+      expect(aging(), how).toBe(0);
+    }
+  });
+
+  it("keeps a payment deleted on its own before the bill deleted", async () => {
+    const b = await bill(80);
+    const first = await pay(b, 30, "2026-11-10");
+    await pay(b, 50, "2026-11-11");
+    await api("DELETE", `resources/billPayments/${first.sourceId}`);
+    await api("DELETE", `resources/bills/${b.sourceId}`);
+    await api("POST", `resources/bills/${b.sourceId}/actions/restore`, {});
+    const restored = await api("GET", `resources/bills/${b.sourceId}`);
+    expect(restored.status).toBe("partial");
+    expect(aging()).toBe(30);
+  });
+});

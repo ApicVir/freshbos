@@ -5193,7 +5193,7 @@ export function recomputeBillPaid(db: DatabaseClient, billSourceId: string) {
  */
 function deleteBillPayments(db: DatabaseClient, billSourceId: string) {
   const paid = db
-    .select({ sourceId: billPayments.sourceId })
+    .select({ sourceId: billPayments.sourceId, rawJson: billPayments.rawJson })
     .from(billPayments)
     .where(
       and(
@@ -5207,8 +5207,38 @@ function deleteBillPayments(db: DatabaseClient, billSourceId: string) {
     assertRecordDeletable(db, "billPayments", p.sourceId);
   }
   for (const p of paid) {
+    // Marked, so restoring the bill brings back the payments deleted with it (#342).
+    const raw = isRecord(p.rawJson) ? p.rawJson : {};
     db.update(billPayments)
-      .set({ visibilityState: 1 })
+      .set({ visibilityState: 1, rawJson: { ...raw, deleted_with_bill: true } })
+      .where(eq(billPayments.sourceId, p.sourceId))
+      .run();
+  }
+}
+
+/**
+ * Restoring a deleted bill brings back the payments that were deleted with it (#342), so a bill paid
+ * in full comes back paid, not owing its whole total. Payments deleted on their own before the bill
+ * stay deleted. Refused (nothing restored) when one is dated in the locked period.
+ */
+function restoreBillPayments(db: DatabaseClient, billSourceId: string) {
+  const deleted = db
+    .select({ sourceId: billPayments.sourceId, rawJson: billPayments.rawJson })
+    .from(billPayments)
+    .where(
+      and(
+        eq(billPayments.billSourceId, billSourceId),
+        eq(billPayments.visibilityState, 1),
+        sql`json_extract(${billPayments.rawJson}, '$.deleted_with_bill') = 1`,
+      ),
+    )
+    .all();
+  for (const p of deleted) assertTransactionUnlocked(db, "billPayments", p.sourceId);
+  for (const p of deleted) {
+    const raw = isRecord(p.rawJson) ? { ...p.rawJson } : {};
+    delete raw.deleted_with_bill;
+    db.update(billPayments)
+      .set({ visibilityState: 0, rawJson: raw })
       .where(eq(billPayments.sourceId, p.sourceId))
       .run();
   }
@@ -10564,6 +10594,8 @@ function updateTypedResourceImpl(
       const status =
         body.status !== undefined ? str(body.status) : (existing.status as string | null);
       if (deleting) deleteBillPayments(db, sourceId);
+      if (existing.visibilityState === 1 && visibilityState !== 1)
+        restoreBillPayments(db, sourceId);
       // Body keys that are form input, not the stored shape, stay out of the raw record.
       const { lines: _lines, force: _force, ...rest } = body;
       const nextRaw: Record<string, unknown> = {

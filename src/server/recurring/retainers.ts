@@ -19,7 +19,7 @@
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { and, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
-import { clients, retainerPeriods, retainers } from "../../db/schema";
+import { retainerPeriods, retainers } from "../../db/schema";
 import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
 import { isDateLocked } from "../repositories/lock-date";
 import { addLockedSkip } from "./locked-skips";
@@ -28,6 +28,8 @@ import { createTypedResource, getResource } from "../repositories/resources";
 import { retainerPeriodsWithUsage } from "../repositories/retainer-usage";
 import {
   addDays,
+  clientBillingBlock,
+  deletedClientIds,
   deliverIssuedInvoice,
   RECURRING_ACTOR,
   nextIssueDate,
@@ -87,8 +89,12 @@ function occurrences(r: Retainer): number {
   return Math.floor(num(rawOf(r).occurrences));
 }
 
-function isDueCandidate(r: Retainer): boolean {
-  if ((r.visibilityState ?? 0) !== 0) return false;
+function isDueCandidate(r: Retainer, deletedClients?: Set<string>): boolean {
+  // Deleted retainers never bill. Archived ones still do, as in FreshBooks ("Archived recurring
+  // templates and retainers will continue to generate Invoices").
+  if ((r.visibilityState ?? 0) === 1) return false;
+  // A deleted client's retainer is stopped (#342).
+  if (r.clientSourceId && deletedClients?.has(r.clientSourceId)) return false;
   if ((r.status ?? "active").toLowerCase() !== "active") return false;
   if (!r.clientSourceId || !(num(r.amount) > 0)) return false;
   if (!r.nextIssueDate || !/^\d{4}-\d{2}-\d{2}/.test(r.nextIssueDate)) return false;
@@ -101,18 +107,20 @@ export function dueRetainers(
   db: DatabaseClient,
   today = businessToday(loadReportBusinessInfo(db)),
 ): Retainer[] {
+  const deletedClients = deletedClientIds(db);
   return db
     .select()
     .from(retainers)
     .all()
-    .filter((r) => isDueCandidate(r) && r.nextIssueDate!.slice(0, 10) <= today);
+    .filter((r) => isDueCandidate(r, deletedClients) && r.nextIssueDate!.slice(0, 10) <= today);
 }
 
 /** When the alarm should next run for retainers: now if a period is due, else early on the next start. */
 export function retainersPendingAt(db: DatabaseClient, now = Date.now()): number | null {
   let earliest: string | null = null;
+  const deletedClients = deletedClientIds(db);
   for (const r of db.select().from(retainers).all()) {
-    if (!isDueCandidate(r)) continue;
+    if (!isDueCandidate(r, deletedClients)) continue;
     const d = r.nextIssueDate!.slice(0, 10);
     if (!earliest || d < earliest) earliest = d;
   }
@@ -353,11 +361,11 @@ export async function generateRetainerInvoice(
   today = businessToday(loadReportBusinessInfo(deps.db)),
 ): Promise<ActionResult> {
   const r = loadRetainer(deps.db, sourceId);
-  if (!r) return { ok: false, error: "Retainer not found" };
+  if (!r || (r.visibilityState ?? 0) === 1) return { ok: false, error: "Retainer not found" };
   if (!r.clientSourceId)
     return { ok: false, error: "Choose a client for this retainer before invoicing it." };
-  if (!deps.db.select().from(clients).where(eq(clients.sourceId, r.clientSourceId)).get())
-    return { ok: false, error: "This retainer's client no longer exists." };
+  const clientBlock = clientBillingBlock(deps.db, r.clientSourceId);
+  if (clientBlock) return { ok: false, error: `This retainer's client ${clientBlock}.` };
   if (!(num(r.amount) > 0))
     return { ok: false, error: "Set the retainer fee before invoicing it." };
   const periodStart = (r.nextIssueDate || r.startDate || today).slice(0, 10);

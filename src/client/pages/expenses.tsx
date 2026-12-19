@@ -4434,6 +4434,25 @@ export function BillsPage() {
   const deleteBill = useDeleteResource("bills");
   // Roles without Delete Records (Manager, Accountant) get no Delete; the server refuses it too.
   const canDeleteBills = useCanRequest()("DELETE", "/api/resources/bills/x");
+  const canEditBills = useCanRequest()("PUT", "/api/resources/bills/x");
+  const updateBill = useUpdateResource("bills");
+  /**
+   * Archive (visibilityState 2) or restore (0) bills (#342). Restoring a deleted bill brings back
+   * the payments deleted with it, so a paid bill comes back paid.
+   */
+  const setBillsVisibility = async (rows: GenericRow[], visibilityState: 0 | 2) => {
+    const verb = visibilityState === 0 ? "Restored" : "Archived";
+    const results = await Promise.allSettled(
+      rows.map((b) => updateBill.mutateAsync({ sourceId: b.sourceId, body: { visibilityState } })),
+    );
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (rejected.length)
+      toast(
+        `${verb} ${rows.length - rejected.length} bill(s); ${rejected.length} failed: ${(rejected[0].reason as Error)?.message ?? ""}`,
+        "error",
+      );
+    else toast(`${verb} ${rows.length} bill(s)`, "success");
+  };
   const createBillPayment = useCreateResource("billPayments");
   const vendorNameById = useMemo(
     () => new Map((vendorsQuery.data ?? []).map((v) => [v.sourceId, String(v.title ?? "")])),
@@ -4785,6 +4804,10 @@ export function BillsPage() {
           </div>
         }
         onEditRow={(b) => setEditingBill(b)}
+        onArchiveRow={canEditBills ? (b) => void setBillsVisibility([b], 2) : undefined}
+        onBulkArchive={canEditBills ? (rows) => void setBillsVisibility(rows, 2) : undefined}
+        onRestoreRow={canEditBills ? (b) => void setBillsVisibility([b], 0) : undefined}
+        onBulkRestore={canEditBills ? (rows) => void setBillsVisibility(rows, 0) : undefined}
         onDeleteRow={
           !canDeleteBills
             ? undefined
@@ -4792,7 +4815,7 @@ export function BillsPage() {
                 const label = String(parseRaw(b).bill_number ?? b.title ?? "this bill");
                 if (
                   !window.confirm(
-                    `Delete ${label} and its recorded payments? This cannot be undone.`,
+                    `Delete ${label} and its recorded payments? You can restore them from the deleted view.`,
                   )
                 )
                   return;
@@ -4810,7 +4833,7 @@ export function BillsPage() {
             : async (rows) => {
                 if (
                   !window.confirm(
-                    `Delete ${rows.length} bill(s) and their recorded payments? This cannot be undone.`,
+                    `Delete ${rows.length} bill(s) and their recorded payments? You can restore them from the deleted view.`,
                   )
                 )
                   return;
@@ -5027,7 +5050,10 @@ function BillSummary({ bill, vendorName }: { bill: GenericRow; vendorName: strin
 export function VendorsPage() {
   const navigate = useNavigate();
   const toast = useToast();
-  const vendorsQuery = useResourceList<GenericRow>("billVendors");
+  // Archived and deleted vendors too, for View Archived Vendors and the deleted view (#342).
+  const vendorsQuery = useResourceList<GenericRow>("billVendors", undefined, {
+    list: { includeArchived: true, includeDeleted: true },
+  });
   // Open bill totals from the server, and the open vendor's own bills and expenses (#492).
   const vendorTotalsQuery = useQuery({
     queryKey: ["resources", "bills", "vendors"],
@@ -5062,6 +5088,22 @@ export function VendorsPage() {
   const [currency, setCurrency] = useState("");
 
   const vendors = vendorsQuery.data ?? [];
+  const activeVendors = vendors.filter(
+    (v) => Number((v as Record<string, unknown>).visibilityState ?? 0) === 0,
+  );
+  const canEditVendors = useCanRequest()("PUT", "/api/resources/billVendors/x");
+  /** Archive (visibilityState 2) or restore (0) vendors, then one toast with the count. */
+  const setVendorsVisibility = async (rows: GenericRow[], visibilityState: 0 | 2) => {
+    const verb = visibilityState === 0 ? "Restored" : "Archived";
+    const results = await Promise.allSettled(
+      rows.map((v) =>
+        updateVendor.mutateAsync({ sourceId: v.sourceId, body: { visibilityState } }),
+      ),
+    );
+    const failed = results.filter((r) => r.status === "rejected").length;
+    if (failed) toast(`${verb} ${rows.length - failed} vendor(s); ${failed} failed`, "error");
+    else toast(`${verb} ${rows.length} vendor(s)`, "success");
+  };
   const vendorTotals = useMemo(() => {
     const t = vendorTotalsQuery.data?.totals;
     return {
@@ -5248,7 +5290,7 @@ export function VendorsPage() {
               <button
                 type="button"
                 onClick={() => {
-                  exportCsv("vendors", vendors);
+                  exportCsv("vendors", activeVendors);
                   toast("Exported vendors", "success");
                 }}
               >
@@ -5351,6 +5393,10 @@ export function VendorsPage() {
             .includes(q.toLowerCase());
         }}
         onEditRow={(v) => openEditVendor(v)}
+        onArchiveRow={canEditVendors ? (v) => void setVendorsVisibility([v], 2) : undefined}
+        onBulkArchive={canEditVendors ? (rows) => void setVendorsVisibility(rows, 2) : undefined}
+        onRestoreRow={canEditVendors ? (v) => void setVendorsVisibility([v], 0) : undefined}
+        onBulkRestore={canEditVendors ? (rows) => void setVendorsVisibility(rows, 0) : undefined}
         onDeleteRow={
           !canDeleteVendors
             ? undefined
@@ -5373,7 +5419,11 @@ export function VendorsPage() {
           !canDeleteVendors
             ? undefined
             : async (rows) => {
-                if (!window.confirm(`Delete ${rows.length} vendor(s)? This cannot be undone.`))
+                if (
+                  !window.confirm(
+                    `Delete ${rows.length} vendor(s)? You can restore them from the deleted view.`,
+                  )
+                )
                   return;
                 const results = await Promise.allSettled(
                   rows.map((v) => deleteVendor.mutateAsync(v.sourceId)),
@@ -6008,6 +6058,7 @@ export function UploadsPage() {
         <DataTable<FileRow>
           title={`All Reviewed & Downloaded Documents (${filteredFiles.length.toLocaleString()})`}
           rows={filteredFiles}
+          showArchivedToggle={false}
           columns={fileColumns}
           rowKey={(f) => f.source_id}
           onRowClick={(f) => setPreviewFile(f)}

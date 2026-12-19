@@ -56,7 +56,7 @@ import {
   checkApiEndpointPermission,
   updateTeamMemberRecord,
 } from "../services/auth-service";
-import { generateNow, resumeTemplateSchedule } from "../recurring/recurring";
+import { generateNow, resumeClientTemplates, resumeTemplateSchedule } from "../recurring/recurring";
 import { getStripeCheckoutConfig } from "./public-shared";
 import { sendReminderNow } from "../reminders/reminders";
 import {
@@ -713,6 +713,14 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
       resumeTemplateSchedule(db, sourceId, existingRecord)
     )
       return { ok: true as const, data: getResource(db, resource, sourceId) ?? updated };
+    // A deleted client restored: their templates skip the dates missed while deleted (#342).
+    if (
+      resource === "clients" &&
+      Number(existingRecord?.visibilityState ?? 0) === 1 &&
+      isRecord(updated) &&
+      Number((updated as Record<string, unknown>).visibilityState ?? 0) !== 1
+    )
+      resumeClientTemplates(db, sourceId);
     // A retainer resumed or moved to an earlier start issues its started periods now too.
     if (resource === "retainers") {
       await catchUpRetainer(ctx, sourceId);
@@ -1149,6 +1157,13 @@ export const action = defineOp({
       return result;
     }
     const before = auditSnapshot(ctx.db, resource, input.sourceId);
+    const clientWasDeleted =
+      resource === "clients" &&
+      RESTORE_ACTIONS.has(input.action) &&
+      Number(
+        (getResource(ctx.db, resource, input.sourceId) as Record<string, unknown> | undefined)
+          ?.visibilityState ?? 0,
+      ) === 1;
     const templateBefore =
       (resource === "recurringProfiles" || resource === "invoiceProfiles") &&
       RESTORE_ACTIONS.has(input.action)
@@ -1165,6 +1180,7 @@ export const action = defineOp({
     );
     // A restored template picks up from today, without billing the dates it missed (#325).
     if (templateBefore && result.ok) resumeTemplateSchedule(ctx.db, input.sourceId, templateBefore);
+    if (clientWasDeleted && result.ok) resumeClientTemplates(ctx.db, input.sourceId);
     ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {
       userSourceId: ctx.session?.userSourceId ?? null,
       resource,
