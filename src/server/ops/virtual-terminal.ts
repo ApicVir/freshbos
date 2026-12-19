@@ -19,6 +19,7 @@ import { stripeCurrencyProblem } from "../payments/stripe-currencies";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { clients, invoices } from "../../db/schema";
+import { cardAmountProblem, stripeCardCharge } from "../../shared/gateway-amounts";
 import { currencyMinor, formatCurrencyMinor, moneyAmountProblem } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import {
@@ -168,13 +169,13 @@ export const create = defineOp({
         409,
         "The client's saved payment method is being charged for this invoice.",
       );
-    const amountMinor = chargeAmountMinor(inv, amount);
     const save = Boolean(saveCard && inv.clientSourceId);
     const currency = (
       inv.currencyCode ||
       settingsOf(ctx).business?.currency ||
       "USD"
     ).toUpperCase();
+    const { amountMinor, chargeText } = chargeAmountMinor(inv, amount, currency);
     const auth = sessionOf(ctx);
     let customerId: string | null = null;
     try {
@@ -198,7 +199,7 @@ export const create = defineOp({
         }
       }
       const intent = await createCardPaymentIntent(stripe, {
-        amount: formatCurrencyMinor(amountMinor, inv.currencyCode),
+        amount: chargeText,
         currency,
         customerId,
         saveCard: save,
@@ -214,7 +215,7 @@ export const create = defineOp({
       ctx.services.recordEvent("invoice.card_charge_started", "domain-api", {
         userSourceId: auth.userSourceId,
         invoiceSourceId: inv.sourceId,
-        amount: formatCurrencyMinor(amountMinor, inv.currencyCode),
+        amount: chargeText,
         currencyCode: currency,
         saveCard: save,
       });
@@ -224,7 +225,7 @@ export const create = defineOp({
           paymentIntentId: intent.id,
           clientSecret: intent.clientSecret,
           publishableKey: key,
-          amount: formatCurrencyMinor(amountMinor, inv.currencyCode),
+          amount: chargeText,
           currencyCode: currency,
         },
       };
@@ -240,8 +241,18 @@ export const create = defineOp({
 type InvoiceRow = typeof invoices.$inferSelect;
 type ChargeAuth = ReturnType<typeof sessionOf>;
 
-/** The amount to charge: what's due when blank, never more than that. */
-function chargeAmountMinor(inv: InvoiceRow, amount: string | number | null | undefined): number {
+/**
+ * The amount to charge: what's due when blank, never more than that. `chargeText` is what Stripe is
+ * asked for: the amount rounded up to a step Stripe charges exactly (KWD 24.696 → 24.700, #523), the
+ * few fils above the balance being Card Rounding income when the payment is recorded. An amount
+ * Stripe can't charge exactly is refused here, before Stripe is asked, as in Checkout, the client
+ * portal and AutoPay (#508, #543): a partial KWD 10.005, or a ¥8,765.50 balance.
+ */
+function chargeAmountMinor(
+  inv: InvoiceRow,
+  amount: string | number | null | undefined,
+  currency: string,
+): { amountMinor: number; chargeText: string } {
   const outstandingMinor = invoiceOutstandingMinor(inv);
   if (outstandingMinor <= 0) throw new OpError(409, "This invoice has nothing left to pay.");
   const typed = !(amount === undefined || amount === null || amount === "");
@@ -255,7 +266,10 @@ function chargeAmountMinor(inv: InvoiceRow, amount: string | number | null | und
       400,
       `You can charge up to ${formatCurrencyMinor(outstandingMinor, inv.currencyCode)} on this invoice`,
     );
-  return amountMinor;
+  const step = cardAmountProblem(amountMinor, outstandingMinor, currency);
+  if (step) throw new OpError(step.status, step.message, { code: step.code });
+  const chargeMinor = stripeCardCharge(amountMinor, 0, currency).chargeMinor;
+  return { amountMinor, chargeText: formatCurrencyMinor(chargeMinor, currency) };
 }
 
 function chargedBy(auth: ChargeAuth): string {
@@ -308,11 +322,11 @@ async function chargeSavedMethod(
       409,
       "The client's saved payment method is already being charged for this invoice.",
     );
-  const amountMinor = chargeAmountMinor(inv, amount);
-  const amountText = formatCurrencyMinor(amountMinor, inv.currencyCode);
+  const currency = (inv.currencyCode || settingsOf(ctx).business?.currency || "USD").toUpperCase();
+  // What Stripe charges (KWD 24.696 → 24.700): what staff see and what the debit's state says.
+  const { amountMinor, chargeText: amountText } = chargeAmountMinor(inv, amount, currency);
   const label = cardLabel(card);
   const method = isBankMethodType(card.methodType) ? ("bank" as const) : ("card" as const);
-  const currency = (inv.currencyCode || settingsOf(ctx).business?.currency || "USD").toUpperCase();
   const auth = sessionOf(ctx);
   const state = {
     status: "pending" as const,
