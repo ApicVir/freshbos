@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  ANONYMOUS_USER,
   NO_IP_INFERENCE,
   routePattern,
   scrubBreadcrumb,
@@ -66,7 +67,7 @@ describe("scrubEvent", () => {
   const json = JSON.stringify(scrubbed);
 
   it("drops the user, server name, body, cookies, query string and unsafe headers", () => {
-    expect(scrubbed.user).toEqual({ ip_address: null });
+    expect(scrubbed.user).toEqual({ ip_address: null, geo: {} });
     expect(scrubbed).not.toHaveProperty("server_name");
     expect(scrubbed.request).toEqual({
       method: "POST",
@@ -81,7 +82,7 @@ describe("scrubEvent", () => {
   });
 
   it("tells Sentry never to infer the IP address (and geo) from the connection", () => {
-    expect(scrubbed.user).toEqual({ ip_address: null });
+    expect(scrubbed.user).toEqual({ ip_address: null, geo: {} });
     expect((scrubbed as { sdk?: unknown }).sdk).toMatchObject({ settings: { infer_ip: "never" } });
     // Keeps the SDK's own name and settings, and overrides an "auto" setting.
     const withSdk = scrubEvent({
@@ -94,7 +95,7 @@ describe("scrubEvent", () => {
     // A transaction gets the same marker.
     const transaction = scrubEvent({ type: "transaction", transaction: "invoices.list" });
     expect(transaction).toMatchObject({
-      user: { ip_address: null },
+      user: ANONYMOUS_USER,
       sdk: { settings: NO_IP_INFERENCE },
     });
   });
