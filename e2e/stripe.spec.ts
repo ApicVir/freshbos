@@ -1,62 +1,16 @@
-import type { Browser, Page } from "@playwright/test";
 import { api, createClient, createInvoice, expect, test } from "./helpers";
+import {
+  enableStripe,
+  invoiceRow,
+  MOCK_STRIPE,
+  mockState,
+  NO_MOCK_STRIPE,
+  onlyPayment,
+  payOnline,
+} from "./stripe-helpers";
 
-/**
- * Online payments through Stripe, against the fake Stripe in scripts/mock-stripe.mjs (the built
- * Worker talks to it through STRIPE_API_BASE_URL; playwright.config.ts starts it). Its hosted
- * Checkout page pays the session and sends the signed `checkout.session.completed` webhook, the only
- * way Freshbos records an online payment.
- */
-const MOCK_STRIPE = process.env.E2E_MOCK_STRIPE_URL;
-test.skip(!MOCK_STRIPE, "needs the mock Stripe (set E2E_MOCK_STRIPE_URL with E2E_BASE_URL)");
-
-type MockState = {
-  paymentIntents: Array<{ id: string; amount: number; metadata: Record<string, string> }>;
-  refunds: Array<{ id: string; amount: number; payment_intent: string; status: string }>;
-};
-
-async function mockState(page: Page): Promise<MockState> {
-  return (await page.request.get(`${MOCK_STRIPE}/__mock/state`)).json();
-}
-
-async function invoiceRow(page: Page, id: string) {
-  return (await api(page, "GET", `/api/resources/invoices/${id}`)).data;
-}
-
-/** The invoice's one payment, as the API returns it. */
-async function onlyPayment(page: Page, invoiceSourceId: string) {
-  const { data } = await api(page, "GET", "/api/resources/payments");
-  const rows = (data as Array<Record<string, any>>).filter(
-    (p) => p.invoiceSourceId === invoiceSourceId,
-  );
-  expect(rows).toHaveLength(1);
-  return rows[0];
-}
-
-/**
- * Stripe switched on (Settings → Payments). Its keys are built into the test server, so the toggle
- * is all that's left; other specs don't take online payments, so leaving it on changes nothing.
- */
-async function enableStripe(page: Page) {
-  await api(page, "PUT", "/api/settings/payments", { stripe: true });
-}
-
-/** The client, signed out, pays the whole invoice on its share link through Stripe Checkout. */
-async function payOnline(page: Page, browser: Browser, invoiceSourceId: string, total: string) {
-  const { url } = await api(page, "GET", `/api/invoices/${invoiceSourceId}/share-link`);
-  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
-  const clientPage = await context.newPage();
-  await clientPage.goto(url);
-  await clientPage.getByRole("button", { name: `Pay ${total}` }).click();
-
-  // Stripe's hosted Checkout (the mock's page), then back to the invoice.
-  await expect(clientPage.getByRole("heading", { name: "Mock Stripe Checkout" })).toBeVisible();
-  await expect(clientPage.getByRole("main")).toContainText(total.replaceAll("$", "USD "));
-  await clientPage.getByRole("button", { name: "Pay", exact: true }).click();
-  await expect(clientPage).toHaveURL(/\/view\/invoice\/.+checkout=success/);
-  await expect(clientPage.getByRole("main")).toContainText(/payment received|paid/i);
-  await context.close();
-}
+/** Paying online through Stripe Checkout, and refunding through Stripe (e2e/stripe-helpers.ts). */
+test.skip(!MOCK_STRIPE, NO_MOCK_STRIPE);
 
 test("a client pays an invoice through Stripe Checkout, and the owner refunds it through Stripe", async ({
   page,
