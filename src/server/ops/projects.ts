@@ -117,11 +117,15 @@ type EstimateWithLines = typeof estimates.$inferSelect & {
   discountTotal?: string | null;
 };
 
-/** The estimate's amount before taxes (lines less discount): what a flat-rate project is billed. */
+/**
+ * The estimate's amount before taxes (lines less discount): what a flat-rate project is billed.
+ * `discountTotal` is stored as a negative amount (-100.00), so take its absolute value off.
+ */
 function estimateSubtotal(est: EstimateWithLines): string {
   const lines = Array.isArray(est.lines) ? est.lines : [];
   const minor =
-    lines.reduce((sum, l) => sum + parseMinor(l.amount ?? 0), 0) - parseMinor(est.discountTotal);
+    lines.reduce((sum, l) => sum + parseMinor(l.amount ?? 0), 0) -
+    Math.abs(parseMinor(est.discountTotal));
   return formatMinor(Math.max(0, minor));
 }
 

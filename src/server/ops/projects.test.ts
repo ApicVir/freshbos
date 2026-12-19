@@ -203,6 +203,19 @@ describe("convert an estimate to a project", () => {
     });
   });
 
+  it("takes the estimate's discount (stored negative) off a flat-rate project's price", async () => {
+    const s = await setup();
+    s.t.db
+      .update(schema.estimates)
+      .set({ discountValue: "10", discountTotal: "-100.00" })
+      .where(eq(schema.estimates.sourceId, "e1"))
+      .run();
+    const res = await s.call("POST", "/api/resources/estimates/e1/actions/convert_to_project", {
+      projectType: "flat_rate",
+    });
+    expect(res.json.data.fixedPriceAmount).toBe("900.00");
+  });
+
   it("assigns the estimate to an existing project of the same client only", async () => {
     const s = await setup();
     const acme = await s.createProject({ title: "Retainer work", clientSourceId: "c-acme" });

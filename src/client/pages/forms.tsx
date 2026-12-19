@@ -142,6 +142,11 @@ import type { TemplateSettingsValues } from "./documents/recurring-template";
 import { generateNowMessage } from "./documents/generate-now";
 import type { GenerateNowResult } from "./documents/generate-now";
 import { foldUncategorized, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
+import {
+  estimateOfferChanged,
+  isAcceptedNotInvoiced,
+  REOFFER_CONFIRM,
+} from "./documents/estimate-status";
 
 /** An amount as typed in the business locale ("1,250.50") as a number, or null when it isn't one. */
 function typedAmount(value: string | number | null | undefined): number | null {
@@ -1613,7 +1618,8 @@ export function EstimateEditPage() {
     type: isProposal ? "proposal" : "estimate",
     documentNumber: est.estimateNumber ?? est.sourceId,
     issueDate: est.createDate ?? today,
-    dueDate: String(raw.dueDate ?? est.createDate ?? today),
+    // Valid Until as saved (#509); an estimate saved without one shows none.
+    dueDate: String(raw.dueDate ?? raw.due_date ?? ""),
     poNumber: String(raw.po_number ?? raw.poNumber ?? ""),
     currencyCode: est.currencyCode ?? defaultCurrency(),
     language: raw.language ? String(raw.language) : undefined,
@@ -1642,7 +1648,14 @@ export function EstimateEditPage() {
   const back = () =>
     navigate({ to: "/estimates/$estimateId", params: (p) => ({ ...p, estimateId }) });
 
+  // An accepted estimate whose lines or total change goes back to Sent (#509): say so first.
+  const confirmReoffer = (doc: PaperDocumentData) =>
+    !isAcceptedNotInvoiced(est) ||
+    !estimateOfferChanged({ lines, total: est.amount }, { lines: doc.lines, total: doc.total }) ||
+    window.confirm(REOFFER_CONFIRM);
+
   const handleSave = async (doc: PaperDocumentData) => {
+    if (!confirmReoffer(doc)) return;
     const body = paperDocToUpdateBody(doc, saved);
     try {
       await updateEstimate.mutateAsync({
@@ -1678,7 +1691,9 @@ export function EstimateEditPage() {
         loading={resourcesLoading}
         onCancel={back}
         onSaveDraft={handleSave}
-        onSend={(doc) => setPendingSendDoc(doc)}
+        onSend={(doc) => {
+          if (confirmReoffer(doc)) setPendingSendDoc(doc);
+        }}
         onCreateInlineClient={createInlineClient}
         attachmentsSlot={<DocumentAttachments kind="estimate" sourceId={estimateId} compact />}
       />

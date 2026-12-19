@@ -1691,7 +1691,23 @@ export const MIGRATIONS: Migration[] = [
         update.run(label, key);
     },
   },
+  {
+    id: 46,
+    name: "document_number_indexes",
+    // Invoice and estimate numbers are used once (#509): each create or renumber looks the number
+    // up, and the next default number reads the highest of the same shape. Indexed so both stay one
+    // quick lookup on large books (also in ./schema.ts).
+    up(db) {
+      db.exec(DOCUMENT_NUMBER_INDEXES_SQL);
+    },
+  },
 ];
+
+/** Migration 46's indexes (also in ./schema.ts). */
+export const DOCUMENT_NUMBER_INDEXES_SQL = `
+  CREATE INDEX IF NOT EXISTS invoices_number_idx ON invoices (invoice_number);
+  CREATE INDEX IF NOT EXISTS estimates_number_idx ON estimates (estimate_number);
+`;
 
 /**
  * Migration 45: the labels FreshBooks shows for its other-income category keys.
