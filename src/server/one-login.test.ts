@@ -150,6 +150,43 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
     });
   });
 
+  it("starts a new business with the creator's email setup, never sending it to the browser (#752)", async () => {
+    const { acme } = await install();
+    const put = await acme.request("PUT", "/api/settings/emails", {
+      provider: "smtp",
+      smtpHost: "smtp.example.com",
+      smtpPort: 2525,
+      smtpUser: "mailer",
+      smtpPass: "s3cret-pass",
+      smtpFrom: "billing@acme.example.com",
+      defaultSubject: "Acme's own subject",
+    });
+    expect(put.status, JSON.stringify(put.json)).toBe(200);
+    const created = await acme.request("POST", "/api/businesses", {
+      name: "Initech LLC",
+      country: "CA",
+      currency: "CAD",
+      timezone: "America/Toronto",
+    });
+    expect(created.status, JSON.stringify(created.json)).toBe(201);
+    expect(JSON.stringify(created.json)).not.toContain("s3cret-pass");
+    const there = { "x-freshbos-business": created.json.businessId as string };
+    const emails = (await acme.request("GET", "/api/settings/emails", undefined, there)).json;
+    expect(emails).toMatchObject({
+      provider: "smtp",
+      smtpHost: "smtp.example.com",
+      smtpPort: 2525,
+      smtpUser: "mailer",
+      smtpPassSet: true,
+      smtpFrom: "billing@acme.example.com",
+      // Replies go to the new business, and its templates are its own.
+      replyToEmail: TEST_OWNER.email,
+      defaultSubject: "",
+    });
+    const profile = (await acme.request("GET", "/api/business-profile", undefined, there)).json;
+    expect(profile).toMatchObject({ country: "CA", currency: "CAD", timezone: "America/Toronto" });
+  });
+
   it("signs someone in to the business they used last", async () => {
     const { acme, globexId } = await install();
     // Sam belongs only to Globex, and signs in at the plain address (business #1).

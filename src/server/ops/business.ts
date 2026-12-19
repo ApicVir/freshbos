@@ -20,7 +20,9 @@ import {
   getBusinessProfile,
   isValidCurrency,
   isValidTimezone,
+  readSettings,
   updateBusinessProfile,
+  writeSettingsSection,
 } from "../settings-store";
 import { defineOp, OpError } from "./types";
 
@@ -101,6 +103,42 @@ export const listBusinesses = defineOp({
 export const CreateBusinessInput = SetupInput.shape.business;
 
 /**
+ * How a business sends email (Settings → Email): the provider, its server or key, and the From
+ * address. A business created from this one starts with the same (#752), so its invites and
+ * invoices go out without setting email up again, as in FreshBooks. Templates, the signature and
+ * the reply-to address stay with each business. Env EMAIL_ and SMTP_ settings apply to every business anyway.
+ */
+export const EmailSetup = z
+  .object({
+    provider: z.string().max(20),
+    smtpHost: z.string().max(253),
+    smtpPort: z.number().int().min(1).max(65535),
+    smtpSecure: z.boolean(),
+    smtpUser: z.string().max(254),
+    smtpPass: z.string().max(1024),
+    smtpFrom: z.string().max(320),
+    apiKey: z.string().max(1024),
+  })
+  .partial();
+export type EmailSetup = z.infer<typeof EmailSetup>;
+
+/** This business's email setup, to copy into a new business (only what is set). */
+export function emailSetupToCopy(db: OpContext["db"]): EmailSetup | null {
+  const emails = (readSettings(db) as Record<string, any>).emails ?? {};
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(EmailSetup.shape) as Array<keyof EmailSetup>) {
+    const value = emails[key];
+    if (typeof value === "string" ? value.trim() !== "" : typeof value === "boolean")
+      out[key] = typeof value === "string" ? value.trim() : value;
+    else if (key === "smtpPort" && Number.isInteger(value) && value > 0) out[key] = value;
+  }
+  // Nothing set but the defaults (no provider, server or key): nothing to copy.
+  if (!out.provider && !out.smtpHost && !out.apiKey) return null;
+  const parsed = EmailSetup.safeParse(out);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
  * POST /api/businesses: an owner creates another business, with themselves as its owner. The route
  * then sets it up in its own Durable Object (initialize).
  */
@@ -121,6 +159,8 @@ export const createBusiness = defineOp({
     return {
       ok: true as const,
       businessId: created.businessId,
+      /** For the new business's own setup (src/routes/api/businesses.ts); never sent to the browser. */
+      emails: emailSetupToCopy(ctx.db),
       owner: {
         firstName: auth.member.firstName || auth.member.fullName || "Owner",
         lastName: auth.member.lastName,
@@ -137,6 +177,8 @@ export const InitializeBusinessInput = z.object({
     lastName: z.string().trim().max(100).default(""),
     email: z.string().trim().toLowerCase().max(254),
   }),
+  /** The creating business's email setup (emailSetupToCopy). */
+  emails: EmailSetup.nullable().optional(),
 });
 
 /**
@@ -155,6 +197,14 @@ export const initializeBusiness = defineOp({
     const owner = establishBusiness(ctx.db, input, { userSourceId: userId });
     if (owner.userSourceId !== userId) throw new OpError(409, "This business is already set up.");
     markHasPassword(ctx.sqlite, userId);
+    if (input.emails) {
+      // Replies reach this business (its email: the owner's), not the one whose From it copied.
+      const replyTo = input.emails.smtpFrom ? getBusinessProfile(ctx.db).email : "";
+      writeSettingsSection(ctx.db, "emails", {
+        ...input.emails,
+        ...(replyTo ? { replyToEmail: replyTo } : {}),
+      });
+    }
     ctx.services.recordEvent("setup.completed", "auth-api", { userSourceId: userId });
     return { ok: true as const, businessId: await ctx.services.identity.businessId() };
   },
