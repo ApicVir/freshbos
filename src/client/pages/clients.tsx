@@ -1390,6 +1390,28 @@ export function ClientDetailPage() {
 
   const [topMode, setTopMode] = useState<"overview" | "relationship">("overview");
   const [subTab, setSubTab] = useState<DetailFolderTab>("invoices");
+  // Only the tabs of modules the member can see (#758): an employee without Invoices sees no
+  // Invoices, Recurring, Retainer, Credits or Checkout Links tabs.
+  const detailTabs = (
+    [
+      { value: "invoices", label: "Invoices", show: canSeeRevenue },
+      { value: "recurring", label: "Recurring Templates", show: canSeeRevenue },
+      { value: "contacts", label: "Contacts", show: true },
+      { value: "retainer", label: "Retainer", show: canSeeRevenue },
+      { value: "credits", label: "Credits", show: canSeeRevenue },
+      { value: "checkout", label: "Checkout Links", show: canSeeRevenue },
+      { value: "estimates", label: w("Estimates"), show: can("GET", "/api/resources/estimates") },
+      { value: "expenses", label: "Expenses", show: can("GET", "/api/resources/expenses") },
+      { value: "projects", label: "Projects", show: can("GET", "/api/resources/projects") },
+      { value: "time", label: "Time Tracking", show: can("GET", "/api/resources/timeEntries") },
+      { value: "agreements", label: "Agreements", show: canSeeAgreements },
+    ] as Array<{ value: DetailFolderTab; label: string; show: boolean }>
+  )
+    .filter((t) => t.show)
+    .map(({ value, label }) => ({ value, label }));
+  const shownSubTab = detailTabs.some((t) => t.value === subTab)
+    ? subTab
+    : (detailTabs[0]?.value ?? "contacts");
   const [revenueCurrency, setRevenueCurrency] = useState<string>("");
 
   // Modals
@@ -1832,26 +1854,39 @@ export function ClientDetailPage() {
               </Link>
             )}
 
+            {/* Only what the member's role can create (#758). */}
             {clientDeleted ? null : (
               <Dropdown label="Create New…">
-                <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
-                  Invoice
-                </Link>
-                <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
-                  {w("Estimate")}
-                </Link>
-                <button type="button" onClick={() => setNewCreditOpen(true)}>
-                  Credit
-                </button>
-                <Link to="/expenses/new" search={{ clientId: effectiveClientId }}>
-                  Expense
-                </Link>
-                <Link to="/projects/new" search={{ clientId: effectiveClientId }}>
-                  Project
-                </Link>
-                <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
-                  Time Entry
-                </Link>
+                {can("POST", "/api/resources/invoices") ? (
+                  <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
+                    Invoice
+                  </Link>
+                ) : null}
+                {can("POST", "/api/resources/estimates") ? (
+                  <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
+                    {w("Estimate")}
+                  </Link>
+                ) : null}
+                {can("POST", "/api/resources/creditNotes") ? (
+                  <button type="button" onClick={() => setNewCreditOpen(true)}>
+                    Credit
+                  </button>
+                ) : null}
+                {can("POST", "/api/resources/expenses") ? (
+                  <Link to="/expenses/new" search={{ clientId: effectiveClientId }}>
+                    Expense
+                  </Link>
+                ) : null}
+                {can("POST", "/api/resources/projects") ? (
+                  <Link to="/projects/new" search={{ clientId: effectiveClientId }}>
+                    Project
+                  </Link>
+                ) : null}
+                {can("POST", "/api/resources/timeEntries") ? (
+                  <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
+                    Time Entry
+                  </Link>
+                ) : null}
               </Dropdown>
             )}
           </div>
@@ -2359,26 +2394,10 @@ export function ClientDetailPage() {
       <SavedCardBar clientSourceId={effectiveClientId} />
 
       {/* All 10 Boxed FolderSubTabs */}
-      <FolderSubTabs<DetailFolderTab>
-        tabs={[
-          { value: "invoices", label: "Invoices" },
-          { value: "recurring", label: "Recurring Templates" },
-          { value: "contacts", label: "Contacts" },
-          { value: "retainer", label: "Retainer" },
-          { value: "credits", label: "Credits" },
-          { value: "checkout", label: "Checkout Links" },
-          { value: "estimates", label: w("Estimates") },
-          { value: "expenses", label: "Expenses" },
-          { value: "projects", label: "Projects" },
-          { value: "time", label: "Time Tracking" },
-          ...(canSeeAgreements ? [{ value: "agreements" as const, label: "Agreements" }] : []),
-        ]}
-        value={subTab}
-        onChange={setSubTab}
-      />
+      <FolderSubTabs<DetailFolderTab> tabs={detailTabs} value={shownSubTab} onChange={setSubTab} />
 
       {/* Tab 1: Invoices */}
-      {subTab === "invoices" && (
+      {shownSubTab === "invoices" && (
         <DataTable<InvoiceRow>
           title={`Invoices for ${name}`}
           rows={clientInvoices}
@@ -2407,7 +2426,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 2: Recurring Templates */}
-      {subTab === "recurring" && (
+      {shownSubTab === "recurring" && (
         <DataTable<GenericRow>
           title={`Recurring Templates for ${name}`}
           rows={clientRecurring}
@@ -2466,7 +2485,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 3: Contacts */}
-      {subTab === "contacts" && (
+      {shownSubTab === "contacts" && (
         <section className="ui-table-section">
           <div className="ui-table-titlebar">
             <div className="ui-table-title-left">
@@ -2569,7 +2588,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 4: Retainer */}
-      {subTab === "retainer" && (
+      {shownSubTab === "retainer" && (
         <section className="card pad">
           <div
             style={{
@@ -2625,7 +2644,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 5: Credits */}
-      {subTab === "credits" && (
+      {shownSubTab === "credits" && (
         <section className="ui-table-section">
           <div className="ui-table-titlebar">
             <div className="ui-table-title-left">
@@ -2656,7 +2675,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 6: Checkout Links */}
-      {subTab === "checkout" && (
+      {shownSubTab === "checkout" && (
         <DataTable<GenericRow>
           title={`Checkout Links for ${name}`}
           rows={(checkoutLinksQuery.data ?? []).filter(
@@ -2686,7 +2705,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 7: Estimates */}
-      {subTab === "estimates" && (
+      {shownSubTab === "estimates" && (
         <DataTable<EstimateRow>
           title={`${w("Estimates")} for ${name}`}
           rows={clientEstimates}
@@ -2733,7 +2752,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 8: Expenses */}
-      {subTab === "expenses" && (
+      {shownSubTab === "expenses" && (
         <DataTable<ExpenseRow>
           title={`Expenses for ${name}`}
           rows={clientExpenses}
@@ -2771,7 +2790,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 9: Projects */}
-      {subTab === "projects" && (
+      {shownSubTab === "projects" && (
         <DataTable<GenericRow>
           title={`Projects for ${name}`}
           rows={clientProjects}
@@ -2810,7 +2829,7 @@ export function ClientDetailPage() {
       )}
 
       {/* Tab 11: Agreements, with a link to the full list for this client */}
-      {subTab === "agreements" && canSeeAgreements ? (
+      {shownSubTab === "agreements" && canSeeAgreements ? (
         <>
           <LinkedAgreements
             filter={{ clientSourceId: effectiveClientId }}
@@ -2826,7 +2845,7 @@ export function ClientDetailPage() {
       ) : null}
 
       {/* Tab 10: Time Tracking */}
-      {subTab === "time" && (
+      {shownSubTab === "time" && (
         <DataTable<GenericRow>
           title={`Time Tracking for ${name}`}
           rows={clientTimeEntries}
