@@ -148,8 +148,11 @@ export function TextField({
   onChange: (v: string) => void;
   required?: boolean;
   full?: boolean;
-  /** Not "number": a number goes in a DecimalField (no "e" notation, no scroll-wheel changes). */
-  type?: "text" | "email" | "password" | "date" | "url" | "tel";
+  /**
+   * Not "number": a number goes in a DecimalField (no "e" notation, no scroll-wheel changes). Not
+   * "date": a date goes in a DatePicker (#504).
+   */
+  type?: "text" | "email" | "password" | "url" | "tel";
   placeholder?: string;
   /** A validation message for this field (see Field). */
   error?: string | null;

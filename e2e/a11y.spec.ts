@@ -324,7 +324,87 @@ test("closing a dialog opened from a menu returns focus to the menu's button", a
   await expect(more).toBeFocused();
 });
 
-test("Time Tracking's hidden date input is not a Tab stop", async ({ page }) => {
+test("Time Tracking's Choose a date button opens the shared calendar", async ({ page }) => {
   await visit(page, "/time-tracking");
-  await expect(page.getByLabel("Choose a date", { exact: true })).toHaveAttribute("tabindex", "-1");
+  const choose = page.getByRole("button", { name: "Choose a date", exact: true });
+  await choose.click();
+  const calendar = page.getByRole("dialog", { name: "Choose a date" });
+  await expect(calendar).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(calendar).toBeHidden();
+  await expect(choose).toBeFocused();
+});
+
+/**
+ * Date fields (#504): one shared field everywhere, a text box with a single name and a calendar
+ * button. Chrome's native date input exposes its parts as spinbuttons named Year, Month and Day,
+ * which screen readers read on top of the label ("Year Year").
+ */
+async function expectAccessibleDateFields(page: Page, label: string) {
+  await expect(page.locator('input[type="date"]'), `${label}: native date input`).toHaveCount(0);
+  await expect(page.getByRole("spinbutton"), `${label}: date part spinbuttons`).toHaveCount(0);
+  const fields = page.locator(".date-input input");
+  const count = await fields.count();
+  expect(count, `${label}: date fields`).toBeGreaterThan(0);
+  for (let i = 0; i < count; i++) {
+    const field = fields.nth(i);
+    if (!(await field.isVisible())) continue;
+    // Named once, by its label: never empty, never a word said twice in a row.
+    await expect(field).toHaveAccessibleName(/\S/);
+    await expect(field).not.toHaveAccessibleName(/\b(\w+) \1\b/i);
+    await expect(field).toHaveAttribute("type", "text");
+  }
+}
+
+test("date fields have one name, take typed dates, and open a calendar", async ({
+  page,
+}, testInfo) => {
+  for (const path of ["/expenses/new", "/settings/accounting", "/bills/new"]) {
+    await visit(page, path);
+    await expectAccessibleDateFields(page, path);
+    await expectNoSeriousViolations(page, `${path} date fields`, testInfo);
+  }
+
+  await visit(page, "/expenses/new");
+  const date = page.getByRole("textbox", { name: "Expense Date" });
+  await expect(date).toHaveAccessibleName("Expense Date");
+
+  // Typed from the keyboard, as YYYY-MM-DD (or tidied from YYYY/M/D when the field is left).
+  await date.fill("2026-03-31");
+  await date.press("Tab");
+  await expect(date).toHaveValue("2026-03-31");
+  await date.fill("2026/4/5");
+  await date.press("Tab");
+  await expect(date).toHaveValue("2026-04-05");
+
+  // An impossible date is refused the way the API refuses it, and the error is tied to the field.
+  await date.fill("2026-02-30");
+  await date.press("Tab");
+  const refusal = page.getByRole("alert").filter({ hasText: "2026-02-30 isn't a real date" });
+  await expect(refusal).toBeVisible();
+  await expect(date).toHaveAttribute("aria-invalid", "true");
+  await expect(date).toHaveAccessibleDescription(/2026-02-30 isn't a real date/);
+  await expect(date).toHaveValue("2026-04-05");
+  await date.fill("2026-04-06");
+  await expect(refusal).toHaveCount(0);
+  await expect(date).not.toHaveAttribute("aria-invalid", "true");
+
+  // The calendar button: opens on the chosen day, arrows move, Enter picks, focus comes back.
+  const choose = page
+    .locator(".date-input")
+    .filter({ has: date })
+    .getByRole("button", { name: "Choose date" });
+  await choose.focus();
+  await page.keyboard.press("Enter");
+  const calendar = page.getByRole("dialog", { name: "Choose date" });
+  await expect(calendar).toBeVisible();
+  await expectNoSeriousViolations(page, "open calendar", testInfo);
+  await expect(calendar.locator('[data-day="2026-04-06"]')).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await expect(calendar.locator('[data-day="2026-04-14"]')).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(calendar).toBeHidden();
+  await expect(date).toHaveValue("2026-04-14");
+  await expect(choose).toBeFocused();
 });

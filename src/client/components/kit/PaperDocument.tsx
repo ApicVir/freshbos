@@ -71,6 +71,7 @@ import { DecimalInput } from "../decimal-input";
 import { splitInvoicePayments } from "../../../shared/overpayment";
 import "../../pages/documents/documents.css";
 import { RichTextEditor, RichTextView } from "./RichText";
+import { DatePicker } from "../date-input";
 
 /**
  * The big Amount Due figure shrinks to fit its box (#269): styles.css sizes it from the box's width
@@ -1879,43 +1880,32 @@ export function PaperDocumentEditor({
             <div style={{ minWidth: 0, display: recurringTemplate ? "none" : undefined }}>
               <div>
                 <div className="ui-paper-label">{labels.dateLabel}</div>
-                <input
-                  type="date"
-                  className="input"
+                <DatePicker
                   style={{
                     height: 32,
-                    padding: "4px 8px",
+                    paddingLeft: 8,
                     fontSize: 13,
-                    minWidth: 0,
-                    width: "100%",
-                    maxWidth: "100%",
                     boxSizing: "border-box",
                   }}
                   aria-label={labels.dateLabel}
                   value={issueDate}
-                  onChange={(e) => setIssueDate(e.target.value)}
+                  onChange={(v) => setIssueDate(v)}
                 />
               </div>
               <div style={{ marginTop: 14 }}>
                 <div className="ui-paper-label">{labels.dueLabel}</div>
-                <input
-                  type="date"
-                  className="input"
+                <DatePicker
                   style={{
                     height: 32,
-                    padding: "4px 8px",
+                    paddingLeft: 8,
                     fontSize: 13,
-                    minWidth: 0,
-                    width: "100%",
-                    maxWidth: "100%",
                     boxSizing: "border-box",
                   }}
                   aria-label={labels.dueLabel}
                   value={dueDate}
-                  min={docType === "invoice" && !recurringTemplate ? issueDate : undefined}
                   aria-invalid={dueProblem ? true : undefined}
                   aria-describedby={dueProblem ? "paper-due-date-error" : undefined}
-                  onChange={(e) => setDueDate(e.target.value)}
+                  onChange={(v) => setDueDate(v)}
                 />
                 {dueProblem ? (
                   <div
@@ -1938,11 +1928,8 @@ export function PaperDocumentEditor({
                   className="input"
                   style={{
                     height: 32,
-                    padding: "4px 8px",
+                    paddingLeft: 8,
                     fontSize: 13,
-                    minWidth: 0,
-                    width: "100%",
-                    maxWidth: "100%",
                     boxSizing: "border-box",
                   }}
                   aria-label={labels.numberLabel}
@@ -2782,13 +2769,11 @@ export function PaperDocumentEditor({
                     <tr key={i}>
                       <td style={{ padding: "4px 0" }}>{i + 1}</td>
                       <td>
-                        <input
-                          type="date"
-                          className="input"
+                        <DatePicker
                           aria-label={`Installment ${i + 1} due date`}
                           style={{ height: 28, fontSize: 12 }}
                           value={inst.dueDate}
-                          onChange={(e) => updateInstallment(i, { dueDate: e.target.value })}
+                          onChange={(v) => updateInstallment(i, { dueDate: v })}
                         />
                       </td>
                       <td>

@@ -68,6 +68,7 @@ import {
   startEndToEntry,
 } from "../../shared/time-entry-times";
 import { isFlatRateProject } from "../../shared/time-rates";
+import { CalendarButton, DatePicker } from "../components/date-input";
 
 type ViewMode = "Day" | "Week" | "Month" | "All";
 
@@ -376,7 +377,6 @@ function listRowAsEntry(r: TimeEntryListRow): GenericRow {
 export function TimeTrackingPage() {
   const navigate = useNavigate();
   const toast = useToast();
-  const dateInputRef = useRef<HTMLInputElement>(null);
 
   const projectsQuery = useResourceList<GenericRow>("projects");
   const servicesQuery = useResourceList<GenericRow>("services");
@@ -973,13 +973,7 @@ export function TimeTrackingPage() {
       {editingEntryId ? (
         <div className="field">
           <label htmlFor="time-entry-date">Date</label>
-          <input
-            id="time-entry-date"
-            type="date"
-            className="input"
-            value={editDate}
-            onChange={(e) => setEditDate(e.target.value)}
-          />
+          <DatePicker id="time-entry-date" value={editDate} onChange={(v) => setEditDate(v)} />
         </div>
       ) : null}
       {startEndMode ? (
@@ -1607,38 +1601,13 @@ export function TimeTrackingPage() {
                   : formatDayLabel(selectedDate)}
             </span>
 
-            <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
-              <button
-                type="button"
-                className="icon-btn"
-                title="Choose a Date"
-                onClick={() =>
-                  dateInputRef.current?.showPicker
-                    ? dateInputRef.current.showPicker()
-                    : dateInputRef.current?.focus()
-                }
-              >
-                <Calendar size={16} />
-              </button>
-              <input
-                ref={dateInputRef}
-                type="date"
-                value={selectedDate}
-                onChange={(e) => {
-                  if (e.target.value) setSelectedDate(e.target.value);
-                }}
-                style={{
-                  position: "absolute",
-                  opacity: 0,
-                  width: 1,
-                  height: 1,
-                  pointerEvents: "none",
-                }}
-                // Opened by the Choose a Date button; not a Tab stop of its own (it's invisible).
-                tabIndex={-1}
-                aria-label="Choose a date"
-              />
-            </div>
+            <CalendarButton
+              className="icon-btn"
+              iconSize={16}
+              label="Choose a date"
+              value={selectedDate}
+              onChange={setSelectedDate}
+            />
 
             <button type="button" className="btn sm" onClick={() => setSelectedDate(today)}>
               Today

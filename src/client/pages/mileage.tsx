@@ -28,6 +28,7 @@ import { currencyOptions, useBaseCurrency } from "./ops/shared";
 import { projectsForClient } from "./ops/projects";
 import { ExpensesSubTabs } from "./recurring-expenses";
 import { DecimalInput } from "../components/decimal-input";
+import { DatePicker } from "../components/date-input";
 
 export type MileageTrip = {
   source_id: string;
@@ -370,13 +371,7 @@ function TripModal({
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
           <div className="field">
             <label htmlFor="trip-date">Date</label>
-            <input
-              id="trip-date"
-              type="date"
-              className="input"
-              value={f.date}
-              onChange={(e) => set("date", e.target.value)}
-            />
+            <DatePicker id="trip-date" value={f.date} onChange={(v) => set("date", v)} />
           </div>
           <div className="field">
             <label htmlFor="trip-rate">Mileage rate</label>

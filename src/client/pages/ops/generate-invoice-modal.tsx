@@ -47,6 +47,7 @@ import type {
   UnbilledProjectSummary,
 } from "./generate-invoice-review";
 import { DecimalInput } from "../../components/decimal-input";
+import { DatePicker } from "../../components/date-input";
 
 /**
  * Whether the member can use the review (invoicing time picked by client): the Invoices module and
@@ -241,22 +242,18 @@ export function ReviewFields({
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <div className="field">
             <label htmlFor={`${idPrefix}-from`}>From</label>
-            <input
+            <DatePicker
               id={`${idPrefix}-from`}
-              className="input"
-              type="date"
               value={state.from}
-              onChange={(e) => onChange({ ...state, from: e.target.value })}
+              onChange={(v) => onChange({ ...state, from: v })}
             />
           </div>
           <div className="field">
             <label htmlFor={`${idPrefix}-to`}>To</label>
-            <input
+            <DatePicker
               id={`${idPrefix}-to`}
-              className="input"
-              type="date"
               value={state.to}
-              onChange={(e) => onChange({ ...state, to: e.target.value })}
+              onChange={(v) => onChange({ ...state, to: v })}
             />
           </div>
         </div>

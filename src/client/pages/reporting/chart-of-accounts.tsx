@@ -32,6 +32,7 @@ import { exportCsv } from "../../lib/csv";
 import { money, titleCase } from "../../lib/format";
 import { fiscalYearStartOf } from "../../../shared/fiscal-year";
 import { useBusinessProfile, useToday } from "../../lib/business";
+import { DatePicker } from "../../components/date-input";
 
 export type AccountType = "asset" | "liability" | "equity" | "income" | "expense";
 const ACCOUNT_TYPES: AccountType[] = ["asset", "liability", "equity", "income", "expense"];
@@ -544,11 +545,10 @@ export function ChartOfAccountsPage() {
               </div>
               <div className="field" style={{ marginBottom: 12 }}>
                 <label>Balances as of</label>
-                <input
-                  type="date"
-                  className="input"
+                <DatePicker
+                  aria-label="Balances as of"
                   value={asOf}
-                  onChange={(e) => setAsOfSel(e.target.value)}
+                  onChange={(v) => setAsOfSel(v)}
                 />
               </div>
               <button

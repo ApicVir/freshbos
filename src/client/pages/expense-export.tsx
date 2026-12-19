@@ -3,6 +3,7 @@
 // https://support.freshbooks.com/hc/en-us/articles/4404624622349).
 import { useState } from "react";
 import { Modal } from "../components/form-bits";
+import { DatePicker } from "../components/date-input";
 
 export type ExportPreset =
   | "all"
@@ -175,22 +176,18 @@ export function ExportExpensesModal({
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <div className="field">
               <label htmlFor="expense-export-start">From</label>
-              <input
+              <DatePicker
                 id="expense-export-start"
-                className="input"
-                type="date"
                 value={custom.start ?? ""}
-                onChange={(e) => setCustom((c) => ({ ...c, start: e.target.value }))}
+                onChange={(v) => setCustom((c) => ({ ...c, start: v }))}
               />
             </div>
             <div className="field">
               <label htmlFor="expense-export-end">To</label>
-              <input
+              <DatePicker
                 id="expense-export-end"
-                className="input"
-                type="date"
                 value={custom.end ?? ""}
-                onChange={(e) => setCustom((c) => ({ ...c, end: e.target.value }))}
+                onChange={(v) => setCustom((c) => ({ ...c, end: v }))}
               />
             </div>
           </div>

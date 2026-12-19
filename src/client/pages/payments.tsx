@@ -1264,12 +1264,11 @@ export function PaymentsPage() {
                   </div>
                   <div className="field">
                     <label>Payment Date</label>
-                    <input
-                      type="date"
-                      className="input"
+                    <DatePicker
+                      aria-label="Payment Date"
                       value={payDate}
                       disabled={Boolean(editingGateway)}
-                      onChange={(e) => setPayDate(e.target.value)}
+                      onChange={(v) => setPayDate(v)}
                     />
                   </div>
                   <div className="field">
@@ -2154,7 +2153,9 @@ function NewCreditNoteModal({
             placeholder="Assigned automatically"
           />
         )}
-        <TextField label="Issue Date" type="date" value={issueDate} onChange={setIssueDate} />
+        <Field label="Issue Date">
+          <DatePicker value={issueDate} onChange={setIssueDate} />
+        </Field>
         <Field label="Credit Type">
           <select
             className="select"
@@ -2963,24 +2964,22 @@ export function OnlinePaymentsPage() {
               </div>
               <div className="field">
                 <label>Transaction Date From</label>
-                <input
-                  type="date"
-                  className="input"
+                <DatePicker
+                  aria-label="Transaction Date From"
                   value={dateFrom}
-                  onChange={(e) => {
-                    setDateFrom(e.target.value);
+                  onChange={(v) => {
+                    setDateFrom(v);
                     setPage(1);
                   }}
                 />
               </div>
               <div className="field">
                 <label>Transaction Date To</label>
-                <input
-                  type="date"
-                  className="input"
+                <DatePicker
+                  aria-label="Transaction Date To"
                   value={dateTo}
-                  onChange={(e) => {
-                    setDateTo(e.target.value);
+                  onChange={(v) => {
+                    setDateTo(v);
                     setPage(1);
                   }}
                 />

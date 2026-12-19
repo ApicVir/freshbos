@@ -1250,20 +1250,18 @@ export function InvoicesPage() {
                   </div>
                   <div className="field">
                     <label>Issued Date From</label>
-                    <input
-                      type="date"
-                      className="input"
+                    <DatePicker
+                      aria-label="Issued Date From"
                       value={dateFrom}
-                      onChange={(e) => setDateFrom(e.target.value)}
+                      onChange={(v) => setDateFrom(v)}
                     />
                   </div>
                   <div className="field">
                     <label>Issued Date To</label>
-                    <input
-                      type="date"
-                      className="input"
+                    <DatePicker
+                      aria-label="Issued Date To"
                       value={dateTo}
-                      onChange={(e) => setDateTo(e.target.value)}
+                      onChange={(v) => setDateTo(v)}
                     />
                   </div>
                 </div>
@@ -3260,7 +3258,7 @@ function ApplyCreditModal({
                 </div>
                 <div className="field full">
                   <label>Date Applied</label>
-                  <DatePicker value={applyDate} onChange={setApplyDate} />
+                  <DatePicker aria-label="Date Applied" value={applyDate} onChange={setApplyDate} />
                 </div>
               </div>
             </div>
@@ -4376,12 +4374,10 @@ function NewRetainerModal({
               </div>
               <div className="field">
                 <label>Start Date</label>
-                <input
+                <DatePicker
                   aria-label="Start Date"
-                  type="date"
-                  className="input"
                   value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  onChange={(v) => setStartDate(v)}
                 />
               </div>
               <div className="field">

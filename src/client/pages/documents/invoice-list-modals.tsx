@@ -271,7 +271,11 @@ export function BulkAddPaymentsModal({
                     </div>
                   </td>
                   <td>
-                    <DatePicker value={row.date} onChange={(v) => setRow(r.sourceId, "date", v)} />
+                    <DatePicker
+                      aria-label={`Payment date, ${r.label}`}
+                      value={row.date}
+                      onChange={(v) => setRow(r.sourceId, "date", v)}
+                    />
                   </td>
                   <td>
                     <Select

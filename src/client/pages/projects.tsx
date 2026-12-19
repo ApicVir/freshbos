@@ -78,6 +78,7 @@ import {
   useProjectInvoicing,
 } from "./ops/projects";
 import { DialogBox } from "../components/form-bits";
+import { DatePicker } from "../components/date-input";
 
 function projRaw(p: GenericRow): Raw {
   return (p.rawJson ?? {}) as Raw;
@@ -612,21 +613,15 @@ export function ProjectsPage() {
                 </div>
                 <div className="field" style={{ marginBottom: 8 }}>
                   <label>Start Date</label>
-                  <input
-                    type="date"
-                    className="input"
+                  <DatePicker
+                    aria-label="Start Date"
                     value={dateFrom}
-                    onChange={(e) => setDateFrom(e.target.value)}
+                    onChange={(v) => setDateFrom(v)}
                   />
                 </div>
                 <div className="field" style={{ marginBottom: 12 }}>
                   <label>End Date</label>
-                  <input
-                    type="date"
-                    className="input"
-                    value={dateTo}
-                    onChange={(e) => setDateTo(e.target.value)}
-                  />
+                  <DatePicker aria-label="End Date" value={dateTo} onChange={(v) => setDateTo(v)} />
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                   <button
@@ -785,12 +780,7 @@ export function ProjectsPage() {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
               <div className="field">
                 <label>Date</label>
-                <input
-                  type="date"
-                  className="input"
-                  value={logDate}
-                  onChange={(e) => setLogDate(e.target.value)}
-                />
+                <DatePicker aria-label="Date" value={logDate} onChange={(v) => setLogDate(v)} />
               </div>
               <div className="field">
                 <label>Duration (H:MM)</label>
@@ -1315,12 +1305,7 @@ export function ProjectDetailPage() {
               ) : null}
               <div className="field">
                 <label>Date</label>
-                <input
-                  type="date"
-                  className="input"
-                  value={newDate}
-                  onChange={(e) => setNewDate(e.target.value)}
-                />
+                <DatePicker aria-label="Date" value={newDate} onChange={(v) => setNewDate(v)} />
               </div>
               <div className="field">
                 <label>Service</label>

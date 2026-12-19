@@ -19,6 +19,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { DatePicker } from "../date-input";
 import { EmptyState, Loading, StatusBadge, useMenuDismiss } from "../ui";
 import { defaultCurrency, money } from "../../lib/format";
 import { useToast } from "../toast";
@@ -929,10 +930,16 @@ export function ListTable<T>({
                           );
                         })}
                       </select>
+                    ) : field.type === "date" ? (
+                      <DatePicker
+                        aria-label={field.label}
+                        value={draftFilters[field.key] ?? ""}
+                        onChange={(v) => setDraftFilters((prev) => ({ ...prev, [field.key]: v }))}
+                      />
                     ) : (
                       <input
                         className="input"
-                        type={field.type === "date" ? "date" : "text"}
+                        aria-label={field.label}
                         placeholder={field.placeholder ?? `Filter by ${field.label.toLowerCase()}…`}
                         value={draftFilters[field.key] ?? ""}
                         onChange={(e) =>

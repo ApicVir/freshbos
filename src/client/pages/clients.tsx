@@ -117,6 +117,7 @@ import { expenseBilledAmount, isUnbilledBillableExpense } from "../../shared/pro
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { DecimalInput } from "../components/decimal-input";
 import { DialogBox } from "../components/form-bits";
+import { DatePicker } from "../components/date-input";
 
 type CurrencyCode = string;
 
@@ -3279,21 +3280,15 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
           <div style={{ display: "flex", gap: 12, alignItems: "end", marginBottom: 14 }}>
             <div className="field">
               <label>Period from</label>
-              <input
-                type="date"
-                className="input"
+              <DatePicker
+                aria-label="Period from"
                 value={from}
-                onChange={(e) => setPeriodFrom(e.target.value)}
+                onChange={(v) => setPeriodFrom(v)}
               />
             </div>
             <div className="field">
               <label>to</label>
-              <input
-                type="date"
-                className="input"
-                value={to}
-                onChange={(e) => setPeriodTo(e.target.value)}
-              />
+              <DatePicker aria-label="Period to" value={to} onChange={(v) => setPeriodTo(v)} />
             </div>
           </div>
           {statementQuery.isError ? (
@@ -3529,13 +3524,11 @@ function NewCreditModal({
                 <label className="req" htmlFor="new-credit-date">
                   Date
                 </label>
-                <input
+                <DatePicker
                   id="new-credit-date"
-                  className="input"
-                  type="date"
                   required
                   value={date}
-                  onChange={(e) => setDate(e.target.value)}
+                  onChange={(v) => setDate(v)}
                 />
               </div>
               <div className="field">
@@ -3682,11 +3675,10 @@ function NewRetainerModal({
             </div>
             <div className="field">
               <label>Start Date</label>
-              <input
-                className="input"
-                type="date"
+              <DatePicker
+                aria-label="Start Date"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(v) => setStartDate(v)}
               />
             </div>
           </div>

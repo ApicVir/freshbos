@@ -32,6 +32,7 @@ import type { OtherIncomeImportRow } from "./other-income";
 import { Modal } from "../components/form-bits";
 import { parseCsv, readFileText } from "../lib/csv";
 import type { OtherIncomeTax } from "./other-income";
+import { DatePicker } from "../components/date-input";
 
 type TaxSlot = { name: string; percent: string | null; amount: string };
 
@@ -319,14 +320,7 @@ export function OtherIncomeForm({
         </div>
         <div className="field">
           <label htmlFor="oi-date">Date</label>
-          <input
-            id="oi-date"
-            type="date"
-            className="input"
-            required
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
+          <DatePicker id="oi-date" required value={date} onChange={(v) => setDate(v)} />
         </div>
         <div className="field">
           <label htmlFor="oi-method">Payment Method</label>
