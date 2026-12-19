@@ -30,6 +30,7 @@ export const EMAIL_TEMPLATE_IDS = [
   "refund",
   "comment_reply",
   "portal_invite",
+  "project_invite",
   "card_request",
 ] as const;
 export type EmailTemplateId = (typeof EMAIL_TEMPLATE_IDS)[number];
@@ -212,6 +213,24 @@ export const EMAIL_TEMPLATE_TYPES: EmailTemplateType[] = [
         name: "sign_in_link",
         description:
           "The one-time sign-in link (added at the end when you don't use it; never kept in the email log)",
+      },
+      { name: "account_link", description: "The client account sign-in page" },
+      SIGNATURE_FIELD,
+    ],
+    required: ["sign_in_link"],
+  },
+  {
+    id: "project_invite",
+    label: "Project invite",
+    description:
+      "Sent when you turn on Client Access for a project with “Email the client an invitation” ticked. The link signs the client in and opens the project.",
+    fields: [
+      ...CLIENT_FIELDS,
+      { name: "project", description: "The project name" },
+      {
+        name: "sign_in_link",
+        description:
+          "The one-time link that signs the client in and opens the project (added at the end when you don't use it; never kept in the email log)",
       },
       { name: "account_link", description: "The client account sign-in page" },
       SIGNATURE_FIELD,

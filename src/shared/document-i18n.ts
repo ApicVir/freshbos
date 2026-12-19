@@ -347,6 +347,10 @@ const EN = {
   projectFileFromYou: "Shared by you",
   projectFileRemoveError: "The file couldn't be removed. Please try again.",
   projectCommentEmailSubject: "{business} posted in project {project}",
+  projectInviteSubject: "{business} invited you to the project {project}",
+  projectInviteIntro:
+    "{business} has invited you to the project {project} in your client account. You can follow the project there, read and post in its discussion, and share files.",
+  projectInviteLink: "Open the project with this link. It works once and expires in 7 days:",
   projectCommentEmailIntro: "{business} posted in project {project}:",
   projectCommentEmailView: "Sign in to your client account to see the project and reply:",
   paymentInProgress:
@@ -767,6 +771,11 @@ const FR: Dictionary = {
   projectFileFromYou: "Partagé par vous",
   projectFileRemoveError: "Le fichier n'a pas pu être supprimé. Veuillez réessayer.",
   projectCommentEmailSubject: "{business} a publié dans le projet {project}",
+  projectInviteSubject: "{business} vous a invité au projet {project}",
+  projectInviteIntro:
+    "{business} vous a invité au projet {project} dans votre espace client. Vous pourrez y suivre le projet, lire et publier dans sa discussion et partager des fichiers.",
+  projectInviteLink:
+    "Ouvrez le projet avec ce lien. Il ne fonctionne qu'une fois et expire dans 7 jours :",
   projectCommentEmailIntro: "{business} a publié dans le projet {project} :",
   projectCommentEmailView: "Connectez-vous à votre compte client pour voir le projet et répondre :",
   paymentInProgress:
@@ -1184,6 +1193,10 @@ const ES: Dictionary = {
   projectFileFromYou: "Compartido por usted",
   projectFileRemoveError: "No se pudo eliminar el archivo. Inténtelo de nuevo.",
   projectCommentEmailSubject: "{business} publicó en el proyecto {project}",
+  projectInviteSubject: "{business} le ha invitado al proyecto {project}",
+  projectInviteIntro:
+    "{business} le ha invitado al proyecto {project} en su cuenta de cliente. Allí puede seguir el proyecto, leer y publicar en su conversación y compartir archivos.",
+  projectInviteLink: "Abra el proyecto con este enlace. Funciona una sola vez y caduca en 7 días:",
   projectCommentEmailIntro: "{business} publicó en el proyecto {project}:",
   projectCommentEmailView:
     "Inicie sesión en su cuenta de cliente para ver el proyecto y responder:",
@@ -1610,6 +1623,11 @@ const DE: Dictionary = {
   projectFileFromYou: "Von Ihnen geteilt",
   projectFileRemoveError: "Die Datei konnte nicht entfernt werden. Bitte versuchen Sie es erneut.",
   projectCommentEmailSubject: "{business} hat im Projekt {project} geschrieben",
+  projectInviteSubject: "{business} hat Sie zum Projekt {project} eingeladen",
+  projectInviteIntro:
+    "{business} hat Sie in Ihrem Kundenkonto zum Projekt {project} eingeladen. Dort können Sie das Projekt verfolgen, in der Diskussion lesen und schreiben und Dateien teilen.",
+  projectInviteLink:
+    "Öffnen Sie das Projekt mit diesem Link. Er funktioniert einmal und läuft in 7 Tagen ab:",
   projectCommentEmailIntro: "{business} hat im Projekt {project} geschrieben:",
   projectCommentEmailView:
     "Melden Sie sich in Ihrem Kundenkonto an, um das Projekt zu sehen und zu antworten:",
@@ -2032,6 +2050,11 @@ const IT: Dictionary = {
   projectFileFromYou: "Condiviso da te",
   projectFileRemoveError: "Impossibile rimuovere il file. Riprova.",
   projectCommentEmailSubject: "{business} ha scritto nel progetto {project}",
+  projectInviteSubject: "{business} ti ha invitato al progetto {project}",
+  projectInviteIntro:
+    "{business} ti ha invitato al progetto {project} nel tuo account cliente. Lì puoi seguire il progetto, leggere e scrivere nella discussione e condividere file.",
+  projectInviteLink:
+    "Apri il progetto con questo link. Funziona una sola volta e scade tra 7 giorni:",
   projectCommentEmailIntro: "{business} ha scritto nel progetto {project}:",
   projectCommentEmailView: "Accedi al tuo account cliente per vedere il progetto e rispondere:",
   paymentInProgress:
@@ -2450,6 +2473,10 @@ const NL: Dictionary = {
   projectFileFromYou: "Door u gedeeld",
   projectFileRemoveError: "Het bestand kon niet worden verwijderd. Probeer het opnieuw.",
   projectCommentEmailSubject: "{business} heeft iets geplaatst in project {project}",
+  projectInviteSubject: "{business} heeft u uitgenodigd voor project {project}",
+  projectInviteIntro:
+    "{business} heeft u in uw klantaccount uitgenodigd voor project {project}. Daar kunt u het project volgen, de discussie lezen en erin schrijven, en bestanden delen.",
+  projectInviteLink: "Open het project met deze link. Hij werkt één keer en verloopt over 7 dagen:",
   projectCommentEmailIntro: "{business} heeft iets geplaatst in project {project}:",
   projectCommentEmailView: "Log in op uw klantaccount om het project te bekijken en te reageren:",
   paymentInProgress:
@@ -2862,6 +2889,10 @@ const PT: Dictionary = {
   projectFileFromYou: "Compartilhado por você",
   projectFileRemoveError: "Não foi possível remover o arquivo. Tente novamente.",
   projectCommentEmailSubject: "{business} publicou no projeto {project}",
+  projectInviteSubject: "{business} convidou-o para o projeto {project}",
+  projectInviteIntro:
+    "{business} convidou-o para o projeto {project} na sua conta de cliente. Aí pode acompanhar o projeto, ler e publicar na discussão e partilhar ficheiros.",
+  projectInviteLink: "Abra o projeto com este link. Funciona uma vez e expira em 7 dias:",
   projectCommentEmailIntro: "{business} publicou no projeto {project}:",
   projectCommentEmailView: "Entre na sua conta de cliente para ver o projeto e responder:",
   paymentInProgress:
@@ -3272,6 +3303,11 @@ const SV: Dictionary = {
   projectFileFromYou: "Delad av dig",
   projectFileRemoveError: "Filen kunde inte tas bort. Försök igen.",
   projectCommentEmailSubject: "{business} skrev i projektet {project}",
+  projectInviteSubject: "{business} har bjudit in dig till projektet {project}",
+  projectInviteIntro:
+    "{business} har bjudit in dig till projektet {project} i ditt kundkonto. Där kan du följa projektet, läsa och skriva i diskussionen och dela filer.",
+  projectInviteLink:
+    "Öppna projektet med den här länken. Den fungerar en gång och går ut om 7 dagar:",
   projectCommentEmailIntro: "{business} skrev i projektet {project}:",
   projectCommentEmailView: "Logga in på ditt kundkonto för att se projektet och svara:",
   paymentInProgress: "En betalning för fakturan behandlas redan. Uppdatera sidan om några minuter.",
@@ -3683,6 +3719,10 @@ const DA: Dictionary = {
   projectFileFromYou: "Delt af dig",
   projectFileRemoveError: "Filen kunne ikke fjernes. Prøv igen.",
   projectCommentEmailSubject: "{business} skrev i projektet {project}",
+  projectInviteSubject: "{business} har inviteret dig til projektet {project}",
+  projectInviteIntro:
+    "{business} har inviteret dig til projektet {project} i din kundekonto. Der kan du følge projektet, læse og skrive i diskussionen og dele filer.",
+  projectInviteLink: "Åbn projektet med dette link. Det virker én gang og udløber om 7 dage:",
   projectCommentEmailIntro: "{business} skrev i projektet {project}:",
   projectCommentEmailView: "Log ind på din kundekonto for at se projektet og svare:",
   paymentInProgress:
@@ -4092,6 +4132,10 @@ const NB: Dictionary = {
   projectFileFromYou: "Delt av deg",
   projectFileRemoveError: "Filen kunne ikke fjernes. Prøv igjen.",
   projectCommentEmailSubject: "{business} skrev i prosjektet {project}",
+  projectInviteSubject: "{business} har invitert deg til prosjektet {project}",
+  projectInviteIntro:
+    "{business} har invitert deg til prosjektet {project} i kundekontoen din. Der kan du følge prosjektet, lese og skrive i diskusjonen og dele filer.",
+  projectInviteLink: "Åpne prosjektet med denne lenken. Den virker én gang og utløper om 7 dager:",
   projectCommentEmailIntro: "{business} skrev i prosjektet {project}:",
   projectCommentEmailView: "Logg inn på kundekontoen din for å se prosjektet og svare:",
   paymentInProgress:
@@ -4506,6 +4550,10 @@ const HR: Dictionary = {
   projectFileFromYou: "Podijelili ste vi",
   projectFileRemoveError: "Datoteku nije moguće ukloniti. Pokušajte ponovno.",
   projectCommentEmailSubject: "{business} je objavio u projektu {project}",
+  projectInviteSubject: "{business}: pozvani ste na projekt {project}",
+  projectInviteIntro:
+    "{business}: pozvani ste na projekt {project} u svom klijentskom računu. Tamo možete pratiti projekt, čitati i pisati u raspravi te dijeliti datoteke.",
+  projectInviteLink: "Otvorite projekt ovom poveznicom. Radi jednom i istječe za 7 dana:",
   projectCommentEmailIntro: "{business} je objavio u projektu {project}:",
   projectCommentEmailView:
     "Prijavite se u svoj klijentski račun da biste vidjeli projekt i odgovorili:",
@@ -4918,6 +4966,10 @@ const ET: Dictionary = {
   projectFileFromYou: "Sinu jagatud",
   projectFileRemoveError: "Faili ei saanud eemaldada. Proovi uuesti.",
   projectCommentEmailSubject: "{business} postitas projekti {project}",
+  projectInviteSubject: "{business} kutsus sind projekti {project}",
+  projectInviteIntro:
+    "{business} kutsus sind sinu kliendikontos projekti {project}. Seal saad projekti jälgida, arutelu lugeda ja sinna kirjutada ning faile jagada.",
+  projectInviteLink: "Ava projekt selle lingiga. See töötab ühe korra ja aegub 7 päeva pärast:",
   projectCommentEmailIntro: "{business} postitas projekti {project}:",
   projectCommentEmailView: "Logi oma kliendikontole sisse, et projekti näha ja vastata:",
   paymentInProgress: "Selle arve makset juba töödeldakse. Värskenda lehte mõne minuti pärast.",
@@ -5329,6 +5381,11 @@ const EL: Dictionary = {
   projectFileFromYou: "Κοινοποιήθηκε από εσάς",
   projectFileRemoveError: "Δεν ήταν δυνατή η αφαίρεση του αρχείου. Δοκιμάστε ξανά.",
   projectCommentEmailSubject: "Η {business} δημοσίευσε στο έργο {project}",
+  projectInviteSubject: "Η {business} σας προσκάλεσε στο έργο {project}",
+  projectInviteIntro:
+    "Η {business} σας προσκάλεσε στο έργο {project} στον λογαριασμό πελάτη σας. Εκεί μπορείτε να παρακολουθείτε το έργο, να διαβάζετε και να γράφετε στη συζήτηση και να μοιράζεστε αρχεία.",
+  projectInviteLink:
+    "Ανοίξτε το έργο με αυτόν τον σύνδεσμο. Λειτουργεί μία φορά και λήγει σε 7 ημέρες:",
   projectCommentEmailIntro: "Η {business} δημοσίευσε στο έργο {project}:",
   projectCommentEmailView:
     "Συνδεθείτε στον λογαριασμό πελάτη σας για να δείτε το έργο και να απαντήσετε:",
@@ -5751,6 +5808,11 @@ const RO: Dictionary = {
   projectFileFromYou: "Partajat de dvs.",
   projectFileRemoveError: "Fișierul nu a putut fi eliminat. Încercați din nou.",
   projectCommentEmailSubject: "{business} a publicat în proiectul {project}",
+  projectInviteSubject: "{business} v-a invitat în proiectul {project}",
+  projectInviteIntro:
+    "{business} v-a invitat în proiectul {project} din contul dvs. de client. Acolo puteți urmări proiectul, citi și scrie în discuție și partaja fișiere.",
+  projectInviteLink:
+    "Deschideți proiectul cu acest link. Funcționează o singură dată și expiră în 7 zile:",
   projectCommentEmailIntro: "{business} a publicat în proiectul {project}:",
   projectCommentEmailView:
     "Conectați-vă la contul de client pentru a vedea proiectul și a răspunde:",
@@ -6169,6 +6231,10 @@ const RU: Dictionary = {
   projectFileFromYou: "Вы поделились",
   projectFileRemoveError: "Не удалось удалить файл. Попробуйте ещё раз.",
   projectCommentEmailSubject: "{business}: новая запись в проекте {project}",
+  projectInviteSubject: "{business} пригласил вас в проект {project}",
+  projectInviteIntro:
+    "{business} пригласил вас в проект {project} в вашем клиентском кабинете. Там вы можете следить за проектом, читать и писать в обсуждении и делиться файлами.",
+  projectInviteLink: "Откройте проект по этой ссылке. Она работает один раз и действует 7 дней:",
   projectCommentEmailIntro: "{business} написал(а) в проекте {project}:",
   projectCommentEmailView: "Войдите в клиентский аккаунт, чтобы открыть проект и ответить:",
   paymentInProgress:
@@ -6581,6 +6647,7 @@ export type ClientEmailKind =
   | "refund"
   | "comment_reply"
   | "portal_invite"
+  | "project_invite"
   | "card_request";
 
 /**
@@ -6743,6 +6810,19 @@ export function defaultClientEmail(opts: {
           t(update ? "cardUpdateIntro" : "cardRequestIntro", { business }),
           "",
           `${t(update ? "cardUpdateLink" : "cardRequestLink")}\n{{sign_in_link}}`,
+          "",
+          `${t("portalInviteLater")}\n{{account_link}}`,
+        ),
+      };
+    }
+    case "project_invite": {
+      const vars = { business, project: "{{project}}" };
+      return {
+        subject: t("projectInviteSubject", vars),
+        body: lines(
+          t("projectInviteIntro", vars),
+          "",
+          `${t("projectInviteLink")}\n{{sign_in_link}}`,
           "",
           `${t("portalInviteLater")}\n{{account_link}}`,
         ),

@@ -3963,12 +3963,17 @@ function ProjectTeamFields({
   hasClient,
   clientAccess,
   onClientAccess,
+  invite,
+  onInvite,
 }: {
   managerId: string;
   onManager: (v: string) => void;
   hasClient: boolean;
   clientAccess: boolean;
   onClientAccess: (v: boolean) => void;
+  /** "Email the client an invitation", offered while Client Access is being turned on (#554). */
+  invite: boolean | null;
+  onInvite: (v: boolean) => void;
 }) {
   const options = useProjectManagerOptions();
   return (
@@ -3995,10 +4000,40 @@ function ProjectTeamFields({
             onChange={onClientAccess}
             label="Invite the client: they see this project's discussion and files in their client account"
           />
+          {clientAccess && invite !== null ? (
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                fontSize: 13.5,
+                cursor: "pointer",
+                marginTop: 8,
+              }}
+            >
+              <input
+                type="checkbox"
+                className="ui-checkbox"
+                checked={invite}
+                onChange={(e) => onInvite(e.target.checked)}
+              />
+              <span>Email the client an invitation with a link to the project</span>
+            </label>
+          ) : null}
         </Field>
       ) : null}
     </>
   );
+}
+
+/** The save toast, with whether the client was emailed an invitation (#554). */
+function projectSavedMessage(saved: string, res: unknown): [string, "success" | "error"] {
+  const invite = (res as { clientInvite?: { sent: boolean; email?: string; message?: string } })
+    ?.clientInvite;
+  if (!invite) return [saved, "success"];
+  return invite.sent
+    ? [`${saved}. Invitation emailed to ${invite.email}.`, "success"]
+    : [`${saved}, but the invitation wasn't sent: ${invite.message}`, "error"];
 }
 
 export function ProjectFormPage() {
@@ -4037,6 +4072,7 @@ export function ProjectFormPage() {
   const [applyToRetainer, setApplyToRetainer] = useState(false);
   const [managerId, setManagerId] = useState<string | null>(null);
   const [clientAccess, setClientAccess] = useState(false);
+  const [sendInvite, setSendInvite] = useState(true);
   const clientRetainer = useClientRetainer(f.client_id);
   const currentUserId = useCurrentUser().id;
 
@@ -4053,7 +4089,7 @@ export function ProjectFormPage() {
       onSave={guardSave(toast, async () => {
         checkName(Boolean(f.title.trim()), "Enter a project name.");
         const flat = f.project_type === "fixed_price";
-        await create.mutateAsync({
+        const res = await create.mutateAsync({
           title: f.title.trim(),
           description: f.description,
           dueDate: f.due_date || null,
@@ -4066,8 +4102,9 @@ export function ProjectFormPage() {
           // Left alone, the server makes whoever creates the project its manager.
           ...(managerId !== null ? { projectManagerId: managerId || null } : {}),
           clientAccess: Boolean(f.client_id) && clientAccess,
+          ...(f.client_id && clientAccess && sendInvite ? { sendClientInvite: true } : {}),
         });
-        toast("Project created", "success");
+        toast(...projectSavedMessage("Project created", res));
         navigate({ to: "/projects" });
       })}
       saving={create.isPending}
@@ -4149,6 +4186,8 @@ export function ProjectFormPage() {
           hasClient={Boolean(f.client_id)}
           clientAccess={clientAccess}
           onClientAccess={setClientAccess}
+          invite={sendInvite}
+          onInvite={setSendInvite}
         />
         <ProjectRetainerField
           retainer={clientRetainer}
@@ -4245,13 +4284,14 @@ export function ProjectEditPage() {
   const [applyToRetainer, setApplyToRetainer] = useState(false);
   const [managerId, setManagerId] = useState("");
   const [clientAccess, setClientAccess] = useState(false);
+  const [sendInvite, setSendInvite] = useState(true);
   const clientRetainer = useClientRetainer(f.client_id);
   const [ready, setReady] = useState(false);
   // The hours budget as loaded: the field shows it rounded to 2 decimals, so it's only sent when
   // edited (saving unchanged would turn 1h20m into 1h19m48s, #275).
   const [loadedBudget, setLoadedBudget] = useState("");
   // The client and project type as loaded: a change moves the project's time (#343).
-  const [loaded, setLoaded] = useState({ client: "", type: "" });
+  const [loaded, setLoaded] = useState({ client: "", type: "", clientAccess: false });
   if (data?.data && !ready) {
     const row = data.data as GenericRow & {
       projectType?: string | null;
@@ -4284,6 +4324,7 @@ export function ProjectEditPage() {
     setLoaded({
       client: String(row.clientSourceId ?? r.client_id ?? ""),
       type: String(row.projectType ?? r.project_type ?? "hourly_rate"),
+      clientAccess: Boolean(row.clientAccess),
     });
     setApplyToRetainer(Boolean(row.retainerId));
     setManagerId(String(row.projectManagerId ?? ""));
@@ -4302,6 +4343,9 @@ export function ProjectEditPage() {
     );
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   const back = () => navigate({ to: "/projects/$projectId", params: (p) => ({ ...p, projectId }) });
+  // Client Access is being turned on (it was off, or the project moves to another client).
+  const invitesNow =
+    Boolean(f.client_id) && clientAccess && (!loaded.clientAccess || f.client_id !== loaded.client);
   return (
     <FormShell
       title={`Edit ${f.title || "Project"}`}
@@ -4309,7 +4353,7 @@ export function ProjectEditPage() {
       onSave={guardSave(toast, async () => {
         checkName(Boolean(f.title.trim()), "Enter a project name.");
         const flat = f.project_type === "fixed_price";
-        await update.mutateAsync({
+        const res = await update.mutateAsync({
           sourceId: projectId,
           body: {
             title: f.title.trim(),
@@ -4324,9 +4368,10 @@ export function ProjectEditPage() {
             retainerId: clientRetainer && applyToRetainer ? clientRetainer.sourceId : null,
             projectManagerId: managerId || null,
             clientAccess: Boolean(f.client_id) && clientAccess,
+            ...(invitesNow && sendInvite ? { sendClientInvite: true } : {}),
           },
         });
-        toast("Project saved", "success");
+        toast(...projectSavedMessage("Project saved", res));
         back();
       })}
       saving={update.isPending}
@@ -4414,6 +4459,8 @@ export function ProjectEditPage() {
           hasClient={Boolean(f.client_id)}
           clientAccess={clientAccess}
           onClientAccess={setClientAccess}
+          invite={invitesNow ? sendInvite : null}
+          onInvite={setSendInvite}
         />
         <ProjectRetainerField
           retainer={clientRetainer}
