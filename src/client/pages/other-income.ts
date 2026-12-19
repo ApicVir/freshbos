@@ -1,4 +1,5 @@
 /** Other income (Payments → Other Income): categories and taxes, shared by the list and the form. */
+import { splitExpenseTotal } from "../../shared/expense-tax";
 
 /**
  * FreshBooks' income types: "choose from these income types: Advertising & Affiliate Income,
@@ -101,6 +102,29 @@ export function otherIncomeTaxesOf(value: unknown): OtherIncomeTax[] {
         amount: amount.toFixed(2),
       },
     ];
+  });
+}
+
+/**
+ * The tax each of an entry's (up to two) taxes gives on its amount, which includes them: the
+ * amount is divided by the gross-up of the rates, and a compound tax beside a primary one is
+ * charged on the amount plus the primary tax (lineCompounding, the invoices' rule), so a 114.45
+ * entry at 5% GST plus 9% compound QST gives 5.00 and 9.45. Null for a slot with no rate.
+ */
+export function otherIncomeSuggestedTaxes(
+  amount: number | null,
+  slots: ReadonlyArray<{ name: string; percent: string | null }>,
+  isCompound: (taxName: string) => boolean,
+): Array<string | null> {
+  const used = slots.filter((s) => s.name);
+  if (amount === null || amount <= 0 || used.length === 0) return slots.map(() => null);
+  const rated = used.map((s) => ({ name: s.name, percent: s.percent, amount: 0 }));
+  const split = splitExpenseTotal(amount, rated, isCompound).taxes;
+  let i = 0;
+  return slots.map((s) => {
+    if (!s.name) return null;
+    const t = split[i++];
+    return Number(s.percent) > 0 ? t.amount : null;
   });
 }
 

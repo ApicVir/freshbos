@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Check, X } from "lucide-react";
 import {
   clientNameMap,
@@ -12,12 +12,14 @@ import { DecimalInput } from "../components/decimal-input";
 import { useToast } from "../components/toast";
 import { useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
+import { compoundTaxLookup } from "../../shared/document-math";
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
 import {
   DEFAULT_OTHER_INCOME_CATEGORY,
   categoryForSource,
   otherIncomeCategoryOptions,
   OTHER_INCOME_CSV_COLUMNS,
+  otherIncomeSuggestedTaxes,
   otherIncomeTaxesOf,
   parseOtherIncomeCsv,
   pastOtherIncomeSources,
@@ -26,6 +28,8 @@ import type { OtherIncomeImportRow } from "./other-income";
 import { Modal } from "../components/form-bits";
 import { parseCsv, readFileText } from "../lib/csv";
 import type { OtherIncomeTax } from "./other-income";
+
+type TaxSlot = { name: string; percent: string | null; amount: string };
 
 const PAYMENT_METHODS = [
   "Check",
@@ -72,9 +76,9 @@ export function OtherIncomeForm({
   const create = useCreateResource("otherIncomes");
   const update = useUpdateResource("otherIncomes");
   const opened = useOpenedVersion("otherIncomes", row?.sourceId);
-  const taxesQuery = useResourceList<GenericRow & { name?: string | null; amount?: string | null }>(
-    "taxes",
-  );
+  const taxesQuery = useResourceList<
+    GenericRow & { name?: string | null; amount?: string | null; compound?: unknown }
+  >("taxes");
   const clientsQuery = useResourceList<ClientRow>("clients");
   const clientNames = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
   const pastSources = useMemo(
@@ -102,13 +106,17 @@ export function OtherIncomeForm({
   const [clientId, setClientId] = useState(() =>
     String(rowRecord.clientSourceId ?? raw.clientid ?? ""),
   );
-  // One tax is edited here (FreshBooks' "Tax Amount"); further taxes (from an import) are kept.
-  const [taxName, setTaxName] = useState(() => initialTaxes[0]?.name ?? "");
-  const [taxPercent, setTaxPercent] = useState<string | null>(
-    () => initialTaxes[0]?.percent ?? null,
+  // Two taxes are edited here, as on invoice lines; any further taxes (from an import) are kept.
+  const [slots, setSlots] = useState<TaxSlot[]>(() =>
+    [0, 1].map((i) => ({
+      name: initialTaxes[i]?.name ?? "",
+      percent: initialTaxes[i]?.percent ?? null,
+      amount: initialTaxes[i]?.amount ?? "",
+    })),
   );
-  const [taxAmount, setTaxAmount] = useState(() => initialTaxes[0]?.amount ?? "");
-  const extraTaxes = initialTaxes.slice(1);
+  const setSlot = (i: number, patch: Partial<TaxSlot>) =>
+    setSlots((list) => list.map((s, j) => (j === i ? { ...s, ...patch } : s)));
+  const extraTaxes = initialTaxes.slice(2);
 
   const taxOptions = useMemo(
     () =>
@@ -120,24 +128,34 @@ export function OtherIncomeForm({
         .filter((t) => t.name),
     [taxesQuery.data],
   );
-  const taxChoices = useMemo(() => {
+  // Compound taxes (Settings → Taxes) are charged on the amount plus the primary tax.
+  const isCompound = useMemo(
+    () =>
+      compoundTaxLookup(
+        (taxesQuery.data ?? []).map((t) => {
+          const raw = (t.rawJson ?? {}) as Record<string, unknown>;
+          return {
+            name: String(t.name ?? raw.name ?? t.title ?? ""),
+            compound: Boolean(t.compound ?? raw.compound),
+          };
+        }),
+      ),
+    [taxesQuery.data],
+  );
+  /** A slot's choices: the configured taxes, plus the slot's own tax if it is no longer one. */
+  const taxChoices = (slot: TaxSlot) => {
     const list = [...taxOptions];
-    if (taxName && !list.some((t) => t.name === taxName))
-      list.unshift({ name: taxName, percent: parseAmount(taxPercent) });
+    if (slot.name && !list.some((t) => t.name === slot.name))
+      list.unshift({ name: slot.name, percent: parseAmount(slot.percent) });
     return list;
-  }, [taxOptions, taxName, taxPercent]);
+  };
   const categories = otherIncomeCategoryOptions(
     category,
     entries.map((e) => (e as { categoryName?: string | null }).categoryName),
   );
 
-  /** The tax a rate gives on a tax-inclusive amount: amount × rate / (100 + rate). */
-  const suggestedTax = (() => {
-    const amt = parseAmount(amount);
-    const pct = parseAmount(taxPercent);
-    if (amt === null || pct === null || pct <= 0) return null;
-    return fromMinor(Math.round((toMinor(amt) * pct) / (100 + pct))).toFixed(2);
-  })();
+  /** The tax each rate gives on the tax-inclusive amount, compounding as invoices do. */
+  const suggested = otherIncomeSuggestedTaxes(parseAmount(amount), slots, isCompound);
 
   const pending = create.isPending || update.isPending;
 
@@ -152,16 +170,17 @@ export function OtherIncomeForm({
       return;
     }
     const taxes: OtherIncomeTax[] = [];
-    if (taxName) {
-      const typed = taxAmount.trim() ? parseAmount(taxAmount) : parseAmount(suggestedTax);
+    for (const [i, slot] of slots.entries()) {
+      if (!slot.name) continue;
+      const typed = slot.amount.trim() ? parseAmount(slot.amount) : parseAmount(suggested[i]);
       if (typed === null || typed < 0) {
-        toast("Please enter the tax amount", "error");
+        toast(`Please enter the amount of ${slot.name}`, "error");
         return;
       }
       if (typed > 0)
         taxes.push({
-          name: taxName,
-          percent: taxPercent,
+          name: slot.name,
+          percent: slot.percent,
           amount: fromMinor(toMinor(typed)).toFixed(2),
         });
     }
@@ -353,49 +372,60 @@ export function OtherIncomeForm({
             </select>
           </div>
         </div>
-        <div className="field">
-          <label htmlFor="oi-tax">Tax</label>
-          <select
-            id="oi-tax"
-            className="select"
-            value={taxName}
-            onChange={(e) => {
-              const t = taxChoices.find((x) => x.name === e.target.value);
-              setTaxName(e.target.value);
-              setTaxPercent(t?.percent != null ? String(t.percent) : null);
-              setTaxAmount("");
-            }}
-          >
-            <option value="">No tax</option>
-            {taxChoices.map((t) => {
-              // The entry's own tax shows the rate it was recorded with.
-              const pct = t.name === taxName ? parseAmount(taxPercent) : t.percent;
-              return (
-                <option key={t.name} value={t.name}>
-                  {t.name}
-                  {pct !== null ? ` (${pct}%)` : ""}
-                </option>
-              );
-            })}
-          </select>
-          {extraTaxes.length > 0 ? (
-            <span className="faint" style={{ fontSize: 12 }}>
-              Also: {extraTaxes.map((t) => `${t.name} ${t.amount}`).join(", ")}
-            </span>
-          ) : null}
-        </div>
-        <div className="field">
-          <label htmlFor="oi-tax-amount">Tax Amount</label>
-          <DecimalInput
-            id="oi-tax-amount"
-            className="input"
-            style={{ textAlign: "right" }}
-            disabled={!taxName}
-            placeholder={taxName ? (suggestedTax ?? "0.00") : "—"}
-            value={taxName ? taxAmount : ""}
-            onValueChange={(_, text) => setTaxAmount(text)}
-          />
-        </div>
+        {slots.map((slot, i) => {
+          const n = i + 1;
+          const label = i === 0 ? "Tax" : "Second Tax";
+          return (
+            <Fragment key={n}>
+              <div className="field">
+                <label htmlFor={`oi-tax-${n}`}>{label}</label>
+                <select
+                  id={`oi-tax-${n}`}
+                  className="select"
+                  value={slot.name}
+                  onChange={(e) => {
+                    const t = taxChoices(slot).find((x) => x.name === e.target.value);
+                    setSlot(i, {
+                      name: e.target.value,
+                      percent: t?.percent != null ? String(t.percent) : null,
+                      amount: "",
+                    });
+                  }}
+                >
+                  <option value="">No tax</option>
+                  {taxChoices(slot).map((t) => {
+                    // The entry's own tax shows the rate it was recorded with.
+                    const pct = t.name === slot.name ? parseAmount(slot.percent) : t.percent;
+                    return (
+                      <option key={t.name} value={t.name}>
+                        {t.name}
+                        {pct !== null ? ` (${pct}%)` : ""}
+                        {isCompound(t.name) ? " (compound)" : ""}
+                      </option>
+                    );
+                  })}
+                </select>
+                {i === 1 && extraTaxes.length > 0 ? (
+                  <span className="faint" style={{ fontSize: 12 }}>
+                    Also: {extraTaxes.map((t) => `${t.name} ${t.amount}`).join(", ")}
+                  </span>
+                ) : null}
+              </div>
+              <div className="field">
+                <label htmlFor={`oi-tax-amount-${n}`}>{label} Amount</label>
+                <DecimalInput
+                  id={`oi-tax-amount-${n}`}
+                  className="input"
+                  style={{ textAlign: "right" }}
+                  disabled={!slot.name}
+                  placeholder={slot.name ? (suggested[i] ?? "0.00") : "—"}
+                  value={slot.name ? slot.amount : ""}
+                  onValueChange={(_, text) => setSlot(i, { amount: text })}
+                />
+              </div>
+            </Fragment>
+          );
+        })}
         <div style={{ display: "flex", gap: 6, alignSelf: "end" }}>
           <button
             type="button"

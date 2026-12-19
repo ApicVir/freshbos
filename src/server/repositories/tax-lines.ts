@@ -236,14 +236,29 @@ export function otherIncomeTaxes(
     .filter((t) => t.amountMinor !== 0);
 }
 
-/** Tax lines charged on other income. */
+/**
+ * Tax lines charged on other income. Each tax is charged on the amount less its taxes, except that a
+ * compound second tax beside a primary one (lineCompounding) is charged on that plus the primary tax.
+ */
 export function otherIncomeTaxLines(db: DatabaseClient, baseCurrency: string): TaxLine[] {
   const out: TaxLine[] = [];
+  const isCompound = compoundTaxLookup(
+    db.select({ name: taxes.name, compound: taxes.compound }).from(taxes).all(),
+  );
   for (const oi of db.select().from(otherIncomes).all()) {
     if (oi.visibilityState === 1 || !oi.date) continue;
-    const taxes = otherIncomeTaxes(oi.taxesJson);
-    const taxMinor = taxes.reduce((s, t) => s + t.amountMinor, 0);
-    for (const t of taxes) {
+    const list = otherIncomeTaxes(oi.taxesJson);
+    const taxMinor = list.reduce((s, t) => s + t.amountMinor, 0);
+    const net = toMinor(num(oi.amount)) - taxMinor;
+    const { swap, compounded } =
+      list.length === 2
+        ? lineCompounding({ taxName1: list[0].name, taxName2: list[1].name }, isCompound)
+        : { swap: false, compounded: false };
+    const compoundAt = compounded ? (swap ? 0 : 1) : -1;
+    // The primary tax first: the Tax Summary counts an entry's taxable amount from its first line.
+    const order = compoundAt === 0 ? [1, 0] : list.map((_, i) => i);
+    for (const i of order) {
+      const t = list[i];
       out.push({
         source: "other-income",
         sourceId: oi.sourceId,
@@ -252,7 +267,7 @@ export function otherIncomeTaxLines(db: DatabaseClient, baseCurrency: string): T
         taxName: t.name,
         rate: t.rate,
         owedMinor: t.amountMinor,
-        taxableMinor: toMinor(num(oi.amount)) - taxMinor,
+        taxableMinor: i === compoundAt ? net + list[1 - i].amountMinor : net,
         lineKey: `other-income:${oi.sourceId}`,
       });
     }

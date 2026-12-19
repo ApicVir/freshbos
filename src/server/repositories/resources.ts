@@ -9934,9 +9934,60 @@ function unmatchDeletedRecord(db: DatabaseClient, matchType: string, sourceId: s
     db.delete(bankTransactionMatches)
       .where(eq(bankTransactionMatches.bankTransactionSourceId, m.id))
       .run();
-    db.update(bankTransactions)
-      .set({ status: "unmatched" })
+    const tx = db
+      .select({ rawJson: bankTransactions.rawJson })
+      .from(bankTransactions)
       .where(eq(bankTransactions.sourceId, m.id))
+      .get();
+    // Remember what the line was matched to, so restoring the record can match it back (#437).
+    const raw = isRecord(tx?.rawJson) ? tx.rawJson : {};
+    db.update(bankTransactions)
+      .set({
+        status: "unmatched",
+        rawJson: { ...raw, deletedMatch: { matchType, matchSourceId: sourceId } },
+      })
+      .where(eq(bankTransactions.sourceId, m.id))
+      .run();
+  }
+}
+
+/**
+ * Restoring a deleted payment or other income matches it back to the bank line it was matched to
+ * when it was deleted, as restoring an expense does, if that line is still unmatched (#437).
+ */
+function rematchRestoredRecord(db: DatabaseClient, matchType: string, sourceId: string) {
+  const txs = db
+    .select()
+    .from(bankTransactions)
+    .where(
+      and(
+        isNull(bankTransactions.matchedExpenseSourceId),
+        sql`json_extract(${bankTransactions.rawJson}, '$.deletedMatch.matchType') = ${matchType}`,
+        sql`json_extract(${bankTransactions.rawJson}, '$.deletedMatch.matchSourceId') = ${sourceId}`,
+      ),
+    )
+    .all();
+  for (const tx of txs) {
+    const raw = isRecord(tx.rawJson) ? { ...tx.rawJson } : {};
+    delete raw.deletedMatch;
+    const other = db
+      .select({ id: bankTransactionMatches.bankTransactionSourceId })
+      .from(bankTransactionMatches)
+      .where(eq(bankTransactionMatches.bankTransactionSourceId, tx.sourceId))
+      .get();
+    // Matched to something else since: leave it alone.
+    if (other) continue;
+    db.insert(bankTransactionMatches)
+      .values({
+        bankTransactionSourceId: tx.sourceId,
+        matchType,
+        matchSourceId: sourceId,
+        createdAt: new Date().toISOString(),
+      })
+      .run();
+    db.update(bankTransactions)
+      .set({ status: "matched", rawJson: raw })
+      .where(eq(bankTransactions.sourceId, tx.sourceId))
       .run();
   }
 }
@@ -11602,6 +11653,11 @@ function executeSyncResourceAction(
             Number(existing.visibilityState ?? 0) === 1
           )
             rematchRestoredExpense(db, sourceId);
+          if (targetVis === 0 && Number(existing.visibilityState ?? 0) === 1) {
+            if (resource === "payments") rematchRestoredRecord(db, "payment", sourceId);
+            if (resource === "otherIncome" || resource === "otherIncomes")
+              rematchRestoredRecord(db, "other_income", sourceId);
+          }
         }
       }
 
