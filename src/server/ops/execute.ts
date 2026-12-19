@@ -13,20 +13,10 @@ import {
   parseSessionTokenFromHeaders,
   touchLastLogin,
 } from "../services/auth-service";
-import {
-  API_TOKEN_PREFIX,
-  SESSION_COOKIE_NAME,
-  SESSION_TTL_MS,
-  createSession,
-  durableRateLimit,
-  getApiToken,
-  getSession,
-} from "../services/auth-store";
+import { SESSION_COOKIE_NAME, SESSION_TTL_MS, durableRateLimit } from "../services/auth-store";
 import { rememberRequestOrigin } from "../services/document-assets";
-import { authSecret } from "../auth/handler";
-import { looksLikeJwt, verifyMcpAccessToken } from "../auth/mcp-token";
-import { readSessionToken, signSessionToken } from "../auth/session-cookie";
-import { MCP_PATH, originOf } from "../auth/mcp-http";
+import type { Principal } from "../directory/service";
+import { MCP_PATH } from "../auth/mcp-http";
 import { ops } from "./index";
 import type { OpName } from "./index";
 import { OpError } from "./types";
@@ -91,24 +81,12 @@ export function errorToResult(
  * How a request was authenticated, for the audit log: an API token (by name), an AI assistant
  * over MCP (the connected app's name, or the token's), or null for the browser session.
  */
-function viaLabel(
-  services: AppServices,
-  session: AuthInfo | null,
-  pathname: string,
-): string | null {
-  if (!session) return null;
+function viaLabel(principal: Principal | null, pathname: string): string | null {
+  if (!principal) return null;
   const mcp = pathname === MCP_PATH;
-  if (session.oauthGrantId) {
-    const row = services.sqlite
-      .prepare("SELECT name FROM oauth_client WHERE client_id = ?")
-      .get(session.oauthGrantId) as { name?: string | null } | undefined;
-    return `MCP: ${row?.name || "connected app"}`;
-  }
-  if (session.apiTokenId) {
-    const row = services.sqlite
-      .prepare("SELECT name FROM auth_api_tokens WHERE id = ?")
-      .get(session.apiTokenId) as { name?: string | null } | undefined;
-    const name = row?.name ? ` "${row.name}"` : "";
+  if (principal.oauthClientId) return `MCP: ${principal.oauthClientName || "connected app"}`;
+  if (principal.apiTokenId) {
+    const name = principal.apiTokenName ? ` "${principal.apiTokenName}"` : "";
     return mcp ? `MCP, API token${name}` : `API token${name}`;
   }
   return mcp ? "MCP" : null;
@@ -147,62 +125,68 @@ export async function executeOp(
       const pathname = new URL(meta.url).pathname;
       const cookieFor = (value: string, maxAgeSeconds: number) =>
         `${SESSION_COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${isHttps(meta, services.env.appUrl) ? "; Secure" : ""}`;
-      // Better Auth's session cookie: the token signed with its secret.
-      const setSessionCookie = (token: string) =>
+      // Better Auth's session cookie: the token signed with its secret (the directory signs it).
+      const setSessionCookie = (signed: string) =>
         headers.push([
           "Set-Cookie",
-          cookieFor(
-            encodeURIComponent(signSessionToken(token, authSecret(services))),
-            Math.floor(SESSION_TTL_MS / 1000),
-          ),
+          cookieFor(encodeURIComponent(signed), Math.floor(SESSION_TTL_MS / 1000)),
         ]);
       const viaBearer = (meta.authorization ?? "").toLowerCase().startsWith("bearer ");
 
       // Admin ops authenticate with the seed token only; they never look at sessions.
       let session: AuthInfo | null = null;
+      let principal: Principal | null = null;
       if (op.access === "admin") {
         if (!deps.adminToken) return fail(404, "Not found");
         if (!safeEqual(meta.authorization ?? "", `Bearer ${deps.adminToken}`))
           return fail(401, "Unauthorized");
       } else {
         // A Better Auth session (cookie or bearer), a personal access token (`fbos_...`), or on
-        // /api/mcp an OAuth access token of a connected app, of an active member. Sliding expiry
-        // re-sends the cookie.
-        const raw = parseSessionTokenFromHeaders({
+        // /api/mcp an OAuth access token of a connected app: the directory says who it is, if they
+        // are a member of this business, and this business says what its member may do. Sliding
+        // expiry re-sends the cookie.
+        const presented = parseSessionTokenFromHeaders({
           authorization: meta.authorization ?? undefined,
           cookie: meta.cookie ?? undefined,
         });
-        const isApiToken = Boolean(raw && raw.startsWith(API_TOKEN_PREFIX));
-        const isOAuthToken = Boolean(raw && viaBearer && looksLikeJwt(raw));
-        const token =
-          raw && !isApiToken && !isOAuthToken ? readSessionToken(raw, authSecret(services)) : raw;
-        const apiToken = isApiToken ? getApiToken(services.sqlite, token) : null;
-        // OAuth access tokens only work on the MCP endpoint of the host they were issued for
-        // (RFC 8707 audience): anywhere else they authenticate nobody.
-        const oauth =
-          isOAuthToken && raw && pathname === MCP_PATH
-            ? await verifyMcpAccessToken(services, originOf(meta.url, meta.forwardedProto), raw)
-            : null;
-        const found =
-          !isApiToken && !isOAuthToken && token ? getSession(services.sqlite, token) : null;
-        const userSourceId =
-          apiToken?.userSourceId ?? oauth?.userSourceId ?? found?.userSourceId ?? null;
-        const member = userSourceId ? getTeamMemberByUserId(services.db, userSourceId) : null;
+        let authenticated: Awaited<ReturnType<typeof services.identity.authenticate>> | null = null;
+        if (presented) {
+          try {
+            authenticated = await services.identity.authenticate({
+              url: meta.url,
+              forwardedProto: meta.forwardedProto,
+              authorization: meta.authorization,
+              cookie: meta.cookie,
+            });
+          } catch (err) {
+            // The directory couldn't be reached: a 401 would sign the browser out.
+            console.error("Sign-in check failed", err);
+            if (op.access === "session")
+              return fail(503, "Signing in is unavailable for a moment. Try again shortly.");
+          }
+        }
+        principal = authenticated?.principal ?? null;
+        const member = principal ? getTeamMemberByUserId(services.db, principal.userId) : null;
         const active = member && !INACTIVE_STATUSES.has(member.status) ? member : null;
         session =
-          active && token
+          active && principal
             ? {
                 userSourceId: active.userSourceId,
                 member: active,
-                token,
-                ...(apiToken ? { readOnly: apiToken.readOnly, apiTokenId: apiToken.id } : {}),
-                ...(oauth ? { readOnly: oauth.readOnly, oauthGrantId: oauth.clientId } : {}),
+                token: principal.token,
+                ...(principal.apiTokenId
+                  ? { readOnly: principal.readOnly, apiTokenId: principal.apiTokenId }
+                  : {}),
+                ...(principal.oauthClientId
+                  ? { readOnly: principal.readOnly, oauthGrantId: principal.oauthClientId }
+                  : {}),
               }
             : null;
-        if (found?.refreshed && session && !viaBearer) setSessionCookie(session.token);
+        if (authenticated?.refreshedCookie && session && !viaBearer)
+          setSessionCookie(authenticated.refreshedCookie);
 
         if (op.access === "session") {
-          if ((!found && !apiToken && !oauth) || !member) {
+          if (!principal || !member) {
             if (pathname === MCP_PATH) {
               const limit = durableRateLimit(
                 services.sqlite,
@@ -228,7 +212,8 @@ export async function executeOp(
           // Read-only API tokens cannot call mutating REST endpoints.
           // (/api/mcp uses POST for JSON-RPC and enforces readOnly per tool inside the MCP handler.)
           if (
-            apiToken?.readOnly &&
+            principal.apiTokenId &&
+            principal.readOnly &&
             pathname !== "/api/mcp" &&
             (meta.method === "POST" ||
               meta.method === "PUT" ||
@@ -253,7 +238,7 @@ export async function executeOp(
       rememberRequestOrigin(services.db, meta.url);
       // Changes made through an API token or an AI assistant (MCP) are marked as such in the audit
       // log: "Jane Doe (via MCP: Claude)".
-      const via = viaLabel(services, session, pathname);
+      const via = session ? viaLabel(principal, pathname) : null;
       const opServices: AppServices = via
         ? {
             ...services,
@@ -274,10 +259,13 @@ export async function executeOp(
           status = s;
         },
         appendHeader: (n, v) => headers.push([n, v]),
-        startSession: (member) => {
-          const { token } = createSession(services.sqlite, member.userSourceId, meta.userAgent);
+        startSession: async (member) => {
+          const { token, signed } = await services.identity.startSession(
+            member.userSourceId,
+            meta.userAgent,
+          );
           touchLastLogin(services.db, member.userSourceId);
-          setSessionCookie(token);
+          setSessionCookie(signed);
           return token;
         },
         setSessionCookie,

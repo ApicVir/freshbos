@@ -160,7 +160,11 @@ const EXPORT_PAGE_BYTES = 8 * 1024 * 1024;
 /** GET-like listing for backups: every exportable table with its row count. */
 export const exportTables = defineOp({
   access: "admin",
-  run: ({ sqlite }) => listExportTables(sqlite),
+  run: async ({ sqlite, services }) => {
+    // The members' sign-in data lives in the directory: bring it into the backup.
+    await services.identity.mirrorForBackup();
+    return listExportTables(sqlite);
+  },
 });
 
 /** Every exportable table with its row count (also Settings → Backups, src/server/ops/backups.ts). */

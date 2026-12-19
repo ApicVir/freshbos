@@ -15,6 +15,10 @@ import { configureEmailRuntime } from "./services/email-service";
 import { createSqliteFileStorage } from "./storage/sqlite-file-storage";
 import { startFetch } from "./start-test-harness";
 import type { StartBackend } from "./start-test-harness";
+import { createTestDirectory } from "./directory/test-directory";
+import { identityProfile, PRIMARY_DO_NAME } from "./directory/identity";
+import type { TestDirectory } from "./directory/test-directory";
+import { SESSION_COOKIE_NAME } from "./services/auth-store";
 
 export function createMemoryStorage(): FileStorage & { objects: Map<string, Uint8Array> } {
   const objects = new Map<string, Uint8Array>();
@@ -59,12 +63,22 @@ export function createTestApp(
      * stand-in for ctx.storage), so tests see what production sees. "node": better-sqlite3.
      */
     driver?: "durable-object" | "node";
+    /** The directory (sign-in identity) to use: another app's, to share one. Default: a new one. */
+    directory?: TestDirectory;
+    /**
+     * An existing database to start on (another app's), as the Durable Object starts again on its
+     * database after a deploy. With a new directory, that is the first start of a version with one.
+     */
+    database?: { db: AppDeps["db"]; sqlite: AppDeps["sqlite"] };
+    /** The business's Durable Object name in the directory (two apps sharing a directory differ). */
+    doName?: string;
   } = {},
 ) {
   const database =
-    (options.driver ?? "durable-object") === "durable-object"
+    options.database ??
+    ((options.driver ?? "durable-object") === "durable-object"
       ? createWorkerSqliteDatabase(fakeDurableObjectStorage(new Database(":memory:")))
-      : createDatabase(":memory:");
+      : createDatabase(":memory:"));
   database.sqlite.exec(WORKER_SCHEMA_DDL);
   // Same as the Durable Object: the versioned migrations add the tables newer than the baseline.
   migrateDatabase(database.sqlite);
@@ -82,6 +96,8 @@ export function createTestApp(
     stripePublishableKey: null,
     ...envOverrides,
   };
+  const directory = options.directory ?? createTestDirectory({ fetch: options.fetch });
+  const doName = options.doName ?? PRIMARY_DO_NAME;
   const deps: AppDeps = {
     db: database.db,
     sqlite: database.sqlite,
@@ -90,6 +106,8 @@ export function createTestApp(
     fetch: options.fetch,
     scheduleAlarm: options.scheduleAlarm,
     defer: options.defer,
+    directory: directory.client,
+    businessDoName: doName,
   };
   configureEmailRuntime({ runtime: env.runtime, env: env.vars });
   // Process-wide, like the Durable Object's startup: an app without the key really has no encryption.
@@ -148,12 +166,30 @@ export function createTestApp(
     return { status: res.status, json, headers: res.headers };
   }
 
+  /**
+   * A `freshbos_session` cookie for a member, as if they had signed in (the member must exist in
+   * the business's `users`). Synchronous: it talks to the in-process directory directly.
+   */
+  function sessionCookie(userSourceId: string): string {
+    const { businessId } = directory.service.registerBusiness(doName, "");
+    const { signed } = directory.service.startSession(
+      businessId,
+      userSourceId,
+      identityProfile(database.db, userSourceId),
+      null,
+    );
+    return `${SESSION_COOKIE_NAME}=${encodeURIComponent(signed)}`;
+  }
+
   return {
     app,
     /** What the fake Durable Object serves: set `recovery`, `hold`; read `restarts`. */
     backend,
     ...database,
     services,
+    /** The directory this app signs in with (its own in-memory database). */
+    directory,
+    sessionCookie,
     storage,
     request,
     setCookie(value: string) {
@@ -163,7 +199,8 @@ export function createTestApp(
       return cookie;
     },
     close() {
-      database.sqlite.close();
+      if (!options.database) database.sqlite.close();
+      if (!options.directory) directory.sqlite.close();
     },
   };
 }

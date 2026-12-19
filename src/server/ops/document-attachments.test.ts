@@ -57,9 +57,7 @@ async function setup() {
       { email: `${role}@example.com`, firstName: role, role },
       { status: "Active" },
     );
-    t.setCookie(
-      `${SESSION_COOKIE_NAME}=${encodeURIComponent(createSession(t.sqlite, member.userSourceId).token)}`,
-    );
+    t.setCookie(t.sessionCookie(member.userSourceId));
   };
   return { t, raw, upload, signInAs };
 }

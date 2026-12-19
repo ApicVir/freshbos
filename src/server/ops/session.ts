@@ -7,7 +7,6 @@ import { users } from "../../db/schema";
 import type { AppServices, RuntimeEnv } from "../app-context";
 import { ROLE_DEFINITIONS, getPrimaryBusiness, listTeamMembers } from "../services/auth-service";
 import type { TeamMemberRecord } from "../services/auth-service";
-import { listUsersWithCredentials } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import type { RequestMeta } from "./types";
 
@@ -60,16 +59,21 @@ export function toSessionUser(
 }
 
 /** True when no owner account can sign in yet (fresh install, or an import without an owner password). */
-export function computeNeedsSetup(services: Pick<AppServices, "db" | "sqlite">): boolean {
-  const withPassword = listUsersWithCredentials(services.sqlite);
-  return !listTeamMembers(services.db).some(
-    (m) =>
-      m.role === "owner" && !INACTIVE_STATUSES.has(m.status) && withPassword.has(m.userSourceId),
+export async function computeNeedsSetup(
+  services: Pick<AppServices, "db" | "identity">,
+): Promise<boolean> {
+  const owners = listTeamMembers(services.db).filter(
+    (m) => m.role === "owner" && !INACTIVE_STATUSES.has(m.status),
   );
+  if (!owners.length) return true;
+  const withPassword = await services.identity.usersWithCredentials(
+    owners.map((m) => m.userSourceId),
+  );
+  return withPassword.length === 0;
 }
 
 /** GET /api/auth/session payload. Login, setup and password reset return the same shape. */
-export function buildSessionPayload(services: AppServices, member: TeamMemberRecord | null) {
+export async function buildSessionPayload(services: AppServices, member: TeamMemberRecord | null) {
   if (!member) {
     return {
       ok: true as const,
@@ -77,7 +81,7 @@ export function buildSessionPayload(services: AppServices, member: TeamMemberRec
       user: null,
       business: null,
       permissions: null,
-      needsSetup: computeNeedsSetup(services),
+      needsSetup: await computeNeedsSetup(services),
     };
   }
   const biz = getPrimaryBusiness(services.db);

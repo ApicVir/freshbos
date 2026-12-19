@@ -2,8 +2,8 @@
 // See README.md and docs/deploy-cloudflare.md.
 //
 // One Worker serves everything: the web app (TanStack Start) and the API (Start server routes
-// under src/routes/api). Data lives in a single SQLite-backed Durable Object (FreshbosDatabaseDO),
-// so one deployment = one business. Uploaded files (receipts, logos, attachments) go to the R2
+// under src/routes/api). The books live in a SQLite-backed Durable Object (FreshbosDatabaseDO), sign-in
+// identity in another (FreshbosDirectoryDO); one deployment = one business for now. Uploaded files (receipts, logos, attachments) go to the R2
 // bucket below. `cf deploy` creates it when it doesn't exist yet.
 //
 // Plain settings are `bindings.text()` entries in `env`. Secrets never go in this file: set them
@@ -136,6 +136,12 @@ export default defineConfig((ctx) => ({
       // src/server/rpc.ts reaches it through `exports` rather than a binding: a binding has to name its
       // Worker, and Workers Builds deploys under the name chosen in the Deploy to Cloudflare setup page.
       FreshbosDatabaseDO: exports.durableObject({
+        storage: "sqlite",
+      }),
+      // Sign-in identity (users, passwords, two-factor, sessions, access tokens, connected apps) and
+      // the businesses people belong to: one per install, reached only from FreshbosDatabaseDO
+      // (src/server/directory). Its data was copied from the database object on the first start.
+      FreshbosDirectoryDO: exports.durableObject({
         storage: "sqlite",
       }),
     },

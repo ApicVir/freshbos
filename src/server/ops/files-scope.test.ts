@@ -68,13 +68,13 @@ beforeAll(async () => {
     { email: "employee@example.com", firstName: "Sam", role: "employee" },
     { status: "Active" },
   );
-  employeeCookie = `freshbos_session=${createSession(t.sqlite as never, m.userSourceId).token}`;
+  employeeCookie = t.sessionCookie(m.userSourceId);
   const admin = createTeamMemberRecord(
     t.db,
     { email: "admin@example.com", firstName: "Alex", role: "admin" },
     { status: "Active" },
   );
-  adminCookie = `freshbos_session=${createSession(t.sqlite as never, admin.userSourceId).token}`;
+  adminCookie = t.sessionCookie(admin.userSourceId);
   t.setCookie(ownerCookie);
   clientId = (
     await t.request("POST", "/api/resources/clients", {

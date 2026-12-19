@@ -143,7 +143,7 @@ async function setup(opts: { email?: boolean; stripe?: boolean } = {}) {
       { email: `${role}@example.com`, firstName: role, role },
       { status: "Active" },
     );
-    return `${SESSION_COOKIE_NAME}=${encodeURIComponent(createSession(t.sqlite, member.userSourceId).token)}`;
+    return t.sessionCookie(member.userSourceId);
   };
   const outbox = () => t.db.select().from(schema.notificationEmails).all();
   const comments = () => t.db.select().from(schema.documentComments).all();

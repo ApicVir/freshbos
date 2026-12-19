@@ -38,7 +38,7 @@ function member(email: string, modules: Record<string, boolean>) {
     },
     { status: "Active" },
   );
-  return `freshbos_session=${createSession(t.sqlite as never, m.userSourceId).token}`;
+  return t.sessionCookie(m.userSourceId);
 }
 
 const uploadBill = (cookie: string) =>

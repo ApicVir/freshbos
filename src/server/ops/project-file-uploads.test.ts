@@ -136,7 +136,7 @@ async function setup(options: { r2?: boolean } = { r2: true }) {
       { email: `${role}@example.com`, firstName: role, role, assignedProjectIds },
       { status: "Active" },
     );
-    return `${SESSION_COOKIE_NAME}=${encodeURIComponent(createSession(t.sqlite, m.userSourceId).token)}`;
+    return t.sessionCookie(m.userSourceId);
   };
   const portal = (clientSourceId: string, email: string) =>
     `${CLIENT_PORTAL_COOKIE_NAME}=${encodeURIComponent(createClientPortalSession(t.sqlite, clientSourceId, email).token)}`;

@@ -15,17 +15,13 @@ import {
   updateTeamMemberRecord,
 } from "../services/auth-service";
 import type { TeamMemberRecord } from "../services/auth-service";
-import {
-  durableRateLimit,
-  rateLimit,
-  revokeUserSessions,
-  setPassword,
-} from "../services/auth-store";
+import { durableRateLimit, rateLimit, markHasPassword } from "../services/auth-store";
 import { isValidCurrency, isValidTimezone, writeSettingsSection } from "../settings-store";
 import type { AppServices } from "../app-context";
 import { buildSessionPayload, computeNeedsSetup, hasAnyUser, toSessionUser } from "./session";
 import { perDatabase } from "../runtime/per-database";
 import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 const FIFTEEN_MIN = 15 * 60 * 1000;
 
@@ -66,6 +62,8 @@ export type SetupInput = z.input<typeof SetupInput>;
  * An install with users but no owner who can sign in (e.g. a seeded import) always needs a code.
  */
 const setupCodeOf = perDatabase<{ code: string | null }>(() => ({ code: null }));
+/** A setup in progress (per database): a second one waits for nothing and is refused. */
+const setupRunningOf = perDatabase<{ on: boolean }>(() => ({ on: false }));
 
 type SetupGate = { kind: "token"; secret: string } | { kind: "code" } | null;
 
@@ -91,9 +89,9 @@ function isLoopbackRequest(url: string | undefined): boolean {
 }
 
 /** Prints a one-time setup code to the log when setup needs one (DO start-up and every status check). */
-export function prepareSetupCode(services: AppServices): void {
+export async function prepareSetupCode(services: AppServices): Promise<void> {
   const setupCode = setupCodeOf(services.sqlite);
-  if (!computeNeedsSetup(services)) {
+  if (!(await computeNeedsSetup(services))) {
     setupCode.code = null;
     return;
   }
@@ -128,10 +126,10 @@ function setupGate(services: AppServices, requestUrl: string | undefined): Setup
 
 export const setupStatus = defineOp({
   access: "public",
-  run: ({ services, request }) => {
+  run: async ({ services, request }) => {
     // Re-check on every call: users can appear after start-up (e.g. seeding an import).
-    prepareSetupCode(services);
-    const needsSetup = computeNeedsSetup(services);
+    await prepareSetupCode(services);
+    const needsSetup = await computeNeedsSetup(services);
     const gate = needsSetup ? setupGate(services, request.url) : null;
     return {
       needsSetup,
@@ -145,10 +143,26 @@ export const setupStatus = defineOp({
 export const completeSetup = defineOp({
   access: "public",
   input: SetupInput,
-  run: (ctx, input) => {
+  run: async (ctx, input) => {
+    const { sqlite, services } = ctx;
+    // One setup at a time: the directory calls below let another request in between.
+    const running = setupRunningOf(sqlite);
+    if (running.on) throw new OpError(409, "Setup is already running.");
+    running.on = true;
+    try {
+      return await completeSetupRun(ctx, input);
+    } finally {
+      running.on = false;
+    }
+  },
+});
+
+async function completeSetupRun(ctx: OpContext, input: z.infer<typeof SetupInput>) {
+  {
     const { db, sqlite, services } = ctx;
-    if (!computeNeedsSetup(services)) throw new OpError(409, "Setup has already been completed.");
-    prepareSetupCode(services);
+    if (!(await computeNeedsSetup(services)))
+      throw new OpError(409, "Setup has already been completed.");
+    await prepareSetupCode(services);
     if (!durableRateLimit(sqlite, `setup-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN).allowed) {
       throw new OpError(429, "Too many attempts. Try again later.");
     }
@@ -240,16 +254,18 @@ export const completeSetup = defineOp({
         { status: "Active", allowOwner: true },
       );
     }
-    setPassword(sqlite, owner.userSourceId, policy.password);
-    revokeUserSessions(sqlite, owner.userSourceId);
+    await services.identity.setPassword(owner.userSourceId, policy.password, {
+      revokeSessions: true,
+    });
+    markHasPassword(sqlite, owner.userSourceId);
     setupCodeOf(sqlite).code = null;
     const fresh = getTeamMemberByUserId(db, owner.userSourceId)!;
-    ctx.startSession(fresh);
+    await ctx.startSession(fresh);
     services.recordEvent("setup.completed", "auth-api", { userSourceId: owner.userSourceId });
     return {
-      ...buildSessionPayload(services, fresh),
+      ...(await buildSessionPayload(services, fresh)),
       ok: true as const,
       user: toSessionUser(services, fresh),
     };
-  },
-});
+  }
+}

@@ -18,7 +18,6 @@ import { z } from "zod";
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import { RESTORE_CLEARED_TABLES } from "../../scripts/lib/backup-file";
 import type { AppServices } from "../app-context";
-import { forgetAuthInstances } from "../auth/handler";
 import { clearMerchantModelCache } from "../services/banking-service";
 import { appTables, RESTORE_TABLE_PREFIX } from "./admin";
 import { defineOp, OpError } from "./types";
@@ -160,21 +159,22 @@ function validatePlan(sqlite: SqliteDatabase, plan: RestorePlan): void {
 export const restore = defineOp({
   access: "admin",
   input: RestoreInput,
-  run: ({ sqlite, services }, input) => {
+  run: async ({ sqlite, services }, input) => {
     const result = runRestore(sqlite, input);
-    if (input.step === "commit") forgetRestoredCaches(services);
+    if (input.step === "commit") await forgetRestoredCaches(services);
     return result;
   },
 });
 
 /**
  * After a restore commits: drops in-memory caches built from the replaced data, so nothing keeps
- * serving the old values (Better Auth's secret above all). Both restore paths call it: this op
- * and Settings → Backups (src/server/ops/backups.ts).
+ * serving the old values, and hands the restored members' sign-in data (passwords, two-factor,
+ * access tokens) to the directory, signing them out. Both restore paths call it: this op and
+ * Settings → Backups (src/server/ops/backups.ts).
  */
-export function forgetRestoredCaches(services: AppServices): void {
-  forgetAuthInstances(services);
+export async function forgetRestoredCaches(services: AppServices): Promise<void> {
   clearMerchantModelCache(services.db);
+  await services.identity.afterRestore();
 }
 
 /** One step of a restore (also Settings → Backups, src/server/ops/backups.ts). */

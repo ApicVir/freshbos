@@ -50,8 +50,10 @@ export type OpContext = {
   /** Append a response header (e.g. Set-Cookie). */
   appendHeader(name: string, value: string): void;
   /** Create a session for `member` and set the session cookie. Returns the token. */
-  startSession(member: TeamMemberRecord): string;
-  setSessionCookie(token: string): void;
+  /** Starts a browser session for the member (sets the cookie). Returns the session token. */
+  startSession(member: TeamMemberRecord): Promise<string>;
+  /** Sets the session cookie to a signed value from the directory. */
+  setSessionCookie(signed: string): void;
   clearSessionCookie(): void;
 };
 

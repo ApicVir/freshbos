@@ -167,9 +167,7 @@ describe("receipts emailed in", () => {
     });
 
     // Saving the reviewed draft creates the expense, with its tax and receipt, and drops the draft.
-    t.setCookie(
-      `freshbos_session=${(await import("../services/auth-store")).createSession(t.sqlite as never, sam.userSourceId).token}`,
-    );
+    t.setCookie(t.sessionCookie(sam.userSourceId));
     const call = opCaller(t);
     const list = await call("GET", "/api/expenses/drafts", "expenses.drafts.list");
     expect((list.json as { data: unknown[] }).data).toHaveLength(1);
@@ -206,9 +204,7 @@ describe("receipts emailed in", () => {
       { email: "lee@example.com", firstName: "Lee", role: "employee" },
       { status: "Active" },
     );
-    t.setCookie(
-      `freshbos_session=${(await import("../services/auth-store")).createSession(t.sqlite as never, other.userSourceId).token}`,
-    );
+    t.setCookie(t.sessionCookie(other.userSourceId));
     const call = opCaller(t);
     const list = await call("GET", "/api/expenses/drafts", "expenses.drafts.list");
     expect((list.json as { data: unknown[] }).data).toHaveLength(0);
@@ -238,14 +234,14 @@ describe("receipts emailed in", () => {
       { email: "mo@example.com", firstName: "Mo", role: "manager" },
       { status: "Active" },
     );
-    t.setCookie(`freshbos_session=${createSession(t.sqlite as never, manager.userSourceId).token}`);
+    t.setCookie(t.sessionCookie(manager.userSourceId));
     const path = `/api/expenses/drafts/${draft.source_id}`;
     const input = { sourceId: draft.source_id };
     expect((await opCaller(t)("DELETE", path, "expenses.drafts.discard", input)).status).toBe(404);
     expect(drafts()).toHaveLength(1);
 
     // The sender (an employee, who can't delete records) may discard it.
-    t.setCookie(`freshbos_session=${createSession(t.sqlite as never, sam.userSourceId).token}`);
+    t.setCookie(t.sessionCookie(sam.userSourceId));
     expect((await opCaller(t)("DELETE", path, "expenses.drafts.discard", input)).status).toBe(200);
     expect(drafts()).toHaveLength(0);
     expect(expenses()).toHaveLength(0);

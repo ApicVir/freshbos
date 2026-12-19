@@ -51,7 +51,7 @@ async function setup() {
       { email: `${role}@example.com`, firstName: role, role, ...extra },
       { status: "Active" },
     );
-    const cookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(createSession(t.sqlite, m.userSourceId).token)}`;
+    const cookie = t.sessionCookie(m.userSourceId);
     return { ...m, cookie };
   };
   t.db

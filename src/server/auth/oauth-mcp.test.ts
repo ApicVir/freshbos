@@ -405,9 +405,9 @@ describe("OAuth authorization code flow", () => {
 
     // Codes and tokens aren't stored in plain text.
     const dump = JSON.stringify([
-      app.sqlite.prepare("SELECT * FROM oauth_refresh_token").all(),
-      app.sqlite.prepare("SELECT * FROM oauth_access_token").all(),
-      app.sqlite.prepare("SELECT * FROM auth_verification").all(),
+      app.directory.sqlite.prepare("SELECT * FROM oauth_refresh_token").all(),
+      app.directory.sqlite.prepare("SELECT * FROM oauth_access_token").all(),
+      app.directory.sqlite.prepare("SELECT * FROM auth_verification").all(),
     ]);
     expect(dump).not.toContain(code);
     expect(dump).not.toContain(tokens.refresh_token);
@@ -517,7 +517,7 @@ describe("OAuth authorization code flow", () => {
     const clientId = await registerClaude(app);
     const { tokens } = await connect(app, clientId);
     // As an older version stored it.
-    app.sqlite
+    app.directory.sqlite
       .prepare("UPDATE oauth_client SET dpop_bound_access_tokens = 1 WHERE client_id = ?")
       .run(clientId);
     const refreshed = await tokenRequest(app, {
@@ -583,7 +583,7 @@ describe("OAuth authorization code flow", () => {
     expect(retry.json.refresh_token).toBe(first.json.refresh_token);
 
     // Later, the rotated token is a stolen copy.
-    app.sqlite
+    app.directory.sqlite
       .prepare("UPDATE oauth_refresh_token SET rotation_replay_expires_at = ?")
       .run(Date.now() - 1000);
     const replay = await tokenRequest(app, form);
@@ -722,7 +722,9 @@ describe("OAuth authorization code flow", () => {
     } finally {
       vi.useRealTimers();
     }
-    app.sqlite.prepare("UPDATE oauth_refresh_token SET expires_at = ?").run(Date.now() - 1000);
+    app.directory.sqlite
+      .prepare("UPDATE oauth_refresh_token SET expires_at = ?")
+      .run(Date.now() - 1000);
     const expiredRefresh = await tokenRequest(app, {
       grant_type: "refresh_token",
       refresh_token: tokens.refresh_token,
@@ -849,7 +851,7 @@ describe("OAuth access tokens", () => {
     expect((await mcp(app, contractor.tokens.access_token, toolsList)).status).toBe(200);
     app.sqlite
       .prepare(
-        "UPDATE memberships SET raw_json = json_set(raw_json, '$.status', 'Suspended') WHERE user_source_id = (SELECT id FROM auth_user WHERE email = ?)",
+        "UPDATE memberships SET raw_json = json_set(raw_json, '$.status', 'Suspended') WHERE user_source_id = (SELECT source_id FROM users WHERE email = ?)",
       )
       .run("casey@example.com");
     app.sqlite

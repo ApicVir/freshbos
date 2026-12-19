@@ -242,7 +242,7 @@ async function setup(opts: { stripe?: boolean } = {}) {
       { email: `${role}@example.com`, firstName: role, role },
       { status: "Active" },
     );
-    return `${SESSION_COOKIE_NAME}=${encodeURIComponent(createSession(t.sqlite, member.userSourceId).token)}`;
+    return t.sessionCookie(member.userSourceId);
   };
   const events = () => t.db.select().from(schema.appEvents).all();
   const deps = { db: t.db, sqlite: t.sqlite, recordEvent: () => undefined, stripe: STRIPE };

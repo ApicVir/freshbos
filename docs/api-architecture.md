@@ -1,8 +1,8 @@
 # API architecture
 
 Freshbos is one Cloudflare Worker built with TanStack Start. The web app and
-the API are both Start routes; the data lives in one SQLite-backed Durable
-Object.
+the API are both Start routes. The books live in one SQLite-backed Durable
+Object. Sign-in identity lives in a second one, the directory.
 
 ```
 browser ──HTTP──▶ Worker (src/server.ts, TanStack Start)
@@ -14,7 +14,26 @@ browser ──HTTP──▶ Worker (src/server.ts, TanStack Start)
                          executeOp(): session → access/RBAC → zod input → op.run(ctx, input)
                          ops registry: src/server/ops/index.ts
                          repositories/services (synchronous SQLite via src/db/d1-adapter.ts)
+                                         │  who is this? (only when a credential was sent)
+                                         ▼  Workers RPC
+                     FreshbosDirectoryDO.invoke(method, args)   src/server/directory/directory-do.ts
+                         users, passwords, two-factor, sessions, personal access tokens,
+                         OAuth (connected apps), businesses and memberships
 ```
+
+The directory answers who a request is and whether they belong to the business.
+The business decides what its member may do: role, module permissions and
+own-records scoping. A request runs only when both agree. The business object
+drives every exchange through `services.identity`
+(`src/server/directory/identity.ts`), and the Worker never calls the directory
+itself. Better Auth (`/api/auth/*`, two-factor, the OAuth provider for MCP) runs
+in the directory. The business records the audit events it returns.
+
+On its first start, a business copies the sign-in data that older versions kept
+in its own database to the directory, keeping every id, so nobody is signed out
+and connected apps keep working. Its own identity tables are then left as they
+were, for a rollback. A backup download writes the directory's current data
+into them first, so backup files stay complete.
 
 Why this shape:
 

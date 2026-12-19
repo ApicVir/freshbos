@@ -276,9 +276,7 @@ describe("POST /api/expenses/scan-receipt", () => {
       { status: "Active" },
     );
     const { createSession } = await import("../services/auth-store");
-    t.setCookie(
-      `freshbos_session=${createSession(t.sqlite as never, employee.userSourceId).token}`,
-    );
+    t.setCookie(t.sessionCookie(employee.userSourceId));
     const res = await call("POST", "/api/expenses/scan-receipt", "expenses.scanReceipt", {
       fileSourceId,
     });

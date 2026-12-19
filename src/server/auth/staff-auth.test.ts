@@ -34,7 +34,9 @@ async function setupOwner() {
 
 function ownerId(app: App): string {
   return (
-    app.sqlite.prepare("SELECT id FROM auth_user WHERE email = ?").get(TEST_OWNER.email) as {
+    app.directory.sqlite
+      .prepare("SELECT id FROM auth_user WHERE email = ?")
+      .get(TEST_OWNER.email) as {
       id: string;
     }
   ).id;
@@ -66,19 +68,21 @@ function totp(base32: string, at = Date.now()): string {
 
 describe("staff sign-in on Better Auth", () => {
   it("signs in with a password stored before the move to Better Auth", async () => {
-    const app = await setupOwner();
-    const id = ownerId(app);
+    const older = await setupOwner();
+    const id = ownerId(older);
     // An older install: the password lives in auth_credentials, Better Auth has none yet.
-    app.sqlite.prepare("DELETE FROM auth_account WHERE user_id = ?").run(id);
-    app.sqlite
+    older.sqlite
       .prepare(
         "INSERT OR REPLACE INTO auth_credentials (user_source_id, password_hash, updated_at) VALUES (?, ?, ?)",
       )
       .run(id, hashPassword("an-older-password-1"), new Date().toISOString());
-    ensureAuthTables(app.sqlite); // startup copies it across
-    app.setCookie("");
+    ensureAuthTables(older.sqlite); // startup copies it across
+    // This version's first start on that database copies it to a new directory.
+    const app = createTestApp({}, { database: older });
     expect((await login(app, "an-older-password-1")).status).toBe(200);
     expect((await app.request("GET", "/api/auth/session")).json.authenticated).toBe(true);
+    older.close();
+    t = app;
   });
 
   it("upgrades a legacy SHA-256 password on sign-in", async () => {
@@ -86,12 +90,12 @@ describe("staff sign-in on Better Auth", () => {
     const id = ownerId(app);
     const salt = "s9";
     const hex = createHash("sha256").update(`${salt}:legacy-pass-42:freshbos-v1`).digest("hex");
-    app.sqlite
+    app.directory.sqlite
       .prepare("UPDATE auth_account SET password = ? WHERE user_id = ?")
       .run(`legacy-sha256$${salt}$${hex}`, id);
     app.setCookie("");
     expect((await login(app, "legacy-pass-42")).status).toBe(200);
-    const stored = app.sqlite
+    const stored = app.directory.sqlite
       .prepare("SELECT password FROM auth_account WHERE user_id = ?")
       .get(id) as { password: string };
     expect(stored.password.startsWith("scrypt$")).toBe(true);
@@ -153,7 +157,7 @@ describe("two-factor authentication", () => {
     expect(backupCodes.length).toBeGreaterThan(5);
     // Not on until the first code is confirmed.
     expect(
-      (app.sqlite.prepare("SELECT two_factor_enabled FROM auth_user").get() as any)
+      (app.directory.sqlite.prepare("SELECT two_factor_enabled FROM auth_user").get() as any)
         .two_factor_enabled,
     ).toBeFalsy();
     const confirmed = await app.request(
@@ -170,7 +174,7 @@ describe("two-factor authentication", () => {
     const app = await setupOwner();
     const { secret } = await enableTwoFactor(app);
     // The secret isn't kept in plain text.
-    const stored = app.sqlite.prepare("SELECT secret FROM auth_two_factor").get() as {
+    const stored = app.directory.sqlite.prepare("SELECT secret FROM auth_two_factor").get() as {
       secret: string;
     };
     expect(stored.secret).not.toContain(secret);
@@ -231,7 +235,7 @@ describe("two-factor authentication", () => {
     await enableTwoFactor(app);
     const id = ownerId(app);
     const { createUserToken } = await import("../services/auth-store");
-    const { token } = createUserToken(app.sqlite, id, "reset");
+    const { token } = createUserToken(app.directory.sqlite, id, "reset");
     app.setCookie("");
     const reset = await app.request("POST", "/api/auth/reset-password", {
       token,
