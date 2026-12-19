@@ -3459,8 +3459,10 @@ function buildReport(
             "Amounts are the full amount paid, including any sales tax recorded on the expense.",
           ];
           if (tax !== 0) {
+            // In the currency's own decimals: whole yen for JPY (#660).
+            const text = (v: number) => v.toFixed(currencyDecimals(currency));
             notes.push(
-              `${storedMoney(tax, currency)} ${currency} of that is recoverable sales tax. Profit and Loss and the dashboard's Spending count these expenses without it (${storedMoney(addMoney(grandTotal, -tax), currency)} ${currency}).`,
+              `${text(tax)} ${currency} of that is recoverable sales tax. Profit and Loss and the dashboard's Spending count these expenses without it (${text(addMoney(grandTotal, -tax))} ${currency}).`,
             );
           }
           return notes;

@@ -983,6 +983,25 @@ function projectClientOf(db: DatabaseClient, projectSourceId: string | null): st
 }
 
 /**
+ * Refuses (400) an expense for one client on another client's project (#660): the project's
+ * invoices couldn't bill it, and a move of the project would take it from its client. Time on a
+ * project is always for the project's client too. An internal project (no client) takes any.
+ */
+function assertExpenseProjectClient(
+  db: DatabaseClient,
+  projectSourceId: string | null,
+  clientSourceId: string | null,
+): void {
+  if (!projectSourceId || !clientSourceId) return;
+  const projectClient = projectClientOf(db, projectSourceId);
+  if (projectClient && projectClient !== clientSourceId)
+    throw httpError(
+      400,
+      "That project belongs to another client. Choose the project's client, or one of this client's projects.",
+    );
+}
+
+/**
  * Refuses (400) linking an invoice to another client's project: an invoice only goes on its own
  * client's projects (FreshBooks lists only those in Assign to Project).
  */
@@ -3951,12 +3970,18 @@ type NormalizedLineItem = {
   taskSourceId: string | null;
   /** A late fee line (see isLateFeeLine): not discounted, and left out of a percentage deposit. */
   lateFee: boolean;
+  /** A flat-rate project's price ("full") or the rest of it ("rest"), from generate_invoice (#660). */
+  flatRate: "full" | "rest" | null;
 };
 
 /**
  * A line sent without the late fee mark (an older client, or the API) keeps it when it is still the
  * late fee line it was: same position, same name. So a translated "Frais de retard" stays a late fee.
  */
+function flatRateMark(v: unknown): "full" | "rest" | null {
+  return v === "full" || v === "rest" ? v : null;
+}
+
 function keepLateFeeMarks(next: unknown[], previous: unknown): unknown[] {
   const old = Array.isArray(previous) ? (previous as unknown[]) : [];
   return next.map((l, i) => {
@@ -4084,6 +4109,7 @@ function computeDocumentLinesAndTotals(
           l.taskSourceId ?? (l.taskno && Number(l.taskno) > 0 ? l.taskno : l.taskid),
         ),
         lateFee: isLateFeeLine(l),
+        flatRate: flatRateMark(l.flatRate ?? l.flat_rate ?? lineRaw.flat_rate),
       };
     })
     .filter((l) => l.name || l.description || l.lineSubtotal !== 0 || l.unitCost !== 0);
@@ -4112,6 +4138,7 @@ function computeDocumentLinesAndTotals(
       itemSourceId: null,
       taskSourceId: null,
       lateFee: false,
+      flatRate: null,
     });
   }
 
@@ -4814,6 +4841,17 @@ export function recomputeClientBalances(db: DatabaseClient, clientSourceId: stri
   return getResource(db, "clients", clientSourceId);
 }
 
+/**
+ * An invoice line that billed a flat-rate project's full price: marked `flat_rate: "full"` by
+ * generate_invoice (#660), or, on lines from before the mark, its "Flat-rate project" description
+ * (not "the rest of", which billed part of it).
+ */
+function isFullFlatRateLine(raw: Record<string, unknown>): boolean {
+  if (raw.flat_rate !== undefined) return raw.flat_rate === "full";
+  const d = typeof raw.description === "string" ? raw.description : "";
+  return /^Flat-rate project(\s*\(|$)/.test(d);
+}
+
 export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: string) {
   const proj = db.select().from(projects).where(eq(projects.sourceId, projectSourceId)).get();
   if (!proj) return null;
@@ -4857,6 +4895,9 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
   // currency (flatProjectBilling, #660).
   let billedMinor = 0;
   const billedByCurrency = new Map<string, number>();
+  // Flat-rate lines that billed the full price, per currency: in another currency than the client's,
+  // only these make the project billed in full; hourly billing there never does (#660).
+  const flatFullByCurrency = new Map<string, number>();
   const baseCode = loadReportBusinessInfo(db).baseCurrency.toUpperCase();
   const addBilled = (minor: number, currencyCode: string | null) => {
     billedMinor += minor;
@@ -4868,7 +4909,13 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
     const raw = isRecord(l.raw) ? l.raw : {};
     const amountMinor = toThousandths(l.amount);
     if (raw.project_id !== undefined && raw.project_id !== null && String(raw.project_id) !== "") {
-      if (String(raw.project_id) === projectSourceId) addBilled(amountMinor, l.currencyCode);
+      if (String(raw.project_id) === projectSourceId) {
+        addBilled(amountMinor, l.currencyCode);
+        if (isFullFlatRateLine(raw)) {
+          const code = (l.currencyCode || baseCode).toUpperCase();
+          flatFullByCurrency.set(code, (flatFullByCurrency.get(code) ?? 0) + amountMinor);
+        }
+      }
       continue;
     }
     const ids = lineTimeEntryIds(l.entries);
@@ -4919,6 +4966,11 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
   raw.billed_by_currency = Object.fromEntries(
     Array.from(billedByCurrency)
       .filter(([, minor]) => minor !== 0)
+      .map(([code, minor]) => [code, fromThousandths(minor)]),
+  );
+  raw.billed_flat_full_by_currency = Object.fromEntries(
+    Array.from(flatFullByCurrency)
+      .filter(([, minor]) => minor > 0)
       .map(([code, minor]) => [code, fromThousandths(minor)]),
   );
 
@@ -7045,6 +7097,7 @@ function createTypedResourceImpl(
         // The catalog item the line sells (stock moves with it: src/server/repositories/inventory.ts).
         ...(l.itemSourceId ? { itemid: l.itemSourceId } : {}),
         ...(l.lateFee ? { late_fee: true } : {}),
+        ...(l.flatRate ? { flat_rate: l.flatRate } : {}),
         updated: nowFb,
       }));
 
@@ -7690,6 +7743,11 @@ function createTypedResourceImpl(
       );
       // A row from Import from File (CSV) shows "Imported from File" as its source.
       const fromBulkImport = Boolean(body.fromBulkImport ?? body.from_bulk_import ?? false);
+      assertExpenseProjectClient(
+        db,
+        str(body.projectSourceId ?? body.projectid),
+        str(body.clientSourceId ?? body.clientid),
+      );
 
       // Tax entry mode: by default the entered amount already includes tax (the total
       // paid) and tax is backed out of it. Send taxInclusive: false (or set the business
@@ -9326,6 +9384,7 @@ function updateTypedResourceImpl(
           // The catalog item the line sells (stock moves with it: src/server/repositories/inventory.ts).
           ...(l.itemSourceId ? { itemid: l.itemSourceId } : {}),
           ...(l.lateFee ? { late_fee: true } : {}),
+          ...(l.flatRate ? { flat_rate: l.flatRate } : {}),
           updated: nowFb,
         }));
         nextRaw.lines = rawLines;
@@ -9901,6 +9960,13 @@ function updateTypedResourceImpl(
       const projectSourceId = has("projectSourceId", "projectid")
         ? str(body.projectSourceId ?? body.projectid)
         : (existing.projectSourceId as string | null);
+      // Only when the client or project changes: an expense an earlier project move left with its
+      // client (another currency) can still be edited.
+      if (
+        clientSourceId !== (existing.clientSourceId ?? null) ||
+        projectSourceId !== (existing.projectSourceId ?? null)
+      )
+        assertExpenseProjectClient(db, projectSourceId, clientSourceId);
       const invoiceSourceId = has("invoiceSourceId", "invoiceid")
         ? str(body.invoiceSourceId ?? body.invoiceid)
         : (existing.invoiceSourceId as string | null);
@@ -12310,6 +12376,7 @@ function generateInvoiceFromTime(
     modernTimeEntries: string[];
     projectSourceId: string | null;
     rateSource: string;
+    flatRate?: "full" | "rest";
   };
   const lines: GenLine[] = [];
   const alreadyBilled: Array<{
@@ -12372,6 +12439,7 @@ function generateInvoiceFromTime(
         .map((te) => te.sourceId),
       projectSourceId: pid,
       rateSource: "flat",
+      flatRate: partly ? "rest" : "full",
     });
   }
   // Detailed: a line per entry. Grouped: a line per project and service (or task). Simple: a line per
@@ -12604,8 +12672,9 @@ function moveProjectToClient(
     .from(expenses)
     .where(eq(expenses.projectSourceId, projectSourceId))
     .all()
-    // Every unbilled expense on the project, also ones an earlier move left with an earlier client
-    // because of their currency: one in the new client's currency comes along (#660).
+    // The project's unbilled expenses, also ones an earlier move left with an earlier client (marked
+    // `left_on_project_move`): one in the new client's currency comes along (#660). An expense
+    // recorded for another client than the project's stays with that client.
     .filter(
       (e) =>
         !e.invoiceSourceId &&
@@ -12626,9 +12695,12 @@ function moveProjectToClient(
   const kept: KeptWithPreviousClient["expenses"] = [];
   for (const e of unbilledExpenses) {
     const code = (e.currencyCode || base).toUpperCase();
+    const raw = isRecord(e.rawJson) ? { ...e.rawJson } : {};
     const fromOld = (e.clientSourceId ?? null) === fromClient;
-    // An earlier client's expense in another currency than the new client's stays where it is.
-    if (!fromOld && (!toCurrency || code !== toCurrency)) continue;
+    const leftBefore = raw.left_on_project_move === true;
+    // Recorded for another client, or left with an earlier client in another currency than the
+    // new client's: it stays where it is.
+    if (!fromOld && (!leftBefore || !toCurrency || code !== toCurrency)) continue;
     if (toInternal || (fromClient && toCurrency && code !== toCurrency)) {
       kept.push({
         sourceId: e.sourceId,
@@ -12636,9 +12708,14 @@ function moveProjectToClient(
         currencyCode: code,
         reason: toInternal ? "internal" : "currency",
       });
+      if (!leftBefore)
+        db.update(expenses)
+          .set({ rawJson: { ...raw, left_on_project_move: true } })
+          .where(eq(expenses.sourceId, e.sourceId))
+          .run();
       continue;
     }
-    const raw = isRecord(e.rawJson) ? { ...e.rawJson } : {};
+    delete raw.left_on_project_move;
     raw.clientid = toClient ? Number(toClient) || 0 : 0;
     db.update(expenses)
       .set({ clientSourceId: toClient, rawJson: raw })
