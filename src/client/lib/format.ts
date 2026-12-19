@@ -62,7 +62,22 @@ export function moneyWithCode(
   locale?: string,
 ): string {
   const text = money(value, currency, locale);
-  return currency && !text.includes(currency) ? `${text} ${currency}` : text;
+  if (!currency || text.includes(currency)) return text;
+  // The code says which dollar it is, so the symbol is the short one: "$15,152.00 USD" in English
+  // (UK), not "US$15,152.00 USD" (#692).
+  const n = typeof value === "string" ? Number(value) : (value ?? 0);
+  if (!Number.isFinite(n)) return text;
+  try {
+    const narrow = new Intl.NumberFormat(locale || defaultLocale(), {
+      style: "currency",
+      currency,
+      currencyDisplay: "narrowSymbol",
+      ...moneyFractionDigits(currency),
+    }).format(n);
+    return narrow.includes(currency) ? narrow : `${narrow} ${currency}`;
+  } catch {
+    return `${text} ${currency}`;
+  }
 }
 
 /** Money in the business locale, or in `locale` (e.g. a client's language on their documents). */
@@ -146,6 +161,24 @@ export function formatDate(value: string | null | undefined, locale?: string): s
   const iso = calendarDate(value);
   if (!iso) return value;
   return fieldDateFormat(locale || defaultLocale(), DEFAULT_DATE_FORMAT).format(iso);
+}
+
+/**
+ * A moment (a comment, a post) as its local date in the business's date format and the time of day:
+ * "18/12/2026, 3:03 pm" (#692). Text that isn't a time is shown as it is.
+ */
+export function formatDateTime(value: string | null | undefined, locale?: string): string {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  const loc = locale || defaultLocale();
+  let time: string;
+  try {
+    time = new Intl.DateTimeFormat(loc, { timeStyle: "short" }).format(d);
+  } catch {
+    time = d.toTimeString().slice(0, 5);
+  }
+  return `${formatDate(value, loc)}, ${time}`;
 }
 
 /** Same as formatDate (kept for callers that asked for the short numeric date). */

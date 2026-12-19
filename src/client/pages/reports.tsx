@@ -20,7 +20,7 @@ import { isAsOfReport, usesAccountingMethod } from "./reporting/report-modes";
 import { reportRangeError } from "../lib/report-search";
 import type { ReportCompare, ReportPaymentFor, ReportSearch } from "../lib/report-search";
 import { useToast } from "../components/toast";
-import { defaultLocale, money } from "../lib/format";
+import { defaultLocale, formatDate, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { usePageTitle } from "../lib/page-title";
 import { NotFoundScreen } from "../components/route-status";
@@ -1330,6 +1330,9 @@ function ReportDetailView() {
       }
       return money(cell, cur);
     }
+
+    // A date column (Issue Date, Due Date, Date): the business's date format (#692).
+    if (typeof cell === "string" && /^\d{4}-\d{2}-\d{2}$/.test(cell)) return formatDate(cell);
 
     return String(cell);
   };
