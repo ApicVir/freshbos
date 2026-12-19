@@ -265,3 +265,66 @@ test("row menus, folder tabs and section toggles work from the keyboard", async 
   await page.keyboard.press("Space");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 });
+
+test("list rows: Open and the row actions are reachable both ways from the keyboard", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  const invoice = await createInvoice(page, client.sourceId, 81);
+  await page.goto("/invoices");
+  const row = page.getByRole("row").filter({ hasText: invoice.invoiceNumber });
+  await expect(row).toHaveCount(1);
+  const more = row.getByRole("button", { name: "More Actions" });
+
+  // Tab from the row's checkbox: first the Open button (visible once focused), then the actions.
+  await row.getByRole("checkbox").focus();
+  await page.keyboard.press("Tab");
+  const open = row.getByRole("button", { name: /^Open\b/ });
+  await expect(open).toBeFocused();
+  await expect(open).toBeVisible();
+  // Shift+Tab back from whatever follows the row's last action lands on More Actions.
+  await more.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(more).toBeFocused();
+  await expect(row.locator(".ui-row-hover-pill")).toHaveCSS("opacity", "1");
+
+  // The row's menu is a WAI-ARIA menu: Enter opens it on its first item, End / Home jump, and
+  // Tab out of it closes it.
+  await page.keyboard.press("Enter");
+  const menu = row.getByRole("menu");
+  await expect(menu).toBeVisible();
+  const items = menu.getByRole("menuitem");
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(items.last()).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(menu).toHaveCount(0);
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+
+  // Open goes to the invoice.
+  await open.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/invoices/${invoice.sourceId}$`));
+});
+
+test("closing a dialog opened from a menu returns focus to the menu's button", async ({ page }) => {
+  await visit(page, "/invoices");
+  const more = page.getByRole("button", { name: "More Actions" }).first();
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.getByRole("menuitem", { name: "Export Invoices" }).press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(more).toBeFocused();
+});
+
+test("Time Tracking's hidden date input is not a Tab stop", async ({ page }) => {
+  await visit(page, "/time-tracking");
+  await expect(page.getByLabel("Choose a date", { exact: true })).toHaveAttribute("tabindex", "-1");
+});

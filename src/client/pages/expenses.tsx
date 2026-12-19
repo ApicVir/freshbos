@@ -1921,8 +1921,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               />
             </div>
             <div className="field">
-              <label>Category</label>
+              <label htmlFor="expense-filter-category">Category</label>
               <select
+                id="expense-filter-category"
                 className="select"
                 value={filterCategory}
                 onChange={(e) => setFilterCategory(e.target.value)}
@@ -1938,8 +1939,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div className="field">
-              <label>Client</label>
+              <label htmlFor="expense-filter-client">Client</label>
               <select
+                id="expense-filter-client"
                 className="select"
                 value={filterClient}
                 onChange={(e) => setFilterClient(e.target.value)}
@@ -1954,8 +1956,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div className="field">
-              <label>Receipt Attachment</label>
+              <label htmlFor="expense-filter-receipt">Receipt Attachment</label>
               <select
+                id="expense-filter-receipt"
                 className="select"
                 value={filterReceipt}
                 onChange={(e) => setFilterReceipt(e.target.value)}
@@ -1967,8 +1970,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div className="field">
-              <label>Date From</label>
+              <label htmlFor="expense-filter-date-from">Date From</label>
               <input
+                id="expense-filter-date-from"
                 type="date"
                 className="input"
                 value={filterDateFrom}
@@ -1977,8 +1981,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div className="field">
-              <label>Date To</label>
+              <label htmlFor="expense-filter-date-to">Date To</label>
               <input
+                id="expense-filter-date-to"
                 type="date"
                 className="input"
                 value={filterDateTo}
@@ -1996,6 +2001,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             >
               <select
                 className="select"
+                aria-label="Billable"
                 style={{ width: 180 }}
                 value={filterBillable}
                 onChange={(e) => setFilterBillable(e.target.value)}

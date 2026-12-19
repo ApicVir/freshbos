@@ -151,6 +151,11 @@ function typedAmount(value: string | number | null | undefined): number | null {
 
 /** Thrown by a form's own checks: shown as the message itself, not as "Couldn't save: …". */
 class FormProblem extends Error {}
+/**
+ * A problem already shown on its field (an alert tied to the field, which gets focus): the save
+ * stops without a toast, so screen readers hear the message once.
+ */
+class FieldProblem extends FormProblem {}
 
 /** Every ISO 4217 currency the runtime knows ("EUR — Euro"). */
 export const CURRENCIES: Option[] = currencyOptions();
@@ -633,7 +638,7 @@ function useFieldError() {
     }
     setError(message);
     focusFirstInvalid();
-    throw new FormProblem(message);
+    throw new FieldProblem(message);
   };
   return [error, check] as const;
 }
@@ -646,6 +651,7 @@ function guardSave(
     try {
       await fn();
     } catch (err) {
+      if (err instanceof FieldProblem) return;
       toast(
         err instanceof FormProblem ? err.message : `Couldn't save: ${errorMessage(err)}`,
         "error",
@@ -1845,7 +1851,7 @@ function ClientForm({
         const first = found.name ?? found.email;
         if (first) {
           focusFirstInvalid();
-          throw new FormProblem(first);
+          throw new FieldProblem(first);
         }
         return onSubmit(f);
       })}
@@ -2635,7 +2641,10 @@ function ExpenseForm({
         setProblem(found);
         if (found) {
           focusFirstInvalid();
-          throw new FormProblem(found.message);
+          // Tax problems have no field of their own to show on: they stay a toast.
+          throw found.field === "taxes"
+            ? new FormProblem(found.message)
+            : new FieldProblem(found.message);
         }
         return onSubmit(f);
       })}

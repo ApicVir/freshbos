@@ -40,8 +40,10 @@ export function describeControl(
     control.setAttribute("aria-invalid", "true");
     control.dataset.fieldInvalid = "1";
   } else {
-    // Only take back an aria-invalid this field set, not one the control manages itself.
-    if (control.dataset.fieldInvalid) control.removeAttribute("aria-invalid");
+    // Only take back an aria-invalid this field set, not one the control manages itself (a
+    // DecimalInput that refused a key, data-refused).
+    if (control.dataset.fieldInvalid && control.dataset.refused === undefined)
+      control.removeAttribute("aria-invalid");
     delete control.dataset.fieldInvalid;
   }
 }

@@ -119,7 +119,7 @@ export async function pickClient(page: Page, organization: string) {
   // The editor re-renders as its data loads, which can close the picker: retry until picked.
   await expect(async () => {
     if (!(await search.isVisible()))
-      await page.getByRole("button", { name: "+ Add a Client" }).click();
+      await page.getByRole("button", { name: "Add a Client", exact: true }).click();
     await search.fill(organization, { timeout: 2000 });
     await option.click({ timeout: 2000 });
   }).toPass({ timeout: 20_000 });
