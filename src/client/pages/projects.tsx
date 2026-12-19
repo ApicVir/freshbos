@@ -1078,6 +1078,8 @@ export function ProjectDetailPage() {
         rateAmount: projectHourlyRate(project) || undefined,
         budget: projectBudgetSeconds(project) || undefined,
         dueDate: dueDate || undefined,
+        // The server copies the expense markup, service budgets, team and team rates (#615).
+        duplicateOf: effectiveProjectId,
       })) as { sourceId?: string } | undefined;
       toast(`Duplicated "${project.title}"`, "success");
       if (copy?.sourceId)

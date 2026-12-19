@@ -3,6 +3,7 @@
  * Typed resources go through the repository (validation, totals, audit logs); bank connections and
  * transactions have small dedicated writers; anything else is a generic `business_resources` row.
  */
+import { copyProjectTeam, takeDuplicateOf } from "./project-duplicate";
 import { invalidDateMessage, isRealIsoDay } from "../../shared/iso-date";
 import { storedMoney } from "../../shared/money";
 import {
@@ -528,6 +529,8 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
   const resource = writableResource(input.resource);
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
   const sendClientInvite = resource === "projects" && takeSendClientInvite(body);
+  // Duplicate Project (#615): the copy keeps the source's settings, team and team rates.
+  const duplicateOf = resource === "projects" ? takeDuplicateOf(ctx, body) : null;
   // Only Freshbos' own Stripe and PayPal code records a payment as online. One sent through the
   // API or MCP with a gateway had no charge behind it, so it could never be edited, deleted or
   // refunded (#360): it is recorded by hand instead.
@@ -555,6 +558,7 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
           | undefined;
         assertTransactionUnlocked(ctx.db, resource, stringOrNull(row?.sourceId));
         newItems = addedItems(ctx.db, resource, stringOrNull(row?.sourceId), body);
+        if (duplicateOf && row?.sourceId) copyProjectTeam(ctx, duplicateOf, String(row.sourceId));
         return row;
       }),
     );
