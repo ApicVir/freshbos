@@ -193,6 +193,7 @@ import { Route as ApiExpensesAiStatusRouteImport } from "./routes/api/expenses/a
 import { Route as ApiExpensesAiSuggestionsRouteImport } from "./routes/api/expenses/ai/suggestions"
 import { Route as ApiExpensesAiTestRouteImport } from "./routes/api/expenses/ai/test"
 import { Route as ApiExpensesDraftsSourceIdRouteImport } from "./routes/api/expenses/drafts/$sourceId"
+import { Route as ApiExpensesDuplicatesCheckRouteImport } from "./routes/api/expenses/duplicates/check"
 import { Route as ApiExpensesMileageSourceIdRouteImport } from "./routes/api/expenses/mileage/$sourceId"
 import { Route as ApiExpensesMileagePreviewRouteImport } from "./routes/api/expenses/mileage/preview"
 import { Route as ApiExpensesMileageRatesRouteImport } from "./routes/api/expenses/mileage/rates"
@@ -1229,6 +1230,12 @@ const ApiExpensesDraftsSourceIdRoute =
     path: "/$sourceId",
     getParentRoute: () => ApiExpensesDraftsRoute,
   } as any)
+const ApiExpensesDuplicatesCheckRoute =
+  ApiExpensesDuplicatesCheckRouteImport.update({
+    id: "/check",
+    path: "/check",
+    getParentRoute: () => ApiExpensesDuplicatesRoute,
+  } as any)
 const ApiExpensesMileageSourceIdRoute =
   ApiExpensesMileageSourceIdRouteImport.update({
     id: "/$sourceId",
@@ -1775,7 +1782,7 @@ export interface FileRoutesByFullPath {
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
   "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
-  "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
+  "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRouteWithChildren
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
   "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
@@ -1852,6 +1859,7 @@ export interface FileRoutesByFullPath {
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
   "/api/expenses/drafts/$sourceId": typeof ApiExpensesDraftsSourceIdRoute
+  "/api/expenses/duplicates/check": typeof ApiExpensesDuplicatesCheckRoute
   "/api/expenses/mileage/$sourceId": typeof ApiExpensesMileageSourceIdRoute
   "/api/expenses/mileage/preview": typeof ApiExpensesMileagePreviewRoute
   "/api/expenses/mileage/rates": typeof ApiExpensesMileageRatesRoute
@@ -2035,7 +2043,7 @@ export interface FileRoutesByTo {
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
   "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
-  "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
+  "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRouteWithChildren
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
   "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
@@ -2112,6 +2120,7 @@ export interface FileRoutesByTo {
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
   "/api/expenses/drafts/$sourceId": typeof ApiExpensesDraftsSourceIdRoute
+  "/api/expenses/duplicates/check": typeof ApiExpensesDuplicatesCheckRoute
   "/api/expenses/mileage/$sourceId": typeof ApiExpensesMileageSourceIdRoute
   "/api/expenses/mileage/preview": typeof ApiExpensesMileagePreviewRoute
   "/api/expenses/mileage/rates": typeof ApiExpensesMileageRatesRoute
@@ -2296,7 +2305,7 @@ export interface FileRoutesById {
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
   "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
-  "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
+  "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRouteWithChildren
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
   "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
@@ -2373,6 +2382,7 @@ export interface FileRoutesById {
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
   "/api/expenses/drafts/$sourceId": typeof ApiExpensesDraftsSourceIdRoute
+  "/api/expenses/duplicates/check": typeof ApiExpensesDuplicatesCheckRoute
   "/api/expenses/mileage/$sourceId": typeof ApiExpensesMileageSourceIdRoute
   "/api/expenses/mileage/preview": typeof ApiExpensesMileagePreviewRoute
   "/api/expenses/mileage/rates": typeof ApiExpensesMileageRatesRoute
@@ -2635,6 +2645,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
     | "/api/expenses/drafts/$sourceId"
+    | "/api/expenses/duplicates/check"
     | "/api/expenses/mileage/$sourceId"
     | "/api/expenses/mileage/preview"
     | "/api/expenses/mileage/rates"
@@ -2895,6 +2906,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
     | "/api/expenses/drafts/$sourceId"
+    | "/api/expenses/duplicates/check"
     | "/api/expenses/mileage/$sourceId"
     | "/api/expenses/mileage/preview"
     | "/api/expenses/mileage/rates"
@@ -3155,6 +3167,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
     | "/api/expenses/drafts/$sourceId"
+    | "/api/expenses/duplicates/check"
     | "/api/expenses/mileage/$sourceId"
     | "/api/expenses/mileage/preview"
     | "/api/expenses/mileage/rates"
@@ -4694,6 +4707,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiExpensesDraftsSourceIdRouteImport
       parentRoute: typeof ApiExpensesDraftsRoute
     }
+    "/api/expenses/duplicates/check": {
+      id: "/api/expenses/duplicates/check"
+      path: "/check"
+      fullPath: "/api/expenses/duplicates/check"
+      preLoaderRoute: typeof ApiExpensesDuplicatesCheckRouteImport
+      parentRoute: typeof ApiExpensesDuplicatesRoute
+    }
     "/api/expenses/mileage/$sourceId": {
       id: "/api/expenses/mileage/$sourceId"
       path: "/$sourceId"
@@ -5258,6 +5278,19 @@ const ApiExpensesDraftsRouteChildren: ApiExpensesDraftsRouteChildren = {
 const ApiExpensesDraftsRouteWithChildren =
   ApiExpensesDraftsRoute._addFileChildren(ApiExpensesDraftsRouteChildren)
 
+interface ApiExpensesDuplicatesRouteChildren {
+  ApiExpensesDuplicatesCheckRoute: typeof ApiExpensesDuplicatesCheckRoute
+}
+
+const ApiExpensesDuplicatesRouteChildren: ApiExpensesDuplicatesRouteChildren = {
+  ApiExpensesDuplicatesCheckRoute: ApiExpensesDuplicatesCheckRoute,
+}
+
+const ApiExpensesDuplicatesRouteWithChildren =
+  ApiExpensesDuplicatesRoute._addFileChildren(
+    ApiExpensesDuplicatesRouteChildren,
+  )
+
 interface ApiExpensesMileageRouteChildren {
   ApiExpensesMileageSourceIdRoute: typeof ApiExpensesMileageSourceIdRoute
   ApiExpensesMileagePreviewRoute: typeof ApiExpensesMileagePreviewRoute
@@ -5304,7 +5337,7 @@ interface ApiExpensesRouteChildren {
   ApiExpensesBulkUpdateRoute: typeof ApiExpensesBulkUpdateRoute
   ApiExpensesMarkBillPaymentRoute: typeof ApiExpensesMarkBillPaymentRoute
   ApiExpensesDraftsRoute: typeof ApiExpensesDraftsRouteWithChildren
-  ApiExpensesDuplicatesRoute: typeof ApiExpensesDuplicatesRoute
+  ApiExpensesDuplicatesRoute: typeof ApiExpensesDuplicatesRouteWithChildren
   ApiExpensesMileageRoute: typeof ApiExpensesMileageRouteWithChildren
   ApiExpensesReceiptsExportRoute: typeof ApiExpensesReceiptsExportRoute
   ApiExpensesRecurringRoute: typeof ApiExpensesRecurringRouteWithChildren
@@ -5320,7 +5353,7 @@ const ApiExpensesRouteChildren: ApiExpensesRouteChildren = {
   ApiExpensesBulkUpdateRoute: ApiExpensesBulkUpdateRoute,
   ApiExpensesMarkBillPaymentRoute: ApiExpensesMarkBillPaymentRoute,
   ApiExpensesDraftsRoute: ApiExpensesDraftsRouteWithChildren,
-  ApiExpensesDuplicatesRoute: ApiExpensesDuplicatesRoute,
+  ApiExpensesDuplicatesRoute: ApiExpensesDuplicatesRouteWithChildren,
   ApiExpensesMileageRoute: ApiExpensesMileageRouteWithChildren,
   ApiExpensesReceiptsExportRoute: ApiExpensesReceiptsExportRoute,
   ApiExpensesRecurringRoute: ApiExpensesRecurringRouteWithChildren,

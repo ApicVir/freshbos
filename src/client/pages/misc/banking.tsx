@@ -32,6 +32,7 @@ import { APP_NAME } from "../../../shared/app-info";
 import { currencyOptions } from "../settings/options";
 import { loginEffect } from "./bank-login-effect";
 import { BankExpenseDialog } from "./BankExpenseDialog";
+import { useDuplicateExpenseCheck } from "../../components/duplicate-expense-check";
 import { hasCategorySuggestion } from "./bank-expense";
 
 type Row = GenericRow & Record<string, unknown>;
@@ -65,6 +66,14 @@ type BankTx = {
   status: string;
   /** Why it wasn't made into an expense automatically (a transfer, a card payment...), if so. */
   reviewReason: string | null;
+  /** An expense entered by hand that looks like this charge (#301): match it instead. */
+  suggestedExpense: {
+    sourceId: string;
+    vendor: string | null;
+    date: string | null;
+    amount: string;
+    reasons: string[];
+  } | null;
 };
 
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -132,6 +141,20 @@ function toTx(row: Row): BankTx {
       str(row.matchedExpenseSourceId ?? raw.matched_expense_source_id) || null,
     status: str(row.status ?? raw.status),
     reviewReason: str(raw.reviewReason) || null,
+    suggestedExpense:
+      raw.suggestedExpenseSourceId &&
+      raw.suggestedExpense &&
+      typeof raw.suggestedExpense === "object"
+        ? {
+            sourceId: str(raw.suggestedExpenseSourceId),
+            vendor: str((raw.suggestedExpense as Record<string, unknown>).vendor) || null,
+            date: str((raw.suggestedExpense as Record<string, unknown>).date) || null,
+            amount: str((raw.suggestedExpense as Record<string, unknown>).amount),
+            reasons: Array.isArray((raw.suggestedExpense as Record<string, unknown>).reasons)
+              ? ((raw.suggestedExpense as Record<string, unknown>).reasons as unknown[]).map(str)
+              : [],
+          }
+        : null,
   };
 }
 
@@ -473,7 +496,41 @@ function ConnectionCard({
   const visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
   const currency = conn.currencyCode || undefined;
 
+  // Before a bank line becomes an expense: an expense entered by hand for the same spending is
+  // offered as its match instead (#301).
+  const duplicates = useDuplicateExpenseCheck();
+  const matchTo = async (tx: BankTx, expenseSourceId: string) => {
+    try {
+      await postJson(`/api/banking/transactions/${encodeURIComponent(tx.sourceId)}/match`, {
+        type: "expense",
+        sourceId: expenseSourceId,
+      });
+      await onChanged();
+      toast(`Matched "${tx.merchant}" to the expense already in your books`, "success");
+    } catch (err) {
+      toast(`Couldn't match it: ${errMsg(err)}`, "error");
+    }
+  };
+  /** True when the expense should be created; false when it was matched or cancelled. */
+  const clearOfDuplicates = async (tx: BankTx): Promise<boolean> => {
+    const decision = await duplicates.check(
+      {
+        vendor: tx.merchant,
+        amount: Math.abs(tx.amount).toFixed(2),
+        currencyCode: tx.currencyCode || currency,
+        date: tx.date,
+        taxInclusive: true,
+        onlyUnmatchedManual: true,
+      },
+      { allowMatch: true },
+    );
+    if (decision === "save") return true;
+    if (typeof decision === "object") await matchTo(tx, decision.match);
+    return false;
+  };
+
   const handleConvert = async (tx: BankTx) => {
+    if (!(await clearOfDuplicates(tx))) return;
     setConvertingId(tx.sourceId);
     try {
       // The server creates the expense and matches it in one step, and refuses a transaction that is
@@ -503,6 +560,7 @@ function ConnectionCard({
 
   return (
     <section className="card" style={{ overflow: "hidden" }}>
+      {duplicates.dialog}
       {dialogTx ? (
         <BankExpenseDialog
           transactionSourceId={dialogTx.sourceId}
@@ -708,7 +766,35 @@ function ConnectionCard({
                         </span>
                       ) : isCharge ? (
                         <>
-                          {tx.reviewReason ? (
+                          {tx.suggestedExpense ? (
+                            // Held because an expense entered by hand looks like it (#301).
+                            <div
+                              style={{ fontSize: 11.5, marginBottom: 4 }}
+                              title={`Why: ${tx.suggestedExpense.reasons.join(" · ")}`}
+                            >
+                              <span className="muted">Possible duplicate of </span>
+                              <Link
+                                to="/expenses/$expenseId"
+                                params={{ expenseId: tx.suggestedExpense.sourceId }}
+                              >
+                                {money(
+                                  Number(tx.suggestedExpense.amount),
+                                  tx.currencyCode || currency,
+                                )}{" "}
+                                {tx.suggestedExpense.vendor || "expense"}
+                                {tx.suggestedExpense.date
+                                  ? ` (${formatDate(tx.suggestedExpense.date)})`
+                                  : ""}
+                              </Link>{" "}
+                              <button
+                                type="button"
+                                className="btn sm primary"
+                                onClick={() => matchTo(tx, tx.suggestedExpense!.sourceId)}
+                              >
+                                Match
+                              </button>
+                            </div>
+                          ) : tx.reviewReason ? (
                             <div
                               className="muted"
                               style={{ fontSize: 11.5, marginBottom: 4 }}
@@ -733,7 +819,9 @@ function ConnectionCard({
                                 type="button"
                                 className="btn sm ghost"
                                 aria-label={`Choose the category and details for ${tx.merchant || "this transaction"}`}
-                                onClick={() => setDialogTx(tx)}
+                                onClick={async () => {
+                                  if (await clearOfDuplicates(tx)) setDialogTx(tx);
+                                }}
                               >
                                 Edit…
                               </button>
@@ -742,7 +830,9 @@ function ConnectionCard({
                             <button
                               type="button"
                               className="btn sm"
-                              onClick={() => setDialogTx(tx)}
+                              onClick={async () => {
+                                if (await clearOfDuplicates(tx)) setDialogTx(tx);
+                              }}
                             >
                               Create expense…
                             </button>

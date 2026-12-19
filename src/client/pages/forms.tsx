@@ -43,6 +43,7 @@ import { useCurrentUser } from "./ops/shared";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { defaultCurrency, defaultLocale, money } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
+import { useDuplicateExpenseCheck } from "../components/duplicate-expense-check";
 import { formatUnitCost, normalizeUnitCost, UNIT_COST_DECIMALS } from "../../shared/money";
 import { expenseBilledAmount } from "../../shared/project-expenses";
 import { compoundTaxLookup } from "../../shared/document-math";
@@ -3179,41 +3180,49 @@ export function ExpenseFormPage() {
   useEffect(() => {
     if (search.draft) clearExpenseDraft();
   }, [search.draft]);
+  // Warns before saving one that looks like an expense already in the books (#301), also when
+  // the quick panel handed off to this form ("Advanced expense settings").
+  const duplicates = useDuplicateExpenseCheck();
   return (
-    <ExpenseForm
-      initial={initial}
-      title={recurring ? "New Recurring Expense" : "New Expense"}
-      saving={create.isPending || createRecurring.isPending}
-      recurring={recurring}
-      saveLabel={recurring ? "Save Recurring Expense" : "Save Expense"}
-      settings={
-        <RecurringSettingsBox
-          enabled={recurring}
-          onToggle={setRecurring}
-          schedule={schedule}
-          onScheduleChange={setSchedule}
-        />
-      }
-      onCancel={() => navigate({ to: "/expenses" })}
-      onSubmit={async (v) => {
-        if (recurring) {
-          const problem = scheduleProblem(schedule);
-          if (problem) throw new FormProblem(problem);
-          await createRecurring.mutateAsync({
-            ...schedulePayload(schedule),
-            template: templateFromExpensePayload(expenseValuesToPayload(v)),
-          });
-          rememberExpenseCurrency(v.currencyCode);
-          toast("Recurring expense created", "success");
-          navigate({ to: "/recurring-expenses" });
-          return;
+    <>
+      <ExpenseForm
+        initial={initial}
+        title={recurring ? "New Recurring Expense" : "New Expense"}
+        saving={create.isPending || createRecurring.isPending}
+        recurring={recurring}
+        saveLabel={recurring ? "Save Recurring Expense" : "Save Expense"}
+        settings={
+          <RecurringSettingsBox
+            enabled={recurring}
+            onToggle={setRecurring}
+            schedule={schedule}
+            onScheduleChange={setSchedule}
+          />
         }
-        await create.mutateAsync(expenseValuesToPayload(v));
-        rememberExpenseCurrency(v.currencyCode);
-        toast("Expense created", "success");
-        navigate({ to: "/expenses" });
-      }}
-    />
+        onCancel={() => navigate({ to: "/expenses" })}
+        onSubmit={async (v) => {
+          if (recurring) {
+            const problem = scheduleProblem(schedule);
+            if (problem) throw new FormProblem(problem);
+            await createRecurring.mutateAsync({
+              ...schedulePayload(schedule),
+              template: templateFromExpensePayload(expenseValuesToPayload(v)),
+            });
+            rememberExpenseCurrency(v.currencyCode);
+            toast("Recurring expense created", "success");
+            navigate({ to: "/recurring-expenses" });
+            return;
+          }
+          const payload = expenseValuesToPayload(v);
+          if ((await duplicates.check(payload)) !== "save") return;
+          await create.mutateAsync(payload);
+          rememberExpenseCurrency(v.currencyCode);
+          toast("Expense created", "success");
+          navigate({ to: "/expenses" });
+        }}
+      />
+      {duplicates.dialog}
+    </>
   );
 }
 
