@@ -39,6 +39,7 @@ const STATUS_COLORS: Record<string, string> = {
   active: "green",
   connected: "green",
   "reconnect needed": "red",
+  "removed at the bank login": "amber",
   overdue: "red",
   declined: "red",
   disputed: "red",
