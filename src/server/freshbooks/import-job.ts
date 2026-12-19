@@ -20,6 +20,11 @@
  * - Receipts and the logo are downloaded into the FILES bucket through FileStorage.
  */
 import type { SqliteDatabase } from "../../db/d1-adapter";
+import {
+  hasUncategorizedDuplicates,
+  importedFromFreshBooks,
+  mergeUncategorizedCategories,
+} from "../../db/merge-uncategorized";
 import { isRecord, resolveImportIdentity, sourceId, stringOrNull } from "../../importers/context";
 import type { ImportContext, ImportIdentity, JsonRecord } from "../../importers/context";
 import {
@@ -1093,6 +1098,16 @@ function setStatus(deps: ImportJobDeps, jobId: string, status: JobStatus) {
 }
 
 function runOnCompleted(deps: ImportJobDeps) {
+  try {
+    // One Uncategorized Expenses category after every import and re-import (#430): FreshBooks'
+    // own is kept; a category that posts elsewhere (or in a locked period) is left alone.
+    if (hasUncategorizedDuplicates(deps.sqlite))
+      deps.sqlite.transaction(() =>
+        mergeUncategorizedCategories(deps.sqlite, { prefer: importedFromFreshBooks(deps.sqlite) }),
+      )();
+  } catch (error) {
+    console.error("FreshBooks import: merging Uncategorized categories failed", error);
+  }
   try {
     deps.onCompleted?.();
   } catch (error) {

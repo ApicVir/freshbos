@@ -9,6 +9,11 @@ import {
   stringOrNull,
 } from "./context";
 import type { ImportContext, JsonRecord } from "./context";
+import {
+  hasUncategorizedDuplicates,
+  mergeUncategorizedCategories,
+} from "../db/merge-uncategorized";
+import { isUncategorizedName } from "../shared/uncategorized";
 
 export function importExpense(ctx: ImportContext, raw: JsonRecord) {
   const expenseSourceId = sourceId(raw);
@@ -358,6 +363,15 @@ export function importExpenseCategory(ctx: ImportContext, raw: JsonRecord) {
       visibilityState: numberOrNull(raw.vis_state),
       rawJson: JSON.stringify(raw),
     });
+  // FreshBooks' Uncategorized Expenses is the one Uncategorized category (#430): one Freshbos
+  // made (a bank import's) merges into it rather than staying a second. Locked periods are safe:
+  // a category that posts elsewhere is left alone (src/db/merge-uncategorized.ts).
+  if (
+    numberOrNull(raw.vis_state) !== 1 &&
+    isUncategorizedName(stringOrNull(raw.category)) &&
+    hasUncategorizedDuplicates(ctx.sqlite)
+  )
+    mergeUncategorizedCategories(ctx.sqlite, { prefer: (id) => id === categorySourceId });
 }
 
 function importExpenseTax(
