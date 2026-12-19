@@ -18,6 +18,38 @@ export type BankExpenseSuggestion = {
   taxPercent1: string | null;
 };
 
+/** GET /api/banking/transactions/:id/ai-category: the AI's pick and why (#288). */
+export type BankAiCategory = {
+  available: boolean;
+  message?: string;
+  skipped?: "history" | "money_in";
+  categorySourceId: string | null;
+  categoryName: string | null;
+  probability: number;
+  model: string | null;
+  confident: boolean;
+  reason: string | null;
+  cached: boolean;
+};
+
+/**
+ * Whether the dialog takes the AI's category as its starting value: only when the rules suggested
+ * nothing, nothing was chosen yet, and the AI is as sure as the owner's auto-apply threshold.
+ */
+export function shouldPrefillAiCategory(
+  suggestion: Pick<BankExpenseSuggestion, "suggested">,
+  ai: BankAiCategory | undefined,
+  currentCategory: string,
+): boolean {
+  return Boolean(
+    ai?.available &&
+    ai.confident &&
+    ai.categorySourceId &&
+    !suggestion.suggested &&
+    !currentCategory,
+  );
+}
+
 export type BankExpenseValues = {
   categorySourceId: string;
   vendor: string;

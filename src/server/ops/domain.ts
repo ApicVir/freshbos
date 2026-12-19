@@ -127,6 +127,7 @@ export const domainOps = {
   "banking.transferSuggestions": reconciliation.transferSuggestions,
   "banking.transactions.createExpense": reconciliation.createExpense,
   "banking.transactions.expenseSuggestion": reconciliation.expenseSuggestion,
+  "banking.transactions.aiCategory": reconciliation.aiCategory,
   "banking.transactions.createIncome": reconciliation.createIncome,
 
   "taxPayments.list": taxPayments.list,
