@@ -12205,7 +12205,7 @@ type ActionResult = { ok: boolean; error?: string; [key: string]: unknown };
 
 /**
  * generate_invoice on time entries or a project: bills unbilled, billable, logged time with the shared
- * rate rule (src/shared/time-rates.ts), one line per entry (hours to 4 decimals x rate), and each
+ * rate rule (src/shared/time-rates.ts), one line per entry (hours to 6 decimals x rate), and each
  * flat-rate project once at its fixed price (the line lists that project's time). `preview: true`
  * returns the lines without creating anything.
  * Body: timeEntryIds | clientSourceId | projectSourceId, rate (overrides hourly rates), rebill (bill a
