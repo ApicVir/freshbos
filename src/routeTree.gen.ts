@@ -141,6 +141,7 @@ import { Route as ApiFilesSourceIdRouteImport } from "./routes/api/files/$source
 import { Route as ApiFilesUploadRouteImport } from "./routes/api/files/upload"
 import { Route as ApiImportFreshbooksRouteImport } from "./routes/api/import/freshbooks"
 import { Route as ApiIntegrationsWebhooksRouteImport } from "./routes/api/integrations/webhooks"
+import { Route as ApiInvoicesBulkRouteImport } from "./routes/api/invoices/bulk"
 import { Route as ApiInvoicesListRouteImport } from "./routes/api/invoices/list"
 import { Route as ApiInvoicesPrintRouteImport } from "./routes/api/invoices/print"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
@@ -985,6 +986,11 @@ const ApiImportFreshbooksRoute = ApiImportFreshbooksRouteImport.update({
 const ApiIntegrationsWebhooksRoute = ApiIntegrationsWebhooksRouteImport.update({
   id: "/api/integrations/webhooks",
   path: "/api/integrations/webhooks",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiInvoicesBulkRoute = ApiInvoicesBulkRouteImport.update({
+  id: "/api/invoices/bulk",
+  path: "/api/invoices/bulk",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiInvoicesListRoute = ApiInvoicesListRouteImport.update({
@@ -2124,6 +2130,7 @@ export interface FileRoutesByFullPath {
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
+  "/api/invoices/bulk": typeof ApiInvoicesBulkRoute
   "/api/invoices/list": typeof ApiInvoicesListRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
@@ -2433,6 +2440,7 @@ export interface FileRoutesByTo {
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
+  "/api/invoices/bulk": typeof ApiInvoicesBulkRoute
   "/api/invoices/list": typeof ApiInvoicesListRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
@@ -2743,6 +2751,7 @@ export interface FileRoutesById {
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
+  "/api/invoices/bulk": typeof ApiInvoicesBulkRoute
   "/api/invoices/list": typeof ApiInvoicesListRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
@@ -3054,6 +3063,7 @@ export interface FileRouteTypes {
     | "/api/files/upload"
     | "/api/import/freshbooks"
     | "/api/integrations/webhooks"
+    | "/api/invoices/bulk"
     | "/api/invoices/list"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
@@ -3363,6 +3373,7 @@ export interface FileRouteTypes {
     | "/api/files/upload"
     | "/api/import/freshbooks"
     | "/api/integrations/webhooks"
+    | "/api/invoices/bulk"
     | "/api/invoices/list"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
@@ -3672,6 +3683,7 @@ export interface FileRouteTypes {
     | "/api/files/upload"
     | "/api/import/freshbooks"
     | "/api/integrations/webhooks"
+    | "/api/invoices/bulk"
     | "/api/invoices/list"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
@@ -3961,6 +3973,7 @@ export interface RootRouteChildren {
   ApiEstimatesListRoute: typeof ApiEstimatesListRoute
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
   ApiIntegrationsWebhooksRoute: typeof ApiIntegrationsWebhooksRouteWithChildren
+  ApiInvoicesBulkRoute: typeof ApiInvoicesBulkRoute
   ApiInvoicesListRoute: typeof ApiInvoicesListRoute
   ApiInvoicesPrintRoute: typeof ApiInvoicesPrintRoute
   ApiOnlinePaymentsListRoute: typeof ApiOnlinePaymentsListRoute
@@ -4969,6 +4982,13 @@ declare module "@tanstack/react-router" {
       path: "/api/integrations/webhooks"
       fullPath: "/api/integrations/webhooks"
       preLoaderRoute: typeof ApiIntegrationsWebhooksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/invoices/bulk": {
+      id: "/api/invoices/bulk"
+      path: "/api/invoices/bulk"
+      fullPath: "/api/invoices/bulk"
+      preLoaderRoute: typeof ApiInvoicesBulkRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/invoices/list": {
@@ -7070,6 +7090,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiEstimatesListRoute: ApiEstimatesListRoute,
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
   ApiIntegrationsWebhooksRoute: ApiIntegrationsWebhooksRouteWithChildren,
+  ApiInvoicesBulkRoute: ApiInvoicesBulkRoute,
   ApiInvoicesListRoute: ApiInvoicesListRoute,
   ApiInvoicesPrintRoute: ApiInvoicesPrintRoute,
   ApiOnlinePaymentsListRoute: ApiOnlinePaymentsListRoute,
