@@ -6,7 +6,7 @@ import { clearPayPalTokens } from "../paypal";
 import { paypalReconcilePendingAt, runPayPalReconcileStep } from "../ops/paypal";
 import { getPayPalConfig } from "../ops/public-shared";
 import { createTypedResource } from "../repositories/resources";
-import { getOrCreatePublicToken, resetRateLimit } from "../services/auth-store";
+import { getOrCreatePublicToken } from "../services/auth-store";
 import {
   completeReconciliation,
   matchBankTransaction,
@@ -162,8 +162,6 @@ function fakePayPal(
 }
 
 async function setup(opts: { stripe?: boolean } = {}) {
-  resetRateLimit("setup-ip:unknown");
-  resetRateLimit("public:checkout:unknown");
   const t = createTestApp(
     opts.stripe ? { stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" } : {},
   );

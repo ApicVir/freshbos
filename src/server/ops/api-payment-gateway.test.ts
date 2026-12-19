@@ -6,7 +6,6 @@
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { migrateDatabase } from "../../db/migrations";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { opCaller } from "./domain-test-helpers";
 
@@ -19,7 +18,6 @@ afterEach(() => {
 describe("a payment created through the API with a gateway", () => {
   it("is recorded by hand, so it can be edited and deleted", async () => {
     t = createTestApp();
-    resetRateLimit("setup-ip:unknown");
     expect(
       (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER }))
         .status,
@@ -76,7 +74,6 @@ describe("a payment created through the API with a gateway", () => {
 
   it("made before #388 is unlocked by migration 42; a real Stripe payment stays locked", async () => {
     t = createTestApp();
-    resetRateLimit("setup-ip:unknown");
     expect(
       (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER }))
         .status,

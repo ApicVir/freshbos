@@ -5,7 +5,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { files } from "../../db/schema";
 import { agreementHashInput, sha256Hex } from "../../shared/agreements";
-import { resetRateLimit } from "../services/auth-store";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
@@ -35,9 +34,6 @@ async function storeImage(sourceId: string, bytes: Uint8Array, filename = `${sou
 
 beforeEach(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
-  for (const bucket of ["agreement", "agreement-sign", "attachment", "pdf"])
-    resetRateLimit(`public:${bucket}:unknown`);
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

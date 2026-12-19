@@ -4,7 +4,6 @@
  * with an empty client column: they are still that client's.
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -15,7 +14,6 @@ afterEach(() => {
 
 async function setup() {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
   const app = t;
   const client = (

@@ -185,6 +185,8 @@ Better Auth's endpoints (`/api/auth/two-factor/*`, the OAuth consent) also check
 
 Changes made with a personal access token or over MCP are marked in Reports → Audit Log (`Jane Doe (via API token "…")`, `(via MCP: <app>)`): `executeOp` adds `via` to the events an op records.
 
+No per-business state in module variables. Cloudflare can run several Durable Objects in one isolate, and they share its module globals. Anything that belongs to one database (its storage, a cached report, a setup code, a charge in flight) is kept with the database handle through `perDatabase()` (`src/server/runtime/per-database.ts`), or passed in. `src/server/module-state.test.ts` fails on new module-level mutable state that isn't on its allowlist, and `src/server/shared-isolate.test.ts` runs two businesses side by side.
+
 ## Testing routes in Node
 
 `createTestApp()` (`src/server/test-utils.ts`) gives a test its own in-memory

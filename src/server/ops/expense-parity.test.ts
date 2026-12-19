@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTestApp, TEST_OWNER } from "../test-utils";
 import { runReport } from "../repositories/reports";
-import { resetRateLimit } from "../services/auth-store";
 import { readStoredZip } from "../services/zip";
 import { opCaller } from "./domain-test-helpers";
 import { exportRange, expensesToExport } from "../../client/pages/expense-export";
@@ -18,7 +17,6 @@ afterEach(() => {
 });
 
 async function setup() {
-  resetRateLimit("setup-ip:unknown");
   const app = createTestApp();
   apps.push(app);
   const r = await app.request("POST", "/api/setup", {

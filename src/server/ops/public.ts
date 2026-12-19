@@ -700,7 +700,7 @@ export const invoiceCheckout = defineOp({
         paymentInstructions: paymentInstructions(ctx, found.terms),
       });
     }
-    return oneAtATime(found.sourceId, () => startInvoiceCheckout(ctx, input, stripe));
+    return oneAtATime(ctx.db, found.sourceId, () => startInvoiceCheckout(ctx, input, stripe));
   },
 });
 
@@ -1065,7 +1065,7 @@ export const estimateCheckout = defineOp({
     assertStripeCurrency(ctx, stripe, found.currencyCode || getBusinessProfile(ctx.db).currency);
     // The deposit the share page shows the client: the charge must be exactly that.
     const shown = estimateDeposit(ctx, found);
-    const invoiceToken = await oneAtATime(`estimate:${found.sourceId}`, async () =>
+    const invoiceToken = await oneAtATime(ctx.db, `estimate:${found.sourceId}`, async () =>
       invoiceForEstimatePayment(ctx, input.token),
     );
     const inv = findInvoiceByToken(ctx, invoiceToken);
@@ -1086,7 +1086,7 @@ export const estimateCheckout = defineOp({
       input.pay === "full" || choices.depositDueMinor <= 0
         ? undefined
         : formatCurrencyMinor(choices.depositDueMinor, inv.currencyCode);
-    const result = await oneAtATime(inv.sourceId, () =>
+    const result = await oneAtATime(ctx.db, inv.sourceId, () =>
       startInvoiceCheckout(ctx, { token: invoiceToken, amount, email: input.email }, stripe),
     );
     return {

@@ -187,7 +187,7 @@ export const portalCheckout = defineOp({
     // Checked before queueing, so a bad request never waits behind another.
     const first = allocate(ctx, client.sourceId, input.invoices);
     const keys = first.map((a) => a.inv.sourceId);
-    return oneAtATimeAll(keys, async () => {
+    return oneAtATimeAll(ctx.db, keys, async () => {
       // Read again: a click queued before this one may have changed the invoices.
       const allocations = allocate(ctx, client.sourceId, input.invoices);
       const currencies = new Set(allocations.map((a) => currencyOf(ctx, a.inv)));

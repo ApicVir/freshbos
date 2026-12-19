@@ -4,7 +4,6 @@
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
-import { resetRateLimit } from "./services/auth-store";
 import { readablePdf } from "./pdf-test-text";
 
 let app: ReturnType<typeof createTestApp>;
@@ -17,7 +16,6 @@ async function api(method: string, path: string, body?: unknown) {
 }
 
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: {

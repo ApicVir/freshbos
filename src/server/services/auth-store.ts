@@ -18,6 +18,7 @@ import {
 } from "../security/passwords";
 import { randomBytes } from "node:crypto";
 import { ensureClientPortalTables, purgeExpiredClientPortalRows } from "./client-portal-store";
+import { perDatabase } from "../runtime/per-database";
 
 export interface SqlStatementLike {
   run(...params: unknown[]): unknown;
@@ -914,10 +915,15 @@ export function recordStripeEventOnce(sqlite: SqlLike, id: string, type: string)
 // Rate limiting (in-memory, per process / per Durable Object instance)
 // ---------------------------------------------------------------------------
 
-const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+/**
+ * Kept per database (perDatabase, keyed by the handle the caller passes, normally `ctx.sqlite`): one
+ * business's traffic never uses up another's limits when their Durable Objects share an isolate.
+ */
+const rateBucketsOf = perDatabase(() => new Map<string, { count: number; resetAt: number }>());
 
 /** Fixed-window limiter. Returns true when the request is allowed. */
-export function rateLimit(key: string, limit: number, windowMs: number): boolean {
+export function rateLimit(scope: object, key: string, limit: number, windowMs: number): boolean {
+  const rateBuckets = rateBucketsOf(scope);
   const now = Date.now();
   if (rateBuckets.size > 10_000) {
     for (const [k, v] of rateBuckets) if (v.resetAt <= now) rateBuckets.delete(k);
@@ -932,13 +938,13 @@ export function rateLimit(key: string, limit: number, windowMs: number): boolean
 }
 
 /** True when `key` has used up its `limit` in the current window (counts nothing). */
-export function rateLimitReached(key: string, limit: number): boolean {
-  const bucket = rateBuckets.get(key);
+export function rateLimitReached(scope: object, key: string, limit: number): boolean {
+  const bucket = rateBucketsOf(scope).get(key);
   return Boolean(bucket && bucket.resetAt > Date.now() && bucket.count >= limit);
 }
 
-export function resetRateLimit(key: string): void {
-  rateBuckets.delete(key);
+export function resetRateLimit(scope: object, key: string): void {
+  rateBucketsOf(scope).delete(key);
 }
 
 // ---------------------------------------------------------------------------

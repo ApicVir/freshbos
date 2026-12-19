@@ -6,7 +6,6 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { loadTaxRules } from "./account-mapping";
 import { createTypedResource, updateTypedResource } from "./resources";
@@ -21,7 +20,6 @@ afterEach(() => {
 const any = (v: unknown) => v as Record<string, any>;
 
 async function kwdBusiness() {
-  resetRateLimit("setup-ip:unknown");
   t = createTestApp();
   const r = await t.request("POST", "/api/setup", {
     business: { ...TEST_BUSINESS, country: "KW", currency: "KWD" },

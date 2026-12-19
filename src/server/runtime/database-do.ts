@@ -121,21 +121,16 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     super(ctx, env);
     this.config = loadRuntimeConfig(env);
 
-    // Process-wide runtime settings (this isolate only ever hosts this one object).
+    // Install-wide runtime settings, the same for every object of this Worker (several can share an
+    // isolate and its module globals). Anything of this object's own goes with its database
+    // (src/server/runtime/per-database.ts), set up in start().
     configureSecretKey(this.config.settingsEncryptionKey);
-    // Report summaries kept between requests (src/server/repositories/request-cache.ts); a fresh
-    // start (a deploy, a restore) begins with none.
-    enableBooksCache();
     configureEmailRuntime({ runtime: "worker", env: this.config.vars });
     configureSmtpConnector(connect as unknown as SmtpConnector);
     configureEmailBinding((env as { EMAIL?: unknown }).EMAIL as EmailBinding | undefined);
     configureAiBinding((env as { AI?: unknown }).AI as WorkersAiBinding | undefined);
     // The PDF writer's CJK fallback fonts are static assets (public/pdf-fonts).
     configurePdfFontAssets((env as { ASSETS?: Fetcher }).ASSETS);
-    // Local development (workerd) hands out bookmarks but can't restore them: no restore points there.
-    configurePitr(
-      this.config.runtimeEnv.production ? (ctx.storage as unknown as Partial<PitrStorage>) : null,
-    );
     this.hold = r2HoldStore((env as { FILES?: R2Bucket }).FILES);
 
     // No request is delivered until start-up has finished (it awaits the restore point bookmark).
@@ -148,6 +143,16 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       const database = createWorkerSqliteDatabase(this.ctx.storage);
       this.db = database.db;
       this.sqlite = database.sqlite;
+      // Local development (workerd) hands out bookmarks but can't restore them: no restore points there.
+      configurePitr(
+        this.sqlite,
+        this.config.runtimeEnv.production
+          ? (this.ctx.storage as unknown as Partial<PitrStorage>)
+          : null,
+      );
+      // Report summaries kept between requests (src/server/repositories/request-cache.ts); a fresh
+      // start (a deploy, a restore) begins with none.
+      enableBooksCache(this.db);
       ensureRestorePointsTable(this.sqlite);
       if (schemaStatus(this.sqlite).pending.length) {
         // A restore from /recovery holds this version back from migrating the restored data again.
@@ -358,11 +363,11 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     if (this.recovery) return;
     tagErrors({ op: "alarm" });
     // Background work may change the books (recurring invoices, late fees, an import step).
-    booksChanged();
+    booksChanged(this.db);
     try {
       await this.runAlarmSteps();
     } finally {
-      booksChanged();
+      booksChanged(this.db);
     }
   }
 

@@ -9,14 +9,12 @@ import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { billPayments, bills } from "../db/schema";
 import { eq } from "drizzle-orm";
 import { createTestApp, TEST_OWNER } from "./test-utils";
-import { resetRateLimit } from "./services/auth-store";
 import { runReport } from "./repositories/reports";
 
 let app: ReturnType<typeof createTestApp>;
 const day = "2026-11-20";
 const end = "2026-11-30";
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp(
     {},
     {

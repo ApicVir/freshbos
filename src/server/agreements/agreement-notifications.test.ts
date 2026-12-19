@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { normalizeWebhookEvents } from "../../shared/webhook-events";
 import { deliverNotificationEmails } from "../notifications/notification-emails";
 import { createTypedResource } from "../repositories/resources";
-import { resetRateLimit } from "../services/auth-store";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
@@ -22,9 +21,6 @@ let sends: Array<{ to: string[]; subject: string; text: string }>;
 
 beforeEach(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
-  for (const bucket of ["agreement", "agreement-viewed", "agreement-sign", "pdf"])
-    resetRateLimit(`public:${bucket}:unknown`);
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

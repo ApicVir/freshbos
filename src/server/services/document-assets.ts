@@ -2,8 +2,9 @@
  * What documents and document emails need from outside the database: the logo bytes (R2) for the
  * binary PDF, and the base URL of the client portal for "View and pay online" links in emails.
  *
- * Configured once per Durable Object (createServices), like the email runtime. The request origin
- * is remembered per request (executeOp) for installs that haven't set APP_URL yet.
+ * Configured once per database (createServices) and kept with it (perDatabase), so Durable Objects of
+ * two businesses that share an isolate never see each other's storage, URL or logo. The request
+ * origin is remembered per request (executeOp) for installs that haven't set APP_URL yet.
  */
 import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
@@ -17,58 +18,83 @@ import type { SqlLike } from "./auth-store";
 import { documentLogoKey, downscaleDocumentLogo } from "./document-logo";
 import { pdfImageFrom } from "./pdf-image";
 import type { PdfImage } from "./pdf-image";
+import { perDatabase } from "../runtime/per-database";
 
-let runtimeEnv: RuntimeEnv | null = null;
-let storage: FileStorage | null = null;
-let sqlite: SqlLike | null = null;
-let appUrl: string | null = null;
-let requestOrigin: string | null = null;
-
-export function configureDocumentAssets(opts: {
+type DocumentAssets = {
+  runtimeEnv: RuntimeEnv | null;
   storage: FileStorage | null;
   sqlite: SqlLike | null;
-  appUrl: string | null | undefined;
-  env?: RuntimeEnv | null;
-}) {
-  runtimeEnv = opts.env ?? null;
-  storage = opts.storage;
-  sqlite = opts.sqlite;
-  appUrl = opts.appUrl?.trim() ? opts.appUrl.trim().replace(/\/+$/, "") : null;
-  requestOrigin = null;
+  appUrl: string | null;
+  requestOrigin: string | null;
+  /** The last logo decoded for a PDF (see loadDocumentLogo). */
+  logoCache: { from: FileStorage; key: string; image: PdfImage | null } | null;
+};
+
+const assetsOf = perDatabase<DocumentAssets>(() => ({
+  runtimeEnv: null,
+  storage: null,
+  sqlite: null,
+  appUrl: null,
+  requestOrigin: null,
+  logoCache: null,
+}));
+
+export function configureDocumentAssets(
+  db: DatabaseClient,
+  opts: {
+    storage: FileStorage | null;
+    sqlite: SqlLike | null;
+    appUrl: string | null | undefined;
+    env?: RuntimeEnv | null;
+  },
+) {
+  const assets = assetsOf(db);
+  assets.runtimeEnv = opts.env ?? null;
+  assets.storage = opts.storage;
+  assets.sqlite = opts.sqlite;
+  assets.appUrl = opts.appUrl?.trim() ? opts.appUrl.trim().replace(/\/+$/, "") : null;
+  assets.requestOrigin = null;
+  assets.logoCache = null;
 }
 
 /** The file storage (R2) documents read images from, when configured. */
-export function documentStorage(): FileStorage | null {
-  return storage;
+export function documentStorage(db: DatabaseClient): FileStorage | null {
+  return assetsOf(db).storage;
 }
 
 /** The origin of the current request (used when APP_URL isn't configured). */
-export function rememberRequestOrigin(url: string | null | undefined) {
+export function rememberRequestOrigin(db: DatabaseClient, url: string | null | undefined) {
   if (!url) return;
   try {
     const u = new URL(url);
-    if (u.protocol === "http:" || u.protocol === "https:") requestOrigin = u.origin;
+    if (u.protocol === "http:" || u.protocol === "https:") assetsOf(db).requestOrigin = u.origin;
   } catch {
     // ignore
   }
 }
 
 /** Base URL for links people open in a browser, or null when it isn't known. */
-export function documentBaseUrl(): string | null {
-  return appUrl ?? requestOrigin;
+export function documentBaseUrl(db: DatabaseClient): string | null {
+  const assets = assetsOf(db);
+  return assets.appUrl ?? assets.requestOrigin;
 }
 
 /** The client-portal URL of an invoice or estimate (creating its share token), or null without a base URL. */
-export function portalUrlFor(kind: "invoice" | "estimate", sourceId: string): string | null {
-  const base = documentBaseUrl();
+export function portalUrlFor(
+  db: DatabaseClient,
+  kind: "invoice" | "estimate",
+  sourceId: string,
+): string | null {
+  const base = documentBaseUrl(db);
+  const { sqlite } = assetsOf(db);
   if (!base || !sqlite) return null;
   const token = getOrCreatePublicToken(sqlite, kind, sourceId);
   return `${base}/view/${kind}/${token}`;
 }
 
 /** The client account (portal) sign-in page, or null without a base URL. */
-export function clientAccountUrl(): string | null {
-  const base = documentBaseUrl();
+export function clientAccountUrl(db: DatabaseClient): string | null {
+  const base = documentBaseUrl(db);
   return base ? `${base}/portal` : null;
 }
 
@@ -78,6 +104,7 @@ export function clientAccountUrl(): string | null {
  * page's Pay button, so an email never says "Pay now" for a KWD invoice nothing can take.
  */
 export function onlinePaymentReady(db: DatabaseClient, currency: string): boolean {
+  const { runtimeEnv } = assetsOf(db);
   if (!runtimeEnv) return false;
   try {
     const p = onlinePaymentProviders({ db, env: runtimeEnv }, currency.toUpperCase());
@@ -98,7 +125,7 @@ async function readAll(body: Uint8Array | ReadableStream): Promise<Uint8Array> {
  */
 export async function loadDocumentLogo(
   db: DatabaseClient,
-  from: FileStorage | null = storage,
+  from: FileStorage | null = documentStorage(db),
 ): Promise<PdfImage | null> {
   if (!from) return null;
   const settings = readSettings(db) as Record<string, Record<string, unknown> | undefined>;
@@ -110,10 +137,12 @@ export async function loadDocumentLogo(
   // A stored file's key never gets new bytes (uploads/<id>), so the decoded logo is kept per key:
   // a bulk download of 50 PDFs reads and decodes it once, not 50 times.
   const key = row.localPath;
-  if (logoCache?.from === from && logoCache.key === key) return logoCache.image;
+  const assets = assetsOf(db);
+  const cached = assets.logoCache;
+  if (cached?.from === from && cached.key === key) return cached.image;
   try {
     const image = await pdfImageFrom(await documentLogoBytes(from, key));
-    logoCache = { from, key, image };
+    assets.logoCache = { from, key, image };
     return image;
   } catch {
     return null;
@@ -137,5 +166,3 @@ async function documentLogoBytes(from: FileStorage, key: string): Promise<Uint8A
   await from.put(copyKey, downscaled, "image/png").catch(() => {});
   return downscaled;
 }
-
-let logoCache: { from: FileStorage; key: string; image: PdfImage | null } | null = null;

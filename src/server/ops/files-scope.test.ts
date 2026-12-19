@@ -6,7 +6,7 @@
  * - a client's files follow the clients an employee works with.
  */
 import { beforeAll, afterAll, describe, expect, it } from "vite-plus/test";
-import { createSession, resetRateLimit } from "../services/auth-store";
+import { createSession } from "../services/auth-store";
 import { createTeamMemberRecord } from "../services/auth-service";
 import { MIGRATIONS } from "../../db/migrations";
 import { purgeOrphanInlineImages, ORPHAN_IMAGE_GRACE_MS } from "../repositories/inline-image-purge";
@@ -59,7 +59,6 @@ const content = async (cookie: string, sourceId: string) =>
 
 beforeAll(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

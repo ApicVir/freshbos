@@ -7,7 +7,6 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../db/schema";
 import { MAX_UPLOAD_BYTES } from "./file-storage";
-import { resetRateLimit } from "./services/auth-store";
 import { readStoredZip } from "./services/zip";
 import { setup as portalSetup } from "./ops/client-portal-test-setup";
 import { opCaller } from "./ops/domain-test-helpers";
@@ -23,7 +22,6 @@ afterEach(() => {
 });
 
 async function books(options: Parameters<typeof createTestApp>[1] = {}) {
-  resetRateLimit("setup-ip:unknown");
   const t = createTestApp({}, options);
   apps.push(t);
   const r = await t.request("POST", "/api/setup", {

@@ -6,12 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTeamMemberRecord } from "../services/auth-service";
-import {
-  createSession,
-  getOrCreatePublicToken,
-  resetRateLimit,
-  SESSION_COOKIE_NAME,
-} from "../services/auth-store";
+import { createSession, getOrCreatePublicToken, SESSION_COOKIE_NAME } from "../services/auth-store";
 import { configureEmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -35,7 +30,6 @@ type Item = {
 };
 
 async function setup() {
-  resetRateLimit("setup-ip:unknown");
   const t = createTestApp();
   apps.push(t);
   expect(

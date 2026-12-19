@@ -277,7 +277,7 @@ function runClaimedAttempt(
   invoiceSourceId: string,
   attempt: number,
 ): Promise<RetryOutcome> {
-  return oneAtATime(invoiceSourceId, () => runHeldAttempt(deps, invoiceSourceId, attempt));
+  return oneAtATime(deps.db, invoiceSourceId, () => runHeldAttempt(deps, invoiceSourceId, attempt));
 }
 
 async function runHeldAttempt(

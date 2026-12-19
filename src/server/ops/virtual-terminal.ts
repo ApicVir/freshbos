@@ -61,6 +61,7 @@ import { assertVisible } from "./record-scope";
 import type { StripeConfig } from "../stripe";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import { perDatabase } from "../runtime/per-database";
 
 export const ChargeInfoInput = z.object({ sourceId: z.string().min(1).max(200) });
 export const ChargeInput = ChargeInfoInput.extend({
@@ -156,7 +157,7 @@ export const create = defineOp({
     requireAdmin(ctx);
     loadInvoice(ctx, input.sourceId);
     // One charge at a time per invoice, with Checkout, the portal and AutoPay (#558).
-    return oneAtATime(input.sourceId, () => createCharge(ctx, input));
+    return oneAtATime(ctx.db, input.sourceId, () => createCharge(ctx, input));
   },
 });
 
@@ -394,8 +395,8 @@ function staffActor(auth: ChargeAuth): SavedChargeActor {
   };
 }
 
-/** Invoices whose saved method is being charged by this Durable Object right now. */
-const inFlight = new Set<string>();
+/** Invoices whose saved method is being charged by this Durable Object right now (per database). */
+const inFlightOf = perDatabase(() => new Set<string>());
 
 export type SavedChargeResult =
   /** Charged and recorded (a card), or Stripe has it and its webhook records it. */
@@ -446,6 +447,7 @@ export async function chargeSavedMethod(
       "The client's saved payment method is already being charged for this invoice.",
     );
   // A charge waiting on Stripe's answer (a double click): one request at a time per invoice.
+  const inFlight = inFlightOf(ctx.db);
   if (inFlight.has(inv.sourceId) || (savedChargePending(inv) && !sameRequest)) throw busy();
   const currency = (inv.currencyCode || settingsOf(ctx).business?.currency || "USD").toUpperCase();
   // What Stripe charges (KWD 24.696 → 24.700): what staff see and what the debit's state says.

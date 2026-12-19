@@ -11,7 +11,6 @@ import {
   bankTransactionMatches,
 } from "../../db/schema";
 import { importDomainRecord } from "../../importers";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_OWNER } from "../test-utils";
 import { runReport } from "./reports";
 
@@ -25,7 +24,6 @@ async function api(method: string, path: string, body?: unknown) {
 }
 
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: {

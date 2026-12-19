@@ -8,7 +8,6 @@ import { appEvents, billLines, bills } from "../../db/schema";
 import { NO_TRACKED_CHANGES, readAudit } from "../../shared/audit-changes";
 import type { RecordAudit } from "../../shared/audit-changes";
 import { runReport } from "../repositories/reports";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_OWNER } from "../test-utils";
 import { auditSnapshot, diffSnapshots } from "./record-changes";
 
@@ -22,7 +21,6 @@ async function api(method: string, path: string, body?: unknown) {
 }
 
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: {

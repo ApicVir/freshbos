@@ -20,6 +20,7 @@
  * PITR isn't available in local development (there's no durable change log): there, and in tests
  * without a fake, no restore points are made and restores answer 501.
  */
+import { perDatabase } from "../runtime/per-database";
 import type { MigratableDatabase } from "../../db/migrations";
 import { schemaStatus } from "../../db/migrations";
 import { APP_NAME } from "../../shared/app-info";
@@ -34,14 +35,19 @@ export const PITR_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const RESTORE_POINTS_TABLE = "restore_points";
 
-let pitr: PitrStorage | null = null;
+/** The PITR API of each database's Durable Object storage (perDatabase, keyed by its sqlite handle). */
+const pitrOf = perDatabase<{ pitr: PitrStorage | null }>(() => ({ pitr: null }));
 
 /**
- * The Durable Object's storage (`ctx.storage`), when it has the PITR API. Process-wide, like the
- * other runtime bindings: this isolate only ever hosts the one database object.
+ * The Durable Object's storage (`ctx.storage`) for this database, when it has the PITR API. Kept
+ * with the database, not the isolate: several Durable Objects can share one isolate, and a restore
+ * point must be taken from (and restored to) this database's own object.
  */
-export function configurePitr(storage: Partial<PitrStorage> | null | undefined): void {
-  pitr =
+export function configurePitr(
+  sqlite: object,
+  storage: Partial<PitrStorage> | null | undefined,
+): void {
+  pitrOf(sqlite).pitr =
     storage &&
     typeof storage.getCurrentBookmark === "function" &&
     typeof storage.onNextSessionRestoreBookmark === "function"
@@ -49,8 +55,12 @@ export function configurePitr(storage: Partial<PitrStorage> | null | undefined):
       : null;
 }
 
-export function pitrConfigured(): boolean {
-  return pitr !== null;
+function pitrFor(sqlite: object | null | undefined): PitrStorage | null {
+  return sqlite ? pitrOf(sqlite).pitr : null;
+}
+
+export function pitrConfigured(sqlite: object | null | undefined): boolean {
+  return pitrFor(sqlite) !== null;
 }
 
 export class PitrUnavailableError extends Error {
@@ -231,7 +241,8 @@ export function isRestorable(point: Pick<RestorePoint, "createdAt">, now = Date.
   return Number.isFinite(at) && now - at < PITR_WINDOW_MS;
 }
 
-async function currentBookmark(): Promise<string | null> {
+async function currentBookmark(sqlite: object): Promise<string | null> {
+  const pitr = pitrFor(sqlite);
   if (!pitr) return null;
   try {
     return await pitr.getCurrentBookmark();
@@ -261,7 +272,7 @@ export async function createUpdateRestorePoint(
     // not one of a half-updated database (#116).
     const existing = updateRestorePoint(sqlite);
     if (existing) return existing;
-    const bookmark = await currentBookmark();
+    const bookmark = await currentBookmark(sqlite);
     if (!bookmark) return null;
     const point = recordRestorePoint(sqlite, {
       bookmark,
@@ -290,7 +301,7 @@ export async function createRestorePoint(
   appVersion: string,
 ): Promise<RestorePoint | null> {
   ensureRestorePointsTable(sqlite);
-  const bookmark = await currentBookmark();
+  const bookmark = await currentBookmark(sqlite);
   if (!bookmark) return null;
   const { current } = schemaStatus(sqlite);
   return recordRestorePoint(sqlite, {
@@ -323,6 +334,7 @@ export async function scheduleRestore(
   point: RestorePoint,
   details: { appVersion: string; by: string | null; reason: string },
 ): Promise<RestoreCarry> {
+  const pitr = pitrFor(sqlite);
   if (!pitr) throw new PitrUnavailableError();
   const points = listRestorePoints(sqlite, 100);
   const { current } = schemaStatus(sqlite);

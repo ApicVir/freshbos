@@ -10,7 +10,6 @@ import * as schema from "../../db/schema";
 import { LIST_PAGE_ROWS } from "../list-paging";
 import { listResources } from "../repositories/resources";
 import type { ListResourcesOptions } from "../repositories/resources";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -21,7 +20,6 @@ afterEach(() => {
 
 async function owner() {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

@@ -10,7 +10,6 @@ import * as schema from "../db/schema";
 import { loadLedgerLines } from "./repositories/ledger";
 import { runReport } from "./repositories/reports";
 import { createTypedResource, executeResourceAction } from "./repositories/resources";
-import { resetRateLimit } from "./services/auth-store";
 import {
   creditRefundMatchId,
   findMatchCandidates,
@@ -33,7 +32,6 @@ async function api(method: string, path: string, body?: unknown) {
 }
 
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: {

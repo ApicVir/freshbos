@@ -145,7 +145,7 @@ export const invoicePayPal = defineOp({
         code: "payment_unavailable",
         paymentInstructions: paymentInstructions(ctx, found.terms),
       });
-    return oneAtATime(found.sourceId, async () => {
+    return oneAtATime(ctx.db, found.sourceId, async () => {
       const inv = findInvoiceByToken(ctx, input.token);
       if (!inv) throw new OpError(404, "Invoice not found");
       if (!isInvoicePayable(inv))
@@ -299,7 +299,9 @@ export const invoicePayPalCapture = defineOp({
     if (!inv) throw new OpError(404, "Invoice not found");
     const paypal = getPayPalConfig(ctx);
     if (!paypal) throw new OpError(501, "PayPal is not available for this invoice.");
-    return oneAtATime(inv.sourceId, () => captureForInvoice(ctx, paypal, inv.sourceId, orderId));
+    return oneAtATime(ctx.db, inv.sourceId, () =>
+      captureForInvoice(ctx, paypal, inv.sourceId, orderId),
+    );
   },
 });
 
@@ -540,7 +542,7 @@ export async function reconcilePayPalOrder(
   if (order.customId && order.customId !== invoiceSourceId) return settle();
   if (order.status === "APPROVED") {
     try {
-      const res = await oneAtATime(invoiceSourceId, () =>
+      const res = await oneAtATime(ctx.db, invoiceSourceId, () =>
         captureForInvoice(ctx, paypal, invoiceSourceId, note.id),
       );
       ctx.services.recordEvent("paypal.order_reconciled", "paypal-reconcile", {
@@ -755,7 +757,7 @@ async function handleWebhookEvent(
     if (!orderId || !inv || currentOrder(inv)?.id !== orderId)
       return { ok: true as const, ignored: true };
     try {
-      const res = await oneAtATime(inv.sourceId, () =>
+      const res = await oneAtATime(ctx.db, inv.sourceId, () =>
         captureForInvoice(ctx, paypal, inv.sourceId, orderId),
       );
       return { ok: true as const, status: res.status };

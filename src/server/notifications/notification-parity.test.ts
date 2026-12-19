@@ -7,7 +7,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTeamMemberRecord } from "../services/auth-service";
-import { createSession, resetRateLimit, SESSION_COOKIE_NAME } from "../services/auth-store";
+import { createSession, SESSION_COOKIE_NAME } from "../services/auth-store";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
@@ -33,7 +33,6 @@ type Item = {
 };
 
 async function setup() {
-  resetRateLimit("setup-ip:unknown");
   const t = createTestApp({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: WEBHOOK_SECRET });
   apps.push(t);
   expect(

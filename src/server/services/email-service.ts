@@ -644,7 +644,7 @@ async function generatePdfAttachment(
   if (entityType === "estimate" && entitySourceId) {
     const estimateOptions = {
       ...options,
-      proposalImages: await loadProposalImages(db, documentStorage(), entitySourceId),
+      proposalImages: await loadProposalImages(db, documentStorage(db), entitySourceId),
     };
     const buffer = await pdfWithFonts(() =>
       generateEstimatePdfBuffer(db, entitySourceId, estimateOptions),
@@ -792,7 +792,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
           ? ((doc as typeof invoices.$inferSelect).invoiceNumber ?? doc.sourceId)
           : ((doc as typeof estimates.$inferSelect).estimateNumber ?? doc.sourceId);
       // The client-portal link ("View and pay online"), when the app's address is known.
-      const link = portalUrlFor(entityType, doc.sourceId) ?? "";
+      const link = portalUrlFor(db, entityType, doc.sourceId) ?? "";
       const profile = getBusinessProfile(db);
       const currency = doc.currencyCode || profile.currency;
       const outstanding =
@@ -863,7 +863,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       }
       // Footer: the client account, where the client sees all their documents (FreshBooks: "Log in
       // to view all invoices / estimates / proposals"). The sign-in page, never a sign-in link.
-      const accountUrl = clientAccountUrl();
+      const accountUrl = clientAccountUrl(db);
       if (accountUrl && resolvedBody !== null && !resolvedBody.includes(accountUrl)) {
         const t = documentTranslator(docLocale.language, docLocale);
         const footer = `${t("portalEmailFooter", { business: businessName || APP_NAME })}\n${accountUrl}`;

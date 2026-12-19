@@ -721,7 +721,7 @@ export async function deliverIssuedInvoice(
 
   if (opts.autoBill) {
     // Held like every other charge on the invoice (src/server/payments/charge-lock.ts).
-    result.autoBill = await oneAtATime(invoiceSourceId, () =>
+    result.autoBill = await oneAtATime(deps.db, invoiceSourceId, () =>
       autoBillInvoice(deps.db, deps.stripe ?? null, invoiceSourceId, {
         recurringProfileSourceId: opts.recurringProfileSourceId,
         recordEvent: opts.recordEvent,

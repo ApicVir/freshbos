@@ -1454,6 +1454,7 @@ function buildReport(
     // even read the invoices then). Not for a member who sees only some clients.
     if (!scope || !scope.fold || allowClient) return load();
     return booksCached(
+      db,
       `ledger|${baseCurrency}|${ledgerScopeKey(scope)}`,
       load,
       (lines) => lines.length <= 5_000,

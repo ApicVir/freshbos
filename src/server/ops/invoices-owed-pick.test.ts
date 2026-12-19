@@ -3,7 +3,6 @@
  * CSV import looks up only the invoice numbers in its file (?numbers=[...]).
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -16,7 +15,6 @@ type Row = { sourceId: string; invoiceNumber: string; clientName: string };
 
 async function books() {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
   const app = t;
   const client = async (organization: string) =>

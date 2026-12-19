@@ -157,7 +157,7 @@ function withInvoiceBalance(
 export function createServices(deps: AppDeps): AppServices {
   let insertsSincePrune = 0;
   // Logo bytes for PDFs and portal links in document emails.
-  configureDocumentAssets({
+  configureDocumentAssets(deps.db, {
     storage: deps.storage,
     sqlite: deps.sqlite,
     appUrl: deps.env.appUrl,

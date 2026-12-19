@@ -10,7 +10,6 @@
  *   project page's Team → Manage Team and Team → member → Projects send.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 type App = ReturnType<typeof createTestApp>;
@@ -41,7 +40,6 @@ const logTime = (cookie: string, body: Record<string, unknown>) =>
 
 beforeAll(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

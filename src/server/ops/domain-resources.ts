@@ -108,6 +108,7 @@ import {
 import { removeConnectionFor } from "./domain-banking";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import { perDatabase } from "../runtime/per-database";
 
 const READ_ONLY_ERROR = "This resource cannot be changed through the generic API";
 
@@ -208,7 +209,7 @@ export const list = defineOp({
     const start = offset ?? 0;
     const end = limit !== undefined ? start + limit : rows.length;
     // The last page: nothing more to read from it.
-    if (end >= rows.length) lastPagedList = null;
+    if (end >= rows.length) pagedListOf(ctx.db).last = null;
     return { data: rows.slice(start, end) };
   },
 });
@@ -217,8 +218,11 @@ export const list = defineOp({
  * The last whole list read for paging (GET /api/resources streams a big list a page per call,
  * src/server/rpc.ts callDbList), so the next pages don't read and format every row again. Kept
  * while nothing has changed in the database (SQLite's total_changes()) and for a minute at most.
+ * One per database (perDatabase).
  */
-let lastPagedList: { key: string; changes: number; at: number; rows: unknown } | null = null;
+const pagedListOf = perDatabase<{
+  last: { key: string; changes: number; at: number; rows: unknown } | null;
+}>(() => ({ last: null }));
 const PAGED_LIST_TTL_MS = 60_000;
 
 function pagedList(ctx: OpContext, listKey: string, load: () => unknown): unknown {
@@ -228,6 +232,8 @@ function pagedList(ctx: OpContext, listKey: string, load: () => unknown): unknow
       -1,
   );
   const now = Date.now();
+  const cache = pagedListOf(ctx.db);
+  const lastPagedList = cache.last;
   if (
     lastPagedList &&
     lastPagedList.key === key &&
@@ -236,7 +242,7 @@ function pagedList(ctx: OpContext, listKey: string, load: () => unknown): unknow
   )
     return lastPagedList.rows;
   const rows = load();
-  lastPagedList = { key, changes, at: now, rows };
+  cache.last = { key, changes, at: now, rows };
   return rows;
 }
 
@@ -466,8 +472,10 @@ async function catchUpRetainer(ctx: OpContext, sourceId: string) {
   recordLockedSkips(ctx.services.recordEvent, lockedSkips);
 }
 
-/** Creates by client request id: a repeated create returns the first one's record (see below). */
-const recentCreates = new Map<string, { at: number; result: Promise<unknown> }>();
+/** Creates by client request id, per database: a repeated create returns the first one's record (see below). */
+const recentCreatesOf = perDatabase(
+  () => new Map<string, { at: number; result: Promise<unknown> }>(),
+);
 const CREATE_REPLAY_MS = 15 * 60_000;
 
 export const create = defineOp({
@@ -482,6 +490,7 @@ export const create = defineOp({
     const resource = writableResource(input.resource);
     if (typeof requestId !== "string" || !requestId.trim())
       return createResource(ctx, { ...input, body });
+    const recentCreates = recentCreatesOf(ctx.db);
     const now = Date.now();
     for (const [k, v] of recentCreates) if (now - v.at > CREATE_REPLAY_MS) recentCreates.delete(k);
     const key = `${ctx.session?.userSourceId ?? ""}:${resource}:${requestId.trim().slice(0, 200)}`;

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { eq } from "drizzle-orm";
 import { clients, estimates, invoices } from "../db/schema";
-import { getOrCreatePublicToken, resetRateLimit } from "./services/auth-store";
+import { getOrCreatePublicToken } from "./services/auth-store";
 import {
   generateEstimatePdfBuffer,
   generateInvoicePdfBuffer,
@@ -23,7 +23,6 @@ async function setup() {
   t = createTestApp({
     vars: { EMAIL_PROVIDER: "resend", EMAIL_API_KEY: "re_test", EMAIL_FROM: "billing@example.com" },
   });
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

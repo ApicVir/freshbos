@@ -8,7 +8,7 @@ import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { MIGRATIONS, migrateDatabase } from "../../db/migrations";
 import { APP_COMMIT, APP_VERSION } from "../../shared/version";
 import { enterRecovery, MIGRATION_HOLD_KEY } from "../backups/recovery";
-import { configurePitr, listRestorePoints, recordRestorePoint } from "../backups/restore-points";
+import { listRestorePoints, recordRestorePoint } from "../backups/restore-points";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -129,7 +129,6 @@ const savedMigrations = [{ ...MIGRATIONS[last - 1]! }, { ...MIGRATIONS[last]! }]
 afterEach(() => {
   Object.assign(MIGRATIONS[last - 1]!, savedMigrations[0]);
   Object.assign(MIGRATIONS[last]!, savedMigrations[1]);
-  configurePitr(null);
   vi.restoreAllMocks();
 });
 

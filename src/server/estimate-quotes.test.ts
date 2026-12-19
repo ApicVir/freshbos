@@ -3,7 +3,6 @@
  * client portal (FreshBooks parity). Other accounts keep "Estimate".
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "./services/auth-store";
 import { readablePdf } from "./pdf-test-text";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 
@@ -15,7 +14,6 @@ afterEach(() => {
 
 async function setUp(locale: string) {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   await t.request("POST", "/api/setup", {
     business: {
       name: "Acme Inc.",

@@ -24,6 +24,7 @@ import {
 import { isValidCurrency, isValidTimezone, writeSettingsSection } from "../settings-store";
 import type { AppServices } from "../app-context";
 import { buildSessionPayload, computeNeedsSetup, hasAnyUser, toSessionUser } from "./session";
+import { perDatabase } from "../runtime/per-database";
 import { defineOp, OpError } from "./types";
 
 const FIFTEEN_MIN = 15 * 60 * 1000;
@@ -59,11 +60,12 @@ export type SetupInput = z.input<typeof SetupInput>;
  * first, so setup needs proof that you run it:
  * - SETUP_TOKEN set: the wizard asks for that secret.
  * - Otherwise in production: a one-time setup code printed to the Worker log (`pnpm exec cf observability tail --worker <worker name>`).
- *   It lives in the Durable Object instance's memory and is re-printed after a restart.
+ *   It lives in the Durable Object instance's memory, with its database (perDatabase), and is
+ *   re-printed after a restart.
  * - Development, or a request to localhost: no code.
  * An install with users but no owner who can sign in (e.g. a seeded import) always needs a code.
  */
-let setupCode: string | null = null;
+const setupCodeOf = perDatabase<{ code: string | null }>(() => ({ code: null }));
 
 type SetupGate = { kind: "token"; secret: string } | { kind: "code" } | null;
 
@@ -90,12 +92,13 @@ function isLoopbackRequest(url: string | undefined): boolean {
 
 /** Prints a one-time setup code to the log when setup needs one (DO start-up and every status check). */
 export function prepareSetupCode(services: AppServices): void {
+  const setupCode = setupCodeOf(services.sqlite);
   if (!computeNeedsSetup(services)) {
-    setupCode = null;
+    setupCode.code = null;
     return;
   }
-  if (protectionFor(services) === "code" && !setupCode) {
-    setupCode = printOneTimeCode(
+  if (protectionFor(services) === "code" && !setupCode.code) {
+    setupCode.code = printOneTimeCode(
       (code) =>
         `Setup is not finished. Enter this one-time setup code in the setup wizard to create the owner account: ${code}`,
     );
@@ -153,9 +156,10 @@ export const completeSetup = defineOp({
     if (gate?.kind === "token" && !safeEqual(String(input.setupCode ?? "").trim(), gate.secret)) {
       throw new OpError(403, "Enter the SETUP_TOKEN secret you set on the server.");
     }
+    const code = setupCodeOf(sqlite).code;
     if (
       gate?.kind === "code" &&
-      (!setupCode || !safeEqual(String(input.setupCode ?? "").trim(), setupCode))
+      (!code || !safeEqual(String(input.setupCode ?? "").trim(), code))
     ) {
       throw new OpError(
         403,
@@ -238,7 +242,7 @@ export const completeSetup = defineOp({
     }
     setPassword(sqlite, owner.userSourceId, policy.password);
     revokeUserSessions(sqlite, owner.userSourceId);
-    setupCode = null;
+    setupCodeOf(sqlite).code = null;
     const fresh = getTeamMemberByUserId(db, owner.userSourceId)!;
     ctx.startSession(fresh);
     services.recordEvent("setup.completed", "auth-api", { userSourceId: owner.userSourceId });

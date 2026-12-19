@@ -8,12 +8,10 @@ import { canRequest } from "../../client/lib/can";
 import { describeEventPayload, diffValues } from "../../shared/audit-changes";
 import { ROLE_DEFINITIONS } from "../../shared/roles";
 import { runReport } from "../repositories/reports";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let app: ReturnType<typeof createTestApp>;
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   const res = await app.request("POST", "/api/setup", {
     business: TEST_BUSINESS,

@@ -6,14 +6,12 @@
 // one-cent excess, and a later refund or credit application leaving earlier snapshots alone.
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_OWNER } from "./test-utils";
-import { resetRateLimit } from "./services/auth-store";
 import { runReport } from "./repositories/reports";
 
 let app: ReturnType<typeof createTestApp>;
 const nov = "2026-11-30",
   dec = "2026-12-01";
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp(
     {},
     {

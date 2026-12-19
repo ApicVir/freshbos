@@ -3,7 +3,6 @@
  * (src/shared/client-list.ts), each client with its balances, and the Sent Emails tab paged too.
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -21,7 +20,6 @@ type Row = {
 describe("Clients list on the server", () => {
   it("pages, searches, filters by balance and sorts by what is owed", async () => {
     t = createTestApp();
-    resetRateLimit("setup-ip:unknown");
     await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
     const app = t;
     const ids: string[] = [];
@@ -87,7 +85,6 @@ describe("Clients list on the server", () => {
 
   it("pages the Sent Emails tab", async () => {
     t = createTestApp();
-    resetRateLimit("setup-ip:unknown");
     await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
     const client = (
       await t.request("POST", "/api/resources/clients", { organization: "Acme Inc." })

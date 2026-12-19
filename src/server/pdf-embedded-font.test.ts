@@ -2,7 +2,7 @@
 // PDF fonts can't draw Greek or Cyrillic, and their portal and default emails are in their language.
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { clients, invoices } from "../db/schema";
-import { getOrCreatePublicToken, resetRateLimit } from "./services/auth-store";
+import { getOrCreatePublicToken } from "./services/auth-store";
 import { readFile } from "node:fs/promises";
 import { parseTrueType, setPdfFontSource, standardFont } from "./services/pdf-font";
 import {
@@ -24,7 +24,6 @@ async function setup() {
   t = createTestApp({
     vars: { EMAIL_PROVIDER: "resend", EMAIL_API_KEY: "re_test", EMAIL_FROM: "billing@example.com" },
   });
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

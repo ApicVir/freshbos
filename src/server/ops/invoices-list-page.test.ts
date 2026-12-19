@@ -3,7 +3,6 @@
  * list's own rules (src/shared/invoice-list.ts).
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -14,7 +13,6 @@ afterEach(() => {
 
 async function books() {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
   const app = t;
   const client = async (organization: string) =>
@@ -106,7 +104,6 @@ describe("Invoices list on the server", () => {
 
   it("sorts by client without regard to case, and names an invoice by its saved organization when its client is gone", async () => {
     t = createTestApp();
-    resetRateLimit("setup-ip:unknown");
     await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
     const app = t;
     const invoiceFor = async (organization: string) => {

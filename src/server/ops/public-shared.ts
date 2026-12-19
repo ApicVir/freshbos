@@ -276,11 +276,11 @@ export function publicBase(ctx: Pick<OpContext, "env" | "request">): string {
 
 /** Per-IP rate limit for public endpoints. Throws 429. */
 export function publicRateLimit(
-  ctx: Pick<OpContext, "request">,
+  ctx: Pick<OpContext, "request" | "sqlite">,
   bucket: string,
   limit = 120,
 ): void {
-  if (!rateLimit(`public:${bucket}:${ctx.request.clientIp}`, limit, 60 * 1000))
+  if (!rateLimit(ctx.sqlite, `public:${bucket}:${ctx.request.clientIp}`, limit, 60 * 1000))
     throw new OpError(429, "Too many requests");
 }
 

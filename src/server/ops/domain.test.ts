@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { bankConnections, estimates, invoices } from "../../db/schema";
-import { resetRateLimit } from "../services/auth-store";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { opCaller } from "./domain-test-helpers";
@@ -14,7 +13,6 @@ afterEach(() => {
 /** First-run setup through the (auth lane's) setup endpoint, then domain ops with the owner's cookie. */
 async function setupOwner(env: Parameters<typeof opCaller>[1] = {}) {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   const res = await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
   expect(res.status).toBe(200);
   return { t, call: opCaller(t, env) };

@@ -3,7 +3,6 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
-import { resetRateLimit } from "./services/auth-store";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -12,7 +11,6 @@ afterEach(() => {
 });
 
 async function setupOwner() {
-  resetRateLimit("setup-ip:unknown");
   t = createTestApp();
   const res = await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
   expect(res.status).toBe(200);

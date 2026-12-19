@@ -14,7 +14,7 @@ import {
   moneyText,
   toThousandths,
 } from "../../shared/money";
-import { getOrCreatePublicToken, resetRateLimit } from "../services/auth-store";
+import { getOrCreatePublicToken } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { cardChargeNote } from "./public";
 
@@ -26,7 +26,6 @@ afterEach(() => {
 
 async function setup(currencyCode: string, unitCost: string, taxPercent?: number) {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

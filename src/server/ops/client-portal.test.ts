@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
-import { getOrCreatePublicToken, resetRateLimit } from "../services/auth-store";
+import { getOrCreatePublicToken } from "../services/auth-store";
 import { CLIENT_PORTAL_COOKIE_NAME } from "../services/client-portal-store";
 import { configureEmailBinding } from "../services/email-service";
 import { TEST_OWNER } from "../test-utils";

@@ -2,11 +2,9 @@
 // form and the update refuse, and a repeated create made a second entry. Fictional data only.
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_OWNER } from "./test-utils";
-import { resetRateLimit } from "./services/auth-store";
 
 let app: ReturnType<typeof createTestApp>;
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   const r = await app.request("POST", "/api/setup", {
     business: { name: "Example Trading", country: "US", currency: "USD", timezone: "UTC" },

@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { agreementTranslator } from "../../shared/agreement-i18n";
 import { createTypedResource } from "../repositories/resources";
-import { resetRateLimit } from "../services/auth-store";
 import { generateAgreementPdfBuffer } from "../services/pdf-service";
 import { readablePdf } from "../pdf-test-text";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -19,7 +18,6 @@ const any = (v: unknown) => v as Record<string, any>;
 
 beforeEach(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

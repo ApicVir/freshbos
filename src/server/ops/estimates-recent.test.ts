@@ -3,7 +3,6 @@
  * Recent… and the Terms a new estimate remembers from the last one (FreshBooks parity, #515, #516).
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -15,7 +14,6 @@ afterEach(() => {
 describe("Recent estimates", () => {
   it("lists the newest created first, leaves deleted ones out, and carries their terms", async () => {
     t = createTestApp();
-    resetRateLimit("setup-ip:unknown");
     await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
     const app = t;
     const acme = (

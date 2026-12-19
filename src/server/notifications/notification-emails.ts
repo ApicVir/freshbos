@@ -1170,12 +1170,15 @@ function shareLinkMarker(kind: "invoice" | "estimate", sourceId: string): string
 const SHARE_LINK_MARKER = /\[\[freshbos-share-link:(invoice|estimate):([^\]\s]+)\]\]/g;
 
 /** What was sent (with the real share links) and what Sent Emails keeps (without them). */
-export function resolveShareLinks(body: string): { sent: string; stored: string } {
+export function resolveShareLinks(
+  db: DatabaseClient,
+  body: string,
+): { sent: string; stored: string } {
   if (!body.includes("[[freshbos-share-link:")) return { sent: body, stored: body };
   return {
     sent: body.replaceAll(
       SHARE_LINK_MARKER,
-      (_m, kind: "invoice" | "estimate", id: string) => portalUrlFor(kind, id) ?? "",
+      (_m, kind: "invoice" | "estimate", id: string) => portalUrlFor(db, kind, id) ?? "",
     ),
     stored: body.replaceAll(SHARE_LINK_MARKER, "[link to view online, not stored]"),
   };
@@ -2146,7 +2149,7 @@ export async function deliverNotificationEmails(
           .run();
       try {
         // Share links go into the email but not into Sent Emails.
-        const links = resolveShareLinks(row.body);
+        const links = resolveShareLinks(db, row.body);
         const sent = await sendEmail(db, {
           toEmail: row.toEmail,
           subject: row.subject,
@@ -2272,6 +2275,7 @@ export async function sendPaymentThankYou(
   },
 ) {
   const links = resolveShareLinks(
+    deps.db,
     input.body.replaceAll(THANK_YOU_LINK_FIELD, shareLinkMarker("invoice", input.invoiceSourceId)),
   );
   return sendEmail(deps.db, {

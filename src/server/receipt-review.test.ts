@@ -6,7 +6,6 @@
 import { beforeEach, afterEach, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
-import { resetRateLimit } from "./services/auth-store";
 import { configureAiBinding } from "./ai/decider";
 import { ingestReceiptEmail } from "./receipts/inbox";
 import { writeSettingsSection } from "./settings-store";
@@ -24,7 +23,6 @@ function draftCount() {
   return (app.sqlite.prepare("SELECT count(*) AS n FROM expense_drafts").get() as { n: number }).n;
 }
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: {

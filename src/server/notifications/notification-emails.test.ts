@@ -6,7 +6,7 @@ import { runProfile } from "../recurring/recurring";
 import { runRetainer } from "../recurring/retainers";
 import { runReport } from "../repositories/reports";
 import { createTypedResource } from "../repositories/resources";
-import { getOrCreatePublicToken, resetRateLimit } from "../services/auth-store";
+import { getOrCreatePublicToken } from "../services/auth-store";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
@@ -30,7 +30,6 @@ afterEach(() => {
 type Sent = { to: string[]; subject: string; text: string };
 
 async function setup(opts: { email?: boolean; failSends?: number } = {}) {
-  resetRateLimit("setup-ip:unknown");
   const t = createTestApp({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: WEBHOOK_SECRET });
   apps.push(t);
   expect(

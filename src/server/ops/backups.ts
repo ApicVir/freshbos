@@ -32,6 +32,7 @@ import { randomToken } from "../security/passwords";
 import { hasCredential, hasTwoFactor, rateLimit, verifyPassword } from "../services/auth-store";
 import { ExportTableInput, exportTablePage, listExportTables } from "./admin";
 import { forgetRestoredCaches, RestoreInput, runRestore } from "./admin-restore";
+import { perDatabase } from "../runtime/per-database";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -97,8 +98,8 @@ export async function requireFreshAuth(
   const session = requireOwner(ctx);
   const { sqlite } = ctx;
   if (
-    !rateLimit(`backup-auth:${session.userSourceId}`, 10, FIFTEEN_MIN) ||
-    !rateLimit(`backup-auth-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN)
+    !rateLimit(ctx.sqlite, `backup-auth:${session.userSourceId}`, 10, FIFTEEN_MIN) ||
+    !rateLimit(ctx.sqlite, `backup-auth-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN)
   )
     throw new OpError(429, "Too many attempts. Try again in a few minutes.");
   if (
@@ -138,9 +139,11 @@ type Grant = {
   /** A download's grant starts one download only. */
   started: boolean;
 };
-const grants = new Map<string, Grant>();
+/** Grants of each database (perDatabase): a grant never works in another business's object. */
+const grantsOf = perDatabase(() => new Map<string, Grant>());
 
-function issueGrant(userSourceId: string, purpose: GrantPurpose): string {
+function issueGrant(ctx: OpContext, userSourceId: string, purpose: GrantPurpose): string {
+  const grants = grantsOf(ctx.sqlite);
   const now = Date.now();
   for (const [k, g] of grants) if (g.expiresAt <= now) grants.delete(k);
   const token = randomToken(24);
@@ -150,6 +153,7 @@ function issueGrant(userSourceId: string, purpose: GrantPurpose): string {
 
 function takeGrant(ctx: OpContext, token: string, purpose: GrantPurpose): Grant {
   const session = requireOwner(ctx);
+  const grants = grantsOf(ctx.sqlite);
   const grant = grants.get(token);
   if (
     !grant ||
@@ -162,11 +166,6 @@ function takeGrant(ctx: OpContext, token: string, purpose: GrantPurpose): Grant 
   }
   grant.expiresAt = Date.now() + GRANT_IDLE_MS;
   return grant;
-}
-
-/** Test hook. */
-export function resetBackupGrants() {
-  grants.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -187,7 +186,7 @@ export const status = defineOp({
     const newest = points[0];
     return {
       ok: true as const,
-      pitrAvailable: pitrConfigured(),
+      pitrAvailable: pitrConfigured(ctx.sqlite),
       restorePoints: points.map(pointForClient),
       /** The newest point is an undo point: "Undo the last restore" restores it. */
       undoPointId: newest?.kind === "undo" && isRestorable(newest) ? newest.id : null,
@@ -210,7 +209,7 @@ export const authorize = defineOp({
     const { userSourceId } = await requireFreshAuth(ctx, input);
     return {
       ok: true as const,
-      grant: issueGrant(userSourceId, input.purpose),
+      grant: issueGrant(ctx, userSourceId, input.purpose),
       expiresInSeconds: GRANT_IDLE_MS / 1000,
     };
   },
@@ -274,7 +273,7 @@ export const restore = defineOp({
     );
     const result = runRestore(ctx.sqlite, step);
     forgetRestoredCaches(ctx.services);
-    grants.delete(token);
+    grantsOf(ctx.sqlite).delete(token);
     // After the commit: the backup brought its own activity log.
     ctx.services.recordEvent("backup.restored", "backups", {
       userSourceId: grant.userSourceId,
