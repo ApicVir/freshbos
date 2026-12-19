@@ -37,10 +37,15 @@ class TestDatabaseDO extends FreshbosDatabaseDO {
 type Database = ReturnType<typeof createDatabase>;
 
 /** `ctx.storage` on better-sqlite3: the SQL API, transactionSync, alarms and PITR. */
-function fakeStorage(database: Database) {
+function fakeStorage(database: Database, kv = new Map<string, unknown>()) {
   const sqlite = database.sqlite;
   let n = 0;
   return {
+    kv,
+    get: async (key: string) => kv.get(key),
+    put: async (key: string, value: unknown) => {
+      kv.set(key, value);
+    },
     sql: {
       get databaseSize() {
         return 0;
@@ -90,12 +95,13 @@ async function start(
   database: Database,
   env: Record<string, unknown> = {},
   storageOverrides: Partial<ReturnType<typeof fakeStorage>> = {},
+  idName?: string,
 ) {
   const storage = { ...fakeStorage(database), ...storageOverrides };
   let ready: Promise<unknown> = Promise.resolve();
   const ctx = {
     storage,
-    id: { toString: () => "primary" },
+    id: { toString: () => "primary", name: idName },
     waitUntil: () => {},
     blockConcurrencyWhile: (fn: () => Promise<unknown>) => (ready = fn()),
     abort: vi.fn(),
@@ -370,5 +376,43 @@ describe("a completed update", () => {
       meta,
     );
     expect(status.body).toMatchObject({ updateFailed: true, restorePoint: { id: point!.id } });
+  });
+});
+
+describe("which business an object is", () => {
+  it("keeps the name the Worker first routed by, and refuses requests meant for another", async () => {
+    const database = createDatabase(":memory:");
+    database.sqlite.exec(WORKER_SCHEMA_DDL);
+    migrateDatabase(database.sqlite);
+    const { object, storage } = await start(database);
+    expect((await object.call("system.health", undefined, { ...meta, doName: "primary" })).ok).toBe(
+      true,
+    );
+    expect(storage.kv.get("freshbos:doName")).toBe("primary");
+    const wrong = await object.call("system.health", undefined, {
+      ...meta,
+      doName: "business:biz_abcdef0123",
+    });
+    expect(wrong).toMatchObject({ ok: false, status: 503 });
+    // A later start (an alarm, after a deploy) knows its name without ctx.id.name.
+    const again = await start(database, {}, { kv: storage.kv, get: storage.get, put: storage.put });
+    expect(
+      (
+        await again.object.call("system.health", undefined, {
+          ...meta,
+          doName: "business:biz_abcdef0123",
+        })
+      ).status,
+    ).toBe(503);
+  });
+
+  it("refuses a name that disagrees with ctx.id.name", async () => {
+    const database = createDatabase(":memory:");
+    database.sqlite.exec(WORKER_SCHEMA_DDL);
+    migrateDatabase(database.sqlite);
+    const { object, storage } = await start(database, {}, {}, "business:biz_abcdef0123");
+    const res = await object.call("system.health", undefined, { ...meta, doName: "primary" });
+    expect(res).toMatchObject({ ok: false, status: 503 });
+    expect(storage.kv.has("freshbos:doName")).toBe(false);
   });
 });

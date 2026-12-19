@@ -56,7 +56,7 @@ export async function forwardToAuth(request: Request): Promise<Response> {
   // business: the one switched to, or business #1).
   const target = await requestStub(request);
   if (!target) return new Response(JSON.stringify({ error: "Unknown business" }), { status: 404 });
-  const res = await target.stub.auth(serialized);
+  const res = await target.stub.auth(serialized, { doName: target.doName });
   const out = new Headers();
   for (const [key, value] of res.headers) out.append(key, value);
   out.set("X-Content-Type-Options", "nosniff");
