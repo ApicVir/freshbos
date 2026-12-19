@@ -91,6 +91,7 @@ export const domainOps = {
   "expenses.bulkUpdate": expenses.bulkUpdate,
   "expenses.markAsBillPayment": expenseBillPayment.markAsBillPayment,
   "expenses.exportReceipts": expenses.exportReceipts,
+  "expenses.exportReceiptFile": expenses.exportReceiptFile,
   "expenses.mileage.list": mileage.list,
   "expenses.mileage.get": mileage.get,
   "expenses.mileage.create": mileage.create,

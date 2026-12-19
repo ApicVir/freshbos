@@ -13,6 +13,7 @@
 import { readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serialize } from "node:v8";
 import { vi } from "vite-plus/test";
 import { APP_COMMIT, APP_VERSION } from "../shared/version";
 import type { AppServices } from "./app-context";
@@ -36,13 +37,34 @@ export type StartBackend = {
   adminToken?: string | null;
   /** Worker vars as strings (APP_URL, ENVIRONMENT, ALLOWED_ORIGINS, ...), read by the route helpers. */
   vars: Record<string, string>;
+  /** Worker bindings the routes read from `env` (e.g. a fake FILES R2 bucket). */
+  bindings?: Record<string, unknown>;
   /** Recovery mode, as the Durable Object enters it when start-up fails. */
   recovery?: RecoveryState | null;
   /** The migration hold store (the R2 bucket). */
   hold?: HoldStore | null;
   /** Counts `restart()` calls (the Durable Object's ctx.abort()). */
   restarts?: number;
+  /**
+   * The most bytes one RPC argument or result may take, serialized (workerd: 32 MiB). Tests lower
+   * it to show a download stays under the limit without making 32 MiB of files.
+   */
+  rpcLimitBytes?: number;
 };
+
+/** Workers RPC: "Serialized RPC arguments or return values are limited to 32MiB". */
+export const RPC_LIMIT_BYTES = 32 * 1024 * 1024;
+
+/** Throws like workerd when a value crosses the RPC size limit. */
+function checkRpcSize(value: unknown): void {
+  if (value === undefined) return;
+  const limit = current?.rpcLimitBytes ?? RPC_LIMIT_BYTES;
+  const size = serialize(value).byteLength;
+  if (size > limit)
+    throw new Error(
+      `Serialized RPC arguments or return values are limited to ${limit} bytes, but the size of this value was: ${size} bytes.`,
+    );
+}
 
 // The backend the mocked `cloudflare:workers` talks to. Tests in a file run one at a time.
 let current: StartBackend | null = null;
@@ -51,17 +73,18 @@ let currentEnv: Record<string, unknown> = {};
 const databaseNamespace = {
   idFromName: (name: string) => name,
   get: () => ({
-    call: async (op: string, input: unknown, meta: RequestMeta) =>
-      current!.recovery
-        ? recoveryOpResult()
-        : rpcCopy(
-            await executeOp(
-              { services: current!.services, adminToken: current!.adminToken ?? null },
-              op,
-              rpcCopy(input),
-              rpcCopy(meta),
-            ),
-          ),
+    call: async (op: string, input: unknown, meta: RequestMeta) => {
+      if (current!.recovery) return recoveryOpResult();
+      checkRpcSize(input);
+      const result = await executeOp(
+        { services: current!.services, adminToken: current!.adminToken ?? null },
+        op,
+        rpcCopy(input),
+        rpcCopy(meta),
+      );
+      checkRpcSize(result);
+      return rpcCopy(result);
+    },
     auth: async (request: SerializedRequest) =>
       rpcCopy(await handleAuthRequest(current!.services, rpcCopy(request))),
     recoveryRequest: async (input: RecoveryInput | null, meta: { clientIp: string }) =>
@@ -169,7 +192,7 @@ const rpcCopy = <T>(value: T): T => (value === undefined ? value : structuredClo
 /** Serves one request through the Start API routes against `backend`. */
 export async function startFetch(backend: StartBackend, request: Request): Promise<Response> {
   current = backend;
-  currentEnv = { ...backend.vars };
+  currentEnv = { ...backend.vars, ...backend.bindings };
 
   const url = new URL(request.url);
   const matched = matchRoute(url.pathname);

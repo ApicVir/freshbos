@@ -109,6 +109,8 @@ export async function callDb<K extends OpName>(
  * answers in one call. Without one the whole list is read a page at a time and streamed: a large
  * list (tens of thousands of invoices) is more than one Durable Object call may return (32 MiB) or
  * hold. Rows that move between pages while it streams (a record added meanwhile) aren't repeated.
+ * An op whose pages can be short (rows it filters out after paging) answers `nextOffset` (null on
+ * the last page); otherwise a short page is the last.
  */
 export async function callDbList<K extends OpName>(
   request: Request,
@@ -118,10 +120,18 @@ export async function callDbList<K extends OpName>(
 ): Promise<Response> {
   if (input.limit !== undefined) return callDb(request, op, input);
   const startOffset = input.offset ?? 0;
+  const nextAfter = (data: unknown, rows: unknown[], from: number): number | null => {
+    if (data && typeof data === "object" && "nextOffset" in data) {
+      const next = (data as { nextOffset?: unknown }).nextOffset;
+      return typeof next === "number" && next > from ? next : null;
+    }
+    return rows.length < pageRows ? null : from + rows.length;
+  };
   const firstResult = await callOp(request, op, { ...input, limit: pageRows, offset: startOffset });
   const firstRows = firstResult.ok ? (firstResult.data as { data?: unknown } | null)?.data : null;
-  if (!firstResult.ok || !Array.isArray(firstRows) || firstRows.length < pageRows)
-    return opResponse(firstResult);
+  if (!firstResult.ok || !Array.isArray(firstRows)) return opResponse(firstResult);
+  let nextOffset = nextAfter(firstResult.ok ? firstResult.data : null, firstRows, startOffset);
+  if (nextOffset === null) return opResponse(firstResult);
 
   const headers = new Headers({ "Content-Type": "application/json; charset=utf-8" });
   for (const [name, value] of firstResult.headers) headers.append(name, value);
@@ -136,20 +146,20 @@ export async function callDbList<K extends OpName>(
     return `${String(id)}\u0000${String(r.attachment_source_id ?? "")}`;
   };
   let page: unknown[] | null = firstRows;
-  let offset = startOffset + firstRows.length;
   let opened = false;
   let wroteRow = false;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       if (!page) {
-        const next = await callOp(request, op, { ...input, limit: pageRows, offset });
+        const from = nextOffset!;
+        const next = await callOp(request, op, { ...input, limit: pageRows, offset: from });
         const rows = next.ok ? (next.data as { data?: unknown } | null)?.data : null;
         if (!Array.isArray(rows)) {
           controller.error(new Error(next.ok ? "List page has no rows" : next.error));
           return;
         }
         page = rows;
-        offset += rows.length;
+        nextOffset = nextAfter(next.ok ? next.data : null, rows, from);
       }
       let text = opened ? "" : '{"data":[';
       opened = true;
@@ -162,7 +172,7 @@ export async function callDbList<K extends OpName>(
         text += (wroteRow ? "," : "") + JSON.stringify(row);
         wroteRow = true;
       }
-      const last = page.length < pageRows;
+      const last = nextOffset === null;
       page = null;
       if (last) text += "]}";
       controller.enqueue(encoder.encode(text));

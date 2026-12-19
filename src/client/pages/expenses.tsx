@@ -137,8 +137,13 @@ export type FileRow = {
   entity_type?: string | null;
   entity_source_id?: string | null;
   relation?: string | null;
+  /** Every record the file is linked to (one row per file; the first link is also above). */
+  links?: Array<{ entityType: string; entitySourceId: string; relation: string | null }>;
   raw_json?: unknown;
 };
+
+/** True when the file is attached to a record (expense, bill, …). */
+const fileIsLinked = (f: FileRow) => Boolean(f.links?.length || f.entity_source_id);
 
 type ExpenseDetailResponse = {
   data: {
@@ -5605,7 +5610,7 @@ export function UploadsPage() {
   const allFiles: FileRow[] = filesQuery.data ?? [];
 
   async function handleDeleteFile(f: FileRow) {
-    const linked = allFiles.some((x) => x.source_id === f.source_id && x.entity_source_id);
+    const linked = fileIsLinked(f);
     const name = f.original_filename || f.source_id;
     const question = linked
       ? `Delete "${name}"? It is attached to a record and will be removed from it too.`
@@ -5642,15 +5647,7 @@ export function UploadsPage() {
   }, [categoriesQuery.data]);
 
   // Documents not yet linked to an expense/bill (server state, survives reloads).
-  const unlinkedFiles = useMemo(() => {
-    const linked = new Set(allFiles.filter((f) => f.entity_source_id).map((f) => f.source_id));
-    const seen = new Set<string>();
-    return allFiles.filter((f) => {
-      if (linked.has(f.source_id) || seen.has(f.source_id)) return false;
-      seen.add(f.source_id);
-      return true;
-    });
-  }, [allFiles]);
+  const unlinkedFiles = useMemo(() => allFiles.filter((f) => !fileIsLinked(f)), [allFiles]);
 
   async function handleUploadFiles(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
@@ -6030,12 +6027,9 @@ export function UploadsPage() {
           searchPlaceholder="Search documents…"
           filterPredicate={(f, q) => {
             const name = String(f.original_filename ?? f.source_id ?? "").toLowerCase();
-            return (
-              name.includes(q.toLowerCase()) ||
-              String(f.entity_source_id ?? "")
-                .toLowerCase()
-                .includes(q.toLowerCase())
-            );
+            const needle = q.toLowerCase();
+            const linkIds = f.links?.map((l) => l.entitySourceId) ?? [f.entity_source_id ?? ""];
+            return name.includes(needle) || linkIds.some((id) => id.toLowerCase().includes(needle));
           }}
           pageSizeDefault={30}
           loading={filesQuery.isLoading}
