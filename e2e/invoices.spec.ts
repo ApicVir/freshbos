@@ -88,6 +88,47 @@ test("invoice with lines, discount and a compound tax totals to the cent", async
   await expect(view).toContainText(new RegExp(`${pst} \\(10%\\)\\s*\\$23\\.72`));
 });
 
+/** #663 a money field shows the formatted amount when it's left, and a plain number to edit. */
+test("rate shows $10.00 when left, a plain number when edited, and takes a typed $", async ({
+  page,
+}) => {
+  const client = await createClient(page);
+  await page.goto("/invoices/new");
+  await pickClient(page, client.organization);
+  const rate = page.getByRole("textbox", { name: "Rate" }).first();
+  const qty = page.getByRole("textbox", { name: "Qty" }).first();
+
+  await rate.fill("10");
+  await qty.focus();
+  await expect(rate).toHaveValue("$10.00");
+  // Back in the field: the plain number, ready to edit.
+  await rate.focus();
+  await expect(rate).toHaveValue("10.00");
+
+  // A typed "$" is dropped, never refused.
+  await rate.press("ControlOrMeta+a");
+  await rate.pressSequentially("$25");
+  await expect(rate).toHaveValue("25");
+  await expect(rate).not.toHaveAttribute("aria-invalid", "true");
+  await qty.focus();
+  await expect(rate).toHaveValue("$25.00");
+
+  // Typing over the formatted amount, symbol and all.
+  await rate.fill("$12.50");
+  await qty.focus();
+  await expect(rate).toHaveValue("$12.50");
+
+  // Extra decimals that were typed are kept.
+  await rate.fill("10.1234");
+  await qty.focus();
+  await expect(rate).toHaveValue("$10.1234");
+  // Quantity stays a plain number.
+  await qty.fill("2");
+  await rate.focus();
+  await expect(qty).toHaveValue("2");
+  await expect(page.getByRole("main")).toContainText("$20.25");
+});
+
 /** #518 lines reorder by keyboard (and drag), #517 typed lines are added to Items. */
 test("reorder lines with the keyboard; typed lines become items", async ({ page }) => {
   const client = await createClient(page);

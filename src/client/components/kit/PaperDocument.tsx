@@ -2480,6 +2480,7 @@ export function PaperDocumentEditor({
                         allowNegative
                         maxDecimals={UNIT_COST_DECIMALS}
                         aria-label="Rate"
+                        currency={currencyCode}
                         className="input"
                         style={{
                           textAlign: "right",
@@ -2769,6 +2770,7 @@ export function PaperDocumentEditor({
                           <DecimalInput
                             className="input"
                             aria-label="Discount amount"
+                            currency={currencyCode}
                             style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
                             value={discountFlat}
                             onValueChange={(v) => {
@@ -2931,6 +2933,7 @@ export function PaperDocumentEditor({
                             <DecimalInput
                               className="input"
                               aria-label="Deposit amount"
+                              currency={currencyCode}
                               style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
                               value={depositFlat}
                               onValueChange={(v) => {
@@ -3097,6 +3100,7 @@ export function PaperDocumentEditor({
                           maxIntegerDigits={schedule.mode === "percent" ? 3 : 9}
                           className="input"
                           aria-label={`Installment ${i + 1} ${schedule.mode === "percent" ? "percent" : "amount"}`}
+                          currency={schedule.mode === "percent" ? undefined : currencyCode}
                           style={{ width: 96, height: 28, fontSize: 12 }}
                           value={inst.value}
                           onValueChange={(_, value) => updateInstallment(i, { value })}

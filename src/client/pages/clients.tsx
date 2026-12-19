@@ -3652,6 +3652,7 @@ function NewCreditModal({
                   Amount
                 </label>
                 <DecimalInput
+                  currency={currencyCode}
                   id="new-credit-amount"
                   className="input"
                   required
@@ -3768,6 +3769,7 @@ function NewRetainerModal({
               <div className="field">
                 <label className="req">Monthly Fee</label>
                 <DecimalInput
+                  currency={currencyCode}
                   className="input"
                   required
                   value={amount}

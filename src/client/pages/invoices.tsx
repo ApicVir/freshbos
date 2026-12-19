@@ -3290,6 +3290,7 @@ function ApplyCreditModal({
                     Amount to apply ({invoice.currencyCode})
                   </label>
                   <DecimalInput
+                    currency={creditCurrency}
                     id="apply-credit-amount"
                     className="input"
                     maxDecimals={settleDecimals(creditCurrency, [
@@ -4521,6 +4522,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Excess Hourly Rate</label>
                 <DecimalInput
+                  currency={currencyCode}
                   aria-label="Excess Hourly Rate"
                   className="input"
                   value={excessRate}
@@ -4530,6 +4532,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Retainer Fee Amount</label>
                 <DecimalInput
+                  currency={currencyCode}
                   aria-label="Retainer Fee Amount"
                   className="input"
                   value={amount}

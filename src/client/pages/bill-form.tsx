@@ -612,6 +612,7 @@ export function useBillForm({
                 className="input num"
                 maxDecimals={UNIT_COST_DECIMALS}
                 aria-label={`Rate${n}`}
+                currency={cur}
                 placeholder={zeroText}
                 value={l.rate}
                 onValueChange={(_, text) => updateLine(l.key, { rate: text })}
@@ -672,6 +673,7 @@ export function useBillForm({
                 <DecimalInput
                   className="input num"
                   aria-label={`Tax amount${n}`}
+                  currency={cur}
                   placeholder={autoTax[0] ? formatCurrencyMinor(autoTax[0], cur) : zeroText}
                   value={l.taxAmount}
                   onValueChange={(_, text) => updateLine(l.key, { taxAmount: text })}
@@ -680,6 +682,7 @@ export function useBillForm({
                   <DecimalInput
                     className="input num"
                     aria-label={`Second tax amount${n}`}
+                    currency={cur}
                     placeholder={autoTax[1] ? formatCurrencyMinor(autoTax[1], cur) : zeroText}
                     value={l.taxAmount2}
                     onValueChange={(_, text) => updateLine(l.key, { taxAmount2: text })}

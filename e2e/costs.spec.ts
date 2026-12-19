@@ -80,7 +80,7 @@ test("bill with lines and tax, then paid", async ({ page }) => {
   await expect(row).toContainText("$108.00");
   await row.click();
   await expect(page.getByRole("main")).toContainText(/Still owed\s*\$108\.00/);
-  await expect(page.getByRole("textbox", { name: "Payment Amount" })).toHaveValue("108.00");
+  await expect(page.getByRole("textbox", { name: "Payment Amount" })).toHaveValue("$108.00");
   await page.getByLabel("Payment Method").selectOption("Check");
   await page.getByRole("button", { name: "Record Payment" }).click();
   await expect(page.getByText("Recorded $108.00 payment on bill")).toBeVisible();
