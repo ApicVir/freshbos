@@ -866,6 +866,55 @@ export async function runRecurringStep(
   return recurringPendingAt(deps.db);
 }
 
+/** A template the scheduler bills: Active and not deleted (archived ones still bill, as in FreshBooks). */
+function running(p: { status?: unknown; visibilityState?: unknown }): boolean {
+  return (
+    String(p.status ?? "active").toLowerCase() === "active" && Number(p.visibilityState ?? 0) !== 1
+  );
+}
+
+/**
+ * Resuming a paused template, or restoring a deleted one, picks up at its first scheduled date on or
+ * after today (same cadence and day of the month): the dates it missed while stopped aren't billed
+ * (#325), as a resumed recurring expense isn't back-filled (#321). An issue date that failed
+ * (rawJson.issue_error) is kept, so it's issued on resume. `before` is the template before the
+ * change; returns the new next issue date, or null when nothing moved.
+ */
+export function resumeTemplateSchedule(
+  db: DatabaseClient,
+  profileSourceId: string,
+  before: { status?: unknown; visibilityState?: unknown; rawJson?: unknown } | null | undefined,
+): string | null {
+  if (!before || running(before)) return null;
+  const p = db
+    .select()
+    .from(recurringProfiles)
+    .where(eq(recurringProfiles.sourceId, profileSourceId))
+    .get();
+  if (!p || !running(p) || !p.nextDate || !parseFrequency(p.frequency)) return null;
+  const today = businessToday(loadReportBusinessInfo(db));
+  if (p.nextDate >= today) return null;
+  const raw = isRecord(p.rawJson) ? p.rawJson : {};
+  // Read from before the change: saving the template clears the error so the date is retried.
+  const failed = isRecord(before.rawJson) ? before.rawJson.issue_error : null;
+  if (isRecord(failed) && failed.issueDate === p.nextDate) return null;
+  const anchorDay = scheduleAnchorDay({ ...p, anchorDay: Number(raw.anchor_day) || null });
+  let next: string | null = p.nextDate;
+  // Bounded: a daily schedule stopped for decades is still a few thousand steps.
+  for (let i = 0; next && next < today && i < 40_000; i++)
+    next = nextIssueDate(next, p.frequency, anchorDay);
+  if (!next || next === p.nextDate) return null;
+  db.update(recurringProfiles)
+    .set({
+      nextDate: next,
+      // The day of the month is kept for monthly schedules, not taken from the new date.
+      rawJson: { ...raw, next_date: next, anchor_day: anchorDay ?? raw.anchor_day },
+    })
+    .where(eq(recurringProfiles.sourceId, profileSourceId))
+    .run();
+  return next;
+}
+
 /** "Generate now": issues the next invoice of a template immediately (dated today) and advances it. */
 export async function generateNow(
   deps: Deps,

@@ -357,7 +357,8 @@ describe("recurring template options (#244)", () => {
     const tpl = await create(t, {
       clientSourceId: client.sourceId,
       amount: "100",
-      nextDate: "2000-01-01",
+      // In the future: a template resumed with a past date picks up from today (#325).
+      nextDate: "2999-01-01",
     });
     t.sqlite
       .prepare("UPDATE recurring_profiles SET visibility_state = 2 WHERE source_id = ?")
@@ -366,7 +367,7 @@ describe("recurring template options (#244)", () => {
       .json.data as Rec[];
     expect(listed.map((r) => r.sourceId)).toContain(tpl.sourceId);
 
-    const due = () => dueProfiles(t.db, "2000-01-02").map((p) => p.sourceId);
+    const due = () => dueProfiles(t.db, "2999-01-02").map((p) => p.sourceId);
     expect(due()).not.toContain(tpl.sourceId); // Paused
     await save(t, tpl.sourceId, { status: "Active" });
     expect(due()).toContain(tpl.sourceId);
