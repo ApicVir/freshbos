@@ -2217,6 +2217,8 @@ function depositOf(
   const percent = num(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent);
   let amount = num(raw.depositAmount ?? raw.deposit_amount);
   if (amount <= 0 && percent > 0) amount = Math.round(total * percent) / 100;
+  // Never more than the total, as Checkout charges it (shared/deposit.ts).
+  amount = Math.min(amount, Math.max(0, total));
   return amount > 0 ? { amount, percent } : null;
 }
 

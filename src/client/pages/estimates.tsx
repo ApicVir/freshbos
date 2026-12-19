@@ -52,7 +52,7 @@ import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycl
 import type { HiddenView } from "./documents/lifecycle";
 import {
   copiedDocumentFields,
-  copyLine,
+  copyLines,
   documentDeposit,
   documentStyle,
 } from "./documents/line-taxes";
@@ -180,7 +180,7 @@ export function EstimatesPage() {
   const duplicate = (e: EstimateRow) =>
     run(async () => {
       const raw = (e.rawJson ?? {}) as Raw;
-      const lines = ((raw.lines as Raw[] | undefined) ?? []).map(copyLine);
+      const lines = copyLines(raw.lines);
       const r = await createEstimate.mutateAsync({
         clientSourceId: e.clientSourceId,
         currencyCode: e.currencyCode ?? defaultCurrency(),
@@ -901,7 +901,7 @@ export function EstimateDetailPage() {
         notes: raw.notes,
         terms: raw.terms,
         ...copiedDocumentFields(est, raw),
-        lines: rawLines.map(copyLine),
+        lines: copyLines(rawLines),
       });
       toast("Estimate duplicated", "success");
       if (r.data?.sourceId) {

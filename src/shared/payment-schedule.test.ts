@@ -2,11 +2,13 @@ import { describe, expect, it } from "vite-plus/test";
 import { chosenAmountError, paymentChoices } from "./deposit";
 import {
   addMonths,
+  convertedSchedule,
   evenSchedule,
   installmentAmountsMinor,
   invoicePaymentSchedule,
   nextInstallment,
   normalizePaymentSchedule,
+  resizedInstallments,
   scheduleProgress,
   validatePaymentSchedule,
 } from "./payment-schedule";
@@ -159,5 +161,65 @@ describe("paying an installment", () => {
         installment: { dueMinor: 4000, position: 1, count: 2, dueDate: "2027-01-01" },
       }).installment?.dueMinor,
     ).toBe(1000);
+  });
+});
+
+// #314: the editor's schedule controls, and the API's percent check.
+describe("editing a schedule (#314)", () => {
+  it("accepts percents kept to 4 decimals that add up to exactly 100", () => {
+    expect(
+      validatePaymentSchedule(
+        pct(["2027-01-01", "33.3333"], ["2027-02-01", "33.3333"], ["2027-03-01", "33.3334"]),
+        1,
+      ),
+    ).toBe(null);
+    expect(
+      validatePaymentSchedule(
+        pct(["2027-01-01", "33.3333"], ["2027-02-01", "33.3333"], ["2027-03-01", "33.3333"]),
+        1,
+      ),
+    ).toMatch(/100%/);
+  });
+
+  it("adds installments a month apart, in order, when the count goes up by more than one", () => {
+    const two = [
+      { dueDate: "2027-01-15", value: "50" },
+      { dueDate: "2027-02-15", value: "50" },
+    ];
+    const four = resizedInstallments(two, evenSchedule(4, "2027-01-15").installments);
+    expect(four.map((i) => i.dueDate)).toEqual([
+      "2027-01-15",
+      "2027-02-15",
+      "2027-03-15",
+      "2027-04-15",
+    ]);
+    expect(four.map((i) => i.value)).toEqual(["25", "25", "25", "25"]);
+    expect(validatePaymentSchedule({ mode: "percent", installments: four }, 1)).toBe(null);
+    // The second date moved to Jun 15 first: the new ones follow it.
+    const moved = resizedInstallments(
+      [two[0], { dueDate: "2027-06-15", value: "50" }],
+      evenSchedule(4, "2027-01-15").installments,
+    );
+    expect(moved.map((i) => i.dueDate)).toEqual([
+      "2027-01-15",
+      "2027-06-15",
+      "2027-07-15",
+      "2027-08-15",
+    ]);
+    // Going down keeps the first dates.
+    expect(
+      resizedInstallments(four, evenSchedule(2, "2027-01-15").installments).map((i) => i.dueDate),
+    ).toEqual(["2027-01-15", "2027-02-15"]);
+  });
+
+  it("switches Flat Amount to % adding up to exactly 100, and back", () => {
+    const flat = amt(["2027-01-01", "100.00"], ["2027-02-01", "100.00"], ["2027-03-01", "100.00"]);
+    const percent = convertedSchedule(flat, "percent", 30000);
+    expect(percent.installments.map((i) => i.value)).toEqual(["33.33", "33.33", "33.34"]);
+    expect(validatePaymentSchedule(percent, 30000)).toBe(null);
+    const back = convertedSchedule(percent, "amount", 30000);
+    expect(back.installments.map((i) => i.value)).toEqual(["99.99", "99.99", "100.02"]);
+    expect(validatePaymentSchedule(back, 30000)).toBe(null);
+    expect(convertedSchedule(flat, "amount", 30000)).toBe(flat);
   });
 });

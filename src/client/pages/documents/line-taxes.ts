@@ -1,5 +1,5 @@
 import { depositProgress } from "../../../shared/deposit";
-import { normalizeLateFee, normalizeReminders } from "../../../shared/late-payments";
+import { isLateFeeLine, normalizeLateFee, normalizeReminders } from "../../../shared/late-payments";
 
 // Per-line tax fields. Lines carry up to two taxes. The rate is a percent and is stored explicitly in
 // taxPercentN / taxRateN. taxAmountN follows the FreshBooks line convention (also a percent) and is only
@@ -41,6 +41,8 @@ export function documentDeposit(
   const percent = rate(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent);
   let amount = rate(raw.depositAmount ?? raw.deposit_amount);
   if (amount <= 0 && percent > 0) amount = Math.round(total * percent) / 100;
+  // Never more than the total: a flat deposit saved before the lines were lowered (as Checkout charges it).
+  amount = Math.min(amount, Math.max(0, total));
   return amount > 0 ? { depositPercent: percent || undefined, depositAmount: amount } : {};
 }
 
@@ -101,6 +103,14 @@ export function copyLine(l: Raw): Raw {
       ? { itemSourceId: String(item) }
       : {}),
   };
+}
+
+/** A document's stored lines, for a duplicate. A late fee is left out: it was charged for the original
+ *  being paid late, and the copy gets its own if it is paid late. */
+export function copyLines(lines: unknown): Raw[] {
+  return (Array.isArray(lines) ? (lines as unknown[]) : [])
+    .filter((l): l is Raw => typeof l === "object" && l !== null && !isLateFeeLine(l))
+    .map(copyLine);
 }
 
 /**

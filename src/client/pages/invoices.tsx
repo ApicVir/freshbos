@@ -118,7 +118,7 @@ import type { GenerateNowResult } from "./documents/generate-now";
 import {
   copiedDocumentFields,
   copiedInvoiceSettings,
-  copyLine,
+  copyLines,
   invoiceDeposit,
   documentStyle,
 } from "./documents/line-taxes";
@@ -458,7 +458,7 @@ export function InvoicesPage() {
   const duplicate = (i: InvoiceRow) =>
     run(async () => {
       const raw = (i.rawJson ?? {}) as Raw;
-      const lines = ((raw.lines as Raw[] | undefined) ?? []).map(copyLine);
+      const lines = copyLines(raw.lines);
       const created = await createInvoice.mutateAsync({
         clientSourceId: i.clientSourceId,
         currencyCode: i.currencyCode ?? defaultCurrency(),
@@ -2020,7 +2020,7 @@ export function InvoiceDetailPage() {
         ...copiedDocumentFields(inv, raw),
         ...copiedInvoiceSettings(inv, raw),
         ...duplicatedScheduleFields(raw, inv.createDate, today),
-        lines: rawLines.map(copyLine),
+        lines: copyLines(rawLines),
       });
       toast("Invoice duplicated", "success");
       const id = r.data?.sourceId;
