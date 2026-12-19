@@ -299,29 +299,50 @@ export async function closeClientCheckout(ctx: OpContext, stripe: StripeConfig, 
   const checkoutId = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
   if (!checkoutId) return;
   const recorder = { db: ctx.db, sqlite: ctx.sqlite, services: ctx.services };
-  const paidOnline = () =>
+  const unreachable = () =>
     new OpError(
+      502,
+      "Stripe couldn't be reached to close the client's open payment page. Try again.",
+    );
+  let settled: Awaited<ReturnType<typeof settlePriorCheckout>>;
+  try {
+    settled = await settlePriorCheckout(recorder, stripe, checkoutId);
+  } catch {
+    throw unreachable();
+  }
+  let expireFailed = false;
+  if (settled.state === "open") {
+    try {
+      await expireStripeCheckoutSession(stripe, checkoutId);
+    } catch {
+      expireFailed = true;
+      // Stripe refuses to expire a session the client finished meanwhile: read it again to tell
+      // that apart from Stripe not answering (#659).
+    }
+    try {
+      settled = await settlePriorCheckout(recorder, stripe, checkoutId);
+    } catch {
+      throw unreachable();
+    }
+  }
+  if (settled.state === "recorded")
+    throw new OpError(
       409,
       "The client just paid this invoice online. Reload the invoice to see the payment.",
       { code: "paid_online" },
     );
-  try {
-    let settled = await settlePriorCheckout(recorder, stripe, checkoutId);
-    if (settled.state === "open") {
-      await expireStripeCheckoutSession(stripe, checkoutId);
-      settled = await settlePriorCheckout(recorder, stripe, checkoutId);
-    }
-    if (settled.state === "recorded" || settled.state === "clearing") throw paidOnline();
-    if (settled.state === "open")
-      throw new OpError(
-        409,
-        "The client has this invoice open in Stripe Checkout. Try again in a moment.",
-      );
-  } catch (err) {
-    if (err instanceof OpError) throw err;
+  // A bank debit from the client's Checkout: nothing is recorded until it clears (#659).
+  if (settled.state === "clearing")
     throw new OpError(
-      502,
-      "Stripe couldn't be reached to close the client's open payment page. Try again.",
+      409,
+      "The client paid this invoice by bank debit, and it's still clearing. The payment shows on the invoice once it clears, usually in a few business days.",
+      { code: "payment_clearing" },
+    );
+  if (settled.state === "open") {
+    if (expireFailed) throw unreachable();
+    throw new OpError(
+      409,
+      "The client has this invoice open in Stripe Checkout. Try again in a moment.",
     );
   }
 }
@@ -619,6 +640,14 @@ export const confirm = defineOp({
       savedMethodFromPaymentIntent(intent),
       "domain-api",
     );
-    return { ok: true as const, status: String(intent.status ?? ""), recorded };
+    // What's still due: a charge canceled because the client paid tells staff so; one canceled because
+    // another payment was only started leaves the invoice owing (#659).
+    const now = loadInvoice(ctx, sourceId);
+    return {
+      ok: true as const,
+      status: String(intent.status ?? ""),
+      recorded,
+      outstanding: formatCurrencyMinor(invoiceOutstandingMinor(now), now.currencyCode),
+    };
   },
 });

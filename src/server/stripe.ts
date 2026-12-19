@@ -6,6 +6,7 @@
  * - verify webhook signatures (`Stripe-Signature`, HMAC-SHA256, 5 minute tolerance).
  * Payments are only recorded from verified webhooks; nothing here pretends a charge happened.
  */
+import { gatewayFetch } from "./gateway-fetch";
 import { fromStripeAmount, toStripeAmount } from "../shared/gateway-amounts";
 
 export type StripeConfig = {
@@ -169,7 +170,7 @@ export async function createStripeCheckoutSession(
     params.set(`payment_intent_data[metadata][${k}]`, v);
   }
 
-  const resp = await fetch(stripeUrl(config, "/v1/checkout/sessions"), {
+  const resp = await gatewayFetch("Stripe", stripeUrl(config, "/v1/checkout/sessions"), {
     method: "POST",
     headers: {
       Authorization: `Bearer ${config.secretKey}`,
@@ -177,7 +178,7 @@ export async function createStripeCheckoutSession(
     },
     body: params.toString(),
   });
-  const json = (await resp.json().catch(() => ({}))) as {
+  const json = resp.json as {
     id?: string;
     url?: string;
     expires_at?: number;
@@ -224,13 +225,16 @@ async function stripeCall(
   };
   if (method === "POST") headers["Content-Type"] = "application/x-www-form-urlencoded";
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
-  const resp = await fetch(stripeUrl(config, path), {
+  const resp = await gatewayFetch("Stripe", stripeUrl(config, path), {
     method,
     headers,
     body: method === "POST" ? (params?.toString() ?? "") : undefined,
   });
-  const json = (await resp.json().catch(() => ({}))) as Record<string, any> & StripeErrorBody;
-  return { ok: resp.ok, status: resp.status, json };
+  return {
+    ok: resp.ok,
+    status: resp.status,
+    json: resp.json as Record<string, any> & StripeErrorBody,
+  };
 }
 
 function stripeError(status: number, json: StripeErrorBody): Error & { status: number } {
@@ -1012,14 +1016,15 @@ export async function getStripeCheckoutSession(
   config: StripeConfig,
   id: string,
 ): Promise<StripeCheckoutSessionState | null> {
-  const resp = await fetch(
+  const resp = await gatewayFetch(
+    "Stripe",
     stripeUrl(config, `/v1/checkout/sessions/${encodeURIComponent(id)}?expand[]=payment_intent`),
     {
       headers: { Authorization: `Bearer ${config.secretKey}` },
     },
   );
   if (resp.status === 404) return null;
-  const json = (await resp.json().catch(() => ({}))) as {
+  const json = resp.json as {
     status?: string;
     url?: string;
     amount_total?: number;
@@ -1054,7 +1059,8 @@ export async function getStripeCheckoutSession(
 
 /** Expires an open Checkout Session, so the customer can no longer pay it. */
 export async function expireStripeCheckoutSession(config: StripeConfig, id: string): Promise<void> {
-  const resp = await fetch(
+  const resp = await gatewayFetch(
+    "Stripe",
     stripeUrl(config, `/v1/checkout/sessions/${encodeURIComponent(id)}/expire`),
     {
       method: "POST",
@@ -1062,7 +1068,7 @@ export async function expireStripeCheckoutSession(config: StripeConfig, id: stri
     },
   );
   if (!resp.ok) {
-    const json = (await resp.json().catch(() => ({}))) as { error?: { message?: string } };
+    const json = resp.json as { error?: { message?: string } };
     throw new Error(
       json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`,
     );

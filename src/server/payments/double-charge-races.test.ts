@@ -9,6 +9,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { isInvoicePayable } from "../ops/public-shared";
+import { GATEWAY_TIMEOUT_MS, GatewayTimeoutError, gatewayFetch } from "../gateway-fetch";
 import { clearPayPalTokens } from "../paypal";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import {
@@ -26,6 +27,8 @@ afterEach(() => {
   apps = [];
   vi.unstubAllGlobals();
   clearPayPalTokens();
+  GATEWAY_TIMEOUT_MS.stripe = 25_000;
+  GATEWAY_TIMEOUT_MS.paypal = 25_000;
 });
 
 let ipCounter = 0;
@@ -130,6 +133,23 @@ function fakeStripe() {
     if (method === "GET" && get) return Response.json(orderJson(paypalOrders.get(get[1])!));
     return Response.json({ name: "NOT_FOUND" }, { status: 404 });
   };
+  const hooks = { completeOnExpire: false };
+  const completeSession = (s: Session, bank = false) => {
+    const piId = `pi_${s.id}`;
+    intents.set(piId, {
+      id: piId,
+      object: "payment_intent",
+      amount: s.amount_total,
+      currency: s.currency,
+      status: bank ? "processing" : "succeeded",
+      metadata: s.metadata,
+    });
+    Object.assign(s, {
+      status: "complete",
+      payment_status: bank ? "unpaid" : "paid",
+      payment_intent: piId,
+    });
+  };
   /** How an off-session charge answers: a card succeeds, a bank debit is processing for days. */
   const mode = { offSession: "succeeded" as "succeeded" | "processing" };
 
@@ -144,7 +164,15 @@ function fakeStripe() {
       if (held >= 0) {
         const [h] = holds.splice(held, 1);
         h.reached();
-        await h.gate;
+        // A request the caller gives up on (its timeout) is aborted, as fetch does.
+        const signal = init?.signal;
+        await Promise.race([
+          h.gate,
+          new Promise<never>((_, reject) => {
+            if (signal?.aborted) reject(signal.reason);
+            signal?.addEventListener("abort", () => reject(signal.reason));
+          }),
+        ]);
       }
       const headers = new Headers(init?.headers);
       const params = new URLSearchParams(method === "POST" ? String(init?.body ?? "") : u.search);
@@ -152,7 +180,7 @@ function fakeStripe() {
       if (method === "GET" && path === "/v1/account")
         return Response.json({ id: "acct_x", country: "US", default_currency: "usd" });
       if (method === "GET" && path.startsWith("/v1/country_specs/"))
-        return Response.json({ supported_payment_currencies: ["usd", "eur", "cad"] });
+        return Response.json({ supported_payment_currencies: ["usd", "eur", "cad", "kwd"] });
       if (method === "POST" && path === "/v1/customers") return Response.json({ id: "cus_new" });
       if (method === "POST" && path === "/v1/payment_intents") {
         const known = key ? byKey.get(key) : undefined;
@@ -215,6 +243,11 @@ function fakeStripe() {
       const expire = /^\/v1\/checkout\/sessions\/([^/]+)\/expire$/.exec(path);
       if (method === "POST" && expire) {
         const s = sessions.get(expire[1]);
+        // The client finishes paying just as staff close it: Stripe refuses to expire it.
+        if (s && hooks.completeOnExpire) {
+          hooks.completeOnExpire = false;
+          completeSession(s);
+        }
         if (!s || s.status !== "open")
           return Response.json({ error: { message: "Not open" } }, { status: 400 });
         s.status = "expired";
@@ -251,21 +284,13 @@ function fakeStripe() {
       return true;
     },
     /** The client pays in Checkout: false when it was closed first. */
-    payCheckout(id: string): Session | null {
+    payCheckout(id: string, opts: { bank?: boolean } = {}): Session | null {
       const s = sessions.get(id)!;
       if (s.status !== "open") return null;
-      const piId = `pi_${id}`;
-      intents.set(piId, {
-        id: piId,
-        object: "payment_intent",
-        amount: s.amount_total,
-        currency: s.currency,
-        status: "succeeded",
-        metadata: s.metadata,
-      });
-      Object.assign(s, { status: "complete", payment_status: "paid", payment_intent: piId });
+      completeSession(s, opts.bank);
       return s;
     },
+    hooks,
     paypalOrders,
     /** What PayPal captured, in cents. */
     paypalTaken: () =>
@@ -317,7 +342,7 @@ async function setup() {
     })
     .run();
   storeSavedCard(t.db, "c-acme", visa);
-  const invoice = (sourceId: string, amount: string) => {
+  const invoice = (sourceId: string, amount: string, currencyCode = "USD") => {
     t.db
       .insert(schema.invoices)
       .values({
@@ -325,7 +350,7 @@ async function setup() {
         invoiceNumber: sourceId.toUpperCase(),
         clientSourceId: "c-acme",
         status: "sent",
-        currencyCode: "USD",
+        currencyCode,
         createDate: "2026-11-01",
         paidAmount: "0",
         amount,
@@ -423,6 +448,7 @@ async function setup() {
   };
   return {
     t,
+    invoice,
     tokens,
     inv,
     raw,
@@ -794,5 +820,106 @@ describe("Replaying a request that already charged (#597, #619)", () => {
     await s.webhook("payment_intent.succeeded", { ...pi, amount_received: pi.amount });
     expect(s.raw("a1").card_charge).toBeUndefined();
     expect(stripe.taken()).toBe(35050);
+  });
+});
+
+describe("Stripe and PayPal calls give up after a set time (#659)", () => {
+  it("a Stripe charge that never answers frees the invoice's queue, and the invoice stays pending", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    GATEWAY_TIMEOUT_MS.stripe = 50;
+    // Stripe never answers the saved card's charge (every try).
+    for (let i = 0; i < 3; i++) stripe.hold("POST", /^\/v1\/payment_intents$/);
+    const res = await s.charge("a1", { useSavedMethod: true, requestId: "req-hang0001" });
+    expect(res.status).toBe(502);
+    expect(res.json.error ?? res.json.message ?? JSON.stringify(res.json)).toMatch(/not known yet/);
+    // It may have been charged: no pay link, no second charge, until Stripe's webhook says.
+    expect(s.raw("a1").card_charge).toMatchObject({ status: "pending", requestId: "req-hang0001" });
+    expect(isInvoicePayable(s.inv("a1"))).toBe(false);
+    // The next payment on the invoice isn't stuck behind it.
+    const next = await s.shareCheckout(s.tokens.a1);
+    expect(next.status).toBe(409);
+  }, 5000);
+
+  it("a PayPal request that never answers times out", async () => {
+    GATEWAY_TIMEOUT_MS.paypal = 30;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_, reject) =>
+            init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)),
+          ),
+      ),
+    );
+    await expect(
+      gatewayFetch("PayPal", "https://api-m.sandbox.paypal.com/v2/checkout/orders", {}),
+    ).rejects.toBeInstanceOf(GatewayTimeoutError);
+  }, 5000);
+});
+
+describe("What Charge Card says (#659)", () => {
+  it("a typed card canceled by a Checkout the client didn't pay: the invoice still owes", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const typed = await s.charge("a1", { requestId: "req-msg00001" });
+    const pi = typed.json.data.paymentIntentId as string;
+    expect((await s.shareCheckout(s.tokens.a1)).status).toBe(200);
+    expect(stripe.confirmTyped(pi)).toBe(false);
+    const read = await s.confirm("a1", pi);
+    expect(read.json).toMatchObject({ status: "canceled", outstanding: "100.00" });
+    // A new form request starts a new charge (and closes the client's Checkout).
+    const again = await s.charge("a1", { requestId: "req-msg00002" });
+    expect(again.json.data.paymentIntentId).not.toBe(pi);
+    expect(stripe.confirmTyped(again.json.data.paymentIntentId)).toBe(true);
+  });
+
+  it("the client finishes Checkout as staff close it: 'just paid', not 'couldn't be reached'", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const id = s.openCheckout(stripe, "a1");
+    stripe.hooks.completeOnExpire = true;
+    const res = await s.charge("a1", { useSavedMethod: true, requestId: "req-msg00003" });
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(res.json)).toMatch(/just paid this invoice online/);
+    expect(stripe.sessions.get(id)!.status).toBe("complete");
+    // The client's payment, and nothing else.
+    expect(stripe.taken()).toBe(10000);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+  });
+
+  it("a bank debit from the client's Checkout that is still clearing says so", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const id = s.openCheckout(stripe, "a1");
+    stripe.payCheckout(id, { bank: true });
+    const res = await s.charge("a1", { useSavedMethod: true, requestId: "req-msg00004" });
+    expect(res.status).toBe(409);
+    expect(JSON.stringify(res.json)).toMatch(/still clearing/);
+    expect(JSON.stringify(res.json)).not.toMatch(/just paid/);
+    expect(s.paymentsOf("a1")).toHaveLength(0);
+  });
+});
+
+describe("Paying several invoices with the saved card rounds the total once (#659)", () => {
+  it("three KWD 24.691 invoices: 74.080 charged, 0.007 Card Rounding once", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const tokens = ["k1", "k2", "k3"].map((id) => s.invoice(id, "24.691", "KWD"));
+    const res = await s.payMany(tokens, "req-kwd00001");
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.data.amount).toBe("74.080");
+    const pi = [...stripe.intents.values()].at(-1)!;
+    expect(pi.amount).toBe(74080);
+    for (const id of ["k1", "k2", "k3"]) {
+      expect(s.paymentsOf(id).map((p) => p.amount)).toEqual(["24.691"]);
+      expect(s.inv(id).outstanding).toMatch(/^0(\.0+)?$/);
+    }
+    const income = s.t.db
+      .select()
+      .from(schema.otherIncomes)
+      .all()
+      .map((o) => [o.categoryName, o.amount]);
+    expect(income).toEqual([["Card Rounding", "0.007"]]);
   });
 });

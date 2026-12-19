@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  ANOTHER_PAYMENT_STARTED,
   defaultChargeChoice,
   PAID_ANOTHER_WAY,
   queriesChangedByCharge,
@@ -66,13 +67,17 @@ describe("Charge Card with a saved method", () => {
 });
 
 describe("Charge Card with a typed card", () => {
-  it("says the invoice was paid another way when its PaymentIntent was canceled (#632)", () => {
+  it("says the invoice was paid another way only when nothing is left to pay (#632, #659)", () => {
     const raw =
       "This PaymentIntent's payment_method could not be updated because it has a status of canceled.";
-    expect(typedChargeFailure("canceled", raw)).toBe(PAID_ANOTHER_WAY);
+    expect(typedChargeFailure("canceled", raw, "0.00")).toBe(PAID_ANOTHER_WAY);
     expect(PAID_ANOTHER_WAY).toMatch(/nothing was charged/);
+    // The client only opened their payment page, or another form started a charge: still owed.
+    expect(typedChargeFailure("canceled", raw, "100.00")).toBe(ANOTHER_PAYMENT_STARTED);
+    expect(ANOTHER_PAYMENT_STARTED).toMatch(/still unpaid/);
+    expect(typedChargeFailure("canceled", raw, null)).toBe(ANOTHER_PAYMENT_STARTED);
     // A decline is still Stripe's own message.
-    expect(typedChargeFailure("requires_payment_method", "Your card was declined.")).toBe(
+    expect(typedChargeFailure("requires_payment_method", "Your card was declined.", "100.00")).toBe(
       "Your card was declined.",
     );
     expect(typedChargeFailure(null, "Your card was declined.")).toBe("Your card was declined.");
