@@ -60,6 +60,9 @@ describe("Create expense dialog", () => {
     expect(hasCategorySuggestion({ categoryName: "Uncategorized", reviewReason: null })).toBe(
       false,
     );
+    expect(
+      hasCategorySuggestion({ categoryName: "Uncategorized Expenses", reviewReason: null }),
+    ).toBe(false);
     expect(hasCategorySuggestion({ categoryName: "", reviewReason: null })).toBe(false);
     expect(hasCategorySuggestion({ categoryName: "Travel", reviewReason: "transfer" })).toBe(false);
     expect(suggestionSourceLabel("plaid:TRAVEL")).toBe("from the bank's category");

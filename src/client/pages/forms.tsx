@@ -120,6 +120,7 @@ import {
 import type { TemplateSettingsValues } from "./documents/recurring-template";
 import { generateNowMessage } from "./documents/generate-now";
 import type { GenerateNowResult } from "./documents/generate-now";
+import { foldUncategorized, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 
 /** An amount as typed in the business locale ("1,250.50") as a number, or null when it isn't one. */
 function typedAmount(value: string | number | null | undefined): number | null {
@@ -2422,16 +2423,19 @@ function ExpenseForm({
   const clientOptions = useClientOptions();
 
   // Category is optional, as in FreshBooks: a blank one is reported under Uncategorized Expenses.
-  const catOptions: Option[] = useMemo(
-    () => [
-      { value: "", label: "Uncategorized Expenses" },
-      ...(categories.data ?? []).map((c) => ({
+  // Every category named Uncategorized is that one choice (#430); an expense already in one keeps it.
+  const catOptions: Option[] = useMemo(() => {
+    const folded = foldUncategorized(
+      (categories.data ?? []).map((c) => ({
         value: c.sourceId,
         label: c.title ?? String((c.rawJson as Raw)?.category ?? c.sourceId),
       })),
-    ],
-    [categories.data],
-  );
+      (o) => o.label,
+      (o) => o.value,
+      initial.categorySourceId,
+    );
+    return [{ value: folded.uncategorizedValue, label: UNCATEGORIZED_LABEL }, ...folded.items];
+  }, [categories.data, initial.categorySourceId]);
   // Merchants already used, offered as suggestions (FreshBooks' merchant list).
   const expenseRows = useExpenses();
   const merchants = useMemo(() => expenseMerchants(expenseRows.data ?? []), [expenseRows.data]);

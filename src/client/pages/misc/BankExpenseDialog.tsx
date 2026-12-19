@@ -18,6 +18,7 @@ import {
 } from "./bank-expense";
 import type { BankAiCategory, BankExpenseSuggestion, BankExpenseValues } from "./bank-expense";
 import { DecimalInput } from "../../components/decimal-input";
+import { foldUncategorized, UNCATEGORIZED_LABEL } from "../../../shared/uncategorized";
 
 export type CreatedBankExpense = {
   expenseSourceId: string;
@@ -122,6 +123,14 @@ function BankExpenseForm({
         .sort((a, b) => a.label.localeCompare(b.label)),
     [categories.data],
   );
+  // Uncategorized Expenses is listed once (#430), whichever Uncategorized category it is.
+  const picker = foldUncategorized(
+    categoryOptions,
+    (o) => o.label,
+    (o) => o.value,
+    v.categorySourceId,
+  );
+  const uncategorizedValue = picker.uncategorizedValue || picker.canonicalId;
   const taxOptions = useMemo(() => {
     const seen = new Set<string>();
     const out: Array<{ value: string; label: string }> = [];
@@ -195,7 +204,10 @@ function BankExpenseForm({
             onChange={(e) => set("categorySourceId", e.target.value)}
           >
             <option value="">Choose a category…</option>
-            {categoryOptions.map((o) => (
+            {uncategorizedValue ? (
+              <option value={uncategorizedValue}>{UNCATEGORIZED_LABEL}</option>
+            ) : null}
+            {picker.items.map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
               </option>

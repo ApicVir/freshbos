@@ -59,6 +59,11 @@ import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
+import {
+  foldUncategorized,
+  isUncategorizedName,
+  UNCATEGORIZED_LABEL,
+} from "../../shared/uncategorized";
 import { splitExpenseTotal } from "../../shared/expense-tax";
 import { invalidDateMessage, isRealIsoDate } from "../../shared/iso-date";
 import { compoundTaxLookup } from "../../shared/document-math";
@@ -267,11 +272,11 @@ function expCurrency(e: ExpenseRow): string {
 }
 
 function expCategoryName(e: ExpenseRow, catMap: Map<string, string>): string {
-  if (e.category_name) return String(e.category_name);
   const raw = parseRaw(e);
-  if (raw.category_name) return String(raw.category_name);
   const cid = String(e.category_source_id ?? e.categorySourceId ?? raw.categoryid ?? "");
-  return catMap.get(cid) ?? "Uncategorized";
+  const name = String(e.category_name || raw.category_name || catMap.get(cid) || "");
+  // Every Uncategorized category, and none, is one "Uncategorized Expenses" (#430).
+  return !name || isUncategorizedName(name) ? UNCATEGORIZED_LABEL : name;
 }
 
 function expTaxAmount(e: ExpenseRow): number {
@@ -672,6 +677,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     }
     return list.sort((a, b) => a.name.localeCompare(b.name));
   }, [categoriesQuery.data]);
+  // Pickers list Uncategorized Expenses once (#430): the blank choice stands for every category
+  // named Uncategorized.
+  const pickerCategories = useMemo(
+    () =>
+      foldUncategorized(
+        categoryOptions,
+        (c) => c.name,
+        (c) => c.id,
+      ),
+    [categoryOptions],
+  );
 
   // How many (not deleted) expenses use each category, for the Manage Categories rules.
   const categoryUsage = useMemo(() => {
@@ -1403,8 +1419,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   );
                 }}
               >
-                <option value="">Uncategorized Expenses</option>
-                {categoryOptions.map((c) => (
+                <option value="">{UNCATEGORIZED_LABEL}</option>
+                {pickerCategories.items.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
@@ -1848,8 +1864,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 value={filterCategory}
                 onChange={(e) => setFilterCategory(e.target.value)}
               >
-                <option value="">All Categories ({categoryOptions.length})</option>
-                {categoryOptions.map((c) => (
+                <option value="">All Categories ({pickerCategories.items.length + 1})</option>
+                <option value={UNCATEGORIZED_LABEL}>{UNCATEGORIZED_LABEL}</option>
+                {pickerCategories.items.map((c) => (
                   <option key={c.id} value={c.name}>
                     {c.name}
                   </option>
@@ -2296,6 +2313,17 @@ function ExpenseDetailReceiptDrawer({
   const [currency, setCurrency] = useState(expCurrency(exp));
   const [notes, setNotes] = useState(String(exp.notes ?? ""));
   const [categorySourceId, setCategorySourceId] = useState(String(exp.category_source_id ?? ""));
+  // One "Uncategorized Expenses" choice (#430): an expense in an Uncategorized category keeps it.
+  const pickerCategories = useMemo(
+    () =>
+      foldUncategorized(
+        categoryOptions,
+        (c) => c.name,
+        (c) => c.id,
+        String(exp.category_source_id ?? ""),
+      ),
+    [categoryOptions, exp.category_source_id],
+  );
   const [clientSourceId, setClientSourceId] = useState(String(exp.client_source_id ?? ""));
   const [projectSourceId, setProjectSourceId] = useState(String(exp.project_source_id ?? ""));
   const fieldId = useId();
@@ -2510,7 +2538,9 @@ function ExpenseDetailReceiptDrawer({
         >
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <CategoryIcon
-              category={String(detail?.category?.title ?? exp.category_name ?? "Uncategorized")}
+              category={String(
+                detail?.category?.title ?? exp.category_name ?? "Uncategorized Expenses",
+              )}
             />
             <div>
               <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "#0f172a" }}>
@@ -2638,10 +2668,8 @@ function ExpenseDetailReceiptDrawer({
                   value={categorySourceId}
                   onChange={(e) => setCategorySourceId(e.target.value)}
                 >
-                  <option value="">
-                    {String(detail?.category?.title ?? exp.category_name ?? "Select Category")}
-                  </option>
-                  {categoryOptions.map((c) => (
+                  <option value={pickerCategories.uncategorizedValue}>{UNCATEGORIZED_LABEL}</option>
+                  {pickerCategories.items.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
                     </option>
@@ -3871,6 +3899,17 @@ function UploadReceiptToExpenseModal({
         : "",
   );
   const [category, setCategory] = useState(() => draftText(draft, "categorySourceId"));
+  // One "Uncategorized Expenses" choice (#430): a draft already in an Uncategorized category keeps it.
+  const pickerCategories = useMemo(
+    () =>
+      foldUncategorized(
+        categoryOptions,
+        (c) => c.name,
+        (c) => c.id,
+        draftText(draft, "categorySourceId"),
+      ),
+    [categoryOptions, draft],
+  );
   const [date, setDate] = useState(() => draftText(draft, "date"));
   const [amount, setAmount] = useState(() => draftText(draft, "amount"));
   const [currency, setCurrency] = useState(
@@ -4187,8 +4226,8 @@ function UploadReceiptToExpenseModal({
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
               >
-                <option value="">Uncategorized</option>
-                {categoryOptions.map((c) => (
+                <option value={pickerCategories.uncategorizedValue}>{UNCATEGORIZED_LABEL}</option>
+                {pickerCategories.items.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>

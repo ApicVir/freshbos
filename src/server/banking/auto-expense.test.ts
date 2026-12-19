@@ -127,7 +127,12 @@ describe("Plaid sync", () => {
       { id: "plaid-tx-t1", status: "imported", reason: null, category: "Meals & Entertainment" },
       { id: "plaid-tx-t2", status: "unmatched", reason: "loan or card payment", category: null },
       { id: "plaid-tx-t3", status: "unmatched", reason: "transfer", category: null },
-      { id: "plaid-tx-t4", status: "imported", reason: null, category: "Uncategorized" },
+      {
+        id: "plaid-tx-t4",
+        status: "imported",
+        reason: null,
+        category: "Uncategorized Expenses",
+      },
     ]);
 
     // The categorizer doesn't turn the held-back ones into expenses later.
@@ -155,5 +160,48 @@ describe("statement import", () => {
     });
     expect(result.importedTransactionsCount).toBe(2);
     expect(result.createdExpensesCount).toBe(1);
+  });
+});
+
+describe("Uncategorized Expenses (#430)", () => {
+  const importLine = (description: string) =>
+    parseAndImportBankStatement(db, {
+      content: ["Date,Description,Amount", `2026-12-03,${description},-19.00`].join("\n"),
+      filename: "s.csv",
+      bankConnectionSourceId: "bank-1",
+      autoConvertExpenses: true,
+    });
+  beforeEach(() => {
+    sqlite
+      .prepare(
+        `INSERT INTO bank_connections (source_id, institution_name, account_name, status, raw_json) VALUES ('bank-1', 'First Bank', 'Checking', 'manual', '{}')`,
+      )
+      .run();
+  });
+  const uncategorized = () =>
+    all(
+      `SELECT c.source_id AS id, c.category FROM expenses e JOIN expense_categories c ON c.source_id = e.category_source_id`,
+    );
+
+  it("files an unmatched line under a new Uncategorized Expenses category, not 'Uncategorized'", () => {
+    expect(importLine("Paper Store").createdExpensesCount).toBe(1);
+    expect(uncategorized()).toEqual([
+      { id: expect.any(String), category: "Uncategorized Expenses" },
+    ]);
+    importLine("Another Shop");
+    expect(
+      all("SELECT category FROM expense_categories WHERE category LIKE 'Uncategori%'"),
+    ).toEqual([{ category: "Uncategorized Expenses" }]);
+  });
+
+  it("uses the Uncategorized Expenses category a FreshBooks import brought in", () => {
+    sqlite
+      .prepare(
+        "INSERT INTO expense_categories (source_id, category, visibility_state, raw_json) VALUES ('3001', 'Uncategorized Expenses', 0, '{}')",
+      )
+      .run();
+    importLine("Paper Store");
+    expect(uncategorized()).toEqual([{ id: "3001", category: "Uncategorized Expenses" }]);
+    expect(all("SELECT COUNT(*) AS n FROM expense_categories")).toEqual([{ n: 2 }]);
   });
 });

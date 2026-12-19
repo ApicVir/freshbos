@@ -94,7 +94,7 @@ export function RecurringExpensesPage() {
       render: (r) => (
         <div style={{ minWidth: 0 }}>
           <div className="ui-cell-primary">{r.vendor || "—"}</div>
-          <div className="ui-cell-sub">{r.categoryName || "Uncategorized"}</div>
+          <div className="ui-cell-sub">{r.categoryName || "Uncategorized Expenses"}</div>
           {r.staffName ? <div className="ui-cell-sub">{r.staffName}</div> : null}
         </div>
       ),
