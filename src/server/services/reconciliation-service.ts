@@ -252,6 +252,26 @@ function latestCompleted(recs: ReconciliationRow[], exceptId?: string) {
   return done.length ? done[done.length - 1] : null;
 }
 
+/**
+ * A finished reconciliation is worked out as a bank account's or a card's each time it is shown, so
+ * an account with one can't change from one to the other.
+ */
+export function assertAccountTypeChangeable(
+  db: DatabaseClient,
+  conn: { sourceId: string; accountType: string | null; rawJson: unknown },
+  accountType: string | null,
+): void {
+  if (
+    isCreditAccount(conn.accountType, conn.rawJson) === isCreditAccount(accountType, conn.rawJson)
+  )
+    return;
+  if (latestCompleted(accountReconciliations(db, conn.sourceId)))
+    throw fail(
+      409,
+      "This account has a finished reconciliation, which a change between a bank account and a credit card would put out of balance. Undo its reconciliations first.",
+    );
+}
+
 /** The earliest date the account is reconciled from: the start date of its first reconciliation. */
 function reconciliationFloor(recs: ReconciliationRow[]): string | null {
   return recs.length ? (recs[0].statementStartDate ?? null) : null;

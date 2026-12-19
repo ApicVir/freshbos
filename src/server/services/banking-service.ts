@@ -572,6 +572,15 @@ function recordWasDeleted(rawJson: unknown): boolean {
   return isRecord(rawJson) && Boolean(rawJson.deletedExpenseSourceId ?? rawJson.deletedMatch);
 }
 
+/** The type of an account whose feed gives only its name (SimpleFIN). */
+export function guessAccountType(name: string): "checking" | "savings" | "credit_card" {
+  if (/\bsavings?\b/i.test(name)) return "savings";
+  if (/\b(checking|chequing|debit|prepaid|check ?card)\b/i.test(name)) return "checking";
+  return /\b(credit[ -]?card|visa|master ?card|amex|american express)\b/i.test(name)
+    ? "credit_card"
+    : "checking";
+}
+
 /** The reason stored on a bank transaction that was held back from becoming an expense. */
 export function reviewReasonOf(rawJson: unknown): string | null {
   const raw = isRecord(rawJson) ? rawJson : {};
@@ -2277,7 +2286,11 @@ async function fetchAndImportSimpleFinAccounts(
   for (const acct of accountsList) {
     const connId = simplefinConnectionSourceId(db, acct.id);
     const current = db
-      .select({ status: bankConnections.status, rawJson: bankConnections.rawJson })
+      .select({
+        status: bankConnections.status,
+        accountType: bankConnections.accountType,
+        rawJson: bankConnections.rawJson,
+      })
       .from(bankConnections)
       .where(eq(bankConnections.sourceId, connId))
       .get();
@@ -2294,8 +2307,9 @@ async function fetchAndImportSimpleFinAccounts(
     const balance = storedMoney(acct.balance ?? 0, currency);
     // SimpleFIN doesn't give the account's last digits (its id is not an account number).
     const mask = null;
-    // Nor its type: a savings account says so in its name; anything else is treated as checking.
-    const accountType = /\bsavings?\b/i.test(acctName) ? "savings" : "checking";
+    // Nor its type: it is guessed from the name once, and then kept, so that a type changed in
+    // Banking isn't undone by the next sync.
+    const accountType = current?.accountType || guessAccountType(acctName);
 
     // No credentials in raw_json: it is returned by the API. The opening balance set on the
     // Accounting page is kept.
