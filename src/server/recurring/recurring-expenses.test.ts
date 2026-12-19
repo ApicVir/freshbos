@@ -373,12 +373,22 @@ describe("recurring expenses API", () => {
       body({ frequency: "fortnightly-ish" }),
       body({ nextDate: "next tuesday" }),
       body({ template: { vendor: "No amount", categorySourceId: categoryId } }),
-      body({ template: { vendor: "No category", amount: "5.00" } }),
       body({ template: { vendor: "Gone", amount: "5.00", categorySourceId: "999999" } }),
     ];
     for (const b of bad) {
       expect((await asOwner().request("POST", "/api/expenses/recurring", b)).status).toBe(400);
     }
+  });
+
+  it("allows no category, as FreshBooks files it under Uncategorized Expenses (#315)", async () => {
+    const res = await asOwner().request(
+      "POST",
+      "/api/expenses/recurring",
+      body({ template: { vendor: "No category", amount: "5.00" } }),
+    );
+    expect(res.status).toBe(201);
+    expect(res.json.data.categorySourceId).toBeNull();
+    await asOwner().request("DELETE", `/api/expenses/recurring/${res.json.data.sourceId}`);
   });
 
   it("creates the first expense right away when the next date is today or earlier", async () => {

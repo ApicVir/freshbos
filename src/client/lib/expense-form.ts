@@ -1,18 +1,111 @@
 // Small pure helpers for the New/Edit Expense form and the expense quick-edit drawer.
 import type { GenericRow } from "./api";
 import { projectClientId, projectsForClient } from "../pages/ops/projects";
+import { readStorage, writeStorage } from "./storage";
 
-/** The search params /expenses/new accepts. */
-export type NewExpenseSearch = { recurring?: true };
+/** The search params /expenses/new accepts. `draft`: open with the quick panel's values (#315). */
+export type NewExpenseSearch = { recurring?: true; draft?: true };
 
 /**
  * `?recurring=…` opens the form with Make Recurring on. TanStack Router JSON-encodes search
  * values, so the same flag can arrive as 1, "1", true or "true" (and old links as `%221%22`).
  */
 export function validateNewExpenseSearch(search: Record<string, unknown>): NewExpenseSearch {
-  const v = search.recurring;
-  const on = v === true || v === 1 || v === "1" || v === "true" || v === '"1"';
-  return on ? { recurring: true } : {};
+  const flag = (v: unknown) => v === true || v === 1 || v === "1" || v === "true" || v === '"1"';
+  return {
+    ...(flag(search.recurring) ? { recurring: true as const } : {}),
+    ...(flag(search.draft) ? { draft: true as const } : {}),
+  };
+}
+
+const LAST_CURRENCY_KEY = "freshbos:last-expense-currency";
+
+/** The currency of the last expense created here (FreshBooks remembers it), or `fallback`. */
+export function lastExpenseCurrency(fallback: string): string {
+  const v = readStorage(LAST_CURRENCY_KEY);
+  return v && /^[A-Z]{3}$/.test(v) ? v : fallback;
+}
+
+export function rememberExpenseCurrency(code: string | null | undefined): void {
+  const v = (code ?? "").trim().toUpperCase();
+  if (/^[A-Z]{3}$/.test(v)) writeStorage(LAST_CURRENCY_KEY, v);
+}
+
+/**
+ * Merchants already used on expenses, most recent first, each once (case-insensitive), for the
+ * Merchant field's suggestions (FreshBooks lists the merchants you've used).
+ */
+export function expenseMerchants(
+  rows: ReadonlyArray<{ vendor?: unknown; date?: unknown }>,
+  max = 200,
+): string[] {
+  const sorted = [...rows].sort((a, b) => String(b.date ?? "").localeCompare(String(a.date ?? "")));
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const r of sorted) {
+    const name = typeof r.vendor === "string" ? r.vendor.trim() : "";
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push(name);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/**
+ * What the quick New Expense panel hands to the full form when "Advanced expense settings" is
+ * clicked (FreshBooks carries the typed values over), kept in sessionStorage for one page load.
+ */
+export type QuickExpenseDraft = {
+  vendor: string;
+  categorySourceId: string;
+  date: string;
+  notes: string;
+  amount: string;
+  amountIncludesTax: boolean;
+  currencyCode: string;
+  tax: { name: string; percent: string; amount: string } | null;
+  clientSourceId: string;
+  projectSourceId: string;
+  billable: boolean;
+  receipt: { fileSourceId: string; url: string; filename: string; mediaType: string } | null;
+};
+
+const DRAFT_KEY = "freshbos:expense-draft";
+
+function session(): Storage | null {
+  try {
+    return typeof sessionStorage === "undefined" ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function saveExpenseDraft(draft: QuickExpenseDraft): void {
+  try {
+    session()?.setItem(DRAFT_KEY, JSON.stringify(draft));
+  } catch {
+    // Storage disabled: the full form opens empty.
+  }
+}
+
+/** The quick panel's values, or null. Call clearExpenseDraft once the form has them. */
+export function readExpenseDraft(): QuickExpenseDraft | null {
+  try {
+    const raw = session()?.getItem(DRAFT_KEY);
+    const v = raw ? (JSON.parse(raw) as QuickExpenseDraft) : null;
+    return v && typeof v === "object" && typeof v.vendor === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearExpenseDraft(): void {
+  try {
+    session()?.removeItem(DRAFT_KEY);
+  } catch {
+    // ignore
+  }
 }
 
 /**

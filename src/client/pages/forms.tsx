@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -10,6 +10,7 @@ import {
   clientNameMap,
   emailGreetingName,
   useCreateResource,
+  useExpenses,
   useResource,
   useResourceList,
   useLoadedVersion,
@@ -55,10 +56,17 @@ import { creditRemainingCents } from "./ops/clients";
 import { fileContentUrl, safeReceiptUrl, uploadReceipt } from "./documents/receipt";
 import { documentStyle, lineTaxPercent } from "./documents/line-taxes";
 import {
+  clearExpenseDraft,
   clientForProject,
+  expenseMerchants,
   expenseProjectsForClient,
+  lastExpenseCurrency,
   projectAfterClientChange,
+  readExpenseDraft,
+  rememberExpenseCurrency,
 } from "../lib/expense-form";
+import type { QuickExpenseDraft } from "../lib/expense-form";
+import { NewExpenseCategory } from "../components/new-expense-category";
 import { invoiceProjectChoices } from "./documents/invoice-list";
 import { expenseEntryTotals, expenseTaxesForEntry } from "../../shared/expense-tax";
 import { useNewDocumentClientId } from "../lib/new-document-search";
@@ -2371,14 +2379,21 @@ function ExpenseForm({
   const projects = useResourceList<GenericRow>("projects");
   const clientOptions = useClientOptions();
 
+  // Category is optional, as in FreshBooks: a blank one is reported under Uncategorized Expenses.
   const catOptions: Option[] = useMemo(
-    () =>
-      (categories.data ?? []).map((c) => ({
+    () => [
+      { value: "", label: "Uncategorized Expenses" },
+      ...(categories.data ?? []).map((c) => ({
         value: c.sourceId,
         label: c.title ?? String((c.rawJson as Raw)?.category ?? c.sourceId),
       })),
+    ],
     [categories.data],
   );
+  // Merchants already used, offered as suggestions (FreshBooks' merchant list).
+  const expenseRows = useExpenses();
+  const merchants = useMemo(() => expenseMerchants(expenseRows.data ?? []), [expenseRows.data]);
+  const merchantListId = useId();
 
   // Only the chosen client's projects, as in FreshBooks.
   const projectOptions: Option[] = useMemo(
@@ -2469,21 +2484,35 @@ function ExpenseForm({
         {/* Left Column: Expense Details, Multi-Tax, Billable Settings */}
         <div style={{ display: "grid", gap: 20 }}>
           <div className="form-grid">
-            <TextField
-              label="Merchant / Vendor"
-              value={f.vendor}
-              onChange={(v) => set("vendor", v)}
-              placeholder="e.g. Office supply store"
-              required
-            />
-            <Field label="Category" required>
-              <Select
-                value={f.categorySourceId}
-                options={catOptions}
-                onChange={(v) => set("categorySourceId", v)}
-                placeholder="Select a category…"
-                searchable
+            <Field label="Merchant / Vendor" required>
+              <input
+                className="input"
+                value={f.vendor}
+                list={merchantListId}
+                autoComplete="off"
+                placeholder="e.g. Office supply store"
+                onChange={(e) => set("vendor", e.target.value)}
               />
+              <datalist id={merchantListId}>
+                {merchants.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+            </Field>
+            <Field label="Category">
+              <div style={{ display: "grid", gap: 2 }}>
+                <Select
+                  value={f.categorySourceId}
+                  options={catOptions}
+                  onChange={(v) => set("categorySourceId", v)}
+                  placeholder="Uncategorized Expenses"
+                  searchable
+                />
+                <NewExpenseCategory
+                  categories={categories.data ?? []}
+                  onCreated={(id) => set("categorySourceId", id)}
+                />
+              </div>
             </Field>
             {!recurring && (
               <Field label="Expense Date">
@@ -2600,6 +2629,29 @@ function ExpenseForm({
                         + {preset.name} ({preset.percent}%)
                       </button>
                     ))}
+                {/* A tax that isn't saved in Settings → Taxes: type its name, rate or amount. */}
+                {f.taxes.length < 2 && (
+                  <button
+                    type="button"
+                    className="btn sm ghost"
+                    onClick={() =>
+                      setF((s) => ({
+                        ...s,
+                        taxes: [
+                          ...s.taxes,
+                          {
+                            id: `tax-${Date.now()}-${s.taxes.length}`,
+                            name: "",
+                            percent: "",
+                            amount: "",
+                          },
+                        ],
+                      }))
+                    }
+                  >
+                    <Plus size={12} /> {taxPresets.length ? "Other tax" : "Add tax"}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -2974,7 +3026,6 @@ function ExpenseForm({
 /** What's wrong with an expense form before it is sent, or null. */
 export function expenseProblem(v: ExpenseValues, allowZero = false): string | null {
   if (!v.vendor.trim()) return "Enter the merchant or vendor.";
-  if (!v.categorySourceId) return "Choose a category.";
   const amount = typedAmount(v.amount);
   if (amount === null)
     return `Enter the amount as a number, like ${(1250.5).toLocaleString(defaultLocale(), { minimumFractionDigits: 2 })}.`;
@@ -2984,6 +3035,7 @@ export function expenseProblem(v: ExpenseValues, allowZero = false): string | nu
   for (const t of v.taxes) {
     const a = typedAmount(t.amount || "0");
     if (a === null || a < 0) return `Enter the ${t.name || "tax"} amount as a positive number.`;
+    if (!t.name.trim() && (a > 0 || Number(t.percent) > 0)) return "Give each tax a name.";
   }
   const names = v.taxes.map((t) => t.name.trim().toLowerCase()).filter(Boolean);
   if (new Set(names).size < names.length) return "The same tax can't be added twice.";
@@ -3014,6 +3066,10 @@ export function expenseValuesToPayload(
 ): Record<string, unknown> {
   const entered = typedAmount(v.amount) ?? 0;
   const taxes = v.taxes
+    // An "Other tax" row left empty isn't a tax.
+    .filter(
+      (t) => t.name.trim() || Number(t.percent) > 0 || (typedAmount(t.amount || "0") ?? 0) > 0,
+    )
     .slice(0, 2)
     .map((t) => ({ ...t, amount: (typedAmount(t.amount || "0") ?? 0).toFixed(2) }));
   // Sum in minor units so 0.1 + 0.2 style float errors never reach the stored total. With "amount
@@ -3113,9 +3169,19 @@ export function ExpenseFormPage() {
   // "New Expense" from a client's page opens this form with ?clientId=.
   const clientId = useNewDocumentClientId();
   const { expenseAmountsIncludeTax } = useBusinessProfile();
+  // Opened from the quick panel's "Advanced expense settings": start from what was typed there.
+  const [initial] = useState(() => {
+    const base = newExpenseValues(today, clientId, expenseAmountsIncludeTax);
+    base.currencyCode = lastExpenseCurrency(base.currencyCode);
+    const draft = search.draft ? readExpenseDraft() : null;
+    return draft ? expenseValuesFromDraft(base, draft) : base;
+  });
+  useEffect(() => {
+    if (search.draft) clearExpenseDraft();
+  }, [search.draft]);
   return (
     <ExpenseForm
-      initial={newExpenseValues(today, clientId, expenseAmountsIncludeTax)}
+      initial={initial}
       title={recurring ? "New Recurring Expense" : "New Expense"}
       saving={create.isPending || createRecurring.isPending}
       recurring={recurring}
@@ -3137,16 +3203,47 @@ export function ExpenseFormPage() {
             ...schedulePayload(schedule),
             template: templateFromExpensePayload(expenseValuesToPayload(v)),
           });
+          rememberExpenseCurrency(v.currencyCode);
           toast("Recurring expense created", "success");
           navigate({ to: "/recurring-expenses" });
           return;
         }
         await create.mutateAsync(expenseValuesToPayload(v));
+        rememberExpenseCurrency(v.currencyCode);
         toast("Expense created", "success");
         navigate({ to: "/expenses" });
       }}
     />
   );
+}
+
+/** The full form's values for what was typed in the quick New Expense panel (#315). */
+export function expenseValuesFromDraft(base: ExpenseValues, d: QuickExpenseDraft): ExpenseValues {
+  const taxes: ExpenseTaxEntry[] = d.tax
+    ? expenseTaxesForEntry(
+        typedAmount(d.amount) ?? 0,
+        [{ id: "tax-1", name: d.tax.name, percent: d.tax.percent, amount: d.tax.amount }],
+        d.amountIncludesTax,
+      ).map((t) => (d.tax?.amount ? { ...t, amount: d.tax.amount } : t))
+    : [];
+  return {
+    ...base,
+    vendor: d.vendor,
+    categorySourceId: d.categorySourceId,
+    date: d.date || base.date,
+    description: d.notes,
+    amount: d.amount,
+    amountIncludesTax: d.amountIncludesTax,
+    currencyCode: d.currencyCode || base.currencyCode,
+    taxes,
+    clientSourceId: d.clientSourceId,
+    projectSourceId: d.projectSourceId,
+    billable: d.billable,
+    receiptFileSourceId: d.receipt?.fileSourceId ?? "",
+    receiptUrl: d.receipt?.url ?? "",
+    receiptFilename: d.receipt?.filename ?? "",
+    receiptMediaType: d.receipt?.mediaType ?? "",
+  };
 }
 
 /** The expense form's values for a recurring expense's stored template. */

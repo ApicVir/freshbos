@@ -64,9 +64,15 @@ import { compoundTaxLookup } from "../../shared/document-math";
 import {
   clientForProject,
   duplicateExpenseBody,
+  expenseMerchants,
   expenseProjectsForClient,
+  lastExpenseCurrency,
   projectAfterClientChange,
+  rememberExpenseCurrency,
+  saveExpenseDraft,
 } from "../lib/expense-form";
+import { uploadReceipt } from "./documents/receipt";
+import { NewExpenseCategory } from "../components/new-expense-category";
 import {
   RECEIPT_ACCEPT,
   currencyOptions,
@@ -600,6 +606,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const [newCategoryLabel, setNewCategoryLabel] = useState("");
   const [newDate, setNewDate] = useState("");
   const [newClientId, setNewClientId] = useState("");
+  const [newProjectId, setNewProjectId] = useState("");
   const [newNotes, setNewNotes] = useState("");
   const [newAmount, setNewAmount] = useState("");
   const [newTaxAmount, setNewTaxAmount] = useState("");
@@ -611,7 +618,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   useEffect(() => {
     if (!profileLoading) setNewTaxInclusive(expenseAmountsIncludeTax);
   }, [expenseAmountsIncludeTax, profileLoading]);
-  const [newCurrency, setNewCurrency] = useState("");
+  // FreshBooks starts a new expense in the currency of the last one.
+  const [newCurrency, setNewCurrency] = useState(() => lastExpenseCurrency(""));
   const [newBillable, setNewBillable] = useState(false);
   const [newReceiptFile, setNewReceiptFile] = useState<File | null>(null);
   const inlineFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -774,6 +782,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         date: newDate || today,
         client_source_id: newClientId || null,
         clientSourceId: newClientId || null,
+        projectSourceId: newProjectId || null,
         notes: newNotes.trim(),
         amount: amountNum,
         currency_code: currency,
@@ -828,12 +837,61 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     setNewTaxAmount("");
     setNewTaxId("");
     setNewTaxInclusive(expenseAmountsIncludeTax);
+    rememberExpenseCurrency(currency);
     // The next expense isn't billable to this one's client unless it's picked again (#315).
     setNewClientId("");
+    setNewProjectId("");
     setNewBillable(false);
     setNewReceiptFile(null);
     setShowInlineNew(false);
   }
+
+  /**
+   * "Advanced expense settings": opens the full form with what's typed here (FreshBooks carries it
+   * over), for markup, a second tax or Make Recurring. A chosen receipt is uploaded first.
+   */
+  const [openingAdvanced, setOpeningAdvanced] = useState(false);
+  async function openAdvancedExpenseForm() {
+    setOpeningAdvanced(true);
+    let receipt = null;
+    try {
+      if (newReceiptFile) receipt = await uploadReceipt(newReceiptFile);
+    } catch (err) {
+      toast(`Couldn't upload the receipt: ${(err as Error).message}`, "error");
+      setOpeningAdvanced(false);
+      return;
+    }
+    const tax = taxOptions.find((t) => t.id === newTaxId);
+    saveExpenseDraft({
+      vendor: newVendor,
+      categorySourceId: newCategorySourceId,
+      date: newDate || today,
+      notes: newNotes,
+      amount: newAmount,
+      amountIncludesTax: newTaxInclusive,
+      currencyCode: newCurrency || baseCurrency,
+      tax:
+        tax || newTaxAmount.trim()
+          ? {
+              name: tax?.name ?? "Tax",
+              percent:
+                tax?.percent !== null && tax?.percent !== undefined ? String(tax.percent) : "",
+              amount: newTaxAmount.trim(),
+            }
+          : null,
+      clientSourceId: newClientId,
+      projectSourceId: newProjectId,
+      billable: newBillable,
+      receipt,
+    });
+    navigate({ to: "/expenses/new", search: { draft: true } });
+  }
+
+  const merchantSuggestions = useMemo(() => expenseMerchants(activeRows), [activeRows]);
+  const quickProjectOptions = useMemo(
+    () => expenseProjectsForClient(projectsQuery.data ?? [], newClientId, newProjectId),
+    [projectsQuery.data, newClientId, newProjectId],
+  );
 
   /** Opens a bulk edit for the selected expenses (FreshBooks: up to 50 at a time). */
   function openBulkEdit(mode: BulkEditMode, rows: ExpenseRow[], clear: () => void) {
@@ -1311,9 +1369,16 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 className="input"
                 placeholder="e.g. Acme Supplies"
                 value={newVendor}
+                list="quick-expense-merchants"
+                autoComplete="off"
                 onChange={(e) => setNewVendor(e.target.value)}
                 autoFocus
               />
+              <datalist id="quick-expense-merchants">
+                {merchantSuggestions.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
             </div>
 
             <div className="field">
@@ -1328,17 +1393,20 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   );
                 }}
               >
-                <option value="">
-                  {categoryOptions.length === 0
-                    ? "No categories yet (Manage Categories)"
-                    : "Uncategorized"}
-                </option>
+                <option value="">Uncategorized Expenses</option>
                 {categoryOptions.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
                 ))}
               </select>
+              <NewExpenseCategory
+                categories={categoriesQuery.data ?? []}
+                onCreated={(id, name) => {
+                  setNewCategorySourceId(id);
+                  setNewCategoryLabel(name);
+                }}
+              />
             </div>
 
             <div className="field">
@@ -1457,12 +1525,41 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 className="select"
                 style={{ width: 210 }}
                 value={newClientId}
-                onChange={(e) => setNewClientId(e.target.value)}
+                onChange={(e) => {
+                  setNewClientId(e.target.value);
+                  setNewProjectId(
+                    projectAfterClientChange(
+                      projectsQuery.data ?? [],
+                      newProjectId,
+                      e.target.value,
+                    ),
+                  );
+                }}
               >
                 <option value="">Assign to Client (optional)</option>
                 {(clientsQuery.data ?? []).map((c) => (
                   <option key={c.sourceId} value={c.sourceId}>
                     {clientDisplayLabel(c)}
+                  </option>
+                ))}
+              </select>
+              {/* FreshBooks' Quick Expense can assign a project too (its client comes with it). */}
+              <select
+                className="select"
+                style={{ width: 190 }}
+                aria-label="Project"
+                value={newProjectId}
+                onChange={(e) => {
+                  setNewProjectId(e.target.value);
+                  setNewClientId(
+                    clientForProject(projectsQuery.data ?? [], e.target.value, newClientId),
+                  );
+                }}
+              >
+                <option value="">Assign to Project (optional)</option>
+                {quickProjectOptions.map((p) => (
+                  <option key={p.sourceId} value={p.sourceId}>
+                    {p.title ?? p.sourceId}
                   </option>
                 ))}
               </select>
@@ -1502,6 +1599,15 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <button
+                type="button"
+                className="btn ghost sm"
+                disabled={openingAdvanced}
+                onClick={() => void openAdvancedExpenseForm()}
+                title="Open the full expense form with these values, for markup, a second tax or Make Recurring"
+              >
+                {openingAdvanced ? "Opening…" : "Advanced expense settings"}
+              </button>
               <button type="button" className="btn" onClick={() => setShowInlineNew(false)}>
                 Cancel
               </button>

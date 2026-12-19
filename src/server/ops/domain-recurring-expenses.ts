@@ -87,9 +87,10 @@ function checkTemplate(ctx: OpContext, template: Template): void {
   if (template.amount === undefined || template.amount === "" || !Number.isFinite(amount))
     throw new OpError(400, "Enter the expense amount");
   if (amount <= 0) throw new OpError(400, "The amount must be greater than zero");
-  if (!template.categorySourceId) throw new OpError(400, "Choose a category");
   if (hasDuplicateTax(template))
     throw new OpError(400, "The same tax can't be charged twice. Pick a different second tax.");
+  // No category is allowed, as in FreshBooks: the expenses go under Uncategorized Expenses (#315).
+  if (!template.categorySourceId) return;
   const category = ctx.db
     .select()
     .from(expenseCategories)
