@@ -4673,8 +4673,8 @@ export function ProjectEditPage() {
             <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
               The project&apos;s time that isn&apos;t on an invoice, and its unbilled expenses, move
               to the new client. Invoices already made stay with the old client, and so do unbilled
-              expenses in another currency than the new client&apos;s, so the old client can still
-              invoice them.
+              expenses in another currency than the new client&apos;s: the old client can invoice
+              the ones in its own currency.
               {f.client_id
                 ? null
                 : " As an internal project it bills no one, so its unbilled billable time and unbilled expenses stay with the old client too."}

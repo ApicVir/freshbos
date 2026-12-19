@@ -3460,7 +3460,7 @@ function buildReport(
           ];
           if (tax !== 0) {
             notes.push(
-              `${storedMoney(tax, currency)} ${currency} of that is recoverable sales tax. Profit and Loss counts these expenses without it (${storedMoney(addMoney(grandTotal, -tax), currency)} ${currency}).`,
+              `${storedMoney(tax, currency)} ${currency} of that is recoverable sales tax. Profit and Loss and the dashboard's Spending count these expenses without it (${storedMoney(addMoney(grandTotal, -tax), currency)} ${currency}).`,
             );
           }
           return notes;

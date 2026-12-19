@@ -319,7 +319,12 @@ export type FlatProjectBilling = {
   billed: number;
   /** What it billed in other currencies, which isn't taken off the price (#660). */
   billedElsewhere: Array<{ currency: string; amount: number }>;
-  /** What it still bills in `currency`: the price less `billed`, never below 0. */
+  /**
+   * Set when its billing in one currency reached the price: billed in full, whatever the client's
+   * currency is now (#660). The currency and amount it was billed in.
+   */
+  billedInFull: { currency: string; amount: number } | null;
+  /** What it still bills in `currency`: the price less `billed`, never below 0; 0 once billed in full. */
   balance: number;
 };
 
@@ -327,9 +332,11 @@ export type FlatProjectBilling = {
  * A flat-rate project's price and what is left of it to bill, in `currency` (its client's): the
  * price less what its invoices in that currency already billed (0 once that reaches the price). A
  * project switched to Flat Rate after some hourly billing, or whose price was raised after it was
- * invoiced, bills the difference, so the project bills its price in all (#343). Billing in another
- * currency (the project moved to a client in another currency) isn't subtracted: 200.00 USD can't
- * be taken off a EUR price, so the full price is offered and the earlier billing is noted (#660).
+ * invoiced, bills the difference, so the project bills its price in all (#343). A project whose
+ * billing in any one currency reached its price is billed in full, even after its client's currency
+ * changed or it moved to a client in another currency (Bill it again still bills it). Partial
+ * billing in another currency isn't subtracted: 200.00 USD can't be taken off a EUR price, so the
+ * full price is offered and the earlier billing is noted (#660).
  */
 export function flatProjectBilling(p: FlatProject, currency: string): FlatProjectBilling {
   const price = toThousandths(p.fixedPriceAmount ?? p.flatRate ?? 0);
@@ -342,11 +349,18 @@ export function flatProjectBilling(p: FlatProject, currency: string): FlatProjec
         .map(([c, m]) => ({ currency: c, amount: m / 1000 }))
         .sort((a, b) => a.currency.localeCompare(b.currency))
     : [];
+  const full =
+    price > 0 && billed >= price
+      ? { currency: code, amount: billed / 1000 }
+      : price > 0
+        ? (billedElsewhere.find((b) => toThousandths(b.amount) >= price) ?? null)
+        : null;
   return {
     price: price / 1000,
     billed: Math.max(0, billed) / 1000,
     billedElsewhere,
-    balance: Math.max(0, price - Math.max(0, billed)) / 1000,
+    billedInFull: full,
+    balance: full ? 0 : Math.max(0, price - Math.max(0, billed)) / 1000,
   };
 }
 

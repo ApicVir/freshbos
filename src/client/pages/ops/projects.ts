@@ -194,7 +194,12 @@ export type GenerateInvoiceResult = {
   /** Project invoices: the billable expenses added, and those left off (another currency). */
   expensesAdded?: number;
   expensesOtherCurrency?: number;
-  alreadyBilled?: Array<{ projectSourceId: string; title: string; billedAmount: string }>;
+  alreadyBilled?: Array<{
+    projectSourceId: string;
+    title: string;
+    billedAmount: string;
+    currencyCode?: string;
+  }>;
   preview?: {
     clientSourceId: string | null;
     currencyCode: string;
@@ -209,7 +214,12 @@ export type GenerateInvoiceResult = {
       rateSource: string;
       modernTimeEntries: string[];
     }>;
-    alreadyBilled: Array<{ projectSourceId: string; title: string; billedAmount: string }>;
+    alreadyBilled: Array<{
+      projectSourceId: string;
+      title: string;
+      billedAmount: string;
+      currencyCode?: string;
+    }>;
     /** The other lines the invoice would get: the project's or client's billable expenses. */
     extraLines?: Array<{
       name: string;
@@ -296,7 +306,7 @@ export function useProjectInvoicing(opts: {
         if (!res.ok && res.code === "already_billed") {
           const a = res.alreadyBilled?.[0];
           const ok = window.confirm(
-            `"${a?.title || title}" has already been billed ${a?.billedAmount ?? ""}${currency ? ` ${currency}` : ""}. Bill the full flat rate again?`,
+            `"${a?.title || title}" has already been billed ${a?.billedAmount ?? ""}${a?.currencyCode || currency ? ` ${a?.currencyCode || currency}` : ""}. Bill the full flat rate again?`,
           );
           if (!ok) return null;
           res = await runGenerateInvoice("projects", project.sourceId, { ...body, rebill: true });

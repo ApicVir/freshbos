@@ -101,6 +101,33 @@ test("Day, Week and Month views show a failed load with Retry", async ({ page })
   await expect(page.getByText(/Daily Total: \d+:\d\d/)).toBeVisible();
 });
 
+// A window that hasn't loaded yet, while its load is retried, says it's loading: not the previous
+// window's entries standing in as an empty day (#660).
+test("going to a window that hasn't loaded shows Loading while it's retried", async ({ page }) => {
+  let fail = false;
+  await page.route(/\/api\/time-entries\/list\?.*window=1/, (route) =>
+    fail
+      ? route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Internal error" }),
+        })
+      : route.fallback(),
+  );
+  await page.goto("/time-tracking");
+  await expect(page.getByText(/Daily Total: \d+:\d\d/)).toBeVisible();
+  fail = true;
+  await page.getByRole("tab", { name: "Month" }).click();
+  for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Previous period" }).click();
+  await page.getByRole("tab", { name: "Day" }).click();
+  await expect(page.getByText("Loading…").first()).toBeVisible();
+  await expect(page.getByText(/No time logged on/)).toHaveCount(0);
+  await expect(page.getByText(/Daily Total: \d+:\d\d/)).toHaveCount(0);
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Couldn't load time entries." }),
+  ).toBeVisible({ timeout: 20_000 });
+});
+
 // At 390px the Week view's load error and Retry sit outside the wide week table, in full (#660).
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });

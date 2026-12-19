@@ -456,10 +456,18 @@ export function projectInvoiceBody(
       `SELECT e.*, c.category AS category_name
        FROM expenses e
        LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
-       WHERE e.project_source_id = ?
+       WHERE e.project_source_id = ?${
+         // Not an expense left with another client (a project moved between currencies, #660):
+         // that client bills it, and this invoice couldn't.
+         project?.clientSourceId
+           ? " AND (e.client_source_id IS NULL OR e.client_source_id = ?)"
+           : ""
+       }
        ORDER BY e.date, e.id`,
     )
-    .all(projectSourceId) as ProjectExpenseRow[];
+    .all(
+      ...(project?.clientSourceId ? [projectSourceId, project.clientSourceId] : [projectSourceId]),
+    ) as ProjectExpenseRow[];
   const { lines, otherCurrency } = billableExpenseLines(rows, projectSourceId, currency);
   out.extraLines = lines;
   return { body: out, expensesAdded: lines.length, expensesOtherCurrency: otherCurrency };

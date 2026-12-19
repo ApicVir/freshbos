@@ -6241,6 +6241,8 @@ function expenseAmounts(
     } else {
       amount = 0;
     }
+    // In the currency's own decimals: whole yen for JPY (#660), as invoice lines round.
+    if (!explicit(slot)) amount = lineAmountIn(1, amount, currency);
     taxes[i] = { name: slot.name, percent: slot.percent, amount };
   }
   const taxMinor = taxes.reduce((s, t) => s + toMinor(t.amount), 0);
@@ -12272,7 +12274,13 @@ function generateInvoiceFromTime(
     rateSource: string;
   };
   const lines: GenLine[] = [];
-  const alreadyBilled: Array<{ projectSourceId: string; title: string; billedAmount: string }> = [];
+  const alreadyBilled: Array<{
+    projectSourceId: string;
+    title: string;
+    billedAmount: string;
+    /** The currency it was billed in (another one than the invoice's after a currency change). */
+    currencyCode: string;
+  }> = [];
   const unpriced: Array<{ projectSourceId: string; title: string }> = [];
   for (const pid of flatIds) {
     const p = rates.project(pid)!;
@@ -12292,17 +12300,19 @@ function generateInvoiceFromTime(
     // moved to a client in another currency) isn't taken off the price, and is noted (#660).
     const billing = flatProjectBilling(p, currencyCode);
     const balance = billing.balance;
-    const partly = billing.billed > 0 && balance > 0 && body.rebill !== true;
-    if (billing.billed > 0 && balance <= 0 && body.rebill !== true) {
+    const partly = !billing.billedInFull && billing.billed > 0 && body.rebill !== true;
+    if (billing.billedInFull && body.rebill !== true) {
       alreadyBilled.push({
         projectSourceId: pid,
         title: p.title ?? "",
-        billedAmount: fromThousandths(toThousandths(billing.billed)),
+        billedAmount: fromThousandths(toThousandths(billing.billedInFull.amount)),
+        currencyCode: billing.billedInFull.currency,
       });
       continue;
     }
     const lineAmount = partly ? balance : price;
-    const elsewhere = billing.billedElsewhere
+    // Partial billing in another currency, noted (not on Bill it again, which bills it in full).
+    const elsewhere = (billing.billedInFull ? [] : billing.billedElsewhere)
       .map(
         (b) =>
           `${fromThousandths(toThousandths(b.amount))} ${b.currency} billed before in another currency, not subtracted`,
@@ -12412,7 +12422,7 @@ function generateInvoiceFromTime(
       ok: false,
       code: "already_billed",
       alreadyBilled,
-      error: `"${a.title}" is a flat-rate project that was already billed ${a.billedAmount}. Send rebill: true to bill the full flat rate again.`,
+      error: `"${a.title}" is a flat-rate project that was already billed ${a.billedAmount} ${a.currencyCode}. Send rebill: true to bill the full flat rate again.`,
     };
   }
   if (genLines.length === 0 && extraLines.length === 0)
@@ -12556,11 +12566,13 @@ function moveProjectToClient(
     .from(expenses)
     .where(eq(expenses.projectSourceId, projectSourceId))
     .all()
+    // Every unbilled expense on the project, also ones an earlier move left with an earlier client
+    // because of their currency: one in the new client's currency comes along (#660).
     .filter(
       (e) =>
         !e.invoiceSourceId &&
         Number(e.status ?? 0) < 2 &&
-        (e.clientSourceId ?? null) === fromClient &&
+        (e.clientSourceId ?? null) !== toClient &&
         fromClient !== toClient,
     );
   // From an internal project there is no old client to bill them, so they move as before.
@@ -12576,6 +12588,9 @@ function moveProjectToClient(
   const kept: KeptWithPreviousClient["expenses"] = [];
   for (const e of unbilledExpenses) {
     const code = (e.currencyCode || base).toUpperCase();
+    const fromOld = (e.clientSourceId ?? null) === fromClient;
+    // An earlier client's expense in another currency than the new client's stays where it is.
+    if (!fromOld && (!toCurrency || code !== toCurrency)) continue;
     if (toInternal || (fromClient && toCurrency && code !== toCurrency)) {
       kept.push({
         sourceId: e.sourceId,

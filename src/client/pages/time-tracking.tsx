@@ -307,17 +307,26 @@ function useTimeEntriesWindow(range: { from: string; to: string }, member: strin
  * True when the calendar views' entries failed to load and none are shown (#540). Entries already
  * on screen stay when a later refresh fails.
  */
-export function windowLoadFailed(query: { data?: unknown; isError: boolean }): boolean {
-  return query.isError && !query.data;
+export function windowLoadFailed(query: {
+  data?: unknown;
+  isError: boolean;
+  isPlaceholderData?: boolean;
+}): boolean {
+  return query.isError && (!query.data || query.isPlaceholderData === true);
 }
 
 /**
- * True while the calendar views' entries are first loading, retries included: a failing load is
- * retried twice before it gives up, and until then the views say they're loading rather than show
- * an empty day and 0:00 totals (#660).
+ * True while the window's entries are loading, retries included: a failing load is retried twice
+ * before it gives up, and until then the views say they're loading rather than show an empty day and
+ * 0:00 totals (#660). That's also when the entries shown are the previous window's (placeholder
+ * data, kept while another window loads): they don't cover the day picked.
  */
-export function windowLoading(query: { data?: unknown; isError: boolean }): boolean {
-  return !query.isError && !query.data;
+export function windowLoading(query: {
+  data?: unknown;
+  isError: boolean;
+  isPlaceholderData?: boolean;
+}): boolean {
+  return !query.isError && (!query.data || query.isPlaceholderData === true);
 }
 
 function fetchTimeEntriesSummary(

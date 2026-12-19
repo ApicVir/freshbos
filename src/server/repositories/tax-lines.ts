@@ -36,7 +36,7 @@ import {
   lineCompounding,
 } from "../../shared/document-math";
 import { isDiscountableLine } from "../../shared/late-payments";
-import { moneyScale, percentOfMinor } from "../../shared/money";
+import { lineAmountIn, moneyScale, percentOfMinor } from "../../shared/money";
 import { loadPrepaymentRule } from "./account-mapping";
 import type { TaxRules } from "./account-mapping";
 import { billTaxBases, billTaxes } from "./bill-tax";
@@ -341,12 +341,12 @@ export function loadExpenseTaxSplit(
   let baseCurrency: string | undefined;
   for (const t of rows) {
     const expense = dates.get(t.expenseSourceId);
-    const minor = minorIn(
-      t.taxAmount,
+    const code =
       expense?.currencyCode ||
-        t.currencyCode ||
-        (baseCurrency ??= loadReportBusinessInfo(db).baseCurrency),
-    );
+      t.currencyCode ||
+      (baseCurrency ??= loadReportBusinessInfo(db).baseCurrency);
+    // In the currency's own decimals: a JPY tax row stored as 90.91 (before #660) is ¥91.
+    const minor = minorIn(lineAmountIn(1, num(t.taxAmount), code), code);
     if (minor === 0) continue;
     const split = out.get(t.expenseSourceId) ?? {
       recoverable: [],
