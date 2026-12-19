@@ -2018,7 +2018,12 @@ function clientFailedPaymentEmail(
       ),
       payment_method: method,
       // Written to the client: "Your bank needs you to confirm…", not the owner's wording.
-      reason: f.code === "authentication_required" ? t("paymentFailedConfirmReason") : f.reason,
+      reason:
+        f.code === "authentication_required"
+          ? t("paymentFailedConfirmReason")
+          : f.code === "mandate_missing"
+            ? t("paymentFailedMandateReason")
+            : f.reason,
       retry_date: retryDate,
       next_step: retrying
         ? t("paymentFailedRetry", { method, date: retryDate })

@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { isInvoicePayable } from "./public-shared";
-import { storeSavedCard } from "../payments/saved-cards";
+import { getSavedCard, storeSavedCard } from "../payments/saved-cards";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import {
   CLIENT_PORTAL_COOKIE_NAME,
@@ -34,7 +34,7 @@ type Call = { method: string; path: string; params: URLSearchParams; key: string
 /** Stripe's off-session PaymentIntents and Checkout Sessions, as far as paying with a saved method uses them. */
 function fakeStripe(
   opts: {
-    offSession?: "succeeded" | "processing" | "sca" | "decline";
+    offSession?: "succeeded" | "processing" | "sca" | "decline" | "no_mandate";
     session?: { status: string; payment_status?: string };
     /** Answers the charge only after this promise settles (a slow Stripe, for a double click). */
     hold?: Promise<void>;
@@ -74,6 +74,17 @@ function fakeStripe(
         };
         intents.set(id, pi);
         const mode = opts.offSession ?? "succeeded";
+        if (mode === "no_mandate")
+          return Response.json(
+            {
+              error: {
+                type: "invalid_request_error",
+                message:
+                  "This PaymentIntent requires a mandate, but no existing mandate was found. Collect mandate acceptance from the customer and try again, providing acceptance data in the mandate_data parameter.",
+              },
+            },
+            { status: 400 },
+          );
         if (mode === "sca" || mode === "decline") {
           const error =
             mode === "sca"
@@ -518,6 +529,25 @@ describe("paying with the saved method in the client portal", () => {
     const res = await s.pay(s.tokens.a1);
     expect(res.json.data.status).toBe("declined");
     expect(JSON.stringify(res.json)).not.toContain("insufficient");
+    expect(isInvoicePayable(s.inv("a1"))).toBe(true);
+  });
+
+  it("forgets a bank account Stripe has no mandate for, so the client adds it again (#661)", async () => {
+    const s = await setup();
+    fakeStripe({ offSession: "no_mandate" });
+    storeSavedCard(s.t.db, "c-acme", {
+      customerId: "cus_acme",
+      paymentMethodId: "pm_bank",
+      methodType: "us_bank_account",
+      brand: null,
+      last4: "6789",
+      expMonth: null,
+      expYear: null,
+      mandateId: null,
+    });
+    const res = await s.pay(s.tokens.a1);
+    expect(res.json.data.status).toBe("declined");
+    expect(getSavedCard(s.t.db, "c-acme")).toBeNull();
     expect(isInvoicePayable(s.inv("a1"))).toBe(true);
   });
 

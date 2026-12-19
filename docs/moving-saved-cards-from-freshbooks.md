@@ -193,8 +193,12 @@ client gets billed by both.
   Stripe test mode with an ACH account.
   - If Stripe has no mandate for a copied account, it refuses the debit. For example,
     you didn't confirm the mandates when you accepted the copy. Freshbos then says so on
-    the invoice ("Stripe has no debit authorization…"), and nothing is charged. Ask that
-    client to add the bank account again with **Request card details**.
+    the invoice ("Stripe has no debit authorization…"), and nothing is charged.
+    - The client's Failed Payment email asks them to add the bank account again from
+      their client account.
+    - Freshbos removes the saved bank account, as it does when a mandate is revoked. So
+      later recurring invoices don't try to debit it again; they go out with their pay link.
+    - You can also send **Request card details** to that client.
   - If the client revokes the mandate, Stripe's `mandate.updated` webhook names the bank
     account, and Freshbos removes it.
 - **Cards from outside Europe, used from a European or UK account.** Off-session charges

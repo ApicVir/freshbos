@@ -26,6 +26,7 @@ import {
   cardChargeStateOf,
   cardLabel,
   claimSavedCharge,
+  forgetMethodWithoutMandate,
   getSavedCard,
   isSavedCardExpired,
   savedCardDto,
@@ -583,6 +584,14 @@ export async function chargeSavedMethod(
     }
     // Nothing was charged: the invoice can be paid again.
     updateOwnCardCharge(ctx.db, inv.sourceId, requestId, null);
+    if (result.code === "mandate_missing")
+      forgetMethodWithoutMandate(
+        ctx.db,
+        inv.clientSourceId,
+        card.paymentMethodId,
+        ctx.services.recordEvent,
+        actor.source,
+      );
     const sca = result.code === "authentication_required";
     const message = sca ? actor.scaMessage : result.message.replace(/^Stripe: /, "").slice(0, 300);
     ctx.services.recordEvent("invoice.card_charge_failed", actor.source, {
