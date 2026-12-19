@@ -104,6 +104,23 @@ test("a client pays an invoice through Stripe Checkout, and the owner refunds it
   ]);
   expect((await invoiceRow(page, invoice.sourceId)).outstanding).toBe("100.00");
 
+  // The client is emailed about the refund (Settings → Notifications → "A refund is made").
+  await expect
+    .poll(
+      async () => {
+        const { data } = await api(
+          page,
+          "GET",
+          `/api/emails?entityType=invoice&entitySourceId=${invoice.sourceId}`,
+        );
+        return (data as Array<{ subject?: string; body?: string; to?: string }>).some(
+          (m) => /refund/i.test(`${m.subject} ${m.body}`) && String(m.body).includes("$100.00"),
+        );
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+
   // The rest from the Payments list: More Actions → Refund → Full Refund.
   await page.goto("/payments");
   const main = page.getByRole("main");
