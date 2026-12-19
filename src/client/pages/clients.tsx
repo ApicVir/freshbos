@@ -942,9 +942,11 @@ export function ClientsPage() {
             onDeleteRow={(c) => void deleteClients([c])}
             onBulkDelete={(rows) => void deleteClients(rows)}
             moreRowActions={[
+              // A deleted client only offers Restore, as in FreshBooks (#691).
               {
                 label: "Invoice",
                 icon: <FileText size={14} />,
+                isVisible: (c) => tableVisibility(c) !== 2,
                 onClick: (c) =>
                   navigate({
                     to: "/invoices/new",
@@ -954,6 +956,7 @@ export function ClientsPage() {
               {
                 label: "Generate Statement",
                 icon: <FileSpreadsheet size={14} />,
+                isVisible: (c) => tableVisibility(c) !== 2,
                 onClick: (c) => setStatementClient(c),
               },
               {
@@ -1609,6 +1612,20 @@ export function ClientDetailPage() {
   const effectiveShipPostal = relShipPostal ?? String(raw.s_code ?? "");
   const effectiveShipCountry = relShipCountry ?? String(raw.s_country ?? "");
 
+  // FreshBooks vis_state: 0 active, 1 deleted, 2 archived. Archived and deleted clients offer Restore (#691).
+  const clientVisibility = mergedIntoId ? 0 : Number(client.visibilityState ?? 0);
+  const restoreClient = async () => {
+    try {
+      await updateClient.mutateAsync({ sourceId: effectiveClientId, body: { visibilityState: 0 } });
+      toast(`Restored ${name}`, "success");
+    } catch (err) {
+      toast(
+        `Could not restore ${name}: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+  };
+
   return (
     <>
       {/* Top Bar */}
@@ -1625,9 +1642,19 @@ export function ClientDetailPage() {
             </Link>{" "}
             and deleted. Its invoices, estimates, payments and other records are now on that client.
           </div>
-        ) : Number(client.visibilityState ?? 0) === 1 ? (
+        ) : clientVisibility === 1 ? (
           <div className="notice warn" role="status" style={{ margin: "8px 0" }}>
-            This client is deleted. Restore it from the Clients list to work with it again.
+            This client is deleted. Restore it to work with it again.{" "}
+            <button type="button" className="btn sm" onClick={() => void restoreClient()}>
+              <RotateCcw size={14} /> Restore
+            </button>
+          </div>
+        ) : clientVisibility === 2 ? (
+          <div className="notice" role="status" style={{ margin: "8px 0" }}>
+            This client is archived: it's hidden from the Clients list and pickers.{" "}
+            <button type="button" className="btn sm" onClick={() => void restoreClient()}>
+              <RotateCcw size={14} /> Restore
+            </button>
           </div>
         ) : null}
 
@@ -1700,26 +1727,32 @@ export function ClientDetailPage() {
                 </button>
               ) : null}
               <div className="sep" />
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await updateClient.mutateAsync({
-                      sourceId: effectiveClientId,
-                      body: { visibilityState: 2 },
-                    });
-                    toast(`Archived ${name}`, "success");
-                    navigate({ to: "/clients" });
-                  } catch (err) {
-                    toast(
-                      `Could not archive ${name}: ${err instanceof Error ? err.message : String(err)}`,
-                      "error",
-                    );
-                  }
-                }}
-              >
-                <Archive size={15} /> Archive
-              </button>
+              {clientVisibility !== 0 ? (
+                <button type="button" onClick={() => void restoreClient()}>
+                  <RotateCcw size={15} /> Restore
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await updateClient.mutateAsync({
+                        sourceId: effectiveClientId,
+                        body: { visibilityState: 2 },
+                      });
+                      toast(`Archived ${name}`, "success");
+                      navigate({ to: "/clients" });
+                    } catch (err) {
+                      toast(
+                        `Could not archive ${name}: ${err instanceof Error ? err.message : String(err)}`,
+                        "error",
+                      );
+                    }
+                  }}
+                >
+                  <Archive size={15} /> Archive
+                </button>
+              )}
               <button
                 type="button"
                 style={{ color: "var(--red)" }}

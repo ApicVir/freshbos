@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { DecimalField, Modal, TextField } from "../form-bits";
 import type { PaperClientInfo, TaxOption } from "./PaperDocument";
+import { isValidEmail } from "../../pages/settings/options";
 
 function splitName(client: PaperClientInfo): { first: string; last: string } {
   const full = (client.contactName ?? "").trim();
@@ -45,6 +46,11 @@ export function EditClientModal({
   const save = async () => {
     if (!v.organization.trim() && !v.firstName.trim() && !v.lastName.trim() && !v.email.trim()) {
       setError("A client needs a name, a company name or an email address.");
+      return;
+    }
+    // The same rule as the client form (#691).
+    if (v.email.trim() && !isValidEmail(v.email.trim())) {
+      setError("Enter a valid email address, like jane@example.com.");
       return;
     }
     setError("");
