@@ -15,6 +15,7 @@
  * portal session, and every invoice must belong to that client.
  */
 import { trackAutomaticChanges } from "../audit/record-changes";
+import { portalPath } from "../business-context";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { invoices, onlinePaymentOrders } from "../../db/schema";
@@ -293,8 +294,8 @@ export const portalCheckout = defineOp({
             name: `Invoice ${a.inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
             amount: currencyNumber(chargeOf(a), currency),
           })),
-          successUrl: `${base}/portal?checkout=success`,
-          cancelUrl: `${base}/portal?checkout=cancelled`,
+          successUrl: `${base}${portalPath(ctx.sqlite, "checkout=success")}`,
+          cancelUrl: `${base}${portalPath(ctx.sqlite, "checkout=cancelled")}`,
           customerEmail: prefillEmail(input.email) ?? prefillEmail(client.email),
           locale: stripeCheckoutLocale(clientDocumentLocale(ctx.db, client.sourceId)),
           metadata,

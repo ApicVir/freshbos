@@ -8,12 +8,10 @@ import { exports } from "cloudflare:workers";
 import { createWorkerSqliteDatabase } from "../../db/d1-adapter";
 import { APP_NAME } from "../../shared/app-info";
 import type { WorkerEnv } from "../runtime/env";
+import { DIRECTORY_DO_NAME } from "./identity";
 import { migrateDirectory } from "./schema";
 import { directoryClient, DirectoryService, invokeDirectory } from "./service";
 import type { DirectoryClient, DirectoryMethod } from "./service";
-
-/** The directory's Durable Object name. */
-export const DIRECTORY_DO_NAME = "directory";
 
 /** Expired sessions, links and counters are pruned this often (and at start-up). */
 const PRUNE_EVERY_MS = 24 * 60 * 60 * 1000;

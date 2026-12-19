@@ -63,7 +63,7 @@ import type { AppServices } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
 import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
 import { directoryStub } from "../directory/directory-do";
-import { forwardAuthRequest } from "../directory/identity";
+import { forwardAuthRequest, PRIMARY_DO_NAME } from "../directory/identity";
 import type { DirectoryClient } from "../directory/service";
 import {
   enterRecovery,
@@ -209,11 +209,17 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     this.services = createServices({
       db: this.db,
       sqlite,
-      storage: createFileStorage((this.env as { FILES?: R2Bucket }).FILES, sqlite),
+      // A business other than #1 keeps its R2 objects under b/<its id>/ (src/server/file-storage.ts).
+      storage: createFileStorage((this.env as { FILES?: R2Bucket }).FILES, sqlite, async () =>
+        this.doName === PRIMARY_DO_NAME
+          ? null
+          : (await this.services.identity.registration()).businessId,
+      ),
       env: this.config.runtimeEnv,
       scheduleAlarm: (atMs) => this.scheduleAlarm(atMs),
       defer: (task) => this.ctx.waitUntil(task),
       directory: this.directory(),
+      businessDoName: this.doName,
     });
 
     // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
@@ -227,6 +233,14 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     pending = earliest(pending, this.stripeCurrenciesAt());
     pending = earliest(pending, documentAlertsPendingAt({ db: this.db, sqlite }));
     if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
+  }
+
+  /**
+   * This object's name: "primary" for business #1, `business:<id>` for another (the directory knows
+   * which business it is). Older runtimes without `id.name` only ever ran business #1.
+   */
+  private get doName(): string {
+    return this.ctx.id.name ?? PRIMARY_DO_NAME;
   }
 
   /** The directory Durable Object (sign-in identity). Overridable for tests. */

@@ -14,7 +14,7 @@ import { configureSecretKey } from "./security/secret-box";
 import { configureEmailRuntime } from "./services/email-service";
 import { createSqliteFileStorage } from "./storage/sqlite-file-storage";
 import { startFetch } from "./start-test-harness";
-import type { StartBackend } from "./start-test-harness";
+import type { StartBackend, TestWorld } from "./start-test-harness";
 import { createTestDirectory } from "./directory/test-directory";
 import { identityProfile, PRIMARY_DO_NAME } from "./directory/identity";
 import type { TestDirectory } from "./directory/test-directory";
@@ -66,6 +66,13 @@ export function createTestApp(
     /** The directory (sign-in identity) to use: another app's, to share one. Default: a new one. */
     directory?: TestDirectory;
     /**
+     * Another app's install: this app becomes another business in it (same directory, routed by
+     * the Worker). See createSecondBusiness.
+     */
+    world?: TestWorld;
+    /** This business's id when it isn't business #1: its requests name it (X-Freshbos-Business). */
+    businessId?: string;
+    /**
      * An existing database to start on (another app's), as the Durable Object starts again on its
      * database after a deploy. With a new directory, that is the first start of a version with one.
      */
@@ -96,7 +103,11 @@ export function createTestApp(
     stripePublishableKey: null,
     ...envOverrides,
   };
-  const directory = options.directory ?? createTestDirectory({ fetch: options.fetch });
+  const world: TestWorld = options.world ?? {
+    directory: options.directory ?? createTestDirectory({ fetch: options.fetch }),
+    backends: new Map(),
+  };
+  const directory = world.directory;
   const doName = options.doName ?? PRIMARY_DO_NAME;
   const deps: AppDeps = {
     db: database.db,
@@ -119,7 +130,8 @@ export function createTestApp(
   const vars: Record<string, string> = env.production ? {} : { ENVIRONMENT: "development" };
   if (env.appUrl) vars.APP_URL = env.appUrl;
   if (env.allowedOrigins.length) vars.ALLOWED_ORIGINS = env.allowedOrigins.join(",");
-  const backend: StartBackend = { services, adminToken: options.adminToken ?? null, vars };
+  const backend: StartBackend = { services, adminToken: options.adminToken ?? null, vars, world };
+  world.backends.set(doName, backend);
   /** `app.request(url, init)` for raw requests (non-JSON bodies, binary responses). */
   const app = {
     request: (url: string, init?: RequestInit) => startFetch(backend, new Request(url, init)),
@@ -139,6 +151,7 @@ export function createTestApp(
         headers: {
           ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
           ...(cookie ? { Cookie: cookie } : {}),
+          ...(options.businessId ? { "X-Freshbos-Business": options.businessId } : {}),
           ...headers,
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -189,6 +202,9 @@ export function createTestApp(
     services,
     /** The directory this app signs in with (its own in-memory database). */
     directory,
+    /** The install this app is a business of (see createSecondBusiness). */
+    world,
+    businessId: options.businessId ?? null,
     sessionCookie,
     storage,
     request,
@@ -200,7 +216,8 @@ export function createTestApp(
     },
     close() {
       if (!options.database) database.sqlite.close();
-      if (!options.directory) directory.sqlite.close();
+      world.backends.delete(doName);
+      if (!options.directory && !options.world) directory.sqlite.close();
     },
   };
 }
@@ -218,3 +235,16 @@ export const TEST_BUSINESS = {
   currency: "USD",
   timezone: "America/New_York",
 };
+
+/**
+ * Another business in `app`'s install: created in the directory, with its own database, served by
+ * the same Worker (requests name it with X-Freshbos-Business). Not yet set up.
+ */
+export function createSecondBusiness(
+  app: ReturnType<typeof createTestApp>,
+  name = "Globex Ltd.",
+  envOverrides: Partial<RuntimeEnv> = {},
+) {
+  const { businessId, doName } = app.world.directory.service.createBusiness(name);
+  return createTestApp(envOverrides, { world: app.world, doName, businessId });
+}

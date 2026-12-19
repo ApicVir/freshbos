@@ -17,6 +17,34 @@ export interface FileStorage {
   head?(key: string): Promise<{ size: number } | null>;
 }
 
+/**
+ * The R2 key of a business's object (#290). Business #1 keeps the keys as they always were and may
+ * not touch `b/…`; another business keeps everything under `b/<businessId>/`. A key already under
+ * the business's own prefix is used as it is; any other `b/…` key belongs to another business and
+ * is refused.
+ */
+export function businessBucketKey(businessId: string | null, key: string): string {
+  if (key.startsWith("b/")) {
+    if (businessId && key.startsWith(`b/${businessId}/`)) return key;
+    throw new Error("This file belongs to another business.");
+  }
+  return businessId ? `b/${businessId}/${key}` : key;
+}
+
+/** A FileStorage whose R2 keys are the business's own (businessBucketKey). */
+export function businessFileStorage(
+  inner: FileStorage,
+  businessId: () => Promise<string | null>,
+): FileStorage {
+  const key = async (k: string) => businessBucketKey(await businessId(), k);
+  return {
+    put: async (k, bytes, contentType) => inner.put(await key(k), bytes, contentType),
+    get: async (k) => inner.get(await key(k)),
+    delete: inner.delete ? async (k) => inner.delete!(await key(k)) : undefined,
+    head: inner.head ? async (k) => inner.head!(await key(k)) : undefined,
+  };
+}
+
 /** Upload size limit. */
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 

@@ -19,6 +19,8 @@ import { safeEqual } from "./security/passwords";
 import { routePattern } from "../shared/error-scrub";
 import { tagErrors } from "./observability/sentry";
 import { BodyTooLargeError, readLimitedText } from "./request-body";
+import { businessTarget } from "./business-routing";
+import { PRIMARY_DO_NAME } from "./directory/identity";
 
 /** Default JSON body limit; uploads use `UPLOAD_BODY_LIMIT`. */
 export const JSON_BODY_LIMIT = 1024 * 1024;
@@ -35,11 +37,29 @@ export class ApiError extends Error {
   }
 }
 
-/** The one database Durable Object (single tenant: one deployment = one business). */
-export function databaseStub(): DurableObjectStub<FreshbosDatabaseDO> {
+/**
+ * A business's database Durable Object, by name: "primary" (business #1) unless the request named
+ * another business (src/server/business-routing.ts).
+ */
+export function databaseStub(doName = PRIMARY_DO_NAME): DurableObjectStub<FreshbosDatabaseDO> {
   const namespace = exports.FreshbosDatabaseDO;
-  return namespace.get(namespace.idFromName("primary"));
+  return namespace.get(namespace.idFromName(doName));
 }
+
+/** The request's business object and id, or null (answer 404) when it names no such business. */
+export async function requestStub(
+  request: Request,
+): Promise<{ stub: DurableObjectStub<FreshbosDatabaseDO>; businessId: string | null } | null> {
+  const target = await businessTarget(request);
+  return target ? { stub: databaseStub(target.doName), businessId: target.businessId } : null;
+}
+
+const UNKNOWN_BUSINESS: OpResult<never> = {
+  ok: false,
+  status: 404,
+  error: "Unknown business",
+  headers: [],
+};
 
 export function requestMeta(request: Request): RequestMeta {
   return {
@@ -59,7 +79,12 @@ export async function callOp<K extends OpName>(
   op: K,
   input?: OpInput<K>,
 ): Promise<OpResult<OpOutput<K>>> {
-  const result = await databaseStub().call(op, input, requestMeta(request));
+  const target = await requestStub(request);
+  if (!target) return UNKNOWN_BUSINESS;
+  const result = await target.stub.call(op, input, {
+    ...requestMeta(request),
+    businessId: target.businessId,
+  });
   return result as OpResult<OpOutput<K>>;
 }
 
@@ -68,15 +93,20 @@ export async function callOp<K extends OpName>(
  * then hands the restarted object what the restore rolled back (the restore points list) and the
  * activity log entry. Never throws: the restore happens whatever the follow-up does.
  */
-export async function restartWithRestore(carry: RestoreCarry | null): Promise<void> {
+export async function restartWithRestore(
+  request: Request,
+  carry: RestoreCarry | null,
+): Promise<void> {
+  const target = await requestStub(request);
+  if (!target) return;
   try {
-    await databaseStub().restart();
+    await target.stub.restart();
   } catch {
     // Expected: ctx.abort() ends the call.
   }
   if (!carry) return;
   try {
-    await databaseStub().afterRestore(carry);
+    await target.stub.afterRestore(carry);
   } catch (err) {
     console.error("Recording the restore on the restarted database failed", err);
   }

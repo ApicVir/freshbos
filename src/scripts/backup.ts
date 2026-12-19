@@ -17,6 +17,7 @@
  * SETTINGS_ENCRYPTION_KEY is set): keep backups private. Restore with `pnpm run restore`.
  */
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { businessHeaders } from "./lib/business";
 import path from "node:path";
 import { buildBackupSql } from "./lib/backup-file";
 import type { ExportApi } from "./lib/backup-file";
@@ -45,7 +46,11 @@ async function main() {
     );
   const base = (arg("url") ?? process.env.APP_URL ?? "http://localhost:5173").replace(/\/+$/, "");
   const destRoot = path.resolve(arg("dest") ?? process.env.FRESHBOS_BACKUP_DIR ?? "./backups");
-  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+    ...businessHeaders(),
+  };
 
   const call = async (method: "GET" | "POST", body?: unknown) => {
     const res = await fetch(`${base}/api/admin/export`, {

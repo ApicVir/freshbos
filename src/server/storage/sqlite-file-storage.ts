@@ -1,4 +1,5 @@
 import type { SqliteDatabase } from "../../db/client";
+import { businessFileStorage } from "../file-storage";
 import type { FileStorage } from "../file-storage";
 import { createR2FileStorage } from "./r2-file-storage";
 
@@ -75,10 +76,12 @@ export function createSqliteFileStorage(sqlite: SqliteDatabase): FileStorage {
 export function createFileStorage(
   bucket: R2Bucket | undefined,
   sqlite: SqliteDatabase,
+  /** The business's id when it isn't business #1: its R2 keys go under `b/<id>/` (#290). */
+  businessId: () => Promise<string | null> = async () => null,
 ): FileStorage {
   const database = createSqliteFileStorage(sqlite);
   if (!bucket) return database;
-  const r2 = createR2FileStorage(bucket);
+  const r2 = businessFileStorage(createR2FileStorage(bucket), businessId);
   return {
     put: (key, bytes, contentType) => r2.put(key, bytes, contentType),
     async get(key) {

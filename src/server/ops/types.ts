@@ -22,6 +22,11 @@ export type RequestMeta = {
   forwardedProto: string | null;
   /** CF-Connecting-IP (or "unknown"). Used for rate limiting. */
   clientIp: string;
+  /**
+   * The business the Worker routed the request to (src/server/business-routing.ts), when it named
+   * one. The business Durable Object refuses a request meant for another business.
+   */
+  businessId?: string | null;
 };
 
 /**

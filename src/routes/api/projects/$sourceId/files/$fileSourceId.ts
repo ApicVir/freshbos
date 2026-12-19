@@ -15,7 +15,7 @@ export const Route = createFileRoute("/api/projects/$sourceId/files/$fileSourceI
           sourceId: params.sourceId,
           fileSourceId: params.fileSourceId,
         };
-        return storedFileResponse(await callOp(request, "attachments.locate", ref), () =>
+        return storedFileResponse(request, await callOp(request, "attachments.locate", ref), () =>
           callOp(request, "attachments.content", ref),
         );
       },

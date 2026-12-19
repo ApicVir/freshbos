@@ -1,0 +1,70 @@
+/**
+ * Business ids (#290): `biz_` and 10 hex characters, opaque (they never contain the Durable Object
+ * name). Business #1 has one too, but a link or webhook without an id goes to business #1.
+ */
+const BUSINESS_ID = /^biz_[a-f0-9]{10}$/;
+
+export function isBusinessId(value: string | null | undefined): value is string {
+  return typeof value === "string" && BUSINESS_ID.test(value);
+}
+
+/**
+ * The business a public token names: tokens of a business other than #1 start with its id,
+ * `<businessId>.<random>`. Null: no prefix (business #1).
+ */
+export function businessOfToken(token: string): string | null {
+  const dot = token.indexOf(".");
+  if (dot < 1) return null;
+  const prefix = token.slice(0, dot);
+  return isBusinessId(prefix) ? prefix : null;
+}
+
+export const BUSINESS_HEADER = "x-freshbos-business";
+export const BUSINESS_COOKIE = "freshbos_business";
+export const BUSINESS_QUERY = "business";
+
+/** Path patterns that carry the business themselves. */
+const PUBLIC_TOKEN_PATH = /^\/api\/public\/(?:invoices|estimates|agreements)\/([^/]+)/;
+const ID_IN_PATH = /^\/api\/(?:webhooks\/(?:stripe|paypal|plaid)|mcp)\/([^/]+)\/?$/;
+const CLIENT_FACING_PATH = /^\/api\/(?:public|portal)(?:\/|$)/;
+
+function cookieValue(cookie: string | null, name: string): string | null {
+  if (!cookie) return null;
+  const match = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(cookie);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1].trim());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The business a request names: an id, null for business #1, or "invalid" when it names something
+ * that isn't a business id.
+ */
+export function requestedBusiness(request: Request): string | null | "invalid" {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const publicToken = PUBLIC_TOKEN_PATH.exec(path);
+  if (publicToken) {
+    let token = publicToken[1]!;
+    try {
+      token = decodeURIComponent(token);
+    } catch {
+      return null;
+    }
+    return businessOfToken(token);
+  }
+  const inPath = ID_IN_PATH.exec(path);
+  if (inPath) return isBusinessId(inPath[1]) ? inPath[1] : "invalid";
+  const named = (value: string | null): string | null | "invalid" =>
+    value === null || value === "" ? null : isBusinessId(value) ? value : "invalid";
+  const header = named(request.headers.get(BUSINESS_HEADER));
+  if (header !== null) return header;
+  const query = named(url.searchParams.get(BUSINESS_QUERY));
+  if (query !== null) return query;
+  // A client's page never follows the staff member's last choice of business.
+  if (CLIENT_FACING_PATH.test(path)) return null;
+  return named(cookieValue(request.headers.get("cookie"), BUSINESS_COOKIE));
+}

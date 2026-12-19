@@ -63,6 +63,8 @@ Nothing needs adding to `cloudflare.config.ts` for the Worker to receive mail: t
 
 To check it, send a receipt from your own sign-in address. A rejected message bounces with the reason; accepted ones show up in **Expenses** (or **Uploads**) within a few seconds. **Email → Email Routing → Activity log** in the dashboard shows each message and whether the Worker handled or rejected it.
 
+With more than one business on the install, `receipts+<business id>@books.example.com` sends receipts to that business. The plain address goes to the first business. This needs [subaddressing](https://developers.cloudflare.com/email-routing/setup/email-routing-addresses/#subaddressing) turned on in Email Routing. Mail to `receipts+` anything that isn't a business id is refused.
+
 ### Local development
 
 `pnpm run dev` can simulate incoming mail: open [Local Explorer](https://developers.cloudflare.com/workers/local-development/local-explorer/) at `/cdn-cgi/local/explorer` and send a test email under **Email Routing**, or post a raw message (an `.eml` file with an attachment) to the local email endpoint. DMARC isn't checked in development, because the simulated message has no `Authentication-Results` header.

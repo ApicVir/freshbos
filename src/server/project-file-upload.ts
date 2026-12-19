@@ -13,6 +13,7 @@
  *   Files kept in the database come from the op as before.
  */
 import { env } from "cloudflare:workers";
+import { requestBucketKey } from "./business-routing";
 import {
   fileResponseHeaders,
   MAX_PROJECT_FILE_BYTES,
@@ -177,7 +178,9 @@ export async function projectFileUploadResponse(
     await reader.cancel().catch(() => undefined);
     return opResponse(started);
   }
-  const { key, mediaType } = started.data;
+  const { mediaType } = started.data;
+  // The business's own place in R2 (src/server/file-storage.ts businessBucketKey).
+  const key = await requestBucketKey(request, started.data.key);
   try {
     await files.put(key, withKnownLength(replayBody(reader, chunks, done, length), length), {
       httpMetadata: { contentType: mediaType, cacheControl: "private, max-age=300" },
@@ -187,7 +190,7 @@ export async function projectFileUploadResponse(
     throw new ApiError(400, "The upload didn't finish. Try again.");
   }
   const finished = await steps
-    .finish({ filename, byteLength: length, key, mediaType })
+    .finish({ filename, byteLength: length, key: started.data.key, mediaType })
     .catch((err: unknown) => {
       void files.delete(key).catch(() => undefined);
       throw err;
@@ -202,13 +205,17 @@ export async function projectFileUploadResponse(
  * op sends the bytes (`fallback`). `extraHeaders` for the client portal (no-store, no referrer).
  */
 export async function storedFileResponse(
+  request: Request,
   located: OpResult<StoredFileLocation>,
   fallback: () => Promise<OpResult<{ bytes: Uint8Array; mediaType: string; filename: string }>>,
   extraHeaders: Record<string, string> = {},
 ): Promise<Response> {
   if (!located.ok) return opResponse(located);
   const files = bucket();
-  const obj = files && located.data.key ? await files.get(located.data.key) : null;
+  const obj =
+    files && located.data.key
+      ? await files.get(await requestBucketKey(request, located.data.key))
+      : null;
   if (obj && "body" in obj) {
     const headers = {
       ...fileResponseHeaders(located.data.mediaType, located.data.filename, obj.size),

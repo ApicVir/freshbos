@@ -25,6 +25,11 @@ import { applyRestoreCarry } from "./backups/restore-points";
 import type { RestoreCarry } from "./backups/restore-points";
 import type { SerializedRequest } from "./auth/handler";
 import { executeOp } from "./ops/execute";
+import { invokeDirectory } from "./directory/service";
+import type { DirectoryMethod } from "./directory/service";
+import type { TestDirectory } from "./directory/test-directory";
+import { ingestReceiptEmail } from "./receipts/inbox";
+import type { InboundReceiptEmail } from "./receipts/types";
 import type { RequestMeta } from "./ops/types";
 
 type Handler = (ctx: {
@@ -51,6 +56,14 @@ export type StartBackend = {
    * it to show a download stays under the limit without making 32 MiB of files.
    */
   rpcLimitBytes?: number;
+  /** The businesses (objects by name) and the directory this app shares with others in its test. */
+  world?: TestWorld;
+};
+
+/** One install in a test: its directory, and its businesses' objects by name. */
+export type TestWorld = {
+  directory: TestDirectory;
+  backends: Map<string, StartBackend>;
 };
 
 /** Workers RPC: "Serialized RPC arguments or return values are limited to 32MiB". */
@@ -76,43 +89,71 @@ const requestBackend = new AsyncLocalStorage<{
 let last: { backend: StartBackend; env: Record<string, unknown> } | null = null;
 const currentBackend = () => (requestBackend.getStore() ?? last)?.backend ?? null;
 
+/**
+ * The Durable Object named `name` in the requesting app's world (its businesses, src/server/test-utils.ts):
+ * "primary", or another business's `business:<id>`.
+ */
+function backendNamed(name: string): StartBackend {
+  const requester = currentBackend()!;
+  const found = requester.world?.backends.get(name) ?? (name === "primary" ? requester : undefined);
+  if (!found) throw new Error(`No Durable Object named ${name} in this test`);
+  return found;
+}
+
 const databaseNamespace = {
   idFromName: (name: string) => name,
+  get: (name: string) => {
+    const backend = () => backendNamed(name);
+    return {
+      call: async (op: string, input: unknown, meta: RequestMeta) => {
+        if (backend().recovery) return recoveryOpResult();
+        checkRpcSize(input);
+        const result = await executeOp(
+          { services: backend().services, adminToken: backend().adminToken ?? null },
+          op,
+          rpcCopy(input),
+          rpcCopy(meta),
+        );
+        checkRpcSize(result);
+        return rpcCopy(result);
+      },
+      auth: async (request: SerializedRequest) =>
+        rpcCopy(await forwardAuthRequest(backend().services, rpcCopy(request))),
+      recoveryRequest: async (input: RecoveryInput | null, meta: { clientIp: string }) =>
+        rpcCopy(
+          await handleRecovery(backend().recovery ?? null, rpcCopy(input), {
+            sqlite: backend().services.sqlite,
+            clientIp: meta.clientIp,
+            setupToken: backend().services.env.setupToken,
+            hold: backend().hold ?? null,
+            current: { appVersion: APP_VERSION, commit: APP_COMMIT },
+          }),
+        ),
+      restart: async () => {
+        backend().restarts = (backend().restarts ?? 0) + 1;
+        throw new Error("Durable Object reset because its code was updated");
+      },
+      afterRestore: async (carry: RestoreCarry) =>
+        applyRestoreCarry(
+          backend().services.sqlite,
+          rpcCopy(carry),
+          backend().services.recordEvent,
+        ),
+      receiveReceiptEmail: async (email: InboundReceiptEmail) =>
+        rpcCopy(await ingestReceiptEmail(backend().services, rpcCopy(email))),
+    };
+  },
+};
+
+/** The directory the Worker asks which object a business lives in (src/server/business-routing.ts). */
+const directoryNamespace = {
+  idFromName: (name: string) => name,
   get: () => ({
-    call: async (op: string, input: unknown, meta: RequestMeta) => {
-      if (currentBackend()!.recovery) return recoveryOpResult();
-      checkRpcSize(input);
-      const result = await executeOp(
-        { services: currentBackend()!.services, adminToken: currentBackend()!.adminToken ?? null },
-        op,
-        rpcCopy(input),
-        rpcCopy(meta),
-      );
-      checkRpcSize(result);
-      return rpcCopy(result);
+    invoke: async (method: DirectoryMethod, args: unknown[]) => {
+      const world = currentBackend()?.world;
+      if (!world) throw new Error("This test app has no directory");
+      return rpcCopy(await invokeDirectory(world.directory.service, method, rpcCopy(args)));
     },
-    auth: async (request: SerializedRequest) =>
-      rpcCopy(await forwardAuthRequest(currentBackend()!.services, rpcCopy(request))),
-    recoveryRequest: async (input: RecoveryInput | null, meta: { clientIp: string }) =>
-      rpcCopy(
-        await handleRecovery(currentBackend()!.recovery ?? null, rpcCopy(input), {
-          sqlite: currentBackend()!.services.sqlite,
-          clientIp: meta.clientIp,
-          setupToken: currentBackend()!.services.env.setupToken,
-          hold: currentBackend()!.hold ?? null,
-          current: { appVersion: APP_VERSION, commit: APP_COMMIT },
-        }),
-      ),
-    restart: async () => {
-      currentBackend()!.restarts = (currentBackend()!.restarts ?? 0) + 1;
-      throw new Error("Durable Object reset because its code was updated");
-    },
-    afterRestore: async (carry: RestoreCarry) =>
-      applyRestoreCarry(
-        currentBackend()!.services.sqlite,
-        rpcCopy(carry),
-        currentBackend()!.services.recordEvent,
-      ),
   }),
 };
 
@@ -120,7 +161,7 @@ vi.doMock("cloudflare:workers", () => ({
   get env() {
     return (requestBackend.getStore() ?? last)?.env ?? {};
   },
-  exports: { FreshbosDatabaseDO: databaseNamespace },
+  exports: { FreshbosDatabaseDO: databaseNamespace, FreshbosDirectoryDO: directoryNamespace },
 }));
 
 const API_DIR = fileURLToPath(new URL("../routes/api", import.meta.url));

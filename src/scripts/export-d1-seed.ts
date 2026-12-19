@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { businessHeaders } from "./lib/business";
 import path from "node:path";
 import { createDatabase } from "../db/client";
 import { resolveStoredFilePath } from "./lib/stored-files";
@@ -128,7 +129,11 @@ async function seedRunningWorker(seedUrl: string, statements: string[]) {
     const batch = statements.slice(i, i + batchSize);
     const res = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        ...businessHeaders(),
+      },
       body: JSON.stringify({ statements: batch }),
     });
     if (!res.ok) {

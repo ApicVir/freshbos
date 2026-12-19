@@ -21,6 +21,7 @@
  *   has the link left out, so nobody on the business's team can sign in as the member.
  */
 import { and, asc, eq } from "drizzle-orm";
+import { portalPath } from "../business-context";
 import { z } from "zod";
 import { clientPortalMembers, clients, sentEmails } from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
@@ -244,7 +245,7 @@ export const portalTeamInvite = defineOp({
           ? [`${t("portalTeamInviteMessage", { inviter: session.email })}\n${personalMessage}`]
           : []),
         `${t("portalInviteLink")}\n${link}`,
-        `${t("portalInviteLater")}\n${base}/portal`,
+        `${t("portalInviteLater")}\n${base}${portalPath(ctx.sqlite)}`,
         businessName,
       ].join("\n\n");
     const subject = t("portalTeamInviteSubject", { client: clientName, business: businessName });
@@ -257,7 +258,7 @@ export const portalTeamInvite = defineOp({
         to: [email],
         cc: [],
         subject,
-        body: compose(`${base}/portal#token=${encodeURIComponent(token)}`),
+        body: compose(`${base}${portalPath(ctx.sqlite)}#token=${encodeURIComponent(token)}`),
       });
     } catch (err) {
       errorMessage = err instanceof Error ? err.message : String(err);

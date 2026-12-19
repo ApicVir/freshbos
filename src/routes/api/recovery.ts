@@ -2,18 +2,22 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import {
   apiHandlers,
-  databaseStub,
   jsonResponse,
   readJson,
   requestMeta,
+  requestStub,
   restartWithRestore,
 } from "../../server/rpc";
 import type { RecoveryInput, RecoveryResponse } from "../../server/backups/recovery";
 
 /** The Durable Object's recovery RPC (its answer is plain JSON data). */
-async function recoveryRequest(request: Request, input: RecoveryInput | null) {
-  const stub = databaseStub();
-  return (await stub.recoveryRequest(input, {
+async function recoveryRequest(
+  request: Request,
+  input: RecoveryInput | null,
+): Promise<RecoveryResponse> {
+  const target = await requestStub(request);
+  if (!target) return { status: 404, body: { ok: false, error: "Unknown business" } };
+  return (await target.stub.recoveryRequest(input, {
     clientIp: requestMeta(request).clientIp,
   })) as unknown as RecoveryResponse;
 }
@@ -39,7 +43,7 @@ export const Route = createFileRoute("/api/recovery")({
       POST: async ({ request }) => {
         const input = await readJson(request, RecoveryBody);
         const res = await recoveryRequest(request, input);
-        if (res.restart) await restartWithRestore(res.carry ?? null);
+        if (res.restart) await restartWithRestore(request, res.carry ?? null);
         return jsonResponse(res.body, { status: res.status });
       },
     }),

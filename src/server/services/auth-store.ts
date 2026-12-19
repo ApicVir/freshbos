@@ -19,6 +19,7 @@ import {
 import { randomBytes } from "node:crypto";
 import { ensureClientPortalTables, purgeExpiredClientPortalRows } from "./client-portal-store";
 import { perDatabase } from "../runtime/per-database";
+import { publicTokenPrefix } from "../business-context";
 
 export interface SqlStatementLike {
   run(...params: unknown[]): unknown;
@@ -885,7 +886,8 @@ export function getOrCreatePublicToken(
     .prepare("SELECT token FROM public_tokens WHERE entity_type = ? AND entity_source_id = ?")
     .get(entityType, entitySourceId) as { token?: string } | undefined;
   if (existing?.token) return existing.token;
-  const token = randomToken(24); // 192 bits
+  // A business other than #1 starts its tokens with its id (src/server/business-context.ts).
+  const token = `${publicTokenPrefix(sqlite)}${randomToken(24)}`; // 192 bits
   sqlite
     .prepare(
       "INSERT INTO public_tokens (token, entity_type, entity_source_id, created_at) VALUES (?, ?, ?, ?)",
