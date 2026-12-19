@@ -510,6 +510,7 @@ export async function chargeSavedMethod(
     method,
     amount: amountText,
     paymentIntentId: prior && sameRequest ? prior.paymentIntentId : null,
+    customerId: card.customerId,
   };
   // Claimed before any await (#597, #619): from here nothing else can start a charge on the invoice,
   // and Stripe's webhook, which can arrive before its answer, finds it pending.
@@ -569,7 +570,10 @@ export async function chargeSavedMethod(
     const result = await charge();
     if (result.outcome === "failed" && result.code === "network_error") {
       // Still unknown: it stays pending (no pay link, no second charge) until Stripe's webhook says,
-      // or the alarm asks Stripe about it (../payments/saved-charge-reconcile.ts).
+      // or the alarm asks Stripe about it (../payments/saved-charge-reconcile.ts). Stripe said it
+      // was still making it: it's never cleared for not being found.
+      if (result.stripeHasIt)
+        updateOwnCardCharge(ctx.db, inv.sourceId, requestId, { stripeHasIt: true });
       await ctx.services.scheduleAlarm?.(Date.now() + SAVED_CHARGE_FIRST_CHECK_MS);
       throw new OpError(
         502,

@@ -585,7 +585,10 @@ describe("auto-bill on recurring invoices", () => {
     expect((await s.t.request("GET", `/api/public/invoices/${token}`)).json.data).toMatchObject({
       checkoutEnabled: false,
     });
-    expect(s.events("invoice.autobill_failed")[0].message).toContain("Check the payment in Stripe");
+    expect(s.events("invoice.autobill_failed")[0].message).toContain(
+      "Freshbos is confirming it with Stripe",
+    );
+    expect(s.events("invoice.autobill_failed")[0].unknown).toBe(true);
   });
 
   it("acknowledges an auto-bill event for an invoice that no longer exists", async () => {

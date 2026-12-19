@@ -1729,9 +1729,13 @@ function autoBillFailureMessages(
   // the client isn't told then.
   if (!retrying || draft) {
     const link = ctx.appLink(`/invoices/${inv.sourceId}`);
+    // Stripe didn't answer: the charge is being confirmed, and may well have gone through (#659).
+    const unknown = p.unknown === true;
     const push = {
       path: `/invoices/${inv.sourceId}`,
-      summary: `The automatic ${bank ? "debit" : "charge"} of ${money} didn't go through.`,
+      summary: unknown
+        ? `The automatic ${bank ? "debit" : "charge"} of ${money} is being confirmed with Stripe.`
+        : `The automatic ${bank ? "debit" : "charge"} of ${money} didn't go through.`,
     };
     out.push(
       ...toOwners(
@@ -1744,22 +1748,31 @@ function autoBillFailureMessages(
           entityType: "notification",
           entitySourceId: inv.sourceId,
           clientSourceId: inv.clientSourceId,
-          subject: `${who} has had an unsuccessful payment on invoice ${number}`,
+          subject: unknown
+            ? `The automatic payment on invoice ${number} is being confirmed`
+            : `${who} has had an unsuccessful payment on invoice ${number}`,
           body: ownerBody(
             ctx,
             owner,
-            [
-              `The automatic ${bank ? "debit" : "charge"} for invoice ${number} (${money}) didn't go through${retrying ? `. It will be tried again within 24 hours` : attempt > 1 ? `, and it won't be tried again automatically` : ""}.`,
-              "",
-              reason || "The saved card wasn't charged.",
-              "",
-              draft
-                ? "The invoice is still a draft, so the client wasn't emailed about it. Send them the invoice so they can pay it online, or use Retry payment on the invoice."
-                : p.attempted === true
-                  ? "The invoice is declined and still unpaid. The client can pay it with the invoice's link, or use Retry payment on the invoice."
-                  : "The invoice is still unpaid. The client can pay it with the invoice's link.",
-              ...(link ? ["", `View the invoice: ${link}`] : []),
-            ],
+            unknown
+              ? [
+                  `The automatic ${bank ? "debit" : "charge"} for invoice ${number} (${money}) is being confirmed with Stripe. Stripe didn't answer, so it's not known yet whether ${bank ? "the account was debited" : "the card was charged"}; it may well have gone through.`,
+                  "",
+                  "Freshbos checks with Stripe again shortly and records the payment if it went through. Until then the invoice's pay link is off and it isn't charged again. You can also check the payment in Stripe, then use Check with Stripe in Charge Card on the invoice.",
+                  ...(link ? ["", `View the invoice: ${link}`] : []),
+                ]
+              : [
+                  `The automatic ${bank ? "debit" : "charge"} for invoice ${number} (${money}) didn't go through${retrying ? `. It will be tried again within 24 hours` : attempt > 1 ? `, and it won't be tried again automatically` : ""}.`,
+                  "",
+                  reason || "The saved card wasn't charged.",
+                  "",
+                  draft
+                    ? "The invoice is still a draft, so the client wasn't emailed about it. Send them the invoice so they can pay it online, or use Retry payment on the invoice."
+                    : p.attempted === true
+                      ? "The invoice is declined and still unpaid. The client can pay it with the invoice's link, or use Retry payment on the invoice."
+                      : "The invoice is still unpaid. The client can pay it with the invoice's link.",
+                  ...(link ? ["", `View the invoice: ${link}`] : []),
+                ],
             PAYMENT_FAILED_SETTING,
           ),
         }),

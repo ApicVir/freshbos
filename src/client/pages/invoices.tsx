@@ -110,7 +110,7 @@ import {
   RefundPaymentModal,
   useCanRefundPayments,
 } from "../components/refund-payment-modal";
-import { AutoPayBar } from "./saved-card";
+import { AutoPayBar, PayPalHoldBar } from "./saved-card";
 import {
   ChargeCardMenuItem,
   ChargeCardModal,
@@ -2663,6 +2663,7 @@ export function InvoiceDetailPage() {
       </div>
 
       <AutoPayBar invoiceSourceId={inv.sourceId} />
+      <PayPalHoldBar invoiceSourceId={inv.sourceId} />
 
       {/* Client Outstanding Invoices Info Alert Banner */}
       {clientOutstandingInvoices.length > 0 && (
