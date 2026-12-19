@@ -21,13 +21,14 @@ import {
 import {
   apiGet,
   apiSend,
-  clientNameMap,
   useCreateResource,
   useDeleteResource,
   useResourceList,
   useUpdateResource,
 } from "../lib/api";
-import type { ClientRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
+import type { GenericRow, InvoiceRow, Raw } from "../lib/api";
+import { useClientNames } from "../lib/client-picker";
+import { ClientPicker } from "../components/client-picker";
 import {
   ListTable as DataTable,
   OnboardingBanner,
@@ -378,7 +379,6 @@ export function TimeTrackingPage() {
   const dateInputRef = useRef<HTMLInputElement>(null);
 
   const projectsQuery = useResourceList<GenericRow>("projects");
-  const clientsQuery = useResourceList<ClientRow>("clients");
   const servicesQuery = useResourceList<GenericRow>("services");
   const retainersQuery = useResourceList<GenericRow>("retainers");
 
@@ -459,14 +459,15 @@ export function TimeTrackingPage() {
   const [genSelectedIds, setGenSelectedIds] = useState<string[] | null>(null);
   const [copyingWeek, setCopyingWeek] = useState(false);
 
-  const cMap = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
-  const clientNameOf = useCallback((id: string) => cMap.get(id) ?? "", [cMap]);
-  const sortedClients = useMemo(
-    () =>
-      [...(clientsQuery.data ?? [])].sort((a, b) =>
-        (cMap.get(a.sourceId) ?? "").localeCompare(cMap.get(b.sourceId) ?? ""),
-      ),
-    [clientsQuery.data, cMap],
+  // The names of the clients on screen only (the pickers search clients on the server, #492).
+  const cMap = useClientNames(
+    useMemo(
+      () =>
+        [...(entriesQuery.data ?? []), ...(listQuery.data?.rows ?? [])].map((e) =>
+          String((e as Raw).clientSourceId ?? (e as Raw).projectClientSourceId ?? ""),
+        ),
+      [entriesQuery.data, listQuery.data],
+    ),
   );
 
   const projectMap = useMemo(() => {
@@ -909,26 +910,18 @@ export function TimeTrackingPage() {
       ) : null}
       <div className="field">
         <label htmlFor="time-entry-client">Client</label>
-        <select
+        <ClientPicker
           id="time-entry-client"
-          className="select"
           value={newClientId}
-          onChange={(e) => {
-            const cid = e.target.value;
+          options={[{ value: "", label: internalLabel }]}
+          onChange={(cid) => {
             setNewClientId(cid);
             // A project of another client no longer fits.
             const keepProject = !(cid && newProjectId && projectClientId(newProjectId) !== cid);
             if (!keepProject) setNewProjectId("");
             setNewBillable(defaultBillable(cid, keepProject ? newProjectId : ""));
           }}
-        >
-          <option value="">{internalLabel}</option>
-          {sortedClients.map((c) => (
-            <option key={c.sourceId} value={c.sourceId}>
-              {c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email}
-            </option>
-          ))}
-        </select>
+        />
       </div>
       <div className="field">
         <label htmlFor="time-entry-project">Project</label>
@@ -2116,24 +2109,16 @@ export function TimeTrackingPage() {
             >
               <div className="field">
                 <label htmlFor="add-row-client">Client</label>
-                <select
+                <ClientPicker
                   id="add-row-client"
-                  className="select"
                   value={addRowClientId}
-                  onChange={(e) => {
-                    const cid = e.target.value;
+                  options={[{ value: "", label: internalLabel }]}
+                  onChange={(cid) => {
                     setAddRowClientId(cid);
                     if (cid && addRowProjectId && projectClientId(addRowProjectId) !== cid)
                       setAddRowProjectId("");
                   }}
-                >
-                  <option value="">{internalLabel}</option>
-                  {sortedClients.map((c) => (
-                    <option key={c.sourceId} value={c.sourceId}>
-                      {cMap.get(c.sourceId)}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
               <div className="field">
                 <label htmlFor="add-row-project">Project</label>
@@ -2806,8 +2791,6 @@ export function TimeTrackingPage() {
             setShowGenerateModal(false);
             setGenSelectedIds(null);
           }}
-          clients={clientsQuery.data ?? []}
-          clientName={clientNameOf}
           baseCurrency={baseCurrency}
           selectedIds={genSelectedIds}
           refreshKey={entriesQuery.dataUpdatedAt}

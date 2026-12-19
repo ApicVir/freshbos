@@ -6,6 +6,7 @@ import { fromMinor, toMinor } from "../../../shared/business";
 import { ApiError, apiGet, apiSend } from "../../lib/api";
 import type { ClientRow, ExpenseRow, GenericRow, Raw } from "../../lib/api";
 import { entryHours } from "../../../shared/time-rates";
+import { useCanRead } from "../../lib/can";
 
 /** Project list/detail rows include these columns from the projects table. */
 type ProjectCols = {
@@ -224,7 +225,6 @@ export async function runGenerateInvoice(
  * The server marks the time billed and links it to the invoice in the same request.
  */
 export function useProjectInvoicing(opts: {
-  clients: ClientRow[] | undefined;
   services?: GenericRow[] | undefined;
   baseCurrency: string;
   today: string;
@@ -232,7 +232,10 @@ export function useProjectInvoicing(opts: {
 }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const { clients, baseCurrency, toast } = opts;
+  const { baseCurrency, toast } = opts;
+  // Members who can't read clients (a contractor or employee who manages the project) skip the
+  // lookup: the server checks the client and bills in its currency then.
+  const canReadClients = useCanRead()("/api/clients/pick");
 
   const generate = useCallback(
     async (project: GenericRow, _projectEntries?: GenericRow[]): Promise<string | null> => {
@@ -242,10 +245,14 @@ export function useProjectInvoicing(opts: {
         toast("Assign a client to this project before invoicing it.", "error");
         return null;
       }
-      // `clients` is undefined for members who can't read clients (a contractor or employee who
-      // manages the project): the server checks the client and bills in its currency then.
-      const client = clients?.find((c) => c.sourceId === clientId);
-      if (clients && !client) {
+      const client = canReadClients
+        ? (
+            await apiGet<{ data: ClientRow[] }>(
+              `/api/clients/pick?ids=${encodeURIComponent(clientId)}`,
+            )
+          ).data[0]
+        : undefined;
+      if (canReadClients && !client) {
         toast(
           "This project's client no longer exists. Edit the project and choose a client.",
           "error",
@@ -296,7 +303,7 @@ export function useProjectInvoicing(opts: {
         await qc.invalidateQueries({ queryKey: ["dashboard"] });
       }
     },
-    [clients, baseCurrency, toast, qc],
+    [canReadClients, baseCurrency, toast, qc],
   );
 
   return { generate, busy };

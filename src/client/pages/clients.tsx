@@ -72,6 +72,7 @@ import {
 } from "../../shared/money";
 import { invoiceBadgeLabel } from "./invoices";
 import { clientCsvRowToBody, unknownClientCsvHeaders } from "../lib/client-csv";
+import { fetchClientsNamed } from "../lib/client-picker";
 import { clientCsvRow } from "../lib/client-csv";
 import { ClientCreditBar, ClientCreditsPanel } from "./client-credits";
 import { SavedCardBar } from "./saved-card";
@@ -118,18 +119,6 @@ import { DecimalInput } from "../components/decimal-input";
 import { DialogBox } from "../components/form-bits";
 
 type CurrencyCode = string;
-
-/** All clients including archived (server vis_state 2) and deleted (1). Shares the resources cache key. */
-function useAllClients(enabled = true) {
-  return useQuery({
-    enabled,
-    queryKey: ["resources", "clients", "__all"],
-    queryFn: () =>
-      apiGet<{ data: ClientRow[] }>("/api/resources/clients?visibilityState=all").then(
-        (r) => r.data,
-      ),
-  });
-}
 
 /** The Clients list's own filters (the Advanced Search and the cards' currency). */
 type ClientListParams = {
@@ -339,8 +328,6 @@ export function ClientsPage() {
   const [previewEmail, setPreviewEmail] = useState<SentEmailItem | null>(null);
 
   // Every client only for what needs them all (duplicates on import, the merge picker).
-  const { data: clientsData } = useAllClients(importModalOpen || mergePair !== null);
-  const allClients = useMemo(() => clientsData ?? [], [clientsData]);
 
   // The list is filtered, sorted, paged and totalled on the server (src/server/ops/
   // domain-list-pages-clients.ts, rules in src/shared/client-list.ts): never every client, invoice
@@ -1120,7 +1107,6 @@ export function ClientsPage() {
       {/* Import Clients CSV Modal */}
       {importModalOpen && (
         <ImportClientsModal
-          existingClients={allClients}
           onClose={() => setImportModalOpen(false)}
           onImportClient={async (payload) => {
             await createClient.mutateAsync(payload);
@@ -1130,7 +1116,6 @@ export function ClientsPage() {
 
       {mergePair && (
         <MergeClientsModal
-          clients={allClients}
           keepId={mergePair[0]}
           duplicateId={mergePair[1]}
           onClose={() => setMergePair(null)}
@@ -1306,18 +1291,20 @@ export function ClientDetailPage() {
   const estimatesQuery = useResourceList<EstimateRow>("estimates", undefined, {
     list: { clientSourceId: forClient.clientSourceId },
   });
-  const expensesQuery = useExpenses();
-  const projectsQuery = useResourceList<GenericRow>("projects");
+  const expensesQuery = useExpenses(forClient);
+  const projectsQuery = useResourceList<GenericRow>("projects", undefined, { list: forClient });
   const timeEntriesQuery = useResourceList<GenericRow>("timeEntries", undefined, {
     list: { clientSourceId: forClient.clientSourceId },
   });
-  const contactsQuery = useResourceList<GenericRow>("clientContacts");
+  const contactsQuery = useResourceList<GenericRow>("clientContacts", undefined, {
+    list: forClient,
+  });
   const creditsQuery = useResourceList<GenericRow>("creditNotes", undefined, {
     list: { clientSourceId: forClient.clientSourceId },
   });
   // Archived templates still bill (as in FreshBooks), so they're listed with the rest.
   const recurringQuery = useResourceList<GenericRow>("recurringProfiles", undefined, {
-    list: { includeArchived: true },
+    list: { clientSourceId: forClient.clientSourceId, includeArchived: true },
   });
   const retainersQuery = useResourceList<GenericRow>("retainers");
   const checkoutLinksQuery = useResourceList<GenericRow>("checkoutLinks");
@@ -1348,7 +1335,6 @@ export function ClientDetailPage() {
     "clients",
     typeof raw.merged_into === "string" && raw.merged_into ? raw.merged_into : undefined,
   );
-  const allClientsQuery = useAllClients(mergeOpen);
 
   // Relationship form state
   const [relNote, setRelNote] = useState<string | null>(null);
@@ -2773,7 +2759,6 @@ export function ClientDetailPage() {
 
       {mergeOpen && (
         <MergeClientsModal
-          clients={allClientsQuery.data ?? []}
           keepId={effectiveClientId}
           lockKeep
           onClose={() => setMergeOpen(false)}
@@ -2887,11 +2872,9 @@ export function ClientDetailPage() {
    ============================================================================ */
 
 function ImportClientsModal({
-  existingClients,
   onClose,
   onImportClient,
 }: {
-  existingClients: ClientRow[];
   onClose: () => void;
   onImportClient: (body: Record<string, unknown>) => Promise<void>;
 }) {
@@ -2922,7 +2905,25 @@ function ImportClientsModal({
       toast("No rows found in CSV", "error");
       return;
     }
-    // Existing clients, keyed by email and by organization/name, so re-importing doesn't duplicate them.
+    // Existing clients with the file's emails or names (found on the server, #492), keyed by email
+    // and by organization/name, so re-importing doesn't duplicate them.
+    let existingClients: ClientRow[];
+    try {
+      existingClients = await fetchClientsNamed(
+        rows.flatMap((r) => {
+          const b = clientCsvRowToBody(r);
+          return [
+            b.email ?? "",
+            b.organization ?? "",
+            [b.firstName, b.lastName].filter(Boolean).join(" "),
+          ];
+        }),
+        { includeArchived: true },
+      );
+    } catch (e) {
+      toast(`Couldn't check for existing clients: ${errorMessage(e)}`, "error");
+      return;
+    }
     const norm = (v: string | null | undefined) =>
       String(v ?? "")
         .trim()

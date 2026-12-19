@@ -1,7 +1,7 @@
 // Agreements clients e-sign (#361): the list and templates (/agreements), the editor for drafts
 // (/agreements/new, /agreements/:id/edit) and an agreement's page (/agreements/:id) with its
 // signers, audit trail, countersignature and signed PDF. API: /api/agreements (ops/agreements.ts).
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Navigate, useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, FileSignature, Plus, Trash2 } from "lucide-react";
@@ -21,8 +21,9 @@ import { SignaturePad, signatureProblem } from "../components/signature-pad";
 import type { SignatureValue } from "../components/signature-pad";
 import { useToast } from "../components/toast";
 import { DataTable, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
-import { apiGet, apiSend, errorMessage, useResourceList } from "../lib/api";
-import type { ClientRow, GenericRow } from "../lib/api";
+import { apiGet, apiSend, errorMessage, useResource, useResourceList } from "../lib/api";
+import { ClientPicker } from "../components/client-picker";
+import type { GenericRow } from "../lib/api";
 import { useCanRequest } from "../lib/can";
 import { formatDate } from "../lib/format";
 import { usePageTitle } from "../lib/page-title";
@@ -118,8 +119,6 @@ const SIGNER_STATUS_LABELS: Record<string, string> = {
 };
 const signerStatusLabel = (s: string | undefined) => (s ? (SIGNER_STATUS_LABELS[s] ?? s) : "");
 const statusLabel = (s: string) => AGREEMENT_STATUS_LABELS[s as AgreementStatus] ?? s;
-const clientLabel = (c: ClientRow) =>
-  c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email || c.sourceId;
 const dateTime = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
 
@@ -596,30 +595,33 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
     setD((p) => ({ ...p, [key]: value }));
 
   const templates = useTemplates();
-  const clients = useResourceList<ClientRow>("clients");
   const projects = useResourceList<GenericRow>("projects");
-  const estimates = useResourceList<GenericRow>("estimates");
-  const invoices = useResourceList<GenericRow>("invoices");
+  // The chosen client's estimates and invoices only (#492), and the ones already linked.
+  const hasClient = Boolean(d.clientSourceId);
+  const estimates = useResourceList<GenericRow>("estimates", undefined, {
+    list: { clientSourceId: d.clientSourceId },
+    enabled: hasClient,
+  });
+  const invoices = useResourceList<GenericRow>("invoices", undefined, {
+    list: { clientSourceId: d.clientSourceId },
+    enabled: hasClient,
+  });
+  const linkedEstimate = useResource<GenericRow>("estimates", d.estimateSourceId || undefined);
+  const linkedInvoice = useResource<GenericRow>("invoices", d.invoiceSourceId || undefined);
   const recurring = useResourceList<GenericRow>("recurringProfiles");
 
-  const option = (rows: GenericRow[] | undefined, label: (r: GenericRow) => string): Option[] => [
-    { value: "", label: "None" },
-    ...forClient(rows, d.clientSourceId).map((r) => ({
-      value: String(r.sourceId),
-      label: label(r),
-    })),
-  ];
-  const clientOptions: Option[] = useMemo(
-    () => [
-      { value: "", label: "No client" },
-      ...(clients.data ?? []).map((c) => ({
-        value: c.sourceId,
-        label: clientLabel(c),
-        sublabel: c.email ?? "",
-      })),
-    ],
-    [clients.data],
-  );
+  const option = (
+    rows: GenericRow[] | undefined,
+    label: (r: GenericRow) => string,
+    linked?: GenericRow,
+  ): Option[] => {
+    const list = forClient(hasClient || !rows ? rows : [], d.clientSourceId);
+    if (linked && !list.some((r) => r.sourceId === linked.sourceId)) list.unshift(linked);
+    return [
+      { value: "", label: hasClient || linked ? "None" : "None (choose a client first)" },
+      ...list.map((r) => ({ value: String(r.sourceId), label: label(r) })),
+    ];
+  };
 
   const applyTemplate = (id: string) => {
     const tpl = templates.data?.find((t) => t.sourceId === id);
@@ -841,19 +843,18 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
         <div style={{ display: "grid", gap: 16, alignContent: "start" }}>
           <section className="card pad" style={{ display: "grid", gap: 12 }}>
             <Field label="Client">
-              <Select
+              <ClientPicker
                 value={d.clientSourceId}
-                onChange={(v) => {
+                options={[{ value: "", label: "No client" }]}
+                onChange={(v, c) => {
                   // The client's currency, unless one was already chosen.
-                  const currency = (clients.data ?? []).find((c) => c.sourceId === v)?.currencyCode;
+                  const currency = c?.currencyCode;
                   setD((p) => ({
                     ...p,
                     clientSourceId: v,
                     currencyCode: p.currencyCode || (currency ? String(currency) : ""),
                   }));
                 }}
-                options={clientOptions}
-                searchable
               />
             </Field>
             <Field label="Effective date">
@@ -922,6 +923,7 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
                   estimates.data,
                   (r) =>
                     `Estimate ${String((r as Record<string, unknown>).estimateNumber ?? r.sourceId)}`,
+                  linkedEstimate.data?.data,
                 )}
                 searchable
               />
@@ -948,13 +950,16 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
               <Select
                 value={d.invoiceSourceId}
                 onChange={(v) => set("invoiceSourceId", v)}
-                options={option(invoices.data, (r) =>
-                  [
-                    `Invoice ${String((r as Record<string, unknown>).invoiceNumber ?? r.sourceId)}`,
-                    r.status,
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
+                options={option(
+                  invoices.data,
+                  (r) =>
+                    [
+                      `Invoice ${String((r as Record<string, unknown>).invoiceNumber ?? r.sourceId)}`,
+                      r.status,
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  linkedInvoice.data?.data,
                 )}
                 searchable
               />

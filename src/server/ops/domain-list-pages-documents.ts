@@ -406,3 +406,98 @@ export const billsPage = defineOp({
     };
   },
 });
+
+// ---------------------------------------------------------------------------
+// Vendors: each vendor's open bills, without every bill (#492)
+// ---------------------------------------------------------------------------
+
+export const VendorBillsInput = z.object({
+  /** One vendor's bills (the vendor's id): its bills, and older imported bills naming it. */
+  vendor: text,
+  /** The open bills of the vendor with this name (an expense's merchant), to pay from expenses. */
+  vendorName: text,
+  /** With vendorName: only bills in this currency. */
+  currency: z.string().trim().max(10).optional(),
+});
+
+const normName = (v: unknown) =>
+  String(v ?? "")
+    .trim()
+    .toLowerCase();
+
+/**
+ * GET /api/bills/vendors: what the Vendors page shows. With no vendor, the open bills' totals per
+ * currency (cents) overall, per vendor id and per vendor name (older imported bills with no vendor
+ * id). With `vendor`, that vendor's bills. With `vendorName`, its open bills (Mark as Bill Payment).
+ */
+export const vendorBills = defineOp({
+  access: "session",
+  input: VendorBillsInput,
+  run: (ctx, input) => {
+    const info = loadReportBusinessInfo(ctx.db);
+    const base = info.baseCurrency.toUpperCase();
+    const today = businessToday(info);
+    const vendors = ctx.db
+      .select({ sourceId: billVendors.sourceId, name: billVendors.name })
+      .from(billVendors)
+      .all();
+    const vendorName = new Map(vendors.map((v) => [v.sourceId, v.name ?? ""]));
+    const every = billColumns(ctx);
+    if (input.vendor) {
+      const name = normName(vendorName.get(input.vendor));
+      const ids = every
+        .filter((b) =>
+          b.vendorSourceId
+            ? b.vendorSourceId === input.vendor
+            : Boolean(name) && normName(b.rawVendor) === name,
+        )
+        .map((b) => b.sourceId);
+      return { data: { rows: billsByIds(ctx, ids, new Map()) } };
+    }
+    if (input.vendorName) {
+      const wanted = normName(input.vendorName);
+      const currency = (input.currency ?? "").toUpperCase();
+      const ids = every
+        .filter((b) => {
+          const status = String(b.status ?? "").toLowerCase();
+          const billVendor = b.vendorSourceId
+            ? vendorName.get(b.vendorSourceId)
+            : typeof b.rawVendor === "string"
+              ? b.rawVendor
+              : "";
+          return (
+            Number(b.visibilityState ?? 0) !== 1 &&
+            status !== "draft" &&
+            status !== "paid" &&
+            (!currency || String(b.currencyCode || currency).toUpperCase() === currency) &&
+            Number(b.outstandingAmount ?? b.amount ?? 0) > 0 &&
+            wanted !== "" &&
+            normName(billVendor) === wanted
+          );
+        })
+        .map((b) => b.sourceId);
+      return { data: { rows: billsByIds(ctx, ids, new Map()) } };
+    }
+    const active = every.filter((b) => Number(b.visibilityState ?? 0) === 0);
+    const byVendor = new Map<string, BillColumns[]>();
+    const byName = new Map<string, BillColumns[]>();
+    for (const b of active) {
+      const [map, key] = b.vendorSourceId
+        ? [byVendor, b.vendorSourceId]
+        : [byName, normName(b.rawVendor)];
+      if (!key) continue;
+      const list = map.get(key) ?? [];
+      list.push(b);
+      map.set(key, list);
+    }
+    const outstanding = (list: BillColumns[]) =>
+      billListTotals(list.map(billLike), today, base).outstanding;
+    return {
+      data: {
+        totals: billListTotals(active.map(billLike), today, base),
+        byVendor: Object.fromEntries(Array.from(byVendor, ([id, list]) => [id, outstanding(list)])),
+        byName: Object.fromEntries(Array.from(byName, ([name, list]) => [name, outstanding(list)])),
+      },
+    };
+  },
+});

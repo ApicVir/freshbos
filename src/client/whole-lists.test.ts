@@ -6,9 +6,8 @@
  * server.
  *
  * This test reads src/client for `useResourceList("<big table>")` and `apiGet("/api/resources/<big
- * table>")` calls with none of those, and fails on any that isn't in KNOWN below. KNOWN holds the
- * pickers that still read a whole list (a client dropdown, a vendor's bills): it may only shrink.
- * When you fix one, lower its count; never raise one or add a new entry.
+ * table>")` calls with none of those, and fails on any that isn't in KNOWN below (empty: a picker
+ * searches on the server instead, src/client/components/client-picker.tsx).
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -36,37 +35,11 @@ const BIG = [
 const BOUNDED = /\blimit\b|SourceId\b|clientid=|invoiceid=|projectid=/;
 
 /**
- * Whole lists still read, per file and table (#492): pickers and dropdowns that need
- * every client's name, and screens not yet paged. Only ever lower these.
+ * Whole lists still read, per file and table. Empty since #492: pickers search on the server
+ * (src/client/components/client-picker.tsx) and every screen reads a page or one record's rows.
+ * Never add an entry.
  */
-const KNOWN: Record<string, number> = {
-  "components/kit/FloatingTimer.tsx clients": 1,
-  "pages/agreements.tsx clients": 1,
-  "pages/agreements.tsx estimates": 1,
-  "pages/agreements.tsx invoices": 1,
-  "pages/estimates.tsx clients": 1,
-  "pages/expense-bill-payment.tsx bills": 1,
-  "pages/expenses.tsx bills": 1,
-  "pages/expenses.tsx clients": 1,
-  "pages/forms.tsx clients": 2,
-  "pages/forms.tsx creditNotes": 1,
-  "pages/forms.tsx invoices": 1,
-  "pages/invoices.tsx clients": 3,
-  "pages/mileage.tsx clients": 1,
-  "pages/misc.tsx clients": 1,
-  "pages/misc/BankExpenseDialog.tsx clients": 1,
-  "pages/misc/banking.tsx bankTransactions": 1,
-  "pages/other-income-form.tsx clients": 1,
-  "pages/payments.tsx clients": 1,
-  "pages/payments.tsx creditNotes": 1,
-  "pages/payments.tsx otherIncomes": 1,
-  "pages/projects.tsx clients": 2,
-  "pages/projects.tsx estimates": 1,
-  "pages/projects.tsx invoices": 1,
-  "pages/projects.tsx timeEntries": 2,
-  "pages/time-tracking.tsx clients": 1,
-  "pages/clients.tsx clients": 1,
-};
+const KNOWN: Record<string, number> = {};
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

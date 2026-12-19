@@ -25,6 +25,7 @@ import type { Option } from "../../components/inputs";
 import { PLAID_SANDBOX_BANKS } from "./plaid-sandbox";
 import { useToast } from "../../components/toast";
 import { formatDate, money } from "../../lib/format";
+import { useDebouncedValue } from "../../lib/use-debounced-value";
 import { useBusinessProfile } from "../../lib/business";
 import { readFileText } from "../../lib/csv";
 import { useSession } from "../../lib/session";
@@ -234,7 +235,14 @@ const statusLabel = (status: string) => {
 export function BankingPage() {
   const toast = useToast();
   const qc = useQueryClient();
-  const bankTxQuery = useResourceList<Row>("bankTransactions");
+  // Each account's transaction count; a card reads its own transactions a page at a time (#492).
+  const bankTxQuery = useQuery({
+    queryKey: ["resources", "bankTransactions", "counts"],
+    queryFn: () =>
+      apiGet<{ data: { counts: Record<string, number> } }>("/api/banking/transactions/list").then(
+        (r) => r.data.counts,
+      ),
+  });
   const bankConnQuery = useResourceList<Row>("bankConnections");
   const createBankConn = useCreateResource("bankConnections");
 
@@ -270,19 +278,6 @@ export function BankingPage() {
     for (const s of transferQuery.data?.data ?? []) map.set(s.transactionSourceId, s);
     return map;
   }, [transferQuery.data]);
-  const txByConnection = useMemo(() => {
-    const map = new Map<string, BankTx[]>();
-    for (const row of bankTxQuery.data ?? []) {
-      const tx = toTx(row);
-      const list = map.get(tx.connectionSourceId) ?? [];
-      list.push(tx);
-      map.set(tx.connectionSourceId, list);
-    }
-    for (const list of map.values())
-      list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-    return map;
-  }, [bankTxQuery.data]);
-
   const invalidateBankingQueries = async () => {
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["resources", "bankConnections"] }),
@@ -517,7 +512,7 @@ export function BankingPage() {
             <ConnectionCard
               key={conn.sourceId}
               conn={conn}
-              transactions={txByConnection.get(conn.sourceId) ?? []}
+              transactionCount={bankTxQuery.data?.[conn.sourceId] ?? 0}
               transfers={transferByTx}
               syncing={syncingId === conn.sourceId}
               onSync={() => handleSync(conn)}
@@ -629,7 +624,7 @@ export function BankingPage() {
 
 function ConnectionCard({
   conn,
-  transactions,
+  transactionCount,
   transfers,
   syncing,
   onSync,
@@ -644,7 +639,8 @@ function ConnectionCard({
   onChanged,
 }: {
   conn: BankConnection;
-  transactions: BankTx[];
+  /** How many transactions the account has (the card reads them a page at a time). */
+  transactionCount: number;
   /** Suggested transfers by transaction id. */
   transfers: Map<string, TransferSuggestion>;
   syncing: boolean;
@@ -670,23 +666,26 @@ function ConnectionCard({
   /** The transaction the Create expense dialog is open for. */
   const [dialogTx, setDialogTx] = useState<BankTx | null>(null);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return transactions;
-    return transactions.filter(
-      (t) =>
-        t.merchant.toLowerCase().includes(q) ||
-        t.description.toLowerCase().includes(q) ||
-        t.categoryName.toLowerCase().includes(q) ||
-        t.date.includes(q) ||
-        String(t.amount).includes(q),
-    );
-  }, [transactions, search]);
-
+  // One page of this account's transactions, searched on the server, only while it is open.
   const pageSize = 25;
-  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const q = useDebouncedValue(search.trim(), 250);
+  const txPage = useQuery({
+    queryKey: ["resources", "bankTransactions", "page", conn.sourceId, q, page],
+    enabled: expanded,
+    queryFn: () =>
+      apiGet<{ data: { rows: Row[]; total: number } }>(
+        `/api/banking/transactions/list?${new URLSearchParams({
+          connection: conn.sourceId,
+          q,
+          offset: String((page - 1) * pageSize),
+          limit: String(pageSize),
+        })}`,
+      ).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+  const pageCount = Math.max(1, Math.ceil((txPage.data?.total ?? 0) / pageSize));
   const safePage = Math.min(page, pageCount);
-  const visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const visible = useMemo(() => (txPage.data?.rows ?? []).map(toTx), [txPage.data]);
   const currency = conn.currencyCode || undefined;
 
   // Before a bank line becomes an expense: an expense entered by hand for the same spending is
@@ -855,7 +854,7 @@ function ConnectionCard({
             <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>
               {conn.lastSyncedAt ? `Last updated ${formatDate(conn.lastSyncedAt)}` : "Never synced"}
               {conn.balance !== null ? ` · Balance ${money(conn.balance, currency)}` : ""}
-              {` · ${transactions.length} transaction${transactions.length === 1 ? "" : "s"}`}
+              {` · ${transactionCount} transaction${transactionCount === 1 ? "" : "s"}`}
             </div>
             {removedAtBank ? (
               <div style={{ fontSize: 12.5, marginTop: 4, color: "#b45309" }} role="status">
@@ -872,7 +871,7 @@ function ConnectionCard({
                 {conn.connectionWarning}
               </div>
             ) : null}
-            {transactions.length > 0 ? (
+            {transactionCount > 0 ? (
               <button
                 type="button"
                 onClick={() => setExpanded((v) => !v)}
@@ -950,7 +949,7 @@ function ConnectionCard({
         </div>
       </div>
 
-      {expanded && transactions.length > 0 ? (
+      {expanded && transactionCount > 0 ? (
         <div style={{ borderTop: "1px solid var(--border)" }}>
           <div style={{ padding: "12px 24px", display: "flex", alignItems: "center", gap: 8 }}>
             <Search size={15} color="#64748b" />
@@ -961,7 +960,7 @@ function ConnectionCard({
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder={`Search ${transactions.length} transactions…`}
+              placeholder={`Search ${transactionCount} transactions…`}
               style={{ maxWidth: 360 }}
             />
           </div>

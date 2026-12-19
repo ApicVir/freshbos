@@ -33,7 +33,6 @@ import {
   ensureOk,
   apiGet,
   apiSend,
-  clientNameMap,
   useCreateResource,
   useDeleteResource,
   useExpenses,
@@ -42,7 +41,9 @@ import {
   useSettingsSection,
   useUpdateResource,
 } from "../lib/api";
-import type { ClientRow, ExpenseRow, GenericRow } from "../lib/api";
+import type { ExpenseRow, GenericRow } from "../lib/api";
+import { fetchClientNames, useClientNames } from "../lib/client-picker";
+import { ClientPicker } from "../components/client-picker";
 import {
   CategoryIcon,
   ListTable as DataTable,
@@ -92,7 +93,7 @@ import {
 import { SafePdfFrame } from "./ops/FilePreview";
 import { BillDocuments, useBillForm } from "./bill-form";
 import { BillPaymentsToReview } from "./bill-payments-review";
-import { billVendorMatches, expenseVendorMatches, vendorContactName } from "./bill-vendors";
+import { expenseVendorMatches, vendorContactName } from "./bill-vendors";
 import { ExpensesSubTabs } from "./recurring-expenses";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
 import {
@@ -345,12 +346,6 @@ function expFileSourceId(e: ExpenseRow): string | null {
   return null;
 }
 
-function clientDisplayLabel(c: ClientRow): string {
-  return (
-    c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email || c.sourceId
-  );
-}
-
 function formatBytes(bytes: number | null | undefined): string {
   const b = Number(bytes ?? 0);
   if (!b || b <= 0) return "—";
@@ -442,11 +437,6 @@ function billOutstandingCents(b: GenericRow): number {
   return Math.max(0, total - paid);
 }
 
-function billDueDate(b: GenericRow): string {
-  const raw = parseRaw(b);
-  return String(b.dueDate ?? raw.due_date ?? "");
-}
-
 /** A bill's categories, one per line (FreshBooks bills have a category per line). */
 function billCategories(raw: Record<string, unknown>): string[] {
   const lines = Array.isArray(raw.lines) ? (raw.lines as Array<Record<string, unknown>>) : [];
@@ -455,21 +445,6 @@ function billCategories(raw: Record<string, unknown>): string[] {
     .filter((c, i, all) => c && all.indexOf(c) === i);
   if (names.length) return names;
   return raw.category ? [String(raw.category)] : [];
-}
-
-/** Sum open bills per currency: { outstanding, overdue } in cents. */
-function billTotalsByCurrency(bills: GenericRow[], today: string) {
-  const outstanding = new Map<string, number>();
-  const overdue = new Map<string, number>();
-  for (const b of bills) {
-    const due = billOutstandingCents(b);
-    if (due <= 0) continue;
-    const cur = billCurrency(b);
-    outstanding.set(cur, (outstanding.get(cur) ?? 0) + due);
-    const dueDt = billDueDate(b);
-    if (dueDt && dueDt < today) overdue.set(cur, (overdue.get(cur) ?? 0) + due);
-  }
-  return { outstanding, overdue };
 }
 
 /** Format a per-currency cents map, e.g. "$1,200.00 + €40.00". Shows zero in the base currency when empty. */
@@ -623,7 +598,6 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const [expensesTable, setExpensesTable] = useState<ListServerQuery | null>(null);
   const deleteExpenseItem = useDeleteExpenseItem();
   const categoriesQuery = useResourceList<GenericRow>("expenseCategories");
-  const clientsQuery = useResourceList<ClientRow>("clients");
   const projectsQuery = useResourceList<GenericRow>("projects");
   const taxesQuery = useResourceList<GenericRow & { name?: string | null; amount?: string | null }>(
     "taxes",
@@ -766,7 +740,6 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const inlineFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Maps
-  const clientMap = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
   const categoryMap = useMemo(() => {
     const m = new Map<string, string>();
     for (const c of categoriesQuery.data ?? []) {
@@ -831,6 +804,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const pageData = expensesQuery.data;
   const filteredRows = pageData?.rows ?? [];
   const recentExpenses = pageData?.recent ?? [];
+  // The clients of the expenses on screen only (#492).
+  const clientMap = useClientNames(
+    [...filteredRows, ...recentExpenses].map((e) => String(e.client_source_id ?? "")),
+  );
   // How many (not deleted) expenses use each category, for the Manage Categories rules.
   const categoryUsage = useMemo(
     () => new Map(Object.entries(pageData?.categoryUsage ?? {})),
@@ -1084,6 +1061,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     // Every expense, archived ones too, read a page at a time (GET /api/expenses streams them).
     const every = (await apiGet<{ data: ExpenseRow[] }>("/api/expenses?includeArchived=true")).data;
     const rows = expensesToExport(every, filter, defaultCurrency());
+    const exportNames = await fetchClientNames(rows.map((e) => String(e.client_source_id ?? "")));
     exportCsv(
       "expenses",
       rows.map((e) => ({
@@ -1091,7 +1069,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         merchant: e.vendor,
         category: expCategoryName(e, categoryMap),
         description: e.notes,
-        client: clientMap.get(String(e.client_source_id ?? "")) ?? "",
+        client: exportNames.get(String(e.client_source_id ?? "")) ?? "",
         amount: e.amount,
         tax: expTaxAmount(e).toFixed(2),
         currency: expCurrency(e),
@@ -1666,29 +1644,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 minWidth: 0,
               }}
             >
-              <select
-                className="select"
-                style={{ width: 230, maxWidth: "100%" }}
-                aria-label="Client"
+              <ClientPicker
+                ariaLabel="Client"
                 value={newClientId}
-                onChange={(e) => {
-                  setNewClientId(e.target.value);
+                options={[{ value: "", label: "Assign to Client (optional)" }]}
+                onChange={(id) => {
+                  setNewClientId(id);
                   setNewProjectId(
-                    projectAfterClientChange(
-                      projectsQuery.data ?? [],
-                      newProjectId,
-                      e.target.value,
-                    ),
+                    projectAfterClientChange(projectsQuery.data ?? [], newProjectId, id),
                   );
                 }}
-              >
-                <option value="">Assign to Client (optional)</option>
-                {(clientsQuery.data ?? []).map((c) => (
-                  <option key={c.sourceId} value={c.sourceId}>
-                    {clientDisplayLabel(c)}
-                  </option>
-                ))}
-              </select>
+              />
               {/* FreshBooks' Quick Expense can assign a project too (its client comes with it). */}
               <select
                 className="select"
@@ -2005,19 +1971,13 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
 
             <div className="field">
               <label htmlFor="expense-filter-client">Client</label>
-              <select
+              <ClientPicker
                 id="expense-filter-client"
-                className="select"
+                includeArchived
                 value={filterClient}
-                onChange={(e) => setFilterClient(e.target.value)}
-              >
-                <option value="">All Clients</option>
-                {(clientsQuery.data ?? []).map((c) => (
-                  <option key={c.sourceId} value={c.sourceId}>
-                    {clientDisplayLabel(c)}
-                  </option>
-                ))}
-              </select>
+                options={[{ value: "", label: "All Clients" }]}
+                onChange={(id) => setFilterClient(id)}
+              />
             </div>
 
             <div className="field">
@@ -2191,7 +2151,6 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           sourceId={activeExpenseId}
           fallbackRow={filteredRows.find((r) => expId(r) === activeExpenseId)}
           categoryOptions={categoryOptions}
-          clients={clientsQuery.data ?? []}
           projects={projectsQuery.data ?? []}
           onClose={() => {
             setActiveExpenseId(null);
@@ -2359,7 +2318,6 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           mode={bulkEdit.mode}
           rows={bulkEdit.rows}
           categories={categoryOptions}
-          clients={clientMap}
           projects={projectsQuery.data ?? []}
           taxes={taxOptions}
           onClose={() => setBulkEdit(null)}
@@ -2419,14 +2377,12 @@ function ExpenseDetailReceiptDrawer({
   sourceId,
   fallbackRow,
   categoryOptions,
-  clients,
   projects,
   onClose,
 }: {
   sourceId: string;
   fallbackRow?: ExpenseRow;
   categoryOptions: Array<{ id: string; name: string }>;
-  clients: ClientRow[];
   projects: GenericRow[];
   onClose: () => void;
 }) {
@@ -2899,23 +2855,15 @@ function ExpenseDetailReceiptDrawer({
 
             <div className="field">
               <label htmlFor={idFor("client")}>Assigned Client</label>
-              <select
+              <ClientPicker
                 id={idFor("client")}
-                className="select"
                 value={clientSourceId}
-                onChange={(e) => {
-                  const next = e.target.value;
+                options={[{ value: "", label: "Not assigned to a client" }]}
+                onChange={(next) => {
                   setClientSourceId(next);
                   setProjectSourceId((pid) => projectAfterClientChange(projects, pid, next));
                 }}
-              >
-                <option value="">Not assigned to a client</option>
-                {clients.map((c) => (
-                  <option key={c.sourceId} value={c.sourceId}>
-                    {clientDisplayLabel(c)}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <div className="field">
@@ -4594,6 +4542,9 @@ export function BillsPage() {
       key: "vendor",
       header: "Vendor / Bill Number",
       width: "28%",
+      // Sorted on the server (BILL_SORT_KEYS); the value only marks it sortable.
+      sortable: true,
+      sortValue: (b) => billVendorName(b).toLowerCase(),
       render: (b) => {
         const raw = parseRaw(b);
         return (
@@ -4610,6 +4561,8 @@ export function BillsPage() {
       key: "dates",
       header: "Issue Date / Due Date",
       width: "24%",
+      sortable: true,
+      sortValue: (b) => String(b.issueDate ?? ""),
       render: (b) => {
         const raw = parseRaw(b);
         return (
@@ -4649,6 +4602,8 @@ export function BillsPage() {
       header: "Amount / Status",
       width: "22%",
       num: true,
+      sortable: true,
+      sortValue: (b) => Number(b.amount ?? 0),
       render: (b) => {
         const raw = parseRaw(b);
         const cur = billCurrency(b);
@@ -4791,6 +4746,7 @@ export function BillsPage() {
         onQuickAdd={() => setShowNewBillModal(true)}
         rows={pageData?.rows ?? []}
         columns={columns}
+        defaultSortKey="dates"
         rowKey={(b) => b.sourceId}
         loading={billsPage.isLoading}
         server={{
@@ -5073,13 +5029,22 @@ export function VendorsPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const vendorsQuery = useResourceList<GenericRow>("billVendors");
-  const billsQuery = useResourceList<GenericRow>("bills");
-  const expensesQuery = useExpenses();
+  // Open bill totals from the server, and the open vendor's own bills and expenses (#492).
+  const vendorTotalsQuery = useQuery({
+    queryKey: ["resources", "bills", "vendors"],
+    queryFn: () =>
+      apiGet<{
+        data: {
+          totals: { outstanding: Record<string, number>; overdue: Record<string, number> };
+          byVendor: Record<string, Record<string, number>>;
+          byName: Record<string, Record<string, number>>;
+        };
+      }>("/api/bills/vendors").then((r) => r.data),
+  });
   const createVendor = useCreateResource("billVendors");
   const updateVendor = useUpdateResource("billVendors");
   const deleteVendor = useDeleteResource("billVendors");
   const canDeleteVendors = useCanRequest()("DELETE", "/api/resources/billVendors/x");
-  const today = useToday();
   const baseCurrency = useBaseCurrency();
 
   const [showNewVendorModal, setShowNewVendorModal] = useState(false);
@@ -5098,15 +5063,42 @@ export function VendorsPage() {
   const [currency, setCurrency] = useState("");
 
   const vendors = vendorsQuery.data ?? [];
-  const vendorTotals = useMemo(
-    () => billTotalsByCurrency(billsQuery.data ?? [], today),
-    [billsQuery.data, today],
+  const vendorTotals = useMemo(() => {
+    const t = vendorTotalsQuery.data?.totals;
+    return {
+      outstanding: new Map(Object.entries(t?.outstanding ?? {})),
+      overdue: new Map(Object.entries(t?.overdue ?? {})),
+    };
+  }, [vendorTotalsQuery.data]);
+  /** A vendor's open bills per currency: by its id, plus older imported bills naming it. */
+  const vendorOutstanding = (v: GenericRow) => {
+    const out = new Map<string, number>();
+    const name = String(v.title ?? parseRaw(v).vendor_name ?? "")
+      .trim()
+      .toLowerCase();
+    for (const part of [
+      vendorTotalsQuery.data?.byVendor[v.sourceId],
+      name ? vendorTotalsQuery.data?.byName[name] : undefined,
+    ])
+      for (const [cur, cents] of Object.entries(part ?? {}))
+        out.set(cur, (out.get(cur) ?? 0) + cents);
+    return out;
+  };
+  const activeVendorName = activeVendor
+    ? String(activeVendor.title ?? parseRaw(activeVendor).vendor_name ?? "")
+    : "";
+  const activeBillsQuery = useQuery({
+    queryKey: ["resources", "bills", "vendor", activeVendor?.sourceId],
+    enabled: Boolean(activeVendor),
+    queryFn: () =>
+      apiGet<{ data: { rows: GenericRow[] } }>(
+        `/api/bills/vendors?vendor=${encodeURIComponent(activeVendor?.sourceId ?? "")}`,
+      ).then((r) => r.data.rows),
+  });
+  const activeExpensesQuery = useExpenses(
+    { vendor: activeVendorName },
+    { enabled: Boolean(activeVendorName) },
   );
-  const vendorOutstanding = (v: GenericRow) =>
-    billTotalsByCurrency(
-      (billsQuery.data ?? []).filter((b) => billVendorMatches(b, v)),
-      today,
-    ).outstanding;
 
   function openNewVendor() {
     setEditingVendorId(null);
@@ -5496,10 +5488,8 @@ export function VendorsPage() {
             const vraw = parseRaw(activeVendor);
             // Bills by the vendor's ID (the bill's vendor), expenses by the vendor's name: an
             // expense keeps its merchant as text, with no vendor ID.
-            const matchingBills = (billsQuery.data ?? []).filter((b) =>
-              billVendorMatches(b, activeVendor),
-            );
-            const matchingExpenses = (expensesQuery.data ?? []).filter((e) =>
+            const matchingBills = activeBillsQuery.data ?? [];
+            const matchingExpenses = (activeExpensesQuery.data ?? []).filter((e) =>
               expenseVendorMatches(e, activeVendor),
             );
             // minWidth 0 and wrapping keep a long email inside its own column.

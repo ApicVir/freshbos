@@ -5,6 +5,8 @@ import { Trash2, Users, X } from "lucide-react";
 import { useToast } from "../components/toast";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import type { ClientRow } from "../lib/api";
+import { useClientsByIds } from "../lib/client-picker";
+import { ClientPicker } from "../components/client-picker";
 import { useCanRequest } from "../lib/can";
 import { formatDate } from "../lib/format";
 import { DialogBox } from "../components/form-bits";
@@ -39,15 +41,12 @@ type MergeResult = {
  * the kept client and the duplicate is deleted (src/server/ops/client-merge.ts).
  */
 export function MergeClientsModal({
-  clients,
   keepId,
   duplicateId,
   lockKeep,
   onClose,
   onMerged,
 }: {
-  /** The clients to choose from (active and archived). */
-  clients: ClientRow[];
   keepId?: string;
   duplicateId?: string;
   /** On a client's page: the client being viewed is always the one kept. */
@@ -57,15 +56,16 @@ export function MergeClientsModal({
 }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const choices = clients
-    .filter((c) => c.visibilityState !== 1)
-    .sort((a, b) => displayName(a).localeCompare(displayName(b)));
   const [keep, setKeep] = useState(keepId ?? "");
   const [dup, setDup] = useState(duplicateId ?? "");
   const [confirmed, setConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
-  const keepRow = choices.find((c) => c.sourceId === keep);
-  const dupRow = choices.find((c) => c.sourceId === dup);
+  // The two chosen clients, read by id (the pickers search active and archived clients, #492).
+  const chosen = useClientsByIds([keep, dup]).data ?? [];
+  const live = (id: string) =>
+    id ? chosen.find((c) => c.sourceId === id && c.visibilityState !== 1) : undefined;
+  const keepRow = live(keep);
+  const dupRow = keep !== dup ? live(dup) : undefined;
 
   const submit = async () => {
     if (!keepRow || !dupRow) return;
@@ -93,26 +93,18 @@ export function MergeClientsModal({
     exclude: string,
     disabled?: boolean,
   ) => (
-    <select
+    <ClientPicker
       id={id}
-      className="select"
+      includeArchived
       value={value}
       disabled={disabled}
-      onChange={(e) => {
-        onChange(e.target.value);
+      placeholder="Choose a client…"
+      onChange={(v) => {
+        // The same client on both sides is no merge: keep the other side empty instead.
+        onChange(v === exclude ? "" : v);
         setConfirmed(false);
       }}
-    >
-      <option value="">Choose a client…</option>
-      {choices
-        .filter((c) => c.sourceId !== exclude)
-        .map((c) => (
-          <option key={c.sourceId} value={c.sourceId}>
-            {displayName(c)}
-            {c.email ? ` (${c.email})` : ""}
-          </option>
-        ))}
-    </select>
+    />
   );
 
   return (

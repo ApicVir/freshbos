@@ -122,7 +122,10 @@ import { Route as ApiBankingTransferSuggestionsRouteImport } from "./routes/api/
 import { Route as ApiBillsListRouteImport } from "./routes/api/bills/list"
 import { Route as ApiBillsScanRouteImport } from "./routes/api/bills/scan"
 import { Route as ApiBillsUploadsRouteImport } from "./routes/api/bills/uploads"
+import { Route as ApiBillsVendorsRouteImport } from "./routes/api/bills/vendors"
 import { Route as ApiClientsListRouteImport } from "./routes/api/clients/list"
+import { Route as ApiClientsPickRouteImport } from "./routes/api/clients/pick"
+import { Route as ApiCreditNotesListRouteImport } from "./routes/api/credit-notes/list"
 import { Route as ApiDashboardWidgetsRouteImport } from "./routes/api/dashboard/widgets"
 import { Route as ApiEmailsSendRouteImport } from "./routes/api/emails/send"
 import { Route as ApiEmailsTemplatesRouteImport } from "./routes/api/emails/templates"
@@ -146,6 +149,7 @@ import { Route as ApiInvoicesListRouteImport } from "./routes/api/invoices/list"
 import { Route as ApiInvoicesPrintRouteImport } from "./routes/api/invoices/print"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
 import { Route as ApiOnlinePaymentsListRouteImport } from "./routes/api/online-payments/list"
+import { Route as ApiOtherIncomeListRouteImport } from "./routes/api/other-income/list"
 import { Route as ApiPaymentsListRouteImport } from "./routes/api/payments/list"
 import { Route as ApiPortalAgreementsRouteImport } from "./routes/api/portal/agreements"
 import { Route as ApiPortalCardSetupRouteImport } from "./routes/api/portal/card-setup"
@@ -209,6 +213,7 @@ import { Route as ApiBankingPlaidLinkTokenRouteImport } from "./routes/api/banki
 import { Route as ApiBankingPlaidSandboxConnectRouteImport } from "./routes/api/banking/plaid/sandbox-connect"
 import { Route as ApiBankingReconciliationsSourceIdRouteImport } from "./routes/api/banking/reconciliations/$sourceId"
 import { Route as ApiBankingSimplefinConnectRouteImport } from "./routes/api/banking/simplefin/connect"
+import { Route as ApiBankingTransactionsListRouteImport } from "./routes/api/banking/transactions/list"
 import { Route as ApiBillsSourceIdFilesRouteImport } from "./routes/api/bills/$sourceId/files"
 import { Route as ApiCheckoutLinksSourceIdShareLinkRouteImport } from "./routes/api/checkout-links/$sourceId/share-link"
 import { Route as ApiClientsSourceIdCardRequestRouteImport } from "./routes/api/clients/$sourceId/card-request"
@@ -891,9 +896,24 @@ const ApiBillsUploadsRoute = ApiBillsUploadsRouteImport.update({
   path: "/api/bills/uploads",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiBillsVendorsRoute = ApiBillsVendorsRouteImport.update({
+  id: "/api/bills/vendors",
+  path: "/api/bills/vendors",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiClientsListRoute = ApiClientsListRouteImport.update({
   id: "/api/clients/list",
   path: "/api/clients/list",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiClientsPickRoute = ApiClientsPickRouteImport.update({
+  id: "/api/clients/pick",
+  path: "/api/clients/pick",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCreditNotesListRoute = ApiCreditNotesListRouteImport.update({
+  id: "/api/credit-notes/list",
+  path: "/api/credit-notes/list",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiDashboardWidgetsRoute = ApiDashboardWidgetsRouteImport.update({
@@ -1012,6 +1032,11 @@ const ApiNotificationsMarkReadRoute =
 const ApiOnlinePaymentsListRoute = ApiOnlinePaymentsListRouteImport.update({
   id: "/api/online-payments/list",
   path: "/api/online-payments/list",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiOtherIncomeListRoute = ApiOtherIncomeListRouteImport.update({
+  id: "/api/other-income/list",
+  path: "/api/other-income/list",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPaymentsListRoute = ApiPaymentsListRouteImport.update({
@@ -1359,6 +1384,12 @@ const ApiBankingSimplefinConnectRoute =
   ApiBankingSimplefinConnectRouteImport.update({
     id: "/api/banking/simplefin/connect",
     path: "/api/banking/simplefin/connect",
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiBankingTransactionsListRoute =
+  ApiBankingTransactionsListRouteImport.update({
+    id: "/api/banking/transactions/list",
+    path: "/api/banking/transactions/list",
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiBillsSourceIdFilesRoute = ApiBillsSourceIdFilesRouteImport.update({
@@ -2111,7 +2142,10 @@ export interface FileRoutesByFullPath {
   "/api/bills/list": typeof ApiBillsListRoute
   "/api/bills/scan": typeof ApiBillsScanRoute
   "/api/bills/uploads": typeof ApiBillsUploadsRoute
+  "/api/bills/vendors": typeof ApiBillsVendorsRoute
   "/api/clients/list": typeof ApiClientsListRoute
+  "/api/clients/pick": typeof ApiClientsPickRoute
+  "/api/credit-notes/list": typeof ApiCreditNotesListRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
@@ -2135,6 +2169,7 @@ export interface FileRoutesByFullPath {
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/online-payments/list": typeof ApiOnlinePaymentsListRoute
+  "/api/other-income/list": typeof ApiOtherIncomeListRoute
   "/api/payments/list": typeof ApiPaymentsListRoute
   "/api/portal/agreements": typeof ApiPortalAgreementsRouteWithChildren
   "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
@@ -2198,6 +2233,7 @@ export interface FileRoutesByFullPath {
   "/api/banking/plaid/sandbox-connect": typeof ApiBankingPlaidSandboxConnectRoute
   "/api/banking/reconciliations/$sourceId": typeof ApiBankingReconciliationsSourceIdRouteWithChildren
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
+  "/api/banking/transactions/list": typeof ApiBankingTransactionsListRoute
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
   "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
@@ -2421,7 +2457,10 @@ export interface FileRoutesByTo {
   "/api/bills/list": typeof ApiBillsListRoute
   "/api/bills/scan": typeof ApiBillsScanRoute
   "/api/bills/uploads": typeof ApiBillsUploadsRoute
+  "/api/bills/vendors": typeof ApiBillsVendorsRoute
   "/api/clients/list": typeof ApiClientsListRoute
+  "/api/clients/pick": typeof ApiClientsPickRoute
+  "/api/credit-notes/list": typeof ApiCreditNotesListRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
@@ -2445,6 +2484,7 @@ export interface FileRoutesByTo {
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/online-payments/list": typeof ApiOnlinePaymentsListRoute
+  "/api/other-income/list": typeof ApiOtherIncomeListRoute
   "/api/payments/list": typeof ApiPaymentsListRoute
   "/api/portal/agreements": typeof ApiPortalAgreementsRouteWithChildren
   "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
@@ -2508,6 +2548,7 @@ export interface FileRoutesByTo {
   "/api/banking/plaid/sandbox-connect": typeof ApiBankingPlaidSandboxConnectRoute
   "/api/banking/reconciliations/$sourceId": typeof ApiBankingReconciliationsSourceIdRouteWithChildren
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
+  "/api/banking/transactions/list": typeof ApiBankingTransactionsListRoute
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
   "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
@@ -2732,7 +2773,10 @@ export interface FileRoutesById {
   "/api/bills/list": typeof ApiBillsListRoute
   "/api/bills/scan": typeof ApiBillsScanRoute
   "/api/bills/uploads": typeof ApiBillsUploadsRoute
+  "/api/bills/vendors": typeof ApiBillsVendorsRoute
   "/api/clients/list": typeof ApiClientsListRoute
+  "/api/clients/pick": typeof ApiClientsPickRoute
+  "/api/credit-notes/list": typeof ApiCreditNotesListRoute
   "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
@@ -2756,6 +2800,7 @@ export interface FileRoutesById {
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/online-payments/list": typeof ApiOnlinePaymentsListRoute
+  "/api/other-income/list": typeof ApiOtherIncomeListRoute
   "/api/payments/list": typeof ApiPaymentsListRoute
   "/api/portal/agreements": typeof ApiPortalAgreementsRouteWithChildren
   "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
@@ -2819,6 +2864,7 @@ export interface FileRoutesById {
   "/api/banking/plaid/sandbox-connect": typeof ApiBankingPlaidSandboxConnectRoute
   "/api/banking/reconciliations/$sourceId": typeof ApiBankingReconciliationsSourceIdRouteWithChildren
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
+  "/api/banking/transactions/list": typeof ApiBankingTransactionsListRoute
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
   "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
@@ -3044,7 +3090,10 @@ export interface FileRouteTypes {
     | "/api/bills/list"
     | "/api/bills/scan"
     | "/api/bills/uploads"
+    | "/api/bills/vendors"
     | "/api/clients/list"
+    | "/api/clients/pick"
+    | "/api/credit-notes/list"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
@@ -3068,6 +3117,7 @@ export interface FileRouteTypes {
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
     | "/api/online-payments/list"
+    | "/api/other-income/list"
     | "/api/payments/list"
     | "/api/portal/agreements"
     | "/api/portal/card-setup"
@@ -3131,6 +3181,7 @@ export interface FileRouteTypes {
     | "/api/banking/plaid/sandbox-connect"
     | "/api/banking/reconciliations/$sourceId"
     | "/api/banking/simplefin/connect"
+    | "/api/banking/transactions/list"
     | "/api/bills/$sourceId/files"
     | "/api/checkout-links/$sourceId/share-link"
     | "/api/clients/$sourceId/card-request"
@@ -3354,7 +3405,10 @@ export interface FileRouteTypes {
     | "/api/bills/list"
     | "/api/bills/scan"
     | "/api/bills/uploads"
+    | "/api/bills/vendors"
     | "/api/clients/list"
+    | "/api/clients/pick"
+    | "/api/credit-notes/list"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
@@ -3378,6 +3432,7 @@ export interface FileRouteTypes {
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
     | "/api/online-payments/list"
+    | "/api/other-income/list"
     | "/api/payments/list"
     | "/api/portal/agreements"
     | "/api/portal/card-setup"
@@ -3441,6 +3496,7 @@ export interface FileRouteTypes {
     | "/api/banking/plaid/sandbox-connect"
     | "/api/banking/reconciliations/$sourceId"
     | "/api/banking/simplefin/connect"
+    | "/api/banking/transactions/list"
     | "/api/bills/$sourceId/files"
     | "/api/checkout-links/$sourceId/share-link"
     | "/api/clients/$sourceId/card-request"
@@ -3664,7 +3720,10 @@ export interface FileRouteTypes {
     | "/api/bills/list"
     | "/api/bills/scan"
     | "/api/bills/uploads"
+    | "/api/bills/vendors"
     | "/api/clients/list"
+    | "/api/clients/pick"
+    | "/api/credit-notes/list"
     | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
@@ -3688,6 +3747,7 @@ export interface FileRouteTypes {
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
     | "/api/online-payments/list"
+    | "/api/other-income/list"
     | "/api/payments/list"
     | "/api/portal/agreements"
     | "/api/portal/card-setup"
@@ -3751,6 +3811,7 @@ export interface FileRouteTypes {
     | "/api/banking/plaid/sandbox-connect"
     | "/api/banking/reconciliations/$sourceId"
     | "/api/banking/simplefin/connect"
+    | "/api/banking/transactions/list"
     | "/api/bills/$sourceId/files"
     | "/api/checkout-links/$sourceId/share-link"
     | "/api/clients/$sourceId/card-request"
@@ -3969,7 +4030,10 @@ export interface RootRouteChildren {
   ApiBillsListRoute: typeof ApiBillsListRoute
   ApiBillsScanRoute: typeof ApiBillsScanRoute
   ApiBillsUploadsRoute: typeof ApiBillsUploadsRoute
+  ApiBillsVendorsRoute: typeof ApiBillsVendorsRoute
   ApiClientsListRoute: typeof ApiClientsListRoute
+  ApiClientsPickRoute: typeof ApiClientsPickRoute
+  ApiCreditNotesListRoute: typeof ApiCreditNotesListRoute
   ApiEstimatesListRoute: typeof ApiEstimatesListRoute
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
   ApiIntegrationsWebhooksRoute: typeof ApiIntegrationsWebhooksRouteWithChildren
@@ -3977,6 +4041,7 @@ export interface RootRouteChildren {
   ApiInvoicesListRoute: typeof ApiInvoicesListRoute
   ApiInvoicesPrintRoute: typeof ApiInvoicesPrintRoute
   ApiOnlinePaymentsListRoute: typeof ApiOnlinePaymentsListRoute
+  ApiOtherIncomeListRoute: typeof ApiOtherIncomeListRoute
   ApiPaymentsListRoute: typeof ApiPaymentsListRoute
   ApiPortalAgreementsRoute: typeof ApiPortalAgreementsRouteWithChildren
   ApiPortalCardSetupRoute: typeof ApiPortalCardSetupRoute
@@ -4022,6 +4087,7 @@ export interface RootRouteChildren {
   ApiBankingPlaidLinkTokenRoute: typeof ApiBankingPlaidLinkTokenRoute
   ApiBankingPlaidSandboxConnectRoute: typeof ApiBankingPlaidSandboxConnectRoute
   ApiBankingSimplefinConnectRoute: typeof ApiBankingSimplefinConnectRoute
+  ApiBankingTransactionsListRoute: typeof ApiBankingTransactionsListRoute
   ApiBillsSourceIdFilesRoute: typeof ApiBillsSourceIdFilesRouteWithChildren
   ApiCheckoutLinksSourceIdShareLinkRoute: typeof ApiCheckoutLinksSourceIdShareLinkRoute
   ApiClientsSourceIdCardRequestRoute: typeof ApiClientsSourceIdCardRequestRoute
@@ -4851,11 +4917,32 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiBillsUploadsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/bills/vendors": {
+      id: "/api/bills/vendors"
+      path: "/api/bills/vendors"
+      fullPath: "/api/bills/vendors"
+      preLoaderRoute: typeof ApiBillsVendorsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/clients/list": {
       id: "/api/clients/list"
       path: "/api/clients/list"
       fullPath: "/api/clients/list"
       preLoaderRoute: typeof ApiClientsListRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/clients/pick": {
+      id: "/api/clients/pick"
+      path: "/api/clients/pick"
+      fullPath: "/api/clients/pick"
+      preLoaderRoute: typeof ApiClientsPickRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/credit-notes/list": {
+      id: "/api/credit-notes/list"
+      path: "/api/credit-notes/list"
+      fullPath: "/api/credit-notes/list"
+      preLoaderRoute: typeof ApiCreditNotesListRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/dashboard/widgets": {
@@ -5017,6 +5104,13 @@ declare module "@tanstack/react-router" {
       path: "/api/online-payments/list"
       fullPath: "/api/online-payments/list"
       preLoaderRoute: typeof ApiOnlinePaymentsListRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/other-income/list": {
+      id: "/api/other-income/list"
+      path: "/api/other-income/list"
+      fullPath: "/api/other-income/list"
+      preLoaderRoute: typeof ApiOtherIncomeListRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/payments/list": {
@@ -5458,6 +5552,13 @@ declare module "@tanstack/react-router" {
       path: "/api/banking/simplefin/connect"
       fullPath: "/api/banking/simplefin/connect"
       preLoaderRoute: typeof ApiBankingSimplefinConnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/banking/transactions/list": {
+      id: "/api/banking/transactions/list"
+      path: "/api/banking/transactions/list"
+      fullPath: "/api/banking/transactions/list"
+      preLoaderRoute: typeof ApiBankingTransactionsListRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/bills/$sourceId/files": {
@@ -7086,7 +7187,10 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBillsListRoute: ApiBillsListRoute,
   ApiBillsScanRoute: ApiBillsScanRoute,
   ApiBillsUploadsRoute: ApiBillsUploadsRoute,
+  ApiBillsVendorsRoute: ApiBillsVendorsRoute,
   ApiClientsListRoute: ApiClientsListRoute,
+  ApiClientsPickRoute: ApiClientsPickRoute,
+  ApiCreditNotesListRoute: ApiCreditNotesListRoute,
   ApiEstimatesListRoute: ApiEstimatesListRoute,
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
   ApiIntegrationsWebhooksRoute: ApiIntegrationsWebhooksRouteWithChildren,
@@ -7094,6 +7198,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiInvoicesListRoute: ApiInvoicesListRoute,
   ApiInvoicesPrintRoute: ApiInvoicesPrintRoute,
   ApiOnlinePaymentsListRoute: ApiOnlinePaymentsListRoute,
+  ApiOtherIncomeListRoute: ApiOtherIncomeListRoute,
   ApiPaymentsListRoute: ApiPaymentsListRoute,
   ApiPortalAgreementsRoute: ApiPortalAgreementsRouteWithChildren,
   ApiPortalCardSetupRoute: ApiPortalCardSetupRoute,
@@ -7144,6 +7249,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBankingPlaidLinkTokenRoute: ApiBankingPlaidLinkTokenRoute,
   ApiBankingPlaidSandboxConnectRoute: ApiBankingPlaidSandboxConnectRoute,
   ApiBankingSimplefinConnectRoute: ApiBankingSimplefinConnectRoute,
+  ApiBankingTransactionsListRoute: ApiBankingTransactionsListRoute,
   ApiBillsSourceIdFilesRoute: ApiBillsSourceIdFilesRouteWithChildren,
   ApiCheckoutLinksSourceIdShareLinkRoute:
     ApiCheckoutLinksSourceIdShareLinkRoute,

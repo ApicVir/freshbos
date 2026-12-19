@@ -283,6 +283,8 @@ export interface ListTableProps<T> {
   confirmDelete?: boolean;
   /** Rows filtered, sorted and paged by the server (see ListServerMode). */
   server?: ListServerMode<T>;
+  /** The column sorted first (newest first), when it isn't the first sortable one. */
+  defaultSortKey?: string;
   /**
    * Keep the search, sort, page and page size in the URL (list-url-state.ts): `values` are the
    * URL's, `onChange` gets the table's whenever they change (write them with `replace`).
@@ -330,11 +332,12 @@ export function ListTable<T>({
   emptyMessage = "No matching records found.",
   confirmDelete = true,
   server,
+  defaultSortKey,
   urlState,
 }: ListTableProps<T>) {
   const toast = useToast();
   const rowIdBase = useId();
-  const firstSortableKey = columns.find((c) => c.sortable)?.key ?? null;
+  const firstSortableKey = defaultSortKey ?? columns.find((c) => c.sortable)?.key ?? null;
   const initialUrl = urlState?.values ?? {};
   const [search, setSearch] = useState(initialUrl.q ?? "");
   const [advOpen, setAdvOpen] = useState(false);

@@ -8,7 +8,6 @@ import { FileText, Paperclip, Plus, Trash2, Upload, UserPlus } from "lucide-reac
 import {
   apiGet,
   apiSend,
-  clientNameMap,
   emailGreetingName,
   useCreateResource,
   useExpenses,
@@ -19,6 +18,8 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
+import { useClientsByIds } from "../lib/client-picker";
+import { ClientPicker, OwedInvoicePicker } from "../components/client-picker";
 import {
   PaperDocumentEditor,
   SendEmailModal as FbSendEmailModal,
@@ -44,7 +45,7 @@ import {
 } from "../components/form-bits";
 import { isValidEmail } from "./settings/options";
 import { DecimalInput } from "../components/decimal-input";
-import { Combobox, DatePicker, MoneyInput, Select, Toggle } from "../components/inputs";
+import { DatePicker, MoneyInput, Select, Toggle } from "../components/inputs";
 import type { Option } from "../components/inputs";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
@@ -368,12 +369,6 @@ export function computeTaxesFromPaperLines(
   return list;
 }
 
-function useClientOptions(): Option[] {
-  const clients = useResourceList<ClientRow>("clients");
-  const names = clientNameMap(clients.data);
-  return Array.from(names.entries()).map(([value, label]) => ({ value, label }));
-}
-
 /**
  * Catalog items flagged as taxable (`tax1`/`tax2` from an import) map to the user's own tax records
  * by name. Never invent a tax name or rate.
@@ -399,8 +394,23 @@ function catalogItemTax(raw: Raw, taxRows: GenericRow[] | undefined): Partial<Ca
   return name && percent ? { taxName1: name, taxPercent1: percent } : {};
 }
 
-function usePaperEditorResources() {
-  const clientsQuery = useResourceList<ClientRow>("clients");
+/** The editor's client picker: clients matching `q`, searched on the server (#492). */
+async function searchPaperClients(q: string): Promise<PaperClientInfo[]> {
+  const qs = new URLSearchParams({ limit: "15" });
+  if (q) qs.set("q", q);
+  const res = await apiGet<{ data: ClientRow[] }>(`/api/clients/pick?${qs}`);
+  return res.data
+    .map((c) => mapClientRowToPaperClient(c))
+    .filter((c): c is PaperClientInfo => Boolean(c));
+}
+
+/**
+ * What the document editors need: the catalog, the taxes, and only the clients named by
+ * `clientIds` (the document's own, or the one it was opened for), never every client (#492). The
+ * picker searches the rest (searchPaperClients).
+ */
+function usePaperEditorResources(clientIds: Array<string | null | undefined> = []) {
+  const clientsQuery = useClientsByIds(clientIds);
   const itemsQuery = useResourceList<GenericRow>("items");
   const servicesQuery = useResourceList<GenericRow>("services");
   const taxesQuery = useResourceList<GenericRow>("taxes");
@@ -479,7 +489,9 @@ function usePaperEditorResources() {
     paperClients,
     catalogItems,
     availableTaxes,
-    clientsList: clientsQuery.data ?? [],
+    clientsList: (clientsQuery.data ?? []) as ClientRow[],
+    /** The document's client is still loading (wait before opening the editor on it). */
+    clientLoading: clientsQuery.isLoading,
     loading,
   };
 }
@@ -692,18 +704,18 @@ export function InvoiceFormPage() {
   const toast = useToast();
   // One request id for this new invoice: Save clicked twice still makes one invoice.
   const createInvoice = useCreateResource<InvoiceRow>("invoices", { idempotent: true });
+  const preselectedClientId = useNewDocumentClientId();
   const {
     paperClients,
     catalogItems,
     availableTaxes,
     loading: resourcesLoading,
-  } = usePaperEditorResources();
+  } = usePaperEditorResources([preselectedClientId]);
 
   const [pendingSendDoc, setPendingSendDoc] = useState<PaperDocumentData | null>(null);
   // Set once the draft is saved during a send attempt, so a retry doesn't create a duplicate.
   const [createdId, setCreatedId] = useState<string | null>(null);
 
-  const preselectedClientId = useNewDocumentClientId();
   const preselectedClient = useMemo(
     () =>
       preselectedClientId ? paperClients.find((c) => c.id === preselectedClientId) : undefined,
@@ -789,6 +801,7 @@ export function InvoiceFormPage() {
           notes: "",
         }}
         clients={paperClients}
+        onSearchClients={searchPaperClients}
         catalogItems={catalogItems}
         availableTaxes={availableTaxes}
         saving={createInvoice.isPending}
@@ -889,13 +902,15 @@ export function InvoiceEditPage() {
     catalogItems,
     availableTaxes,
     clientsList,
+    clientLoading,
     loading: resourcesLoading,
-  } = usePaperEditorResources();
+  } = usePaperEditorResources([data?.data?.clientSourceId]);
   const createInlineClient = useInlineClientCreator(data?.data?.currencyCode ?? undefined);
   const today = useToday();
   const [pendingSendDoc, setPendingSendDoc] = useState<PaperDocumentData | null>(null);
 
-  if (isLoading) return <Loading />;
+  // The invoice, then its client (the editor starts from the client's details).
+  if (isLoading || clientLoading) return <Loading />;
   if (!data?.data)
     return (
       <NotFoundState
@@ -1006,6 +1021,7 @@ export function InvoiceEditPage() {
         mode="edit"
         initialData={initialData}
         clients={paperClients}
+        onSearchClients={searchPaperClients}
         catalogItems={catalogItems}
         availableTaxes={availableTaxes}
         saving={updateInvoice.isPending}
@@ -1243,7 +1259,11 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
     availableTaxes,
     clientsList,
     loading: resourcesLoading,
-  } = usePaperEditorResources();
+  } = usePaperEditorResources([
+    template.data?.data?.clientSourceId,
+    fromInvoice.data?.data?.clientSourceId,
+    preselectedClientId,
+  ]);
   const createInlineClient = useInlineClientCreator();
   const save = useSaveRecurringTemplate();
   const [saving, setSaving] = useState(false);
@@ -1329,6 +1349,7 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
       saveLabel="Save Recurring Template"
       initialData={initialData}
       clients={paperClients}
+      onSearchClients={searchPaperClients}
       catalogItems={catalogItems}
       availableTaxes={availableTaxes}
       saving={saving}
@@ -1381,12 +1402,13 @@ export function EstimateFormPage() {
   const toast = useToast();
   // One request id for this new estimate: Save clicked twice still makes one estimate.
   const createEstimate = useCreateResource<EstimateRow>("estimates", { idempotent: true });
+  const preselectedClientId = useNewDocumentClientId();
   const {
     paperClients,
     catalogItems,
     availableTaxes,
     loading: resourcesLoading,
-  } = usePaperEditorResources();
+  } = usePaperEditorResources([preselectedClientId]);
   const createInlineClient = useInlineClientCreator();
   const [pendingSendDoc, setPendingSendDoc] = useState<PaperDocumentData | null>(null);
   // Set once the draft is saved during a send attempt, so a retry doesn't create a duplicate.
@@ -1402,7 +1424,6 @@ export function EstimateFormPage() {
     );
   }, []);
 
-  const preselectedClientId = useNewDocumentClientId();
   const preselectedClient = useMemo(
     () =>
       preselectedClientId ? paperClients.find((c) => c.id === preselectedClientId) : undefined,
@@ -1447,6 +1468,7 @@ export function EstimateFormPage() {
           notes: "",
         }}
         clients={paperClients}
+        onSearchClients={searchPaperClients}
         catalogItems={catalogItems}
         availableTaxes={availableTaxes}
         saving={createEstimate.isPending}
@@ -1553,13 +1575,15 @@ export function EstimateEditPage() {
     catalogItems,
     availableTaxes,
     clientsList,
+    clientLoading,
     loading: resourcesLoading,
-  } = usePaperEditorResources();
+  } = usePaperEditorResources([data?.data?.clientSourceId]);
   const createInlineClient = useInlineClientCreator(data?.data?.currencyCode ?? undefined);
   const today = useToday();
   const [pendingSendDoc, setPendingSendDoc] = useState<PaperDocumentData | null>(null);
 
-  if (isLoading) return <Loading />;
+  // The estimate, then its client (the editor starts from the client's details).
+  if (isLoading || clientLoading) return <Loading />;
   if (!data?.data)
     return (
       <NotFoundState
@@ -1646,6 +1670,7 @@ export function EstimateEditPage() {
         mode="edit"
         initialData={initialData}
         clients={paperClients}
+        onSearchClients={searchPaperClients}
         catalogItems={catalogItems}
         availableTaxes={availableTaxes}
         saving={updateEstimate.isPending}
@@ -2539,7 +2564,6 @@ function ExpenseForm({
 
   const categories = useResourceList<GenericRow>("expenseCategories");
   const projects = useResourceList<GenericRow>("projects");
-  const clientOptions = useClientOptions();
 
   // Category is optional, as in FreshBooks: a blank one is reported under Uncategorized Expenses.
   // Every category named Uncategorized is that one choice (#430); an expense already in one keeps it.
@@ -2555,8 +2579,9 @@ function ExpenseForm({
     );
     return [{ value: folded.uncategorizedValue, label: UNCATEGORIZED_LABEL }, ...folded.items];
   }, [categories.data, initial.categorySourceId]);
-  // Merchants already used, offered as suggestions (FreshBooks' merchant list).
-  const expenseRows = useExpenses();
+  // Merchants already used, offered as suggestions (FreshBooks' merchant list): from the most
+  // recent expenses, not every expense of large books (#492).
+  const expenseRows = useExpenses({ limit: 1000 });
   const merchants = useMemo(() => expenseMerchants(expenseRows.data ?? []), [expenseRows.data]);
   const merchantListId = useId();
 
@@ -2941,9 +2966,8 @@ function ExpenseForm({
                 project profitability counts an expense that isn't rebilled. */}
             <div className="form-grid">
               <Field label="Assign to Client">
-                <Combobox
+                <ClientPicker
                   value={f.clientSourceId}
-                  options={clientOptions}
                   onChange={(v) =>
                     setF((s) => ({
                       ...s,
@@ -3884,7 +3908,6 @@ export function ProjectFormPage() {
   const toast = useToast();
   const [nameError, checkName] = useFieldError();
   const create = useCreateResource("projects");
-  const clientOptions = useClientOptions();
 
   const initialProjectType = useMemo(() => {
     if (typeof window === "undefined") return "fixed_price";
@@ -3962,9 +3985,9 @@ export function ProjectFormPage() {
           placeholder="e.g. Website redesign"
         />
         <Field label="Client">
-          <Combobox
+          <ClientPicker
             value={f.client_id}
-            options={[{ value: "", label: "Internal Project (No Client)" }, ...clientOptions]}
+            options={[{ value: "", label: "Internal Project (No Client)" }]}
             onChange={(v) => set("client_id", v)}
             placeholder="Internal Project"
           />
@@ -4110,7 +4133,6 @@ export function ProjectEditPage() {
   const [nameError, checkName] = useFieldError();
   const { data, isLoading, error } = useResource<GenericRow>("projects", projectId);
   const update = useUpdateResource("projects");
-  const clientOptions = useClientOptions();
   const [f, setF] = useState({
     title: "",
     description: "",
@@ -4215,10 +4237,10 @@ export function ProjectEditPage() {
           error={nameError}
         />
         <Field label="Client">
-          <Combobox
+          <ClientPicker
             value={f.client_id}
-            options={[{ value: "", label: "Internal Project (No Client)" }, ...clientOptions]}
-            onChange={set("client_id")}
+            options={[{ value: "", label: "Internal Project (No Client)" }]}
+            onChange={(v) => set("client_id")(v)}
             placeholder="Internal Project"
           />
         </Field>
@@ -4546,13 +4568,9 @@ export function PaymentNotificationCheckbox({
 export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
   const create = useCreateResource("payments");
   const toast = useToast();
-  const invoices = useResourceList<InvoiceRow>("invoices");
-  const outstanding = (invoices.data ?? []).filter((i) => Number(i.outstanding ?? 0) > 0);
-  const options: Option[] = outstanding.map((i) => ({
-    value: i.sourceId,
-    label: `${i.invoiceNumber ?? i.sourceId} — ${money(i.outstanding, i.currencyCode ?? defaultCurrency())} due`,
-  }));
-  const [invoiceId, setInvoice] = useState("");
+  // Owed invoices are searched on the server as you type (#492).
+  const [sel, setSel] = useState<InvoiceRow | undefined>();
+  const invoiceId = sel?.sourceId ?? "";
   const [amount, setAmount] = useState("");
   const today = useToday();
   const [date, setDate] = useState(today);
@@ -4561,7 +4579,6 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
   const [amountError, setAmountError] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const [notifyClient, setNotifyClient] = useState(false);
-  const sel = outstanding.find((i) => i.sourceId === invoiceId);
   const save = async () => {
     if (!invoiceId) {
       toast("Select an invoice", "error");
@@ -4612,15 +4629,13 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
       }
     >
       <Field label="Invoice">
-        <Combobox
+        <OwedInvoicePicker
           value={invoiceId}
-          options={options}
-          onChange={(v) => {
-            setInvoice(v);
-            const inv = outstanding.find((i) => i.sourceId === v);
+          selected={sel}
+          onChange={(_v, inv) => {
+            setSel(inv);
             setAmount(String(inv?.outstanding ?? ""));
           }}
-          placeholder="Select an outstanding invoice…"
         />
       </Field>
       <Field label="Date">
@@ -4879,7 +4894,11 @@ export function PaymentModal({
   // In thousandths: exact for KWD's fils as well as cents.
   const excessCents = toThousandths(amount) - toThousandths(Math.max(0, outstanding));
   // The client's credit in this currency can pay the invoice instead, in one click.
-  const creditsQuery = useResourceList<GenericRow>("creditNotes");
+  // Only this client's credits (#492).
+  const creditsQuery = useResourceList<GenericRow>("creditNotes", undefined, {
+    list: { clientSourceId: clientSourceId ?? undefined },
+    enabled: Boolean(clientSourceId),
+  });
   const credits = availableCredits(creditsQuery.data ?? [], clientSourceId, currency);
   const creditCents = credits.reduce((acc, c) => acc + creditRemainingThousandths(c), 0);
   const outstandingCents = toThousandths(Math.max(0, outstanding));

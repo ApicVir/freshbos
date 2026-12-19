@@ -50,6 +50,8 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import type { ClientRow, GenericRow, InvoiceRow, PaymentRow, Raw } from "../lib/api";
+import { fetchClientNames, useClientsByIds, useClientsNamed } from "../lib/client-picker";
+import { ClientPicker } from "../components/client-picker";
 import { Dropdown, Loading, StatusBadge } from "../components/ui";
 import { DatePicker } from "../components/inputs";
 import {
@@ -324,7 +326,6 @@ function useInvoicesPage(params: InvoiceListParams, table: ListServerQuery | nul
 export function InvoicesPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const clients = useResourceList<ClientRow>("clients");
   const createInvoice = useCreateResource<InvoiceRow>("invoices");
   const updateInvoice = useUpdateResource("invoices");
   const toast = useToast();
@@ -398,13 +399,6 @@ export function InvoicesPage() {
   const [emailModalInv, setEmailModalInv] = useState<InvoiceRow | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
 
-  const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
-  const clientMap = useMemo(() => {
-    const m = new Map<string, ClientRow>();
-    for (const c of clients.data ?? []) m.set(c.sourceId, c);
-    return m;
-  }, [clients.data]);
-
   // The list is filtered, sorted and paged on the server (src/server/ops/domain-list-pages.ts),
   // with the same rules (src/shared/invoice-list.ts): never every invoice of large books.
   const [tableQuery, setTableQuery] = useState<ListServerQuery | null>(null);
@@ -427,6 +421,17 @@ export function InvoicesPage() {
   const kpiTotals = pageData?.totals ?? { overdue: 0, outstanding: 0, draft: 0 };
   const recent = pageData?.recent ?? [];
   const pageRows = pageData?.rows ?? [];
+  // The clients of the invoices on screen only (#492).
+  const screenClients = useClientsByIds(
+    [...pageRows, ...recent, ...(bulkPayments?.rows ?? []), emailModalInv].map(
+      (i) => i?.clientSourceId,
+    ),
+  );
+  const names = useMemo(() => clientNameMap(screenClients.data), [screenClients.data]);
+  const clientMap = useMemo(
+    () => new Map((screenClients.data ?? []).map((c) => [c.sourceId, c as ClientRow])),
+    [screenClients.data],
+  );
   /** Every invoice matching the filters, as the few fields the list keeps (select all, export). */
   const allMatching = (
     view: "active" | "archived" | "deleted" = "active",
@@ -1206,21 +1211,14 @@ export function InvoicesPage() {
                     </select>
                   </div>
                   <div className="field">
-                    <label>Client</label>
-                    <select
-                      className="select"
+                    <label htmlFor="invoice-client-filter">Client</label>
+                    <ClientPicker
+                      id="invoice-client-filter"
+                      includeArchived
                       value={clientFilter}
-                      onChange={(e) => setClientFilter(e.target.value)}
-                    >
-                      <option value="">All Clients</option>
-                      {(clients.data ?? []).map((c) => (
-                        <option key={c.sourceId} value={c.sourceId}>
-                          {c.organization ||
-                            [c.firstName, c.lastName].filter(Boolean).join(" ") ||
-                            c.sourceId}
-                        </option>
-                      ))}
-                    </select>
+                      options={[{ value: "", label: "All Clients" }]}
+                      onChange={(v) => setClientFilter(v)}
+                    />
                   </div>
                   <div className="field">
                     <label>Currency</label>
@@ -1349,11 +1347,12 @@ export function InvoicesPage() {
               ...opts,
               defaultCurrency: defaultCurrency(),
             });
+            const exportNames = await fetchClientNames(rows.map((r) => r.invoice.clientSourceId));
             exportCsv(
               `invoices-${opts.currency}-${opts.from}-to-${opts.to}`,
               rows.map(({ invoice: i, archived: isArchived }) => ({
                 number: i.invoiceNumber,
-                client: names.get(i.clientSourceId ?? "") ?? "",
+                client: exportNames.get(i.clientSourceId ?? "") ?? "",
                 description: invoiceDescription(i),
                 issued: i.createDate,
                 due: i.dueDate,
@@ -1565,7 +1564,6 @@ export function InvoicesPage() {
       {/* CSV Import Modal */}
       {showImportModal && (
         <ImportInvoicesCsvModal
-          clients={clients.data ?? []}
           onClose={() => setShowImportModal(false)}
           onImported={() => {
             setShowImportModal(false);
@@ -1614,11 +1612,9 @@ function guessColumn(headers: string[], aliases: string[]): string {
 }
 
 function ImportInvoicesCsvModal({
-  clients,
   onClose,
   onImported,
 }: {
-  clients: ClientRow[];
   onClose: () => void;
   onImported: () => void;
 }) {
@@ -1633,6 +1629,15 @@ function ImportInvoicesCsvModal({
   const headers = useMemo(() => (parsed[0] ? Object.keys(parsed[0]) : []), [parsed]);
   const columnFor = (key: string) =>
     mapping[key] ?? guessColumn(headers, CSV_COLUMNS.find((c) => c.key === key)?.aliases ?? []);
+  // Only the clients the file names, matched on the server (#492).
+  const clientColumn = columnFor("client");
+  const namedClients = useClientsNamed(
+    useMemo(
+      () => (clientColumn ? parsed.map((r) => r[clientColumn] ?? "") : []),
+      [parsed, clientColumn],
+    ),
+  );
+  const clients = useMemo(() => namedClients.data ?? [], [namedClients.data]);
 
   const rows: CsvImportRow[] = useMemo(() => {
     const lc = (v: string) => v.trim().toLowerCase();
@@ -1690,7 +1695,7 @@ function ImportInvoicesCsvModal({
 
   const handleImport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (validRows.length === 0 || missingRequired.length > 0) return;
+    if (namedClients.isFetching || validRows.length === 0 || missingRequired.length > 0) return;
     if (
       invalidRows.length > 0 &&
       !window.confirm(
@@ -1913,7 +1918,12 @@ function ImportInvoicesCsvModal({
               <button
                 type="submit"
                 className="btn primary"
-                disabled={importing || validRows.length === 0 || missingRequired.length > 0}
+                disabled={
+                  importing ||
+                  namedClients.isFetching ||
+                  validRows.length === 0 ||
+                  missingRequired.length > 0
+                }
               >
                 {progress
                   ? `Importing ${progress.done} of ${progress.total}…`
@@ -3321,7 +3331,6 @@ export function RecurringTemplatesPage() {
   const archivedTemplates = useResourceList<RecurringProfileRow>("recurringProfiles", undefined, {
     list: { visibilityState: 2 },
   });
-  const clients = useResourceList<ClientRow>("clients");
   const updateTemplate = useUpdateResource("recurringProfiles");
   const deleteTemplate = useDeleteResource("recurringProfiles");
 
@@ -3336,7 +3345,11 @@ export function RecurringTemplatesPage() {
   const today = useToday();
   const run = useRunAction();
 
-  const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
+  // The templates' clients only (#492).
+  const templateClients = useClientsByIds(
+    [...(templates.data ?? []), ...(archivedTemplates.data ?? [])].map((r) => r.clientSourceId),
+  );
+  const names = useMemo(() => clientNameMap(templateClients.data), [templateClients.data]);
   const rows = templates.data ?? [];
   const billing = useMemo(
     () => [...(view === "active" ? rows : []), ...(archivedTemplates.data ?? [])],
@@ -3810,7 +3823,6 @@ export function RetainersPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const retainers = useResourceList<RetainerRow>("retainers");
-  const clients = useResourceList<ClientRow>("clients");
   const createRetainer = useCreateResource<RetainerRow>("retainers");
   const deleteRetainer = useDeleteResource("retainers");
   const run = useRunAction();
@@ -3818,7 +3830,9 @@ export function RetainersPage() {
   const [showModal, setShowModal] = useState(false);
   const [usageFor, setUsageFor] = useState<string | null>(null);
 
-  const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
+  // The retainers' clients only (#492).
+  const retainerClients = useClientsByIds((retainers.data ?? []).map((r) => r.clientSourceId));
+  const names = useMemo(() => clientNameMap(retainerClients.data), [retainerClients.data]);
   const rows = retainers.data ?? [];
 
   const columns: ListColumn<RetainerRow>[] = [
@@ -4086,7 +4100,6 @@ export function RetainersPage() {
 
       {showModal && (
         <NewRetainerModal
-          clients={clients.data ?? []}
           onClose={() => setShowModal(false)}
           onSave={(payload) =>
             run(async () => {
@@ -4254,11 +4267,9 @@ function RetainerUsageModal({
 }
 
 function NewRetainerModal({
-  clients,
   onClose,
   onSave,
 }: {
-  clients: ClientRow[];
   onClose: () => void;
   onSave: (payload: Raw) => Promise<void>;
 }) {
@@ -4276,7 +4287,8 @@ function NewRetainerModal({
   // No more than 2 decimals, like every other amount (src/shared/money.ts).
   const amountProblem = amount.trim() ? moneyAmountProblem(amount.trim(), currencyCode) : null;
 
-  const selectedClient = clients.find((c) => c.sourceId === clientSourceId);
+  const [selectedClient, setSelectedClient] = useState<ClientRow | undefined>();
+  const [clientMissing, setClientMissing] = useState(false);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -4290,6 +4302,10 @@ function NewRetainerModal({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (!clientSourceId) {
+              setClientMissing(true);
+              return;
+            }
             if (amountProblem) return;
             await onSave({
               clientSourceId,
@@ -4313,23 +4329,22 @@ function NewRetainerModal({
           <div className="modal-body">
             <div className="form-grid">
               <div className="field full">
-                <label>Client *</label>
-                <select
-                  aria-label="Client"
-                  className="select"
+                <label htmlFor="retainer-client">Client *</label>
+                <ClientPicker
+                  id="retainer-client"
                   value={clientSourceId}
-                  onChange={(e) => setClientSourceId(e.target.value)}
-                  required
-                >
-                  <option value="">— Select Client —</option>
-                  {clients.map((c) => (
-                    <option key={c.sourceId} value={c.sourceId}>
-                      {c.organization ||
-                        [c.firstName, c.lastName].filter(Boolean).join(" ") ||
-                        c.sourceId}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="— Select Client —"
+                  onChange={(id, c) => {
+                    setClientSourceId(id);
+                    setSelectedClient(c);
+                    setClientMissing(false);
+                  }}
+                />
+                {clientMissing && (
+                  <div className="field-error" role="alert">
+                    Choose a client.
+                  </div>
+                )}
               </div>
               <div className="field">
                 <label>Start Date</label>

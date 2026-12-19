@@ -140,6 +140,42 @@ function endpoints(ctx) {
     "report",
   ]);
   list.push(["banking connections", "/api/resources/bankConnections", "page"]);
+  // Pickers and the smaller screens (#492): a search page, or one record's rows.
+  list.push(["client picker", "/api/clients/pick?limit=20", "page"]);
+  list.push(["client picker, search", "/api/clients/pick?q=globex&limit=20", "page"]);
+  list.push(["client picker, by id", `/api/clients/pick?ids=${ctx.clientId}`, "page"]);
+  list.push(["owed invoice picker", "/api/invoices/list?owed=1&q=10&limit=20", "list"]);
+  list.push(["credit notes page", "/api/credit-notes/list?limit=30", "list"]);
+  list.push(["other income page", "/api/other-income/list?limit=30", "list"]);
+  list.push(["vendors bill totals", "/api/bills/vendors", "list"]);
+  list.push(["vendor bills", "/api/bills/vendors?vendor=scale-vendor-3", "list"]);
+  list.push(["banking counts", "/api/banking/transactions/list", "page"]);
+  if (ctx.connectionId)
+    list.push([
+      "banking account page",
+      `/api/banking/transactions/list?connection=${ctx.connectionId}&limit=25`,
+      "page",
+    ]);
+  list.push(["projects (with totals)", "/api/resources/projects?includeArchived=true", "list"]);
+  list.push(["project detail", `/api/resources/projects/${ctx.projectId}`, "page"]);
+  list.push([
+    "project time entries",
+    `/api/resources/timeEntries?projectSourceId=${ctx.projectId}`,
+    "list",
+  ]);
+  list.push([
+    "project invoices",
+    `/api/resources/invoices?projectSourceId=${ctx.projectId}`,
+    "list",
+  ]);
+  list.push(["project expenses", `/api/expenses?projectSourceId=${ctx.projectId}`, "page"]);
+  list.push(["client expenses", `/api/expenses?clientSourceId=${ctx.clientId}`, "page"]);
+  list.push(["client projects", `/api/resources/projects?clientSourceId=${ctx.clientId}`, "page"]);
+  list.push([
+    "client contacts",
+    `/api/resources/clientContacts?clientSourceId=${ctx.clientId}`,
+    "page",
+  ]);
   list.push(["expense duplicates", "/api/expenses/duplicates", "report"]);
   const reports = [
     "profit-loss",
@@ -217,7 +253,19 @@ async function main() {
     }
     if (!cookie) throw new Error(`login failed: ${login.status} ${await login.text()}`);
     const client = { base, cookie: () => cookie };
-    const ctx = { clientId: "scale-client-7", invoiceId: "scale-inv-123" };
+    const ctx = {
+      clientId: "scale-client-7",
+      invoiceId: "scale-inv-123",
+      projectId: "scale-project-7",
+      connectionId: "",
+    };
+    // The bank account the seeded transactions belong to.
+    const counts = await fetch(`${base}/api/banking/transactions/list`, {
+      headers: { Cookie: cookie },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    ctx.connectionId = Object.keys(counts?.data?.counts ?? {})[0] ?? "";
     const filter = only ? new RegExp(only, "i") : null;
     console.log(
       `\n${"request".padEnd(44)} ${"median ms".padStart(10)} ${"KB".padStart(9)}  budget`,

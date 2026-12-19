@@ -951,14 +951,105 @@ function isAboutEntity(row: Record<string, unknown>, id: string): boolean {
   return ENTITY_KEYS.some((k) => String(row[k] ?? raw[k] ?? "") === id);
 }
 
+/**
+ * A row of client `id`: its client column, or (when that is empty) the `client_id` an older
+ * FreshBooks import left only in the row's raw data (time entries, projects).
+ */
+function clientOrRawSql(column: SQLWrapper, raw: SQLWrapper, id: string): SQL {
+  return sql`(${column} = ${id} or (coalesce(${column}, '') = '' and cast(case when json_valid(${raw}) then json_extract(${raw}, '$.client_id') end as text) = ${id}))`;
+}
+
+/** The client of a row whose client column is empty: the `client_id` in its raw data (see clientOrRawSql). */
+function rawClientId(raw: unknown): string | null {
+  const id = isRecord(raw) ? raw.client_id : undefined;
+  if (id === undefined || id === null || id === "" || id === 0 || id === "0") return null;
+  return String(id);
+}
+
+/** A project's logged time (#492: the Projects page no longer reads every time entry). */
+export type ProjectTimeTotals = {
+  loggedSeconds: number;
+  billedSeconds: number;
+  /** Billable time not billed yet. */
+  unbilledLoggedSeconds: number;
+  entryCount: number;
+};
+
+/**
+ * Each project's logged, billed and billable-unbilled seconds and entry count, in one grouped
+ * query (a time entry's columns, else its raw data, like the Projects page counted them).
+ */
+export function projectTimeTotals(
+  db: DatabaseClient,
+  projectSourceId?: string,
+): Map<string, ProjectTimeTotals> {
+  const raw = (path: string) =>
+    sql`case when json_valid(${timeEntries.rawJson}) then json_extract(${timeEntries.rawJson}, ${path}) end`;
+  const project = sql<string>`coalesce(nullif(${timeEntries.projectSourceId}, ''), cast(${raw("$.project_id")} as text))`;
+  const seconds = sql`coalesce(${timeEntries.duration}, ${raw("$.duration")}, 0)`;
+  const billed = sql`coalesce(${timeEntries.billed}, ${raw("$.billed")}, 0)`;
+  const billable = sql`coalesce(${timeEntries.billable}, ${raw("$.billable")}, 1)`;
+  const rows = db
+    .select({
+      project,
+      logged: sql<number>`sum(${seconds})`,
+      billed: sql<number>`sum(case when ${billed} then ${seconds} else 0 end)`,
+      unbilled: sql<number>`sum(case when not ${billed} and ${billable} then ${seconds} else 0 end)`,
+      entries: sql<number>`count(*)`,
+    })
+    .from(timeEntries)
+    .where(
+      projectSourceId
+        ? sql`${project} = ${projectSourceId}`
+        : sql`${project} is not null and ${project} != ''`,
+    )
+    .groupBy(project)
+    .all();
+  return new Map(
+    rows.map((r) => [
+      String(r.project),
+      {
+        loggedSeconds: Number(r.logged) || 0,
+        billedSeconds: Number(r.billed) || 0,
+        unbilledLoggedSeconds: Number(r.unbilled) || 0,
+        entryCount: Number(r.entries) || 0,
+      },
+    ]),
+  );
+}
+
+const NO_PROJECT_TIME: ProjectTimeTotals = {
+  loggedSeconds: 0,
+  billedSeconds: 0,
+  unbilledLoggedSeconds: 0,
+  entryCount: 0,
+};
+
+/** A project's invoices: billed from its time entries, or naming it in their raw data. */
+function projectInvoicesSql(projectSourceId: string): SQL {
+  return sql`(${invoices.sourceId} in (select ${timeEntries.invoiceSourceId} from ${timeEntries} where ${timeEntries.projectSourceId} = ${projectSourceId} and ${timeEntries.invoiceSourceId} is not null) or cast(case when json_valid(${invoices.rawJson}) then json_extract(${invoices.rawJson}, '$.project_id') end as text) = ${projectSourceId})`;
+}
+
 /** Rows to read for a client's or one record's list: the SQL side of applyCommonFilters' filters. */
 function ownerSql(
   opts: ListResourcesOptions | undefined,
-  columns: { client?: SQLWrapper; invoice?: SQLWrapper; entity?: SQLWrapper },
+  columns: {
+    client?: SQLWrapper;
+    invoice?: SQLWrapper;
+    entity?: SQLWrapper;
+    project?: SQLWrapper;
+    raw?: SQLWrapper;
+  },
 ): SQL | undefined {
   const parts: SQL[] = [];
+  if (opts?.projectSourceId && columns.project)
+    parts.push(sql`${columns.project} = ${String(opts.projectSourceId)}`);
   if (opts?.clientSourceId && columns.client)
-    parts.push(sql`${columns.client} = ${String(opts.clientSourceId)}`);
+    parts.push(
+      columns.raw
+        ? clientOrRawSql(columns.client, columns.raw, String(opts.clientSourceId))
+        : sql`${columns.client} = ${String(opts.clientSourceId)}`,
+    );
   if (opts?.invoiceSourceId && columns.invoice)
     parts.push(sql`${columns.invoice} = ${String(opts.invoiceSourceId)}`);
   if (opts?.entitySourceId && columns.entity)
@@ -1429,7 +1520,9 @@ export function listPageFromSql(
         .from(timeEntries)
         .where(
           where([
-            opts.clientSourceId ? eq(timeEntries.clientSourceId, opts.clientSourceId) : null,
+            opts.clientSourceId
+              ? clientOrRawSql(timeEntries.clientSourceId, timeEntries.rawJson, opts.clientSourceId)
+              : null,
             opts.projectSourceId ? eq(timeEntries.projectSourceId, opts.projectSourceId) : null,
             opts.invoiceSourceId ? eq(timeEntries.invoiceSourceId, opts.invoiceSourceId) : null,
             ...dateRangeSql(timeEntries.startedAt, from, to),
@@ -1567,9 +1660,12 @@ function formatTimeEntryRow(
   r: typeof timeEntries.$inferSelect,
   names: ReturnType<typeof timeEntryNames>,
 ) {
+  // An older import's entry keeps its client only in the raw data (clientOrRawSql).
+  const clientSourceId = r.clientSourceId || rawClientId(r.rawJson);
   return {
     ...r,
-    ...names(r),
+    clientSourceId,
+    ...names({ ...r, clientSourceId }),
     title: r.note || "Time Entry",
     issueDate: r.startedAt ? r.startedAt.slice(0, 10) : null,
     startDate: r.startedAt,
@@ -1613,7 +1709,12 @@ function listResourcesUnpaged(
     }
 
     case "clientContacts": {
-      const rows = db.select().from(clientContacts).orderBy(desc(clientContacts.id)).all();
+      const rows = db
+        .select()
+        .from(clientContacts)
+        .where(ownerSql(opts, { client: clientContacts.clientSourceId }))
+        .orderBy(desc(clientContacts.id))
+        .all();
       return applyCommonFilters(rows, query, { ...opts, visibilityState: "all" });
     }
 
@@ -1632,17 +1733,24 @@ function listResourcesUnpaged(
     case "invoices": {
       // A search reads only the invoices that can match (applyCommonFilters still decides).
       const search = invoiceSearchSql(query, baseCurrency);
+      // A client's invoices (the client page), or a project's: billed from its time, or linked to
+      // it in the raw data (the project page).
+      const owner = and(
+        ownerSql(opts, { client: invoices.clientSourceId }),
+        opts?.projectSourceId ? projectInvoicesSql(String(opts.projectSourceId)) : undefined,
+      );
+      const narrowed = Boolean(search || owner);
       const rows = db
         .select()
         .from(invoices)
-        .where(search ?? undefined)
+        .where(and(search ?? undefined, owner))
         .orderBy(desc(invoices.createDate), desc(invoices.id))
         .all();
       const allLines = db
         .select()
         .from(invoiceLines)
         .where(
-          search
+          narrowed
             ? inJsonArray(
                 invoiceLines.invoiceSourceId,
                 rows.map((r) => r.sourceId),
@@ -1678,7 +1786,8 @@ function listResourcesUnpaged(
             fromTemplate.get(inv.sourceId) ?? str(raw.recurring_profile_source_id) ?? null,
         };
       });
-      return applyCommonFilters(formatted, query, opts);
+      // The project filter is done in SQL above (an invoice has no project column).
+      return applyCommonFilters(formatted, query, { ...opts, projectSourceId: null });
     }
 
     case "invoiceLines": {
@@ -1706,7 +1815,10 @@ function listResourcesUnpaged(
 
     case "estimates": {
       // A client's estimates: only theirs, and only their lines.
-      const owner = ownerSql(opts, { client: estimates.clientSourceId });
+      const owner = ownerSql(opts, {
+        client: estimates.clientSourceId,
+        project: estimates.projectSourceId,
+      });
       const rows = db
         .select()
         .from(estimates)
@@ -1909,9 +2021,12 @@ function listResourcesUnpaged(
       const rows = db
         .select()
         .from(projects)
+        // A client's projects (the client page): theirs, or an older import's raw client_id.
+        .where(ownerSql(opts, { client: projects.clientSourceId, raw: projects.rawJson }))
         .orderBy(desc(projects.updatedAt), desc(projects.id))
         .all();
       const unbilled = valueUnbilledTime(db).byProject;
+      const time = projectTimeTotals(db);
       const projSvcs = db.select().from(projectServices).all();
       const svcsByProj = new Map<string, Array<typeof projectServices.$inferSelect>>();
       for (const ps of projSvcs) {
@@ -1937,6 +2052,9 @@ function listResourcesUnpaged(
           // Valued with the shared rate rule, as the dashboard and generate_invoice do.
           unbilledSeconds: unbilled.get(r.sourceId)?.seconds ?? 0,
           unbilledAmount: unbilled.get(r.sourceId)?.amount ?? 0,
+          ...(time.get(r.sourceId) ?? NO_PROJECT_TIME),
+          // The client column, else an older import's raw client_id (clientOrRawSql).
+          clientSourceId: r.clientSourceId || rawClientId(r.rawJson),
           services: svcsByProj.get(r.sourceId) ?? [],
         })),
         query,
@@ -2010,6 +2128,8 @@ function listResourcesUnpaged(
           ownerSql(opts, {
             client: timeEntries.clientSourceId,
             invoice: timeEntries.invoiceSourceId,
+            project: timeEntries.projectSourceId,
+            raw: timeEntries.rawJson,
           }),
         )
         .orderBy(desc(timeEntries.startedAt), desc(timeEntries.id))
@@ -2251,6 +2371,7 @@ function listResourcesUnpaged(
       const rows = db
         .select()
         .from(recurringProfiles)
+        .where(ownerSql(opts, { client: recurringProfiles.clientSourceId }))
         .orderBy(desc(recurringProfiles.createDate), desc(recurringProfiles.id))
         .all();
       // The date each template last issued an invoice (null before its first).
@@ -2660,6 +2781,7 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         visibilityState: projectVisibility(proj),
         unbilledSeconds: unbilled?.seconds ?? 0,
         unbilledAmount: unbilled?.amount ?? 0,
+        ...(projectTimeTotals(db, sourceId).get(sourceId) ?? NO_PROJECT_TIME),
         services: projServices,
       };
     }

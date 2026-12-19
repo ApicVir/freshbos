@@ -359,6 +359,9 @@ export function useExpenses(
     includeArchived?: boolean;
     /** Search vendor, notes or category. */
     q?: string;
+    /** One client's or one project's expenses only. */
+    clientSourceId?: string;
+    projectSourceId?: string;
     limit?: number;
   },
   opts?: { enabled?: boolean },
@@ -371,6 +374,8 @@ export function useExpenses(
   if (params?.vendor) qs.set("vendor", params.vendor);
   if (params?.category) qs.set("category", params.category);
   if (params?.receipt) qs.set("receipt", params.receipt);
+  if (params?.clientSourceId) qs.set("clientSourceId", params.clientSourceId);
+  if (params?.projectSourceId) qs.set("projectSourceId", params.projectSourceId);
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const canRead = useCanRead();
   return useQuery({

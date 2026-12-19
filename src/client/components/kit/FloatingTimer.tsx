@@ -10,19 +10,15 @@ import {
   Square,
   X,
 } from "lucide-react";
-import {
-  clientNameMap,
-  useCreateResource,
-  useResourceList,
-  useUpdateResource,
-} from "../../lib/api";
-import type { ClientRow, GenericRow } from "../../lib/api";
+import { useCreateResource, useResourceList, useUpdateResource } from "../../lib/api";
+import type { GenericRow } from "../../lib/api";
+import { useClientNames } from "../../lib/client-picker";
 import { useBusinessProfile } from "../../lib/business";
 import { useSession } from "../../lib/session";
 import { readStorage, writeStorage } from "../../lib/storage";
 import { isFlatRateProject } from "../../../shared/time-rates";
 import { timerMinuteSeconds } from "../../../shared/time-entry-times";
-import { Select } from "../inputs";
+import { ClientPicker } from "../client-picker";
 import { useToast } from "../toast";
 
 const STORAGE_KEY = "freshbos:timer:v2";
@@ -176,9 +172,6 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
 
   // Only load pickers while the timer panel is actually visible.
   const listsEnabled = popout || (state.open && !state.minimized);
-  const { data: clients } = useResourceList<ClientRow>("clients", undefined, {
-    enabled: listsEnabled,
-  });
   const { data: projects } = useResourceList<GenericRow>("projects", undefined, {
     enabled: listsEnabled,
   });
@@ -194,20 +187,13 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
   const createProject = useCreateResource<{ sourceId: string }>("projects");
   const createService = useCreateResource<{ sourceId: string }>("services");
 
-  const cMap = clientNameMap(clients);
+  // The chosen client's name (the clients are searched on the server, #492).
+  const selectedProject = (projects ?? []).find((p) => p.sourceId === state.projectSourceId);
+  const cMap = useClientNames([
+    state.clientSourceId,
+    selectedProject ? projectClientId(selectedProject) : null,
+  ]);
 
-  const clientOptions = useMemo(
-    () =>
-      (clients ?? []).map((c) => ({
-        value: c.sourceId,
-        label:
-          c.organization ||
-          [c.firstName, c.lastName].filter(Boolean).join(" ") ||
-          c.email ||
-          c.sourceId,
-      })),
-    [clients],
-  );
   const visibleProjects = useMemo(
     () =>
       (projects ?? []).filter(
@@ -630,21 +616,17 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
         {/* Client / Project Picker */}
         <div className="field">
           <label>Client</label>
-          <Select
-            searchable
+          <ClientPicker
+            ariaLabel="Client"
             value={state.clientSourceId}
             placeholder="Select a client…"
-            options={[
-              { value: "", label: "No client" },
-              ...clientOptions,
-              { value: NEW, label: "+ New Client" },
-            ]}
+            options={[{ value: "", label: "No client" }]}
+            createLabel="New Client"
+            onCreate={() => {
+              setCreating("client");
+              setNewName("");
+            }}
             onChange={(v) => {
-              if (v === NEW) {
-                setCreating("client");
-                setNewName("");
-                return;
-              }
               setState((prev) => {
                 const keepProject = (projects ?? []).some(
                   (p) => p.sourceId === prev.projectSourceId && (!v || projectClientId(p) === v),
