@@ -5064,7 +5064,9 @@ function createTypedResourceImpl(
       const invoiceNumber = str(body.invoiceNumber ?? body.invoice_number) ?? nextInvoiceNumber(db);
       const createDate = str(body.createDate ?? body.create_date) ?? today;
       const dueDate = str(body.dueDate ?? body.due_date) ?? createDate;
-      assertDueNotBeforeIssue(createDate, dueDate);
+      // Checked against a date of issue that was sent: one left to default to today isn't a choice.
+      if (present(body.createDate ?? body.create_date))
+        assertDueNotBeforeIssue(createDate, dueDate);
 
       const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db), true);
       const reqStatus = String(

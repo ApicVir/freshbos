@@ -764,6 +764,7 @@ describe("late fees", () => {
   it(`doesn't back-date a fee more than ${GRACE_DAYS} days late`, async () => {
     const s = setup();
     const i = s.invoice({
+      createDate: addIsoDays(s.today, -90),
       dueDate: addIsoDays(s.today, -60),
       lateFee: { enabled: true, type: "flat", value: "25", days: 30 },
     });
