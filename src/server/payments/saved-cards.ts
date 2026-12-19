@@ -449,8 +449,8 @@ export const AUTOBILL_RETRY_DELAY_MS = 24 * 60 * 60 * 1000;
 /** Charges made automatically per invoice: the first one and one retry. */
 export const AUTOBILL_MAX_AUTOMATIC_ATTEMPTS = 2;
 
-/** Failures a retry can't fix: the client must act (confirm with their bank, pay by link). */
-const NOT_RETRYABLE = new Set(["authentication_required", "network_error"]);
+/** Failures a retry can't fix: the client must act (confirm with their bank, authorize debits again, pay by link). */
+const NOT_RETRYABLE = new Set(["authentication_required", "network_error", "mandate_missing"]);
 
 /**
  * Records a failed charge. While automatic attempts are left (and a retry could help), schedules the
