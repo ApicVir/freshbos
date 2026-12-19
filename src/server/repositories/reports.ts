@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { and, desc, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { allocateBillCash, billsOutstandingAsOf } from "./bill-tax";
 import { transactionMatch } from "../services/reconciliation-service";
@@ -5058,14 +5058,25 @@ export function runReport(
     case "audit-log": {
       // Only the period's events (the audit trail is kept for years): a day either side for the
       // timezone, then each one is placed exactly below. "~" sorts after any time on the last day.
-      const events = db
-        .select()
-        .from(appEvents)
-        .where(
-          sql`${appEvents.receivedAt} >= ${shiftIsoDate(period.start, -1)} and ${appEvents.receivedAt} <= ${`${shiftIsoDate(period.end, 1)}~`}`,
-        )
-        .orderBy(appEvents.id)
-        .all();
+      // Read newest first, a page at a time: only the events shown are parsed (years of a busy
+      // business's audit trail is tens of thousands of events); the rest are only counted.
+      const recordFilterEarly = auditRecordFilter(params.record);
+      const eventsWhere = and(
+        sql`${appEvents.receivedAt} >= ${shiftIsoDate(period.start, -1)} and ${appEvents.receivedAt} <= ${`${shiftIsoDate(period.end, 1)}~`}`,
+        // One record: its own changes and actions on it (a superset; matched exactly below).
+        recordFilterEarly
+          ? sql`(cast(json_extract(${appEvents.payloadJson}, '$.audit.sourceId') as text) = ${recordFilterEarly.sourceId} or cast(json_extract(${appEvents.payloadJson}, '$.sourceId') as text) = ${recordFilterEarly.sourceId})`
+          : undefined,
+      );
+      const eventPage = (offset: number) =>
+        db
+          .select()
+          .from(appEvents)
+          .where(eventsWhere)
+          .orderBy(desc(appEvents.receivedAt), desc(appEvents.id))
+          .limit(AUDIT_EVENT_PAGE)
+          .offset(offset)
+          .all();
       const ests = db
         .select({
           sourceId: estimates.sourceId,
@@ -5091,47 +5102,64 @@ export function runReport(
       };
       const items: AuditItem[] = [];
       // In the business's timezone, like the record history (#171), and only the chosen period.
-      const push = (when: string, item: Omit<AuditItem, "at">) => {
+      const inAuditPeriod = (when: string) => {
         const at = utcInstant(when);
-        if (at === null) return;
+        if (at === null) return false;
         const day = localDateTimeISO(new Date(at), auditTimeZone).slice(0, 10);
-        if (day < period.start || day > period.end) return;
-        items.push({ at, ...item });
+        return day >= period.start && day <= period.end;
+      };
+      const push = (when: string, item: Omit<AuditItem, "at">) => {
+        if (!inAuditPeriod(when)) return;
+        items.push({ at: utcInstant(when)!, ...item });
       };
 
       // One record only (FreshBooks: an invoice's More Actions → View Audit Log).
-      const recordFilter = auditRecordFilter(params.record);
+      const recordFilter = recordFilterEarly;
       const forRecord = (resource: string, sourceId: unknown) =>
         !recordFilter ||
         (resource === recordFilter.resource && String(sourceId) === recordFilter.sourceId);
 
       // Newest first, so events in the same second keep their order after the (stable) sort below.
-      for (const ev of [...events].reverse()) {
-        const actor = eventActor(ev.payloadJson, names);
-        // A change to a financial record (#171): what kind, and each field's old and new value.
-        const audit = readAudit(ev.payloadJson);
-        if (recordFilter) {
-          // Its own changes, and actions on it (say a reminder sent: "invoices.send_reminder").
-          const p = isRecord(ev.payloadJson) ? ev.payloadJson : {};
-          const matches = audit
-            ? forRecord(audit.resource, audit.sourceId)
-            : ev.type.startsWith(`${recordFilter.resource}.`) &&
-              forRecord(recordFilter.resource, p.sourceId);
-          if (!matches) continue;
-        }
-        if (audit) {
-          const label = AUDIT_RESOURCE_LABELS[audit.resource] ?? audit.resource;
-          push(ev.receivedAt ?? "", {
-            action: ev.type,
-            entity: `${label} #${audit.sourceId} (${AUDIT_ACTION_LABELS[audit.action]})`,
-            actor,
-            details: describeAudit(audit),
-          });
+      let eventItems = 0;
+      let uncounted = 0;
+      for (let offset = 0; ; offset += AUDIT_EVENT_PAGE) {
+        const page = eventPage(offset);
+        if (page.length === 0) break;
+        if (eventItems >= AUDIT_LOG_MAX_ROWS && !recordFilter) {
+          // Older than every event shown: only counted, by date, without reading them.
+          uncounted += page.filter((ev) => inAuditPeriod(ev.receivedAt ?? "")).length;
+          if (page.length < AUDIT_EVENT_PAGE) break;
           continue;
         }
-        // Readable "Field: before → after" (or "Label: value") instead of the raw payload.
-        const details = describeEventPayload(ev.payloadJson);
-        push(ev.receivedAt ?? "", { action: ev.type, entity: ev.source, actor, details });
+        for (const ev of page) {
+          const actor = eventActor(ev.payloadJson, names);
+          // A change to a financial record (#171): what kind, and each field's old and new value.
+          const audit = readAudit(ev.payloadJson);
+          if (recordFilter) {
+            // Its own changes, and actions on it (say a reminder sent: "invoices.send_reminder").
+            const p = isRecord(ev.payloadJson) ? ev.payloadJson : {};
+            const matches = audit
+              ? forRecord(audit.resource, audit.sourceId)
+              : ev.type.startsWith(`${recordFilter.resource}.`) &&
+                forRecord(recordFilter.resource, p.sourceId);
+            if (!matches) continue;
+          }
+          if (audit) {
+            const label = AUDIT_RESOURCE_LABELS[audit.resource] ?? audit.resource;
+            push(ev.receivedAt ?? "", {
+              action: ev.type,
+              entity: `${label} #${audit.sourceId} (${AUDIT_ACTION_LABELS[audit.action]})`,
+              actor,
+              details: describeAudit(audit),
+            });
+            continue;
+          }
+          // Readable "Field: before → after" (or "Label: value") instead of the raw payload.
+          const details = describeEventPayload(ev.payloadJson);
+          push(ev.receivedAt ?? "", { action: ev.type, entity: ev.source, actor, details });
+        }
+        eventItems = items.length;
+        if (page.length < AUDIT_EVENT_PAGE) break;
       }
 
       // An estimate's own history, as imported from FreshBooks. Entries Freshbos wrote itself (they
@@ -5165,10 +5193,11 @@ export function runReport(
         cells: [it.action, it.entity, it.actor, it.details],
         kind: "line",
       }));
+      const total = items.length + uncounted;
       const count =
-        shown.length < items.length
-          ? `latest ${shown.length.toLocaleString("en-US")} of ${items.length.toLocaleString("en-US")} events; pick a shorter period to see the rest`
-          : `${items.length.toLocaleString("en-US")} events recorded`;
+        shown.length < total
+          ? `latest ${shown.length.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} events; pick a shorter period to see the rest`
+          : `${total.toLocaleString("en-US")} events recorded`;
 
       return {
         ...base,
@@ -5198,6 +5227,8 @@ export function runReport(
 
 /** Most rows the audit log shows at once; the subtitle says when a period holds more. */
 export const AUDIT_LOG_MAX_ROWS = 1000;
+/** Audit Log events read per statement. */
+const AUDIT_EVENT_PAGE = 1000;
 
 /**
  * Ledger lines the General Ledger and Journal Entry reports list one by one (a response, and the
