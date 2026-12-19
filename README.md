@@ -8,6 +8,13 @@ database that you own, and the free tier is enough for most small businesses.
 If you are moving off FreshBooks, Freshbos can import your existing data. That
 is optional: Freshbos works on its own from an empty database.
 
+> **Status: feature complete, beta software.** Freshbos covers nearly everything
+> FreshBooks does ([parity list](docs/freshbooks-parity.md)) and has been through
+> several rounds of end-to-end testing. We're cautiously optimistic about its
+> stability, but it's new: keep backups, and check the numbers before you rely
+> on them. **Please try it and [send feedback](https://github.com/wesbos/freshbos/issues):**
+> bugs, rough edges and missing features all help.
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/wesbos/freshbos)
 
 **Or have your AI agent install it.** Paste this into Claude Code, Codex, Cursor or any coding agent:
