@@ -17,6 +17,7 @@
  *   the database to before the update.
  */
 import { baselineAllInventory } from "../repositories/inventory";
+import { refreshAfterFreshBooksDeletions } from "../freshbooks/deleted-records";
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
 import { createWorkerSqliteDatabase, ensureWorkerSchema } from "../../db/d1-adapter";
@@ -309,6 +310,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       hosts: freshbooksHosts(this.config.runtimeEnv),
       // Imported invoices already took their stock in FreshBooks: record it without changing counts.
       onCompleted: () => baselineAllInventory(this.db),
+      onRecordsDeleted: (endpointId, records) =>
+        refreshAfterFreshBooksDeletions(this.db, endpointId, records),
     });
     let aiAt: number | null = null;
     try {

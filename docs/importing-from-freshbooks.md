@@ -148,6 +148,24 @@ every record is matched on its FreshBooks ID.
   replace previously imported records with what is in FreshBooks now.
 
 In both modes, records you created in Freshbos are never changed or deleted.
+
+A re-run also picks up what was **deleted in FreshBooks** since an earlier
+import. FreshBooks' lists leave deleted records out, so for invoices, payments,
+expenses, credits, other income, bills and bill payments the import also asks
+for the deleted ones (`search[vis_state]=1`). Each one that an earlier import
+brought in is marked deleted in Freshbos too, so it leaves the books and the
+lists, and the import summary lists it under **Deleted in FreshBooks**. Balances
+that depended on it (an invoice whose payment was deleted, the client's totals)
+are worked out again. A deleted record is kept, and listed in the summary, when:
+
+- it is dated on or before the lock date, so the closed period stays as it is;
+- something you made in Freshbos uses it: a payment you recorded on the invoice,
+  a credit you applied, a bill payment you recorded, or a bank transaction you
+  matched to it. Delete it in Freshbos yourself if it should go.
+
+This happens in both modes. The check is skipped for a kind of record when the
+run already rewrote every record imported earlier, so a first import makes no
+extra calls.
 If a FreshBooks record happens to have the same ID as a record you created in
 Freshbos, that FreshBooks record is not imported and the import lists it in
 its messages.

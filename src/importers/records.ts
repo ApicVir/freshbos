@@ -249,6 +249,167 @@ export function importRecordBatch(
 }
 
 /**
+ * Transactions a re-run checks for deletions in FreshBooks (#389). FreshBooks' lists return active
+ * and archived records only; deleted ones need `search[vis_state]=1`
+ * (https://www.freshbooks.com/api/active_deleted).
+ */
+export const DELETION_ENDPOINTS = [
+  "invoices",
+  "payments",
+  "expenses",
+  "creditNotes",
+  "otherIncomes",
+  "bills",
+  "billPayments",
+] as const;
+
+/** What a page of deleted FreshBooks records did in Freshbos. */
+export type DeletedBatchResult = {
+  /** Marked deleted here: the FreshBooks copies, for follow-up (balances). */
+  deleted: JsonRecord[];
+  /** Kept: dated on or before the lock date. */
+  locked: string[];
+  /** Kept: used by a record made in Freshbos (a payment, a credit applied, a bank match). */
+  inUse: Array<{ id: string; why: string }>;
+  /** Never imported, or already deleted here. */
+  ignored: number;
+};
+
+/** Bank match types that point at each kind of transaction. */
+const BANK_MATCH_TYPE: Record<string, string> = {
+  payments: "payment",
+  expenses: "expense",
+  otherIncomes: "other_income",
+  billPayments: "bill_payment",
+};
+
+/**
+ * Whether any record of `endpointId` imported before this run might have been deleted since: one
+ * this run didn't write (in refresh mode every record still in FreshBooks is rewritten; in merge
+ * mode skipped ones keep their older export id). False on a first import, so it costs no calls.
+ */
+export function hasEarlierImports(
+  sqlite: SqliteDatabase,
+  endpointId: string,
+  exportId: string,
+): boolean {
+  return Boolean(
+    sqlite
+      .prepare("SELECT 1 FROM source_records WHERE endpoint_id = ? AND export_id != ? LIMIT 1")
+      .get(endpointId, exportId),
+  );
+}
+
+/**
+ * Marks records deleted in FreshBooks since an earlier import as deleted here (vis_state 1, which
+ * the books, lists and reports leave out), by writing FreshBooks' deleted copy like any import.
+ * Only records an import wrote are touched, never records made in Freshbos. A record stays when
+ * deleting it would change a closed period (the lock date) or when something made in Freshbos
+ * uses it: a payment recorded here on the invoice, a credit applied here, a bill payment recorded
+ * here, or a bank transaction matched to it. Applies in both modes: a deleted record has no
+ * Freshbos edits worth keeping in the books.
+ */
+export function importDeletedRecords(
+  ctx: ImportContext,
+  options: { exportId: string },
+  endpointId: string,
+  records: unknown[],
+): DeletedBatchResult {
+  const { sqlite } = ctx;
+  const result: DeletedBatchResult = { deleted: [], locked: [], inUse: [], ignored: 0 };
+  const table = LOCALLY_CREATED_TABLES[endpointId];
+  const posting = TRANSACTION_POSTING[endpointId];
+  if (!table || !posting) {
+    result.ignored = records.length;
+    return result;
+  }
+  const previous = sqlite.prepare(
+    "SELECT raw_json AS raw FROM source_records WHERE endpoint_id = ? AND source_id = ? LIMIT 1",
+  );
+  const current = sqlite.prepare(
+    `SELECT visibility_state AS vis FROM "${table}" WHERE source_id = ? LIMIT 1`,
+  );
+  // A child row no import wrote: made in Freshbos.
+  const localChild = (childTable: string, childEndpoint: string, column: string) =>
+    sqlite.prepare(
+      `SELECT c.source_id AS id FROM "${childTable}" c
+        WHERE c.${column} = ? AND COALESCE(c.visibility_state, 0) != 1
+          AND NOT EXISTS (SELECT 1 FROM source_records s
+                           WHERE s.endpoint_id = '${childEndpoint}' AND s.source_id = c.source_id)
+        LIMIT 1`,
+    );
+  const usedBy: Array<{ check: ReturnType<SqliteDatabase["prepare"]>; why: string }> = [];
+  if (endpointId === "invoices")
+    usedBy.push({
+      check: localChild("payments", "payments", "invoice_source_id"),
+      why: "a payment recorded in Freshbos",
+    });
+  if (endpointId === "creditNotes")
+    usedBy.push({
+      check: localChild("payments", "payments", "credit_note_source_id"),
+      why: "a credit applied in Freshbos",
+    });
+  if (endpointId === "bills")
+    usedBy.push({
+      check: localChild("bill_payments", "billPayments", "bill_source_id"),
+      why: "a bill payment recorded in Freshbos",
+    });
+  const matchType = BANK_MATCH_TYPE[endpointId];
+  if (matchType)
+    usedBy.push({
+      check: sqlite.prepare(
+        `SELECT 1 FROM bank_transaction_matches WHERE match_type = '${matchType}' AND match_source_id = ? LIMIT 1`,
+      ),
+      why: "a bank transaction matched in Freshbos",
+    });
+
+  const lockDate = importLockDate(sqlite);
+  const isLocked = (date: unknown) => {
+    const d = stringOrNull(date)?.slice(0, 10);
+    return Boolean(lockDate && d && d <= lockDate);
+  };
+  const meta = { exportId: options.exportId, importedAt: ctx.importedAt };
+
+  for (const raw of records) {
+    if (!isRecord(raw) || numberOrNull(raw.vis_state) !== 1) {
+      result.ignored += 1;
+      continue;
+    }
+    const id = sourceId(raw);
+    const prev = previous.get(endpointId, id) as { raw: string | null } | undefined;
+    const row = current.get(id) as { vis: number | null } | undefined;
+    if (!prev || !row || row.vis === 1) {
+      result.ignored += 1;
+      continue;
+    }
+    let before: JsonRecord | null = null;
+    try {
+      const parsed: unknown = prev.raw ? JSON.parse(prev.raw) : null;
+      before = isRecord(parsed) ? parsed : null;
+    } catch {
+      before = null;
+    }
+    if (isLocked(posting.date(raw)) || (before && isLocked(posting.date(before)))) {
+      result.locked.push(id);
+      continue;
+    }
+    const use = usedBy.find((u) => u.check.get(id));
+    if (use) {
+      result.inUse.push({ id, why: use.why });
+      continue;
+    }
+    sqlite.transaction(() => {
+      upsertSourceRecord(sqlite, meta, endpointId, raw);
+      importDomainRecord(ctx, endpointId, raw);
+      upsertBusinessResource(sqlite, endpointId, raw);
+      if (!NORMALIZED_ONLY.has(endpointId)) upsertGeneric(sqlite, endpointId, raw);
+    })();
+    result.deleted.push(raw);
+  }
+  return result;
+}
+
+/**
  * Only removes stale rows that a previous import itself created. Records created
  * in Freshbos (source ids starting with "local-") are never touched by an import.
  */

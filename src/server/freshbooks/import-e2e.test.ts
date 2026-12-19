@@ -11,6 +11,7 @@ import { runReport } from "../repositories/reports";
 import type { Report } from "../repositories/reports";
 import { createFakeFreshBooks } from "./fake-freshbooks";
 import type { FakeFreshBooksOptions } from "./fake-freshbooks";
+import { refreshAfterFreshBooksDeletions } from "./deleted-records";
 import { MAX_ATTEMPTS, runImportStep } from "./import-job";
 import type { ImportJobView } from "./import-job";
 
@@ -54,6 +55,9 @@ async function setup(options: FakeFreshBooksOptions = {}) {
         storage: app.storage,
         fetch: fb.fetch,
         now: () => clock.now,
+        // What the Durable Object runs (database-do.ts).
+        onRecordsDeleted: (endpointId, records) =>
+          refreshAfterFreshBooksDeletions(app.db, endpointId, records),
       });
       if (nextRunAt === null) return;
       clock.now = Math.max(clock.now, nextRunAt);
@@ -430,5 +434,82 @@ describe("FreshBooks import end to end", () => {
       app.sqlite.prepare("SELECT 1 AS n FROM payments WHERE source_id = '81100'").get(),
     ).toEqual({ n: 1 });
     expectReconciled(app, "USD");
+  });
+
+  it("marks records deleted in FreshBooks as deleted on a re-run, unless locked or used here", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    const first = await run();
+    expect(first.status).toBe("completed");
+    const vis = (table: string, id: string) =>
+      (
+        app.sqlite
+          .prepare(`SELECT COALESCE(visibility_state, 0) AS v FROM ${table} WHERE source_id = ?`)
+          .get(id) as { v: number }
+      ).v;
+    expect(vis("payments", "81008")).toBe(0);
+
+    const lock = "2025-03-31";
+    expect(
+      (await app.request("PUT", "/api/settings/accounting", { financialLockDate: lock })).status,
+    ).toBe(200);
+    // The balance-sheet figures as of the lock date (the P&L and tax columns cover all of 2025).
+    const asOfLock = () => {
+      const { profit2025: _p, taxCollected: _c, taxPaid: _t, ...rest } = books(app, "USD", lock);
+      return rest;
+    };
+    const closed = asOfLock();
+    // A payment recorded in Freshbos on an imported invoice.
+    const local = await app.request("POST", "/api/resources/payments", {
+      invoiceSourceId: "73012",
+      amount: 50,
+      date: "2025-06-01",
+      type: "Check",
+    });
+    expect(local.status, JSON.stringify(local.json)).toBeLessThan(300);
+
+    // Deleted in FreshBooks since the first import.
+    fb.deleteRecord("payments", 81008); // open period, on 73016 (1050, 100 paid)
+    fb.deleteRecord("expenses", 91008); // open period
+    fb.deleteRecord("otherIncomes", 1502); // open period
+    fb.deleteRecord("invoices", 73013); // open period, unpaid
+    fb.deleteRecord("payments", 81006); // 2025-03-20: in the closed period
+    fb.deleteRecord("invoices", 73012); // has the payment recorded in Freshbos
+
+    // A merge re-run (keep existing records) still picks up the deletions.
+    const rerun = await run("merge");
+    expect(rerun.status).toBe("completed");
+    const res = (id: string) => rerun.progress.resources.find((r) => r.id === id)!;
+    expect(res("payments").deleted).toEqual({ count: 1, ids: ["81008"] });
+    expect(res("expenses").deleted).toEqual({ count: 1, ids: ["91008"] });
+    expect(res("otherIncomes").deleted).toEqual({ count: 1, ids: ["1502"] });
+    expect(res("invoices").deleted).toEqual({ count: 1, ids: ["73013"] });
+    expect(res("payments").notImported).toEqual([
+      expect.objectContaining({ reason: "locked", ids: ["81006"] }),
+    ]);
+    expect(res("invoices").inUse).toBe(1);
+    expect(res("invoices").notImported).toEqual([
+      expect.objectContaining({ reason: "in_use", ids: ["73012"] }),
+    ]);
+    // Deletions already applied, and records never imported, are not listed again.
+    expect(res("bills").deleted).toBeUndefined();
+
+    expect(vis("payments", "81008")).toBe(1);
+    expect(vis("expenses", "91008")).toBe(1);
+    expect(vis("other_incomes", "1502")).toBe(1);
+    expect(vis("invoices", "73013")).toBe(1);
+    expect(vis("payments", "81006")).toBe(0);
+    expect(vis("invoices", "73012")).toBe(0);
+    // The invoice whose payment went owes it again.
+    expect(
+      app.sqlite.prepare("SELECT outstanding FROM invoices WHERE source_id = '73016'").get(),
+    ).toEqual({ outstanding: "1050.00" });
+
+    // The closed period is unchanged and the books still reconcile.
+    expect(asOfLock()).toEqual(closed);
+    expectReconciled(app, "USD");
+
+    // Running again finds nothing new to delete.
+    const again = await run("merge");
+    expect(again.progress.resources.find((r) => r.id === "payments")?.deleted).toBeUndefined();
   });
 });
