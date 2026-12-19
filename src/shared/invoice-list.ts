@@ -197,7 +197,7 @@ export function sortInvoiceList(
 ): InvoiceListRow[] {
   const value = (r: InvoiceListRow): string | number =>
     key === "client"
-      ? r.clientName
+      ? r.clientName.toLowerCase()
       : key === "amount"
         ? Number(r.amount ?? 0)
         : (r.createDate ?? "");

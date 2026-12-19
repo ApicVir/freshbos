@@ -103,4 +103,36 @@ describe("Invoices list on the server", () => {
       clientName: expect.any(String),
     });
   });
+
+  it("sorts by client without regard to case, and names an invoice by its saved organization when its client is gone", async () => {
+    t = createTestApp();
+    resetRateLimit("setup-ip:unknown");
+    await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+    const app = t;
+    const invoiceFor = async (organization: string) => {
+      const client = (await app.request("POST", "/api/resources/clients", { organization })).json
+        .data;
+      return (
+        await app.request("POST", "/api/resources/invoices", {
+          clientSourceId: client.sourceId,
+          status: "sent",
+          lines: [{ name: "Work", qty: 1, unitCost: 100 }],
+        })
+      ).json.data;
+    };
+    await invoiceFor("Umbrella Labs");
+    await invoiceFor("acme lowercase co");
+    await invoiceFor("Globex");
+    const orphan = await invoiceFor("Initech");
+    // The client row is gone; the invoice still carries the organization it was made for.
+    t.sqlite.prepare("delete from clients where source_id = ?").run(orphan.clientSourceId);
+
+    const byClient = await list(app, "sort=client&dir=asc&all=1");
+    expect(byClient.rows.map((r: { clientName: string }) => r.clientName)).toEqual([
+      "acme lowercase co",
+      "Globex",
+      "Initech",
+      "Umbrella Labs",
+    ]);
+  });
 });
