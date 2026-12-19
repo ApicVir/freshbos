@@ -177,7 +177,8 @@ export function AppShell() {
   const currentPathname = useRouterState({ select: (s) => s.location.pathname });
   // Default tab title for the page ("Invoices · Freshbos"). A layout effect, so a page's own
   // usePageTitle (a normal effect) runs after it and wins.
-  const wording = useEstimateWording();
+  // Signed-out pages don't read the business profile.
+  const wording = useEstimateWording(!isPublicPath(currentPathname));
   useLayoutEffect(() => {
     document.title = formatPageTitle(wording(titleForPath(currentPathname)));
   }, [currentPathname, wording]);
