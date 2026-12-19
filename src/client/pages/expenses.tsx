@@ -427,17 +427,6 @@ function billCurrency(b: GenericRow): string {
   return String(b.currencyCode || raw.currency || raw.currency_code || defaultCurrency());
 }
 
-/** The bill a bill payment belongs to (column, or raw billid from imports). */
-function billPaymentBillId(p: GenericRow): string {
-  const raw = parseRaw(p);
-  return String(
-    (p as unknown as { billSourceId?: string | null }).billSourceId ??
-      raw.billid ??
-      raw.bill_source_id ??
-      "",
-  );
-}
-
 /** Amount still owed on a bill, in cents. */
 function billOutstandingCents(b: GenericRow): number {
   const raw = parseRaw(b);
@@ -4380,12 +4369,50 @@ function UploadReceiptToExpenseModal({
 
 // ─── 2. BILLS PAGE (/bills) ───────────────────────────────────
 
+type BillListParams = { view: "active" | "archived" | "deleted"; status?: string };
+
+/** What GET /api/bills/list answers (src/server/ops/domain-list-pages-documents.ts). */
+type BillsPageData = {
+  /** The page's bills, each with its payments. */
+  rows: Array<GenericRow & { payments?: GenericRow[] }>;
+  total: number;
+  /** Open bills per currency, in cents (src/shared/bill-list.ts). */
+  totals: { outstanding: Record<string, number>; overdue: Record<string, number> };
+  /** Stored payments that pay no bill (#257), and the open bills to link them to. */
+  review: { payments: GenericRow[]; bills: GenericRow[] };
+};
+
+const BILL_SORT_KEYS: Record<string, string> = {
+  vendor: "vendor",
+  dates: "date",
+  amount: "amount",
+};
+
+function billsListUrl(
+  params: BillListParams,
+  table: ListServerQuery | null,
+  opts: { all?: boolean } = {},
+): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
+  if (table?.search) qs.set("q", table.search);
+  const sort = table?.sortKey ? BILL_SORT_KEYS[table.sortKey] : undefined;
+  if (sort) {
+    qs.set("sort", sort);
+    qs.set("dir", table?.sortDir === 1 ? "asc" : "desc");
+  }
+  if (opts.all) qs.set("all", "1");
+  else if (table) {
+    qs.set("offset", String((table.page - 1) * table.pageSize));
+    qs.set("limit", String(table.pageSize));
+  }
+  return `/api/bills/list?${qs.toString()}`;
+}
+
 export function BillsPage() {
   const navigate = useNavigate();
   const toast = useToast();
-  const billsQuery = useResourceList<GenericRow>("bills");
   const vendorsQuery = useResourceList<GenericRow>("billVendors");
-  const billPaymentsQuery = useResourceList<GenericRow>("billPayments");
   const qc = useQueryClient();
   const deleteBill = useDeleteResource("bills");
   // Roles without Delete Records (Manager, Accountant) get no Delete; the server refuses it too.
@@ -4414,24 +4441,41 @@ export function BillsPage() {
   const payDate = payDateInput || today;
   const [payMethod, setPayMethod] = useState("");
 
-  const bills = useMemo(() => {
-    const all = billsQuery.data ?? [];
-    return all.filter((b) => {
-      if (
-        statusFilter &&
-        String(b.status ?? "unpaid").toLowerCase() !== statusFilter.toLowerCase()
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [billsQuery.data, statusFilter]);
+  // The list is filtered, sorted, paged and totalled on the server
+  // (src/server/ops/domain-list-pages-documents.ts, src/shared/bill-list.ts): never every bill.
+  const [tableQuery, setTableQuery] = useState<ListServerQuery | null>(null);
+  const listParams: BillListParams = {
+    view: tableQuery?.view ?? "active",
+    status: statusFilter || undefined,
+  };
+  const billsPage = useQuery({
+    // Under ["resources", "bills"], so every bill change refreshes it.
+    queryKey: ["resources", "bills", "page", listParams, tableQuery],
+    enabled: tableQuery !== null,
+    queryFn: () =>
+      apiGet<{ data: BillsPageData }>(billsListUrl(listParams, tableQuery)).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+  const pageData = billsPage.data;
+  /** Every bill matching the list's filters, as the few fields it filters on. */
+  const allMatching = () =>
+    apiGet<{ data: { rows: GenericRow[] } }>(
+      billsListUrl(listParams, tableQuery, { all: true }),
+    ).then((r) => r.data.rows);
 
   // Totals are kept per currency; amounts in different currencies are never added together.
   const kpis = useMemo(
-    () => billTotalsByCurrency(billsQuery.data ?? [], today),
-    [billsQuery.data, today],
+    () => ({
+      outstanding: new Map(Object.entries(pageData?.totals.outstanding ?? {})),
+      overdue: new Map(Object.entries(pageData?.totals.overdue ?? {})),
+    }),
+    [pageData?.totals],
   );
+  // The open bill's payments come with its row.
+  const activeBillPayments =
+    (activeBill && pageData?.rows.find((b) => b.sourceId === activeBill.sourceId)?.payments) ??
+    (activeBill as (GenericRow & { payments?: GenericRow[] }) | null)?.payments ??
+    [];
 
   async function handleRecordBillPayment(bill: GenericRow) {
     if (!payMethod) {
@@ -4563,9 +4607,14 @@ export function BillsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  exportCsv("bills", bills);
-                  toast("Exported bills to CSV", "success");
+                onClick={async () => {
+                  try {
+                    const rows = await allMatching();
+                    exportCsv("bills", rows);
+                    toast("Exported bills to CSV", "success");
+                  } catch (err) {
+                    toast(`Could not export bills: ${(err as Error).message}`, "error");
+                  }
                 }}
               >
                 Export Bills
@@ -4656,8 +4705,8 @@ export function BillsPage() {
 
       {/* Stored payments that pay no bill (#257): link each to its bill or keep it as a credit. */}
       <BillPaymentsToReview
-        payments={billPaymentsQuery.data ?? []}
-        bills={billsQuery.data ?? []}
+        payments={pageData?.review.payments ?? []}
+        bills={pageData?.review.bills ?? []}
         vendorName={(id) => vendorNameById.get(String(id ?? "")) || "No vendor"}
         billLabel={(b) => {
           const raw = parseRaw(b);
@@ -4669,9 +4718,15 @@ export function BillsPage() {
       <DataTable<GenericRow>
         title="All Bills"
         onQuickAdd={() => setShowNewBillModal(true)}
-        rows={bills}
+        rows={pageData?.rows ?? []}
         columns={columns}
         rowKey={(b) => b.sourceId}
+        loading={billsPage.isLoading}
+        server={{
+          total: pageData?.total ?? 0,
+          onQueryChange: setTableQuery,
+          selectAll: allMatching,
+        }}
         onRowClick={(b) => {
           setActiveBill(b);
           // Default to what is still owed, not the bill total.
@@ -4680,12 +4735,6 @@ export function BillsPage() {
         }}
         selectable
         searchPlaceholder="Search bills"
-        filterPredicate={(b, q) => {
-          const raw = parseRaw(b);
-          const hay =
-            `${b.title ?? ""} ${billVendorName(b)} ${raw.bill_number ?? ""} ${raw.notes ?? ""}`.toLowerCase();
-          return hay.includes(q.toLowerCase());
-        }}
         advancedSearchContent={
           <div style={{ display: "flex", gap: 12, alignItems: "end" }}>
             <div className="field" style={{ width: 220 }}>
@@ -4828,35 +4877,31 @@ export function BillsPage() {
                 <Check size={14} /> Record Payment
               </button>
 
-              {(billPaymentsQuery.data ?? []).filter(
-                (p) => billPaymentBillId(p) === activeBill.sourceId,
-              ).length > 0 && (
+              {activeBillPayments.length > 0 && (
                 <div style={{ marginTop: 12 }}>
                   <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", marginBottom: 6 }}>
                     PAYMENT HISTORY
                   </div>
-                  {(billPaymentsQuery.data ?? [])
-                    .filter((p) => billPaymentBillId(p) === activeBill.sourceId)
-                    .map((p) => (
-                      <div
-                        key={p.sourceId}
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          fontSize: 12.5,
-                          padding: "4px 0",
-                          borderBottom: "1px solid #f1f5f9",
-                        }}
-                      >
-                        <span>
-                          {formatDate(String(parseRaw(p).date ?? p.updatedAt ?? ""))}
-                          {(p as { needsReview?: boolean }).needsReview
-                            ? " · needs review: doesn't pay this bill"
-                            : ""}
-                        </span>
-                        <strong>{money(p.amount ?? 0, billCurrency(activeBill))}</strong>
-                      </div>
-                    ))}
+                  {activeBillPayments.map((p) => (
+                    <div
+                      key={p.sourceId}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        fontSize: 12.5,
+                        padding: "4px 0",
+                        borderBottom: "1px solid #f1f5f9",
+                      }}
+                    >
+                      <span>
+                        {formatDate(String(parseRaw(p).date ?? p.updatedAt ?? ""))}
+                        {(p as { needsReview?: boolean }).needsReview
+                          ? " · needs review: doesn't pay this bill"
+                          : ""}
+                      </span>
+                      <strong>{money(p.amount ?? 0, billCurrency(activeBill))}</strong>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
