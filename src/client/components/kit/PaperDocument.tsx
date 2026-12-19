@@ -1042,6 +1042,8 @@ export interface PaperDocumentEditorProps {
   settingsSlot?: ReactNode;
   /** The Save button's label. */
   saveLabel?: string;
+  /** Called with the client's source id when the client changes (and with the first one). */
+  onClientChange?: (clientSourceId: string | undefined) => void;
 }
 
 const ACCENT_SWATCHES = [
@@ -1073,6 +1075,7 @@ export function PaperDocumentEditor({
   recurringTemplate = false,
   settingsSlot,
   saveLabel,
+  onClientChange,
 }: PaperDocumentEditorProps) {
   const todayIso = useToday();
   // Save and Send run once at a time: clicks while one is running (even in the same tick, before
@@ -1118,6 +1121,12 @@ export function PaperDocumentEditor({
     if (seedClient.currencyCode && !currencyPicked.current)
       setCurrencyCode(seedClient.currencyCode);
   }, [seedClient]);
+  const selectedClientId = selectedClient?.id;
+  useEffect(() => {
+    onClientChange?.(selectedClientId);
+    // Only when the client changes; the callback may be a new function each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedClientId]);
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
   const [clientSearch, setClientSearch] = useState("");
   const [creatingNewClient, setCreatingNewClient] = useState(false);

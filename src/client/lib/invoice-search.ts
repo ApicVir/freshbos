@@ -31,6 +31,8 @@ export type InvoiceListSearch = {
   from?: string;
   /** Created on or before (YYYY-MM-DD). */
   to?: string;
+  /** Recurring template source id: the invoices it made ("View invoices from this template"). */
+  template?: string;
 };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -61,5 +63,7 @@ export function validateInvoiceListSearch(search: Record<string, unknown>): Invo
   if (from && ISO_DATE.test(from)) out.from = from;
   const to = str(search.to);
   if (to && ISO_DATE.test(to)) out.to = to;
+  const template = str(search.template);
+  if (template) out.template = template;
   return out;
 }

@@ -17,6 +17,7 @@ import {
   DollarSign,
   FileDown,
   FileEdit,
+  FileText,
   FolderPlus,
   History,
   Info,
@@ -313,6 +314,7 @@ export function InvoicesPage() {
   const setStatusFilter = (status: string) =>
     setSearch({ status: status ? status.toLowerCase() : undefined });
   const clientFilter = search.client ?? "";
+  const templateFilter = search.template ?? "";
   const setClientFilter = (client: string) => setSearch({ client: client || undefined });
   const [currencyFilter, setCurrencyFilter] = useState("");
   const dateFrom = search.from ?? "";
@@ -406,6 +408,13 @@ export function InvoicesPage() {
         }
       }
       if (clientFilter && inv.clientSourceId !== clientFilter) return false;
+      // "View invoices from this template" (the server says which template made each invoice).
+      if (
+        templateFilter &&
+        (inv as { recurringProfileSourceId?: string | null }).recurringProfileSourceId !==
+          templateFilter
+      )
+        return false;
       if (currencyFilter && cur !== currencyFilter.toUpperCase()) return false;
       if (dateFrom && (inv.createDate ?? "") < dateFrom) return false;
       if (dateTo && (inv.createDate ?? "") > dateTo) return false;
@@ -420,6 +429,7 @@ export function InvoicesPage() {
     kpiCurrency,
     statusFilter,
     clientFilter,
+    templateFilter,
     currencyFilter,
     dateFrom,
     dateTo,
@@ -1049,6 +1059,19 @@ export function InvoicesPage() {
               })}
             </RecentCardsSection>
           )}
+
+          {templateFilter ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+              <span className="badge blue">Invoices from recurring template {templateFilter}</span>
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={() => setSearch({ template: undefined })}
+              >
+                Show all invoices
+              </button>
+            </div>
+          ) : null}
 
           {/* Active KPI Filter Pill if toggled */}
           {(kpiBucketFilter || agingFilter) && (
@@ -3003,9 +3026,15 @@ export function RecurringTemplatesPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
-  // Archived templates are listed too: like FreshBooks, an archived template still bills (#244).
+  // The active list, or the archived or deleted one (FreshBooks: Archive tidies the list away but
+  // the template still bills while Active; deleted templates never bill and can be restored).
+  const [view, setView] = useState<"active" | "archived" | "deleted">("active");
   const templates = useResourceList<RecurringProfileRow>("recurringProfiles", undefined, {
-    list: { includeArchived: true },
+    list: view === "active" ? undefined : { visibilityState: view === "archived" ? 2 : 1 },
+  });
+  // Archived templates still bill, so they count in the recurring revenue.
+  const archivedTemplates = useResourceList<RecurringProfileRow>("recurringProfiles", undefined, {
+    list: { visibilityState: 2 },
   });
   const clients = useResourceList<ClientRow>("clients");
   const updateTemplate = useUpdateResource("recurringProfiles");
@@ -3024,13 +3053,17 @@ export function RecurringTemplatesPage() {
 
   const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
   const rows = templates.data ?? [];
+  const billing = useMemo(
+    () => [...(view === "active" ? rows : []), ...(archivedTemplates.data ?? [])],
+    [view, rows, archivedTemplates.data],
+  );
 
   // Recurring revenue per currency; currencies are never merged or converted.
   const totalsByCurrency = useMemo(
     () =>
       [
         ...sumByCurrency(
-          rows.filter((r) => String(r.status ?? "Active").toLowerCase() === "active"),
+          billing.filter((r) => String(r.status ?? "Active").toLowerCase() === "active"),
           (r) =>
             r.currencyCode ?? ((r.rawJson as Raw)?.currency_code as string) ?? business.currency,
           (r) => Number(r.amount ?? 0),
@@ -3038,8 +3071,15 @@ export function RecurringTemplatesPage() {
       ].sort((a, b) =>
         a[0] === business.currency ? -1 : b[0] === business.currency ? 1 : a[0].localeCompare(b[0]),
       ),
-    [rows, business.currency],
+    [billing, business.currency],
   );
+
+  const setVisibility = (tpl: RecurringProfileRow, visibilityState: 0 | 2, done: string) =>
+    run(async () => {
+      await updateTemplate.mutateAsync({ sourceId: tpl.sourceId, body: { visibilityState } });
+      qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
+      toast(done, "success");
+    }, "Couldn't change the template");
 
   // Same path as the scheduled run (src/server/recurring): template lines, placeholders and payment terms.
   const generateInvoiceNow = (tpl: RecurringProfileRow) =>
@@ -3251,11 +3291,20 @@ export function RecurringTemplatesPage() {
 
       {/* All Recurring Templates Table */}
       <DataTable<RecurringProfileRow>
-        title="All Recurring Templates"
+        title={
+          view === "archived"
+            ? "Archived Recurring Templates"
+            : view === "deleted"
+              ? "Deleted Recurring Templates"
+              : "All Recurring Templates"
+        }
         onQuickAdd={() => {
           newTemplate();
         }}
         rows={rows}
+        // Rows are already split into the active, archived and deleted lists here.
+        getVisibilityState={() => 0}
+        showArchivedToggle={false}
         columns={columns}
         rowKey={(r) => r.sourceId}
         loading={templates.isLoading}
@@ -3272,22 +3321,52 @@ export function RecurringTemplatesPage() {
               .includes(q.toLowerCase()),
           );
         }}
-        emptyMessage="No recurring templates yet. Click + to create one."
+        emptyMessage={
+          view === "active"
+            ? "No recurring templates yet. Click + to create one."
+            : `No ${view} recurring templates.`
+        }
         onEditRow={(r) => {
           editTemplate(r);
         }}
-        onDeleteRow={(r) => {
-          if (!window.confirm(`Delete recurring template ${r.sourceNumber ?? r.sourceId}?`)) return;
-          deleteTemplate.mutate(r.sourceId, {
-            onSuccess: () => toast("Recurring template deleted", "success"),
-            onError: (err) =>
-              toast(err instanceof Error ? err.message : "Couldn't delete the template", "error"),
-          });
-        }}
+        onDeleteRow={
+          view === "deleted"
+            ? undefined
+            : (r) => {
+                if (!window.confirm(`Delete recurring template ${r.sourceNumber ?? r.sourceId}?`))
+                  return;
+                deleteTemplate.mutate(r.sourceId, {
+                  onSuccess: () => toast("Recurring template deleted", "success"),
+                  onError: (err) =>
+                    toast(
+                      err instanceof Error ? err.message : "Couldn't delete the template",
+                      "error",
+                    ),
+                });
+              }
+        }
         moreRowActions={[
+          {
+            label: "View Invoices",
+            icon: <FileText size={14} />,
+            onClick: (r) => navigate({ to: "/invoices", search: { template: r.sourceId } }),
+          },
+          {
+            label: "Archive",
+            icon: <Archive size={14} />,
+            isVisible: () => view === "active",
+            onClick: (r) => setVisibility(r, 2, "Recurring template archived"),
+          },
+          {
+            label: "Restore",
+            icon: <RotateCcw size={14} />,
+            isVisible: () => view !== "active",
+            onClick: (r) => setVisibility(r, 0, "Recurring template restored"),
+          },
           {
             label: "Generate Invoice Now",
             icon: <Play size={14} />,
+            isVisible: () => view !== "deleted",
             onClick: (r) => generateInvoiceNow(r),
           },
           // Pause / Resume sends only the status, so nothing else on the template changes.
@@ -3305,6 +3384,28 @@ export function RecurringTemplatesPage() {
           },
         ]}
       />
+      <div style={{ textAlign: "center", margin: "14px 0 8px" }}>
+        {view !== "active" ? (
+          <button type="button" className="btn ghost sm" onClick={() => setView("active")}>
+            Back to active recurring templates
+          </button>
+        ) : (
+          <>
+            <button type="button" className="btn ghost sm" onClick={() => setView("archived")}>
+              View archived recurring templates
+            </button>
+            <button type="button" className="btn ghost sm" onClick={() => setView("deleted")}>
+              View deleted recurring templates
+            </button>
+          </>
+        )}
+      </div>
+      {view === "archived" ? (
+        <p className="muted" style={{ fontSize: 12.5, textAlign: "center" }}>
+          As in FreshBooks, an archived template still makes invoices while it's Active. Pause it to
+          stop billing.
+        </p>
+      ) : null}
     </>
   );
 }

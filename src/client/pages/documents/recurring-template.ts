@@ -46,6 +46,13 @@ export type TemplateSettingsValues = {
   /** Payment due, in days after each issue date. */
   dueOffsetDays: string;
   status: string;
+  /**
+   * FreshBooks' unbilled time and expenses line: each invoice pulls in the client's unbilled time
+   * and/or expenses up to its issue date (src/server/recurring/recurring.ts).
+   */
+  unbilled: { time: boolean; expenses: boolean; format: "detailed" | "grouped" | "simple" };
+  /** The template's own email: To and Cc (comma-separated), subject and message; empty = defaults. */
+  email: { to: string; cc: string; subject: string; message: string };
 };
 
 type TemplateRowLike = {
@@ -70,6 +77,9 @@ export function templateSettingsFrom(
 ): TemplateSettingsValues {
   const raw = isRec(tpl?.rawJson) ? tpl.rawJson : {};
   const due = Number(raw.due_offset_days ?? raw.dueOffsetDays);
+  const unbilled = isRec(raw.unbilled) ? raw.unbilled : {};
+  const email = isRec(raw.email) ? raw.email : {};
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
   return {
     schedule: scheduleFromCode(
       frequencyCode(tpl?.frequency ?? (raw.frequency as string | undefined)),
@@ -83,6 +93,20 @@ export function templateSettingsFrom(
     autoBill: Boolean(tpl?.autoBill),
     dueOffsetDays: Number.isFinite(due) && due >= 0 ? String(Math.round(due)) : "30",
     status: tpl?.status || "Active",
+    unbilled: {
+      time: Boolean(unbilled.time),
+      expenses: Boolean(unbilled.expenses),
+      format:
+        unbilled.format === "grouped" || unbilled.format === "simple"
+          ? unbilled.format
+          : "detailed",
+    },
+    email: {
+      to: text(email.to),
+      cc: text(email.cc),
+      subject: text(email.subject),
+      message: text(email.message),
+    },
   };
 }
 
@@ -134,6 +158,14 @@ export function templateBody(
     // AutoPay charges online, so it needs online payments on.
     autoBill: onlinePayments && settings.autoBill,
     dueOffsetDays: Math.min(365, Math.max(0, Math.round(Number(settings.dueOffsetDays) || 0))),
+    unbilled:
+      settings.unbilled.time || settings.unbilled.expenses ? { ...settings.unbilled } : null,
+    email: {
+      to: settings.email.to.trim(),
+      cc: settings.email.cc.trim(),
+      subject: settings.email.subject.trim(),
+      message: settings.email.message.trim(),
+    },
     // A new template made here starts Active (FreshBooks starts it on its first issue date).
     ...(opts.isNew ? { status: "Active" } : { status: settings.status }),
   };
