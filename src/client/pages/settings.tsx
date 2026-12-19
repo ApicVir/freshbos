@@ -2457,8 +2457,10 @@ export function SettingsDetailPage() {
               <code>checkout.session.async_payment_succeeded</code>, then paste its signing secret
               here. Charging saved cards and bank accounts on recurring invoices also needs{" "}
               <code>payment_intent.succeeded</code>, <code>payment_intent.payment_failed</code>,{" "}
-              <code>payment_method.detached</code> and <code>mandate.updated</code>. Refunds need{" "}
-              <code>charge.refunded</code> and <code>refund.updated</code>.
+              <code>payment_method.detached</code> and <code>mandate.updated</code>; clients adding
+              a card or bank account without paying also need <code>setup_intent.succeeded</code>{" "}
+              and <code>setup_intent.setup_failed</code>. Refunds need <code>charge.refunded</code>{" "}
+              and <code>refund.updated</code>.
             </div>
 
             <div className="form-grid">

@@ -1253,6 +1253,29 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: 36,
+    name: "stripe_card_setups",
+    // Saving a client's card or bank account without charging it (src/server/payments/card-setup.ts):
+    // one row per setup-mode Stripe Checkout, so a setup whose webhook never arrived is read from
+    // Stripe by the alarm, and the Stripe customer made for the client is used again.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS stripe_card_setups (
+          session_id TEXT PRIMARY KEY,
+          client_source_id TEXT NOT NULL,
+          customer_id TEXT NOT NULL,
+          status TEXT NOT NULL,
+          setup_intent_id TEXT,
+          check_at INTEGER,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS stripe_card_setups_client_idx ON stripe_card_setups (client_source_id);
+        CREATE INDEX IF NOT EXISTS stripe_card_setups_check_idx ON stripe_card_setups (status, check_at);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

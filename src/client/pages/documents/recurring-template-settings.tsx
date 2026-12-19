@@ -13,6 +13,7 @@ import {
 } from "../../components/kit/SendEmailModal";
 import { useResource } from "../../lib/api";
 import { RecurringScheduleFields } from "../recurring-schedule";
+import { SavedCardBar } from "../saved-card";
 import type { TemplateSettingsValues } from "./recurring-template";
 
 export function RecurringTemplateSettings({
@@ -125,6 +126,10 @@ export function RecurringTemplateSettings({
               />
               Charge the client's saved card automatically
             </label>
+            {value.autoBill && clientSourceId ? (
+              // The card AutoPay charges, and Request card details when there's none yet.
+              <SavedCardBar clientSourceId={clientSourceId} forAutoPay />
+            ) : null}
           </div>
           {value.sendEmail ? (
             <fieldset style={{ border: "none", padding: 0, margin: 0, display: "grid", gap: 8 }}>

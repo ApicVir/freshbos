@@ -56,7 +56,7 @@ Until Stripe confirms, the client's invoice page says their card is being charge
 
 A charge is never retried when the bank wants the client to confirm the payment (they need to pay with the link), or when Stripe couldn't be reached and it isn't known whether the charge went through (check Stripe first). Before a retry charges anything it makes sure nothing is paid twice: the invoice must still have something due, the earlier charge must not have gone through (it is canceled in Stripe so it can't later), and a checkout the client opened for the invoice is closed first, or stops the retry if they already paid with it.
 
-When the client has no saved card or bank account yet, you get a notification and the invoice goes out with its pay link; paying it online saves the card or bank account for next time.
+When the client has no saved card or bank account yet, you get a notification and the invoice goes out with its pay link; paying it online saves the card or bank account for next time. To have one on file before the first invoice, click **Request card details** under the AutoPay checkbox (or on the client's page): the client is emailed a link to add a card or bank account in their client account, and nothing is charged until the template bills them. See [Card on file without a payment](configuration.md#card-on-file-without-a-payment).
 
 The client emails go out in the client's language. Edit them in **Settings → Email → Email templates → Failed automatic payment**: its merge fields include `{{payment_method}}`, `{{reason}}`, `{{retry_date}}` and `{{next_step}}`, which is the translated sentence saying what happens next. Turn them off in **Settings → Notifications → Emails to clients**.
 

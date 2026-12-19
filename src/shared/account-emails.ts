@@ -15,6 +15,7 @@ export const ACCOUNT_EMAIL_TYPES: ReadonlySet<string> = new Set([
   "auth_two_factor",
   "client_portal_invite",
   "client_portal_team_invite",
+  "client_card_request",
 ]);
 
 /** What a one-time link is replaced with in the stored copy. */

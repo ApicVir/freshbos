@@ -1,7 +1,8 @@
 /**
  * Saved payment methods and auto-bill (FreshBooks AutoPay).
  *
- * - A client's card or bank account is saved when they pay one of their invoices through Stripe
+ * - A client's card or bank account is saved when they add it in their client account without paying
+ *   (./card-setup.ts, also from the owner's "Request card details" email), or when they pay one of their invoices through Stripe
  *   Checkout while one of their recurring templates has auto-bill on (src/server/ops/public.ts asks
  *   Checkout to save it; the webhook in src/server/ops/stripe.ts stores it). It stays in Stripe:
  *   Freshbos keeps Stripe's customer and payment method IDs, the brand or bank, last 4 and expiry,
@@ -414,7 +415,7 @@ export async function autoBillInvoice(
   const card = getSavedCard(db, inv.clientSourceId);
   if (!card) {
     notify(
-      "This client has no saved card or bank account yet. When they pay this invoice online, it's saved for next time.",
+      "This client has no saved card or bank account yet. When they pay this invoice online, it's saved for next time, or use Request card details on the client's page to ask for one now.",
       null,
     );
     return { status: "skipped", reason: "no-card" };

@@ -7,6 +7,7 @@ import * as adminRestore from "./admin-restore";
 import { authOps } from "./auth-registry";
 import * as backups from "./backups";
 import * as business from "./business";
+import { cardSetupOps } from "./card-setup";
 import { clientPortalOps } from "./client-portal";
 import { clientMergeOps } from "./client-merge";
 import { clientPortalDownloadOps } from "./client-portal-download";
@@ -46,6 +47,7 @@ export const ops = {
   ...publicOps,
   ...clientPortalOps,
   ...clientPortalPayOps,
+  ...cardSetupOps,
   ...clientPortalTeamOps,
   ...clientPortalDownloadOps,
   ...clientMergeOps,

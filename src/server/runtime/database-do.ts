@@ -43,6 +43,7 @@ import {
   checkoutReconcilePendingAt,
   runCheckoutReconcileStep,
 } from "../payments/checkout-reconcile";
+import { cardSetupPendingAt, runCardSetupReconcileStep } from "../payments/card-setup";
 import { bankRefreshPendingAt, runBankRefreshStep } from "../banking/bank-refresh";
 import {
   recurringExpensesPendingAt,
@@ -267,7 +268,9 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private checkoutsAt(): number | null {
     try {
       return earliest(
-        getStripeCheckoutConfig(this.services) ? checkoutReconcilePendingAt(this.db) : null,
+        getStripeCheckoutConfig(this.services)
+          ? earliest(checkoutReconcilePendingAt(this.db), cardSetupPendingAt(this.db))
+          : null,
         getPayPalConfig(this.services) ? paypalReconcilePendingAt(this.db) : null,
       );
     } catch {
@@ -384,6 +387,13 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       services: this.services,
       stripe: getStripeCheckoutConfig(this.services),
     });
+    // Cards and bank accounts saved without a payment whose webhook was missed. Never throws.
+    const cardSetupsAt = await runCardSetupReconcileStep({
+      db: this.db,
+      sqlite: this.sqlite!,
+      recordEvent: this.services.recordEvent,
+      stripe: getStripeCheckoutConfig(this.services),
+    });
     // PayPal orders the client approved without coming back (a missed CHECKOUT.ORDER.APPROVED
     // webhook) are captured; finished ones are forgotten. Never throws.
     const paypalAt = await runPayPalReconcileStep({
@@ -413,7 +423,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       earliest(earliest(importAt, aiAt), earliest(webhooksAt, bankAt)),
       earliest(
         earliest(earliest(recurringAt, recurringExpensesAt), earliest(remindersAt, notifyAt)),
-        earliest(retriesAt, earliest(checkoutsAt, paypalAt)),
+        earliest(retriesAt, earliest(earliest(checkoutsAt, cardSetupsAt), paypalAt)),
       ),
     );
     if (next !== null) await this.ctx.storage.setAlarm(next);

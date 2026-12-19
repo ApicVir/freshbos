@@ -113,8 +113,10 @@ function readLinkToken(): string | null {
   return new URLSearchParams(hash).get("token");
 }
 
+/** Drops the link's token; a "Request card details" link keeps `?card=add` for after sign-in. */
 function clearLinkToken() {
-  window.history.replaceState(null, "", "/portal");
+  const card = new URLSearchParams(window.location.search).get("card");
+  window.history.replaceState(null, "", card === "add" ? "/portal?card=add" : "/portal");
 }
 
 /**
@@ -553,7 +555,12 @@ function Dashboard({
           />
         </div>
       ) : null}
-      <SavedCardSection t={t} locale={locale} canRemove={canManageTeam} />
+      <SavedCardSection
+        t={t}
+        locale={locale}
+        canRemove={canManageTeam}
+        business={company.name || t("theSender")}
+      />
     </PortalShell>
   );
 }
@@ -897,27 +904,69 @@ type SavedCardPayload = {
     expYear: number | null;
   } | null;
   autoBill: boolean;
+  /** The account holder can add or update a payment method (Stripe is set up). */
+  canAdd?: boolean;
+  /** A bank account they added is waiting for Stripe to verify it. */
+  verifying?: boolean;
 };
 
-/** The card saved for automatic payments, which the client can remove. Hidden when there is none. */
+type CardSetupStatus = {
+  status: "saved" | "verifying" | "open" | "none";
+  data: SavedCardPayload["data"];
+};
+
+/** `?card=add` (the owner's "Request card details" link) or `?card=saved|cancelled` (back from Stripe). */
+function readCardParam(): "add" | "saved" | "cancelled" | null {
+  if (typeof window === "undefined") return null;
+  const v = new URLSearchParams(window.location.search).get("card");
+  return v === "add" || v === "saved" || v === "cancelled" ? v : null;
+}
+
+/**
+ * The card or bank account saved for automatic payments (FreshBooks: "Manage Payments" → "Update
+ * Credit Card"): the account holder can add one without paying anything, replace it, or remove it.
+ * Hidden when there is none and none can be added.
+ */
 function SavedCardSection({
   t,
   locale,
   canRemove,
+  business,
 }: {
   t: Translate;
   locale?: string;
   /** Only the account holder removes the card; an invited team member just sees it. */
   canRemove: boolean;
+  business: string;
 }) {
   const [card, setCard] = useState<SavedCardPayload | null>(null);
-  const [state, setState] = useState<"idle" | "removing" | "removed">("idle");
+  const [state, setState] = useState<"idle" | "removing" | "removed" | "opening">("idle");
   const [error, setError] = useState<string | null>(null);
+  const [param] = useState(() => readCardParam());
+  const [setupStatus, setSetupStatus] = useState<CardSetupStatus["status"] | null>(null);
 
   useEffect(() => {
-    publicGet<SavedCardPayload>("/api/portal/saved-card")
-      .then(setCard)
-      .catch(() => setCard(null));
+    if (param) window.history.replaceState(null, "", "/portal");
+    const load = () =>
+      publicGet<SavedCardPayload>("/api/portal/saved-card")
+        .then((res) => {
+          setCard(res);
+          // Opened from "Request card details": bring the section into view once it's shown.
+          if (param === "add")
+            requestAnimationFrame(() =>
+              document.getElementById("portal-payment-method")?.scrollIntoView({ block: "center" }),
+            );
+        })
+        .catch(() => setCard(null));
+    if (param === "saved") {
+      // Back from Stripe: recorded now if its webhook hasn't arrived yet.
+      publicGet<CardSetupStatus>("/api/portal/card-setup")
+        .then((res) => setSetupStatus(res.status))
+        .catch(() => undefined)
+        .finally(() => void load());
+    } else {
+      void load();
+    }
   }, []);
 
   if (state === "removed") {
@@ -927,26 +976,23 @@ function SavedCardSection({
       </div>
     );
   }
-  if (!card?.data) return null;
-  const { brand, last4, expMonth, expYear } = card.data;
-  const brandName =
-    card.data.kind === "bank"
-      ? t("bankAccount")
-      : brand && brand !== "card"
-        ? brand.charAt(0).toUpperCase() + brand.slice(1)
-        : "";
-  const name = last4 ? t("cardEnding", { brand: brandName || "Card", last4 }) : brandName;
-  let expires = "";
-  if (expMonth && expYear) {
-    const date = new Date(Date.UTC(expYear, expMonth - 1, 1));
-    expires = t("cardExpires", {
-      date: new Intl.DateTimeFormat(locale || undefined, {
-        month: "2-digit",
-        year: "numeric",
-        timeZone: "UTC",
-      }).format(date),
-    });
-  }
+  if (!card || (!card.data && !card.canAdd)) return null;
+
+  const addOrUpdate = async () => {
+    setError(null);
+    setState("opening");
+    try {
+      const res = await publicPost<{ url?: string }>("/api/portal/card-setup", {});
+      if (res.ok && res.data.url) {
+        window.location.assign(res.data.url);
+        return;
+      }
+    } catch {
+      // shown below
+    }
+    setError(t("addPaymentMethodError"));
+    setState("idle");
+  };
 
   const remove = async () => {
     if (!window.confirm(t("removeCardConfirm"))) return;
@@ -968,24 +1014,88 @@ function SavedCardSection({
     setState("idle");
   };
 
+  let name = "";
+  let expires = "";
+  if (card.data) {
+    const { brand, last4, expMonth, expYear } = card.data;
+    const brandName =
+      card.data.kind === "bank"
+        ? t("bankAccount")
+        : brand && brand !== "card"
+          ? brand.charAt(0).toUpperCase() + brand.slice(1)
+          : "";
+    name = last4 ? t("cardEnding", { brand: brandName || "Card", last4 }) : brandName;
+    if (expMonth && expYear) {
+      const date = new Date(Date.UTC(expYear, expMonth - 1, 1));
+      expires = t("cardExpires", {
+        date: new Intl.DateTimeFormat(locale || undefined, {
+          month: "2-digit",
+          year: "numeric",
+          timeZone: "UTC",
+        }).format(date),
+      });
+    }
+  }
+  const verifying = setupStatus === "verifying" || (setupStatus !== "saved" && card.verifying);
+  const notice =
+    setupStatus === "saved"
+      ? t("paymentMethodSaved")
+      : verifying
+        ? t("paymentMethodVerifying")
+        : param === "add" && card.canAdd
+          ? t("paymentMethodRequested", { business })
+          : null;
+
   return (
-    <div className="card pad" style={{ marginTop: 16 }}>
+    <div
+      id="portal-payment-method"
+      className="card pad"
+      style={{
+        marginTop: 16,
+        ...(param === "add" && card.canAdd ? { borderColor: "#2563eb" } : {}),
+      }}
+    >
       <div className="label" style={{ fontWeight: 600, marginBottom: 4 }}>
-        {t("savedCard")}
+        {card.data ? t("savedCard") : t("addPaymentMethod")}
       </div>
+      {notice ? (
+        <p role="status" style={{ margin: "0 0 8px" }}>
+          {notice}
+        </p>
+      ) : null}
       <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-        <span>
-          <strong>{name}</strong>
-          {expires ? <span className="muted"> · {expires}</span> : null}
-        </span>
-        {canRemove ? (
-          <button type="button" className="btn" disabled={state === "removing"} onClick={remove}>
+        {card.data ? (
+          <span>
+            <strong>{name}</strong>
+            {expires ? <span className="muted"> · {expires}</span> : null}
+          </span>
+        ) : null}
+        {card.canAdd ? (
+          <button
+            type="button"
+            className={card.data ? "btn" : "btn primary"}
+            disabled={state !== "idle"}
+            onClick={addOrUpdate}
+          >
+            {state === "opening"
+              ? t("openingPaymentPage")
+              : card.data
+                ? t("updatePaymentMethod")
+                : t("addPaymentMethod")}
+          </button>
+        ) : null}
+        {card.data && canRemove ? (
+          <button type="button" className="btn" disabled={state !== "idle"} onClick={remove}>
             {state === "removing" ? t("removingCard") : t("removeCard")}
           </button>
         ) : null}
       </div>
       <p className="muted" style={{ margin: "8px 0 0" }}>
-        {card.autoBill ? t("savedCardAutoBill") : t("savedCardNoAutoBill")}
+        {card.data
+          ? card.autoBill
+            ? t("savedCardAutoBill")
+            : t("savedCardNoAutoBill")
+          : t("addPaymentMethodIntro")}
       </p>
       {error ? (
         <div role="alert" style={{ color: "#b42318", marginTop: 8 }}>

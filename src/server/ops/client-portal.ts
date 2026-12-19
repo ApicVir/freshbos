@@ -756,108 +756,11 @@ export const portalInvite = defineOp({
     const client = ctx.db.select().from(clients).where(eq(clients.sourceId, sourceId)).get();
     if (!client || isDeleted(client)) throw new OpError(404, "Client not found");
     assertVisible(ctx, "clients", client);
-    const email = normalizeEmail(client.email);
-    if (!email)
-      throw new OpError(400, "Add an email address to this client before sending a portal invite.");
-    if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
-    const base = emailLinkBase(ctx.env, ctx.request, false);
-    if (!base)
-      throw new OpError(
-        503,
-        "Set APP_URL first: portal invites link to your Freshbos address, and it isn't known yet.",
-      );
-    const config = resolveEmailTransportConfig(ctx.db);
-    const transport = createEmailTransport(config);
-    if (!transport || !config.from) throw new EmailNotConfiguredError(ctx.db);
-
-    const businessName = getBusinessProfile(ctx.db).name || APP_NAME;
-    const { token } = createClientPortalLinkToken(
-      ctx.sqlite,
-      client.sourceId,
-      email,
-      CLIENT_PORTAL_INVITE_TTL_MS,
-    );
-    // The Client account invite template (Settings → Email → Email templates): the built-in text in
-    // the client's language, or the business's own, which must keep the sign-in link.
-    const settings = readSettings(ctx.db) as Record<string, unknown>;
-    const template = resolveEmailTemplate(settings, "portal_invite");
-    const firstName = client.firstName?.trim();
-    const clientName =
-      client.organization || [client.firstName, client.lastName].filter(Boolean).join(" ") || "";
-    const custom = Boolean(template.body.trim());
-    const builtIn = defaultClientEmail({
-      language: clientDocumentLocale(ctx.db, client.sourceId).language,
-      kind: "portal_invite",
-      hasName: Boolean(firstName),
+    const { email } = await emailClientSignInLink(ctx, client, {
+      templateId: "portal_invite",
+      entityType: "client_portal_invite",
+      what: "a portal invite",
     });
-    const vars = (link: string): Record<string, string> => ({
-      client_first_name: firstName || clientName,
-      client_name: clientName,
-      company_name: businessName,
-      business_name: businessName,
-      account_link: `${base}/portal`,
-      sign_in_link: link,
-      signature: template.effectiveSignature || (custom ? "" : businessName),
-    });
-    const compose = (link: string) => {
-      const bodyTemplate = custom ? template.body : builtIn.body;
-      let body = fillEmailTemplate(bodyTemplate, vars(link));
-      if (custom && !usesField(bodyTemplate, "sign_in_link")) body = `${body}\n\n${link}`;
-      if (custom && !usesField(bodyTemplate, "signature"))
-        body = appendSignature(body, template.effectiveSignature);
-      return body;
-    };
-    const subject = fillEmailTemplate(
-      template.subject.trim() ? template.subject : builtIn.subject,
-      vars(""),
-    )
-      .replaceAll(/\s+/g, " ")
-      .slice(0, 300);
-
-    const sentAt = new Date().toISOString();
-    let status: "sent" | "failed" = "sent";
-    let errorMessage: string | null = null;
-    try {
-      await transport.send({
-        from: config.from,
-        fromName: config.fromName,
-        replyTo: parseAddress(template.effectiveReplyTo) ?? config.replyTo,
-        to: [email],
-        cc: [],
-        subject,
-        body: compose(`${base}/portal#token=${encodeURIComponent(token)}`),
-      });
-    } catch (err) {
-      status = "failed";
-      errorMessage = err instanceof Error ? err.message : String(err);
-    }
-    const emailSourceId = `email-${crypto.randomUUID()}`;
-    ctx.db
-      .insert(sentEmails)
-      .values({
-        sourceId: emailSourceId,
-        clientSourceId: client.sourceId,
-        entityType: "client_portal_invite",
-        entitySourceId: client.sourceId,
-        toEmail: email,
-        ccEmail: null,
-        subject,
-        body: compose("[one-time sign-in link, not stored]"),
-        status,
-        sentAt,
-        rawJson: {
-          id: emailSourceId,
-          entity_type: "client_portal_invite",
-          status,
-          sent_at: sentAt,
-          provider: transport.provider,
-          delivery_detail:
-            status === "sent" ? `Delivered via ${transport.label}` : `Error: ${errorMessage}`,
-        },
-      })
-      .run();
-    if (status === "failed")
-      throw new OpError(502, `The invite couldn't be delivered: ${errorMessage}`);
     ctx.services.recordEvent("client_portal.invite_sent", "domain-api", {
       userSourceId: auth.userSourceId,
       clientSourceId: client.sourceId,
@@ -865,6 +768,128 @@ export const portalInvite = defineOp({
     return { ok: true as const, email };
   },
 });
+
+/**
+ * Emails the client a one-time link to their client account (7 days), with a template from
+ * Settings → Email (the built-in text in the client's language, or the business's own, which must
+ * keep the link). The email goes straight through the transport; the copy kept in the client's
+ * email history has the link left out, so nobody on the team can sign in as the client. Throws
+ * when the client has no email, email isn't set up, or it couldn't be delivered.
+ */
+export async function emailClientSignInLink(
+  ctx: OpContext,
+  client: ClientRow,
+  opts: {
+    templateId: "portal_invite" | "card_request";
+    entityType: string;
+    /** "a portal invite": for the error messages. */
+    what: string;
+    /** Added to /portal, before the link's fragment (`?card=add`). */
+    query?: string;
+  },
+): Promise<{ email: string; sentAt: string }> {
+  const email = normalizeEmail(client.email);
+  if (!email)
+    throw new OpError(400, `Add an email address to this client before sending ${opts.what}.`);
+  if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
+  const base = emailLinkBase(ctx.env, ctx.request, false);
+  if (!base)
+    throw new OpError(
+      503,
+      "Set APP_URL first: the email links to your Freshbos address, and it isn't known yet.",
+    );
+  const config = resolveEmailTransportConfig(ctx.db);
+  const transport = createEmailTransport(config);
+  if (!transport || !config.from) throw new EmailNotConfiguredError(ctx.db);
+
+  const businessName = getBusinessProfile(ctx.db).name || APP_NAME;
+  const { token } = createClientPortalLinkToken(
+    ctx.sqlite,
+    client.sourceId,
+    email,
+    CLIENT_PORTAL_INVITE_TTL_MS,
+  );
+  const settings = readSettings(ctx.db) as Record<string, unknown>;
+  const template = resolveEmailTemplate(settings, opts.templateId);
+  const firstName = client.firstName?.trim();
+  const clientName =
+    client.organization || [client.firstName, client.lastName].filter(Boolean).join(" ") || "";
+  const custom = Boolean(template.body.trim());
+  const builtIn = defaultClientEmail({
+    language: clientDocumentLocale(ctx.db, client.sourceId).language,
+    kind: opts.templateId,
+    hasName: Boolean(firstName),
+  });
+  const vars = (link: string): Record<string, string> => ({
+    client_first_name: firstName || clientName,
+    client_name: clientName,
+    company_name: businessName,
+    business_name: businessName,
+    account_link: `${base}/portal`,
+    sign_in_link: link,
+    signature: template.effectiveSignature || (custom ? "" : businessName),
+  });
+  const compose = (link: string) => {
+    const bodyTemplate = custom ? template.body : builtIn.body;
+    let body = fillEmailTemplate(bodyTemplate, vars(link));
+    if (custom && !usesField(bodyTemplate, "sign_in_link")) body = `${body}\n\n${link}`;
+    if (custom && !usesField(bodyTemplate, "signature"))
+      body = appendSignature(body, template.effectiveSignature);
+    return body;
+  };
+  const subject = fillEmailTemplate(
+    template.subject.trim() ? template.subject : builtIn.subject,
+    vars(""),
+  )
+    .replaceAll(/\s+/g, " ")
+    .slice(0, 300);
+
+  const sentAt = new Date().toISOString();
+  let status: "sent" | "failed" = "sent";
+  let errorMessage: string | null = null;
+  try {
+    await transport.send({
+      from: config.from,
+      fromName: config.fromName,
+      replyTo: parseAddress(template.effectiveReplyTo) ?? config.replyTo,
+      to: [email],
+      cc: [],
+      subject,
+      body: compose(`${base}/portal${opts.query ?? ""}#token=${encodeURIComponent(token)}`),
+    });
+  } catch (err) {
+    status = "failed";
+    errorMessage = err instanceof Error ? err.message : String(err);
+  }
+  const emailSourceId = `email-${crypto.randomUUID()}`;
+  ctx.db
+    .insert(sentEmails)
+    .values({
+      sourceId: emailSourceId,
+      clientSourceId: client.sourceId,
+      entityType: opts.entityType,
+      entitySourceId: client.sourceId,
+      toEmail: email,
+      ccEmail: null,
+      subject,
+      body: compose("[one-time sign-in link, not stored]"),
+      status,
+      sentAt,
+      rawJson: {
+        id: emailSourceId,
+        entity_type: opts.entityType,
+        status,
+        sent_at: sentAt,
+        provider: transport.provider,
+        delivery_detail:
+          status === "sent" ? `Delivered via ${transport.label}` : `Error: ${errorMessage}`,
+      },
+    })
+    .run();
+  if (status === "failed")
+    throw new OpError(502, `The email couldn't be delivered: ${errorMessage}`);
+  return { email, sentAt };
+}
 
 export const clientPortalOps = {
   "clients.portalInvite": portalInvite,

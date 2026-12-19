@@ -125,6 +125,7 @@ import { Route as ApiImportFreshbooksRouteImport } from "./routes/api/import/fre
 import { Route as ApiIntegrationsWebhooksRouteImport } from "./routes/api/integrations/webhooks"
 import { Route as ApiInvoicesPrintRouteImport } from "./routes/api/invoices/print"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
+import { Route as ApiPortalCardSetupRouteImport } from "./routes/api/portal/card-setup"
 import { Route as ApiPortalCheckoutRouteImport } from "./routes/api/portal/checkout"
 import { Route as ApiPortalCommentsRouteImport } from "./routes/api/portal/comments"
 import { Route as ApiPortalDocumentsRouteImport } from "./routes/api/portal/documents"
@@ -175,6 +176,7 @@ import { Route as ApiBankingReconciliationsSourceIdRouteImport } from "./routes/
 import { Route as ApiBankingSimplefinConnectRouteImport } from "./routes/api/banking/simplefin/connect"
 import { Route as ApiBillsSourceIdFilesRouteImport } from "./routes/api/bills/$sourceId/files"
 import { Route as ApiCheckoutLinksSourceIdShareLinkRouteImport } from "./routes/api/checkout-links/$sourceId/share-link"
+import { Route as ApiClientsSourceIdCardRequestRouteImport } from "./routes/api/clients/$sourceId/card-request"
 import { Route as ApiClientsSourceIdMergeRouteImport } from "./routes/api/clients/$sourceId/merge"
 import { Route as ApiClientsSourceIdPortalInviteRouteImport } from "./routes/api/clients/$sourceId/portal-invite"
 import { Route as ApiClientsSourceIdPortalTeamRouteImport } from "./routes/api/clients/$sourceId/portal-team"
@@ -851,6 +853,11 @@ const ApiNotificationsMarkReadRoute =
     path: "/mark-read",
     getParentRoute: () => ApiNotificationsRoute,
   } as any)
+const ApiPortalCardSetupRoute = ApiPortalCardSetupRouteImport.update({
+  id: "/api/portal/card-setup",
+  path: "/api/portal/card-setup",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPortalCheckoutRoute = ApiPortalCheckoutRouteImport.update({
   id: "/api/portal/checkout",
   path: "/api/portal/checkout",
@@ -1123,6 +1130,12 @@ const ApiCheckoutLinksSourceIdShareLinkRoute =
   ApiCheckoutLinksSourceIdShareLinkRouteImport.update({
     id: "/api/checkout-links/$sourceId/share-link",
     path: "/api/checkout-links/$sourceId/share-link",
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiClientsSourceIdCardRequestRoute =
+  ApiClientsSourceIdCardRequestRouteImport.update({
+    id: "/api/clients/$sourceId/card-request",
+    path: "/api/clients/$sourceId/card-request",
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiClientsSourceIdMergeRoute = ApiClientsSourceIdMergeRouteImport.update({
@@ -1759,6 +1772,7 @@ export interface FileRoutesByFullPath {
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/comments": typeof ApiPortalCommentsRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
@@ -1809,6 +1823,7 @@ export interface FileRoutesByFullPath {
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
   "/api/clients/$sourceId/merge": typeof ApiClientsSourceIdMergeRoute
   "/api/clients/$sourceId/portal-invite": typeof ApiClientsSourceIdPortalInviteRoute
   "/api/clients/$sourceId/portal-team": typeof ApiClientsSourceIdPortalTeamRouteWithChildren
@@ -2015,6 +2030,7 @@ export interface FileRoutesByTo {
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/comments": typeof ApiPortalCommentsRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
@@ -2065,6 +2081,7 @@ export interface FileRoutesByTo {
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
   "/api/clients/$sourceId/merge": typeof ApiClientsSourceIdMergeRoute
   "/api/clients/$sourceId/portal-invite": typeof ApiClientsSourceIdPortalInviteRoute
   "/api/clients/$sourceId/portal-team": typeof ApiClientsSourceIdPortalTeamRouteWithChildren
@@ -2272,6 +2289,7 @@ export interface FileRoutesById {
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/portal/card-setup": typeof ApiPortalCardSetupRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/comments": typeof ApiPortalCommentsRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
@@ -2322,6 +2340,7 @@ export interface FileRoutesById {
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/bills/$sourceId/files": typeof ApiBillsSourceIdFilesRouteWithChildren
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  "/api/clients/$sourceId/card-request": typeof ApiClientsSourceIdCardRequestRoute
   "/api/clients/$sourceId/merge": typeof ApiClientsSourceIdMergeRoute
   "/api/clients/$sourceId/portal-invite": typeof ApiClientsSourceIdPortalInviteRoute
   "/api/clients/$sourceId/portal-team": typeof ApiClientsSourceIdPortalTeamRouteWithChildren
@@ -2530,6 +2549,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/portal/card-setup"
     | "/api/portal/checkout"
     | "/api/portal/comments"
     | "/api/portal/documents"
@@ -2580,6 +2600,7 @@ export interface FileRouteTypes {
     | "/api/banking/simplefin/connect"
     | "/api/bills/$sourceId/files"
     | "/api/checkout-links/$sourceId/share-link"
+    | "/api/clients/$sourceId/card-request"
     | "/api/clients/$sourceId/merge"
     | "/api/clients/$sourceId/portal-invite"
     | "/api/clients/$sourceId/portal-team"
@@ -2786,6 +2807,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/portal/card-setup"
     | "/api/portal/checkout"
     | "/api/portal/comments"
     | "/api/portal/documents"
@@ -2836,6 +2858,7 @@ export interface FileRouteTypes {
     | "/api/banking/simplefin/connect"
     | "/api/bills/$sourceId/files"
     | "/api/checkout-links/$sourceId/share-link"
+    | "/api/clients/$sourceId/card-request"
     | "/api/clients/$sourceId/merge"
     | "/api/clients/$sourceId/portal-invite"
     | "/api/clients/$sourceId/portal-team"
@@ -3042,6 +3065,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/portal/card-setup"
     | "/api/portal/checkout"
     | "/api/portal/comments"
     | "/api/portal/documents"
@@ -3092,6 +3116,7 @@ export interface FileRouteTypes {
     | "/api/banking/simplefin/connect"
     | "/api/bills/$sourceId/files"
     | "/api/checkout-links/$sourceId/share-link"
+    | "/api/clients/$sourceId/card-request"
     | "/api/clients/$sourceId/merge"
     | "/api/clients/$sourceId/portal-invite"
     | "/api/clients/$sourceId/portal-team"
@@ -3283,6 +3308,7 @@ export interface RootRouteChildren {
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
   ApiIntegrationsWebhooksRoute: typeof ApiIntegrationsWebhooksRouteWithChildren
   ApiInvoicesPrintRoute: typeof ApiInvoicesPrintRoute
+  ApiPortalCardSetupRoute: typeof ApiPortalCardSetupRoute
   ApiPortalCheckoutRoute: typeof ApiPortalCheckoutRoute
   ApiPortalCommentsRoute: typeof ApiPortalCommentsRoute
   ApiPortalDocumentsRoute: typeof ApiPortalDocumentsRoute
@@ -3322,6 +3348,7 @@ export interface RootRouteChildren {
   ApiBankingSimplefinConnectRoute: typeof ApiBankingSimplefinConnectRoute
   ApiBillsSourceIdFilesRoute: typeof ApiBillsSourceIdFilesRouteWithChildren
   ApiCheckoutLinksSourceIdShareLinkRoute: typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  ApiClientsSourceIdCardRequestRoute: typeof ApiClientsSourceIdCardRequestRoute
   ApiClientsSourceIdMergeRoute: typeof ApiClientsSourceIdMergeRoute
   ApiClientsSourceIdPortalInviteRoute: typeof ApiClientsSourceIdPortalInviteRoute
   ApiClientsSourceIdPortalTeamRoute: typeof ApiClientsSourceIdPortalTeamRouteWithChildren
@@ -4166,6 +4193,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiNotificationsMarkReadRouteImport
       parentRoute: typeof ApiNotificationsRoute
     }
+    "/api/portal/card-setup": {
+      id: "/api/portal/card-setup"
+      path: "/api/portal/card-setup"
+      fullPath: "/api/portal/card-setup"
+      preLoaderRoute: typeof ApiPortalCardSetupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/portal/checkout": {
       id: "/api/portal/checkout"
       path: "/api/portal/checkout"
@@ -4514,6 +4548,13 @@ declare module "@tanstack/react-router" {
       path: "/api/checkout-links/$sourceId/share-link"
       fullPath: "/api/checkout-links/$sourceId/share-link"
       preLoaderRoute: typeof ApiCheckoutLinksSourceIdShareLinkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/clients/$sourceId/card-request": {
+      id: "/api/clients/$sourceId/card-request"
+      path: "/api/clients/$sourceId/card-request"
+      fullPath: "/api/clients/$sourceId/card-request"
+      preLoaderRoute: typeof ApiClientsSourceIdCardRequestRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/clients/$sourceId/merge": {
@@ -5846,6 +5887,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
   ApiIntegrationsWebhooksRoute: ApiIntegrationsWebhooksRouteWithChildren,
   ApiInvoicesPrintRoute: ApiInvoicesPrintRoute,
+  ApiPortalCardSetupRoute: ApiPortalCardSetupRoute,
   ApiPortalCheckoutRoute: ApiPortalCheckoutRoute,
   ApiPortalCommentsRoute: ApiPortalCommentsRoute,
   ApiPortalDocumentsRoute: ApiPortalDocumentsRoute,
@@ -5890,6 +5932,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBillsSourceIdFilesRoute: ApiBillsSourceIdFilesRouteWithChildren,
   ApiCheckoutLinksSourceIdShareLinkRoute:
     ApiCheckoutLinksSourceIdShareLinkRoute,
+  ApiClientsSourceIdCardRequestRoute: ApiClientsSourceIdCardRequestRoute,
   ApiClientsSourceIdMergeRoute: ApiClientsSourceIdMergeRoute,
   ApiClientsSourceIdPortalInviteRoute: ApiClientsSourceIdPortalInviteRoute,
   ApiClientsSourceIdPortalTeamRoute:

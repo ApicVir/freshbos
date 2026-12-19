@@ -38,6 +38,7 @@ import {
   settlePriorCheckout,
 } from "../payments/checkout-reconcile";
 import { recordGatewayInvoicePayment } from "../payments/unapplied-payment";
+import { hasVerifyingSetup } from "../payments/card-setup";
 import type { SavedCardDetails } from "../stripe";
 import {
   createStripeCheckoutSession,
@@ -434,12 +435,15 @@ export const portalSavedCard = defineOp({
   access: "public",
   run: (ctx) => {
     publicRateLimit(ctx, "portal-card", 60);
-    const { client } = requirePortalAuth(ctx);
+    const { client, role } = requirePortalAuth(ctx);
     const card = getSavedCard(ctx.db, client.sourceId);
     return {
       ok: true as const,
       data: card ? savedCardDto(card) : null,
       autoBill: clientUsesAutoBill(ctx.db, client.sourceId),
+      // The account holder can add or update a payment method without paying (card-setup.ts).
+      canAdd: role === "holder" && Boolean(getStripeCheckoutConfig(ctx)),
+      verifying: hasVerifyingSetup(ctx.db, client.sourceId),
     };
   },
 });
