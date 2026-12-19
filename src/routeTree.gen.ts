@@ -134,6 +134,7 @@ import { Route as ApiDashboardWidgetsRouteImport } from "./routes/api/dashboard/
 import { Route as ApiEmailsSendRouteImport } from "./routes/api/emails/send"
 import { Route as ApiEmailsTemplatesRouteImport } from "./routes/api/emails/templates"
 import { Route as ApiEstimatesListRouteImport } from "./routes/api/estimates/list"
+import { Route as ApiEstimatesNextNumberRouteImport } from "./routes/api/estimates/next-number"
 import { Route as ApiEstimatesRecentRouteImport } from "./routes/api/estimates/recent"
 import { Route as ApiExpensesSourceIdRouteImport } from "./routes/api/expenses/$sourceId"
 import { Route as ApiExpensesBulkUpdateRouteImport } from "./routes/api/expenses/bulk-update"
@@ -151,6 +152,7 @@ import { Route as ApiImportFreshbooksRouteImport } from "./routes/api/import/fre
 import { Route as ApiIntegrationsWebhooksRouteImport } from "./routes/api/integrations/webhooks"
 import { Route as ApiInvoicesBulkRouteImport } from "./routes/api/invoices/bulk"
 import { Route as ApiInvoicesListRouteImport } from "./routes/api/invoices/list"
+import { Route as ApiInvoicesNextNumberRouteImport } from "./routes/api/invoices/next-number"
 import { Route as ApiInvoicesPrintRouteImport } from "./routes/api/invoices/print"
 import { Route as ApiMcpBusinessIdRouteImport } from "./routes/api/mcp/$businessId"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
@@ -978,6 +980,11 @@ const ApiEstimatesListRoute = ApiEstimatesListRouteImport.update({
   path: "/api/estimates/list",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiEstimatesNextNumberRoute = ApiEstimatesNextNumberRouteImport.update({
+  id: "/api/estimates/next-number",
+  path: "/api/estimates/next-number",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiEstimatesRecentRoute = ApiEstimatesRecentRouteImport.update({
   id: "/api/estimates/recent",
   path: "/api/estimates/recent",
@@ -1063,6 +1070,11 @@ const ApiInvoicesBulkRoute = ApiInvoicesBulkRouteImport.update({
 const ApiInvoicesListRoute = ApiInvoicesListRouteImport.update({
   id: "/api/invoices/list",
   path: "/api/invoices/list",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiInvoicesNextNumberRoute = ApiInvoicesNextNumberRouteImport.update({
+  id: "/api/invoices/next-number",
+  path: "/api/invoices/next-number",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiInvoicesPrintRoute = ApiInvoicesPrintRouteImport.update({
@@ -2288,6 +2300,7 @@ export interface FileRoutesByFullPath {
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/estimates/list": typeof ApiEstimatesListRoute
+  "/api/estimates/next-number": typeof ApiEstimatesNextNumberRoute
   "/api/estimates/recent": typeof ApiEstimatesRecentRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
@@ -2305,6 +2318,7 @@ export interface FileRoutesByFullPath {
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/invoices/bulk": typeof ApiInvoicesBulkRoute
   "/api/invoices/list": typeof ApiInvoicesListRoute
+  "/api/invoices/next-number": typeof ApiInvoicesNextNumberRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/mcp/$businessId": typeof ApiMcpBusinessIdRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
@@ -2623,6 +2637,7 @@ export interface FileRoutesByTo {
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/estimates/list": typeof ApiEstimatesListRoute
+  "/api/estimates/next-number": typeof ApiEstimatesNextNumberRoute
   "/api/estimates/recent": typeof ApiEstimatesRecentRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
@@ -2640,6 +2655,7 @@ export interface FileRoutesByTo {
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/invoices/bulk": typeof ApiInvoicesBulkRoute
   "/api/invoices/list": typeof ApiInvoicesListRoute
+  "/api/invoices/next-number": typeof ApiInvoicesNextNumberRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/mcp/$businessId": typeof ApiMcpBusinessIdRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
@@ -2959,6 +2975,7 @@ export interface FileRoutesById {
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/estimates/list": typeof ApiEstimatesListRoute
+  "/api/estimates/next-number": typeof ApiEstimatesNextNumberRoute
   "/api/estimates/recent": typeof ApiEstimatesRecentRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
@@ -2976,6 +2993,7 @@ export interface FileRoutesById {
   "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/invoices/bulk": typeof ApiInvoicesBulkRoute
   "/api/invoices/list": typeof ApiInvoicesListRoute
+  "/api/invoices/next-number": typeof ApiInvoicesNextNumberRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/mcp/$businessId": typeof ApiMcpBusinessIdRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
@@ -3296,6 +3314,7 @@ export interface FileRouteTypes {
     | "/api/emails/send"
     | "/api/emails/templates"
     | "/api/estimates/list"
+    | "/api/estimates/next-number"
     | "/api/estimates/recent"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
@@ -3313,6 +3332,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks"
     | "/api/invoices/bulk"
     | "/api/invoices/list"
+    | "/api/invoices/next-number"
     | "/api/invoices/print"
     | "/api/mcp/$businessId"
     | "/api/notifications/mark-read"
@@ -3631,6 +3651,7 @@ export interface FileRouteTypes {
     | "/api/emails/send"
     | "/api/emails/templates"
     | "/api/estimates/list"
+    | "/api/estimates/next-number"
     | "/api/estimates/recent"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
@@ -3648,6 +3669,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks"
     | "/api/invoices/bulk"
     | "/api/invoices/list"
+    | "/api/invoices/next-number"
     | "/api/invoices/print"
     | "/api/mcp/$businessId"
     | "/api/notifications/mark-read"
@@ -3966,6 +3988,7 @@ export interface FileRouteTypes {
     | "/api/emails/send"
     | "/api/emails/templates"
     | "/api/estimates/list"
+    | "/api/estimates/next-number"
     | "/api/estimates/recent"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
@@ -3983,6 +4006,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks"
     | "/api/invoices/bulk"
     | "/api/invoices/list"
+    | "/api/invoices/next-number"
     | "/api/invoices/print"
     | "/api/mcp/$businessId"
     | "/api/notifications/mark-read"
@@ -4290,11 +4314,13 @@ export interface RootRouteChildren {
   ApiClientsPickRoute: typeof ApiClientsPickRoute
   ApiCreditNotesListRoute: typeof ApiCreditNotesListRoute
   ApiEstimatesListRoute: typeof ApiEstimatesListRoute
+  ApiEstimatesNextNumberRoute: typeof ApiEstimatesNextNumberRoute
   ApiEstimatesRecentRoute: typeof ApiEstimatesRecentRoute
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
   ApiIntegrationsWebhooksRoute: typeof ApiIntegrationsWebhooksRouteWithChildren
   ApiInvoicesBulkRoute: typeof ApiInvoicesBulkRoute
   ApiInvoicesListRoute: typeof ApiInvoicesListRoute
+  ApiInvoicesNextNumberRoute: typeof ApiInvoicesNextNumberRoute
   ApiInvoicesPrintRoute: typeof ApiInvoicesPrintRoute
   ApiOnlinePaymentsListRoute: typeof ApiOnlinePaymentsListRoute
   ApiOtherIncomeListRoute: typeof ApiOtherIncomeListRoute
@@ -5260,6 +5286,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiEstimatesListRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/estimates/next-number": {
+      id: "/api/estimates/next-number"
+      path: "/api/estimates/next-number"
+      fullPath: "/api/estimates/next-number"
+      preLoaderRoute: typeof ApiEstimatesNextNumberRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/estimates/recent": {
       id: "/api/estimates/recent"
       path: "/api/estimates/recent"
@@ -5377,6 +5410,13 @@ declare module "@tanstack/react-router" {
       path: "/api/invoices/list"
       fullPath: "/api/invoices/list"
       preLoaderRoute: typeof ApiInvoicesListRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/invoices/next-number": {
+      id: "/api/invoices/next-number"
+      path: "/api/invoices/next-number"
+      fullPath: "/api/invoices/next-number"
+      preLoaderRoute: typeof ApiInvoicesNextNumberRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/invoices/print": {
@@ -7670,11 +7710,13 @@ const rootRouteChildren: RootRouteChildren = {
   ApiClientsPickRoute: ApiClientsPickRoute,
   ApiCreditNotesListRoute: ApiCreditNotesListRoute,
   ApiEstimatesListRoute: ApiEstimatesListRoute,
+  ApiEstimatesNextNumberRoute: ApiEstimatesNextNumberRoute,
   ApiEstimatesRecentRoute: ApiEstimatesRecentRoute,
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
   ApiIntegrationsWebhooksRoute: ApiIntegrationsWebhooksRouteWithChildren,
   ApiInvoicesBulkRoute: ApiInvoicesBulkRoute,
   ApiInvoicesListRoute: ApiInvoicesListRoute,
+  ApiInvoicesNextNumberRoute: ApiInvoicesNextNumberRoute,
   ApiInvoicesPrintRoute: ApiInvoicesPrintRoute,
   ApiOnlinePaymentsListRoute: ApiOnlinePaymentsListRoute,
   ApiOtherIncomeListRoute: ApiOtherIncomeListRoute,

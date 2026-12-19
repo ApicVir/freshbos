@@ -4,6 +4,7 @@
  */
 import * as listPages from "./domain-list-pages";
 import * as documentListPages from "./domain-list-pages-documents";
+import * as documentNumbers from "./document-numbers";
 import * as clientListPages from "./domain-list-pages-clients";
 import * as pickers from "./domain-pickers";
 import * as incomeListPages from "./domain-list-pages-income";
@@ -49,6 +50,8 @@ export const domainOps = {
   "timeEntries.listPage": listPages.timeEntriesPage,
   "estimates.listPage": documentListPages.estimatesPage,
   "estimates.recent": documentListPages.estimatesRecent,
+  "estimates.nextNumber": documentNumbers.nextEstimateNumber,
+  "invoices.nextNumber": documentNumbers.nextInvoiceNumber,
   "bills.listPage": documentListPages.billsPage,
   "bills.vendorBills": documentListPages.vendorBills,
   "clients.listPage": clientListPages.clientsPage,
