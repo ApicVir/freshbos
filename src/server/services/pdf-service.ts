@@ -1414,7 +1414,7 @@ export function renderClientStatementHtml(
 }
 
 // ============================================================================
-// REAL BINARY %PDF-1.4 GENERATOR ENGINE
+// REAL BINARY %PDF-1.7 GENERATOR ENGINE (tagged, #413)
 // ============================================================================
 
 /** Windows-1252 code points for the characters outside Latin-1 that WinAnsiEncoding supports. */
@@ -1749,6 +1749,51 @@ function wrapPdfText(text: string, maxWidthPt: number, fontSize: number): string
   return result.length > 0 ? result : [""];
 }
 
+/**
+ * Tagged PDF (#413, PDF/UA): every text run and figure is marked content (BDC … EMC with an MCID)
+ * that belongs to a structure element, so screen readers get headings, paragraphs and tables in
+ * reading order. Rules, boxes and running headers and footers are artifacts.
+ */
+type StructKid = StructElem | { page: number; mcid: number };
+type StructElem = {
+  /** Standard structure type: Document, H1, P, Table, TR, TH, TD, Figure, L, LI, … */
+  type: string;
+  kids: StructKid[];
+  parent: StructElem | null;
+  /** Alternate description (Figure). */
+  alt?: string;
+  /** Attribute dictionary (/A), e.g. a header cell's scope. */
+  attrs?: string;
+};
+
+/** Structure types that hold other elements, never text of their own. */
+const GROUPING_TYPES = new Set(["Document", "Sect", "Div", "Table", "TR", "L", "LI"]);
+/** Elements kept even when empty, so every table row keeps all its cells. */
+const KEEP_EMPTY = new Set(["TH", "TD"]);
+
+/** The attribute dictionary of a table header cell. */
+function thScope(scope: "Column" | "Row"): string {
+  return `<< /O /Table /Scope /${scope} >>`;
+}
+/** A totals row's label: the header of its row. */
+const ROW_HEADER = thScope("Row");
+
+/** A PDF text string: a literal for printable ASCII, else UTF-16BE with a byte order mark. */
+function pdfTextString(value: string): string {
+  if (/^[\u0020-\u007e]*$/.test(value)) return `(${value.replaceAll(/[\\()]/g, String.raw`\$&`)})`;
+  let hex = "FEFF";
+  for (let i = 0; i < value.length; i++) hex += value.charCodeAt(i).toString(16).padStart(4, "0");
+  return `<${hex.toUpperCase()}>`;
+}
+
+function xmlEscape(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
 class PdfDocumentBuilder {
   private pages: string[][] = [[]];
   private images: PdfImage[] = [];
@@ -1758,6 +1803,17 @@ class PdfDocumentBuilder {
     ? [new EmbeddedFontUse(embeddedFont(false)), new EmbeddedFontUse(embeddedFont(true))]
     : null;
   private currentY = 740;
+  /** Root of the structure tree; `current` is the element new content goes into. */
+  private readonly root: StructElem = { type: "Document", kids: [], parent: null };
+  private current: StructElem = this.root;
+  /** Per page, the structure element of each MCID (the page's entry in the ParentTree). */
+  private readonly mcids: StructElem[][] = [[]];
+  /** Open begin() calls: whether each one made an element (it doesn't inside an artifact). */
+  private readonly open: boolean[] = [];
+  /** Inside artifact(): content is drawn as an artifact of this type, not tagged. */
+  private artifactType: string | null = null;
+  /** Document title (Info /Title, XMP dc:title); viewers show it instead of the file name. */
+  title = "";
   /** Document label repeated at the top of every continuation page ("Invoice #0001"). */
   runningTitle = "";
   /** Redraws the line-item table header on a continuation page while line items are being drawn. */
@@ -1769,6 +1825,60 @@ class PdfDocumentBuilder {
 
   set y(val: number) {
     this.currentY = val;
+  }
+
+  /** Opens a structure element inside the current one; close it with end(). */
+  begin(type: string, opts?: { alt?: string; attrs?: string }) {
+    if (this.artifactType) {
+      this.open.push(false);
+      return;
+    }
+    const el: StructElem = { type, kids: [], parent: this.current, ...opts };
+    this.current.kids.push(el);
+    this.current = el;
+    this.open.push(true);
+  }
+
+  end() {
+    if (this.open.pop()) this.current = this.current.parent ?? this.root;
+  }
+
+  /** Runs `draw` inside a new structure element. */
+  tag(type: string, draw: () => void, opts?: { alt?: string; attrs?: string }) {
+    this.begin(type, opts);
+    try {
+      draw();
+    } finally {
+      this.end();
+    }
+  }
+
+  /** Runs `draw` with its content marked as an artifact (running headers, decorations). */
+  artifact(draw: () => void, type = "Pagination") {
+    const before = this.artifactType;
+    this.artifactType = before ?? type;
+    try {
+      draw();
+    } finally {
+      this.artifactType = before;
+    }
+  }
+
+  /**
+   * `content` as marked content: an artifact, or tagged with an MCID in the current structure
+   * element. Text drawn straight into a grouping element (a table row, the document) gets a P.
+   */
+  private mark(content: string): string {
+    if (this.artifactType) return `/Artifact <</Type /${this.artifactType}>> BDC ${content} EMC`;
+    let el = this.current;
+    if (GROUPING_TYPES.has(el.type)) {
+      el = { type: "P", kids: [], parent: el };
+      this.current.kids.push(el);
+    }
+    const page = this.pages.length - 1;
+    const mcid = this.mcids[page].push(el) - 1;
+    el.kids.push({ page, mcid });
+    return `/${el.type} <</MCID ${mcid}>> BDC ${content} EMC`;
   }
 
   /** `text` as a PDF string in the font /F1 (regular) or /F2 (bold). */
@@ -1783,16 +1893,20 @@ class PdfDocumentBuilder {
 
   newPage() {
     this.pages.push([]);
+    this.mcids.push([]);
     this.currentY = 748;
-    if (this.runningTitle) {
-      this.drawText(T("continued", { title: this.runningTitle }), 48, this.currentY, {
-        fontSize: 9,
-        bold: true,
-        color: [0.392, 0.455, 0.545],
-      });
-      this.currentY -= 22;
-    }
-    this.tableHeader?.(this);
+    // The running title and the repeated table header are pagination artifacts.
+    this.artifact(() => {
+      if (this.runningTitle) {
+        this.drawText(T("continued", { title: this.runningTitle }), 48, this.currentY, {
+          fontSize: 9,
+          bold: true,
+          color: [0.392, 0.455, 0.545],
+        });
+        this.currentY -= 22;
+      }
+      this.tableHeader?.(this);
+    });
   }
 
   /** Draws wrapped lines, starting a new page whenever the next line doesn't fit. */
@@ -1826,6 +1940,10 @@ class PdfDocumentBuilder {
       align?: "left" | "right" | "center";
       /** Shrink the font (down to 6pt) so the text fits this width, e.g. a translated label in a narrow column. */
       maxWidth?: number;
+      /** Tag the run as its own structure element of this type (a table cell, a heading). */
+      tag?: string;
+      /** Attributes of that element (thScope). */
+      attrs?: string;
     },
   ) {
     const bold = Boolean(opts?.bold);
@@ -1844,24 +1962,39 @@ class PdfDocumentBuilder {
       drawX = x - pdfTextWidth(clean, fontSize, bold) / 2;
     }
     const fontRef = bold ? "/F2" : "/F1";
+    if (opts?.tag) this.begin(opts.tag, opts.attrs ? { attrs: opts.attrs } : undefined);
     this.pushCmd(
-      `BT ${fontRef} ${fontSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${drawX.toFixed(2)} ${y.toFixed(2)} Td ${this.encodeText(clean, bold)} Tj ET`,
+      this.mark(
+        `BT ${fontRef} ${fontSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${drawX.toFixed(2)} ${y.toFixed(2)} Td ${this.encodeText(clean, bold)} Tj ET`,
+      ),
     );
+    if (opts?.tag) this.end();
   }
 
-  /** Draws an image with its bottom-left corner at (x, y), scaled to w × h points. */
-  drawImage(img: PdfImage, x: number, y: number, w: number, h: number) {
+  /**
+   * Draws an image with its bottom-left corner at (x, y), scaled to w × h points. With `alt` it is a
+   * Figure with that alternate text; without, a decorative artifact.
+   */
+  drawImage(img: PdfImage, x: number, y: number, w: number, h: number, alt?: string) {
     let idx = this.images.indexOf(img);
     if (idx < 0) idx = this.images.push(img) - 1;
-    this.pushCmd(
-      `q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Im${idx + 1} Do Q`,
-    );
+    const cmd = `q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Im${idx + 1} Do Q`;
+    const description = alt?.trim();
+    if (!description || this.artifactType) {
+      this.pushCmd(`/Artifact BMC ${cmd} EMC`);
+      return;
+    }
+    const bbox = [x, y, x + w, y + h].map((v) => v.toFixed(2)).join(" ");
+    this.tag("Figure", () => this.pushCmd(this.mark(cmd)), {
+      alt: description,
+      attrs: `<< /O /Layout /BBox [${bbox}] /Placement /Block >>`,
+    });
   }
 
   drawRect(x: number, y: number, w: number, h: number, color: [number, number, number]) {
     const [r, g, b] = color;
     this.pushCmd(
-      `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`,
+      `/Artifact BMC ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f EMC`,
     );
   }
 
@@ -1875,7 +2008,7 @@ class PdfDocumentBuilder {
   ) {
     const [r, g, b] = color;
     this.pushCmd(
-      `${lineWidth.toFixed(2)} w ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} RG ${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S`,
+      `/Artifact BMC ${lineWidth.toFixed(2)} w ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} RG ${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S EMC`,
     );
   }
 
@@ -1894,7 +2027,7 @@ class PdfDocumentBuilder {
         const label = T("pageOf", { page: i + 1, total });
         const x = 564 - pdfTextWidth(label, 8);
         cmds.push(
-          `BT /F1 8.0 Tf 0.392 0.455 0.545 rg ${x.toFixed(2)} 36.00 Td ${this.encodeText(label, false)} Tj ET`,
+          `/Artifact <</Type /Pagination /Subtype /Footer>> BDC BT /F1 8.0 Tf 0.392 0.455 0.545 rg ${x.toFixed(2)} 36.00 Td ${this.encodeText(label, false)} Tj ET EMC`,
         );
       });
     }
@@ -1933,7 +2066,7 @@ class PdfDocumentBuilder {
     }
     const xobjects = imageRefs.length ? ` /XObject << ${imageRefs.join(" ")} >>` : "";
 
-    for (const pageCmds of this.pages) {
+    for (const [pageIndex, pageCmds] of this.pages.entries()) {
       const streamContent = pageCmds.join("\n");
       const streamByteLen = Buffer.byteLength(streamContent, "latin1");
       const pageObjId = objects.length + 1;
@@ -1941,15 +2074,81 @@ class PdfDocumentBuilder {
       pageObjIds.push(pageObjId);
 
       objects.push(
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xobjects} >> /Contents ${streamObjId} 0 R >>`,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xobjects} >> /Contents ${streamObjId} 0 R /StructParents ${pageIndex} /Tabs /S >>`,
       );
       objects.push(`<< /Length ${streamByteLen} >>\nstream\n${streamContent}\nendstream`);
     }
 
-    objects[0] = "<< /Type /Catalog /Pages 2 0 R >>";
+    // The structure tree: StructTreeRoot → Document → headings, paragraphs, tables, figures.
+    const ids = new Map<StructElem, number>();
+    const keep = (el: StructElem): boolean =>
+      KEEP_EMPTY.has(el.type) ||
+      el.type === "Document" ||
+      el.kids.some((k) => !("type" in k) || keep(k));
+    const number = (el: StructElem) => {
+      ids.set(el, objects.length + ids.size + 2); // +1 for the StructTreeRoot, numbered first
+      for (const kid of el.kids) if ("type" in kid && keep(kid)) number(kid);
+    };
+    number(this.root);
+    const structRootId = objects.length + 1;
+    const elems: string[] = [];
+    const firstPage = (el: StructElem): number | null => {
+      for (const kid of el.kids) {
+        if (!("type" in kid)) return kid.page;
+      }
+      return null;
+    };
+    for (const [el, id] of ids) {
+      const page = firstPage(el);
+      const kids = el.kids.flatMap((kid) => {
+        if ("type" in kid) return ids.has(kid) ? [`${ids.get(kid)} 0 R`] : [];
+        if (kid.page === page) return [String(kid.mcid)];
+        return [`<< /Type /MCR /Pg ${pageObjIds[kid.page]} 0 R /MCID ${kid.mcid} >>`];
+      });
+      const parentId = el.parent ? ids.get(el.parent) : structRootId;
+      elems[id - structRootId - 1] =
+        `<< /Type /StructElem /S /${el.type} /P ${parentId} 0 R${page === null ? "" : ` /Pg ${pageObjIds[page]} 0 R`} /K [${kids.join(" ")}]${el.alt ? ` /Alt ${pdfTextString(el.alt)}` : ""}${el.attrs ? ` /A ${el.attrs}` : ""} >>`;
+    }
+    const parentTree = this.mcids
+      .map((list, i) => `${i} [${list.map((el) => `${ids.get(el)} 0 R`).join(" ")}]`)
+      .join(" ");
+    objects.push(
+      `<< /Type /StructTreeRoot /K [${ids.get(this.root)} 0 R] /ParentTree << /Nums [${parentTree}] >> /ParentTreeNextKey ${this.pages.length} >>`,
+    );
+    objects.push(...elems);
+
+    // Document information and XMP metadata: the title, language and (when every font is
+    // embedded, as PDF/UA requires) the PDF/UA identification.
+    const title = this.title.trim() || this.runningTitle || "Document";
+    const lang = DOC_LANG || "en";
+    const xmp = [
+      '<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>',
+      '<x:xmpmeta xmlns:x="adobe:ns:meta/">',
+      '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">',
+      '<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:pdf="http://ns.adobe.com/pdf/1.3/" xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/">',
+      `<dc:title><rdf:Alt><rdf:li xml:lang="x-default">${xmlEscape(title)}</rdf:li></rdf:Alt></dc:title>`,
+      `<dc:language><rdf:Bag><rdf:li>${xmlEscape(lang)}</rdf:li></rdf:Bag></dc:language>`,
+      "<pdf:Producer>Freshbos</pdf:Producer>",
+      this.embedded ? "<pdfuaid:part>1</pdfuaid:part>" : "",
+      "</rdf:Description>",
+      "</rdf:RDF>",
+      "</x:xmpmeta>",
+      '<?xpacket end="r"?>',
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const xmpBytes = Buffer.from(xmp, "utf-8").toString("latin1");
+    objects.push(
+      `<< /Type /Metadata /Subtype /XML /Length ${xmpBytes.length} >>\nstream\n${xmpBytes}\nendstream`,
+    );
+    const metadataId = objects.length;
+    objects.push(`<< /Title ${pdfTextString(title)} /Producer (Freshbos) >>`);
+    const infoId = objects.length;
+
+    objects[0] = `<< /Type /Catalog /Pages 2 0 R /Lang ${pdfTextString(lang)} /MarkInfo << /Marked true >> /StructTreeRoot ${structRootId} 0 R /ViewerPreferences << /DisplayDocTitle true >> /Metadata ${metadataId} 0 R >>`;
     objects[1] = `<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageObjIds.length} >>`;
 
-    const chunks: string[] = ["%PDF-1.4\n%\u00E2\u00E3\u00CF\u00D3\n"];
+    const chunks: string[] = ["%PDF-1.7\n%âãÏÓ\n"];
     const offsets: number[] = [0];
     let currentOffset = Buffer.byteLength(chunks[0], "binary");
 
@@ -1967,7 +2166,7 @@ class PdfDocumentBuilder {
     }
     xrefLines.push(
       "trailer",
-      `<< /Size ${objects.length + 1} /Root 1 0 R >>`,
+      `<< /Size ${objects.length + 1} /Root 1 0 R /Info ${infoId} 0 R >>`,
       "startxref",
       String(xrefOffset),
       "%%EOF\n",
@@ -2001,6 +2200,7 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
   ACCENT_RGB = hexToRgb(sender.primaryColor);
   const name = sender.companyName;
   const template = sender.template ?? "modern";
+  pdf.title = name ? `${docLabel} — ${name}` : docLabel;
   let leftBottom = 718;
   if (template === "classic") {
     // Classic: a full-width accent band along the top edge of the page.
@@ -2012,23 +2212,35 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
     const scale = Math.min(160 / img.width, 56 / img.height);
     const w = img.width * scale;
     const h = img.height * scale;
-    pdf.drawImage(img, 48, 752 - h, w, h);
+    pdf.drawImage(img, 48, 752 - h, w, h, name || "Logo");
     leftBottom = 752 - h - 18;
     pdf.drawText(docLabel.toLocaleUpperCase(DOC_LOCALE), 48, leftBottom, {
       fontSize: 10,
       bold: true,
       color: template === "simple" ? MUTED_RGB : ACCENT_RGB,
+      tag: "H1",
     });
   } else if (name && template === "modern") {
     // Modern: company initial monogram in the brand colour.
     pdf.drawRect(48, 718, 34, 34, ACCENT_RGB);
     const initial = pdfDisplayText(name).trim().charAt(0).toUpperCase();
-    pdf.drawText(initial, 65, 728, { fontSize: 20, bold: true, color: [1, 1, 1], align: "center" });
+    // The monogram repeats the name next to it: decoration, not content.
+    pdf.artifact(
+      () =>
+        pdf.drawText(initial, 65, 728, {
+          fontSize: 20,
+          bold: true,
+          color: [1, 1, 1],
+          align: "center",
+        }),
+      "Layout",
+    );
     pdf.drawText(name, 92, 738, { fontSize: 16, bold: true, color: ACCENT_RGB });
     pdf.drawText(docLabel.toLocaleUpperCase(DOC_LOCALE), 92, 722, {
       fontSize: 10,
       bold: true,
       color: MUTED_RGB,
+      tag: "H1",
     });
   } else if (name) {
     pdf.drawText(name, 48, 738, {
@@ -2040,12 +2252,14 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
       fontSize: 10,
       bold: true,
       color: MUTED_RGB,
+      tag: "H1",
     });
   } else {
     pdf.drawText(docLabel.toLocaleUpperCase(DOC_LOCALE), 48, 732, {
       fontSize: 16,
       bold: true,
       color: ACCENT_RGB,
+      tag: "H1",
     });
   }
 
@@ -2060,38 +2274,28 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
     [sender.phone, sender.email].filter(Boolean).join("  |  "),
     sender.taxNumber ? `${sender.taxName || T("tax")} #${sender.taxNumber}` : "",
   ].filter(Boolean);
-  if (name) {
-    pdf.drawText(name, 564, sy, { fontSize: 11, bold: true, color: INK_RGB, align: "right" });
-    sy -= 14;
-  }
-  for (const line of addressLines) {
-    pdf.drawText(line, 564, sy, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
-    sy -= 13;
-  }
+  pdf.tag("P", () => {
+    if (name) {
+      pdf.drawText(name, 564, sy, { fontSize: 11, bold: true, color: INK_RGB, align: "right" });
+      sy -= 14;
+    }
+    for (const line of addressLines) {
+      pdf.drawText(line, 564, sy, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+      sy -= 13;
+    }
+  });
 
   pdf.y = Math.min(648, sy - 10, leftBottom - 24);
 }
 
 /** Line-item table header; also redrawn at the top of each continuation page. */
 function drawLineTableHeader(pdf: PdfDocumentBuilder) {
-  pdf.drawText(upper("description"), 48, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-  pdf.drawText(upper("rate"), 410, pdf.y, {
-    fontSize: 8.5,
-    bold: true,
-    color: ACCENT_RGB,
-    align: "right",
-  });
-  pdf.drawText(upper("qty"), 468, pdf.y, {
-    fontSize: 8.5,
-    bold: true,
-    color: ACCENT_RGB,
-    align: "right",
-  });
-  pdf.drawText(upper("lineTotal"), 564, pdf.y, {
-    fontSize: 8.5,
-    bold: true,
-    color: ACCENT_RGB,
-    align: "right",
+  const th = { fontSize: 8.5, bold: true, color: ACCENT_RGB, tag: "TH", attrs: thScope("Column") };
+  pdf.tag("TR", () => {
+    pdf.drawText(upper("description"), 48, pdf.y, th);
+    pdf.drawText(upper("rate"), 410, pdf.y, { ...th, align: "right" });
+    pdf.drawText(upper("qty"), 468, pdf.y, { ...th, align: "right" });
+    pdf.drawText(upper("lineTotal"), 564, pdf.y, { ...th, align: "right" });
   });
   pdf.y -= 8;
   pdf.drawLine(48, pdf.y, 564, pdf.y, 0.75, BORDER_RGB);
@@ -2106,9 +2310,12 @@ function drawTextSection(pdf: PdfDocumentBuilder, heading: string, text: string)
     fontSize: 8.5,
     bold: true,
     color: ACCENT_RGB,
+    tag: "H2",
   });
   pdf.y -= 13;
-  pdf.drawParagraph(lines, 48, { fontSize: 9, color: MUTED_RGB, lineHeight: 12 });
+  pdf.tag("P", () =>
+    pdf.drawParagraph(lines, 48, { fontSize: 9, color: MUTED_RGB, lineHeight: 12 }),
+  );
   pdf.y -= 10;
 }
 
@@ -2127,27 +2334,37 @@ function drawRichTextSection(
     fontSize: 8.5,
     bold: true,
     color: ACCENT_RGB,
+    tag: "H2",
   });
   pdf.y -= 14;
   drawRichTextBody(pdf, content, images);
 }
 
-/** Rich text (src/shared/rich-text.ts) as headings, paragraphs, list items and images. */
+/**
+ * Rich text (src/shared/rich-text.ts) as headings, paragraphs, list items and images, tagged as H3,
+ * P, L (LI → Lbl + LBody), BlockQuote and Figure.
+ */
 function drawRichTextBody(
   pdf: PdfDocumentBuilder,
   content: string,
   images: Map<string, PdfImage> | null,
 ) {
+  let inList = false;
   for (const block of richTextBlocks(content)) {
+    if (block.kind === "listItem" && !inList) pdf.begin("L");
+    else if (block.kind !== "listItem" && inList) pdf.end();
+    inList = block.kind === "listItem";
     if (block.kind === "image") {
       const img = images?.get(block.fileId);
       if (!img) {
         if (block.alt) {
-          pdf.drawParagraph(wrapPdfText(`[${block.alt}]`, 510, 9), 48, {
-            fontSize: 9,
-            color: MUTED_RGB,
-            lineHeight: 12,
-          });
+          pdf.tag("P", () =>
+            pdf.drawParagraph(wrapPdfText(`[${block.alt}]`, 510, 9), 48, {
+              fontSize: 9,
+              color: MUTED_RGB,
+              lineHeight: 12,
+            }),
+          );
           pdf.y -= 4;
         }
         continue;
@@ -2156,17 +2373,20 @@ function drawRichTextBody(
       const w = img.width * scale;
       const h = img.height * scale;
       pdf.ensureSpace(h + 8);
-      pdf.drawImage(img, 48, pdf.y - h + 8, w, h);
+      // An image without alt text is decorative (an artifact), as alt="" is in HTML.
+      pdf.drawImage(img, 48, pdf.y - h + 8, w, h, block.alt);
       pdf.y -= h + 14;
       continue;
     }
     if (block.kind === "heading") {
       const lines = wrapPdfText(block.text, 510, 10.5);
       pdf.ensureSpace(lines.length * 14 + 4);
-      for (const line of lines) {
-        pdf.drawText(line, 48, pdf.y, { fontSize: 10.5, bold: true, color: INK_RGB });
-        pdf.y -= 14;
-      }
+      pdf.tag("H3", () => {
+        for (const line of lines) {
+          pdf.drawText(line, 48, pdf.y, { fontSize: 10.5, bold: true, color: INK_RGB });
+          pdf.y -= 14;
+        }
+      });
       pdf.y -= 2;
       continue;
     }
@@ -2174,19 +2394,26 @@ function drawRichTextBody(
       const indent = 48 + block.depth * 14;
       const lines = wrapPdfText(block.text, 510 - (indent - 48) - 14, 9);
       pdf.ensureSpace(12);
-      pdf.drawText(block.marker, indent, pdf.y, { fontSize: 9, color: MUTED_RGB });
-      pdf.drawParagraph(lines, indent + 14, { fontSize: 9, color: MUTED_RGB, lineHeight: 12 });
+      pdf.tag("LI", () => {
+        pdf.drawText(block.marker, indent, pdf.y, { fontSize: 9, color: MUTED_RGB, tag: "Lbl" });
+        pdf.tag("LBody", () =>
+          pdf.drawParagraph(lines, indent + 14, { fontSize: 9, color: MUTED_RGB, lineHeight: 12 }),
+        );
+      });
       pdf.y -= 2;
       continue;
     }
     const x = block.kind === "quote" ? 60 : 48;
-    pdf.drawParagraph(wrapPdfText(block.text, 510 - (x - 48), 9), x, {
-      fontSize: 9,
-      color: MUTED_RGB,
-      lineHeight: 12,
-    });
+    pdf.tag(block.kind === "quote" ? "BlockQuote" : "P", () =>
+      pdf.drawParagraph(wrapPdfText(block.text, 510 - (x - 48), 9), x, {
+        fontSize: 9,
+        color: MUTED_RGB,
+        lineHeight: 12,
+      }),
+    );
     pdf.y -= 6;
   }
+  if (inList) pdf.end();
   pdf.y -= 6;
 }
 
@@ -2367,6 +2594,7 @@ function renderInvoicePdfBuffer(
 
   // Meta grid
   const metaTop = pdf.y;
+  pdf.begin("P");
   pdf.drawText(upper("billedTo"), 48, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
   let cy = metaTop - 14;
   if (clientOrg) {
@@ -2385,8 +2613,10 @@ function renderInvoicePdfBuffer(
     pdf.drawText(clientTaxId, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
     cy -= 13;
   }
+  pdf.end();
 
   // Column 2: Issue Date & Due Date
+  pdf.begin("P");
   pdf.drawText(upper("dateOfIssue"), 240, metaTop, {
     fontSize: 8.5,
     bold: true,
@@ -2394,6 +2624,8 @@ function renderInvoicePdfBuffer(
     maxWidth: 105,
   });
   pdf.drawText(fmtDate(inv.createDate), 240, metaTop - 14, { fontSize: 10, color: INK_RGB });
+  pdf.end();
+  pdf.begin("P");
   pdf.drawText(upper("dueDate"), 240, metaTop - 36, {
     fontSize: 8.5,
     bold: true,
@@ -2404,8 +2636,10 @@ function renderInvoicePdfBuffer(
     fontSize: 10,
     color: INK_RGB,
   });
+  pdf.end();
 
   // Column 3: Invoice Number & PO
+  pdf.begin("P");
   pdf.drawText(upper("invoiceNumber"), 350, metaTop, {
     fontSize: 8.5,
     bold: true,
@@ -2417,7 +2651,9 @@ function renderInvoicePdfBuffer(
     bold: true,
     color: INK_RGB,
   });
+  pdf.end();
   if (inv.poNumber) {
+    pdf.begin("P");
     pdf.drawText(upper("poNumber"), 350, metaTop - 36, {
       fontSize: 8.5,
       bold: true,
@@ -2425,9 +2661,11 @@ function renderInvoicePdfBuffer(
       maxWidth: 105,
     });
     pdf.drawText(inv.poNumber, 350, metaTop - 50, { fontSize: 10, color: INK_RGB });
+    pdf.end();
   }
 
   // Column 4: Amount Due Box
+  pdf.begin("P");
   pdf.drawText(`${upper("amountDue")} (${currency})`, 564, metaTop, {
     fontSize: 8.5,
     bold: true,
@@ -2441,6 +2679,7 @@ function renderInvoicePdfBuffer(
     color: INK_RGB,
     align: "right",
   });
+  pdf.end();
 
   pdf.y = Math.min(cy, metaTop - 64) - 10;
 
@@ -2449,6 +2688,7 @@ function renderInvoicePdfBuffer(
   pdf.y -= 18;
 
   // Table header
+  pdf.begin("Table");
   drawLineTableHeader(pdf);
   pdf.tableHeader = drawLineTableHeader;
 
@@ -2459,148 +2699,218 @@ function renderInvoicePdfBuffer(
     pdf.ensureSpace(rowHeight + 20);
 
     const rowTop = pdf.y;
-    if (line.name) {
-      pdf.drawText(line.name, 48, pdf.y, { fontSize: 10, bold: true, color: INK_RGB });
-      pdf.y -= 13;
-    }
-    for (const dl of descLines) {
-      if (dl) {
-        pdf.drawText(dl, 48, pdf.y, { fontSize: 9.5, color: MUTED_RGB });
-        pdf.y -= 12;
+    pdf.begin("TR");
+    pdf.tag("TD", () => {
+      if (line.name) {
+        pdf.drawText(line.name, 48, pdf.y, { fontSize: 10, bold: true, color: INK_RGB });
+        pdf.y -= 13;
       }
-    }
+      for (const dl of descLines) {
+        if (dl) {
+          pdf.drawText(dl, 48, pdf.y, { fontSize: 9.5, color: MUTED_RGB });
+          pdf.y -= 12;
+        }
+      }
+    });
 
     pdf.drawText(pdfRate(line.unitCost, currency), 410, rowTop, {
       fontSize: 9.5,
       color: INK_RGB,
       align: "right",
+      tag: "TD",
     });
-    pdf.drawText(String(line.qty), 468, rowTop, { fontSize: 9.5, color: INK_RGB, align: "right" });
+    pdf.drawText(String(line.qty), 468, rowTop, {
+      fontSize: 9.5,
+      color: INK_RGB,
+      align: "right",
+      tag: "TD",
+    });
     pdf.drawText(pdfMoney(line.amount, currency), 564, rowTop, {
       fontSize: 9.5,
       bold: true,
       color: INK_RGB,
       align: "right",
+      tag: "TD",
     });
+    pdf.end();
 
     pdf.y -= 4;
     pdf.drawLine(48, pdf.y, 564, pdf.y, 0.5, BORDER_RGB);
     pdf.y -= 14;
   }
   pdf.tableHeader = null;
+  pdf.end();
 
   // Totals block
   pdf.ensureSpace(130);
   pdf.y -= 4;
   const labelX = 450;
   const valX = 564;
+  pdf.begin("Table");
 
-  pdf.drawText(T("subtotal"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+  pdf.begin("TR");
+  pdf.drawText(T("subtotal"), labelX, pdf.y, {
+    fontSize: 9.5,
+    color: MUTED_RGB,
+    align: "right",
+    tag: "TH",
+    attrs: ROW_HEADER,
+  });
   pdf.drawText(pdfMoney(subtotal, currency), valX, pdf.y, {
     fontSize: 9.5,
     bold: true,
     color: INK_RGB,
     align: "right",
+    tag: "TD",
   });
+  pdf.end();
   pdf.y -= 15;
 
   if (discountTotal > 0) {
-    pdf.drawText(T("discount"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+    pdf.begin("TR");
+    pdf.drawText(T("discount"), labelX, pdf.y, {
+      fontSize: 9.5,
+      color: MUTED_RGB,
+      align: "right",
+      tag: "TH",
+      attrs: ROW_HEADER,
+    });
     pdf.drawText(`-${pdfMoney(discountTotal, currency)}`, valX, pdf.y, {
       fontSize: 9.5,
       bold: true,
       color: INK_RGB,
       align: "right",
+      tag: "TD",
     });
+    pdf.end();
     pdf.y -= 15;
   }
 
   for (const tax of taxTotal > 0 ? taxGroups(lines, sender.taxNumbers) : []) {
+    pdf.begin("TR");
     pdf.drawText(tax.label, labelX, pdf.y, {
       fontSize: 9.5,
       color: MUTED_RGB,
       align: "right",
+      tag: "TH",
+      attrs: ROW_HEADER,
     });
     pdf.drawText(pdfMoney(tax.amount, currency), valX, pdf.y, {
       fontSize: 9.5,
       bold: true,
       color: INK_RGB,
       align: "right",
+      tag: "TD",
     });
+    pdf.end();
     pdf.y -= 15;
   }
 
   pdf.drawLine(320, pdf.y + 8, 564, pdf.y + 8, 0.75, BORDER_RGB);
+  pdf.begin("TR");
   pdf.drawText(T("total"), labelX, pdf.y - 4, {
     fontSize: 10,
     bold: true,
     color: INK_RGB,
     align: "right",
+    tag: "TH",
+    attrs: ROW_HEADER,
   });
   pdf.drawText(pdfMoney(totalAmount, currency), valX, pdf.y - 4, {
     fontSize: 10,
     bold: true,
     color: INK_RGB,
     align: "right",
+    tag: "TD",
   });
+  pdf.end();
   pdf.y -= 19;
 
   const invDeposit = depositOf(rawObj, totalAmount);
   if (invDeposit) {
+    pdf.begin("TR");
     pdf.drawText(depositLabel(invDeposit), labelX, pdf.y, {
       fontSize: 9.5,
       color: MUTED_RGB,
       align: "right",
+      tag: "TH",
+      attrs: ROW_HEADER,
     });
     pdf.drawText(pdfMoney(invDeposit.amount, currency), valX, pdf.y, {
       fontSize: 9.5,
       bold: true,
       color: INK_RGB,
       align: "right",
+      tag: "TD",
     });
+    pdf.end();
     pdf.y -= 15;
   }
 
-  pdf.drawText(T("amountPaid"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+  pdf.begin("TR");
+  pdf.drawText(T("amountPaid"), labelX, pdf.y, {
+    fontSize: 9.5,
+    color: MUTED_RGB,
+    align: "right",
+    tag: "TH",
+    attrs: ROW_HEADER,
+  });
   pdf.drawText(pdfMoney(paidSplit.applied, currency), valX, pdf.y, {
     fontSize: 9.5,
     bold: true,
     color: INK_RGB,
     align: "right",
+    tag: "TD",
   });
+  pdf.end();
   pdf.y -= 12;
   // Paid above the total became the client's credit (FreshBooks shows the total as paid).
   if (paidSplit.overpaid > 0) {
     pdf.y -= 3;
-    pdf.drawText(T("overpaid"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+    pdf.begin("TR");
+    pdf.drawText(T("overpaid"), labelX, pdf.y, {
+      fontSize: 9.5,
+      color: MUTED_RGB,
+      align: "right",
+      tag: "TH",
+      attrs: ROW_HEADER,
+    });
     pdf.drawText(pdfMoney(paidSplit.overpaid, currency), valX, pdf.y, {
       fontSize: 9.5,
       bold: true,
       color: INK_RGB,
       align: "right",
+      tag: "TD",
     });
+    pdf.end();
     pdf.y -= 12;
   }
 
   // Amount Due row with top rule + double underline
   pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
   pdf.y -= 15;
+  pdf.begin("TR");
   pdf.drawText(`${T("amountDue")} (${currency})`, labelX, pdf.y, {
     fontSize: 11,
     bold: true,
     color: INK_RGB,
     align: "right",
+    tag: "TH",
+    attrs: ROW_HEADER,
   });
   pdf.drawText(pdfMoney(outstandingAmount, currency), valX, pdf.y, {
     fontSize: 11,
     bold: true,
     color: INK_RGB,
     align: "right",
+    tag: "TD",
   });
+  pdf.end();
   pdf.y -= 6;
   pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
   pdf.drawLine(320, pdf.y - 2.5, 564, pdf.y - 2.5, 1.0, INK_RGB);
   pdf.y -= 24;
+  pdf.end();
 
   // Payment schedule, then Notes & Terms
   const scheduleRows = scheduleTextLines(db, inv, currency);
@@ -2702,6 +3012,7 @@ function renderEstimatePdfBuffer(
   pdf.runningTitle = docNo;
 
   const metaTop = pdf.y;
+  pdf.begin("P");
   pdf.drawText(upper("preparedFor"), 48, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
   let cy = metaTop - 14;
   if (clientOrg) {
@@ -2721,7 +3032,9 @@ function renderEstimatePdfBuffer(
     pdf.drawText(clientTaxId, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
     cy -= 13;
   }
+  pdf.end();
 
+  pdf.begin("P");
   pdf.drawText(upper("dateOfIssue"), 240, metaTop, {
     fontSize: 8.5,
     bold: true,
@@ -2729,7 +3042,9 @@ function renderEstimatePdfBuffer(
     maxWidth: 105,
   });
   pdf.drawText(fmtDate(est.createDate), 240, metaTop - 14, { fontSize: 10, color: INK_RGB });
+  pdf.end();
   if (validUntil) {
+    pdf.begin("P");
     pdf.drawText(upper("validUntil"), 240, metaTop - 36, {
       fontSize: 8.5,
       bold: true,
@@ -2737,8 +3052,10 @@ function renderEstimatePdfBuffer(
       maxWidth: 105,
     });
     pdf.drawText(fmtDate(validUntil), 240, metaTop - 50, { fontSize: 10, color: INK_RGB });
+    pdf.end();
   }
 
+  pdf.begin("P");
   pdf.drawText(numberLabel.toLocaleUpperCase(DOC_LOCALE), 350, metaTop, {
     fontSize: 8.5,
     bold: true,
@@ -2750,7 +3067,9 @@ function renderEstimatePdfBuffer(
     bold: true,
     color: INK_RGB,
   });
+  pdf.end();
 
+  pdf.begin("P");
   pdf.drawText(`${totalLabel.toLocaleUpperCase(DOC_LOCALE)} (${currency})`, 564, metaTop, {
     fontSize: 8.5,
     bold: true,
@@ -2764,6 +3083,7 @@ function renderEstimatePdfBuffer(
     color: INK_RGB,
     align: "right",
   });
+  pdf.end();
 
   pdf.y = Math.min(cy, metaTop - (validUntil ? 64 : 50)) - 10;
   pdf.drawRect(48, pdf.y, 516, 2.5, ACCENT_RGB);
@@ -2778,6 +3098,7 @@ function renderEstimatePdfBuffer(
     );
   }
 
+  pdf.begin("Table");
   drawLineTableHeader(pdf);
   pdf.tableHeader = drawLineTableHeader;
 
@@ -2787,89 +3108,130 @@ function renderEstimatePdfBuffer(
     pdf.ensureSpace(rowHeight + 20);
 
     const rowTop = pdf.y;
-    if (line.name) {
-      pdf.drawText(line.name, 48, pdf.y, { fontSize: 10, bold: true, color: INK_RGB });
-      pdf.y -= 13;
-    }
-    for (const dl of descLines) {
-      if (dl) {
-        pdf.drawText(dl, 48, pdf.y, { fontSize: 9.5, color: MUTED_RGB });
-        pdf.y -= 12;
+    pdf.begin("TR");
+    pdf.tag("TD", () => {
+      if (line.name) {
+        pdf.drawText(line.name, 48, pdf.y, { fontSize: 10, bold: true, color: INK_RGB });
+        pdf.y -= 13;
       }
-    }
+      for (const dl of descLines) {
+        if (dl) {
+          pdf.drawText(dl, 48, pdf.y, { fontSize: 9.5, color: MUTED_RGB });
+          pdf.y -= 12;
+        }
+      }
+    });
 
     pdf.drawText(pdfRate(line.unitCost, currency), 410, rowTop, {
       fontSize: 9.5,
       color: INK_RGB,
       align: "right",
+      tag: "TD",
     });
-    pdf.drawText(String(line.qty), 468, rowTop, { fontSize: 9.5, color: INK_RGB, align: "right" });
+    pdf.drawText(String(line.qty), 468, rowTop, {
+      fontSize: 9.5,
+      color: INK_RGB,
+      align: "right",
+      tag: "TD",
+    });
     pdf.drawText(pdfMoney(line.amount, currency), 564, rowTop, {
       fontSize: 9.5,
       bold: true,
       color: INK_RGB,
       align: "right",
+      tag: "TD",
     });
+    pdf.end();
 
     pdf.y -= 4;
     pdf.drawLine(48, pdf.y, 564, pdf.y, 0.5, BORDER_RGB);
     pdf.y -= 14;
   }
   pdf.tableHeader = null;
+  pdf.end();
 
   pdf.ensureSpace(100);
   const labelX = 450;
   const valX = 564;
+  pdf.begin("Table");
 
-  pdf.drawText(T("subtotal"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+  pdf.begin("TR");
+  pdf.drawText(T("subtotal"), labelX, pdf.y, {
+    fontSize: 9.5,
+    color: MUTED_RGB,
+    align: "right",
+    tag: "TH",
+    attrs: ROW_HEADER,
+  });
   pdf.drawText(pdfMoney(subtotal, currency), valX, pdf.y, {
     fontSize: 9.5,
     bold: true,
     color: INK_RGB,
     align: "right",
+    tag: "TD",
   });
+  pdf.end();
   pdf.y -= 15;
 
   if (discountTotal > 0) {
-    pdf.drawText(T("discount"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+    pdf.begin("TR");
+    pdf.drawText(T("discount"), labelX, pdf.y, {
+      fontSize: 9.5,
+      color: MUTED_RGB,
+      align: "right",
+      tag: "TH",
+      attrs: ROW_HEADER,
+    });
     pdf.drawText(`-${pdfMoney(discountTotal, currency)}`, valX, pdf.y, {
       fontSize: 9.5,
       bold: true,
       color: INK_RGB,
       align: "right",
+      tag: "TD",
     });
+    pdf.end();
     pdf.y -= 15;
   }
 
   for (const tax of taxTotal > 0 ? taxGroups(lines, sender.taxNumbers) : []) {
+    pdf.begin("TR");
     pdf.drawText(tax.label, labelX, pdf.y, {
       fontSize: 9.5,
       color: MUTED_RGB,
       align: "right",
+      tag: "TH",
+      attrs: ROW_HEADER,
     });
     pdf.drawText(pdfMoney(tax.amount, currency), valX, pdf.y, {
       fontSize: 9.5,
       bold: true,
       color: INK_RGB,
       align: "right",
+      tag: "TD",
     });
+    pdf.end();
     pdf.y -= 15;
   }
 
   pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
   pdf.y -= 15;
+  pdf.begin("TR");
   pdf.drawText(`${totalLabel} (${currency})`, labelX, pdf.y, {
     fontSize: 11,
     bold: true,
     color: INK_RGB,
     align: "right",
+    tag: "TH",
+    attrs: ROW_HEADER,
   });
   pdf.drawText(pdfMoney(totalAmount, currency), valX, pdf.y, {
     fontSize: 11,
     bold: true,
     color: INK_RGB,
     align: "right",
+    tag: "TD",
   });
+  pdf.end();
   pdf.y -= 6;
   pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
   pdf.drawLine(320, pdf.y - 2.5, 564, pdf.y - 2.5, 1.0, INK_RGB);
@@ -2877,19 +3239,25 @@ function renderEstimatePdfBuffer(
 
   const estDeposit = depositOf(rawObj, totalAmount);
   if (estDeposit) {
+    pdf.begin("TR");
     pdf.drawText(depositLabel(estDeposit), labelX, pdf.y, {
       fontSize: 9.5,
       color: MUTED_RGB,
       align: "right",
+      tag: "TH",
+      attrs: ROW_HEADER,
     });
     pdf.drawText(pdfMoney(estDeposit.amount, currency), valX, pdf.y, {
       fontSize: 9.5,
       bold: true,
       color: INK_RGB,
       align: "right",
+      tag: "TD",
     });
+    pdf.end();
     pdf.y -= 24;
   }
+  pdf.end();
 
   if (est.notes) drawTextSection(pdf, T("notes"), est.notes);
   if (est.terms) drawTextSection(pdf, T("terms"), est.terms);
@@ -2928,6 +3296,7 @@ function renderClientStatementPdfBuffer(
   pdf.runningTitle = T("statementOfAccount");
 
   const metaTop = pdf.y;
+  pdf.begin("P");
   pdf.drawText(upper("statementFor"), 48, metaTop, {
     fontSize: 8.5,
     bold: true,
@@ -2939,7 +3308,9 @@ function renderClientStatementPdfBuffer(
     pdf.drawText(line, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
     cy -= 13;
   }
+  pdf.end();
 
+  pdf.begin("P");
   pdf.drawText(upper("statementDate"), 240, metaTop, {
     fontSize: 8.5,
     bold: true,
@@ -2950,7 +3321,9 @@ function renderClientStatementPdfBuffer(
     fontSize: 10,
     color: INK_RGB,
   });
+  pdf.end();
   if (periodText) {
+    pdf.begin("P");
     pdf.drawText(upper("period"), 240, metaTop - 34, {
       fontSize: 8.5,
       bold: true,
@@ -2958,8 +3331,10 @@ function renderClientStatementPdfBuffer(
       maxWidth: 105,
     });
     pdf.drawText(periodText, 240, metaTop - 48, { fontSize: 9, color: INK_RGB, maxWidth: 105 });
+    pdf.end();
   }
 
+  pdf.begin("P");
   pdf.drawText(upper("totalInvoiced"), 350, metaTop, {
     fontSize: 8.5,
     bold: true,
@@ -2970,6 +3345,8 @@ function renderClientStatementPdfBuffer(
     fontSize: 10,
     color: INK_RGB,
   });
+  pdf.end();
+  pdf.begin("P");
   pdf.drawText(upper("totalPaid"), 350, metaTop - 34, {
     fontSize: 8.5,
     bold: true,
@@ -2977,7 +3354,9 @@ function renderClientStatementPdfBuffer(
     maxWidth: 105,
   });
   pdf.drawText(pdfMoney(totalPaid, currency), 350, metaTop - 48, { fontSize: 10, color: INK_RGB });
+  pdf.end();
 
+  pdf.begin("P");
   pdf.drawText(`${upper("balanceDue")} (${currency})`, 564, metaTop, {
     maxWidth: 110,
     fontSize: 8.5,
@@ -2991,6 +3370,7 @@ function renderClientStatementPdfBuffer(
     color: INK_RGB,
     align: "right",
   });
+  pdf.end();
 
   pdf.y = Math.min(cy - 10, metaTop - 68);
   pdf.drawRect(48, pdf.y, 516, 2.5, ACCENT_RGB);
@@ -2998,25 +3378,20 @@ function renderClientStatementPdfBuffer(
 
   // One currency's rows and balance: the client's own currency, then each other one.
   const drawSection = (x: ClientStatement) => {
-    pdf.drawText(upper("date"), 48, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-    pdf.drawText(upper("document"), 118, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-    pdf.drawText(upper("amount"), 410, pdf.y, {
+    const th = {
       fontSize: 8.5,
       bold: true,
       color: ACCENT_RGB,
-      align: "right",
-    });
-    pdf.drawText(upper("payment"), 485, pdf.y, {
-      fontSize: 8.5,
-      bold: true,
-      color: ACCENT_RGB,
-      align: "right",
-    });
-    pdf.drawText(upper("balance"), 564, pdf.y, {
-      fontSize: 8.5,
-      bold: true,
-      color: ACCENT_RGB,
-      align: "right",
+      tag: "TH",
+      attrs: thScope("Column"),
+    };
+    pdf.begin("Table");
+    pdf.tag("TR", () => {
+      pdf.drawText(upper("date"), 48, pdf.y, th);
+      pdf.drawText(upper("document"), 118, pdf.y, th);
+      pdf.drawText(upper("amount"), 410, pdf.y, { ...th, align: "right" });
+      pdf.drawText(upper("payment"), 485, pdf.y, { ...th, align: "right" });
+      pdf.drawText(upper("balance"), 564, pdf.y, { ...th, align: "right" });
     });
     pdf.y -= 8;
     pdf.drawLine(48, pdf.y, 564, pdf.y, 0.75, BORDER_RGB);
@@ -3030,15 +3405,33 @@ function renderClientStatementPdfBuffer(
       balance: number,
     ) => {
       pdf.ensureSpace(26);
-      pdf.drawText(date, 48, pdf.y, { fontSize: 9, color: MUTED_RGB });
-      pdf.drawText(label.slice(0, 40), 118, pdf.y, { fontSize: 9.5, bold: true, color: INK_RGB });
-      pdf.drawText(charge, 410, pdf.y, { fontSize: 9, color: INK_RGB, align: "right" });
-      pdf.drawText(credit, 485, pdf.y, { fontSize: 9, color: INK_RGB, align: "right" });
-      pdf.drawText(pdfMoney(balance, x.currency), 564, pdf.y, {
-        fontSize: 9.5,
-        bold: true,
-        color: INK_RGB,
-        align: "right",
+      pdf.tag("TR", () => {
+        pdf.drawText(date, 48, pdf.y, { fontSize: 9, color: MUTED_RGB, tag: "TD" });
+        pdf.drawText(label.slice(0, 40), 118, pdf.y, {
+          fontSize: 9.5,
+          bold: true,
+          color: INK_RGB,
+          tag: "TD",
+        });
+        pdf.drawText(charge, 410, pdf.y, {
+          fontSize: 9,
+          color: INK_RGB,
+          align: "right",
+          tag: "TD",
+        });
+        pdf.drawText(credit, 485, pdf.y, {
+          fontSize: 9,
+          color: INK_RGB,
+          align: "right",
+          tag: "TD",
+        });
+        pdf.drawText(pdfMoney(balance, x.currency), 564, pdf.y, {
+          fontSize: 9.5,
+          bold: true,
+          color: INK_RGB,
+          align: "right",
+          tag: "TD",
+        });
       });
       pdf.y -= 6;
       pdf.drawLine(48, pdf.y, 564, pdf.y, 0.5, BORDER_RGB);
@@ -3049,7 +3442,14 @@ function renderClientStatementPdfBuffer(
     }
     if (x.rows.length === 0) {
       pdf.ensureSpace(26);
-      pdf.drawText(T("noActivity"), 48, pdf.y, { fontSize: 9.5, color: MUTED_RGB });
+      pdf.tag("TR", () =>
+        pdf.drawText(T("noActivity"), 48, pdf.y, {
+          fontSize: 9.5,
+          color: MUTED_RGB,
+          tag: "TD",
+          attrs: "<< /O /Table /ColSpan 5 >>",
+        }),
+      );
       pdf.y -= 19;
     }
     for (const r of x.rows) {
@@ -3066,28 +3466,37 @@ function renderClientStatementPdfBuffer(
       );
     }
 
+    pdf.end();
+
     pdf.ensureSpace(80);
     pdf.y -= 6;
     const labelX = 450;
     const valX = 564;
+    pdf.begin("Table");
     pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
     pdf.y -= 15;
+    pdf.begin("TR");
     pdf.drawText(`${T("balanceDue")} (${x.currency})`, labelX, pdf.y, {
       fontSize: 11,
       bold: true,
       color: INK_RGB,
       align: "right",
+      tag: "TH",
+      attrs: ROW_HEADER,
     });
     pdf.drawText(pdfMoney(fromMinorNum(x.closingMinor), x.currency), valX, pdf.y, {
       fontSize: 11,
       bold: true,
       color: INK_RGB,
       align: "right",
+      tag: "TD",
     });
+    pdf.end();
     pdf.y -= 6;
     pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
     pdf.drawLine(320, pdf.y - 2.5, 564, pdf.y - 2.5, 1.0, INK_RGB);
     pdf.y -= 24;
+    pdf.end();
   };
   drawSection(st);
   for (const o of others) {
@@ -3096,22 +3505,24 @@ function renderClientStatementPdfBuffer(
       `${T("statementOfAccount")} (${o.currency}): ${T("balanceDue")} ${pdfMoney(fromMinorNum(o.closingMinor), o.currency)}`,
       48,
       pdf.y,
-      { fontSize: 11, bold: true, color: INK_RGB },
+      { fontSize: 11, bold: true, color: INK_RGB, tag: "H2" },
     );
     pdf.y -= 20;
     drawSection(o);
   }
 
   if (sender.taxNumber) {
-    pdf.drawText(upper("taxRegistration"), 48, pdf.y, {
-      fontSize: 8.5,
-      bold: true,
-      color: ACCENT_RGB,
-    });
-    pdf.y -= 13;
-    pdf.drawText(`${sender.taxName || T("tax")} # ${sender.taxNumber}`, 48, pdf.y, {
-      fontSize: 9,
-      color: MUTED_RGB,
+    pdf.tag("P", () => {
+      pdf.drawText(upper("taxRegistration"), 48, pdf.y, {
+        fontSize: 8.5,
+        bold: true,
+        color: ACCENT_RGB,
+      });
+      pdf.y -= 13;
+      pdf.drawText(`${sender.taxName || T("tax")} # ${sender.taxNumber}`, 48, pdf.y, {
+        fontSize: 9,
+        color: MUTED_RGB,
+      });
     });
   }
 
@@ -3177,12 +3588,15 @@ function renderAgreementPdfBuffer(
   const pdf = startPdf(sender);
   drawSenderHeader(pdf, sender, at("agreement"));
   pdf.runningTitle = at("agreementNo", { number: input.number });
+  pdf.title = `${input.title} — ${pdf.runningTitle}`;
 
-  for (const line of wrapPdfText(input.title, 516, 16)) {
-    pdf.ensureSpace(20);
-    pdf.drawText(line, 48, pdf.y, { fontSize: 16, bold: true, color: INK_RGB });
-    pdf.y -= 20;
-  }
+  pdf.tag("H2", () => {
+    for (const line of wrapPdfText(input.title, 516, 16)) {
+      pdf.ensureSpace(20);
+      pdf.drawText(line, 48, pdf.y, { fontSize: 16, bold: true, color: INK_RGB });
+      pdf.y -= 20;
+    }
+  });
   const facts = [
     at("agreementNo", { number: input.number }),
     input.clientName ? `${at("preparedFor")}: ${input.clientName}` : "",
@@ -3205,6 +3619,7 @@ function renderAgreementPdfBuffer(
     fontSize: 8.5,
     bold: true,
     color: ACCENT_RGB,
+    tag: "H2",
   });
   pdf.y -= 18;
   const blocks = [
@@ -3215,6 +3630,7 @@ function renderAgreementPdfBuffer(
   ];
   for (const { s, label } of blocks) {
     pdf.ensureSpace(96);
+    pdf.begin("Div");
     const top = pdf.y;
     if (label) {
       pdf.drawText(label, 48, top, { fontSize: 8.5, color: MUTED_RGB });
@@ -3223,7 +3639,14 @@ function renderAgreementPdfBuffer(
     const lineY = pdf.y - 46;
     if (s.signedAt && s.type === "drawn" && s.image) {
       const scale = Math.min(220 / s.image.width, 44 / s.image.height);
-      pdf.drawImage(s.image, 48, lineY + 2, s.image.width * scale, s.image.height * scale);
+      pdf.drawImage(
+        s.image,
+        48,
+        lineY + 2,
+        s.image.width * scale,
+        s.image.height * scale,
+        `${s.name}: ${at("signedOn", { date: `${utcStamp(s.signedAt)} UTC` })}`,
+      );
     } else if (s.signedAt && s.text) {
       pdf.drawText(s.text, 52, lineY + 8, { fontSize: 18, color: INK_RGB, maxWidth: 260 });
     }
@@ -3237,6 +3660,7 @@ function renderAgreementPdfBuffer(
     ].filter(Boolean);
     pdf.drawText(meta.join("  ·  "), 48, pdf.y, { fontSize: 8.5, color: MUTED_RGB });
     pdf.y -= 26;
+    pdf.end();
   }
 
   // The audit trail, on its own page.
@@ -3245,45 +3669,41 @@ function renderAgreementPdfBuffer(
     fontSize: 11,
     bold: true,
     color: ACCENT_RGB,
+    tag: "H2",
   });
   pdf.y -= 20;
-  const kv = (k: string, v: string) => {
-    pdf.drawText(k, 48, pdf.y, { fontSize: 9, bold: true, color: INK_RGB });
-    for (const line of wrapPdfText(v, 400, 9)) {
-      pdf.drawText(line, 164, pdf.y, { fontSize: 9, color: INK_RGB });
-      pdf.y -= 12;
-    }
-  };
+  const kv = (k: string, v: string) =>
+    pdf.tag("P", () => {
+      pdf.drawText(k, 48, pdf.y, { fontSize: 9, bold: true, color: INK_RGB });
+      for (const line of wrapPdfText(v, 400, 9)) {
+        pdf.drawText(line, 164, pdf.y, { fontSize: 9, color: INK_RGB });
+        pdf.y -= 12;
+      }
+    });
   kv(at("agreement"), `${input.number} · ${input.title}`);
   kv(at("agreementId"), input.sourceId);
   kv(at("documentHash"), input.contentHash ?? "—");
   pdf.y -= 2;
-  pdf.drawParagraph(wrapPdfText(`${at("hashNote")} ${at("timesUtc")}`, 516, 8.5), 48, {
-    fontSize: 8.5,
-    color: MUTED_RGB,
-    lineHeight: 11,
-  });
+  pdf.tag("P", () =>
+    pdf.drawParagraph(wrapPdfText(`${at("hashNote")} ${at("timesUtc")}`, 516, 8.5), 48, {
+      fontSize: 8.5,
+      color: MUTED_RGB,
+      lineHeight: 11,
+    }),
+  );
   pdf.y -= 10;
   const header = () => {
-    pdf.drawText(at("colTime").toLocaleUpperCase(DOC_LOCALE), 48, pdf.y, {
-      fontSize: 8,
-      bold: true,
-      color: ACCENT_RGB,
-    });
-    pdf.drawText(at("colEvent").toLocaleUpperCase(DOC_LOCALE), 150, pdf.y, {
-      fontSize: 8,
-      bold: true,
-      color: ACCENT_RGB,
-    });
-    pdf.drawText(at("colDetails").toLocaleUpperCase(DOC_LOCALE), 340, pdf.y, {
-      fontSize: 8,
-      bold: true,
-      color: ACCENT_RGB,
+    const th = { fontSize: 8, bold: true, color: ACCENT_RGB, tag: "TH", attrs: thScope("Column") };
+    pdf.tag("TR", () => {
+      pdf.drawText(at("colTime").toLocaleUpperCase(DOC_LOCALE), 48, pdf.y, th);
+      pdf.drawText(at("colEvent").toLocaleUpperCase(DOC_LOCALE), 150, pdf.y, th);
+      pdf.drawText(at("colDetails").toLocaleUpperCase(DOC_LOCALE), 340, pdf.y, th);
     });
     pdf.y -= 7;
     pdf.drawLine(48, pdf.y, 564, pdf.y, 0.75, BORDER_RGB);
     pdf.y -= 12;
   };
+  pdf.begin("Table");
   header();
   pdf.tableHeader = header;
   for (const ev of input.events) {
@@ -3292,16 +3712,23 @@ function renderAgreementPdfBuffer(
     const rows = Math.max(what.length, details.length, 1);
     pdf.ensureSpace(rows * 11 + 4);
     const y = pdf.y;
-    pdf.drawText(utcStamp(ev.at), 48, y, { fontSize: 8.5, color: INK_RGB });
-    what.forEach((line, i) =>
-      pdf.drawText(line, 150, y - i * 11, { fontSize: 8.5, color: INK_RGB }),
-    );
-    details.forEach((line, i) =>
-      pdf.drawText(line, 340, y - i * 11, { fontSize: 8, color: MUTED_RGB }),
-    );
+    pdf.tag("TR", () => {
+      pdf.drawText(utcStamp(ev.at), 48, y, { fontSize: 8.5, color: INK_RGB, tag: "TD" });
+      pdf.tag("TD", () =>
+        what.forEach((line, i) =>
+          pdf.drawText(line, 150, y - i * 11, { fontSize: 8.5, color: INK_RGB }),
+        ),
+      );
+      pdf.tag("TD", () =>
+        details.forEach((line, i) =>
+          pdf.drawText(line, 340, y - i * 11, { fontSize: 8, color: MUTED_RGB }),
+        ),
+      );
+    });
     pdf.y = y - rows * 11 - 5;
   }
   pdf.tableHeader = null;
+  pdf.end();
   return pdf.toBuffer();
 }
 

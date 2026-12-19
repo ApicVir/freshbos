@@ -110,7 +110,7 @@ describe("pdf-service", () => {
     expect(buf).not.toBeNull();
     const text = buf!.toString("latin1");
     expect(text).toContain("Société Générale");
-    expect(text.startsWith("%PDF-1.4")).toBe(true);
+    expect(text.startsWith("%PDF-1.7")).toBe(true);
   });
 
   it("shows valid-until, proposal sections and deposit on estimates", () => {
