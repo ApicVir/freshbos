@@ -3,7 +3,8 @@
  * payload's `audit` key, and how it reads in the Audit Log report and a record's history.
  *
  * Each change to an invoice, estimate, payment, credit, expense, bill, bill payment, journal entry,
- * other income, tax payment or time entry (and their lines) says what kind of change it was
+ * other income, tax payment, time entry or recurring template (and their lines, each by position,
+ * with its category, amounts and taxes) says what kind of change it was
  * (created, edited, deleted, restored) and the value of every accounting field before and after:
  * amounts, dates, taxes, accounts, client and status. Taken in order, a record's events rebuild
  * every version it had. Only named fields are kept (src/server/audit/record-changes.ts): accounting
@@ -52,6 +53,7 @@ export const AUDIT_RESOURCE_LABELS: Record<string, string> = {
   otherIncomes: "Other income",
   otherIncome: "Other income",
   taxPayments: "Tax payment",
+  recurringProfiles: "Recurring template",
   timeEntries: "Time entry",
 };
 
@@ -126,6 +128,11 @@ const FIELD_LABELS: Record<string, string> = {
   taxAmount1: "Tax 1 amount",
   taxAmount2: "Tax 2 amount",
   reference: "Reference",
+  nextDate: "Next issue date",
+  frequency: "Frequency",
+  occurrences: "Occurrences",
+  autoBill: "Auto-bill",
+  profileNumber: "Template number",
   notes: "Notes",
   note: "Note",
   terms: "Terms",

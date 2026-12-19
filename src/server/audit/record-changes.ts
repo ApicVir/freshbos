@@ -23,7 +23,7 @@ import type {
 } from "../../shared/audit-changes";
 import { formatMinor } from "../../shared/money";
 import { localDateTimeISO } from "../../shared/business";
-import { billTaxes } from "../repositories/bill-tax";
+import { billAuditLines, billTaxes } from "../repositories/bill-tax";
 import { loadReportBusinessInfo } from "../repositories/business-info";
 import { eventActor, userNames } from "../repositories/reports";
 import { getResource, isTypedResource } from "../repositories/resources";
@@ -175,6 +175,8 @@ const SPECS: Record<string, Spec> = {
       return {
         ...bill,
         category: raw.category ?? null,
+        // The lines the ledger posts, each with its own category (#278), not the bill_lines copy.
+        lines: billAuditLines(bill.rawJson),
         taxes: billTaxes(bill.rawJson).map((t) => ({
           taxName: t.name,
           taxPercent: t.percent,
@@ -195,7 +197,7 @@ const SPECS: Record<string, Spec> = {
       "notes",
     ],
     lists: {
-      lines: lines(["description", "amount"]),
+      lines: lines(["category", ...DOCUMENT_LINE_FIELDS.filter((f) => f !== "name")]),
       taxes: lines(["taxName", "taxPercent", "taxAmount"], "taxes"),
     },
   },
@@ -224,7 +226,7 @@ const SPECS: Record<string, Spec> = {
     lists: {
       lines: {
         from: (row) => parseJson(row.linesJson),
-        fields: ["accountSourceId", "subAccountSourceId", "debit", "credit"],
+        fields: ["accountSourceId", "subAccountSourceId", "debit", "credit", "description"],
       },
     },
   },
@@ -248,6 +250,42 @@ const SPECS: Record<string, Spec> = {
         fields: ["name", "taxName", "percent", "taxPercent", "amount", "taxAmount"],
       },
     },
+  },
+  recurringProfiles: {
+    // A recurring template's lines are stored as JSON in the document-math shape (qty, unitCost,
+    // lineSubtotal); named like an invoice's so the history reads the same.
+    load: (db, id) => {
+      const profile = getResource(db, "recurringProfiles", id) as Row | undefined;
+      if (!profile) return undefined;
+      const items = parseJson(profile.linesJson);
+      return {
+        ...profile,
+        lines: (Array.isArray(items) ? items : []).map((l: Row) => ({
+          ...l,
+          quantity: l.quantity ?? l.qty,
+          unitCostAmount: l.unitCostAmount ?? l.unitCost,
+          amount: l.amount ?? l.lineSubtotal,
+        })),
+      };
+    },
+    fields: [
+      "profileNumber",
+      "clientSourceId",
+      "createDate",
+      "nextDate",
+      "frequency",
+      "occurrences",
+      "currencyCode",
+      "amount",
+      "discountValue",
+      "discountTotal",
+      "autoBill",
+      "status",
+      "visibilityState",
+      "notes",
+      "terms",
+    ],
+    lists: { lines: lines(DOCUMENT_LINE_FIELDS) },
   },
   taxPayments: {
     load: (db, id) => {
