@@ -15,6 +15,7 @@ import {
   cardAmountProblem,
   chargeStepMinor,
   MAX_TIP,
+  splitCardStep,
   stripeCardCharge,
 } from "../../shared/gateway-amounts";
 import type { ReactNode } from "react";
@@ -549,11 +550,6 @@ export function PublicInvoicePortalPage() {
     : openInstallments.length > 1
       ? selectedInstallmentsDue(openInstallments, ticked, outstanding)
       : num(installment.due);
-  // Rounded to the cent once, the way the server reads it: the button shows what is charged.
-  const chosenAmount =
-    allowPartial && payAmount.trim()
-      ? Number(normalizeMoney(payAmount, moneyDecimals(currency)))
-      : outstanding;
   const chosenTip = allowTips && tipAmount.trim() ? Number(tipAmount) : 0;
   // Each field's text, read as is: 75.555 is never charged as 75.56, nor as the balance (#701).
   const typedDecimals = (text: string) => /\.(\d*)$/.exec(text.trim())?.[1]?.length ?? 0;
@@ -571,7 +567,20 @@ export function PublicInvoicePortalPage() {
     onlineOffered &&
     cardAmountProblem(outstandingMinor, outstandingMinor, currency ?? "USD", gateway)?.status ===
       409;
-  const canPayOnline = onlineOffered && !balanceBlocked;
+  // With partial payments on, the whole units of such a balance (¥798 of ¥798.50) can still be paid
+  // online: the amount starts there, and the client is told the business settles the rest (#701).
+  const { wholeMinor, fractionMinor } = splitCardStep(outstandingMinor, currency ?? "USD", gateway);
+  const payableWhole = Number(formatCurrencyMinor(wholeMinor, currency));
+  const wholePartOnline =
+    balanceBlocked && allowPartial && wholeMinor > 0 && payableWhole >= minimum - 1e-9;
+  const canPayOnline = onlineOffered && (!balanceBlocked || wholePartOnline);
+  // The most that can be paid online: the balance, or its whole units.
+  const maxPayable = wholePartOnline ? payableWhole : outstanding;
+  // Rounded to the cent once, the way the server reads it: the button shows what is charged.
+  const chosenAmount =
+    allowPartial && payAmount.trim()
+      ? Number(normalizeMoney(payAmount, moneyDecimals(currency)))
+      : maxPayable;
   const amountDecimals =
     cardStep > 1 && moneyDecimals(currency) === 3
       ? 2
@@ -612,11 +621,11 @@ export function PublicInvoicePortalPage() {
     !Number.isFinite(chosenAmount) ||
     chosenAmount < minimum - 1e-9 ||
     chosenAmount <= 0 ||
-    chosenAmount > outstanding + 1e-9 ||
+    chosenAmount > maxPayable + 1e-9 ||
     offStep
       ? t("enterAmountBetween", {
           min: fmtMoney(minimum, currency),
-          max: fmtMoney(outstanding, currency),
+          max: fmtMoney(maxPayable, currency),
         })
       : tipProblem;
   const cardChargeNote = str(
@@ -658,7 +667,7 @@ export function PublicInvoicePortalPage() {
         ? moneyText(depositDue, currency)
         : pay === "installment"
           ? moneyText(installmentDue, currency)
-          : pay !== "full" && allowPartial && payAmount.trim()
+          : pay !== "full" && allowPartial && (payAmount.trim() || wholePartOnline)
             ? moneyText(chosenAmount, currency)
             : undefined;
     try {
@@ -699,7 +708,10 @@ export function PublicInvoicePortalPage() {
     setPayingSaved(true);
     const outcome = await payWithSavedMethod(t, savedMethod, {
       token,
-      amount: allowPartial && payAmount.trim() ? moneyText(chosenAmount, currency) : undefined,
+      amount:
+        allowPartial && (payAmount.trim() || wholePartOnline)
+          ? moneyText(chosenAmount, currency)
+          : undefined,
       formatAmount: (amount) => fmtMoney(num(amount), currency),
     });
     setPayingSaved(false);
@@ -854,7 +866,8 @@ export function PublicInvoicePortalPage() {
             <button
               type="button"
               className="btn"
-              disabled={payState === "redirecting" || Boolean(tipProblem)}
+              // The whole of a ¥798.50 balance can't be charged (#701).
+              disabled={payState === "redirecting" || Boolean(tipProblem) || balanceBlocked}
               onClick={() => startCheckout("full")}
             >
               {t("payInFull", { amount: fmtMoney(charged(outstanding), currency) })}
@@ -925,7 +938,8 @@ export function PublicInvoicePortalPage() {
             <button
               type="button"
               className="btn"
-              disabled={payState === "redirecting" || Boolean(tipProblem)}
+              // The whole of a ¥798.50 balance can't be charged (#701).
+              disabled={payState === "redirecting" || Boolean(tipProblem) || balanceBlocked}
               onClick={() => startCheckout("full")}
             >
               {t("payInFull", { amount: fmtMoney(charged(outstanding), currency) })}
@@ -979,7 +993,7 @@ export function PublicInvoicePortalPage() {
                   className="input"
                   style={{ width: 160 }}
                   maxDecimals={amountDecimals}
-                  placeholder={moneyText(outstanding, currency)}
+                  placeholder={moneyText(maxPayable, currency)}
                   value={payAmount}
                   keepRefusedPaste
                   onRefusedChange={setAmountRefused}
@@ -1005,12 +1019,19 @@ export function PublicInvoicePortalPage() {
             <div style={{ fontSize: 12.5, color: "#64748b", flexBasis: "100%" }}>
               {amountProblem ||
                 (allowPartial
-                  ? t("payFullOrPart", { amount: fmtMoney(outstanding, currency) })
+                  ? wholePartOnline
+                    ? t("payWholePartNote", {
+                        amount: fmtMoney(payableWhole, currency),
+                        // Written out: a yen amount is formatted without decimals ("¥1").
+                        fraction:
+                          `${formatCurrencyMinor(fractionMinor, currency)} ${currency ?? ""}`.trim(),
+                      })
+                    : t("payFullOrPart", { amount: fmtMoney(outstanding, currency) })
                   : "")}
             </div>
           </div>
         ) : null}
-        {(canPayOnline || balanceBlocked) && !autoBillCard && cardChargeNote ? (
+        {(canPayOnline || balanceBlocked) && !wholePartOnline && !autoBillCard && cardChargeNote ? (
           <div className="muted" style={{ fontSize: 12.5 }}>
             {cardChargeNote}
           </div>

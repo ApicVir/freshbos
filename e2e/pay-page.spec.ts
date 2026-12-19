@@ -56,18 +56,17 @@ test("a pasted amount with too many decimals stays and turns Pay off; Back from 
   await buyer.context.close();
 });
 
-test("a balance with a fraction of a yen shows how to pay, not a Pay button that fails", async ({
-  page,
-  browser,
-}) => {
+/** The share page of an invoice shown as a pre-#459 ¥798.50 balance (it can't be made any more). */
+async function yenFractionPage(
+  page: import("@playwright/test").Page,
+  browser: import("@playwright/test").Browser,
+  allowPartialPayments: boolean,
+) {
   await enableStripe(page);
   const client = await createClient(page);
   const invoice = await createInvoice(page, client.sourceId, 799);
   const { url } = await api(page, "GET", `/api/invoices/${invoice.sourceId}/share-link`);
   const buyer = await clientBrowser(browser);
-  // A JPY balance with a fraction can only be left from before #459, so the page is shown one.
-  const note =
-    "The 798.50 JPY left on this invoice includes a fraction of a unit, which a card can't be charged in JPY, so it can't be paid online. Please contact the business to settle it.";
   await buyer.page.route(/\/api\/public\/invoices\/[^/]+$/, async (route) => {
     const res = await route.fetch();
     const body = await res.json();
@@ -76,17 +75,50 @@ test("a balance with a fraction of a yen shows how to pay, not a Pay button that
     body.data.invoice.outstanding = "798.50";
     body.data.paymentOptions = {
       ...body.data.paymentOptions,
-      allowPartialPayments: true,
+      allowPartialPayments,
       outstanding: "798.50",
       minimum: "1",
-      cardChargeNote: note,
+      cardChargeNote: YEN_NOTE,
     };
     await route.fulfill({ response: res, json: body });
   });
   await buyer.page.goto(url);
-  await expect(buyer.page.getByRole("main")).toContainText(note);
+  return buyer;
+}
+
+const YEN_NOTE =
+  "The 798.50 JPY left on this invoice includes a fraction of a unit, which a card can't be charged in JPY, so it can't be paid online. Please contact the business to settle it.";
+
+test("a balance with a fraction of a yen shows how to pay, not a Pay button that fails", async ({
+  page,
+  browser,
+}) => {
+  const buyer = await yenFractionPage(page, browser, false);
+  await expect(buyer.page.getByRole("main")).toContainText(YEN_NOTE);
   await expect(buyer.page.getByRole("main")).toContainText("How to pay");
   await expect(buyer.page.getByRole("button", { name: /^Pay/ })).toHaveCount(0);
-  await expect(buyer.page.getByLabel("Amount to pay")).toHaveCount(0);
+  await buyer.context.close();
+});
+
+test("with partial payments on, the whole yen of a ¥798.50 balance is paid online, the rest left to the business", async ({
+  page,
+  browser,
+}) => {
+  const buyer = await yenFractionPage(page, browser, true);
+  const main = buyer.page.getByRole("main");
+  await expect(main).toContainText(
+    "You can pay ¥798 online. The remaining 0.50 JPY can't be paid online: the business will settle it with you.",
+  );
+  await expect(main).not.toContainText(YEN_NOTE);
+  await expect(buyer.page.getByLabel("Amount to pay")).toHaveAttribute("placeholder", "798");
+  let sent: unknown;
+  await buyer.page.route(/\/api\/public\/invoices\/[^/]+\/checkout$/, async (route) => {
+    sent = route.request().postDataJSON();
+    await route.fulfill({ json: { url: "#checkout-held" } });
+  });
+  const pay = buyer.page.locator(".btn.primary").first();
+  await expect(pay).toHaveText("Pay ¥798");
+  await pay.click();
+  await expect.poll(() => sent).toEqual({ amount: "798" });
   await buyer.context.close();
 });

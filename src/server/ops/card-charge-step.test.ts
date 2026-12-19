@@ -494,6 +494,21 @@ describe("a sub-unit balance on a whole-unit invoice (#508)", () => {
     expect(s.credits()).toHaveLength(0);
     expect(s.income()).toEqual([]);
   });
+
+  it("takes the whole yen of a ¥798.50 balance online when partial payments are on (#701)", async () => {
+    const s = await setup();
+    writeSettingsSection(s.t.db, "payment-options", { allowPartial: true });
+    const token = s.invoice("j2", "798.50", "JPY");
+    expect((await s.pay(token)).status).toBe(409);
+    expect((await s.pay(token, { amount: "798" })).status).toBe(200);
+    expect(s.stripe.last().amount_total).toBe(798);
+    await s.paid();
+    expect(s.paymentsOf("j2")).toEqual(["798.00"]);
+    // The ¥0.50 left is the business's to settle: still not chargeable online.
+    expect(s.inv("j2").outstanding).toBe("0.50");
+    expect((await s.pay(token)).status).toBe(409);
+    expect(s.credits()).toHaveLength(0);
+  });
 });
 
 // A card charge rounded up by 0.001–0.004 (KWD, BHD) must be recorded: before this the Card
