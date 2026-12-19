@@ -11,16 +11,15 @@ details.
 - **Worker:** `src/server.ts` (TanStack Start). It renders the HTML shell for
   app pages and handles `/api/*` with Start server routes. See
   [api-architecture.md](api-architecture.md).
-- **Database:** a single SQLite-backed Durable Object (`FreshbosDatabaseDO`).
-  The Worker always talks to the instance named `primary`, so one deployment
-  holds one business. For several businesses, deploy the Worker several times
-  under different names (the Worker `name` in `cloudflare.config.ts`), and
-  give each one its own `FILES` bucket `name` too: deployments that share a
-  bucket can overwrite each other's imported files. With the Deploy button,
-  change the bucket name in the new copy before you upload anything. Schema
-  migrations run inside the Durable Object on first use after each deploy.
+- **Database:** SQLite-backed Durable Objects. Each business has its own
+  (`FreshbosDatabaseDO`; business #1 is the instance named `primary`), and a
+  directory object (`FreshbosDirectoryDO`) holds logins. One deployment can
+  hold several businesses: an Owner creates more from the business menu, with
+  no extra deploy. See [multiple-businesses.md](multiple-businesses.md). Schema
+  migrations run inside each Durable Object on first use after each deploy.
 - **Files:** receipts, logos and attachments go to the R2 bucket bound as
-  `FILES` (`freshbos-receipts` by default).
+  `FILES` (`freshbos-receipts` by default). Businesses share the bucket, each
+  under its own prefix (`b/<business id>/`; business #1 at the top level).
   **No R2?** Cloudflare asks for a payment method to turn on R2, even on the
   free tier. Without one, remove the `FILES` binding from `cloudflare.config.ts`
   before deploying: files are then stored in the Durable Object's database,

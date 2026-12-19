@@ -67,7 +67,8 @@ login and is invited to another business confirms their sign-in email before
 they can accept, with a link the inviting business emails them. Until that
 business has email set up, they can't accept: the invite says so to the owner
 (with a link to Settings → Email), and Accept tells the person to ask the owner
-to set up email. People whose email is already confirmed aren't affected.
+to set up email. People whose email is already confirmed aren't affected. See
+[multiple-businesses.md](multiple-businesses.md).
 
 ### Email templates
 
