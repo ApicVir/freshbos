@@ -46,7 +46,7 @@ import {
   loadTaxRules,
 } from "./account-mapping";
 import type { CategorySetting } from "./account-mapping";
-import { invoiceLineBasesMinor, loadTaxLines } from "./tax-lines";
+import { invoiceLineBasesMinor, isSalesCreditNote, loadTaxLines } from "./tax-lines";
 import type { TaxLine } from "./tax-lines";
 import type { LedgerLine } from "./ledger";
 import {
@@ -246,6 +246,10 @@ function splitMinor(totalMinor: number, weights: number[]): number[] {
 /** Revenue by Client's row for income that isn't billed to a client (other income). */
 const OTHER_INCOME_ROW = "Other Income (not billed to a client)";
 
+/** Transactions listed per account on the Bank Reconciliation Summary. */
+const BANK_REC_ROW_LIMIT = 100;
+const txCount = (count: number): string =>
+  `${count} ${count === 1 ? "transaction" : "transactions"}`;
 const inRange = (date: string | null | undefined, start: string, end: string): boolean => {
   if (!date) return false;
   const d = date.slice(0, 10);
@@ -1772,7 +1776,7 @@ export function runReport(
             : inRange(i.createDate, period.start, period.end)),
       );
       const validInvIds = new Set(periodInvoices.map((i) => i.sourceId));
-      const totalInvoiced = isCashTax
+      const invoicedInPeriod = isCashTax
         ? fromMinor(
             periodInvoices.reduce(
               (sum, i) =>
@@ -1781,6 +1785,38 @@ export function runReport(
             ),
           )
         : sumMoney(periodInvoices.map((i) => i.amount));
+      // Total Invoiced covers the documents Taxable Invoiced does (#378): other income (cash, on its
+      // date, either basis) adds, and a sales credit note takes off, on its date (accrual) or as it
+      // is refunded (cash), the same as its tax.
+      const otherIncomeInPeriod = sumMoney(
+        visible(db.select().from(otherIncomes).all())
+          .filter(
+            (oi) =>
+              oi.visibilityState !== 1 &&
+              (oi.currencyCode || baseCurrency).toUpperCase() === currency &&
+              inRange(oi.date, period.start, period.end),
+          )
+          .map((oi) => n(oi.amount)),
+      );
+      const salesCreditsInPeriod = isCashTax
+        ? sumMoney(
+            getCreditRefunds()
+              .filter(
+                (r) => r.currencyCode === currency && inRange(r.date, period.start, period.end),
+              )
+              .map((r) => r.amount),
+          )
+        : -sumMoney(
+            visible(getCreditRows())
+              .filter(
+                (cn) =>
+                  isSalesCreditNote(cn, getPrepaymentRule()) &&
+                  (cn.currencyCode || baseCurrency).toUpperCase() === currency &&
+                  inRange(cn.date, period.start, period.end),
+              )
+              .map((cn) => n(cn.amount)),
+          );
+      const totalInvoiced = addMoney(invoicedInPeriod, otherIncomeInPeriod, salesCreditsInPeriod);
 
       type TaxBucket = {
         name: string;
@@ -3756,6 +3792,12 @@ export function runReport(
       // Refunds of a Stripe payment (src/server/payments/refunds.ts); the order keeps the gross.
       const refundedOf = (o: (typeof allOrders)[number]) =>
         n(isRecord(o.rawJson) ? (o.rawJson.refunded_amount as string | undefined) : 0);
+      // Net after refunds (#378): the gateway's stored net (gross less its fee) is what was paid
+      // out before any refund, so a refund comes off it the same as off a computed net.
+      const netOf = (o: (typeof allOrders)[number]) =>
+        o.netAmount
+          ? addMoney(n(o.netAmount), -refundedOf(o))
+          : addMoney(n(o.amount), -n(o.feeAmount), -refundedOf(o));
       const invById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
 
       const rows: ReportRow[] = list
@@ -3765,7 +3807,7 @@ export function runReport(
           const gross = n(o.amount);
           const refunded = refundedOf(o);
           const fee = n(o.feeAmount);
-          const net = o.netAmount ? n(o.netAmount) : addMoney(gross, -fee, -refunded);
+          const net = netOf(o);
           return {
             label: (o.transactionDate ?? "").slice(0, 10),
             cells: [
@@ -3786,11 +3828,7 @@ export function runReport(
       const totGross = sumMoney(list.map((o) => n(o.amount)));
       const totRefunded = sumMoney(list.map(refundedOf));
       const totFee = sumMoney(list.map((o) => n(o.feeAmount)));
-      const totNet = sumMoney(
-        list.map((o) =>
-          o.netAmount ? n(o.netAmount) : addMoney(n(o.amount), -n(o.feeAmount), -refundedOf(o)),
-        ),
-      );
+      const totNet = sumMoney(list.map(netOf));
       if (list.length === 0) {
         rows.push({
           label: "No online payments in this period",
@@ -4055,9 +4093,11 @@ export function runReport(
           inRange(i.createDate, period.start, period.end),
       );
 
-      // Revenue attribution: an invoice's net (pre-tax) amount is split between projects
-      // by the hours of the time entries billed on it. Invoice lines for a project's
-      // expenses are attributed to that project too.
+      // Revenue attribution, line by line (#378), the way a project's billed amount is counted:
+      // a line marked with a project (generate_invoice marks every line it makes) is that
+      // project's; a line for a project's expense is that project's; a line that lists time
+      // entries is split between their projects by seconds. Any other line (a late fee, a line
+      // typed by hand) isn't a project's. Each line counts after its share of the invoice discount.
       const expenseProject = new Map<string, string>();
       for (const e of db
         .select({ sourceId: expenses.sourceId, projectSourceId: expenses.projectSourceId })
@@ -4065,26 +4105,84 @@ export function runReport(
         .all()) {
         if (e.projectSourceId) expenseProject.set(e.sourceId, e.projectSourceId);
       }
-      const expenseLineByInvoice = new Map<
+      const entryById = new Map<string, { projectSourceId: string | null; seconds: number }>();
+      for (const t of db
+        .select({
+          sourceId: timeEntries.sourceId,
+          projectSourceId: timeEntries.projectSourceId,
+          duration: timeEntries.duration,
+        })
+        .from(timeEntries)
+        .all()) {
+        entryById.set(t.sourceId, {
+          projectSourceId: t.projectSourceId,
+          seconds: Number(t.duration ?? 0),
+        });
+      }
+      const periodInvIds = new Set(periodInvs.map((i) => i.sourceId));
+      const lineSource = new Map<
         string,
-        Array<{ projectSourceId: string; net: number }>
+        { projectId: string | null; expenseSourceId: string | null; entryIds: string[] }
       >();
-      const seenInvoices = new Set(getInvoiceData().invoices.map((i) => i.sourceId));
-      for (const l of db.select().from(invoiceLines).all()) {
-        if (allowClient && !seenInvoices.has(l.invoiceSourceId)) continue;
-        const pid = l.expenseSourceId ? expenseProject.get(l.expenseSourceId) : undefined;
-        if (!pid) continue;
-        const list = expenseLineByInvoice.get(l.invoiceSourceId) ?? [];
-        list.push({ projectSourceId: pid, net: n(l.amount) });
-        expenseLineByInvoice.set(l.invoiceSourceId, list);
+      for (const l of db
+        .select({
+          id: invoiceLines.id,
+          sourceId: invoiceLines.sourceId,
+          invoiceSourceId: invoiceLines.invoiceSourceId,
+          expenseSourceId: invoiceLines.expenseSourceId,
+          entries: invoiceLines.modernTimeEntriesJson,
+          raw: invoiceLines.rawJson,
+        })
+        .from(invoiceLines)
+        .all()) {
+        if (!periodInvIds.has(l.invoiceSourceId)) continue;
+        const raw = isRecord(l.raw) ? l.raw : {};
+        const pid =
+          raw.project_id !== undefined && raw.project_id !== null && String(raw.project_id) !== ""
+            ? String(raw.project_id)
+            : null;
+        lineSource.set(`${l.invoiceSourceId}:${l.sourceId ?? String(l.id)}`, {
+          projectId: pid,
+          expenseSourceId: l.expenseSourceId,
+          entryIds: Array.isArray(l.entries) ? (l.entries as unknown[]).map(String) : [],
+        });
       }
-      const secondsByInvoiceProject = new Map<string, Map<string, number>>();
-      for (const t of allEntries) {
-        if (!t.invoiceSourceId || !t.projectSourceId) continue;
-        const m = secondsByInvoiceProject.get(t.invoiceSourceId) ?? new Map<string, number>();
-        m.set(t.projectSourceId, (m.get(t.projectSourceId) ?? 0) + (t.duration ?? 0));
-        secondsByInvoiceProject.set(t.invoiceSourceId, m);
-      }
+      /** Each project's share of a line, in minor units (empty when the line is no project's). */
+      const lineShares = (
+        src: {
+          projectId: string | null;
+          expenseSourceId: string | null;
+          entryIds: string[];
+        },
+        minor: number,
+      ): Array<[string, number]> => {
+        if (src.projectId) return [[src.projectId, minor]];
+        const expPid = src.expenseSourceId ? expenseProject.get(src.expenseSourceId) : undefined;
+        if (expPid) return [[expPid, minor]];
+        const secsByProject = new Map<string, number>();
+        for (const id of src.entryIds) {
+          const e = entryById.get(id);
+          if (!e?.projectSourceId) continue;
+          secsByProject.set(
+            e.projectSourceId,
+            (secsByProject.get(e.projectSourceId) ?? 0) + e.seconds,
+          );
+        }
+        const parts = Array.from(secsByProject.entries());
+        if (parts.length === 0) return [];
+        const totalSecs = parts.reduce((s, [, secs]) => s + secs, 0);
+        let allocated = 0;
+        return parts.map(([pid, secs], idx) => {
+          const share =
+            idx === parts.length - 1
+              ? minor - allocated
+              : totalSecs > 0
+                ? Math.round((minor * secs) / totalSecs)
+                : Math.round(minor / parts.length);
+          allocated += share;
+          return [pid, share];
+        });
+      };
 
       type ProjectRevenue = {
         invoiceSourceId: string;
@@ -4093,38 +4191,49 @@ export function runReport(
         minor: number;
       };
       const revenueByProject = new Map<string, ProjectRevenue[]>();
-      const addRevenue = (pid: string, inv: EnrichedInvoice, minor: number) => {
-        if (minor === 0) return;
-        const list = revenueByProject.get(pid) ?? [];
-        list.push({
-          invoiceSourceId: inv.sourceId,
-          invoiceNumber: inv.invoiceNumber,
-          date: (inv.createDate ?? "").slice(0, 10),
-          minor,
-        });
-        revenueByProject.set(pid, list);
-      };
-      for (const inv of periodInvs) {
-        let remainingMinor = toMinor(inv.netAmount);
-        for (const el of expenseLineByInvoice.get(inv.sourceId) ?? []) {
-          addRevenue(el.projectSourceId, inv, toMinor(el.net));
-          remainingMinor -= toMinor(el.net);
+      const invById = new Map(periodInvs.map((i) => [i.sourceId, i]));
+      const perInvoiceProject = new Map<string, Map<string, number>>();
+      for (const l of getInvoiceData().lines) {
+        const inv = invById.get(l.invoiceSourceId);
+        if (!inv) continue;
+        const src = lineSource.get(`${l.invoiceSourceId}:${l.sourceId}`);
+        if (!src) continue;
+        for (const [pid, minor] of lineShares(src, toMinor(l.discountedAmount))) {
+          const m = perInvoiceProject.get(inv.sourceId) ?? new Map<string, number>();
+          m.set(pid, (m.get(pid) ?? 0) + minor);
+          perInvoiceProject.set(inv.sourceId, m);
         }
-        const byProj = secondsByInvoiceProject.get(inv.sourceId);
-        if (!byProj || remainingMinor <= 0) continue;
-        const totalSecs = Array.from(byProj.values()).reduce((a, b) => a + b, 0);
-        const entries = Array.from(byProj.entries());
-        let allocated = 0;
-        entries.forEach(([pid, secs], idx) => {
-          const share =
-            idx === entries.length - 1
-              ? remainingMinor - allocated
-              : totalSecs > 0
-                ? Math.round((remainingMinor * secs) / totalSecs)
-                : Math.round(remainingMinor / entries.length);
-          allocated += share;
-          addRevenue(pid, inv, share);
-        });
+      }
+      // An invoice whose lines say nothing about projects (time linked to it some other way, as
+      // in older data) splits its pre-tax amount by the hours of the time billed on it.
+      const entryIdsByInvoice = new Map<string, string[]>();
+      for (const t of allEntries) {
+        if (!t.invoiceSourceId || !t.projectSourceId || !invById.has(t.invoiceSourceId)) continue;
+        const ids = entryIdsByInvoice.get(t.invoiceSourceId) ?? [];
+        ids.push(t.sourceId);
+        entryIdsByInvoice.set(t.invoiceSourceId, ids);
+      }
+      for (const [invId, entryIds] of entryIdsByInvoice) {
+        if (perInvoiceProject.has(invId)) continue;
+        const inv = invById.get(invId)!;
+        const shares = lineShares(
+          { projectId: null, expenseSourceId: null, entryIds },
+          toMinor(inv.netAmount),
+        );
+        if (shares.length > 0) perInvoiceProject.set(invId, new Map(shares));
+      }
+      for (const inv of periodInvs) {
+        for (const [pid, minor] of perInvoiceProject.get(inv.sourceId) ?? []) {
+          if (minor === 0) continue;
+          const list = revenueByProject.get(pid) ?? [];
+          list.push({
+            invoiceSourceId: inv.sourceId,
+            invoiceNumber: inv.invoiceNumber,
+            date: (inv.createDate ?? "").slice(0, 10),
+            minor,
+          });
+          revenueByProject.set(pid, list);
+        }
       }
 
       const rows: ReportRow[] = [];
@@ -4144,7 +4253,17 @@ export function runReport(
         const expMinor = pExps.reduce((s, e) => s + toMinor(n(e.amount)), 0);
         const revenue = revenueByProject.get(p.sourceId) ?? [];
         const billedMinor = revenue.reduce((s, r) => s + r.minor, 0);
-        if (secs === 0 && expMinor === 0 && billedMinor === 0) continue;
+        // A deleted project (#378): its revenue and expenses are real, so it stays while it has
+        // either in the range, marked "(deleted)" and without a link; time alone doesn't keep it.
+        const pRaw = isRecord(p.rawJson) ? p.rawJson : {};
+        const deleted = Number(pRaw.vis_state) === 1;
+        if (
+          deleted
+            ? expMinor === 0 && billedMinor === 0
+            : secs === 0 && expMinor === 0 && billedMinor === 0
+        )
+          continue;
+        const title = `${p.title ?? p.sourceId}${deleted ? " (deleted)" : ""}`;
         const profitMinor = billedMinor - expMinor;
         const margin = billedMinor > 0 ? `${Math.round((profitMinor / billedMinor) * 100)}%` : "—";
 
@@ -4155,7 +4274,7 @@ export function runReport(
         const hours = `${round2(secs / 3600).toFixed(1)}h`;
         if (isDetails) {
           rows.push({
-            label: p.title ?? p.sourceId,
+            label: title,
             cells: [clientName(p.clientSourceId), "", "", "", "", ""],
             kind: "section",
           });
@@ -4185,7 +4304,7 @@ export function runReport(
             });
           }
           rows.push({
-            label: `Total ${p.title ?? ""}`.trim(),
+            label: `Total ${title}`,
             cells: [
               "",
               hours,
@@ -4198,7 +4317,7 @@ export function runReport(
           });
         } else {
           rows.push({
-            label: p.title ?? p.sourceId,
+            label: title,
             cells: [
               clientName(p.clientSourceId),
               hours,
@@ -4208,8 +4327,7 @@ export function runReport(
               margin,
             ],
             kind: "line",
-            clickable: true,
-            href: `/projects/${p.sourceId}`,
+            ...(deleted ? {} : { clickable: true, href: `/projects/${p.sourceId}` }),
           });
         }
       }
@@ -4251,7 +4369,7 @@ export function runReport(
         ],
         rows,
         footnotes: [
-          "Revenue is the pre-tax amount of invoices dated in the period, split between projects by the hours of the time entries billed on each invoice. Invoices with no project time are not attributed to a project.",
+          "Revenue is the pre-tax amount, after discounts, of the invoice lines billed for each project on invoices dated in the period. A line that lists time from several projects is split by hours; lines for no project (a late fee, a line added by hand) are not attributed.",
           "Expenses are expenses dated in the period that are assigned to the project.",
         ],
       };
@@ -4341,9 +4459,13 @@ export function runReport(
     }
 
     case "retainer-summary": {
+      // Retainers that have started by the end of the range (#378), the way Recurring Revenue
+      // counts a profile created by then.
       const list = visible(db.select().from(retainers).all()).filter(
         (r) =>
-          r.visibilityState !== 1 && (r.currencyCode || baseCurrency).toUpperCase() === currency,
+          r.visibilityState !== 1 &&
+          (r.currencyCode || baseCurrency).toUpperCase() === currency &&
+          (!r.startDate || r.startDate.slice(0, 10) <= period.end),
       );
       const rows: ReportRow[] = [];
       let annualMinor = 0;
@@ -4580,21 +4702,21 @@ export function runReport(
           { label: g.label, cells: ["", "", "", ""], kind: "section" },
           {
             label: "Matched in the Books",
-            cells: [`${matched.length} transactions`, "Matched", matchedSum, 0],
+            cells: [txCount(matched.length), "Matched", matchedSum, 0],
             kind: "line",
             indent: true,
             indentLevel: 1,
           },
           {
             label: "Unmatched / Needs Review",
-            cells: [`${unmatched.length} transactions`, "Unmatched", 0, unmatchedSum],
+            cells: [txCount(unmatched.length), "Unmatched", 0, unmatchedSum],
             kind: "line",
             indent: true,
             indentLevel: 1,
           },
           ...[...g.txs]
             .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""))
-            .slice(0, 100)
+            .slice(0, BANK_REC_ROW_LIMIT)
             .map((t) => ({
               label: t.date ?? "",
               cells: [
@@ -4607,6 +4729,18 @@ export function runReport(
               indent: true,
               indentLevel: 2 as const,
             })),
+          // Say so when an account's list is cut short (#378); the totals cover every transaction.
+          ...(g.txs.length > BANK_REC_ROW_LIMIT
+            ? [
+                {
+                  label: `Showing the latest ${BANK_REC_ROW_LIMIT} of ${g.txs.length} transactions`,
+                  cells: ["", "", "", ""],
+                  kind: "line" as const,
+                  indent: true,
+                  indentLevel: 2 as const,
+                },
+              ]
+            : []),
           {
             label: `Total ${g.label} (${currency})`,
             cells: [`${g.txs.length} total`, "", matchedSum, unmatchedSum],
