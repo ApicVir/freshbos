@@ -70,6 +70,7 @@ const EN = {
   // Totals
   subtotal: "Subtotal",
   discount: "Discount",
+  discountPercent: "Discount ({percent}%)",
   tax: "Tax",
   total: "Total",
   amountDue: "Amount Due",
@@ -490,6 +491,7 @@ const FR: Dictionary = {
   noLineItems: "Aucune ligne.",
   subtotal: "Sous-total",
   discount: "Remise",
+  discountPercent: "Remise ({percent}%)",
   tax: "Taxe",
   total: "Total",
   amountDue: "Montant dû",
@@ -908,6 +910,7 @@ const ES: Dictionary = {
   noLineItems: "No hay conceptos.",
   subtotal: "Subtotal",
   discount: "Descuento",
+  discountPercent: "Descuento ({percent}%)",
   tax: "Impuesto",
   total: "Total",
   amountDue: "Importe adeudado",
@@ -1320,6 +1323,7 @@ const DE: Dictionary = {
   noLineItems: "Keine Positionen.",
   subtotal: "Zwischensumme",
   discount: "Rabatt",
+  discountPercent: "Rabatt ({percent}%)",
   tax: "Steuer",
   total: "Gesamtbetrag",
   amountDue: "Fälliger Betrag",
@@ -1747,6 +1751,7 @@ const IT: Dictionary = {
   noLineItems: "Nessuna voce.",
   subtotal: "Subtotale",
   discount: "Sconto",
+  discountPercent: "Sconto ({percent}%)",
   tax: "Imposta",
   total: "Totale",
   amountDue: "Importo dovuto",
@@ -2162,6 +2167,7 @@ const NL: Dictionary = {
   noLineItems: "Geen regels.",
   subtotal: "Subtotaal",
   discount: "Korting",
+  discountPercent: "Korting ({percent}%)",
   tax: "Belasting",
   total: "Totaal",
   amountDue: "Te betalen",
@@ -2575,6 +2581,7 @@ const PT: Dictionary = {
   noLineItems: "Nenhum item.",
   subtotal: "Subtotal",
   discount: "Desconto",
+  discountPercent: "Desconto ({percent}%)",
   tax: "Imposto",
   total: "Total",
   amountDue: "Valor devido",
@@ -2983,6 +2990,7 @@ const SV: Dictionary = {
   noLineItems: "Inga rader.",
   subtotal: "Delsumma",
   discount: "Rabatt",
+  discountPercent: "Rabatt ({percent}%)",
   tax: "Skatt",
   total: "Totalt",
   amountDue: "Att betala",
@@ -3390,6 +3398,7 @@ const DA: Dictionary = {
   noLineItems: "Ingen linjer.",
   subtotal: "Subtotal",
   discount: "Rabat",
+  discountPercent: "Rabat ({percent}%)",
   tax: "Skat",
   total: "Total",
   amountDue: "Beløb til betaling",
@@ -3798,6 +3807,7 @@ const NB: Dictionary = {
   noLineItems: "Ingen linjer.",
   subtotal: "Delsum",
   discount: "Rabatt",
+  discountPercent: "Rabatt ({percent}%)",
   tax: "Avgift",
   total: "Totalt",
   amountDue: "Å betale",
@@ -4204,6 +4214,7 @@ const HR: Dictionary = {
   noLineItems: "Nema stavki.",
   subtotal: "Međuzbroj",
   discount: "Popust",
+  discountPercent: "Popust ({percent}%)",
   tax: "Porez",
   total: "Ukupno",
   amountDue: "Iznos za plaćanje",
@@ -4617,6 +4628,7 @@ const ET: Dictionary = {
   noLineItems: "Ridu pole.",
   subtotal: "Vahesumma",
   discount: "Allahindlus",
+  discountPercent: "Allahindlus ({percent}%)",
   tax: "Maks",
   total: "Kokku",
   amountDue: "Tasumisele kuuluv summa",
@@ -5017,6 +5029,7 @@ const EL: Dictionary = {
   noLineItems: "Δεν υπάρχουν είδη.",
   subtotal: "Μερικό σύνολο",
   discount: "Έκπτωση",
+  discountPercent: "Έκπτωση ({percent}%)",
   tax: "Φόρος",
   total: "Σύνολο",
   amountDue: "Πληρωτέο ποσό",
@@ -5439,6 +5452,7 @@ const RO: Dictionary = {
   noLineItems: "Nicio poziție.",
   subtotal: "Subtotal",
   discount: "Reducere",
+  discountPercent: "Reducere ({percent}%)",
   tax: "Taxă",
   total: "Total",
   amountDue: "Sumă de plată",
@@ -5856,6 +5870,7 @@ const RU: Dictionary = {
   noLineItems: "Нет позиций.",
   subtotal: "Промежуточный итог",
   discount: "Скидка",
+  discountPercent: "Скидка ({percent}%)",
   tax: "Налог",
   total: "Итого",
   amountDue: "К оплате",
@@ -6715,4 +6730,13 @@ export function defaultClientEmail(opts: {
         ),
       };
   }
+}
+
+/**
+ * The discount row's label: "Discount (7%)" for a percent discount, "Discount" otherwise. Shared by
+ * the in-app view, the portal, the printable page and the PDFs so they all read the same.
+ */
+export function discountLabel(T: Translate, percent: unknown): string {
+  const n = Number(percent);
+  return Number.isFinite(n) && n > 0 ? T("discountPercent", { percent: String(n) }) : T("discount");
 }
