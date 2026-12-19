@@ -210,8 +210,15 @@ export function PaymentsPage() {
   const today = useToday();
   const baseCurrency = useBaseCurrency();
 
-  const paymentsQuery = useResourceList<PaymentRowExtended>("payments");
+  // Deleted payments too, for the "or deleted" list and its Restore (R5 bug 5).
+  const paymentsQuery = useResourceList<PaymentRowExtended>("payments", undefined, {
+    list: { includeArchived: true, includeDeleted: true },
+  });
   const invoicesQuery = useResourceList<InvoiceRow>("invoices");
+  // Every invoice's number, archived and deleted ones too, so a payment never shows an internal id.
+  const allInvoicesQuery = useResourceList<InvoiceRow>("invoices", undefined, {
+    list: { includeArchived: true, includeDeleted: true },
+  });
   const clientsQuery = useResourceList<ClientRow>("clients");
   // Archived and deleted entries too, for the View Archived / deleted lists (FreshBooks keeps them).
   const otherIncomesQuery = useResourceList<GenericRow>("otherIncomes", undefined, {
@@ -306,13 +313,28 @@ export function PaymentsPage() {
 
   const invoiceNumbers = useMemo(() => {
     const m = new Map<string, string>();
-    for (const i of invoicesQuery.data ?? []) {
+    for (const i of [...(allInvoicesQuery.data ?? []), ...(invoicesQuery.data ?? [])]) {
       m.set(i.sourceId, i.invoiceNumber ?? i.sourceId);
     }
     return m;
-  }, [invoicesQuery.data]);
+  }, [invoicesQuery.data, allInvoicesQuery.data]);
 
   const paymentRows = paymentsQuery.data ?? [];
+  // Active payments: the CSV export and the checkout-link list leave archived and deleted ones out.
+  const activePaymentRows = useMemo(
+    () => (paymentsQuery.data ?? []).filter((p) => Number(p.visibilityState ?? 0) === 0),
+    [paymentsQuery.data],
+  );
+  const isDeletedPayment = (p: PaymentRowExtended) => Number(p.visibilityState ?? 0) === 1;
+  // A deleted payment comes back with its invoice and credit, or the server says why it can't.
+  const restorePayment = async (p: PaymentRowExtended) => {
+    try {
+      await updatePayment.mutateAsync({ sourceId: p.sourceId, body: { visibilityState: 0 } });
+      toast("Payment restored", "success");
+    } catch (err) {
+      toast(`Could not restore the payment: ${(err as Error).message}`, "error");
+    }
+  };
   const otherIncomeRows = otherIncomesQuery.data ?? [];
   const creditNoteRows = creditNotesQuery.data ?? [];
   const checkoutLinkRows = checkoutLinksQuery.data ?? [];
@@ -838,7 +860,7 @@ export function PaymentsPage() {
 
   // Checkout Link Payments filtered list
   const checkoutLinkPaymentRows = useMemo(() => {
-    return paymentRows.filter((p) => {
+    return activePaymentRows.filter((p) => {
       const raw = parseMaybeJson(p.rawJson);
       return Boolean(
         raw?.checkoutLinkId ||
@@ -846,7 +868,7 @@ export function PaymentsPage() {
         (p.note && p.note.toLowerCase().includes("checkout link")),
       );
     });
-  }, [paymentRows]);
+  }, [activePaymentRows]);
 
   return (
     <>
@@ -864,7 +886,7 @@ export function PaymentsPage() {
               onClick={() => {
                 exportCsv(
                   "invoice-payments",
-                  paymentRows.map((p) => ({
+                  activePaymentRows.map((p) => ({
                     date: p.date,
                     client: clientNames.get(p.clientSourceId ?? "") ?? "",
                     invoiceNumber:
@@ -876,7 +898,7 @@ export function PaymentsPage() {
                     currency: p.currencyCode ?? "",
                   })),
                 );
-                toast(`Exported ${paymentRows.length} invoice payments to CSV`, "success");
+                toast(`Exported ${activePaymentRows.length} invoice payments to CSV`, "success");
               }}
             >
               <Download size={15} /> Export Invoice Payments (CSV)
@@ -1258,9 +1280,13 @@ export function PaymentsPage() {
               void openInlineEditPayment(p);
             }
           }}
-          onEditRow={(p) => void openInlineEditPayment(p)}
+          onEditRow={(p) =>
+            isDeletedPayment(p)
+              ? toast("Restore this payment to edit it", "default")
+              : void openInlineEditPayment(p)
+          }
           // Online (Stripe, PayPal) payments can only be refunded, never deleted (FreshBooks).
-          canDeleteRow={(p) => !isOnlinePayment(p)}
+          canDeleteRow={(p) => !isOnlinePayment(p) && !isDeletedPayment(p)}
           onDeleteRow={
             !canDeletePayments
               ? undefined
@@ -1302,9 +1328,15 @@ export function PaymentsPage() {
           }
           moreRowActions={[
             {
+              label: "Restore",
+              onClick: (p) => void restorePayment(p),
+              isVisible: (p) => isDeletedPayment(p),
+            },
+            {
               label: "Refund",
               onClick: (p) => setRefunding(p),
-              isVisible: (p) => canRefund && isStripePayment(p) && Number(p.amount) > 0,
+              isVisible: (p) =>
+                canRefund && !isDeletedPayment(p) && isStripePayment(p) && Number(p.amount) > 0,
             },
             {
               label: "View Invoice",

@@ -151,6 +151,23 @@ export type BulkAction<T> = {
   isVisible?: (selectedRows: T[]) => boolean;
 };
 
+/**
+ * A stored visibilityState (the server's and FreshBooks' vis_state: 0 active, 1 deleted, 2 archived)
+ * as the table's view: 0 active, 1 archived, 2 deleted. Reading it unmapped showed deleted rows
+ * under "archived" and archived ones under "deleted" (R5 payments bug 5).
+ */
+export function tableVisibility(stored: unknown): number {
+  const v = Number(stored) || 0;
+  return v === 1 ? 2 : v === 2 ? 1 : v;
+}
+
+/** "Currency" → "Currencies", "Status" → "Statuses", "Type" → "Types" (the All option of a filter). */
+export function pluralLabel(label: string): string {
+  if (/[^aeiou]y$/i.test(label)) return `${label.slice(0, -1)}ies`;
+  if (/(s|x|z|ch|sh)$/i.test(label)) return `${label}es`;
+  return `${label}s`;
+}
+
 export interface ListTableProps<T> {
   title: string;
   rows: T[];
@@ -191,6 +208,11 @@ export interface ListTableProps<T> {
   moreRowActions?: RowAction<T>[];
   /** Archived & Deleted toggle + Feedback footer */
   resourceLabel?: string;
+  /**
+   * The row's view in the table's own terms: 0 active, 1 archived, 2 deleted. Without it, the row's
+   * stored visibilityState is read in the server's (FreshBooks') terms, 1 deleted and 2 archived
+   * (tableVisibility).
+   */
   getVisibilityState?: (row: T) => number | null | undefined;
   showArchivedToggle?: boolean;
   showShareFeedback?: boolean;
@@ -268,7 +290,7 @@ export function ListTable<T>({
       row?.rawJson?.vis_state ??
       row?.rawJson?.visibility_state ??
       0;
-    return Number(v) || 0;
+    return tableVisibility(v);
   };
 
   // Filter by active / archived / deleted visibilityState, search text, and advanced filters
@@ -646,7 +668,7 @@ export function ListTable<T>({
                           setDraftFilters((prev) => ({ ...prev, [field.key]: e.target.value }))
                         }
                       >
-                        <option value="">All {field.label}s</option>
+                        <option value="">All {pluralLabel(field.label)}</option>
                         {(field.options ?? []).map((opt) => {
                           const o = typeof opt === "string" ? { value: opt, label: opt } : opt;
                           return (

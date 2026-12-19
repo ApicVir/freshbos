@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { paymentHistoryEntries } from "../lib/payment-history";
 import type { PaymentForHistory } from "../lib/payment-history";
 import { useQueryClient } from "@tanstack/react-query";
@@ -2984,6 +2984,7 @@ export function InvoiceDetailPage() {
           amountPaid={amountPaid}
           totalAmount={totalAmount}
           creditNotes={creditNotes.data ?? []}
+          creditsLoading={creditNotes.isLoading}
           onClose={() => setShowApplyCredit(false)}
           onApplied={() => {
             setShowApplyCredit(false);
@@ -3039,6 +3040,7 @@ function ApplyCreditModal({
   amountPaid,
   totalAmount,
   creditNotes,
+  creditsLoading = false,
   onClose,
   onApplied,
 }: {
@@ -3047,6 +3049,8 @@ function ApplyCreditModal({
   amountPaid: number;
   totalAmount: number;
   creditNotes: GenericRow[];
+  /** The client's credits are still loading: say so rather than "no credit". */
+  creditsLoading?: boolean;
   onClose: () => void;
   onApplied: () => void;
 }) {
@@ -3076,11 +3080,25 @@ function ApplyCreditModal({
   const [creditAmount, setCreditAmount] = useState(
     maxApplicable > 0 ? maxApplicable.toFixed(2) : "",
   );
+  // Opened before the credits loaded (R5 bug 3): the select shows the first credit, so pick it and
+  // fill in its amount when they arrive, as if the modal had opened with them.
+  const firstCredit = clientCredits[0];
+  useEffect(() => {
+    if (!firstCredit || clientCredits.some((c) => c.sourceId === selectedCreditId)) return;
+    setSelectedCreditId(firstCredit.sourceId);
+    const max = Math.min(amountDue, remainingOf(firstCredit));
+    setCreditAmount((current) => current || (max > 0 ? max.toFixed(2) : ""));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstCredit?.sourceId, selectedCreditId]);
 
   const handleApply = async (e: React.FormEvent) => {
     e.preventDefault();
     const applied = Number(creditAmount);
-    if (!selected || inFlight.current) return;
+    if (inFlight.current) return;
+    if (!selected) {
+      toast("Choose a credit to apply", "error");
+      return;
+    }
     const problem = moneyAmountProblem(creditAmount);
     if (problem) {
       toast(problem, "error");
@@ -3134,7 +3152,9 @@ function ApplyCreditModal({
           <>
             <div className="modal-body">
               <p className="muted" style={{ margin: 0 }}>
-                This client has no credit with a remaining balance in {invoice.currencyCode}.
+                {creditsLoading
+                  ? "Loading the client's credits…"
+                  : `This client has no credit with a remaining balance in ${invoice.currencyCode}.`}
               </p>
             </div>
             <div className="modal-foot">
