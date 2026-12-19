@@ -26,7 +26,8 @@ import {
 } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
-import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
+import { fiscalPeriod, fiscalStartOf, fiscalYearDates } from "../../shared/fiscal-year";
+import type { FiscalStart } from "../../shared/fiscal-year";
 import {
   compactNumber,
   currenciesInUse,
@@ -46,15 +47,24 @@ import {
 } from "./reporting/bank-connections";
 import type { BankConnectionRow } from "./reporting/bank-connections";
 import { GettingStartedCard } from "./reporting/getting-started";
-import { useProfitLossYear, useRevenueStreams } from "./reporting/dashboard-data";
+import { fiscalMonths, useProfitLossYear, useRevenueStreams } from "./reporting/dashboard-data";
 import type { DashboardProfitLoss } from "./reporting/dashboard-data";
 import { AGING_RANGES } from "../lib/invoice-search";
 import { summarizeReceivables } from "../../shared/receivables";
 
 /** "Jan 1, 2026 to Dec 31, 2026" (fiscal year `year`) in the business locale. */
-function yearRange(year: number | string, startMonth: number, separator = " to "): string {
-  const r = fiscalYearRange(year, startMonth);
+function yearRange(year: number | string, fiscal: FiscalStart, separator = " to "): string {
+  const r = fiscalYearDates(year, fiscal);
   return `${formatDate(r.start)}${separator}${formatDate(r.end)}`;
+}
+
+/** The business's fiscal start (month and day), as the reports use it. */
+function useFiscalStart(): FiscalStart {
+  const profile = useBusinessProfile();
+  return useMemo(
+    () => fiscalStartOf(profile),
+    [profile.fiscalYearStartMonth, profile.fiscalYearStartDay],
+  );
 }
 
 const EMPTY_PL: DashboardProfitLoss = {
@@ -99,8 +109,9 @@ export function DashboardPage() {
 
   const profile = useBusinessProfile();
   const today = useToday();
-  const fiscalStart = profile.fiscalYearStartMonth;
-  const currentYear = String(fiscalYearOf(today, fiscalStart));
+  // The same fiscal year as the reports (shared/fiscal-year.ts), its start day included.
+  const fiscalStart = useFiscalStart();
+  const currentYear = String(fiscalPeriod(today, fiscalStart).year);
   const baseCurrency = profile.currency;
 
   // Independent currency / filter state per widget. Empty means "business default"
@@ -784,7 +795,7 @@ function ProfitAndLossCard({
   const [hoveredMonth, setHoveredMonth] = useState<number | null>(null);
 
   const today = useToday();
-  const fiscalStart = useBusinessProfile().fiscalYearStartMonth;
+  const fiscalStart = useFiscalStart();
   const plQuery = useProfitLossYear(year, currency, method, fiscalStart);
   const loading = plQuery.isLoading;
   const plData = plQuery.data ?? EMPTY_PL;
@@ -825,9 +836,11 @@ function ProfitAndLossCard({
     plData.months.forEach((m, idx) => {
       if (m.income > 0 || m.expenses > 0) last = idx;
     });
-    const todayYear = fiscalYearOf(today, fiscalStart);
+    const todayYear = fiscalPeriod(today, fiscalStart).year;
     const currentMonthIdx =
-      String(todayYear) === year ? (Number(today.slice(5, 7)) - fiscalStart + 12) % 12 : 11;
+      String(todayYear) === year
+        ? fiscalMonths(year, fiscalStart).findIndex((m) => today >= m.start && today <= m.end)
+        : 11;
     return Math.max(last, Number(year) > todayYear ? -1 : currentMonthIdx);
   }, [plData.months, year, today, fiscalStart]);
 
@@ -1276,7 +1289,7 @@ function ProfitAndLossCard({
    ============================================================================ */
 
 function RevenueStreamsCard({ currency, year }: { currency: CurrencyCode; year: string }) {
-  const fiscalStart = useBusinessProfile().fiscalYearStartMonth;
+  const fiscalStart = useFiscalStart();
   const streamsQuery = useRevenueStreams(year, currency, fiscalStart);
   const streams = streamsQuery.data ?? { list: [], total: 0 };
 
@@ -1381,7 +1394,7 @@ function SpendingCard({
   onPeriodChange: (p: string) => void;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
-  const fiscalStart = useBusinessProfile().fiscalYearStartMonth;
+  const fiscalStart = useFiscalStart();
 
   const breakdown = useMemo(() => {
     const totalMinor = toMinor(spending?.total ?? 0);
@@ -1675,11 +1688,11 @@ function UnbilledTimeCard({
   yearOptions: string[];
   onPeriodChange: (p: string) => void;
 }) {
-  const fiscalStart = useBusinessProfile().fiscalYearStartMonth;
+  const fiscalStart = useFiscalStart();
   // Valued on the server with the shared rate rule (src/shared/time-rates.ts: the project's billing
   // method, then fallbacks), exactly as generate_invoice bills it.
   const unbilledQuery = useQuery({
-    queryKey: ["dashboard", "unbilled-time", period, fiscalStart],
+    queryKey: ["dashboard", "unbilled-time", period, fiscalStart.month, fiscalStart.day],
     queryFn: () =>
       apiGet<{ unbilledTime: UnbilledTimeSummary }>(
         `/api/dashboard${period && period !== "all" ? `?year=${encodeURIComponent(period)}` : ""}`,

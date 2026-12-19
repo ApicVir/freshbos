@@ -85,11 +85,14 @@ import {
   valueUnbilledTime,
 } from "./time-rates";
 import {
-  fiscalMonthLabels,
-  fiscalYearOf,
+  fiscalStartOf,
+  fiscalYearDates,
+  fiscalPeriod,
   fiscalYearRange,
   fiscalYearStartOf,
+  periodMonths,
 } from "../../shared/fiscal-year";
+import type { FiscalStart, MonthBucket as SharedMonthBucket } from "../../shared/fiscal-year";
 import { currencyDecimals, formatMinor, moneyScale, storedMoney } from "../../shared/money";
 import { stripeConvertedFeeNote } from "../../shared/gateway-amounts";
 import { spreadDiscountMinor } from "../../shared/document-math";
@@ -384,14 +387,11 @@ export function isIsoDate(value: string): boolean {
 function defaultPeriod(
   params: Params,
   today: string,
-  fiscalStart: { month: number; day: number } = { month: 1, day: 1 },
+  fiscalStart: FiscalStart = { month: 1, day: 1 },
   asOfToday = false,
 ): { start: string; end: string } {
-  const { start: fyStart, end: fyEnd } = fiscalYearRange(
-    fiscalYearOf(today, fiscalStart.month, fiscalStart.day),
-    fiscalStart.month,
-    fiscalStart.day,
-  );
+  // The same fiscal year as the dashboard (shared/fiscal-year.ts).
+  const { start: fyStart, end: fyEnd } = fiscalPeriod(today, fiscalStart);
   const start = params.start && params.start.trim() ? params.start.slice(0, 10) : fyStart;
   const end = params.end && params.end.trim() ? params.end.slice(0, 10) : asOfToday ? today : fyEnd;
   return { start, end };
@@ -588,39 +588,16 @@ function formatAsOfHuman(asOf: string, locale: string): string {
   return `As of ${humanDate(asOf, locale)}`;
 }
 
-type MonthBucket = {
-  key: string; // YYYY-MM
-  label: string; // Jan, Feb, ... (or "Jan 25" if multi-year)
-  year: number;
-  month: number; // 1..12
-};
+type MonthBucket = SharedMonthBucket;
 
+/** A report's monthly columns (see periodMonths); "Jan 25" labels when the period spans years. */
 function getMonthBuckets(start: string, end: string): MonthBucket[] | null {
-  const [sy, sm] = start.split("-").map(Number);
-  const [ey, em] = end.split("-").map(Number);
-  if (!sy || !sm || !ey || !em) return null;
-  const totalMonths = (ey - sy) * 12 + (em - sm) + 1;
-  if (totalMonths < 2 || totalMonths > 12) return null;
-  const multiYear = sy !== ey;
-  const buckets: MonthBucket[] = [];
-  let y = sy;
-  let m = sm;
-  for (let i = 0; i < totalMonths; i++) {
-    const mm = String(m).padStart(2, "0");
-    const shortName = MONTH_SHORT[m - 1] ?? mm;
-    buckets.push({
-      key: `${y}-${mm}`,
-      label: multiYear ? `${shortName} ${String(y).slice(2)}` : shortName,
-      year: y,
-      month: m,
-    });
-    m++;
-    if (m > 12) {
-      m = 1;
-      y++;
-    }
-  }
-  return buckets;
+  const buckets = periodMonths(start, end);
+  if (!buckets) return null;
+  const multiYear = buckets[0].year !== buckets.at(-1)!.year;
+  return multiYear
+    ? buckets.map((b) => ({ ...b, label: `${b.label} ${String(b.year).slice(2)}` }))
+    : buckets;
 }
 
 type EnrichedInvoice = {
@@ -1109,8 +1086,8 @@ export function monthlyProfitLoss(
   year: number,
   currency: string,
 ): MonthlyProfitLoss[] {
-  const startMonth = loadReportBusinessInfo(db).fiscalYearStartMonth;
-  const range = { ...fiscalYearRange(year, startMonth), currency };
+  const fiscal = fiscalStartOf(loadReportBusinessInfo(db));
+  const range = { ...fiscalYearDates(year, fiscal), currency };
   const pick = (method: "accrual" | "cash") => {
     const r = runReport(db, "profit-loss", { ...range, method });
     const row = (pred: (x: ReportRow) => boolean) =>
@@ -1126,8 +1103,8 @@ export function monthlyProfitLoss(
   };
   const accrual = pick("accrual");
   const cash = pick("cash");
-  return fiscalMonthLabels(startMonth).map((label, i) => ({
-    month: `${startMonth - 1 + i >= 12 ? year + 1 : year}-${String(((startMonth - 1 + i) % 12) + 1).padStart(2, "0")}`,
+  return (periodMonths(range.start, range.end) ?? []).map(({ key, label }, i) => ({
+    month: key,
     label,
     incomeBilled: accrual.income[i],
     cashCollected: cash.income[i],
@@ -1561,8 +1538,8 @@ function buildReport(
 
       const bucketIndex = (dateStr: string | null | undefined): number => {
         if (!monthBuckets || !dateStr) return -1;
-        const ym = dateStr.slice(0, 7);
-        return monthBuckets.findIndex((b) => b.key === ym);
+        const day = dateStr.slice(0, 10);
+        return monthBuckets.findIndex((b) => day >= b.start && day <= b.end);
       };
 
       const makeSeries = (): number[] => new Array(colCount).fill(0);
@@ -3176,8 +3153,8 @@ function buildReport(
 
       const bucketIndex = (dateStr: string | null | undefined): number => {
         if (!monthBuckets || !dateStr) return -1;
-        const ym = dateStr.slice(0, 7);
-        return monthBuckets.findIndex((b) => b.key === ym);
+        const day = dateStr.slice(0, 10);
+        return monthBuckets.findIndex((b) => day >= b.start && day <= b.end);
       };
 
       const makeSeries = (): number[] => new Array(colCount).fill(0);
@@ -3274,8 +3251,8 @@ function buildReport(
 
       const bucketIndex = (dateStr: string | null | undefined): number => {
         if (!monthBuckets || !dateStr) return -1;
-        const ym = dateStr.slice(0, 7);
-        return monthBuckets.findIndex((b) => b.key === ym);
+        const day = dateStr.slice(0, 10);
+        return monthBuckets.findIndex((b) => day >= b.start && day <= b.end);
       };
       const makeSeries = (): number[] => new Array(colCount).fill(0);
 
@@ -3951,7 +3928,9 @@ function buildReport(
           continue;
         }
         if (d.userEnteredDate > period.end) continue;
-        const k = d.userEnteredDate.slice(0, 7);
+        const day = d.userEnteredDate.slice(0, 10);
+        const k =
+          monthBuckets?.find((bk) => day >= bk.start && day <= bk.end)?.key ?? day.slice(0, 7);
         const m = months.get(k) ?? { inMinor: 0, outMinor: 0 };
         // Money in and money out are shown separately, even within one entry.
         m.inMinor += toMinor(d.debitAmount);

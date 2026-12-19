@@ -180,7 +180,7 @@ import { ensureDefaultChartOfAccounts } from "./chart-of-accounts";
 import { normalizeAccountType } from "./ledger";
 import { accountUsage, archiveBlocker, deleteBlocker, typeLocked } from "./chart-account-usage";
 import { accountRoleSummary, checkedAccountMapping, sameNameAccount } from "./account-mapping";
-import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
+import { fiscalPeriod, fiscalStartOf, fiscalYearDates } from "../../shared/fiscal-year";
 import { splitExpenseTotal } from "../../shared/expense-tax";
 import {
   isReceivableInvoice,
@@ -2868,9 +2868,10 @@ export function summarizeDashboard(
   const today = businessToday(biz);
   const selectedYear = options.year && Number.isInteger(options.year) ? options.year : undefined;
   // Years are fiscal years (identified by the year they start in), so the widgets follow Settings → fiscal year end.
-  const fyStartMonth = biz.fiscalYearStartMonth;
-  const thisYear = selectedYear ?? fiscalYearOf(today, fyStartMonth);
-  const selectedRange = selectedYear ? fiscalYearRange(selectedYear, fyStartMonth) : null;
+  // The same fiscal year as the reports, its start day included (shared/fiscal-year.ts).
+  const fiscal = fiscalStartOf(biz);
+  const thisYear = selectedYear ?? fiscalPeriod(today, fiscal).year;
+  const selectedRange = selectedYear ? fiscalYearDates(selectedYear, fiscal) : null;
   const inSelectedYear = (date: string | null | undefined) => {
     if (!selectedRange) return true;
     const d = (date ?? "").slice(0, 10);

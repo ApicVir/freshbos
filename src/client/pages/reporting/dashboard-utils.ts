@@ -1,5 +1,8 @@
 // Pure helpers for the dashboard widgets. No hardcoded currencies, years or scales.
-import { fiscalYearOf, fiscalYearRange } from "../../../shared/fiscal-year";
+import { fiscalPeriod, fiscalYearDates } from "../../../shared/fiscal-year";
+import type { FiscalStart } from "../../../shared/fiscal-year";
+
+const CALENDAR: FiscalStart = { month: 1, day: 1 };
 
 /** Distinct, upper-cased ISO currency codes, always including the base currency first. */
 export function currenciesInUse(
@@ -17,19 +20,19 @@ export function yearsInData(
   currentYear: string,
   ...lists: Array<Array<string | null | undefined>>
 ): string[] {
-  return fiscalYearsInData(currentYear, 1, ...lists);
+  return fiscalYearsInData(currentYear, CALENDAR, ...lists);
 }
 
 /** Fiscal years (by the year they start in, descending) that contain the given ISO dates, always including the current one. */
 export function fiscalYearsInData(
   currentYear: string,
-  startMonth: number,
+  fiscal: FiscalStart,
   ...lists: Array<Array<string | null | undefined>>
 ): string[] {
   const set = new Set<string>([currentYear]);
   for (const list of lists) {
     for (const d of list) {
-      if (d && /^\d{4}-\d{2}/.test(d)) set.add(String(fiscalYearOf(d.slice(0, 10), startMonth)));
+      if (d && /^\d{4}-\d{2}/.test(d)) set.add(String(fiscalPeriod(d.slice(0, 10), fiscal).year));
     }
   }
   return Array.from(set).sort((a, b) => b.localeCompare(a));
@@ -85,13 +88,20 @@ export function daysBetween(a: string, b: string): number {
 }
 
 /** Start/end of a period value: a 4-digit (fiscal) year or "all". */
-export function periodRange(period: string, startMonth = 1): { start: string; end: string } | null {
-  if (/^\d{4}$/.test(period)) return fiscalYearRange(period, startMonth);
+export function periodRange(
+  period: string,
+  fiscal: FiscalStart = CALENDAR,
+): { start: string; end: string } | null {
+  if (/^\d{4}$/.test(period)) return fiscalYearDates(period, fiscal);
   return null;
 }
 
-export function inPeriod(date: string | null | undefined, period: string, startMonth = 1): boolean {
-  const r = periodRange(period, startMonth);
+export function inPeriod(
+  date: string | null | undefined,
+  period: string,
+  fiscal: FiscalStart = CALENDAR,
+): boolean {
+  const r = periodRange(period, fiscal);
   if (!r) return true;
   if (!date) return false;
   const d = date.slice(0, 10);
