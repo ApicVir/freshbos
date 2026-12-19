@@ -8,7 +8,8 @@
  * creates, captures or refunds twice. Payments are recorded from PayPal's own answers (the capture
  * Freshbos made) or verified webhooks, never from what the browser says.
  */
-import { formatMinor, parseMinor } from "../shared/money";
+import { parseMinor } from "../shared/money";
+import { toPayPalValue } from "../shared/gateway-amounts";
 
 export type PayPalConfig = {
   clientId: string;
@@ -18,14 +19,8 @@ export type PayPalConfig = {
   sandbox: boolean;
 };
 
-/** Currencies PayPal takes without decimals. */
-const ZERO_DECIMAL = new Set(["HUF", "JPY", "TWD"]);
-
-/** An amount as PayPal wants it: a string with the currency's decimals ("12.50", "1250" for JPY). */
-export function toPayPalValue(minor: number, currency: string): string {
-  if (ZERO_DECIMAL.has(currency.toUpperCase())) return String(Math.round(minor / 100));
-  return formatMinor(minor);
-}
+// PayPal's decimals per currency (HUF, JPY and TWD take none) live in shared/gateway-amounts.ts.
+export { toPayPalValue } from "../shared/gateway-amounts";
 
 export function paypalApiBase(config: Pick<PayPalConfig, "sandbox">): string {
   return config.sandbox ? "https://api-m.sandbox.paypal.com" : "https://api-m.paypal.com";
