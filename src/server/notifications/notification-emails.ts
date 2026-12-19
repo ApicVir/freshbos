@@ -229,6 +229,7 @@ export function readNotificationSettings(db: DatabaseClient): NotificationSettin
 /** The events that can send a notification email. Everything else is ignored cheaply. */
 const NOTIFYING_EVENTS = new Set([
   "invoice.paid",
+  "invoices.paid_together",
   "checkout_link.paid",
   "payments.create",
   "payments.recorded_as_credit",
@@ -567,8 +568,11 @@ function buildMessages(
   const { db } = deps;
 
   if (type === "invoice.paid" || type === "checkout_link.paid" || type === "payments.create") {
+    // One charge for several invoices: told once, by invoices.paid_together (#721).
+    if (type === "invoice.paid" && text(p.sharedCharge)) return [];
     return paymentMessages(ctx, type, p);
   }
+  if (type === "invoices.paid_together") return sharedPaymentMessages(ctx, p);
 
   if (type === "payments.recorded_as_credit") {
     // An online payment for an invoice that was deleted (or can't take it) became client credit
@@ -2185,6 +2189,102 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
       clientSourceId: client?.sourceId ?? null,
       entityType: "invoice",
       entitySourceId: inv.sourceId,
+      ...email,
+    });
+  }
+  return out;
+}
+
+/**
+ * Several invoices paid with one charge in the client portal (#721): one owner email and one client
+ * receipt for the charge, listing each invoice and what it was paid, instead of one of each per
+ * invoice. Keyed by the charge, so a retried webhook queues nothing new.
+ */
+function sharedPaymentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const list = Array.isArray(p.invoices) ? p.invoices.filter(isRecord) : [];
+  const paid = list.flatMap((x) => {
+    const inv = loadInvoice(db, x.invoiceSourceId);
+    return inv ? [{ inv, amount: text(x.amount) }] : [];
+  });
+  if (paid.length === 0) return [];
+  const first = paid[0].inv;
+  const client = loadClient(db, text(p.clientSourceId) || first.clientSourceId);
+  const who = clientName(client, first.organization);
+  const currency = text(p.currencyCode) || first.currencyCode;
+  const numbers = paid.map(({ inv }) => inv.invoiceNumber || inv.sourceId);
+  const listed = numbers.join(", ");
+  const amount = ctx.money(text(p.amount), currency);
+  const outstanding = paid.reduce((sum, { inv }) => sum + (Number(inv.outstanding ?? 0) || 0), 0);
+  const key = text(p.chargeRef) || paid.map(({ inv }) => inv.sourceId).join(",");
+  const path = client ? `/clients/${client.sourceId}` : "/invoices";
+  const link = ctx.appLink(path);
+  const out = toOwners(
+    ctx,
+    "invoicePaid",
+    `payment:charge:${key}`,
+    { path, summary: `Paid online: ${amount} for invoices ${listed}.` },
+    (owner) => ({
+      kind: "payment_received",
+      entityType: "notification",
+      entitySourceId: first.sourceId,
+      clientSourceId: client?.sourceId ?? first.clientSourceId,
+      subject:
+        outstanding > 0
+          ? `${who} made a payment on invoices ${listed}`
+          : `${who} has paid invoices ${listed}`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `${who} paid ${amount} online for ${paid.length} invoices:`,
+          ...paid.map(({ inv, amount: a }) => {
+            const left = Number(inv.outstanding ?? 0);
+            return `- Invoice ${inv.invoiceNumber || inv.sourceId}: ${ctx.money(a, currency)}${left > 0 ? ` (${ctx.money(left, inv.currencyCode)} outstanding)` : " (paid in full)"}`;
+          }),
+          ...(link ? ["", `View the client: ${link}`] : []),
+        ],
+        "An online payment is received",
+      ),
+    }),
+  );
+
+  const clientEmail = parseAddress(text(client?.email));
+  if (client && clientEmail && ctx.settings.clientPaymentReceipt) {
+    const { language, locale, quotes } = clientDocumentLocale(db, client.sourceId);
+    const t = documentTranslator(language, { quotes });
+    const email = composeClientEmail(ctx, "payment_receipt", {
+      client,
+      builtIn: defaultClientEmail({
+        language,
+        quotes,
+        kind: "payment_receipt",
+        paidInFull: outstanding <= 0,
+      }),
+      vars: {
+        invoice_number: listed,
+        amount_paid: formatMoney(Number(text(p.amount)) || 0, text(currency), locale),
+        // Each invoice and what of the charge paid it.
+        payment_breakdown: paid
+          .map(
+            ({ inv, amount: a }) =>
+              `${t("invoiceNo", { number: inv.invoiceNumber || inv.sourceId })}: ${formatMoney(Number(a) || 0, text(currency), locale)}`,
+          )
+          .join("\n"),
+        payment_date: clientDate(ctx, new Date().toISOString(), locale),
+        amount_outstanding: formatMoney(Math.max(0, outstanding), text(currency), locale),
+        // Several invoices: the client account, where they're all listed.
+        link: ctx.appLink("/portal") ?? "",
+      },
+    });
+    out.push({
+      dedupeKey: `client:payment:charge:${key}`,
+      kind: "payment_receipt",
+      recipient: "client",
+      toEmail: clientEmail,
+      clientSourceId: client.sourceId,
+      entityType: "invoice",
+      entitySourceId: first.sourceId,
       ...email,
     });
   }

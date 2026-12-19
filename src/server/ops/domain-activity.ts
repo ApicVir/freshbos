@@ -223,6 +223,8 @@ const QUIET_EVENTS = new Set([
   "client_portal.saved_method_charge_started",
   "client_portal.saved_method_paid",
   "client_portal.link_requested",
+  // Each invoice it paid has its own "Payment received" (the emails are one per charge, #721).
+  "invoices.paid_together",
 ]);
 
 /** The app page of a record named by a generic event (`projects.update` with its `sourceId`). */
