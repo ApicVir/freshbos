@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, Mail, Paperclip, Send, X } from "lucide-react";
 import { useToast } from "../toast";
@@ -293,6 +293,7 @@ export function SendEmailModal({
 
   const [to, setTo] = useState(recipientEmail);
   const [cc, setCc] = useState(initialCc);
+  const fieldId = useId();
   const [subject, setSubject] = useState(initialSubject);
   const [message, setMessage] = useState(initialMessage);
   const [attachPdf, setAttachPdf] = useState(initialAttachPdf);
@@ -422,7 +423,7 @@ export function SendEmailModal({
               Send {documentType} {documentNumber}
             </h3>
           </div>
-          <button type="button" className="icon-x" onClick={handleClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={handleClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -581,8 +582,11 @@ export function SendEmailModal({
               ) : null}
 
               <div className="field">
-                <label className="req">To</label>
+                <label htmlFor={`${fieldId}-to`} className="req">
+                  To
+                </label>
                 <input
+                  id={`${fieldId}-to`}
                   className="input"
                   type="text"
                   required
@@ -593,8 +597,9 @@ export function SendEmailModal({
               </div>
 
               <div className="field">
-                <label>Cc</label>
+                <label htmlFor={`${fieldId}-cc`}>Cc</label>
                 <input
+                  id={`${fieldId}-cc`}
                   className="input"
                   type="text"
                   placeholder="accounting@example.com"
@@ -604,8 +609,11 @@ export function SendEmailModal({
               </div>
 
               <div className="field">
-                <label className="req">Subject</label>
+                <label htmlFor={`${fieldId}-subject`} className="req">
+                  Subject
+                </label>
                 <input
+                  id={`${fieldId}-subject`}
                   className="input"
                   type="text"
                   required
@@ -615,8 +623,9 @@ export function SendEmailModal({
               </div>
 
               <div className="field">
-                <label>Personal Message</label>
+                <label htmlFor={`${fieldId}-message`}>Personal Message</label>
                 <textarea
+                  id={`${fieldId}-message`}
                   className="input"
                   style={{ minHeight: 120 }}
                   value={message}

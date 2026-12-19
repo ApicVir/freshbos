@@ -1257,14 +1257,16 @@ function TopBar({
           type="button"
           className="icon-btn"
           title="Notifications"
-          aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : "Notifications"}
           aria-expanded={open === "notifications"}
           onClick={() => setOpen(open === "notifications" ? null : "notifications")}
         >
-          <Bell size={19} />
+          {/* Named by its content, so the visible count is part of the name (WCAG 2.5.3). */}
+          <Bell size={19} aria-hidden="true" />
+          <span className="sr-only">Notifications</span>
           {unreadCount > 0 ? (
-            <span className="notif-badge" aria-hidden="true">
+            <span className="notif-badge">
               {unreadCount > 9 ? "9+" : unreadCount}
+              <span className="sr-only"> unread</span>
             </span>
           ) : null}
         </button>

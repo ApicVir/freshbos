@@ -46,4 +46,27 @@ describe("modal markup", () => {
       .map(({ file }) => file);
     expect(hits).toEqual([]);
   });
+
+  // Issue #403: a dialog needs an accessible name. DialogBox takes aria-label / aria-labelledby,
+  // else it is labelled by its first heading, so every <DialogBox> block needs one of those.
+  it("gives every DialogBox an accessible name", () => {
+    const hits: string[] = [];
+    for (const { file, text } of sources) {
+      if (!file.endsWith(".tsx") || file.endsWith("form-bits.tsx")) continue;
+      for (const match of text.matchAll(/<DialogBox\b[\s\S]*?<\/DialogBox>/g)) {
+        const block = match[0];
+        const open = block.slice(0, block.indexOf(">", block.indexOf("onClose")) + 1);
+        if (/aria-label(ledby)?=/.test(open) || /<h[1-4][\s>]/.test(block)) continue;
+        hits.push(`${file}:${text.slice(0, match.index).split("\n").length}`);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("labels close buttons plainly as Close", () => {
+    const hits = sources
+      .filter(({ text }) => text.includes('aria-label="Close modal"'))
+      .map(({ file }) => file);
+    expect(hits).toEqual([]);
+  });
 });
