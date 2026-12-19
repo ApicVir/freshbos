@@ -1,0 +1,342 @@
+/**
+ * Settings → Payments → "Link saved cards from Stripe" (#648).
+ *
+ * After Stripe copied customers and their saved cards into this Stripe account (for example from
+ * the account FreshBooks Payments used: docs/moving-saved-cards-from-freshbooks.md), this finds them,
+ * matches each to a client, and saves its card as the client's saved payment method. A dry run is
+ * shown first; nothing is saved until "Link". Nothing is ever charged.
+ *
+ * API: /api/settings/stripe-saved-cards/preview and /apply (src/server/ops/stripe-card-link.ts).
+ */
+import { useRef, useState } from "react";
+import { apiSend, errorMessage } from "../../lib/api";
+import { MOVING_CARDS_GUIDE_URL } from "../../lib/docs-links";
+import { useToast } from "../../components/toast";
+
+type LinkClient = { sourceId: string; name: string; currency: string | null };
+type LinkRow = {
+  customerId: string;
+  name: string | null;
+  email: string | null;
+  currency: string | null;
+  method: { paymentMethodId: string; label: string; expired: boolean; methodType: string } | null;
+  otherMethods: number;
+  matchedBy: "metadata" | "email" | null;
+  candidates: LinkClient[];
+  status:
+    | "ready"
+    | "ambiguous"
+    | "no_client"
+    | "no_method"
+    | "expired"
+    | "linked"
+    | "linked_elsewhere";
+  currentMethod: string | null;
+};
+type PreviewPage = { data: LinkRow[]; nextCursor: string | null };
+type ApplyResult = {
+  customerId: string;
+  clientSourceId: string;
+  status: "linked" | "skipped";
+  reason?: string;
+};
+
+/** Links per apply request (the server's APPLY_MAX). */
+const APPLY_BATCH = 25;
+
+const STATUS_TEXT: Record<LinkRow["status"], string> = {
+  ready: "Ready to link",
+  ambiguous: "Several clients have this email: choose one",
+  no_client: "No client with this email",
+  no_method: "No card or bank account saved",
+  expired: "Card expired",
+  linked: "Already linked",
+  linked_elsewhere: "Already saved for another client",
+};
+
+/** Rows that can be linked, and which are ticked at first: one Stripe customer per client. */
+function initialChoices(rows: LinkRow[]) {
+  const picked = new Map<string, string>();
+  const checked = new Set<string>();
+  const taken = new Set<string>();
+  for (const r of rows) {
+    if (r.candidates.length === 1) picked.set(r.customerId, r.candidates[0].sourceId);
+    if (r.status !== "ready" || r.currentMethod) continue;
+    const client = r.candidates[0]?.sourceId;
+    // Stripe lists newest customers first: a client's newest customer wins, the rest wait.
+    if (!client || taken.has(client)) continue;
+    taken.add(client);
+    checked.add(r.customerId);
+  }
+  return { picked, checked };
+}
+
+export function linkable(r: LinkRow): boolean {
+  return Boolean(r.method) && r.candidates.length > 0 && r.status !== "linked_elsewhere";
+}
+
+export function StripeSavedCardsLink() {
+  const toast = useToast();
+  const [rows, setRows] = useState<LinkRow[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [picked, setPicked] = useState<Map<string, string>>(new Map());
+  const [results, setResults] = useState<Map<string, ApplyResult>>(new Map());
+  const stop = useRef(false);
+
+  async function findCards() {
+    setLoading(true);
+    setError(null);
+    setResults(new Map());
+    stop.current = false;
+    const all: LinkRow[] = [];
+    try {
+      let cursor: string | null = null;
+      do {
+        const page: PreviewPage = await apiSend<PreviewPage>(
+          "/api/settings/stripe-saved-cards/preview",
+          "POST",
+          { startingAfter: cursor },
+        );
+        all.push(...page.data);
+        setRows([...all]);
+        cursor = page.nextCursor;
+      } while (cursor && !stop.current);
+    } catch (err) {
+      setError(errorMessage(err, "Stripe couldn't be read"));
+    } finally {
+      const init = initialChoices(all);
+      setChecked(init.checked);
+      setPicked(init.picked);
+      setRows(all);
+      setLoading(false);
+    }
+  }
+
+  async function link() {
+    if (!rows) return;
+    const chosen = rows.filter((r) => checked.has(r.customerId) && picked.get(r.customerId));
+    if (!chosen.length) return;
+    setApplying(true);
+    const done = new Map(results);
+    let linked = 0;
+    try {
+      for (let i = 0; i < chosen.length; i += APPLY_BATCH) {
+        const batch = chosen.slice(i, i + APPLY_BATCH);
+        const res = await apiSend<{ data: ApplyResult[] }>(
+          "/api/settings/stripe-saved-cards/apply",
+          "POST",
+          {
+            links: batch.map((r) => ({
+              customerId: r.customerId,
+              paymentMethodId: r.method!.paymentMethodId,
+              clientSourceId: picked.get(r.customerId)!,
+              replace: Boolean(r.currentMethod),
+            })),
+          },
+        );
+        for (const result of res.data) {
+          done.set(result.customerId, result);
+          if (result.status === "linked") linked++;
+        }
+        setResults(new Map(done));
+      }
+      toast(`${linked} saved ${linked === 1 ? "card" : "cards"} linked`, "success");
+      setChecked(new Set());
+    } catch (err) {
+      toast(errorMessage(err, "The cards couldn't be linked"), "error");
+    } finally {
+      setApplying(false);
+    }
+  }
+
+  const toggle = (id: string, on: boolean) =>
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+  const chosenCount = rows
+    ? rows.filter((r) => checked.has(r.customerId) && picked.get(r.customerId)).length
+    : 0;
+  const ready = rows?.filter((r) => r.status === "ready").length ?? 0;
+
+  return (
+    <div
+      style={{ border: "1px solid #d5dbe1", borderRadius: 8, padding: 20 }}
+      data-testid="stripe-saved-cards-link"
+    >
+      <div style={{ fontSize: 15, fontWeight: 700, color: "#18294a" }}>
+        Link saved cards from Stripe
+      </div>
+      <div style={{ fontSize: 13, color: "#556b82", marginTop: 4, lineHeight: 1.5, maxWidth: 680 }}>
+        Moving from FreshBooks Payments or another Stripe account? Once Stripe has copied your
+        customers and their saved cards into this Stripe account, this finds them and saves each
+        card on the matching client (by the client id in the customer's metadata, else by email), so
+        Charge card, AutoPay and the client portal can use it. You see the matches first. Nothing is
+        charged.{" "}
+        <a href={MOVING_CARDS_GUIDE_URL} target="_blank" rel="noreferrer">
+          How to copy the cards
+        </a>
+      </div>
+      <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={findCards}
+          disabled={loading || applying}
+        >
+          {loading ? "Reading Stripe…" : rows ? "Look again" : "Find saved cards in Stripe"}
+        </button>
+        {loading ? (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              stop.current = true;
+            }}
+          >
+            Stop
+          </button>
+        ) : null}
+        {rows && !loading ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={link}
+            disabled={applying || chosenCount === 0}
+          >
+            {applying
+              ? "Linking…"
+              : `Link ${chosenCount} saved ${chosenCount === 1 ? "card" : "cards"}`}
+          </button>
+        ) : null}
+      </div>
+      {error ? (
+        <div role="alert" style={{ fontSize: 12.5, color: "#b42318", marginTop: 8 }}>
+          {error}
+        </div>
+      ) : null}
+      {rows ? (
+        <div style={{ fontSize: 12.5, color: "#415364", marginTop: 10 }}>
+          {loading ? "Read" : "Found"} {rows.length} Stripe{" "}
+          {rows.length === 1 ? "customer" : "customers"}: {ready} ready to link.
+        </div>
+      ) : null}
+      {rows && rows.length ? (
+        <div className="table-wrap" style={{ marginTop: 10 }}>
+          <table className="tbl" style={{ fontSize: 13 }}>
+            <thead>
+              <tr>
+                <th />
+                <th style={{ textAlign: "left" }}>Stripe customer</th>
+                <th style={{ textAlign: "left" }}>Card</th>
+                <th style={{ textAlign: "left" }}>Client</th>
+                <th style={{ textAlign: "left" }}>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const result = results.get(r.customerId);
+                const can = linkable(r) && result?.status !== "linked";
+                const client = picked.get(r.customerId);
+                const clientInfo = r.candidates.find((c) => c.sourceId === client);
+                const currencyNote =
+                  r.currency && clientInfo?.currency && r.currency !== clientInfo.currency
+                    ? `Stripe customer is in ${r.currency}, client in ${clientInfo.currency}`
+                    : null;
+                return (
+                  <tr key={r.customerId}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Link ${r.name || r.email || r.customerId}`}
+                        checked={checked.has(r.customerId)}
+                        disabled={!can || applying}
+                        onChange={(e) => toggle(r.customerId, e.target.checked)}
+                      />
+                    </td>
+                    <td>
+                      <div>{r.name || r.email || "(no name)"}</div>
+                      <div style={{ color: "#556b82", fontSize: 12 }}>
+                        {r.name && r.email ? `${r.email} · ` : ""}
+                        <code>{r.customerId}</code>
+                      </div>
+                    </td>
+                    <td>
+                      {r.method ? r.method.label : "—"}
+                      {r.method?.expired ? (
+                        <span style={{ color: "#b45309" }}> (expired)</span>
+                      ) : null}
+                      {r.otherMethods ? (
+                        <div style={{ color: "#556b82", fontSize: 12 }}>
+                          +{r.otherMethods} more in Stripe
+                        </div>
+                      ) : null}
+                    </td>
+                    <td>
+                      {r.candidates.length > 1 ? (
+                        <select
+                          className="input"
+                          aria-label={`Client for ${r.email || r.customerId}`}
+                          value={client ?? ""}
+                          disabled={applying}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setPicked((prev) => new Map(prev).set(r.customerId, v));
+                            toggle(r.customerId, Boolean(v));
+                          }}
+                        >
+                          <option value="">Choose a client…</option>
+                          {r.candidates.map((c) => (
+                            <option key={c.sourceId} value={c.sourceId}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : r.candidates.length === 1 ? (
+                        <>
+                          {r.candidates[0].name}
+                          <div style={{ color: "#556b82", fontSize: 12 }}>
+                            {r.matchedBy === "metadata" ? "by client id" : "by email"}
+                          </div>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>
+                      {result ? (
+                        result.status === "linked" ? (
+                          <span style={{ color: "#067647" }}>Linked</span>
+                        ) : (
+                          <span style={{ color: "#b45309" }}>Skipped: {result.reason}</span>
+                        )
+                      ) : (
+                        <>
+                          {STATUS_TEXT[r.status]}
+                          {r.currentMethod ? (
+                            <div style={{ color: "#b45309", fontSize: 12 }}>
+                              Replaces the client's {r.currentMethod}
+                            </div>
+                          ) : null}
+                          {currencyNote ? (
+                            <div style={{ color: "#556b82", fontSize: 12 }}>{currencyNote}</div>
+                          ) : null}
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -22,7 +22,7 @@
  *   (Retry payment). See ./autobill-retries.ts.
  */
 import { stripeCurrencyProblem } from "./stripe-currencies";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
   autobillRetries,
@@ -144,14 +144,35 @@ export function forgetPaymentMethod(db: DatabaseClient, paymentMethodId: string)
     .run();
 }
 
-/** Forgets a bank account whose mandate the client revoked (mandate.updated, inactive). */
-export function forgetMandate(db: DatabaseClient, mandateId: string): SavedCardRow | null {
+/**
+ * Forgets a bank account whose mandate the client revoked (mandate.updated, inactive). A bank account
+ * linked from Stripe after a copy between accounts (src/server/ops/stripe-card-link.ts) has no mandate
+ * id saved: it's found by the mandate's payment method.
+ */
+export function forgetMandate(
+  db: DatabaseClient,
+  mandateId: string,
+  paymentMethodId?: string | null,
+): SavedCardRow | null {
   const row =
     db
       .select()
       .from(clientPaymentMethods)
       .where(eq(clientPaymentMethods.mandateId, mandateId))
-      .get() ?? null;
+      .get() ??
+    (paymentMethodId
+      ? db
+          .select()
+          .from(clientPaymentMethods)
+          .where(
+            and(
+              eq(clientPaymentMethods.paymentMethodId, paymentMethodId),
+              isNull(clientPaymentMethods.mandateId),
+            ),
+          )
+          .get()
+      : undefined) ??
+    null;
   if (row)
     db.delete(clientPaymentMethods)
       .where(eq(clientPaymentMethods.clientSourceId, row.clientSourceId))

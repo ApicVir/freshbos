@@ -53,6 +53,11 @@ up again in Freshbos under Clients → client → Set Up Retainer.
 Every record keeps its raw FreshBooks JSON in the `source_records` table.
 Passwords, payment gateway credentials and email settings are never imported.
 
+**Saved cards** can't come through the FreshBooks API. If you used FreshBooks
+Payments, Stripe can copy your clients' saved cards into your own Stripe account,
+and Freshbos links them to your clients. Your clients don't have to enter them
+again. See [Moving saved cards from FreshBooks Payments](moving-saved-cards-from-freshbooks.md).
+
 ## Before you start
 
 - You must be the **owner or an admin** of your Freshbos install.
