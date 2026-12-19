@@ -115,8 +115,14 @@ How the suite is laid out:
 - Reports are business-wide, so `accounting.spec.ts` posts in its own past year (2019 and earlier)
   and runs serially with the lock date test, which locks 2020.
 - Email goes through the local Cloudflare Email Service simulation, which saves each message under
-  `.cloudflare/tmp/email` instead of sending it. Stripe, PayPal and Plaid aren't configured, so
-  nothing reaches them.
+  `.cloudflare/tmp/email` instead of sending it. PayPal and Plaid aren't configured, so nothing
+  reaches them.
+- Stripe is a fake: `scripts/mock-stripe.mjs`, started on the next port (4392, or `E2E_STRIPE_PORT`).
+  The test build points the Worker at it with `STRIPE_API_BASE_URL` (which only a development Worker
+  honours, so that build runs with `ENVIRONMENT=development`) and test keys. Its hosted Checkout page
+  pays and sends the signed webhook; `GET /__mock/state` shows what it holds. `stripe.spec.ts` covers
+  paying online and refunding through Stripe. With `E2E_BASE_URL`, set `E2E_MOCK_STRIPE_URL` to the
+  mock your server uses, or those specs are skipped.
 - On failure, the HTML report (`playwright-report/`) and the traces and screenshots
   (`test-results/`) say what happened: `pnpm exec playwright show-report` opens them. CI uploads
   both as the `playwright-report` artifact.

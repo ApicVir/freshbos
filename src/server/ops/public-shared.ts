@@ -25,6 +25,7 @@ import { rateLimit, resolvePublicToken } from "../services/auth-store";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import { documentBrandFrom, taxRegistrationNumbers } from "../../shared/document-style";
 import type { PayPalConfig } from "../paypal";
+import { STRIPE_API_BASE, stripeApiBase } from "../stripe";
 import type { StripeConfig } from "../stripe";
 import { OpError } from "./types";
 import type { OpContext } from "./types";
@@ -67,7 +68,9 @@ export function getStripeConfig(services: Pick<AppServices, "db" | "env">): Stri
   if (!secretKey) return null;
   const webhookSecret =
     services.env.stripeWebhookSecret ?? stringOrNull(settings.payments?.stripeWebhookSecret);
-  return { secretKey, webhookSecret };
+  // A development server may talk to a fake Stripe (STRIPE_API_BASE_URL); production never does.
+  const apiBase = stripeApiBase(services.env);
+  return { secretKey, webhookSecret, ...(apiBase !== STRIPE_API_BASE ? { apiBase } : {}) };
 }
 
 const PUBLISHABLE_KEY = /^pk_(live|test)_[A-Za-z0-9]+$/;

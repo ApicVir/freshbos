@@ -8,7 +8,40 @@
  */
 import { fromStripeAmount, toStripeAmount } from "../shared/gateway-amounts";
 
-export type StripeConfig = { secretKey: string; webhookSecret: string | null };
+export type StripeConfig = {
+  secretKey: string;
+  webhookSecret: string | null;
+  /**
+   * Where the Stripe API is: https://api.stripe.com unless STRIPE_API_BASE_URL points a development
+   * server at a fake Stripe (scripts/mock-stripe.mjs, the end-to-end tests). See stripeApiBase().
+   */
+  apiBase?: string | null;
+};
+
+/** The real Stripe API. The only base a production Worker ever talks to. */
+export const STRIPE_API_BASE = "https://api.stripe.com";
+
+/**
+ * The Stripe API origin for this Worker: STRIPE_API_BASE_URL (its origin) in development, and always
+ * https://api.stripe.com in production, whatever the variable says (runtime/env.ts also refuses to
+ * start a production Worker with another value).
+ */
+export function stripeApiBase(env: { production: boolean; stripeApiBase?: string | null }): string {
+  const override = env.stripeApiBase?.trim();
+  if (!override || env.production) return STRIPE_API_BASE;
+  try {
+    const url = new URL(override);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return STRIPE_API_BASE;
+    return url.origin;
+  } catch {
+    return STRIPE_API_BASE;
+  }
+}
+
+/** The full URL of a Stripe API path (`/v1/...`) for this config. */
+function stripeUrl(config: StripeConfig, path: string): string {
+  return `${config.apiBase || STRIPE_API_BASE}${path}`;
+}
 
 // Stripe's minor units per currency (zero-decimal, ISK/UGX ×100, three-decimal) live in
 // shared/gateway-amounts.ts, next to PayPal's.
@@ -136,7 +169,7 @@ export async function createStripeCheckoutSession(
     params.set(`payment_intent_data[metadata][${k}]`, v);
   }
 
-  const resp = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+  const resp = await fetch(stripeUrl(config, "/v1/checkout/sessions"), {
     method: "POST",
     headers: {
       Authorization: `Bearer ${config.secretKey}`,
@@ -191,7 +224,7 @@ async function stripeCall(
   };
   if (method === "POST") headers["Content-Type"] = "application/x-www-form-urlencoded";
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
-  const resp = await fetch(`https://api.stripe.com${path}`, {
+  const resp = await fetch(stripeUrl(config, path), {
     method,
     headers,
     body: method === "POST" ? (params?.toString() ?? "") : undefined,
@@ -750,7 +783,7 @@ export async function getStripeCheckoutSession(
   id: string,
 ): Promise<StripeCheckoutSessionState | null> {
   const resp = await fetch(
-    `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(id)}?expand[]=payment_intent`,
+    stripeUrl(config, `/v1/checkout/sessions/${encodeURIComponent(id)}?expand[]=payment_intent`),
     {
       headers: { Authorization: `Bearer ${config.secretKey}` },
     },
@@ -792,7 +825,7 @@ export async function getStripeCheckoutSession(
 /** Expires an open Checkout Session, so the customer can no longer pay it. */
 export async function expireStripeCheckoutSession(config: StripeConfig, id: string): Promise<void> {
   const resp = await fetch(
-    `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(id)}/expire`,
+    stripeUrl(config, `/v1/checkout/sessions/${encodeURIComponent(id)}/expire`),
     {
       method: "POST",
       headers: { Authorization: `Bearer ${config.secretKey}` },

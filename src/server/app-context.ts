@@ -31,6 +31,11 @@ export type RuntimeEnv = {
   /** STRIPE_PUBLISHABLE_KEY (validated pk_live_/pk_test_), preferred over Settings → Payments. */
   stripePublishableKey: string | null;
   /**
+   * STRIPE_API_BASE_URL's origin (development only: a fake Stripe for end-to-end tests). Null uses
+   * https://api.stripe.com, which production always does (stripe.ts stripeApiBase).
+   */
+  stripeApiBase?: string | null;
+  /**
    * Raw env vars/secrets for runtimes without `process.env` (the Worker passes its bindings here).
    * Used for optional integrations such as email (SMTP_*, EMAIL_PROVIDER, EMAIL_API_KEY).
    */

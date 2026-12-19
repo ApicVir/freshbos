@@ -73,6 +73,15 @@ function localDevVars(mode: string | undefined): {} {
   );
 }
 
+// End-to-end tests only (e2e/playwright.config.ts): a fake Stripe for the online payment specs.
+const e2eStripe = process.env.FRESHBOS_E2E_STRIPE_API_BASE_URL
+  ? {
+      apiBase: process.env.FRESHBOS_E2E_STRIPE_API_BASE_URL,
+      secretKey: process.env.FRESHBOS_E2E_STRIPE_SECRET_KEY || "sk_test_e2e_mock_stripe",
+      webhookSecret: process.env.FRESHBOS_E2E_STRIPE_WEBHOOK_SECRET || "whsec_e2e_mock_stripe",
+    }
+  : null;
+
 export default defineConfig((ctx) => ({
   worker: {
     name: "freshbos",
@@ -84,8 +93,11 @@ export default defineConfig((ctx) => ({
       enabled: true,
     },
     env: {
-      // `cf dev` runs in development mode without needing a .dev.vars.
-      ENVIRONMENT: bindings.text(ctx.mode === "development" ? "development" : "production"),
+      // `cf dev` runs in development mode without needing a .dev.vars. So does the end-to-end tests'
+      // build when they point Stripe at their fake one (below): STRIPE_API_BASE_URL is development only.
+      ENVIRONMENT: bindings.text(
+        ctx.mode === "development" || e2eStripe ? "development" : "production",
+      ),
       FILES: bindings.r2({
         name: "freshbos-receipts",
       }),
@@ -104,6 +116,14 @@ export default defineConfig((ctx) => ({
       // links in emails (client sign-in) work in the production build they run against.
       ...(process.env.FRESHBOS_E2E_APP_URL
         ? { APP_URL: bindings.text(process.env.FRESHBOS_E2E_APP_URL) }
+        : {}),
+      // End-to-end tests only: Stripe goes to scripts/mock-stripe.mjs, with test-only keys.
+      ...(e2eStripe
+        ? {
+            STRIPE_API_BASE_URL: bindings.text(e2eStripe.apiBase),
+            STRIPE_SECRET_KEY: bindings.text(e2eStripe.secretKey),
+            STRIPE_WEBHOOK_SECRET: bindings.text(e2eStripe.webhookSecret),
+          }
         : {}),
     },
     exports: {
