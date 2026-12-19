@@ -459,6 +459,8 @@ const EN = {
     "Please pay the invoice online, with a different card or bank account if you need to.",
   paymentFailedView: "View and pay the invoice: {link}",
   receiptSubject: "{business} has received your payment for invoice {number}",
+  receiptSubjectMany: "{business} has received your payment for invoices {number}",
+  receiptLineMany: "Thank you for your payment of {amount} for invoices {number} on {date}.",
   receiptAutoSubject: "{business} charged your credit card for invoice {number}",
   receiptBankSubject: "{business} debited your bank account for invoice {number}",
   receiptBankLine:
@@ -919,6 +921,8 @@ const FR: Dictionary = {
     "Veuillez payer la facture en ligne, avec une autre carte ou un autre compte bancaire si nécessaire.",
   paymentFailedView: "Consulter et payer la facture : {link}",
   receiptSubject: "{business} a bien reçu votre paiement pour la facture {number}",
+  receiptSubjectMany: "{business} a bien reçu votre paiement pour les factures {number}",
+  receiptLineMany: "Merci pour votre paiement de {amount} pour les factures {number} le {date}.",
   receiptAutoSubject: "{business} a débité votre carte de crédit pour la facture {number}",
   receiptBankSubject: "{business} a prélevé votre compte bancaire pour la facture {number}",
   receiptBankLine:
@@ -1371,6 +1375,8 @@ const ES: Dictionary = {
     "Pague la factura en línea, con otra tarjeta o cuenta bancaria si es necesario.",
   paymentFailedView: "Ver y pagar la factura: {link}",
   receiptSubject: "{business} ha recibido su pago de la factura {number}",
+  receiptSubjectMany: "{business} ha recibido su pago de las facturas {number}",
+  receiptLineMany: "Gracias por su pago de {amount} de las facturas {number} el {date}.",
   receiptAutoSubject: "{business} ha cargado su tarjeta de crédito por la factura {number}",
   receiptBankSubject: "{business} cargó su cuenta bancaria por la factura {number}",
   receiptBankLine:
@@ -1837,6 +1843,9 @@ const DE: Dictionary = {
     "Bitte bezahlen Sie die Rechnung online, bei Bedarf mit einer anderen Karte oder einem anderen Bankkonto.",
   paymentFailedView: "Rechnung ansehen und bezahlen: {link}",
   receiptSubject: "{business} hat Ihre Zahlung für Rechnung {number} erhalten",
+  receiptSubjectMany: "{business} hat Ihre Zahlung für die Rechnungen {number} erhalten",
+  receiptLineMany:
+    "Vielen Dank für Ihre Zahlung von {amount} für die Rechnungen {number} am {date}.",
   receiptAutoSubject: "{business} hat Ihre Kreditkarte für Rechnung {number} belastet",
   receiptBankSubject: "{business} hat Ihr Bankkonto für Rechnung {number} belastet",
   receiptBankLine:
@@ -2291,6 +2300,8 @@ const IT: Dictionary = {
     "Paghi la fattura online, con un'altra carta o un altro conto bancario se necessario.",
   paymentFailedView: "Visualizza e paga la fattura: {link}",
   receiptSubject: "{business} ha ricevuto il tuo pagamento per la fattura {number}",
+  receiptSubjectMany: "{business} ha ricevuto il tuo pagamento per le fatture {number}",
+  receiptLineMany: "Grazie per il pagamento di {amount} per le fatture {number} il {date}.",
   receiptAutoSubject: "{business} ha addebitato la tua carta di credito per la fattura {number}",
   receiptBankSubject: "{business} ha addebitato il suo conto bancario per la fattura {number}",
   receiptBankLine:
@@ -2744,6 +2755,8 @@ const NL: Dictionary = {
   paymentFailedDeclined: "Betaal de factuur online, zo nodig met een andere kaart of bankrekening.",
   paymentFailedView: "Factuur bekijken en betalen: {link}",
   receiptSubject: "{business} heeft uw betaling voor factuur {number} ontvangen",
+  receiptSubjectMany: "{business} heeft uw betaling voor de facturen {number} ontvangen",
+  receiptLineMany: "Bedankt voor uw betaling van {amount} voor de facturen {number} op {date}.",
   receiptAutoSubject: "{business} heeft uw creditcard belast voor factuur {number}",
   receiptBankSubject: "{business} heeft uw bankrekening afgeschreven voor factuur {number}",
   receiptBankLine:
@@ -3191,6 +3204,8 @@ const PT: Dictionary = {
   paymentFailedDeclined: "Pague a fatura online, com outro cartão ou conta bancária se necessário.",
   paymentFailedView: "Ver e pagar a fatura: {link}",
   receiptSubject: "{business} recebeu o seu pagamento da fatura {number}",
+  receiptSubjectMany: "{business} recebeu o seu pagamento das faturas {number}",
+  receiptLineMany: "Obrigado pelo seu pagamento de {amount} das faturas {number} em {date}.",
   receiptAutoSubject: "{business} cobrou o seu cartão de crédito pela fatura {number}",
   receiptBankSubject: "{business} debitou a sua conta bancária pela fatura {number}",
   receiptBankLine:
@@ -3639,6 +3654,8 @@ const SV: Dictionary = {
     "Betala fakturan online, med ett annat kort eller bankkonto om det behövs.",
   paymentFailedView: "Visa och betala fakturan: {link}",
   receiptSubject: "{business} har tagit emot din betalning för faktura {number}",
+  receiptSubjectMany: "{business} har tagit emot din betalning för fakturorna {number}",
+  receiptLineMany: "Tack för din betalning på {amount} för fakturorna {number} den {date}.",
   receiptAutoSubject: "{business} har debiterat ditt kreditkort för faktura {number}",
   receiptBankSubject: "{business} har dragit pengar från ditt bankkonto för faktura {number}",
   receiptBankLine:
@@ -4086,6 +4103,8 @@ const DA: Dictionary = {
     "Betal venligst fakturaen online, med et andet kort eller en anden bankkonto om nødvendigt.",
   paymentFailedView: "Se og betal fakturaen: {link}",
   receiptSubject: "{business} har modtaget din betaling for faktura {number}",
+  receiptSubjectMany: "{business} har modtaget din betaling for fakturaerne {number}",
+  receiptLineMany: "Tak for din betaling på {amount} for fakturaerne {number} den {date}.",
   receiptAutoSubject: "{business} har trukket beløbet på dit kreditkort for faktura {number}",
   receiptBankSubject: "{business} har trukket beløbet fra din bankkonto for faktura {number}",
   receiptBankLine:
@@ -4530,6 +4549,8 @@ const NB: Dictionary = {
     "Betal fakturaen på nett, med et annet kort eller en annen bankkonto om nødvendig.",
   paymentFailedView: "Se og betal fakturaen: {link}",
   receiptSubject: "{business} har mottatt betalingen din for faktura {number}",
+  receiptSubjectMany: "{business} har mottatt betalingen din for fakturaene {number}",
+  receiptLineMany: "Takk for betalingen på {amount} for fakturaene {number} den {date}.",
   receiptAutoSubject: "{business} har belastet kredittkortet ditt for faktura {number}",
   receiptBankSubject: "{business} har belastet bankkontoen din for faktura {number}",
   receiptBankLine:
@@ -4982,6 +5003,8 @@ const HR: Dictionary = {
     "Platite račun online, prema potrebi drugom karticom ili bankovnim računom.",
   paymentFailedView: "Pregledajte i platite račun: {link}",
   receiptSubject: "{business} je primio vašu uplatu za račun {number}",
+  receiptSubjectMany: "{business} je primio vašu uplatu za račune {number}",
+  receiptLineMany: "Hvala vam na uplati od {amount} za račune {number} dana {date}.",
   receiptAutoSubject: "{business} je teretio vašu kreditnu karticu za račun {number}",
   receiptBankSubject: "{business} je teretio vaš bankovni račun za račun {number}",
   receiptBankLine:
@@ -5425,6 +5448,8 @@ const ET: Dictionary = {
   paymentFailedDeclined: "Palun tasuge arve veebis, vajaduse korral teise kaardi või pangakontoga.",
   paymentFailedView: "Vaata ja tasu arve: {link}",
   receiptSubject: "{business} sai teie makse arve {number} eest",
+  receiptSubjectMany: "{business} sai teie makse arvete {number} eest",
+  receiptLineMany: "Täname teid makse {amount} eest arvete {number} alusel kuupäeval {date}.",
   receiptAutoSubject: "{business} debiteeris teie krediitkaarti arve {number} eest",
   receiptBankSubject: "{business} võttis arve {number} eest makse teie pangakontolt",
   receiptBankLine: "Teie salvestatud pangakontolt võeti {date} arve {number} eest {amount}. Aitäh!",
@@ -5882,6 +5907,9 @@ const EL: Dictionary = {
     "Πληρώστε το τιμολόγιο online, με άλλη κάρτα ή τραπεζικό λογαριασμό αν χρειάζεται.",
   paymentFailedView: "Δείτε και πληρώστε το τιμολόγιο: {link}",
   receiptSubject: "Η {business} έλαβε την πληρωμή σας για το τιμολόγιο {number}",
+  receiptSubjectMany: "Η {business} έλαβε την πληρωμή σας για τα τιμολόγια {number}",
+  receiptLineMany:
+    "Σας ευχαριστούμε για την πληρωμή {amount} για τα τιμολόγια {number} στις {date}.",
   receiptAutoSubject: "Η {business} χρέωσε την πιστωτική σας κάρτα για το τιμολόγιο {number}",
   receiptBankSubject: "Η {business} χρέωσε τον τραπεζικό σας λογαριασμό για το τιμολόγιο {number}",
   receiptBankLine:
@@ -6339,6 +6367,8 @@ const RO: Dictionary = {
     "Vă rugăm să plătiți factura online, cu alt card sau alt cont bancar dacă este nevoie.",
   paymentFailedView: "Vizualizați și plătiți factura: {link}",
   receiptSubject: "{business} a primit plata dvs. pentru factura {number}",
+  receiptSubjectMany: "{business} a primit plata dvs. pentru facturile {number}",
+  receiptLineMany: "Vă mulțumim pentru plata de {amount} pentru facturile {number} din {date}.",
   receiptAutoSubject: "{business} v-a debitat cardul de credit pentru factura {number}",
   receiptBankSubject: "{business} v-a debitat contul bancar pentru factura {number}",
   receiptBankLine:
@@ -6789,6 +6819,8 @@ const RU: Dictionary = {
     "Пожалуйста, оплатите счёт онлайн, при необходимости другой картой или банковским счётом.",
   paymentFailedView: "Просмотреть и оплатить счёт: {link}",
   receiptSubject: "{business} получил(а) ваш платёж по счёту {number}",
+  receiptSubjectMany: "{business} получил(а) ваш платёж по счетам {number}",
+  receiptLineMany: "Спасибо за ваш платёж {amount} по счетам {number} от {date}.",
   receiptAutoSubject: "{business} списал(а) оплату с вашей кредитной карты по счёту {number}",
   receiptBankSubject: "{business} списала оплату с вашего банковского счёта по счёту {number}",
   receiptBankLine:
@@ -7192,6 +7224,8 @@ export function defaultClientEmail(opts: {
   paidInFull?: boolean;
   /** Receipts: the invoice was withdrawn, so the payment became the client's credit. */
   asCredit?: boolean;
+  /** Receipts: one payment for several invoices (#721). */
+  manyInvoices?: boolean;
   /** Refunds: of a payment on an invoice, or of a credit. */
   refundOf?: "invoice" | "credit";
   /** Credits: the credit has a number. */
@@ -7226,7 +7260,9 @@ export function defaultClientEmail(opts: {
             ? opts.bankDebit
               ? "receiptBankSubject"
               : "receiptAutoSubject"
-            : "receiptSubject",
+            : opts.manyInvoices
+              ? "receiptSubjectMany"
+              : "receiptSubject",
           vars,
         ),
         body: lines(
@@ -7235,7 +7271,9 @@ export function defaultClientEmail(opts: {
               ? opts.bankDebit
                 ? "receiptBankLine"
                 : "receiptAutoLine"
-              : "receiptLine",
+              : opts.manyInvoices
+                ? "receiptLineMany"
+                : "receiptLine",
             vars,
           ),
           // The tip or card rounding in what was charged (#703); the line is left out without one.

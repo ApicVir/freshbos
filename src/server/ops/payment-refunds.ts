@@ -43,7 +43,9 @@ import {
   isRecordReconciled,
   PAYMENT_RECONCILED_MESSAGE,
 } from "../repositories/reconciliation-lock";
-import { assertTransactionUnlocked } from "../repositories/lock-date";
+import { assertDateUnlocked } from "../repositories/lock-date";
+import { loadReportBusinessInfo } from "../repositories/business-info";
+import { todayISO } from "../../shared/business";
 import { sessionOf } from "./domain-shared";
 import { inTransaction } from "../repositories/resources";
 import { getPayPalConfig, getStripeConfig } from "./public-shared";
@@ -283,8 +285,9 @@ async function createRefund(
   // A payment in a finished bank reconciliation is locked: refuse before asking Stripe.
   if (isRecordReconciled(ctx.db, "payments", sourceId))
     throw new OpError(409, PAYMENT_RECONCILED_MESSAGE);
-  // So is a payment dated in locked books (Settings → Accounting): its amount can't drop.
-  assertTransactionUnlocked(ctx.db, "payments", sourceId);
+  // Locked books (Settings → Accounting): the refund posts today, on its own date (#712), so a
+  // payment dated in locked books can be refunded while today is open.
+  assertDateUnlocked(ctx.db, todayISO(loadReportBusinessInfo(ctx.db).timezone), "refund");
   const { state, payment, order, gateway, shared } = await syncFromGateway(ctx, sourceId);
   // The gateway may have made it even though Freshbos never recorded it: the sync just did.
   if (requestId) {

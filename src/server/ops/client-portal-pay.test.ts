@@ -725,7 +725,8 @@ describe("the webhook for a portal payment", () => {
     expect(owner.text).toContain("- Invoice A1: $100.00 (paid in full)");
     expect(owner.text).toContain("- Invoice A2: $250.50 (paid in full)");
     const client = sends.find((m) => m.to === "ap@acme.example.com")!;
-    expect(client.text).toContain("Thank you for your payment of $350.50 for invoice A1, A2");
+    expect(client.subject).toBe("Acme Inc. has received your payment for invoices A1, A2");
+    expect(client.text).toContain("Thank you for your payment of $350.50 for invoices A1, A2");
     expect(client.text).toContain("Invoice #A1: $100.00");
     expect(client.text).toContain("Invoice #A2: $250.50");
     expect(client.text).toContain("The invoice is now paid in full.");

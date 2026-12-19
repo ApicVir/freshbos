@@ -2265,6 +2265,7 @@ function sharedPaymentMessages(ctx: Context, p: Record<string, unknown>): Queued
         quotes,
         kind: "payment_receipt",
         paidInFull: outstanding <= 0,
+        manyInvoices: paid.length > 1,
       }),
       vars: {
         invoice_number: listed,

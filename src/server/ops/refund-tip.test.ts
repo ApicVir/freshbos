@@ -292,25 +292,22 @@ describe("refunding a Stripe payment with a tip (#548)", () => {
     ]);
   });
 
-  it("refuses a full refund before Stripe is asked when the tip is in locked books", async () => {
+  it("gives back a tip booked in locked books on the refund's open date (#712)", async () => {
     const s = await paidInvoice("USD", "100.00", 11000, "10.00");
     const stripe = fakeStripeRefunds("usd");
-    // Only the tip is locked: its date is moved before the lock date.
+    // The tip is in locked books; the refund is made today, an open date.
     s.t.db
       .update(schema.otherIncomes)
       .set({ date: "2026-01-01" })
       .where(eq(schema.otherIncomes.sourceId, tipIncome(s).sourceId))
       .run();
     writeSettingsSection(s.t.db, "accounting", { financialLockDate: "2026-06-30" });
-    // A partial refund within the payment doesn't touch the tip.
     expect((await s.t.request("POST", s.path, { amount: "50.00" })).status).toBe(200);
-    // One that reaches the tip is refused, and nothing is sent to Stripe.
-    const refused = await s.t.request("POST", s.path, {});
-    expect(refused.status).toBeGreaterThanOrEqual(400);
-    expect(refused.json.error).toContain("Your books are locked through");
-    expect(stripe.posts).toHaveLength(1);
-    expect(s.payment().amount).toBe("50.00");
-    expect(s.incomes()).toEqual([["Tips", "10.00"]]);
+    const full = await s.t.request("POST", s.path, {});
+    expect(full.status, JSON.stringify(full.json)).toBe(200);
+    expect(stripe.posts).toHaveLength(2);
+    expect(s.payment().amount).toBe("0.00");
+    expect(s.incomes()).toEqual([["Tips", "0.00"]]);
   });
 
   it("finds a tip booked before it named its charge, by its note", async () => {
