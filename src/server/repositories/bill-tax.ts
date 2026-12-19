@@ -81,6 +81,45 @@ export function billTaxes(rawJson: unknown): BillTax[] {
   return [...byName.values()];
 }
 
+/**
+ * Per-tax bases from the same slots as billTaxes. Keep ambiguous or incomplete splits unknown.
+ * A compound second tax (`compounded_tax`, lineCompounding in src/shared/document-math.ts) is
+ * charged on the line plus the first tax, so that is its base.
+ */
+export function billTaxBases(rawJson: unknown): Map<string, number | null> {
+  const bases = new Map<string, number | null>();
+  const { lines } = asRecord(rawJson);
+  if (!Array.isArray(lines)) return bases;
+  for (const l of lines.filter(isRecord)) {
+    const net = moneyMinor(l.amount ?? l.subtotal);
+    const seen = new Set<string>();
+    const compounded = Boolean(l.compounded_tax ?? l.compoundedTax);
+    for (const i of [1, 2]) {
+      const name = text(l[`tax_name${i}`] ?? l[`taxName${i}`]);
+      if (!name) continue;
+      const rate = text(l[`tax_percent${i}`] ?? l[`taxPercent${i}`]);
+      const amount = l[`tax_amount${i}`] ?? l[`taxAmount${i}`];
+      const base = i === 2 && compounded ? net + moneyMinor(l.tax_amount1 ?? l.taxAmount1) : net;
+      const prior = bases.get(name);
+      if (
+        prior === null ||
+        seen.has(name) ||
+        !net ||
+        !rate ||
+        !(Number(rate) > 0) ||
+        amount == null ||
+        percentOfMinor(base, rate) !== moneyMinor(amount)
+      ) {
+        bases.set(name, null);
+      } else {
+        bases.set(name, (prior ?? 0) + base);
+      }
+      seen.add(name);
+    }
+  }
+  return bases;
+}
+
 export type BillCostLine = {
   category: BillLineCategory;
   description: string | null;

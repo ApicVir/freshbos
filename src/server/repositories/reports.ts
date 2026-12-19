@@ -1778,13 +1778,14 @@ export function runReport(
       const addTaxLine = (
         tl: TaxLine,
         owedMinor: number,
-        taxableMinor: number,
+        salesShare: (base: number) => number = (base) => base,
         stepId = "",
       ): void => {
         const b = ensureBucket(tl.taxName, tl.rate);
         if (tl.source === "expense" || tl.source === "bill") {
           b.paidMinor -= owedMinor;
         } else {
+          const taxableMinor = salesShare(tl.taxableMinor);
           b.billedMinor += owedMinor;
           b.taxableMinor += taxableMinor;
           const key = `${tl.lineKey}|${stepId}`;
@@ -1817,7 +1818,7 @@ export function runReport(
           cashTaxLines.set(key, [...(cashTaxLines.get(key) ?? []), tl]);
           continue;
         } else if (!inRange(tl.date, period.start, period.end)) continue;
-        addTaxLine(tl, tl.owedMinor, tl.taxableMinor);
+        addTaxLine(tl, tl.owedMinor);
       }
       // Cash basis: each payment (or refund) in the period carries its allocated share of the
       // document's tax, split over its tax lines; the taxable amount follows the same shares.
@@ -1855,7 +1856,7 @@ export function runReport(
               addTaxLine(
                 tl,
                 owedParts[i],
-                stepShareMinor(-tl.taxableMinor, doc.grossMinor, st),
+                (base) => stepShareMinor(-base, doc.grossMinor, st),
                 String(stepIndex),
               ),
             );
@@ -1874,7 +1875,7 @@ export function runReport(
             addTaxLine(
               tl,
               sign * owedParts[i],
-              stepShareMinor(tl.taxableMinor, doc.grossMinor, st),
+              (base) => stepShareMinor(base, doc.grossMinor, st),
               String(stepIndex),
             ),
           );

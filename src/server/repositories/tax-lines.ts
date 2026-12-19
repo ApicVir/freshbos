@@ -28,13 +28,13 @@ import { toMinor } from "../../shared/business";
 import { isOverpaymentCreditType } from "../../shared/credits";
 import { documentLineBasesMinor } from "../../shared/document-math";
 import { isDiscountableLine } from "../../shared/late-payments";
+import { percentOfMinor } from "../../shared/money";
 import type { TaxRules } from "./account-mapping";
-import { billTaxes } from "./bill-tax";
+import { billTaxBases, billTaxes } from "./bill-tax";
 
 export type TaxLineSource = "invoice" | "credit-note" | "other-income" | "expense" | "bill";
 
 export type TaxLine = {
-  source: TaxLineSource;
   /** The document's source id (invoice, credit note, other income, expense or bill). */
   sourceId: string;
   /** Document date (YYYY-MM-DD). */
@@ -44,14 +44,18 @@ export type TaxLine = {
   rate: string | null;
   /** Effect on the tax owed: + tax charged on a sale, − a sales credit or recoverable tax paid. */
   owedMinor: number;
-  /** The amount the tax was worked out on, signed like owedMinor's document (− for a credit). */
-  taxableMinor: number;
   /**
    * The taxed line this tax is on. Two taxes on one line (GST and PST) share it, and the same
    * taxable amount: a total of taxable sales counts each line once.
    */
   lineKey: string;
-};
+} &
+  /** Amount the tax was worked out on (negative for credits). Purchases may lack a split. */
+  (
+    | { source: "expense"; taxableMinor: number | null }
+    | { source: "bill"; taxableMinor: number | null }
+    | { source: Exclude<TaxLineSource, "expense" | "bill">; taxableMinor: number }
+  );
 
 export type TaxLineInvoice = {
   sourceId: string;
@@ -297,6 +301,7 @@ export function expenseTaxLines(
     if (e.visibilityState === 1 || !e.date) continue;
     const s = split.get(e.sourceId);
     if (!s) continue;
+    const net = toMinor(num(e.amount)) - s.recoverableMinor - s.nonRecoverableMinor;
     for (const t of s.recoverable) {
       out.push({
         source: "expense",
@@ -306,7 +311,8 @@ export function expenseTaxLines(
         taxName: t.name,
         rate: t.rate,
         owedMinor: -t.amountMinor,
-        taxableMinor: toMinor(num(e.amount)) - s.recoverableMinor - s.nonRecoverableMinor,
+        // An explicit amount can cover only part of an aggregate expense.
+        taxableMinor: percentOfMinor(net, t.rate) === t.amountMinor ? net : null,
         lineKey: `expense:${e.sourceId}`,
       });
     }
@@ -327,7 +333,7 @@ export function billTaxLines(db: DatabaseClient, rules: TaxRules, baseCurrency: 
   for (const b of db.select().from(bills).all()) {
     if (!isPostedBill(b)) continue;
     const taxes = billTaxes(b.rawJson);
-    const taxMinor = taxes.reduce((s, t) => s + t.amountMinor, 0);
+    const bases = billTaxBases(b.rawJson);
     for (const t of taxes) {
       if (!rules.recoverable(t.name, b.issueDate)) continue;
       out.push({
@@ -338,7 +344,7 @@ export function billTaxLines(db: DatabaseClient, rules: TaxRules, baseCurrency: 
         taxName: t.name,
         rate: t.percent,
         owedMinor: -t.amountMinor,
-        taxableMinor: toMinor(num(b.amount)) - taxMinor,
+        taxableMinor: bases.get(t.name) ?? null,
         lineKey: `bill:${b.sourceId}`,
       });
     }
