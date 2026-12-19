@@ -2484,7 +2484,9 @@ export function PaperDocumentEditor({
               {/* Request a Deposit Link / Editor */}
               {(docType === "invoice" || docType === "estimate" || docType === "proposal") &&
               !recurringTemplate &&
-              !(docType === "invoice" && schedule) ? (
+              !(docType === "invoice" && schedule) &&
+              // FreshBooks: Request a Deposit goes away once a payment is recorded on the invoice.
+              !(docType === "invoice" && amountPaid > 0 && !hasDeposit && !depositEditorOpen) ? (
                 <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
                   {depositEditorOpen || hasDeposit ? (
                     <>
@@ -2538,6 +2540,26 @@ export function PaperDocumentEditor({
                             onValueChange={setDepositFlat}
                           />
                         )}
+                        <button
+                          type="button"
+                          aria-label="Remove deposit"
+                          title="Remove deposit"
+                          onClick={() => {
+                            setDepositPercent(0);
+                            setDepositFlat(0);
+                            setDepositEditorOpen(false);
+                          }}
+                          style={{
+                            border: "none",
+                            background: "transparent",
+                            color: "#94a3b8",
+                            cursor: "pointer",
+                            fontSize: 14,
+                            padding: 2,
+                          }}
+                        >
+                          ✕
+                        </button>
                       </span>
                       <span className="ui-paper-totals-val" style={{ fontWeight: 600 }}>
                         {formatMoney(depositAmount, currencyCode)}

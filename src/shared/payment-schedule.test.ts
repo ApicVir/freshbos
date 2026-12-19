@@ -223,3 +223,51 @@ describe("editing a schedule (#314)", () => {
     expect(convertedSchedule(flat, "amount", 30000)).toBe(flat);
   });
 });
+
+describe("paying several installments at once (#314)", () => {
+  const open = [
+    { position: 1, dueDate: "2027-01-15", dueMinor: 40000 },
+    { position: 2, dueDate: "2027-02-15", dueMinor: 30000 },
+    { position: 3, dueDate: "2027-03-15", dueMinor: 30000 },
+  ];
+  const choices = paymentChoices({
+    outstandingMinor: 100000,
+    paidMinor: 0,
+    depositMinor: 0,
+    allowPartial: false,
+    installment: { dueMinor: 40000, position: 1, count: 3, dueDate: "2027-01-15" },
+    openInstallments: open,
+  });
+
+  it("takes the next installment plus the ones after it, in order", () => {
+    expect(chosenAmountError(choices, 40000)).toBe(null);
+    expect(chosenAmountError(choices, 70000)).toBe(null);
+    expect(chosenAmountError(choices, 100000)).toBe(null);
+    // Installments 2 and 3 without 1: payments count toward the installments in order.
+    expect(chosenAmountError(choices, 60000)).toMatch(/next installment/);
+  });
+});
+
+describe("a deposit with partial payments on (#314)", () => {
+  it("asks for the full deposit before any smaller amount", () => {
+    const choices = paymentChoices({
+      outstandingMinor: 100000,
+      paidMinor: 0,
+      depositMinor: 30000,
+      allowPartial: true,
+    });
+    expect(choices.minimumMinor).toBe(30000);
+    expect(chosenAmountError(choices, 5000)).toMatch(/between 300.00/);
+    expect(chosenAmountError(choices, 30000)).toBe(null);
+    expect(chosenAmountError(choices, 45000)).toBe(null);
+    // Paid: back to the usual minimum.
+    expect(
+      paymentChoices({
+        outstandingMinor: 70000,
+        paidMinor: 30000,
+        depositMinor: 30000,
+        allowPartial: true,
+      }).minimumMinor,
+    ).toBe(50);
+  });
+});

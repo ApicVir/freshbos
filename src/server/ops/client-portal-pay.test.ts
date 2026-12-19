@@ -420,7 +420,8 @@ describe("paying several invoices from the client portal", () => {
     expect(byNumber.A1).toMatchObject({ token: s.tokens.a1, payable: true });
     expect(byNumber["A-DEP"].payment).toEqual({
       allowPartial: false,
-      minimum: "0.50",
+      // While a deposit is due, a partial payment is at least the deposit (#314).
+      minimum: "40.00",
       depositDue: "40.00",
       installmentDue: null,
     });

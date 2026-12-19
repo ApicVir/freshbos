@@ -46,6 +46,7 @@ const STATUS_COLORS: Record<string, string> = {
   viewed: "amber",
   partial: "amber",
   "partially paid": "amber",
+  "deposit paid": "amber",
   "partially refunded": "amber",
   unpaid: "amber",
   pending: "amber",
