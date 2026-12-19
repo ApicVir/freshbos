@@ -61,6 +61,8 @@ type Report = {
   rows: ReportRow[];
   footnotes?: string[];
   summaryCards?: Array<{ label: string; value: string | number; isMoney?: boolean }>;
+  /** Audit Log: the cursor of the next (older) page, when there is one. */
+  nextCursor?: string;
   generatedAt: string;
 };
 
@@ -1164,6 +1166,34 @@ function ReportDetailView() {
     );
   };
 
+  const reportQuery = () => {
+    const qs = new URLSearchParams(
+      asOfMode
+        ? { asOf: appliedEnd, end: appliedEnd, method: appliedMethod }
+        : { start: appliedStart, end: appliedEnd, method: appliedMethod },
+    );
+    if (appliedCurrency) qs.set("currency", appliedCurrency);
+    if (appliedCompare) qs.set("compare", appliedCompare);
+    if (appliedAccount) qs.set("account", appliedAccount);
+    if (appliedRecord) qs.set("record", appliedRecord);
+    if (appliedPaymentFor) qs.set("paymentFor", appliedPaymentFor);
+    return qs;
+  };
+  const reportKey = `${reportId}?${reportQuery().toString()}`;
+  // Audit Log: the cursors of the pages opened with "Older events" (the last is the page shown).
+  // Other settings start again from the newest page.
+  const [auditPages, setAuditPages] = useState<{ key: string; cursors: string[] }>({
+    key: reportKey,
+    cursors: [],
+  });
+  const auditCursors = auditPages.key === reportKey ? auditPages.cursors : [];
+  const auditCursor = auditCursors.at(-1) ?? "";
+  const fetchReport = (cursor: string) => {
+    const qs = reportQuery();
+    if (cursor) qs.set("cursor", cursor);
+    return apiGet<Report>(`/api/reports/${reportId}?${qs.toString()}`);
+  };
+
   const { data, isLoading } = useQuery({
     queryKey: [
       "report",
@@ -1176,20 +1206,9 @@ function ReportDetailView() {
       appliedAccount,
       appliedRecord,
       appliedPaymentFor,
+      auditCursor,
     ],
-    queryFn: () => {
-      const qs = new URLSearchParams(
-        asOfMode
-          ? { asOf: appliedEnd, end: appliedEnd, method: appliedMethod }
-          : { start: appliedStart, end: appliedEnd, method: appliedMethod },
-      );
-      if (appliedCurrency) qs.set("currency", appliedCurrency);
-      if (appliedCompare) qs.set("compare", appliedCompare);
-      if (appliedAccount) qs.set("account", appliedAccount);
-      if (appliedRecord) qs.set("record", appliedRecord);
-      if (appliedPaymentFor) qs.set("paymentFor", appliedPaymentFor);
-      return apiGet<Report>(`/api/reports/${reportId}?${qs.toString()}`);
-    },
+    queryFn: () => fetchReport(auditCursor),
   });
 
   const cur = data?.currency || appliedCurrency || profile.currency;
@@ -1207,15 +1226,32 @@ function ReportDetailView() {
     reportId === "recurring-revenue";
   const isSheetExpanded = expanded || isWideReport;
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     setMoreActionsOpen(false);
     if (!data) return;
+    // Audit Log: every event of the period, not just the page on screen.
+    let rows = data.rows;
+    if (data.nextCursor || auditCursor) {
+      rows = [];
+      let cursor = "";
+      try {
+        for (let page = 0; page < 1000; page++) {
+          const next = await fetchReport(cursor);
+          rows.push(...next.rows);
+          if (!next.nextCursor) break;
+          cursor = next.nextCursor;
+        }
+      } catch (err) {
+        toast(err instanceof Error ? err.message : "The export failed", "error");
+        return;
+      }
+    }
     // Keep the grouping (client, account, category...) by carrying each section label
     // into a "Group" column instead of dropping section rows.
     // One pass, so each row gets the section above it (not the last section of the report).
     let group = "";
     const csvRows: Array<Record<string, string | number>> = [];
-    for (const r of data.rows) {
+    for (const r of rows) {
       if (r.kind === "section") {
         group = r.label;
         if (!r.cells.some((c) => c !== "" && c !== null && c !== undefined)) continue;
@@ -1367,7 +1403,7 @@ function ReportDetailView() {
                   >
                     <button
                       type="button"
-                      onClick={handleExportCsv}
+                      onClick={() => void handleExportCsv()}
                       style={{
                         width: "100%",
                         display: "flex",
@@ -1735,6 +1771,34 @@ function ReportDetailView() {
               </tbody>
             </table>
           </div>
+        )}
+
+        {/* Audit Log paging: newest first, a page of events at a time */}
+        {reportId === "audit-log" && (data?.nextCursor || auditCursors.length > 0) && (
+          <nav
+            aria-label="Audit Log pages"
+            style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 16 }}
+          >
+            <button
+              type="button"
+              className="btn sm"
+              disabled={auditCursors.length === 0}
+              onClick={() => setAuditPages({ key: reportKey, cursors: auditCursors.slice(0, -1) })}
+            >
+              ← Newer events
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={!data?.nextCursor}
+              onClick={() =>
+                data?.nextCursor &&
+                setAuditPages({ key: reportKey, cursors: [...auditCursors, data.nextCursor] })
+              }
+            >
+              Older events →
+            </button>
+          </nav>
         )}
 
         {/* Footnotes at the bottom of the paper sheet */}

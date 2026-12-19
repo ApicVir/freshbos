@@ -66,7 +66,13 @@ import {
   assertEmailDelivered,
   emailErrorMessage,
 } from "../components/kit";
-import type { BulkAction, ListColumn, ListServerQuery, RowAction } from "../components/kit";
+import type {
+  BulkAction,
+  BulkSelection,
+  ListColumn,
+  ListServerQuery,
+  RowAction,
+} from "../components/kit";
 import { duplicatedScheduleFields, invoiceScheduleRows } from "./documents/schedule";
 import { paymentPrefill } from "./documents/payment-prefill";
 import { buildZip } from "../../shared/zip";
@@ -117,6 +123,7 @@ import {
   invoicesPrintUrl,
   isDraftInvoice,
   sharedClient,
+  invoiceDescription,
   invoiceHasBilledWork,
   invoicesForExport,
   markSentMessage,
@@ -124,6 +131,7 @@ import {
 import { canSendReminder, sendInvoiceReminder } from "./documents/reminders";
 import { normalizeRemindersSettings } from "../../shared/late-payments";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
+import type { AllMatchingInvoices } from "./documents/lifecycle";
 import type { HiddenView } from "./documents/lifecycle";
 import { generateNowMessage } from "./documents/generate-now";
 import type { GenerateNowResult } from "./documents/generate-now";
@@ -254,21 +262,6 @@ export function invoiceBadgeLabel(inv: InvoiceRow, today: string): string {
   return st === "Overdue" ? "Overdue" : "Sent";
 }
 
-function invoiceDescription(inv: InvoiceRow): string {
-  const raw = (inv.rawJson ?? {}) as Raw;
-  if (typeof raw.description === "string" && raw.description.trim()) {
-    return raw.description.trim();
-  }
-  const lines = (raw.lines as Raw[] | undefined) ?? [];
-  for (const l of lines) {
-    const desc = String(l.description ?? "").trim();
-    const name = String(l.name ?? "").trim();
-    if (desc) return desc;
-    if (name) return name;
-  }
-  return "";
-}
-
 type InvoiceListParams = {
   view: "active" | "archived" | "deleted";
   status?: string;
@@ -340,10 +333,6 @@ export function InvoicesPage() {
   const business = useBusinessProfile();
   const lifecycle = useDocumentLifecycle("invoices");
   const run = useRunAction();
-  // The archived or deleted list (FreshBooks: deleted documents can be viewed and restored), or null for the active one.
-  const [hiddenView, setHiddenView] = useState<HiddenView | null>(null);
-  const showArchived = hiddenView !== null;
-
   // Filters live in the URL (validated by the route's validateSearch), so they can be linked to.
   const search = useSearch({ from: "/invoices" });
   const setSearch = (patch: Partial<InvoiceListSearch>) =>
@@ -357,6 +346,16 @@ export function InvoicesPage() {
       },
       replace: true,
     });
+  // The archived or deleted list (FreshBooks: deleted documents can be viewed and restored), or
+  // null for the active one. In the URL too, so Back and a link keep it.
+  const hiddenView: HiddenView | null = search.view ?? null;
+  const showArchived = hiddenView !== null;
+  const setHiddenView = (view: HiddenView | null) => setSearch({ view: view ?? undefined });
+  // The table's search, sort, page and page size (ListTable `urlState`).
+  const tableUrlState = useMemo(
+    () => ({ q: search.q, sort: search.sort, dir: search.dir, page: search.page, per: search.per }),
+    [search.q, search.sort, search.dir, search.page, search.per],
+  );
 
   // Empty until the user picks one, so the business currency applies once the profile has loaded.
   const kpiCurrency = (search.currency || business.currency || defaultCurrency()).toUpperCase();
@@ -379,7 +378,8 @@ export function InvoicesPage() {
     clientSourceId?: string | null;
   }>("recurringProfiles", templateFilter || undefined);
   const setClientFilter = (client: string) => setSearch({ client: client || undefined });
-  const [currencyFilter, setCurrencyFilter] = useState("");
+  const currencyFilter = search.cur ?? "";
+  const setCurrencyFilter = (cur: string) => setSearch({ cur: cur || undefined });
   const dateFrom = search.from ?? "";
   const setDateFrom = (from: string) => setSearch({ from: from || undefined });
   const dateTo = search.to ?? "";
@@ -434,12 +434,30 @@ export function InvoicesPage() {
   );
   /** Every invoice matching the filters, as the few fields the list keeps (select all, export). */
   const allMatching = (
-    view: "active" | "archived" = "active",
+    view: "active" | "archived" | "deleted" = "active",
     filters: InvoiceListParams = listFilters,
+    table: ListServerQuery | null = tableQuery,
   ) =>
     apiGet<{ data: { rows: InvoiceRow[] } }>(
-      invoicesListUrl({ ...filters, view }, tableQuery, { all: true }),
+      invoicesListUrl({ ...filters, view }, table, { all: true }),
     ).then((r) => r.data.rows);
+  /**
+   * "Every matching invoice" for POST /api/invoices/bulk: the list's filters as GET
+   * /api/invoices/list takes them (the server matches them again), the count, the ones unticked.
+   */
+  const allMatchingBody = (selection: BulkSelection): AllMatchingInvoices | undefined => {
+    if (!selection.allMatching) return undefined;
+    const qs = new URLSearchParams(
+      invoicesListUrl(selection.filters as InvoiceListParams, {
+        ...selection.query,
+        page: 1,
+        pageSize: 1,
+      }).split("?")[1],
+    );
+    const filters: Record<string, unknown> = {};
+    for (const [k, v] of qs) if (k !== "offset" && k !== "limit") filters[k] = v;
+    return { filters, total: selection.total, excluded: selection.excluded };
+  };
 
   // One copy per click: a second click (or a double click) while the first is saving does nothing.
   const [duplicating, setDuplicating] = useState(false);
@@ -731,8 +749,13 @@ export function InvoicesPage() {
           {
             label: "Restore",
             icon: <RotateCcw size={13} />,
-            onClick: async (selectedRows: InvoiceRow[], clearSelection: () => void) => {
-              if (await lifecycle.restore(selectedRows)) clearSelection();
+            onClick: async (
+              selectedRows: InvoiceRow[],
+              clearSelection: () => void,
+              selection: BulkSelection,
+            ) => {
+              if (await lifecycle.restore(selectedRows, allMatchingBody(selection)))
+                clearSelection();
             },
           },
         ]
@@ -740,8 +763,13 @@ export function InvoicesPage() {
           {
             label: "Archive",
             icon: <Archive size={13} />,
-            onClick: async (selectedRows: InvoiceRow[], clearSelection: () => void) => {
-              if (await lifecycle.archive(selectedRows)) clearSelection();
+            onClick: async (
+              selectedRows: InvoiceRow[],
+              clearSelection: () => void,
+              selection: BulkSelection,
+            ) => {
+              if (await lifecycle.archive(selectedRows, allMatchingBody(selection)))
+                clearSelection();
             },
           },
         ]),
@@ -749,8 +777,8 @@ export function InvoicesPage() {
       label: "Delete",
       icon: <Trash2 size={13} />,
       danger: true,
-      onClick: async (selectedRows, clearSelection) => {
-        if (await lifecycle.remove(selectedRows)) clearSelection();
+      onClick: async (selectedRows, clearSelection, selection) => {
+        if (await lifecycle.remove(selectedRows, allMatchingBody(selection))) clearSelection();
       },
     },
   ];
@@ -1131,7 +1159,21 @@ export function InvoicesPage() {
             server={{
               total: pageData?.total ?? 0,
               onQueryChange: setTableQuery,
-              selectAll: () => allMatching(hiddenView === "archived" ? "archived" : "active"),
+              selectAll: () => allMatching(hiddenView ?? "active"),
+              // A filter change is a new list: Select all no longer applies (QA R6 bug 1). The
+              // cards' currency as the URL has it: the business currency arriving isn't a change.
+              filters: { ...listFilters, kpiCurrency: search.currency },
+            }}
+            urlState={{
+              values: tableUrlState,
+              onChange: (next) =>
+                setSearch({
+                  q: next.q,
+                  sort: next.sort,
+                  dir: next.dir,
+                  page: next.page,
+                  per: next.per,
+                }),
             }}
             emptyMessage={hiddenView ? `No ${hiddenView} invoices.` : undefined}
             onRowClick={(i) =>
@@ -1217,8 +1259,8 @@ export function InvoicesPage() {
                     type="button"
                     className="btn"
                     onClick={() => {
-                      setCurrencyFilter("");
                       setSearch({
+                        cur: undefined,
                         status: undefined,
                         client: undefined,
                         from: undefined,
@@ -1298,8 +1340,8 @@ export function InvoicesPage() {
           onExport={async (opts) => {
             const everyFilter = { kpiCurrency, view: "active" as const };
             const [active, archivedRows] = await Promise.all([
-              allMatching("active", everyFilter),
-              allMatching("archived", everyFilter),
+              allMatching("active", everyFilter, null),
+              allMatching("archived", everyFilter, null),
             ]);
             const rows = filterExport(invoicesForExport(active, archivedRows), {
               ...opts,

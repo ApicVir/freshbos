@@ -50,6 +50,22 @@ export function RichTextView({
   );
 }
 
+/**
+ * The image types the editor inserts: the ones the PDF can draw (src/server/services/pdf-image.ts),
+ * so the PDF a client signs or reads shows every image they saw on the page.
+ */
+export const RICH_TEXT_IMAGE_TYPES = ["image/png", "image/jpeg"];
+
+/** Why an image can't be inserted, or null when it can. */
+export function richTextImageProblem(file: Pick<File, "type" | "name">): string | null {
+  const type = file.type === "image/jpg" ? "image/jpeg" : file.type;
+  if (RICH_TEXT_IMAGE_TYPES.includes(type)) return null;
+  return `"${file.name}" can't be inserted: only PNG and JPEG images can be shown in the PDF. Save it as a PNG or JPEG first.`;
+}
+
+const escapeAttr = (v: string) =>
+  v.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+
 async function uploadImage(file: File): Promise<string> {
   const form = new FormData();
   form.append("file", file);
@@ -149,10 +165,21 @@ export function RichTextEditor({
   const onPickImage = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
+    const problem = richTextImageProblem(file);
+    if (problem) {
+      setError(problem);
+      if (fileRef.current) fileRef.current.value = "";
+      return;
+    }
     setUploading(true);
     try {
       const id = await uploadImage(file);
-      const safe = sanitizeRichText(`<img data-file-id="${id}" alt="">`, {
+      // Alt text, so screen readers (and the PDF's tags) say what the image shows.
+      const alt =
+        window.prompt(
+          "Describe the image for people who can't see it (leave empty if it's decoration)",
+        ) ?? "";
+      const safe = sanitizeRichText(`<img data-file-id="${id}" alt="${escapeAttr(alt.trim())}">`, {
         imageSrc: teamImageSrc,
       });
       exec("insertHTML", safe);
@@ -215,7 +242,7 @@ export function RichTextEditor({
         <input
           ref={fileRef}
           type="file"
-          accept="image/png,image/jpeg,image/gif,image/webp"
+          accept={RICH_TEXT_IMAGE_TYPES.join(",")}
           style={{ display: "none" }}
           onChange={(e) => void onPickImage(e.target.files?.[0])}
         />

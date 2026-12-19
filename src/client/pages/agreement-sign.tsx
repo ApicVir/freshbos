@@ -13,7 +13,12 @@ import { SignaturePad, signatureProblem } from "../components/signature-pad";
 import type { SignatureValue } from "../components/signature-pad";
 import { Loading } from "../components/ui";
 import { PortalShell } from "./public-portal";
-import { PublicFetchError, publicGet, publicPost } from "./documents/portal-data";
+import {
+  businessToCompany,
+  PublicFetchError,
+  publicGet,
+  publicPost,
+} from "./documents/portal-data";
 
 type SignerStatus = "pending" | "waiting" | "sent" | "viewed" | "signed" | "declined";
 
@@ -96,7 +101,31 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
     queryKey: ["public-agreement", url],
     queryFn: () => publicGet<{ data: PublicAgreement }>(url).then((r) => r.data),
     retry: false,
+    // Always asked afresh, never kept after leaving the page: a signer's status changes, and a
+    // portal session can end (Back after signing out must not show the agreement from memory).
+    staleTime: 0,
+    gcTime: 0,
   });
+  // In the portal, the session says the client's language and the business, for the error page.
+  const session = useQuery({
+    enabled: portal && q.isError,
+    queryKey: ["portal-session"],
+    queryFn: () =>
+      publicGet<{ business?: Record<string, unknown>; documentLocale?: { language?: string } }>(
+        "/api/portal/session",
+      ),
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  // A page restored from the back/forward cache reloads, so it checks the session again.
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) window.location.reload();
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
   const data = q.data;
   const t = useMemo(() => agreementTranslator(data?.agreement.language), [data]);
   const [signature, setSignature] = useState<SignatureValue>({
@@ -107,9 +136,19 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** What the error is about, for aria-invalid and focus. */
+  const [errorFor, setErrorFor] = useState<"name" | "drawing" | "consent" | null>(null);
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
   const viewed = useRef(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const consentRef = useRef<HTMLInputElement>(null);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const statusRef = useRef<HTMLDivElement>(null);
+  // Opening the decline form moves focus to its reason field.
+  useEffect(() => {
+    if (declining) reasonRef.current?.focus();
+  }, [declining]);
   const language = data?.agreement.language;
 
   // The whole page is in the agreement's language, so screen readers read it with the right rules.
@@ -139,9 +178,15 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
       return <Loading />;
     }
     const notFound = q.error instanceof PublicFetchError && q.error.status === 404;
-    const en = agreementTranslator("en");
+    // In the portal, the page is in the signed-in client's language, under the business's name.
+    const language = portal ? session.data?.documentLocale?.language : undefined;
+    const en = agreementTranslator(language ?? "en");
+    if (portal && session.isLoading) return <Loading />;
     return (
-      <PortalShell>
+      <PortalShell
+        company={portal ? businessToCompany(session.data?.business) : undefined}
+        t={documentTranslator(language ?? "en")}
+      >
         <div
           className="card pad"
           style={{ textAlign: "center", padding: "48px 32px", maxWidth: 560, margin: "48px auto" }}
@@ -149,7 +194,7 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
           <h2 style={{ marginTop: 0 }}>{notFound || !url ? en("notFound") : en("signError")}</h2>
           {portal ? (
             <a className="btn" href="/portal">
-              {documentTranslator("en")("backToAccount")}
+              {documentTranslator(language ?? "en")("backToAccount")}
             </a>
           ) : (
             <p className="muted">{en("notFoundHint")}</p>
@@ -165,11 +210,25 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
   const reload = () => qc.invalidateQueries({ queryKey: ["public-agreement", url] });
   const dt = documentTranslator(agreement.language);
 
+  const fail = (message: string, about: "name" | "drawing" | "consent" | null) => {
+    setError(message);
+    setErrorFor(about);
+    if (about === "name") nameRef.current?.focus();
+    if (about === "consent") consentRef.current?.focus();
+  };
+  // After signing or declining the form goes away: focus moves to the new status, not the page.
+  const focusStatus = () => requestAnimationFrame(() => statusRef.current?.focus());
+
   const sign = async () => {
     setError("");
+    setErrorFor(null);
     const problem = signatureProblem(signature);
-    if (problem) return setError(problem === "name" ? t("nameRequired") : t("drawEmpty"));
-    if (!consent) return setError(t("consentRequired"));
+    if (problem)
+      return fail(
+        problem === "name" ? t("nameRequired") : t("drawEmpty"),
+        problem === "name" ? "name" : "drawing",
+      );
+    if (!consent) return fail(t("consentRequired"), "consent");
     setBusy(true);
     try {
       const res = await publicPost<{ code?: string }>(`${url}/sign`, {
@@ -190,6 +249,7 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
         return;
       }
       await reload();
+      focusStatus();
     } catch {
       setError(t("signError"));
     } finally {
@@ -205,6 +265,7 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
     if (!res.ok) return setError(res.data.error || t("signError"));
     setDeclining(false);
     await reload();
+    focusStatus();
   };
 
   const status = agreement.status;
@@ -286,7 +347,13 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
       }
     >
       <div lang={agreement.language}>
-        <div className="no-print" style={{ marginBottom: 14 }} role="status">
+        <div
+          ref={statusRef}
+          tabIndex={-1}
+          className="no-print"
+          style={{ marginBottom: 14, outline: "none" }}
+          role="status"
+        >
           <DocumentStatusBanner status={banner.tone} message={banner.text} />
         </div>
         <article className="card pad" style={{ padding: "32px 36px" }}>
@@ -348,6 +415,9 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
             <SignaturePad
               value={signature}
               onChange={setSignature}
+              invalid={errorFor === "name" || errorFor === "drawing" ? errorFor : null}
+              errorId="sign-error"
+              nameRef={nameRef}
               labels={{
                 typeTab: t("typeTab"),
                 drawTab: t("drawTab"),
@@ -367,15 +437,22 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
               }}
             >
               <input
+                ref={consentRef}
                 type="checkbox"
                 checked={consent}
+                aria-invalid={errorFor === "consent" || undefined}
+                aria-describedby={errorFor === "consent" ? "sign-error" : undefined}
                 onChange={(e) => setConsent(e.target.checked)}
                 style={{ marginTop: 3 }}
               />
               <span>{t("consent")}</span>
             </label>
             {error ? (
-              <div role="alert" style={{ color: "#b91c1c", marginTop: 10, fontSize: 13.5 }}>
+              <div
+                id="sign-error"
+                role="alert"
+                style={{ color: "#b91c1c", marginTop: 10, fontSize: 13.5 }}
+              >
                 {error}
               </div>
             ) : null}
@@ -403,6 +480,7 @@ function AgreementSigning({ url, portal = false }: { url: string; portal?: boole
                   {t("declineReason")}
                 </label>
                 <textarea
+                  ref={reasonRef}
                   id="decline-reason"
                   className="input"
                   rows={3}

@@ -27,6 +27,7 @@ import type { GenericRow } from "../lib/api";
 import { useCanRequest } from "../lib/can";
 import { formatDate } from "../lib/format";
 import { usePageTitle } from "../lib/page-title";
+import { frequencyLabel } from "./recurring-schedule";
 import { useSession } from "../lib/session";
 
 type AgreementListRow = {
@@ -934,7 +935,9 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
                 options={option(recurring.data, (r) =>
                   [
                     String((r as Record<string, unknown>).profileNumber ?? r.sourceId),
-                    String((r as Record<string, unknown>).frequency ?? ""),
+                    (r as Record<string, unknown>).frequency
+                      ? frequencyLabel(String((r as Record<string, unknown>).frequency))
+                      : "",
                     String(r.status ?? ""),
                   ]
                     .filter(Boolean)

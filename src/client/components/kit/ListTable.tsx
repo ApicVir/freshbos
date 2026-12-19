@@ -23,6 +23,18 @@ import { EmptyState, Loading, StatusBadge, useMenuDismiss } from "../ui";
 import { defaultCurrency, money } from "../../lib/format";
 import { useToast } from "../toast";
 import { FEEDBACK_URL } from "../../../shared/app-info";
+import {
+  allMatchingSelection,
+  emptySelection,
+  isSelected,
+  selectedCount,
+  selectedRowsOf,
+  staleSelectionMessage,
+  toggleRows,
+} from "./list-selection";
+import type { ServerSelection } from "./list-selection";
+import { listUrlStateKey, toListUrlState } from "./list-url-state";
+import type { ListUrlState } from "./list-url-state";
 
 /** Primitive top-level values of a row (rawJson and nested objects excluded), lower-cased for matching. */
 function rowSearchText(row: unknown): string {
@@ -142,11 +154,30 @@ export type RowAction<T> = {
   isVisible?: (row: T) => boolean;
 };
 
+/**
+ * How the rows of a bulk action were chosen. With `allMatching`, they are every row the server
+ * matched ("Select all N matching") except `excluded`: an action the server runs itself can send
+ * this, so the server resolves the same list again and refuses if it no longer has `total` rows.
+ */
+export type BulkSelection =
+  | { allMatching: false }
+  | {
+      allMatching: true;
+      /** The page's filters (ListServerMode.filters) when Select all was chosen. */
+      filters: Record<string, unknown> | undefined;
+      /** The table's search, sort and view when Select all was chosen. */
+      query: Omit<ListServerQuery, "page" | "pageSize">;
+      /** How many rows matched. */
+      total: number;
+      /** Keys of the rows unticked since. */
+      excluded: string[];
+    };
+
 export type BulkAction<T> = {
   label: string;
   icon?: ReactNode;
   danger?: boolean;
-  onClick: (selectedRows: T[], clearSelection: () => void) => void;
+  onClick: (selectedRows: T[], clearSelection: () => void, selection: BulkSelection) => void;
   /** Show the action only for these selections (e.g. Edit and Duplicate for one row). */
   isVisible?: (selectedRows: T[]) => boolean;
 };
@@ -190,6 +221,11 @@ export type ListServerMode<T> = {
   total: number;
   onQueryChange: (query: ListServerQuery) => void;
   selectAll?: () => Promise<T[]>;
+  /**
+   * The page's own filters (status, client, dates, a card…), besides the table's search and
+   * Advanced Search. A change is a new list: the selection is cleared and paging starts again.
+   */
+  filters?: Record<string, unknown>;
 };
 
 export interface ListTableProps<T> {
@@ -249,6 +285,11 @@ export interface ListTableProps<T> {
   server?: ListServerMode<T>;
   /** The column sorted first (newest first), when it isn't the first sortable one. */
   defaultSortKey?: string;
+  /**
+   * Keep the search, sort, page and page size in the URL (list-url-state.ts): `values` are the
+   * URL's, `onChange` gets the table's whenever they change (write them with `replace`).
+   */
+  urlState?: { values: ListUrlState; onChange: (next: ListUrlState) => void };
 }
 
 export function ListTable<T>({
@@ -292,24 +333,80 @@ export function ListTable<T>({
   confirmDelete = true,
   server,
   defaultSortKey,
+  urlState,
 }: ListTableProps<T>) {
   const toast = useToast();
   const rowIdBase = useId();
-  const [search, setSearch] = useState("");
+  const firstSortableKey = defaultSortKey ?? columns.find((c) => c.sortable)?.key ?? null;
+  const initialUrl = urlState?.values ?? {};
+  const [search, setSearch] = useState(initialUrl.q ?? "");
   const [advOpen, setAdvOpen] = useState(false);
   const [draftFilters, setDraftFilters] = useState<Record<string, string>>({});
   const [appliedFilters, setAppliedFilters] = useState<Record<string, string>>({});
-  const [sortKey, setSortKey] = useState<string | null>(() => {
-    if (defaultSortKey) return defaultSortKey;
-    const firstSortable = columns.find((c) => c.sortable);
-    return firstSortable?.key ?? null;
-  });
-  const [sortDir, setSortDir] = useState<1 | -1>(-1);
+  const [sortKey, setSortKey] = useState<string | null>(() =>
+    initialUrl.sort && columns.some((c) => c.sortable && c.key === initialUrl.sort)
+      ? initialUrl.sort
+      : firstSortableKey,
+  );
+  const [sortDir, setSortDir] = useState<1 | -1>(initialUrl.dir === "asc" ? 1 : -1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [openMoreRowKey, setOpenMoreRowKey] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<"active" | "archived" | "deleted">("active");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(pageSizeDefault);
+  const [viewMode, setViewMode] = useState<"active" | "archived" | "deleted">(
+    initialUrl.view ?? "active",
+  );
+  const [page, setPage] = useState(initialUrl.page ?? 1);
+  const [pageSize, setPageSize] = useState(initialUrl.per ?? pageSizeDefault);
+
+  // URL state: report the table's search, sort and paging, and follow the URL when it changes
+  // from outside (Back, a link to the same page with other params).
+  const onUrlChange = urlState?.onChange;
+  const tableUrlKey = listUrlStateKey(
+    toListUrlState(
+      { search, sortKey, sortDir, page, pageSize, view: viewMode },
+      { sortKey: firstSortableKey, pageSize: pageSizeDefault },
+    ),
+  );
+  const urlKey = urlState ? listUrlStateKey(urlState.values) : null;
+  // What the table last had in step with the URL, and what it has sent that the URL may not show
+  // yet (typing runs ahead of the router): those coming back are not changes from outside.
+  const syncedKey = useRef(urlKey);
+  const sentKeys = useRef<string[]>([]);
+  useEffect(() => {
+    if (urlKey === null) return;
+    const sent = sentKeys.current.indexOf(urlKey);
+    if (sent >= 0) {
+      sentKeys.current = sentKeys.current.slice(sent + 1);
+      return;
+    }
+    if (urlKey === syncedKey.current) return;
+    syncedKey.current = urlKey;
+    sentKeys.current = [];
+    if (urlKey === tableUrlKey) return;
+    const v = urlState!.values;
+    setSearch(v.q ?? "");
+    setSortKey(
+      v.sort && columns.some((c) => c.sortable && c.key === v.sort) ? v.sort : firstSortableKey,
+    );
+    setSortDir(v.dir === "asc" ? 1 : -1);
+    setPage(v.page ?? 1);
+    setPageSize(v.per ?? pageSizeDefault);
+    setViewMode(v.view ?? "active");
+    // Only when the URL changes: the table's own changes go the other way.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlKey]);
+  useEffect(() => {
+    if (!onUrlChange || tableUrlKey === syncedKey.current) return;
+    syncedKey.current = tableUrlKey;
+    sentKeys.current = [...sentKeys.current.slice(-20), tableUrlKey];
+    onUrlChange(
+      toListUrlState(
+        { search, sortKey, sortDir, page, pageSize, view: viewMode },
+        { sortKey: firstSortableKey, pageSize: pageSizeDefault },
+      ),
+    );
+    // tableUrlKey covers every value read here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tableUrlKey, onUrlChange]);
 
   const defaultVisibilityExtractor = (row: any): number => {
     if (getVisibilityState) {
@@ -341,20 +438,29 @@ export function ListTable<T>({
       view: viewMode,
     });
   }, [onQueryChange, search, sortKey, sortDir, page, pageSize, filtersKey, viewMode]);
-  // Rows selected on other pages (server mode), and "every matching row" once chosen.
-  const [pickedRows, setPickedRows] = useState<Map<string, T>>(new Map());
-  const [allMatching, setAllMatching] = useState<T[] | null>(null);
+  // Server mode: some rows (from any page), or every matching row except those unticked since.
+  const [selection, setSelection] = useState<ServerSelection<T>>(emptySelection);
   const [selectingAll, setSelectingAll] = useState(false);
+  // What the list was when Select all was chosen (sent with bulk actions on every matching row).
+  const allSnapshot = useRef<Extract<BulkSelection, { allMatching: true }> | null>(null);
+  const pageFiltersKey = JSON.stringify(server?.filters ?? null);
   const queryKey = JSON.stringify([search.trim(), sortKey, sortDir, filtersKey, viewMode]);
-  const lastQueryKey = useRef(queryKey);
+  const listKey = `${queryKey}|${pageFiltersKey}`;
+  const lastListKey = useRef(listKey);
+  const lastPageFiltersKey = useRef(pageFiltersKey);
   useEffect(() => {
-    // A new search or sort is a new list: what was selected no longer applies.
-    if (lastQueryKey.current === queryKey) return;
-    lastQueryKey.current = queryKey;
+    // A new search, sort or filter is a new list: what was selected no longer applies.
+    if (lastListKey.current === listKey) return;
+    lastListKey.current = listKey;
     setSelectedIds(new Set());
-    setPickedRows(new Map());
-    setAllMatching(null);
-  }, [queryKey]);
+    setSelection(emptySelection());
+    allSnapshot.current = null;
+    // The page's own filters changed (the table resets paging itself for its search and sort).
+    if (lastPageFiltersKey.current !== pageFiltersKey) {
+      lastPageFiltersKey.current = pageFiltersKey;
+      setPage(1);
+    }
+  }, [listKey, pageFiltersKey]);
 
   // Filter by active / archived / deleted visibilityState, search text, and advanced filters
   const filteredRows = useMemo(() => {
@@ -423,28 +529,27 @@ export function ListTable<T>({
   const safePage = Math.min(page, pageCount);
   const startIdx = (safePage - 1) * pageSize;
   const pageRows = server ? sortedRows : sortedRows.slice(startIdx, startIdx + pageSize);
-  // Fewer rows than the page asked for (a filter changed): back to the last page there is.
+  // Fewer rows than the page asked for (a filter changed): back to the last page there is. Not
+  // before the server has answered (a total of 0), so a link to page 3 stays on page 3.
   useEffect(() => {
-    if (server && !loading && page > pageCount) setPage(pageCount);
-  }, [server, loading, page, pageCount]);
+    if (server && !loading && total > 0 && page > pageCount) setPage(pageCount);
+  }, [server, loading, total, page, pageCount]);
 
   const pageRowKeys = pageRows.map((r, i) => rowKey(r, startIdx + i));
-  const allPageSelected = pageRowKeys.length > 0 && pageRowKeys.every((k) => selectedIds.has(k));
+  const isRowSelected = (k: string) => (server ? isSelected(selection, k) : selectedIds.has(k));
+  const allPageSelected = pageRowKeys.length > 0 && pageRowKeys.every(isRowSelected);
+  const allMatching = server ? selection.kind === "all" : false;
+  // The key of a row in the Select all answer (rowKey takes the row's index as a fallback only).
+  const keyOfMatching = (r: T) => rowKey(r, 0);
 
   /** Server mode keeps the selected rows themselves: they may be on another page. */
-  const pick = (keys: string[], on: boolean) => {
-    if (!server) return;
-    const next = new Map(pickedRows);
-    for (const k of keys) {
-      const idx = pageRowKeys.indexOf(k);
-      if (on && idx >= 0) next.set(k, pageRows[idx]);
-      else if (!on) next.delete(k);
-    }
-    setPickedRows(next);
-    setAllMatching(null);
+  const toggleServerRows = (keys: string[], on: boolean) => {
+    const byKey = new Map(pageRowKeys.map((k, i) => [k, pageRows[i]]));
+    setSelection((prev) => toggleRows(prev, keys, on, byKey));
   };
 
   const toggleSelectAllPage = () => {
+    if (server) return toggleServerRows(pageRowKeys, !allPageSelected);
     const next = new Set(selectedIds);
     if (allPageSelected) {
       for (const k of pageRowKeys) next.delete(k);
@@ -452,43 +557,85 @@ export function ListTable<T>({
       for (const k of pageRowKeys) next.add(k);
     }
     setSelectedIds(next);
-    pick(pageRowKeys, !allPageSelected);
   };
 
   const toggleSelectRow = (k: string) => {
+    if (server) return toggleServerRows([k], !isSelected(selection, k));
     const next = new Set(selectedIds);
-    const on = !next.has(k);
-    if (on) next.add(k);
-    else next.delete(k);
+    if (next.has(k)) next.delete(k);
+    else next.add(k);
     setSelectedIds(next);
-    pick([k], on);
   };
 
   const selectedRows = useMemo(() => {
     if (!server) return sortedRows.filter((r, i) => selectedIds.has(rowKey(r, i)));
-    if (allMatching) return allMatching;
-    return Array.from(pickedRows.values());
-  }, [server, sortedRows, selectedIds, rowKey, pickedRows, allMatching]);
+    return selectedRowsOf(selection, (r) => rowKey(r, 0));
+  }, [server, sortedRows, selectedIds, rowKey, selection]);
+  const selectedTotal = server ? selectedCount(selection) : selectedRows.length;
 
   const clearSelection = () => {
     setSelectedIds(new Set());
-    setPickedRows(new Map());
-    setAllMatching(null);
+    setSelection(emptySelection());
+    allSnapshot.current = null;
   };
 
   /** "Select all N matching": every row the server matched, not only this page. */
   const selectAllMatching = async () => {
     if (!server?.selectAll) return;
     setSelectingAll(true);
+    const startedFor = listKey;
     try {
       const all = await server.selectAll();
-      setAllMatching(all);
-      setSelectedIds(new Set(all.map((r, i) => rowKey(r, i))));
+      // The list changed while the answer was on its way: it isn't this list's rows.
+      if (lastListKey.current !== startedFor) return;
+      setSelection(allMatchingSelection(all, keyOfMatching));
+      allSnapshot.current = {
+        allMatching: true,
+        filters: server.filters,
+        query: {
+          search: search.trim(),
+          sortKey,
+          sortDir,
+          filters: JSON.parse(filtersKey) as Record<string, string>,
+          view: viewMode,
+        },
+        total: all.length,
+        excluded: [],
+      };
     } catch (err) {
       toast(err instanceof Error ? err.message : "Couldn't select every row", "error");
     } finally {
       setSelectingAll(false);
     }
+  };
+
+  /**
+   * Run a bulk action on the selected rows. On "every matching row", the server is asked for the
+   * list again first: if it changed, nothing runs (bulk actions never reach rows no longer listed).
+   */
+  const runBulk = async (fn: (rows: T[], selection: BulkSelection) => unknown) => {
+    if (!server || selection.kind !== "all" || !allSnapshot.current) {
+      return fn(selectedRows, { allMatching: false });
+    }
+    const current = selection;
+    const snapshot = { ...allSnapshot.current, excluded: [...current.excluded] };
+    let fresh: T[];
+    try {
+      fresh = server.selectAll ? await server.selectAll() : current.rows;
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Couldn't check the selection", "error");
+      return;
+    }
+    const stale = staleSelectionMessage(current.keys, fresh.map(keyOfMatching));
+    if (stale) {
+      toast(stale, "error");
+      clearSelection();
+      return;
+    }
+    return fn(
+      fresh.filter((r) => !current.excluded.has(keyOfMatching(r))),
+      snapshot,
+    );
   };
 
   /** Run a (possibly async) handler and surface failures instead of leaving an unhandled rejection. */
@@ -827,10 +974,19 @@ export function ListTable<T>({
       )}
 
       {/* Contextual Bulk Action Bar when rows are selected */}
-      {selectable && selectedRows.length > 0 && (
+      {selectable && selectedTotal > 0 && (
         <div className="ui-bulk-bar">
-          <span className="ui-bulk-count">Selected: {selectedRows.length}</span>
-          {server?.selectAll && !allMatching && allPageSelected && total > selectedRows.length && (
+          <span className="ui-bulk-count" role="status">
+            Selected: {selectedTotal.toLocaleString()}
+            {allMatching && selection.kind === "all" && selection.excluded.size > 0 && (
+              <span className="muted" style={{ fontWeight: 400 }}>
+                {" "}
+                (all {selection.keys.size.toLocaleString()} matching except{" "}
+                {selection.excluded.size.toLocaleString()})
+              </span>
+            )}
+          </span>
+          {server?.selectAll && !allMatching && allPageSelected && total > selectedTotal && (
             <button
               type="button"
               className="btn sm ghost"
@@ -848,7 +1004,9 @@ export function ListTable<T>({
                   key={ba.label}
                   type="button"
                   className={`btn sm ${ba.danger ? "danger" : ""}`}
-                  onClick={() => ba.onClick(selectedRows, clearSelection)}
+                  onClick={() =>
+                    runSafely(() => runBulk((rows, sel) => ba.onClick(rows, clearSelection, sel)))
+                  }
                 >
                   {ba.icon}
                   {ba.label}
@@ -872,10 +1030,14 @@ export function ListTable<T>({
                 <button
                   type="button"
                   className="btn sm"
-                  onClick={() => {
-                    onBulkMarkPaid(selectedRows);
-                    clearSelection();
-                  }}
+                  onClick={() =>
+                    runSafely(() =>
+                      runBulk((rows) => {
+                        onBulkMarkPaid(rows);
+                        clearSelection();
+                      }),
+                    )
+                  }
                 >
                   <CheckCircle2 size={13} /> Mark as Paid
                 </button>
@@ -884,10 +1046,14 @@ export function ListTable<T>({
                 <button
                   type="button"
                   className="btn sm"
-                  onClick={() => {
-                    onBulkMarkSent(selectedRows);
-                    clearSelection();
-                  }}
+                  onClick={() =>
+                    runSafely(() =>
+                      runBulk((rows) => {
+                        onBulkMarkSent(rows);
+                        clearSelection();
+                      }),
+                    )
+                  }
                 >
                   <Send size={13} /> Mark as Sent
                 </button>
@@ -896,13 +1062,16 @@ export function ListTable<T>({
                 <button
                   type="button"
                   className="btn sm"
-                  onClick={() => {
-                    const rowsToArchive = selectedRows;
-                    if (onBulkArchive) runSafely(() => onBulkArchive(rowsToArchive));
-                    else if (onArchiveRow)
-                      rowsToArchive.forEach((r) => runSafely(() => onArchiveRow(r)));
-                    clearSelection();
-                  }}
+                  onClick={() =>
+                    runSafely(() =>
+                      runBulk((rowsToArchive) => {
+                        if (onBulkArchive) runSafely(() => onBulkArchive(rowsToArchive));
+                        else if (onArchiveRow)
+                          rowsToArchive.forEach((r) => runSafely(() => onArchiveRow(r)));
+                        clearSelection();
+                      }),
+                    )
+                  }
                 >
                   <Archive size={13} /> Archive
                 </button>
@@ -912,12 +1081,15 @@ export function ListTable<T>({
                   type="button"
                   className="btn sm danger"
                   onClick={() => {
-                    const rowsToDelete = selectedRows;
-                    if (!confirmed(rowsToDelete.length)) return;
-                    if (onBulkDelete) runSafely(() => onBulkDelete(rowsToDelete));
-                    else if (onDeleteRow)
-                      rowsToDelete.forEach((r) => runSafely(() => onDeleteRow(r)));
-                    clearSelection();
+                    if (!confirmed(selectedTotal)) return;
+                    runSafely(() =>
+                      runBulk((rowsToDelete) => {
+                        if (onBulkDelete) runSafely(() => onBulkDelete(rowsToDelete));
+                        else if (onDeleteRow)
+                          rowsToDelete.forEach((r) => runSafely(() => onDeleteRow(r)));
+                        clearSelection();
+                      }),
+                    );
                   }}
                 >
                   <Trash2 size={13} /> Delete
@@ -1022,7 +1194,7 @@ export function ListTable<T>({
             <tbody>
               {pageRows.map((row, idx) => {
                 const rk = rowKey(row, startIdx + idx);
-                const isSel = selectedIds.has(rk);
+                const isSel = isRowSelected(rk);
                 return (
                   <tr
                     key={rk}

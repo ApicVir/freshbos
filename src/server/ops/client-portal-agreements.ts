@@ -53,6 +53,7 @@ function deps(ctx: OpContext): AgreementDeps {
 const req = (ctx: OpContext) => ({
   ip: ctx.request.clientIp || null,
   userAgent: ctx.request.userAgent,
+  via: "portal" as const,
 });
 
 async function run<T>(fn: () => T | Promise<T>): Promise<T> {

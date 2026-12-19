@@ -2594,6 +2594,7 @@ export function TimeTrackingPage() {
           server={{
             total: listQuery.data?.total ?? 0,
             onQueryChange: setAllTable,
+            filters: { member: memberFilter },
             selectAll: async () =>
               (await fetchAllTimeEntries(memberFilter, allTable)).map(listRowAsEntry),
           }}

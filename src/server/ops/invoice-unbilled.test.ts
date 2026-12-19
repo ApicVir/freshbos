@@ -183,6 +183,52 @@ describe("unbilled expenses and time on an invoice", () => {
     expect(exp("503")).toMatchObject({ status: 1, invoiceSourceId: null });
   });
 
+  it("offers a flat-rate project with no time, and its line on a saved invoice bills it", async () => {
+    const { t, call } = await setup();
+    t.db
+      .insert(schema.projects)
+      .values({
+        sourceId: "p-flat",
+        title: "Acme Site",
+        clientSourceId: "c-acme",
+        projectType: "fixed_price",
+        fixedPriceAmount: "2500",
+        rawJson: {},
+      })
+      .run();
+    const preview = async () =>
+      (
+        await call("POST", "/api/resources/timeEntries/all/actions/generate_invoice", {
+          clientSourceId: "c-acme",
+          currencyCode: "USD",
+          includeExpenses: true,
+          preview: true,
+          skipUnrated: true,
+        })
+      ).json.preview;
+    const before = await preview();
+    const flat = before.lines.find((l: any) => l.projectSourceId === "p-flat");
+    expect(flat).toMatchObject({ rateSource: "flat", amount: 2500, modernTimeEntries: [] });
+
+    // The editor adds it as a line linked to the project (unbilled-lines.ts), then saves.
+    const created = await call("POST", "/api/resources/invoices", {
+      clientSourceId: "c-acme",
+      currencyCode: "USD",
+      lines: [{ name: flat.name, qty: 1, unitCost: 2500, projectSourceId: "p-flat" }],
+    });
+    expect(created.status, JSON.stringify(created.json)).toBe(201);
+    const project = t.db
+      .select()
+      .from(schema.projects)
+      .where(eq(schema.projects.sourceId, "p-flat"))
+      .get()!;
+    expect(project).toMatchObject({ billedStatus: "billed" });
+    expect(Number(project.billedAmount)).toBe(2500);
+    // It isn't offered again.
+    const after = await preview();
+    expect(after.lines.some((l: any) => l.projectSourceId === "p-flat")).toBe(false);
+  });
+
   it("refuses an expense that is already on another invoice", async () => {
     const { call } = await setup();
     const first = await call("POST", "/api/resources/invoices", {

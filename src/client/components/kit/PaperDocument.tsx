@@ -46,7 +46,11 @@ import {
   validatePaymentSchedule,
 } from "../../../shared/payment-schedule";
 import type { PaymentSchedule } from "../../../shared/payment-schedule";
-import { documentTranslator, proposalSectionTitle } from "../../../shared/document-i18n";
+import {
+  discountLabel,
+  documentTranslator,
+  proposalSectionTitle,
+} from "../../../shared/document-i18n";
 import type { DocumentLocale, Translate } from "../../../shared/document-i18n";
 import {
   statementLabelsFor,
@@ -426,7 +430,9 @@ export function DocumentStatusBanner({
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+        {/* Decoration: the message says it all, so screen readers skip the glyph. */}
         <span
+          aria-hidden="true"
           style={{
             display: "inline-flex",
             width: 22,
@@ -785,8 +791,7 @@ export function PaperDocumentSheet({
                 {discountAmount > 0 ? (
                   <div className="ui-paper-totals-row">
                     <span className="ui-paper-totals-label">
-                      {t("discount")}
-                      {data.discountPercent ? ` (${data.discountPercent}%)` : ""}
+                      {discountLabel(t, data.discountPercent)}
                     </span>
                     <span className="ui-paper-totals-val" style={{ color: "#dc2626" }}>
                       -{fmtMoney(discountAmount, currency)}

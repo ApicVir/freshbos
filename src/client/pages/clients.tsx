@@ -904,6 +904,7 @@ export function ClientsPage() {
               total: pageData?.total ?? 0,
               onQueryChange: setTableQuery,
               selectAll: () => allMatching(),
+              filters: appliedAdv,
             }}
             onQuickAdd={canAddClient ? () => navigate({ to: "/clients/new" }) : undefined}
             quickAddTitle="New Client"

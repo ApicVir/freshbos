@@ -84,6 +84,10 @@ const EN = {
   signedOn: "Signed {date}",
   countersignedBy: "Countersigned for {business}",
   notSigned: "Not signed",
+  /** In the signed PDF's file name ("Agreement-0042-signed.pdf"). */
+  fileSigned: "signed",
+  /** Audit trail: signed or opened in the client portal, not through the emailed link. */
+  viaPortal: "Client portal",
   auditTrail: "Audit trail",
   agreementId: "Agreement ID",
   documentHash: "Document SHA-256",
@@ -183,6 +187,8 @@ const DA: Dictionary = {
   signedOn: "Underskrevet {date}",
   countersignedBy: "Medunderskrevet for {business}",
   notSigned: "Ikke underskrevet",
+  fileSigned: "underskrevet",
+  viaPortal: "Kundeportal",
   auditTrail: "Revisionsspor",
   agreementId: "Aftale-ID",
   documentHash: "Dokumentets SHA-256",
@@ -283,6 +289,8 @@ const DE: Dictionary = {
   signedOn: "Unterschrieben am {date}",
   countersignedBy: "Gegengezeichnet für {business}",
   notSigned: "Nicht unterschrieben",
+  fileSigned: "unterschrieben",
+  viaPortal: "Kundenportal",
   auditTrail: "Prüfprotokoll",
   agreementId: "Vereinbarungs-ID",
   documentHash: "SHA-256 des Dokuments",
@@ -380,6 +388,8 @@ const EL: Dictionary = {
   signedOn: "Υπογράφηκε {date}",
   countersignedBy: "Προσυπογραφή για {business}",
   notSigned: "Δεν υπογράφηκε",
+  fileSigned: "υπογεγραμμένο",
+  viaPortal: "Πύλη πελατών",
   auditTrail: "Ιστορικό ελέγχου",
   agreementId: "Αναγνωριστικό συμφωνίας",
   documentHash: "SHA-256 εγγράφου",
@@ -478,6 +488,8 @@ const ES: Dictionary = {
   signedOn: "Firmado el {date}",
   countersignedBy: "Contrafirmado en nombre de {business}",
   notSigned: "Sin firmar",
+  fileSigned: "firmado",
+  viaPortal: "Portal del cliente",
   auditTrail: "Registro de auditoría",
   agreementId: "ID del acuerdo",
   documentHash: "SHA-256 del documento",
@@ -576,6 +588,8 @@ const ET: Dictionary = {
   signedOn: "Allkirjastatud {date}",
   countersignedBy: "Kaasallkirjastatud ettevõtte {business} nimel",
   notSigned: "Allkirjastamata",
+  fileSigned: "allkirjastatud",
+  viaPortal: "Kliendiportaal",
   auditTrail: "Auditijälg",
   agreementId: "Lepingu ID",
   documentHash: "Dokumendi SHA-256",
@@ -674,6 +688,8 @@ const FR: Dictionary = {
   signedOn: "Signé le {date}",
   countersignedBy: "Contresigné pour {business}",
   notSigned: "Non signé",
+  fileSigned: "signé",
+  viaPortal: "Espace client",
   auditTrail: "Piste d'audit",
   agreementId: "Identifiant du contrat",
   documentHash: "SHA-256 du document",
@@ -770,6 +786,8 @@ const HR: Dictionary = {
   signedOn: "Potpisano {date}",
   countersignedBy: "Supotpisano u ime: {business}",
   notSigned: "Nije potpisano",
+  fileSigned: "potpisano",
+  viaPortal: "Klijentski portal",
   auditTrail: "Revizijski trag",
   agreementId: "ID ugovora",
   documentHash: "SHA-256 dokumenta",
@@ -867,6 +885,8 @@ const IT: Dictionary = {
   signedOn: "Firmato il {date}",
   countersignedBy: "Controfirmato per {business}",
   notSigned: "Non firmato",
+  fileSigned: "firmato",
+  viaPortal: "Portale clienti",
   auditTrail: "Audit trail",
   agreementId: "ID contratto",
   documentHash: "SHA-256 del documento",
@@ -965,6 +985,8 @@ const NL: Dictionary = {
   signedOn: "Ondertekend op {date}",
   countersignedBy: "Medeondertekend namens {business}",
   notSigned: "Niet ondertekend",
+  fileSigned: "ondertekend",
+  viaPortal: "Klantenportaal",
   auditTrail: "Audittrail",
   agreementId: "Overeenkomst-ID",
   documentHash: "SHA-256 van het document",
@@ -1061,6 +1083,8 @@ const NB: Dictionary = {
   signedOn: "Signert {date}",
   countersignedBy: "Kontrasignert for {business}",
   notSigned: "Ikke signert",
+  fileSigned: "signert",
+  viaPortal: "Kundeportal",
   auditTrail: "Revisjonsspor",
   agreementId: "Avtale-ID",
   documentHash: "Dokumentets SHA-256",
@@ -1156,6 +1180,8 @@ const PT: Dictionary = {
   signedOn: "Assinado em {date}",
   countersignedBy: "Contra-assinado em nome de {business}",
   notSigned: "Não assinado",
+  fileSigned: "assinado",
+  viaPortal: "Portal do cliente",
   auditTrail: "Trilha de auditoria",
   agreementId: "ID do contrato",
   documentHash: "SHA-256 do documento",
@@ -1253,6 +1279,8 @@ const RO: Dictionary = {
   signedOn: "Semnat pe {date}",
   countersignedBy: "Contrasemnat pentru {business}",
   notSigned: "Nesemnat",
+  fileSigned: "semnat",
+  viaPortal: "Portalul clientului",
   auditTrail: "Jurnal de audit",
   agreementId: "ID contract",
   documentHash: "SHA-256 al documentului",
@@ -1351,6 +1379,8 @@ const RU: Dictionary = {
   signedOn: "Подписано {date}",
   countersignedBy: "Встречная подпись от имени {business}",
   notSigned: "Не подписано",
+  fileSigned: "подписан",
+  viaPortal: "Клиентский портал",
   auditTrail: "Журнал аудита",
   agreementId: "ID договора",
   documentHash: "SHA-256 документа",
@@ -1446,6 +1476,8 @@ const SV: Dictionary = {
   signedOn: "Signerat {date}",
   countersignedBy: "Kontrasignerat för {business}",
   notSigned: "Inte signerat",
+  fileSigned: "signerat",
+  viaPortal: "Kundportal",
   auditTrail: "Granskningslogg",
   agreementId: "Avtals-ID",
   documentHash: "Dokumentets SHA-256",
@@ -1498,12 +1530,22 @@ export function agreementTranslator(language: string | null | undefined): Agreem
   const lang = normalizeDocumentLanguage(language) ?? "en";
   const dict = AGREEMENT_STRINGS[lang];
   return (key, vars) => {
-    const template = dict[key] ?? EN[key];
+    let template = dict[key] ?? EN[key];
     if (!vars) return template;
+    // French elides "de" before a vowel: "de Acme Studio" → "d'Acme Studio".
+    if (lang === "fr")
+      template = template.replaceAll(
+        /(^|[\s(«])de \{(\w+)\}/g,
+        (match, before: string, name: string) =>
+          name in vars && FRENCH_ELISION.test(String(vars[name])) ? `${before}d'{${name}}` : match,
+      );
     return template.replaceAll(/\{(\w+)\}/g, (match, name: string) =>
       name in vars ? String(vars[name]) : match,
     );
   };
 }
+
+/** A word French elides "de" before: one starting with a vowel. */
+const FRENCH_ELISION = /^[aeiouyàâæéèêëîïôœùûü]/i;
 
 export { DOCUMENT_LANGUAGES };

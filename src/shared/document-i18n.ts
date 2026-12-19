@@ -70,6 +70,7 @@ const EN = {
   // Totals
   subtotal: "Subtotal",
   discount: "Discount",
+  discountPercent: "Discount ({percent}%)",
   tax: "Tax",
   total: "Total",
   amountDue: "Amount Due",
@@ -112,6 +113,7 @@ const EN = {
   appliedToInvoice: "Applied to invoice #{number}",
   paymentReceived: "Payment received",
   noActivity: "No activity in this period.",
+  imageNotShown: "Image not shown in this PDF",
   openingBalance: "Opening Balance",
   overpaymentCreditNo: "Overpayment credit #{number}",
   creditRefundNo: "Refund of credit #{number}",
@@ -354,9 +356,9 @@ const EN = {
   tooManyAttempts: "Too many attempts. Please wait a minute and try again.",
   portalSignInSubject: "Sign in to your {business} client account",
   portalSignInIntro:
-    "Use this link to sign in to your {business} client account, where you can see all your invoices, estimates and payments:",
+    "Use this link to sign in to your {business} client account, where you can see all your invoices, estimates, payments and agreements:",
   portalSignInIntroMany:
-    "Use one of these links to sign in to your {business} client account, where you can see all your invoices, estimates and payments:",
+    "Use one of these links to sign in to your {business} client account, where you can see all your invoices, estimates, payments and agreements:",
   portalSignInExpiry:
     "The link works once and expires in 15 minutes. If you didn't ask for it, you can ignore this email.",
   signInToSeeAll: "Sign in to see all your documents",
@@ -489,6 +491,7 @@ const FR: Dictionary = {
   noLineItems: "Aucune ligne.",
   subtotal: "Sous-total",
   discount: "Remise",
+  discountPercent: "Remise ({percent}%)",
   tax: "Taxe",
   total: "Total",
   amountDue: "Montant dû",
@@ -528,6 +531,7 @@ const FR: Dictionary = {
   appliedToInvoice: "Appliqué à la facture n° {number}",
   paymentReceived: "Paiement reçu",
   noActivity: "Aucune activité sur cette période.",
+  imageNotShown: "Image non affichée dans ce PDF",
   openingBalance: "Solde d'ouverture",
   overpaymentCreditNo: "Crédit de trop-perçu n° {number}",
   creditRefundNo: "Remboursement du crédit n° {number}",
@@ -772,9 +776,9 @@ const FR: Dictionary = {
   tooManyAttempts: "Trop de tentatives. Patientez une minute et réessayez.",
   portalSignInSubject: "Connectez-vous à votre espace client {business}",
   portalSignInIntro:
-    "Utilisez ce lien pour vous connecter à votre espace client {business}, où vous retrouvez toutes vos factures, devis et paiements :",
+    "Utilisez ce lien pour vous connecter à votre espace client {business}, où vous retrouvez toutes vos factures, devis, paiements et contrats :",
   portalSignInIntroMany:
-    "Utilisez l'un de ces liens pour vous connecter à votre espace client {business}, où vous retrouvez toutes vos factures, devis et paiements :",
+    "Utilisez l'un de ces liens pour vous connecter à votre espace client {business}, où vous retrouvez toutes vos factures, devis, paiements et contrats :",
   portalSignInExpiry:
     "Le lien ne fonctionne qu'une fois et expire dans 15 minutes. Si vous ne l'avez pas demandé, ignorez cet e-mail.",
   signInToSeeAll: "Connectez-vous pour voir tous vos documents",
@@ -906,6 +910,7 @@ const ES: Dictionary = {
   noLineItems: "No hay conceptos.",
   subtotal: "Subtotal",
   discount: "Descuento",
+  discountPercent: "Descuento ({percent}%)",
   tax: "Impuesto",
   total: "Total",
   amountDue: "Importe adeudado",
@@ -945,6 +950,7 @@ const ES: Dictionary = {
   appliedToInvoice: "Aplicado a la factura n.º {number}",
   paymentReceived: "Pago recibido",
   noActivity: "No hay movimientos en este periodo.",
+  imageNotShown: "Imagen no mostrada en este PDF",
   openingBalance: "Saldo inicial",
   overpaymentCreditNo: "Crédito por sobrepago n.º {number}",
   creditRefundNo: "Reembolso del crédito n.º {number}",
@@ -1185,9 +1191,9 @@ const ES: Dictionary = {
   tooManyAttempts: "Demasiados intentos. Espere un minuto e inténtelo de nuevo.",
   portalSignInSubject: "Inicie sesión en su cuenta de cliente de {business}",
   portalSignInIntro:
-    "Use este enlace para iniciar sesión en su cuenta de cliente de {business}, donde puede ver todas sus facturas, presupuestos y pagos:",
+    "Use este enlace para iniciar sesión en su cuenta de cliente de {business}, donde puede ver todas sus facturas, presupuestos, pagos y acuerdos:",
   portalSignInIntroMany:
-    "Use uno de estos enlaces para iniciar sesión en su cuenta de cliente de {business}, donde puede ver todas sus facturas, presupuestos y pagos:",
+    "Use uno de estos enlaces para iniciar sesión en su cuenta de cliente de {business}, donde puede ver todas sus facturas, presupuestos, pagos y acuerdos:",
   portalSignInExpiry:
     "El enlace funciona una vez y caduca en 15 minutos. Si no lo ha solicitado, puede ignorar este correo.",
   signInToSeeAll: "Inicie sesión para ver todos sus documentos",
@@ -1317,6 +1323,7 @@ const DE: Dictionary = {
   noLineItems: "Keine Positionen.",
   subtotal: "Zwischensumme",
   discount: "Rabatt",
+  discountPercent: "Rabatt ({percent}%)",
   tax: "Steuer",
   total: "Gesamtbetrag",
   amountDue: "Fälliger Betrag",
@@ -1356,6 +1363,7 @@ const DE: Dictionary = {
   appliedToInvoice: "Verrechnet mit Rechnung Nr. {number}",
   paymentReceived: "Zahlung erhalten",
   noActivity: "Keine Buchungen in diesem Zeitraum.",
+  imageNotShown: "Bild in diesem PDF nicht dargestellt",
   openingBalance: "Anfangssaldo",
   overpaymentCreditNo: "Guthaben aus Überzahlung Nr. {number}",
   creditRefundNo: "Erstattung des Guthabens Nr. {number}",
@@ -1608,9 +1616,9 @@ const DE: Dictionary = {
   tooManyAttempts: "Zu viele Versuche. Bitte warten Sie einen Moment und versuchen Sie es erneut.",
   portalSignInSubject: "Anmeldung in Ihrem Kundenkonto bei {business}",
   portalSignInIntro:
-    "Melden Sie sich mit diesem Link in Ihrem Kundenkonto bei {business} an. Dort sehen Sie alle Ihre Rechnungen, Angebote und Zahlungen:",
+    "Melden Sie sich mit diesem Link in Ihrem Kundenkonto bei {business} an. Dort sehen Sie alle Ihre Rechnungen, Angebote, Zahlungen und Vereinbarungen:",
   portalSignInIntroMany:
-    "Melden Sie sich mit einem dieser Links in Ihrem Kundenkonto bei {business} an. Dort sehen Sie alle Ihre Rechnungen, Angebote und Zahlungen:",
+    "Melden Sie sich mit einem dieser Links in Ihrem Kundenkonto bei {business} an. Dort sehen Sie alle Ihre Rechnungen, Angebote, Zahlungen und Vereinbarungen:",
   portalSignInExpiry:
     "Der Link funktioniert einmal und läuft in 15 Minuten ab. Wenn Sie ihn nicht angefordert haben, können Sie diese E-Mail ignorieren.",
   signInToSeeAll: "Anmelden, um alle Ihre Dokumente zu sehen",
@@ -1743,6 +1751,7 @@ const IT: Dictionary = {
   noLineItems: "Nessuna voce.",
   subtotal: "Subtotale",
   discount: "Sconto",
+  discountPercent: "Sconto ({percent}%)",
   tax: "Imposta",
   total: "Totale",
   amountDue: "Importo dovuto",
@@ -1782,6 +1791,7 @@ const IT: Dictionary = {
   appliedToInvoice: "Applicato alla fattura n. {number}",
   paymentReceived: "Pagamento ricevuto",
   noActivity: "Nessun movimento in questo periodo.",
+  imageNotShown: "Immagine non mostrata in questo PDF",
   openingBalance: "Saldo iniziale",
   overpaymentCreditNo: "Credito da pagamento in eccesso n. {number}",
   creditRefundNo: "Rimborso del credito n. {number}",
@@ -2024,9 +2034,9 @@ const IT: Dictionary = {
   tooManyAttempts: "Troppi tentativi. Attendi un minuto e riprova.",
   portalSignInSubject: "Accedi al tuo account cliente di {business}",
   portalSignInIntro:
-    "Usa questo link per accedere al tuo account cliente di {business}, dove puoi vedere tutte le fatture, i preventivi e i pagamenti:",
+    "Usa questo link per accedere al tuo account cliente di {business}, dove puoi vedere tutte le fatture, i preventivi, i pagamenti e i contratti:",
   portalSignInIntroMany:
-    "Usa uno di questi link per accedere al tuo account cliente di {business}, dove puoi vedere tutte le fatture, i preventivi e i pagamenti:",
+    "Usa uno di questi link per accedere al tuo account cliente di {business}, dove puoi vedere tutte le fatture, i preventivi, i pagamenti e i contratti:",
   portalSignInExpiry:
     "Il link funziona una volta e scade tra 15 minuti. Se non l'hai richiesto, ignora questa email.",
   signInToSeeAll: "Accedi per vedere tutti i tuoi documenti",
@@ -2157,6 +2167,7 @@ const NL: Dictionary = {
   noLineItems: "Geen regels.",
   subtotal: "Subtotaal",
   discount: "Korting",
+  discountPercent: "Korting ({percent}%)",
   tax: "Belasting",
   total: "Totaal",
   amountDue: "Te betalen",
@@ -2196,6 +2207,7 @@ const NL: Dictionary = {
   appliedToInvoice: "Verrekend met factuur nr. {number}",
   paymentReceived: "Betaling ontvangen",
   noActivity: "Geen activiteit in deze periode.",
+  imageNotShown: "Afbeelding niet weergegeven in deze pdf",
   openingBalance: "Beginsaldo",
   overpaymentCreditNo: "Tegoed uit te veel betaald nr. {number}",
   creditRefundNo: "Terugbetaling van tegoed nr. {number}",
@@ -2438,9 +2450,9 @@ const NL: Dictionary = {
   tooManyAttempts: "Te veel pogingen. Wacht een minuut en probeer het opnieuw.",
   portalSignInSubject: "Log in op uw klantaccount bij {business}",
   portalSignInIntro:
-    "Gebruik deze link om in te loggen op uw klantaccount bij {business}, waar u al uw facturen, offertes en betalingen ziet:",
+    "Gebruik deze link om in te loggen op uw klantaccount bij {business}, waar u al uw facturen, offertes, betalingen en overeenkomsten ziet:",
   portalSignInIntroMany:
-    "Gebruik een van deze links om in te loggen op uw klantaccount bij {business}, waar u al uw facturen, offertes en betalingen ziet:",
+    "Gebruik een van deze links om in te loggen op uw klantaccount bij {business}, waar u al uw facturen, offertes, betalingen en overeenkomsten ziet:",
   portalSignInExpiry:
     "De link werkt één keer en verloopt over 15 minuten. Hebt u hem niet aangevraagd, dan kunt u deze e-mail negeren.",
   signInToSeeAll: "Log in om al uw documenten te zien",
@@ -2569,6 +2581,7 @@ const PT: Dictionary = {
   noLineItems: "Nenhum item.",
   subtotal: "Subtotal",
   discount: "Desconto",
+  discountPercent: "Desconto ({percent}%)",
   tax: "Imposto",
   total: "Total",
   amountDue: "Valor devido",
@@ -2608,6 +2621,7 @@ const PT: Dictionary = {
   appliedToInvoice: "Aplicado à fatura n.º {number}",
   paymentReceived: "Pagamento recebido",
   noActivity: "Nenhuma movimentação neste período.",
+  imageNotShown: "Imagem não exibida neste PDF",
   openingBalance: "Saldo inicial",
   overpaymentCreditNo: "Crédito de pagamento em excesso n.º {number}",
   creditRefundNo: "Reembolso do crédito n.º {number}",
@@ -2846,9 +2860,9 @@ const PT: Dictionary = {
   tooManyAttempts: "Demasiadas tentativas. Aguarde um minuto e tente novamente.",
   portalSignInSubject: "Inicie sessão na sua conta de cliente de {business}",
   portalSignInIntro:
-    "Use este link para iniciar sessão na sua conta de cliente de {business}, onde pode ver todas as suas faturas, orçamentos e pagamentos:",
+    "Use este link para iniciar sessão na sua conta de cliente de {business}, onde pode ver todas as suas faturas, orçamentos, pagamentos e contratos:",
   portalSignInIntroMany:
-    "Use um destes links para iniciar sessão na sua conta de cliente de {business}, onde pode ver todas as suas faturas, orçamentos e pagamentos:",
+    "Use um destes links para iniciar sessão na sua conta de cliente de {business}, onde pode ver todas as suas faturas, orçamentos, pagamentos e contratos:",
   portalSignInExpiry:
     "O link funciona uma vez e expira em 15 minutos. Se não o pediu, ignore este email.",
   signInToSeeAll: "Inicie sessão para ver todos os seus documentos",
@@ -2976,6 +2990,7 @@ const SV: Dictionary = {
   noLineItems: "Inga rader.",
   subtotal: "Delsumma",
   discount: "Rabatt",
+  discountPercent: "Rabatt ({percent}%)",
   tax: "Skatt",
   total: "Totalt",
   amountDue: "Att betala",
@@ -3015,6 +3030,7 @@ const SV: Dictionary = {
   appliedToInvoice: "Avräknad mot faktura nr {number}",
   paymentReceived: "Betalning mottagen",
   noActivity: "Ingen aktivitet under perioden.",
+  imageNotShown: "Bilden visas inte i denna PDF",
   openingBalance: "Ingående saldo",
   overpaymentCreditNo: "Tillgodo från överbetalning nr {number}",
   creditRefundNo: "Återbetalning av tillgodo nr {number}",
@@ -3251,9 +3267,9 @@ const SV: Dictionary = {
   tooManyAttempts: "För många försök. Vänta en minut och försök igen.",
   portalSignInSubject: "Logga in på ditt kundkonto hos {business}",
   portalSignInIntro:
-    "Använd länken för att logga in på ditt kundkonto hos {business}, där du ser alla dina fakturor, offerter och betalningar:",
+    "Använd länken för att logga in på ditt kundkonto hos {business}, där du ser alla dina fakturor, offerter, betalningar och avtal:",
   portalSignInIntroMany:
-    "Använd en av länkarna för att logga in på ditt kundkonto hos {business}, där du ser alla dina fakturor, offerter och betalningar:",
+    "Använd en av länkarna för att logga in på ditt kundkonto hos {business}, där du ser alla dina fakturor, offerter, betalningar och avtal:",
   portalSignInExpiry:
     "Länken fungerar en gång och går ut om 15 minuter. Om du inte bad om den kan du strunta i mejlet.",
   signInToSeeAll: "Logga in för att se alla dina dokument",
@@ -3382,6 +3398,7 @@ const DA: Dictionary = {
   noLineItems: "Ingen linjer.",
   subtotal: "Subtotal",
   discount: "Rabat",
+  discountPercent: "Rabat ({percent}%)",
   tax: "Skat",
   total: "Total",
   amountDue: "Beløb til betaling",
@@ -3421,6 +3438,7 @@ const DA: Dictionary = {
   appliedToInvoice: "Modregnet i faktura nr. {number}",
   paymentReceived: "Betaling modtaget",
   noActivity: "Ingen aktivitet i perioden.",
+  imageNotShown: "Billedet vises ikke i denne PDF",
   openingBalance: "Primosaldo",
   overpaymentCreditNo: "Tilgodehavende fra overbetaling nr. {number}",
   creditRefundNo: "Tilbagebetaling af tilgodehavende nr. {number}",
@@ -3659,9 +3677,9 @@ const DA: Dictionary = {
   tooManyAttempts: "For mange forsøg. Vent et øjeblik, og prøv igen.",
   portalSignInSubject: "Log ind på din kundekonto hos {business}",
   portalSignInIntro:
-    "Brug dette link til at logge ind på din kundekonto hos {business}, hvor du kan se alle dine fakturaer, tilbud og betalinger:",
+    "Brug dette link til at logge ind på din kundekonto hos {business}, hvor du kan se alle dine fakturaer, tilbud, betalinger og aftaler:",
   portalSignInIntroMany:
-    "Brug et af disse links til at logge ind på din kundekonto hos {business}, hvor du kan se alle dine fakturaer, tilbud og betalinger:",
+    "Brug et af disse links til at logge ind på din kundekonto hos {business}, hvor du kan se alle dine fakturaer, tilbud, betalinger og aftaler:",
   portalSignInExpiry:
     "Linket virker én gang og udløber om 15 minutter. Hvis du ikke har bedt om det, kan du ignorere denne e-mail.",
   signInToSeeAll: "Log ind for at se alle dine dokumenter",
@@ -3789,6 +3807,7 @@ const NB: Dictionary = {
   noLineItems: "Ingen linjer.",
   subtotal: "Delsum",
   discount: "Rabatt",
+  discountPercent: "Rabatt ({percent}%)",
   tax: "Avgift",
   total: "Totalt",
   amountDue: "Å betale",
@@ -3828,6 +3847,7 @@ const NB: Dictionary = {
   appliedToInvoice: "Avregnet mot faktura nr. {number}",
   paymentReceived: "Betaling mottatt",
   noActivity: "Ingen aktivitet i perioden.",
+  imageNotShown: "Bildet vises ikke i denne PDF-en",
   openingBalance: "Inngående saldo",
   overpaymentCreditNo: "Tilgode fra overbetaling nr. {number}",
   creditRefundNo: "Tilbakebetaling av tilgode nr. {number}",
@@ -4064,9 +4084,9 @@ const NB: Dictionary = {
   tooManyAttempts: "For mange forsøk. Vent et øyeblikk og prøv igjen.",
   portalSignInSubject: "Logg inn på kundekontoen din hos {business}",
   portalSignInIntro:
-    "Bruk denne lenken for å logge inn på kundekontoen din hos {business}, der du ser alle fakturaer, tilbud og betalinger:",
+    "Bruk denne lenken for å logge inn på kundekontoen din hos {business}, der du ser alle fakturaer, tilbud, betalinger og avtaler:",
   portalSignInIntroMany:
-    "Bruk en av disse lenkene for å logge inn på kundekontoen din hos {business}, der du ser alle fakturaer, tilbud og betalinger:",
+    "Bruk en av disse lenkene for å logge inn på kundekontoen din hos {business}, der du ser alle fakturaer, tilbud, betalinger og avtaler:",
   portalSignInExpiry:
     "Lenken virker én gang og utløper om 15 minutter. Hvis du ikke ba om den, kan du se bort fra denne e-posten.",
   signInToSeeAll: "Logg inn for å se alle dokumentene dine",
@@ -4194,6 +4214,7 @@ const HR: Dictionary = {
   noLineItems: "Nema stavki.",
   subtotal: "Međuzbroj",
   discount: "Popust",
+  discountPercent: "Popust ({percent}%)",
   tax: "Porez",
   total: "Ukupno",
   amountDue: "Iznos za plaćanje",
@@ -4233,6 +4254,7 @@ const HR: Dictionary = {
   appliedToInvoice: "Primijenjeno na račun br. {number}",
   paymentReceived: "Primljena uplata",
   noActivity: "Nema prometa u ovom razdoblju.",
+  imageNotShown: "Slika nije prikazana u ovom PDF-u",
   openingBalance: "Početno stanje",
   overpaymentCreditNo: "Preplata br. {number}",
   creditRefundNo: "Povrat odobrenja br. {number}",
@@ -4474,9 +4496,9 @@ const HR: Dictionary = {
   tooManyAttempts: "Previše pokušaja. Pričekajte minutu i pokušajte ponovno.",
   portalSignInSubject: "Prijavite se u svoj klijentski račun kod {business}",
   portalSignInIntro:
-    "Ovom poveznicom prijavite se u svoj klijentski račun kod {business}, gdje vidite sve svoje račune, ponude i uplate:",
+    "Ovom poveznicom prijavite se u svoj klijentski račun kod {business}, gdje vidite sve svoje račune, ponude, uplate i ugovore:",
   portalSignInIntroMany:
-    "Jednom od ovih poveznica prijavite se u svoj klijentski račun kod {business}, gdje vidite sve svoje račune, ponude i uplate:",
+    "Jednom od ovih poveznica prijavite se u svoj klijentski račun kod {business}, gdje vidite sve svoje račune, ponude, uplate i ugovore:",
   portalSignInExpiry:
     "Poveznica radi jednom i istječe za 15 minuta. Ako je niste zatražili, zanemarite ovu poruku.",
   signInToSeeAll: "Prijavite se kako biste vidjeli sve svoje dokumente",
@@ -4606,6 +4628,7 @@ const ET: Dictionary = {
   noLineItems: "Ridu pole.",
   subtotal: "Vahesumma",
   discount: "Allahindlus",
+  discountPercent: "Allahindlus ({percent}%)",
   tax: "Maks",
   total: "Kokku",
   amountDue: "Tasumisele kuuluv summa",
@@ -4645,6 +4668,7 @@ const ET: Dictionary = {
   appliedToInvoice: "Arvestatud arvele nr {number}",
   paymentReceived: "Makse laekunud",
   noActivity: "Sel perioodil tehinguid ei olnud.",
+  imageNotShown: "Pilti selles PDF-is ei kuvata",
   openingBalance: "Algsaldo",
   overpaymentCreditNo: "Ettemaksu krediit nr {number}",
   creditRefundNo: "Krediidi tagastus nr {number}",
@@ -4881,9 +4905,9 @@ const ET: Dictionary = {
   tooManyAttempts: "Liiga palju katseid. Oota hetk ja proovi uuesti.",
   portalSignInSubject: "Logi sisse oma kliendikontole ettevõttes {business}",
   portalSignInIntro:
-    "Kasuta seda linki, et logida sisse oma kliendikontole ettevõttes {business}, kus näed kõiki oma arveid, pakkumisi ja makseid:",
+    "Kasuta seda linki, et logida sisse oma kliendikontole ettevõttes {business}, kus näed kõiki oma arveid, pakkumisi, makseid ja lepinguid:",
   portalSignInIntroMany:
-    "Kasuta üht neist linkidest, et logida sisse oma kliendikontole ettevõttes {business}, kus näed kõiki oma arveid, pakkumisi ja makseid:",
+    "Kasuta üht neist linkidest, et logida sisse oma kliendikontole ettevõttes {business}, kus näed kõiki oma arveid, pakkumisi, makseid ja lepinguid:",
   portalSignInExpiry:
     "Link töötab ühe korra ja aegub 15 minuti pärast. Kui sa seda ei küsinud, võid selle e-kirja eirata.",
   signInToSeeAll: "Logi sisse, et näha kõiki oma dokumente",
@@ -5005,6 +5029,7 @@ const EL: Dictionary = {
   noLineItems: "Δεν υπάρχουν είδη.",
   subtotal: "Μερικό σύνολο",
   discount: "Έκπτωση",
+  discountPercent: "Έκπτωση ({percent}%)",
   tax: "Φόρος",
   total: "Σύνολο",
   amountDue: "Πληρωτέο ποσό",
@@ -5044,6 +5069,7 @@ const EL: Dictionary = {
   appliedToInvoice: "Συμψηφίστηκε με το τιμολόγιο αρ. {number}",
   paymentReceived: "Ελήφθη πληρωμή",
   noActivity: "Δεν υπάρχουν κινήσεις σε αυτή την περίοδο.",
+  imageNotShown: "Η εικόνα δεν εμφανίζεται σε αυτό το PDF",
   openingBalance: "Υπόλοιπο έναρξης",
   overpaymentCreditNo: "Πίστωση υπερπληρωμής αρ. {number}",
   creditRefundNo: "Επιστροφή πίστωσης αρ. {number}",
@@ -5291,9 +5317,9 @@ const EL: Dictionary = {
   tooManyAttempts: "Πάρα πολλές προσπάθειες. Περιμένετε ένα λεπτό και δοκιμάστε ξανά.",
   portalSignInSubject: "Σύνδεση στον λογαριασμό πελάτη σας – {business}",
   portalSignInIntro:
-    "Χρησιμοποιήστε αυτόν τον σύνδεσμο για να συνδεθείτε στον λογαριασμό πελάτη σας ({business}), όπου βλέπετε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας:",
+    "Χρησιμοποιήστε αυτόν τον σύνδεσμο για να συνδεθείτε στον λογαριασμό πελάτη σας ({business}), όπου βλέπετε όλα τα τιμολόγια, τις προσφορές, τις πληρωμές και τις συμφωνίες σας:",
   portalSignInIntroMany:
-    "Χρησιμοποιήστε έναν από αυτούς τους συνδέσμους για να συνδεθείτε στον λογαριασμό πελάτη σας ({business}), όπου βλέπετε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας:",
+    "Χρησιμοποιήστε έναν από αυτούς τους συνδέσμους για να συνδεθείτε στον λογαριασμό πελάτη σας ({business}), όπου βλέπετε όλα τα τιμολόγια, τις προσφορές, τις πληρωμές και τις συμφωνίες σας:",
   portalSignInExpiry:
     "Ο σύνδεσμος λειτουργεί μία φορά και λήγει σε 15 λεπτά. Αν δεν τον ζητήσατε, αγνοήστε αυτό το email.",
   signInToSeeAll: "Συνδεθείτε για να δείτε όλα τα έγγραφά σας",
@@ -5426,6 +5452,7 @@ const RO: Dictionary = {
   noLineItems: "Nicio poziție.",
   subtotal: "Subtotal",
   discount: "Reducere",
+  discountPercent: "Reducere ({percent}%)",
   tax: "Taxă",
   total: "Total",
   amountDue: "Sumă de plată",
@@ -5465,6 +5492,7 @@ const RO: Dictionary = {
   appliedToInvoice: "Aplicat facturii nr. {number}",
   paymentReceived: "Plată primită",
   noActivity: "Nicio activitate în această perioadă.",
+  imageNotShown: "Imaginea nu este afișată în acest PDF",
   openingBalance: "Sold inițial",
   overpaymentCreditNo: "Credit din plată în plus nr. {number}",
   creditRefundNo: "Rambursarea creditului nr. {number}",
@@ -5708,9 +5736,9 @@ const RO: Dictionary = {
   tooManyAttempts: "Prea multe încercări. Așteptați un minut și încercați din nou.",
   portalSignInSubject: "Conectați-vă la contul de client {business}",
   portalSignInIntro:
-    "Folosiți acest link pentru a vă conecta la contul de client {business}, unde vedeți toate facturile, ofertele și plățile:",
+    "Folosiți acest link pentru a vă conecta la contul de client {business}, unde vedeți toate facturile, ofertele, plățile și contractele:",
   portalSignInIntroMany:
-    "Folosiți unul dintre aceste linkuri pentru a vă conecta la contul de client {business}, unde vedeți toate facturile, ofertele și plățile:",
+    "Folosiți unul dintre aceste linkuri pentru a vă conecta la contul de client {business}, unde vedeți toate facturile, ofertele, plățile și contractele:",
   portalSignInExpiry:
     "Linkul funcționează o singură dată și expiră în 15 minute. Dacă nu l-ați cerut, ignorați acest e-mail.",
   signInToSeeAll: "Conectați-vă pentru a vedea toate documentele",
@@ -5842,6 +5870,7 @@ const RU: Dictionary = {
   noLineItems: "Нет позиций.",
   subtotal: "Промежуточный итог",
   discount: "Скидка",
+  discountPercent: "Скидка ({percent}%)",
   tax: "Налог",
   total: "Итого",
   amountDue: "К оплате",
@@ -5881,6 +5910,7 @@ const RU: Dictionary = {
   appliedToInvoice: "Зачтено в счёт № {number}",
   paymentReceived: "Платёж получен",
   noActivity: "За этот период операций нет.",
+  imageNotShown: "Изображение не показано в этом PDF",
   openingBalance: "Начальное сальдо",
   overpaymentCreditNo: "Переплата № {number}",
   creditRefundNo: "Возврат кредита № {number}",
@@ -6121,9 +6151,9 @@ const RU: Dictionary = {
   tooManyAttempts: "Слишком много попыток. Подождите минуту и попробуйте снова.",
   portalSignInSubject: "Вход в кабинет клиента {business}",
   portalSignInIntro:
-    "Войдите в кабинет клиента {business} по этой ссылке. Там вы увидите все свои счета, сметы и платежи:",
+    "Войдите в кабинет клиента {business} по этой ссылке. Там вы увидите все свои счета, сметы, платежи и договоры:",
   portalSignInIntroMany:
-    "Войдите в кабинет клиента {business} по одной из этих ссылок. Там вы увидите все свои счета, сметы и платежи:",
+    "Войдите в кабинет клиента {business} по одной из этих ссылок. Там вы увидите все свои счета, сметы, платежи и договоры:",
   portalSignInExpiry:
     "Ссылка действует один раз и истекает через 15 минут. Если вы её не запрашивали, просто проигнорируйте письмо.",
   signInToSeeAll: "Войдите, чтобы увидеть все свои документы",
@@ -6700,4 +6730,13 @@ export function defaultClientEmail(opts: {
         ),
       };
   }
+}
+
+/**
+ * The discount row's label: "Discount (7%)" for a percent discount, "Discount" otherwise. Shared by
+ * the in-app view, the portal, the printable page and the PDFs so they all read the same.
+ */
+export function discountLabel(T: Translate, percent: unknown): string {
+  const n = Number(percent);
+  return Number.isFinite(n) && n > 0 ? T("discountPercent", { percent: String(n) }) : T("discount");
 }

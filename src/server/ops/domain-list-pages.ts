@@ -47,7 +47,12 @@ import { expenseRowsByIds } from "./domain-expenses";
 import { filterExpenseList, sortExpenseList } from "../../shared/expense-list";
 import type { ExpenseListRow } from "../../shared/expense-list";
 import { UNCATEGORIZED_LABEL, isUncategorizedName } from "../../shared/uncategorized";
-import { defineOp } from "./types";
+import { defineOp, OpError } from "./types";
+import {
+  action as resourceAction,
+  remove as removeResource,
+  update as updateResource,
+} from "./domain-resources";
 import type { OpContext } from "./types";
 
 const text = z.string().trim().max(200).optional();
@@ -156,42 +161,51 @@ const viewOf = (r: InvoiceListRow) => {
   return v === 1 ? "deleted" : v === 2 ? "archived" : "active";
 };
 
+/** The invoices the Invoices list matches for these filters, sorted as listed. */
+function matchingInvoices(ctx: OpContext, input: z.infer<typeof InvoicesPageInput>) {
+  const info = loadReportBusinessInfo(ctx.db);
+  const base = info.baseCurrency.toUpperCase();
+  const today = businessToday(info);
+  const view = input.view ?? "active";
+  const kpiCurrency = (input.kpiCurrency || base).toUpperCase();
+  const all = invoiceListRows(ctx);
+  const active = all.filter((r) => viewOf(r) === "active");
+  const archivedOwed = all.filter((r) => viewOf(r) === "archived" && receivableBalance(r) > 0);
+  const matching = sortInvoiceList(
+    filterInvoiceList(
+      (view === "active" ? active : all.filter((r) => viewOf(r) === view)).filter(
+        (r) => !input.owed || receivableBalance(r) > 0,
+      ),
+      archivedOwed,
+      {
+        view,
+        q: input.q,
+        status: input.status,
+        client: input.client,
+        template: input.template,
+        currency: input.currency,
+        from: input.from,
+        to: input.to,
+        bucket: input.bucket,
+        aging: (input.aging ?? "") as AgingKey | "",
+        kpiCurrency,
+        today,
+        defaultCurrency: base,
+      },
+    ),
+    input.sort ?? "dates",
+    input.dir === "asc" ? 1 : -1,
+  );
+  return { matching, all, active, archivedOwed, base, today, kpiCurrency };
+}
+
 export const invoicesPage = defineOp({
   access: "session",
   input: InvoicesPageInput,
   run: (ctx, input) => {
-    const info = loadReportBusinessInfo(ctx.db);
-    const base = info.baseCurrency.toUpperCase();
-    const today = businessToday(info);
-    const view = input.view ?? "active";
-    const kpiCurrency = (input.kpiCurrency || base).toUpperCase();
-    const all = invoiceListRows(ctx);
-    const active = all.filter((r) => viewOf(r) === "active");
-    const archivedOwed = all.filter((r) => viewOf(r) === "archived" && receivableBalance(r) > 0);
-    const matching = sortInvoiceList(
-      filterInvoiceList(
-        (view === "active" ? active : all.filter((r) => viewOf(r) === view)).filter(
-          (r) => !input.owed || receivableBalance(r) > 0,
-        ),
-        archivedOwed,
-        {
-          view,
-          q: input.q,
-          status: input.status,
-          client: input.client,
-          template: input.template,
-          currency: input.currency,
-          from: input.from,
-          to: input.to,
-          bucket: input.bucket,
-          aging: (input.aging ?? "") as AgingKey | "",
-          kpiCurrency,
-          today,
-          defaultCurrency: base,
-        },
-      ),
-      input.sort ?? "dates",
-      input.dir === "asc" ? 1 : -1,
+    const { matching, all, active, archivedOwed, base, today, kpiCurrency } = matchingInvoices(
+      ctx,
+      input,
     );
     if (input.all) return { data: { rows: matching, total: matching.length } };
 
@@ -225,6 +239,107 @@ export const invoicesPage = defineOp({
         today,
       },
     };
+  },
+});
+
+/** Most invoices one bulk archive, restore or delete changes. */
+export const MAX_BULK_INVOICES = 5000;
+
+export const BulkInvoicesInput = z
+  .object({
+    action: z.enum(["archive", "restore", "delete"]),
+    /** These invoices… */
+    sourceIds: z.array(z.string().trim().min(1).max(200)).max(MAX_BULK_INVOICES).optional(),
+    /**
+     * …or every invoice the list matches ("Select all N matching"): the list's filters, how many
+     * matched when they were selected, and the ones unticked since. The list is matched again here
+     * and the action refused if it no longer has `total` invoices.
+     */
+    allMatching: z
+      .object({
+        filters: InvoicesPageInput.omit({ offset: true, limit: true, all: true }),
+        total: z.number().int().min(0),
+        excluded: z.array(z.string().trim().min(1).max(200)).max(MAX_BULK_INVOICES).default([]),
+      })
+      .optional(),
+  })
+  .refine((v) => Boolean(v.sourceIds) !== Boolean(v.allMatching), {
+    message: "Send either sourceIds or allMatching",
+  });
+
+/**
+ * POST /api/invoices/bulk: archive, restore or delete many invoices. Each one goes through the
+ * same op as on its own (permissions, own-records scope, Lock Date, audit, payments block delete).
+ * Invoices already in that state are skipped (restoring an active invoice is not a restore), and
+ * the answer says how many really changed.
+ */
+export const bulkInvoices = defineOp({
+  access: "session",
+  input: BulkInvoicesInput,
+  run: async (ctx, input) => {
+    let targets: InvoiceListRow[];
+    if (input.allMatching) {
+      const { matching } = matchingInvoices(ctx, input.allMatching.filters);
+      if (matching.length !== input.allMatching.total)
+        throw new OpError(
+          409,
+          `The list changed since you selected all ${input.allMatching.total.toLocaleString("en-US")} invoices (${matching.length.toLocaleString("en-US")} match now). Nothing was changed: select them again.`,
+          { listChanged: true, total: matching.length },
+        );
+      const excluded = new Set(input.allMatching.excluded);
+      targets = matching.filter((r) => !excluded.has(r.sourceId));
+    } else {
+      const byId = new Map(invoiceListRows(ctx).map((r) => [r.sourceId, r]));
+      targets = [...new Set(input.sourceIds)].map(
+        (id) => byId.get(id) ?? ({ sourceId: id } as InvoiceListRow),
+      );
+    }
+    if (targets.length > MAX_BULK_INVOICES)
+      throw new OpError(400, `Choose up to ${MAX_BULK_INVOICES} invoices at once`);
+    // Each invoice's own op reports its failure here, not as this request's status.
+    const inner: OpContext = { ...ctx, setStatus: () => {} };
+    let done = 0;
+    let skipped = 0;
+    const failed: Array<{ sourceId: string; invoiceNumber: string | null; error: string }> = [];
+    for (const row of targets) {
+      const vis = row.visibilityState === undefined ? null : viewOf(row);
+      const already =
+        (input.action === "archive" && vis === "archived") ||
+        (input.action === "restore" && vis === "active") ||
+        (input.action === "delete" && vis === "deleted");
+      if (already) {
+        skipped++;
+        continue;
+      }
+      try {
+        if (input.action === "archive") {
+          await updateResource.run(inner, {
+            resource: "invoices",
+            sourceId: row.sourceId,
+            body: { visibilityState: 2 },
+          });
+        } else if (input.action === "delete") {
+          await removeResource.run(inner, { resource: "invoices", sourceId: row.sourceId });
+        } else {
+          const result = (await resourceAction.run(inner, {
+            resource: "invoices",
+            sourceId: row.sourceId,
+            action: "restore",
+            body: {},
+          })) as { ok?: boolean; error?: unknown };
+          if (result && result.ok === false)
+            throw new Error(String(result.error ?? "Not restored"));
+        }
+        done++;
+      } catch (err) {
+        failed.push({
+          sourceId: row.sourceId,
+          invoiceNumber: row.invoiceNumber ?? null,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return { ok: true as const, action: input.action, done, skipped, failed };
   },
 });
 

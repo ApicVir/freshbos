@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { RecordChangeHistory } from "./documents/record-change-history";
 import { LockedSettingsNote } from "../components/locked-settings-note";
 import type { ReactNode } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
@@ -59,6 +59,8 @@ import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money, moneyWithCode } from "../lib/format";
+import { validateExpenseListSearch } from "../lib/expense-search";
+import type { ExpenseListSearch } from "../lib/expense-search";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import {
@@ -654,14 +656,64 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const today = useToday();
   const baseCurrency = useBaseCurrency();
 
-  // Advanced Filter State
-  const [filterCategory, setFilterCategory] = useState("");
-  const [filterClient, setFilterClient] = useState("");
-  const [filterBillable, setFilterBillable] = useState("");
-  const [filterReceipt, setFilterReceipt] = useState("");
-  const [filterDateFrom, setFilterDateFrom] = useState("");
-  const [filterDateTo, setFilterDateTo] = useState("");
-  const [filterMerchant, setFilterMerchant] = useState("");
+  // Advanced Search and the table's search, sort and paging live in the URL too
+  // (src/client/lib/expense-search.ts), so Back and a link bring the list back (QA R6 bug 5).
+  const urlSearch = validateExpenseListSearch(
+    useSearch({ strict: false }) as Record<string, unknown>,
+  );
+  const writeUrlSearch = (patch: Partial<ExpenseListSearch>) =>
+    navigate({
+      to: ".",
+      search: (prev: Record<string, unknown>) => {
+        const next: Record<string, unknown> = { ...prev, ...patch };
+        for (const key of Object.keys(next))
+          if (next[key] === undefined || next[key] === "") delete next[key];
+        return next;
+      },
+      replace: true,
+    } as never);
+  const [filterCategory, setFilterCategory] = useState(urlSearch.category ?? "");
+  const [filterClient, setFilterClient] = useState(urlSearch.client ?? "");
+  const [filterBillable, setFilterBillable] = useState<string>(urlSearch.billable ?? "");
+  const [filterReceipt, setFilterReceipt] = useState<string>(urlSearch.receipt ?? "");
+  const [filterDateFrom, setFilterDateFrom] = useState(urlSearch.from ?? "");
+  const [filterDateTo, setFilterDateTo] = useState(urlSearch.to ?? "");
+  const [filterMerchant, setFilterMerchant] = useState(urlSearch.merchant ?? "");
+  const filtersInUrl = JSON.stringify([
+    filterCategory,
+    filterClient,
+    filterBillable,
+    filterReceipt,
+    filterDateFrom,
+    filterDateTo,
+    filterMerchant,
+  ]);
+  const lastFiltersInUrl = useRef(filtersInUrl);
+  useEffect(() => {
+    if (lastFiltersInUrl.current === filtersInUrl) return;
+    lastFiltersInUrl.current = filtersInUrl;
+    void writeUrlSearch({
+      category: filterCategory || undefined,
+      client: filterClient || undefined,
+      billable: (filterBillable || undefined) as ExpenseListSearch["billable"],
+      receipt: (filterReceipt || undefined) as ExpenseListSearch["receipt"],
+      from: filterDateFrom || undefined,
+      to: filterDateTo || undefined,
+      merchant: filterMerchant || undefined,
+    });
+    // filtersInUrl covers every filter read here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtersInUrl]);
+  const expensesTableUrl = useMemo(
+    () => ({
+      q: urlSearch.q,
+      sort: urlSearch.sort,
+      dir: urlSearch.dir,
+      page: urlSearch.page,
+      per: urlSearch.per,
+    }),
+    [urlSearch.q, urlSearch.sort, urlSearch.dir, urlSearch.page, urlSearch.per],
+  );
 
   // Inline New Expense state
   const [newVendor, setNewVendor] = useState("");
@@ -1765,6 +1817,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         server={{
           total: pageData?.total ?? 0,
           onQueryChange: setExpensesTable,
+          // Advanced Search is this page's own: a change clears Select all (QA R6 bug 1).
+          filters: listFilters,
           // Every match, as the rows bulk actions need (ids, receipt, visibility).
           selectAll: async () =>
             (
@@ -1772,6 +1826,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 expensesPageUrl(listFilters, expensesTable, { all: true }),
               )
             ).data.rows.map(listRowAsExpense),
+        }}
+        urlState={{
+          values: expensesTableUrl,
+          onChange: (next) =>
+            void writeUrlSearch({
+              q: next.q,
+              sort: next.sort,
+              dir: next.dir,
+              page: next.page,
+              per: next.per,
+            }),
         }}
         onRowClick={(e) => setActiveExpenseId(expId(e))}
         selectable
@@ -4688,6 +4753,7 @@ export function BillsPage() {
           total: pageData?.total ?? 0,
           onQueryChange: setTableQuery,
           selectAll: allMatching,
+          filters: { status: listParams.status },
         }}
         onRowClick={(b) => {
           setActiveBill(b);

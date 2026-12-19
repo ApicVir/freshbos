@@ -43,7 +43,7 @@ import {
   localDateTimeISO,
   toMinor as amountToMinor,
 } from "../../shared/business";
-import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
+import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines, shownSides } from "./ledger";
 import {
   createAccountMapper,
   loadCategoriesAt,
@@ -85,11 +85,14 @@ import {
   valueUnbilledTime,
 } from "./time-rates";
 import {
-  fiscalMonthLabels,
-  fiscalYearOf,
+  fiscalStartOf,
+  fiscalYearDates,
+  fiscalPeriod,
   fiscalYearRange,
   fiscalYearStartOf,
+  periodMonths,
 } from "../../shared/fiscal-year";
+import type { FiscalStart, MonthBucket as SharedMonthBucket } from "../../shared/fiscal-year";
 import { currencyDecimals, formatMinor, moneyScale, storedMoney } from "../../shared/money";
 import { stripeConvertedFeeNote } from "../../shared/gateway-amounts";
 import { spreadDiscountMinor } from "../../shared/document-math";
@@ -135,6 +138,8 @@ export type Report = {
   rows: ReportRow[];
   footnotes?: string[];
   summaryCards?: Array<{ label: string; value: string | number; isMoney?: boolean }>;
+  /** Audit Log: the next (older) page's cursor, when the period has more events than shown. */
+  nextCursor?: string;
   generatedAt: string;
 };
 
@@ -153,7 +158,35 @@ export type Params = {
   record?: string;
   /** Payments Collected: "invoice" or "other-income" only (FreshBooks' Payment For); both when unset. */
   paymentFor?: string;
+  /** Audit Log: a page's `nextCursor`, for the events older than that page. */
+  cursor?: string;
 };
+
+/**
+ * An Audit Log page cursor: where the previous page ended (the last event's time and key, in the
+ * log's newest-first order) and how many events came before it, so the next page carries on there
+ * and can say "events 1,001–2,000 of 2,376".
+ */
+type AuditCursor = { n: number; at: number; key: string };
+
+export function encodeAuditCursor(c: AuditCursor): string {
+  return btoa(JSON.stringify([c.n, c.at, c.key]))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+
+export function decodeAuditCursor(value: string | undefined): AuditCursor | null {
+  if (!value) return null;
+  try {
+    const [n, at, key] = JSON.parse(atob(value.replaceAll("-", "+").replaceAll("_", "/")));
+    if (!Number.isSafeInteger(n) || n < 0 || !Number.isFinite(at) || typeof key !== "string")
+      return null;
+    return { n, at, key };
+  } catch {
+    return null;
+  }
+}
 
 /** An Audit Log record filter ("invoices:12") split into its resource and id, or null. */
 export function auditRecordFilter(
@@ -354,14 +387,11 @@ export function isIsoDate(value: string): boolean {
 function defaultPeriod(
   params: Params,
   today: string,
-  fiscalStart: { month: number; day: number } = { month: 1, day: 1 },
+  fiscalStart: FiscalStart = { month: 1, day: 1 },
   asOfToday = false,
 ): { start: string; end: string } {
-  const { start: fyStart, end: fyEnd } = fiscalYearRange(
-    fiscalYearOf(today, fiscalStart.month, fiscalStart.day),
-    fiscalStart.month,
-    fiscalStart.day,
-  );
+  // The same fiscal year as the dashboard (shared/fiscal-year.ts).
+  const { start: fyStart, end: fyEnd } = fiscalPeriod(today, fiscalStart);
   const start = params.start && params.start.trim() ? params.start.slice(0, 10) : fyStart;
   const end = params.end && params.end.trim() ? params.end.slice(0, 10) : asOfToday ? today : fyEnd;
   return { start, end };
@@ -558,39 +588,16 @@ function formatAsOfHuman(asOf: string, locale: string): string {
   return `As of ${humanDate(asOf, locale)}`;
 }
 
-type MonthBucket = {
-  key: string; // YYYY-MM
-  label: string; // Jan, Feb, ... (or "Jan 25" if multi-year)
-  year: number;
-  month: number; // 1..12
-};
+type MonthBucket = SharedMonthBucket;
 
+/** A report's monthly columns (see periodMonths); "Jan 25" labels when the period spans years. */
 function getMonthBuckets(start: string, end: string): MonthBucket[] | null {
-  const [sy, sm] = start.split("-").map(Number);
-  const [ey, em] = end.split("-").map(Number);
-  if (!sy || !sm || !ey || !em) return null;
-  const totalMonths = (ey - sy) * 12 + (em - sm) + 1;
-  if (totalMonths < 2 || totalMonths > 12) return null;
-  const multiYear = sy !== ey;
-  const buckets: MonthBucket[] = [];
-  let y = sy;
-  let m = sm;
-  for (let i = 0; i < totalMonths; i++) {
-    const mm = String(m).padStart(2, "0");
-    const shortName = MONTH_SHORT[m - 1] ?? mm;
-    buckets.push({
-      key: `${y}-${mm}`,
-      label: multiYear ? `${shortName} ${String(y).slice(2)}` : shortName,
-      year: y,
-      month: m,
-    });
-    m++;
-    if (m > 12) {
-      m = 1;
-      y++;
-    }
-  }
-  return buckets;
+  const buckets = periodMonths(start, end);
+  if (!buckets) return null;
+  const multiYear = buckets[0].year !== buckets.at(-1)!.year;
+  return multiYear
+    ? buckets.map((b) => ({ ...b, label: `${b.label} ${String(b.year).slice(2)}` }))
+    : buckets;
 }
 
 type EnrichedInvoice = {
@@ -1079,8 +1086,8 @@ export function monthlyProfitLoss(
   year: number,
   currency: string,
 ): MonthlyProfitLoss[] {
-  const startMonth = loadReportBusinessInfo(db).fiscalYearStartMonth;
-  const range = { ...fiscalYearRange(year, startMonth), currency };
+  const fiscal = fiscalStartOf(loadReportBusinessInfo(db));
+  const range = { ...fiscalYearDates(year, fiscal), currency };
   const pick = (method: "accrual" | "cash") => {
     const r = runReport(db, "profit-loss", { ...range, method });
     const row = (pred: (x: ReportRow) => boolean) =>
@@ -1096,8 +1103,8 @@ export function monthlyProfitLoss(
   };
   const accrual = pick("accrual");
   const cash = pick("cash");
-  return fiscalMonthLabels(startMonth).map((label, i) => ({
-    month: `${startMonth - 1 + i >= 12 ? year + 1 : year}-${String(((startMonth - 1 + i) % 12) + 1).padStart(2, "0")}`,
+  return (periodMonths(range.start, range.end) ?? []).map(({ key, label }, i) => ({
+    month: key,
     label,
     incomeBilled: accrual.income[i],
     cashCollected: cash.income[i],
@@ -1531,8 +1538,8 @@ function buildReport(
 
       const bucketIndex = (dateStr: string | null | undefined): number => {
         if (!monthBuckets || !dateStr) return -1;
-        const ym = dateStr.slice(0, 7);
-        return monthBuckets.findIndex((b) => b.key === ym);
+        const day = dateStr.slice(0, 10);
+        return monthBuckets.findIndex((b) => day >= b.start && day <= b.end);
       };
 
       const makeSeries = (): number[] => new Array(colCount).fill(0);
@@ -2798,8 +2805,9 @@ function buildReport(
         let subCredit = 0;
 
         for (const e of g.entries) {
-          subDebit = addMoney(subDebit, e.debitAmount);
-          subCredit = addMoney(subCredit, e.creditAmount);
+          const shown = shownSides(e.debitAmount, e.creditAmount);
+          subDebit = addMoney(subDebit, shown.debit);
+          subCredit = addMoney(subCredit, shown.credit);
           running = addMoney(running, net(e.debitAmount, e.creditAmount));
           if (summaryOnly) continue;
 
@@ -2813,8 +2821,8 @@ function buildReport(
             label: e.userEnteredDate,
             cells: [
               descParts.join(" "),
-              e.debitAmount > 0 ? e.debitAmount : "",
-              e.creditAmount > 0 ? e.creditAmount : "",
+              shown.debit > 0 ? shown.debit : "",
+              shown.credit > 0 ? shown.credit : "",
               running,
             ],
             kind: "line",
@@ -3063,9 +3071,10 @@ function buildReport(
       for (const d of details) {
         if (!capped && d.entryId !== lastEntry && shownLines >= REPORT_LIMITS.maxLines)
           capped = true;
+        const shown = shownSides(d.debitAmount, d.creditAmount);
         if (capped) {
-          totalDebitMinor += mills(d.debitAmount);
-          totalCreditMinor += mills(d.creditAmount);
+          totalDebitMinor += mills(shown.debit);
+          totalCreditMinor += mills(shown.credit);
           continue;
         }
         shownLines += 1;
@@ -3080,8 +3089,8 @@ function buildReport(
             });
           }
         }
-        totalDebitMinor += mills(d.debitAmount);
-        totalCreditMinor += mills(d.creditAmount);
+        totalDebitMinor += mills(shown.debit);
+        totalCreditMinor += mills(shown.credit);
         rows.push({
           label: d.userEnteredDate,
           cells: [
@@ -3090,8 +3099,8 @@ function buildReport(
               ? `${d.accountName}: ${d.subAccountName}`
               : d.accountName,
             d.description || d.detailType,
-            d.debitAmount > 0 ? d.debitAmount : "",
-            d.creditAmount > 0 ? d.creditAmount : "",
+            shown.debit > 0 ? shown.debit : "",
+            shown.credit > 0 ? shown.credit : "",
           ],
           kind: "line",
           indent: manualHeaders.has(d.entryId),
@@ -3144,8 +3153,8 @@ function buildReport(
 
       const bucketIndex = (dateStr: string | null | undefined): number => {
         if (!monthBuckets || !dateStr) return -1;
-        const ym = dateStr.slice(0, 7);
-        return monthBuckets.findIndex((b) => b.key === ym);
+        const day = dateStr.slice(0, 10);
+        return monthBuckets.findIndex((b) => day >= b.start && day <= b.end);
       };
 
       const makeSeries = (): number[] => new Array(colCount).fill(0);
@@ -3242,8 +3251,8 @@ function buildReport(
 
       const bucketIndex = (dateStr: string | null | undefined): number => {
         if (!monthBuckets || !dateStr) return -1;
-        const ym = dateStr.slice(0, 7);
-        return monthBuckets.findIndex((b) => b.key === ym);
+        const day = dateStr.slice(0, 10);
+        return monthBuckets.findIndex((b) => day >= b.start && day <= b.end);
       };
       const makeSeries = (): number[] => new Array(colCount).fill(0);
 
@@ -3919,7 +3928,9 @@ function buildReport(
           continue;
         }
         if (d.userEnteredDate > period.end) continue;
-        const k = d.userEnteredDate.slice(0, 7);
+        const day = d.userEnteredDate.slice(0, 10);
+        const k =
+          monthBuckets?.find((bk) => day >= bk.start && day <= bk.end)?.key ?? day.slice(0, 7);
         const m = months.get(k) ?? { inMinor: 0, outMinor: 0 };
         // Money in and money out are shown separately, even within one entry.
         m.inMinor += toMinor(d.debitAmount);
@@ -5128,8 +5139,14 @@ function buildReport(
       // Read newest first, a page at a time: only the events shown are parsed (years of a busy
       // business's audit trail is tens of thousands of events); the rest are only counted.
       const recordFilterEarly = auditRecordFilter(params.record);
+      // A later page (cursor paging): only events older than where the last page ended.
+      const cursor = decodeAuditCursor(params.cursor);
+      const afterCursor = (at: number, key: string) =>
+        !cursor || at < cursor.at || (at === cursor.at && key < cursor.key);
+      const cursorDay = cursor ? new Date(cursor.at).toISOString().slice(0, 10) : "";
       const eventsWhere = and(
         sql`${appEvents.receivedAt} >= ${shiftIsoDate(period.start, -1)} and ${appEvents.receivedAt} <= ${`${shiftIsoDate(period.end, 1)}~`}`,
+        cursorDay ? sql`${appEvents.receivedAt} <= ${`${shiftIsoDate(cursorDay, 1)}~`}` : undefined,
         // One record: its own changes and actions on it (a superset; matched exactly below).
         recordFilterEarly
           ? sql`(cast(json_extract(${appEvents.payloadJson}, '$.audit.sourceId') as text) = ${recordFilterEarly.sourceId} or cast(json_extract(${appEvents.payloadJson}, '$.sourceId') as text) = ${recordFilterEarly.sourceId})`
@@ -5141,7 +5158,7 @@ function buildReport(
         const to = localMidnightUtc(shiftIsoDate(period.end, 1), auditTimeZone);
         let n = 0;
         for (const r of db
-          .select({ receivedAt: appEvents.receivedAt })
+          .select({ id: appEvents.id, receivedAt: appEvents.receivedAt })
           .from(appEvents)
           .where(eventsWhere)
           .orderBy(desc(appEvents.receivedAt), desc(appEvents.id))
@@ -5149,7 +5166,7 @@ function buildReport(
           .offset(offset)
           .all()) {
           const at = utcInstant(r.receivedAt ?? "");
-          if (at !== null && at >= from && at < to) n += 1;
+          if (at !== null && at >= from && at < to && afterCursor(at, eventKey(r.id))) n += 1;
         }
         return n;
       };
@@ -5180,6 +5197,8 @@ function buildReport(
       type AuditItem = {
         /** The moment it happened (ms), for sorting: every row's time is shown in one timezone. */
         at: number;
+        /** Orders items of the same moment (newest first), and marks where a page ends. */
+        key: string;
         action: string;
         entity: string;
         actor: string;
@@ -5193,9 +5212,11 @@ function buildReport(
         const day = localDateTimeISO(new Date(at), auditTimeZone).slice(0, 10);
         return day >= period.start && day <= period.end;
       };
-      const push = (when: string, item: Omit<AuditItem, "at">) => {
+      const push = (when: string, key: string, item: Omit<AuditItem, "at" | "key">) => {
         if (!inAuditPeriod(when)) return;
-        items.push({ at: utcInstant(when)!, ...item });
+        const at = utcInstant(when)!;
+        if (!afterCursor(at, key)) return;
+        items.push({ at, key, ...item });
       };
 
       // One record only (FreshBooks: an invoice's More Actions → View Audit Log).
@@ -5230,7 +5251,7 @@ function buildReport(
           }
           if (audit) {
             const label = AUDIT_RESOURCE_LABELS[audit.resource] ?? audit.resource;
-            push(ev.receivedAt ?? "", {
+            push(ev.receivedAt ?? "", eventKey(ev.id), {
               action: ev.type,
               entity: `${label} #${audit.sourceId} (${AUDIT_ACTION_LABELS[audit.action]})`,
               actor,
@@ -5240,7 +5261,12 @@ function buildReport(
           }
           // Readable "Field: before → after" (or "Label: value") instead of the raw payload.
           const details = describeEventPayload(ev.payloadJson);
-          push(ev.receivedAt ?? "", { action: ev.type, entity: ev.source, actor, details });
+          push(ev.receivedAt ?? "", eventKey(ev.id), {
+            action: ev.type,
+            entity: ev.source,
+            actor,
+            details,
+          });
         }
         eventItems = items.length;
         if (page.length < AUDIT_EVENT_PAGE) break;
@@ -5254,13 +5280,13 @@ function buildReport(
         const logs = Array.isArray(est.auditLogsJson)
           ? (est.auditLogsJson as Array<Record<string, unknown>>)
           : [];
-        for (const l of logs) {
+        for (const [index, l] of logs.entries()) {
           if (l.createdAt !== undefined || l.via !== undefined) continue;
           const amtObj = (l.amount ?? {}) as Record<string, unknown>;
           const code = String(amtObj.code ?? l.currency_code ?? est.currencyCode ?? baseCurrency);
           const amt = n(amtObj.amount);
           const fbUser = l.acting_userid != null ? String(l.acting_userid) : "";
-          push(String(l.created_at ?? est.updatedAt ?? ""), {
+          push(String(l.created_at ?? est.updatedAt ?? ""), `s:${est.sourceId}:${index}`, {
             action: `Estimate ${String(l.event ?? "Updated")}`,
             entity: `Estimate #${est.estimateNumber ?? est.sourceId} (${est.organization || "Client"})`,
             actor: fbUser ? (names.get(fbUser) ?? `FreshBooks user #${fbUser}`) : "System",
@@ -5269,7 +5295,7 @@ function buildReport(
         }
       }
 
-      items.sort((a, b) => b.at - a.at);
+      items.sort((a, b) => b.at - a.at || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
 
       const shown = items.slice(0, AUDIT_LOG_MAX_ROWS);
       const rows: ReportRow[] = shown.map((it) => ({
@@ -5277,16 +5303,25 @@ function buildReport(
         cells: [it.action, it.entity, it.actor, it.details],
         kind: "line",
       }));
-      const total = items.length + uncounted;
+      // Events before this page (earlier pages), on it, and after it.
+      const before = cursor?.n ?? 0;
+      const total = before + items.length + uncounted;
+      const fmt = (v: number) => v.toLocaleString("en-US");
+      const last = shown.at(-1);
+      const nextCursor =
+        last && before + shown.length < total
+          ? encodeAuditCursor({ n: before + shown.length, at: last.at, key: last.key })
+          : undefined;
       const count =
         shown.length < total
-          ? `latest ${shown.length.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} events; pick a shorter period to see the rest`
-          : `${total.toLocaleString("en-US")} events recorded`;
+          ? `events ${fmt(shown.length ? before + 1 : before)}–${fmt(before + shown.length)} of ${fmt(total)}, newest first`
+          : `${fmt(total)} events recorded`;
 
       return {
         ...base,
         title: "Audit Log",
         subtitle: `System & Accounting Activity Log (${count}) · Times in ${auditTimeZone}`,
+        ...(nextCursor ? { nextCursor } : {}),
         columns: [
           { key: "time", label: "Timestamp" },
           { key: "action", label: "Event / Action" },
@@ -5313,6 +5348,8 @@ function buildReport(
 export const AUDIT_LOG_MAX_ROWS = 1000;
 /** Audit Log events read per statement. */
 const AUDIT_EVENT_PAGE = 1000;
+/** An app event's key in the Audit Log's order (by id, newest first, among events of one moment). */
+const eventKey = (id: number): string => `e:${String(id).padStart(15, "0")}`;
 
 /**
  * Ledger lines the General Ledger and Journal Entry reports list one by one (a response, and the

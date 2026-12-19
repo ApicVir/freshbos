@@ -10,7 +10,7 @@ Agreements are under **Estimates → Agreements** in the sidebar.
 
 **New agreement** opens the editor:
 
-- **Title and text.** Write in the rich-text editor: headings, bold, lists, links and images (**Insert image** uploads one, as in proposals). Signers see the images on their signing page, and PNG and JPEG images are drawn in the PDF.
+- **Title and text.** Write in the rich-text editor: headings, bold, lists, links and images (**Insert image** uploads one, as in proposals). Signers see the images on their signing page, and the signed PDF draws them too. Only PNG and JPEG images can be inserted, because they're the formats the PDF can show; an agreement that still shows another image (a GIF or WebP from before) can't be sent until you replace it. Insert image asks for a short description (alt text) for screen readers.
 - **Merge fields.** Type a field such as `{{client.name}}`, or click one in **Merge fields**. Fields are filled in when the agreement is sent, in the client's language and number format:
 
   | Field                                                             | What it becomes                                                                                                         |
@@ -61,7 +61,7 @@ The signer opens their link and reads the agreement. Then they sign:
 
 They tick the box agreeing that their electronic signature is the legal equivalent of a handwritten one, then click **Sign**. Freshbos records the signature, the time, their IP address and their browser.
 
-A signer can **Decline** instead, with an optional reason. The agreement is then declined for everyone.
+A signer can **Decline** instead, with an optional reason. The agreement is then declined for everyone. With **Signers sign in order** on, a signer can only decline once it's their turn, the same as signing.
 
 ## Countersigning
 
@@ -78,7 +78,7 @@ When everyone has signed (and you have countersigned, if needed), the agreement 
 
 ## Notifications and webhooks
 
-Owners get an email and a push notification when a signer signs (while others still have to), when a signer declines (with their reason), when the agreement is waiting for your countersignature, and when it's completed. Each links to the agreement. Turn them off in **Settings → Notifications → Agreements**.
+Owners get an email and a push notification when a signer signs (while others still have to), when a signer declines (with their reason), when the agreement is waiting for your countersignature, and when it's completed (except to the owner who completed it by countersigning). Each links to the agreement. Turn them off in **Settings → Notifications → Agreements**.
 
 [Webhooks](webhooks.md) can subscribe to `agreement.signed`, `agreement.declined` and `agreement.completed`.
 

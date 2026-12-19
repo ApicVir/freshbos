@@ -8,7 +8,7 @@
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { clients, invoices } from "../../db/schema";
-import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
+import { fiscalPeriod, fiscalStartOf, fiscalYearDates } from "../../shared/fiscal-year";
 import { fromMinor, toMinor } from "../../shared/business";
 import { summarizeReceivables } from "../../shared/receivables";
 import { UNCATEGORIZED_LABEL, isUncategorizedName } from "../../shared/uncategorized";
@@ -58,8 +58,9 @@ export const dashboardWidgets = defineOp({
     const info = loadReportBusinessInfo(db);
     const base = info.baseCurrency.toUpperCase();
     const today = businessToday(info);
-    const startMonth = info.fiscalYearStartMonth;
-    const currentYear = String(fiscalYearOf(today, startMonth));
+    // The same fiscal year as the reports (shared/fiscal-year.ts), its start day included.
+    const fiscal = fiscalStartOf(info);
+    const currentYear = String(fiscalPeriod(today, fiscal).year);
 
     // Invoices not deleted (archived ones are still owed), as the page listed them.
     const invoiceRows = filterVisible(
@@ -127,8 +128,12 @@ export const dashboardWidgets = defineOp({
       ["expenses", "date"],
       ["time_entries", "started_at"],
     ] as const)
-      for (const m of monthsOf(ctx, table, column))
-        years.add(String(fiscalYearOf(`${m}-01`, startMonth)));
+      for (const m of monthsOf(ctx, table, column)) {
+        // A month's first and last day: a fiscal year can start mid-month (December 31).
+        const last = new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0));
+        years.add(String(fiscalPeriod(`${m}-01`, fiscal).year));
+        years.add(String(fiscalPeriod(last.toISOString().slice(0, 10), fiscal).year));
+      }
 
     const outstandingCurrency = (input.outstandingCurrency || base).toUpperCase();
     const owed = summarizeReceivables(invoiceRows, {
@@ -139,7 +144,7 @@ export const dashboardWidgets = defineOp({
 
     const spendingCurrency = (input.spendingCurrency || base).toUpperCase();
     const period = input.spendingPeriod || currentYear;
-    const range = /^\d{4}$/.test(period) ? fiscalYearRange(period, startMonth) : null;
+    const range = /^\d{4}$/.test(period) ? fiscalYearDates(period, fiscal) : null;
     const byCategory = new Map<string, number>();
     let totalMinor = 0;
     for (const e of expenseRows) {

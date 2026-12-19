@@ -379,3 +379,47 @@ describe("every report", () => {
     expect(r.title).toBe("Made Up Report");
   });
 });
+
+describe("negative ledger amounts", () => {
+  // An invoice whose negative line (a write-off) is more than its income: Sales is credited -10.
+  function writeOff() {
+    const { db, client } = books();
+    createTypedResource(db, "invoices", {
+      clientSourceId: client.sourceId,
+      status: "sent",
+      createDate: "2024-05-02",
+      lines: [
+        { name: "Design", qty: 1, unitCost: 100, taxName1: "VAT", taxPercent1: 10 },
+        { name: "Write-off", qty: 1, unitCost: -110 },
+      ],
+    });
+    return db;
+  }
+  const money = (c: unknown) => (typeof c === "number" ? c : 0);
+  const sum = (cells: unknown[]) =>
+    Math.round(cells.reduce<number>((s, c) => s + money(c), 0) * 100) / 100;
+
+  it("journal entry shows a negative credit as a debit, so the lines add up to the totals", () => {
+    const db = writeOff();
+    const je = runReport(db, "journal-entry", { start: "2024-05-01", end: "2024-05-31" });
+    const lines = je.rows.filter((r) => r.kind === "line");
+    const sales = lines.find((r) => String(r.cells[1]).includes("Sales"))!;
+    expect(sales.cells.slice(3)).toEqual([10, ""]);
+    const total = je.rows.find((r) => r.kind === "total")!.cells;
+    expect(sum(lines.map((r) => r.cells[3]))).toBe(Number(total[3]));
+    expect(sum(lines.map((r) => r.cells[4]))).toBe(Number(total[4]));
+    expect(Number(total[3])).toBe(Number(total[4]));
+  });
+
+  it("general ledger shows it as a debit too, and each account's lines add up to its totals", () => {
+    const db = writeOff();
+    const gl = runReport(db, "general-ledger", { start: "2024-05-01", end: "2024-05-31" });
+    const lines = gl.rows.filter((r) => r.kind === "line" && r.label === "2024-05-02");
+    expect(lines.every((r) => money(r.cells[1]) > 0 || money(r.cells[2]) > 0)).toBe(true);
+    const debits = sum(lines.map((r) => r.cells[1]));
+    const credits = sum(lines.map((r) => r.cells[2]));
+    // Sales: debit 10 (the credit of -10); VAT: credit 10.
+    expect(debits).toBe(credits);
+    expect(debits).toBe(10);
+  });
+});

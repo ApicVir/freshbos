@@ -8,6 +8,30 @@ import type { TotalsLine } from "./totals";
 
 type ListInvoice = { status?: string | null; rawJson?: Record<string, unknown> };
 
+/**
+ * The invoice's description as the list shows it: its own, else its first line's description or
+ * name. A row from the list's Select all / export answer has no rawJson: it carries the server's
+ * `description`, worked out by the same rule (src/server/ops/domain-list-pages.ts). Reading only
+ * rawJson left the CSV export's description column empty (QA R6 bug 4).
+ */
+export function invoiceDescription(inv: {
+  rawJson?: Record<string, unknown> | null;
+  description?: unknown;
+}): string {
+  const raw = (inv.rawJson ?? {}) as Record<string, unknown>;
+  if (typeof raw.description === "string" && raw.description.trim()) {
+    return raw.description.trim();
+  }
+  const lines = (raw.lines as Array<Record<string, unknown>> | undefined) ?? [];
+  for (const l of lines) {
+    const desc = String(l.description ?? "").trim();
+    const name = String(l.name ?? "").trim();
+    if (desc) return desc;
+    if (name) return name;
+  }
+  return typeof inv.description === "string" ? inv.description.trim() : "";
+}
+
 /** Whether an invoice is still a draft, as the detail page decides it (FreshBooks: Mark as Sent is for drafts). */
 export function isDraftInvoice(inv: ListInvoice): boolean {
   const status = inv.status ?? inv.rawJson?.v3_status ?? "";
