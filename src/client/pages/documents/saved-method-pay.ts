@@ -60,21 +60,32 @@ function requestId(): string {
     : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 }
 
-/** Charges the saved method for one invoice; `amount` blank pays the balance. */
+/**
+ * Charges the saved method for one invoice (`token`, `amount` blank pays the balance), or for several
+ * together in one charge (`invoices`, #604).
+ */
 export async function payWithSavedMethod(
   t: Translate,
   method: SavedMethod,
-  input: { token: string; amount?: string; formatAmount: (amount: string) => string },
+  input: (
+    | { token: string; amount?: string; invoices?: undefined }
+    | { invoices: Array<{ token: string; amount?: string }>; token?: undefined; amount?: undefined }
+  ) & { formatAmount: (amount: string) => string },
 ): Promise<SavedPayOutcome> {
   const name = savedMethodName(t, method);
   try {
     const res = await publicPost<{
       data?: { status?: string; amount?: string };
-    }>("/api/portal/pay-saved", {
-      token: input.token,
-      requestId: requestId(),
-      ...(input.amount ? { amount: input.amount } : {}),
-    });
+    }>(
+      "/api/portal/pay-saved",
+      input.invoices
+        ? { invoices: input.invoices, requestId: requestId() }
+        : {
+            token: input.token,
+            requestId: requestId(),
+            ...(input.amount ? { amount: input.amount } : {}),
+          },
+    );
     if (!res.ok) return { kind: "error", message: clientPayError(t, res) };
     const data = res.data.data ?? {};
     const amount = input.formatAmount(String(data.amount ?? ""));

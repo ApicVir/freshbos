@@ -8,6 +8,9 @@
  * - GET /api/portal/pay-saved[?token=…]: the saved method the signed-in client can pay with, or null
  *   (also when nobody is signed in: an invoice's page asks on every visit). With an invoice token,
  *   only when that invoice is theirs and can be paid online now.
+ * - POST /api/portal/pay-saved { invoices: [{ token, amount? }], requestId }: several of them in one
+ *   charge, recorded one payment per invoice (#604, ../payments/portal-saved-multi.ts). All in one
+ *   currency; nothing is charged unless every invoice can be paid.
  * - POST /api/portal/pay-saved { token, amount?, requestId }: charges it for one invoice. The amount
  *   follows the invoice's own rules (balance, deposit, installment, partial), checked like Checkout,
  *   and is charged in a step Stripe can charge (#523). A Checkout the client left open for the
@@ -26,7 +29,13 @@ import { formatCurrencyMinor } from "../../shared/money";
 import { getSavedCard, isSavedCardExpired, savedCardDto } from "../payments/saved-cards";
 import type { SavedCardRow } from "../payments/saved-cards";
 import { getBusinessProfile } from "../settings-store";
-import { allocate, currencyOf } from "./client-portal-pay";
+import { allocate, currencyOf, MAX_PORTAL_INVOICES, oneAtATimeAll } from "./client-portal-pay";
+import type { Allocation } from "./client-portal-pay";
+import { stripeCardCharge } from "../../shared/gateway-amounts";
+import { cardLabel, setCardChargeState } from "../payments/saved-cards";
+import { PORTAL_SAVED_KIND, recordPortalSavedPayment } from "../payments/portal-saved-multi";
+import { chargeSavedCard, getStripePaymentIntentFull, isBankMethodType } from "../stripe";
+import type { StripeConfig } from "../stripe";
 import { requireFullPortalAccess, requirePortalAuth } from "./client-portal";
 import type { PortalAuth } from "./client-portal";
 import { oneAtATime } from "./public";
@@ -48,15 +57,28 @@ export const PortalSavedPayInfoInput = z.object({
   token: z.string().min(1).max(200).optional(),
 });
 
-export const PortalSavedPayInput = z.object({
-  token: z.string().min(1).max(200),
-  amount: z
-    .union([z.number(), z.string().max(40)])
-    .optional()
-    .nullable(),
-  /** Made once per Pay click in the browser: a retried request is the same charge. */
-  requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
-});
+const Amount = z
+  .union([z.number(), z.string().max(40)])
+  .optional()
+  .nullable();
+
+export const PortalSavedPayInput = z
+  .object({
+    /** One invoice… */
+    token: z.string().min(1).max(200).optional(),
+    amount: Amount,
+    /** …or several, paid together in one charge (#604). */
+    invoices: z
+      .array(z.object({ token: z.string().min(1).max(200), amount: Amount }))
+      .min(1)
+      .max(MAX_PORTAL_INVOICES)
+      .optional(),
+    /** Made once per Pay click in the browser: a retried request is the same charge. */
+    requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  })
+  .refine((v) => Boolean(v.token) !== Boolean(v.invoices), {
+    message: "Send one invoice token or a list of invoices.",
+  });
 
 /** The one currency a saved bank debit takes (ACH in USD, PAD in CAD, SEPA in EUR); a card takes any. */
 const BANK_CURRENCY: Record<string, string> = {
@@ -140,7 +162,8 @@ export const portalPaySaved = defineOp({
     const stripe = getStripeCheckoutConfig(ctx);
     if (!stripe)
       throw new OpError(501, "Online payment is not available.", { code: "payment_unavailable" });
-    const items = [{ token: input.token, amount: input.amount }];
+    const items = input.invoices ?? [{ token: input.token!, amount: input.amount }];
+    if (items.length > 1) return payMany(ctx, auth, stripe, items, input.requestId);
     // Checked before queueing (404 for another client's invoice, the amount's rules), so a bad
     // request never waits behind another.
     const [first] = allocate(ctx, client.sourceId, items);
@@ -154,17 +177,7 @@ export const portalPaySaved = defineOp({
         throw new OpError(409, "There's no saved payment method that can pay this invoice.", {
           code: "no_saved_method",
         });
-      try {
-        await closeClientCheckout(ctx, stripe, inv);
-      } catch (err) {
-        if (err instanceof OpError && err.details?.code === "paid_online")
-          throw new OpError(409, "A payment was just recorded. Refresh the page to see it.", {
-            code: "payment_recorded",
-          });
-        throw new OpError(409, "Online payment couldn't be started. Please try again.", {
-          code: "payment_in_progress",
-        });
-      }
+      await closeCheckoutFor(ctx, stripe, inv);
       const actor: SavedChargeActor = {
         chargedBy: `${session.email} (client portal)`.slice(0, 100),
         source: "client-portal",
@@ -191,3 +204,169 @@ export const clientPortalSavedPayOps = {
   "portal.savedPayInfo": portalSavedPayInfo,
   "portal.paySaved": portalPaySaved,
 } as const;
+
+/** Closes a Checkout the client left open for the invoice, so it can't be paid as well (#344). */
+async function closeCheckoutFor(ctx: OpContext, stripe: StripeConfig, inv: Allocation["inv"]) {
+  try {
+    await closeClientCheckout(ctx, stripe, inv);
+  } catch (err) {
+    if (err instanceof OpError && err.details?.code === "paid_online")
+      throw new OpError(409, "A payment was just recorded. Refresh the page to see it.", {
+        code: "payment_recorded",
+      });
+    throw new OpError(409, "Online payment couldn't be started. Please try again.", {
+      code: "payment_in_progress",
+    });
+  }
+}
+
+/** A short, stable digest of the selection: part of the Stripe idempotency key. */
+async function selectionDigest(parts: string[]): Promise<string> {
+  const bytes = new TextEncoder().encode([...parts].sort().join("|"));
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(hash.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Several invoices in one off-session charge (#604; ../payments/portal-saved-multi.ts). Every invoice
+ * is held (oneAtATimeAll) and read again inside, so a second click waits and then finds them paid or
+ * pending. Each is marked pending before Stripe is asked; the idempotency key is per request and
+ * selection, so a retried request is the same charge. Nothing is charged unless every invoice can be.
+ */
+async function payMany(
+  ctx: OpContext,
+  auth: PortalAuth,
+  stripe: StripeConfig,
+  items: Array<{ token: string; amount?: string | number | null }>,
+  requestId: string,
+) {
+  const { client, session } = auth;
+  const first = allocate(ctx, client.sourceId, items);
+  return oneAtATimeAll(
+    first.map((a) => a.inv.sourceId),
+    async () => {
+      // Read again: a click queued before this one may have paid them or started a charge.
+      const allocations = allocate(ctx, client.sourceId, items);
+      const currencies = new Set(allocations.map((a) => currencyOf(ctx, a.inv)));
+      if (currencies.size > 1)
+        throw new OpError(400, "Select invoices in one currency at a time.", {
+          code: "mixed_currency",
+        });
+      const currency = [...currencies][0];
+      assertStripeCurrency(ctx, stripe, currency);
+      const card = usableMethod(ctx, auth, currency);
+      if (!card)
+        throw new OpError(409, "There's no saved payment method that can pay these invoices.", {
+          code: "no_saved_method",
+        });
+      for (const a of allocations) await closeCheckoutFor(ctx, stripe, a.inv);
+      // Each invoice is charged in a step Stripe can charge (KWD 24.695 → 24.700, #523); the few fils
+      // above a balance are Card Rounding income when it's recorded (recordPortalInvoicesPayment).
+      const charges = allocations.map(
+        (a) => stripeCardCharge(a.amountMinor, 0, currency).chargeMinor,
+      );
+      const totalMinor = charges.reduce((sum, c) => sum + c, 0);
+      const totalText = formatCurrencyMinor(totalMinor, currency);
+      const label = cardLabel(card);
+      const method = isBankMethodType(card.methodType) ? ("bank" as const) : ("card" as const);
+      const metadata: Record<string, string> = {
+        freshbos_kind: PORTAL_SAVED_KIND,
+        client_source_id: client.sourceId,
+        invoice_count: String(allocations.length),
+        charged_by: `${session.email} (client portal)`.slice(0, 100),
+        saved_method: "1",
+        payment_method_type: card.methodType ?? "card",
+      };
+      allocations.forEach((a, i) => {
+        metadata[`inv_${i}`] = `${formatCurrencyMinor(a.amountMinor, currency)}:${a.inv.sourceId}`;
+      });
+      const digest = await selectionDigest(
+        allocations.map((a) => `${a.inv.sourceId}:${a.amountMinor}`),
+      );
+      const pending = (paymentIntentId: string | null) =>
+        allocations.forEach((a, i) =>
+          setCardChargeState(ctx.db, a.inv.sourceId, {
+            status: "pending",
+            requestId,
+            card: label,
+            method,
+            amount: formatCurrencyMinor(charges[i], currency),
+            paymentIntentId,
+          }),
+        );
+      const release = () =>
+        allocations.forEach((a) => setCardChargeState(ctx.db, a.inv.sourceId, null));
+      // Pending first: Stripe's webhook can arrive before its answer, and the pay links go off.
+      pending(null);
+      ctx.services.recordEvent("client_portal.saved_method_charge_started", "client-portal", {
+        clientSourceId: client.sourceId,
+        invoiceCount: allocations.length,
+        amount: totalText,
+        currencyCode: currency,
+        savedMethod: label,
+      });
+      const charge = () =>
+        chargeSavedCard(stripe, {
+          amount: totalText,
+          currency,
+          customerId: card.customerId,
+          paymentMethodId: card.paymentMethodId,
+          methodType: card.methodType,
+          mandateId: card.mandateId,
+          description: `Invoices ${allocations.map((a) => a.inv.invoiceNumber ?? a.inv.sourceId).join(", ")}`,
+          idempotencyKey: `freshbos-portal-saved-multi-${requestId}-${digest}`,
+          metadata,
+        });
+      // A lost answer isn't a decline: asking again with the same key returns the first charge.
+      let result = await charge();
+      for (
+        let tries = 1;
+        tries < 3 && result.outcome === "failed" && result.code === "network_error";
+        tries++
+      )
+        result = await charge();
+      if (result.outcome === "failed" && result.code === "network_error")
+        // Unknown: the invoices stay pending (no pay link, no second charge) until Stripe's webhook.
+        throw new OpError(502, "Online payment couldn't be confirmed. Please check back later.", {
+          code: "payment_in_progress",
+        });
+      const data = { method: label, amount: totalText, currencyCode: currency };
+      if (result.outcome === "started") {
+        pending(result.paymentIntentId);
+        if (result.status === "processing")
+          return { ok: true as const, data: { ...data, status: "processing" as const } };
+        // Succeeded: recorded now from Stripe's copy (the webhook records it if this read fails).
+        try {
+          const intent = await getStripePaymentIntentFull(stripe, result.paymentIntentId);
+          if (intent)
+            recordPortalSavedPayment(
+              { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent },
+              intent,
+              "client-portal",
+            );
+        } catch {
+          // payment_intent.succeeded records it.
+        }
+        return { ok: true as const, data: { ...data, status: "succeeded" as const } };
+      }
+      // Nothing was charged: every invoice can be paid again.
+      release();
+      const sca = result.code === "authentication_required";
+      ctx.services.recordEvent("client_portal.saved_method_charge_failed", "client-portal", {
+        clientSourceId: client.sourceId,
+        invoiceCount: allocations.length,
+        amount: totalText,
+        currencyCode: currency,
+        savedMethod: label,
+        code: result.code,
+      });
+      return {
+        ok: true as const,
+        data: {
+          ...data,
+          status: sca ? ("requires_authentication" as const) : ("declined" as const),
+        },
+      };
+    },
+  );
+}

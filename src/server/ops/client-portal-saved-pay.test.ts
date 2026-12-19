@@ -202,6 +202,27 @@ async function setup(opts: { stripe?: boolean } = {}) {
     aDraft: invoice("a-draft", { clientSourceId: "c-acme", status: "draft" }),
     aDeleted: invoice("a-del", { clientSourceId: "c-acme", visibilityState: 1 }),
     g1: invoice("g1", { clientSourceId: "c-globex", amount: "5000.00", outstanding: "5000.00" }),
+    a2: invoice("a2", { clientSourceId: "c-acme", amount: "250.50", outstanding: "250.50" }),
+    aPaid: invoice("a-paid", {
+      clientSourceId: "c-acme",
+      status: "paid",
+      v3Status: "paid",
+      paidAmount: "100.00",
+      outstanding: "0",
+    }),
+    // Stripe charges KWD in steps of 0.010 (#523).
+    k1: invoice("k1", {
+      clientSourceId: "c-acme",
+      currencyCode: "KWD",
+      amount: "24.695",
+      outstanding: "24.695",
+    }),
+    k2: invoice("k2", {
+      clientSourceId: "c-acme",
+      currencyCode: "KWD",
+      amount: "10.000",
+      outstanding: "10.000",
+    }),
   };
 
   const portalCookie = (clientSourceId: string, email: string) =>
@@ -256,7 +277,26 @@ async function setup(opts: { stripe?: boolean } = {}) {
     });
     return res.status;
   };
-  return { t, staffCookie, tokens, acme, lee, globex, call, pay, info, inv, paymentsOf, webhook };
+  const payMany = (
+    invoices: Array<{ token: string; amount?: string }>,
+    requestId = `req-${String(++req).padStart(6, "0")}`,
+    cookie: string = acme,
+  ) => call("POST", "/api/portal/pay-saved", { invoices, requestId }, cookie);
+  return {
+    t,
+    staffCookie,
+    tokens,
+    acme,
+    lee,
+    globex,
+    call,
+    pay,
+    payMany,
+    info,
+    inv,
+    paymentsOf,
+    webhook,
+  };
 }
 
 describe("paying with the saved method in the client portal", () => {
@@ -489,6 +529,222 @@ describe("paying with the saved method in the client portal", () => {
       .run();
     const res = await s.pay(s.tokens.a1);
     expect(res.status).toBe(409);
+    expect(stripe.charges()).toHaveLength(0);
+  });
+});
+
+describe("paying several invoices with the saved method in one charge (#604)", () => {
+  const bank = {
+    ...visa,
+    methodType: "us_bank_account",
+    brand: null,
+    expMonth: null,
+    expYear: null,
+    last4: "6789",
+  } as any;
+
+  it("charges the total once and records one payment per invoice, sharing the charge", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    storeSavedCard(s.t.db, "c-acme", visa);
+    const res = await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.a2 }]);
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.data).toEqual({
+      status: "succeeded",
+      method: "Visa ending 4242",
+      amount: "350.50",
+      currencyCode: "USD",
+    });
+    const charges = stripe.charges();
+    expect(charges).toHaveLength(1);
+    expect(charges[0].params.get("amount")).toBe("35050");
+    expect(charges[0].params.get("off_session")).toBe("true");
+    expect(charges[0].params.get("metadata[invoice_count]")).toBe("2");
+    expect(charges[0].key).toMatch(/^freshbos-portal-saved-multi-/);
+    expect(s.paymentsOf("a1").map((p) => p.amount)).toEqual(["100.00"]);
+    expect(s.paymentsOf("a2").map((p) => p.amount)).toEqual(["250.50"]);
+    const orders = s.t.db.select().from(schema.onlinePaymentOrders).all();
+    expect(orders).toHaveLength(2);
+    expect(orders.every((o) => (o.rawJson as any).shared_charge === true)).toBe(true);
+    // Nothing left pending on either invoice.
+    expect((s.inv("a1").rawJson as any).card_charge).toBeUndefined();
+
+    // Stripe's webhook for the same charge records nothing more.
+    const pi = stripe.intents.get("pi_ps1")!;
+    expect(
+      await s.webhook({
+        id: "evt_multi1",
+        type: "payment_intent.succeeded",
+        data: { object: { ...pi, amount_received: pi.amount } },
+      }),
+    ).toBe(200);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+    expect(s.paymentsOf("a2")).toHaveLength(1);
+
+    // The same request again: nothing is payable, no second charge.
+    expect((await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.a2 }])).status).toBe(409);
+    expect(stripe.charges()).toHaveLength(1);
+  });
+
+  it("two clicks at once are one charge", async () => {
+    const s = await setup();
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const stripe = fakeStripe({ hold });
+    storeSavedCard(s.t.db, "c-acme", visa);
+    const both = [{ token: s.tokens.a1 }, { token: s.tokens.a2 }];
+    const first = s.payMany(both, "req-multi0001");
+    const second = s.payMany([...both].reverse(), "req-multi0002");
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    const results = await Promise.all([first, second]);
+    expect(results.map((r) => r.status).sort((a, b) => a - b)).toEqual([200, 409]);
+    expect(stripe.charges()).toHaveLength(1);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+    expect(s.paymentsOf("a2")).toHaveLength(1);
+  });
+
+  it("charges nothing when any invoice in the set can't be paid, and leaves none pending", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    storeSavedCard(s.t.db, "c-acme", visa);
+    // Another client's invoice answers like an unknown one.
+    expect((await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.g1 }])).status).toBe(404);
+    // A paid one, a draft, a deleted one, the same one twice.
+    expect((await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.aPaid }])).status).toBe(409);
+    expect((await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.aDraft }])).status).toBe(
+      404,
+    );
+    expect((await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.aDeleted }])).status).toBe(
+      404,
+    );
+    expect((await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.a1 }])).status).toBe(400);
+    // An amount the invoice's rules don't allow.
+    expect(
+      (await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.aDeposit, amount: "12.34" }]))
+        .status,
+    ).toBe(400);
+    expect(stripe.charges()).toHaveLength(0);
+    expect(isInvoicePayable(s.inv("a1"))).toBe(true);
+    expect(s.paymentsOf("a1")).toHaveLength(0);
+  });
+
+  it("a decline or a bank asking to confirm charges nothing and reopens every invoice", async () => {
+    for (const mode of ["decline", "sca"] as const) {
+      const s = await setup();
+      fakeStripe({ offSession: mode });
+      storeSavedCard(s.t.db, "c-acme", visa);
+      const res = await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.a2 }]);
+      expect(res.status).toBe(200);
+      expect(res.json.data.status).toBe(mode === "sca" ? "requires_authentication" : "declined");
+      expect(JSON.stringify(res.json)).not.toContain("insufficient");
+      expect(isInvoicePayable(s.inv("a1"))).toBe(true);
+      expect(isInvoicePayable(s.inv("a2"))).toBe(true);
+      expect(s.paymentsOf("a1")).toHaveLength(0);
+    }
+  });
+
+  it("refuses invoices in two currencies", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    storeSavedCard(s.t.db, "c-acme", visa);
+    const res = await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.aEur }]);
+    expect(res.status).toBe(400);
+    expect(res.json.code).toBe("mixed_currency");
+    expect(stripe.charges()).toHaveLength(0);
+  });
+
+  it("charges each invoice in Stripe's steps (KWD 0.010) and books the rounding as income", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    storeSavedCard(s.t.db, "c-acme", visa);
+    const res = await s.payMany([{ token: s.tokens.k1 }, { token: s.tokens.k2 }]);
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    // 24.695 → 24.700, plus 10.000.
+    expect(res.json.data.amount).toBe("34.700");
+    expect(stripe.charges()[0].params.get("amount")).toBe("34700");
+    expect(stripe.charges()[0].params.get("currency")).toBe("kwd");
+    expect(s.paymentsOf("k1").map((p) => p.amount)).toEqual(["24.695"]);
+    expect(s.paymentsOf("k2").map((p) => p.amount)).toEqual(["10.000"]);
+    const income = s.t.db.select().from(schema.otherIncomes).all();
+    expect(income.map((o) => o.amount)).toEqual(["0.005"]);
+  });
+
+  it("a bank debit keeps every invoice pending until Stripe says; a later failure reopens them all", async () => {
+    const s = await setup();
+    const stripe = fakeStripe({ offSession: "processing" });
+    storeSavedCard(s.t.db, "c-acme", bank);
+    const res = await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.a2 }]);
+    expect(res.json.data.status).toBe("processing");
+    expect(isInvoicePayable(s.inv("a1"))).toBe(false);
+    expect(isInvoicePayable(s.inv("a2"))).toBe(false);
+    // Neither the saved method nor Checkout can pay them meanwhile.
+    expect((await s.pay(s.tokens.a1)).status).toBe(409);
+    expect(
+      (await s.call("POST", "/api/portal/checkout", { invoices: [{ token: s.tokens.a2 }] }, s.acme))
+        .status,
+    ).toBe(409);
+    expect(stripe.charges()).toHaveLength(1);
+
+    const pi = stripe.intents.get("pi_ps1")!;
+    expect(
+      await s.webhook({
+        id: "evt_multifail",
+        type: "payment_intent.payment_failed",
+        data: {
+          object: {
+            ...pi,
+            status: "requires_payment_method",
+            last_payment_error: { message: "x" },
+          },
+        },
+      }),
+    ).toBe(200);
+    expect(isInvoicePayable(s.inv("a1"))).toBe(true);
+    expect(isInvoicePayable(s.inv("a2"))).toBe(true);
+    expect((s.inv("a1").rawJson as any).card_charge.status).toBe("failed");
+    expect(s.paymentsOf("a1")).toHaveLength(0);
+  });
+
+  it("a bank debit that clears is recorded once from the webhook", async () => {
+    const s = await setup();
+    const stripe = fakeStripe({ offSession: "processing" });
+    storeSavedCard(s.t.db, "c-acme", bank);
+    await s.payMany([{ token: s.tokens.a1 }, { token: s.tokens.a2 }]);
+    const pi = stripe.intents.get("pi_ps1")!;
+    const event = {
+      id: "evt_multiok",
+      type: "payment_intent.succeeded",
+      data: { object: { ...pi, status: "succeeded", amount_received: pi.amount } },
+    };
+    expect(await s.webhook(event)).toBe(200);
+    expect(await s.webhook({ ...event, id: "evt_multiok2" })).toBe(200);
+    expect(s.paymentsOf("a1").map((p) => p.amount)).toEqual(["100.00"]);
+    expect(s.paymentsOf("a2").map((p) => p.amount)).toEqual(["250.50"]);
+    expect(isInvoicePayable(s.inv("a1"))).toBe(false);
+    expect((s.inv("a1").rawJson as any).card_charge).toBeUndefined();
+  });
+
+  it("is for the account holder's own session only", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    storeSavedCard(s.t.db, "c-acme", visa);
+    const both = [{ token: s.tokens.a1 }, { token: s.tokens.a2 }];
+    expect((await s.payMany(both, undefined, s.lee)).status).toBe(403);
+    expect((await s.payMany(both, undefined, s.globex)).status).toBe(404);
+    expect((await s.payMany(both, undefined, s.staffCookie)).status).toBe(401);
+    expect((await s.payMany(both, undefined, "")).status).toBe(401);
+    // One invoice or a list, not both.
+    expect(
+      (
+        await s.call(
+          "POST",
+          "/api/portal/pay-saved",
+          { token: s.tokens.a1, invoices: both, requestId: "req-both0001" },
+          s.acme,
+        )
+      ).status,
+    ).toBe(400);
     expect(stripe.charges()).toHaveLength(0);
   });
 });
