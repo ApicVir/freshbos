@@ -109,11 +109,18 @@ export function loadReportRefunds(db: DatabaseClient): ReportRefunds {
     .filter((o) => (o.visibilityState ?? 0) !== 1);
   // The income of one kind booked with a charge: as refunds.ts finds it (by the charge it names, or
   // the note of one booked before that was kept).
-  const extraFor = (tx: string, kind: (typeof EXTRAS)[number]) =>
+  const extraFor = (tx: string, invoiceSourceId: string | null, kind: (typeof EXTRAS)[number]) =>
     extraIncomes.find((r) => {
       if (r.categoryName !== kind.category) return false;
       const meta = isRecord(r.rawJson) ? r.rawJson[kind.key] : null;
-      if (isRecord(meta)) return meta.transaction_id === tx;
+      // A charge that paid several invoices (#698): the income is the invoice's own.
+      if (isRecord(meta))
+        return (
+          meta.transaction_id === tx &&
+          (!invoiceSourceId ||
+            !meta.invoice_source_id ||
+            meta.invoice_source_id === invoiceSourceId)
+        );
       return (r.note ?? "").endsWith(` ${tx})`);
     }) ?? null;
 
@@ -122,7 +129,7 @@ export function loadReportRefunds(db: DatabaseClient): ReportRefunds {
     if (!order?.chargeId) continue;
     const chargedMinor = toThousandths(order.amount);
     const extras = EXTRAS.flatMap((kind) => {
-      const income = extraFor(order.chargeId!, kind);
+      const income = extraFor(order.chargeId!, order.invoiceSourceId, kind);
       if (!income) return [];
       const meta =
         isRecord(income.rawJson) && isRecord(income.rawJson[kind.key])
