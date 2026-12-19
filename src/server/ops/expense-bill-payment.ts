@@ -18,7 +18,9 @@ import { isSameVendor } from "../../shared/bill-vendor-match";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { fromThousandths, storedMoney, toThousandths } from "../../shared/money";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
+import { replaceMatchedRecord } from "../repositories/bank-match-records";
 import { assertTransactionUnlocked, BooksLockedError } from "../repositories/lock-date";
+import { assertRecordDeletable } from "../repositories/reconciliation-lock";
 import {
   createTypedResource,
   deleteTypedResource,
@@ -179,6 +181,14 @@ export const markAsBillPayment = defineOp({
               type: "bill_payment",
               sourceId: paymentSourceId,
             });
+          else {
+            assertRecordDeletable(ctx.db, "expenses", expenseSourceId);
+            replaceMatchedRecord(
+              ctx.db,
+              { type: "expense", sourceId: expenseSourceId },
+              { type: "bill_payment", sourceId: paymentSourceId },
+            );
+          }
           const current = ctx.db
             .select({ v: expenses.visibilityState, raw: expenses.rawJson })
             .from(expenses)

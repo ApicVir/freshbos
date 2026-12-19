@@ -12,6 +12,7 @@ import {
 } from "../../shared/currencies";
 import { and, asc, desc, eq, getTableName, isNull, ne, sql } from "drizzle-orm";
 import type { SQL, SQLWrapper } from "drizzle-orm";
+import { transactionsMatchedTo, unmatchFromOthers } from "./bank-match-records";
 import { assertRecordDeletable, assertRecordUpdatable } from "./reconciliation-lock";
 import { assertDocumentNumberFree, nextDocumentNumber } from "./document-numbers";
 import {
@@ -5397,6 +5398,7 @@ function deleteBillPayments(db: DatabaseClient, billSourceId: string) {
       .set({ visibilityState: 1, rawJson: { ...raw, deleted_with_bill: true } })
       .where(eq(billPayments.sourceId, p.sourceId))
       .run();
+    unmatchFromOthers(db, "bill_payment", p.sourceId);
   }
 }
 
@@ -11717,6 +11719,7 @@ function updateTypedResourceImpl(
  * and so restoring the expense matches it back.
  */
 function unmatchDeletedExpense(db: DatabaseClient, expenseSourceId: string) {
+  unmatchFromOthers(db, "expense", expenseSourceId);
   const txs = db
     .select()
     .from(bankTransactions)
@@ -11741,6 +11744,7 @@ function unmatchDeletedExpense(db: DatabaseClient, expenseSourceId: string) {
  * a finished reconciliation refuses the delete before this, in assertRecordDeletable.)
  */
 function unmatchDeletedRecord(db: DatabaseClient, matchType: string, sourceId: string) {
+  unmatchFromOthers(db, matchType, sourceId);
   const matched = db
     .select({ id: bankTransactionMatches.bankTransactionSourceId })
     .from(bankTransactionMatches)
@@ -12055,6 +12059,7 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .set({ visibilityState: 1 })
         .where(eq(billPayments.sourceId, sourceId))
         .run();
+      unmatchFromOthers(db, "bill_payment", sourceId);
       // The bill is owed again: paid, outstanding and status follow the payments it has left.
       if (existing?.billSourceId) recomputeBillPaid(db, String(existing.billSourceId));
       return res;
@@ -13965,23 +13970,15 @@ function executeSyncResourceAction(
       raw.refunds = refunds.filter((r) => r.id !== refundId);
       db.update(creditNotes).set({ rawJson: raw }).where(eq(creditNotes.sourceId, sourceId)).run();
       // A bank line matched to this refund (Reconcile) is unmatched again, to be accounted for anew.
-      const matchedTx = db
-        .select({ id: bankTransactionMatches.bankTransactionSourceId })
-        .from(bankTransactionMatches)
-        .where(
-          and(
-            eq(bankTransactionMatches.matchType, "credit_refund"),
-            eq(bankTransactionMatches.matchSourceId, `${cn.sourceId}:${target.id}`),
-          ),
-        )
-        .all();
-      for (const m of matchedTx) {
+      unmatchFromOthers(db, "credit_refund", `${cn.sourceId}:${target.id}`);
+      const matchedTx = transactionsMatchedTo(db, "credit_refund", `${cn.sourceId}:${target.id}`);
+      for (const id of matchedTx) {
         db.delete(bankTransactionMatches)
-          .where(eq(bankTransactionMatches.bankTransactionSourceId, m.id))
+          .where(eq(bankTransactionMatches.bankTransactionSourceId, id))
           .run();
         db.update(bankTransactions)
           .set({ status: "unmatched" })
-          .where(eq(bankTransactions.sourceId, m.id))
+          .where(eq(bankTransactions.sourceId, id))
           .run();
       }
       return { ok: true, data: recomputeCreditNoteBalance(db, sourceId) };
