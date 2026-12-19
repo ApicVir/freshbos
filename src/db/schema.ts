@@ -1,5 +1,6 @@
 import {
   blob,
+  customType,
   index,
   integer,
   primaryKey,
@@ -1758,6 +1759,18 @@ export const clientPortalMembers = sqliteTable(
 
 const ms = (name: string) => integer(name, { mode: "timestamp_ms" });
 const flag = (name: string) => integer(name, { mode: "boolean" });
+/**
+ * oauth_client.dpop_bound_access_tokens, always read and written as false. /api/mcp takes Bearer
+ * tokens only (#510), and Better Auth demands a DPoP proof at the token endpoint for a client with
+ * this flag, a proof Freshbos strips. So a flag stored before #511 or copied from a Client ID
+ * Metadata Document would leave the client unable to get a token (#522). Migration 47 clears the
+ * old flags.
+ */
+const neverDpopBound = customType<{ data: boolean; driverData: number }>({
+  dataType: () => "integer",
+  toDriver: () => 0,
+  fromDriver: () => false,
+});
 
 export const baUser = sqliteTable("auth_user", {
   id: text("id").primaryKey(),
@@ -1887,7 +1900,7 @@ export const baOauthClient = sqliteTable(
     grantTypes: text("grant_types"),
     responseTypes: text("response_types"),
     requirePKCE: flag("require_pkce"),
-    dpopBoundAccessTokens: flag("dpop_bound_access_tokens").default(false),
+    dpopBoundAccessTokens: neverDpopBound("dpop_bound_access_tokens").default(false),
     referenceId: text("reference_id"),
     metadata: text("metadata"),
   },

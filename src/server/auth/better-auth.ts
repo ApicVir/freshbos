@@ -114,8 +114,29 @@ export function guardedMetadataFetch(fetcher: Fetcher, ownOrigin: string): Fetch
       body.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    return new Response(body, { status: response.status, headers: response.headers });
+    return withoutDpopFlag(body, response);
   };
+}
+
+/**
+ * A Client ID Metadata Document without `dpop_bound_access_tokens`: /api/mcp takes Bearer tokens
+ * only, and Better Auth would demand a DPoP proof at the token endpoint for a client whose document
+ * sets it, a proof Freshbos strips (#510, #522). Anything else is passed on as fetched.
+ */
+function withoutDpopFlag(body: Uint8Array<ArrayBuffer>, response: Response): Response {
+  const init = { status: response.status, headers: response.headers };
+  let doc: unknown;
+  try {
+    doc = JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    return new Response(body, init);
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc) || !("dpop_bound_access_tokens" in doc))
+    return new Response(body, init);
+  delete (doc as Record<string, unknown>).dpop_bound_access_tokens;
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  return new Response(JSON.stringify(doc), { status: response.status, headers });
 }
 
 export function createFreshbosAuth(deps: AuthDeps) {

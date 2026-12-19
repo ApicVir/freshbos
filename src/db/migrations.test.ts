@@ -51,6 +51,25 @@ describe("migrateDatabase", () => {
     expect(actual).toEqual(expected);
   });
 
+  it("clears dpop_bound_access_tokens on OAuth clients registered before #511 (migration 47)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    sqlite.exec(`
+      INSERT INTO oauth_client (id, client_id, redirect_uris, dpop_bound_access_tokens, metadata)
+        VALUES ('c1', 'client-1', '[]', 1, '{"dpop_bound_access_tokens":true,"note":"kept"}'),
+               ('c2', 'client-2', '[]', 0, NULL);
+      DELETE FROM schema_migrations WHERE id = 47;
+    `);
+    expect(migrateDatabase(sqlite)).toEqual(["47_clear_oauth_client_dpop_flags"]);
+    const rows = sqlite
+      .prepare("SELECT client_id, dpop_bound_access_tokens AS flag, metadata FROM oauth_client")
+      .all();
+    expect(rows).toEqual([
+      { client_id: "client-1", flag: 0, metadata: '{"note":"kept"}' },
+      { client_id: "client-2", flag: 0, metadata: null },
+    ]);
+  });
+
   it("seeds no data on a fresh install", () => {
     sqlite = new Database(":memory:");
     migrateDatabase(sqlite);

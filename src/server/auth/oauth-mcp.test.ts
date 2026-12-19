@@ -210,6 +210,42 @@ async function inviteContractor(app: App) {
   expect(accepted.status).toBe(200);
 }
 
+/** Every field the authorization-server and openid-configuration documents may carry (#510). */
+const AS_METADATA_KEYS = [
+  "acr_values_supported",
+  "authorization_endpoint",
+  "authorization_response_iss_parameter_supported",
+  "claims_parameter_supported",
+  "claims_supported",
+  "client_id_metadata_document_supported",
+  "code_challenge_methods_supported",
+  "grant_types_supported",
+  "id_token_signing_alg_values_supported",
+  "issuer",
+  "jwks_uri",
+  "prompt_values_supported",
+  "registration_endpoint",
+  "request_parameter_supported",
+  "request_uri_parameter_supported",
+  "response_modes_supported",
+  "response_types_supported",
+  "revocation_endpoint",
+  "revocation_endpoint_auth_methods_supported",
+  "revocation_endpoint_auth_signing_alg_values_supported",
+  "scopes_supported",
+  "subject_types_supported",
+  "token_endpoint",
+  "token_endpoint_auth_methods_supported",
+  "token_endpoint_auth_signing_alg_values_supported",
+];
+/** Every field the protected-resource document for /api/mcp may carry (#510). */
+const PRM_METADATA_KEYS = [
+  "authorization_servers",
+  "bearer_methods_supported",
+  "resource",
+  "scopes_supported",
+];
+
 describe("OAuth discovery", () => {
   it("serves protected resource and authorization server metadata at the site root", async () => {
     const app = await setupOwner();
@@ -272,6 +308,12 @@ describe("OAuth discovery", () => {
     }
     expect(prm).not.toHaveProperty("dpop_signing_alg_values_supported");
     expect(prm.bearer_methods_supported).toEqual(["header"]);
+
+    // The exact fields, so a Better Auth upgrade that adds one fails here and gets a look before it
+    // is advertised (#510).
+    expect(Object.keys(as).sort()).toEqual(AS_METADATA_KEYS);
+    expect(Object.keys(oidc).sort()).toEqual(AS_METADATA_KEYS);
+    expect(Object.keys(prm).sort()).toEqual(PRM_METADATA_KEYS);
 
     // Every advertised endpoint is routed: an empty request gets an OAuth answer, never a 404 or
     // a bare 401.
@@ -430,6 +472,62 @@ describe("OAuth authorization code flow", () => {
       Buffer.from(refreshed.json.access_token.split(".")[1], "base64url").toString(),
     );
     expect(payload).not.toHaveProperty("cnf");
+    expect((await mcp(app, refreshed.json.access_token, toolsList)).status).toBe(200);
+  });
+
+  it("ignores dpop_jkt in a POST to the authorization endpoint too (#510)", async () => {
+    const app = await setupOwner();
+    const clientId = await registerClaude(app);
+    const { verifier, challenge } = pkce();
+    const form = new URLSearchParams(authorizeQuery({ clientId, challenge }));
+    form.set("dpop_jkt", "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I");
+    const az = await raw(app, "/api/auth/oauth2/authorize", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Cookie: app.getCookie(),
+        Origin: ORIGIN,
+      },
+      body: form.toString(),
+      redirect: "manual",
+    });
+    const location = az.headers.get("location") ?? az.json.url;
+    expect(location, JSON.stringify(az.json)).toBeTruthy();
+    const consentAt = new URL(location, ORIGIN);
+    expect(consentAt.pathname).toBe("/oauth/consent");
+    expect(consentAt.searchParams.has("dpop_jkt")).toBe(false);
+    const approved = await consent(app, consentAt, true, "mcp:read mcp:write offline_access");
+    expect(approved.status, JSON.stringify(approved.json)).toBe(200);
+    const code = new URL(approved.json.url).searchParams.get("code")!;
+    // No DPoP proof: the code isn't bound to a key, so the exchange succeeds with a Bearer token.
+    const tokens = await tokenRequest(app, {
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: CLAUDE_CALLBACK,
+      code_verifier: verifier,
+      client_id: clientId,
+      resource: RESOURCE,
+    });
+    expect(tokens.status, JSON.stringify(tokens.json)).toBe(200);
+    expect(tokens.json.token_type).toBe("Bearer");
+  });
+
+  it("ignores a dpop_bound_access_tokens flag stored before #511 (#510)", async () => {
+    const app = await setupOwner();
+    const clientId = await registerClaude(app);
+    const { tokens } = await connect(app, clientId);
+    // As an older version stored it.
+    app.sqlite
+      .prepare("UPDATE oauth_client SET dpop_bound_access_tokens = 1 WHERE client_id = ?")
+      .run(clientId);
+    const refreshed = await tokenRequest(app, {
+      grant_type: "refresh_token",
+      refresh_token: tokens.refresh_token,
+      client_id: clientId,
+      resource: RESOURCE,
+    });
+    expect(refreshed.status, JSON.stringify(refreshed.json)).toBe(200);
+    expect(refreshed.json.token_type).toBe("Bearer");
     expect((await mcp(app, refreshed.json.access_token, toolsList)).status).toBe(200);
   });
 
@@ -843,6 +941,22 @@ describe("Client ID Metadata Documents", () => {
     expect(url).toBe(CIMD_URL);
     expect(init?.redirect).toBe("manual");
     expect(init?.signal).toBeDefined();
+  });
+
+  it("gives Bearer tokens to a client whose document asks for DPoP-bound ones (#522)", async () => {
+    const fetch = vi.fn(async () => jsonDoc({ ...claudeDoc, dpop_bound_access_tokens: true }));
+    const app = await setupOwner({ fetch });
+    const { tokens } = await connect(app, CIMD_URL);
+    expect(tokens.token_type).toBe("Bearer");
+    expect((await mcp(app, tokens.access_token, toolsList)).status).toBe(200);
+    const refreshed = await tokenRequest(app, {
+      grant_type: "refresh_token",
+      refresh_token: tokens.refresh_token,
+      client_id: CIMD_URL,
+      resource: RESOURCE,
+    });
+    expect(refreshed.status, JSON.stringify(refreshed.json)).toBe(200);
+    expect(refreshed.json.token_type).toBe("Bearer");
   });
 
   it("never fetches client_id URLs that could reach internal hosts", async () => {
