@@ -287,7 +287,7 @@ export function dueProfiles(
     .select()
     .from(recurringProfiles)
     .all()
-    .filter((p) => isActive(p) && p.nextDate! <= today);
+    .filter((p) => isActive(p) && p.nextDate! <= today && !failedToday(p, today));
 }
 
 /**
@@ -296,9 +296,12 @@ export function dueProfiles(
  */
 export function recurringPendingAt(db: DatabaseClient, now = Date.now()): number | null {
   let earliest: string | null = null;
+  const today = businessToday(loadReportBusinessInfo(db));
   for (const p of db.select().from(recurringProfiles).all()) {
     if (!isActive(p)) continue;
-    if (!earliest || p.nextDate! < earliest) earliest = p.nextDate!;
+    // A date that failed today is tried again tomorrow.
+    const date = failedToday(p, today) ? addDays(today, 1) : p.nextDate!;
+    if (!earliest || date < earliest) earliest = date;
   }
   return scheduleAlarmAt(db, earliest, now);
 }
@@ -347,6 +350,8 @@ export type IssueResult = {
    * made already paid, and isn't emailed or charged (FreshBooks: "a $0.00 paid invoice").
    */
   settledAtZero?: boolean;
+  /** Unbilled time the unbilled line left off, and why (no rate, no flat-rate price). */
+  unbilledSkipped?: string[];
 };
 
 /** Settings → Recurring Templates → "Automatically apply client credit" (default on). */
@@ -395,7 +400,18 @@ function templateLines(profile: Profile, issueDate: string, locale: string) {
     : [];
   const fill = (v: unknown) =>
     typeof v === "string" ? fillDatePlaceholders(v, issueDate, locale) : v;
-  return lines.map((l) => {
+  return lines.map((raw) => {
+    // A template bills its own lines each time: never time or an expense an invoice already billed.
+    // (Make Recurring on an invoice with imported time used to keep the links, and every issue date
+    // then failed with "already billed" (#313). The unbilled line pulls new time instead.)
+    const {
+      modernTimeEntries: _t,
+      modern_time_entries: _u,
+      modernTimeEntriesJson: _v,
+      expenseSourceId: _e,
+      expenseid: _f,
+      ...l
+    } = raw;
     const unitCost = isRecord(l.unitCost)
       ? l.unitCost.amount
       : isRecord(l.unit_cost)
@@ -434,21 +450,27 @@ export function templateUnbilled(raw: unknown): TemplateUnbilled | null {
  * template with an unbilled line. Each invoice pulls whatever is unbilled when it's made, so nothing
  * is billed twice (the invoice marks them billed). Expenses in another currency are left off.
  */
-function unbilledLines(deps: Deps, profile: Profile, issueDate: string) {
+function unbilledLines(
+  deps: Deps,
+  profile: Profile,
+  issueDate: string,
+): { lines: Array<Record<string, unknown>>; skipped: string[] } {
   const u = templateUnbilled(profile.rawJson);
   const clientSourceId = profile.clientSourceId;
-  if (!u || !clientSourceId) return [];
-  const currencyCode = profile.currencyCode ?? loadReportBusinessInfo(deps.db).baseCurrency;
   const lines: Array<Record<string, unknown>> = [];
-  if (u.time)
-    lines.push(
-      ...unbilledTimeLinesForClient(deps.db, {
-        clientSourceId,
-        currencyCode,
-        format: u.format,
-        through: issueDate,
-      }),
-    );
+  const skipped: string[] = [];
+  if (!u || !clientSourceId) return { lines, skipped };
+  const currencyCode = profile.currencyCode ?? loadReportBusinessInfo(deps.db).baseCurrency;
+  if (u.time) {
+    const time = unbilledTimeLinesForClient(deps.db, {
+      clientSourceId,
+      currencyCode,
+      format: u.format,
+      through: issueDate,
+    });
+    lines.push(...time.lines);
+    skipped.push(...time.skipped);
+  }
   if (u.expenses) {
     // An expense is the client's when it is assigned to the client or to one of the client's
     // projects (the same rule as the invoice editor's Add Unbilled Time & Expenses).
@@ -464,7 +486,7 @@ function unbilledLines(deps: Deps, profile: Profile, issueDate: string) {
       .all(clientSourceId, issueDate) as ProjectExpenseRow[];
     lines.push(...unbilledExpenseLines(rows, currencyCode).lines);
   }
-  return lines;
+  return { lines, skipped };
 }
 
 /**
@@ -511,29 +533,20 @@ async function issueOne(
   // like the rest of the invoice; otherwise in the business's locale.
   const locale = clientDocumentLocale(deps.db, profile.clientSourceId).locale || opts.locale;
   const fill = (v: string | null) => (v ? fillDatePlaceholders(v, issueDate, locale) : v);
-  const invoice = createTypedResource(deps.db, "invoices", {
-    clientSourceId: profile.clientSourceId,
-    currencyCode: profile.currencyCode,
-    createDate: issueDate,
-    dueDate: addDays(issueDate, dueOffsetDays(profile)),
-    status: "draft",
-    lines: [
-      ...templateLines(profile, issueDate, locale),
-      ...unbilledLines(deps, profile, issueDate),
-    ],
-    ...discountCopied(profile),
-    notes: fill(profile.notes),
-    terms: fill(profile.terms),
-    // FreshBooks fills placeholders wherever they're typed, the PO number included.
-    poNumber: fill(profile.poNumber),
-    description: fill(profile.description),
-    presentation: profile.presentationJson ?? undefined,
-    recurringProfileSourceId: profile.sourceId,
-    // A template with online payments turned off makes invoices without them (and without AutoPay).
-    ...(isRecord(profile.rawJson) && profile.rawJson.onlinePaymentsEnabled === false
-      ? { onlinePaymentsEnabled: false }
-      : {}),
-  }) as Record<string, unknown> | undefined;
+  let invoice: Record<string, unknown> | undefined;
+  let unbilled: ReturnType<typeof unbilledLines>;
+  try {
+    unbilled = unbilledLines(deps, profile, issueDate);
+    invoice = createIssuedInvoice(deps, profile, issueDate, locale, fill, unbilled.lines);
+  } catch (err) {
+    // Nothing was issued for this date: release it, so it is tried again rather than skipped (#313).
+    deps.sqlite
+      .prepare(
+        "DELETE FROM recurring_runs WHERE profile_source_id = ? AND issue_date = ? AND invoice_source_id IS NULL",
+      )
+      .run(profile.sourceId, issueDate);
+    throw err;
+  }
   const invoiceSourceId = invoice ? String(invoice.sourceId) : null;
   deps.sqlite
     .prepare(
@@ -547,8 +560,20 @@ async function issueOne(
         "UPDATE invoices SET raw_json = json_set(COALESCE(raw_json, '{}'), '$.recurring_profile_source_id', ?) WHERE source_id = ?",
       )
       .run(profile.sourceId, invoiceSourceId);
-  const result: IssueResult = { ...base, invoiceSourceId };
+  const result: IssueResult = {
+    ...base,
+    invoiceSourceId,
+    ...(unbilled.skipped.length ? { unbilledSkipped: unbilled.skipped } : {}),
+  };
   if (!invoiceSourceId) return result;
+  // Time the unbilled line couldn't price is left off, not lost: tell the owner why, each time.
+  if (unbilled.skipped.length)
+    opts.recordEvent?.("recurring.unbilled_skipped", "recurring", {
+      profileSourceId: profile.sourceId,
+      invoiceSourceId,
+      issueDate,
+      reasons: unbilled.skipped,
+    });
   // The audit trail: the invoice as the template made it, then what delivery changed (sent, credit).
   const audit = trackAutomaticChanges(deps.db);
   audit.created("invoices", invoiceSourceId);
@@ -575,6 +600,37 @@ async function issueOne(
   });
   audit.record(opts.recordEvent, RECURRING_ACTOR, "recurring");
   return { ...result, ...delivered };
+}
+
+/** The invoice for one issue date: the template's lines, then its unbilled time and expenses. */
+function createIssuedInvoice(
+  deps: Deps,
+  profile: Profile,
+  issueDate: string,
+  locale: string,
+  fill: (v: string | null) => string | null,
+  unbilled: Array<Record<string, unknown>>,
+): Record<string, unknown> | undefined {
+  return createTypedResource(deps.db, "invoices", {
+    clientSourceId: profile.clientSourceId,
+    currencyCode: profile.currencyCode,
+    createDate: issueDate,
+    dueDate: addDays(issueDate, dueOffsetDays(profile)),
+    status: "draft",
+    lines: [...templateLines(profile, issueDate, locale), ...unbilled],
+    ...discountCopied(profile),
+    notes: fill(profile.notes),
+    terms: fill(profile.terms),
+    // FreshBooks fills placeholders wherever they're typed, the PO number included.
+    poNumber: fill(profile.poNumber),
+    description: fill(profile.description),
+    presentation: profile.presentationJson ?? undefined,
+    recurringProfileSourceId: profile.sourceId,
+    // A template with online payments turned off makes invoices without them (and without AutoPay).
+    ...(isRecord(profile.rawJson) && profile.rawJson.onlinePaymentsEnabled === false
+      ? { onlinePaymentsEnabled: false }
+      : {}),
+  }) as Record<string, unknown> | undefined;
 }
 
 /** Who the audit trail names for what the schedule does. */
@@ -683,6 +739,9 @@ export async function runProfile(
   if (!dates.length) return [];
 
   const results: IssueResult[] = [];
+  // An issue date whose invoice couldn't be made (it threw): the schedule stops there, so that date
+  // is tried again (once a day, or as soon as the template is saved) instead of being skipped (#313).
+  let failed: { issueDate: string; error: unknown } | null = null;
   for (let i = 0; i < dates.length; i++) {
     const latest = i === dates.length - 1;
     // A missed date in locked books (Settings → Accounting) isn't back-dated into the closed period.
@@ -698,35 +757,66 @@ export async function runProfile(
       );
       continue;
     }
-    results.push(
-      await issueOne(deps, profile, dates[i], {
-        send: Boolean(profile.sendEmail) && latest,
-        autoBill: Boolean(profile.autoBill) && latest,
-        locale,
-        recordEvent: opts.recordEvent,
-      }),
-    );
+    try {
+      results.push(
+        await issueOne(deps, profile, dates[i], {
+          send: Boolean(profile.sendEmail) && latest,
+          autoBill: Boolean(profile.autoBill) && latest,
+          locale,
+          recordEvent: opts.recordEvent,
+        }),
+      );
+    } catch (error) {
+      failed = { issueDate: dates[i], error };
+      break;
+    }
   }
 
   issued += results.filter((r) => r.invoiceSourceId).length;
-  const finished = total > 0 && issued >= total;
+  const finished = !failed && total > 0 && issued >= total;
+  const nextDate = failed ? failed.issueDate : finished ? null : next;
+  const { issue_error: _previous, ...rest } = raw;
   deps.db
     .update(recurringProfiles)
     .set({
-      nextDate: finished ? null : next,
+      nextDate,
       occurrences: issued,
       status: finished ? "completed" : profile.status,
       updatedAt: new Date().toISOString().replace("T", " ").slice(0, 19),
       rawJson: {
-        ...raw,
+        ...rest,
         anchor_day: anchorDay,
-        next_date: finished ? null : next,
+        next_date: nextDate,
         occurrences_to_date: issued,
+        ...(failed
+          ? {
+              issue_error: {
+                issueDate: failed.issueDate,
+                failedOn: today,
+                message: errorText(failed.error),
+              },
+            }
+          : {}),
       },
     })
     .where(and(eq(recurringProfiles.sourceId, profile.sourceId)))
     .run();
+  if (failed) throw failed.error;
   return results;
+}
+
+function errorText(err: unknown): string {
+  return (err instanceof Error ? err.message : String(err)).slice(0, 300);
+}
+
+/**
+ * The issue date that failed today (rawJson.issue_error), so the scheduler waits until tomorrow to
+ * try it again rather than retrying every few seconds. Saving the template clears it.
+ */
+function failedToday(p: Profile, today: string): boolean {
+  const raw = isRecord(p.rawJson) ? p.rawJson : {};
+  const e = isRecord(raw.issue_error) ? raw.issue_error : null;
+  return Boolean(e && e.failedOn === today && e.issueDate === p.nextDate);
 }
 
 /** The client a template bills, for messages to the owner. */
@@ -768,7 +858,8 @@ export async function runRecurringStep(
     } catch (err) {
       deps.recordEvent("recurring.error", "recurring", {
         profileSourceId: profile.sourceId,
-        message: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+        label: profileLabel(deps, profile),
+        message: errorText(err),
       });
     }
   }

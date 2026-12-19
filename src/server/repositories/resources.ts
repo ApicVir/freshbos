@@ -9252,6 +9252,8 @@ function updateTypedResourceImpl(
         ...templateOptionsRaw(body),
         // A new next issue date is the new day-of-month anchor for monthly schedules.
         anchor_day: nextDate !== existing.nextDate ? undefined : prevRaw.anchor_day,
+        // A saved template is tried again at once after a failed issue date (recurring.ts).
+        issue_error: undefined,
         updated: nowFb,
       };
       db.update(recurringProfiles)
@@ -10025,9 +10027,13 @@ function generateInvoiceFromTime(
   if (projectFilter && !filterProject) return { ok: false, error: "Project not found" };
   if (filterProject && isFlatRateProject(filterProject) && targetIds.length === 0)
     flatIds.add(filterProject.sourceId);
+  // A recurring template's unbilled time and expenses line (unbilledTimeLinesForClient) only pulls
+  // what is there to bill without review: logged time, never a flat price with no time (#313), and
+  // a project it can't price is left out rather than stopping all of the client's time.
+  const unbilledLine = body.preview === true && body.unbilledLine === true;
   // A client's flat-rate projects with no unbilled time (or the ones picked in projectSourceIds) bill
   // their price too, as one invoiced from its own page does (#242).
-  if (targetIds.length === 0 && !projectFilter && (clientFilter || projectSet)) {
+  if (targetIds.length === 0 && !projectFilter && (clientFilter || projectSet) && !unbilledLine) {
     for (const p of flatProjectsWithoutTime(db)) {
       if (clientFilter && p.clientSourceId !== clientFilter) continue;
       if (projectSet && !projectSet.has(p.sourceId)) continue;
@@ -10107,9 +10113,14 @@ function generateInvoiceFromTime(
   };
   const lines: GenLine[] = [];
   const alreadyBilled: Array<{ projectSourceId: string; title: string; billedAmount: string }> = [];
+  const unpriced: Array<{ projectSourceId: string; title: string }> = [];
   for (const pid of flatIds) {
     const p = rates.project(pid)!;
     const price = num(p.fixedPriceAmount ?? p.flatRate);
+    if (!(price > 0) && unbilledLine) {
+      unpriced.push({ projectSourceId: pid, title: p.title ?? "" });
+      continue;
+    }
     if (!(price > 0))
       return {
         ok: false,
@@ -10189,6 +10200,8 @@ function generateInvoiceFromTime(
         // The other lines the invoice would get (a project's or client's billable expenses).
         extraLines,
         unratedCount: skipUnrated ? unrated.length : 0,
+        // Flat-rate projects with no price, left out of an unbilled line with their time.
+        unpricedProjects: unpriced,
       },
     };
   }
@@ -10263,13 +10276,16 @@ function generateInvoiceFromTime(
 /**
  * A client's unbilled billable time through `through` (YYYY-MM-DD), as invoice lines: what
  * generate_invoice would bill (the shared rate rule, flat-rate projects once, the chosen format).
- * Time without a rate is left out. For a recurring template's "unbilled time and expenses" line
- * (src/server/recurring/recurring.ts), which pulls them onto each invoice it makes.
+ * For a recurring template's "unbilled time and expenses" line (src/server/recurring/recurring.ts),
+ * which pulls them onto each invoice it makes, so only logged time is billed (FreshBooks: "any
+ * available unbilled time entries"): a flat-rate project with no time isn't billed its price (#313).
+ * Time that can't be priced (no hourly rate, or a flat-rate project without a price) is left out,
+ * and `skipped` says why, so the owner can fix it; the rest of the client's time is still billed.
  */
 export function unbilledTimeLinesForClient(
   db: DatabaseClient,
   opts: { clientSourceId: string; currencyCode: string; format: string; through: string },
-): Array<Record<string, unknown>> {
+): { lines: Array<Record<string, unknown>>; skipped: string[] } {
   const res = generateInvoiceFromTime(
     db,
     "timeEntries",
@@ -10281,14 +10297,32 @@ export function unbilledTimeLinesForClient(
       dateTo: opts.through,
       preview: true,
       skipUnrated: true,
+      unbilledLine: true,
     },
     opts.through,
   );
   const preview = isRecord(res.preview) ? res.preview : null;
-  if (!res.ok || !preview || !Array.isArray(preview.lines)) return [];
-  return (preview.lines as Array<Record<string, unknown>>).map(
-    ({ amount: _a, rateSource: _r, ...line }) => line,
-  );
+  if (!res.ok || !preview || !Array.isArray(preview.lines)) {
+    // "No unbilled time entries" is the normal empty case; anything else is worth telling.
+    const error = typeof res.error === "string" ? res.error : "";
+    return { lines: [], skipped: error && !/^No unbilled time/.test(error) ? [error] : [] };
+  }
+  const skipped: string[] = [];
+  for (const p of (preview.unpricedProjects ?? []) as Array<{ title: string }>)
+    skipped.push(
+      `Time on "${p.title || "a flat-rate project"}" was left off: set a flat-rate price on the project to bill it.`,
+    );
+  const unrated = Number(preview.unratedCount ?? 0);
+  if (unrated > 0)
+    skipped.push(
+      `${unrated} time ${unrated === 1 ? "entry was" : "entries were"} left off: no hourly rate is set. Set a rate on the project, service or team member, or a default hourly rate in Settings.`,
+    );
+  return {
+    lines: (preview.lines as Array<Record<string, unknown>>).map(
+      ({ amount: _a, rateSource: _r, ...line }) => line,
+    ),
+    skipped,
+  };
 }
 
 /**

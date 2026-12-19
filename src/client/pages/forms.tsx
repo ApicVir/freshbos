@@ -98,6 +98,7 @@ import type { ScheduleValues } from "./recurring-schedule";
 import { RecurringTemplateSettings } from "./documents/recurring-template-settings";
 import { CLIENT_REQUEST_ID_KEY, EXPECTED_VERSION_KEY } from "../../shared/record-version";
 import {
+  splitImportedUnbilled,
   templateBody,
   templateSettingsFrom,
   pastNextDateProblem,
@@ -445,7 +446,7 @@ function usePaperEditorResources() {
   };
 }
 
-function paperDocToApiBody(
+export function paperDocToApiBody(
   doc: PaperDocumentData,
   statusOverride?: string,
 ): Record<string, unknown> {
@@ -671,9 +672,10 @@ export function InvoiceFormPage() {
       toast("Please select or add a client before sending", "error");
       return;
     }
-    // A recurring invoice is emailed by its template, on each issue date.
+    // A recurring invoice is emailed by its template, on each issue date, as its settings say
+    // ("Save it as a draft" is kept).
     if (makeRecurring) {
-      await saveRecurring(doc, { ...recurring, sendEmail: true }, null);
+      await saveRecurring(doc, recurring, null);
       return;
     }
     let number = doc.documentNumber;
@@ -717,7 +719,9 @@ export function InvoiceFormPage() {
         onSend={handleSendInit}
         onCreateInlineClient={handleCreateInlineClient}
         attachmentsSlot={<DocumentAttachments kind="invoice" sourceId={undefined} compact />}
-        renderUnbilledImport={renderUnbilledImport}
+        // A template bills unbilled time with its own unbilled line (Recurring Template Settings),
+        // not with time imported once (#313).
+        renderUnbilledImport={makeRecurring ? undefined : renderUnbilledImport}
         saveLabel={makeRecurring ? "Save Recurring Template" : undefined}
         // A template has no dates, deposit, payment schedule, partial payments, reminders or late
         // fee of its own (each invoice it makes gets the client's), so they're hidden, as in the
@@ -994,6 +998,7 @@ function useSaveRecurringTemplate() {
       createDate?: string | null;
       occurrences?: number | null;
       nextDate?: string | null;
+      description?: string | null;
     } | null,
     /** The version the edit form loaded: the save is refused (409) if it changed since. */
     expectedVersion?: string,
@@ -1003,18 +1008,25 @@ function useSaveRecurringTemplate() {
       return;
     }
     const problem =
-      scheduleProblem(settings.schedule, "invoice") ??
+      scheduleProblem(settings.schedule, "invoice", Number(existing?.occurrences ?? 0)) ??
       templateSettingsProblem(settings) ??
       pastNextDateProblem(settings.schedule.nextDate, today, existing?.nextDate);
     if (problem) {
       toast(problem, "error");
       return;
     }
-    const body = templateBody(paperDocToApiBody(doc), settings, {
+    const invoiceBody = paperDocToApiBody(doc);
+    const imported = splitImportedUnbilled(invoiceBody.lines);
+    const body = templateBody(invoiceBody, settings, {
       createDate: existing?.createDate || today,
       occurrences: Number(existing?.occurrences ?? 0),
       isNew: !existing,
+      description: existing?.description,
     });
+    if (imported.time || imported.expenses)
+      toast(
+        "Imported unbilled time and expenses are billed once, so they aren't kept on the template. Its unbilled time and expenses line bills new ones on each invoice.",
+      );
     try {
       const res = existing
         ? await apiSend<{ data: { sourceId: string } }>(
@@ -1065,8 +1077,15 @@ function useSaveRecurringTemplate() {
   };
 }
 
+function withCurrency(
+  client: PaperClientInfo | undefined,
+  currencyCode: string | null | undefined,
+): PaperClientInfo | undefined {
+  return client && currencyCode ? { ...client, currencyCode } : client;
+}
+
 /** A stored recurring template, as the editor reads it. */
-type RecurringTemplateRow = {
+export type RecurringTemplateRow = {
   sourceId: string;
   profileNumber?: string | null;
   clientSourceId?: string | null;
@@ -1080,6 +1099,7 @@ type RecurringTemplateRow = {
   includePdf?: boolean | null;
   autoBill?: boolean | null;
   status?: string | null;
+  description?: string | null;
   notes?: string | null;
   terms?: string | null;
   poNumber?: string | null;
@@ -1088,6 +1108,30 @@ type RecurringTemplateRow = {
   linesJson?: unknown;
   rawJson?: Raw | null;
 };
+
+/** What the template editor starts from for a stored template (tested in template-save.test.ts). */
+export function templateEditorData(
+  tpl: RecurringTemplateRow,
+  clientRow: ClientRow | undefined,
+): Partial<PaperDocumentData> {
+  const raw = (tpl.rawJson ?? {}) as Raw;
+  const lines = mapRawLinesToPaperLines({
+    lines: Array.isArray(tpl.linesJson) ? tpl.linesJson : raw.lines,
+  });
+  return {
+    type: "invoice",
+    documentNumber: tpl.profileNumber ?? tpl.sourceId,
+    poNumber: tpl.poNumber ?? String(raw.po_number ?? ""),
+    currencyCode: tpl.currencyCode ?? defaultCurrency(),
+    client: mapClientRowToPaperClient(clientRow, { customerid: tpl.clientSourceId }),
+    lines: lines.length > 0 ? lines : undefined,
+    discountPercent: amt(tpl.discountValue ?? raw.discount_value ?? 0),
+    discountAmount: Math.abs(amt(tpl.discountTotal ?? 0)) || undefined,
+    notes: tpl.notes ?? String(raw.notes ?? ""),
+    terms: tpl.terms ?? String(raw.terms ?? ""),
+    onlinePaymentsEnabled: raw.onlinePaymentsEnabled !== false,
+  };
+}
 
 /**
  * New and Edit Recurring Template: the invoice editor, with the template's schedule and delivery in
@@ -1134,24 +1178,10 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
 
   let initialData: Partial<PaperDocumentData>;
   if (tpl) {
-    const raw = (tpl.rawJson ?? {}) as Raw;
-    const clientRow = clientsList.find((c) => c.sourceId === tpl.clientSourceId);
-    const lines = mapRawLinesToPaperLines({
-      lines: Array.isArray(tpl.linesJson) ? tpl.linesJson : raw.lines,
-    });
-    initialData = {
-      type: "invoice",
-      documentNumber: tpl.profileNumber ?? tpl.sourceId,
-      poNumber: tpl.poNumber ?? String(raw.po_number ?? ""),
-      currencyCode: tpl.currencyCode ?? defaultCurrency(),
-      client: mapClientRowToPaperClient(clientRow, { customerid: tpl.clientSourceId }),
-      lines: lines.length > 0 ? lines : undefined,
-      discountPercent: amt(tpl.discountValue ?? raw.discount_value ?? 0),
-      discountAmount: Math.abs(amt(tpl.discountTotal ?? 0)) || undefined,
-      notes: tpl.notes ?? String(raw.notes ?? ""),
-      terms: tpl.terms ?? String(raw.terms ?? ""),
-      onlinePaymentsEnabled: raw.onlinePaymentsEnabled !== false,
-    };
+    initialData = templateEditorData(
+      tpl,
+      clientsList.find((c) => c.sourceId === tpl.clientSourceId),
+    );
   } else if (fromInvoice.data?.data) {
     const inv = fromInvoice.data.data;
     const raw = (inv.rawJson ?? {}) as Raw;
@@ -1165,7 +1195,8 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
       documentNumber: "",
       poNumber: String(raw.po_number ?? raw.poNumber ?? ""),
       currencyCode: inv.currencyCode ?? defaultCurrency(),
-      client: mapClientRowToPaperClient(clientRow, raw),
+      // A new editor starts in its client's currency: the invoice's own currency wins here (#313).
+      client: withCurrency(mapClientRowToPaperClient(clientRow, raw), inv.currencyCode),
       lines: lines.length > 0 ? lines : undefined,
       discountPercent: amt(raw.discountPercent ?? raw.discount_value ?? 0),
       discountAmount: Math.abs(amt(inv.discountTotal ?? 0)) || undefined,
@@ -3216,7 +3247,7 @@ export function RecurringExpenseEditPage() {
       settings={<RecurringSettingsBox enabled schedule={current} onScheduleChange={setSchedule} />}
       onCancel={back}
       onSubmit={async (v) => {
-        const problem = scheduleProblem(current);
+        const problem = scheduleProblem(current, "expense", data.occurrences);
         if (problem) throw new FormProblem(problem);
         await update.mutateAsync({
           sourceId: recurringExpenseId,
