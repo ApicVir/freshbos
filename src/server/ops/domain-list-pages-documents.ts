@@ -200,6 +200,38 @@ export const estimatesPage = defineOp({
   },
 });
 
+export const EstimatesRecentInput = z.object({
+  limit: z.number().int().min(1).max(20).optional(),
+});
+
+/**
+ * The estimates and proposals created most recently (newest first, deleted ones left out), whole:
+ * New Estimate's Create from Recent… lists them, and a new estimate takes its Terms from the first
+ * (FreshBooks: "Terms are remembered from the last estimate created").
+ */
+export const estimatesRecent = defineOp({
+  access: "session",
+  input: EstimatesRecentInput,
+  run: (ctx, input) => {
+    const limit = input.limit ?? 10;
+    const rows = ctx.db
+      .select({
+        sourceId: estimates.sourceId,
+        clientSourceId: estimates.clientSourceId,
+        visibilityState: estimates.visibilityState,
+      })
+      .from(estimates)
+      // Creation order: the row id, so an estimate dated in the past still counts as the newest.
+      .orderBy(desc(estimates.id))
+      .all()
+      .filter((e) => Number(e.visibilityState ?? 0) !== 1);
+    const ids = filterVisible(ctx, "estimates", rows)
+      .slice(0, limit)
+      .map((e) => e.sourceId);
+    return { data: estimatesByIds(ctx, ids) };
+  },
+});
+
 // ---------------------------------------------------------------------------
 // Bills
 // ---------------------------------------------------------------------------

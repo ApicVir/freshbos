@@ -74,7 +74,12 @@ import { NotFoundState, errorMessage } from "./documents/states";
 import { applyCreditsToInvoice, availableCredits } from "../lib/credits";
 import { creditRemainingThousandths, thousandthsToAmount } from "./ops/clients";
 import { fileContentUrl, safeReceiptUrl, uploadReceipt } from "./documents/receipt";
-import { documentStyle, lineTaxPercent } from "./documents/line-taxes";
+import {
+  copiedDocumentFields,
+  copyLines,
+  documentStyle,
+  lineTaxPercent,
+} from "./documents/line-taxes";
 import {
   clearExpenseDraft,
   clientForProject,
@@ -89,7 +94,7 @@ import type { QuickExpenseDraft } from "../lib/expense-form";
 import { NewExpenseCategory } from "../components/new-expense-category";
 import { invoiceProjectChoices } from "./documents/invoice-list";
 import { expenseEntryTotals, expenseTaxesForEntry } from "../../shared/expense-tax";
-import { useNewDocumentClientId } from "../lib/new-document-search";
+import { clientIdParam, useNewDocumentClientId } from "../lib/new-document-search";
 import { fromMinor, toMinor } from "../../shared/business";
 import {
   settleAmountProblem,
@@ -1404,18 +1409,69 @@ export function RecurringTemplateEditPage() {
   );
 }
 
+/**
+ * What a new estimate starts from when it is made from a recent one (Create from Recent…): what
+ * Duplicate copies (lines, taxes, discount, PO, deposit, notes, terms, style), with a new number and
+ * today's date (tested in estimate-from-recent.test.ts).
+ */
+export function estimateCopyEditorData(
+  est: EstimateRow,
+  clientRow: ClientRow | undefined,
+): Partial<PaperDocumentData> {
+  const raw = (est.rawJson ?? {}) as Raw;
+  const copied = copiedDocumentFields(est, raw);
+  const lines = mapRawLinesToPaperLines({ lines: copyLines(raw.lines) });
+  const proposal =
+    raw.documentType === "proposal" ||
+    Boolean(raw.rich_proposal) ||
+    (Array.isArray(raw.proposalSections) && raw.proposalSections.length > 0);
+  return {
+    type: proposal ? "proposal" : "estimate",
+    documentNumber: "",
+    poNumber: String(copied.poNumber ?? ""),
+    currencyCode: est.currencyCode ?? defaultCurrency(),
+    client: withCurrency(mapClientRowToPaperClient(clientRow, raw), est.currencyCode),
+    lines: lines.length > 0 ? lines : undefined,
+    discountPercent: amt(copied.discountValue ?? 0),
+    discountAmount: amt(copied.discountTotal ?? 0) || undefined,
+    depositPercent: amt(copied.depositPercent ?? 0),
+    depositAmount: amt(copied.depositAmount ?? 0),
+    notes: String(raw.notes ?? ""),
+    terms: String(raw.terms ?? ""),
+    proposalSections: Array.isArray(raw.proposalSections)
+      ? (raw.proposalSections as PaperProposalSection[])
+      : undefined,
+    ...documentStyle(raw),
+  };
+}
+
 export function EstimateFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
   // One request id for this new estimate: Save clicked twice still makes one estimate.
   const createEstimate = useCreateResource<EstimateRow>("estimates", { idempotent: true });
   const preselectedClientId = useNewDocumentClientId();
+  // Create from Recent… (`?from=<estimate>`) starts from a recent estimate (#515).
+  const fromId = clientIdParam((useSearch({ strict: false }) as Record<string, unknown>).from);
+  const fromEstimate = useResource<EstimateRow>("estimates", fromId);
+  const source = fromEstimate.data?.data;
+  // Terms are remembered from the last estimate created (FreshBooks; #516).
+  const lastEstimate = useQuery({
+    queryKey: ["estimates", "recent", 1],
+    queryFn: () => apiGet<{ data: EstimateRow[] }>("/api/estimates/recent?limit=1"),
+    enabled: !fromId,
+    // Read fresh each time, so the estimate saved a moment ago counts.
+    gcTime: 0,
+  });
+  const rememberedTerms = String((lastEstimate.data?.data[0]?.rawJson as Raw)?.terms ?? "");
   const {
     paperClients,
     catalogItems,
     availableTaxes,
+    clientsList,
+    clientLoading,
     loading: resourcesLoading,
-  } = usePaperEditorResources([preselectedClientId]);
+  } = usePaperEditorResources([preselectedClientId, source?.clientSourceId]);
   const createInlineClient = useInlineClientCreator();
   const [pendingSendDoc, setPendingSendDoc] = useState<PaperDocumentData | null>(null);
   // Set once the draft is saved during a send attempt, so a retry doesn't create a duplicate.
@@ -1462,18 +1518,28 @@ export function EstimateFormPage() {
     else navigate({ to: "/estimates" });
   };
 
+  if (fromId ? fromEstimate.isLoading || clientLoading : lastEstimate.isLoading) return <Loading />;
+  const initialData: Partial<PaperDocumentData> = source
+    ? estimateCopyEditorData(
+        source,
+        clientsList.find((c) => c.sourceId === source.clientSourceId),
+      )
+    : {
+        type: isProposalQuery ? "proposal" : "estimate",
+        documentNumber: "",
+        currencyCode: defaultCurrency(),
+        client: preselectedClient,
+        terms: rememberedTerms,
+        notes: "",
+      };
+  const docType = initialData.type === "proposal" ? "proposal" : "estimate";
+
   return (
     <>
       <PaperDocumentEditor
-        type={isProposalQuery ? "proposal" : "estimate"}
-        initialData={{
-          type: isProposalQuery ? "proposal" : "estimate",
-          documentNumber: "",
-          currencyCode: defaultCurrency(),
-          client: preselectedClient,
-          terms: "",
-          notes: "",
-        }}
+        key={fromId ?? "new"}
+        type={docType}
+        initialData={initialData}
         clients={paperClients}
         onSearchClients={searchPaperClients}
         catalogItems={catalogItems}

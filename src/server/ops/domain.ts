@@ -45,6 +45,7 @@ export const domainOps = {
   "expenses.listPage": listPages.expensesPage,
   "timeEntries.listPage": listPages.timeEntriesPage,
   "estimates.listPage": documentListPages.estimatesPage,
+  "estimates.recent": documentListPages.estimatesRecent,
   "bills.listPage": documentListPages.billsPage,
   "bills.vendorBills": documentListPages.vendorBills,
   "clients.listPage": clientListPages.clientsPage,
