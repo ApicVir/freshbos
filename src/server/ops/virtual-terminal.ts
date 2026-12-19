@@ -19,7 +19,11 @@ import { stripeCurrencyProblem } from "../payments/stripe-currencies";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { clients, invoices } from "../../db/schema";
-import { cardAmountProblem, stripeCardCharge } from "../../shared/gateway-amounts";
+import {
+  cardAmountProblem,
+  stripeCardCharge,
+  stripeMinimumChargeMinor,
+} from "../../shared/gateway-amounts";
 import { currencyMinor, formatCurrencyMinor, moneyAmountProblem } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import {
@@ -300,6 +304,15 @@ function chargeAmountMinor(
   // "contact the business" (#545).
   const step = cardAmountProblem(amountMinor, outstandingMinor, currency, "stripe", "staff");
   if (step) throw new OpError(step.status, step.message, { code: step.code });
+  // Stripe's smallest charge in the currency, as on the pay page (#764): $0.49 is refused here, not
+  // by Stripe after the card is entered.
+  const minimumMinor = stripeMinimumChargeMinor(inv.currencyCode || currency);
+  if (amountMinor < minimumMinor)
+    throw new OpError(
+      400,
+      `Stripe can't charge less than ${formatCurrencyMinor(minimumMinor, inv.currencyCode || currency)} ${currency}. Record the payment instead.`,
+      { code: "amount_too_small" },
+    );
   const chargeMinor = stripeCardCharge(amountMinor, 0, currency).chargeMinor;
   return { amountMinor, chargeText: formatCurrencyMinor(chargeMinor, currency) };
 }

@@ -60,6 +60,7 @@ import {
   assertBankTransactionUnlocked,
   forgetBankTransaction,
 } from "../repositories/reconciliation-lock";
+import { assertAccountTypeChangeable } from "../services/reconciliation-service";
 import {
   BLOCKED_GENERIC_RESOURCES,
   isValidEmail,
@@ -800,15 +801,24 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         throw new OpError(400, "openingBalanceDate must be a date (YYYY-MM-DD)");
       openingBalance.openingBalanceDate = body.openingBalanceDate;
     }
+    const accountType = stringOrNull(
+      body.accountType ?? body.account_type ?? existingRecord.accountType,
+    );
+    assertAccountTypeChangeable(
+      db,
+      {
+        sourceId,
+        accountType: stringOrNull(existingRecord.accountType),
+        rawJson: currentRaw,
+      },
+      accountType,
+    );
     // The ledger account its transactions post to moves balances in the books, so it takes the
     // permission the chart of accounts does.
     let accountSourceId = stringOrNull(existingRecord.accountSourceId);
     const ledgerAccount =
       body.accountSourceId !== undefined ? body.accountSourceId : body.account_source_id;
-    const credit = isCreditAccount(
-      stringOrNull(body.accountType ?? body.account_type ?? existingRecord.accountType),
-      currentRaw,
-    );
+    const credit = isCreditAccount(accountType, currentRaw);
     // A bank account that becomes a card (or the other way round) needs an account of its new kind.
     const kept = ledgerAccount === undefined || stringOrNull(ledgerAccount) === accountSourceId;
     if (
@@ -834,9 +844,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         accountMask: stringOrNull(
           body.accountMask ?? body.account_mask ?? existingRecord.accountMask,
         ),
-        accountType: stringOrNull(
-          body.accountType ?? body.account_type ?? existingRecord.accountType,
-        ),
+        accountType,
         currencyCode,
         balance:
           body.balance !== undefined

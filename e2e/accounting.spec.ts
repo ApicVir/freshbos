@@ -193,3 +193,25 @@ test("a bank account gets an account of its own in the chart of accounts", async
   await page.goto(`/reports/trial-balance?asOf=${today()}`);
   await expect(page.getByRole("row", { name: new RegExp(name) })).toContainText("$40.00");
 });
+
+test("a bank account's type can be changed to a credit card", async ({ page }) => {
+  const institutionName = uniq("Acme Card Bank");
+  const account = await create(page, "bankConnections", {
+    institutionName,
+    accountName: "Platinum",
+    accountType: "checking",
+  });
+  await page.goto("/banking");
+  await page.getByRole("button", { name: `Change type of ${institutionName} Platinum` }).click();
+  const dialog = page.getByRole("dialog", { name: "Change account type" });
+  await dialog.getByRole("combobox", { name: /Account type of/ }).selectOption("Credit Card");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("main")).toContainText("Platinum · credit card");
+  const { data: after } = await api(
+    page,
+    "GET",
+    `/api/resources/bankConnections/${account.sourceId}`,
+  );
+  expect(after.accountType).toBe("credit_card");
+});

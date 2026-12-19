@@ -231,6 +231,7 @@ export function ProjectsPage() {
   const canList = useCanRequest();
   const canAddProject = canList("POST", "/api/resources/projects");
   const canCreateInvoices = canList("POST", "/api/resources/invoices");
+  const canManageTeamMembers = canList("POST", "/api/team-members");
   // Archived and deleted projects too, for the archived/deleted views (the table filters by visibility).
   const projects = useResourceList<GenericRow>("projects", undefined, {
     list: { includeArchived: true, includeDeleted: true },
@@ -569,35 +570,50 @@ export function ProjectsPage() {
         </div>
       </div>
 
-      <OnboardingBanner
-        storageKey="projects-v1"
-        headline="Scope Projects, Track Time and Get Paid Accurately"
-        columns={[
-          {
-            illustration: "project-flask",
-            title: "Get Started with Projects",
-            description: "Set the budget for the project and track time against it.",
-            ctaLabel: "Create a Project",
-            onCtaClick: () => navigate({ to: "/projects/new" }),
-          },
-          {
-            illustration: "project-team",
-            title: "Assign a Project Manager",
-            description:
-              "Bring your team on board and choose who's responsible for keeping an eye on project progress.",
-            ctaLabel: "Manage Team",
-            onCtaClick: () => navigate({ to: "/team-members" }),
-          },
-          {
-            illustration: "project-bill",
-            title: "Easily Bill Your Client",
-            description:
-              "Create invoices in a few clicks to bill your client for time and expenses",
-            ctaLabel: "Invoice Tracked Time",
-            onCtaClick: () => navigate({ to: "/time-tracking" }),
-          },
-        ]}
-      />
+      {canAddProject || canManageTeamMembers || canCreateInvoices ? (
+        <OnboardingBanner
+          storageKey="projects-v1"
+          headline="Scope Projects, Track Time and Get Paid Accurately"
+          // Only the steps this role can take (#758).
+          columns={[
+            ...(canAddProject
+              ? [
+                  {
+                    illustration: "project-flask" as const,
+                    title: "Get Started with Projects",
+                    description: "Set the budget for the project and track time against it.",
+                    ctaLabel: "Create a Project",
+                    onCtaClick: () => navigate({ to: "/projects/new" }),
+                  },
+                ]
+              : []),
+            ...(canManageTeamMembers
+              ? [
+                  {
+                    illustration: "project-team" as const,
+                    title: "Assign a Project Manager",
+                    description:
+                      "Bring your team on board and choose who's responsible for keeping an eye on project progress.",
+                    ctaLabel: "Manage Team",
+                    onCtaClick: () => navigate({ to: "/team-members" }),
+                  },
+                ]
+              : []),
+            ...(canCreateInvoices
+              ? [
+                  {
+                    illustration: "project-bill" as const,
+                    title: "Easily Bill Your Client",
+                    description:
+                      "Create invoices in a few clicks to bill your client for time and expenses",
+                    ctaLabel: "Invoice Tracked Time",
+                    onCtaClick: () => navigate({ to: "/time-tracking" }),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      ) : null}
 
       <DataTable
         title="All Projects"
@@ -1390,18 +1406,20 @@ export function ProjectDetailPage() {
                 <Trash2 size={15} /> Delete
               </button>
             ) : null}
-            <button
-              type="button"
-              className="btn"
-              onClick={() =>
-                navigate({
-                  to: "/projects/$projectId/edit",
-                  params: (p) => ({ ...p, projectId }),
-                })
-              }
-            >
-              <Edit2 size={15} /> Edit Project
-            </button>
+            {canEditProject ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={() =>
+                  navigate({
+                    to: "/projects/$projectId/edit",
+                    params: (p) => ({ ...p, projectId }),
+                  })
+                }
+              >
+                <Edit2 size={15} /> Edit Project
+              </button>
+            ) : null}
             {canInvoice ? (
               <button
                 type="button"
