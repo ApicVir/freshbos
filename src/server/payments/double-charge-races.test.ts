@@ -9,6 +9,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { isInvoicePayable } from "../ops/public-shared";
+import { clearPayPalTokens } from "../paypal";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import {
   CLIENT_PORTAL_COOKIE_NAME,
@@ -24,6 +25,7 @@ afterEach(() => {
   for (const a of apps) a.close();
   apps = [];
   vi.unstubAllGlobals();
+  clearPayPalTokens();
 });
 
 let ipCounter = 0;
@@ -75,6 +77,59 @@ function fakeStripe() {
       : null,
   });
   const CANCELABLE = ["requires_payment_method", "requires_confirmation", "requires_action"];
+  /** PayPal's Orders v2, as far as an invoice's PayPal button uses it. */
+  const paypalOrders = new Map<string, Record<string, any>>();
+  const orderJson = (o: Record<string, any>) => ({
+    id: o.id,
+    status: o.status,
+    links: [
+      { rel: "payer-action", href: `https://www.sandbox.paypal.com/checkoutnow?token=${o.id}` },
+    ],
+    purchase_units: [
+      { custom_id: o.customId, amount: o.amount, payments: { captures: o.captures, refunds: [] } },
+    ],
+  });
+  const paypal = async (method: string, path: string, body: string) => {
+    if (path === "/v1/oauth2/token")
+      return Response.json({ access_token: "A21_test", expires_in: 32400 });
+    if (method === "POST" && path === "/v2/checkout/orders") {
+      const unit = JSON.parse(body).purchase_units[0];
+      const o = {
+        id: `ORDER${paypalOrders.size + 1}`,
+        status: "PAYER_ACTION_REQUIRED",
+        customId: unit.custom_id,
+        amount: unit.amount,
+        captures: [] as any[],
+      };
+      paypalOrders.set(o.id, o);
+      return Response.json(orderJson(o), { status: 201 });
+    }
+    const cap = /^\/v2\/checkout\/orders\/([^/]+)\/capture$/.exec(path);
+    if (method === "POST" && cap) {
+      const o = paypalOrders.get(cap[1])!;
+      o.status = "COMPLETED";
+      o.captures = [
+        {
+          id: `CAP${o.id}`,
+          status: "COMPLETED",
+          amount: o.amount,
+          custom_id: o.customId,
+          seller_receivable_breakdown: {
+            gross_amount: o.amount,
+            paypal_fee: { currency_code: o.amount.currency_code, value: "3.20" },
+            net_amount: {
+              currency_code: o.amount.currency_code,
+              value: (Number(o.amount.value) - 3.2).toFixed(2),
+            },
+          },
+        },
+      ];
+      return Response.json(orderJson(o), { status: 201 });
+    }
+    const get = /^\/v2\/checkout\/orders\/([^/]+)$/.exec(path);
+    if (method === "GET" && get) return Response.json(orderJson(paypalOrders.get(get[1])!));
+    return Response.json({ name: "NOT_FOUND" }, { status: 404 });
+  };
   /** How an off-session charge answers: a card succeeds, a bank debit is processing for days. */
   const mode = { offSession: "succeeded" as "succeeded" | "processing" };
 
@@ -84,6 +139,7 @@ function fakeStripe() {
       const u = new URL(String(url));
       const method = init?.method ?? "GET";
       const path = u.pathname;
+      if (u.hostname.includes("paypal")) return paypal(method, path, String(init?.body ?? ""));
       const held = holds.findIndex((h) => h.method === method && h.path.test(path));
       if (held >= 0) {
         const [h] = holds.splice(held, 1);
@@ -210,6 +266,12 @@ function fakeStripe() {
       Object.assign(s, { status: "complete", payment_status: "paid", payment_intent: piId });
       return s;
     },
+    paypalOrders,
+    /** What PayPal captured, in cents. */
+    paypalTaken: () =>
+      [...paypalOrders.values()]
+        .flatMap((o) => o.captures)
+        .reduce((sum, c) => sum + Math.round(Number(c.amount.value) * 100), 0),
     /** Everything Stripe took, in cents. */
     taken: () =>
       [...intents.values()]
@@ -452,6 +514,76 @@ describe("Charge Card with a typed card and the client's own payment (#558)", ()
     const again = await s.charge("a1", { requestId: "req-tab00002" });
     expect(again.json.data?.paymentIntentId ?? null).not.toBe(first.json.data.paymentIntentId);
     expect(stripe.taken()).toBe(10000);
+  });
+});
+
+describe("Charge Card with a typed card and PayPal (#632)", () => {
+  const turnOnPayPal = async (s: Awaited<ReturnType<typeof setup>>) => {
+    const saved = await s.t.request("PUT", "/api/settings/payments", {
+      stripe: true,
+      stripePublishableKey: "pk_test_races",
+      paypal: true,
+      paypalClientId: "client-id",
+      paypalClientSecret: "client-secret",
+      paypalWebhookId: "WH-1",
+      paypalSandbox: true,
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+  };
+  const startPayPal = (s: Awaited<ReturnType<typeof setup>>) =>
+    s.t.request(
+      "POST",
+      `/api/public/invoices/${s.tokens.a1}/paypal`,
+      {},
+      {
+        "CF-Connecting-IP": nextIp(),
+      },
+    );
+  const capturePayPal = (s: Awaited<ReturnType<typeof setup>>, orderId: string) =>
+    s.t.request(
+      "POST",
+      `/api/public/invoices/${s.tokens.a1}/paypal-capture`,
+      { orderId },
+      { "CF-Connecting-IP": nextIp() },
+    );
+
+  it("cancels staff's typed card when the client's PayPal order is captured: one $100 taken", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    await turnOnPayPal(s);
+    // The client starts paying with PayPal...
+    const order = await startPayPal(s);
+    expect(order.status, JSON.stringify(order.json)).toBe(200);
+    // ...staff start a typed card with Charge Card meanwhile...
+    const typed = await s.charge("a1", { requestId: "req-pp000001" });
+    expect(typed.status, JSON.stringify(typed.json)).toBe(200);
+    const pi = typed.json.data.paymentIntentId as string;
+    // ...the client approves at PayPal and comes back: the order is captured.
+    stripe.paypalOrders.get(order.json.orderId)!.status = "APPROVED";
+    const captured = await capturePayPal(s, order.json.orderId);
+    expect(captured.status, JSON.stringify(captured.json)).toBe(200);
+    expect(stripe.intents.get(pi)!.status).toBe("canceled");
+    // Staff press Charge: Stripe refuses it.
+    expect(stripe.confirmTyped(pi)).toBe(false);
+    const read = await s.confirm("a1", pi);
+    expect(read.json.status).toBe("canceled");
+    expect(stripe.taken() + stripe.paypalTaken()).toBe(10000);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+  });
+
+  it("records staff's card that went through first, and doesn't capture the PayPal order", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    await turnOnPayPal(s);
+    const order = await startPayPal(s);
+    const typed = await s.charge("a1", { requestId: "req-pp000002" });
+    expect(stripe.confirmTyped(typed.json.data.paymentIntentId)).toBe(true);
+    stripe.paypalOrders.get(order.json.orderId)!.status = "APPROVED";
+    const captured = await capturePayPal(s, order.json.orderId);
+    expect(captured.status).toBe(409);
+    expect(stripe.paypalTaken()).toBe(0);
+    expect(stripe.taken()).toBe(10000);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
   });
 });
 

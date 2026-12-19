@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { defaultChargeChoice, queriesChangedByCharge, savedMethodText } from "./charge-card-modal";
+import {
+  defaultChargeChoice,
+  PAID_ANOTHER_WAY,
+  queriesChangedByCharge,
+  savedMethodText,
+  typedChargeFailure,
+} from "./charge-card-modal";
 
 describe("Charge Card", () => {
   it("refreshes the open invoice, not only the lists, after a charge", () => {
@@ -56,5 +62,19 @@ describe("Charge Card with a saved method", () => {
         label: "Bank account ending 6789",
       }),
     ).toBe("Bank account ending 6789");
+  });
+});
+
+describe("Charge Card with a typed card", () => {
+  it("says the invoice was paid another way when its PaymentIntent was canceled (#632)", () => {
+    const raw =
+      "This PaymentIntent's payment_method could not be updated because it has a status of canceled.";
+    expect(typedChargeFailure("canceled", raw)).toBe(PAID_ANOTHER_WAY);
+    expect(PAID_ANOTHER_WAY).toMatch(/nothing was charged/);
+    // A decline is still Stripe's own message.
+    expect(typedChargeFailure("requires_payment_method", "Your card was declined.")).toBe(
+      "Your card was declined.",
+    );
+    expect(typedChargeFailure(null, "Your card was declined.")).toBe("Your card was declined.");
   });
 });

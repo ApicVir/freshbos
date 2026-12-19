@@ -90,7 +90,8 @@ type OrderNote = {
 
 /** What capturing and recording a PayPal order needs: an op's context, or the alarm's. */
 export type PayPalRecorder = Pick<OpContext, "db" | "sqlite"> & {
-  services: Pick<OpContext["services"], "recordEvent">;
+  /** The env and database too: Stripe's settings, to cancel a Charge Card PaymentIntent (#632). */
+  services: Pick<OpContext["services"], "recordEvent" | "db" | "env">;
 };
 
 function paypalOrdersOf(inv: Pick<InvoiceRow, "rawJson">): OrderNote[] {
@@ -210,22 +211,15 @@ export const invoicePayPal = defineOp({
   },
 });
 
-/**
- * Expires the invoice's open Stripe Checkout, or refuses when one was completed and its payment is
- * still being recorded (a bank debit clearing).
- */
-async function closeStripeCheckout(ctx: OpContext, inv: InvoiceRow): Promise<void> {
-  const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
-  const sessionId = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
-  const stripe = getStripeConfig(ctx);
+/** Cancels the invoice's open typed-card Charge Card PaymentIntent, or refuses (409) the PayPal payment. */
+async function cancelTypedCharge(ctx: PayPalRecorder, invoiceSourceId: string): Promise<void> {
+  const stripe = getStripeConfig(ctx.services);
   if (!stripe) return;
-  // A Charge Card PaymentIntent staff left open for a typed card: canceled, so it can't be paid too
-  // (#558). One that went through first is recorded now.
   let typed: Awaited<ReturnType<typeof settleTypedCharge>>;
   try {
     typed = await settleTypedCharge(
       { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent, stripe },
-      inv.sourceId,
+      invoiceSourceId,
     );
   } catch {
     throw new OpError(502, "Online payment is unavailable right now. Please try again shortly.", {
@@ -246,6 +240,20 @@ async function closeStripeCheckout(ctx: OpContext, inv: InvoiceRow): Promise<voi
       "A payment for this invoice is already in progress. Refresh the page later to see it.",
       { code: "payment_in_progress" },
     );
+}
+
+/**
+ * Expires the invoice's open Stripe Checkout, or refuses when one was completed and its payment is
+ * still being recorded (a bank debit clearing).
+ */
+async function closeStripeCheckout(ctx: OpContext, inv: InvoiceRow): Promise<void> {
+  const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+  const sessionId = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
+  const stripe = getStripeConfig(ctx);
+  if (!stripe) return;
+  // A Charge Card PaymentIntent staff left open for a typed card: canceled, so it can't be paid too
+  // (#558). One that went through first is recorded now.
+  await cancelTypedCharge(ctx, inv.sourceId);
   if (!sessionId) return;
   try {
     // One paid while its webhook was missed is recorded now (checkout-reconcile.ts).
@@ -329,6 +337,10 @@ async function captureForInvoice(
       });
     if (!isInvoicePayable(inv) || orderInvoiceMinor(note) > invoiceOutstandingMinor(inv))
       throw new OpError(409, "This invoice has already been paid.", { code: "not_payable" });
+    // A Charge Card PaymentIntent staff opened for a typed card after this order was made: canceled
+    // in Stripe before PayPal takes the money, so staff's confirm fails (#632). One that went through
+    // first is recorded now, and this order isn't captured (an approved order costs nothing).
+    await cancelTypedCharge(ctx, inv.sourceId);
   }
   let order: PayPalOrder;
   try {
