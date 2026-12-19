@@ -235,6 +235,7 @@ describe("agreements", () => {
       "Signed by Sam Client (typed signature)",
       "Sent to Pat Partner <pat@example.com>",
       "Signed by Pat Partner (drawn signature)",
+      "Everyone signed: waiting for the countersignature",
       "Countersigned by Jane Doe (typed signature)",
       "Completed: everyone signed",
     ]);

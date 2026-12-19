@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { LinkedAgreements } from "../components/linked-agreements";
 import { paymentHistoryEntries } from "../lib/payment-history";
 import type { PaymentForHistory } from "../lib/payment-history";
 import { useQueryClient } from "@tanstack/react-query";
@@ -2685,6 +2686,16 @@ export function InvoiceDetailPage() {
         />
       </div>
 
+      <LinkedAgreements
+        filter={{ invoiceSourceId: inv.sourceId }}
+        note={(r) =>
+          r.onSignedSendInvoice && r.status === "completed"
+            ? "this invoice was sent when it was signed"
+            : r.onSignedSendInvoice
+              ? "this invoice is sent when it's signed"
+              : null
+        }
+      />
       <DocumentAttachments kind="invoice" sourceId={inv.sourceId} />
       <DocumentComments kind="invoice" sourceId={inv.sourceId} />
 

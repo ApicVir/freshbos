@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { LinkedAgreements } from "../components/linked-agreements";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -1296,6 +1297,7 @@ export function EstimateDetailPage() {
       {showProject ? (
         <ConvertToProjectModal estimate={est} onClose={() => setShowProject(false)} />
       ) : null}
+      <LinkedAgreements filter={{ estimateSourceId: est.sourceId }} />
       <DocumentAttachments kind="estimate" sourceId={est.sourceId} />
       <DocumentComments kind="estimate" sourceId={est.sourceId} />
 

@@ -100,9 +100,12 @@ export function PortalShell({
   children,
   title,
   t,
+  ownHeading = false,
 }: {
   /** The client's language, for the footer. */
   t?: Translate;
+  /** The page draws its own visible <h1>, so the shell leaves out its hidden one. */
+  ownHeading?: boolean;
   company?: PaperCompanyInfo;
   actions?: ReactNode;
   children: ReactNode;
@@ -138,7 +141,7 @@ export function PortalShell({
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{actions}</div>
       </header>
       <main style={{ maxWidth: 920, margin: "0 auto", padding: "24px 16px 0" }}>
-        {title ? <h1 className="sr-only">{title}</h1> : null}
+        {title && !ownHeading ? <h1 className="sr-only">{title}</h1> : null}
         {children}
       </main>
       <PortalFooter t={t} />
