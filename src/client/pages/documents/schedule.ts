@@ -10,6 +10,20 @@ import {
 import type { PaymentSchedule } from "../../../shared/payment-schedule";
 import type { PaperLineItem, PaperScheduleRow } from "../../components/kit/PaperDocument";
 
+/** What an invoice's late fee lines add up to, with their taxes, in minor units. */
+export function lateFeeMinorOf(lines: PaperLineItem[], currency?: string | null): number {
+  return lateFeeLinesMinor(
+    lines.map((l) => ({
+      qty: l.qty,
+      unitCost: l.rate,
+      taxRate1: l.taxName1 ? (l.taxPercent1 ?? 0) : 0,
+      taxRate2: l.taxName2 ? (l.taxPercent2 ?? 0) : 0,
+      lateFee: Boolean(l.lateFee),
+    })),
+    currency,
+  );
+}
+
 export function invoiceScheduleRows(input: {
   rawJson: unknown;
   lines: PaperLineItem[];
@@ -22,16 +36,7 @@ export function invoiceScheduleRows(input: {
   if (!schedule) return undefined;
   const totalMinor = parseMinor(String(input.amount ?? 0));
   const outstandingMinor = parseMinor(String(input.outstanding ?? input.amount ?? 0));
-  const lateFeeMinor = lateFeeLinesMinor(
-    input.lines.map((l) => ({
-      qty: l.qty,
-      unitCost: l.rate,
-      taxRate1: l.taxName1 ? (l.taxPercent1 ?? 0) : 0,
-      taxRate2: l.taxName2 ? (l.taxPercent2 ?? 0) : 0,
-      lateFee: Boolean(l.lateFee),
-    })),
-    input.currency,
-  );
+  const lateFeeMinor = lateFeeMinorOf(input.lines, input.currency);
   const raw = (input.rawJson ?? {}) as Record<string, unknown>;
   const applied = (raw.late_fee_applied ?? {}) as Record<string, unknown>;
   return scheduleProgress({

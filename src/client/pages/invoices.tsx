@@ -96,6 +96,7 @@ import { DocumentComments } from "./documents/comments";
 import { fetchShareLink } from "./documents/share-link";
 import {
   BulkAddPaymentsModal,
+  bulkPaymentsSummary,
   BulkMarkPaidModal,
   ExportInvoicesModal,
 } from "./documents/invoice-list-modals";
@@ -1434,41 +1435,35 @@ export function InvoicesPage() {
           onClose={() => setBulkPayments(null)}
           onConfirm={async ({ entries, sendClientNotification }) => {
             const byId = new Map(bulkPayments.rows.map((r) => [r.sourceId, r]));
-            let done = 0;
+            const paid: string[] = [];
             const skipped: string[] = [];
             const moved: string[] = [];
-            try {
-              for (const entry of entries) {
-                const inv = byId.get(entry.sourceId)!;
+            const failed: string[] = [];
+            // Every row is tried, and the toast names what happened to each (#427): one invoice
+            // that fails (deleted since the list loaded, say) doesn't stop the others.
+            for (const entry of entries) {
+              const inv = byId.get(entry.sourceId)!;
+              const label = inv.invoiceNumber ?? inv.sourceId;
+              try {
                 const result = await recordBulkPayment(apiSend, inv, {
                   ...entry,
                   sendClientNotification,
                 });
-                const label = inv.invoiceNumber ?? inv.sourceId;
-                if (result.status === "paid") done++;
+                if (result.status === "paid") paid.push(label);
                 else if (result.status === "already_paid") skipped.push(label);
                 else
                   moved.push(
                     `${label} (now ${money(result.outstanding, inv.currencyCode ?? defaultCurrency())})`,
                   );
+              } catch (err) {
+                failed.push(`${label} (${errorMessage(err)})`);
               }
-              const notes = [
-                skipped.length ? `already paid: ${skipped.join(", ")}` : "",
-                moved.length
-                  ? `not recorded, balance changed since the list loaded: ${moved.join(", ")}`
-                  : "",
-              ].filter(Boolean);
-              toast(
-                `Recorded ${done} payment(s)${notes.length ? `; ${notes.join("; ")}` : ""}`,
-                moved.length ? "error" : "success",
-              );
-              bulkPayments.clear();
-            } catch (err) {
-              toast(
-                `Recorded ${done} of ${entries.length} payment(s), then failed: ${errorMessage(err)}`,
-                "error",
-              );
             }
+            toast(
+              bulkPaymentsSummary({ paid, skipped, moved, failed }),
+              moved.length || failed.length ? "error" : "success",
+            );
+            if (!moved.length && !failed.length) bulkPayments.clear();
             setBulkPayments(null);
             qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
             qc.invalidateQueries({ queryKey: ["resources", "payments"] });

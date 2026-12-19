@@ -11866,6 +11866,11 @@ function executeSyncResourceAction(
     }
 
     case "duplicate": {
+      // A payment is money received once: a copy would be a second receipt (an overpayment credit
+      // on a paid invoice), and a copy of an online payment would claim to be from the gateway
+      // (#427). FreshBooks has no Duplicate for payments either: record a new one instead.
+      if (resource === "payments")
+        return { ok: false, error: "Payments can't be duplicated. Record a new payment instead." };
       const orig = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
       if (!orig) return { ok: false, error: `${resource} not found` };
 

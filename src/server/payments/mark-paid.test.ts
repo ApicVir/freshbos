@@ -177,6 +177,29 @@ describe("bulk Add Payments (#360, FreshBooks bulk payments)", () => {
     expect(s.credits()).toEqual([]);
   });
 
+  it("reports, and doesn't pay, a full-balance row whose balance rose (#427, reported by tommyent)", async () => {
+    const s = await setup();
+    const inv = await s.invoice();
+    const pay = (
+      await s.t.request("POST", "/api/resources/payments", {
+        invoiceSourceId: inv.sourceId,
+        amount: "300.00",
+        date: "2027-01-02",
+      })
+    ).json.data;
+    // The list loaded with $700 due; then the $300 payment was deleted.
+    const listed = { ...inv, outstanding: "700.00" };
+    expect((await s.t.request("DELETE", `/api/resources/payments/${pay.sourceId}`)).status).toBe(
+      200,
+    );
+    const entry = { date: "2027-01-05", type: "Check", note: "", amount: "700.00" };
+    expect(await recordBulkPayment(s.send, listed, entry)).toEqual({
+      status: "balance_changed",
+      outstanding: "1000.00",
+    });
+    expect(s.paymentsOf(inv.sourceId)).toHaveLength(0);
+  });
+
   it("records a confirmed overpayment as credit, like a single Add a Payment", async () => {
     const s = await setup();
     const inv = await s.invoice();

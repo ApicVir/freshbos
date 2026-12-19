@@ -539,6 +539,23 @@ describe("sending reminders", () => {
     expect(remindersPendingAt(s.t.db, s.t.sqlite)).toBeNull();
   });
 
+  it("sends nothing for a never-sent draft with a partial payment (#427, reported by tommyent)", async () => {
+    const s = setup();
+    const draft = s.invoice({ lateReminders: [ON(0)], status: "draft" });
+    createTypedResource(s.t.db, "payments", {
+      invoiceSourceId: draft.sourceId,
+      amount: "300.00",
+      date: s.today,
+    });
+    // It shows as sent (and overdue) only because of the payment.
+    expect(s.inv(draft.sourceId).rawJson.draft_until_paid).toBe(true);
+    await s.step(s.today);
+    await s.step(addIsoDays(s.today, 5));
+    expect(s.sends).toHaveLength(0);
+    await expect(sendReminderNow(s.deps, draft.sourceId)).rejects.toThrow(/draft/);
+    expect(s.sends).toHaveLength(0);
+  });
+
   it("reminds a partly paid invoice for what's left", async () => {
     const s = setup();
     const i = s.invoice({ lateReminders: [ON(0)] });

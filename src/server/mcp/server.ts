@@ -56,6 +56,7 @@ export const INVOICE_ACTIONS = [
   "send_by_email",
   "share_link",
   "apply_credit",
+  "send_reminder",
   "duplicate",
   "archive",
   "restore",

@@ -15,6 +15,29 @@ describe("editing a payment from the invoice (#360 item 9)", () => {
     });
   });
 
+  it("sends only what changed, so stale values from the invoice page aren't written back (#427)", () => {
+    // Loaded before someone else changed the amount; only the notes were edited here.
+    const loaded = {
+      sourceId: "p1",
+      amount: "400.00",
+      date: "2026-01-10",
+      type: "Check",
+      note: "",
+      gateway: null,
+    };
+    expect(
+      paymentEditBody(loaded, {
+        amount: "400.00",
+        date: "2026-01-10",
+        type: "Check",
+        notes: "Cheque #12",
+      }),
+    ).toEqual({ note: "Cheque #12" });
+    expect(
+      paymentEditBody(loaded, { amount: "400", date: "2026-01-10", type: "Check", notes: "" }),
+    ).toEqual({});
+  });
+
   it("changes only the notes of a Stripe or PayPal payment", () => {
     for (const gateway of ["Stripe", "PayPal"]) {
       const online = { sourceId: "p2", amount: "400.00", gateway };

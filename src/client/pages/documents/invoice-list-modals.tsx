@@ -102,6 +102,25 @@ export type BulkPaymentRow = {
 
 type RowFields = { date: string; type: string; note: string; amount: string };
 
+/** The toast after bulk Add Payments: which invoices were paid, and which weren't and why. */
+export function bulkPaymentsSummary(r: {
+  paid: string[];
+  skipped: string[];
+  moved: string[];
+  failed: string[];
+}): string {
+  return [
+    `Recorded ${r.paid.length} payment(s)${r.paid.length ? ` (${r.paid.join(", ")})` : ""}`,
+    r.skipped.length ? `already paid: ${r.skipped.join(", ")}` : "",
+    r.moved.length
+      ? `not recorded, balance changed since the list loaded: ${r.moved.join(", ")}`
+      : "",
+    r.failed.length ? `failed: ${r.failed.join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join("; ");
+}
+
 /**
  * Bulk Add a Payment, as in FreshBooks ("How do I add, edit, or delete a payment?"): "use the Apply
  * to All Payments section to give them the same Payment Dates, Internal Notes, and/or Payment Type.

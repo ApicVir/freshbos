@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { currencyDecimalsProblem } from "../../shared/currencies";
 import { Check, X } from "lucide-react";
 import {
@@ -12,6 +12,7 @@ import type { ClientRow, GenericRow } from "../lib/api";
 import { DecimalInput } from "../components/decimal-input";
 import { useToast } from "../components/toast";
 import { useToday } from "../lib/business";
+import { changedFields } from "../lib/changed-fields";
 import { fromMinor, toMinor } from "../../shared/business";
 import { compoundTaxLookup } from "../../shared/document-math";
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
@@ -108,6 +109,8 @@ export function OtherIncomeForm({
   const [clientId, setClientId] = useState(() =>
     String(rowRecord.clientSourceId ?? raw.clientid ?? ""),
   );
+  // What the form opened with, to send only the fields that change.
+  const initial = useRef({ source, category, date, method, amount, currency, note, clientId });
   // Two taxes are edited here, as on invoice lines; any further taxes (from an import) are kept.
   const [slots, setSlots] = useState<TaxSlot[]>(() =>
     [0, 1].map((i) => ({
@@ -210,9 +213,34 @@ export function OtherIncomeForm({
     };
     try {
       if (row) {
+        // Only what changed: the form's values come from the list row, which can be older than
+        // the version fetched when it opened, so unchanged fields aren't written back (#427).
+        const changed = changedFields(
+          {
+            sourceName: initial.current.source.trim(),
+            categoryName: initial.current.category,
+            paymentType: initial.current.method,
+            date: initial.current.date,
+            amount: (() => {
+              const a = parseAmount(initial.current.amount);
+              return a === null ? initial.current.amount : fromMinor(toMinor(a)).toFixed(2);
+            })(),
+            currencyCode: initial.current.currency,
+            taxes: initialTaxes,
+            clientSourceId: initial.current.clientId || null,
+            note: initial.current.note.trim(),
+          },
+          body,
+        );
+        if (Object.keys(changed).length === 0) {
+          onClose();
+          return;
+        }
+        // The tax is part of the amount: a new amount goes with its taxes.
+        if ("amount" in changed) changed.taxes = body.taxes;
         await update.mutateAsync({
           sourceId: row.sourceId,
-          body,
+          body: changed,
           expectedVersion: opened.current,
         });
         toast("Other income updated", "success");
