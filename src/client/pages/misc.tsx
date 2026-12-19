@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   Plus,
   RotateCcw,
+  Send,
   ShieldCheck,
   Trash2,
   Upload,
@@ -1516,6 +1517,7 @@ type TeamMemberRow = {
   level: number;
   email: string;
   phone?: string;
+  address?: string;
   billableRate: number;
   status: string;
   avatarBg: string;
@@ -1761,6 +1763,7 @@ export function TeamMembersPage() {
         level: Number(m.level ?? m.permissions?.level ?? preset.level),
         email: String(m.email || ""),
         phone: String(m.phone || ""),
+        address: String(m.address || ""),
         billableRate: parseNum(m.billableRate ?? 0),
         status: String(m.status || "Active"),
         avatarBg: style.bg,
@@ -1806,6 +1809,9 @@ export function TeamMembersPage() {
     capabilities: Record<string, boolean>;
     clientAccess: ClientAccess;
     assignedProjectIds: string[];
+    phone: string;
+    address: string;
+    message: string;
   }) => {
     const fullName = `${values.firstName} ${values.lastName}`.trim();
     const roleKey = (ROLE_PRESETS[values.role] ?? ROLE_PRESETS.Employee).key;
@@ -1829,6 +1835,11 @@ export function TeamMembersPage() {
       lastName: values.lastName.trim(),
       name: fullName,
       email: values.email.trim(),
+      phone: values.phone.trim(),
+      address: values.address.trim(),
+      ...(modalState?.mode === "create" && values.message.trim()
+        ? { message: values.message.trim() }
+        : {}),
       role: roleKey,
       jobTitle: values.jobTitle.trim(),
       billableRate: parseNum(values.billableRate),
@@ -1964,7 +1975,9 @@ export function TeamMembersPage() {
     await refreshTeamQueries();
     toast(
       nextVis === 0
-        ? `Restored ${member.fullName}`
+        ? member.status === "Deleted"
+          ? `Undeleted ${member.fullName}. Resend their invite so they can set a new password.`
+          : `Restored ${member.fullName}`
         : `Archived ${member.fullName}. Their recurring expenses are paused.`,
       "success",
     );
@@ -1977,7 +1990,7 @@ export function TeamMembersPage() {
     }
     if (
       !window.confirm(
-        `Remove ${member.fullName} from this business? They will no longer be able to sign in, and the recurring expenses they set up are deleted (the expenses already created stay). Archive them instead to keep those, paused.`,
+        `Delete ${member.fullName}? They can no longer sign in: their password, sessions and API tokens are removed, and the recurring expenses they set up are deleted (the expenses already created stay). Their time, expenses and name stay on your records, and you can undelete them from the deleted view (they'll need a new invite). Archive them instead to keep their recurring expenses, paused.`,
       )
     )
       return;
@@ -1994,7 +2007,7 @@ export function TeamMembersPage() {
       return;
     }
     await refreshTeamQueries();
-    toast(`Removed ${member.fullName}`, "success");
+    toast(`Deleted ${member.fullName}. You can undelete them from the deleted view.`, "success");
   };
 
   const columns: ListColumn<TeamMemberRow>[] = [
@@ -2251,13 +2264,28 @@ export function TeamMembersPage() {
             key: "status",
             label: "Status",
             type: "select",
-            options: ["Active", "Suspended", "Archived"],
+            options: ["Active", "Invited", "Suspended", "Archived"],
             match: (m, val) => m.status.toLowerCase() === val.toLowerCase(),
           },
         ]}
         onEditRow={(m) => setModalState({ mode: "edit", member: m })}
         onArchiveRow={canEditTeam ? handleArchiveMember : undefined}
         onDeleteRow={canDeleteTeam ? handleDeleteMember : undefined}
+        canDeleteRow={(m) => m.status !== "Deleted"}
+        moreRowActions={[
+          {
+            label: "Resend Invite",
+            icon: <Send size={14} />,
+            isVisible: (m) => canInvite && m.status === "Invited" && !m.hasPassword,
+            onClick: (m) => void handleResendInvite(m),
+          },
+          {
+            label: "Undelete",
+            icon: <RotateCcw size={14} />,
+            isVisible: (m) => canEditTeam && m.status === "Deleted",
+            onClick: (m) => void handleArchiveMember(m),
+          },
+        ]}
         resourceLabel="Team Members"
         getVisibilityState={(m) => m.visibilityState}
         showArchivedToggle={true}
@@ -2564,6 +2592,15 @@ function ProjectAssignmentPicker({
   );
   const shown = rows.filter((p) => p.name.toLowerCase().includes(search.toLowerCase()));
   const picked = new Set(value);
+  const allShownPicked = shown.length > 0 && shown.every((p) => picked.has(p.id));
+  const toggleAllShown = () => {
+    const shownIds = new Set(shown.map((p) => p.id));
+    onChange(
+      allShownPicked
+        ? value.filter((id) => !shownIds.has(id))
+        : [...value, ...shown.map((p) => p.id).filter((id) => !picked.has(id))],
+    );
+  };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <p className="muted" style={{ margin: 0, fontSize: 13 }}>
@@ -2593,21 +2630,41 @@ function ProjectAssignmentPicker({
         ) : shown.length === 0 ? (
           <span className="muted">No projects found.</span>
         ) : (
-          shown.map((p) => (
+          [
             <label
-              key={p.id}
-              style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}
+              key="__all"
+              style={{
+                display: "flex",
+                gap: 8,
+                alignItems: "center",
+                fontSize: 13,
+                fontWeight: 600,
+                borderBottom: "1px solid var(--border)",
+                paddingBottom: 6,
+              }}
             >
-              <input
-                type="checkbox"
-                checked={picked.has(p.id)}
-                onChange={(e) =>
-                  onChange(e.target.checked ? [...value, p.id] : value.filter((id) => id !== p.id))
-                }
-              />
-              <span>{p.name}</span>
-            </label>
-          ))
+              <input type="checkbox" checked={allShownPicked} onChange={toggleAllShown} />
+              <span>Select All Projects</span>
+            </label>,
+          ].concat(
+            shown.map((p) => (
+              <label
+                key={p.id}
+                style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}
+              >
+                <input
+                  type="checkbox"
+                  checked={picked.has(p.id)}
+                  onChange={(e) =>
+                    onChange(
+                      e.target.checked ? [...value, p.id] : value.filter((id) => id !== p.id),
+                    )
+                  }
+                />
+                <span>{p.name}</span>
+              </label>
+            )),
+          )
         )}
       </div>
       <div className="muted" style={{ fontSize: 12.5 }}>
@@ -2649,6 +2706,10 @@ function TeamMemberFormModal({
     capabilities: Record<string, boolean>;
     clientAccess: ClientAccess;
     assignedProjectIds: string[];
+    phone: string;
+    address: string;
+    /** Invites only: a personal message added to the invite email. */
+    message: string;
   }) => Promise<void>;
 }) {
   const toast = useToast();
@@ -2667,6 +2728,9 @@ function TeamMemberFormModal({
   const [lastName, setLastName] = useState(member?.lastName ?? "");
   const [username, setUsername] = useState(member?.username ?? "");
   const [email, setEmail] = useState(member?.email ?? "");
+  const [phone, setPhone] = useState(member?.phone ?? "");
+  const [address, setAddress] = useState(member?.address ?? "");
+  const [message, setMessage] = useState("");
   const [errors, setErrors] = useState<{ firstName?: string; email?: string }>({});
   const { currency: businessCurrency } = useBusinessProfile();
   const [role, setRole] = useState(member?.role ?? "Employee");
@@ -2724,6 +2788,12 @@ function TeamMemberFormModal({
       : []),
     { value: "Active", label: "Active", sublabel: "Can sign in and access permitted modules" },
     { value: "Suspended", label: "Suspended", sublabel: "Sign-in and API access blocked" },
+    ...(member?.status === "Archived"
+      ? [{ value: "Archived", label: "Archived", sublabel: "Signed out; restore to bring back" }]
+      : []),
+    ...(member?.status === "Deleted"
+      ? [{ value: "Deleted", label: "Deleted", sublabel: "Undelete to bring them back" }]
+      : []),
   ];
 
   const handleRoleChange = (nextRole: string) => {
@@ -2785,6 +2855,9 @@ function TeamMemberFormModal({
         capabilities,
         clientAccess,
         assignedProjectIds,
+        phone,
+        address,
+        message,
       });
     } finally {
       setSaving(false);
@@ -2918,11 +2991,40 @@ function TeamMemberFormModal({
               error={errors.email}
               placeholder="sarah@example.com"
             />
+            <TextField
+              label="Phone"
+              value={phone}
+              onChange={setPhone}
+              type="tel"
+              placeholder="e.g. 555-0100"
+            />
+            <Field label="Home Address" full>
+              <textarea
+                className="input"
+                rows={2}
+                maxLength={500}
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder="Street, city, region, postal code"
+              />
+            </Field>
             {mode === "create" ? (
-              <p className="muted" style={{ gridColumn: "1 / -1", margin: 0, fontSize: 13 }}>
-                They'll get an email with a link to set their own password. If email isn't set up,
-                you'll get a link to share with them instead.
-              </p>
+              <>
+                <p className="muted" style={{ gridColumn: "1 / -1", margin: 0, fontSize: 13 }}>
+                  They'll get an email with a link to set their own password. If email isn't set up,
+                  you'll get a link to share with them instead.
+                </p>
+                <Field label="Personal Message (optional)" full>
+                  <textarea
+                    className="input"
+                    rows={3}
+                    maxLength={2000}
+                    value={message}
+                    onChange={(e) => setMessage(e.target.value)}
+                    placeholder="Added to the invite email"
+                  />
+                </Field>
+              </>
             ) : member && onAccountAction ? (
               <Field label="Sign-in">
                 {member.hasPassword ? (
@@ -2954,7 +3056,12 @@ function TeamMemberFormModal({
                 <Select value={role} options={ROLE_OPTIONS} onChange={handleRoleChange} />
               </Field>
             </fieldset>
-            <Field label={`Billable Rate (${businessCurrency} per hour, optional)`}>
+            <Field
+              label={`Billable Rate (${businessCurrency} per hour, optional)`}
+              hint={
+                'Used on projects billed at "Team member rates". A change also applies to their time that isn\'t invoiced yet; time already on an invoice keeps its rate.'
+              }
+            >
               <MoneyInput
                 value={billableRate}
                 onChange={setBillableRate}

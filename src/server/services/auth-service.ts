@@ -165,6 +165,8 @@ export interface TeamMemberRecord {
   fullName: string;
   email: string;
   phone: string;
+  /** Home address (FreshBooks: team member profile → Home Address), free text. */
+  address: string;
   jobTitle: string;
   role: RoleName;
   roleLabel: string;
@@ -276,6 +278,7 @@ function buildMemberRecord(
     fullName,
     email,
     phone: String(uRaw.phone ?? mRaw.phone ?? ""),
+    address: String(uRaw.address ?? mRaw.address ?? ""),
     jobTitle: String(mRaw.jobTitle ?? mRaw.job_title ?? uRaw.jobTitle ?? resolvedPerms.roleLabel),
     role,
     roleLabel: resolvedPerms.roleLabel,
@@ -497,6 +500,7 @@ export function createTeamMemberRecord(
   // (Settings → Team → Default Client Access, read then, as in FreshBooks).
   const clientAccessPending = status === "Invited" && body.clientAccess === undefined;
   const phone = cleanString(body.phone, 40);
+  const address = cleanString(body.address, 500);
 
   const business = getPrimaryBusiness(db);
   const businessSourceId = business?.sourceId ?? "";
@@ -521,6 +525,7 @@ export function createTeamMemberRecord(
         last_name: lastName,
         email,
         phone,
+        address,
         role,
         jobTitle,
         billableRate,
@@ -552,6 +557,7 @@ export function createTeamMemberRecord(
         name: [firstName, lastName].filter(Boolean).join(" "),
         email,
         phone,
+        address,
         jobTitle,
         role: resolved.roleLabel,
         billableRate,
@@ -708,6 +714,7 @@ export function updateTeamMemberRecord(
       ? normalizeHourlyRate(body.billableRate ?? body.rate ?? 0)
       : member.billableRate;
   const phone = body.phone !== undefined ? cleanString(body.phone, 40) : member.phone;
+  const address = body.address !== undefined ? cleanString(body.address, 500) : member.address;
 
   const customPermissions =
     body.customPermissions !== undefined
@@ -721,20 +728,27 @@ export function updateTeamMemberRecord(
       ? Number(body.visibilityState) || 0
       : body.vis_state !== undefined
         ? Number(body.vis_state) || 0
-        : body.status === "Archived"
-          ? 1
-          : body.status === "Active"
-            ? 0
-            : member.visibilityState;
+        : body.status === "Deleted"
+          ? 2
+          : body.status === "Archived"
+            ? 1
+            : body.status === "Active" || body.status === "Invited"
+              ? 0
+              : member.visibilityState;
   const allowedStatuses = ["Active", "Invited", "Suspended", "Archived", "Deleted"];
-  const status =
+  let status =
     body.status !== undefined && allowedStatuses.includes(String(body.status))
       ? String(body.status)
       : nextVis === 2
         ? "Deleted"
         : nextVis === 1
           ? "Archived"
-          : member.status;
+          : nextVis === 0 && (member.status === "Deleted" || member.status === "Archived")
+            ? "Active"
+            : member.status;
+  // Deleting removed the member's password, so an undeleted member who hasn't set a new one is
+  // Invited (they sign in again through a fresh invite link), not Active.
+  if (member.status === "Deleted" && status === "Active" && !member.hasPassword) status = "Invited";
 
   const assignedProjectIds = Array.isArray(body.assignedProjectIds)
     ? body.assignedProjectIds.map(String).slice(0, 500)
@@ -751,6 +765,7 @@ export function updateTeamMemberRecord(
     last_name: lastName,
     email,
     phone,
+    address,
     role,
     jobTitle,
     billableRate,
@@ -800,6 +815,7 @@ export function updateTeamMemberRecord(
           name: fullName,
           email,
           phone,
+          address,
           jobTitle,
           role: resolved.roleLabel,
           billableRate,
@@ -856,6 +872,13 @@ export function updateTeamMemberRecord(
   return getTeamMemberByUserId(db, userRow.sourceId)!;
 }
 
+/**
+ * Deletes a member from the team, as FreshBooks does: they can't sign in and leave the active list,
+ * but the member record stays (status Deleted, visibilityState 2) so their name stays on their time,
+ * reports and the audit log, their billable rate keeps valuing their unbilled time, and they can be
+ * undeleted from the deleted view. The caller removes their password, sessions and tokens
+ * (deleteUserAuthData).
+ */
 export function deleteTeamMemberRecord(db: AppDatabase, identifier: string): TeamMemberRecord {
   const found = findTeamMemberByIdentifier(db, identifier);
   if (!found) throw new TeamMemberError("Team member not found", 404);
@@ -863,12 +886,13 @@ export function deleteTeamMemberRecord(db: AppDatabase, identifier: string): Tea
   if (isLastActiveOwner(db, member)) {
     throw new TeamMemberError("Cannot delete the last owner");
   }
-  db.delete(memberships).where(eq(memberships.userSourceId, userRow.sourceId)).run();
-  db.delete(permissions)
-    .where(eq(permissions.key, `member:${member.sourceId}`))
-    .run();
-  db.delete(users).where(eq(users.sourceId, userRow.sourceId)).run();
-  return member;
+  updateTeamMemberRecord(db, userRow.sourceId, { status: "Deleted", visibilityState: 2 });
+  const fresh = db.select().from(users).where(eq(users.sourceId, userRow.sourceId)).get();
+  const raw = isRecord(fresh?.rawJson) ? { ...fresh!.rawJson } : {};
+  raw.hasPassword = false;
+  raw.deletedAt = new Date().toISOString();
+  db.update(users).set({ rawJson: raw }).where(eq(users.sourceId, userRow.sourceId)).run();
+  return getTeamMemberByUserId(db, userRow.sourceId) ?? member;
 }
 
 /** Updates `lastLoginAt` on the user (non-secret metadata). */

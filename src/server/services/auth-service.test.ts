@@ -255,8 +255,8 @@ describe("auth-service", () => {
     expect(updated.permissions.modules.reports).toBe(true);
 
     deleteTeamMemberRecord(db, employee.userSourceId);
-    expect(findTeamMemberByIdentifier(db, "lee@example.com")).toBeNull();
-    expect(listTeamMembers(db).length).toBe(3);
+    expect(findTeamMemberByIdentifier(db, "lee@example.com")?.member.status).toBe("Deleted");
+    expect(listTeamMembers(db).filter((m) => m.status !== "Deleted").length).toBe(3);
   });
 
   it("denies unlisted endpoints and identity tables by default", () => {
