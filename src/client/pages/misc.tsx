@@ -1952,12 +1952,17 @@ export function TeamMembersPage() {
     member.status === "Active" &&
     teamMembers.filter((m) => m.role === "Owner" && m.status === "Active").length <= 1;
 
-  const handleArchiveMember = async (member: TeamMemberRow) => {
-    if (isLastActiveOwner(member)) {
+  /**
+   * Archive, or restore (and undelete), one member. Each action does only what it says: Archive on a
+   * selection that included archived members used to restore them (#342).
+   */
+  const setMemberArchived = async (member: TeamMemberRow, archive: boolean) => {
+    if ((member.visibilityState !== 0) === archive) return;
+    if (archive && isLastActiveOwner(member)) {
       toast("The only active Owner cannot be archived", "error");
       return;
     }
-    const nextVis = member.visibilityState === 0 ? 1 : 0;
+    const nextVis = archive ? 1 : 0;
     const nextStatus = nextVis === 0 ? "Active" : "Archived";
     const resp = await fetch(`/api/team-members/${encodeURIComponent(member.sourceId)}`, {
       method: "PUT",
@@ -1985,6 +1990,8 @@ export function TeamMembersPage() {
       "success",
     );
   };
+  const handleArchiveMember = (member: TeamMemberRow) => setMemberArchived(member, true);
+  const handleRestoreMember = (member: TeamMemberRow) => setMemberArchived(member, false);
 
   const handleDeleteMember = async (member: TeamMemberRow) => {
     if (isLastActiveOwner(member)) {
@@ -2273,6 +2280,7 @@ export function TeamMembersPage() {
         ]}
         onEditRow={(m) => setModalState({ mode: "edit", member: m })}
         onArchiveRow={canEditTeam ? handleArchiveMember : undefined}
+        onRestoreRow={canEditTeam ? handleRestoreMember : undefined}
         onDeleteRow={canDeleteTeam ? handleDeleteMember : undefined}
         canDeleteRow={(m) => m.status !== "Deleted"}
         moreRowActions={[
@@ -2286,7 +2294,7 @@ export function TeamMembersPage() {
             label: "Undelete",
             icon: <RotateCcw size={14} />,
             isVisible: (m) => canEditTeam && m.status === "Deleted",
-            onClick: (m) => void handleArchiveMember(m),
+            onClick: (m) => void handleRestoreMember(m),
           },
         ]}
         resourceLabel="Team Members"

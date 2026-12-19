@@ -419,7 +419,12 @@ export function ClientsPage() {
       withInvoices.length > 0
         ? `\n\n${withInvoices.length === 1 && rows.length === 1 ? "This client has" : `${withInvoices.length} of these clients have`} invoices. The invoices are kept, but the client will be hidden. Consider archiving instead.`
         : "";
-    if (!window.confirm(`Delete ${label}?${warning}`)) return;
+    if (
+      !window.confirm(
+        `Delete ${label}?${warning}\n\nTheir recurring templates and retainers stop issuing invoices until the client is restored.`,
+      )
+    )
+      return;
     let failed = 0;
     for (const c of rows) {
       try {
@@ -957,9 +962,22 @@ export function ClientsPage() {
               },
             ]}
             bulkActions={[
+              // Its own bulk actions replace the table's default bar, so Archive and Delete are
+              // listed here too (#342), each offered only where it does something.
+              {
+                label: "Archive",
+                icon: <Archive size={13} />,
+                isVisible: (rows) => rows.some((c) => tableVisibility(c) === 0),
+                onClick: async (rows, clear) => {
+                  for (const c of rows.filter((r) => tableVisibility(r) === 0))
+                    await handleArchiveRow(c);
+                  clear();
+                },
+              },
               {
                 label: "Restore",
                 icon: <RotateCcw size={13} />,
+                isVisible: (rows) => rows.some((c) => tableVisibility(c) !== 0),
                 onClick: async (rows, clear) => {
                   const toRestore = rows.filter((c) => tableVisibility(c) !== 0);
                   if (toRestore.length === 0) {
@@ -993,6 +1011,16 @@ export function ClientsPage() {
                     },
                   ]
                 : []),
+              {
+                label: "Delete",
+                icon: <Trash2 size={13} />,
+                danger: true,
+                isVisible: (rows) => rows.every((c) => tableVisibility(c) !== 2),
+                onClick: async (rows, clear) => {
+                  await deleteClients(rows);
+                  clear();
+                },
+              },
             ]}
             advancedSearchContent={
               <div>
@@ -1698,7 +1726,12 @@ export function ClientDetailPage() {
                     clientInvoices.length > 0
                       ? `\n\nThis client has ${clientInvoices.length} invoice${clientInvoices.length === 1 ? "" : "s"}. The invoices and payments are kept, but the client will be hidden. Consider archiving instead.`
                       : "";
-                  if (!window.confirm(`Delete ${name}?${warning}`)) return;
+                  if (
+                    !window.confirm(
+                      `Delete ${name}?${warning}\n\nTheir recurring templates and retainers stop issuing invoices until the client is restored.`,
+                    )
+                  )
+                    return;
                   try {
                     await deleteClient.mutateAsync(effectiveClientId);
                     toast(`Deleted ${name}`, "success");

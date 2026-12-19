@@ -2563,6 +2563,8 @@ export function TimeTrackingPage() {
         <DataTable
           title="All Time Entries"
           resourceLabel="Time Entries"
+          // Time entries are never archived, and Delete removes them for good (#342).
+          showArchivedToggle={false}
           rows={listQuery.data?.rows ?? []}
           columns={allColumns}
           rowKey={(e) => e.sourceId}

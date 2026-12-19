@@ -3789,6 +3789,8 @@ export function RecurringTemplatesPage() {
 interface RetainerRow {
   sourceId: string;
   clientSourceId?: string | null;
+  /** 0 active, 1 deleted, 2 archived. */
+  visibilityState?: number | null;
   status?: string | null;
   amount?: string | null;
   currencyCode?: string | null;
@@ -3871,9 +3873,25 @@ export function RetainersPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
-  const retainers = useResourceList<RetainerRow>("retainers");
+  // Archived and deleted retainers too, for the archived and deleted views (#342).
+  const retainers = useResourceList<RetainerRow>("retainers", undefined, {
+    list: { includeArchived: true, includeDeleted: true },
+  });
   const createRetainer = useCreateResource<RetainerRow>("retainers");
   const deleteRetainer = useDeleteResource("retainers");
+  const updateRetainer = useUpdateResource("retainers");
+  /** Archive (visibilityState 2) or restore (0) retainers. Archived ones keep billing, as in FreshBooks. */
+  const setRetainersVisibility = async (list: RetainerRow[], visibilityState: 0 | 2) => {
+    const verb = visibilityState === 0 ? "Restored" : "Archived";
+    const results = await Promise.allSettled(
+      list.map((r) =>
+        updateRetainer.mutateAsync({ sourceId: r.sourceId, body: { visibilityState } }),
+      ),
+    );
+    const failed = results.filter((x) => x.status === "rejected").length;
+    if (failed) toast(`${verb} ${list.length - failed} retainer(s); ${failed} failed`, "error");
+    else toast(`${verb} ${list.length} retainer(s)`, "success");
+  };
   const run = useRunAction();
 
   // ?new=retainer (the dashboard's Create New… menu) opens New Retainer.
@@ -4073,8 +4091,17 @@ export function RetainersPage() {
         }}
         emptyMessage="No retainers yet. Click + to create a retainer."
         onRowClick={(r) => setUsageFor(r.sourceId)}
+        onArchiveRow={(r) => void setRetainersVisibility([r], 2)}
+        onBulkArchive={(list) => void setRetainersVisibility(list, 2)}
+        onRestoreRow={(r) => void setRetainersVisibility([r], 0)}
+        onBulkRestore={(list) => void setRetainersVisibility(list, 0)}
         onDeleteRow={(r) => {
-          if (!window.confirm("Delete this retainer?")) return;
+          if (
+            !window.confirm(
+              "Delete this retainer? It stops invoicing. You can restore it from the deleted view.",
+            )
+          )
+            return;
           deleteRetainer.mutate(r.sourceId, {
             onSuccess: () => toast("Retainer deleted", "success"),
             onError: (err) =>
@@ -4090,6 +4117,7 @@ export function RetainersPage() {
           {
             label: "Generate Retainer Invoice",
             icon: <Play size={14} />,
+            isVisible: (r) => Number(r.visibilityState ?? 0) !== 1,
             onClick: (r) =>
               run(async () => {
                 // The server bills the next period (fee, included hours, excess rate) and moves the

@@ -172,6 +172,23 @@ function isPublicPath(pathname: string): boolean {
 /** Matches of each kind the search box asks the server for. */
 const SEARCH_FETCH = 5;
 
+/** A search result's stored vis_state: 0 active, 1 deleted, 2 archived. */
+function searchVisibility(row: Record<string, unknown>): number {
+  const raw =
+    row.rawJson && typeof row.rawJson === "object" ? (row.rawJson as Record<string, unknown>) : {};
+  return Number(row.visibilityState ?? row.visibility_state ?? raw.vis_state ?? 0) || 0;
+}
+
+/** "Archived" after an archived search result's name. */
+function ArchivedTag({ row }: { row: Record<string, unknown> }) {
+  if (searchVisibility(row) !== 2) return null;
+  return (
+    <span className="muted" style={{ fontSize: 12, marginLeft: 6 }}>
+      (Archived)
+    </span>
+  );
+}
+
 export function AppShell() {
   const currentPathname = useRouterState({ select: (s) => s.location.pathname });
   // Default tab title for the page ("Invoices · Freshbos"). A layout effect, so a page's own
@@ -1008,18 +1025,21 @@ function TopBar({
   const searchOn = searching && typed.length > 0;
   const clientsQuery = useResourceList<Record<string, unknown>>("clients", typed, {
     enabled: searchOn && canUse(permissions, "clients"),
-    list: { limit: SEARCH_FETCH },
+    // Archived records are found too, as in FreshBooks ("in most searches") (#342).
+    list: { limit: SEARCH_FETCH, includeArchived: true },
   });
   const invoicesQuery = useResourceList<Record<string, unknown>>("invoices", typed, {
     enabled: searchOn && canUse(permissions, "invoices"),
-    list: { limit: SEARCH_FETCH },
+    // Archived records are found too, as in FreshBooks ("in most searches") (#342).
+    list: { limit: SEARCH_FETCH, includeArchived: true },
   });
   const estimatesQuery = useResourceList<Record<string, unknown>>("estimates", typed, {
     enabled: searchOn && canUse(permissions, "estimates"),
-    list: { limit: SEARCH_FETCH },
+    // Archived records are found too, as in FreshBooks ("in most searches") (#342).
+    list: { limit: SEARCH_FETCH, includeArchived: true },
   });
   const expensesQuery = useExpenses(
-    { q: typed, limit: SEARCH_FETCH },
+    { q: typed, limit: SEARCH_FETCH, includeArchived: true },
     { enabled: searchOn && canUse(permissions, "expenses") },
   );
 
@@ -1099,7 +1119,8 @@ function TopBar({
       clients: (clientsQuery.data ?? []).slice(0, 4),
       invoices: (invoicesQuery.data ?? []).slice(0, 4),
       estimates: (estimatesQuery.data ?? []).slice(0, 3),
-      expenses: (expensesQuery.data ?? []).slice(0, 4),
+      // Archived expenses, not deleted ones (includeArchived returns both).
+      expenses: (expensesQuery.data ?? []).filter((e) => searchVisibility(e) !== 1).slice(0, 4),
     };
   }, [typed, clientsQuery.data, invoicesQuery.data, estimatesQuery.data, expensesQuery.data]);
 
@@ -1230,7 +1251,10 @@ function TopBar({
                             type="button"
                             {...resultProps(`/clients/${encodeURIComponent(id)}`)}
                           >
-                            <span>{name}</span>
+                            <span>
+                              {name}
+                              <ArchivedTag row={c} />
+                            </span>
                             <span className="muted" style={{ fontSize: 12 }}>
                               {String(c.email ?? "")}
                             </span>
@@ -1257,6 +1281,7 @@ function TopBar({
                               {inv.current_organization
                                 ? ` — ${String(inv.current_organization)}`
                                 : ""}
+                              <ArchivedTag row={inv} />
                             </span>
                             <span style={{ fontWeight: 600 }}>
                               {formatMoney(value as number | string, currency)}
@@ -1284,6 +1309,7 @@ function TopBar({
                               {est.current_organization
                                 ? ` — ${String(est.current_organization)}`
                                 : ""}
+                              <ArchivedTag row={est} />
                             </span>
                             <span style={{ fontWeight: 600 }}>
                               {formatMoney(value as number | string, currency)}
@@ -1308,6 +1334,7 @@ function TopBar({
                             <span>
                               {exp.vendor || "Expense"} —{" "}
                               {exp.category_name || "Uncategorized Expenses"}
+                              <ArchivedTag row={exp} />
                             </span>
                             <span style={{ fontWeight: 600 }}>
                               {formatMoney(
