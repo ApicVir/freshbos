@@ -5032,6 +5032,29 @@ export function paymentMethodOptions(current?: string | null): Option[] {
     : PAYMENT_METHODS;
 }
 
+/**
+ * Options for the Payments list's Payment Method filter: the manual types, plus any other stored
+ * payment types in the books (older FreshBooks card types like VISA, applied Credit, Stripe, or
+ * imported methods) and the active filter value. Case-insensitive deduplication matches
+ * filterPaymentList.
+ */
+export function paymentMethodFilterOptions(
+  stored: ReadonlyArray<string | null | undefined> = [],
+  active?: string | null,
+): Option[] {
+  const out: Option[] = [...PAYMENT_METHODS];
+  const seen = new Set(out.map((m) => m.value.toLowerCase()));
+  for (const raw of [...stored, active]) {
+    const value = (raw ?? "").trim();
+    if (!value) continue;
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ value, label: value });
+  }
+  return out;
+}
+
 /** Returns an error message for an invalid payment amount, or null. Overpayment needs confirmation. */
 function validatePaymentAmount(
   amount: string,
@@ -5602,7 +5625,11 @@ export function PaymentModal({
       ) : null}
       {notesOnly ? null : (
         <Field label="Payment Method">
-          <Select value={type} options={paymentMethodOptions(type)} onChange={setType} />
+          <Select
+            value={type}
+            options={paymentMethodOptions(payment?.type || type)}
+            onChange={setType}
+          />
         </Field>
       )}
       <TextField

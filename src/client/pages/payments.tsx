@@ -123,19 +123,7 @@ import {
   otherIncomeTableVisibility,
   otherIncomeVisibility,
 } from "./other-income-form";
-
-const PAYMENT_METHOD_OPTIONS = [
-  "Check",
-  "Bank Transfer",
-  "Credit Card",
-  "VISA",
-  "MASTERCARD",
-  "AMEX",
-  "PayPal",
-  "Cash",
-  "ACH",
-  "Credit",
-];
+import { paymentMethodFilterOptions, paymentMethodOptions } from "./forms";
 
 type PaymentRowExtended = PaymentRow & {
   gateway?: string | null;
@@ -184,6 +172,7 @@ type PaymentsPageData = {
   rows: Array<PaymentRowExtended & { clientName?: string; invoiceNumber?: string | null }>;
   total: number;
   currencies: string[];
+  methods?: string[];
 };
 
 const PAYMENT_SORT_KEYS = new Set(["client_invoice", "date", "type_gateway", "amount"]);
@@ -837,7 +826,10 @@ export function PaymentsPage() {
       key: "method",
       label: "Payment Method",
       type: "select",
-      options: PAYMENT_METHOD_OPTIONS,
+      options: paymentMethodFilterOptions(
+        paymentsQuery.data?.methods,
+        paymentsTable?.filters?.method,
+      ),
       match: (row: PaymentRowExtended, val: string) =>
         (row.type ?? "").toLowerCase() === val.toLowerCase(),
     },
@@ -1310,13 +1302,9 @@ export function PaymentsPage() {
                       disabled={Boolean(editingGateway)}
                       onChange={(e) => setPayMethod(e.target.value)}
                     >
-                      {/* A stored method that isn't in the list (Credit Card, an imported one) shows as itself. */}
-                      {(PAYMENT_METHOD_OPTIONS.includes(payMethod)
-                        ? PAYMENT_METHOD_OPTIONS
-                        : [payMethod, ...PAYMENT_METHOD_OPTIONS]
-                      ).map((m) => (
-                        <option key={m} value={m}>
-                          {m}
+                      {paymentMethodOptions(editingLoaded?.fields.type ?? payMethod).map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
                         </option>
                       ))}
                     </select>
