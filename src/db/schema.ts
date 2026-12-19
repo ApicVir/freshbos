@@ -764,6 +764,8 @@ export const projectMemberRates = sqliteTable(
     billableRate: real("billable_rate"),
     costRate: real("cost_rate"),
     updatedAt: text("updated_at"),
+    /** The billable rate's currency (migration 55, #756); null = the business's base currency. */
+    currencyCode: text("currency_code"),
   },
   (table) => ({
     projectUserUnique: uniqueIndex("project_member_rates_project_user_unique").on(

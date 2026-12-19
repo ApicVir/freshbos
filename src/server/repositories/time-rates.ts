@@ -31,13 +31,15 @@ import type { TimeInvoiceFormat } from "../../shared/time-entry-times";
 import type { EntryRate } from "../../shared/time-rates";
 import { loadReportBusinessInfo } from "./business-info";
 import { lineAmountIn, toThousandths } from "../../shared/money";
-import { memberRateBook } from "./project-member-rates";
+import { entryCurrencyResolver, memberRateBook } from "./project-member-rates";
 
 export type RateEntry = {
   projectSourceId?: string | null;
   serviceSourceId?: string | null;
   taskSourceId?: string | null;
   identitySourceId?: string | null;
+  /** The entry's client: with its project's, the currency it bills in (#756). */
+  clientSourceId?: string | null;
 };
 
 type ProjectRow = typeof projects.$inferSelect;
@@ -83,6 +85,7 @@ export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
   );
   // The member's rate on the entry's project (#559), else their profile rate.
   const memberRates = memberRateBook(db);
+  const currencyOf = entryCurrencyResolver(db);
   const project = (id: string | null | undefined) => (id ? projectById.get(id) : undefined);
   const roundTo = timeRoundingMinutes(db);
   return {
@@ -96,8 +99,9 @@ export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
           : null,
         serviceRate: te.serviceSourceId ? serviceRate.get(te.serviceSourceId) : null,
         taskRate: te.taskSourceId ? taskRate.get(te.taskSourceId) : null,
+        // Only a rate in the currency the time bills in (#756).
         teamMemberRate: te.identitySourceId
-          ? memberRates.billableRate(te.projectSourceId, te.identitySourceId)
+          ? memberRates.billableRate(te.projectSourceId, te.identitySourceId, currencyOf(te))
           : null,
         businessRate,
         explicitRate,
