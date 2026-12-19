@@ -3573,6 +3573,22 @@ export type AgreementPdfInput = {
   images?: Map<string, PdfImage> | null;
 };
 
+/** A date as the agreement text writes it ("January 1, 2027", "1 janvier 2027"), in the document's locale. */
+function fmtLongDate(dateStr: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
+  if (!m) return dateStr;
+  try {
+    return new Intl.DateTimeFormat(DOC_LOCALE, {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))));
+  } catch {
+    return dateStr.slice(0, 10);
+  }
+}
+
 /** An ISO time as "YYYY-MM-DD HH:MM:SS" in UTC, for the audit trail. */
 function utcStamp(iso: string): string {
   const d = new Date(iso);
@@ -3601,8 +3617,10 @@ function renderAgreementPdfBuffer(
   });
   const facts = [
     at("agreementNo", { number: input.number }),
-    input.clientName ? `${at("preparedFor")}: ${input.clientName}` : "",
-    input.effectiveDate ? `${at("effectiveDate")}: ${fmtDate(input.effectiveDate)}` : "",
+    input.clientName ? at("labelValue", { label: at("preparedFor"), value: input.clientName }) : "",
+    input.effectiveDate
+      ? at("labelValue", { label: at("effectiveDate"), value: fmtLongDate(input.effectiveDate) })
+      : "",
   ].filter(Boolean);
   for (const fact of facts) {
     pdf.drawText(fact, 48, pdf.y, { fontSize: 9.5, color: MUTED_RGB });

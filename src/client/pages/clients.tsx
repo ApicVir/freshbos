@@ -1,4 +1,5 @@
 import { useId, useMemo, useRef, useState } from "react";
+import { LinkedAgreements } from "../components/linked-agreements";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -1244,7 +1245,8 @@ type DetailFolderTab =
   | "estimates"
   | "expenses"
   | "projects"
-  | "time";
+  | "time"
+  | "agreements";
 
 export function ClientDetailPage() {
   const { clientId } = useParams({ from: "/clients/$clientId" });
@@ -1253,6 +1255,8 @@ export function ClientDetailPage() {
   const can = useCanRequest();
   // Employees see the clients they work with, read-only: no edits to the client or its contacts.
   const canEditContacts = can("PUT", "/api/resources/clientContacts/x");
+  // Agreements sit with the Estimates module (#361).
+  const canSeeAgreements = can("GET", "/api/agreements");
   const [invitingToPortal, setInvitingToPortal] = useState(false);
   const canMerge = useCanMergeClients();
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -2203,6 +2207,7 @@ export function ClientDetailPage() {
           { value: "expenses", label: "Expenses" },
           { value: "projects", label: "Projects" },
           { value: "time", label: "Time Tracking" },
+          ...(canSeeAgreements ? [{ value: "agreements" as const, label: "Agreements" }] : []),
         ]}
         value={subTab}
         onChange={setSubTab}
@@ -2639,6 +2644,22 @@ export function ClientDetailPage() {
           emptyMessage={`No projects linked to ${name}.`}
         />
       )}
+
+      {/* Tab 11: Agreements, with a link to the full list for this client */}
+      {subTab === "agreements" && canSeeAgreements ? (
+        <>
+          <LinkedAgreements
+            filter={{ clientSourceId: effectiveClientId }}
+            title={`Agreements for ${name}`}
+            showEmpty
+          />
+          <p style={{ fontSize: 13 }}>
+            <a href={`/agreements?client=${encodeURIComponent(effectiveClientId)}`}>
+              Open in Agreements
+            </a>
+          </p>
+        </>
+      ) : null}
 
       {/* Tab 10: Time Tracking */}
       {subTab === "time" && (

@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { LinkedAgreements } from "../components/linked-agreements";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -1320,7 +1321,21 @@ export function RecurringTemplateFormPage() {
 
 export function RecurringTemplateEditPage() {
   const { templateId } = useParams({ from: "/recurring-templates/$templateId/edit" });
-  return <RecurringTemplateEditor templateId={templateId} />;
+  return (
+    <>
+      <RecurringTemplateEditor templateId={templateId} />
+      <LinkedAgreements
+        filter={{ recurringProfileSourceId: templateId }}
+        note={(r) =>
+          r.onSignedActivateRecurring
+            ? r.status === "completed"
+              ? "this template was activated when it was signed"
+              : "this template is activated when it's signed"
+            : null
+        }
+      />
+    </>
+  );
 }
 
 export function EstimateFormPage() {

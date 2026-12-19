@@ -42,6 +42,8 @@ Agreements are under **Estimates → Agreements** in the sidebar.
 
 **Save draft** keeps it as a draft. **Save and send** sends it.
 
+The linked client, estimate, invoice and recurring template pages list their agreements and link back to them (the client's **Agreements** tab). The Agreements list can be filtered by client.
+
 ## Sending and the signed text
 
 Sending fills in the merge fields and fixes the text. After that it can't be edited. To change a sent agreement, **Void** it, then **Duplicate** it, change the copy and send that.
@@ -104,18 +106,18 @@ AI assistants connected over [MCP](mcp.md) can read agreements: `list_agreements
 
 ## API
 
-| Method and path                               | What it does                                   |
-| --------------------------------------------- | ---------------------------------------------- |
-| `GET /api/agreements`                         | List (`?status=`, `?clientSourceId=`)          |
-| `POST /api/agreements`                        | Create a draft (optionally `templateSourceId`) |
-| `GET`, `PUT`, `DELETE /api/agreements/:id`    | Read, change a draft, delete                   |
-| `POST /api/agreements/:id/send`               | Send for signature                             |
-| `POST /api/agreements/:id/remind`             | Remind the signers whose turn it is            |
-| `POST /api/agreements/:id/void`               | Void (`{ reason }`)                            |
-| `POST /api/agreements/:id/countersign`        | Countersign (`{ signature, consent: true }`)   |
-| `POST /api/agreements/:id/duplicate`          | Copy into a new draft                          |
-| `GET /api/agreements/:id/pdf`                 | The signed PDF, or the PDF so far              |
-| `GET`, `POST /api/agreements/templates`       | List and create templates                      |
-| `PUT`, `DELETE /api/agreements/templates/:id` | Change and delete a template                   |
+| Method and path                               | What it does                                                                                                                        |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/agreements`                         | List (`?status=`, `?clientSourceId=`, `?estimateSourceId=`, `?invoiceSourceId=`, `?recurringProfileSourceId=`, `?projectSourceId=`) |
+| `POST /api/agreements`                        | Create a draft (optionally `templateSourceId`)                                                                                      |
+| `GET`, `PUT`, `DELETE /api/agreements/:id`    | Read, change a draft, delete                                                                                                        |
+| `POST /api/agreements/:id/send`               | Send for signature                                                                                                                  |
+| `POST /api/agreements/:id/remind`             | Remind the signers whose turn it is                                                                                                 |
+| `POST /api/agreements/:id/void`               | Void (`{ reason }`)                                                                                                                 |
+| `POST /api/agreements/:id/countersign`        | Countersign (`{ signature, consent: true }`)                                                                                        |
+| `POST /api/agreements/:id/duplicate`          | Copy into a new draft                                                                                                               |
+| `GET /api/agreements/:id/pdf`                 | The signed PDF, or the PDF so far                                                                                                   |
+| `GET`, `POST /api/agreements/templates`       | List and create templates                                                                                                           |
+| `PUT`, `DELETE /api/agreements/templates/:id` | Change and delete a template                                                                                                        |
 
 A signature is `{ "type": "typed", "text": "Full Name" }` or `{ "type": "drawn", "text": "Full Name", "image": "data:image/png;base64,…" }`.

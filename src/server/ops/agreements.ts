@@ -186,13 +186,29 @@ async function detail(ctx: OpContext, row: AgreementRow) {
 export const ListInput = z.object({
   status: z.string().max(40).optional(),
   clientSourceId: z.string().max(200).optional(),
+  // The agreements linked to a record, for the links back from its page.
+  estimateSourceId: z.string().max(200).optional(),
+  invoiceSourceId: z.string().max(200).optional(),
+  recurringProfileSourceId: z.string().max(200).optional(),
+  projectSourceId: z.string().max(200).optional(),
 });
 
-/** GET /api/agreements: every agreement, newest first, with its signers' progress. */
+/**
+ * GET /api/agreements: every agreement, newest first, with its signers' progress. Filters:
+ * ?status=, ?clientSourceId=, and the linked record (?estimateSourceId=, ?invoiceSourceId=,
+ * ?recurringProfileSourceId=, ?projectSourceId=).
+ */
 export const list = defineOp({
   access: "session",
   input: ListInput,
-  run: (ctx, { status, clientSourceId }) => {
+  run: (ctx, filters) => {
+    const { status, clientSourceId } = filters;
+    const linkKeys = [
+      "estimateSourceId",
+      "invoiceSourceId",
+      "recurringProfileSourceId",
+      "projectSourceId",
+    ] as const;
     const rows = ctx.db
       .select()
       .from(agreements)
@@ -203,6 +219,7 @@ export const list = defineOp({
         (r) =>
           (!status || r.status === status) &&
           (!clientSourceId || r.clientSourceId === clientSourceId) &&
+          linkKeys.every((k) => !filters[k] || r[k] === filters[k]) &&
           (!r.clientSourceId || canSeeClient(ctx, r.clientSourceId)),
       );
     const names = new Map(
@@ -237,6 +254,8 @@ export const list = defineOp({
           estimateSourceId: r.estimateSourceId,
           recurringProfileSourceId: r.recurringProfileSourceId,
           invoiceSourceId: r.invoiceSourceId,
+          onSignedSendInvoice: r.onSignedSendInvoice,
+          onSignedActivateRecurring: r.onSignedActivateRecurring,
         };
       }),
     };
