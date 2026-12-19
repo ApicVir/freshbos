@@ -111,4 +111,33 @@ describe("over-precision amounts (#717)", () => {
       /2 decimal places/,
     );
   });
+
+  it("keeps a stored write's leniency to that write, when another runs in the middle (#643)", async () => {
+    const { db } = setup();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    // A stored write that waits partway, as a Durable Object request can while another runs.
+    const stored = withStoredAmounts(async () => {
+      await gate;
+      return createTypedResource(db, "expenses", { vendor: "Acme", amount: "25.005" });
+    });
+    // A typed write that runs while the stored one is waiting: still refused.
+    const typed = (async () => {
+      await Promise.resolve();
+      try {
+        createTypedResource(db, "expenses", { vendor: "Acme", amount: "77.777" });
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      } finally {
+        release();
+      }
+    })();
+    expect(await typed).toMatch(/2 decimal places/);
+    expect(await stored).toMatchObject({ amount: "25.01" });
+    // And nothing is left over afterwards.
+    expect(() => createTypedResource(db, "expenses", { vendor: "Acme", amount: "1.005" })).toThrow(
+      /2 decimal places/,
+    );
+  });
 });
