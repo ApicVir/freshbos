@@ -86,6 +86,9 @@ import {
 import {
   checkProjectManager,
   convertEstimateToProject,
+  defaultProjectServices,
+  setProjectServices,
+  takeProjectServiceIds,
   invoicesAsProjectManager,
   projectInvoiceBody,
   clientInvoiceBody,
@@ -541,6 +544,11 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
   }
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
   if (resource === "projects") checkProjectManager(ctx, body);
+  // A new project's services: the ones sent, else Settings → Time Tracking's defaults.
+  const projectServiceList =
+    resource === "projects"
+      ? (takeProjectServiceIds(ctx, body) ?? defaultProjectServices(ctx))
+      : null;
   const defaultCurrency = getBusinessProfile(ctx.db).currency;
   let data: unknown;
   if (resource === "bankConnections") {
@@ -559,6 +567,10 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
         assertTransactionUnlocked(ctx.db, resource, stringOrNull(row?.sourceId));
         newItems = addedItems(ctx.db, resource, stringOrNull(row?.sourceId), body);
         if (duplicateOf && row?.sourceId) copyProjectTeam(ctx, duplicateOf, String(row.sourceId));
+        if (projectServiceList?.length && row?.sourceId) {
+          setProjectServices(ctx, String(row.sourceId), projectServiceList);
+          return getResource(ctx.db, resource, String(row.sourceId)) as Record<string, unknown>;
+        }
         return row;
       }),
     );
@@ -645,6 +657,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
   const sendClientInvite = resource === "projects" && takeSendClientInvite(body);
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
   if (resource === "projects") checkProjectManager(ctx, body, existing as Record<string, unknown>);
+  const projectServiceList = resource === "projects" ? takeProjectServiceIds(ctx, body) : null;
   if (setsDeleted(body)) {
     requirePermission(ctx, "DELETE", `/api/resources/${resource}/${encodeURIComponent(sourceId)}`);
     await removeResource(ctx, resource, sourceId);
@@ -749,6 +762,10 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         const row = updateTypedResource(db, resource, sourceId, body);
         assertTransactionUnlocked(db, resource, sourceId);
         newItems = addedItems(db, resource, sourceId, body);
+        if (projectServiceList) {
+          setProjectServices(ctx, sourceId, projectServiceList);
+          return getResource(db, resource, sourceId);
+        }
         return row;
       }),
     );

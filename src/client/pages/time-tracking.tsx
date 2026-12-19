@@ -68,6 +68,7 @@ import {
   startEndToEntry,
 } from "../../shared/time-entry-times";
 import { isFlatRateProject } from "../../shared/time-rates";
+import { servicesForProject } from "./ops/project-services";
 import { CalendarButton, DatePicker } from "../components/date-input";
 
 type ViewMode = "Day" | "Week" | "Month" | "All";
@@ -567,6 +568,8 @@ export function TimeTrackingPage() {
     return map;
   }, [filteredByMember]);
 
+  const projectById = (pid: string) => (pid ? projectMap.get(pid) : undefined);
+
   const projectClientId = (pid: string): string => {
     const proj = projectMap.get(pid);
     const projRawObj = (proj?.rawJson ?? {}) as Raw;
@@ -973,7 +976,11 @@ export function TimeTrackingPage() {
           <option value="">
             {(servicesQuery.data ?? []).length === 0 ? "No services yet" : "No service"}
           </option>
-          {(servicesQuery.data ?? []).map((s) => (
+          {servicesForProject(
+            servicesQuery.data ?? [],
+            projectById(newProjectId),
+            newServiceId,
+          ).map((s) => (
             <option key={s.sourceId} value={s.sourceId}>
               {s.title ?? s.sourceId}
             </option>
@@ -2139,7 +2146,11 @@ export function TimeTrackingPage() {
                   onChange={(e) => setAddRowServiceId(e.target.value)}
                 >
                   <option value="">No service</option>
-                  {(servicesQuery.data ?? []).map((sv) => (
+                  {servicesForProject(
+                    servicesQuery.data ?? [],
+                    projectById(addRowProjectId),
+                    addRowServiceId,
+                  ).map((sv) => (
                     <option key={sv.sourceId} value={sv.sourceId}>
                       {sv.title ?? sv.sourceId}
                     </option>

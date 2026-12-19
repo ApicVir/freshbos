@@ -8,6 +8,7 @@ import {
   expect,
   simulatedEmailsSince,
   test,
+  today,
   uniq,
 } from "./helpers";
 
@@ -438,4 +439,31 @@ test("date fields have one name, take typed dates, and open a calendar", async (
   await expect(calendar).toBeHidden();
   await expect(date).toHaveValue("04/14/2026");
   await expect(choose).toBeFocused();
+});
+
+test("a project's Reports tab, team picker and invite have no serious accessibility violations", async ({
+  page,
+}, testInfo) => {
+  const project = await create(page, "projects", { title: uniq("A11y Project") });
+  await create(page, "timeEntries", {
+    projectSourceId: project.sourceId,
+    duration: 3600,
+    billable: false,
+    isLogged: true,
+    startedAt: `${today()}T12:00:00`,
+  });
+  await visit(page, `/projects/${project.sourceId}`);
+  const chart = page.getByRole("region", { name: "Hours Logged" });
+  await chart.getByRole("button", { name: "Show table" }).click();
+  await page.getByRole("tab", { name: "Reports" }).click();
+  await expect(page.getByRole("heading", { name: "Time by Team Member" })).toBeVisible();
+  await expectNoSeriousViolations(page, "Project Reports tab", testInfo);
+
+  await page.getByRole("button", { name: "Manage Team" }).click();
+  const team = page.getByRole("dialog", { name: /^Team — / });
+  await expect(team.getByLabel("Search team members")).toBeVisible();
+  await expectNoSeriousViolations(page, "Project team picker", testInfo);
+  await team.getByRole("button", { name: "Invite a Team Member" }).click();
+  await expect(page.getByRole("dialog", { name: /^Invite a Team Member to/ })).toBeVisible();
+  await expectNoSeriousViolations(page, "Invite to project dialog", testInfo);
 });

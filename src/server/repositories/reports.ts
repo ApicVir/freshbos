@@ -169,6 +169,8 @@ export type Params = {
   cursor?: string;
   /** Time Entry Details: one team member's time (their user id), deleted members included (#588). */
   teamMember?: string;
+  /** Time Entry Details and Project Profitability: one project only (a project's Reports tab). */
+  project?: string;
 };
 
 /**
@@ -4402,13 +4404,15 @@ function buildReport(
         .map((m) => ({ value: m.userSourceId, label: memberLabel(m), status: m.status }))
         .sort((a, b) => a.label.localeCompare(b.label));
       const teamMember = (params.teamMember ?? "").trim();
+      const onlyProject = params.project?.trim() || null;
       const allEntries = db
         .select()
         .from(timeEntries)
         .all()
         .filter(entryVisible)
         .filter(ownEntry)
-        .filter((t) => !teamMember || memberIdOf(t.identitySourceId) === teamMember);
+        .filter((t) => !teamMember || memberIdOf(t.identitySourceId) === teamMember)
+        .filter((t) => !onlyProject || t.projectSourceId === onlyProject);
       const allProjects = getProjects();
       const allServices = db.select().from(services).all();
       const allTasks = db.select().from(tasks).all();
@@ -4503,9 +4507,11 @@ function buildReport(
       return {
         ...base,
         title: "Time Entry Details",
-        subtitle: teamMember
-          ? `Logged Time Entries — ${teamMemberOptions.find((o) => o.value === teamMember)?.label ?? "Former team member"} (${currency})`
-          : `Logged Time Entries (${currency})`,
+        subtitle: `Logged Time Entries${
+          teamMember
+            ? ` — ${teamMemberOptions.find((o) => o.value === teamMember)?.label ?? "Former team member"}`
+            : ""
+        } (${currency})${onlyProject ? ` · Project: ${projById.get(onlyProject)?.title ?? onlyProject}` : ""}`,
         teamMembers: teamMemberOptions,
         ...(teamMember ? { teamMember } : {}),
         footnotes: [
@@ -4543,7 +4549,8 @@ function buildReport(
     case "project-profitability":
     case "profitability-summary":
     case "profitability-details": {
-      const allProjects = getProjects();
+      const onlyProject = params.project?.trim() || null;
+      const allProjects = getProjects().filter((p) => !onlyProject || p.sourceId === onlyProject);
       const allEntries = db.select().from(timeEntries).all().filter(entryVisible);
       const periodExps = visible(db.select().from(expenses).all()).filter(
         (e) =>
@@ -4849,7 +4856,9 @@ function buildReport(
       return {
         ...base,
         title: isDetails ? "Profitability Details" : "Profitability Summary",
-        subtitle: `Project Hours, Revenue & Margin (${currency})`,
+        subtitle: onlyProject
+          ? `Project Hours, Revenue & Margin (${currency}) · Project: ${allProjects[0]?.title ?? onlyProject}`
+          : `Project Hours, Revenue & Margin (${currency})`,
         columns: [
           { key: "project", label: isDetails ? "Project / Date" : "Project" },
           { key: "client", label: isDetails ? "Client / Item" : "Client" },

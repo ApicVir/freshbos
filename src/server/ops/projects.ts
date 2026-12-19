@@ -24,7 +24,7 @@ import {
 } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { seesAllProjects } from "../../shared/roles";
-import { getBusinessProfile } from "../settings-store";
+import { getBusinessProfile, readSettings } from "../settings-store";
 import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
 import { quoteWording, usesQuotes } from "../../shared/document-i18n";
 import { asClientError, isRecord, stringOrNull } from "./domain-shared";
@@ -161,7 +161,7 @@ function estimateServices(ctx: OpContext, est: EstimateWithLines) {
 
 /** Adds services to a project (the rows the project's Services tab and time tracking read). */
 function addProjectServices(
-  ctx: OpContext,
+  ctx: Pick<OpContext, "db">,
   projectSourceId: string,
   found: Array<typeof services.$inferSelect>,
 ): void {
@@ -214,6 +214,85 @@ function addProjectServices(
     .set({ servicesJson: list, rawJson: { ...raw, services: list } })
     .where(eq(projects.sourceId, projectSourceId))
     .run();
+}
+
+/**
+ * The services a project uses (FreshBooks: Projects → project → Services, add or remove services;
+ * Settings → Time Tracking → default services that new projects start with). `serviceIds` in a
+ * project create or update body replaces the project's services. Each must be a service that exists
+ * and isn't deleted. Returns null when the body doesn't send `serviceIds`, else the checked ids.
+ */
+export function takeProjectServiceIds(
+  ctx: Pick<OpContext, "db">,
+  body: Record<string, unknown>,
+): Array<typeof services.$inferSelect> | null {
+  const sent = body.serviceIds ?? body.service_ids;
+  delete body.serviceIds;
+  delete body.service_ids;
+  if (sent === undefined) return null;
+  if (sent !== null && !Array.isArray(sent))
+    throw new OpError(400, "serviceIds must be a list of service ids");
+  const ids = [...new Set((sent ?? []).map((v) => String(v ?? "").trim()).filter(Boolean))];
+  if (ids.length > 500) throw new OpError(400, "A project can have up to 500 services");
+  return ids.map((id) => {
+    const svc = liveService(ctx, id);
+    if (!svc) throw new OpError(400, `Service ${id} doesn't exist or was deleted`);
+    return svc;
+  });
+}
+
+function liveService(ctx: Pick<OpContext, "db">, id: string) {
+  const svc = ctx.db.select().from(services).where(eq(services.sourceId, id)).get();
+  return svc && Number(svc.visibilityState ?? 0) !== 1 ? svc : null;
+}
+
+/** Settings → Time Tracking → Default services for new projects (existing, not deleted). */
+export function defaultProjectServices(
+  ctx: Pick<OpContext, "db">,
+): Array<typeof services.$inferSelect> {
+  const tt = (readSettings(ctx.db) as Record<string, unknown>)["time-tracking"];
+  const ids =
+    isRecord(tt) && Array.isArray(tt.defaultProjectServiceIds) ? tt.defaultProjectServiceIds : [];
+  return [...new Set(ids.map(String))]
+    .map((id) => liveService(ctx, id))
+    .filter((s): s is typeof services.$inferSelect => Boolean(s));
+}
+
+/**
+ * Makes `found` the project's services: rows for services no longer picked are removed, new ones
+ * added, and the project's services list (rawJson.services, services_json) follows.
+ */
+export function setProjectServices(
+  ctx: Pick<OpContext, "db">,
+  projectSourceId: string,
+  found: Array<typeof services.$inferSelect>,
+): void {
+  const project = ctx.db
+    .select()
+    .from(projects)
+    .where(eq(projects.sourceId, projectSourceId))
+    .get();
+  if (!project) return;
+  const keep = new Set(found.map((s) => s.sourceId));
+  const rows = ctx.db
+    .select()
+    .from(projectServices)
+    .where(eq(projectServices.projectSourceId, projectSourceId))
+    .all();
+  for (const row of rows) {
+    if (!keep.has(row.serviceSourceId))
+      ctx.db.delete(projectServices).where(eq(projectServices.id, row.id)).run();
+  }
+  const raw = isRecord(project.rawJson) ? project.rawJson : {};
+  const list = (
+    Array.isArray(raw.services) ? (raw.services as Array<Record<string, unknown>>) : []
+  ).filter((s) => keep.has(String(s.id)));
+  ctx.db
+    .update(projects)
+    .set({ servicesJson: list, rawJson: { ...raw, services: list } })
+    .where(eq(projects.sourceId, projectSourceId))
+    .run();
+  addProjectServices(ctx, projectSourceId, found);
 }
 
 /**

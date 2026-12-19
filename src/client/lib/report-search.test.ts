@@ -56,3 +56,11 @@ describe("Audit Log for one record", () => {
     expect(validateReportSearch({ record: "invoices:1 or 1=1" })).toEqual({});
   });
 });
+
+describe("a project's own report", () => {
+  it("keeps a project id and drops anything else", () => {
+    expect(validateReportSearch({ project: "42" })).toEqual({ project: "42" });
+    expect(validateReportSearch({ project: 42 })).toEqual({ project: "42" });
+    expect(validateReportSearch({ project: "1; drop" })).toEqual({});
+  });
+});

@@ -30,6 +30,8 @@ export type ReportSearch = {
   paymentFor?: ReportPaymentFor;
   /** Time Entry Details: one team member's time (their user id), deleted members included. */
   teamMember?: string;
+  /** Time Entry Details and Project Profitability: one project (a project's Reports tab). */
+  project?: string;
 };
 
 export const REPORT_PAYMENT_FOR = ["invoice", "other-income"] as const;
@@ -88,6 +90,8 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
     out.paymentFor = paymentFor as ReportPaymentFor;
   const teamMember = str(search.teamMember, 200);
   if (teamMember && /^[\w.@:-]+$/.test(teamMember)) out.teamMember = teamMember;
+  const project = str(search.project, 100);
+  if (project && /^[\w.-]+$/.test(project)) out.project = project;
   return out;
 }
 

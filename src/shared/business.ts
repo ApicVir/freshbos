@@ -42,6 +42,8 @@ export type BusinessProfile = {
   timeEntryFormat: "duration" | "startEnd";
   /** Settings → Time Tracking → Week starts on: 0 = Sunday … 6 = Saturday. Read-only here. */
   timeWeekStart: number;
+  /** Settings → Time Tracking → Default services new projects start with (service ids). */
+  defaultProjectServiceIds: string[];
   /**
    * Expenses are entered as the receipt's grand total, tax included (FreshBooks), unless the
    * business set finance.expenseAmountsIncludeTax to false. Both expense forms start from it.
@@ -70,6 +72,7 @@ export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
   documentBrand: DEFAULT_DOCUMENT_BRAND,
   timeEntryFormat: "duration",
   timeWeekStart: 0,
+  defaultProjectServiceIds: [],
   expenseAmountsIncludeTax: true,
 };
 

@@ -274,6 +274,18 @@ export const updateSection = defineOp({
       ) {
         throw new OpError(400, "Week starts on must be a day from 0 (Sunday) to 6 (Saturday)");
       }
+      // Settings → Time Tracking → default services for new projects: a list of service ids.
+      if (section === "time-tracking" && body.defaultProjectServiceIds !== undefined) {
+        const ids = body.defaultProjectServiceIds;
+        if (ids !== null && !Array.isArray(ids))
+          throw new OpError(400, "Default project services must be a list of service ids");
+        body = {
+          ...body,
+          defaultProjectServiceIds: [
+            ...new Set((ids ?? []).map((v: unknown) => String(v ?? "").trim()).filter(Boolean)),
+          ].slice(0, 500),
+        };
+      }
       if (
         section === "time-tracking" &&
         body.roundTo !== undefined &&

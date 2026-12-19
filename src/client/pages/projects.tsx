@@ -41,7 +41,7 @@ import { EmptyState, Loading, PageHeader, StatusBadge, useMenuDismiss } from "..
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { formatDate, formatDuration, money, titleCase } from "../lib/format";
-import { useToday } from "../lib/business";
+import { useBusinessProfile, useToday } from "../lib/business";
 import { GenerateInvoiceModal, useCanReviewTimeInvoice } from "./ops/generate-invoice-modal";
 import {
   memberDisplayName,
@@ -85,6 +85,9 @@ import { expenseBilledAmount, isUnbilledBillableExpense } from "../../shared/pro
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { addMoney } from "../../shared/business";
 import { DatePicker } from "../components/date-input";
+import { projectServiceIds, servicesForProject, timeByService } from "./ops/project-services";
+import { HoursLoggedChart } from "./ops/project-hours-chart";
+import { ProjectReports } from "./ops/project-reports";
 
 function projRaw(p: GenericRow): Raw {
   return (p.rawJson ?? {}) as Raw;
@@ -303,6 +306,7 @@ export function ProjectsPage() {
         rateAmount: projectHourlyRate(p) || undefined,
         budget: projectBudgetSeconds(p) || undefined,
         dueDate: projectDueDate(p) || undefined,
+        serviceIds: projectServiceIds(p),
       });
       toast(`Duplicated "${p.title}"`, "success");
     } catch (err) {
@@ -831,11 +835,13 @@ export function ProjectsPage() {
                   <option value="">
                     {(services.data ?? []).length === 0 ? "No services yet" : "No service"}
                   </option>
-                  {(services.data ?? []).map((s) => (
-                    <option key={s.sourceId} value={s.sourceId}>
-                      {s.title ?? s.sourceId}
-                    </option>
-                  ))}
+                  {servicesForProject(services.data ?? [], logTimeProject, logServiceId).map(
+                    (s) => (
+                      <option key={s.sourceId} value={s.sourceId}>
+                        {s.title ?? s.sourceId}
+                      </option>
+                    ),
+                  )}
                 </select>
               </div>
               <div className="field" style={{ gridColumn: "1 / -1" }}>
@@ -943,8 +949,11 @@ export function ProjectDetailPage() {
   });
 
   const [activeTab, setActiveTab] = useState<
-    "time" | "services" | "invoices" | "estimates" | "expenses" | "files" | "discussion"
+    "time" | "services" | "invoices" | "estimates" | "expenses" | "files" | "discussion" | "reports"
   >("time");
+  // Services & Rates → a service's row opens the project's time for that service only.
+  const [serviceFilter, setServiceFilter] = useState<string | null>(null);
+  const weekStart = useBusinessProfile().timeWeekStart ?? 0;
   const [showNewEntry, setShowNewEntry] = useState(false);
   const [newDate, setNewDate] = useState("");
   const [newMemberId, setNewMemberId] = useState("");
@@ -1006,14 +1015,44 @@ export function ProjectDetailPage() {
   };
 
   const serviceBudgets = projectServiceBudgets(project);
+  // The project's own services (FreshBooks: added on the project), else every service.
+  const pickedServiceIds = projectServiceIds(project);
+  const rawServiceById = new Map(
+    (Array.isArray(r.services) ? (r.services as Array<Record<string, unknown>>) : []).map((s) => [
+      String(s.id),
+      s,
+    ]),
+  );
   const projectServices: Array<{ id: number | string; name: string; billable?: boolean }> =
-    Array.isArray(r.services) && r.services.length > 0
-      ? (r.services as Array<{ id: number | string; name: string; billable?: boolean }>)
-      : (servicesList.data ?? []).map((s) => ({
+    pickedServiceIds.length > 0
+      ? pickedServiceIds.map((id) => ({
+          id,
+          name:
+            serviceNameById.get(id) ||
+            String(rawServiceById.get(id)?.name ?? "") ||
+            `Service ${id}`,
+          billable: rawServiceById.get(id)?.billable !== false,
+        }))
+      : servicesForProject(servicesList.data ?? [], project).map((s) => ({
           id: s.sourceId,
           name: s.title ?? s.sourceId,
           billable: true,
         }));
+  const serviceTime = timeByService(projTimes);
+  const shownTimes =
+    serviceFilter === null
+      ? projTimes
+      : projTimes.filter((t) => entryServiceId(t) === serviceFilter);
+  const serviceFilterName =
+    serviceFilter === null
+      ? ""
+      : serviceFilter === ""
+        ? "No service"
+        : (serviceNameById.get(serviceFilter) ?? `Service ${serviceFilter}`);
+  const canEditServices = can(
+    "PUT",
+    `/api/resources/projects/${String(project.sourceId || projectId)}`,
+  );
 
   // Only invoices billed from this project's time (or explicitly linked to the project).
   const projInvoiceIds = new Set(
@@ -1080,6 +1119,7 @@ export function ProjectDetailPage() {
         dueDate: dueDate || undefined,
         // The server copies the expense markup, service budgets, team and team rates (#615).
         duplicateOf: effectiveProjectId,
+        serviceIds: projectServiceIds(project),
       })) as { sourceId?: string } | undefined;
       toast(`Duplicated "${project.title}"`, "success");
       if (copy?.sourceId)
@@ -1184,6 +1224,17 @@ export function ProjectDetailPage() {
     (sum, e) => addMoney(sum, expenseBilledAmount(e as unknown as ProjectExpenseRow)),
     0,
   );
+  // Reports → Profitability: the project's expenses in its currency (as billed to the client).
+  const projExpensesInCurrency = projExpenses.filter(
+    (e) =>
+      String(e.currency_code || e.currencyCode || currency).toUpperCase() ===
+      currency.toUpperCase(),
+  );
+  const projExpenseTotal = projExpensesInCurrency.reduce(
+    (sum, e) => addMoney(sum, Number(e.amount ?? 0) || 0),
+    0,
+  );
+  const projExpenseCount = projExpensesInCurrency.length;
   const daysUntilDue = dueDate ? daysBetween(today, String(dueDate).slice(0, 10)) : null;
 
   const hasBudget = stats.budgetHours !== null && stats.budgetHours > 0;
@@ -1436,6 +1487,8 @@ export function ProjectDetailPage() {
         />
       ) : null}
 
+      <HoursLoggedChart entries={projTimes} weekStart={weekStart} />
+
       {description ? (
         <section className="card pad mb">
           <h2 style={{ marginTop: 0, marginBottom: 6, fontSize: 17 }}>Project Description</h2>
@@ -1464,13 +1517,17 @@ export function ProjectDetailPage() {
           { value: "expenses", label: "Expenses", count: projExpenses.length },
           { value: "files", label: "Files", count: projectFiles.data?.length ?? 0 },
           { value: "discussion", label: "Discussion" },
+          { value: "reports", label: "Reports" },
         ]}
       />
 
       {activeTab === "time" && (
         <section className="card">
           <div className="card-head">
-            <h2>Time Entries ({projTimes.length})</h2>
+            <h2>
+              Time Entries ({shownTimes.length})
+              {serviceFilter !== null ? ` · ${serviceFilterName}` : ""}
+            </h2>
             {visibility === 0 ? (
               <div className="actions">
                 <button
@@ -1585,7 +1642,26 @@ export function ProjectDetailPage() {
             </div>
           )}
 
-          {projTimes.length ? (
+          {serviceFilter !== null ? (
+            <div
+              role="status"
+              style={{
+                padding: "8px 16px",
+                display: "flex",
+                gap: 8,
+                alignItems: "center",
+                borderBottom: "1px solid var(--border)",
+                fontSize: 13,
+              }}
+            >
+              Showing time logged to {serviceFilterName} only.
+              <button type="button" className="btn sm ghost" onClick={() => setServiceFilter(null)}>
+                Show all time
+              </button>
+            </div>
+          ) : null}
+
+          {shownTimes.length ? (
             <div className="table-wrap">
               <table className="tbl">
                 <thead>
@@ -1600,7 +1676,7 @@ export function ProjectDetailPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {projTimes.map((t) => {
+                  {shownTimes.map((t) => {
                     const tr = (t.rawJson ?? {}) as Raw;
                     const sid = entryServiceId(t);
                     const svcName =
@@ -1672,54 +1748,114 @@ export function ProjectDetailPage() {
         <section className="card">
           <div className="card-head">
             <h2>Project Services & Rates ({projectServices.length})</h2>
-            {canEditProject && projectServices.length ? (
+            {(canEditProject && projectServices.length) || (canEditServices && visibility !== 1) ? (
               <div className="actions">
-                <button type="button" className="btn sm" onClick={() => setShowBudgetsModal(true)}>
-                  Set Hour Budgets
-                </button>
+                {canEditProject && projectServices.length ? (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => setShowBudgetsModal(true)}
+                  >
+                    Set Hour Budgets
+                  </button>
+                ) : null}
+                {canEditServices && visibility !== 1 ? (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() =>
+                      navigate({
+                        to: "/projects/$projectId/edit",
+                        params: (p) => ({ ...p, projectId }),
+                      })
+                    }
+                  >
+                    <Edit2 size={14} /> Add or Remove Services
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </div>
+          {pickedServiceIds.length === 0 ? (
+            <p className="muted" style={{ padding: "0 16px", margin: "0 0 8px", fontSize: 13 }}>
+              No services picked for this project, so time can be logged to any service.
+            </p>
+          ) : null}
           <div className="table-wrap">
             <table className="tbl">
               <thead>
                 <tr>
-                  <th>Service Name</th>
-                  <th>Service ID</th>
-                  <th>Billable</th>
-                  <th className="num">Hours Logged</th>
-                  <th className="num">Budget</th>
+                  <th scope="col">Service Name</th>
+                  <th scope="col">Billable</th>
+                  <th scope="col" className="num">
+                    Hours Logged
+                  </th>
+                  <th scope="col" className="num">
+                    Unbilled Hours
+                  </th>
+                  <th scope="col">
+                    <span className="sr-only">Time entries</span>
+                  </th>
+                  <th scope="col" className="num">
+                    Budget
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {projectServices.map((svc) => {
-                  const svcSec = projTimes.reduce(
-                    (acc, t) =>
-                      entryServiceId(t) === String(svc.id) ? acc + entrySeconds(t) : acc,
-                    0,
-                  );
+                {[
+                  ...projectServices,
+                  // Time logged to no service, or to a service no longer on the project.
+                  ...[...serviceTime.keys()]
+                    .filter((id) => !projectServices.some((svc) => String(svc.id) === id))
+                    .map((id) => ({
+                      id,
+                      name: id ? (serviceNameById.get(id) ?? `Service ${id}`) : "No service",
+                      billable: undefined as boolean | undefined,
+                    })),
+                ].map((svc) => {
+                  const id = String(svc.id);
+                  const t = serviceTime.get(id);
                   return (
-                    <tr key={String(svc.id)} style={{ cursor: "default" }}>
+                    <tr key={id || "none"} style={{ cursor: "default" }}>
                       <td className="cell-main">{svc.name}</td>
-                      <td className="muted">#{svc.id}</td>
                       <td>
-                        <StatusBadge
-                          status={svc.billable !== false ? "Billable" : "Non-Billable"}
-                        />
+                        {svc.billable === undefined ? (
+                          <span className="muted">—</span>
+                        ) : (
+                          <StatusBadge
+                            status={svc.billable !== false ? "Billable" : "Non-Billable"}
+                          />
+                        )}
                       </td>
                       <td className="num" style={{ fontWeight: 600 }}>
-                        {formatDuration(svcSec)}
+                        {formatDuration(t?.loggedSeconds ?? 0)}
+                      </td>
+                      <td className="num">{formatDuration(t?.unbilledSeconds ?? 0)}</td>
+                      <td className="num">
+                        {t?.entries ? (
+                          <button
+                            type="button"
+                            className="btn sm ghost"
+                            onClick={() => {
+                              setServiceFilter(id);
+                              setActiveTab("time");
+                            }}
+                          >
+                            View {t.entries} time entr{t.entries === 1 ? "y" : "ies"}
+                            <span className="sr-only"> for {svc.name}</span>
+                          </button>
+                        ) : null}
                       </td>
                       <td className="num">
                         {serviceBudgets[String(svc.id)] ? (
                           <span
                             style={
-                              svcSec / 3600 > serviceBudgets[String(svc.id)]
+                              (t?.loggedSeconds ?? 0) / 3600 > serviceBudgets[String(svc.id)]
                                 ? { color: "var(--danger, #b91c1c)", fontWeight: 600 }
                                 : undefined
                             }
                           >
-                            {hoursOf(svcSec)} of {serviceBudgets[String(svc.id)]} hrs
+                            {hoursOf(t?.loggedSeconds ?? 0)} of {serviceBudgets[String(svc.id)]} hrs
                           </span>
                         ) : (
                           <span className="muted">—</span>
@@ -1842,6 +1978,25 @@ export function ProjectDetailPage() {
             />
           )}
         </section>
+      )}
+
+      {activeTab === "reports" && (
+        <ProjectReports
+          projectId={effectiveProjectId}
+          entries={projTimes}
+          memberName={(id, t) => memberDisplayName(userNames, currentUser, id, t.memberName)}
+          serviceName={(id, t) =>
+            id
+              ? String(((t.rawJson ?? {}) as Raw).service_name ?? "") ||
+                serviceNameById.get(id) ||
+                `Service ${id}`
+              : "No service"
+          }
+          currency={currency}
+          billedAmount={billedAmount}
+          expenseTotal={projExpenseTotal}
+          expenseCount={projExpenseCount}
+        />
       )}
 
       {activeTab === "files" && (
