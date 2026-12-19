@@ -159,3 +159,24 @@ test("cancelling Send on Edit Invoice keeps the unsaved-changes prompt; sending 
   const { data: saved } = await api(page, "GET", `/api/resources/invoices/${invoice.sourceId}`);
   expect(saved.lines[0].name).toBe("Consulting and design");
 });
+
+test("a failed recurring template save keeps the unsaved-changes prompt", async ({ page }) => {
+  const client = await createClient(page);
+  await page.route("**/api/resources/recurringProfiles", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 500, json: { ok: false, error: "Server error" } })
+      : route.continue(),
+  );
+  const seen = answerConfirms(page, () => false);
+  await page.goto("/recurring-templates/new");
+  await pickClient(page, client.organization);
+  await page
+    .getByRole("combobox", { name: "Item name (e.g. Consulting services)" })
+    .first()
+    .fill("Monthly retainer");
+  await page.getByRole("button", { name: "Save Recurring Template" }).click();
+  await expect(page.getByText(/Couldn't save the template/)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect.poll(() => seen.at(-1)).toContain("haven't been saved");
+  await expect(page).toHaveURL(/\/recurring-templates\/new$/);
+});

@@ -797,8 +797,7 @@ export function InvoiceFormPage() {
       return false;
     }
     if (makeRecurring) {
-      await saveRecurring(doc, recurring, null);
-      return;
+      return saveRecurring(doc, recurring, null);
     }
     const body = paperDocToApiBody(doc, "draft");
     let res: Awaited<ReturnType<typeof createInvoice.mutateAsync>>;
@@ -824,8 +823,7 @@ export function InvoiceFormPage() {
     // A recurring invoice is emailed by its template, on each issue date, as its settings say
     // ("Save it as a draft" is kept).
     if (makeRecurring) {
-      await saveRecurring(doc, recurring, null);
-      return;
+      return saveRecurring(doc, recurring, null);
     }
     let number = doc.documentNumber;
     if (!createdId) {
@@ -1177,10 +1175,10 @@ function useSaveRecurringTemplate() {
     } | null,
     /** The version the edit form loaded: the save is refused (409) if it changed since. */
     expectedVersion?: string,
-  ) => {
+  ): Promise<boolean> => {
     if (!doc.client?.id) {
       toast("Please select or add a client before saving", "error");
-      return;
+      return false;
     }
     const problem =
       scheduleProblem(settings.schedule, "invoice", Number(existing?.occurrences ?? 0)) ??
@@ -1188,7 +1186,7 @@ function useSaveRecurringTemplate() {
       pastNextDateProblem(settings.schedule.nextDate, today, existing?.nextDate);
     if (problem) {
       toast(problem, "error");
-      return;
+      return false;
     }
     const invoiceBody = paperDocToApiBody(doc);
     const imported = splitImportedUnbilled(invoiceBody.lines);
@@ -1236,7 +1234,7 @@ function useSaveRecurringTemplate() {
             qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
             toast("Recurring template created. Today's invoice has been issued.", "success");
             navigate({ to: "/recurring-templates" });
-            return;
+            return true;
           }
           run = { invoiceSourceId: issued.invoiceSourceId, sent: issued.sent === true };
         }
@@ -1246,14 +1244,17 @@ function useSaveRecurringTemplate() {
         const invoiceId = run.invoiceSourceId;
         if (invoiceId) {
           navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId }) });
-          return;
+          return true;
         }
       } else {
         toast(existing ? "Recurring template updated" : "Recurring template created", "success");
       }
       navigate({ to: "/recurring-templates" });
+      return true;
     } catch (err) {
       toast(`Couldn't save the template: ${errorMessage(err)}`, "error");
+      // Nothing was saved: the editor keeps asking before leaving (trackSave).
+      return false;
     }
   };
 }
@@ -1406,7 +1407,8 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
   const onSave = async (doc: PaperDocumentData) => {
     setSaving(true);
     try {
-      await save(doc, effectiveSettings, tpl ?? null, loadedVersion.current);
+      // false when nothing was saved, so leaving still asks (trackSave).
+      return await save(doc, effectiveSettings, tpl ?? null, loadedVersion.current);
     } finally {
       setSaving(false);
     }
