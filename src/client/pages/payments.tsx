@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { useOpenNewParam } from "../lib/new-document-search";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpDown,
@@ -363,7 +364,12 @@ export function PaymentsPage() {
   const deleteCreditNote = useDeleteResource("creditNotes");
   const updateCreditNote = useUpdateResource("creditNotes");
 
-  const [tab, setTab] = useState<PaymentsSubTab>("invoice");
+  // ?new=other-income / ?new=credit-note (the dashboard's Create New… menu) opens that form.
+  const newOtherIncome = useOpenNewParam("other-income");
+  const newCreditNote = useOpenNewParam("credit-note");
+  const [tab, setTab] = useState<PaymentsSubTab>(
+    newOtherIncome ? "other" : newCreditNote ? "credit_notes" : "invoice",
+  );
 
   // Inline new-payment / edit-payment entry bar state
   const [inlinePaymentOpen, setInlinePaymentOpen] = useState(false);
@@ -388,11 +394,13 @@ export function PaymentsPage() {
   const [payCurrency, setPayCurrency] = useState(() => defaultCurrency());
 
   // Inline Other Income form: null closed, "new", or the entry being edited.
-  const [otherForm, setOtherForm] = useState<GenericRow | "new" | null>(null);
+  const [otherForm, setOtherForm] = useState<GenericRow | "new" | null>(
+    newOtherIncome ? "new" : null,
+  );
 
   // Credit Note modals state
   const [viewingCreditNote, setViewingCreditNote] = useState<GenericRow | null>(null);
-  const [showNewCreditNote, setShowNewCreditNote] = useState(false);
+  const [showNewCreditNote, setShowNewCreditNote] = useState(newCreditNote);
   // A credit note being edited (date, lines, description), as in FreshBooks (QA round 3).
   const [editingCreditNote, setEditingCreditNote] = useState<GenericRow | null>(null);
   const [applyingCreditNote, setApplyingCreditNote] = useState<GenericRow | null>(null);

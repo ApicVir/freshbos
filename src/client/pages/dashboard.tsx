@@ -9,11 +9,16 @@ import {
   Landmark,
   PieChart,
   Plus,
+  Receipt,
   RefreshCw,
+  Repeat,
   TrendingUp,
+  UserPlus,
+  Wallet,
 } from "lucide-react";
 import { apiGet, useDashboardWidgets, useResourceList } from "../lib/api";
-import { useCanRead } from "../lib/can";
+import { useCanRead, useCanRequest } from "../lib/can";
+import { useSession } from "../lib/session";
 import type { DashboardWidgets } from "../lib/api";
 import { Dropdown, LoadError, Loading } from "../components/ui";
 import {
@@ -47,12 +52,36 @@ import {
 } from "./reporting/bank-connections";
 import type { BankConnectionRow } from "./reporting/bank-connections";
 import { GettingStartedCard } from "./reporting/getting-started";
-import { fiscalMonths, useProfitLossYear, useRevenueStreams } from "./reporting/dashboard-data";
+import {
+  fiscalMonths,
+  topWithOther,
+  useProfitLossYear,
+  useRevenueStreams,
+} from "./reporting/dashboard-data";
 import type { DashboardProfitLoss } from "./reporting/dashboard-data";
 import { AGING_RANGES } from "../lib/invoice-search";
+import type { ReportSearch } from "../lib/report-search";
 import { summarizeReceivables } from "../../shared/receivables";
 
 /** "Jan 1, 2026 to Dec 31, 2026" (fiscal year `year`) in the business locale. */
+/**
+ * Search params that open a report on a widget's period, currency and method, so "View … Report"
+ * shows the figures the widget shows (#352). `year` is a fiscal year, or "all" for All Time.
+ */
+function reportSearch(
+  year: string,
+  fiscal: FiscalStart,
+  currency: string,
+  method?: "accrual" | "cash",
+): ReportSearch {
+  const range = /^\d{4}$/.test(year) ? fiscalYearDates(year, fiscal) : null;
+  return {
+    ...(range ? { start: range.start, end: range.end } : { preset: "allTime" }),
+    ...(currency ? { currency } : {}),
+    ...(method ? { method } : {}),
+  };
+}
+
 function yearRange(year: number | string, fiscal: FiscalStart, separator = " to "): string {
   const r = fiscalYearDates(year, fiscal);
   return `${formatDate(r.start)}${separator}${formatDate(r.end)}`;
@@ -95,6 +124,115 @@ const SPENDING_COLORS = [
   "#14b8a6",
   "#ef4444",
   "#64748b",
+];
+
+/**
+ * The dashboard's Create New… menu, as in FreshBooks: each record, the page that adds it, the
+ * module that page needs and the request that creates it (to hide what the role can't create).
+ */
+const CREATE_NEW: Array<{
+  label: string;
+  icon: typeof Plus;
+  to: string;
+  search?: Record<string, string>;
+  module: string;
+  createPath: string;
+}> = [
+  {
+    label: "Invoice",
+    icon: FileText,
+    to: "/invoices/new",
+    module: "invoices",
+    createPath: "/api/resources/invoices",
+  },
+  {
+    label: "Recurring Template",
+    icon: RefreshCw,
+    to: "/recurring-templates/new",
+    module: "invoices",
+    createPath: "/api/resources/recurringProfiles",
+  },
+  {
+    label: "Estimate",
+    icon: FileText,
+    to: "/estimates/new",
+    module: "estimates",
+    createPath: "/api/resources/estimates",
+  },
+  {
+    label: "Retainer",
+    icon: Repeat,
+    to: "/retainers",
+    search: { new: "retainer" },
+    module: "invoices",
+    createPath: "/api/resources/retainers",
+  },
+  {
+    label: "Expense",
+    icon: PieChart,
+    to: "/expenses/new",
+    module: "expenses",
+    createPath: "/api/resources/expenses",
+  },
+  {
+    label: "Client",
+    icon: Plus,
+    to: "/clients/new",
+    module: "clients",
+    createPath: "/api/resources/clients",
+  },
+  {
+    label: "Project",
+    icon: TrendingUp,
+    to: "/projects/new",
+    module: "projects",
+    createPath: "/api/resources/projects",
+  },
+  {
+    label: "Time Entry",
+    icon: Clock,
+    to: "/time-tracking",
+    module: "timeTracking",
+    createPath: "/api/resources/timeEntries",
+  },
+  {
+    label: "Other Income",
+    icon: Wallet,
+    to: "/payments",
+    search: { new: "other-income" },
+    module: "payments",
+    createPath: "/api/resources/otherIncomes",
+  },
+  {
+    label: "Credit",
+    icon: Receipt,
+    to: "/payments",
+    search: { new: "credit-note" },
+    module: "payments",
+    createPath: "/api/resources/creditNotes",
+  },
+  {
+    label: "Bill",
+    icon: FileText,
+    to: "/bills/new",
+    module: "bills",
+    createPath: "/api/resources/bills",
+  },
+  {
+    label: "Vendor",
+    icon: Landmark,
+    to: "/vendors/new",
+    module: "vendors",
+    createPath: "/api/resources/billVendors",
+  },
+  {
+    label: "Team Member",
+    icon: UserPlus,
+    to: "/team-members",
+    search: { new: "team-member" },
+    module: "teamMembers",
+    createPath: "/api/team-members",
+  },
 ];
 
 function moneyWhole(value: number, currency: string): string {
@@ -157,6 +295,14 @@ export function DashboardPage() {
     [currentYear, fiscalStart, widgets.data?.years],
   );
 
+  // Create New…: only what this member's role may create (the server's own rules, src/shared/
+  // api-permissions.ts), and only pages their role opens (#352).
+  const can = useCanRequest();
+  const modules = useSession().state?.permissions.modules ?? {};
+  const createNewItems = CREATE_NEW.filter(
+    (item) => modules[item.module] === true && can("POST", item.createPath),
+  );
+
   const toggleWidget = (id: string) => {
     setHiddenWidgets((prev) => ({ ...prev, [id]: !prev[id] }));
   };
@@ -209,33 +355,11 @@ export function DashboardPage() {
               </span>
             }
           >
-            <Link to="/invoices/new">
-              <FileText size={15} /> Invoice
-            </Link>
-            <Link to="/recurring-templates/new">
-              <RefreshCw size={15} /> Recurring Template
-            </Link>
-            <Link to="/estimates/new">
-              <FileText size={15} /> Estimate
-            </Link>
-            <Link to="/expenses/new">
-              <PieChart size={15} /> Expense
-            </Link>
-            <Link to="/clients/new">
-              <Plus size={15} /> Client
-            </Link>
-            <Link to="/projects/new">
-              <TrendingUp size={15} /> Project
-            </Link>
-            <Link to="/time-tracking">
-              <Clock size={15} /> Time Entry
-            </Link>
-            <Link to="/bills/new">
-              <FileText size={15} /> Bill
-            </Link>
-            <Link to="/vendors/new">
-              <Landmark size={15} /> Vendor
-            </Link>
+            {createNewItems.map((item) => (
+              <Link key={item.label} to={item.to} search={item.search}>
+                <item.icon size={15} /> {item.label}
+              </Link>
+            ))}
           </Dropdown>
         </div>
       </div>
@@ -356,7 +480,9 @@ export function DashboardPage() {
           />
         )}
 
-        {!hiddenWidgets.revenue && <RevenueStreamsCard currency={plCurrency} year={plYear} />}
+        {!hiddenWidgets.revenue && (
+          <RevenueStreamsCard currency={plCurrency} year={plYear} method={plAccountingMethod} />
+        )}
 
         {!hiddenWidgets.spending && (
           <SpendingCard
@@ -488,6 +614,7 @@ function OutstandingInvoicesCard({
         <Link
           to="/reports/$reportId"
           params={{ reportId: "accounts-aging" }}
+          search={{ currency }}
           style={{
             color: "var(--accent)",
             fontSize: 13,
@@ -682,6 +809,7 @@ function OutstandingInvoicesCard({
                 <Link
                   to="/reports/$reportId"
                   params={{ reportId: "accounts-aging" }}
+                  search={{ currency }}
                   style={{ fontSize: 12, color: "var(--accent)", fontWeight: 600 }}
                 >
                   View Accounts Aging →
@@ -986,6 +1114,7 @@ function ProfitAndLossCard({
         <Link
           to="/reports/$reportId"
           params={{ reportId: "profit-loss" }}
+          search={reportSearch(year, fiscalStart, currency, method)}
           style={{
             color: "var(--accent)",
             fontSize: 13,
@@ -1169,16 +1298,22 @@ function ProfitAndLossCard({
               }}
             >
               <div style={{ textAlign: "right" }}>
-                <div
+                {/* Total Profit opens the report for this range, as in FreshBooks. */}
+                <Link
+                  to="/reports/$reportId"
+                  params={{ reportId: "profit-loss" }}
+                  search={reportSearch(year, fiscalStart, currency, method)}
                   style={{
+                    display: "block",
                     fontSize: 24,
                     fontWeight: 700,
                     color: "var(--accent)",
                     lineHeight: 1.15,
+                    textDecoration: "none",
                   }}
                 >
                   {moneyWhole(plData.netProfit, currency)}
-                </div>
+                </Link>
                 <div style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 2 }}>
                   Total Profit ({method === "cash" ? "Cash" : "Accrual"})
                 </div>
@@ -1247,12 +1382,14 @@ function ProfitAndLossCard({
               </div>
 
               <div style={{ paddingTop: 6, borderTop: "1px solid #e2e8f0", textAlign: "right" }}>
-                <a
-                  href="/reports/profit-loss?method=cash"
+                <Link
+                  to="/reports/$reportId"
+                  params={{ reportId: "profit-loss" }}
+                  search={reportSearch(year, fiscalStart, currency, "cash")}
                   style={{ fontSize: 12.5, color: "var(--accent)", fontWeight: 600 }}
                 >
                   View Cash-Based Profit and Loss →
-                </a>
+                </Link>
               </div>
             </div>
           </div>
@@ -1301,9 +1438,17 @@ function ProfitAndLossCard({
    4. Revenue Streams Card
    ============================================================================ */
 
-function RevenueStreamsCard({ currency, year }: { currency: CurrencyCode; year: string }) {
+function RevenueStreamsCard({
+  currency,
+  year,
+  method,
+}: {
+  currency: CurrencyCode;
+  year: string;
+  method: "accrual" | "cash";
+}) {
   const fiscalStart = useFiscalStart();
-  const streamsQuery = useRevenueStreams(year, currency, fiscalStart);
+  const streamsQuery = useRevenueStreams(year, currency, fiscalStart, method);
   const streams = streamsQuery.data ?? { list: [], total: 0 };
 
   return (
@@ -1326,10 +1471,11 @@ function RevenueStreamsCard({ currency, year }: { currency: CurrencyCode; year: 
         </div>
         <Link
           to="/reports/$reportId"
-          params={{ reportId: "invoice-details" }}
+          params={{ reportId: "revenue-by-client" }}
+          search={reportSearch(year, fiscalStart, currency, method)}
           style={{ color: "var(--accent)", fontSize: 13, fontWeight: 500 }}
         >
-          View Invoice Details
+          View Revenue by Client Report
         </Link>
       </div>
 
@@ -1423,9 +1569,10 @@ function SpendingCard({
         color: "",
       }))
       .sort((a, b) => b.amount - a.amount);
-    const topCategories = list.slice(0, 6).map((item, idx) => ({
+    // The top six, then "Other" for the rest, so the slices add up to the total (#352).
+    const topCategories = topWithOther(list, spending?.total ?? 0, 6).map((item, idx) => ({
       ...item,
-      color: SPENDING_COLORS[idx % SPENDING_COLORS.length],
+      color: item.other ? "#94a3b8" : SPENDING_COLORS[idx % SPENDING_COLORS.length],
     }));
     return { total: spending?.total ?? 0, categories: topCategories };
   }, [spending]);
@@ -1537,6 +1684,7 @@ function SpendingCard({
         <Link
           to="/reports/$reportId"
           params={{ reportId: "expense-report" }}
+          search={reportSearch(period, fiscalStart, currency)}
           style={{ color: "var(--accent)", fontSize: 13, fontWeight: 500 }}
         >
           View Expense Report
@@ -1694,6 +1842,8 @@ type UnbilledTimeSummary = {
   billableAmount: number;
   unratedSeconds: number;
   entriesCount: number;
+  /** Amounts per currency (the client's): an invoice is in one currency, so they're never added (#352). */
+  byCurrency?: Array<{ currency: string; amount: number; seconds: number }>;
 };
 
 function UnbilledTimeCard({
@@ -1723,6 +1873,11 @@ function UnbilledTimeCard({
     entriesCount: unbilledQuery.data?.entriesCount ?? 0,
     billableAmount: unbilledQuery.data?.billableAmount ?? 0,
   };
+  // The base currency's amount first, then one line per other currency the time bills in.
+  const otherCurrencies = (unbilledQuery.data?.byCurrency ?? []).filter(
+    (c) => c.currency !== currency.toUpperCase() && (c.amount !== 0 || c.seconds > 0),
+  );
+  const canGenerate = useCanRequest()("POST", "/api/resources/invoices");
   const loading = unbilledQuery.isLoading;
 
   return (
@@ -1779,12 +1934,15 @@ function UnbilledTimeCard({
           >
             Log Time
           </Link>
-          <Link
-            to="/invoices/new"
-            style={{ color: "var(--accent)", fontSize: 13, fontWeight: 600 }}
-          >
-            Generate Invoice
-          </Link>
+          {canGenerate ? (
+            <Link
+              to="/time-tracking"
+              search={{ generate: 1 }}
+              style={{ color: "var(--accent)", fontSize: 13, fontWeight: 600 }}
+            >
+              Generate Invoice
+            </Link>
+          ) : null}
         </div>
       </div>
 
@@ -1830,6 +1988,17 @@ function UnbilledTimeCard({
                 >
                   {money(unbilledStats.billableAmount, currency)}
                 </div>
+                {otherCurrencies.map((c) => (
+                  <div
+                    key={c.currency}
+                    style={{ fontSize: 15, fontWeight: 700, color: "var(--accent)", marginTop: 2 }}
+                  >
+                    {money(c.amount, c.currency)}{" "}
+                    <span style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500 }}>
+                      {c.currency}
+                    </span>
+                  </div>
+                ))}
                 <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
                   {unbilledStats.unratedSeconds > 0
                     ? `${formatDuration(unbilledStats.unratedSeconds)} has no hourly rate set`
@@ -1842,9 +2011,11 @@ function UnbilledTimeCard({
               <Link to="/time-tracking" className="btn">
                 <Clock size={15} /> Log Time
               </Link>
-              <Link to="/invoices/new" className="btn primary">
-                <Plus size={15} /> Generate Invoice
-              </Link>
+              {canGenerate ? (
+                <Link to="/time-tracking" search={{ generate: 1 }} className="btn primary">
+                  <Plus size={15} /> Generate Invoice
+                </Link>
+              ) : null}
             </div>
           </div>
         )}

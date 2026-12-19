@@ -4,6 +4,7 @@ import { paymentHistoryEntries } from "../lib/payment-history";
 import type { PaymentForHistory } from "../lib/payment-history";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useOpenNewParam } from "../lib/new-document-search";
 import {
   Archive,
   Ban,
@@ -3875,7 +3876,8 @@ export function RetainersPage() {
   const deleteRetainer = useDeleteResource("retainers");
   const run = useRunAction();
 
-  const [showModal, setShowModal] = useState(false);
+  // ?new=retainer (the dashboard's Create New… menu) opens New Retainer.
+  const [showModal, setShowModal] = useState(useOpenNewParam("retainer"));
   const [usageFor, setUsageFor] = useState<string | null>(null);
 
   // The retainers' clients only (#492).

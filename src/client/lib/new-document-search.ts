@@ -42,3 +42,14 @@ export function useNewDocumentClientId(): string | undefined {
   const search = useSearch({ strict: false }) as Record<string, unknown>;
   return clientIdParam(search.clientId);
 }
+
+/**
+ * `?new=<kind>` on a list page that adds records in a modal or inline form (team members,
+ * retainers, other income, credit notes): the dashboard's Create New… menu opens that form
+ * straight away (#352). `true` when the param names `kind`.
+ */
+export function useOpenNewParam(kind: string): boolean {
+  const search = useSearch({ strict: false }) as Record<string, unknown>;
+  const value = search.new;
+  return typeof value === "string" && value.replaceAll(/^"|"$/g, "") === kind;
+}
