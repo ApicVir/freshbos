@@ -6,14 +6,14 @@
  * a card or bank account on file (AutoPay), it's the default choice and is charged off-session, like
  * FreshBooks' Charge Card with a saved card.
  */
-import { moneyAmountProblem } from "../../shared/money";
+import { currencyMinor, formatCurrencyMinor, moneyAmountProblem } from "../../shared/money";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard } from "lucide-react";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { useCanRequest } from "../lib/can";
 import { money } from "../lib/format";
-import { toStripeAmount } from "../../shared/gateway-amounts";
+import { cardAmountProblem, stripeCardCharge, toStripeAmount } from "../../shared/gateway-amounts";
 import { Field, Modal } from "./form-bits";
 import { MoneyInput } from "./inputs";
 import { useToast } from "./toast";
@@ -210,6 +210,24 @@ export function ChargeCardModal({
   const canEnterCard = info?.canEnterCard ?? Boolean(info?.publishableKey);
   const enteringCard = choice === "new" && canEnterCard;
   const value = amount.trim() ? Number(amount) : Number(info?.outstanding ?? 0);
+  // What Stripe charges: the amount rounded up to a step it charges exactly (KWD 24.696 → 24.700,
+  // #523), as the server does. The extra fils are recorded as Card Rounding income.
+  const charged =
+    value > 0
+      ? Number(
+          formatCurrencyMinor(
+            stripeCardCharge(currencyMinor(value, currency), 0, currency).chargeMinor,
+            currency,
+          ),
+        )
+      : 0;
+  /** An amount Stripe can't charge exactly (a partial KWD 10.005, a ¥8,765.50 balance), or null. */
+  const stepProblem = () => {
+    if (!info) return null;
+    const outstandingMinor = currencyMinor(info.outstanding, currency);
+    const amountMinor = amount.trim() ? currencyMinor(amount.trim(), currency) : outstandingMinor;
+    return cardAmountProblem(amountMinor, outstandingMinor, currency)?.message ?? null;
+  };
 
   useEffect(() => {
     if (!enteringCard || !info?.available || !info.publishableKey || !mountRef.current) return;
@@ -221,7 +239,17 @@ export function ChargeCardModal({
         const stripe = window.Stripe(info.publishableKey!);
         const elements = stripe.elements({
           mode: "payment",
-          amount: toStripeAmount(Number(info.outstanding), info.currencyCode),
+          amount: toStripeAmount(
+            formatCurrencyMinor(
+              stripeCardCharge(
+                currencyMinor(info.outstanding, info.currencyCode),
+                0,
+                info.currencyCode,
+              ).chargeMinor,
+              info.currencyCode,
+            ),
+            info.currencyCode,
+          ),
           currency: info.currencyCode.toLowerCase(),
           paymentMethodTypes: ["card"],
         });
@@ -251,12 +279,12 @@ export function ChargeCardModal({
 
   // Stripe's field must know the amount and whether the card is saved before it confirms.
   useEffect(() => {
-    if (!ready || !stripeRef.current || !(value > 0)) return;
+    if (!ready || !stripeRef.current || !(charged > 0)) return;
     stripeRef.current.elements.update({
-      amount: toStripeAmount(value, currency),
+      amount: toStripeAmount(charged, currency),
       setupFutureUsage: saveCard ? "off_session" : null,
     });
-  }, [ready, value, currency, saveCard]);
+  }, [ready, charged, currency, saveCard]);
 
   const refresh = () =>
     Promise.all(
@@ -276,12 +304,17 @@ export function ChargeCardModal({
       setError(`${problem}.`);
       return;
     }
+    const step = stepProblem();
+    if (step) {
+      setError(step);
+      return;
+    }
     setError(null);
     setNeedsClient(null);
     setBusy(true);
     try {
       const res = await apiSend<SavedChargeResponse>(path, "POST", {
-        amount: value.toFixed(2),
+        amount: amount.trim() || null,
         useSavedMethod: true,
         requestId,
       });
@@ -290,8 +323,8 @@ export function ChargeCardModal({
         await refresh();
         toast(
           r.status === "succeeded"
-            ? `Charged ${money(value, currency)} to ${r.card}`
-            : `${money(value, currency)} from ${r.card} is processing. Bank debits take a few business days to clear.`,
+            ? `Charged ${money(r.amount, currency)} to ${r.card}`
+            : `${money(r.amount, currency)} from ${r.card} is processing. Bank debits take a few business days to clear.`,
           "success",
         );
         onClose();
@@ -342,6 +375,11 @@ export function ChargeCardModal({
       setError(`${problem}.`);
       return;
     }
+    const step = stepProblem();
+    if (step) {
+      setError(step);
+      return;
+    }
     setError(null);
     setBusy(true);
     try {
@@ -350,7 +388,7 @@ export function ChargeCardModal({
       const res = await apiSend<{ data: { clientSecret: string; paymentIntentId: string } }>(
         path,
         "POST",
-        { amount: value.toFixed(2), saveCard, requestId },
+        { amount: amount.trim() || null, saveCard, requestId },
       );
       const result = await s.stripe.confirmPayment({
         elements: s.elements,
@@ -371,8 +409,8 @@ export function ChargeCardModal({
         );
         toast(
           status === "succeeded"
-            ? `Charged ${money(value, currency)}`
-            : `Charge of ${money(value, currency)} is processing`,
+            ? `Charged ${money(charged, currency)}`
+            : `Charge of ${money(charged, currency)} is processing`,
           "success",
         );
         onClose();
@@ -406,7 +444,7 @@ export function ChargeCardModal({
             }
           >
             <CreditCard size={14} aria-hidden />{" "}
-            {busy ? "Charging…" : `Charge ${money(value > 0 ? value : 0, currency)}`}
+            {busy ? "Charging…" : `Charge ${money(charged, currency)}`}
           </button>
         </>
       }

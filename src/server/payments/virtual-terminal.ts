@@ -17,7 +17,7 @@ import { invoices, onlinePaymentOrders } from "../../db/schema";
 import { todayISO } from "../../shared/business";
 import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
 import { isRecord } from "../app-helpers";
-import { createTypedResource, inTransaction } from "../repositories/resources";
+import { inTransaction } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import { fromStripeAmount } from "../stripe";
@@ -31,6 +31,7 @@ import {
   storeSavedCard,
 } from "./saved-cards";
 import type { SavedCardRow } from "./saved-cards";
+import { recordGatewayInvoicePayment } from "./unapplied-payment";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 
@@ -106,17 +107,21 @@ function recordVirtualTerminalPaymentOnce(
         : "Saved bank account";
     // The pending Charge Card state (a saved method) is done with: the invoice can be paid again.
     if (cardChargeStateOf(inv)) setCardChargeState(db, inv.sourceId, null);
-    const payment = createTypedResource(db, "payments", {
-      invoiceSourceId: inv.sourceId,
-      clientSourceId: inv.clientSourceId,
-      amount: Number(amountText),
-      currencyCode: currency,
+    // Recorded as charged: a KWD 24.700 charge on a 24.696 balance pays 24.696 and books 0.004 as Card
+    // Rounding income (#523); an invoice deleted since the charge started can't take it, so the money
+    // is the client's credit and Stripe's webhook is still answered (it would retry for days).
+    const recorded = recordGatewayInvoicePayment(db, recordEvent, actor, {
+      inv,
+      amountMinor,
+      currency,
       date: today,
       type: paymentTypeFor(methodType),
       gateway: "Stripe",
       transactionId: paymentIntentId,
       note: `${what} charged by ${by} (Stripe ${paymentIntentId})`,
-    }) as Record<string, unknown>;
+    });
+    if (recorded.kind === "credit") return { recorded: true, replaced: null, clientSourceId: null };
+    const payment = recorded.payment;
     db.insert(onlinePaymentOrders)
       .values({
         sourceId: `stripe-${paymentIntentId}`,
@@ -140,6 +145,7 @@ function recordVirtualTerminalPaymentOnce(
       .onConflictDoNothing()
       .run();
     audit.created("payments", payment.sourceId);
+    if (recorded.rounding) audit.created("otherIncomes", recorded.rounding.sourceId);
     // Staff charged the card: the payment is theirs, through Stripe.
     audit.record(
       recordEvent,
