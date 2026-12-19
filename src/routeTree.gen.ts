@@ -116,6 +116,7 @@ import { Route as ApiAuthVerifyTokenRouteImport } from "./routes/api/auth/verify
 import { Route as ApiBackupsAuthorizeRouteImport } from "./routes/api/backups/authorize"
 import { Route as ApiBackupsDownloadRouteImport } from "./routes/api/backups/download"
 import { Route as ApiBackupsRestoreRouteImport } from "./routes/api/backups/restore"
+import { Route as ApiBackupsRestoreMomentRouteImport } from "./routes/api/backups/restore-moment"
 import { Route as ApiBankingImportStatementRouteImport } from "./routes/api/banking/import-statement"
 import { Route as ApiBankingParsePreviewRouteImport } from "./routes/api/banking/parse-preview"
 import { Route as ApiBankingReconciliationsRouteImport } from "./routes/api/banking/reconciliations"
@@ -884,6 +885,11 @@ const ApiBackupsDownloadRoute = ApiBackupsDownloadRouteImport.update({
 const ApiBackupsRestoreRoute = ApiBackupsRestoreRouteImport.update({
   id: "/restore",
   path: "/restore",
+  getParentRoute: () => ApiBackupsRoute,
+} as any)
+const ApiBackupsRestoreMomentRoute = ApiBackupsRestoreMomentRouteImport.update({
+  id: "/restore-moment",
+  path: "/restore-moment",
   getParentRoute: () => ApiBackupsRoute,
 } as any)
 const ApiBankingImportStatementRoute =
@@ -2289,6 +2295,7 @@ export interface FileRoutesByFullPath {
   "/api/backups/authorize": typeof ApiBackupsAuthorizeRoute
   "/api/backups/download": typeof ApiBackupsDownloadRoute
   "/api/backups/restore": typeof ApiBackupsRestoreRoute
+  "/api/backups/restore-moment": typeof ApiBackupsRestoreMomentRoute
   "/api/banking/import-statement": typeof ApiBankingImportStatementRoute
   "/api/banking/parse-preview": typeof ApiBankingParsePreviewRoute
   "/api/banking/reconciliations": typeof ApiBankingReconciliationsRouteWithChildren
@@ -2627,6 +2634,7 @@ export interface FileRoutesByTo {
   "/api/backups/authorize": typeof ApiBackupsAuthorizeRoute
   "/api/backups/download": typeof ApiBackupsDownloadRoute
   "/api/backups/restore": typeof ApiBackupsRestoreRoute
+  "/api/backups/restore-moment": typeof ApiBackupsRestoreMomentRoute
   "/api/banking/import-statement": typeof ApiBankingImportStatementRoute
   "/api/banking/parse-preview": typeof ApiBankingParsePreviewRoute
   "/api/banking/reconciliations": typeof ApiBankingReconciliationsRouteWithChildren
@@ -2966,6 +2974,7 @@ export interface FileRoutesById {
   "/api/backups/authorize": typeof ApiBackupsAuthorizeRoute
   "/api/backups/download": typeof ApiBackupsDownloadRoute
   "/api/backups/restore": typeof ApiBackupsRestoreRoute
+  "/api/backups/restore-moment": typeof ApiBackupsRestoreMomentRoute
   "/api/banking/import-statement": typeof ApiBankingImportStatementRoute
   "/api/banking/parse-preview": typeof ApiBankingParsePreviewRoute
   "/api/banking/reconciliations": typeof ApiBankingReconciliationsRouteWithChildren
@@ -3306,6 +3315,7 @@ export interface FileRouteTypes {
     | "/api/backups/authorize"
     | "/api/backups/download"
     | "/api/backups/restore"
+    | "/api/backups/restore-moment"
     | "/api/banking/import-statement"
     | "/api/banking/parse-preview"
     | "/api/banking/reconciliations"
@@ -3644,6 +3654,7 @@ export interface FileRouteTypes {
     | "/api/backups/authorize"
     | "/api/backups/download"
     | "/api/backups/restore"
+    | "/api/backups/restore-moment"
     | "/api/banking/import-statement"
     | "/api/banking/parse-preview"
     | "/api/banking/reconciliations"
@@ -3982,6 +3993,7 @@ export interface FileRouteTypes {
     | "/api/backups/authorize"
     | "/api/backups/download"
     | "/api/backups/restore"
+    | "/api/backups/restore-moment"
     | "/api/banking/import-statement"
     | "/api/banking/parse-preview"
     | "/api/banking/reconciliations"
@@ -5172,6 +5184,13 @@ declare module "@tanstack/react-router" {
       path: "/restore"
       fullPath: "/api/backups/restore"
       preLoaderRoute: typeof ApiBackupsRestoreRouteImport
+      parentRoute: typeof ApiBackupsRoute
+    }
+    "/api/backups/restore-moment": {
+      id: "/api/backups/restore-moment"
+      path: "/restore-moment"
+      fullPath: "/api/backups/restore-moment"
+      preLoaderRoute: typeof ApiBackupsRestoreMomentRouteImport
       parentRoute: typeof ApiBackupsRoute
     }
     "/api/banking/import-statement": {
@@ -6838,6 +6857,7 @@ interface ApiBackupsRouteChildren {
   ApiBackupsAuthorizeRoute: typeof ApiBackupsAuthorizeRoute
   ApiBackupsDownloadRoute: typeof ApiBackupsDownloadRoute
   ApiBackupsRestoreRoute: typeof ApiBackupsRestoreRoute
+  ApiBackupsRestoreMomentRoute: typeof ApiBackupsRestoreMomentRoute
   ApiBackupsRestorePointsRestoreRoute: typeof ApiBackupsRestorePointsRestoreRoute
 }
 
@@ -6845,6 +6865,7 @@ const ApiBackupsRouteChildren: ApiBackupsRouteChildren = {
   ApiBackupsAuthorizeRoute: ApiBackupsAuthorizeRoute,
   ApiBackupsDownloadRoute: ApiBackupsDownloadRoute,
   ApiBackupsRestoreRoute: ApiBackupsRestoreRoute,
+  ApiBackupsRestoreMomentRoute: ApiBackupsRestoreMomentRoute,
   ApiBackupsRestorePointsRestoreRoute: ApiBackupsRestorePointsRestoreRoute,
 }
 
