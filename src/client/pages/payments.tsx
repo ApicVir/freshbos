@@ -3075,6 +3075,7 @@ export function OnlinePaymentsPage() {
               <span style={{ marginRight: 8 }}>Items per page:</span>
               <select
                 className="select"
+                aria-label="Items per page"
                 style={{ height: 32 }}
                 value={pageSize}
                 onChange={(e) => {
@@ -3091,6 +3092,7 @@ export function OnlinePaymentsPage() {
               <button
                 type="button"
                 className="page-btn"
+                aria-label="Previous page"
                 disabled={safePage <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
@@ -3102,6 +3104,7 @@ export function OnlinePaymentsPage() {
               <button
                 type="button"
                 className="page-btn"
+                aria-label="Next page"
                 disabled={safePage >= pageCount}
                 onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
               >
