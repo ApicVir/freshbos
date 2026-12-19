@@ -63,7 +63,7 @@ test("time entry, Generate Invoice review, then the invoice", async ({ page }) =
 
 // When the calendar views' entries fail to load, Day and Week say so with Retry instead of an empty
 // day and 0:00 totals, like the All tab (#540).
-test("Day and Week views show a failed load with Retry", async ({ page }) => {
+test("Day, Week and Month views show a failed load with Retry", async ({ page }) => {
   let fail = true;
   await page.route(/\/api\/time-entries\/list\?.*window=1/, (route) =>
     fail
@@ -84,6 +84,11 @@ test("Day and Week views show a failed load with Retry", async ({ page }) => {
   await page.getByRole("tab", { name: "Week" }).click();
   await expect(failed).toBeVisible();
   await expect(page.getByText(/No time logged this week/)).toHaveCount(0);
+
+  // Month's day panel: no 0:00 total and no "No entries logged" line.
+  await page.getByRole("tab", { name: "Month" }).click();
+  await expect(page.getByRole("heading", { name: /^Entries for .*\(—\)$/ })).toBeVisible();
+  await expect(page.getByText(/No entries logged on/)).toHaveCount(0);
 
   fail = false;
   await failed.getByRole("button", { name: "Retry" }).click();

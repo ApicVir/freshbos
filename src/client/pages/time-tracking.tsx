@@ -2522,7 +2522,7 @@ export function TimeTrackingPage() {
               }}
             >
               <h3 style={{ margin: 0 }}>
-                Entries for {formatDayLabel(selectedDate)} ({formatHMM(dayTotalSec)})
+                Entries for {formatDayLabel(selectedDate)} ({totalText(dayTotalSec)})
               </h3>
               <div style={{ display: "flex", gap: 8 }}>
                 <button type="button" className="btn sm" onClick={toggleInlineNew}>
@@ -2583,7 +2583,8 @@ export function TimeTrackingPage() {
                   })}
                 </tbody>
               </table>
-            ) : (
+            ) : windowFailed ? null : (
+              // A failed load is shown above with Retry, not as an empty day (#540).
               <p className="muted" style={{ margin: 0 }}>
                 No entries logged on {formatDayLabel(selectedDate)}. Click “New Entry” to add one.
               </p>
