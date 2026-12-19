@@ -152,7 +152,90 @@ export type DerivedLedgerOptions = {
    * Recoverable setting wins). Defaults to the business setting.
    */
   expenseTaxRecoverable?: boolean;
+  /**
+   * A report's view of the books, so years of lines aren't all held in memory (a Durable Object has
+   * 128 MB): only lines in `currency` dated on or before `end`, and lines before `foldBefore` summed
+   * into one opening line per account, sub-account, line kind, client and side (debit or credit),
+   * dated the day before (a bill's lines are kept). Balances, starting balances, retained earnings
+   * and openings come out the same; lines before `foldBefore` lose their own date, description and
+   * documents.
+   */
+  scope?: LedgerScope;
 };
+
+export type LedgerScope = { currency: string; end: string; foldBefore: string };
+
+/** Lines kept as they are, or summed into opening lines, for a LedgerScope. */
+function scopedLedger(scope: LedgerScope | undefined) {
+  const lines: LedgerLine[] = [];
+  const openings = new Map<string, LedgerLine & { debitMinor: number; creditMinor: number }>();
+  const openingDate = (() => {
+    const d = new Date(`${scope?.foldBefore ?? ""}T00:00:00Z`);
+    if (Number.isNaN(d.getTime())) return "";
+    d.setUTCDate(d.getUTCDate() - 1);
+    return d.toISOString().slice(0, 10);
+  })();
+  return {
+    add(line: LedgerLine) {
+      if (!scope) {
+        lines.push(line);
+        return;
+      }
+      const date = line.userEnteredDate;
+      if (line.currencyCode !== scope.currency || !date || date > scope.end) return;
+      // A bill's lines stay whole: a cash-basis Profit and Loss shares a payment in the period over
+      // the lines of a bill from before it.
+      if (date >= scope.foldBefore || line.detailType === "bill") {
+        lines.push(line);
+        return;
+      }
+      const debitMinor = toMinor(line.debitAmount);
+      const creditMinor = toMinor(line.creditAmount);
+      const side = debitMinor && creditMinor ? "b" : debitMinor ? "d" : "c";
+      const key = [
+        line.accountSourceId,
+        line.accountName,
+        line.accountNumber,
+        line.accountType,
+        line.subAccountSourceId,
+        line.subAccountName,
+        line.subAccountNumber,
+        line.detailType,
+        line.clientSourceId,
+        line.categorySourceId,
+        side,
+      ].join("\u0000");
+      const open = openings.get(key);
+      if (open) {
+        open.debitMinor += debitMinor;
+        open.creditMinor += creditMinor;
+        return;
+      }
+      openings.set(key, {
+        ...line,
+        sourceId: `opening-${openings.size + 1}`,
+        entryId: `opening-${openings.size + 1}`,
+        userEnteredDate: openingDate,
+        description: "Opening balance",
+        invoiceSourceId: null,
+        paymentSourceId: null,
+        expenseSourceId: null,
+        debitMinor,
+        creditMinor,
+      });
+    },
+    result(): LedgerLine[] {
+      const out: LedgerLine[] = [];
+      for (const { debitMinor, creditMinor, ...line } of openings.values())
+        out.push({
+          ...line,
+          debitAmount: fromMinor(debitMinor),
+          creditAmount: fromMinor(creditMinor),
+        });
+      return out.concat(lines);
+    },
+  };
+}
 
 /** Returns every ledger line: stored journal lines plus lines derived from the app's transactions. */
 export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions): LedgerLine[] {
@@ -176,7 +259,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     return m;
   };
   const sumMinor = (m: Map<string, number>) => Array.from(m.values()).reduce((a, b) => a + b, 0);
-  const result: LedgerLine[] = [];
+  const result = scopedLedger(opts.scope);
 
   const postedInvoices = new Set<string>();
   const postedPayments = new Set<string>();
@@ -204,7 +287,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     else if (d.invoiceSourceId) postedInvoices.add(d.invoiceSourceId);
     if (d.expenseSourceId) postedExpenses.add(d.expenseSourceId);
     if (d.creditNoteSourceId) postedCreditNotes.add(d.creditNoteSourceId);
-    result.push({
+    result.add({
       sourceId: d.sourceId,
       entryId: d.entryId ?? d.sourceId,
       accountSourceId: d.accountSourceId,
@@ -252,7 +335,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     if (toMinor(debit) === 0 && toMinor(credit) === 0) return;
     const acct = a.account ?? accounts.role(a.role, a.date);
     seq += 1;
-    result.push({
+    result.add({
       sourceId: `${a.entryId}-${seq}`,
       entryId: a.entryId,
       accountSourceId: acct.accountSourceId,
@@ -789,7 +872,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     post({ ...common, role, ...(moneyIn ? { credit: amount } : { debit: amount }) });
   }
 
-  return result;
+  return result.result();
 }
 
 /** True when a ledger line is on a cash or bank account (an asset named like one). */
