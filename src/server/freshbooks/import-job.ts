@@ -203,6 +203,11 @@ export type ImportJobDeps = {
    * the Durable Object can bring the balances that depend on them up to date (#389).
    */
   onRecordsDeleted?: (endpointId: string, records: JsonRecord[]) => void;
+  /**
+   * The books on or before the lock date, as a comparable string (lockedPostingsFingerprint). The
+   * import rolls back any write that changes them and lists it as not imported (#211).
+   */
+  lockedPostings?: (lockDate: string) => string;
 };
 
 export class ImportJobError extends Error {
@@ -537,7 +542,12 @@ async function clientFor(
 }
 
 function importContext(deps: ImportJobDeps, row: JobRow, identity: ImportIdentity): ImportContext {
-  return { sqlite: deps.sqlite, importedAt: row.created_at, identity };
+  return {
+    sqlite: deps.sqlite,
+    importedAt: row.created_at,
+    identity,
+    lockedPostings: deps.lockedPostings,
+  };
 }
 
 function identityOf(row: JobRow): ImportIdentity {

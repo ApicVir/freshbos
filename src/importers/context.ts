@@ -47,6 +47,12 @@ export type ImportContext = {
    */
   hasStoredFile?: (entry: DownloadedFileManifestEntry) => boolean;
   identity: ImportIdentity;
+  /**
+   * The books on or before a date (the lock date) as a comparable string. When set, an import
+   * write that changes them is rolled back and reported as locked, whatever FreshBooks' copy says
+   * (#211). The Durable Object passes it; without it only FreshBooks' dates and amounts are checked.
+   */
+  lockedPostings?: (lockDate: string) => string;
 };
 
 /** Resolve the importing user/business from a users/me payload and manifest ids. */
