@@ -179,7 +179,12 @@ export function importRecordBatch(
     ? sqlite.prepare(`SELECT 1 FROM "${localTable}" WHERE source_id = ? LIMIT 1`)
     : null;
   const posting = TRANSACTION_POSTING[endpointId];
-  const lockDate = posting ? importLockDate(sqlite) : null;
+  const guarded = Boolean(posting) || endpointId === "journalEntryDetails";
+  const lockDate = guarded ? importLockDate(sqlite) : null;
+  // The books on or before the lock date, when the caller can read them (the Durable Object). The
+  // FreshBooks-side check below misses changes made here (a corrected amount, a moved date), which
+  // a re-import would undo, so every write is also checked against the closed period itself.
+  const closedBooks = lockDate && ctx.lockedPostings ? () => ctx.lockedPostings!(lockDate) : null;
   const isLocked = (date: unknown) => {
     const d = stringOrNull(date)?.slice(0, 10);
     return Boolean(lockDate && d && d <= lockDate);
@@ -234,23 +239,52 @@ export function importRecordBatch(
   try {
     const result = empty();
     sqlite.transaction((batch: unknown[]) => {
+      const before = closedBooks?.();
       for (const raw of batch) importOne(raw, result);
+      if (closedBooks && closedBooks() !== before) throw new ClosedPeriodChanged();
     })(records);
     return result;
   } catch {
-    // One record broke the batch (rolled back as a whole): import them one at a time instead.
+    // One record broke the batch, or changed the closed period (rolled back as a whole): import
+    // them one at a time instead, and keep out the ones that change the books before the lock date.
     const result = empty();
+    const before = closedBooks?.();
     for (const raw of records) {
+      const id = isRecord(raw) ? sourceId(raw) : "?";
+      const one = empty();
       try {
-        sqlite.transaction(() => importOne(raw, result))();
+        sqlite.transaction(() => {
+          importOne(raw, one);
+          if (closedBooks && closedBooks() !== before) throw new ClosedPeriodChanged();
+        })();
+        mergeBatchResult(result, one);
       } catch (error) {
-        const id = isRecord(raw) ? sourceId(raw) : "?";
+        if (error instanceof ClosedPeriodChanged) {
+          (result.locked ??= []).push(id);
+          continue;
+        }
         const message = error instanceof Error ? error.message : String(error);
         (result.failed ??= []).push({ id, message: message.split("\n")[0]!.slice(0, 200) });
       }
     }
     return result;
   }
+}
+
+/** Thrown inside an import transaction to roll back a write that changed the closed period. */
+class ClosedPeriodChanged extends Error {
+  constructor() {
+    super("The write changes the books on or before the lock date.");
+    this.name = "ClosedPeriodChanged";
+  }
+}
+
+function mergeBatchResult(into: BatchResult, from: BatchResult) {
+  into.imported += from.imported;
+  into.skipped += from.skipped;
+  into.conflicts.push(...from.conflicts);
+  if (from.locked?.length) (into.locked ??= []).push(...from.locked);
+  if (from.failed?.length) (into.failed ??= []).push(...from.failed);
 }
 
 /**
@@ -373,6 +407,7 @@ export function importDeletedRecords(
     const d = stringOrNull(date)?.slice(0, 10);
     return Boolean(lockDate && d && d <= lockDate);
   };
+  const closedBooks = lockDate && ctx.lockedPostings ? () => ctx.lockedPostings!(lockDate) : null;
   const meta = { exportId: options.exportId, importedAt: ctx.importedAt };
 
   for (const raw of records) {
@@ -403,12 +438,21 @@ export function importDeletedRecords(
       result.inUse.push({ id, why: use.why });
       continue;
     }
-    sqlite.transaction(() => {
-      upsertSourceRecord(sqlite, meta, endpointId, raw);
-      importDomainRecord(ctx, endpointId, raw);
-      upsertBusinessResource(sqlite, endpointId, raw);
-      if (!NORMALIZED_ONLY.has(endpointId)) upsertGeneric(sqlite, endpointId, raw);
-    })();
+    // FreshBooks' dates can differ from this copy's (a date corrected here): check the books too.
+    const booksBefore = closedBooks?.();
+    try {
+      sqlite.transaction(() => {
+        upsertSourceRecord(sqlite, meta, endpointId, raw);
+        importDomainRecord(ctx, endpointId, raw);
+        upsertBusinessResource(sqlite, endpointId, raw);
+        if (!NORMALIZED_ONLY.has(endpointId)) upsertGeneric(sqlite, endpointId, raw);
+        if (closedBooks && closedBooks() !== booksBefore) throw new ClosedPeriodChanged();
+      })();
+    } catch (error) {
+      if (!(error instanceof ClosedPeriodChanged)) throw error;
+      result.locked.push(id);
+      continue;
+    }
     result.deleted.push(raw);
   }
   return result;

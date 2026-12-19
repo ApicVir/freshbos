@@ -747,6 +747,37 @@ function loadEnrichedJournalDetails(
   });
 }
 
+/**
+ * The closed period's books: every ledger line dated on or before `date`, in every currency, as one
+ * comparable string (date, account, sub-account, currency, amounts and the documents each line
+ * belongs to; names are left out, so renaming an account or category doesn't count as a change).
+ * Writers that can't go through the lock-date guards, like the FreshBooks import, compare it
+ * before and after a write so nothing changes a posting on or before the lock date (#211).
+ */
+export function lockedPostingsFingerprint(db: DatabaseClient, date: string): string {
+  const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
+  const data = loadEnrichedInvoicesAndLines(db, baseCurrency);
+  const pays = loadEnrichedPayments(db, data.invoices, baseCurrency);
+  return loadEnrichedJournalDetails(db, data.invoices, pays, data.lines, baseCurrency)
+    .filter((d) => (d.userEnteredDate ?? "").slice(0, 10) <= date)
+    .map((d) =>
+      [
+        (d.userEnteredDate ?? "").slice(0, 10),
+        d.accountNumber || d.accountName,
+        d.accountType,
+        d.subAccountSourceId ?? "",
+        d.currencyCode,
+        d.debitAmount,
+        d.creditAmount,
+        d.invoiceSourceId ?? "",
+        d.paymentSourceId ?? "",
+        d.expenseSourceId ?? "",
+      ].join("|"),
+    )
+    .sort()
+    .join("\n");
+}
+
 /** Sales tax payments in a currency that count in a report period (see taxPaymentReportDate). */
 function taxPaymentsForPeriod(db: DatabaseClient, currency: string, start: string, end: string) {
   return db

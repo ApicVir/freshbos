@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
-import { runReport } from "../repositories/reports";
+import { lockedPostingsFingerprint, runReport } from "../repositories/reports";
 import type { Report } from "../repositories/reports";
 import { createFakeFreshBooks } from "./fake-freshbooks";
 import type { FakeFreshBooksOptions } from "./fake-freshbooks";
@@ -58,6 +58,7 @@ async function setup(options: FakeFreshBooksOptions = {}) {
         // What the Durable Object runs (database-do.ts).
         onRecordsDeleted: (endpointId, records) =>
           refreshAfterFreshBooksDeletions(app.db, endpointId, records),
+        lockedPostings: (lockDate) => lockedPostingsFingerprint(app.db, lockDate),
       });
       if (nextRunAt === null) return;
       clock.now = Math.max(clock.now, nextRunAt);
@@ -441,6 +442,53 @@ describe("FreshBooks import end to end", () => {
     expect(
       app.sqlite.prepare("SELECT 1 AS n FROM payments WHERE source_id = '81100'").get(),
     ).toEqual({ n: 1 });
+    expectReconciled(app, "USD");
+  });
+
+  it("an overwrite never undoes a correction made here in the closed period (R5 bug 1)", async () => {
+    const { app, fb, run } = await setup({ perPage: 50 });
+    expect((await run()).status).toBe("completed");
+    const edit = async (id: string, body: Record<string, unknown>) => {
+      const res = await app.request("PUT", `/api/resources/expenses/${id}`, body);
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+    };
+    const expense = (id: string) =>
+      app.sqlite.prepare("SELECT amount, date FROM expenses WHERE source_id = ?").get(id);
+    // Corrected in Freshbos before closing the books: one expense in what becomes the closed
+    // period, one after it, and one moved into the closed period that FreshBooks later deletes.
+    await edit("91001", { amount: "50.00" });
+    await edit("91007", { amount: "30.00" });
+    await edit("91008", { date: "2025-03-15" });
+
+    const lock = "2025-03-31";
+    expect(
+      (await app.request("PUT", "/api/settings/accounting", { financialLockDate: lock })).status,
+    ).toBe(200);
+    const asOfLock = () => {
+      const { profit2025: _p, taxCollected: _c, taxPaid: _t, ...rest } = books(app, "USD", lock);
+      return rest;
+    };
+    const closed = asOfLock();
+    fb.deleteRecord("expenses", 91008);
+
+    const rerun = await run("refresh");
+    expect(rerun.status).toBe("completed");
+    const expenses = rerun.progress.resources.find((r) => r.id === "expenses")!;
+    expect(expenses.notImported).toEqual([
+      expect.objectContaining({ reason: "locked", ids: ["91001"] }),
+      expect.objectContaining({ reason: "locked", ids: ["91008"] }),
+    ]);
+    expect(expenses.deleted).toBeUndefined();
+    // The closed period reads exactly as before; the open period took FreshBooks' copy.
+    expect(asOfLock()).toEqual(closed);
+    expect(expense("91001")).toMatchObject({ amount: "50.00" });
+    expect(expense("91007")).toMatchObject({ amount: "25.00" });
+    expect(expense("91008")).toMatchObject({ date: "2025-03-15" });
+    expect(
+      app.sqlite
+        .prepare("SELECT visibility_state AS v FROM expenses WHERE source_id = '91008'")
+        .get(),
+    ).toEqual({ v: 0 });
     expectReconciled(app, "USD");
   });
 

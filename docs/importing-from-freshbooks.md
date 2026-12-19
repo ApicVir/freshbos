@@ -189,9 +189,12 @@ Receipts that were already downloaded are not downloaded again.
 The import respects the lock date (Settings → Accounting → Lock Date): it never
 adds or changes what a transaction dated on or before it posts. A FreshBooks
 record that would (a new payment back-dated into a closed period, an invoice
-whose amount changed) is not imported and is listed in the summary. A locked
-record whose posting is unchanged can still be refreshed (its status, notes or
-balance after a later payment).
+whose amount changed) is not imported and is listed in the summary. That
+includes corrections made in Freshbos: with "Overwrite records imported earlier"
+ticked, a locked record you changed here keeps your version rather than going
+back to FreshBooks' copy, and a record deleted in FreshBooks stays when deleting
+it would change the closed period. A locked record whose posting is unchanged can
+still be refreshed (its status, notes or balance after a later payment).
 
 The starter expense categories a new Freshbos business gets are merged into
 FreshBooks' categories of the same name, so they don't appear twice.

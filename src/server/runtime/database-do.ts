@@ -17,6 +17,7 @@
  *   the database to before the update.
  */
 import { baselineAllInventory } from "../repositories/inventory";
+import { lockedPostingsFingerprint } from "../repositories/reports";
 import { refreshAfterFreshBooksDeletions } from "../freshbooks/deleted-records";
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
@@ -336,6 +337,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       onCompleted: () => baselineAllInventory(this.db),
       onRecordsDeleted: (endpointId, records) =>
         refreshAfterFreshBooksDeletions(this.db, endpointId, records),
+      lockedPostings: (lockDate) => lockedPostingsFingerprint(this.db, lockDate),
     });
     let aiAt: number | null = null;
     try {
