@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { LogoMark } from "../components/Logo";
@@ -25,13 +25,28 @@ export function AuthLayout({ children, wide = false }: { children: ReactNode; wi
   );
 }
 
-export function FormError({ message }: { message: string | null }) {
+/**
+ * A form-wide error (role="alert", so it's announced). Give it an `id` and point the fields it's
+ * about at it (`aria-invalid` + `aria-describedby`, see `invalidProps`): when it appears, focus
+ * moves to the first of those fields (WCAG 3.3.1).
+ */
+export function FormError({ message, id }: { message: string | null; id?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!message) return;
+    ref.current?.closest("form")?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [message]);
   if (!message) return null;
   return (
-    <div className="auth-error" role="alert">
+    <div className="auth-error" role="alert" id={id} ref={ref}>
       {message}
     </div>
   );
+}
+
+/** Marks a field as one a FormError is about. */
+export function invalidProps(error: string | null, errorId: string) {
+  return error ? { "aria-invalid": true as const, "aria-describedby": errorId } : {};
 }
 
 function readResetToken(): string | null {
@@ -128,11 +143,12 @@ function LoginForm({
   return (
     <form onSubmit={handleSubmit} className="auth-form" noValidate>
       <h1 className="auth-title">Sign in</h1>
-      <FormError message={error} />
+      <FormError message={error} id="login-error" />
       <div className="field">
         <label htmlFor="login-identifier">Email or username</label>
         <input
           id="login-identifier"
+          {...invalidProps(error, "login-error")}
           className="input"
           autoComplete="username"
           autoFocus
@@ -150,6 +166,7 @@ function LoginForm({
         </div>
         <input
           id="login-password"
+          {...invalidProps(error, "login-error")}
           type="password"
           className="input"
           autoComplete="current-password"
@@ -218,11 +235,12 @@ function TwoFactorForm({
           ? "Enter one of the backup codes you saved when you turned on two-factor authentication. Each code works once."
           : "Enter the 6-digit code from your authenticator app."}
       </p>
-      <FormError message={error} />
+      <FormError message={error} id="login-code-error" />
       <div className="field">
         <label htmlFor="login-code">{useBackupCode ? "Backup code" : "Code"}</label>
         <input
           id="login-code"
+          {...invalidProps(error, "login-code-error")}
           className="input"
           autoComplete="one-time-code"
           inputMode={useBackupCode ? "text" : "numeric"}
@@ -310,11 +328,12 @@ function ForgotPasswordForm({ onBack }: { onBack: () => void }) {
       <p className="muted" style={{ marginTop: 0 }}>
         Enter your account email and we'll send you a reset link.
       </p>
-      <FormError message={error} />
+      <FormError message={error} id="forgot-error" />
       <div className="field">
         <label htmlFor="forgot-email">Email</label>
         <input
           id="forgot-email"
+          {...invalidProps(error, "forgot-error")}
           type="email"
           className="input"
           autoComplete="email"
@@ -408,11 +427,12 @@ function ResetPasswordForm({
           You've been invited to {APP_NAME}. Choose a password to finish setting up your account.
         </p>
       ) : null}
-      <FormError message={error} />
+      <FormError message={error} id="reset-error" />
       <div className="field">
         <label htmlFor="reset-password">{invite ? "Password" : "New password"}</label>
         <input
           id="reset-password"
+          {...invalidProps(error, "reset-error")}
           type="password"
           className="input"
           autoComplete="new-password"
@@ -428,6 +448,7 @@ function ResetPasswordForm({
         </label>
         <input
           id="reset-confirm"
+          {...invalidProps(error, "reset-error")}
           type="password"
           className="input"
           autoComplete="new-password"

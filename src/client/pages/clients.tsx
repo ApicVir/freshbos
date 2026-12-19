@@ -3419,6 +3419,7 @@ function NewCreditModal({
             const cents = /^\s*\d*\.?\d+\s*$/.test(amount) ? toMinor(amount) : 0;
             if (cents <= 0) {
               setError("Enter an amount greater than zero.");
+              document.getElementById("new-credit-amount")?.focus();
               return;
             }
             setError(null);
@@ -3469,6 +3470,8 @@ function NewCreditModal({
                   id="new-credit-amount"
                   className="input"
                   required
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? "new-credit-amount-error" : undefined}
                   value={amount}
                   onValueChange={(_, text) => setAmount(text)}
                 />
@@ -3499,7 +3502,11 @@ function NewCreditModal({
               </div>
             </div>
             {error && (
-              <div style={{ color: "var(--danger, #b91c1c)", fontSize: 12.5, marginTop: 8 }}>
+              <div
+                id="new-credit-amount-error"
+                role="alert"
+                style={{ color: "var(--danger, #b91c1c)", fontSize: 12.5, marginTop: 8 }}
+              >
                 {error}
               </div>
             )}

@@ -1146,6 +1146,21 @@ export function PaperDocumentEditor({
       setCurrencyCode(seedClient.currencyCode);
   }, [seedClient]);
   const selectedClientId = selectedClient?.id;
+  // "Select a client" shown next to the client picker, tied to its button (WCAG 3.3.1).
+  const [clientError, setClientError] = useState<string | null>(null);
+  const addClientRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (selectedClientId) setClientError(null);
+  }, [selectedClientId]);
+  /** Every document needs a client: say so at the picker and move focus there instead of saving. */
+  const requireClient = (fn: () => void | Promise<void>) => () => {
+    if (!selectedClientId) {
+      setClientError(`Select or add a client before saving this ${labels.title.toLowerCase()}.`);
+      addClientRef.current?.focus();
+      return;
+    }
+    void submitOnce(fn);
+  };
   useEffect(() => {
     onClientChange?.(selectedClientId);
     // Only when the client changes; the callback may be a new function each render.
@@ -1530,7 +1545,7 @@ export function PaperDocumentEditor({
             className="btn btn-secondary"
             disabled={saving || submittingNow || loading || Boolean(saveProblem)}
             title={loading ? "Loading clients, items and taxes…" : (saveProblem ?? undefined)}
-            onClick={() => void submitOnce(() => onSaveDraft(buildPayload()))}
+            onClick={requireClient(() => onSaveDraft(buildPayload()))}
           >
             {saving || submittingNow ? "Saving..." : (saveLabel ?? "Save")}
           </button>
@@ -1540,7 +1555,7 @@ export function PaperDocumentEditor({
               className="btn btn-primary"
               disabled={saving || submittingNow || loading || Boolean(saveProblem)}
               title={loading ? "Loading clients, items and taxes…" : (saveProblem ?? undefined)}
-              onClick={() => void submitOnce(() => onSend(buildPayload()))}
+              onClick={requireClient(() => onSend(buildPayload()))}
             >
               Send To...
             </button>
@@ -1627,6 +1642,9 @@ export function PaperDocumentEditor({
               ) : (
                 <button
                   type="button"
+                  ref={addClientRef}
+                  aria-invalid={clientError ? true : undefined}
+                  aria-describedby={clientError ? "paper-client-error" : undefined}
                   onClick={() => setClientPickerOpen(true)}
                   style={{
                     width: "100%",
@@ -1650,6 +1668,15 @@ export function PaperDocumentEditor({
                   + Add a Client
                 </button>
               )}
+              {clientError && !selectedClient ? (
+                <div
+                  id="paper-client-error"
+                  role="alert"
+                  style={{ color: "#b91c1c", fontSize: 12, marginTop: 4 }}
+                >
+                  {clientError}
+                </div>
+              ) : null}
 
               {/* Client Picker Popover */}
               {clientPickerOpen ? (

@@ -10,6 +10,42 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 
 const CONTROL_SELECTOR = "input:not([type=hidden]), select, textarea, button";
 
+type DescribableControl = {
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): unknown;
+  removeAttribute(name: string): unknown;
+  dataset: DOMStringMap;
+};
+
+/**
+ * Ties a field's hint and error to its control: `aria-describedby` lists them (after any
+ * description the control set itself), and an error sets `aria-invalid="true"` (WCAG 3.3.1,
+ * 1.3.1). `ownedIds` are the ids this field may have added before, so a cleared one is removed.
+ */
+export function describeControl(
+  control: DescribableControl,
+  {
+    hintId,
+    errorId,
+    ownedIds,
+  }: { hintId: string | null; errorId: string | null; ownedIds: string[] },
+) {
+  const own = (control.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .filter((t) => t && !ownedIds.includes(t));
+  const describedBy = [...own, hintId ?? "", errorId ?? ""].filter(Boolean);
+  if (describedBy.length) control.setAttribute("aria-describedby", describedBy.join(" "));
+  else control.removeAttribute("aria-describedby");
+  if (errorId) {
+    control.setAttribute("aria-invalid", "true");
+    control.dataset.fieldInvalid = "1";
+  } else {
+    // Only take back an aria-invalid this field set, not one the control manages itself.
+    if (control.dataset.fieldInvalid) control.removeAttribute("aria-invalid");
+    delete control.dataset.fieldInvalid;
+  }
+}
+
 /**
  * A labelled form field. The label is tied to the first control inside it, whatever renders it
  * (a plain input, the custom Select / DatePicker trigger, a Toggle): the control gets an id if it
@@ -55,17 +91,11 @@ export function Field({
     ) {
       control.setAttribute("aria-labelledby", `${labelId} ${control.id}`);
     }
-    // The hint and the error describe the control; keep any description it set itself.
-    const own = (control.getAttribute("aria-describedby") ?? "")
-      .split(" ")
-      .filter((t) => t && t !== hintId && t !== errorId);
-    const describedBy = [...own, hint ? hintId : "", error ? errorId : ""].filter(Boolean);
-    if (describedBy.length) control.setAttribute("aria-describedby", describedBy.join(" "));
-    else control.removeAttribute("aria-describedby");
-    if (error) control.setAttribute("aria-invalid", "true");
-    else if (control.dataset.fieldInvalid) control.removeAttribute("aria-invalid");
-    if (error) control.dataset.fieldInvalid = "1";
-    else delete control.dataset.fieldInvalid;
+    describeControl(control, {
+      hintId: hint ? hintId : null,
+      errorId: error ? errorId : null,
+      ownedIds: [hintId, errorId],
+    });
     setControlId(control.id);
   });
 
@@ -89,6 +119,18 @@ export function Field({
   );
 }
 
+/**
+ * After a submit with errors: moves focus to the first invalid field (`aria-invalid="true"`) in
+ * `root`, once React has rendered the messages (WCAG 3.3.1). Returns nothing; safe on the server.
+ */
+export function focusFirstInvalid(root?: ParentNode | null) {
+  if (typeof window === "undefined") return;
+  requestAnimationFrame(() => {
+    const scope = root ?? document;
+    scope.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  });
+}
+
 export function TextField({
   label,
   value,
@@ -97,6 +139,7 @@ export function TextField({
   full,
   type = "text",
   placeholder,
+  error,
 }: {
   label: string;
   value: string;
@@ -106,9 +149,11 @@ export function TextField({
   /** Not "number": a number goes in a DecimalField (no "e" notation, no scroll-wheel changes). */
   type?: "text" | "email" | "password" | "date" | "url" | "tel";
   placeholder?: string;
+  /** A validation message for this field (see Field). */
+  error?: string | null;
 }) {
   return (
-    <Field label={label} required={required} full={full}>
+    <Field label={label} required={required} full={full} error={error}>
       <input
         className="input"
         type={type}
@@ -132,6 +177,7 @@ export function DecimalField({
   required,
   full,
   placeholder,
+  error,
   ...rules
 }: DecimalRules & {
   label: string;
@@ -140,9 +186,11 @@ export function DecimalField({
   required?: boolean;
   full?: boolean;
   placeholder?: string;
+  /** A validation message for this field (see Field). */
+  error?: string | null;
 }) {
   return (
-    <Field label={label} required={required} full={full}>
+    <Field label={label} required={required} full={full} error={error}>
       <DecimalInput
         className="input"
         {...rules}

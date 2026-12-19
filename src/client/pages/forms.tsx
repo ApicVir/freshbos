@@ -33,7 +33,15 @@ import type {
   PaperTaxBreakdown,
   TaxOption,
 } from "../components/kit";
-import { DecimalField, Field, FormShell, Modal, TextField } from "../components/form-bits";
+import {
+  DecimalField,
+  Field,
+  FormShell,
+  Modal,
+  TextField,
+  focusFirstInvalid,
+} from "../components/form-bits";
+import { isValidEmail } from "./settings/options";
 import { DecimalInput } from "../components/decimal-input";
 import { Combobox, DatePicker, MoneyInput, Select, Toggle } from "../components/inputs";
 import type { Option } from "../components/inputs";
@@ -579,6 +587,24 @@ export function paperDocToApiBody(
 // ============================ Invoice / Estimate / Proposal Paper Editors ============================
 
 /** Wraps a save handler so a failed request shows an error toast instead of an unhandled rejection. */
+/**
+ * One required field's error: `check(ok, message)` clears it when ok, else shows the message on
+ * the field (tied to it by Field), moves focus there and stops the save with that message.
+ */
+function useFieldError() {
+  const [error, setError] = useState<string | null>(null);
+  const check = (ok: boolean, message: string) => {
+    if (ok) {
+      setError(null);
+      return;
+    }
+    setError(message);
+    focusFirstInvalid();
+    throw new FormProblem(message);
+  };
+  return [error, check] as const;
+}
+
 function guardSave(
   toast: (msg: string, kind?: "default" | "success" | "error") => void,
   fn: () => unknown,
@@ -1698,6 +1724,21 @@ const emptyClient: ClientValues = {
   lateTouched: { reminders: false, fee: false },
 };
 
+export type ClientFormErrors = { name?: string; email?: string };
+
+/**
+ * What's wrong with the client form before it's saved: it needs a name (a person or a company, as
+ * in FreshBooks) and, when an email is typed, a valid one. Keys are the fields the message is on.
+ */
+export function clientFormErrors(v: ClientValues): ClientFormErrors {
+  const errors: ClientFormErrors = {};
+  if (!v.firstName.trim() && !v.lastName.trim() && !v.organization.trim())
+    errors.name = "Enter the client's name or company name.";
+  if (v.email.trim() && !isValidEmail(v.email))
+    errors.email = "Enter a valid email address, like jane@example.com.";
+  return errors;
+}
+
 function ClientForm({
   initial,
   title,
@@ -1713,6 +1754,7 @@ function ClientForm({
 }) {
   const toast = useToast();
   const [f, setF] = useState<ClientValues>(initial);
+  const [errors, setErrors] = useState<ClientFormErrors>({});
   const set =
     <K extends keyof ClientValues>(k: K) =>
     (v: ClientValues[K]) =>
@@ -1746,7 +1788,16 @@ function ClientForm({
     <FormShell
       title={title}
       onCancel={onCancel}
-      onSave={guardSave(toast, () => onSubmit(f))}
+      onSave={guardSave(toast, () => {
+        const found = clientFormErrors(f);
+        setErrors(found);
+        const first = found.name ?? found.email;
+        if (first) {
+          focusFirstInvalid();
+          throw new FormProblem(first);
+        }
+        return onSubmit(f);
+      })}
       saving={saving}
       saveLabel="Save Client"
     >
@@ -1770,6 +1821,7 @@ function ClientForm({
                 value={f.firstName}
                 onChange={set("firstName")}
                 placeholder="Jane"
+                error={errors.name}
               />
               <TextField
                 label="Last Name"
@@ -1790,6 +1842,7 @@ function ClientForm({
                 onChange={set("email")}
                 type="email"
                 placeholder="billing@example.com"
+                error={errors.email}
               />
               <TextField
                 label="Work Phone Number"
@@ -2415,6 +2468,10 @@ function ExpenseForm({
   const taxPresets = useTaxPresets();
   const isCompound = useMemo(() => compoundTaxLookup(taxPresets), [taxPresets]);
   const [f, setF] = useState<ExpenseValues>(initial);
+  // The field the last failed save was about: its message is shown on (and tied to) that field.
+  const [problem, setProblem] = useState<ReturnType<typeof expenseFieldProblem>>(null);
+  const fieldError = (field: ExpenseProblemField) =>
+    problem?.field === field ? problem.message : null;
   const [uploading, setUploading] = useState(false);
   const toast = useToast();
 
@@ -2519,8 +2576,12 @@ function ExpenseForm({
       title={title}
       onCancel={onCancel}
       onSave={guardSave(toast, () => {
-        const problem = expenseProblem(f, allowZero);
-        if (problem) throw new FormProblem(problem);
+        const found = expenseFieldProblem(f, allowZero);
+        setProblem(found);
+        if (found) {
+          focusFirstInvalid();
+          throw new FormProblem(found.message);
+        }
         return onSubmit(f);
       })}
       saving={saving}
@@ -2530,7 +2591,7 @@ function ExpenseForm({
         {/* Left Column: Expense Details, Multi-Tax, Billable Settings */}
         <div style={{ display: "grid", gap: 20 }}>
           <div className="form-grid">
-            <Field label="Merchant / Vendor" required>
+            <Field label="Merchant / Vendor" required error={fieldError("vendor")}>
               <input
                 className="input"
                 value={f.vendor}
@@ -2568,6 +2629,7 @@ function ExpenseForm({
             <Field
               label={`${f.amountIncludesTax ? "Total (tax included)" : "Subtotal / Amount"} (${f.currencyCode})`}
               required
+              error={fieldError("amount")}
             >
               <MoneyInput
                 value={f.amount}
@@ -2848,6 +2910,7 @@ function ExpenseForm({
               <div className="form-grid" style={{ paddingTop: 6 }}>
                 <DecimalField
                   label="Markup (%)"
+                  error={fieldError("markup")}
                   value={f.markupPercent}
                   onChange={(v) => set("markupPercent", v)}
                   maxDecimals={2}
@@ -3070,21 +3133,38 @@ function ExpenseForm({
 }
 
 /** What's wrong with an expense form before it is sent, or null. */
+/** Which expense field a validation problem is about, so the message is tied to it. */
+export type ExpenseProblemField = "vendor" | "amount" | "taxes" | "markup";
+
 export function expenseProblem(v: ExpenseValues, allowZero = false): string | null {
-  if (!v.vendor.trim()) return "Enter the merchant or vendor.";
+  return expenseFieldProblem(v, allowZero)?.message ?? null;
+}
+
+export function expenseFieldProblem(
+  v: ExpenseValues,
+  allowZero = false,
+): { field: ExpenseProblemField; message: string } | null {
+  const at = (field: ExpenseProblemField, message: string) => ({ field, message });
+  if (!v.vendor.trim()) return at("vendor", "Enter the merchant or vendor.");
   const amount = typedAmount(v.amount);
   if (amount === null)
-    return `Enter the amount as a number, like ${(1250.5).toLocaleString(defaultLocale(), { minimumFractionDigits: 2 })}.`;
+    return at(
+      "amount",
+      `Enter the amount as a number, like ${(1250.5).toLocaleString(defaultLocale(), { minimumFractionDigits: 2 })}.`,
+    );
   // FreshBooks records a full refund by setting a saved expense's Grand Total to $0.
-  if (amount < 0 || (amount === 0 && !allowZero)) return "The amount must be greater than zero.";
-  if (amount >= 1_000_000_000) return "That amount is too large.";
+  if (amount < 0 || (amount === 0 && !allowZero))
+    return at("amount", "The amount must be greater than zero.");
+  if (amount >= 1_000_000_000) return at("amount", "That amount is too large.");
   for (const t of v.taxes) {
     const a = typedAmount(t.amount || "0");
-    if (a === null || a < 0) return `Enter the ${t.name || "tax"} amount as a positive number.`;
-    if (!t.name.trim() && (a > 0 || Number(t.percent) > 0)) return "Give each tax a name.";
+    if (a === null || a < 0)
+      return at("taxes", `Enter the ${t.name || "tax"} amount as a positive number.`);
+    if (!t.name.trim() && (a > 0 || Number(t.percent) > 0))
+      return at("taxes", "Give each tax a name.");
   }
   const names = v.taxes.map((t) => t.name.trim().toLowerCase()).filter(Boolean);
-  if (new Set(names).size < names.length) return "The same tax can't be added twice.";
+  if (new Set(names).size < names.length) return at("taxes", "The same tax can't be added twice.");
   if (
     v.amountIncludesTax &&
     Number(
@@ -3095,10 +3175,10 @@ export function expenseProblem(v: ExpenseValues, allowZero = false): string | nu
       ).subtotal,
     ) < 0
   )
-    return "The tax can't be more than the total.";
+    return at("amount", "The tax can't be more than the total.");
   const markup = Number(v.markupPercent || 0);
   if (v.billable && (!Number.isFinite(markup) || markup < 0 || markup > 1000))
-    return "Markup must be between 0 and 1000%.";
+    return at("markup", "Markup must be between 0 and 1000%.");
   return null;
 }
 
@@ -3539,6 +3619,7 @@ function StockFields({
 export function ItemFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
+  const [nameError, checkName] = useFieldError();
   const create = useCreateResource("items");
   const [f, setF] = useState({
     name: "",
@@ -3565,7 +3646,7 @@ export function ItemFormPage() {
       title="New Item"
       onCancel={() => navigate({ to: "/items" })}
       onSave={guardSave(toast, async () => {
-        if (!f.name.trim()) throw new Error("Enter an item name.");
+        checkName(Boolean(f.name.trim()), "Enter an item name.");
         await create.mutateAsync({
           ...f,
           ...stockPayload(stock),
@@ -3581,7 +3662,7 @@ export function ItemFormPage() {
       saving={create.isPending}
     >
       <div className="form-grid">
-        <TextField label="Name" value={f.name} onChange={set("name")} required />
+        <TextField label="Name" value={f.name} onChange={set("name")} required error={nameError} />
         <TextField label="SKU" value={f.sku} onChange={set("sku")} />
         <TextField label="Description" value={f.description} onChange={set("description")} full />
         <Field label="Rate / Unit Cost">
@@ -3725,6 +3806,7 @@ function ProjectTeamFields({
 export function ProjectFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
+  const [nameError, checkName] = useFieldError();
   const create = useCreateResource("projects");
   const clientOptions = useClientOptions();
 
@@ -3772,7 +3854,7 @@ export function ProjectFormPage() {
       title={f.project_type === "hourly_rate" ? "New Hourly Project" : "New Flat Rate Project"}
       onCancel={() => navigate({ to: "/projects" })}
       onSave={guardSave(toast, async () => {
-        if (!f.title.trim()) throw new Error("Enter a project name.");
+        checkName(Boolean(f.title.trim()), "Enter a project name.");
         const flat = f.project_type === "fixed_price";
         await create.mutateAsync({
           title: f.title.trim(),
@@ -3798,6 +3880,7 @@ export function ProjectFormPage() {
           label="Project Name"
           value={f.title}
           onChange={(v) => set("title", v)}
+          error={nameError}
           required
           full
           placeholder="e.g. Website redesign"
@@ -3883,6 +3966,7 @@ export function ProjectFormPage() {
 export function VendorFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
+  const [nameError, checkName] = useFieldError();
   const create = useCreateResource("billVendors");
   const [f, setF] = useState({
     name: "",
@@ -3899,7 +3983,7 @@ export function VendorFormPage() {
       title="New Vendor"
       onCancel={() => navigate({ to: "/vendors" })}
       onSave={guardSave(toast, async () => {
-        if (!f.name.trim()) throw new FormProblem("Enter the vendor name.");
+        checkName(Boolean(f.name.trim()), "Enter the vendor name.");
         await create.mutateAsync({
           ...f,
           name: f.name.trim(),
@@ -3913,7 +3997,14 @@ export function VendorFormPage() {
       saving={create.isPending}
     >
       <div className="form-grid">
-        <TextField label="Vendor Name" value={f.name} onChange={set("name")} required full />
+        <TextField
+          label="Vendor Name"
+          value={f.name}
+          onChange={set("name")}
+          required
+          full
+          error={nameError}
+        />
         <TextField
           label="Primary Contact Name"
           value={f.contactName}
@@ -3940,6 +4031,7 @@ export function ProjectEditPage() {
   const { projectId } = useParams({ from: "/projects/$projectId/edit" });
   const navigate = useNavigate();
   const toast = useToast();
+  const [nameError, checkName] = useFieldError();
   const { data, isLoading, error } = useResource<GenericRow>("projects", projectId);
   const update = useUpdateResource("projects");
   const clientOptions = useClientOptions();
@@ -4013,7 +4105,7 @@ export function ProjectEditPage() {
       title={`Edit ${f.title || "Project"}`}
       onCancel={back}
       onSave={guardSave(toast, async () => {
-        if (!f.title.trim()) throw new Error("Enter a project name.");
+        checkName(Boolean(f.title.trim()), "Enter a project name.");
         const flat = f.project_type === "fixed_price";
         await update.mutateAsync({
           sourceId: projectId,
@@ -4038,7 +4130,14 @@ export function ProjectEditPage() {
       saving={update.isPending}
     >
       <div className="form-grid">
-        <TextField label="Project Name" value={f.title} onChange={set("title")} required full />
+        <TextField
+          label="Project Name"
+          value={f.title}
+          onChange={set("title")}
+          required
+          full
+          error={nameError}
+        />
         <Field label="Client">
           <Combobox
             value={f.client_id}
@@ -4112,6 +4211,7 @@ export function ItemEditPage() {
   const { itemId } = useParams({ from: "/items/$itemId/edit" });
   const navigate = useNavigate();
   const toast = useToast();
+  const [nameError, checkName] = useFieldError();
   const { data, isLoading, error } = useResource<GenericRow>("items", itemId);
   const update = useUpdateResource("items");
   const [f, setF] = useState({
@@ -4174,7 +4274,7 @@ export function ItemEditPage() {
       title={`Edit ${f.name || "Item"}`}
       onCancel={() => navigate({ to: "/items" })}
       onSave={guardSave(toast, async () => {
-        if (!f.name.trim()) throw new Error("Enter an item name.");
+        checkName(Boolean(f.name.trim()), "Enter an item name.");
         const { taxSourceId, ...rest } = f;
         await update.mutateAsync({
           sourceId: itemId,
@@ -4193,7 +4293,7 @@ export function ItemEditPage() {
       saving={update.isPending}
     >
       <div className="form-grid">
-        <TextField label="Name" value={f.name} onChange={set("name")} required />
+        <TextField label="Name" value={f.name} onChange={set("name")} required error={nameError} />
         <TextField label="SKU" value={f.sku} onChange={set("sku")} />
         <TextField label="Description" value={f.description} onChange={set("description")} full />
         <Field label="Rate / Unit Cost">
@@ -4241,8 +4341,10 @@ export function TeamMemberModal({ onClose }: { onClose: () => void }) {
   const create = useCreateResource("businessMemberships");
   const toast = useToast();
   const [f, setF] = useState({ name: "", email: "", role: "Employee" });
+  const [emailError, checkEmail] = useFieldError();
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   const save = guardSave(toast, async () => {
+    checkEmail(isValidEmail(f.email), "Enter a valid email address.");
     await create.mutateAsync({ title: f.name, role: f.role, email: f.email, status: "active" });
     toast("Team member invited", "success");
     onClose();
@@ -4263,7 +4365,14 @@ export function TeamMemberModal({ onClose }: { onClose: () => void }) {
       }
     >
       <TextField label="Name" value={f.name} onChange={set("name")} />
-      <TextField label="Email" value={f.email} onChange={set("email")} type="email" />
+      <TextField
+        label="Email"
+        value={f.email}
+        onChange={set("email")}
+        type="email"
+        required
+        error={emailError}
+      />
       <Field label="Role">
         <Select
           value={f.role}
@@ -4306,10 +4415,14 @@ function validatePaymentAmount(
     const ok = window.confirm(
       `This payment (${money(n, currency)}) is more than the ${money(outstanding, currency)} outstanding. Record it anyway?`,
     );
-    if (!ok) return "Payment not recorded.";
+    if (!ok) return PAYMENT_NOT_RECORDED;
   }
   return null;
 }
+const PAYMENT_NOT_RECORDED = "Payment not recorded.";
+/** The amount field's message for a validatePaymentAmount result (a declined overpayment isn't one). */
+const amountFieldError = (error: string | null) =>
+  error && error !== PAYMENT_NOT_RECORDED ? error : null;
 
 /**
  * FreshBooks' "Send client a payment notification email" box: the server emails the client a receipt
@@ -4359,6 +4472,7 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
   const [date, setDate] = useState(today);
   useEffect(() => setDate(today), [today]);
   const [type, setType] = useState("Bank Transfer");
+  const [amountError, setAmountError] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const [notifyClient, setNotifyClient] = useState(false);
   const sel = outstanding.find((i) => i.sourceId === invoiceId);
@@ -4372,8 +4486,10 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
       Number(sel?.outstanding ?? 0),
       sel?.currencyCode ?? undefined,
     );
+    setAmountError(amountFieldError(error));
     if (error) {
       toast(error, "error");
+      focusFirstInvalid();
       return;
     }
     try {
@@ -4424,7 +4540,7 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
       <Field label="Date">
         <DatePicker value={date} onChange={setDate} />
       </Field>
-      <Field label="Amount">
+      <Field label="Amount" error={amountError}>
         <MoneyInput
           value={amount}
           onChange={setAmount}
@@ -4648,6 +4764,7 @@ export function PaymentModal({
   // FreshBooks fills "the full outstanding total, the full deposit, or the next available payment
   // schedule" (documents/payment-prefill.ts).
   const startAmount = !payment && prefill && prefill.amount > 0 ? prefill.amount : outstanding;
+  const [amountError, setAmountError] = useState<string | null>(null);
   const [amount, setAmount] = useState(
     payment
       ? Number(payment.amount ?? 0).toFixed(2)
@@ -4706,8 +4823,10 @@ export function PaymentModal({
   const saveEdit = async (edited: EditablePayment) => {
     if (!notesOnly) {
       const error = validatePaymentAmount(amount, outstanding, currency);
+      setAmountError(amountFieldError(error));
       if (error) {
         toast(error, "error");
+        focusFirstInvalid();
         return;
       }
     }
@@ -4731,8 +4850,10 @@ export function PaymentModal({
   const save = async () => {
     if (payment) return saveEdit(payment);
     const error = validatePaymentAmount(amount, outstanding, currency);
+    setAmountError(amountFieldError(error));
     if (error) {
       toast(error, "error");
+      focusFirstInvalid();
       return;
     }
     // validatePaymentAmount confirms a payment above a balance; an invoice with nothing owed needs its own.
@@ -4811,7 +4932,7 @@ export function PaymentModal({
           <Field label="Payment Date">
             <DatePicker value={date} onChange={setDate} />
           </Field>
-          <Field label={`Payment Amount (${currency})`}>
+          <Field label={`Payment Amount (${currency})`} error={amountError}>
             <MoneyInput value={amount} onChange={setAmount} currency={currency} />
           </Field>
           {prefillHint ? (

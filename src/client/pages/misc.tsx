@@ -28,7 +28,7 @@ import {
   onTabListKeyDown,
   useMenuDismiss,
 } from "../components/ui";
-import { Field, Modal, TextField } from "../components/form-bits";
+import { Field, Modal, TextField, focusFirstInvalid } from "../components/form-bits";
 import { MoneyInput, Select, Toggle } from "../components/inputs";
 import type { Option } from "../components/inputs";
 import { ListTable as RecordTable, OnboardingBanner, SegmentedPillSwitch } from "../components/kit";
@@ -46,7 +46,7 @@ import { DEFAULT_CLIENT_ACCESS, normalizeClientAccess } from "../../shared/clien
 import type { ClientAccess } from "../../shared/client-access";
 import { teamMemberEditAccess } from "../../shared/team-access";
 import type { TeamMemberEditAccess } from "../../shared/team-access";
-import { currencyOptions } from "./settings/options";
+import { currencyOptions, isValidEmail } from "./settings/options";
 export { SettingsPage } from "./settings";
 export { BankingPage } from "./misc/banking";
 export { AppsPage } from "./misc/apps";
@@ -2660,6 +2660,7 @@ function TeamMemberFormModal({
   const [lastName, setLastName] = useState(member?.lastName ?? "");
   const [username, setUsername] = useState(member?.username ?? "");
   const [email, setEmail] = useState(member?.email ?? "");
+  const [errors, setErrors] = useState<{ firstName?: string; email?: string }>({});
   const { currency: businessCurrency } = useBusinessProfile();
   const [role, setRole] = useState(member?.role ?? "Employee");
   const [status, setStatus] = useState(member?.status ?? "Active");
@@ -2733,12 +2734,21 @@ function TeamMemberFormModal({
   };
 
   const handleSubmit = async () => {
-    if (!firstName.trim()) {
-      toast("First Name is required", "error");
-      return;
-    }
-    if (!email.trim()) {
-      toast("Email is required", "error");
+    const found = {
+      firstName: firstName.trim() ? undefined : "First Name is required",
+      email: !email.trim()
+        ? "Email is required"
+        : isValidEmail(email)
+          ? undefined
+          : "Enter a valid email address",
+    };
+    setErrors(found);
+    const first = found.firstName ?? found.email;
+    if (first) {
+      toast(first, "error");
+      // The fields are on the Profile tab: show it, then move focus to the first one to fix.
+      setActiveTab("profile");
+      focusFirstInvalid();
       return;
     }
     const rateIssue = hourlyRateProblem(
@@ -2876,6 +2886,7 @@ function TeamMemberFormModal({
               value={firstName}
               onChange={setFirstName}
               required
+              error={errors.firstName}
               placeholder="e.g. Sarah"
             />
             <TextField
@@ -2897,6 +2908,7 @@ function TeamMemberFormModal({
               onChange={setEmail}
               type="email"
               required
+              error={errors.email}
               placeholder="sarah@example.com"
             />
             {mode === "create" ? (
