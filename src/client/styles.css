@@ -4104,3 +4104,23 @@ main.content:focus {
   border: 0;
   box-shadow: none;
 }
+
+/* Bulk Add Payments (invoice list): a row of fields per invoice needs a wider dialog. */
+.modal:has(.bulk-payments) {
+  width: 1040px;
+}
+.bulk-payments {
+  width: 100%;
+}
+.bulk-payments th {
+  text-align: left;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.bulk-payments td {
+  vertical-align: top;
+  padding: 6px 6px 6px 0;
+}
+.bulk-payments td:first-child {
+  min-width: 170px;
+}
