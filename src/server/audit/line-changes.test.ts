@@ -244,6 +244,7 @@ describe("documents with lines", () => {
       const profile = await api("POST", "recurringProfiles", {
         clientSourceId: client.sourceId,
         createDate: "2026-11-01",
+        nextDate: "2999-01-01",
         frequency: "m",
         currencyCode: "CAD",
         lines: docLines(index),

@@ -6174,6 +6174,8 @@ export function defaultDocumentEmail(opts: {
   kind: DocumentEmailKind;
   number?: string;
   amount?: string;
+  /** An invoice's deposit still to pay, formatted: a "Deposit Due" line under the amount. */
+  deposit?: string;
   businessName?: string;
   recipientName?: string;
 }): { subject: string; message: string } {
@@ -6192,10 +6194,14 @@ export function defaultDocumentEmail(opts: {
   const amount = opts.amount
     ? `\n${t("emailAmountLine", { label: t(AMOUNT_LABEL[opts.kind]), amount: opts.amount })}`
     : "";
+  const deposit =
+    opts.deposit && opts.kind === "invoice"
+      ? `\n${t("emailAmountLine", { label: t("depositDue"), amount: opts.deposit })}`
+      : "";
   const signature = business ? `\n\n${t("emailRegards")}\n${business}` : "";
   return {
     subject,
-    message: `${greeting}\n\n${line}${amount}\n\n${t("emailThanks")}${signature}`,
+    message: `${greeting}\n\n${line}${amount}${deposit}\n\n${t("emailThanks")}${signature}`,
   };
 }
 

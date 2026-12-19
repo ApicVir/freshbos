@@ -32,6 +32,8 @@ async function owner() {
   const today = businessToday(loadReportBusinessInfo(app.db));
   // A monthly template whose next date fell three months ago (the day after, three months back).
   const missed = addDays(addMonths(today, -3), 1);
+  // An Active template can't be saved with a past date, so one that fell behind (the Worker was
+  // down on its issue date) is made Paused and switched on in the database.
   const template = async (body: Rec) => {
     const res = await app.request("POST", "/api/resources/recurringProfiles", {
       clientSourceId: client.sourceId,
@@ -40,9 +42,15 @@ async function owner() {
       sendEmail: false,
       nextDate: missed,
       ...body,
+      status: "Paused",
     });
     expect(res.status).toBe(201);
-    return res.json.data as Rec;
+    const tpl = res.json.data as Rec;
+    if (body.status && body.status !== "Paused")
+      app.sqlite
+        .prepare("UPDATE recurring_profiles SET status = ? WHERE source_id = ?")
+        .run(body.status, tpl.sourceId);
+    return tpl;
   };
   const get = async (id: string): Promise<Rec> =>
     (await app.request("GET", `/api/resources/recurringProfiles/${id}`)).json.data;
@@ -89,6 +97,22 @@ describe("resuming or restoring a recurring template (#325)", () => {
     }
   });
 
+  it("skips a date already issued, so the reply says when the next invoice really is", async () => {
+    const { t, today, template, invoiceCount } = await owner();
+    // Weekly, and today's invoice went out before the template was paused.
+    const tpl = await template({ status: "Paused", frequency: "w", nextDate: addDays(today, -7) });
+    t.sqlite
+      .prepare(
+        "INSERT INTO recurring_runs (profile_source_id, issue_date, created_at) VALUES (?, ?, ?)",
+      )
+      .run(tpl.sourceId, today, new Date().toISOString());
+    const res = await t.request("PUT", `/api/resources/recurringProfiles/${tpl.sourceId}`, {
+      status: "Active",
+    });
+    expect(res.json.data.nextDate).toBe(addDays(today, 7));
+    expect(invoiceCount()).toBe(0);
+  });
+
   it("keeps the date of a run that failed, so it's issued on resume", async () => {
     const { t, missed, template, get } = await owner();
     const tpl = await template({ status: "Paused" });
@@ -101,6 +125,55 @@ describe("resuming or restoring a recurring template (#325)", () => {
       status: "Active",
     });
     expect((await get(tpl.sourceId)).nextDate).toBe(missed);
+  });
+
+  it("refuses a past next date on an Active template, from the API as from the editor", async () => {
+    const { t, today, missed, template, get, invoiceCount } = await owner();
+    const create = await t.request("POST", "/api/resources/recurringProfiles", {
+      frequency: "m",
+      lines: [{ name: "Hosting", qty: 1, unitCost: 50 }],
+      nextDate: missed,
+      status: "Active",
+    });
+    expect(create.status).toBe(400);
+    expect(create.json.error).toMatch(/can't be in the past/);
+
+    const tpl = await template({ status: "Paused", nextDate: addMonths(today, 1) });
+    await t.request("PUT", `/api/resources/recurringProfiles/${tpl.sourceId}`, {
+      status: "Active",
+    });
+    const res = await t.request("PUT", `/api/resources/recurringProfiles/${tpl.sourceId}`, {
+      nextDate: missed,
+    });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toMatch(/can't be in the past/);
+    // Activating with a past date in the same save is refused too.
+    await t.request("PUT", `/api/resources/recurringProfiles/${tpl.sourceId}`, {
+      status: "Paused",
+    });
+    const both = await t.request("PUT", `/api/resources/recurringProfiles/${tpl.sourceId}`, {
+      status: "Active",
+      nextDate: missed,
+    });
+    expect(both.status).toBe(400);
+    expect((await get(tpl.sourceId)).nextDate).toBe(addMonths(today, 1));
+    // Today is fine, and a paused template may hold any date (resuming moves it on).
+    expect(
+      (
+        await t.request("PUT", `/api/resources/recurringProfiles/${tpl.sourceId}`, {
+          nextDate: missed,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await t.request("PUT", `/api/resources/recurringProfiles/${tpl.sourceId}`, {
+          status: "Active",
+          nextDate: today,
+        })
+      ).status,
+    ).toBe(200);
+    expect(invoiceCount()).toBe(0);
   });
 
   it("leaves an active template's past date alone when it's saved", async () => {

@@ -261,7 +261,8 @@ export function copiedSchedule(
 function percentShares(amounts: number[]): string[] {
   const total = amounts.reduce((a, b) => a + b, 0);
   if (total <= 0 || !amounts.length) return amounts.map(() => "0");
-  const shares = amounts.map((a) => Math.floor((a * 10_000) / total));
+  // Rounded, not cut, so $361.67 of $1,085.01 is 33.33 (not 33.32) and the last one only takes a cent.
+  const shares = amounts.map((a) => Math.round((a * 10_000) / total));
   shares[shares.length - 1] += 10_000 - shares.reduce((a, b) => a + b, 0);
   return shares.map((s) => String(s / 100));
 }
@@ -277,8 +278,21 @@ export function convertedSchedule(
   baseMinor: number,
 ): PaymentSchedule {
   if (schedule.mode === mode) return schedule;
-  const amounts = installmentAmountsMinor(schedule, baseMinor);
   if (baseMinor <= 0) return { mode, installments: schedule.installments.map((i) => ({ ...i })) };
+  const n = schedule.installments.length;
+  // An even split in percents (33.33, 33.33, 33.34) is an even split in money too: $1,085.01 in
+  // three is 361.67 each, not 361.63, 361.63 and 361.75.
+  const even =
+    schedule.mode === "percent" &&
+    evenSchedule(n, "").installments.length === n &&
+    evenSchedule(n, "").installments.every(
+      (inst, i) => Number(inst.value) === Number(schedule.installments[i]?.value),
+    );
+  const amounts = even
+    ? Array.from({ length: n }, (_, i) =>
+        i === n - 1 ? baseMinor - Math.floor(baseMinor / n) * (n - 1) : Math.floor(baseMinor / n),
+      )
+    : installmentAmountsMinor(schedule, baseMinor);
   const values =
     mode === "amount" ? amounts.map((a) => (a / 100).toFixed(2)) : percentShares(amounts);
   return {

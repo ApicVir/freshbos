@@ -1221,6 +1221,8 @@ export function PaperDocumentEditor({
     initialData?.depositPercent ? 0 : (initialData?.depositAmount ?? 0),
   );
   const [depositEditorOpen, setDepositEditorOpen] = useState(false);
+  // Said when a flat discount or deposit typed above the invoice's amount was lowered to it.
+  const [capNote, setCapNote] = useState<string | null>(null);
   const [allowPartialPayments, setAllowPartialPayments] = useState<boolean | null>(
     initialData?.allowPartialPayments ?? null,
   );
@@ -2412,7 +2414,19 @@ export function PaperDocumentEditor({
                           aria-label="Discount amount"
                           style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
                           value={discountFlat}
-                          onValueChange={setDiscountFlat}
+                          onValueChange={(v) => {
+                            setDiscountFlat(v);
+                            setCapNote(null);
+                          }}
+                          // More than the subtotal is saved as the subtotal: show that here.
+                          onBlur={() => {
+                            if (discountFlat > subtotal && subtotal >= 0) {
+                              setDiscountFlat(subtotal);
+                              setCapNote(
+                                `A discount can't be more than the subtotal, so it's ${formatMoney(subtotal, currencyCode)}.`,
+                              );
+                            }
+                          }}
                         />
                       )}
                     </span>
@@ -2469,6 +2483,11 @@ export function PaperDocumentEditor({
               {totalProblem ? (
                 <div role="alert" style={{ color: "#b91c1c", fontSize: 12, margin: "4px 0 8px" }}>
                   {totalProblem}
+                </div>
+              ) : null}
+              {capNote ? (
+                <div role="status" style={{ color: "#b45309", fontSize: 12, margin: "4px 0 8px" }}>
+                  {capNote}
                 </div>
               ) : null}
 
@@ -2545,7 +2564,19 @@ export function PaperDocumentEditor({
                             aria-label="Deposit amount"
                             style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
                             value={depositFlat}
-                            onValueChange={setDepositFlat}
+                            onValueChange={(v) => {
+                              setDepositFlat(v);
+                              setCapNote(null);
+                            }}
+                            // More than the total is saved as the total: show that here.
+                            onBlur={() => {
+                              if (depositFlat > total && total >= 0) {
+                                setDepositFlat(total);
+                                setCapNote(
+                                  `A deposit can't be more than the total, so it's ${formatMoney(total, currencyCode)}.`,
+                                );
+                              }
+                            }}
                           />
                         )}
                         <button

@@ -626,12 +626,19 @@ export function PublicInvoicePortalPage() {
                     date: fmtDate(str(inv.dueDate)),
                     amount: fmtMoney(outstanding, currency),
                   })
-                : inv.dueDate
-                  ? t("amountDueBy", {
-                      amount: fmtMoney(outstanding, currency),
-                      date: fmtDate(str(inv.dueDate)),
+                : installment && num(installment.due) > 0
+                  ? // A payment schedule: what's due next is the next open installment, by its date
+                    // (the invoice's due date is the first installment's).
+                    t("amountDueBy", {
+                      amount: fmtMoney(num(installment.due), currency),
+                      date: fmtDate(installment.dueDate),
                     })
-                  : t("amountDueNow", { amount: fmtMoney(outstanding, currency) })
+                  : inv.dueDate
+                    ? t("amountDueBy", {
+                        amount: fmtMoney(outstanding, currency),
+                        date: fmtDate(str(inv.dueDate)),
+                      })
+                    : t("amountDueNow", { amount: fmtMoney(outstanding, currency) })
           }
         />
         {deposit && status !== "Paid" ? (

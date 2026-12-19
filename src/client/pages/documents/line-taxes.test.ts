@@ -100,6 +100,18 @@ describe("#314", () => {
     expect(lines.map((l) => l.name)).toEqual(["Consulting"]);
   });
 
+  it("leaves an invoice's Bad Debt write-off lines out of a duplicate", () => {
+    const lines = copyLines([
+      { name: "Consulting", qty: 1, unit_cost: { amount: "100.00" } },
+      { name: "Late Fee", qty: 1, unitCost: 25, taxName1: "GST", taxPercent1: 5 },
+      { name: "Bad Debt", qty: 1, unitCost: -100 },
+      { name: "Bad Debt", qty: 1, unit_cost: { amount: "-25.00" }, taxName1: "GST" },
+      // A positive line that happens to be called Bad Debt is the owner's own line: kept.
+      { name: "Bad debt recovery fee", qty: 1, unitCost: 10 },
+    ]);
+    expect(lines.map((l) => l.name)).toEqual(["Consulting", "Bad debt recovery fee"]);
+  });
+
   it("never shows a flat deposit larger than the invoice", () => {
     expect(documentDeposit({ depositAmount: 1500 }, 1000)).toEqual({ depositAmount: 1000 });
     expect(documentDeposit({ depositAmount: 800 }, 500)).toEqual({ depositAmount: 500 });
