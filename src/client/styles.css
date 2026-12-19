@@ -1582,6 +1582,22 @@ a {
   flex-direction: column;
   gap: 5px;
 }
+/* Expenses: the inline New Expense row. Seven fields in one row on a wide card; on a narrower
+   card (sidebar open, laptop or phone) they wrap rather than run past the card's edge. */
+.inline-expense-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.inline-expense-fields > .field {
+  min-width: 0;
+}
+.inline-expense-fields .input,
+.inline-expense-fields .select {
+  width: 100%;
+  max-width: 100%;
+}
 .field label,
 .field .field-label {
   font-size: 12px;
