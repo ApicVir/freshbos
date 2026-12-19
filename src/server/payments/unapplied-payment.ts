@@ -9,7 +9,8 @@
  */
 import type { DatabaseClient } from "../../db/client";
 import type { invoices } from "../../db/schema";
-import { formatCurrencyMinor } from "../../shared/money";
+import { stripeChargeStepMinor } from "../../shared/gateway-amounts";
+import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
 import {
   createTypedResource,
   paymentLinkProblem,
@@ -31,7 +32,12 @@ export type GatewayInvoicePayment = {
 };
 
 export type GatewayPaymentResult =
-  | { kind: "payment"; payment: Record<string, unknown> }
+  | {
+      kind: "payment";
+      payment: Record<string, unknown>;
+      /** The Card Rounding income for what a Stripe charge was above the balance, if any (#523). */
+      rounding?: Record<string, unknown>;
+    }
   | { kind: "credit"; credit: Record<string, unknown>; reason: string };
 
 /** The event the owner's "a payment became credit" notification is sent from. */
@@ -51,10 +57,11 @@ export function recordGatewayInvoicePayment(
     currency: p.currency,
   });
   if (!reason) {
+    const roundingMinor = cardRoundingMinor(p);
     const payment = createTypedResource(db, "payments", {
       invoiceSourceId: inv.sourceId,
       clientSourceId: inv.clientSourceId,
-      amount: Number(formatCurrencyMinor(p.amountMinor, p.currency)),
+      amount: Number(formatCurrencyMinor(p.amountMinor - roundingMinor, p.currency)),
       currencyCode: p.currency,
       date: p.date,
       type: p.type,
@@ -62,7 +69,15 @@ export function recordGatewayInvoicePayment(
       transactionId: p.transactionId,
       note: p.note,
     }) as Record<string, unknown>;
-    return { kind: "payment", payment };
+    if (roundingMinor <= 0) return { kind: "payment", payment };
+    const rounding = recordCardRounding(db, {
+      inv,
+      amountMinor: roundingMinor,
+      currency: p.currency,
+      date: p.date,
+      transactionId: p.transactionId,
+    });
+    return { kind: "payment", payment, rounding };
   }
 
   const number = inv.invoiceNumber || inv.sourceId;
@@ -98,3 +113,57 @@ export function recordGatewayInvoicePayment(
   });
   return { kind: "credit", credit, reason };
 }
+
+/**
+ * What a Stripe payment is above the invoice's balance only because Stripe charges this currency in
+ * steps (KWD in 0.010s, JPY in whole yen): a full payment of a KWD 24.695 balance is charged 24.700.
+ * Less than one step, and only above the balance; 0 otherwise (a real overpayment stays the client's
+ * credit, as before).
+ */
+function cardRoundingMinor(p: GatewayInvoicePayment): number {
+  if (p.gateway !== "Stripe") return 0;
+  const step = stripeChargeStepMinor(p.currency);
+  if (step === 1) return 0;
+  const { inv } = p;
+  const outstanding =
+    inv.outstanding !== null && inv.outstanding !== "" && Number.isFinite(Number(inv.outstanding))
+      ? currencyMinor(inv.outstanding, p.currency)
+      : currencyMinor(inv.amount, p.currency) - currencyMinor(inv.paidAmount ?? 0, p.currency);
+  const extra = p.amountMinor - outstanding;
+  return outstanding > 0 && extra > 0 && extra < step ? extra : 0;
+}
+
+/**
+ * The few fils (or the fraction of a yen) a card charge was above what it paid, because Stripe can't
+ * charge the exact amount (#523). Money that arrived is never dropped and never becomes a credit too
+ * small to use: it is Other Income in the Card Rounding category (Dr Cash / Cr Other Income), so the
+ * invoice closes exactly and the books match the charge. Returns the income record.
+ */
+export function recordCardRounding(
+  db: DatabaseClient,
+  input: {
+    inv: Pick<
+      typeof invoices.$inferSelect,
+      "sourceId" | "invoiceNumber" | "organization" | "firstName" | "lastName"
+    >;
+    amountMinor: number;
+    currency: string;
+    date: string;
+    transactionId: string;
+  },
+): Record<string, unknown> {
+  const { inv } = input;
+  return createTypedResource(db, "otherIncomes", {
+    categoryName: CARD_ROUNDING_CATEGORY,
+    paymentType: "Credit Card",
+    sourceName:
+      inv.organization || [inv.firstName, inv.lastName].filter(Boolean).join(" ") || "Client",
+    date: input.date,
+    amount: formatCurrencyMinor(input.amountMinor, input.currency),
+    currencyCode: input.currency,
+    note: `Card rounding on invoice ${inv.invoiceNumber ?? inv.sourceId}: Stripe charges ${input.currency.toUpperCase()} in larger steps than the balance (Stripe ${input.transactionId})`,
+  }) as Record<string, unknown>;
+}
+
+/** The Other Income category card rounding is recorded in (#523). */
+export const CARD_ROUNDING_CATEGORY = "Card Rounding";

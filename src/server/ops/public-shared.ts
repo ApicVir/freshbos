@@ -551,7 +551,7 @@ export function checkoutLinkPricing(
   }
   const tax = taxFor(services, link.taxSourceId);
   // The same sums the checkout page shows (shared/checkout-link-pricing.ts).
-  const { baseMinor, taxMinor, tipMinor, totalMinor } = checkoutLinkTotalsMinor(
+  const { baseMinor, taxMinor, cardTipMinor, chargeMinor } = checkoutLinkTotalsMinor(
     requested,
     tax.rate,
     tip,
@@ -559,11 +559,12 @@ export function checkoutLinkPricing(
   );
   return {
     base: currencyNumber(baseMinor, currency),
-    tip: currencyNumber(tipMinor, currency),
+    // The tip takes the rounding to what Stripe can charge (KWD in 0.010s; #523).
+    tip: currencyNumber(cardTipMinor, currency),
     taxRate: tax.rate,
     taxName: tax.name,
     taxAmount: currencyNumber(taxMinor, currency),
-    total: currencyNumber(totalMinor, currency),
+    total: currencyNumber(chargeMinor, currency),
     currency,
   };
 }

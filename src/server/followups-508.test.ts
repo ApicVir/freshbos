@@ -410,3 +410,112 @@ describe("#508 a pre-#459 fraction closes instead of moving", () => {
     expect(Number(invoiceRow(inv).outstanding)).toBe(0);
   });
 });
+
+describe("#508 a payment funded by a credit follows Apply Credit's rules", () => {
+  /** A 0.50 ISK overpayment credit, as the old code could leave it. */
+  async function iskResidueCredit(c: string) {
+    const inv = await invoice(c, "ISK", "1000");
+    await ok("POST", "resources/payments", {
+      invoiceSourceId: inv,
+      amount: "1001",
+      date: "2026-12-02",
+    });
+    const [credit] = app.db.select().from(schema.creditNotes).all();
+    app.sqlite
+      .prepare(
+        "UPDATE credit_notes SET amount = '0.50', remaining_amount = '0.50' WHERE source_id = ?",
+      )
+      .run(credit.sourceId);
+    app.sqlite
+      .prepare("UPDATE payments SET amount = '1000.50' WHERE invoice_source_id = ?")
+      .run(inv);
+    return credit.sourceId;
+  }
+
+  it("won't fund a 0.50 payment on a whole 100 ISK invoice from a 0.50 ISK credit", async () => {
+    const c = await client("ISK");
+    const credit = await iskResidueCredit(c);
+    const whole = await invoice(c, "ISK", "100");
+    for (const body of [{ amount: "0.50" }, {}]) {
+      const res = await app.request("POST", "/api/resources/payments", {
+        invoiceSourceId: whole,
+        creditNoteSourceId: credit,
+        fromCredit: true,
+        type: "Credit",
+        date: "2026-12-03",
+        ...body,
+      });
+      expect(res.status, JSON.stringify(res.json)).toBe(400);
+      expect(String(res.json.error)).toMatch(/Refund the credit's remaining 0\.50 ISK/);
+    }
+    expect(Number(invoiceRow(whole).outstanding)).toBe(100);
+
+    // On an invoice with the same 0.50 due, both sides close: accepted.
+    const inv2 = await invoice(c, "ISK", "500");
+    await ok("POST", "resources/payments", {
+      invoiceSourceId: inv2,
+      amount: "499",
+      date: "2026-12-03",
+    });
+    app.sqlite
+      .prepare("UPDATE invoices SET amount = '499.50', outstanding = '0.50' WHERE source_id = ?")
+      .run(inv2);
+    await ok("POST", "resources/payments", {
+      invoiceSourceId: inv2,
+      creditNoteSourceId: credit,
+      fromCredit: true,
+      type: "Credit",
+      amount: "0.50",
+      date: "2026-12-04",
+    });
+    expect(Number(invoiceRow(inv2).outstanding)).toBe(0);
+  });
+
+  it("won't fund ¥8,765.50 from a ¥10,000 credit, and defaults to the whole ¥8,765", async () => {
+    const c = await client("JPY");
+    const inv = await invoice(c, "JPY", "10000");
+    const pay = await ok("POST", "resources/payments", {
+      invoiceSourceId: inv,
+      amount: "1234",
+      date: "2026-12-02",
+    });
+    app.sqlite
+      .prepare("UPDATE payments SET amount = '1234.50' WHERE source_id = ?")
+      .run(pay.sourceId);
+    app.sqlite
+      .prepare(
+        "UPDATE invoices SET paid_amount = '1234.50', outstanding = '8765.50' WHERE source_id = ?",
+      )
+      .run(inv);
+    const credit = await ok("POST", "resources/creditNotes", {
+      clientSourceId: c,
+      amount: 10000,
+      currencyCode: "JPY",
+      date: "2026-12-02",
+      description: "Deposit",
+      credit_type: "prepayment",
+    });
+    const base = {
+      invoiceSourceId: inv,
+      creditNoteSourceId: credit.sourceId,
+      fromCredit: true,
+      type: "Credit",
+      date: "2026-12-03",
+    };
+    const moved = await app.request("POST", "/api/resources/payments", {
+      ...base,
+      amount: "8765.50",
+    });
+    expect(moved.status).toBe(400);
+    expect(String(moved.json.error)).toMatch(/payment of exactly 8765\.50 JPY/);
+    const applied = await ok("POST", "resources/payments", base);
+    expect(Number(applied.amount?.amount ?? applied.amount)).toBe(8765);
+    expect(Number(invoiceRow(inv).outstanding)).toBe(0.5);
+    const after = app.db
+      .select()
+      .from(schema.creditNotes)
+      .where(eq(schema.creditNotes.sourceId, credit.sourceId))
+      .get()!;
+    expect(Number(after.remainingAmount)).toBe(1235);
+  });
+});

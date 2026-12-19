@@ -18,7 +18,7 @@
  */
 import { currencyInfo } from "./currencies";
 import type { MoneyInput } from "./money";
-import { formatMinor, moneyScale, parseMinor } from "./money";
+import { formatCurrencyMinor, formatMinor, moneyScale, parseMinor } from "./money";
 
 export type GatewayUnit = {
   /** Digits after the decimal point in the integer the gateway takes (JPY 0, USD 2, KWD 3). */
@@ -39,6 +39,56 @@ export function stripeUnit(currency: string): GatewayUnit {
 export function toStripeAmount(amount: MoneyInput, currency: string): number {
   const { exponent, precision } = stripeUnit(currency);
   return parseMinor(amount, precision) * 10 ** (exponent - precision);
+}
+
+/**
+ * Minor units (moneyScale: cents, or thousandths for KWD) between two amounts Stripe can charge
+ * exactly in a currency: 10 for KWD, BHD… (0.010: the last digit is 0), 100 for JPY, UGX and ISK
+ * (whole units), else 1. Anything in between is rounded by Stripe (toStripeAmount).
+ */
+export function stripeChargeStepMinor(currency?: string | null): number {
+  const { precision } = stripeUnit(currency ?? "");
+  return 10 ** Math.max(0, moneyScale(currency) - precision);
+}
+
+/** True when Stripe can charge exactly this amount (minor units at the currency's scale). */
+export function isStripeChargeable(minor: number, currency?: string | null): boolean {
+  return minor % stripeChargeStepMinor(currency) === 0;
+}
+
+/**
+ * The step a card payment in this currency is charged in, as text for a message ("0.010" for KWD,
+ * "1" for JPY), or null when every amount Freshbos keeps can be charged exactly.
+ */
+export function stripeChargeStepText(currency?: string | null): string | null {
+  const step = stripeChargeStepMinor(currency);
+  if (step === 1) return null;
+  const text = formatCurrencyMinor(step, currency);
+  return text.replace(/\.0+$/, "");
+}
+
+/**
+ * What a card payment charges in Stripe (#523): the invoice part `amountMinor`, rounded UP to an
+ * amount Stripe can charge (so a full payment always settles the balance), and a tip. A tip takes
+ * the rounding: the total is rounded (half up) to a chargeable amount and the tip is what's left
+ * above the invoice part, so the invoice is paid exactly what was chosen and no fraction becomes an
+ * overpayment credit. Without a tip, `roundingMinor` is what the charge is above the invoice part:
+ * less than one step, recorded as Card Rounding income when the payment arrives.
+ * All amounts are minor units at the currency's scale (thousandths for KWD).
+ */
+export function stripeCardCharge(
+  amountMinor: number,
+  tipMinor: number,
+  currency?: string | null,
+): { chargeMinor: number; tipMinor: number; roundingMinor: number } {
+  const step = stripeChargeStepMinor(currency);
+  const settles = Math.ceil(amountMinor / step) * step;
+  if (tipMinor <= 0)
+    return { chargeMinor: settles, tipMinor: 0, roundingMinor: settles - amountMinor };
+  const rounded = Math.floor((amountMinor + tipMinor + step / 2) / step) * step;
+  const chargeMinor = Math.max(settles, rounded);
+  const tip = chargeMinor - amountMinor;
+  return { chargeMinor, tipMinor: tip, roundingMinor: 0 };
 }
 
 /** Stripe's integer `amount` back as a decimal amount in the currency. */

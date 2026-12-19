@@ -3,7 +3,15 @@
 // the authenticated /api/resources/* APIs, never collect card data, and never record payments
 // themselves: online payment goes through a hosted Stripe Checkout redirect created by the server.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { moneyDecimals, moneyFractionDigits, moneyText, normalizeMoney } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  moneyDecimals,
+  moneyFractionDigits,
+  moneyText,
+  normalizeMoney,
+} from "../../shared/money";
+import { stripeCardCharge, stripeChargeStepMinor } from "../../shared/gateway-amounts";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
@@ -303,6 +311,8 @@ type PortalPaymentOptions = {
   installment?: { position: number; count: number; dueDate: string; due: string } | null;
   /** The installments still owed on, from the next: the client may tick several to pay at once. */
   openInstallments?: Array<{ position: number; dueDate: string; due: string }>;
+  /** Why a card charge differs from the balance (KWD is charged in steps of 0.010; #523). */
+  cardChargeNote?: string | null;
 };
 
 /**
@@ -507,11 +517,35 @@ export function PublicInvoicePortalPage() {
       : outstanding;
   const chosenTip = allowTips && tipAmount.trim() ? Number(tipAmount) : 0;
   const tipToAdd = Number.isFinite(chosenTip) && chosenTip > 0 ? chosenTip : 0;
+  // A card is charged in the steps Stripe takes (KWD 0.010s): a partial amount is typed in them, and
+  // each button shows what Stripe charges, the tip taking the rounding (#523). PayPal is exact.
+  const byCard = payProvider !== "paypal";
+  const cardStep = byCard ? stripeChargeStepMinor(currency) : 1;
+  const amountDecimals =
+    cardStep > 1 && moneyDecimals(currency) === 3 ? 2 : moneyDecimals(currency);
+  const charged = (amount: number) =>
+    byCard
+      ? Number(
+          formatCurrencyMinor(
+            stripeCardCharge(
+              currencyMinor(amount, currency),
+              currencyMinor(tipToAdd, currency),
+              currency,
+            ).chargeMinor,
+            currency,
+          ),
+        )
+      : amount + tipToAdd;
+  const offStep =
+    cardStep > 1 &&
+    Math.abs(chosenAmount - outstanding) > 1e-9 &&
+    currencyMinor(chosenAmount, currency) % cardStep !== 0;
   const amountProblem =
     !Number.isFinite(chosenAmount) ||
     chosenAmount < minimum - 1e-9 ||
     chosenAmount <= 0 ||
-    chosenAmount > outstanding + 1e-9
+    chosenAmount > outstanding + 1e-9 ||
+    offStep
       ? t("enterAmountBetween", {
           min: fmtMoney(minimum, currency),
           max: fmtMoney(outstanding, currency),
@@ -519,6 +553,7 @@ export function PublicInvoicePortalPage() {
       : !Number.isFinite(chosenTip) || chosenTip < 0
         ? t("enterValidTip")
         : "";
+  const cardChargeNote = byCard ? str(payload.paymentOptions?.cardChargeNote) : "";
 
   const docData: PaperDocumentData = {
     type: "invoice",
@@ -602,7 +637,7 @@ export function PublicInvoicePortalPage() {
           {payState === "redirecting"
             ? t("openingCheckout")
             : t("payAmount", {
-                amount: fmtMoney(amountProblem ? outstanding : chosenAmount + chosenTip, currency),
+                amount: fmtMoney(charged(amountProblem ? outstanding : chosenAmount), currency),
               })}
         </button>
       ) : null}
@@ -688,7 +723,7 @@ export function PublicInvoicePortalPage() {
               disabled={payState === "redirecting"}
               onClick={() => startCheckout("deposit")}
             >
-              {t("payDeposit", { amount: fmtMoney(depositDue + tipToAdd, currency) })}
+              {t("payDeposit", { amount: fmtMoney(charged(depositDue), currency) })}
             </button>
             <button
               type="button"
@@ -696,7 +731,7 @@ export function PublicInvoicePortalPage() {
               disabled={payState === "redirecting"}
               onClick={() => startCheckout("full")}
             >
-              {t("payInFull", { amount: fmtMoney(outstanding + tipToAdd, currency) })}
+              {t("payInFull", { amount: fmtMoney(charged(outstanding), currency) })}
             </button>
           </div>
         ) : null}
@@ -757,9 +792,9 @@ export function PublicInvoicePortalPage() {
               {ticked > 1
                 ? t("payInstallments", {
                     count: ticked,
-                    amount: fmtMoney(installmentDue + tipToAdd, currency),
+                    amount: fmtMoney(charged(installmentDue), currency),
                   })
-                : t("payInstallment", { amount: fmtMoney(installmentDue + tipToAdd, currency) })}
+                : t("payInstallment", { amount: fmtMoney(charged(installmentDue), currency) })}
             </button>
             <button
               type="button"
@@ -767,7 +802,7 @@ export function PublicInvoicePortalPage() {
               disabled={payState === "redirecting"}
               onClick={() => startCheckout("full")}
             >
-              {t("payInFull", { amount: fmtMoney(outstanding + tipToAdd, currency) })}
+              {t("payInFull", { amount: fmtMoney(charged(outstanding), currency) })}
             </button>
           </div>
         ) : null}
@@ -817,7 +852,7 @@ export function PublicInvoicePortalPage() {
                 <DecimalInput
                   className="input"
                   style={{ width: 160 }}
-                  maxDecimals={moneyDecimals(currency)}
+                  maxDecimals={amountDecimals}
                   placeholder={moneyText(outstanding, currency)}
                   value={payAmount}
                   onValueChange={(_, text) => setPayAmount(text)}
@@ -843,6 +878,11 @@ export function PublicInvoicePortalPage() {
                   ? t("payFullOrPart", { amount: fmtMoney(outstanding, currency) })
                   : "")}
             </div>
+          </div>
+        ) : null}
+        {canPayOnline && !autoBillCard && cardChargeNote ? (
+          <div className="muted" style={{ fontSize: 12.5 }}>
+            {cardChargeNote}
           </div>
         ) : null}
         {autoBillCard ? (
@@ -1274,7 +1314,10 @@ export function PublicCheckoutPage() {
   // The server's own sums (in the currency's decimals), so the page shows what Stripe is asked for.
   const sums = checkoutLinkTotalsMinor(price, taxRate, tipOk ? tipValue : 0, currency);
   const taxAmount = checkoutMinorNumber(sums.taxMinor, currency);
-  const total = checkoutMinorNumber(sums.totalMinor, currency);
+  // What Stripe charges: KWD in steps of 0.010, the tip taking the rounding (#523).
+  const total = checkoutMinorNumber(sums.chargeMinor, currency);
+  const tipShown = checkoutMinorNumber(sums.cardTipMinor, currency);
+  const cardRounding = checkoutMinorNumber(sums.cardRoundingMinor, currency);
   const returned = searchParam("checkout");
 
   const submit = async (e: React.FormEvent) => {
@@ -1356,10 +1399,16 @@ export function PublicCheckoutPage() {
                 <span>{money(taxAmount, currency)}</span>
               </div>
             ) : null}
-            {tipValue > 0 && tipOk ? (
+            {tipShown > 0 && tipOk ? (
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span>Tip</span>
-                <span>{money(tipValue, currency)}</span>
+                <span>{money(tipShown, currency)}</span>
+              </div>
+            ) : null}
+            {cardRounding > 0 ? (
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span>Card rounding</span>
+                <span>{money(cardRounding, currency)}</span>
               </div>
             ) : null}
             <div

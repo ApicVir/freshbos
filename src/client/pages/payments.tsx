@@ -83,6 +83,8 @@ import {
   fromThousandths,
   settleAmountProblem,
   settleDecimals,
+  applyCreditAmountProblem,
+  applyCreditDefaultThousandths,
   moneyDecimals,
   QTY_DECIMALS,
   storedMoney,
@@ -2414,14 +2416,25 @@ function ApplyCreditToInvoiceModal({
   const maxCents = selectedInv
     ? Math.min(remainingCents, invoiceOutstandingThousandths(selectedInv))
     : remainingCents;
-  const [amount, setAmount] = useState(() => fromThousandths(maxCents));
+  // Apply Credit's default (#508): the most both allow, cut to a whole amount in JPY, UGX or ISK when
+  // the full amount would move a pre-#459 fraction from one side to the other.
+  const defaultFor = (inv: InvoiceRow | undefined) =>
+    inv
+      ? applyCreditDefaultThousandths(
+          currency,
+          fromThousandths(remainingCents),
+          fromThousandths(invoiceOutstandingThousandths(inv)),
+        )
+      : remainingCents;
+  const [amount, setAmount] = useState(() => fromThousandths(defaultFor(selectedInv)));
   // Once the invoices arrive: at most what the first one owes.
   const amountSeeded = useRef(false);
   useEffect(() => {
     if (amountSeeded.current || !selectedInv) return;
     amountSeeded.current = true;
-    setAmount(fromThousandths(maxCents));
-  }, [selectedInv, maxCents]);
+    setAmount(fromThousandths(defaultFor(selectedInv)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedInv]);
   const [saving, setSaving] = useState(false);
   const amountCents = /^\s*\d*\.?\d+\s*$/.test(amount) ? toThousandths(amount) : Number.NaN;
   const amountError =
@@ -2429,7 +2442,14 @@ function ApplyCreditToInvoiceModal({
       ? "Enter an amount greater than zero."
       : amountCents > maxCents
         ? `You can apply at most ${money(thousandthsToAmount(maxCents), currency)} (the smaller of the remaining credit and the invoice balance).`
-        : null;
+        : selectedInv
+          ? applyCreditAmountProblem(
+              amount,
+              currency,
+              fromThousandths(remainingCents),
+              fromThousandths(invoiceOutstandingThousandths(selectedInv)),
+            )
+          : null;
 
   return (
     <Modal
@@ -2487,10 +2507,7 @@ function ApplyCreditToInvoiceModal({
               onChange={(e) => {
                 setInvoiceId(e.target.value);
                 const inv = matchingInvoices.find((i) => i.sourceId === e.target.value);
-                if (inv)
-                  setAmount(
-                    fromThousandths(Math.min(remainingCents, invoiceOutstandingThousandths(inv))),
-                  );
+                if (inv) setAmount(fromThousandths(defaultFor(inv)));
               }}
             >
               {matchingInvoices.map((inv) => (
