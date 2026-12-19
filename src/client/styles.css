@@ -3895,6 +3895,29 @@ input[data-refused] {
   .tt-day-head {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto !important;
   }
+  /* The day's entries stack: who and when, then client/project, then the time, status and
+     actions on their own line, so the row is never wider than the screen (#760). */
+  table.tt-day-entries,
+  table.tt-day-entries tbody {
+    display: block;
+  }
+  table.tt-day-entries tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--border);
+  }
+  table.tt-day-entries td {
+    display: block;
+    flex: 1 1 100%;
+    width: auto !important;
+    min-width: 0;
+    border-bottom: 0;
+    padding: 6px 12px;
+    overflow-wrap: anywhere;
+  }
+  table.tt-day-entries td.num {
+    text-align: right;
+  }
 }
 
 /* Client credit (overpayments, credit notes): offers and notices (#41) */
