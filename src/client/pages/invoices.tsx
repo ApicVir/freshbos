@@ -166,6 +166,7 @@ import {
 import { daysOverdue, receivableBalance, summarizeReceivables } from "../../shared/receivables";
 import type { InvoiceBucket, InvoiceListSearch } from "../lib/invoice-search";
 import { DecimalInput } from "../components/decimal-input";
+import { DialogBox } from "../components/form-bits";
 
 // Only statuses displayStatus() can actually return.
 const INVOICE_STATUSES = [
@@ -972,7 +973,6 @@ export function InvoicesPage() {
                     fontWeight: 700,
                     fontSize: 13,
                     cursor: "pointer",
-                    outline: "none",
                   }}
                 >
                   {usedCurrencies.map((c) => (
@@ -1743,7 +1743,11 @@ function ImportInvoicesCsvModal({
 
   return (
     <div className="modal-backdrop" onClick={importing ? undefined : onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 760 }}>
+      <DialogBox
+        onClose={importing ? () => {} : onClose}
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 760 }}
+      >
         <div className="modal-head">
           <h3>Import Invoices from CSV</h3>
           <button
@@ -1927,7 +1931,7 @@ function ImportInvoicesCsvModal({
             </div>
           </form>
         )}
-      </div>
+      </DialogBox>
     </div>
   );
 }
@@ -2748,7 +2752,9 @@ export function InvoiceDetailPage() {
                   <th>Type / Method</th>
                   <th>Notes</th>
                   <th className="num">Amount</th>
-                  <th style={{ width: 60 }} />
+                  <th style={{ width: 60 }}>
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -3113,7 +3119,7 @@ function ApplyCreditModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
+      <DialogBox onClose={onClose} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
         <div className="modal-head">
           <h3>Apply Credit to Invoice {invoice.invoiceNumber ?? invoice.sourceId}</h3>
           <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
@@ -3185,7 +3191,7 @@ function ApplyCreditModal({
             </div>
           </form>
         )}
-      </div>
+      </DialogBox>
     </div>
   );
 }
@@ -4091,7 +4097,7 @@ function RetainerUsageModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 860 }}>
+      <DialogBox onClose={onClose} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 860 }}>
         <div className="modal-head">
           <h3>
             {data?.title || "Retainer"}
@@ -4197,7 +4203,7 @@ function RetainerUsageModal({
             Close
           </button>
         </div>
-      </div>
+      </DialogBox>
     </div>
   );
 }
@@ -4229,7 +4235,7 @@ function NewRetainerModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
+      <DialogBox onClose={onClose} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
         <div className="modal-head">
           <h3>New Retainer</h3>
           <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
@@ -4399,7 +4405,7 @@ function NewRetainerModal({
             </button>
           </div>
         </form>
-      </div>
+      </DialogBox>
     </div>
   );
 }

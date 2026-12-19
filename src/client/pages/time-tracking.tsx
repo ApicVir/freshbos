@@ -35,7 +35,7 @@ import {
   openFloatingTimer,
 } from "../components/kit";
 import type { ListColumn } from "../components/kit";
-import { Loading, StatusBadge } from "../components/ui";
+import { Loading, StatusBadge, useMenuDismiss } from "../components/ui";
 import { useToast } from "../components/toast";
 import { exportCsv } from "../lib/csv";
 import { defaultLocale, formatDate, formatDuration } from "../lib/format";
@@ -295,6 +295,7 @@ export function TimeTrackingPage() {
   /** "" = all team members, otherwise a user/identity source id. */
   const [memberFilter, setMemberFilter] = useState<string>("");
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
+  const moreActionsMenuRef = useMenuDismiss(moreActionsOpen, () => setMoreActionsOpen(false));
 
   // Inline "+ New Entry" form in Day/Month view. "Log Time" from a client's page
   // (?clientId=) opens it with that client.
@@ -1350,7 +1351,7 @@ export function TimeTrackingPage() {
           <h1>Time Tracking</h1>
         </div>
         <div className="actions" style={{ gap: 16 }}>
-          <div className="dropdown" style={{ position: "relative" }}>
+          <div ref={moreActionsMenuRef} className="dropdown" style={{ position: "relative" }}>
             <button
               type="button"
               style={{
@@ -1364,6 +1365,7 @@ export function TimeTrackingPage() {
                 gap: 6,
                 cursor: "pointer",
               }}
+              aria-expanded={moreActionsOpen}
               onClick={() => setMoreActionsOpen((v) => !v)}
             >
               <span>More Actions</span>
@@ -1536,6 +1538,7 @@ export function TimeTrackingPage() {
               </label>
               <select
                 className="select"
+                aria-label="Hours logged by"
                 value={memberFilter}
                 onChange={(e) => setMemberFilter(e.target.value)}
               >

@@ -9,7 +9,7 @@ import path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 /** Hex values of --accent, --accent-hover and --accent-soft. */
-const ACCENT_HEX = /#(0075dd|005bb5|e6f2ff)\b/i;
+const ACCENT_HEX = /#(0067c0|00559f|e6f2ff)\b/i;
 
 /**
  * Lines where the hex is a stored colour value, not page styling: the default

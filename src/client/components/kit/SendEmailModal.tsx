@@ -12,6 +12,7 @@ import {
   resolveDocumentLocale,
 } from "../../../shared/document-i18n";
 import type { DocumentEmailKind } from "../../../shared/document-i18n";
+import { DialogBox } from "../form-bits";
 
 /** Email defaults from Settings → Email (GET /api/emails/templates). */
 type EmailTemplates = {
@@ -413,7 +414,7 @@ export function SendEmailModal({
       className="modal-overlay"
       onMouseDown={(e) => e.target === e.currentTarget && handleClose()}
     >
-      <div className="modal" style={{ width: 540 }}>
+      <DialogBox onClose={handleClose} style={{ width: 540 }}>
         <div className="modal-head">
           <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
             <Mail size={18} style={{ color: "var(--accent)" }} />
@@ -692,7 +693,7 @@ export function SendEmailModal({
             </div>
           </form>
         )}
-      </div>
+      </DialogBox>
     </div>
   );
 }

@@ -1069,6 +1069,7 @@ export function ListTable<T>({
               </span>
               <select
                 className="select"
+                aria-label="Items per page"
                 style={{ height: 30, padding: "0 8px" }}
                 value={pageSize}
                 onChange={(e) => {

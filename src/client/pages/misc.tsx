@@ -21,7 +21,7 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import type { GenericRow, Raw } from "../lib/api";
-import { Dropdown, PageHeader, StatusBadge } from "../components/ui";
+import { Dropdown, PageHeader, StatusBadge, useMenuDismiss } from "../components/ui";
 import { Field, Modal, TextField } from "../components/form-bits";
 import { MoneyInput, Select, Toggle } from "../components/inputs";
 import type { Option } from "../components/inputs";
@@ -139,6 +139,7 @@ export function ItemsPage() {
   const [tab, setTab] = useState<"items" | "services">("items");
   const [statusFilter, setStatusFilter] = useState<"all" | "archived" | "deleted">("all");
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const createMenuMenuRef = useMenuDismiss(createMenuOpen, () => setCreateMenuOpen(false));
   const [showImportModal, setShowImportModal] = useState(false);
   const [serviceModalState, setServiceModalState] = useState<{
     mode: "create" | "edit";
@@ -776,7 +777,7 @@ export function ItemsPage() {
               </button>
             </Dropdown>
 
-            <div className="dropdown">
+            <div ref={createMenuMenuRef} className="dropdown">
               <div className="btn-split">
                 <button
                   type="button"
@@ -791,6 +792,7 @@ export function ItemsPage() {
                   type="button"
                   className="split-caret"
                   aria-label="Create New options"
+                  aria-expanded={createMenuOpen}
                   onClick={() => setCreateMenuOpen((v) => !v)}
                 >
                   <ChevronDown size={15} />

@@ -72,7 +72,7 @@ function PortalFooter({ t }: { t?: Translate }) {
       style={{
         textAlign: "center",
         fontSize: 12,
-        color: "#94a3b8",
+        color: "var(--text-faint)",
         padding: "28px 0 36px",
       }}
     >
@@ -135,7 +135,10 @@ export function PortalShell({
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{actions}</div>
       </header>
-      <main style={{ maxWidth: 920, margin: "0 auto", padding: "24px 16px 0" }}>{children}</main>
+      <main style={{ maxWidth: 920, margin: "0 auto", padding: "24px 16px 0" }}>
+        {title ? <h1 className="sr-only">{title}</h1> : null}
+        {children}
+      </main>
       <PortalFooter t={t} />
     </div>
   );
@@ -148,7 +151,7 @@ function PortalMessage({ title, children }: { title: string; children?: ReactNod
         className="card pad"
         style={{ textAlign: "center", padding: "48px 32px", maxWidth: 560, margin: "48px auto" }}
       >
-        <h2 style={{ marginTop: 0, color: "#0f172a" }}>{title}</h2>
+        <h1 style={{ marginTop: 0, fontSize: 24, color: "#0f172a" }}>{title}</h1>
         {children ? (
           <div className="muted" style={{ maxWidth: 440, margin: "8px auto 0" }}>
             {children}

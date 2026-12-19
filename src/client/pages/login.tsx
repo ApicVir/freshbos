@@ -9,18 +9,18 @@ import { passwordProblem, MIN_PASSWORD_LENGTH } from "../lib/session";
 export function AuthLayout({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   return (
     <div className="auth-page">
-      <div className={`auth-card${wide ? " wide" : ""}`}>
+      <main className={`auth-card${wide ? " wide" : ""}`}>
         <div className="auth-brand">
           <LogoMark size={36} />
           <span className="auth-brand-name">{APP_NAME}</span>
         </div>
         {children}
-      </div>
-      <div className="auth-footer">
+      </main>
+      <footer className="auth-footer">
         <a href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer">
           Feedback & bug reports
         </a>
-      </div>
+      </footer>
     </div>
   );
 }

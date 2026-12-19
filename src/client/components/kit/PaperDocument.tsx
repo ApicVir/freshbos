@@ -628,7 +628,7 @@ export function PaperDocumentSheet({
                 ) : null}
               </div>
             ) : (
-              <div className="ui-paper-value" style={{ color: "#94a3b8" }}>
+              <div className="ui-paper-value" style={{ color: "var(--text-faint)" }}>
                 {t("noClient")}
               </div>
             )}
@@ -726,7 +726,7 @@ export function PaperDocumentSheet({
               <tbody>
                 {computedLines.length === 0 ? (
                   <tr>
-                    <td colSpan={4} style={{ color: "#94a3b8", padding: "24px 0" }}>
+                    <td colSpan={4} style={{ color: "var(--text-faint)", padding: "24px 0" }}>
                       {t("noLineItems")}
                     </td>
                   </tr>
@@ -1832,6 +1832,7 @@ export function PaperDocumentEditor({
                     maxWidth: "100%",
                     boxSizing: "border-box",
                   }}
+                  aria-label={labels.dateLabel}
                   value={issueDate}
                   onChange={(e) => setIssueDate(e.target.value)}
                 />
@@ -1850,13 +1851,19 @@ export function PaperDocumentEditor({
                     maxWidth: "100%",
                     boxSizing: "border-box",
                   }}
+                  aria-label={labels.dueLabel}
                   value={dueDate}
                   min={docType === "invoice" && !recurringTemplate ? issueDate : undefined}
                   aria-invalid={dueProblem ? true : undefined}
+                  aria-describedby={dueProblem ? "paper-due-date-error" : undefined}
                   onChange={(e) => setDueDate(e.target.value)}
                 />
                 {dueProblem ? (
-                  <div role="alert" style={{ color: "#b91c1c", fontSize: 12, marginTop: 4 }}>
+                  <div
+                    id="paper-due-date-error"
+                    role="alert"
+                    style={{ color: "#b91c1c", fontSize: 12, marginTop: 4 }}
+                  >
                     {dueProblem}
                   </div>
                 ) : null}
@@ -1879,6 +1886,7 @@ export function PaperDocumentEditor({
                     maxWidth: "100%",
                     boxSizing: "border-box",
                   }}
+                  aria-label={labels.numberLabel}
                   value={documentNumber}
                   onChange={(e) => setDocumentNumber(e.target.value)}
                 />
@@ -2329,7 +2337,7 @@ export function PaperDocumentEditor({
                         style={{
                           border: "none",
                           background: "transparent",
-                          color: "#94a3b8",
+                          color: "var(--text-faint)",
                           cursor: "pointer",
                           fontSize: 14,
                           padding: 2,
@@ -2591,7 +2599,7 @@ export function PaperDocumentEditor({
                           style={{
                             border: "none",
                             background: "transparent",
-                            color: "#94a3b8",
+                            color: "var(--text-faint)",
                             cursor: "pointer",
                             fontSize: 14,
                             padding: 2,
@@ -2904,6 +2912,7 @@ export function PaperDocumentEditor({
                     </div>
                     <select
                       className="select"
+                      aria-label="Font"
                       style={{ height: 32, fontSize: 12.5 }}
                       value={fontFamily}
                       onChange={(e) => setFontFamily(e.target.value as DocumentFont)}
@@ -3172,7 +3181,7 @@ function StatementLedger({
           ) : null}
           {st.rows.length === 0 ? (
             <tr>
-              <td colSpan={6} style={{ color: "#94a3b8", padding: "24px 0" }}>
+              <td colSpan={6} style={{ color: "var(--text-faint)", padding: "24px 0" }}>
                 {t("noActivity")}
               </td>
             </tr>

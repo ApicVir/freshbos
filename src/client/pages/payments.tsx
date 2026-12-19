@@ -53,7 +53,7 @@ import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../compo
 import { DatePicker } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
 import { overpaymentCents } from "../lib/payment-overpay";
-import { DecimalField, Field, Modal, TextField } from "../components/form-bits";
+import { DecimalField, DialogBox, Field, Modal, TextField } from "../components/form-bits";
 import {
   isOnlinePayment,
   isStripePayment,
@@ -1829,8 +1829,9 @@ function CreditNotePreviewModal({
 
   return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div
-        className="modal"
+      <DialogBox
+        onClose={onClose}
+
         style={{
           width: 920,
           maxWidth: "calc(100vw - 32px)",
@@ -1875,7 +1876,7 @@ function CreditNotePreviewModal({
             }
           />
         </div>
-      </div>
+      </DialogBox>
     </div>
   );
 }

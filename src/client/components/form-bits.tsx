@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { HTMLAttributes, KeyboardEvent, ReactNode } from "react";
 import { X } from "lucide-react";
 import { DecimalInput } from "./decimal-input";
 import type { DecimalRules } from "./decimal-input";
@@ -22,6 +22,7 @@ export function Field({
   children,
   full,
   hint,
+  error,
 }: {
   label: string;
   required?: boolean;
@@ -29,9 +30,13 @@ export function Field({
   full?: boolean;
   /** Short help shown under the control. */
   hint?: ReactNode;
+  /** A validation message for this field, announced and tied to the control (WCAG 3.3.1). */
+  error?: string | null;
 }) {
   const reactId = useId();
   const labelId = `${reactId}-label`;
+  const hintId = `${reactId}-hint`;
+  const errorId = `${reactId}-error`;
   const ref = useRef<HTMLDivElement>(null);
   const [controlId, setControlId] = useState<string | undefined>(undefined);
 
@@ -50,6 +55,17 @@ export function Field({
     ) {
       control.setAttribute("aria-labelledby", `${labelId} ${control.id}`);
     }
+    // The hint and the error describe the control; keep any description it set itself.
+    const own = (control.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .filter((t) => t && t !== hintId && t !== errorId);
+    const describedBy = [...own, hint ? hintId : "", error ? errorId : ""].filter(Boolean);
+    if (describedBy.length) control.setAttribute("aria-describedby", describedBy.join(" "));
+    else control.removeAttribute("aria-describedby");
+    if (error) control.setAttribute("aria-invalid", "true");
+    else if (control.dataset.fieldInvalid) control.removeAttribute("aria-invalid");
+    if (error) control.dataset.fieldInvalid = "1";
+    else delete control.dataset.fieldInvalid;
     setControlId(control.id);
   });
 
@@ -59,7 +75,16 @@ export function Field({
         {label}
       </label>
       {children}
-      {hint ? <div className="field-hint">{hint}</div> : null}
+      {hint ? (
+        <div className="field-hint" id={hintId}>
+          {hint}
+        </div>
+      ) : null}
+      {error ? (
+        <div className="field-error" id={errorId} role="alert">
+          {error}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -178,22 +203,24 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
 }
 
 /**
- * Accessible dialog: role="dialog" + aria-modal, labelled by its title; focus moves into it on open,
- * Tab / Shift+Tab stay inside, Escape closes it, and focus returns to whatever opened it.
+ * The dialog box itself: role="dialog" + aria-modal. Focus moves into it on open, Tab / Shift+Tab
+ * stay inside, Escape closes it, and focus returns to whatever opened it. It's labelled by
+ * `aria-label` / `aria-labelledby` when given, else by its first heading. Use it for every
+ * `.modal` (and drawers), inside whatever backdrop the screen uses; `Modal` wraps it with the
+ * standard header and footer.
  */
-export function Modal({
-  title,
+export function DialogBox({
   onClose,
+  className = "modal",
   children,
-  footer,
+  ...rest
 }: {
-  title: string;
   onClose: () => void;
+  className?: string;
   children: ReactNode;
-  footer: ReactNode;
-}) {
-  const titleId = useId();
+} & Omit<HTMLAttributes<HTMLDivElement>, "className" | "children" | "role" | "onKeyDown">) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const headingId = useId();
   const onCloseRef = useRef(onClose);
   useIsoLayoutEffect(() => {
     onCloseRef.current = onClose;
@@ -202,6 +229,13 @@ export function Modal({
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = dialogRef.current;
+    if (dialog && !dialog.hasAttribute("aria-label") && !dialog.hasAttribute("aria-labelledby")) {
+      const heading = dialog.querySelector<HTMLElement>("h1, h2, h3, h4");
+      if (heading) {
+        heading.id ||= headingId;
+        dialog.setAttribute("aria-labelledby", heading.id);
+      }
+    }
     if (dialog && !dialog.contains(document.activeElement)) {
       // First field in the body, else the first control (the close button), else the dialog itself.
       const body = dialog.querySelector<HTMLElement>(".modal-body");
@@ -243,16 +277,36 @@ export function Modal({
   };
 
   return (
+    <div
+      {...rest}
+      className={className || undefined}
+      role="dialog"
+      aria-modal="true"
+      ref={dialogRef}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** A standard dialog: backdrop, a titled header with a close button, a body and a footer. */
+export function Modal({
+  title,
+  onClose,
+  children,
+  footer,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer: ReactNode;
+}) {
+  const titleId = useId();
+  return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        ref={dialogRef}
-        tabIndex={-1}
-        onKeyDown={onKeyDown}
-      >
+      <DialogBox onClose={onClose} aria-labelledby={titleId}>
         <div className="modal-head">
           <h3 id={titleId}>{title}</h3>
           <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
@@ -261,7 +315,7 @@ export function Modal({
         </div>
         <div className="modal-body">{children}</div>
         <div className="modal-foot">{footer}</div>
-      </div>
+      </DialogBox>
     </div>
   );
 }
