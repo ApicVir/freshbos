@@ -1298,9 +1298,15 @@ export function parseStatementRaw(
       const trnAmtRaw = Number(
         (extractOfxTag(rawBlock, "TRNAMT") || "0").replaceAll(/[^0-9.-]/g, ""),
       );
+      // A made-up id when the bank gives none: the amount in the currency's decimals, so two lines
+      // that differ by a fils differ (#601). The id older imports made, at 2 decimals, still
+      // matches the line they stored.
+      const bankFitId = extractOfxTag(rawBlock, "FITID");
       const fitId =
-        extractOfxTag(rawBlock, "FITID") ||
-        `ofx-${dtPosted}-${normalizeMoney(Math.abs(trnAmtRaw))}-${idx + 1}`;
+        bankFitId || `ofx-${dtPosted}-${storedMoney(Math.abs(trnAmtRaw), currencyCode)}-${idx + 1}`;
+      const legacyFitId = bankFitId
+        ? fitId
+        : `ofx-${dtPosted}-${normalizeMoney(Math.abs(trnAmtRaw))}-${idx + 1}`;
       const name = extractOfxTag(rawBlock, "NAME") || "";
       const memo = extractOfxTag(rawBlock, "MEMO") || "";
       const description = [name, memo].filter(Boolean).join(" ").trim() || "Bank Transaction";
@@ -1324,7 +1330,8 @@ export function parseStatementRaw(
       });
 
       const sig = statementSignature(dtPosted, trnAmtRaw, merchant || description);
-      const dupMatch = existingByFitId.get(fitId) ?? existingBySig.get(sig);
+      const dupMatch =
+        existingByFitId.get(fitId) ?? existingByFitId.get(legacyFitId) ?? existingBySig.get(sig);
 
       transactions.push({
         fitId,
@@ -1368,7 +1375,11 @@ export function parseStatementRaw(
     // Stored amounts are positive for money out and negative for money in.
     const amount = isCharge ? row.amount : -row.amount;
 
-    const fitId = `csv-${date}-${normalizeMoney(row.amount)}-${normalizeMerchantKey(merchant).replaceAll(/\s+/g, "-")}-${row.line - 1}`;
+    // The amount in the row currency's decimals, so lines that differ by a fils differ (#601); the
+    // 2-decimal id older imports made still matches the line they stored.
+    const merchantKey = normalizeMerchantKey(merchant).replaceAll(/\s+/g, "-");
+    const fitId = `csv-${date}-${storedMoney(row.amount, rowCurrency)}-${merchantKey}-${row.line - 1}`;
+    const legacyFitId = `csv-${date}-${normalizeMoney(row.amount)}-${merchantKey}-${row.line - 1}`;
     const cat = categorizeTransaction(db, {
       merchant,
       description,
@@ -1377,7 +1388,8 @@ export function parseStatementRaw(
     });
 
     const sig = statementSignature(date, amount, merchant || description);
-    const dupMatch = existingByFitId.get(fitId) ?? existingBySig.get(sig);
+    const dupMatch =
+      existingByFitId.get(fitId) ?? existingByFitId.get(legacyFitId) ?? existingBySig.get(sig);
 
     transactions.push({
       fitId,

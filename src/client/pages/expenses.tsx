@@ -65,7 +65,7 @@ import { validateExpenseListSearch } from "../lib/expense-search";
 import type { ExpenseListSearch } from "../lib/expense-search";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
-import { storedMoney } from "../../shared/money";
+import { currencyMinor, formatCurrencyMinor, storedMoney } from "../../shared/money";
 import {
   foldUncategorized,
   isUncategorizedName,
@@ -1591,10 +1591,16 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 placeholder={(() => {
                   const t = taxOptions.find((x) => x.id === newTaxId);
                   const amt = parseAmount(newAmount);
-                  if (!t || t.percent === null || amt === null) return "0.00";
+                  const taxCurrency = newCurrency || baseCurrency;
+                  if (!t || t.percent === null || amt === null)
+                    return formatCurrencyMinor(0, taxCurrency);
                   // Tax-inclusive: tax = amount * rate / (100 + rate). Pre-tax: tax = amount * rate / 100.
+                  // In the currency's minor units: fils for KWD (#601).
                   const divisor = newTaxInclusive ? 100 + t.percent : 100;
-                  return fromMinor(Math.round((toMinor(amt) * t.percent) / divisor)).toFixed(2);
+                  return formatCurrencyMinor(
+                    Math.round((currencyMinor(amt, taxCurrency) * t.percent) / divisor),
+                    taxCurrency,
+                  );
                 })()}
                 value={newTaxAmount}
                 onValueChange={(_, text) => setNewTaxAmount(text)}

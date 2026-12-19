@@ -226,3 +226,22 @@ describe("bill form lines", () => {
     });
   });
 });
+
+// #601: a KWD bill's lines, taxes and totals in fils, not cents.
+describe("bill form lines in a three-decimal currency", () => {
+  it("keeps the fils on amounts, typed and rate taxes and totals", () => {
+    expect(billLineAmountMinor(line({ rate: "2.225" }), "KWD")).toBe(2225);
+    expect(billLineAmountMinor(line({ rate: "2.225" }))).toBe(223);
+    const lines = [
+      line({ rate: "10.005", taxName: "GST" }),
+      line({ rate: "2.225", taxName: "PST", taxAmount: "0.155" }),
+    ];
+    // 5% of 10.005 = 0.50025 → 0.500.
+    expect(billLineTaxesMinor(lines[0], taxes, "KWD")).toEqual([500, 0]);
+    expect(billTotalsMinor(lines, taxes, "KWD")).toEqual({
+      subtotal: 12230,
+      tax: 655,
+      total: 12885,
+    });
+  });
+});

@@ -175,4 +175,38 @@ describe("three-decimal currencies keep their fils (#460)", () => {
     expect(changes).toContain("0.506");
     expect(changes).not.toContain("5.05");
   });
+
+  it("imports a KWD statement to the fils and skips it on re-import, old ids included (#601)", async () => {
+    const app = await kwdApp();
+    const csv = "Date,Description,Amount\n2026-03-02,Example Paper,-3.335\n";
+    const run = () =>
+      app.request("POST", "/api/banking/import-statement", {
+        filename: "kwd.csv",
+        institutionName: "Example Bank",
+        currencyCode: "KWD",
+        content: csv,
+      });
+    const first = await run();
+    expect(first.status, JSON.stringify(first.json)).toBe(200);
+    expect(first.json.importedTransactionsCount).toBe(1);
+    const tx = app.db.select().from(schema.bankTransactions).get()!;
+    expect(tx.amount).toBe("3.335");
+    expect((tx.rawJson as Record<string, unknown>).fit_id).toMatch(/-3\.335-/);
+    const again = await run();
+    expect(again.json.importedTransactionsCount).toBe(0);
+    expect(again.json.skippedDuplicatesCount).toBe(1);
+
+    // A line an older version imported: rounded to cents, under the 2-decimal id. Still a duplicate.
+    const raw = tx.rawJson as Record<string, unknown>;
+    app.db
+      .update(schema.bankTransactions)
+      .set({
+        amount: "3.34",
+        rawJson: { ...raw, fit_id: String(raw.fit_id).replace("-3.335-", "-3.34-") },
+      })
+      .run();
+    const legacy = await run();
+    expect(legacy.json.importedTransactionsCount).toBe(0);
+    expect(legacy.json.skippedDuplicatesCount).toBe(1);
+  });
 });

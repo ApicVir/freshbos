@@ -33,7 +33,13 @@ import {
 } from "./bill-lines";
 import type { BillLineDraft, BillTaxOption } from "./bill-lines";
 import { DecimalInput } from "../components/decimal-input";
-import { QTY_DECIMALS, storedMoney, UNIT_COST_DECIMALS } from "../../shared/money";
+import {
+  formatCurrencyMinor,
+  moneyScale,
+  QTY_DECIMALS,
+  storedMoney,
+  UNIT_COST_DECIMALS,
+} from "../../shared/money";
 import { DatePicker } from "../components/date-input";
 
 type Json = Record<string, unknown>;
@@ -264,7 +270,11 @@ export function useBillForm({
   const [saving, setSaving] = useState(false);
 
   const cur = currency || baseCurrency;
-  const totals = billTotalsMinor(lines, taxes);
+  // In the bill currency's minor units: fils for KWD and the other three-decimal currencies (#601).
+  const scale = moneyScale(cur);
+  const totals = billTotalsMinor(lines, taxes, cur);
+  const major = (minor: number) => fromMinor(minor, scale);
+  const zeroText = formatCurrencyMinor(0, cur);
 
   function pickVendor(name: string) {
     setVendorName(name);
@@ -461,7 +471,8 @@ export function useBillForm({
     }
   }
 
-  const paidCents = bill ? toMinor(Number(cols.paidAmount ?? 0)) : 0;
+  // In the same minor units as the totals, so a KWD bill's paid check counts the fils (#601).
+  const paidCents = bill ? toMinor(Number(cols.paidAmount ?? 0), scale) : 0;
 
   const fields = (
     <div className="bill-form">
@@ -565,8 +576,8 @@ export function useBillForm({
           const n = lines.length > 1 ? ` (line ${i + 1})` : "";
           // What each tax comes to at its rate (shown as the placeholder when none is typed).
           const autoTax = [
-            billLineTaxesMinor({ ...l, taxAmount: "" }, taxes)[0],
-            billLineTaxesMinor({ ...l, taxAmount2: "" }, taxes)[1],
+            billLineTaxesMinor({ ...l, taxAmount: "" }, taxes, cur)[0],
+            billLineTaxesMinor({ ...l, taxAmount2: "" }, taxes, cur)[1],
           ];
           const choicesWith = (name: string) =>
             name && !taxes.some((t) => t.name === name)
@@ -597,7 +608,7 @@ export function useBillForm({
                 className="input num"
                 maxDecimals={UNIT_COST_DECIMALS}
                 aria-label={`Rate${n}`}
-                placeholder="0.00"
+                placeholder={zeroText}
                 value={l.rate}
                 onValueChange={(_, text) => updateLine(l.key, { rate: text })}
               />
@@ -610,7 +621,7 @@ export function useBillForm({
                 onValueChange={(_, text) => updateLine(l.key, { quantity: text })}
               />
               <output className="num bill-line-amount" aria-label={`Amount${n}`}>
-                {money(fromMinor(billLineAmountMinor(l)), cur)}
+                {money(major(billLineAmountMinor(l, cur)), cur)}
               </output>
               <div className="bill-line-taxes">
                 <select
@@ -657,7 +668,7 @@ export function useBillForm({
                 <DecimalInput
                   className="input num"
                   aria-label={`Tax amount${n}`}
-                  placeholder={autoTax[0] ? fromMinor(autoTax[0]).toFixed(2) : "0.00"}
+                  placeholder={autoTax[0] ? formatCurrencyMinor(autoTax[0], cur) : zeroText}
                   value={l.taxAmount}
                   onValueChange={(_, text) => updateLine(l.key, { taxAmount: text })}
                 />
@@ -665,7 +676,7 @@ export function useBillForm({
                   <DecimalInput
                     className="input num"
                     aria-label={`Second tax amount${n}`}
-                    placeholder={autoTax[1] ? fromMinor(autoTax[1]).toFixed(2) : "0.00"}
+                    placeholder={autoTax[1] ? formatCurrencyMinor(autoTax[1], cur) : zeroText}
                     value={l.taxAmount2}
                     onValueChange={(_, text) => updateLine(l.key, { taxAmount2: text })}
                   />
@@ -694,22 +705,22 @@ export function useBillForm({
         </div>
         <div className="bill-totals">
           <span>Subtotal</span>
-          <strong>{money(fromMinor(totals.subtotal), cur)}</strong>
+          <strong>{money(major(totals.subtotal), cur)}</strong>
           <span>Tax</span>
-          <strong>{money(fromMinor(totals.tax), cur)}</strong>
+          <strong>{money(major(totals.tax), cur)}</strong>
           <span>Total</span>
-          <strong className="grand">{money(fromMinor(totals.total), cur)}</strong>
+          <strong className="grand">{money(major(totals.total), cur)}</strong>
           {paidCents > 0 ? (
             <>
               <span>Paid</span>
-              <strong>{money(fromMinor(paidCents), cur)}</strong>
+              <strong>{money(major(paidCents), cur)}</strong>
             </>
           ) : null}
         </div>
         {paidCents > 0 && totals.total < paidCents ? (
           <div className="notice" role="alert">
-            The total can't be less than the {money(fromMinor(paidCents), cur)} already paid. Delete
-            a payment first.
+            The total can't be less than the {money(major(paidCents), cur)} already paid. Delete a
+            payment first.
           </div>
         ) : null}
       </div>

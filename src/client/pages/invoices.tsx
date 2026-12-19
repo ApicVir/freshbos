@@ -85,6 +85,7 @@ import {
   applyCreditDefaultThousandths,
   fromThousandths,
   settleAmountText,
+  roundMoney,
   settleDecimals,
   storedMoney,
 } from "../../shared/money";
@@ -2080,9 +2081,10 @@ export function InvoiceDetailPage() {
   const amountPaid =
     inv.paidAmount != null
       ? Number(inv.paidAmount)
-      : Math.max(0, Math.round((totalAmount - amountDue) * 100) / 100);
+      : Math.max(0, roundMoney(totalAmount - amountDue, inv.currencyCode));
   // Payments above the total become the client's Overpayment credit (FreshBooks behaviour).
-  const overpaidBy = Math.max(0, Math.round((amountPaid - totalAmount) * 100) / 100);
+  // Rounded to the currency's minor unit: a KWD fils over the total counts (#601).
+  const overpaidBy = Math.max(0, roundMoney(amountPaid - totalAmount, inv.currencyCode));
   const overpaymentCredit = overpaymentCreditFor(creditNotes.data ?? [], inv.sourceId);
 
   // Client outstanding invoices summary banner

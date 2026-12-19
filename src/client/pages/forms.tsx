@@ -5305,7 +5305,7 @@ export function PaymentModal({
           {prefillHint ? (
             <p className="faint" style={{ margin: "-4px 0 12px", fontSize: 13 }}>
               {prefillHint}{" "}
-              {toMinor(Number(amount) || 0) !== toMinor(outstanding) ? (
+              {toMinor(Number(amount) || 0, 3) !== toMinor(outstanding, 3) ? (
                 <button
                   type="button"
                   className="btn ghost sm"
