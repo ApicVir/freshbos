@@ -1701,6 +1701,21 @@ export const MIGRATIONS: Migration[] = [
       db.exec(DOCUMENT_NUMBER_INDEXES_SQL);
     },
   },
+  {
+    id: 47,
+    name: "clear_oauth_client_dpop_flags",
+    // /api/mcp takes Bearer tokens only (#510), so tokens are never DPoP-bound. A client registered
+    // before #511 with dpop_bound_access_tokens kept the flag, and Better Auth then demands a DPoP
+    // proof at the token endpoint that Freshbos strips, so its refreshes failed (#522). Clears it;
+    // the column now always reads false (src/db/schema.ts).
+    up(db) {
+      db.exec(`
+        UPDATE oauth_client SET dpop_bound_access_tokens = 0 WHERE dpop_bound_access_tokens <> 0;
+        UPDATE oauth_client SET metadata = json_remove(metadata, '$.dpop_bound_access_tokens')
+         WHERE json_valid(metadata) AND json_type(metadata, '$.dpop_bound_access_tokens') IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 /** Migration 46's indexes (also in ./schema.ts). */

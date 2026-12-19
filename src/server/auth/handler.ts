@@ -344,30 +344,50 @@ async function servedMetadataOnly(response: Response): Promise<Response> {
  * /api/mcp accepts Bearer tokens only, so tokens are never sender-constrained with DPoP: the token
  * endpoint doesn't see a client's `DPoP` proof (RFC 9449 §5 lets a server that doesn't do DPoP
  * ignore it and answer with `token_type: "Bearer"`), the authorization endpoint doesn't bind codes
- * to a `dpop_jkt`, and registration doesn't record `dpop_bound_access_tokens` (#510).
+ * to a `dpop_jkt` (in the query string or a POST body), and registration doesn't record
+ * `dpop_bound_access_tokens` (#510). A flag stored or fetched anyway is ignored (#522: see
+ * `dpopBoundAccessTokens` in src/db/schema.ts and guardedMetadataFetch).
  */
 function withoutDpop(req: SerializedRequest): SerializedRequest {
   const url = new URL(req.url);
   if (url.pathname === "/api/auth/oauth2/token") {
     return { ...req, headers: req.headers.filter(([name]) => name.toLowerCase() !== "dpop") };
   }
-  if (url.pathname === "/api/auth/oauth2/authorize" && url.searchParams.has("dpop_jkt")) {
-    url.searchParams.delete("dpop_jkt");
-    return { ...req, url: url.toString() };
-  }
-  if (url.pathname === "/api/auth/oauth2/register" && req.body) {
-    try {
-      const body = JSON.parse(req.body) as unknown;
-      if (body && typeof body === "object" && "dpop_bound_access_tokens" in body) {
-        delete (body as Record<string, unknown>).dpop_bound_access_tokens;
-        const headers = req.headers.filter(([name]) => name.toLowerCase() !== "content-length");
-        return { ...req, headers, body: JSON.stringify(body) };
-      }
-    } catch {
-      // Better Auth answers a malformed body.
+  if (url.pathname === "/api/auth/oauth2/authorize") {
+    // A GET carries the request in the query string; a POST (RFC 6749 §3.1) in a form or JSON body.
+    let next = req;
+    if (url.searchParams.has("dpop_jkt")) {
+      url.searchParams.delete("dpop_jkt");
+      next = { ...next, url: url.toString() };
     }
+    const body = withoutBodyField(next, "dpop_jkt");
+    return body ?? next;
   }
+  if (url.pathname === "/api/auth/oauth2/register")
+    return withoutBodyField(req, "dpop_bound_access_tokens") ?? req;
   return req;
+}
+
+/** The request without `field` in its form or JSON body, or null when the body doesn't have it. */
+function withoutBodyField(req: SerializedRequest, field: string): SerializedRequest | null {
+  if (!req.body) return null;
+  const type = req.headers.find(([name]) => name.toLowerCase() === "content-type")?.[1] ?? "";
+  const headers = req.headers.filter(([name]) => name.toLowerCase() !== "content-length");
+  if (type.toLowerCase().includes("application/x-www-form-urlencoded")) {
+    const form = new URLSearchParams(req.body);
+    if (!form.has(field)) return null;
+    form.delete(field);
+    return { ...req, headers, body: form.toString() };
+  }
+  try {
+    const body = JSON.parse(req.body) as unknown;
+    if (!body || typeof body !== "object" || Array.isArray(body) || !(field in body)) return null;
+    delete (body as Record<string, unknown>)[field];
+    return { ...req, headers, body: JSON.stringify(body) };
+  } catch {
+    // Not JSON: Better Auth answers a malformed body.
+    return null;
+  }
 }
 
 /**
