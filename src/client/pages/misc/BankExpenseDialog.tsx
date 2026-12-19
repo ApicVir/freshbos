@@ -1,0 +1,270 @@
+// The Create expense dialog for a bank transaction (Banking and Reconcile), like FreshBooks'
+// categorize-transaction step: category (pre-filled with the Auto-Categorizer's suggestion), vendor,
+// tax, client/billable and notes. Saving creates the expense and matches it to the transaction.
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { apiGet, apiSend, clientNameMap, errorMessage, useResourceList } from "../../lib/api";
+import type { ClientRow, GenericRow, Raw } from "../../lib/api";
+import { Field, Modal } from "../../components/form-bits";
+import { money } from "../../lib/format";
+import { expenseProjectsForClient } from "../../lib/expense-form";
+import {
+  bankExpensePayload,
+  bankExpenseProblem,
+  initialBankExpenseValues,
+  suggestionSourceLabel,
+  taxKey,
+} from "./bank-expense";
+import type { BankExpenseSuggestion, BankExpenseValues } from "./bank-expense";
+
+export type CreatedBankExpense = {
+  expenseSourceId: string;
+  deletedExpenseSourceId?: string | null;
+};
+
+export function BankExpenseDialog({
+  transactionSourceId,
+  onClose,
+  onCreated,
+}: {
+  transactionSourceId: string;
+  onClose: () => void;
+  onCreated: (result: CreatedBankExpense, vendor: string) => void | Promise<void>;
+}) {
+  const url = `/api/banking/transactions/${encodeURIComponent(transactionSourceId)}/create-expense`;
+  const suggestion = useQuery({
+    queryKey: ["banking", "expense-suggestion", transactionSourceId],
+    queryFn: async () =>
+      (await apiGet<{ data: BankExpenseSuggestion }>(url)).data as BankExpenseSuggestion,
+  });
+  return (
+    <Modal
+      title="Create expense"
+      onClose={onClose}
+      footer={
+        suggestion.data ? null : (
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+        )
+      }
+    >
+      {suggestion.isLoading ? <div className="muted">Loading…</div> : null}
+      {suggestion.isError ? (
+        <div role="alert" className="muted">
+          {errorMessage(suggestion.error)}
+        </div>
+      ) : null}
+      {suggestion.data ? (
+        <BankExpenseForm
+          url={url}
+          suggestion={suggestion.data}
+          onClose={onClose}
+          onCreated={onCreated}
+        />
+      ) : null}
+    </Modal>
+  );
+}
+
+function BankExpenseForm({
+  url,
+  suggestion,
+  onClose,
+  onCreated,
+}: {
+  url: string;
+  suggestion: BankExpenseSuggestion;
+  onClose: () => void;
+  onCreated: (result: CreatedBankExpense, vendor: string) => void | Promise<void>;
+}) {
+  const [v, setV] = useState<BankExpenseValues>(() => initialBankExpenseValues(suggestion));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const set = <K extends keyof BankExpenseValues>(k: K, value: BankExpenseValues[K]) =>
+    setV((s) => ({ ...s, [k]: value }));
+
+  const categories = useResourceList<GenericRow>("expenseCategories");
+  const taxes = useResourceList<GenericRow>("taxes");
+  const clients = useResourceList<ClientRow>("clients");
+  const projects = useResourceList<GenericRow>("projects");
+
+  const categoryOptions = useMemo(
+    () =>
+      (categories.data ?? [])
+        .filter((c) => Number((c as { visibilityState?: number }).visibilityState ?? 0) === 0)
+        .map((c) => ({
+          value: String(c.sourceId),
+          label: String(c.title ?? (c.rawJson as Raw)?.category ?? c.sourceId),
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    [categories.data],
+  );
+  const taxOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Array<{ value: string; label: string }> = [];
+    for (const t of taxes.data ?? []) {
+      const raw = (t.rawJson ?? {}) as Raw;
+      const name = String(raw.name ?? t.title ?? "").trim();
+      const percent = String(Number(raw.amount ?? (t as { amount?: unknown }).amount ?? 0));
+      const key = taxKey(name, percent);
+      if (!name || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ value: key, label: `${name} (${percent}%)` });
+    }
+    // The suggested tax stays listed even when it isn't one of the configured taxes.
+    if (v.tax && !seen.has(v.tax)) {
+      const [name, percent] = v.tax.split("|");
+      out.unshift({ value: v.tax, label: `${name} (${percent}%)` });
+    }
+    return out;
+  }, [taxes.data, v.tax]);
+  const clientOptions = useMemo(
+    () => Array.from(clientNameMap(clients.data).entries()),
+    [clients.data],
+  );
+  const projectOptions = useMemo(
+    () => expenseProjectsForClient(projects.data ?? [], v.clientSourceId, v.projectSourceId),
+    [projects.data, v.clientSourceId, v.projectSourceId],
+  );
+
+  const sourceLabel = suggestion.suggested ? suggestionSourceLabel(suggestion.source) : "";
+  const save = async () => {
+    const problem = bankExpenseProblem(v);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await apiSend<CreatedBankExpense>(url, "POST", bankExpensePayload(v));
+      await onCreated(res, v.vendor.trim() || suggestion.vendor);
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+        {suggestion.date} · {money(Number(suggestion.amount), suggestion.currencyCode)} paid. The
+        expense is matched to this transaction.
+      </p>
+      <div className="form-grid">
+        <Field
+          label="Category"
+          required
+          full
+          hint={sourceLabel ? `Suggested ${sourceLabel}.` : undefined}
+        >
+          <select
+            className="select"
+            value={v.categorySourceId}
+            onChange={(e) => set("categorySourceId", e.target.value)}
+          >
+            <option value="">Choose a category…</option>
+            {categoryOptions.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Vendor">
+          <input
+            className="input"
+            value={v.vendor}
+            onChange={(e) => set("vendor", e.target.value)}
+          />
+        </Field>
+        <Field label="Tax (included in the amount)">
+          <select className="select" value={v.tax} onChange={(e) => set("tax", e.target.value)}>
+            <option value="">No tax</option>
+            {taxOptions.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Client">
+          <select
+            className="select"
+            value={v.clientSourceId}
+            onChange={(e) =>
+              setV((s) => ({
+                ...s,
+                clientSourceId: e.target.value,
+                projectSourceId: "",
+                billable: e.target.value ? s.billable : false,
+              }))
+            }
+          >
+            <option value="">No client</option>
+            {clientOptions.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Project">
+          <select
+            className="select"
+            value={v.projectSourceId}
+            onChange={(e) => set("projectSourceId", e.target.value)}
+          >
+            <option value="">No project</option>
+            {projectOptions.map((p) => (
+              <option key={String(p.sourceId)} value={String(p.sourceId)}>
+                {String(p.title ?? p.sourceId)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {v.clientSourceId ? (
+          <>
+            <Field label="Billable">
+              <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={v.billable}
+                  onChange={(e) => set("billable", e.target.checked)}
+                />
+                Bill this expense to the client
+              </label>
+            </Field>
+            {v.billable ? (
+              <Field label="Markup %">
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  value={v.markupPercent}
+                  onChange={(e) => set("markupPercent", e.target.value)}
+                />
+              </Field>
+            ) : null}
+          </>
+        ) : null}
+        <Field label="Notes" full>
+          <input className="input" value={v.notes} onChange={(e) => set("notes", e.target.value)} />
+        </Field>
+      </div>
+      {error ? (
+        <div role="alert" style={{ color: "var(--danger, #b91c1c)", fontSize: 13 }}>
+          {error}
+        </div>
+      ) : null}
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+        <button type="button" className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="button" className="btn primary" disabled={busy} onClick={save}>
+          {busy ? "Creating…" : "Create expense"}
+        </button>
+      </div>
+    </div>
+  );
+}

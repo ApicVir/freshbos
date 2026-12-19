@@ -12,6 +12,7 @@ import { MoneyInput } from "../../components/inputs";
 import { useToast } from "../../components/toast";
 import { formatDate, money } from "../../lib/format";
 import { useCanRequest } from "../../lib/can";
+import { BankExpenseDialog } from "./BankExpenseDialog";
 
 // ---------------------------------------------------------------------------
 // API types (src/server/services/reconciliation-service.ts)
@@ -804,6 +805,16 @@ function MatchModal({
   };
 
   const amount = Number(tx.amount);
+  // "Add as new expense" opens the Create expense dialog in place of this one.
+  const [creatingExpense, setCreatingExpense] = useState(false);
+  if (creatingExpense)
+    return (
+      <BankExpenseDialog
+        transactionSourceId={tx.sourceId}
+        onClose={() => setCreatingExpense(false)}
+        onCreated={() => onDone("Added as a new expense and matched")}
+      />
+    );
   return (
     <Modal
       title={`Match ${tx.merchant || "transaction"}`}
@@ -879,11 +890,9 @@ function MatchModal({
                 type="button"
                 className="btn sm"
                 disabled={busy}
-                onClick={() =>
-                  send(`${txUrl}/create-expense`, undefined, "Added as a new expense and matched")
-                }
+                onClick={() => setCreatingExpense(true)}
               >
-                Add as new expense
+                Add as new expense…
               </button>
             ) : (
               <button

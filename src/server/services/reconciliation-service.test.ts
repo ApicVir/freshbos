@@ -24,6 +24,7 @@ import {
   reconciliationMath,
   setCleared,
   startReconciliation,
+  suggestExpenseForTransaction,
   undoReconciliation,
   unmatchBankTransaction,
   updateReconciliation,
@@ -274,6 +275,95 @@ describe("adding unmatched money in as other income", () => {
     addTx("tx-out", "2026-03-06", "15.00");
     expectError(() => createIncomeForTransaction(db, "tx-out"), 400, /coming into/);
     expect(db.select().from(schema.otherIncomes).all()).toEqual([]);
+  });
+});
+
+describe("the Create expense dialog", () => {
+  function addCategory(sourceId: string, category: string) {
+    db.insert(schema.expenseCategories)
+      .values({ sourceId, category, visibilityState: 0, rawJson: { category } })
+      .run();
+  }
+
+  it("suggests the category from the bank's category, with the transaction's details", () => {
+    addCategory("cat-travel", "Travel");
+    db.insert(schema.bankTransactions)
+      .values({
+        sourceId: "tx-air",
+        bankConnectionSourceId: "acct-1",
+        date: "2026-03-05",
+        merchant: "Example Air",
+        description: "EXAMPLE AIR 0042",
+        amount: "220.00",
+        currencyCode: "USD",
+        status: "unmatched",
+        rawJson: { raw: { personal_finance_category: { primary: "TRAVEL" } } },
+      })
+      .run();
+    const s = suggestExpenseForTransaction(db, "tx-air");
+    expect(s).toMatchObject({
+      vendor: "Example Air",
+      amount: "220.00",
+      date: "2026-03-05",
+      categorySourceId: "cat-travel",
+      suggested: true,
+    });
+    expect(s.source).toMatch(/^plaid:/);
+
+    addTx("tx-misc", "2026-03-05", "9.00");
+    expect(suggestExpenseForTransaction(db, "tx-misc")).toMatchObject({ suggested: false });
+  });
+
+  it("creates the expense with the chosen category, vendor, tax, client and notes", () => {
+    addCategory("cat-supplies", "Office Supplies");
+    db.insert(schema.clients)
+      .values({ sourceId: "c1", organization: "Acme Inc.", rawJson: {} } as never)
+      .run();
+    addTx("tx-out", "2026-03-05", "105.00");
+    const res = createExpenseForTransaction(db, "tx-out", {
+      categorySourceId: "cat-supplies",
+      vendor: "Example Paper Co.",
+      notes: "Printer paper",
+      taxName1: "GST",
+      taxPercent1: "5",
+      clientSourceId: "c1",
+      billable: true,
+      markupPercent: "10",
+    });
+    const exp = db
+      .select()
+      .from(schema.expenses)
+      .where(eq(schema.expenses.sourceId, res.expenseSourceId))
+      .get();
+    expect(exp).toMatchObject({
+      amount: "105.00",
+      categorySourceId: "cat-supplies",
+      vendor: "Example Paper Co.",
+      notes: "Printer paper",
+      clientSourceId: "c1",
+      billable: true,
+      transactionSourceId: "tx-out",
+    });
+    // The bank amount is what was paid: the 5% tax is included in it.
+    const taxes = db
+      .select()
+      .from(schema.expenseTaxes)
+      .where(eq(schema.expenseTaxes.expenseSourceId, res.expenseSourceId))
+      .all();
+    expect(taxes.map((t) => [t.taxName, t.taxAmount])).toEqual([["GST", "5.00"]]);
+    expect(getTx("tx-out")).toMatchObject({
+      matchedExpenseSourceId: res.expenseSourceId,
+      status: "imported",
+    });
+  });
+
+  it("refuses a category that doesn't exist, and creates nothing", () => {
+    addTx("tx-bad", "2026-03-05", "10.00");
+    expect(() => createExpenseForTransaction(db, "tx-bad", { categorySourceId: "nope" })).toThrow(
+      /category/i,
+    );
+    expect(db.select().from(schema.expenses).all()).toEqual([]);
+    expect(getTx("tx-bad")).toMatchObject({ matchedExpenseSourceId: null });
   });
 });
 
