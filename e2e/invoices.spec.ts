@@ -95,8 +95,9 @@ test("send an invoice by email: it is marked sent and the email is logged", asyn
   await page.goto(`/invoices/${invoice.sourceId}`);
   await expect(page.getByRole("main")).toContainText("This invoice is currently in draft.");
   await page.getByRole("button", { name: "Send..." }).click();
-  await expect(page.getByPlaceholder("client@example.com")).toHaveValue(client.email);
-  await page.getByRole("button", { name: "Send Invoice" }).click();
+  const send = page.getByRole("dialog", { name: /^Send Invoice/ });
+  await expect(send.getByPlaceholder("client@example.com")).toHaveValue(client.email);
+  await send.getByRole("button", { name: "Send Invoice" }).click();
   await expect(page.getByRole("main")).toContainText("This invoice has been sent.");
 
   const { data: emails } = await api(

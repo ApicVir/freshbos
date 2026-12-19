@@ -73,13 +73,16 @@ test("credit note applied to an invoice", async ({ page }) => {
   await page.goto(`/clients/${client.sourceId}`);
   await page.getByText("Credits", { exact: true }).first().click();
   await page.getByRole("button", { name: "+ New Credit" }).click();
-  await page.getByLabel("Amount", { exact: true }).fill("50");
-  await page.getByRole("button", { name: "Save Credit" }).click();
+  const newCredit = page.getByRole("dialog", { name: /^New Credit for / });
+  await newCredit.getByLabel("Amount", { exact: true }).fill("50");
+  await newCredit.getByRole("button", { name: "Save Credit" }).click();
+  await expect(newCredit).toBeHidden();
   await expect(page.getByRole("main")).toContainText("$50.00");
 
   await page.goto(`/invoices/${invoice.sourceId}`);
   await page.getByRole("button", { name: "Apply Credit" }).click();
-  await page
+  const apply = page.getByRole("dialog", { name: /^Apply Credit to Invoice / });
+  await apply
     .getByRole("button", { name: /^Apply/ })
     .last()
     .click();

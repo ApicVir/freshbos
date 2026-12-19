@@ -1755,7 +1755,7 @@ function ImportInvoicesCsvModal({
             className="icon-x"
             onClick={onClose}
             disabled={importing}
-            aria-label="Close modal"
+            aria-label="Close"
           >
             <X size={18} />
           </button>
@@ -3122,7 +3122,7 @@ function ApplyCreditModal({
       <DialogBox onClose={onClose} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
         <div className="modal-head">
           <h3>Apply Credit to Invoice {invoice.invoiceNumber ?? invoice.sourceId}</h3>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -4238,7 +4238,7 @@ function NewRetainerModal({
       <DialogBox onClose={onClose} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
         <div className="modal-head">
           <h3>New Retainer</h3>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>

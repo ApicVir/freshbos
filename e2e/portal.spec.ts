@@ -1,31 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { api, create, createClient, expect, test } from "./helpers";
-
-/**
- * Messages the local Email Service simulation wrote since `since` (it saves each one as a file in
- * .cloudflare/tmp/email). Account emails such as client sign-in links aren't in the sent-email log.
- */
-function simulatedEmailsSince(since: number): string[] {
-  const root = new URL("../.cloudflare/tmp/email/", import.meta.url).pathname;
-  const out: Array<{ at: number; text: string }> = [];
-  for (const run of safeReaddir(root)) {
-    const dir = join(root, run, "email-text");
-    for (const file of safeReaddir(dir)) {
-      const path = join(dir, file);
-      const at = statSync(path).mtimeMs;
-      if (at >= since) out.push({ at, text: readFileSync(path, "utf-8") });
-    }
-  }
-  return out.sort((a, b) => b.at - a.at).map((m) => m.text);
-}
-function safeReaddir(dir: string): string[] {
-  try {
-    return readdirSync(dir);
-  } catch {
-    return [];
-  }
-}
+import { api, create, createClient, expect, simulatedEmailsSince, test } from "./helpers";
 
 test("client accepts an estimate with an e-signature, then sees it in the client portal", async ({
   page,

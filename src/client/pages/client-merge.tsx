@@ -120,7 +120,7 @@ export function MergeClientsModal({
       <DialogBox onClose={onClose} style={{ width: 520 }} aria-label="Merge clients">
         <div className="modal-head">
           <h3>Merge Clients</h3>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>

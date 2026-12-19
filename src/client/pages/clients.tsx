@@ -1126,7 +1126,7 @@ export function ClientsPage() {
                 type="button"
                 className="icon-x"
                 onClick={() => setPreviewEmail(null)}
-                aria-label="Close modal"
+                aria-label="Close"
               >
                 <X size={18} />
               </button>
@@ -2945,7 +2945,7 @@ function ImportClientsModal({
             <Upload size={18} style={{ color: "var(--accent)" }} />
             <h3>Import Clients from CSV</h3>
           </div>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -3193,7 +3193,7 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
             <button type="button" className="btn primary sm" onClick={() => setSendEmailOpen(true)}>
               <Send size={14} /> Send Statement
             </button>
-            <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+            <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
               <X size={18} />
             </button>
           </div>
@@ -3301,7 +3301,7 @@ function AddContactModal({
           <h3>
             {initial ? "Edit Contact" : "Add Contact"} for {clientName}
           </h3>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -3409,7 +3409,7 @@ function NewCreditModal({
       <DialogBox onClose={onClose} style={{ width: 480 }}>
         <div className="modal-head">
           <h3>New Credit for {clientName}</h3>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -3546,7 +3546,7 @@ function NewRetainerModal({
       <DialogBox onClose={onClose} style={{ width: 460 }}>
         <div className="modal-head">
           <h3>Set Up Retainer — {clientName}</h3>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>

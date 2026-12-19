@@ -10,6 +10,8 @@ export const test = base.extend({
     await provide(page);
   },
 });
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The owner made by first-run setup (global.setup.ts). Fictional, local to the test database. */
@@ -122,4 +124,29 @@ export async function pickClient(page: Page, organization: string) {
     await option.click({ timeout: 2000 });
   }).toPass({ timeout: 20_000 });
   await expect(page.getByRole("main")).toContainText(organization);
+}
+
+/**
+ * Messages the local Email Service simulation wrote since `since` (it saves each one as a file in
+ * .cloudflare/tmp/email). Account emails such as client sign-in links aren't in the sent-email log.
+ */
+export function simulatedEmailsSince(since: number): string[] {
+  const root = new URL("../.cloudflare/tmp/email/", import.meta.url).pathname;
+  const out: Array<{ at: number; text: string }> = [];
+  for (const run of safeReaddir(root)) {
+    const dir = join(root, run, "email-text");
+    for (const file of safeReaddir(dir)) {
+      const path = join(dir, file);
+      const at = statSync(path).mtimeMs;
+      if (at >= since) out.push({ at, text: readFileSync(path, "utf-8") });
+    }
+  }
+  return out.sort((a, b) => b.at - a.at).map((m) => m.text);
+}
+function safeReaddir(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
 }
