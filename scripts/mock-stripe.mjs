@@ -25,6 +25,8 @@
  *   GET /v1/setup_intents/:id
  *   POST /v1/refunds, GET /v1/refunds?payment_intent=pi_...
  *   GET /v1/balance_transactions/:id (a charge's fee: 2.9% + 30 minor units)
+ *   GET /v1/account (a US account), GET /v1/country_specs/:country (its currencies: no KWD, like a
+ *   test account that can't charge three-decimal currencies)
  * Requests need `Authorization: Bearer sk_test_...` (or rk_test_), and an `Idempotency-Key` replays
  * the first answer, like Stripe.
  *
@@ -380,6 +382,42 @@ const ok = (json) => ({ status: 200, json });
 const missing = (what, id) =>
   stripeErr(404, "invalid_request_error", `No such ${what}: '${id}'`, "resource_missing");
 
+/** The currencies the mock account charges (GET /v1/country_specs/US). */
+const MOCK_CURRENCIES = [
+  "usd",
+  "aud",
+  "brl",
+  "cad",
+  "chf",
+  "cny",
+  "czk",
+  "dkk",
+  "eur",
+  "gbp",
+  "hkd",
+  "huf",
+  "idr",
+  "ils",
+  "inr",
+  "isk",
+  "jpy",
+  "krw",
+  "mxn",
+  "myr",
+  "nok",
+  "nzd",
+  "php",
+  "pln",
+  "ron",
+  "sek",
+  "sgd",
+  "thb",
+  "try",
+  "twd",
+  "ugx",
+  "zar",
+];
+
 /** The Stripe API (/v1/...). */
 function api(method, path, params, query) {
   const expand = query.getAll("expand[]");
@@ -514,6 +552,15 @@ function api(method, path, params, query) {
     const si = db.setupIntents.get(m[1]);
     return si ? ok(setupIntentJson(si, expand)) : missing("setup_intent", m[1]);
   }
+  if (method === "GET" && path === "/v1/account")
+    return ok({ id: "acct_mock", object: "account", country: "US", default_currency: "usd" });
+  if ((m = /^\/v1\/country_specs\/([A-Z]{2})$/.exec(path)) && method === "GET")
+    return ok({
+      id: m[1],
+      object: "country_spec",
+      default_currency: "usd",
+      supported_payment_currencies: MOCK_CURRENCIES,
+    });
   if (method === "POST" && path === "/v1/refunds") return refund(params);
   if (method === "GET" && path === "/v1/refunds") {
     const intent = query.get("payment_intent");

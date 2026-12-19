@@ -63,6 +63,7 @@ import {
 import type { SavedCardDetails, StripeConfig, StripeRefund } from "../stripe";
 import { PORTAL_CHECKOUT_KIND, recordPortalInvoicesPayment } from "./client-portal-pay";
 import { getStripeConfig, sumMinor, taxFor, toNumber } from "./public-shared";
+import { refreshStripeAccountCurrencies } from "../payments/stripe-currencies";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 import { logWebhook, webhookOutcome } from "./webhook-log";
@@ -129,6 +130,11 @@ async function handleWebhook(
     throw new OpError(400, "Invalid JSON");
   }
   const type = String(event.type ?? "");
+  if (type === "account.updated") {
+    // The account's country (and so the currencies it can charge) may have changed (#461).
+    await refreshStripeAccountCurrencies(db, stripe);
+    return { ok: true as const };
+  }
   if (type === "payment_intent.succeeded" || type === "payment_intent.payment_failed") {
     const intent = event.data?.object ?? {};
     if (intent.metadata?.freshbos_kind === VIRTUAL_TERMINAL_KIND)

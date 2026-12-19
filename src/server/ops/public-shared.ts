@@ -28,6 +28,11 @@ import type { PayPalConfig } from "../paypal";
 import { STRIPE_API_BASE, stripeApiBase } from "../stripe";
 import type { StripeConfig } from "../stripe";
 import { OpError } from "./types";
+import {
+  CURRENCY_UNSUPPORTED,
+  currencyUnsupportedMessage,
+  stripeCanCharge,
+} from "../payments/stripe-currencies";
 import type { OpContext } from "./types";
 
 export type InvoiceRow = typeof invoices.$inferSelect;
@@ -178,6 +183,23 @@ export function getStripeCheckoutConfig(
   services: Pick<AppServices, "db" | "env">,
 ): StripeConfig | null {
   return getStripeStatus(services).ready ? getStripeConfig(services) : null;
+}
+
+/**
+ * Refuses a Stripe payment in a currency the connected account can't charge (#461), before Stripe is
+ * asked: 409 `currency_unsupported`. A currency list that isn't known lets it through.
+ */
+export function assertStripeCurrency(
+  ctx: Pick<OpContext, "db">,
+  stripe: StripeConfig | null,
+  currency: string,
+): void {
+  const code = currency.toUpperCase();
+  if (!stripeCanCharge(ctx.db, stripe, code))
+    throw new OpError(409, currencyUnsupportedMessage(code), {
+      code: CURRENCY_UNSUPPORTED,
+      currency: code,
+    });
 }
 
 /**

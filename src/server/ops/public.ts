@@ -73,6 +73,7 @@ import {
   toStripeAmount,
 } from "../stripe";
 import {
+  assertStripeCurrency,
   billTo,
   documentClient,
   checkoutFailure,
@@ -100,6 +101,11 @@ import {
   totalsFor,
 } from "./public-shared";
 import { readDocumentAttachment } from "./document-attachments";
+import {
+  CURRENCY_UNSUPPORTED,
+  currencyUnsupportedMessage,
+  stripeCanCharge,
+} from "../payments/stripe-currencies";
 import { canSeeClient } from "./record-scope";
 import {
   FIRST_CHECK_MS,
@@ -289,7 +295,12 @@ export const getInvoice = defineOp({
       .orderBy(asc(payments.id))
       .all();
     const payable = isInvoicePayable(inv);
-    const stripeAvailable = Boolean(getStripeCheckoutConfig(ctx)) && payable;
+    const stripeConfig = getStripeCheckoutConfig(ctx);
+    const invoiceCurrency = (inv.currencyCode || getBusinessProfile(db).currency).toUpperCase();
+    // Stripe is on, but its account can't charge this currency (#461): no card button, and say why.
+    const currencyUnsupported =
+      Boolean(stripeConfig) && payable && !stripeCanCharge(db, stripeConfig, invoiceCurrency);
+    const stripeAvailable = Boolean(stripeConfig) && payable && !currencyUnsupported;
     const paypalAvailable = Boolean(getPayPalCheckoutConfig(ctx)) && payable;
     const onlinePaymentAvailable = stripeAvailable || paypalAvailable;
     const choices = invoicePaymentChoices(ctx, inv);
@@ -348,6 +359,14 @@ export const getInvoice = defineOp({
             ...(stripeAvailable ? (["stripe"] as const) : []),
             ...(paypalAvailable ? (["paypal"] as const) : []),
           ],
+          // Why card payment isn't offered when it otherwise would be.
+          cardUnavailable: currencyUnsupported
+            ? {
+                code: CURRENCY_UNSUPPORTED,
+                currency: invoiceCurrency,
+                message: currencyUnsupportedMessage(invoiceCurrency),
+              }
+            : null,
         },
         checkoutEnabled: onlinePaymentAvailable,
         // Settings → Payment Options (tips; partial payments with this invoice's own override), and what the
@@ -652,6 +671,7 @@ async function startInvoiceCheckout(
   if (!inv) throw new OpError(404, "Invoice not found");
   if (!isInvoicePayable(inv))
     throw new OpError(409, "This invoice cannot be paid online.", { code: "not_payable" });
+  assertStripeCurrency(ctx, stripe, inv.currencyCode || getBusinessProfile(db).currency);
   const { amountMinor, tipMinor, chargeMinor } = resolveInvoicePayAmount(ctx, inv, input);
   const base = publicBase(ctx);
   const profile = getBusinessProfile(db);
@@ -843,7 +863,14 @@ function estimateDeposit(ctx: OpContext, est: EstimateRow) {
   if (amountMinor <= 0) return null;
   const accepted = Boolean(est.accepted);
   const inv = invoiceFromEstimate(ctx, est.sourceId);
-  const stripe = Boolean(getStripeCheckoutConfig(ctx));
+  const stripeConfig = getStripeCheckoutConfig(ctx);
+  const stripe =
+    Boolean(stripeConfig) &&
+    stripeCanCharge(
+      ctx.db,
+      stripeConfig,
+      est.currencyCode || inv?.currencyCode || getBusinessProfile(ctx.db).currency,
+    );
   if (inv) {
     // Converted: the invoice holds the deposit and its payments.
     const choices = invoicePaymentChoices(ctx, inv);
@@ -895,6 +922,8 @@ export const estimateCheckout = defineOp({
         paymentInstructions: paymentInstructions(ctx, found.terms),
       });
     }
+    // Before the estimate is converted: a currency Stripe can't charge is refused up front (#461).
+    assertStripeCurrency(ctx, stripe, found.currencyCode || getBusinessProfile(ctx.db).currency);
     // The deposit the share page shows the client: the charge must be exactly that.
     const shown = estimateDeposit(ctx, found);
     const invoiceToken = await oneAtATime(`estimate:${found.sourceId}`, async () =>

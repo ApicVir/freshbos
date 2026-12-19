@@ -628,6 +628,41 @@ const TIME_ROUNDING_OPTIONS = [
 
 const s = (v: unknown, fallback = "") => (v === undefined || v === null ? fallback : String(v));
 
+type StripeCurrencyWarningData = { currencies: string[]; openInvoices: number; clients: number };
+
+function stripeCurrencyWarningOf(v: unknown): StripeCurrencyWarningData | null {
+  if (!v || typeof v !== "object") return null;
+  const w = v as Record<string, unknown>;
+  const currencies = Array.isArray(w.currencies)
+    ? w.currencies.filter((c): c is string => typeof c === "string")
+    : [];
+  if (currencies.length === 0) return null;
+  return {
+    currencies,
+    openInvoices: Number(w.openInvoices) || 0,
+    clients: Number(w.clients) || 0,
+  };
+}
+
+/** Settings → Payments: open invoices or clients in currencies Stripe can't charge (#461). */
+function StripeCurrencyWarning({ warning }: { warning: StripeCurrencyWarningData }) {
+  const list = warning.currencies.join(", ");
+  const parts = [
+    warning.openInvoices > 0
+      ? `${warning.openInvoices} open invoice${warning.openInvoices === 1 ? "" : "s"}`
+      : "",
+    warning.clients > 0 ? `${warning.clients} client${warning.clients === 1 ? "" : "s"}` : "",
+  ].filter(Boolean);
+  return (
+    <div role="status" style={{ fontSize: 12.5, color: "#b45309", marginTop: -8, lineHeight: 1.5 }}>
+      Your Stripe account can't take payments in {list}
+      {parts.length ? ` (${parts.join(" and ")})` : ""}. Clients aren't offered card payment for
+      those invoices, and AutoPay and Charge card won't charge them. Add the currency in Stripe, or
+      ask those clients to pay another way.
+    </div>
+  );
+}
+
 function useNormalizedSettings() {
   return useQuery({
     queryKey: ["settings"],
@@ -737,6 +772,8 @@ function useNormalizedSettings() {
           stripePublishableKeyFromEnv: s(p.stripePublishableKeyFromEnv),
           /** Server-computed: the publishable and secret keys in effect are live and test (or the reverse). */
           stripeKeyModeMismatch: p.stripeKeyModeMismatch === true,
+          /** Server-computed: open invoices and clients in currencies the Stripe account can't charge (#461). */
+          stripeCurrencyWarning: stripeCurrencyWarningOf(p.stripeCurrencyWarning),
           /** Server-computed: Plaid credentials exist (Settings or PLAID_* Worker vars). */
           plaidConfigured: Boolean(p.plaidConfigured),
         },
@@ -1320,6 +1357,8 @@ export function SettingsDetailPage() {
         "stripeSecretsFromEnv",
         "stripePublishableKeyFromEnv",
         "stripeKeyModeMismatch",
+        "stripeCurrencyWarning",
+        "stripeCurrencies",
         "paypalConfigured",
         "paypalCredentialsConfigured",
         "paypalWebhookIdConfigured",
@@ -2566,6 +2605,9 @@ export function SettingsDetailPage() {
               <strong>Charge card</strong>, FreshBooks Advanced Payments). The card goes straight to
               Stripe in Stripe's own secure field; Freshbos never sees it.
             </div>
+            {allSettings?.payments.stripeCurrencyWarning ? (
+              <StripeCurrencyWarning warning={allSettings.payments.stripeCurrencyWarning} />
+            ) : null}
             {allSettings?.payments.stripeKeyModeMismatch ? (
               <div style={{ fontSize: 12.5, color: "#b45309", marginTop: -8 }}>
                 The publishable key and the secret key are from different modes (one live, one

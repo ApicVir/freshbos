@@ -138,6 +138,8 @@ const EN = {
   autoBillDebiting:
     "Your saved bank account ({card}) is being debited automatically. Bank payments take a few business days to clear; this page will show the invoice as paid once they do.",
   howToPay: "How to pay",
+  cardCurrencyUnavailable:
+    "Online payment isn't available for {currency} invoices. Contact the business to pay another way.",
   seePaymentTerms: "See the payment terms at the bottom of this invoice.",
   contactSender: "Questions? Contact {name}.",
   contactSenderAt: "Questions? Contact {name}:",
@@ -550,6 +552,8 @@ const FR: Dictionary = {
   autoBillDebiting:
     "Votre compte bancaire enregistré ({card}) est débité automatiquement. Les paiements bancaires prennent quelques jours ouvrables ; cette page indiquera la facture comme payée une fois le paiement reçu.",
   howToPay: "Comment payer",
+  cardCurrencyUnavailable:
+    "Le paiement en ligne n'est pas disponible pour les factures en {currency}. Contactez l'entreprise pour payer autrement.",
   seePaymentTerms: "Consultez les conditions de paiement au bas de cette facture.",
   contactSender: "Des questions ? Contactez {name}.",
   contactSenderAt: "Des questions ? Contactez {name} :",
@@ -965,6 +969,8 @@ const ES: Dictionary = {
   autoBillDebiting:
     "Se está cargando automáticamente en su cuenta bancaria guardada ({card}). Los pagos bancarios tardan unos días hábiles; esta página mostrará la factura como pagada cuando se complete el pago.",
   howToPay: "Cómo pagar",
+  cardCurrencyUnavailable:
+    "El pago en línea no está disponible para facturas en {currency}. Contacte a la empresa para pagar de otra forma.",
   seePaymentTerms: "Consulte las condiciones de pago al final de esta factura.",
   contactSender: "¿Preguntas? Póngase en contacto con {name}.",
   contactSenderAt: "¿Preguntas? Póngase en contacto con {name}:",
@@ -1375,6 +1381,8 @@ const DE: Dictionary = {
   autoBillDebiting:
     "Ihr gespeichertes Bankkonto ({card}) wird automatisch belastet. Bankzahlungen brauchen einige Werktage; diese Seite zeigt die Rechnung als bezahlt, sobald die Zahlung eingegangen ist.",
   howToPay: "So bezahlen Sie",
+  cardCurrencyUnavailable:
+    "Online-Zahlung ist für Rechnungen in {currency} nicht verfügbar. Wenden Sie sich an das Unternehmen, um anders zu bezahlen.",
   seePaymentTerms: "Die Zahlungsbedingungen finden Sie am Ende dieser Rechnung.",
   contactSender: "Fragen? Wenden Sie sich an {name}.",
   contactSenderAt: "Fragen? Wenden Sie sich an {name}:",
@@ -1798,6 +1806,8 @@ const IT: Dictionary = {
   autoBillDebiting:
     "Il suo conto bancario salvato ({card}) viene addebitato automaticamente. I pagamenti bancari richiedono alcuni giorni lavorativi; questa pagina mostrerà la fattura come pagata una volta ricevuto il pagamento.",
   howToPay: "Come pagare",
+  cardCurrencyUnavailable:
+    "Il pagamento online non è disponibile per le fatture in {currency}. Contatta l'azienda per pagare in un altro modo.",
   seePaymentTerms: "Consulta le condizioni di pagamento in fondo a questa fattura.",
   contactSender: "Domande? Contatta {name}.",
   contactSenderAt: "Domande? Contatta {name}:",
@@ -2210,6 +2220,8 @@ const NL: Dictionary = {
   autoBillDebiting:
     "Uw opgeslagen bankrekening ({card}) wordt automatisch afgeschreven. Bankbetalingen duren enkele werkdagen; deze pagina toont de factuur als betaald zodra de betaling is ontvangen.",
   howToPay: "Zo betaalt u",
+  cardCurrencyUnavailable:
+    "Online betalen is niet beschikbaar voor facturen in {currency}. Neem contact op met het bedrijf om op een andere manier te betalen.",
   seePaymentTerms: "Zie de betalingsvoorwaarden onderaan deze factuur.",
   contactSender: "Vragen? Neem contact op met {name}.",
   contactSenderAt: "Vragen? Neem contact op met {name}:",
@@ -2620,6 +2632,8 @@ const PT: Dictionary = {
   autoBillDebiting:
     "A sua conta bancária guardada ({card}) está a ser debitada automaticamente. Os pagamentos bancários demoram alguns dias úteis; esta página mostrará a fatura como paga assim que o pagamento for recebido.",
   howToPay: "Como pagar",
+  cardCurrencyUnavailable:
+    "O pagamento online não está disponível para faturas em {currency}. Contacte a empresa para pagar de outra forma.",
   seePaymentTerms: "Veja as condições de pagamento no final desta fatura.",
   contactSender: "Dúvidas? Entre em contato com {name}.",
   contactSenderAt: "Dúvidas? Entre em contato com {name}:",
@@ -3025,6 +3039,8 @@ const SV: Dictionary = {
   autoBillDebiting:
     "Ditt sparade bankkonto ({card}) debiteras automatiskt. Bankbetalningar tar några bankdagar; den här sidan visar fakturan som betald när betalningen har kommit in.",
   howToPay: "Så betalar du",
+  cardCurrencyUnavailable:
+    "Onlinebetalning är inte tillgänglig för fakturor i {currency}. Kontakta företaget för att betala på annat sätt.",
   seePaymentTerms: "Se betalningsvillkoren längst ner på fakturan.",
   contactSender: "Frågor? Kontakta {name}.",
   contactSenderAt: "Frågor? Kontakta {name}:",
@@ -3429,6 +3445,8 @@ const DA: Dictionary = {
   autoBillDebiting:
     "Din gemte bankkonto ({card}) bliver trukket automatisk. Bankbetalinger tager et par hverdage; denne side viser fakturaen som betalt, når betalingen er modtaget.",
   howToPay: "Sådan betaler du",
+  cardCurrencyUnavailable:
+    "Onlinebetaling er ikke tilgængelig for fakturaer i {currency}. Kontakt virksomheden for at betale på anden måde.",
   seePaymentTerms: "Se betalingsbetingelserne nederst på fakturaen.",
   contactSender: "Spørgsmål? Kontakt {name}.",
   contactSenderAt: "Spørgsmål? Kontakt {name}:",
@@ -3834,6 +3852,8 @@ const NB: Dictionary = {
   autoBillDebiting:
     "Den lagrede bankkontoen din ({card}) belastes automatisk. Bankbetalinger tar noen virkedager; denne siden viser fakturaen som betalt når betalingen er mottatt.",
   howToPay: "Slik betaler du",
+  cardCurrencyUnavailable:
+    "Nettbetaling er ikke tilgjengelig for fakturaer i {currency}. Kontakt bedriften for å betale på en annen måte.",
   seePaymentTerms: "Se betalingsvilkårene nederst på fakturaen.",
   contactSender: "Spørsmål? Kontakt {name}.",
   contactSenderAt: "Spørsmål? Kontakt {name}:",
@@ -4237,6 +4257,8 @@ const HR: Dictionary = {
   autoBillDebiting:
     "Vaš spremljeni bankovni račun ({card}) automatski se tereti. Bankovna plaćanja traju nekoliko radnih dana; ova će stranica prikazati račun kao plaćen kada plaćanje bude zaprimljeno.",
   howToPay: "Kako platiti",
+  cardCurrencyUnavailable:
+    "Online plaćanje nije dostupno za račune u valuti {currency}. Obratite se tvrtki kako biste platili na drugi način.",
   seePaymentTerms: "Uvjete plaćanja pogledajte na dnu ovog računa.",
   contactSender: "Imate pitanja? Obratite se: {name}.",
   contactSenderAt: "Imate pitanja? Obratite se: {name},",
@@ -4647,6 +4669,8 @@ const ET: Dictionary = {
   autoBillDebiting:
     "Teie salvestatud pangakontolt ({card}) võetakse makse automaatselt. Pangamaksed võtavad mõne tööpäeva; see leht näitab arvet tasutuna, kui makse on laekunud.",
   howToPay: "Kuidas maksta",
+  cardCurrencyUnavailable:
+    "Veebimakse ei ole {currency} arvete puhul saadaval. Võtke muul viisil maksmiseks ettevõttega ühendust.",
   seePaymentTerms: "Maksetingimused leiate selle arve lõpust.",
   contactSender: "Küsimusi? Võtke ühendust: {name}.",
   contactSenderAt: "Küsimusi? Võtke ühendust: {name},",
@@ -5044,6 +5068,8 @@ const EL: Dictionary = {
   autoBillDebiting:
     "Ο αποθηκευμένος τραπεζικός σας λογαριασμός ({card}) χρεώνεται αυτόματα. Οι τραπεζικές πληρωμές χρειάζονται μερικές εργάσιμες ημέρες· αυτή η σελίδα θα δείξει το τιμολόγιο ως εξοφλημένο μόλις ολοκληρωθεί η πληρωμή.",
   howToPay: "Τρόπος πληρωμής",
+  cardCurrencyUnavailable:
+    "Η ηλεκτρονική πληρωμή δεν είναι διαθέσιμη για τιμολόγια σε {currency}. Επικοινωνήστε με την επιχείρηση για να πληρώσετε με άλλο τρόπο.",
   seePaymentTerms: "Δείτε τους όρους πληρωμής στο κάτω μέρος του τιμολογίου.",
   contactSender: "Ερωτήσεις; Επικοινωνία: {name}.",
   contactSenderAt: "Ερωτήσεις; Επικοινωνία: {name},",
@@ -5463,6 +5489,8 @@ const RO: Dictionary = {
   autoBillDebiting:
     "Contul bancar salvat ({card}) este debitat automat. Plățile bancare durează câteva zile lucrătoare; această pagină va afișa factura ca plătită după primirea plății.",
   howToPay: "Cum plătiți",
+  cardCurrencyUnavailable:
+    "Plata online nu este disponibilă pentru facturile în {currency}. Contactați firma pentru a plăti în alt mod.",
   seePaymentTerms: "Consultați condițiile de plată din partea de jos a acestei facturi.",
   contactSender: "Întrebări? Contactați {name}.",
   contactSenderAt: "Întrebări? Contactați {name}:",
@@ -5877,6 +5905,8 @@ const RU: Dictionary = {
   autoBillDebiting:
     "С вашего сохранённого банковского счёта ({card}) автоматически списывается оплата. Банковские платежи занимают несколько рабочих дней; эта страница покажет счёт оплаченным, когда платёж поступит.",
   howToPay: "Как оплатить",
+  cardCurrencyUnavailable:
+    "Онлайн-оплата недоступна для счетов в {currency}. Свяжитесь с компанией, чтобы оплатить другим способом.",
   seePaymentTerms: "Условия оплаты указаны в конце этого счёта.",
   contactSender: "Есть вопросы? Обращайтесь: {name}.",
   contactSenderAt: "Есть вопросы? Обращайтесь: {name},",

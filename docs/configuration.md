@@ -100,13 +100,20 @@ these events:
 | `charge.refunded`                          | Refunds, including ones made in the Stripe dashboard                                                                            |
 | `refund.updated`                           | A refund that finishes, or fails, after it was started                                                                          |
 | `charge.updated`                           | Stripe's processing fee on a payment, for Fee and Net in Online Payments                                                        |
+| `account.updated`                          | Optional: re-reads the currencies your Stripe account can charge (otherwise read once a day)                                    |
+
+Freshbos reads the currencies your Stripe account can charge (its country's supported payment
+currencies) when Stripe is set up and once a day. Clients aren't offered card payment for invoices
+in a currency outside that list ("Online payment isn't available for KWD invoices…"), AutoPay and
+Charge card don't try them, and Settings → Payments lists the currencies of open invoices and
+clients it can't charge. Until the list has been read, nothing is blocked.
 
 In development, forward the same events with the Stripe CLI (use the signing
 secret it prints as `STRIPE_WEBHOOK_SECRET`):
 
 ```sh
 stripe listen --forward-to localhost:5173/api/webhooks/stripe --events \
-  checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.succeeded,payment_intent.payment_failed,payment_method.detached,mandate.updated,setup_intent.succeeded,setup_intent.setup_failed,charge.refunded,refund.updated,charge.updated
+  checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.succeeded,payment_intent.payment_failed,payment_method.detached,mandate.updated,setup_intent.succeeded,setup_intent.setup_failed,charge.refunded,refund.updated,charge.updated,account.updated
 ```
 
 To try payments without a Stripe account, run the fake Stripe the end-to-end tests use,

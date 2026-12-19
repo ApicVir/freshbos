@@ -15,6 +15,7 @@
  * - POST /api/invoices/:sourceId/charge/confirm: reads the PaymentIntent back from Stripe and records
  *   the payment if it succeeded (the webhook does the same; whichever is first records it, once).
  */
+import { stripeCurrencyProblem } from "../payments/stripe-currencies";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { clients, invoices } from "../../db/schema";
@@ -87,6 +88,12 @@ export const info = defineOp({
     requireAdmin(ctx);
     const inv = loadInvoice(ctx, sourceId);
     const stripe = getStripeCheckoutConfig(ctx);
+    // The Stripe account can't charge the invoice's currency (#461): Charge card isn't offered.
+    const currencyProblem = stripeCurrencyProblem(
+      ctx.db,
+      stripe,
+      inv.currencyCode || settingsOf(ctx).business?.currency || "USD",
+    );
     const key = getStripePublishableKey(ctx);
     const saved = stripe ? getSavedCard(ctx.db, inv.clientSourceId) : null;
     const pending = savedChargePending(inv);
@@ -95,12 +102,14 @@ export const info = defineOp({
       ok: true as const,
       data: {
         // A saved method can be charged without Stripe.js, so without the publishable key too.
-        available: Boolean(stripe && (key || saved)),
+        available: Boolean(stripe && (key || saved)) && !currencyProblem,
         reason: !stripe
           ? "Set up Stripe in Settings → Payments first."
-          : !key && !saved
-            ? "Add your Stripe publishable key in Settings → Payments to charge cards here."
-            : null,
+          : currencyProblem
+            ? currencyProblem
+            : !key && !saved
+              ? "Add your Stripe publishable key in Settings → Payments to charge cards here."
+              : null,
         /** A new card can be typed in (Stripe Elements needs the publishable key). */
         canEnterCard: Boolean(stripe && key),
         enterCardReason:
@@ -137,6 +146,13 @@ export const create = defineOp({
     const { sourceId, amount, saveCard, requestId } = input;
     const inv = loadInvoice(ctx, sourceId);
     const stripe = getStripeCheckoutConfig(ctx);
+    // The Stripe account can't charge the invoice's currency (#461): say so before asking Stripe.
+    const currencyProblem = stripeCurrencyProblem(
+      ctx.db,
+      stripe,
+      inv.currencyCode || settingsOf(ctx).business?.currency || "USD",
+    );
+    if (currencyProblem) throw new OpError(409, currencyProblem, { code: "currency_unsupported" });
     if (input.useSavedMethod) {
       if (!stripe) throw new OpError(409, "Charging a card needs Stripe in Settings → Payments.");
       return chargeSavedMethod(ctx, stripe, inv, amount, requestId);
