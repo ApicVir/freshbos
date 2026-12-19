@@ -313,6 +313,27 @@ describe("Link saved cards from Stripe", () => {
     expect(stripe.writes()).toHaveLength(0);
   });
 
+  it("links an unmatched customer to the client the owner picked (#657)", async () => {
+    const t = await setup();
+    fakeStripe([
+      {
+        id: "cus_nobody",
+        email: "stranger@example.com",
+        metadata: {},
+        invoice_settings: { default_payment_method: card("pm_nobody", "2222") },
+      },
+    ]);
+    expect((await preview(t)).json.data[0].status).toBe("no_client");
+    const res = await t.request("POST", "/api/settings/stripe-saved-cards/apply", {
+      links: [{ customerId: "cus_nobody", paymentMethodId: "pm_nobody", clientSourceId: "102" }],
+    });
+    expect(res.json.data[0].status).toBe("linked");
+    expect(getSavedCard(t.db, "102")).toMatchObject({
+      customerId: "cus_nobody",
+      paymentMethodId: "pm_nobody",
+    });
+  });
+
   it("won't save one card on two clients", async () => {
     const t = await setup();
     fakeStripe([
