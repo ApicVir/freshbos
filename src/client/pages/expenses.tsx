@@ -1356,6 +1356,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       {showInlineNew && (
         <div
           className="card"
+          // Escape belongs to the field it is pressed in (closing the merchant suggestions, a
+          // select's list): it never closes the panel and loses what was typed. Use Cancel or ×.
+          onKeyDown={(e) => {
+            if (e.key === "Escape") e.stopPropagation();
+          }}
           style={{
             padding: 16,
             marginBottom: 16,
@@ -1382,7 +1387,12 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             >
               <Receipt size={16} style={{ color: "var(--accent)" }} /> New Expense (Inline Entry)
             </strong>
-            <button type="button" className="btn sm ghost" onClick={() => setShowInlineNew(false)}>
+            <button
+              type="button"
+              className="btn sm ghost"
+              aria-label="Close new expense"
+              onClick={() => setShowInlineNew(false)}
+            >
               <X size={15} />
             </button>
           </div>
@@ -1390,8 +1400,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           {/* Fields wrap onto more rows when the card is narrow, instead of running past its edge. */}
           <div className="inline-expense-fields">
             <div className="field">
-              <label>Merchant *</label>
+              <label htmlFor="inline-expense-merchant">Merchant *</label>
               <input
+                id="inline-expense-merchant"
                 className="input"
                 placeholder="e.g. Acme Supplies"
                 value={newVendor}
@@ -1408,8 +1419,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div className="field">
-              <label>Category</label>
+              <label htmlFor="inline-expense-category">Category</label>
               <select
+                id="inline-expense-category"
                 className="select"
                 value={newCategorySourceId}
                 onChange={(e) => {
@@ -1436,8 +1448,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div className="field">
-              <label>Date</label>
+              <label htmlFor="inline-expense-date">Date</label>
               <input
+                id="inline-expense-date"
                 type="date"
                 className="input"
                 value={newDate || today}
@@ -1446,35 +1459,35 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div className="field">
-              <label>Description</label>
+              <label htmlFor="inline-expense-notes">Description</label>
               <input
+                id="inline-expense-notes"
                 className="input"
-                placeholder="Description or notes..."
+                placeholder="Notes"
                 value={newNotes}
                 onChange={(e) => setNewNotes(e.target.value)}
               />
             </div>
 
             <div className="field">
-              <label>Amount *</label>
+              <label htmlFor="inline-expense-amount">Amount *</label>
               <DecimalInput
+                id="inline-expense-amount"
                 className="input"
-                aria-label="Amount"
                 placeholder="0.00"
                 value={newAmount}
                 onValueChange={(_, text) => setNewAmount(text)}
               />
             </div>
 
-            <div className="field">
-              <label>Tax</label>
-              {taxOptions.length > 0 && (
+            {taxOptions.length > 0 && (
+              <div className="field">
+                <label htmlFor="inline-expense-tax">Tax</label>
                 <select
+                  id="inline-expense-tax"
                   className="select"
-                  style={{ marginBottom: 4 }}
                   value={newTaxId}
                   onChange={(e) => setNewTaxId(e.target.value)}
-                  aria-label="Tax rate"
                 >
                   <option value="">No tax rate</option>
                   {taxOptions.map((t) => (
@@ -1484,10 +1497,14 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                     </option>
                   ))}
                 </select>
-              )}
+              </div>
+            )}
+
+            <div className="field">
+              <label htmlFor="inline-expense-tax-amount">Tax amount</label>
               <DecimalInput
+                id="inline-expense-tax-amount"
                 className="input"
-                aria-label="Tax amount"
                 placeholder={(() => {
                   const t = taxOptions.find((x) => x.id === newTaxId);
                   const amt = parseAmount(newAmount);
@@ -1521,8 +1538,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div className="field">
-              <label>Currency</label>
+              <label htmlFor="inline-expense-currency">Currency</label>
               <select
+                id="inline-expense-currency"
                 className="select"
                 value={newCurrency || baseCurrency}
                 onChange={(e) => setNewCurrency(e.target.value)}
@@ -1560,6 +1578,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               <select
                 className="select"
                 style={{ width: 230, maxWidth: "100%" }}
+                aria-label="Client"
                 value={newClientId}
                 onChange={(e) => {
                   setNewClientId(e.target.value);
@@ -1698,7 +1717,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <Info size={17} style={{ color: "#d97706", flexShrink: 0 }} />
                 <span>
-                  You have <strong>{duplicateCount}</strong> potential duplicate expenses.{" "}
+                  You have <strong>{duplicateCount}</strong> potential duplicate{" "}
+                  {duplicateCount === 1 ? "expense" : "expenses"}.{" "}
                   <button
                     type="button"
                     onClick={() => setShowDuplicateModal(true)}

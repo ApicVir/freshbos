@@ -1873,6 +1873,31 @@ function importCreditNote(ctx: ImportContext, raw: JsonRecord) {
   }
 }
 
+/**
+ * FreshBooks' API names other-income categories by key (`online_sales`); its screens, and the
+ * Freshbos form, use the labels. Unknown keys are spelled out ("gift_cards" → "Gift Cards").
+ * https://www.freshbooks.com/api/other-income
+ */
+const OTHER_INCOME_CATEGORY_LABELS: Record<string, string> = {
+  advertising: "Advertising & Affiliate Income",
+  in_person_sales: "In-Person Sales",
+  online_sales: "Online Sales",
+  rentals: "Rental Income",
+  other: "Other",
+};
+
+export function otherIncomeCategoryLabel(value: unknown): string | null {
+  const key = stringOrNull(value)?.trim();
+  if (!key) return null;
+  const known = OTHER_INCOME_CATEGORY_LABELS[key.toLowerCase()];
+  if (known) return known;
+  if (!/^[a-z0-9]+(_[a-z0-9]+)+$/.test(key)) return key;
+  return key
+    .split("_")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
 function importOtherIncome(ctx: ImportContext, raw: JsonRecord) {
   const incomeSourceId = sourceId(raw);
   const amount = money(raw.amount);
@@ -1901,7 +1926,7 @@ function importOtherIncome(ctx: ImportContext, raw: JsonRecord) {
     )
     .run({
       sourceId: incomeSourceId,
-      categoryName: stringOrNull(raw.category_name),
+      categoryName: otherIncomeCategoryLabel(raw.category_name),
       paymentType: stringOrNull(raw.payment_type),
       sourceName: stringOrNull(raw.source),
       date: stringOrNull(raw.date) ?? ctx.importedAt.slice(0, 10),

@@ -171,7 +171,7 @@ export function importRecordBatch(
   // Report snapshots are read-only data from FreshBooks, so they are always refreshed.
   const skipExisting = options.mode === "merge" && !endpointId.startsWith("report:");
   const previous = sqlite.prepare(
-    "SELECT raw_json AS raw FROM source_records WHERE endpoint_id = ? AND source_id = ? LIMIT 1",
+    "SELECT raw_json AS raw, export_id AS exportId FROM source_records WHERE endpoint_id = ? AND source_id = ? LIMIT 1",
   );
   const localTable = LOCALLY_CREATED_TABLES[endpointId];
   // A row with this id that no import wrote: a record created in Freshbos.
@@ -193,10 +193,15 @@ export function importRecordBatch(
   const importOne = (raw: unknown, result: BatchResult) => {
     if (!isRecord(raw)) return;
     const id = sourceId(raw);
-    const prev = previous.get(endpointId, id) as { raw: string | null } | undefined;
+    const prev = previous.get(endpointId, id) as
+      | { raw: string | null; exportId: string | null }
+      | undefined;
     const wasImported = Boolean(prev);
     if (skipExisting && wasImported) {
-      result.skipped += 1;
+      // Written earlier in this same run (an expense brings its category along): imported now,
+      // not "already imported" before (R5: a first import said 5 were left unchanged).
+      if (prev?.exportId === options.exportId) result.imported += 1;
+      else result.skipped += 1;
       return;
     }
     // Starter categories a fresh install seeded are not "records created in Freshbos".

@@ -1676,11 +1676,13 @@ a {
 }
 /* Expenses: the inline New Expense row. Seven fields in one row on a wide card; on a narrower
    card (sidebar open, laptop or phone) they wrap rather than run past the card's edge. */
+/* Labels on one line at the top, controls under them; extras (New category, Amount includes tax)
+   hang below. 150px keeps "Uncategorized" and the placeholders whole at 1280px wide. */
 .inline-expense-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: 10px;
-  align-items: end;
+  align-items: start;
 }
 .inline-expense-fields > .field {
   min-width: 0;

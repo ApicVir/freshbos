@@ -1099,7 +1099,8 @@ export function runReport(
           [c.firstName, c.lastName].filter(Boolean).join(" ") ||
           c.email ||
           fallback ||
-          "—"
+          // A client with no name or email (FreshBooks allows it): its id, rather than a dash.
+          `Client ${c.sourceId}`
         );
       }
     }
@@ -3593,6 +3594,13 @@ export function runReport(
           { key: "tot", label: "Total", num: true },
         ],
         rows,
+        // The same cards as Accounts Aging (receivables).
+        summaryCards: [
+          { label: "Total Outstanding", value: totals[5], isMoney: true },
+          { label: "1–30 Days", value: totals[1], isMoney: true },
+          { label: "31–90 Days", value: addMoney(totals[2], totals[3]), isMoney: true },
+          { label: "91+ Days Overdue", value: totals[4], isMoney: true },
+        ],
       };
     }
 
