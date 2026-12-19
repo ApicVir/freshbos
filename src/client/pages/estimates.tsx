@@ -76,13 +76,13 @@ import {
   proposalSections as readProposalSections,
 } from "./documents/portal-data";
 import { useBusinessProfile } from "../lib/business";
-import { defaultCurrency, formatDate, money } from "../lib/format";
+import { defaultCurrency, formatDate, money, moneyWithCode } from "../lib/format";
 import { estimateListStatus } from "../../shared/estimate-list";
 
 const ESTIMATE_STATUSES = ["Accepted", "Draft", "Invoiced", "Sent", "Viewed", "Declined"];
 
 function moneyCode(val: unknown, currency = defaultCurrency()): string {
-  return `${money(amt(val), currency)} ${currency}`;
+  return moneyWithCode(amt(val), currency);
 }
 
 async function postResourceAction<T = unknown>(

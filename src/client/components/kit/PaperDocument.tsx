@@ -1692,7 +1692,7 @@ export function PaperDocumentEditor({
                     boxSizing: "border-box",
                   }}
                 >
-                  + Add a Client
+                  <span aria-hidden="true">+</span> Add a Client
                 </button>
               )}
               {clientError && !selectedClient ? (

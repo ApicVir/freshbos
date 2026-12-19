@@ -51,6 +51,15 @@ describe("Field errors", () => {
     expect(control.attrs.get("aria-describedby")).toBe("own-help");
   });
 
+  it("keeps a number field invalid while it is refusing a key", () => {
+    const control = fakeControl();
+    const ids = { ownedIds: ["f-hint", "f-error"], hintId: null };
+    describeControl(control, { ...ids, errorId: "f-error" });
+    control.dataset.refused = "";
+    describeControl(control, { ...ids, errorId: null });
+    expect(control.attrs.get("aria-invalid")).toBe("true");
+  });
+
   it("leaves an aria-invalid the control set itself", () => {
     const control = fakeControl({ "aria-invalid": "true" });
     describeControl(control, { ownedIds: ["h", "e"], hintId: null, errorId: null });

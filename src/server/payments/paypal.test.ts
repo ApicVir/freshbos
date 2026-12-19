@@ -230,6 +230,64 @@ async function setup(opts: { stripe?: boolean } = {}) {
 }
 
 describe("PayPal", () => {
+  it("isn't offered for a currency PayPal doesn't take (KWD, UGX), and says so instead of a 502", async () => {
+    const s = await setup({ stripe: true });
+    const paypal = fakePayPal();
+    const inv = (currencyCode: string, unitCost: string) =>
+      String(
+        (
+          createTypedResource(s.t.db, "invoices", {
+            clientSourceId: s.client.sourceId,
+            currencyCode,
+            status: "sent",
+            createDate: "2027-01-01",
+            dueDate: "2027-01-31",
+            lines: [{ name: "Consulting", qty: 1, unitCost }],
+          }) as Record<string, unknown>
+        ).sourceId,
+      );
+    // UGX: Stripe can take it, PayPal can't, so only the card is offered.
+    const ugx = s.portal(inv("UGX", "3618869"));
+    expect((await ugx.get()).json.data.onlinePayment).toMatchObject({
+      available: true,
+      providers: ["stripe"],
+      cardUnavailable: null,
+    });
+    const refused = await ugx.pay();
+    expect(refused.status).toBe(409);
+    expect(refused.json).toMatchObject({ code: "currency_unsupported", currency: "UGX" });
+    expect(paypal.posts("/v2/checkout/orders")).toHaveLength(0);
+  });
+
+  it("offers nothing for a KWD invoice when PayPal is the only provider, and tells the client why", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    const id = String(
+      (
+        createTypedResource(s.t.db, "invoices", {
+          clientSourceId: s.client.sourceId,
+          currencyCode: "KWD",
+          status: "sent",
+          createDate: "2027-01-01",
+          dueDate: "2027-01-31",
+          lines: [{ name: "Consulting", qty: 1, unitCost: "38.982" }],
+        }) as Record<string, unknown>
+      ).sourceId,
+    );
+    const p = s.portal(id);
+    const view = (await p.get()).json.data;
+    expect(view.onlinePayment).toMatchObject({
+      available: false,
+      providers: [],
+      cardUnavailable: { code: "currency_unsupported", currency: "KWD" },
+    });
+    expect(view.checkoutEnabled).toBe(false);
+    const refused = await p.pay();
+    expect(refused.status).toBe(409);
+    expect(refused.json.code).toBe("currency_unsupported");
+    expect(paypal.posts("/v2/checkout/orders")).toHaveLength(0);
+  });
+
   it("keeps the PayPal secret write-only and encrypted like the Stripe key", async () => {
     const s = await setup();
     fakePayPal();

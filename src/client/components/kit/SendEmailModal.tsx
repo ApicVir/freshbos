@@ -4,7 +4,7 @@ import { Check, ExternalLink, Mail, Paperclip, Send, X } from "lucide-react";
 import { useToast } from "../toast";
 import { useBusinessProfile } from "../../lib/business";
 import { apiGet } from "../../lib/api";
-import { money } from "../../lib/format";
+import { money, moneyWithCode } from "../../lib/format";
 import { useSession } from "../../lib/session";
 import {
   defaultDocumentEmail,
@@ -255,7 +255,7 @@ export function SendEmailModal({
             currencyCode,
             clientLanguage: language,
             businessLocale: business.locale,
-            fallback: `${money(depositDue, currencyCode)} ${currencyCode}`,
+            fallback: moneyWithCode(depositDue, currencyCode),
           })
         : undefined,
     businessName,

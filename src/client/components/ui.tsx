@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { ChevronDown, Inbox, Search } from "lucide-react";
 
@@ -108,12 +108,50 @@ export function QuickSearch({
 }
 
 // ---------- Dropdown menu ----------
+// useLayoutEffect warns during SSR; menus only open in the browser.
+const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
 const MENU_ITEMS = ".menu a[href], .menu button:not([disabled]), .menu [role=menuitem]";
+
+/** The button that opens the menu inside `root`. */
+function menuTrigger(root: HTMLElement) {
+  return (
+    root.querySelector<HTMLElement>("[aria-expanded]") ??
+    root.querySelector<HTMLElement>("button:not(.menu button)")
+  );
+}
+
+/**
+ * Gives a `role="menu"` popup's items their roles (WAI-ARIA menu pattern): every link and button
+ * is a `menuitem`, out of the Tab order (the arrow keys move between them), and a `.sep` is a
+ * separator. Menus rendered from arbitrary children (Dropdown) get their roles this way.
+ */
+export function markMenuItems(menu: HTMLElement) {
+  for (const el of menu.querySelectorAll<HTMLElement>("a[href], button")) {
+    if (!el.hasAttribute("role")) el.setAttribute("role", "menuitem");
+    el.tabIndex = -1;
+  }
+  for (const el of menu.querySelectorAll<HTMLElement>(".sep")) {
+    if (!el.hasAttribute("role")) el.setAttribute("role", "separator");
+  }
+}
+
+/** The item to move to for a menu key (arrows wrap; Home / End), or null for any other key. */
+export function nextMenuIndex(key: string, at: number, count: number): number | null {
+  if (count === 0) return null;
+  if (key === "ArrowDown") return (at + 1) % count;
+  if (key === "ArrowUp") return (at <= 0 ? count : at) - 1;
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return null;
+}
 
 /**
  * Keyboard and pointer dismissal for a dropdown menu (the `.menu` inside the returned ref's
- * element): a click outside or Escape closes it, Escape puts focus back on the button that opened
- * it, and the up / down arrows move between the menu's items (WCAG 2.1.1).
+ * element), following the WAI-ARIA menu button pattern: a click outside, Escape, or focus moving
+ * out of it (Tab) closes it; Escape, or picking an item, puts focus back on the button that opened
+ * it; the up / down arrows move between the items and Home / End go to the first / last. A
+ * `role="menu"` popup gets `menuitem` roles on its items and focus on its first item when it opens.
  */
 export function useMenuDismiss<T extends HTMLElement = HTMLDivElement>(
   open: boolean,
@@ -121,13 +159,55 @@ export function useMenuDismiss<T extends HTMLElement = HTMLDivElement>(
 ) {
   const ref = useRef<T>(null);
   const closeRef = useRef(close);
+  // Why the menu closed: a click elsewhere or Tab moves focus on its own; anything else (Escape,
+  // an item picked) returns it to the trigger.
+  const closedBy = useRef<"outside" | null>(null);
+  const wasOpen = useRef(false);
   useEffect(() => {
     closeRef.current = close;
   }, [close]);
+  // A layout effect, so focus is back on the trigger before a dialog the item opened records
+  // where to return focus to when it closes.
+  useIsoLayoutEffect(() => {
+    const root = ref.current;
+    if (open) {
+      wasOpen.current = true;
+      closedBy.current = null;
+      const menu = root?.querySelector<HTMLElement>('.menu[role="menu"]');
+      if (!menu) return;
+      markMenuItems(menu);
+      if (!menu.contains(document.activeElement)) {
+        menu.querySelector<HTMLElement>(MENU_ITEMS.replaceAll(".menu ", ""))?.focus();
+      }
+      // Items that render later (loaded on open) get their roles too.
+      const observer = new MutationObserver(() => markMenuItems(menu));
+      observer.observe(menu, { childList: true, subtree: true });
+      return () => observer.disconnect();
+    }
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
+    if (closedBy.current === "outside" || !root) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || root.contains(active)) menuTrigger(root)?.focus();
+  }, [open]);
   useEffect(() => {
     if (!open) return;
+    const root = ref.current;
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) closeRef.current();
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        closedBy.current = "outside";
+        closeRef.current();
+      }
+    };
+    // Tab (or anything else) moved focus out of the menu: close it, so it isn't left open and
+    // deaf to Escape. A focus change to nowhere (relatedTarget null, e.g. Safari clicking a
+    // button) is ignored, so an item's click still lands.
+    const onFocusOut = (e: FocusEvent) => {
+      const to = e.relatedTarget as Node | null;
+      if (to && ref.current && !ref.current.contains(to)) {
+        closedBy.current = "outside";
+        closeRef.current();
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       const root = ref.current;
@@ -136,27 +216,30 @@ export function useMenuDismiss<T extends HTMLElement = HTMLDivElement>(
         e.preventDefault();
         e.stopPropagation();
         closeRef.current();
-        (
-          root.querySelector<HTMLElement>("[aria-expanded]") ??
-          root.querySelector<HTMLElement>("button:not(.menu button)")
-        )?.focus();
+        menuTrigger(root)?.focus();
         return;
       }
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-      const items = Array.from(root.querySelectorAll<HTMLElement>(MENU_ITEMS));
-      if (items.length === 0) return;
+      const items = Array.from(root.querySelectorAll<HTMLElement>(MENU_ITEMS)).filter(
+        (el) => !el.matches(":disabled, [aria-disabled=true]"),
+      );
+      // Only from the trigger or an item: a field inside a filter panel keeps its own keys.
+      const active = document.activeElement as HTMLElement;
+      if (active !== menuTrigger(root) && !items.includes(active)) return;
+      const next = nextMenuIndex(
+        e.key,
+        items.indexOf(document.activeElement as HTMLElement),
+        items.length,
+      );
+      if (next === null) return;
       e.preventDefault();
-      const at = items.indexOf(document.activeElement as HTMLElement);
-      const next =
-        e.key === "ArrowDown"
-          ? items[(at + 1) % items.length]
-          : items[(at <= 0 ? items.length : at) - 1];
-      next.focus();
+      items[next].focus();
     };
+    root?.addEventListener("focusout", onFocusOut);
     document.addEventListener("mousedown", onDown);
     // Capture, so Escape closes the menu before a surrounding dialog sees it.
     document.addEventListener("keydown", onKey, true);
     return () => {
+      root?.removeEventListener("focusout", onFocusOut);
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey, true);
     };
@@ -199,12 +282,18 @@ export function Dropdown({ label, children }: { label: ReactNode; children: Reac
   const cleanLabel = typeof label === "string" ? label.replace(/\s*[▾▼⌄]+$/, "") : label;
   return (
     <div className="dropdown" ref={ref}>
-      <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button
+        type="button"
+        className="btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
         {cleanLabel}
         <ChevronDown size={15} />
       </button>
       {open && (
-        <div className="menu" onClick={() => setOpen(false)}>
+        <div className="menu" role="menu" onClick={() => setOpen(false)}>
           {children}
         </div>
       )}

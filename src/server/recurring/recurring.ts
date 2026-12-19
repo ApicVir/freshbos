@@ -43,6 +43,7 @@ import {
   getResource,
   unbilledTimeLinesForClient,
 } from "../repositories/resources";
+import { toThousandths } from "../../shared/money";
 import { unbilledExpenseLines } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { clientDocumentLocale } from "../document-locale";
@@ -394,11 +395,12 @@ export async function applyClientCredits(
       {},
     )) as { ok: boolean; payment?: Record<string, unknown> };
     if (!res.ok) break;
-    const amount = Math.round(Number(res.payment?.amount ?? 0) * 100);
+    // In thousandths: exact for a three-decimal currency's fils too.
+    const amount = toThousandths(String(res.payment?.amount ?? 0));
     if (!(amount > 0)) break;
     appliedMinor += amount;
   }
-  return appliedMinor / 100;
+  return appliedMinor / 1000;
 }
 
 function dueOffsetDays(profile: Profile): number {

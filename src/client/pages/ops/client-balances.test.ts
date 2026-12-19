@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { InvoiceRow } from "../../lib/api";
-import { computeClientBalances, sumCents } from "./clients";
+import { computeClientBalances, sumThousandths } from "./clients";
 
 const inv = (over: Partial<InvoiceRow>): InvoiceRow =>
   ({
@@ -31,9 +31,21 @@ describe("computeClientBalances", () => {
       () => "USD",
     );
     const b = balances.get("c1");
-    expect(sumCents(b?.outstanding, "USD")).toBe(49060);
-    expect(sumCents(b?.overdue, "USD")).toBe(49060);
-    expect(sumCents(b?.billed, "USD")).toBe(58825);
-    expect(sumCents(b?.draft, "USD")).toBe(2000);
+    expect(sumThousandths(b?.outstanding, "USD")).toBe(490600);
+    expect(sumThousandths(b?.overdue, "USD")).toBe(490600);
+    expect(sumThousandths(b?.billed, "USD")).toBe(588250);
+    expect(sumThousandths(b?.draft, "USD")).toBe(20000);
+  });
+
+  it("keeps a three-decimal currency's fils (KWD 38.982 owed, not 38.980)", () => {
+    const balances = computeClientBalances(
+      [inv({ sourceId: "1", amount: "38.982", outstanding: "38.982", currencyCode: "KWD" })],
+      [{ clientSourceId: "c1", remainingAmount: "10.123", currencyCode: "KWD" }],
+      "2026-12-18",
+      () => "KWD",
+    );
+    const b = balances.get("c1");
+    expect(sumThousandths(b?.outstanding, "KWD")).toBe(38982);
+    expect(sumThousandths(b?.credit, "KWD")).toBe(10123);
   });
 });

@@ -28,7 +28,7 @@ test("client form: name and email errors are on their fields", async ({ page }) 
 test("invoice editor: saving without a client points at the client picker", async ({ page }) => {
   await page.goto("/invoices/new");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  const picker = page.getByRole("button", { name: "+ Add a Client" });
+  const picker = page.getByRole("button", { name: "Add a Client", exact: true });
   await expectTiedError(picker, /Select or add a client/);
   await expect(picker).toBeFocused();
   await expect(page).toHaveURL(/\/invoices\/new$/);
@@ -56,4 +56,44 @@ test("sign-in: a failed sign-in marks both fields and focuses the first", async 
   await expect(page.getByLabel("Password")).toHaveAttribute("aria-invalid", "true");
   await expect(identifier).toBeFocused();
   await context.close();
+});
+
+test("a field error is announced once: on its field, not again in a toast", async ({ page }) => {
+  await page.goto("/clients/new");
+  await page.getByRole("button", { name: "Save Client" }).click();
+  await expect(page.getByLabel("First Name")).toBeFocused();
+  await expect(page.getByRole("alert").filter({ hasText: /name or company name/ })).toHaveCount(1);
+  await expect(page.locator(".toast")).toHaveCount(0);
+});
+
+test("invoice editor: a refused Rate key says why, on the field", async ({ page }) => {
+  await page.goto("/invoices/new");
+  const rate = page.getByRole("textbox", { name: "Rate" }).first();
+  await rate.click();
+  await rate.pressSequentially("-abc");
+  await expect(rate).toHaveAttribute("aria-invalid", "true");
+  await expect(rate).toHaveAccessibleDescription(/negative|digits/i);
+  await expect(page.locator(".decimal-refused")).toBeVisible();
+});
+
+test("expense form: the amount stays invalid on a second save", async ({ page }) => {
+  await page.goto("/expenses/new");
+  await page.getByLabel("Merchant / Vendor").fill("Acme Inc.");
+  const amount = page.getByLabel(/Subtotal \/ Amount|Total \(tax included\)/);
+  await amount.click();
+  await amount.pressSequentially("abc");
+  const save = page.getByRole("button", { name: /^Save/ }).first();
+  await save.click();
+  await expectTiedError(amount, /amount/i);
+  await save.click();
+  await expectTiedError(amount, /amount/i);
+  await expect(amount).toBeFocused();
+});
+
+test("expenses Advanced Search: every filter has a label", async ({ page }) => {
+  await page.goto("/expenses");
+  await page.getByRole("button", { name: "Advanced Search" }).click();
+  for (const name of ["Category", "Client", "Receipt Attachment", "Billable"]) {
+    await expect(page.getByRole("combobox", { name, exact: true })).toBeVisible();
+  }
 });

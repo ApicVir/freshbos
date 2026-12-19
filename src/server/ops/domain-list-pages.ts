@@ -130,20 +130,25 @@ function invoiceListRows(ctx: OpContext): InvoiceListRow[] {
         cast(${json("$.recurring_profile_source_id")} as text))`,
       depositPercent: sql<unknown>`coalesce(${json("$.depositPercent")}, ${json("$.deposit_percentage")}, ${json("$.deposit_percent")})`,
       depositAmount: sql<unknown>`coalesce(${json("$.depositAmount")}, ${json("$.deposit_amount")})`,
+      rawOrganization: sql<unknown>`coalesce(nullif(trim(${json("$.current_organization")}), ''), nullif(trim(${json("$.organization")}), ''))`,
     })
     .from(invoices)
     // The order the list had before any sort (ties keep it).
     .orderBy(desc(invoices.createDate), desc(invoices.id))
     .all();
   const visible = filterVisible(ctx, "invoices", rows);
-  return visible.map(({ template, depositPercent, depositAmount, description, ...r }) => ({
-    ...r,
-    // The organization saved on the invoice when its client is gone.
-    clientName: names.get(r.clientSourceId ?? "") ?? "",
-    description: description ?? "",
-    recurringProfileSourceId: template ?? null,
-    deposit: { percent: depositPercent, amount: depositAmount },
-  }));
+  return visible.map(
+    ({ template, depositPercent, depositAmount, description, rawOrganization, ...r }) => ({
+      ...r,
+      // The organization saved on the invoice when its client is gone.
+      clientName:
+        names.get(r.clientSourceId ?? "") ||
+        (typeof rawOrganization === "string" ? rawOrganization : ""),
+      description: description ?? "",
+      recurringProfileSourceId: template ?? null,
+      deposit: { percent: depositPercent, amount: depositAmount },
+    }),
+  );
 }
 
 const viewOf = (r: InvoiceListRow) => {

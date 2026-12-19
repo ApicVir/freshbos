@@ -37,6 +37,7 @@ import {
   openFloatingTimer,
 } from "../components/kit";
 import type { ListColumn, ListServerQuery } from "../components/kit";
+import { dayTimeTotals } from "../../shared/time-entry-list";
 import type { TimeEntryListRow } from "../../shared/time-entry-list";
 import { Loading, StatusBadge, useMenuDismiss } from "../components/ui";
 import { useToast } from "../components/toast";
@@ -1336,15 +1337,13 @@ export function TimeTrackingPage() {
       cur.setDate(gridStart.getDate() + i);
       const iso = toISODate(cur);
       const list = entriesByDate.get(iso) ?? [];
-      let totalSec = 0;
-      let billedSec = 0;
-      let unbilledSec = 0;
-      for (const e of list) {
-        const d = entryDurationSec(e);
-        totalSec += d;
-        if (entryIsBilled(e)) billedSec += d;
-        else unbilledSec += d;
-      }
+      const { totalSec, billedSec, unbilledSec } = dayTimeTotals(
+        list.map((e) => ({
+          seconds: entryDurationSec(e),
+          billed: entryIsBilled(e),
+          billable: entryIsBillable(e),
+        })),
+      );
       cells.push({
         iso,
         dayNum: cur.getDate(),
@@ -1383,7 +1382,9 @@ export function TimeTrackingPage() {
       header: "Client",
       subHeader: "Project",
       sortable: true,
-      sortValue: (e) => resolveProjectName(e).toLowerCase(),
+      // Client, then project, as the server sorts it (sortTimeEntryList).
+      sortValue: (e) =>
+        `${resolveClientName(e).toLowerCase()}\u0000${resolveProjectName(e).toLowerCase()}`,
       render: (e) => (
         <StackedCell primary={resolveClientName(e)} secondary={resolveProjectName(e)} primaryHref />
       ),
@@ -1633,6 +1634,8 @@ export function TimeTrackingPage() {
                   height: 1,
                   pointerEvents: "none",
                 }}
+                // Opened by the Choose a Date button; not a Tab stop of its own (it's invisible).
+                tabIndex={-1}
                 aria-label="Choose a date"
               />
             </div>

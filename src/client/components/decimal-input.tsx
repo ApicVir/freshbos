@@ -19,9 +19,22 @@
  * and the amount saved would differ from the one typed by orders of magnitude. The field always
  * shows exactly the number it reports.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { InputHTMLAttributes } from "react";
 import { defaultLocale } from "../lib/format";
+
+// useLayoutEffect warns during SSR; the attributes it sets only matter in the browser.
+const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+/**
+ * Adds or removes `id` in an aria-describedby list, keeping everyone else's ids (a Field's hint
+ * and error are set on the same control).
+ */
+export function withDescription(current: string | null, id: string, on: boolean): string {
+  const ids = (current ?? "").split(" ").filter((t) => t && t !== id);
+  if (on) ids.push(id);
+  return ids.join(" ");
+}
 
 export type DecimalSeparator = "." | ",";
 
@@ -318,61 +331,80 @@ export function DecimalInput({
       return decimalTextOf(value, maxDecimals, blankZero, decimalSeparator);
     });
   }, [value, maxDecimals, blankZero, decimalSeparator]);
-  // A refused paste or digit is said in the browser's own bubble, and cleared by the next change.
+  // A refused paste or digit is said once, in the message under the field (role="alert"), which
+  // also describes it; the custom validity keeps a form from submitting until it is corrected.
   const tell = (message: string) => {
+    input.current?.setCustomValidity(message);
+  };
+  const refusedId = useId();
+  // After every render: describe the field by the refusal while there is one, and keep an
+  // aria-invalid that a surrounding Field set (React would drop it when `blocked` clears).
+  useIsoLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
-    el.setCustomValidity(message);
-    el.reportValidity();
-  };
+    const described = withDescription(el.getAttribute("aria-describedby"), refusedId, !!blocked);
+    if (described) el.setAttribute("aria-describedby", described);
+    else el.removeAttribute("aria-describedby");
+    if (el.dataset.fieldInvalid) el.setAttribute("aria-invalid", "true");
+  });
   return (
-    <input
-      {...rest}
-      ref={input}
-      type="text"
-      inputMode="decimal"
-      autoComplete="off"
-      value={text}
-      aria-invalid={blocked ? true : rest["aria-invalid"]}
-      title={blocked ?? rest.title}
-      data-refused={blocked ? "" : undefined}
-      onKeyDown={(e) => {
-        // Backspace, Delete or Escape starts the correction, even in an empty field ("-" refused).
-        if (blocked && ["Backspace", "Delete", "Escape"].includes(e.key)) {
-          setBlocked(null);
+    <>
+      <input
+        {...rest}
+        ref={input}
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        value={text}
+        aria-invalid={blocked ? true : rest["aria-invalid"]}
+        title={blocked ?? rest.title}
+        data-refused={blocked ? "" : undefined}
+        onKeyDown={(e) => {
+          // Backspace, Delete or Escape starts the correction, even in an empty field ("-" refused).
+          if (blocked && ["Backspace", "Delete", "Escape"].includes(e.key)) {
+            setBlocked(null);
+            e.currentTarget.setCustomValidity("");
+          }
+          onKeyDown?.(e);
+        }}
+        onFocus={(e) => {
+          // Coming back to the field to fix it: it takes keys again (the text is the number reported).
+          if (blocked) {
+            setBlocked(null);
+            e.currentTarget.setCustomValidity("");
+          }
+          onFocus?.(e);
+        }}
+        onChange={(e) => {
           e.currentTarget.setCustomValidity("");
-        }
-        onKeyDown?.(e);
-      }}
-      onFocus={(e) => {
-        // Coming back to the field to fix it: it takes keys again (the text is the number reported).
-        if (blocked) {
-          setBlocked(null);
-          e.currentTarget.setCustomValidity("");
-        }
-        onFocus?.(e);
-      }}
-      onChange={(e) => {
-        e.currentTarget.setCustomValidity("");
-        const change = decimalChange(e.target.value, text, rules, blocked);
-        // A refused key keeps the field invalid (a form won't submit) until it is corrected.
-        setBlocked(change.refused ?? null);
-        if (change.refused) tell(change.refused);
-        if (change.text === text) return;
-        setText(change.text);
-        const tidy = tidyDecimalText(change.text, decimalSeparator, whole);
-        onValueChange(parseDecimalText(change.text, decimalSeparator, whole), tidy || change.text);
-      }}
-      onBlur={(e) => {
-        // Shows the number that is stored: "1,234.50" → "1234.50", "030" → "30".
-        const tidy = tidyDecimalText(text, decimalSeparator, whole);
-        const display = shown(tidy, decimalSeparator);
-        if (display !== text) {
-          setText(display);
-          onValueChange(parseDecimalText(display, decimalSeparator, whole), tidy);
-        }
-        onBlur?.(e);
-      }}
-    />
+          const change = decimalChange(e.target.value, text, rules, blocked);
+          // A refused key keeps the field invalid (a form won't submit) until it is corrected.
+          setBlocked(change.refused ?? null);
+          if (change.refused) tell(change.refused);
+          if (change.text === text) return;
+          setText(change.text);
+          const tidy = tidyDecimalText(change.text, decimalSeparator, whole);
+          onValueChange(
+            parseDecimalText(change.text, decimalSeparator, whole),
+            tidy || change.text,
+          );
+        }}
+        onBlur={(e) => {
+          // Shows the number that is stored: "1,234.50" → "1234.50", "030" → "30".
+          const tidy = tidyDecimalText(text, decimalSeparator, whole);
+          const display = shown(tidy, decimalSeparator);
+          if (display !== text) {
+            setText(display);
+            onValueChange(parseDecimalText(display, decimalSeparator, whole), tidy);
+          }
+          onBlur?.(e);
+        }}
+      />
+      {blocked ? (
+        <span className="decimal-refused" id={refusedId} role="alert">
+          {blocked}
+        </span>
+      ) : null}
+    </>
   );
 }

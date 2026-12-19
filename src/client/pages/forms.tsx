@@ -55,7 +55,7 @@ import type { EditablePayment } from "../lib/payment-edit";
 import type { PaymentPrefill } from "./documents/payment-prefill";
 import { useCurrentUser } from "./ops/shared";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
-import { defaultCurrency, defaultLocale, money } from "../lib/format";
+import { defaultCurrency, defaultLocale, money, moneyWithCode } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
 import { useDuplicateExpenseCheck } from "../components/duplicate-expense-check";
 import {
@@ -72,7 +72,7 @@ import { shippingSameAsBilling } from "../lib/client-address";
 import { normalizeDocumentLanguage } from "../../shared/document-i18n";
 import { NotFoundState, errorMessage } from "./documents/states";
 import { applyCreditsToInvoice, availableCredits } from "../lib/credits";
-import { creditRemainingCents } from "./ops/clients";
+import { creditRemainingThousandths, thousandthsToAmount } from "./ops/clients";
 import { fileContentUrl, safeReceiptUrl, uploadReceipt } from "./documents/receipt";
 import { documentStyle, lineTaxPercent } from "./documents/line-taxes";
 import {
@@ -91,7 +91,12 @@ import { invoiceProjectChoices } from "./documents/invoice-list";
 import { expenseEntryTotals, expenseTaxesForEntry } from "../../shared/expense-tax";
 import { useNewDocumentClientId } from "../lib/new-document-search";
 import { fromMinor, toMinor } from "../../shared/business";
-import { moneyAmountProblem, parseLocalizedAmount, storedMoney } from "../../shared/money";
+import {
+  moneyAmountProblem,
+  parseLocalizedAmount,
+  storedMoney,
+  toThousandths,
+} from "../../shared/money";
 import {
   defaultLateFee,
   isLateFeeLine,
@@ -147,6 +152,11 @@ function typedAmount(value: string | number | null | undefined): number | null {
 
 /** Thrown by a form's own checks: shown as the message itself, not as "Couldn't save: …". */
 class FormProblem extends Error {}
+/**
+ * A problem already shown on its field (an alert tied to the field, which gets focus): the save
+ * stops without a toast, so screen readers hear the message once.
+ */
+class FieldProblem extends FormProblem {}
 
 /** Every ISO 4217 currency the runtime knows ("EUR — Euro"). */
 export const CURRENCIES: Option[] = currencyOptions();
@@ -486,6 +496,28 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
   };
 }
 
+/** A new document's description: its first line's description, else that line's item name. */
+function firstLineDescription(lines: PaperDocumentData["lines"]): string {
+  const first = lines[0];
+  return first ? first.description || first.name || "Item" : "";
+}
+
+/**
+ * The body that saves an edited invoice or estimate. The editor has no description field, so the
+ * saved description stays as it is unless it was only ever the first line's (then it follows that
+ * line, as a new document's does): changing a rate no longer renames the document.
+ */
+export function paperDocToUpdateBody(
+  doc: PaperDocumentData,
+  saved: { description: unknown; lines: PaperDocumentData["lines"] | undefined },
+  statusOverride?: string,
+): Record<string, unknown> {
+  const body = paperDocToApiBody(doc, statusOverride);
+  const stored = typeof saved.description === "string" ? saved.description.trim() : "";
+  if (stored && stored !== firstLineDescription(saved.lines ?? []).trim()) delete body.description;
+  return body;
+}
+
 export function paperDocToApiBody(
   doc: PaperDocumentData,
   statusOverride?: string,
@@ -531,7 +563,7 @@ export function paperDocToApiBody(
     };
   });
 
-  const firstLineDesc = mappedLines[0]?.description || mappedLines[0]?.name || "";
+  const firstLineDesc = firstLineDescription(doc.lines);
 
   return {
     clientSourceId: doc.client?.id ?? null,
@@ -618,7 +650,7 @@ function useFieldError() {
     }
     setError(message);
     focusFirstInvalid();
-    throw new FormProblem(message);
+    throw new FieldProblem(message);
   };
   return [error, check] as const;
 }
@@ -631,6 +663,7 @@ function guardSave(
     try {
       await fn();
     } catch (err) {
+      if (err instanceof FieldProblem) return;
       toast(
         err instanceof FormProblem ? err.message : `Couldn't save: ${errorMessage(err)}`,
         "error",
@@ -818,10 +851,10 @@ export function InvoiceFormPage() {
           recipientName={emailGreetingName(pendingSendDoc.client)}
           language={pendingSendDoc.client?.language}
           // As on the invoice page: "$100.00 USD".
-          amountFormatted={`${money(
+          amountFormatted={moneyWithCode(
             pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
-          )} ${pendingSendDoc.currencyCode ?? defaultCurrency()}`}
+          )}
           amount={pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0}
           currencyCode={pendingSendDoc.currencyCode ?? defaultCurrency()}
           depositDue={pendingSendDoc.depositAmount}
@@ -906,6 +939,8 @@ export function InvoiceEditPage() {
   const matchedClientRow = clientsList.find((c) => c.sourceId === inv.clientSourceId);
   const clientInfo = mapClientRowToPaperClient(matchedClientRow, raw);
   const lines = mapRawLinesToPaperLines(raw);
+  // What the invoice was saved with, so an edit that leaves the description alone keeps it.
+  const saved = { description: raw.description, lines };
   // What the payments add up to (can be more than the total when overpaid).
   const paidAmount =
     inv.paidAmount != null
@@ -961,7 +996,7 @@ export function InvoiceEditPage() {
   };
 
   const handleSave = async (doc: PaperDocumentData) => {
-    const body = paperDocToApiBody(doc);
+    const body = paperDocToUpdateBody(doc, saved);
     try {
       await updateInvoice.mutateAsync({
         sourceId: invoiceId,
@@ -1008,10 +1043,10 @@ export function InvoiceEditPage() {
           recipientName={emailGreetingName(sendClient(pendingSendDoc))}
           language={sendClient(pendingSendDoc)?.language}
           // As on the invoice page: "$100.00 USD".
-          amountFormatted={`${money(
+          amountFormatted={moneyWithCode(
             pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
-          )} ${pendingSendDoc.currencyCode ?? defaultCurrency()}`}
+          )}
           amount={pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0}
           currencyCode={pendingSendDoc.currencyCode ?? defaultCurrency()}
           depositDue={Math.max(
@@ -1021,7 +1056,7 @@ export function InvoiceEditPage() {
           onSent={async (emailPayload) => {
             await updateInvoice.mutateAsync({
               sourceId: invoiceId,
-              body: paperDocToApiBody(pendingSendDoc),
+              body: paperDocToUpdateBody(pendingSendDoc, saved),
               expectedVersion: loadedVersion.current,
             });
             const sendRes = await apiSend(
@@ -1561,6 +1596,8 @@ export function EstimateEditPage() {
   const matchedClientRow = clientsList.find((c) => c.sourceId === est.clientSourceId);
   const clientInfo = mapClientRowToPaperClient(matchedClientRow, raw);
   const lines = mapRawLinesToPaperLines(raw);
+  // What the estimate was saved with, so an edit that leaves the description alone keeps it.
+  const saved = { description: raw.description, lines };
   const isProposal = Boolean(
     raw.documentType === "proposal" ||
     raw.rich_proposal ||
@@ -1602,7 +1639,7 @@ export function EstimateEditPage() {
     navigate({ to: "/estimates/$estimateId", params: (p) => ({ ...p, estimateId }) });
 
   const handleSave = async (doc: PaperDocumentData) => {
-    const body = paperDocToApiBody(doc);
+    const body = paperDocToUpdateBody(doc, saved);
     try {
       await updateEstimate.mutateAsync({
         sourceId: estimateId,
@@ -1662,7 +1699,7 @@ export function EstimateEditPage() {
           onSent={async (emailPayload) => {
             await updateEstimate.mutateAsync({
               sourceId: estimateId,
-              body: paperDocToApiBody(pendingSendDoc),
+              body: paperDocToUpdateBody(pendingSendDoc, saved),
               expectedVersion: loadedVersion.current,
             });
             const sendRes = await apiSend(
@@ -1839,7 +1876,7 @@ function ClientForm({
         const first = found.name ?? found.email;
         if (first) {
           focusFirstInvalid();
-          throw new FormProblem(first);
+          throw new FieldProblem(first);
         }
         return onSubmit(f);
       })}
@@ -2629,7 +2666,10 @@ function ExpenseForm({
         setProblem(found);
         if (found) {
           focusFirstInvalid();
-          throw new FormProblem(found.message);
+          // Tax problems have no field of their own to show on: they stay a toast.
+          throw found.field === "taxes"
+            ? new FormProblem(found.message)
+            : new FieldProblem(found.message);
         }
         return onSubmit(f);
       })}
@@ -4557,7 +4597,7 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
       await create.mutateAsync({
         invoiceSourceId: invoiceId,
         clientSourceId: sel?.clientSourceId,
-        amount: Number(amount).toFixed(2),
+        amount: storedMoney(amount, sel?.currencyCode || defaultCurrency()),
         date,
         type,
         note: notes,
@@ -4848,7 +4888,8 @@ export function PaymentModal({
   const [notifyClient, setNotifyClient] = useState(false);
   // Payments above what is still owed become credit on the client's account (an Overpayment credit):
   // say so first, as the Payments page does.
-  const excessCents = toMinor(Number(amount) || 0) - toMinor(Math.max(0, outstanding));
+  // In thousandths: exact for KWD's fils as well as cents.
+  const excessCents = toThousandths(amount) - toThousandths(Math.max(0, outstanding));
   // The client's credit in this currency can pay the invoice instead, in one click.
   // Only this client's credits (#492).
   const creditsQuery = useResourceList<GenericRow>("creditNotes", undefined, {
@@ -4856,8 +4897,8 @@ export function PaymentModal({
     enabled: Boolean(clientSourceId),
   });
   const credits = availableCredits(creditsQuery.data ?? [], clientSourceId, currency);
-  const creditCents = credits.reduce((acc, c) => acc + creditRemainingCents(c), 0);
-  const outstandingCents = toMinor(Math.max(0, outstanding));
+  const creditCents = credits.reduce((acc, c) => acc + creditRemainingThousandths(c), 0);
+  const outstandingCents = toThousandths(Math.max(0, outstanding));
   const applicableCents = Math.min(creditCents, outstandingCents);
   const [applying, setApplying] = useState(false);
   // Set before the requests go out (state lags a render): a double click applies the credit once.
@@ -4873,7 +4914,7 @@ export function PaymentModal({
       qc.invalidateQueries({ queryKey: ["resources", "payments"] });
       qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
       qc.invalidateQueries({ queryKey: ["resources", "clients"] });
-      toast(`Applied ${money(fromMinor(applied), currency)} of credit`, "success");
+      toast(`Applied ${money(thousandthsToAmount(applied), currency)} of credit`, "success");
       onClose();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Couldn't apply the credit", "error");
@@ -4892,7 +4933,7 @@ export function PaymentModal({
         return;
       }
     }
-    const body = paymentEditBody(edited, { amount, date, type, notes });
+    const body = paymentEditBody(edited, { amount, date, type, notes }, currency);
     if (Object.keys(body).length === 0) {
       onClose();
       return;
@@ -4935,7 +4976,8 @@ export function PaymentModal({
       await create.mutateAsync({
         invoiceSourceId,
         clientSourceId,
-        amount: Number(amount).toFixed(2),
+        // At the currency's scale: KWD 28.861 stays 28.861 (#460).
+        amount: storedMoney(amount, currency),
         date,
         type,
         note: notes,
@@ -4949,7 +4991,7 @@ export function PaymentModal({
       qc.invalidateQueries({ queryKey: ["resources", "clients"] });
       toast(
         excessCents > 0
-          ? `Payment recorded. ${money(fromMinor(excessCents), currency)} added to the client's credit.`
+          ? `Payment recorded. ${money(thousandthsToAmount(excessCents), currency)} added to the client's credit.`
           : "Payment recorded",
         "success",
       );
@@ -4986,11 +5028,13 @@ export function PaymentModal({
       {!editing && applicableCents > 0 ? (
         <div className="credit-offer" role="status">
           <span>
-            This client has <strong>{money(fromMinor(creditCents), currency)}</strong> of credit
-            available.
+            This client has <strong>{money(thousandthsToAmount(creditCents), currency)}</strong> of
+            credit available.
           </span>
           <button type="button" className="btn sm" onClick={applyCredit} disabled={applying}>
-            {applying ? "Applying…" : `Apply ${money(fromMinor(applicableCents), currency)} credit`}
+            {applying
+              ? "Applying…"
+              : `Apply ${money(thousandthsToAmount(applicableCents), currency)} credit`}
           </button>
         </div>
       ) : null}
@@ -5020,9 +5064,10 @@ export function PaymentModal({
       )}
       {!notesOnly && excessCents > 0 ? (
         <p role="alert" style={{ margin: "-4px 0 12px", fontSize: 13, color: "#b45309" }}>
-          This is {money(fromMinor(excessCents), currency)} more than the{" "}
+          This is {money(thousandthsToAmount(excessCents), currency)} more than the{" "}
           {money(outstanding, currency)} still owed. The extra{" "}
-          {money(fromMinor(excessCents), currency)} becomes credit on the client's account.
+          {money(thousandthsToAmount(excessCents), currency)} becomes credit on the client's
+          account.
         </p>
       ) : null}
       {notesOnly ? null : (

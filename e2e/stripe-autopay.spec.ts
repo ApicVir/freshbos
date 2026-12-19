@@ -142,7 +142,7 @@ test("a client saves a card in the client portal without paying; Charge Card use
   const invoice = await createInvoice(page, client.sourceId, 60);
   await page.goto(`/invoices/${invoice.sourceId}`);
   await page.getByRole("button", { name: "More Actions" }).first().click();
-  await page.getByRole("button", { name: "Charge Card" }).click();
+  await page.getByRole("menuitem", { name: "Charge Card" }).click();
   const dialog = page.getByRole("dialog", { name: "Charge Card" });
   await expect(dialog).toContainText(/on file/);
   await expect(dialog).toContainText("4242");

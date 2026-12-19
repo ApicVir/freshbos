@@ -63,7 +63,7 @@ import { DatePicker } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
 import { useClientsByIds, usePickedClient } from "../lib/client-picker";
 import { ClientPicker, OwedInvoicePicker } from "../components/client-picker";
-import { overpaymentCents } from "../lib/payment-overpay";
+import { overpaymentThousandths } from "../lib/payment-overpay";
 import { DecimalField, DialogBox, Field, Modal, TextField } from "../components/form-bits";
 import {
   isOnlinePayment,
@@ -77,11 +77,14 @@ import { useCanRead, useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, formatDateShort, money } from "../lib/format";
 import { useToday } from "../lib/business";
-import { fromMinor, toMinor } from "../../shared/business";
+import { thousandthsToAmount } from "../../shared/client-balances";
 import {
+  fromThousandths,
   moneyAmountProblem,
   moneyDecimals,
   QTY_DECIMALS,
+  storedMoney,
+  toThousandths,
   UNIT_COST_DECIMALS,
 } from "../../shared/money";
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
@@ -504,7 +507,7 @@ export function PaymentsPage() {
     const same = (key: string, value: string | null) => {
       const before = loaded[key] ?? null;
       if (key === "amount")
-        return before !== null && value !== null && toMinor(before) === toMinor(value);
+        return before !== null && value !== null && toThousandths(before) === toThousandths(value);
       if (key === "currencyCode")
         return (before ?? "").toUpperCase() === (value ?? "").toUpperCase();
       return (before || null) === (value || null);
@@ -518,8 +521,8 @@ export function PaymentsPage() {
     if (inv) {
       if (inv.clientSourceId) setPayClientSourceId(inv.clientSourceId);
       if (inv.currencyCode) setPayCurrency(inv.currencyCode);
-      const dueCents = toMinor(inv.outstanding ?? 0);
-      if (!editingPaymentId) setPayAmount(dueCents > 0 ? fromMinor(dueCents).toFixed(2) : "");
+      const dueCents = toThousandths(inv.outstanding ?? 0);
+      if (!editingPaymentId) setPayAmount(dueCents > 0 ? fromThousandths(dueCents) : "");
     }
   };
 
@@ -552,8 +555,8 @@ export function PaymentsPage() {
       return;
     }
     // Integer cents for comparisons and the stored amount: no float drift.
-    const amtCents = toMinor(parsed);
-    const amount = fromMinor(amtCents).toFixed(2);
+    const amtCents = toThousandths(parsed);
+    const amount = fromThousandths(amtCents);
     const inv = payInvoiceSourceId ? invoiceById.get(payInvoiceSourceId) : undefined;
     if (!inv) {
       toast("Choose the invoice this payment is for", "error");
@@ -565,7 +568,7 @@ export function PaymentsPage() {
       toast(`This invoice is in ${invCurrency}; record the payment in ${invCurrency}`, "error");
       return;
     }
-    const { owedCents: outstandingCents, extraCents } = overpaymentCents({
+    const { owedThousandths: outstandingCents, extraThousandths } = overpaymentThousandths({
       amount,
       invoiceSourceId: inv.sourceId,
       invoiceOutstanding: inv.outstanding,
@@ -577,9 +580,9 @@ export function PaymentsPage() {
             }
           : null,
     });
-    if (extraCents > 0) {
+    if (extraThousandths > 0) {
       const ok = window.confirm(
-        `${money(amount, invCurrency)} is more than the ${money(fromMinor(outstandingCents), invCurrency)} still owed on this invoice. Record it anyway? The extra ${money(fromMinor(extraCents), invCurrency)} becomes credit for the client.`,
+        `${money(amount, invCurrency)} is more than the ${money(thousandthsToAmount(outstandingCents), invCurrency)} still owed on this invoice. Record it anyway? The extra ${money(thousandthsToAmount(extraThousandths), invCurrency)} becomes credit for the client.`,
       );
       if (!ok) return;
     }
@@ -950,7 +953,7 @@ export function PaymentsPage() {
             status={bal.label}
             subtext={
               bal.label === "Partially Applied"
-                ? `${money(fromMinor(bal.remainingCents), r.currencyCode || baseCurrency)} remaining`
+                ? `${money(thousandthsToAmount(bal.remainingCents), r.currencyCode || baseCurrency)} remaining`
                 : undefined
             }
           />
@@ -1226,14 +1229,14 @@ export function PaymentsPage() {
                       disabled={Boolean(editingGateway)}
                       placeholder="Select Invoice…"
                       label={(inv) => {
-                        const dueCents = toMinor(inv.outstanding ?? 0);
+                        const dueCents = toThousandths(inv.outstanding ?? 0);
                         const name =
                           (inv as { clientName?: string }).clientName ||
                           clientNames.get(inv.clientSourceId ?? "") ||
                           "Client";
                         return `${name}: #${inv.invoiceNumber ?? inv.sourceId} (${
                           dueCents > 0
-                            ? `${money(fromMinor(dueCents), inv.currencyCode || undefined)} due`
+                            ? `${money(thousandthsToAmount(dueCents), inv.currencyCode || undefined)} due`
                             : `${money(inv.amount, inv.currencyCode || undefined)}, paid`
                         })`;
                       }}
@@ -1841,7 +1844,7 @@ function creditNoteBalance(r: GenericRow): {
   label: "Active" | "Partially Applied" | "Applied";
 } {
   const raw = parseMaybeJson(r.rawJson) ?? {};
-  const totalCents = toMinor(
+  const totalCents = toThousandths(
     (r.amount ?? (raw.amount as Raw | undefined)?.amount ?? 0) as string | number,
   );
   const cols = r as unknown as { remainingAmount?: string | null; balance?: string | null };
@@ -1849,7 +1852,7 @@ function creditNoteBalance(r: GenericRow): {
   const remainingCents =
     stored === null || stored === undefined || stored === ""
       ? totalCents
-      : Math.max(0, toMinor(stored as string | number));
+      : Math.max(0, toThousandths(stored as string | number));
   const label =
     remainingCents <= 0 && totalCents > 0
       ? "Applied"
@@ -1959,7 +1962,7 @@ function CreditNotePreviewModal({
                   return l === "Applied" ? "paid" : l === "Partially Applied" ? "partial" : "sent";
                 })()}
                 message={`Credit Note #${cnNumber} (${cType}): ${money(amt, currency)} total credit, ${money(
-                  fromMinor(creditNoteBalance(creditNote).remainingCents),
+                  thousandthsToAmount(creditNoteBalance(creditNote).remainingCents),
                   currency,
                 )} remaining`}
                 actionLabel="Apply to Invoice"
@@ -2088,7 +2091,7 @@ function NewCreditNoteModal({
                       currency_code: currencyCode,
                       // The server works out the amount and the taxes from the lines.
                       lines: creditDraftToApiLines(lines, currencyCode),
-                      amount: totals.total.toFixed(2),
+                      amount: storedMoney(totals.total, currencyCode),
                       description: description || "Credit Note",
                       notes,
                       status: "created",
@@ -2343,10 +2346,10 @@ function ApplyCreditToInvoiceModal({
   const cnNumber = creditNote.sourceNumber || String(raw.credit_number ?? creditNote.sourceId);
   const currency = (creditNote.currencyCode || defaultCurrency()).toUpperCase();
   const { remainingCents } = creditNoteBalance(creditNote);
-  const invoiceOutstandingCents = (i: InvoiceRow) =>
+  const invoiceOutstandingThousandths = (i: InvoiceRow) =>
     Math.max(
       0,
-      toMinor(
+      toThousandths(
         (i.outstanding ?? (i.rawJson?.outstanding as Raw | undefined)?.amount ?? i.amount ?? 0) as
           | string
           | number,
@@ -2376,7 +2379,7 @@ function ApplyCreditToInvoiceModal({
           Boolean(creditNote.clientSourceId) &&
           i.clientSourceId === creditNote.clientSourceId &&
           String(i.currencyCode || defaultCurrency()).toUpperCase() === currency &&
-          invoiceOutstandingCents(i) > 0 &&
+          invoiceOutstandingThousandths(i) > 0 &&
           Number(i.visibilityState ?? 0) === 0,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2387,23 +2390,23 @@ function ApplyCreditToInvoiceModal({
   const invoiceId = pickedId || matchingInvoices[0]?.sourceId || "";
   const selectedInv = matchingInvoices.find((i) => i.sourceId === invoiceId);
   const maxCents = selectedInv
-    ? Math.min(remainingCents, invoiceOutstandingCents(selectedInv))
+    ? Math.min(remainingCents, invoiceOutstandingThousandths(selectedInv))
     : remainingCents;
-  const [amount, setAmount] = useState(() => fromMinor(maxCents).toFixed(2));
+  const [amount, setAmount] = useState(() => fromThousandths(maxCents));
   // Once the invoices arrive: at most what the first one owes.
   const amountSeeded = useRef(false);
   useEffect(() => {
     if (amountSeeded.current || !selectedInv) return;
     amountSeeded.current = true;
-    setAmount(fromMinor(maxCents).toFixed(2));
+    setAmount(fromThousandths(maxCents));
   }, [selectedInv, maxCents]);
   const [saving, setSaving] = useState(false);
-  const amountCents = /^\s*\d*\.?\d+\s*$/.test(amount) ? toMinor(amount) : Number.NaN;
+  const amountCents = /^\s*\d*\.?\d+\s*$/.test(amount) ? toThousandths(amount) : Number.NaN;
   const amountError =
     !Number.isFinite(amountCents) || amountCents <= 0
       ? "Enter an amount greater than zero."
       : amountCents > maxCents
-        ? `You can apply at most ${money(fromMinor(maxCents), currency)} (the smaller of the remaining credit and the invoice balance).`
+        ? `You can apply at most ${money(thousandthsToAmount(maxCents), currency)} (the smaller of the remaining credit and the invoice balance).`
         : null;
 
   return (
@@ -2426,7 +2429,7 @@ function ApplyCreditToInvoiceModal({
                 await onApply({
                   invoiceSourceId: selectedInv.sourceId,
                   clientSourceId: selectedInv.clientSourceId ?? creditNote.clientSourceId,
-                  amount: fromMinor(amountCents).toFixed(2),
+                  amount: fromThousandths(amountCents),
                   currencyCode: currency,
                   date: date || today,
                 });
@@ -2442,8 +2445,8 @@ function ApplyCreditToInvoiceModal({
     >
       <div className="notice mb">
         Applying credit from <strong>Credit Note #{cnNumber}</strong>:{" "}
-        {money(fromMinor(remainingCents), currency)} of {money(creditNote.amount, currency)}{" "}
-        remaining.
+        {money(thousandthsToAmount(remainingCents), currency)} of{" "}
+        {money(creditNote.amount, currency)} remaining.
       </div>
       {remainingCents <= 0 ? (
         <EmptyState message="This credit note has been fully applied." />
@@ -2464,7 +2467,7 @@ function ApplyCreditToInvoiceModal({
                 const inv = matchingInvoices.find((i) => i.sourceId === e.target.value);
                 if (inv)
                   setAmount(
-                    fromMinor(Math.min(remainingCents, invoiceOutstandingCents(inv))).toFixed(2),
+                    fromThousandths(Math.min(remainingCents, invoiceOutstandingThousandths(inv))),
                   );
               }}
             >
@@ -2472,7 +2475,7 @@ function ApplyCreditToInvoiceModal({
                 <option key={inv.sourceId} value={inv.sourceId}>
                   #{inv.invoiceNumber ?? inv.sourceId}:{" "}
                   {clientNames.get(inv.clientSourceId ?? "") ?? "Client"} (
-                  {money(fromMinor(invoiceOutstandingCents(inv)), currency)} due)
+                  {money(thousandthsToAmount(invoiceOutstandingThousandths(inv)), currency)} due)
                 </option>
               ))}
             </select>
@@ -2561,7 +2564,7 @@ function ImportPaymentsCsvModal({
           clientSourceId: inv.clientSourceId ?? null,
           date,
           type: method || "Other",
-          amount: fromMinor(toMinor(amount)).toFixed(2),
+          amount: fromThousandths(toThousandths(amount)),
           currencyCode: invCurrency,
           note,
         });
@@ -3571,7 +3574,7 @@ function CheckoutLinkModal({
     crypto.getRandomValues(bytes);
     return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   });
-  const parsedAmount = /^\s*\d*\.?\d+\s*$/.test(amount) ? toMinor(amount) : 0;
+  const parsedAmount = /^\s*\d*\.?\d+\s*$/.test(amount) ? toThousandths(amount) : 0;
 
   const slug = useMemo(() => {
     if (initial?.urlSlug) return initial.urlSlug;
@@ -3605,7 +3608,7 @@ function CheckoutLinkModal({
                 title: name.trim(),
                 name: name.trim(),
                 description: description.trim(),
-                amount: fromMinor(parsedAmount).toFixed(2),
+                amount: fromThousandths(parsedAmount),
                 currencyCode,
                 ...(initial ? {} : { urlSlug: slug }),
                 active,

@@ -90,6 +90,7 @@ import { otherIncomeTaxes } from "./tax-lines";
 import {
   formatCurrencyMinor,
   formatMinor,
+  fromThousandths,
   formatUnitCost,
   lineAmountMinor,
   MAX_MONEY_MINOR,
@@ -103,6 +104,7 @@ import {
   percentOfMinor,
   roundMoney,
   storedMoney,
+  toThousandths,
 } from "../../shared/money";
 import {
   compoundTaxLookup,
@@ -124,6 +126,7 @@ import type { PaymentSchedule } from "../../shared/payment-schedule";
 import {
   creditRefunds,
   isOverpaymentCreditType,
+  isPrepaymentCreditType,
   OVERPAYMENT_CREDIT_TYPE,
   OVERPAYMENT_INVOICE_KEY,
   overpaymentInvoiceSourceId,
@@ -677,6 +680,21 @@ function fmt2(value: unknown, currency?: string | null): string {
   if (currency && moneyScale(currency) === 3)
     return storedMoney(round2(num(value), currency), currency);
   return round2(num(value)).toFixed(2);
+}
+
+/**
+ * The currency a project's rates and fixed price are kept in: its client's, else the business's
+ * base currency, so a KWD client's project keeps 3 decimals (#491).
+ */
+function projectCurrency(db: DatabaseClient, clientSourceId: string | null | undefined): string {
+  const client = clientSourceId
+    ? db
+        .select({ currencyCode: clients.currencyCode })
+        .from(clients)
+        .where(eq(clients.sourceId, clientSourceId))
+        .get()
+    : undefined;
+  return client?.currencyCode || loadReportBusinessInfo(db).baseCurrency;
 }
 
 /** A project's visibility: 1 deleted, 2 archived (inactive), 0 active. */
@@ -4293,6 +4311,7 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
       amount: invoiceLines.amount,
       entries: invoiceLines.modernTimeEntriesJson,
       raw: invoiceLines.rawJson,
+      currencyCode: invoices.currencyCode,
     })
     .from(invoiceLines)
     .innerJoin(invoices, eq(invoices.sourceId, invoiceLines.invoiceSourceId))
@@ -4304,11 +4323,12 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
       })`,
     )
     .all();
+  // Worked in thousandths, so a three-decimal currency's fils are kept (#491).
   let billedMinor = 0;
   let secById: Map<string, number> | null = null;
   for (const l of lineRows) {
     const raw = isRecord(l.raw) ? l.raw : {};
-    const amountMinor = toMinor(num(l.amount));
+    const amountMinor = toThousandths(l.amount);
     if (raw.project_id !== undefined && raw.project_id !== null && String(raw.project_id) !== "") {
       if (String(raw.project_id) === projectSourceId) billedMinor += amountMinor;
       continue;
@@ -4331,9 +4351,13 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
     ));
     const total = ids.reduce((s, id) => s + (secs.get(id) ?? 0), 0);
     const part = mine.reduce((s, id) => s + (secs.get(id) ?? 0), 0);
-    billedMinor += total > 0 ? Math.round((amountMinor * part) / total) : 0;
+    // A share of a line, rounded to what the invoice's currency can hold (a cent, or a fils for KWD).
+    billedMinor +=
+      total > 0
+        ? toThousandths(roundMoney((amountMinor * part) / total / 1000, l.currencyCode))
+        : 0;
   }
-  const billedAmount = fromMinor(billedMinor).toFixed(2);
+  const billedAmount = fromThousandths(billedMinor);
 
   const billableEntries = entries.filter((e) => e.billable !== false);
   const billedEntries = billableEntries.filter((e) => e.billed);
@@ -7062,11 +7086,12 @@ function createTypedResourceImpl(
       if (!name) throw httpError(400, "Item name is required");
       const description = str(body.description) ?? "";
       const qty = str(body.quantity ?? body.qty) ?? "1";
-      const unitCostAmt = fmt2(
-        body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate ?? 0,
-      );
       const currency =
         str(body.unitCostCurrencyCode ?? body.currencyCode ?? body.currency_code) ?? baseCurrency;
+      const unitCostAmt = fmt2(
+        body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate ?? 0,
+        currency,
+      );
       const tax1 = str(body.tax1SourceId ?? body.tax1) ?? "0";
       const tax2 = str(body.tax2SourceId ?? body.tax2) ?? "0";
       const inventory = itemStockFromBody(body) ?? null;
@@ -7158,7 +7183,8 @@ function createTypedResourceImpl(
         : str(body.clientSourceId ?? body.client_id ?? body.clientid);
       const fixedPriceIn =
         body.fixedPriceAmount ?? body.fixed_price ?? body.fixedPrice ?? body.flatRate;
-      const fixedPriceAmount = fixedPriceIn !== undefined ? fmt2(fixedPriceIn) : null;
+      const currency = projectCurrency(db, clientSourceId);
+      const fixedPriceAmount = fixedPriceIn !== undefined ? fmt2(fixedPriceIn, currency) : null;
       // Flat rate only when asked for (or when only a fixed price is given); otherwise hourly.
       const projectType =
         normalizeProjectType(str(body.projectType ?? body.project_type)) ??
@@ -7172,7 +7198,7 @@ function createTypedResourceImpl(
       const budget = projectBudgetSeconds(body);
       const rateAmount =
         body.rateAmount !== undefined || body.rate !== undefined
-          ? fmt2(body.rateAmount ?? body.rate)
+          ? fmt2(body.rateAmount ?? body.rate, currency)
           : null;
       const rawJson = {
         id: numId,
@@ -7235,8 +7261,8 @@ function createTypedResourceImpl(
       const numId = Number(sourceId) || 0;
       const name = str(body.name ?? body.title) ?? "Service";
       const billable = Boolean(body.billable ?? true);
-      const rateVal = fmt2(body.rate ?? body.amount ?? 0);
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
+      const rateVal = fmt2(body.rate ?? body.amount ?? 0, currency);
       const rawJson = {
         id: numId,
         business_id: businessSourceId,
@@ -7272,8 +7298,8 @@ function createTypedResourceImpl(
 
     case "serviceRates": {
       const serviceSourceId = str(body.serviceSourceId ?? body.service_id ?? body.sourceId) ?? "1";
-      const rateVal = fmt2(body.rate ?? body.amount ?? 0);
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
+      const rateVal = fmt2(body.rate ?? body.amount ?? 0, currency);
       db.delete(serviceRates).where(eq(serviceRates.serviceSourceId, serviceSourceId)).run();
       db.insert(serviceRates)
         .values({
@@ -7299,8 +7325,8 @@ function createTypedResourceImpl(
       const name = str(body.name ?? body.tname ?? body.title) ?? "Task";
       const description = str(body.description ?? body.tdesc) ?? "";
       const billable = Boolean(body.billable ?? true);
-      const rateVal = fmt2(body.rateAmount ?? body.rate ?? body.amount ?? 0);
       const currency = str(body.currencyCode) ?? baseCurrency;
+      const rateVal = fmt2(body.rateAmount ?? body.rate ?? body.amount ?? 0, currency);
       const rawJson = {
         id: numId,
         taskid: numId,
@@ -7728,8 +7754,8 @@ function createTypedResourceImpl(
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, checkoutLinks);
       const name = str(body.name ?? body.title) ?? "Checkout Link";
-      const amountVal = fmt2(body.amount ?? 0);
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
+      const amountVal = fmt2(body.amount ?? 0, currency);
       // Default slugs carry 16+ random characters so they cannot be guessed (public lookups
       // ignore custom slugs shorter than 16 characters and use the share token instead).
       const slug =
@@ -7834,8 +7860,8 @@ function createTypedResourceImpl(
           terms: str(body.terms),
           poNumber: str(body.poNumber),
           discountValue: String(math.discountRate),
-          discountTotal: fmt2(math.discountAmount),
-          amount: fmt2(math.totalAmount),
+          discountTotal: fmt2(math.discountAmount, currency),
+          amount: fmt2(math.totalAmount, currency),
           currencyCode: currency,
           presentationJson: body.presentation ?? null,
           linesJson: math.lines,
@@ -7854,7 +7880,7 @@ function createTypedResourceImpl(
       const title = str(body.title ?? body.name ?? body.description) ?? "Monthly Retainer";
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
       assertCentsAmount(body.amount, currency);
-      const amountVal = fmt2(body.amount ?? 0);
+      const amountVal = fmt2(body.amount ?? 0, currency);
       if (!(num(amountVal) > 0)) throw httpError(400, "Retainer fee must be greater than zero");
       const startDate = str(body.startDate ?? body.start_date) ?? today;
       const nextIssueDate = str(body.nextIssueDate ?? body.next_issue_date) ?? startDate;
@@ -7884,7 +7910,7 @@ function createTypedResourceImpl(
           hoursBudget: str(body.hoursBudget ?? body.hours_budget ?? body.monthlyHours),
           rateAmount:
             str(body.rateAmount ?? body.rate_amount ?? body.excessRate) !== null
-              ? fmt2(body.rateAmount ?? body.rate_amount ?? body.excessRate)
+              ? fmt2(body.rateAmount ?? body.rate_amount ?? body.excessRate, currency)
               : null,
           amount: amountVal,
           currencyCode: currency,
@@ -9332,15 +9358,18 @@ function updateTypedResourceImpl(
         (body.quantity ?? body.qty) !== undefined
           ? str(body.quantity ?? body.qty)
           : (existing.quantity as string | null);
-      const unitCostAmount =
-        (body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate) !==
-        undefined
-          ? fmt2(body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate)
-          : (existing.unitCostAmount as string | null);
       const currency =
         str(body.unitCostCurrencyCode ?? body.currencyCode) ??
         (existing.unitCostCurrencyCode as string | null) ??
         baseCurrency;
+      const unitCostAmount =
+        (body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate) !==
+        undefined
+          ? fmt2(
+              body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate,
+              currency,
+            )
+          : (existing.unitCostAmount as string | null);
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
@@ -9453,13 +9482,14 @@ function updateTypedResourceImpl(
           : null;
       const fixedPriceIn =
         body.fixedPriceAmount ?? body.fixed_price ?? body.fixedPrice ?? body.flatRate;
+      const currency = projectCurrency(db, clientSourceId);
       const fixedPriceAmount =
         fixedPriceIn !== undefined
-          ? fmt2(fixedPriceIn)
+          ? fmt2(fixedPriceIn, currency)
           : (existing.fixedPriceAmount as string | null);
       const rateAmount =
         (body.rateAmount ?? body.rate) !== undefined
-          ? fmt2(body.rateAmount ?? body.rate)
+          ? fmt2(body.rateAmount ?? body.rate, currency)
           : (existing.rateAmount as string | null);
       const dueDate =
         (body.dueDate ?? body.due_date) !== undefined
@@ -9565,8 +9595,8 @@ function updateTypedResourceImpl(
         .where(eq(services.sourceId, sourceId))
         .run();
       if (body.rate !== undefined || body.amount !== undefined) {
-        const rateVal = fmt2(body.rate ?? body.amount);
         const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
+        const rateVal = fmt2(body.rate ?? body.amount, currency);
         db.delete(serviceRates).where(eq(serviceRates.serviceSourceId, sourceId)).run();
         db.insert(serviceRates)
           .values({
@@ -9597,9 +9627,11 @@ function updateTypedResourceImpl(
           : (existing.description as string | null);
       const billable =
         body.billable !== undefined ? Boolean(body.billable) : Boolean(existing.billable);
+      const prevRate = isRecord(prevRaw.rate) ? prevRaw.rate : {};
+      const taskCurrency = str(body.currencyCode) ?? str(prevRate.code) ?? baseCurrency;
       const rateAmount =
         (body.rateAmount ?? body.rate ?? body.amount) !== undefined
-          ? fmt2(body.rateAmount ?? body.rate ?? body.amount)
+          ? fmt2(body.rateAmount ?? body.rate ?? body.amount, taskCurrency)
           : (existing.rateAmount as string | null);
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
@@ -9612,7 +9644,7 @@ function updateTypedResourceImpl(
         description,
         tdesc: description,
         billable,
-        rate: moneyObj(rateAmount ?? 0, baseCurrency),
+        rate: moneyObj(rateAmount ?? 0, taskCurrency),
         vis_state: visibilityState ?? 0,
         updated: nowFb,
       };
@@ -10075,13 +10107,14 @@ function updateTypedResourceImpl(
         .from(creditNoteLines)
         .where(eq(creditNoteLines.creditNoteSourceId, sourceId))
         .all().length;
+      const cnCurrency = (existing.currencyCode as string | null) || baseCurrency;
       const math = Array.isArray(body.lines)
         ? computeDocumentLinesAndTotals(
             { ...body, lines: body.lines },
             undefined,
             compoundTaxes(db),
             true,
-            (existing.currencyCode as string | null) || baseCurrency,
+            cnCurrency,
           )
         : null;
       if (math && math.lines.length === 0) throw httpError(400, "Add at least one line");
@@ -10097,9 +10130,12 @@ function updateTypedResourceImpl(
         );
       }
       const amount = math
-        ? fmt2(checkedAmount(math.totalAmount, "Amount", { allowZero: true }))
+        ? fmt2(
+            checkedAmount(math.totalAmount, "Amount", { allowZero: true }, cnCurrency),
+            cnCurrency,
+          )
         : body.amount !== undefined && lineCount === 0
-          ? fmt2(checkedAmount(body.amount, "Amount", { allowZero: true }))
+          ? fmt2(checkedAmount(body.amount, "Amount", { allowZero: true }, cnCurrency), cnCurrency)
           : (existing.amount as string | null);
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
@@ -10279,7 +10315,14 @@ function updateTypedResourceImpl(
           ? str(body.description)
           : (existing.description as string | null);
       const amount =
-        body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string | null);
+        body.amount !== undefined
+          ? fmt2(
+              body.amount,
+              str(body.currencyCode ?? body.currency_code) ??
+                str(existing.currencyCode) ??
+                baseCurrency,
+            )
+          : (existing.amount as string | null);
       const active = body.active !== undefined ? Boolean(body.active) : Boolean(existing.active);
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
@@ -10405,12 +10448,13 @@ function updateTypedResourceImpl(
           : (existing.title as string | null);
       const status =
         body.status !== undefined ? str(body.status) : (existing.status as string | null);
-      assertCentsAmount(
-        body.amount,
-        str(body.currencyCode ?? body.currency_code) ?? str(existing.currencyCode),
-      );
+      const retainerCurrency =
+        str(body.currencyCode ?? body.currency_code) ?? str(existing.currencyCode) ?? baseCurrency;
+      assertCentsAmount(body.amount, retainerCurrency);
       const amount =
-        body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string | null);
+        body.amount !== undefined
+          ? fmt2(body.amount, retainerCurrency)
+          : (existing.amount as string | null);
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
@@ -10428,7 +10472,7 @@ function updateTypedResourceImpl(
         existing.hoursBudget,
       );
       const rateIn = pick(["rateAmount", "rate_amount", "excessRate"], existing.rateAmount);
-      const rateAmount = rateIn !== null ? fmt2(rateIn) : null;
+      const rateAmount = rateIn !== null ? fmt2(rateIn, retainerCurrency) : null;
       const description = pick(["description"], existing.description);
       const currencyCode = pick(["currencyCode", "currency_code"], existing.currencyCode);
       const nextRaw = {
@@ -11329,7 +11373,7 @@ function generateInvoiceFromTime(
       alreadyBilled.push({
         projectSourceId: pid,
         title: p.title ?? "",
-        billedAmount: fmt2(p.billedAmount),
+        billedAmount: fromThousandths(toThousandths(p.billedAmount ?? 0)),
       });
       continue;
     }
@@ -12572,7 +12616,9 @@ function executeSyncResourceAction(
         date: applyDate,
         note: isOverpaymentCreditType(cn.creditType)
           ? `Applied overpayment credit #${cn.creditNumber || cn.sourceId}`
-          : `Applied Credit Note #${cn.creditNumber || cn.sourceId}`,
+          : isPrepaymentCreditType(cn.creditType)
+            ? `Applied prepayment #${cn.creditNumber || cn.sourceId}`
+            : `Applied Credit Note #${cn.creditNumber || cn.sourceId}`,
         ...(requestId ? { requestId } : {}),
       });
 

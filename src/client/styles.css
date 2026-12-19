@@ -1896,7 +1896,10 @@ table.ui-table tbody tr:hover .row-actions {
   right: 12px;
   top: 50%;
   transform: translateY(-50%);
-  display: none;
+  /* Hidden but still in the layout, so Tab and Shift+Tab reach its buttons and focus() works. */
+  display: inline-flex;
+  opacity: 0;
+  pointer-events: none;
   align-items: center;
   background: #ffffff;
   border: 1px solid #8a99ad;
@@ -1911,7 +1914,37 @@ table.ui-table tbody tr:hover .ui-row-hover-pill,
 table.tbl tbody tr:focus-within .ui-row-hover-pill,
 table.ui-table tbody tr:focus-within .ui-row-hover-pill,
 .ui-row-hover-pill:has([aria-expanded="true"]) {
-  display: inline-flex;
+  opacity: 1;
+  pointer-events: auto;
+}
+/* A row's "Open" button for keyboard users: out of sight until it has focus. */
+.ui-row-open-cell {
+  position: relative;
+}
+.ui-row-open:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.ui-row-open:focus {
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 16;
+  padding: 4px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
 }
 .ui-row-hover-btn {
   width: 34px;
@@ -3285,6 +3318,16 @@ table.report tr.indent td:first-child {
   font-size: 12px;
   color: #a1261b;
   font-weight: 600;
+}
+/* Why a number field refused a key (DecimalInput): under the field, and describing it. */
+.decimal-refused {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #a1261b;
+  white-space: normal;
+  text-align: left;
 }
 .input[aria-invalid="true"],
 .select[aria-invalid="true"],

@@ -1,3 +1,4 @@
+import { storedMoney } from "../../shared/money";
 import { ApiError } from "./api";
 
 export type MarkPaidInvoice = {
@@ -32,7 +33,9 @@ export async function markInvoicePaid(
   /** Stop, recording nothing, when the balance has risen above this (bulk Add Payments, #427). */
   atMost?: string,
 ): Promise<MarkPaidResult | { status: "balance_changed"; outstanding: string }> {
-  let amount = Number(inv.outstanding ?? inv.amount ?? 0).toFixed(2);
+  // At the currency's scale: a KWD balance of 0.002 is 0.002, not 0.00 (#460).
+  const cur = inv.currencyCode;
+  let amount = storedMoney(inv.outstanding ?? inv.amount ?? 0, cur);
   for (let attempt = 0; attempt < 3; attempt++) {
     if (Number(amount) <= 0) return { status: "already_paid" };
     if (atMost !== undefined && Number(amount) > Number(atMost))
@@ -50,7 +53,7 @@ export async function markInvoicePaid(
     } catch (err) {
       const current = balanceChanged(err);
       if (current === null) throw err;
-      amount = Number(current).toFixed(2);
+      amount = storedMoney(current, cur);
     }
   }
   throw new Error(`Invoice ${inv.sourceId}'s balance keeps changing. Reload and try again.`);
@@ -82,8 +85,9 @@ export async function recordBulkPayment(
   inv: MarkPaidInvoice,
   entry: BulkPaymentEntry,
 ): Promise<BulkPaymentResult> {
-  const listed = Number(inv.outstanding ?? inv.amount ?? 0).toFixed(2);
-  const amount = Number(entry.amount).toFixed(2);
+  const cur = inv.currencyCode;
+  const listed = storedMoney(inv.outstanding ?? inv.amount ?? 0, cur);
+  const amount = storedMoney(entry.amount, cur);
   const fields = {
     date: entry.date,
     type: entry.type,
@@ -107,6 +111,6 @@ export async function recordBulkPayment(
     const current = balanceChanged(err);
     if (current === null) throw err;
     if (Number(current) <= 0) return { status: "already_paid" };
-    return { status: "balance_changed", outstanding: Number(current).toFixed(2) };
+    return { status: "balance_changed", outstanding: storedMoney(current, cur) };
   }
 }

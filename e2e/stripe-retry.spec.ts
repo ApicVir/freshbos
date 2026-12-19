@@ -88,7 +88,7 @@ test("AutoPay after a decline: the client is emailed, and Retry payment charges 
 async function openChargeCard(page: Page, invoiceSourceId: string) {
   await page.goto(`/invoices/${invoiceSourceId}`);
   await page.getByRole("button", { name: "More Actions" }).first().click();
-  await page.getByRole("button", { name: "Charge Card" }).click();
+  await page.getByRole("menuitem", { name: "Charge Card" }).click();
   return page.getByRole("dialog", { name: "Charge Card" });
 }
 

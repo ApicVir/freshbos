@@ -10,7 +10,7 @@ import type { DatabaseClient } from "../../db/client";
 import { files } from "../../db/schema";
 import type { RuntimeEnv } from "../app-context";
 import type { FileStorage } from "../file-storage";
-import { getStripeStatus } from "../ops/public-shared";
+import { onlinePaymentProviders } from "../ops/public-shared";
 import { readSettings } from "../settings-store";
 import { getOrCreatePublicToken } from "./auth-store";
 import type { SqlLike } from "./auth-store";
@@ -71,11 +71,16 @@ export function clientAccountUrl(): string | null {
   return base ? `${base}/portal` : null;
 }
 
-/** True when clients can pay online ("Pay now"): Stripe is on and both secrets are set. */
-export function onlinePaymentReady(db: DatabaseClient): boolean {
+/**
+ * True when clients can pay online ("Pay now") in this currency: Stripe (set up, and its account can
+ * charge the currency) or PayPal (set up, and it takes the currency). The same check as the invoice
+ * page's Pay button, so an email never says "Pay now" for a KWD invoice nothing can take.
+ */
+export function onlinePaymentReady(db: DatabaseClient, currency: string): boolean {
   if (!runtimeEnv) return false;
   try {
-    return getStripeStatus({ db, env: runtimeEnv }).ready;
+    const p = onlinePaymentProviders({ db, env: runtimeEnv }, currency.toUpperCase());
+    return p.stripe || p.paypal;
   } catch {
     return false;
   }

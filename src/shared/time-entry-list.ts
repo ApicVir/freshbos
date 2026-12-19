@@ -59,7 +59,8 @@ export function sortTimeEntryList(
 ): TimeEntryListRow[] {
   const value = (e: TimeEntryListRow): string | number =>
     key === "clientProject"
-      ? e.projectName.toLowerCase()
+      ? // Client, then project: "\u0000" sorts before every character, so a client's own entries stay together.
+        `${e.clientName.toLowerCase()}\u0000${e.projectName.toLowerCase()}`
       : key === "serviceNote"
         ? e.serviceName.toLowerCase()
         : key === "durationStatus"
@@ -70,6 +71,30 @@ export function sortTimeEntryList(
     const bv = value(b);
     if (av < bv) return -1 * dir;
     if (av > bv) return 1 * dir;
+    // Entries for the same client and project fall back to their date.
+    if (key === "clientProject" && a.date !== b.date) return (a.date < b.date ? -1 : 1) * dir;
     return 0;
   });
+}
+
+/**
+ * One day's totals on the month calendar, in seconds. Unbilled is billable time not yet invoiced,
+ * as the All list's Unbilled filter counts it: non-billable time is in the total only.
+ */
+export function dayTimeTotals(
+  entries: Array<{ seconds: number; billed: boolean; billable: boolean }>,
+): {
+  totalSec: number;
+  billedSec: number;
+  unbilledSec: number;
+} {
+  let totalSec = 0;
+  let billedSec = 0;
+  let unbilledSec = 0;
+  for (const e of entries) {
+    totalSec += e.seconds;
+    if (e.billed) billedSec += e.seconds;
+    else if (e.billable) unbilledSec += e.seconds;
+  }
+  return { totalSec, billedSec, unbilledSec };
 }

@@ -58,7 +58,7 @@ import { CameraCaptureButton } from "../components/camera-capture";
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
-import { defaultCurrency, formatDate, money } from "../lib/format";
+import { defaultCurrency, formatDate, money, moneyWithCode } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import {
@@ -1354,7 +1354,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 category={cat}
                 merchant={String(e.vendor ?? "Unknown Merchant")}
                 date={formatDate(e.date)}
-                amountFormatted={`${money(e.amount, expCurrency(e))} ${expCurrency(e)}`}
+                amountFormatted={moneyWithCode(e.amount, expCurrency(e))}
                 taxFormatted={expTaxLabel(e)}
                 hasReceipt={expHasReceipt(e)}
                 accentColor={categoryAccentColor(cat)}
@@ -1887,8 +1887,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               />
             </div>
             <div className="field">
-              <label>Category</label>
+              <label htmlFor="expense-filter-category">Category</label>
               <select
+                id="expense-filter-category"
                 className="select"
                 value={filterCategory}
                 onChange={(e) => setFilterCategory(e.target.value)}
@@ -1904,9 +1905,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div className="field">
-              <label>Client</label>
+              <label htmlFor="expense-filter-client">Client</label>
               <ClientPicker
-                ariaLabel="Client"
+                id="expense-filter-client"
                 includeArchived
                 value={filterClient}
                 options={[{ value: "", label: "All Clients" }]}
@@ -1915,8 +1916,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div className="field">
-              <label>Receipt Attachment</label>
+              <label htmlFor="expense-filter-receipt">Receipt Attachment</label>
               <select
+                id="expense-filter-receipt"
                 className="select"
                 value={filterReceipt}
                 onChange={(e) => setFilterReceipt(e.target.value)}
@@ -1928,8 +1930,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div className="field">
-              <label>Date From</label>
+              <label htmlFor="expense-filter-date-from">Date From</label>
               <input
+                id="expense-filter-date-from"
                 type="date"
                 className="input"
                 value={filterDateFrom}
@@ -1938,8 +1941,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div className="field">
-              <label>Date To</label>
+              <label htmlFor="expense-filter-date-to">Date To</label>
               <input
+                id="expense-filter-date-to"
                 type="date"
                 className="input"
                 value={filterDateTo}
@@ -1957,6 +1961,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             >
               <select
                 className="select"
+                aria-label="Billable"
                 style={{ width: 180 }}
                 value={filterBillable}
                 onChange={(e) => setFilterBillable(e.target.value)}

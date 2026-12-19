@@ -45,7 +45,6 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
   return (
     <div
       className={`toast ${toast.kind}`}
-      role={toast.kind === "error" ? "alert" : "status"}
       onMouseEnter={pause}
       onMouseLeave={start}
       onFocus={pause}
@@ -88,7 +87,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={push}>
       {children}
-      {/* Always mounted so screen readers pick up toasts added to it. */}
+      {/* Always mounted so screen readers pick up toasts added to it. The toasts themselves
+          carry no role: an alert inside this live region would be announced twice. */}
       <div className="toast-wrap" aria-live="polite" aria-relevant="additions">
         {toasts.map((t) => (
           <ToastItem key={t.id} toast={t} onDismiss={dismiss} />
