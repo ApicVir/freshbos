@@ -80,7 +80,7 @@ import {
   projectManagerId,
   useProjectInvoicing,
 } from "./ops/projects";
-import { DialogBox } from "../components/form-bits";
+import { DialogBox, ModalBackdrop } from "../components/form-bits";
 import { expenseBilledAmount, isUnbilledBillableExpense } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { addMoney } from "../../shared/business";
@@ -771,7 +771,7 @@ export function ProjectsPage() {
 
       {/* Quick Log Time Modal */}
       {logTimeProject && (
-        <div
+        <ModalBackdrop
           style={{
             position: "fixed",
             inset: 0,
@@ -780,13 +780,12 @@ export function ProjectsPage() {
             placeItems: "center",
             zIndex: 100,
           }}
-          onClick={() => setLogTimeProject(null)}
+          onClose={() => setLogTimeProject(null)}
         >
           <DialogBox
             className="card pad"
             onClose={() => setLogTimeProject(null)}
             style={{ width: 460, maxWidth: "calc(100vw - 32px)" }}
-            onClick={(e) => e.stopPropagation()}
           >
             <div
               style={{
@@ -887,7 +886,7 @@ export function ProjectsPage() {
               </div>
             </div>
           </DialogBox>
-        </div>
+        </ModalBackdrop>
       )}
       {reviewProject && (
         <GenerateInvoiceModal

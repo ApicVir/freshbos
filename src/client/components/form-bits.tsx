@@ -272,6 +272,41 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
 }
 
 /**
+ * The dimmed page behind a dialog. A click on it closes the dialog, but only when the press also
+ * started on it: a text-selection drag that starts inside the dialog and ends out here makes the
+ * browser fire `click` on the backdrop (the nearest element holding both ends), and that must not
+ * close the dialog and lose what was typed (#644). Leave `onClose` out to keep the dialog open.
+ */
+export function ModalBackdrop({
+  onClose,
+  className = "modal-overlay",
+  children,
+  ...rest
+}: {
+  onClose?: () => void;
+  className?: string;
+  children: ReactNode;
+} & Omit<HTMLAttributes<HTMLDivElement>, "className" | "children" | "onMouseDown" | "onClick">) {
+  const pressedOnBackdrop = useRef(false);
+  return (
+    <div
+      {...rest}
+      className={className}
+      onMouseDown={(e) => {
+        pressedOnBackdrop.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        const close = pressedOnBackdrop.current && e.target === e.currentTarget;
+        pressedOnBackdrop.current = false;
+        if (close) onClose?.();
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
  * The dialog box itself: role="dialog" + aria-modal. Focus moves into it on open, Tab / Shift+Tab
  * stay inside, Escape closes it, and focus returns to whatever opened it. It's labelled by
  * `aria-label` / `aria-labelledby` when given, else by its first heading. Use it for every
@@ -374,7 +409,7 @@ export function Modal({
 }) {
   const titleId = useId();
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <ModalBackdrop onClose={onClose}>
       <DialogBox onClose={onClose} aria-labelledby={titleId}>
         <div className="modal-head">
           <h3 id={titleId}>{title}</h3>
@@ -385,6 +420,6 @@ export function Modal({
         <div className="modal-body">{children}</div>
         <div className="modal-foot">{footer}</div>
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }

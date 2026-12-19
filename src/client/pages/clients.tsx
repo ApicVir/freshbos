@@ -117,7 +117,7 @@ import type { ClientBalancesJson, SentEmailListRow } from "../../shared/client-l
 import { expenseBilledAmount, isUnbilledBillableExpense } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { DecimalInput } from "../components/decimal-input";
-import { DialogBox } from "../components/form-bits";
+import { DialogBox, ModalBackdrop } from "../components/form-bits";
 import { DatePicker } from "../components/date-input";
 
 type CurrencyCode = string;
@@ -1171,10 +1171,7 @@ export function ClientsPage() {
 
       {/* Sent Email Preview Modal */}
       {previewEmail && (
-        <div
-          className="modal-overlay"
-          onMouseDown={(e) => e.target === e.currentTarget && setPreviewEmail(null)}
-        >
+        <ModalBackdrop className="modal-overlay" onClose={() => setPreviewEmail(null)}>
           <DialogBox onClose={() => setPreviewEmail(null)} style={{ width: 580 }}>
             <div className="modal-head">
               <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
@@ -1276,7 +1273,7 @@ export function ClientsPage() {
               </button>
             </div>
           </DialogBox>
-        </div>
+        </ModalBackdrop>
       )}
     </>
   );
@@ -3054,7 +3051,7 @@ function ImportClientsModal({
   };
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
       <DialogBox onClose={onClose} style={{ width: 560 }}>
         <div className="modal-head">
           <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
@@ -3157,7 +3154,7 @@ function ImportClientsModal({
           </button>
         </div>
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -3276,7 +3273,7 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
   };
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
       <DialogBox
         onClose={onClose}
 
@@ -3381,7 +3378,7 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
           })
         }
       />
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -3408,7 +3405,7 @@ function AddContactModal({
   const id = useId();
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
       <DialogBox onClose={onClose} style={{ width: 460 }}>
         <div className="modal-head">
           <h3>
@@ -3487,7 +3484,7 @@ function AddContactModal({
           </div>
         </form>
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -3518,7 +3515,7 @@ function NewCreditModal({
   const [error, setError] = useState<string | null>(null);
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
       <DialogBox onClose={onClose} style={{ width: 480 }}>
         <div className="modal-head">
           <h3>New Credit for {clientName}</h3>
@@ -3636,7 +3633,7 @@ function NewCreditModal({
           </div>
         </form>
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -3664,7 +3661,7 @@ function NewRetainerModal({
   const [saving, setSaving] = useState(false);
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
       <DialogBox onClose={onClose} style={{ width: 460 }}>
         <div className="modal-head">
           <h3>Set Up Retainer — {clientName}</h3>
@@ -3737,6 +3734,6 @@ function NewRetainerModal({
           </div>
         </form>
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }

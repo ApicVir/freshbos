@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Mail, X } from "lucide-react";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
-import { DialogBox } from "./form-bits";
+import { DialogBox, ModalBackdrop } from "./form-bits";
 import { Loading } from "./ui";
 import { useToast } from "./toast";
 
@@ -62,7 +62,7 @@ export function ThankYouModal({
   };
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <ModalBackdrop className="modal-overlay" onClose={onClose}>
       <DialogBox onClose={onClose} style={{ width: 540 }}>
         <div className="modal-head">
           <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
@@ -144,6 +144,6 @@ export function ThankYouModal({
           </button>
         </div>
       </DialogBox>
-    </div>
+    </ModalBackdrop>
   );
 }

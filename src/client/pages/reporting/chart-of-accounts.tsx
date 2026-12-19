@@ -23,7 +23,7 @@ import {
   useResourceList,
   useUpdateResource,
 } from "../../lib/api";
-import { DialogBox, Modal } from "../../components/form-bits";
+import { DialogBox, Modal, ModalBackdrop } from "../../components/form-bits";
 import type { GenericRow } from "../../lib/api";
 import { FolderSubTabs, StackedCell } from "../../components/kit";
 import { EmptyState, Loading, useMenuDismiss } from "../../components/ui";
@@ -708,7 +708,7 @@ export function ChartOfAccountsPage() {
       )}
 
       {showNewModal && (
-        <div
+        <ModalBackdrop
           style={{
             position: "fixed",
             inset: 0,
@@ -717,13 +717,12 @@ export function ChartOfAccountsPage() {
             placeItems: "center",
             zIndex: 100,
           }}
-          onClick={() => setShowNewModal(false)}
+          onClose={() => setShowNewModal(false)}
         >
           <DialogBox
             className="card pad"
             onClose={() => setShowNewModal(false)}
             style={{ width: 480, maxWidth: "calc(100vw - 32px)" }}
-            onClick={(e) => e.stopPropagation()}
           >
             <div
               style={{
@@ -808,7 +807,7 @@ export function ChartOfAccountsPage() {
               </button>
             </div>
           </DialogBox>
-        </div>
+        </ModalBackdrop>
       )}
     </>
   );

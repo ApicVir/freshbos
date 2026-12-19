@@ -29,7 +29,7 @@ import {
 import type { BankConnectionRow } from "./reporting/bank-connections";
 import { currencyChoices } from "./reporting/currencies";
 import { DecimalInput } from "../components/decimal-input";
-import { DialogBox } from "../components/form-bits";
+import { DialogBox, ModalBackdrop } from "../components/form-bits";
 import { DatePicker } from "../components/date-input";
 
 // ---------- 9 Accounting Reports Metadata ----------
@@ -700,7 +700,7 @@ export function AccountingPage() {
 
       {/* Set Opening Balance Modal (saved on the bank connection) */}
       {openingBalFor && (
-        <div
+        <ModalBackdrop
           style={{
             position: "fixed",
             inset: 0,
@@ -709,13 +709,12 @@ export function AccountingPage() {
             placeItems: "center",
             zIndex: 100,
           }}
-          onClick={() => setOpeningBalFor(null)}
+          onClose={() => setOpeningBalFor(null)}
         >
           <DialogBox
             className="card pad"
             onClose={() => setOpeningBalFor(null)}
             style={{ width: 420, maxWidth: "calc(100vw - 32px)" }}
-            onClick={(e) => e.stopPropagation()}
           >
             <h3 style={{ marginTop: 0 }}>Set Opening Balance — {connectionLabel(openingBalFor)}</h3>
             <div className="field" style={{ marginBottom: 14 }}>
@@ -753,7 +752,7 @@ export function AccountingPage() {
               </button>
             </div>
           </DialogBox>
-        </div>
+        </ModalBackdrop>
       )}
     </>
   );
@@ -1245,7 +1244,7 @@ export function JournalEntriesPage() {
 
       {/* New Journal Entry Double-Entry Creator Modal */}
       {showNewModal && (
-        <div
+        <ModalBackdrop
           style={{
             position: "fixed",
             inset: 0,
@@ -1255,7 +1254,7 @@ export function JournalEntriesPage() {
             zIndex: 100,
             padding: 20,
           }}
-          onClick={() => setShowNewModal(false)}
+          onClose={() => setShowNewModal(false)}
         >
           <DialogBox
             className="card pad"
@@ -1266,7 +1265,6 @@ export function JournalEntriesPage() {
               maxHeight: "calc(100vh - 48px)",
               overflowY: "auto",
             }}
-            onClick={(e) => e.stopPropagation()}
           >
             <div
               style={{
@@ -1517,7 +1515,7 @@ export function JournalEntriesPage() {
               </button>
             </div>
           </DialogBox>
-        </div>
+        </ModalBackdrop>
       )}
     </>
   );
