@@ -775,13 +775,14 @@ describe("time entries on a project", () => {
     );
     expect(moved.status).toBe(200);
     expect(moved.json.data.clientSourceId).toBe(otherClient);
-    // A client named on the entry wins.
+    // Time on a project is the project's client's, even if the entry names another (#682: a
+    // timer started before the project moved to another client).
     const named = await as("owner").request("POST", "/api/resources/timeEntries", {
       projectSourceId: clientProject,
       clientSourceId: otherClient,
       duration: 60,
     });
-    expect(named.json.data.clientSourceId).toBe(otherClient);
+    expect(named.json.data.clientSourceId).toBe(projectClient);
   });
 });
 
