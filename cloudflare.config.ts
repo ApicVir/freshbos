@@ -100,6 +100,11 @@ export default defineConfig((ctx) => ({
       // has no local simulator); without it, AI calls fail locally with "needs to be run remotely".
       AI: bindings.ai({ dev: { remote: process.env.FRESHBOS_REMOTE_BINDINGS === "1" } }),
       ...localDevVars(ctx.mode),
+      // End-to-end tests only (e2e/playwright.config.ts): the throwaway test server's address, so
+      // links in emails (client sign-in) work in the production build they run against.
+      ...(process.env.FRESHBOS_E2E_APP_URL
+        ? { APP_URL: bindings.text(process.env.FRESHBOS_E2E_APP_URL) }
+        : {}),
     },
     exports: {
       // Replaces Wrangler's `migrations: [{ tag: "v1", new_sqlite_classes: ["FreshbosDatabaseDO"] }]`.

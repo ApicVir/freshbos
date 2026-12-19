@@ -23,3 +23,6 @@ freshbos.sqlite*
 # Old local research notes and screenshots (private; never commit)
 ui-reserach/
 .vitest/
+e2e/.auth/
+test-results/
+playwright-report/

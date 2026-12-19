@@ -1,0 +1,112 @@
+import {
+  api,
+  create,
+  createClient,
+  createInvoice,
+  uniq,
+  expect,
+  pickClient,
+  test,
+} from "./helpers";
+
+test("create a client", async ({ page }) => {
+  const name = uniq("Acme Widgets");
+  await page.goto("/clients/new");
+  await page.getByLabel("First Name").fill("Jane");
+  await page.getByLabel("Last Name").fill("Client");
+  await page.getByLabel("Company / Organization Name").fill(name);
+  await page.getByLabel("Email Address").fill("jane.client@example.com");
+  await page.getByLabel("City").fill("Springfield");
+  await page.getByRole("button", { name: "Save Client" }).click();
+  await expect(page).toHaveURL(/\/clients\/\d+$/);
+  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+
+  await page.goto("/clients");
+  await expect(page.getByRole("table").getByText(name)).toBeVisible();
+});
+
+/**
+ * Two lines, a 10% discount, a primary 5% tax and a compound 10% tax, worked out by hand
+ * (src/shared/document-math.ts rules: discount spread over lines, tax per line, half away from zero):
+ *   A: 2 × 125.50 = 251.00, both taxes      B: 3 × 33.33 = 99.99, primary tax only
+ *   subtotal 350.99; discount 10% = 35.10, spread A 25.10 / B 10.00 → bases 225.90 / 89.99
+ *   A primary 5% of 225.90 = 11.295 → 11.30; A compound 10% of (225.90 + 11.30) = 23.72
+ *   B primary 5% of 89.99 = 4.4995 → 4.50
+ *   tax 39.52; total 350.99 − 35.10 + 39.52 = 355.41
+ */
+test("invoice with lines, discount and a compound tax totals to the cent", async ({ page }) => {
+  const client = await createClient(page);
+  const gst = uniq("GST");
+  const pst = uniq("PST");
+  await create(page, "taxes", { name: gst, amount: "5" });
+  await create(page, "taxes", { name: pst, amount: "10", compound: true });
+
+  await page.goto("/invoices/new");
+  await pickClient(page, client.organization);
+
+  const names = page.getByRole("combobox", { name: "Item name (e.g. Consulting services)" });
+  const rates = page.getByRole("textbox", { name: "Rate" });
+  const qtys = page.getByRole("textbox", { name: "Qty" });
+  await names.nth(0).fill("Design work");
+  await rates.nth(0).fill("125.50");
+  await qtys.nth(0).fill("2");
+  await page
+    .getByRole("combobox", { name: "Tax", exact: true })
+    .nth(0)
+    .selectOption({ label: `${gst} (5%)` });
+  await page
+    .getByRole("combobox", { name: "Second tax" })
+    .nth(0)
+    .selectOption({ label: `${pst} (10%)` });
+
+  await page.getByRole("button", { name: "+ Add a Line" }).click();
+  await names.nth(1).fill("Hosting");
+  await rates.nth(1).fill("33.33");
+  await qtys.nth(1).fill("3");
+  await page
+    .getByRole("combobox", { name: "Tax", exact: true })
+    .nth(1)
+    .selectOption({ label: `${gst} (5%)` });
+
+  await page.getByRole("button", { name: "Add a Discount" }).click();
+  await page.getByLabel("Discount percent").fill("10");
+
+  const main = page.getByRole("main");
+  await expect(main).toContainText("$350.99");
+  await expect(main).toContainText("$355.41");
+
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/invoices\/\d+$/);
+  const id = page.url().split("/").pop();
+  const { data: invoice } = await api(page, "GET", `/api/resources/invoices/${id}`);
+  expect(Number(invoice.amount)).toBe(355.41);
+  const view = page.getByRole("main");
+  await expect(view).toContainText("$355.41");
+  await expect(view).toContainText(/Subtotal\s*\$350\.99/);
+  await expect(view).toContainText(/Discount \(10%\)\s*-\$35\.10/);
+  await expect(view).toContainText(new RegExp(`${gst} \\(5%\\)\\s*\\$15\\.80`));
+  await expect(view).toContainText(new RegExp(`${pst} \\(10%\\)\\s*\\$23\\.72`));
+});
+
+test("send an invoice by email: it is marked sent and the email is logged", async ({ page }) => {
+  const client = await createClient(page);
+  const invoice = await createInvoice(page, client.sourceId, 240, { status: "draft" });
+
+  await page.goto(`/invoices/${invoice.sourceId}`);
+  await expect(page.getByRole("main")).toContainText("This invoice is currently in draft.");
+  await page.getByRole("button", { name: "Send..." }).click();
+  await expect(page.getByPlaceholder("client@example.com")).toHaveValue(client.email);
+  await page.getByRole("button", { name: "Send Invoice" }).click();
+  await expect(page.getByRole("main")).toContainText("This invoice has been sent.");
+
+  const { data: emails } = await api(
+    page,
+    "GET",
+    `/api/emails?entityType=invoice&entitySourceId=${invoice.sourceId}`,
+  );
+  expect(emails).toHaveLength(1);
+  expect(emails[0]).toMatchObject({ toEmail: client.email, status: "sent" });
+  expect(emails[0].subject).toContain(invoice.invoiceNumber);
+  expect(emails[0].body).toMatch(/\/view\/invoice\//);
+  await expect(page.getByRole("main")).toContainText(`Invoice sent by email to ${client.email}`);
+});
