@@ -74,6 +74,8 @@ import "../../pages/documents/documents.css";
 import { RichTextEditor, RichTextView } from "./RichText";
 import { DatePicker } from "../date-input";
 import { UnsavedChangesGuard } from "../unsaved-changes";
+import { CreateTaxModal, EditClientModal } from "./paper-editor-modals";
+import type { EditedClient, NewTax } from "./paper-editor-modals";
 
 /**
  * The big Amount Due figure shrinks to fit its box (#269): styles.css sizes it from the box's width
@@ -342,7 +344,14 @@ export function CompanyLogo({
 }
 
 /** Sender block (top right of the sheet). Only configured fields are shown. */
-function CompanySender({ company }: { company: PaperCompanyInfo }) {
+function CompanySender({
+  company,
+  editable = false,
+}: {
+  company: PaperCompanyInfo;
+  /** The editor: a link to edit the business details (Settings → Business, #519). */
+  editable?: boolean;
+}) {
   return (
     <div className="ui-paper-sender">
       {company.name ? <strong>{company.name}</strong> : null}
@@ -353,6 +362,11 @@ function CompanySender({ company }: { company: PaperCompanyInfo }) {
       {company.cityProvincePostal ? <div>{company.cityProvincePostal}</div> : null}
       {company.country ? <div>{company.country}</div> : null}
       {company.taxNumber ? <div>Tax # {company.taxNumber}</div> : null}
+      {editable ? (
+        <a className="ui-paper-edit-business" href="/settings/business">
+          Edit business details
+        </a>
+      ) : null}
     </div>
   );
 }
@@ -1136,6 +1150,13 @@ export interface PaperDocumentEditorProps {
    * deposit are read-only and say why; notes, terms and dates stay editable.
    */
   linesLockedReason?: string;
+  /**
+   * Edit Client (#519): saves the chosen client's details and returns them; the document shows the
+   * new name and address. Throw to report a failure. Without it there's no Edit Client.
+   */
+  onUpdateClient?: (client: EditedClient) => Promise<PaperClientInfo>;
+  /** Create Tax from a line's tax picker (#519): creates the tax and returns it. Throw to report a failure. */
+  onCreateTax?: (tax: NewTax) => Promise<TaxOption>;
 }
 
 /** `list` with the item at `from` moved to `to`. */
@@ -1145,6 +1166,9 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
   next.splice(to, 0, item);
   return next;
 }
+
+/** The tax picker's "+ Create Tax" choice (not a tax). */
+const CREATE_TAX = "__create_tax__";
 
 const ACCENT_SWATCHES = [
   "#1e293b", // Charcoal
@@ -1179,6 +1203,8 @@ export function PaperDocumentEditor({
   onClientChange,
   onOnlinePaymentsChange,
   linesLockedReason,
+  onUpdateClient,
+  onCreateTax,
 }: PaperDocumentEditorProps) {
   const todayIso = useToday();
   // Save and Send run once at a time: clicks while one is running (even in the same tick, before
@@ -1249,6 +1275,9 @@ export function PaperDocumentEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedClientId]);
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
+  // Edit Client and Create Tax dialogs (#519). Create Tax remembers the line and slot it was picked on.
+  const [editingClient, setEditingClient] = useState(false);
+  const [creatingTaxFor, setCreatingTaxFor] = useState<{ idx: number; slot: 1 | 2 } | null>(null);
   const [clientSearch, setClientSearch] = useState("");
   const [creatingNewClient, setCreatingNewClient] = useState(false);
   const [newClientOrg, setNewClientOrg] = useState("");
@@ -1663,6 +1692,33 @@ export function PaperDocumentEditor({
         isDirty={isDirty}
         message={`Leave this page? Your changes to this ${labels.title.toLowerCase()} haven't been saved.`}
       />
+      {editingClient && selectedClient && onUpdateClient ? (
+        <EditClientModal
+          client={selectedClient}
+          onClose={() => setEditingClient(false)}
+          onSave={async (edited) => {
+            const saved = await onUpdateClient(edited);
+            setSelectedClient(saved);
+            setEditingClient(false);
+          }}
+        />
+      ) : null}
+      {creatingTaxFor && onCreateTax ? (
+        <CreateTaxModal
+          onClose={() => setCreatingTaxFor(null)}
+          onSave={async (tax) => {
+            const created = await onCreateTax(tax);
+            const { idx, slot } = creatingTaxFor;
+            updateLine(
+              idx,
+              slot === 1
+                ? { taxName1: created.name, taxPercent1: created.percent }
+                : { taxName2: created.name, taxPercent2: created.percent },
+            );
+            setCreatingTaxFor(null);
+          }}
+        />
+      ) : null}
       {/* Top action header */}
       <div className="page-header" style={{ marginBottom: 20 }}>
         <h1 className="page-title" style={{ fontSize: 26 }}>
@@ -1710,7 +1766,7 @@ export function PaperDocumentEditor({
           {/* Top Row: Logo & Company Address */}
           <div className="ui-paper-top">
             <CompanyLogo logoUrl={company.logoUrl} name={company.name} />
-            <CompanySender company={company} />
+            <CompanySender company={company} editable />
           </div>
 
           {/* Metadata Row: Client Picker | Dates | Document Number & PO | Amount Due */}
@@ -1732,11 +1788,9 @@ export function PaperDocumentEditor({
                     borderRadius: 6,
                     border: "1px dashed #cbd5e1",
                     background: "#f8fafc",
-                    cursor: "pointer",
                     minWidth: 0,
                     boxSizing: "border-box",
                   }}
-                  onClick={() => setClientPickerOpen((v) => !v)}
                 >
                   <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--accent)" }}>
                     {selectedClient.organization || selectedClient.contactName}
@@ -1765,10 +1819,31 @@ export function PaperDocumentEditor({
                         .join(", ")}
                     </div>
                   ) : null}
-                  <div
-                    style={{ fontSize: 11, color: "var(--accent)", marginTop: 4, fontWeight: 600 }}
-                  >
-                    Change Client
+                  {/* FreshBooks: Change Client, Edit Client and Remove Client on the chosen client. */}
+                  <div className="ui-paper-client-actions">
+                    <button
+                      type="button"
+                      aria-expanded={clientPickerOpen}
+                      onClick={() => setClientPickerOpen((v) => !v)}
+                    >
+                      Change Client
+                    </button>
+                    {onUpdateClient && selectedClient.id ? (
+                      <button type="button" onClick={() => setEditingClient(true)}>
+                        Edit Client
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clientSeeded.current = true;
+                        setSelectedClient(undefined);
+                        setClientPickerOpen(false);
+                        requestAnimationFrame(() => addClientRef.current?.focus());
+                      }}
+                    >
+                      Remove Client
+                    </button>
                   </div>
                 </div>
               ) : (
@@ -2448,6 +2523,10 @@ export function PaperDocumentEditor({
                               value={name ? `${name}:${pct ?? 0}` : ""}
                               onChange={(e) => {
                                 const val = e.target.value;
+                                if (val === CREATE_TAX) {
+                                  setCreatingTaxFor({ idx, slot });
+                                  return;
+                                }
                                 const idxColon = val.lastIndexOf(":");
                                 const tName = val ? val.slice(0, idxColon) : undefined;
                                 const tPct = val ? Number(val.slice(idxColon + 1)) : undefined;
@@ -2477,6 +2556,9 @@ export function PaperDocumentEditor({
                                   {t.name} ({t.percent}%)
                                 </option>
                               ))}
+                              {onCreateTax ? (
+                                <option value={CREATE_TAX}>+ Create Tax</option>
+                              ) : null}
                             </select>
                             {name ? (
                               <span className="ui-paper-tax-label" aria-hidden="true">

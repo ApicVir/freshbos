@@ -497,7 +497,45 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
     itemsQuery.isLoading ||
     servicesQuery.isLoading ||
     taxesQuery.isLoading;
+
+  // Edit Client and Create Tax from the editor (#519).
+  const updateClient = useUpdateResource<ClientRow>("clients");
+  const createTax = useCreateResource<GenericRow>("taxes");
+  const editorActions: Pick<PaperDocumentEditorProps, "onUpdateClient" | "onCreateTax"> = {
+    onUpdateClient: async (c) => {
+      if (!c.id) throw new Error("This client hasn't been saved yet.");
+      const res = await updateClient.mutateAsync({
+        sourceId: c.id,
+        body: {
+          organization: c.organization ?? "",
+          firstName: c.firstName ?? "",
+          lastName: c.lastName ?? "",
+          email: c.email ?? "",
+          phone: c.phone ?? "",
+          p_street: c.street ?? "",
+          p_street2: c.street2 ?? "",
+          p_city: c.city ?? "",
+          p_province: c.province ?? "",
+          p_code: c.postalCode ?? "",
+          p_country: c.country ?? "",
+        },
+      });
+      return mapClientRowToPaperClient(res.data) ?? c;
+    },
+    onCreateTax: async (t) => {
+      const res = await createTax.mutateAsync({
+        name: t.name,
+        amount: String(t.percent),
+        ...(t.number ? { number: t.number } : {}),
+        compound: t.compound,
+      });
+      const id = res.data?.sourceId;
+      if (!id) throw new Error("The server didn't return the new tax.");
+      return { id, name: t.name, percent: t.percent, number: t.number, compound: t.compound };
+    },
+  };
   return {
+    editorActions,
     paperClients,
     catalogItems,
     availableTaxes,
@@ -718,6 +756,7 @@ export function InvoiceFormPage() {
   const createInvoice = useCreateResource<InvoiceRow>("invoices", { idempotent: true });
   const preselectedClientId = useNewDocumentClientId();
   const {
+    editorActions,
     paperClients,
     catalogItems,
     availableTaxes,
@@ -804,6 +843,7 @@ export function InvoiceFormPage() {
   return (
     <>
       <PaperDocumentEditor
+        {...editorActions}
         type="invoice"
         initialData={{
           documentNumber: "",
@@ -910,6 +950,7 @@ export function InvoiceEditPage() {
   const loadedVersion = useLoadedVersion(data?.version);
   const invoiceAttachments = useDocumentAttachments("invoice", invoiceId);
   const {
+    editorActions,
     paperClients,
     catalogItems,
     availableTaxes,
@@ -1029,6 +1070,7 @@ export function InvoiceEditPage() {
   return (
     <>
       <PaperDocumentEditor
+        {...editorActions}
         type="invoice"
         mode="edit"
         initialData={initialData}
@@ -1272,6 +1314,7 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
   const template = useResource<RecurringTemplateRow>("recurringProfiles", templateId);
   const fromInvoice = useResource<InvoiceRow>("invoices", fromInvoiceId);
   const {
+    editorActions,
     paperClients,
     catalogItems,
     availableTaxes,
@@ -1356,6 +1399,7 @@ function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
 
   return (
     <PaperDocumentEditor
+      {...editorActions}
       // Remount once the template, the invoice or the clients arrive, so the editor starts from them.
       key={`${tpl?.sourceId ?? fromInvoiceId ?? "new"}-${clientsList.length > 0}`}
       type="invoice"
@@ -1471,6 +1515,7 @@ export function EstimateFormPage() {
   });
   const rememberedTerms = String((lastEstimate.data?.data[0]?.rawJson as Raw)?.terms ?? "");
   const {
+    editorActions,
     paperClients,
     catalogItems,
     availableTaxes,
@@ -1543,6 +1588,7 @@ export function EstimateFormPage() {
   return (
     <>
       <PaperDocumentEditor
+        {...editorActions}
         key={fromId ?? "new"}
         type={docType}
         initialData={initialData}
@@ -1650,6 +1696,7 @@ export function EstimateEditPage() {
   const loadedVersion = useLoadedVersion(data?.version);
   const estimateAttachments = useDocumentAttachments("estimate", estimateId);
   const {
+    editorActions,
     paperClients,
     catalogItems,
     availableTaxes,
@@ -1762,6 +1809,7 @@ export function EstimateEditPage() {
   return (
     <>
       <PaperDocumentEditor
+        {...editorActions}
         type={isProposal ? "proposal" : "estimate"}
         mode="edit"
         // The lines are read-only, with the reason (#528); the server refuses the change anyway.
