@@ -11,6 +11,7 @@ import {
   CLIENT_PORTAL_COOKIE_NAME,
   createClientPortalSession,
 } from "../services/client-portal-store";
+import { autoBillInvoice } from "../payments/saved-cards";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { cardChargeNote } from "./public";
@@ -31,10 +32,16 @@ type Session = { params: URLSearchParams; amount_total: number; currency: string
 /** Stripe's Checkout Sessions, as far as these payments use them. */
 function fakeStripe() {
   const sessions = new Map<string, Session>();
+  /** Saved-card charges (AutoPay): what Stripe was asked to charge. */
+  const intents: URLSearchParams[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string | URL, init?: RequestInit) => {
       const { pathname: path } = new URL(String(url));
+      if ((init?.method ?? "GET") === "POST" && path === "/v1/payment_intents") {
+        intents.push(new URLSearchParams(String(init?.body)));
+        return Response.json({ id: `pi_auto_${intents.length}`, status: "succeeded" });
+      }
       if ((init?.method ?? "GET") === "POST" && path === "/v1/checkout/sessions") {
         const id = `cs_${sessions.size + 1}`;
         const params = new URLSearchParams(String(init?.body));
@@ -63,7 +70,7 @@ function fakeStripe() {
       });
     }),
   );
-  return { sessions, last: () => [...sessions.values()].at(-1)! };
+  return { sessions, intents, last: () => [...sessions.values()].at(-1)! };
 }
 
 function metadataOf(s: Session) {
@@ -163,15 +170,63 @@ async function setup() {
         },
       },
     });
+    const res = await webhook(raw);
+    expect(res.status, await res.clone().text()).toBe(200);
+  };
+  /** A signed Stripe webhook. */
+  const webhook = (raw: string) => {
     const ts = Math.floor(Date.now() / 1000);
     const sig = createHmac("sha256", WEBHOOK_SECRET).update(`${ts}.${raw}`).digest("hex");
-    const res = await t.app.request("https://books.example.com/api/webhooks/stripe", {
+    return t.app.request("https://books.example.com/api/webhooks/stripe", {
       method: "POST",
       headers: { "Stripe-Signature": `t=${ts},v1=${sig}`, "Content-Type": "application/json" },
       body: raw,
     });
+  };
+  /** Stripe's `payment_intent.succeeded` for AutoPay's last charge: received what it was asked for. */
+  const autoPaid = async () => {
+    const params = stripe.intents.at(-1)!;
+    const res = await webhook(
+      JSON.stringify({
+        id: `evt_${++events}`,
+        type: "payment_intent.succeeded",
+        data: {
+          object: {
+            id: `pi_auto_${stripe.intents.length}`,
+            amount: Number(params.get("amount")),
+            amount_received: Number(params.get("amount")),
+            currency: params.get("currency"),
+            metadata: {
+              freshbos_kind: "autobill",
+              invoice_source_id: params.get("metadata[invoice_source_id]"),
+              autobill_attempt: "1",
+              payment_method_type: "card",
+            },
+          },
+        },
+      }),
+    );
     expect(res.status, await res.clone().text()).toBe(200);
   };
+  const saveCard = () =>
+    t.db
+      .insert(schema.clientPaymentMethods)
+      .values({
+        clientSourceId: "c1",
+        provider: "stripe",
+        customerId: "cus_1",
+        paymentMethodId: "pm_card",
+        methodType: "card",
+        brand: "visa",
+        last4: "4242",
+        createdAt: "2026-11-01T00:00:00.000Z",
+        updatedAt: "2026-11-01T00:00:00.000Z",
+      })
+      .run();
+  const autoBill = (sourceId: string) =>
+    autoBillInvoice(t.db, { secretKey: "sk_test_step", webhookSecret: WEBHOOK_SECRET }, sourceId, {
+      recordEvent: t.services.recordEvent,
+    });
 
   const inv = (sourceId: string) =>
     t.db.select().from(schema.invoices).where(eq(schema.invoices.sourceId, sourceId)).get()!;
@@ -189,7 +244,22 @@ async function setup() {
       .from(schema.otherIncomes)
       .all()
       .map((o) => [o.categoryName, o.amount]);
-  return { t, stripe, invoice, call, view, pay, paid, inv, paymentsOf, credits, income };
+  return {
+    t,
+    stripe,
+    invoice,
+    call,
+    view,
+    pay,
+    paid,
+    autoPaid,
+    saveCard,
+    autoBill,
+    inv,
+    paymentsOf,
+    credits,
+    income,
+  };
 }
 
 describe("Stripe charge steps (shared)", () => {
@@ -394,5 +464,170 @@ describe("a sub-unit balance on a whole-unit invoice (#508)", () => {
     expect(s.inv("i1").outstanding).toBe("0.00");
     expect(s.credits()).toHaveLength(0);
     expect(s.income()).toEqual([]);
+  });
+});
+
+// A card charge rounded up by 0.001–0.004 (KWD, BHD) must be recorded: before this the Card
+// Rounding income was refused as "Enter an amount greater than zero", the webhook answered 400 and
+// the charge was never recorded (#523 follow-up).
+describe("card rounding below 0.005 is recorded, never lost (#523)", () => {
+  it.each([
+    ["24.696", 24_700, "0.004"],
+    ["24.699", 24_700, "0.001"],
+  ])(
+    "records a full KWD %s Checkout payment charged %i, the rest Card Rounding %s",
+    async (amount, charged, rounding) => {
+      const s = await setup();
+      const token = s.invoice("r1", amount);
+      expect((await s.pay(token)).status).toBe(200);
+      expect(s.stripe.last().amount_total).toBe(charged);
+      await s.paid();
+      expect(s.paymentsOf("r1")).toEqual([amount]);
+      expect(s.inv("r1").outstanding).toBe("0.000");
+      expect(s.credits()).toHaveLength(0);
+      expect(s.income()).toEqual([["Card Rounding", rounding]]);
+    },
+  );
+
+  it("records both invoices paid together in the portal: 24.699 + 5.000 charged 29.700", async () => {
+    const s = await setup();
+    const a = s.invoice("r2", "24.699");
+    const b = s.invoice("r3", "5.000");
+    const cookie = `${CLIENT_PORTAL_COOKIE_NAME}=${encodeURIComponent(createClientPortalSession(s.t.sqlite, "c1", "ap@acme.example.com").token)}`;
+    const res = await s.call(
+      "POST",
+      "/api/portal/checkout",
+      { invoices: [{ token: a }, { token: b }] },
+      cookie,
+    );
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(s.stripe.last().amount_total).toBe(29_700);
+    await s.paid();
+    expect(s.paymentsOf("r2")).toEqual(["24.699"]);
+    expect(s.paymentsOf("r3")).toEqual(["5.000"]);
+    expect(s.inv("r2").outstanding).toBe("0.000");
+    expect(s.inv("r3").outstanding).toBe("0.000");
+    expect(s.credits()).toHaveLength(0);
+    expect(s.income()).toEqual([["Card Rounding", "0.001"]]);
+  });
+
+  it("records an AutoPay charge of a KWD 24.696 balance, charged 24.700", async () => {
+    const s = await setup();
+    s.invoice("r4", "24.696");
+    s.saveCard();
+    expect((await s.autoBill("r4")).status).toBe("charging");
+    expect(s.stripe.intents.at(-1)!.get("amount")).toBe("24700");
+    await s.autoPaid();
+    expect(s.paymentsOf("r4")).toEqual(["24.696"]);
+    expect(s.inv("r4").outstanding).toBe("0.000");
+    expect((s.inv("r4").rawJson as Record<string, any>).autobill?.status).toBe("paid");
+    expect(s.credits()).toHaveLength(0);
+    expect(s.income()).toEqual([["Card Rounding", "0.004"]]);
+  });
+
+  it.each(["KWD", "BHD"])(
+    "records a %s checkout link payment of 3.333 @ 10%%: page and Stripe 3.670, invoice 3.666",
+    async (currency) => {
+      const s = await setup();
+      s.t.db
+        .insert(schema.taxes)
+        .values({ sourceId: "tx1", name: "VAT", amount: "10", rawJson: {} })
+        .run();
+      s.t.db
+        .insert(schema.checkoutLinks)
+        .values({
+          sourceId: "cl1",
+          name: "Consultation",
+          amount: "3.333",
+          currencyCode: currency,
+          taxSourceId: "tx1",
+          rawJson: {},
+        })
+        .run();
+      const slug = getOrCreatePublicToken(s.t.sqlite, "checkout_link", "cl1");
+      const res = await s.call("POST", `/api/public/checkout-links/${slug}/checkout`, {
+        customerName: "Jane Doe",
+        email: "jane@example.com",
+      });
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+      expect(s.stripe.last().amount_total).toBe(3_670);
+      await s.paid();
+      const created = s.t.db.select().from(schema.invoices).all().at(-1)!;
+      expect(created.amount).toBe("3.666");
+      expect(created.outstanding).toBe("0.000");
+      expect(s.paymentsOf(created.sourceId)).toEqual(["3.666"]);
+      expect(s.credits()).toHaveLength(0);
+      expect(s.income()).toEqual([["Card Rounding", "0.004"]]);
+    },
+  );
+
+  it("records a tip that rounds to 0.003: 24.697 + 0.001 tip is charged 24.700", async () => {
+    const s = await setup();
+    writeSettingsSection(s.t.db, "payment-options", { allowTips: true });
+    const token = s.invoice("r5", "24.697");
+    const res = await s.pay(token, { tipAmount: "0.001" });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(s.stripe.last().amount_total).toBe(24_700);
+    expect(metadataOf(s.stripe.last()).tip_amount).toBe("0.003");
+    await s.paid();
+    expect(s.paymentsOf("r5")).toEqual(["24.697"]);
+    expect(s.inv("r5").outstanding).toBe("0.000");
+    expect(s.credits()).toHaveLength(0);
+    expect(s.income()).toEqual([["Tips", "0.003"]]);
+  });
+
+  it("still records the payment when the rounding can't be booked: the fils become the client's credit", async () => {
+    const s = await setup();
+    // Any failure booking the income (here a database refusal) must not lose the charge.
+    s.t.sqlite
+      .prepare(
+        "CREATE TRIGGER no_rounding BEFORE INSERT ON other_incomes WHEN NEW.category_name = 'Card Rounding' BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      )
+      .run();
+    const token = s.invoice("r6", "24.696");
+    expect((await s.pay(token)).status).toBe(200);
+    await s.paid();
+    expect(s.paymentsOf("r6")).toEqual(["24.700"]);
+    expect(s.inv("r6").outstanding).toBe("0.000");
+    expect(s.income()).toEqual([]);
+    const credits = s.credits();
+    expect(credits).toHaveLength(1);
+    expect(credits[0].amount).toBe("0.004");
+  });
+});
+
+// AutoPay can't charge a whole-unit balance with a fraction exactly (#508): it refuses, like Checkout
+// and the portal, instead of charging ¥8,766 for ¥8,765.50 and failing to record it.
+describe("AutoPay refuses a whole-unit balance with a fraction (#508, #523)", () => {
+  it.each([
+    ["JPY", "8765.50"],
+    ["JPY", "0.50"],
+    ["ISK", "99.50"],
+    ["UGX", "1000.50"],
+  ])("does not charge a %s %s balance and tells the owner", async (currency, amount) => {
+    const s = await setup();
+    s.invoice("a1", amount, currency);
+    s.saveCard();
+    const result = await s.autoBill("a1");
+    expect(result).toEqual({ status: "skipped", reason: "not-chargeable" });
+    expect(s.stripe.intents).toHaveLength(0);
+    expect(s.inv("a1").outstanding).toBe(amount);
+    expect((s.inv("a1").rawJson as Record<string, any>).autobill).toBeUndefined();
+    const events = s.t.sqlite
+      .prepare("SELECT payload_json AS p FROM app_events WHERE type = 'invoice.autobill_failed'")
+      .all() as Array<{ p: string }>;
+    expect(events.map((e) => JSON.parse(e.p).message)).toEqual([
+      expect.stringMatching(/can't be charged to a card exactly/),
+    ]);
+  });
+
+  it("still charges a whole JPY balance", async () => {
+    const s = await setup();
+    s.invoice("a2", "8766", "JPY");
+    s.saveCard();
+    expect((await s.autoBill("a2")).status).toBe("charging");
+    await s.autoPaid();
+    expect(s.paymentsOf("a2")).toEqual(["8766.00"]);
+    expect(s.credits()).toHaveLength(0);
   });
 });

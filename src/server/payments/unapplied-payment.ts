@@ -15,6 +15,7 @@ import {
   createTypedResource,
   paymentLinkProblem,
   recordClientCreditOnAccount,
+  recordSystemOtherIncome,
 } from "../repositories/resources";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
@@ -57,7 +58,22 @@ export function recordGatewayInvoicePayment(
     currency: p.currency,
   });
   if (!reason) {
-    const roundingMinor = cardRoundingMinor(p);
+    // The rounding is booked first: if it can't be, the payment is still recorded in full, the few
+    // fils above the balance becoming the client's credit as before #523. Money that arrived is
+    // never lost because of how its rounding is booked.
+    let roundingMinor = cardRoundingMinor(p);
+    const rounding =
+      roundingMinor > 0
+        ? tryRecordCardRounding(db, recordEvent, source, {
+            inv,
+            amountMinor: roundingMinor,
+            currency: p.currency,
+            date: p.date,
+            transactionId: p.transactionId,
+            gateway: p.gateway,
+          })
+        : undefined;
+    if (!rounding) roundingMinor = 0;
     const payment = createTypedResource(db, "payments", {
       invoiceSourceId: inv.sourceId,
       clientSourceId: inv.clientSourceId,
@@ -69,16 +85,7 @@ export function recordGatewayInvoicePayment(
       transactionId: p.transactionId,
       note: p.note,
     }) as Record<string, unknown>;
-    if (roundingMinor <= 0) return { kind: "payment", payment };
-    const rounding = recordCardRounding(db, {
-      inv,
-      amountMinor: roundingMinor,
-      currency: p.currency,
-      date: p.date,
-      transactionId: p.transactionId,
-      gateway: p.gateway,
-    });
-    return { kind: "payment", payment, rounding };
+    return rounding ? { kind: "payment", payment, rounding } : { kind: "payment", payment };
   }
 
   const number = inv.invoiceNumber || inv.sourceId;
@@ -155,17 +162,94 @@ export function recordCardRounding(
 ): Record<string, unknown> {
   const { inv } = input;
   const gateway = input.gateway ?? "Stripe";
-  return createTypedResource(db, "otherIncomes", {
+  return recordSystemOtherIncome(db, {
     categoryName: CARD_ROUNDING_CATEGORY,
     paymentType: gateway === "PayPal" ? "PayPal" : "Credit Card",
     sourceName:
       inv.organization || [inv.firstName, inv.lastName].filter(Boolean).join(" ") || "Client",
     date: input.date,
-    amount: formatCurrencyMinor(input.amountMinor, input.currency),
-    currencyCode: input.currency,
+    amountMinor: input.amountMinor,
+    currency: input.currency,
     note: `Card rounding on invoice ${inv.invoiceNumber ?? inv.sourceId}: ${gateway} charges ${input.currency.toUpperCase()} in larger steps than the balance (${gateway} ${input.transactionId})`,
-  }) as Record<string, unknown>;
+  });
 }
+
+/**
+ * recordCardRounding for a payment being recorded: undefined (and the owner's event log says why)
+ * when it can't be booked, so the caller records the payment in full instead of failing the webhook.
+ */
+export function tryRecordCardRounding(
+  db: DatabaseClient,
+  recordEvent: RecordEvent,
+  source: string,
+  input: Parameters<typeof recordCardRounding>[1],
+): Record<string, unknown> | undefined {
+  try {
+    return recordCardRounding(db, input);
+  } catch (err) {
+    recordEvent(CARD_ROUNDING_FAILED_EVENT, source, {
+      invoiceSourceId: input.inv.sourceId,
+      transactionId: input.transactionId,
+      amount: formatCurrencyMinor(input.amountMinor, input.currency),
+      currencyCode: input.currency.toUpperCase(),
+      message: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+    });
+    return undefined;
+  }
+}
+
+/**
+ * A tip paid with an invoice (Settings → Payment Options): Other Income in the Tips category, at the
+ * currency's own scale (a KWD 0.004 tip too, #523). Returns the tip booked; 0 when there is none or it
+ * couldn't be booked, in which case it stays with the payment (the client's credit) rather than
+ * failing the webhook and losing the charge.
+ */
+export function recordTip(
+  db: DatabaseClient,
+  recordEvent: RecordEvent,
+  source: string,
+  input: {
+    inv: Pick<
+      typeof invoices.$inferSelect,
+      "sourceId" | "invoiceNumber" | "organization" | "firstName" | "lastName"
+    >;
+    tipMinor: number;
+    currency: string;
+    date: string;
+    gateway: "Stripe" | "PayPal";
+    transactionId: string;
+    onCreated?: (sourceId: unknown) => void;
+  },
+): number {
+  const { inv } = input;
+  if (!(input.tipMinor > 0)) return 0;
+  try {
+    const tip = recordSystemOtherIncome(db, {
+      categoryName: "Tips",
+      paymentType: input.gateway === "PayPal" ? "PayPal" : "Credit Card",
+      sourceName:
+        inv.organization || [inv.firstName, inv.lastName].filter(Boolean).join(" ") || "Client",
+      date: input.date,
+      amountMinor: input.tipMinor,
+      currency: input.currency,
+      note: `Tip with invoice ${inv.invoiceNumber ?? inv.sourceId} (${input.gateway} ${input.transactionId})`,
+    });
+    input.onCreated?.(tip.sourceId);
+    return input.tipMinor;
+  } catch (err) {
+    recordEvent(CARD_ROUNDING_FAILED_EVENT, source, {
+      invoiceSourceId: inv.sourceId,
+      transactionId: input.transactionId,
+      tip: formatCurrencyMinor(input.tipMinor, input.currency),
+      currencyCode: input.currency.toUpperCase(),
+      message: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+    });
+    return 0;
+  }
+}
+
+/** Recorded when a payment's card rounding or tip couldn't be booked and became the client's credit instead. */
+export const CARD_ROUNDING_FAILED_EVENT = "payments.card_rounding_failed";
 
 /** The Other Income category card rounding is recorded in (#523). */
 export const CARD_ROUNDING_CATEGORY = "Card Rounding";

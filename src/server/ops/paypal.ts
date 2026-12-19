@@ -42,7 +42,7 @@ import {
 } from "../paypal";
 import type { PayPalCapture, PayPalConfig, PayPalOrder } from "../paypal";
 import { createTypedResource, inTransaction } from "../repositories/resources";
-import { recordGatewayInvoicePayment } from "../payments/unapplied-payment";
+import { recordGatewayInvoicePayment, recordTip } from "../payments/unapplied-payment";
 import { settlePriorCheckout } from "../payments/checkout-reconcile";
 import { expireStripeCheckoutSession } from "../stripe";
 import { recordStripeEventOnce } from "../services/auth-store";
@@ -350,22 +350,17 @@ export function recordPayPalCapture(ctx: PayPalRecorder, capture: PayPalCapture)
     const currency = capture.currency || (inv.currencyCode ?? profile.currency).toUpperCase();
     const note = paypalOrdersOf(inv).find((o) => o.id === capture.orderId);
     // A tip isn't part of the invoice: Other Income in the Tips category, like Stripe.
-    const tipMinor = Math.min(capture.amountMinor, Math.max(0, note?.tipMinor ?? 0));
     const audit = trackAutomaticChanges(db);
     audit.watch("invoices", inv.sourceId);
-    if (tipMinor > 0) {
-      const tip = createTypedResource(db, "otherIncomes", {
-        categoryName: "Tips",
-        paymentType: "PayPal",
-        sourceName:
-          inv.organization || [inv.firstName, inv.lastName].filter(Boolean).join(" ") || "Client",
-        date: today,
-        amount: formatMinor(tipMinor),
-        currencyCode: currency,
-        note: `Tip with invoice ${inv.invoiceNumber ?? inv.sourceId} (PayPal ${capture.id})`,
-      }) as Record<string, unknown> | undefined;
-      audit.created("otherIncomes", tip?.sourceId);
-    }
+    const tipMinor = recordTip(db, services.recordEvent, "paypal", {
+      inv,
+      tipMinor: Math.min(capture.amountMinor, Math.max(0, note?.tipMinor ?? 0)),
+      currency,
+      date: today,
+      gateway: "PayPal",
+      transactionId: capture.id,
+      onCreated: (id) => audit.created("otherIncomes", id),
+    });
     const amountMinor = capture.amountMinor - tipMinor;
     const recorded = recordGatewayInvoicePayment(db, services.recordEvent, "paypal", {
       inv,

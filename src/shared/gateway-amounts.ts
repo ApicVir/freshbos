@@ -18,7 +18,7 @@
  */
 import { currencyInfo } from "./currencies";
 import type { MoneyInput } from "./money";
-import { formatCurrencyMinor, formatMinor, moneyScale, parseMinor } from "./money";
+import { formatCurrencyMinor, formatMinor, moneyDecimals, moneyScale, parseMinor } from "./money";
 
 export type GatewayUnit = {
   /** Digits after the decimal point in the integer the gateway takes (JPY 0, USD 2, KWD 3). */
@@ -180,4 +180,56 @@ export function stripeConvertedFeeNote(
       ? `, converted at 1 ${paymentCurrency.toUpperCase()} = ${Number(major.toPrecision(6))} ${cur}`
       : "";
   return `${parts.join(", ")}${rate}.`;
+}
+
+export function gatewayPayments(gateway: ChargeGateway): string {
+  return gateway === "paypal" ? "PayPal payments" : "Card payments";
+}
+
+/**
+ * Why a balance a card can't settle exactly can't be paid online: below the smallest amount a card is
+ * charged in (a pre-#459 ¥0.50), or a whole-unit currency's balance with a fraction (¥8,765.50).
+ * Staff settle the fraction with an exact payment; the rest can then be paid by card.
+ */
+export function belowCardStepMessage(
+  balanceMinor: number,
+  code: string,
+  gateway: ChargeGateway = "stripe",
+): string {
+  const amount = `${formatCurrencyMinor(balanceMinor, code)} ${code}`;
+  const payer = gateway === "paypal" ? "PayPal" : "a card";
+  if (balanceMinor < chargeStepMinor(code, gateway))
+    return `The ${amount} left on this invoice is less than the smallest amount ${payer} can be charged in ${code} (${stripeChargeStepText(code, gateway)}), so it can't be paid ${gateway === "paypal" ? "with PayPal" : "online"}. Please contact the business to settle it.`;
+  return `The ${amount} left on this invoice includes a fraction of a unit, which ${payer} can't be charged in ${code}, so it can't be paid ${gateway === "paypal" ? "with PayPal" : "online"}. Please contact the business to settle it.`;
+}
+
+/**
+ * Why Stripe can't be asked to charge this amount of an invoice (#523, #508), or null: a partial
+ * amount between steps (KWD 10.005), or a whole balance below one step (a pre-#459 ¥0.50, which
+ * would come back as a new fraction of credit). The full balance between steps is fine: it is charged
+ * rounded up (stripeCardCharge).
+ */
+export function cardAmountProblem(
+  amountMinor: number,
+  outstandingMinor: number,
+  currency: string,
+  gateway: ChargeGateway = "stripe",
+): { status: 400 | 409; code: string; message: string } | null {
+  const step = chargeStepMinor(currency, gateway);
+  if (step === 1 || amountMinor % step === 0) return null;
+  if (amountMinor !== outstandingMinor)
+    return {
+      status: 400,
+      code: "invalid_amount",
+      message: `${gatewayPayments(gateway)} in ${currency} are charged in steps of ${stripeChargeStepText(currency, gateway)}: enter an amount in those steps, or pay the full balance.`,
+    };
+  // A whole-unit currency's fraction (only from before #459) can't be card rounding either: those
+  // currencies keep no fractions, so it would come back as a new fraction of credit.
+  if (amountMinor < step || moneyDecimals(currency) === 0)
+    return {
+      status: 409,
+      code: "below_card_minimum",
+      message: belowCardStepMessage(amountMinor, currency, gateway),
+    };
+  return null;
 }
