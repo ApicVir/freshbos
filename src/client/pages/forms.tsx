@@ -4223,6 +4223,19 @@ export function keptWithPreviousClientNote(
     : ` ${what[0].toUpperCase()}${what.slice(1)} stayed with the previous client: ${count === 1 ? "it's" : "they're"} in another currency than the new client's.`;
 }
 
+/**
+ * What a project move did to its recurring expenses (#660): the ones taken off the project, which
+ * keep recording expenses for the previous client. "" when none were. Starts with a space.
+ */
+export function recurringExpensesMovedNote(
+  templates: Array<{ vendor: string; action: "moved" | "detached" }>,
+): string {
+  const detached = templates.filter((t) => t.action === "detached");
+  if (detached.length === 0) return "";
+  const names = detached.map((t) => t.vendor || "Recurring expense").join(", ");
+  return ` ${detached.length === 1 ? "A recurring expense" : `${detached.length} recurring expenses`} (${names}) ${detached.length === 1 ? "is" : "are"} no longer on this project and still record${detached.length === 1 ? "s" : ""} expenses for the previous client.`;
+}
+
 /** The save toast, with whether the client was emailed an invitation (#554). */
 export function projectSavedMessage(saved: string, res: unknown): [string, "success" | "error"] {
   const r = res as {
@@ -4233,11 +4246,13 @@ export function projectSavedMessage(saved: string, res: unknown): [string, "succ
       reason?: "currency" | "internal";
     }>;
     timeKeptWithPreviousClient?: Array<{ seconds: number }>;
+    recurringExpensesOnMove?: Array<{ vendor: string; action: "moved" | "detached" }>;
   } | null;
-  const keptNote = keptWithPreviousClientNote(
-    r?.expensesKeptWithPreviousClient ?? [],
-    r?.timeKeptWithPreviousClient ?? [],
-  );
+  const keptNote =
+    keptWithPreviousClientNote(
+      r?.expensesKeptWithPreviousClient ?? [],
+      r?.timeKeptWithPreviousClient ?? [],
+    ) + recurringExpensesMovedNote(r?.recurringExpensesOnMove ?? []);
   const invite = r?.clientInvite;
   if (!invite) return [keptNote ? `${saved}.${keptNote}` : saved, "success"];
   return invite.sent

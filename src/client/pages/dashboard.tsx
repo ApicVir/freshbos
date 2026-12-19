@@ -2010,6 +2010,10 @@ function SpendingCard({
             }}
           >
             <div>No {currency} expenses in this period.</div>
+            {/* Said here too: with only bills on file, Profit and Loss shows spending this doesn't (#660). */}
+            <div style={{ fontSize: 12, marginTop: 4 }}>
+              Spending shows logged expenses. Bills aren&apos;t included.
+            </div>
             <div style={{ marginTop: 10, display: "inline-flex", gap: 8 }}>
               {period !== "all" && (
                 <button type="button" className="btn sm" onClick={() => onPeriodChange("all")}>

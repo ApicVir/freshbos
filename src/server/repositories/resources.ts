@@ -59,11 +59,13 @@ import {
   journalEntrySubAccounts,
   manualJournalEntries,
   memberships,
+  mileageTrips,
   onlinePaymentOrders,
   otherIncomes,
   payments,
   projects,
   projectServices,
+  recurringExpenses,
   recurringProfiles,
   recurringRuns,
   retainers,
@@ -4909,14 +4911,60 @@ export function recomputeClientBalances(db: DatabaseClient, clientSourceId: stri
 }
 
 /**
- * An invoice line that billed a flat-rate project's full price: marked `flat_rate: "full"` by
- * generate_invoice (#660), or, on lines from before the mark, its "Flat-rate project" description
- * (not "the rest of", which billed part of it).
+ * A flat-rate project billed in full, recorded on the project (#660): the currency it was billed in,
+ * the price it was billed at, and when. Set once flat-rate billing in the project's currency (its
+ * client's) brings what it billed to the price; kept when the project moves or its client's
+ * currency changes (the earlier billing still billed the work); cleared when the price changes
+ * (Edit Project), when Bill it again bills it (then set again by that invoice), and when the
+ * invoices that billed it no longer add up to it (deleted). A project recomputed for the first time
+ * since #660 is worked out once from what it billed (flatProjectBilling's earlier rule).
  */
-function isFullFlatRateLine(raw: Record<string, unknown>): boolean {
-  if (raw.flat_rate !== undefined) return raw.flat_rate === "full";
-  const d = typeof raw.description === "string" ? raw.description : "";
-  return /^Flat-rate project(\s*\(|$)/.test(d);
+function billedInFullMark(
+  db: DatabaseClient,
+  proj: typeof projects.$inferSelect,
+  raw: Record<string, unknown>,
+  billedByCurrency: Map<string, number>,
+): { currency: string; price: string; at: string } | null {
+  const price = toThousandths(proj.fixedPriceAmount ?? proj.flatRate ?? 0);
+  if (!isFlatRateProject(proj) || !(price > 0))
+    return isBilledInFullMark(raw.billed_in_full) ? raw.billed_in_full : null;
+  const currency = (
+    (proj.clientSourceId
+      ? db
+          .select({ c: clients.currencyCode })
+          .from(clients)
+          .where(eq(clients.sourceId, proj.clientSourceId))
+          .get()?.c
+      : null) || loadReportBusinessInfo(db).baseCurrency
+  ).toUpperCase();
+  const billedIn = (code: string) => billedByCurrency.get(code.toUpperCase()) ?? 0;
+  const now = new Date().toISOString();
+  let mark = isBilledInFullMark(raw.billed_in_full) ? raw.billed_in_full : null;
+  // Its invoices were deleted: no longer billed in full.
+  if (mark && billedIn(mark.currency) < toThousandths(mark.price)) mark = null;
+  if (!mark && raw.billed_in_full === undefined) {
+    // First recompute since #660: what the earlier rule said.
+    const was = flatProjectBilling(
+      {
+        ...proj,
+        rawJson: {
+          ...raw,
+          billed_by_currency: Object.fromEntries(
+            Array.from(billedByCurrency, ([c, m]) => [c, fromThousandths(m)]),
+          ),
+        },
+      },
+      currency,
+    ).billedInFull;
+    if (was) mark = { currency: was.currency, price: fromThousandths(price), at: now };
+  }
+  if (!mark && billedIn(currency) >= price)
+    mark = { currency, price: fromThousandths(price), at: now };
+  return mark;
+}
+
+function isBilledInFullMark(v: unknown): v is { currency: string; price: string; at: string } {
+  return isRecord(v) && typeof v.currency === "string" && v.price !== undefined;
 }
 
 export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: string) {
@@ -4962,9 +5010,6 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
   // currency (flatProjectBilling, #660).
   let billedMinor = 0;
   const billedByCurrency = new Map<string, number>();
-  // Flat-rate lines that billed the full price, per currency: in another currency than the client's,
-  // only these make the project billed in full; hourly billing there never does (#660).
-  const flatFullByCurrency = new Map<string, number>();
   const baseCode = loadReportBusinessInfo(db).baseCurrency.toUpperCase();
   const addBilled = (minor: number, currencyCode: string | null) => {
     billedMinor += minor;
@@ -4978,10 +5023,6 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
     if (raw.project_id !== undefined && raw.project_id !== null && String(raw.project_id) !== "") {
       if (String(raw.project_id) === projectSourceId) {
         addBilled(amountMinor, l.currencyCode);
-        if (isFullFlatRateLine(raw)) {
-          const code = (l.currencyCode || baseCode).toUpperCase();
-          flatFullByCurrency.set(code, (flatFullByCurrency.get(code) ?? 0) + amountMinor);
-        }
       }
       continue;
     }
@@ -5035,11 +5076,8 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
       .filter(([, minor]) => minor !== 0)
       .map(([code, minor]) => [code, fromThousandths(minor)]),
   );
-  raw.billed_flat_full_by_currency = Object.fromEntries(
-    Array.from(flatFullByCurrency)
-      .filter(([, minor]) => minor > 0)
-      .map(([code, minor]) => [code, fromThousandths(minor)]),
-  );
+  raw.billed_in_full = billedInFullMark(db, proj, raw, billedByCurrency);
+  delete raw.billed_flat_full_by_currency;
 
   db.update(projects)
     .set({
@@ -10535,6 +10573,12 @@ function updateTypedResourceImpl(
         complete,
         active,
         updated_at: nowIso.slice(0, 19),
+        // A new flat price isn't billed in full yet: recomputeProjectTotals sets the mark again when
+        // what was billed in the project's currency reaches it (#660).
+        ...(toThousandths(fixedPriceAmount ?? 0) !==
+        toThousandths((existing.fixedPriceAmount as string | null) ?? 0)
+          ? { billed_in_full: null }
+          : {}),
       };
 
       // A new client (FreshBooks: "Both billed and unbilled time entries will be reassigned to the
@@ -10605,18 +10649,23 @@ function updateTypedResourceImpl(
       if (flatToHourly) keepFlatTimeNonBillable(db, sourceId);
       const kept = clientChanged
         ? moveProjectToClient(db, sourceId, prevClient, clientSourceId)
-        : { expenses: [], time: [] };
+        : { expenses: [], time: [], recurringExpenses: [] };
       // A flat price change or type change moves the billed status.
       recomputeProjectTotals(db, sourceId);
       const saved = getResource(db, "projects", sourceId);
       // What stayed with the old client (unbilled expenses in another currency than the new
-      // client's; unbilled expenses and time when the project became internal): the response says
-      // so, for the Edit Project form to tell the user (#660).
-      return (kept.expenses.length > 0 || kept.time.length > 0) && saved
+      // client's; unbilled expenses and time when the project became internal) and what happened to
+      // its recurring expenses: the response says so, for the Edit Project form to tell the user
+      // (#660).
+      return (kept.expenses.length > 0 ||
+        kept.time.length > 0 ||
+        kept.recurringExpenses.length > 0) &&
+        saved
         ? {
             ...saved,
             expensesKeptWithPreviousClient: kept.expenses,
             timeKeptWithPreviousClient: kept.time,
+            recurringExpensesOnMove: kept.recurringExpenses,
           }
         : saved;
     }
@@ -12664,6 +12713,19 @@ function generateInvoiceFromTime(
     .filter(Boolean)
     .map((pid) => rates.project(pid)?.title ?? "")
     .filter(Boolean);
+  // Bill it again: the project's billed-in-full mark is cleared, and this invoice sets it again in
+  // its currency (recomputeProjectTotals, #660).
+  if (body.rebill === true)
+    for (const l of genLines) {
+      if (l.rateSource !== "flat" || !l.projectSourceId) continue;
+      const proj = rates.project(l.projectSourceId);
+      const raw = proj && isRecord(proj.rawJson) ? proj.rawJson : null;
+      if (raw && raw.billed_in_full)
+        db.update(projects)
+          .set({ rawJson: { ...raw, billed_in_full: null } })
+          .where(eq(projects.sourceId, l.projectSourceId))
+          .run();
+    }
   const newInvoice = createTypedResource(db, "invoices", {
     clientSourceId,
     currencyCode,
@@ -12837,8 +12899,40 @@ function moveProjectToClient(
       .set({ clientSourceId: toClient, rawJson: raw })
       .where(eq(expenses.sourceId, e.sourceId))
       .run();
+    // A mileage trip follows its expense, or saving the trip would put it back (#660).
+    db.update(mileageTrips)
+      .set({ clientSourceId: toClient, updatedAt: new Date().toISOString() })
+      .where(eq(mileageTrips.expenseSourceId, e.sourceId))
+      .run();
   }
-  return { expenses: kept, time: keptTime };
+
+  // Recurring expenses for the project (#660): the next ones are for the new client when they're in
+  // its currency; otherwise the template keeps billing the old client, without the project (an
+  // expense for one client can't be on another client's project).
+  const templates: KeptWithPreviousClient["recurringExpenses"] = [];
+  if (fromClient !== toClient)
+    for (const r of db.select().from(recurringExpenses).all()) {
+      const t = isRecord(r.templateJson) ? { ...r.templateJson } : null;
+      if (!t || str(t.projectSourceId ?? t.projectid) !== projectSourceId) continue;
+      if ((str(t.clientSourceId ?? t.clientid) ?? null) !== fromClient) continue;
+      const code = (str(t.currencyCode) ?? r.currencyCode ?? base).toUpperCase();
+      const follows = toClient !== null && code === toCurrency;
+      const next: Record<string, unknown> = follows
+        ? { ...t, clientSourceId: toClient }
+        : { ...t, projectSourceId: null };
+      delete next.clientid;
+      delete next.projectid;
+      db.update(recurringExpenses)
+        .set({ templateJson: next, updatedAt: new Date().toISOString() })
+        .where(eq(recurringExpenses.sourceId, r.sourceId))
+        .run();
+      templates.push({
+        sourceId: r.sourceId,
+        vendor: r.vendor ?? "",
+        action: follows ? "moved" : "detached",
+      });
+    }
+  return { expenses: kept, time: keptTime, recurringExpenses: templates };
 }
 
 /** What stayed with the old client when a project moved (moveProjectToClient, #660). */
@@ -12852,6 +12946,11 @@ type KeptWithPreviousClient = {
   }>;
   /** Unbilled billable time, kept when the project became internal. */
   time: Array<{ sourceId: string; seconds: number }>;
+  /**
+   * Recurring expenses for the project: "moved" to the new client, or "detached" from the project
+   * (another currency, or the project became internal) and still for the old client.
+   */
+  recurringExpenses: Array<{ sourceId: string; vendor: string; action: "moved" | "detached" }>;
 };
 
 /**

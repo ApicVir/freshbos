@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../db/schema";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
+import { recomputeProjectTotals } from "./repositories/resources";
+import { runRecurringExpense } from "./recurring/recurring-expenses";
 
 let app: ReturnType<typeof createTestApp>;
 beforeEach(async () => {
@@ -475,10 +477,8 @@ describe("#660 second re-test", () => {
     expect(
       (await call("POST", `resources/projects/${p.sourceId}/actions/generate_invoice`, {})).ok,
     ).toBe(true);
-    await api("PUT", `resources/projects/${p.sourceId}`, {
-      clientSourceId: usd.sourceId,
-      fixedPrice: 1000,
-    });
+    // Moved, price unchanged: still billed in full (a new price would clear it).
+    await api("PUT", `resources/projects/${p.sourceId}`, { clientSourceId: usd.sourceId });
     const again = await app.request(
       "POST",
       `/api/resources/projects/${p.sourceId}/actions/generate_invoice`,
@@ -593,6 +593,278 @@ describe("#660 second re-test", () => {
     const notes = (r.footnotes ?? []).join(" ");
     expect(notes).toContain("91 JPY of that is recoverable sales tax");
     expect(notes).toContain("(1409 JPY)");
+  });
+});
+
+describe("#660 third re-test: billed in full is recorded on the project", () => {
+  async function client(organization: string, currencyCode: string) {
+    return api("POST", "resources/clients", { organization, currencyCode });
+  }
+  const generate = (pid: string, body: Record<string, unknown> = {}) =>
+    app.request("POST", `/api/resources/projects/${pid}/actions/generate_invoice`, body);
+  const offered = async (pid: string) => (await generate(pid, { preview: true })).json;
+  const projectRaw = (pid: string) =>
+    app.db
+      .select({ raw: schema.projects.rawJson })
+      .from(schema.projects)
+      .where(eq(schema.projects.sourceId, pid))
+      .get()?.raw as Record<string, any>;
+  async function hours(pid: string, seconds: number) {
+    await api("POST", "resources/timeEntries", {
+      projectSourceId: pid,
+      startedAt: "2026-04-01T09:00:00Z",
+      duration: seconds,
+    });
+  }
+
+  it("hourly then the rest of the price: billed in full after a move and a currency change", async () => {
+    const acme = await client("Acme Inc.", "USD");
+    const globex = await client("Globex", "EUR");
+    const p = await api("POST", "resources/projects", {
+      title: "Website",
+      clientSourceId: acme.sourceId,
+      rate: 100,
+    });
+    await hours(p.sourceId, 3 * 3600);
+    expect((await generate(p.sourceId)).json.data.amount).toBe("300.00");
+    await api("PUT", `resources/projects/${p.sourceId}`, {
+      projectType: "fixed_price",
+      fixedPrice: 1000,
+    });
+    expect((await generate(p.sourceId)).json.data.amount).toBe("700.00");
+    expect(projectRaw(p.sourceId).billed_in_full).toMatchObject({
+      currency: "USD",
+      price: "1000.00",
+    });
+
+    // The client's currency changes: nothing offered.
+    await api("PUT", `resources/clients/${acme.sourceId}`, { currencyCode: "CAD" });
+    const afterCad = await offered(p.sourceId);
+    expect(afterCad.preview.total).toBe(0);
+    expect(afterCad.preview.alreadyBilled).toHaveLength(1);
+    // Moved to a EUR client: still billed in full; Unbilled Time agrees.
+    await api("PUT", `resources/projects/${p.sourceId}`, { clientSourceId: globex.sourceId });
+    const again = await generate(p.sourceId);
+    expect(again.json.code).toBe("already_billed");
+    expect(again.json.alreadyBilled[0]).toMatchObject({
+      billedAmount: "1000.00",
+      currencyCode: "USD",
+    });
+    expect(
+      (await api("GET", "dashboard/unbilled-time?currency=EUR")).unbilledTime.billableAmount,
+    ).toBe(0);
+
+    // A new price isn't billed in full: the new price, the USD billing noted, not subtracted.
+    await api("PUT", `resources/projects/${p.sourceId}`, { fixedPrice: 2000 });
+    const raised = await offered(p.sourceId);
+    expect(raised.preview.total).toBe(2000);
+    expect(JSON.stringify(raised.preview.lines)).toContain(
+      "1000.00 USD billed before in another currency, not subtracted",
+    );
+
+    // Bill it again sets the mark again, in the new currency.
+    const rebill = await generate(p.sourceId, { rebill: true });
+    expect(rebill.json.data.currencyCode).toBe("EUR");
+    expect(projectRaw(p.sourceId).billed_in_full).toMatchObject({
+      currency: "EUR",
+      price: "2000.00",
+    });
+    // Deleting that invoice takes the mark off.
+    await api("DELETE", `resources/invoices/${rebill.json.data.sourceId}`);
+    expect(projectRaw(p.sourceId).billed_in_full).toBeNull();
+  });
+
+  it("an edited flat-rate line description doesn't matter", async () => {
+    const acme = await client("Acme Inc.", "USD");
+    const globex = await client("Globex", "EUR");
+    const p = await api("POST", "resources/projects", {
+      title: "Logo",
+      clientSourceId: acme.sourceId,
+      projectType: "fixed_price",
+      fixedPrice: 1000,
+    });
+    const inv = (await generate(p.sourceId)).json.data;
+    await api("PUT", `resources/invoices/${inv.sourceId}`, {
+      lines: [
+        {
+          name: "Logo",
+          description: "Logo design",
+          qty: 1,
+          unitCost: 1000,
+          projectSourceId: p.sourceId,
+        },
+      ],
+    });
+    await api("PUT", `resources/projects/${p.sourceId}`, { clientSourceId: globex.sourceId });
+    expect((await generate(p.sourceId)).json.code).toBe("already_billed");
+  });
+
+  it("billed by the hour in two currencies, then the rest: billed in full after moving back", async () => {
+    const acme = await client("Acme Inc.", "USD");
+    const globex = await client("Globex", "EUR");
+    const p = await api("POST", "resources/projects", {
+      title: "Website",
+      clientSourceId: acme.sourceId,
+      rate: 100,
+    });
+    await hours(p.sourceId, 6 * 3600);
+    expect((await generate(p.sourceId)).json.data.amount).toBe("600.00");
+    await api("PUT", `resources/projects/${p.sourceId}`, { clientSourceId: globex.sourceId });
+    await hours(p.sourceId, 6 * 3600);
+    expect((await generate(p.sourceId)).json.data.amount).toBe("600.00");
+    await api("PUT", `resources/projects/${p.sourceId}`, {
+      projectType: "fixed_price",
+      fixedPrice: 1000,
+    });
+    expect((await generate(p.sourceId)).json.data.amount).toBe("400.00");
+    await api("PUT", `resources/projects/${p.sourceId}`, { clientSourceId: acme.sourceId });
+    expect((await generate(p.sourceId)).json.code).toBe("already_billed");
+  });
+
+  it("works it out once for a project recorded before the mark", async () => {
+    const acme = await client("Acme Inc.", "USD");
+    const p = await api("POST", "resources/projects", {
+      title: "Logo",
+      clientSourceId: acme.sourceId,
+      projectType: "fixed_price",
+      fixedPrice: 1000,
+    });
+    await generate(p.sourceId);
+    const { billed_in_full: _gone, ...legacy } = projectRaw(p.sourceId);
+    app.db
+      .update(schema.projects)
+      .set({ rawJson: legacy })
+      .where(eq(schema.projects.sourceId, p.sourceId))
+      .run();
+    expect("billed_in_full" in projectRaw(p.sourceId)).toBe(false);
+    recomputeProjectTotals(app.db, p.sourceId);
+    expect(projectRaw(p.sourceId).billed_in_full).toMatchObject({
+      currency: "USD",
+      price: "1000.00",
+    });
+  });
+});
+
+describe("#660 third re-test: recurring expenses and mileage follow a moved project", () => {
+  async function client(organization: string, currencyCode: string) {
+    return api("POST", "resources/clients", { organization, currencyCode });
+  }
+  function template(sourceId: string, t: Record<string, unknown>) {
+    const now = new Date().toISOString();
+    app.db
+      .insert(schema.recurringExpenses)
+      .values({
+        sourceId,
+        status: "active",
+        frequency: "m",
+        nextDate: "2027-01-31",
+        vendor: String(t.vendor),
+        amount: String(t.amount),
+        currencyCode: String(t.currencyCode),
+        templateJson: t,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+  }
+  const tmpl = (id: string) =>
+    app.db
+      .select()
+      .from(schema.recurringExpenses)
+      .where(eq(schema.recurringExpenses.sourceId, id))
+      .get()!;
+
+  it("a recurring expense moves with the project in the same currency; otherwise it's detached", async () => {
+    const acme = await client("Acme Inc.", "USD");
+    const initech = await client("Initech", "USD");
+    const globex = await client("Globex", "EUR");
+    const p = await api("POST", "resources/projects", {
+      title: "Website",
+      clientSourceId: acme.sourceId,
+      rate: 100,
+    });
+    const base = {
+      amount: "20.00",
+      billable: true,
+      projectSourceId: p.sourceId,
+      clientSourceId: acme.sourceId,
+    };
+    template("rexp-usd", { ...base, vendor: "Hosting Co", currencyCode: "USD" });
+    template("rexp-eur", { ...base, vendor: "Fonts Co", currencyCode: "EUR" });
+
+    const moved = await call("PUT", `resources/projects/${p.sourceId}`, {
+      clientSourceId: initech.sourceId,
+    });
+    expect(moved.recurringExpensesOnMove).toEqual([
+      { sourceId: "rexp-usd", vendor: "Hosting Co", action: "moved" },
+      { sourceId: "rexp-eur", vendor: "Fonts Co", action: "detached" },
+    ]);
+    expect(tmpl("rexp-usd").templateJson).toMatchObject({
+      clientSourceId: initech.sourceId,
+      projectSourceId: p.sourceId,
+    });
+    expect(tmpl("rexp-eur").templateJson).toMatchObject({
+      clientSourceId: acme.sourceId,
+      projectSourceId: null,
+    });
+
+    // Both keep running.
+    const deps = { db: app.db, sqlite: app.sqlite };
+    for (const id of ["rexp-usd", "rexp-eur"]) {
+      const runs = runRecurringExpense(deps, tmpl(id), { today: "2027-01-31" });
+      expect(runs[0]?.error, id).toBeUndefined();
+      expect(runs[0]?.expenseSourceId, id).toBeTruthy();
+      expect(tmpl(id).status).toBe("active");
+    }
+    // And to Globex (EUR): the USD template, now Initech's, is detached and stays Initech's.
+    const toEur = await call("PUT", `resources/projects/${p.sourceId}`, {
+      clientSourceId: globex.sourceId,
+    });
+    expect(toEur.recurringExpensesOnMove).toEqual([
+      { sourceId: "rexp-usd", vendor: "Hosting Co", action: "detached" },
+    ]);
+  });
+
+  it("a mileage trip follows its expense to the new client, and can still be saved", async () => {
+    const acme = await client("Acme Inc.", "USD");
+    const initech = await client("Initech", "USD");
+    const p = await api("POST", "resources/projects", {
+      title: "Website",
+      clientSourceId: acme.sourceId,
+      rate: 100,
+    });
+    const trip = (
+      await call("POST", "expenses/mileage", {
+        date: "2026-04-01",
+        distance: 20,
+        rateId: "US",
+        clientSourceId: acme.sourceId,
+        projectSourceId: p.sourceId,
+        billable: true,
+      })
+    ).data;
+    await api("PUT", `resources/projects/${p.sourceId}`, { clientSourceId: initech.sourceId });
+    const row = app.db
+      .select()
+      .from(schema.mileageTrips)
+      .where(eq(schema.mileageTrips.sourceId, trip.source_id))
+      .get()!;
+    expect(row.clientSourceId).toBe(initech.sourceId);
+    const saved = await app.request("PUT", `/api/expenses/mileage/${trip.source_id}`, {
+      date: "2026-04-01",
+      distance: 25,
+      rateId: "US",
+      clientSourceId: row.clientSourceId,
+      projectSourceId: p.sourceId,
+      billable: true,
+    });
+    expect(saved.status, saved.json.error).toBe(200);
+    const exp = app.db
+      .select({ c: schema.expenses.clientSourceId })
+      .from(schema.expenses)
+      .where(eq(schema.expenses.sourceId, trip.expense_source_id))
+      .get();
+    expect(exp?.c).toBe(initech.sourceId);
   });
 });
 
