@@ -912,14 +912,23 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     let movedNote: {
       expensesKeptWithPreviousClient: unknown;
       timeKeptWithPreviousClient: unknown;
+      recurringExpensesOnMove: unknown;
     } | null = null;
     const updated = await asClientError(() =>
       inTransaction(db, () => {
         let row = updateTypedResource(db, resource, sourceId, body);
         if (isRecord(row) && "expensesKeptWithPreviousClient" in row) {
-          const { expensesKeptWithPreviousClient, timeKeptWithPreviousClient, ...rest } =
-            row as Record<string, unknown>;
-          movedNote = { expensesKeptWithPreviousClient, timeKeptWithPreviousClient };
+          const {
+            expensesKeptWithPreviousClient,
+            timeKeptWithPreviousClient,
+            recurringExpensesOnMove,
+            ...rest
+          } = row as Record<string, unknown>;
+          movedNote = {
+            expensesKeptWithPreviousClient,
+            timeKeptWithPreviousClient,
+            recurringExpensesOnMove,
+          };
           row = rest as typeof row;
         }
         assertTransactionUnlocked(db, resource, sourceId);
@@ -976,6 +985,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         ...(movedNote as {
           expensesKeptWithPreviousClient: unknown;
           timeKeptWithPreviousClient: unknown;
+          recurringExpensesOnMove: unknown;
         } | null),
       };
     }
@@ -985,6 +995,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
       ...(movedNote as {
         expensesKeptWithPreviousClient: unknown;
         timeKeptWithPreviousClient: unknown;
+        recurringExpensesOnMove: unknown;
       } | null),
     };
   }

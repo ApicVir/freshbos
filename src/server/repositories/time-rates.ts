@@ -359,13 +359,10 @@ export function projectBilledByCurrency(p: FlatProject): Map<string, number> | n
 }
 
 /**
- * Flat-rate lines that billed the project's full price, per currency (recomputeProjectTotals). Null
- * when not recorded yet (a project not recomputed since #660): then billing that reached the price
- * in another currency counts, as it did before.
+ * Before #660's third round: flat-rate lines that billed the full price, per currency. Only read to
+ * work out a project's billed-in-full mark the first time it's recomputed (billedInFullMark).
  */
-function flatFullByCurrency(p: FlatProject): Map<string, number> | null {
-  const raw =
-    p.rawJson && typeof p.rawJson === "object" ? (p.rawJson as Record<string, unknown>) : {};
+function legacyFlatFullByCurrency(raw: Record<string, unknown>): Map<string, number> | null {
   const by = raw.billed_flat_full_by_currency;
   const out = new Map<string, number>();
   if (!by || typeof by !== "object" || Array.isArray(by)) return null;
@@ -384,8 +381,8 @@ export type FlatProjectBilling = {
   /** What it billed in other currencies, which isn't taken off the price (#660). */
   billedElsewhere: Array<{ currency: string; amount: number }>;
   /**
-   * Set when it's billed in full: its billing in `currency` reached the price, or a flat-rate line in
-   * another currency billed the full price (#660). The currency and amount it was billed in.
+   * Set when it's billed in full (recorded on the project, `billed_in_full`, #660), or its billing in
+   * `currency` reached the price. The currency it was billed in, and the price it was billed at.
    */
   billedInFull: { currency: string; amount: number } | null;
   /** What it still bills in `currency`: the price less `billed`, never below 0; 0 once billed in full. */
@@ -396,10 +393,10 @@ export type FlatProjectBilling = {
  * A flat-rate project's price and what is left of it to bill, in `currency` (its client's): the
  * price less what its invoices in that currency already billed (0 once that reaches the price). A
  * project switched to Flat Rate after some hourly billing, or whose price was raised after it was
- * invoiced, bills the difference, so the project bills its price in all (#343). A project whose
- * flat-rate price was billed in full in another currency stays billed in full after its client's
- * currency changed or it moved to a client in another currency (Bill it again still bills it).
- * Other billing in another currency (hourly, or part of the price) isn't subtracted: 200.00 USD
+ * invoiced, bills the difference, so the project bills its price in all (#343). A project billed
+ * in full (recorded on it when it happened, billedInFullMark) stays billed in full after its
+ * client's currency changes or it moves to a client in another currency, until its price changes
+ * (Bill it again still bills it). Other billing in another currency isn't subtracted: 200.00 USD
  * can't be taken off a EUR price, so the full price is offered and the earlier billing is noted
  * (#660).
  */
@@ -414,18 +411,24 @@ export function flatProjectBilling(p: FlatProject, currency: string): FlatProjec
         .map(([c, m]) => ({ currency: c, amount: m / 1000 }))
         .sort((a, b) => a.currency.localeCompare(b.currency))
     : [];
-  // Another currency counts only when a flat-rate line there billed the full price: hourly billing
-  // in another currency is never "billed in full" (¥10,000 of hours isn't a USD 1,000 price, #660).
-  const flatFull = flatFullByCurrency(p);
-  const fullElsewhere = billedElsewhere.find((b) =>
-    flatFull ? (flatFull.get(b.currency) ?? 0) > 0 : toThousandths(b.amount) >= price,
-  );
-  const full =
-    price > 0 && billed >= price
-      ? { currency: code, amount: billed / 1000 }
-      : price > 0 && fullElsewhere
-        ? fullElsewhere
-        : null;
+  // Billed in full: as recorded on the project (recomputeProjectTotals, #660), whatever the
+  // client's currency is now. Not recorded yet (a project not recomputed since): the earlier rule.
+  const raw =
+    p.rawJson && typeof p.rawJson === "object" ? (p.rawJson as Record<string, unknown>) : {};
+  const mark = raw.billed_in_full;
+  let full: { currency: string; amount: number } | null = null;
+  if (mark && typeof mark === "object" && !Array.isArray(mark)) {
+    const m = mark as Record<string, unknown>;
+    full = { currency: String(m.currency).toUpperCase(), amount: n(m.price) };
+  } else if (price > 0 && billed >= price) {
+    full = { currency: code, amount: billed / 1000 };
+  } else if (price > 0 && mark === undefined) {
+    const flatFull = legacyFlatFullByCurrency(raw);
+    full =
+      billedElsewhere.find((b) =>
+        flatFull ? (flatFull.get(b.currency) ?? 0) > 0 : toThousandths(b.amount) >= price,
+      ) ?? null;
+  }
   return {
     price: price / 1000,
     billed: Math.max(0, billed) / 1000,
