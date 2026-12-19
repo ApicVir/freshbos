@@ -22,7 +22,7 @@
  *
  * Owners and admins only.
  */
-import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { clientContacts, clientPaymentMethods, clients } from "../../db/schema";
 import { cardLabel, getSavedCard, storeSavedCard } from "../payments/saved-cards";
@@ -87,6 +87,11 @@ export type LinkRow = {
     | "linked_elsewhere";
   /** The matched client's current saved method, when it has a different one. */
   currentMethod: string | null;
+  /**
+   * The client this method is already saved on, whatever the match: the preview says "Already saved
+   * for <client>" and the row can't be linked to anyone else (#702).
+   */
+  savedOn: LinkClient | null;
 };
 
 function requireOwnerOrAdmin(ctx: OpContext) {
@@ -246,6 +251,17 @@ function matchCustomer(
   return { by: null, clients: [] };
 }
 
+/** The (not deleted) client a Stripe payment method is saved on, or null. */
+function savedOnClient(ctx: OpContext, paymentMethodId: string): LinkClient | null {
+  const row = ctx.db
+    .select()
+    .from(clientPaymentMethods)
+    .innerJoin(clients, eq(clients.sourceId, clientPaymentMethods.clientSourceId))
+    .where(and(eq(clientPaymentMethods.paymentMethodId, paymentMethodId), notDeleted))
+    .get();
+  return row ? linkClient(row.clients) : null;
+}
+
 export const PreviewInput = z.object({
   startingAfter: z
     .string()
@@ -290,24 +306,18 @@ export const preview = defineOp({
       const linkMethod = method ? toLinkMethod(method) : null;
       let status: LinkRow["status"];
       let currentMethod: string | null = null;
+      // Already some client's saved method, matched or not (a bank account saved by hand, #702).
+      const savedOn = linkMethod ? savedOnClient(ctx, linkMethod.paymentMethodId) : null;
       if (!linkMethod) status = "no_method";
+      else if (savedOn)
+        status = candidates.some((c) => c.sourceId === savedOn.sourceId)
+          ? "linked"
+          : "linked_elsewhere";
       else if (!candidates.length) status = "no_client";
       else if (candidates.length > 1) status = "ambiguous";
       else {
         const current = getSavedCard(ctx.db, candidates[0].sourceId);
-        const elsewhere = ctx.db
-          .select({ clientSourceId: clientPaymentMethods.clientSourceId })
-          .from(clientPaymentMethods)
-          .where(
-            and(
-              eq(clientPaymentMethods.paymentMethodId, linkMethod.paymentMethodId),
-              ne(clientPaymentMethods.clientSourceId, candidates[0].sourceId),
-            ),
-          )
-          .get();
-        if (current?.paymentMethodId === linkMethod.paymentMethodId) status = "linked";
-        else if (elsewhere) status = "linked_elsewhere";
-        else status = linkMethod.expired ? "expired" : "ready";
+        status = linkMethod.expired ? "expired" : "ready";
         if (current && current.paymentMethodId !== linkMethod.paymentMethodId)
           currentMethod = cardLabel(current);
       }
@@ -322,6 +332,7 @@ export const preview = defineOp({
         candidates,
         status,
         currentMethod,
+        savedOn,
       });
     }
     const last = idOf(customers.at(-1)) ?? idOf(page.data.at(-1));
@@ -411,7 +422,7 @@ export const apply = defineOp({
           .from(clientPaymentMethods)
           .where(eq(clientPaymentMethods.paymentMethodId, method.paymentMethodId))
           .get();
-        if (elsewhere) return "elsewhere" as const;
+        if (elsewhere) return { elsewhere: elsewhere.clientSourceId };
         const replaced = storeSavedCard(ctx.db, link.clientSourceId, method);
         ctx.services.recordEvent("clients.card_saved", "domain-api", {
           userSourceId: actor,
@@ -424,8 +435,20 @@ export const apply = defineOp({
       });
       seenClients.add(link.clientSourceId);
       if (outcome === "has_card") skip("The client already has a saved card");
-      else if (outcome === "elsewhere") skip("That card is already saved for another client");
-      else
+      else if (typeof outcome === "object") {
+        // Says which client, so the owner can find it (#702).
+        const owner = ctx.db
+          .select()
+          .from(clients)
+          .where(eq(clients.sourceId, outcome.elsewhere))
+          .get();
+        const what = (method.methodType ?? "card") === "card" ? "card" : "payment method";
+        skip(
+          owner
+            ? `That ${what} is already saved for ${clientDisplayName(owner) ?? owner.sourceId}`
+            : `That ${what} is already saved for another client`,
+        );
+      } else
         results.push({
           customerId: link.customerId,
           clientSourceId: link.clientSourceId,

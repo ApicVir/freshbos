@@ -1,6 +1,6 @@
 /** #657: a Stripe customer no client matched can still be linked, to a client picked by hand. */
 import { describe, expect, it } from "vite-plus/test";
-import { linkable, replacedMethodOf } from "./stripe-saved-cards";
+import { linkable, replacedMethodOf, statusText } from "./stripe-saved-cards";
 
 const row = (over: Record<string, unknown>) =>
   ({
@@ -53,5 +53,24 @@ describe("replacedMethodOf (#664)", () => {
     const r = row({ status: "ambiguous", currentMethod: "Visa ending 1111" });
     expect(replacedMethodOf(r, undefined)).toBe("Visa ending 1111");
     expect(replacedMethodOf(r, { clientSourceId: "104", label: null })).toBeNull();
+  });
+});
+
+describe("statusText (#702)", () => {
+  it("names the client a card is already saved for", () => {
+    const savedOn = { sourceId: "101", name: "Acme Inc.", currency: "USD" };
+    expect(statusText(row({ status: "linked_elsewhere", savedOn }), undefined)).toBe(
+      "Already saved for Acme Inc.",
+    );
+  });
+  it('drops "choose one" once a client is picked by hand', () => {
+    expect(statusText(row({}), undefined)).toBe("No client with this email: choose one");
+    expect(statusText(row({}), { clientSourceId: "102", label: null })).toBe("Ready to link");
+    expect(
+      statusText(row({ status: "ambiguous" }), {
+        clientSourceId: "103",
+        label: "Visa ending 1111",
+      }),
+    ).toBe("Ready to link");
   });
 });

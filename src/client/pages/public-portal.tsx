@@ -11,7 +11,12 @@ import {
   moneyText,
   normalizeMoney,
 } from "../../shared/money";
-import { chargeStepMinor, stripeCardCharge } from "../../shared/gateway-amounts";
+import {
+  cardAmountProblem,
+  chargeStepMinor,
+  MAX_TIP,
+  stripeCardCharge,
+} from "../../shared/gateway-amounts";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
@@ -349,6 +354,25 @@ function invoiceStatus(
 }
 
 /** Tell the server the client opened the document (it marks a sent invoice or estimate as viewed), once per load. */
+/**
+ * Back from Stripe Checkout or PayPal with the browser's Back button, the page can come back from the
+ * back/forward cache as it was left ("Opening secure checkout…", disabled): `reset` puts it right
+ * (#701).
+ */
+function useResetOnBack(reset: () => void) {
+  const latest = useRef(reset);
+  useEffect(() => {
+    latest.current = reset;
+  }, [reset]);
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent) => {
+      if (event.persisted) latest.current();
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
+}
+
 function useMarkViewed(kind: "invoices" | "estimates", token: string, loaded: boolean) {
   const sent = useRef(false);
   useEffect(() => {
@@ -387,6 +411,9 @@ export function PublicInvoicePortalPage() {
   // Payment Options: the amount to pay ("" = the full balance) and an optional tip.
   const [payAmount, setPayAmount] = useState("");
   const [tipAmount, setTipAmount] = useState("");
+  // Why the amount or tip field refuses what was typed or pasted: Pay stays off until it's fixed (#701).
+  const [amountRefused, setAmountRefused] = useState<string | null>(null);
+  const [tipRefused, setTipRefused] = useState<string | null>(null);
   // How many of the open installments are ticked, from the next (FreshBooks: pay several at once).
   const [installmentsThrough, setInstallmentsThrough] = useState(1);
   // Stripe (card or bank) or PayPal, when both are on.
@@ -397,6 +424,10 @@ export function PublicInvoicePortalPage() {
   const [savedNotice, setSavedNotice] = useState<{ paid: boolean; message: string } | null>(null);
   const savedMethod = useSavedMethod(Boolean(token), token, savedVersion);
   useMarkViewed("invoices", token, Boolean(q.data?.data?.invoice));
+  useResetOnBack(() => {
+    setPayState((state) => (state === "redirecting" ? "idle" : state));
+    setPayingSaved(false);
+  });
   // Back from PayPal (?paypal=return&token=<order id>): capture the approved order, then reload.
   const paypalOrder = searchParam("paypal") === "return" ? searchParam("token") : null;
   const capture = useQuery({
@@ -502,7 +533,7 @@ export function PublicInvoicePortalPage() {
         : "";
   const instructions = str(payload.paymentInstructions);
   const cardUnavailable = payload.onlinePayment?.cardUnavailable ?? null;
-  const canPayOnline =
+  const onlineOffered =
     outstanding > 0 && payload.checkoutEnabled !== false && payState !== "unavailable";
   const autoBillCard = outstanding > 0 ? str(payload.autoBillCharging) : "";
   const allowPartial = Boolean(payload.paymentOptions?.allowPartialPayments);
@@ -524,6 +555,8 @@ export function PublicInvoicePortalPage() {
       ? Number(normalizeMoney(payAmount, moneyDecimals(currency)))
       : outstanding;
   const chosenTip = allowTips && tipAmount.trim() ? Number(tipAmount) : 0;
+  // Each field's text, read as is: 75.555 is never charged as 75.56, nor as the balance (#701).
+  const typedDecimals = (text: string) => /\.(\d*)$/.exec(text.trim())?.[1]?.length ?? 0;
   const tipToAdd = Number.isFinite(chosenTip) && chosenTip > 0 ? chosenTip : 0;
   // A card is charged in the steps Stripe takes (KWD 0.010s), PayPal in whole HUF and TWD: a partial
   // amount is typed in them, and each button shows what is charged, the tip taking the rounding
@@ -531,6 +564,14 @@ export function PublicInvoicePortalPage() {
   const byCard = payProvider !== "paypal";
   const gateway = byCard ? "stripe" : "paypal";
   const cardStep = chargeStepMinor(currency, gateway);
+  // A balance the gateway can't charge exactly (a pre-#459 ¥798.50, a ¥0.50 left): it can't be paid
+  // online, so the client is told to contact the business, not offered a Pay button that fails (#701).
+  const outstandingMinor = currencyMinor(outstanding, currency);
+  const balanceBlocked =
+    onlineOffered &&
+    cardAmountProblem(outstandingMinor, outstandingMinor, currency ?? "USD", gateway)?.status ===
+      409;
+  const canPayOnline = onlineOffered && !balanceBlocked;
   const amountDecimals =
     cardStep > 1 && moneyDecimals(currency) === 3
       ? 2
@@ -553,7 +594,21 @@ export function PublicInvoicePortalPage() {
     cardStep > 1 &&
     Math.abs(chosenAmount - outstanding) > 1e-9 &&
     currencyMinor(chosenAmount, currency) % cardStep !== 0;
+  // A field's text it refused (a pasted 75.555 is kept, refused), or more decimals than it's charged
+  // in: Pay waits until it's fixed, never charging the balance or a rounded amount instead (#701).
+  const amountTextBad =
+    allowPartial && (Boolean(amountRefused) || typedDecimals(payAmount) > amountDecimals);
+  const tipTextBad =
+    allowTips && (Boolean(tipRefused) || typedDecimals(tipAmount) > moneyDecimals(currency));
+  // The tip goes on every Pay button (deposit, installment, in full): a bad one turns them all off.
+  const tipProblem =
+    tipTextBad || !Number.isFinite(chosenTip) || chosenTip < 0
+      ? t("enterValidTip")
+      : chosenTip > MAX_TIP
+        ? t("enterTipUpTo", { max: fmtMoney(MAX_TIP, currency) })
+        : "";
   const amountProblem =
+    amountTextBad ||
     !Number.isFinite(chosenAmount) ||
     chosenAmount < minimum - 1e-9 ||
     chosenAmount <= 0 ||
@@ -563,9 +618,7 @@ export function PublicInvoicePortalPage() {
           min: fmtMoney(minimum, currency),
           max: fmtMoney(outstanding, currency),
         })
-      : !Number.isFinite(chosenTip) || chosenTip < 0
-        ? t("enterValidTip")
-        : "";
+      : tipProblem;
   const cardChargeNote = str(
     byCard ? payload.paymentOptions?.cardChargeNote : payload.paymentOptions?.paypalChargeNote,
   );
@@ -690,9 +743,10 @@ export function PublicInvoicePortalPage() {
         >
           {payState === "redirecting"
             ? t("openingCheckout")
-            : t("payAmount", {
-                amount: fmtMoney(charged(amountProblem ? outstanding : chosenAmount), currency),
-              })}
+            : amountProblem
+              ? // Not an amount it won't charge (UGX 500.5 isn't "Pay UGX 2,501"; #701).
+                t("payNoAmount")
+              : t("payAmount", { amount: fmtMoney(charged(chosenAmount), currency) })}
         </button>
       ) : null}
       {canPaySaved && savedMethod ? (
@@ -792,7 +846,7 @@ export function PublicInvoicePortalPage() {
             <button
               type="button"
               className="btn primary"
-              disabled={payState === "redirecting"}
+              disabled={payState === "redirecting" || Boolean(tipProblem)}
               onClick={() => startCheckout("deposit")}
             >
               {t("payDeposit", { amount: fmtMoney(charged(depositDue), currency) })}
@@ -800,7 +854,7 @@ export function PublicInvoicePortalPage() {
             <button
               type="button"
               className="btn"
-              disabled={payState === "redirecting"}
+              disabled={payState === "redirecting" || Boolean(tipProblem)}
               onClick={() => startCheckout("full")}
             >
               {t("payInFull", { amount: fmtMoney(charged(outstanding), currency) })}
@@ -858,7 +912,7 @@ export function PublicInvoicePortalPage() {
             <button
               type="button"
               className="btn primary"
-              disabled={payState === "redirecting"}
+              disabled={payState === "redirecting" || Boolean(tipProblem)}
               onClick={() => startCheckout("installment")}
             >
               {ticked > 1
@@ -871,7 +925,7 @@ export function PublicInvoicePortalPage() {
             <button
               type="button"
               className="btn"
-              disabled={payState === "redirecting"}
+              disabled={payState === "redirecting" || Boolean(tipProblem)}
               onClick={() => startCheckout("full")}
             >
               {t("payInFull", { amount: fmtMoney(charged(outstanding), currency) })}
@@ -886,7 +940,7 @@ export function PublicInvoicePortalPage() {
           />
         ) : null}
         {paypalError ? <DocumentStatusBanner status="overdue" message={paypalError} /> : null}
-        {canPayOnline && !autoBillCard && providers.length > 1 ? (
+        {onlineOffered && !autoBillCard && providers.length > 1 ? (
           <div
             className="card pad"
             role="radiogroup"
@@ -927,6 +981,8 @@ export function PublicInvoicePortalPage() {
                   maxDecimals={amountDecimals}
                   placeholder={moneyText(outstanding, currency)}
                   value={payAmount}
+                  keepRefusedPaste
+                  onRefusedChange={setAmountRefused}
                   onValueChange={(_, text) => setPayAmount(text)}
                 />
               </label>
@@ -940,6 +996,8 @@ export function PublicInvoicePortalPage() {
                   maxDecimals={moneyDecimals(currency)}
                   placeholder={moneyText(0, currency)}
                   value={tipAmount}
+                  keepRefusedPaste
+                  onRefusedChange={setTipRefused}
                   onValueChange={(_, text) => setTipAmount(text)}
                 />
               </label>
@@ -952,7 +1010,7 @@ export function PublicInvoicePortalPage() {
             </div>
           </div>
         ) : null}
-        {canPayOnline && !autoBillCard && cardChargeNote ? (
+        {(canPayOnline || balanceBlocked) && !autoBillCard && cardChargeNote ? (
           <div className="muted" style={{ fontSize: 12.5 }}>
             {cardChargeNote}
           </div>
@@ -1357,6 +1415,7 @@ export function PublicCheckoutPage() {
   const [state, setState] = useState<"idle" | "redirecting" | "unavailable" | "error">("idle");
   const [error, setError] = useState("");
   const [tip, setTip] = useState("");
+  useResetOnBack(() => setState((now) => (now === "redirecting" ? "idle" : now)));
 
   if (!slug) return <PortalMessage title="Checkout link not found" />;
   if (q.isLoading) return <Loading />;
@@ -1382,7 +1441,8 @@ export function PublicCheckoutPage() {
   const taxRate = tax ? num(tax.amount ?? tax.rate) : 0;
   const taxName = tax ? str(tax.name) : "";
   const tipValue = link.allowTips && tip.trim() ? Number(tip) : 0;
-  const tipOk = Number.isFinite(tipValue) && tipValue >= 0;
+  const tipTooLarge = tipValue > MAX_TIP;
+  const tipOk = Number.isFinite(tipValue) && tipValue >= 0 && !tipTooLarge;
   // The server's own sums (in the currency's decimals), so the page shows what Stripe is asked for.
   const sums = checkoutLinkTotalsMinor(price, taxRate, tipOk ? tipValue : 0, currency);
   const taxAmount = checkoutMinorNumber(sums.taxMinor, currency);
@@ -1546,7 +1606,11 @@ export function PublicCheckoutPage() {
                   onValueChange={(_, text) => setTip(text)}
                 />
                 {!tipOk ? (
-                  <div style={{ color: "#b91c1c", fontSize: 12.5 }}>Enter a tip of 0 or more.</div>
+                  <div style={{ color: "#b91c1c", fontSize: 12.5 }}>
+                    {tipTooLarge
+                      ? `Enter a tip up to ${money(MAX_TIP, currency)}.`
+                      : "Enter a tip of 0 or more."}
+                  </div>
                 ) : null}
               </div>
             ) : null}
@@ -1558,7 +1622,7 @@ export function PublicCheckoutPage() {
             <button
               type="submit"
               className="btn primary"
-              disabled={state === "redirecting"}
+              disabled={state === "redirecting" || !tipOk}
               style={{ width: "100%" }}
             >
               {state === "redirecting"

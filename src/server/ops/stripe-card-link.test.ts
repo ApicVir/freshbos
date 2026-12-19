@@ -351,8 +351,58 @@ describe("Link saved cards from Stripe", () => {
     const second = await t.request("POST", "/api/settings/stripe-saved-cards/apply", {
       links: [{ customerId: "cus_meta", paymentMethodId: "pm_acme", clientSourceId: "102" }],
     });
-    expect(second.json.data[0]).toMatchObject({ status: "skipped" });
+    expect(second.json.data[0]).toMatchObject({
+      status: "skipped",
+      reason: "That card is already saved for Acme Inc.",
+    });
     expect(getSavedCard(t.db, "102")).toBeNull();
+  });
+
+  it("says which client a card is already saved for, matched or not, so it can't be picked (#702)", async () => {
+    const t = await setup();
+    fakeStripe([
+      // No client has this email, and the ambiguous one names two others: the card is Acme's.
+      {
+        id: "cus_nobody",
+        email: "stranger@example.com",
+        metadata: {},
+        invoice_settings: { default_payment_method: card("pm_acme", "4242") },
+      },
+      {
+        id: "cus_shared",
+        email: "shared@example.com",
+        metadata: {},
+        invoice_settings: { default_payment_method: card("pm_shared", "1111") },
+      },
+    ]);
+    storeSavedCard(t.db, "101", {
+      customerId: "cus_nobody",
+      paymentMethodId: "pm_acme",
+      brand: "visa",
+      last4: "4242",
+      expMonth: 4,
+      expYear: 2031,
+    });
+    storeSavedCard(t.db, "103", {
+      customerId: "cus_shared",
+      paymentMethodId: "pm_shared",
+      brand: "visa",
+      last4: "1111",
+      expMonth: 4,
+      expYear: 2031,
+    });
+    const rows = Object.fromEntries(
+      (await preview(t)).json.data.map((r: any) => [r.customerId, r]),
+    );
+    expect(rows.cus_nobody).toMatchObject({
+      status: "linked_elsewhere",
+      savedOn: { sourceId: "101", name: "Acme Inc." },
+    });
+    // Saved on one of the clients the email names: it's linked already.
+    expect(rows.cus_shared).toMatchObject({
+      status: "linked",
+      savedOn: { sourceId: "103", name: "Initech" },
+    });
   });
 
   it("is for owners and admins only, and needs a Stripe key", async () => {
