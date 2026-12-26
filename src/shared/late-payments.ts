@@ -290,8 +290,15 @@ export function lateFeeProblem(input: unknown, currency?: string | null): string
   const fee = parseJson(input);
   if (!isRecord(fee)) return null;
   const value = fee.value;
+  for (const rate of [
+    fee.first_tax_percent ?? fee.firstTaxPercent,
+    fee.second_tax_percent ?? fee.secondTaxPercent,
+  ]) {
+    if (rate != null && !Number.isFinite(Number(rate)))
+      return "Late fee: Enter the tax rate as a number, like 7.50";
+  }
   if (typeof value !== "string" && typeof value !== "number") return null;
-  if (Number.isNaN(Number(value))) return "Late fee: Enter the amount as a number, like 12.50";
+  if (!Number.isFinite(Number(value))) return "Late fee: Enter the amount as a number, like 12.50";
   if (String(fee.type ?? "").toLowerCase() !== "flat" || !(Number(value) > 0)) return null;
   const problem = moneyAmountProblem(value, currency);
   return problem ? `Late fee: ${problem}` : null;

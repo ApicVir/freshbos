@@ -99,12 +99,27 @@ describe("over-precision amounts (#717)", () => {
   it("refuses a late fee that isn't a number instead of saving no fee", () => {
     const { invoice } = setup();
     for (const type of ["flat", "percent"])
-      for (const value of ["12,50", "1,250.00", "ten"])
+      for (const value of ["12,50", "1,250.00", "ten", "Infinity"])
         expect(() => invoice({ lateFee: { enabled: true, type, value, days: 7 } })).toThrow(
           /Late fee: .*as a number/,
         );
     for (const value of ["", "0", " 5 ", 5])
       expect(invoice({ lateFee: { enabled: true, type: "percent", value, days: 7 } })).toBeTruthy();
+  });
+
+  it("refuses a decimal comma in a late fee's tax instead of dropping the tax", () => {
+    const { invoice } = setup();
+    const fee = { enabled: true, type: "percent", value: "5", first_tax_name: "GST" };
+    for (const key of [
+      "first_tax_percent",
+      "firstTaxPercent",
+      "second_tax_percent",
+      "secondTaxPercent",
+    ])
+      expect(() => invoice({ lateFee: { ...fee, [key]: "7,50" } })).toThrow(
+        /Late fee: .*as a number/,
+      );
+    expect(invoice({ lateFee: { ...fee, first_tax_percent: "7.50" } })).toBeTruthy();
   });
 
   it("takes amounts already stored as they are (a recurring run, an import), rounding as before", () => {
