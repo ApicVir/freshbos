@@ -236,6 +236,36 @@ describe("findDamagedRecords", () => {
     }
   });
 
+  it("finds a tax payment 100 times too big when nobody typed the period it is for", () => {
+    const { sqlite, db } = seedCleanBooks(process.env.DATABASE_URL!);
+    try {
+      // The year's GST is $600.00, paid in quarters; "150,00" was saved as 15,000.00.
+      sqlite
+        .prepare(
+          "UPDATE invoice_lines SET unit_cost_amount = '12000.00', amount = '12000.00', tax_amount_1 = '600.00'",
+        )
+        .run();
+      sqlite.prepare("UPDATE invoices SET amount = '12600.00', paid_amount = '12600.00'").run();
+      const pay = sqlite.prepare(
+        `INSERT INTO tax_payments (source_id, tax_name, date, amount_minor, currency_code, created_at, updated_at)
+         VALUES (?, 'GST', ?, ?, 'USD', ?, ?)`,
+      );
+      for (const [id, date, minor] of [
+        ["q1", "2025-04-15", 15000],
+        ["q2", "2025-07-16", 1500000],
+        ["q3", "2025-10-15", 15000],
+      ] as const)
+        pay.run(id, date, minor, `${date}T10:00:00Z`, `${date}T10:00:00Z`);
+      expect(
+        findDamagedRecords(db, sqlite)
+          .findings.filter((f) => f.kind === "tax_payment_100x")
+          .flatMap((f) => f.recordIds),
+      ).toEqual(["q2"]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("handles KWD (3 decimals) and JPY (0 decimals) tax payments and leaves the database byte-for-byte identical via CLI", async () => {
     const dbPath = process.env.DATABASE_URL!;
     const { sqlite } = seedCleanBooks(dbPath);

@@ -526,7 +526,9 @@ export function findDamagedRecords(
     if (refMinor > 0 && absMinor >= refMinor * 50) {
       suspicious = true;
       comparisonText = `period ${start}..${end} ${tp.tax_name} tax is ${formatMinor(refMinor, decimals)} ${cur}`;
-    } else if (refMinor === 0) {
+    } else if (refMinor === 0 || (!tp.period_end && absMinor > refMinor)) {
+      // Nothing to hold it against, or more than the whole year's tax with no period typed: a
+      // quarter's payment 100 times too big is only 25 times the year's, so ask the other payments.
       const peers = taxPaymentRows
         .filter(
           (other) =>
