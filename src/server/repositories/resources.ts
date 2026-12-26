@@ -6921,12 +6921,17 @@ function billMoneyFromBody(
     const taxes = [slot(1), slot(2)].filter((t) => t.name || t.percent || t.explicitMinor !== null);
     const [a, b] = taxes.map((t) => t.name?.toLowerCase());
     if (a && a === b) throw httpError(400, `${who(label)} has the same tax twice`);
-    // Copied tax slots already put the compound tax second, even if settings have changed.
+    const explicitCompound =
+      typeof l.compoundedTax === "boolean"
+        ? l.compoundedTax
+        : typeof l.compounded_tax === "boolean"
+          ? l.compounded_tax
+          : undefined;
+    // A line that says whether its second tax compounds keeps its saved tax order and rule, even
+    // after Settings → Taxes changes (the same rule lineTaxSlots uses for invoices).
     const { swap, compounded } =
-      typeof l.compoundedTax === "boolean" &&
-      taxes.length === 2 &&
-      taxes.every((t) => t.explicitMinor !== null)
-        ? { swap: false, compounded: l.compoundedTax }
+      explicitCompound !== undefined && taxes.length === 2
+        ? { swap: false, compounded: explicitCompound }
         : lineCompounding({ taxName1: taxes[0]?.name, taxName2: taxes[1]?.name }, isCompound);
     if (swap) taxes.reverse();
     for (const [i, t] of taxes.entries()) {

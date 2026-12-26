@@ -204,6 +204,114 @@ describe("editing a bill", () => {
     expect((await get(open)).issueDate).toBe("2026-12-05");
     expect((await edit(open, { amount: "315.00", notes: "Still open" })).status).toBe(200);
   });
+
+  it("keeps a line's saved compound tax order and total when editing after tax settings change", async () => {
+    const qst = await api("POST", "resources/taxes", {
+      name: "QST",
+      amount: "10",
+      recoverable: true,
+      compound: true,
+    });
+    const bill = await newBill({
+      bill_number: "B-CMP",
+      issue_date: "2026-11-10",
+      due_date: "2026-11-30",
+      lines: [
+        {
+          description: "Parts",
+          quantity: 1,
+          unitCost: 100,
+          taxName1: "GST",
+          taxPercent1: "5",
+          taxName2: "QST",
+          taxPercent2: "10",
+        },
+      ],
+    });
+    expect(bill.amount).toBe("115.50");
+
+    // Turn QST compound OFF: total and QST taxable purchases must stay 115.50 / 105.00.
+    await api("PUT", `resources/taxes/${qst.sourceId}`, { compound: false });
+    const resOff = await edit(bill, {
+      notes: "Reviewed",
+      lines: [
+        {
+          description: "Parts",
+          quantity: 1,
+          unitCost: 100,
+          taxName1: "GST",
+          taxPercent1: "5",
+          taxName2: "QST",
+          taxPercent2: "10",
+          compoundedTax: true,
+        },
+      ],
+    });
+    expect(resOff.status).toBe(200);
+    expect((await get(bill)).amount).toBe("115.50");
+
+    // Even if GST becomes compound instead, the saved order (GST first, QST second) holds.
+    const gst = (await api("GET", "resources/taxes")).find(
+      (t: { name: string }) => t.name === "GST",
+    );
+    await api("PUT", `resources/taxes/${gst.sourceId}`, { compound: true });
+
+    const res = await edit(bill, {
+      notes: "Reviewed again",
+      lines: [
+        {
+          description: "Parts",
+          quantity: 1,
+          unitCost: 100,
+          taxName1: "GST",
+          taxPercent1: "5",
+          taxName2: "QST",
+          taxPercent2: "10",
+          compoundedTax: true,
+        },
+      ],
+    });
+    expect(res.status).toBe(200);
+    const after = await get(bill);
+    expect(after.amount).toBe("115.50");
+    expect(after.rawJson.lines[0]).toMatchObject({
+      tax_name1: "GST",
+      tax_amount1: { amount: "5.00" },
+      tax_name2: "QST",
+      tax_amount2: { amount: "10.50" },
+      compounded_tax: true,
+    });
+
+    const summary = runReport(app.db, "tax-summary", {
+      start: "2026-11-01",
+      end: "2026-11-30",
+      currency: "CAD",
+      method: "accrual",
+    });
+    const qstRow = summary.rows.find((r) => r.label === "QST");
+    expect(qstRow?.cells[3]).toBe(105);
+    expect(qstRow?.cells[4]).toBe(10.5);
+
+    // Explicit compoundedTax: false also keeps the line non-compound even while GST is compound.
+    const nonCompound = await edit(bill, {
+      lines: [
+        {
+          description: "Parts",
+          quantity: 1,
+          unitCost: 100,
+          taxName1: "GST",
+          taxPercent1: "5",
+          taxName2: "QST",
+          taxPercent2: "10",
+          compoundedTax: false,
+        },
+      ],
+    });
+    expect(nonCompound.status).toBe(200);
+    const plain = await get(bill);
+    expect(plain.amount).toBe("115.00");
+    expect(plain.rawJson.lines[0].compounded_tax).toBeUndefined();
+  });
 });
 
 describe("bills with several category lines", () => {
