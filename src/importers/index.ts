@@ -1855,8 +1855,9 @@ function importCreditNote(ctx: ImportContext, raw: JsonRecord) {
   const amount = money(raw.amount);
   amount.code ??= stringOrNull(raw.currency_code) ?? ctx.identity.baseCurrency;
   const paid = money(raw.paid);
-  const remainingAmount =
-    amount.amount && paid.amount ? remainingMoney(amount.amount, paid.amount, amount.code) : "0.00";
+  const remainingAmount = amount.amount
+    ? remainingMoney(amount.amount, paid.amount ?? "0", amount.code)
+    : formatMinor(0, moneyDecimals(amount.code));
 
   ctx.sqlite
     .prepare(
