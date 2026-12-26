@@ -11990,7 +11990,9 @@ function updateTypedResourceImpl(
             `${vendor || "This expense"} is on an invoice, so its ${changed.join(", ")} can't change. Remove it from the invoice first.`,
           );
       }
-      if (isPersonal && billable) throw httpError(400, "A personal expense can't be billable");
+      // One saved as both before this rule can still get a new note; it is left off invoices.
+      if (isPersonal && billable && !(existing.isPersonal && existing.billable))
+        throw httpError(400, "A personal expense can't be billable");
 
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,

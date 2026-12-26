@@ -507,6 +507,10 @@ describe("Personal expenses (#1008)", () => {
     app.sqlite
       .prepare("UPDATE expenses SET is_personal = 1 WHERE source_id = ?")
       .run(legacy.sourceId);
+    const noted = await app.request("PUT", `/api/expenses/${legacy.sourceId}`, {
+      notes: "Receipt",
+    });
+    expect(noted.status).toBe(200);
 
     const unbilled = await app.request(
       "POST",
