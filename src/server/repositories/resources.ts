@@ -7334,6 +7334,68 @@ function assertPaymentTotalsWithinCap(
     );
 }
 
+/**
+ * An invoice moves to another client with its payments (#1406), but only payments recorded by hand
+ * can move: one made from the current client's credit, or charged online through Stripe or PayPal,
+ * is money that really came from that client. Refuses (409) the move when the invoice has one.
+ */
+function assertInvoicePaymentsMovable(db: DatabaseClient, invoiceSourceId: string) {
+  const active = db
+    .select()
+    .from(payments)
+    .where(
+      and(
+        eq(payments.invoiceSourceId, invoiceSourceId),
+        sql`coalesce(${payments.visibilityState}, 0) <> 1`,
+      ),
+    )
+    .all();
+  const label = invoiceLabel(db, invoiceSourceId);
+  if (active.some((p) => p.fromCredit || p.creditNoteSourceId))
+    throw httpError(
+      409,
+      `Invoice #${label} was paid in part with its client's credit, so it can't move to another client: that credit belongs to the client it came from. Remove the credit payment first, or make a new invoice for the other client.`,
+    );
+  const online = active.map((p) => onlinePaymentGateway(p)).find(Boolean);
+  if (online)
+    throw httpError(
+      409,
+      `Invoice #${label} was paid in part online through ${online}, so it can't move to another client: that money came from the client who paid it. Make a new invoice for the other client instead.`,
+    );
+}
+
+/** Gives an invoice's payments (recorded by hand: assertInvoicePaymentsMovable) its new client. */
+function moveInvoicePaymentsToClient(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+  clientSourceId: string | null,
+) {
+  for (const p of db
+    .select({ sourceId: payments.sourceId, rawJson: payments.rawJson })
+    .from(payments)
+    .where(eq(payments.invoiceSourceId, invoiceSourceId))
+    .all()) {
+    // A deleted credit or online payment stays with the client it came from.
+    db.update(payments)
+      .set({
+        clientSourceId,
+        rawJson: {
+          ...(isRecord(p.rawJson) ? p.rawJson : {}),
+          clientid: clientSourceId ? Number(clientSourceId) || clientSourceId : 0,
+        },
+      })
+      .where(
+        and(
+          eq(payments.sourceId, p.sourceId),
+          sql`coalesce(${payments.fromCredit}, 0) = 0`,
+          isNull(payments.creditNoteSourceId),
+          sql`coalesce(${payments.gateway}, '') = ''`,
+        ),
+      )
+      .run();
+  }
+}
+
 /** The gateway an online payment went through (Stripe, PayPal…), or null for one recorded by hand. */
 export function onlinePaymentGateway(p: {
   gateway?: unknown;
@@ -10735,6 +10797,12 @@ function updateTypedResourceImpl(
         );
       }
 
+      // A move to another client takes its recorded payments along, unless the money came from the
+      // current client in a way that can't move: their credit, or a Stripe or PayPal charge (#1406).
+      const movingToClient =
+        clientSourceId !== ((existing.clientSourceId as string | null) ?? null);
+      if (movingToClient) assertInvoicePaymentsMovable(db, sourceId);
+
       const hasLinesUpdate = Array.isArray(body.lines);
       const hasDiscountTotal = setsDiscountTotal(body, existing, currency);
       const hasDiscountUpdate =
@@ -11128,8 +11196,12 @@ function updateTypedResourceImpl(
         .run();
       for (const pid of relinked) recomputeProjectTotals(db, pid);
       // Moved to another client: the invoice is for them now (src/server/repositories/document-client.ts).
-      if (clientSourceId !== (existing.clientSourceId ?? null))
+      if (movingToClient) {
         readdressForClient(db, "invoices", sourceId, clientSourceId);
+        moveInvoicePaymentsToClient(db, sourceId, clientSourceId);
+        const previousClient = (existing.clientSourceId as string | null) ?? null;
+        if (previousClient) recomputeClientBalances(db, previousClient);
+      }
 
       // As in FreshBooks, a late fee edited on an invoice becomes the client's late fee for their
       // future invoices.
@@ -15428,6 +15500,61 @@ export function recordClientCreditOnAccount(
     })
     .run();
   return recomputeCreditNoteBalance(db, sourceId) as Record<string, unknown>;
+}
+
+/**
+ * A payment for a client with no invoice (and not applied from a credit): the API's
+ * POST /api/resources/payments without an invoiceSourceId (#1407).
+ */
+export function isPaymentOnAccount(body: Record<string, unknown>): boolean {
+  const given = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== "";
+  return (
+    !given(body.invoiceSourceId ?? body.invoiceid) &&
+    !given(body.creditNoteSourceId ?? body.creditid) &&
+    !(body.fromCredit ?? body.from_credit)
+  );
+}
+
+/**
+ * Money a client paid with no invoice to put it on becomes their credit, as the part of a payment
+ * above an invoice's total does (#1407): an Overpayment credit with no invoice behind it (Dr Cash /
+ * Cr Client Credits, as recordClientCreditOnAccount books it), which Apply Credit can use on any of
+ * their invoices. The client statement lists it as the payment it was (src/shared/client-statement.ts).
+ */
+export function recordPaymentOnAccount(db: DatabaseClient, body: Record<string, unknown>) {
+  const biz = loadReportBusinessInfo(db);
+  const clientSourceId = str(body.clientSourceId ?? body.clientid);
+  if (!clientSourceId) throw httpError(400, "Choose the invoice or client this payment is for");
+  const currency = (
+    str(
+      body.currencyCode ?? body.currency_code ?? (isRecord(body.amount) ? body.amount.code : null),
+    ) ?? biz.baseCurrency
+  ).toUpperCase();
+  const amountVal = checkedPaymentAmount(body.amount, currency);
+  resolvePaymentLinks(
+    db,
+    {
+      invoiceSourceId: null,
+      clientSourceId,
+      creditNoteSourceId: null,
+      fromCredit: false,
+      currency,
+    },
+    biz.baseCurrency,
+  );
+  const date = str(body.date) ?? businessToday(biz);
+  if (!isRealIsoDate(date)) throw httpError(400, "Enter the payment date as YYYY-MM-DD");
+  assertDateUnlocked(db, date, "payment");
+  const type = str(body.type) ?? "Check";
+  const note = str(body.note ?? body.notes) ?? "";
+  return recordClientCreditOnAccount(db, {
+    clientSourceId,
+    currency,
+    amountMinor: parseMinor(amountVal, moneyScale(currency)),
+    date,
+    description: note || `${type} payment on account`,
+    extra: { payment_on_account: { type, note } },
+  });
 }
 
 function assertPaymentCurrency(invoiceCurrency: string, paymentCurrency: string) {
