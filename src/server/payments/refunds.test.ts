@@ -726,13 +726,12 @@ describe("refunding a Stripe payment", () => {
   it("only refunds Stripe payments", async () => {
     const s = await setup();
     const stripe = fakeStripe();
-    const manual = (
-      await s.t.request("POST", "/api/resources/payments", {
-        clientSourceId: s.client.sourceId,
-        amount: "10.00",
-        type: "Check",
-      })
-    ).json.data;
+    // A payment recorded by hand (the API makes one with no invoice the client's credit, #1407).
+    const manual = createTypedResource(s.t.db, "payments", {
+      clientSourceId: s.client.sourceId,
+      amount: "10.00",
+      type: "Check",
+    }) as Record<string, unknown>;
     expect((await s.t.request("POST", `/api/payments/${manual.sourceId}/refund`, {})).status).toBe(
       409,
     );
