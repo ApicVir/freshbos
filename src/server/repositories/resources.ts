@@ -10708,11 +10708,30 @@ function updateTypedResourceImpl(
         body,
         writingStoredAmounts() ? false : effectiveClientCurrency,
       );
-      if (clientCurrencyChanged && clientLateFee === undefined && !writingStoredAmounts()) {
-        const keptFee = normalizeLateFee(existing.lateFeeJson);
+      if (clientCurrencyChanged && !writingStoredAmounts()) {
+        const keptFee = clientLateFee === undefined ? normalizeLateFee(existing.lateFeeJson) : null;
         if (keptFee?.enabled) {
           const problem = lateFeeProblem(keptFee, effectiveClientCurrency);
           if (problem) throw httpError(400, problem);
+        }
+        // Projects take their currency from this client, even when the project itself isn't edited.
+        const linked = db
+          .select({
+            fixedPrice: projects.fixedPriceAmount,
+            rate: projects.rateAmount,
+            active: projects.active,
+            rawJson: projects.rawJson,
+          })
+          .from(projects)
+          .where(eq(projects.clientSourceId, sourceId))
+          .all();
+        for (const project of linked) {
+          if (projectVisibility(project) === 1) continue;
+          for (const value of [project.fixedPrice, project.rate]) {
+            const problem = currencyDecimalsProblem(value ?? "0", effectiveClientCurrency);
+            if (problem)
+              throw httpError(400, `Check this client's project prices and rates. ${problem}`);
+          }
         }
       }
       const portalHolderAuthorized = options.portalHolderAuthorized !== false;

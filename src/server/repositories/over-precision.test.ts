@@ -345,6 +345,27 @@ describe("over-precision amounts (#717)", () => {
     ).toThrow(/JPY amounts are whole numbers, with no decimals/);
   });
 
+  it("checks inherited project prices and rates when the client changes currency", () => {
+    const { db } = setup("KWD");
+    const client = createTypedResource(db, "clients", {
+      organization: "Dune Studio",
+      currencyCode: "KWD",
+    }) as { sourceId: string };
+    const change = (currencyCode: string) =>
+      updateTypedResource(db, "clients", client.sourceId, { currencyCode });
+    for (const field of ["fixedPriceAmount", "rateAmount"]) {
+      const project = createTypedResource(db, "projects", {
+        clientSourceId: client.sourceId,
+        title: field,
+        [field]: "12.345",
+      }) as { sourceId: string };
+      expect(() => change("USD")).toThrow(/2 decimal places/);
+      expect(() => change("JPY")).toThrow(/whole numbers/);
+      updateTypedResource(db, "projects", project.sourceId, { [field]: "12" });
+    }
+    expect(change("JPY")).toMatchObject({ currencyCode: "JPY" });
+  });
+
   it("refuses fractional whole-unit rates and currency changes on items, services, serviceRates, tasks, projects and clients", () => {
     const { db } = setup();
 
