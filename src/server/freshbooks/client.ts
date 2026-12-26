@@ -301,14 +301,15 @@ export class FreshBooksClient {
     };
   }
 
-  /** One page of a list. `search` adds filters, e.g. `{ vis_state: 1 }` for deleted records. */
+  /** One page of a list. `search` adds `search[k]=v` filters; `extraQuery` adds plain `k=v` params (used by reports). */
   async fetchPage(
     endpoint: EndpointDefinition,
     page = 1,
     perPage = 100,
     search: Record<string, string | number> = {},
+    extraQuery: Record<string, string | number | boolean> = {},
   ): Promise<FreshBooksPage> {
-    return this.fetchPageWithOptions(endpoint, page, perPage, true, search);
+    return this.fetchPageWithOptions(endpoint, page, perPage, true, search, extraQuery);
   }
 
   async fetchPageWithoutIncludes(
@@ -316,8 +317,9 @@ export class FreshBooksClient {
     page = 1,
     perPage = 100,
     search: Record<string, string | number> = {},
+    extraQuery: Record<string, string | number | boolean> = {},
   ): Promise<FreshBooksPage> {
-    return this.fetchPageWithOptions(endpoint, page, perPage, false, search);
+    return this.fetchPageWithOptions(endpoint, page, perPage, false, search, extraQuery);
   }
 
   private async fetchPageWithOptions(
@@ -326,8 +328,9 @@ export class FreshBooksClient {
     perPage: number,
     withIncludes: boolean,
     search: Record<string, string | number> = {},
+    extraQuery: Record<string, string | number | boolean> = {},
   ): Promise<FreshBooksPage> {
-    const query: Query = { ...endpoint.query };
+    const query: Query = { ...endpoint.query, ...extraQuery };
     for (const [key, value] of Object.entries(search)) query[`search[${key}]`] = value;
     if (endpoint.supportsPagination) {
       query[endpoint.pageQuery?.page ?? "page"] = page;
@@ -370,9 +373,11 @@ export function parsePage(
   const collection = keys.map((key) => getNested(result, key)).find((v) => v !== undefined);
   const data = Array.isArray(collection)
     ? collection
-    : endpoint.collectionKey
-      ? []
-      : [result].filter(Boolean);
+    : isRecord(collection) && !Array.isArray(collection) && Object.keys(collection).length > 0
+      ? [collection]
+      : endpoint.collectionKey
+        ? []
+        : [result].filter(Boolean);
   const pagination = getPagination(result);
   // Some lists (team members) give page, per_page and total but no page count.
   const pages =

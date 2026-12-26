@@ -549,51 +549,166 @@ export const freshBooksEndpoints: EndpointDefinition[] = [
   },
 ];
 
+export type ReportQueryOptions = {
+  startDate?: string;
+  endDate?: string;
+  currencyCode?: string;
+  cashBased?: boolean;
+};
+
+/**
+ * Query parameters verified in FreshBooks' official Node.js SDK
+ * (github.com/freshbooks/freshbooks-nodejs-sdk: APIClient.ts, SearchQueryBuilder.ts
+ * AccountingReportsResource, TaxSummaryReport.ts, ProfitLossReport.ts, PaymentsCollectedReport.ts,
+ * PaymentsCollectedReport.test.ts).
+ *
+ * Reports not in the official SDKs (invoice_details, trial_balance, manual_journal_entry) have no
+ * unverified parameters guessed here.
+ */
+export const REPORT_QUERY_SUPPORT: Record<
+  string,
+  { dates: boolean; currency: boolean; cashBased: boolean }
+> = {
+  "report:taxsummary": { dates: true, currency: true, cashBased: true },
+  "report:profitloss_entity": { dates: true, currency: true, cashBased: true },
+  "report:payments_collected": { dates: true, currency: true, cashBased: false },
+  "report:invoice_details": { dates: false, currency: false, cashBased: false },
+  "report:trial_balance": { dates: false, currency: false, cashBased: false },
+  "report:manual_journal_entry": { dates: false, currency: false, cashBased: false },
+};
+
+/** Plain query parameters (`key=value`, not `search[key]=value`) for a FreshBooks report request. */
+export function reportQueryParams(
+  endpointId: string,
+  options: ReportQueryOptions = {},
+): Record<string, string> {
+  const support = REPORT_QUERY_SUPPORT[endpointId];
+  if (!support) return {};
+  const query: Record<string, string> = {};
+  if (support.dates && options.startDate) query.start_date = options.startDate;
+  if (support.dates && options.endDate) query.end_date = options.endDate;
+  if (support.currency && options.currencyCode)
+    query.currency_code = options.currencyCode.toUpperCase();
+  if (support.cashBased && options.cashBased !== undefined)
+    query.cash_based = options.cashBased ? "true" : "false";
+  return query;
+}
+
+export type ReportRequestSpec = {
+  id: string;
+  query: Record<string, string>;
+};
+
+/**
+ * Builds the deterministic list of FreshBooks report requests for the given periods and currencies.
+ * Undocumented report endpoints return a single unparameterized request rather than guessing params.
+ */
+export function buildReportRequests(
+  endpointId: string,
+  periods: Array<{ startDate: string; endDate: string }>,
+  currencies: string[],
+  bases: boolean[] = [false, true],
+): ReportRequestSpec[] {
+  const support = REPORT_QUERY_SUPPORT[endpointId];
+  if (!support || (!support.dates && !support.currency && !support.cashBased)) {
+    return [{ id: `${endpointId}:default`, query: {} }];
+  }
+  const effectivePeriods = support.dates ? periods : [{ startDate: "", endDate: "" }];
+  const effectiveCurrencies = support.currency ? currencies : [""];
+  const effectiveBases = support.cashBased ? bases : [undefined];
+  if (effectivePeriods.length === 0 || effectiveCurrencies.length === 0) {
+    return [{ id: `${endpointId}:default`, query: {} }];
+  }
+  const specs: ReportRequestSpec[] = [];
+  for (const period of effectivePeriods) {
+    for (const currencyCode of effectiveCurrencies) {
+      for (const cashBased of effectiveBases) {
+        const query = reportQueryParams(endpointId, {
+          startDate: period.startDate || undefined,
+          endDate: period.endDate || undefined,
+          currencyCode: currencyCode || undefined,
+          cashBased,
+        });
+        const basisTag = cashBased === undefined ? "default" : cashBased ? "cash" : "accrual";
+        const id = [
+          endpointId,
+          period.startDate || "all",
+          period.endDate || "all",
+          currencyCode ? currencyCode.toUpperCase() : "all",
+          basisTag,
+        ].join(":");
+        specs.push({ id, query });
+      }
+    }
+  }
+  return specs;
+}
+
 const reportDefinitions = [
   {
     id: "report:invoice_details",
     label: "Invoice Details",
     base: "accounting",
     path: "/reports/accounting/invoice_details",
+    collectionKey: "invoice_details",
+    collectionKeyAliases: ["report"],
   },
   {
     id: "report:manual_journal_entry",
     label: "Manual Journal Entry",
     base: "accountingBusiness",
     path: "/reports/manual_journal_entry_report",
+    collectionKey: "manual_journal_entry_report",
+    collectionKeyAliases: ["report"],
   },
   {
     id: "report:payments_collected",
     label: "Payments Collected",
     base: "accounting",
     path: "/reports/accounting/payments_collected",
+    collectionKey: "payments_collected",
+    collectionKeyAliases: ["report"],
   },
   {
     id: "report:profitloss_entity",
     label: "Profit Loss",
     base: "accounting",
     path: "/reports/accounting/profitloss_entity",
+    collectionKey: "profitloss",
+    collectionKeyAliases: ["profitloss_entity", "report"],
   },
   {
     id: "report:taxsummary",
     label: "Tax Summary",
     base: "accounting",
     path: "/reports/accounting/taxsummary",
+    collectionKey: "taxsummary",
+    collectionKeyAliases: ["report"],
   },
   {
     id: "report:trial_balance",
     label: "Trial Balance",
     base: "accounting",
     path: "/reports/accounting/trial_balance",
+    collectionKey: "trial_balance",
+    collectionKeyAliases: ["report"],
   },
-] satisfies Array<{ id: string; label: string; base: FreshBooksBase; path: string }>;
+] satisfies Array<{
+  id: string;
+  label: string;
+  base: FreshBooksBase;
+  path: string;
+  collectionKey: string;
+  collectionKeyAliases: string[];
+}>;
 
 export const reportEndpoints: EndpointDefinition[] = reportDefinitions.map((report) => ({
   id: report.id,
   label: report.label,
   base: report.base,
   path: report.path,
-  collectionKey: "report",
+  collectionKey: report.collectionKey,
+  collectionKeyAliases: report.collectionKeyAliases,
   scopes:
     report.id === "report:manual_journal_entry" ? ["user:account:read"] : ["user:reports:read"],
   supportsPagination: false,

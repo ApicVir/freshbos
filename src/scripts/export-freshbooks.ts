@@ -8,10 +8,20 @@ import path from "node:path";
 import { getConfig } from "./lib/config";
 import { createChecksum, FreshBooksClient } from "./lib/freshbooks-client";
 import { FRESHBOOKS_USERS_ME_PATH } from "../server/freshbooks/client";
-import { allFreshBooksEndpoints } from "../shared/freshbooks-endpoints";
+import { allFreshBooksEndpoints, buildReportRequests } from "../shared/freshbooks-endpoints";
 import type { EndpointDefinition, SnapshotManifest, SnapshotManifestEntry } from "../shared/types";
 
-const args = new Set(process.argv.slice(2));
+const argValue = (name: string) =>
+  process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(`--${name}=`.length);
+const reportStart = argValue("start");
+const reportEnd = argValue("end");
+const reportCurrencies = (argValue("currency") ?? "")
+  .split(",")
+  .map((c) => c.trim().toUpperCase())
+  .filter(Boolean);
+const reportBasisArg = argValue("basis");
+const reportBases: boolean[] =
+  reportBasisArg === "cash" ? [true] : reportBasisArg === "accrual" ? [false] : [false, true];
 const selected = process.argv
   .slice(2)
   .filter((arg) => arg.startsWith("--only="))
@@ -76,6 +86,7 @@ async function exportEndpoint(endpoint: EndpointDefinition): Promise<SnapshotMan
     return exportDependentEndpoint(endpoint, "services", "service/{id}/rate");
   if (endpoint.id === "invoicePaymentOptions")
     return exportDependentEndpoint(endpoint, "invoices", "invoice/{id}/payment_options");
+  if (endpoint.id.startsWith("report:")) return exportReportEndpoint(endpoint, endpointDir);
 
   const files: string[] = [];
   const allRecords: unknown[] = [];
@@ -118,7 +129,7 @@ async function exportEndpoint(endpoint: EndpointDefinition): Promise<SnapshotMan
       status: "ok",
     };
   } catch (error) {
-    if (!args.has("--strict")) {
+    if (!process.argv.includes("--strict")) {
       const message = error instanceof Error ? error.message : String(error);
       console.warn(`${endpoint.id}: skipped (${message.split("\n")[0]})`);
 
@@ -137,6 +148,106 @@ async function exportEndpoint(endpoint: EndpointDefinition): Promise<SnapshotMan
       };
     }
 
+    throw error;
+  }
+}
+
+function exportedReportScope(): {
+  periods: Array<{ startDate: string; endDate: string }>;
+  currencies: string[];
+} {
+  const years = new Set<string>();
+  const currencies = new Set<string>(reportCurrencies);
+  const scan = (endpointId: string, dateKey: string) => {
+    for (const raw of exportedRecords.get(endpointId) ?? []) {
+      if (!isRecord(raw)) continue;
+      const d = typeof raw[dateKey] === "string" ? raw[dateKey] : "";
+      const y = d.slice(0, 4);
+      if (/^\d{4}$/.test(y)) years.add(y);
+      if (reportCurrencies.length === 0) {
+        const amt = isRecord(raw.amount) ? raw.amount : null;
+        const c =
+          (typeof raw.currency_code === "string" && raw.currency_code) ||
+          (amt && typeof amt.code === "string" && amt.code) ||
+          "";
+        if (c) currencies.add(c.toUpperCase());
+      }
+    }
+  };
+  scan("invoices", "create_date");
+  scan("payments", "date");
+  scan("expenses", "date");
+  scan("bills", "issue_date");
+  scan("creditNotes", "create_date");
+  scan("otherIncomes", "date");
+
+  const periods =
+    reportStart && reportEnd
+      ? [{ startDate: reportStart, endDate: reportEnd }]
+      : [...years].sort().map((y) => ({ startDate: `${y}-01-01`, endDate: `${y}-12-31` }));
+  return { periods, currencies: [...currencies].sort() };
+}
+
+async function exportReportEndpoint(
+  endpoint: EndpointDefinition,
+  endpointDir: string,
+): Promise<SnapshotManifestEntry> {
+  const { periods, currencies } = exportedReportScope();
+  const specs = buildReportRequests(endpoint.id, periods, currencies, reportBases);
+  const files: string[] = [];
+  const allRecords: unknown[] = [];
+
+  try {
+    for (let i = 0; i < specs.length; i += 1) {
+      const spec = specs[i]!;
+      const pageData = await client.fetchPage(endpoint, 1, 100, {}, spec.query);
+      const tagged = pageData.data.map((item) =>
+        isRecord(item) ? { ...item, id: spec.id, _query: spec.query } : item,
+      );
+      allRecords.push(...tagged);
+      const filename = `page-${String(i + 1).padStart(4, "0")}.json`;
+      const filePath = path.join(endpointDir, filename);
+      await writeFile(filePath, `${JSON.stringify(pageData.raw, null, 2)}\n`);
+      files.push(path.relative(exportDir, filePath));
+    }
+
+    const recordsPath = path.join(endpointDir, "records.json");
+    await writeFile(recordsPath, `${JSON.stringify(allRecords, null, 2)}\n`);
+    files.push(path.relative(exportDir, recordsPath));
+    exportedRecords.set(endpoint.id, allRecords);
+
+    console.log(`${endpoint.id}: exported ${allRecords.length} report run(s)`);
+
+    return {
+      endpointId: endpoint.id,
+      label: endpoint.label,
+      path: endpoint.path,
+      exportedAt: new Date().toISOString(),
+      pages: specs.length,
+      total: allRecords.length,
+      records: allRecords.length,
+      files,
+      checksum: createChecksum(allRecords),
+      status: "ok",
+    };
+  } catch (error) {
+    if (!process.argv.includes("--strict")) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`${endpoint.id}: skipped (${message.split("\n")[0]})`);
+      return {
+        endpointId: endpoint.id,
+        label: endpoint.label,
+        path: endpoint.path,
+        exportedAt: new Date().toISOString(),
+        pages: 0,
+        total: 0,
+        records: 0,
+        files,
+        checksum: createChecksum([]),
+        status: "skipped",
+        error: message,
+      };
+    }
     throw error;
   }
 }
