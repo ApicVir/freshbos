@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import {
   actionSavesMoney,
   canonicalMoneyKind,
+  IDEMPOTENCY_CONFLICT_MESSAGE,
   lookupReceipt,
   normalizeRequestId,
   saveReceipt,
@@ -15863,7 +15864,15 @@ function executeSyncResourceAction(
             ),
           )
           .get();
-        if (prior)
+        if (prior) {
+          const askedCredit =
+            resource === "creditNotes" ? sourceId : str(body.creditNoteSourceId ?? body.creditid);
+          const asked = str(body.amount);
+          if (
+            (askedCredit && askedCredit !== prior.creditNoteSourceId) ||
+            (asked && parseMinor(asked, 3) !== parseMinor(prior.amount, 3))
+          )
+            throw httpError(409, IDEMPOTENCY_CONFLICT_MESSAGE);
           return {
             ok: true,
             data: getResource(db, "invoices", inv.sourceId),
@@ -15873,6 +15882,7 @@ function executeSyncResourceAction(
             payment: getResource(db, "payments", prior.sourceId),
             replayed: true,
           };
+        }
       }
       // A fraction in a whole-unit currency is checked below: only the exact residue of the credit
       // or the invoice may be applied (#508).

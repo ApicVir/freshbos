@@ -1124,6 +1124,23 @@ describe("repeats and copies", () => {
     expect(b.count("payments")).toBe(2);
   });
 
+  it("keeps to the first credit when it was applied before ids were kept in the database", async () => {
+    const { b, invoice, credit } = await setupBook();
+    const path = `/api/resources/invoices/${invoice.sourceId}/actions/apply_credit`;
+    const body = { creditNoteSourceId: credit.sourceId, amount: "40.00", requestId: "credit-old" };
+    expect((await b.req("POST", path, body)).status).toBe(200);
+    // As an older version saved it: the id on the payment itself, no receipt.
+    b.raw.exec("DELETE FROM request_receipts");
+    b.raw.exec("UPDATE payments SET raw_json = json_set(raw_json, '$.request_id', 'credit-old')");
+
+    const again = await b.req("POST", path, { ...body, amount: 40 });
+    expect(again.status).toBe(200);
+    expect(again.json.replayed).toBe(true);
+    expect((await b.req("POST", path, { ...body, amount: "80.00" })).status).toBe(409);
+    expect((await b.req("POST", path, { ...body, creditNoteSourceId: "other" })).status).toBe(409);
+    expect(b.count("payments")).toBe(1);
+  });
+
   it("reads an id sent as a number, and tells apart long ids that start the same", async () => {
     const { b } = await setupBook();
     const send = (clientRequestId: unknown) =>
