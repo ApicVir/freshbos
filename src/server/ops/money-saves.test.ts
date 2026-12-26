@@ -1142,4 +1142,71 @@ describe("repeats and copies", () => {
     expect((await send(`${long}2`)).json.replayed).toBeUndefined();
     expect(b.count("tax_payments")).toBe(3);
   });
+
+  it("copies an invoice, a credit note and an expense once when Duplicate is sent again", async () => {
+    const setup = await setupBook();
+    let b = setup.b;
+    const expense = (
+      await b.req("POST", "/api/expenses", {
+        vendor: "Paper Co",
+        amount: "12.00",
+        date: "2026-02-03",
+      })
+    ).json.data;
+    for (const [resource, table, sourceId] of [
+      ["invoices", "invoices", setup.invoice.sourceId],
+      ["creditNotes", "credit_notes", setup.credit.sourceId],
+      ["expenses", "expenses", expense.sourceId],
+    ]) {
+      const path = `/api/resources/${resource}/${sourceId}/actions/duplicate`;
+      const before = b.count(table);
+      const first = await b.req("POST", path, { clientRequestId: "copy-1" });
+      expect(first.status, JSON.stringify(first.json)).toBe(200);
+      b = openBook(b);
+      const again = await b.req("POST", path, { clientRequestId: "copy-1" });
+      expect(again.status).toBe(200);
+      expect(again.json.replayed, resource).toBe(true);
+      expect(again.json.sourceId).toBe(first.json.sourceId);
+      expect(again.json.data.sourceId).toBe(first.json.sourceId);
+      expect(b.count(table), resource).toBe(before + 1);
+      // A new id, or none, is a second copy on purpose.
+      const other = await b.req("POST", path, { clientRequestId: "copy-2" });
+      expect(other.json.replayed).toBeUndefined();
+      expect((await b.req("POST", path, {})).json.replayed).toBeUndefined();
+      expect(b.count(table), resource).toBe(before + 3);
+    }
+    // Copying something that isn't money keeps nothing.
+    const kept = b.count("request_receipts");
+    await b.req("POST", `/api/resources/clients/${setup.client.sourceId}/actions/duplicate`, {
+      clientRequestId: "copy-3",
+    });
+    expect(b.count("request_receipts")).toBe(kept);
+  });
+
+  it("doesn't show a copy that has moved to a client the person can't see", async () => {
+    const { b, client, invoice } = await setupBook();
+    const other = (await b.req("POST", "/api/resources/clients", { organization: "Initech" })).json
+      .data;
+    const ownerCookie = b.app.getCookie();
+    const admin = await inviteMember(b.app, ownerCookie, "admin", "admin@example.com");
+    await b.req("PUT", `/api/team-members/${admin.userSourceId}`, {
+      clientAccess: { mode: "specific", clientIds: [client.sourceId] },
+    });
+    b.app.setCookie(admin.cookie);
+    const path = `/api/resources/invoices/${invoice.sourceId}/actions/duplicate`;
+    const copy = await b.req("POST", path, { clientRequestId: "copy-1" });
+    expect(copy.status).toBe(200);
+    b.app.setCookie(ownerCookie);
+    expect(
+      (
+        await b.req("PUT", `/api/resources/invoices/${copy.json.sourceId}`, {
+          clientSourceId: other.sourceId,
+        })
+      ).status,
+    ).toBe(200);
+    b.app.setCookie(admin.cookie);
+    const again = await b.req("POST", path, { clientRequestId: "copy-1" });
+    expect(again.status).toBe(404);
+    expect(again.json.data).toBeUndefined();
+  });
 });

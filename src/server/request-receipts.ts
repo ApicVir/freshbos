@@ -34,6 +34,15 @@ export const MONEY_CREATE_RESOURCES: ReadonlySet<string> = new Set([
   "billPayments",
 ]);
 
+/** Whether an action makes a money record of its own, so a repeat with the same id counts once. */
+export function actionSavesMoney(resource: string, action: string): boolean {
+  return (
+    action === "refund_credit" ||
+    action === "apply_credit" ||
+    (action === "duplicate" && MONEY_CREATE_RESOURCES.has(resource))
+  );
+}
+
 /** Canonical kind name so aliases like `otherIncome` and `otherIncomes` share one receipt scope. */
 export function canonicalMoneyKind(resource: string): string {
   return resource === "otherIncome" ? "otherIncomes" : resource;

@@ -1440,7 +1440,7 @@ async function handleSingleMessage(ctx: OpContext, msg: unknown): Promise<JsonRp
       },
       serverInfo: SERVER_INFO,
       instructions:
-        "BosBooks accounting & invoicing MCP server. Use get_business_profile or get_dashboard_summary for context, list_* / get_* / run_report to inspect data, and create_* / update_* / invoice_action to make changes. Pass a fresh clientRequestId (such as a UUID) on money creates (create_invoice, create_payment, create_expense, create_resource for bills/billPayments/creditNotes/otherIncomes, and invoice_action apply_credit) so a retried call counts once.",
+        "BosBooks accounting & invoicing MCP server. Use get_business_profile or get_dashboard_summary for context, list_* / get_* / run_report to inspect data, and create_* / update_* / invoice_action to make changes. Pass a fresh clientRequestId (such as a UUID) on money creates (create_invoice, create_payment, create_expense, create_resource for bills/billPayments/creditNotes/otherIncomes, and invoice_action apply_credit or duplicate) so a retried call counts once.",
     });
   }
 

@@ -1,5 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { lookupReceipt, normalizeRequestId, saveReceipt } from "../request-receipts";
+import {
+  actionSavesMoney,
+  canonicalMoneyKind,
+  lookupReceipt,
+  normalizeRequestId,
+  saveReceipt,
+} from "../request-receipts";
 import { assertDemoTemplateRoom } from "../demo/limits";
 import { documentStyleForUpdate } from "../../shared/document-style";
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
@@ -14802,14 +14808,17 @@ export async function executeResourceAction(
     return result;
   }
   return inTransaction(db, () => {
-    const isMoneyAction = action === "refund_credit" || action === "apply_credit";
-    const actionReqId = isMoneyAction
+    const actionReqId = actionSavesMoney(resource, action)
       ? (normalizeRequestId(body.clientRequestId) ?? normalizeRequestId(body.requestId))
       : null;
     let receipt: ReturnType<typeof lookupReceipt> | null = null;
     if (actionReqId) {
       const { clientRequestId: _cid, requestId: _rid, ...payloadBody } = body;
-      const scope = [options.actor?.userSourceId ?? "", `action:${action}`];
+      const scope = [
+        options.actor?.userSourceId ?? "",
+        `action:${action}`,
+        ...(action === "duplicate" ? [canonicalMoneyKind(resource)] : []),
+      ];
       const payload =
         action === "refund_credit"
           ? { sourceId, body: payloadBody }
@@ -14829,6 +14838,15 @@ export async function executeResourceAction(
               "This credit refund was already recorded and has since been deleted.",
             );
           return { ok: true, data: cn, refund, replayed: true };
+        }
+        if (action === "duplicate") {
+          const saved = receipt.prior.result as { sourceId: string };
+          const copy = getResource(db, resource, saved.sourceId);
+          if (!copy) throw httpError(409, "This copy was already made and has since been deleted.");
+          const clientId = str((copy as Record<string, unknown>).clientSourceId);
+          if (clientId && options.canSeeClient && !options.canSeeClient(clientId))
+            throw httpError(404, "Not found");
+          return { ok: true, data: copy, sourceId: saved.sourceId, replayed: true };
         }
         const saved = receipt.prior.result as {
           invoiceSourceId: string;
@@ -14863,6 +14881,9 @@ export async function executeResourceAction(
       if (action === "refund_credit") {
         const refundId = String((result as { refund?: { id?: unknown } }).refund?.id ?? "");
         saveReceipt(db, receipt.key, receipt.fingerprint, { sourceId, refundId });
+      } else if (action === "duplicate") {
+        const copyId = String((result as { sourceId?: unknown }).sourceId ?? "");
+        saveReceipt(db, receipt.key, receipt.fingerprint, { sourceId: copyId });
       } else if (action === "apply_credit") {
         const res = result as {
           data?: { sourceId?: unknown };
