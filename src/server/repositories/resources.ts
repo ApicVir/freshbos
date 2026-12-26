@@ -13131,8 +13131,17 @@ function updateTypedResourceImpl(
           400,
           "This income has sales tax. Send its taxes with the new amount (an empty list removes the tax).",
         );
+      // Taxes sent as they were also keep which was on top, whatever they are set to today.
+      const sentTaxes = otherIncomeTaxes(body.taxes ?? body.taxesJson, incomeCurrency);
+      const unchanged = previousTaxes.every(
+        (t, i) => t.name === sentTaxes[i]?.name && t.amountMinor === sentTaxes[i].amountMinor,
+      );
+      const isCompound = compoundTaxes(db);
+      const wasCompound = (name: string) =>
+        (unchanged ? previousTaxes.find((t) => t.name === name)?.compound : null) ??
+        isCompound(name);
       const taxesJson = taxesSent
-        ? otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson, incomeCurrency, compoundTaxes(db))
+        ? otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson, incomeCurrency, wasCompound)
         : (existing.taxesJson as unknown);
       assertOtherIncomeTaxFits(amount, taxesJson, incomeCurrency);
       const note =
