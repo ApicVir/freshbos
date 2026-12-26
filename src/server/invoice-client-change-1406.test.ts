@@ -125,6 +125,72 @@ describe("changing the client of a part-paid invoice (#1406)", () => {
     }, 30_000);
   }
 
+  it("refuses the move when its overpayment already paid another invoice", async () => {
+    const { app, acme, initech, invoice, statement } = await setup();
+    const overpaid = await invoice(acme, 100);
+    const second = await invoice(acme, 40);
+    await app.request("POST", "/api/resources/payments", {
+      invoiceSourceId: overpaid,
+      amount: 140,
+      date: "2026-02-05",
+      type: "Check",
+    });
+    const applied = await app.request(
+      "POST",
+      `/api/resources/invoices/${second}/actions/apply_credit`,
+      { amount: 40, date: "2026-02-06" },
+    );
+    expect(applied.status, JSON.stringify(applied.json)).toBe(200);
+    expect(await statement(acme)).toBe(0);
+
+    const moved = await app.request("PUT", `/api/resources/invoices/${overpaid}`, {
+      clientSourceId: initech,
+    });
+    expect(await statement(acme)).toBe(0);
+    expect(await statement(initech)).toBe(0);
+    expect(moved.status).toBe(409);
+    expect(moved.json.error).toContain("was overpaid, and that credit was already");
+  }, 30_000);
+
+  it("moves an overpayment nobody has used yet along with the invoice", async () => {
+    const { app, acme, initech, invoice, statement } = await setup();
+    const inv = await invoice(acme, 100);
+    await app.request("POST", "/api/resources/payments", {
+      invoiceSourceId: inv,
+      amount: 140,
+      date: "2026-02-05",
+      type: "Check",
+    });
+    const moved = await app.request("PUT", `/api/resources/invoices/${inv}`, {
+      clientSourceId: initech,
+    });
+    expect(moved.status, JSON.stringify(moved.json)).toBe(200);
+    expect(await statement(acme)).toBe(0);
+    expect(await statement(initech)).toBe(-4000);
+  }, 30_000);
+
+  it("refuses the move when a payment is in a locked period", async () => {
+    const { app, acme, initech, invoice, statement } = await setup();
+    const inv = await invoice(acme, 100);
+    await app.request("POST", "/api/resources/payments", {
+      invoiceSourceId: inv,
+      amount: 40,
+      date: "2026-01-25",
+      type: "Check",
+    });
+    const locked = await app.request("PUT", "/api/settings/accounting", {
+      financialLockDate: "2026-01-31",
+    });
+    expect(locked.status, JSON.stringify(locked.json)).toBe(200);
+
+    const moved = await app.request("PUT", `/api/resources/invoices/${inv}`, {
+      clientSourceId: initech,
+    });
+    expect(moved.status).toBe(409);
+    expect(moved.json.error).toMatch(/locked/i);
+    expect(await statement(acme)).toBe(6000);
+  }, 30_000);
+
   it("moves an unpaid invoice as before", async () => {
     const { app, acme, initech, invoice, statement } = await setup();
     const inv = await invoice(acme, 100);

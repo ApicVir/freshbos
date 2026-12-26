@@ -7343,6 +7343,15 @@ function assertInvoicePaymentsMovable(db: DatabaseClient, invoiceSourceId: strin
       409,
       `Invoice #${label} was paid in part online through ${online}, so it can't move to another client: that money came from the client who paid it. Make a new invoice for the other client instead.`,
     );
+  // A locked period's reports name the client who paid, so a payment dated in it can't move.
+  for (const p of active) assertTransactionUnlocked(db, "payments", p.sourceId);
+  // An overpayment moves with the invoice too, unless the current client has used that credit.
+  const overpayment = linkedOverpaymentCredit(db, invoiceSourceId);
+  if (overpayment && creditUsage(db, overpayment).usedMinor > 0)
+    throw httpError(
+      409,
+      `Invoice #${label} was overpaid, and that credit was already ${describeCreditUse(db, overpayment, (overpayment.currencyCode || loadReportBusinessInfo(db).baseCurrency).toUpperCase())}, so the invoice can't move to another client. Undo that first, or make a new invoice for the other client instead.`,
+    );
 }
 
 /** Gives an invoice's payments (recorded by hand: assertInvoicePaymentsMovable) its new client. */
