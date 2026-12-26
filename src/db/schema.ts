@@ -2422,3 +2422,11 @@ export const agreementEvents = sqliteTable(
     agreementIdx: index("agreement_events_agreement_idx").on(table.agreementSourceId, table.id),
   }),
 );
+
+/** Durable idempotency receipts for money saves (src/server/request-receipts.ts, migration 69). */
+export const requestReceipts = sqliteTable("request_receipts", {
+  key: text("key").primaryKey(),
+  fingerprint: text("fingerprint").notNull(),
+  resultJson: text("result_json").notNull(),
+  createdAt: text("created_at").notNull(),
+});

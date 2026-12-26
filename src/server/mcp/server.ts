@@ -238,6 +238,21 @@ const COMMON_LIST_PROPERTIES = {
   offset: { type: "integer", minimum: 0, description: "Number of rows to skip" },
 };
 
+const CLIENT_REQUEST_ID_SCHEMA = {
+  type: "string",
+  description:
+    "Optional idempotency id (e.g. a UUID) generated once per intended save so a retried call counts once and returns the original record (reusing it with different details returns 409)",
+};
+
+function withClientRequestId(
+  body: Record<string, unknown>,
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  return args.clientRequestId !== undefined && body.clientRequestId === undefined
+    ? { ...body, clientRequestId: args.clientRequestId }
+    : body;
+}
+
 /**
  * How a document's lines are sent, for an assistant. An invoice line's tax is a percent, while an
  * expense's or a bill's `taxAmount1` is money, so each description says which. tax-fields.test.ts
@@ -622,15 +637,19 @@ const TOOLS: ToolDef[] = [
       properties: {
         data: {
           type: "object",
-          description: `Invoice fields (e.g. clientSourceId, invoiceNumber, createDate, dueDate (defaults to the client's payment terms, else Settings → Invoices), currencyCode, notes, terms, lines). ${DOCUMENT_LINES}`,
+          description: `Invoice fields (e.g. clientSourceId, invoiceNumber, createDate, dueDate (defaults to the client's payment terms, else Settings → Invoices), currencyCode, notes, terms, lines, clientRequestId). ${DOCUMENT_LINES}`,
         },
+        clientRequestId: CLIENT_REQUEST_ID_SCHEMA,
       },
       required: ["data"],
     },
     staticPermission: { method: "POST", pathname: "/api/resources/invoices" },
     permission: () => ({ method: "POST", pathname: "/api/resources/invoices" }),
     execute: (ctx, args) =>
-      runOp(ctx, resources.create, { resource: "invoices", body: requireBody(args) }),
+      runOp(ctx, resources.create, {
+        resource: "invoices",
+        body: withClientRequestId(requireBody(args), args),
+      }),
   },
   {
     name: "update_invoice",
@@ -662,7 +681,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "invoice_action",
     description:
-      "Run an action on an invoice: mark_sent, send_by_email, share_link, apply_credit (data: { creditNoteSourceId, amount }), duplicate, archive, restore or undelete. To record a payment, use create_payment.",
+      "Run an action on an invoice: mark_sent, send_by_email, share_link, apply_credit (data: { creditNoteSourceId, amount, clientRequestId }), duplicate, archive, restore or undelete. To record a payment, use create_payment.",
     readOnly: false,
     inputSchema: {
       type: "object",
@@ -672,8 +691,9 @@ const TOOLS: ToolDef[] = [
         data: {
           type: "object",
           description:
-            "Optional action payload (e.g. { creditNoteSourceId, amount } for apply_credit, { toEmail, subject, body } for send_by_email)",
+            "Optional action payload (e.g. { creditNoteSourceId, amount, clientRequestId } for apply_credit, { toEmail, subject, body } for send_by_email)",
         },
+        clientRequestId: CLIENT_REQUEST_ID_SCHEMA,
       },
       required: ["sourceId", "action"],
     },
@@ -691,7 +711,7 @@ const TOOLS: ToolDef[] = [
         resource: "invoices",
         sourceId: requireString(args, "sourceId"),
         action,
-        body: isObject(args.data) ? args.data : {},
+        body: withClientRequestId(isObject(args.data) ? args.data : {}, args),
       });
     },
   },
@@ -921,6 +941,7 @@ const TOOLS: ToolDef[] = [
           description:
             "Optional first tax as a percent: 5 is 5%. The tax is worked out from it when taxAmount1 isn't sent",
         },
+        clientRequestId: CLIENT_REQUEST_ID_SCHEMA,
       },
       required: ["amount"],
     },
@@ -995,15 +1016,19 @@ const TOOLS: ToolDef[] = [
         data: {
           type: "object",
           description:
-            "Payment fields (e.g. invoiceSourceId, clientSourceId, amount, date, type, note, currencyCode)",
+            "Payment fields (e.g. invoiceSourceId, clientSourceId, amount, date, type, note, currencyCode, clientRequestId)",
         },
+        clientRequestId: CLIENT_REQUEST_ID_SCHEMA,
       },
       required: ["data"],
     },
     staticPermission: { method: "POST", pathname: "/api/resources/payments" },
     permission: () => ({ method: "POST", pathname: "/api/resources/payments" }),
     execute: (ctx, args) =>
-      runOp(ctx, resources.create, { resource: "payments", body: requireBody(args) }),
+      runOp(ctx, resources.create, {
+        resource: "payments",
+        body: withClientRequestId(requireBody(args), args),
+      }),
   },
 
   // Projects & Time Tracking
@@ -1114,6 +1139,7 @@ const TOOLS: ToolDef[] = [
           description:
             "How time appears on the invoice: detailed (one line per entry, the default), grouped (one line per service, listing each entry) or simple (one line per project)",
         },
+        clientRequestId: CLIENT_REQUEST_ID_SCHEMA,
       },
     },
     staticPermission: { method: "POST", pathname: "/api/resources/invoices" },
@@ -1135,6 +1161,7 @@ const TOOLS: ToolDef[] = [
             "rebill",
             "preview",
             "format",
+            "clientRequestId",
           ]
             .filter((k) => args[k] !== undefined)
             .map((k) => [k, args[k]]),
@@ -1199,7 +1226,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "create_resource",
     description:
-      "Create a record for any writable BosBooks resource type (e.g. items, taxes, expenseCategories, bills, billVendors, creditNotes, otherIncomes).",
+      "Create a record for any writable BosBooks resource type (e.g. items, taxes, expenseCategories, bills, billPayments, billVendors, creditNotes, otherIncomes).",
     readOnly: false,
     inputSchema: {
       type: "object",
@@ -1207,8 +1234,9 @@ const TOOLS: ToolDef[] = [
         resource: { type: "string", enum: [...ALLOWED_RESOURCES], description: "Resource name" },
         data: {
           type: "object",
-          description: `Record fields. For bill lines, use categorySourceId from expenseCategories to identify a category across renames. For creditNotes and recurringProfiles, ${DOCUMENT_LINES}. For bills, ${BILL_LINES}.`,
+          description: `Record fields. Pass clientRequestId on money creates (payments, invoices, expenses, creditNotes, otherIncomes, bills, billPayments) so a retry counts once. For bill lines, use categorySourceId from expenseCategories to identify a category across renames. For creditNotes and recurringProfiles, ${DOCUMENT_LINES}. For bills, ${BILL_LINES}.`,
         },
+        clientRequestId: CLIENT_REQUEST_ID_SCHEMA,
       },
       required: ["resource", "data"],
     },
@@ -1220,7 +1248,10 @@ const TOOLS: ToolDef[] = [
       const resource = requireString(args, "resource");
       if (BLOCKED_GENERIC_RESOURCES.has(resource))
         throw new Error("This resource is not available");
-      return runOp(ctx, resources.create, { resource, body: requireBody(args) });
+      return runOp(ctx, resources.create, {
+        resource,
+        body: withClientRequestId(requireBody(args), args),
+      });
     },
   },
   {
@@ -1411,7 +1442,7 @@ async function handleSingleMessage(ctx: OpContext, msg: unknown): Promise<JsonRp
       },
       serverInfo: SERVER_INFO,
       instructions:
-        "BosBooks accounting & invoicing MCP server. Use get_business_profile or get_dashboard_summary for context, list_* / get_* / run_report to inspect data, and create_* / update_* / invoice_action to make changes.",
+        "BosBooks accounting & invoicing MCP server. Use get_business_profile or get_dashboard_summary for context, list_* / get_* / run_report to inspect data, and create_* / update_* / invoice_action to make changes. Pass a fresh clientRequestId (such as a UUID) on money creates (create_invoice, create_payment, create_expense, create_resource for bills/billPayments/creditNotes/otherIncomes, and invoice_action apply_credit or duplicate) so a retried call counts once.",
     });
   }
 

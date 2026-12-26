@@ -37,13 +37,16 @@ import {
   executeResourceAction,
   getRawSourceRecord,
   getResource,
+  getSavedResource,
   inTransaction,
   isDraftInvoice,
+  isPaymentOnAccount,
   isTypedResource,
   listPageFromSql,
   listResources,
   matchesQuery,
   normalizeVisibilityFields,
+  recordPaymentOnAccount,
   recurringTemplatePricingChanged,
   unwrapBody,
   updateTypedResource,
@@ -73,7 +76,6 @@ import {
   assertBankTransactionUnlocked,
   forgetBankTransaction,
   removeBankMatch,
-  transferCounterpart,
 } from "../repositories/reconciliation-lock";
 import {
   assertAccountCurrencyChangeable,
@@ -102,7 +104,7 @@ import { recordLockedSkips } from "../recurring/locked-skips";
 import { transactionsMatchedTo } from "../repositories/bank-match-records";
 import type { LockedSkip } from "../recurring/locked-skips";
 import { getBusinessProfile } from "../settings-store";
-import { nextOpeningBalanceRaw } from "../repositories/opening-balance";
+import { nextOpeningBalanceRaw, openingBalanceOf } from "../repositories/opening-balance";
 import { loadDocumentAttachments } from "./document-attachments";
 import { prepareInboxDocument, fileInboxDocument } from "./document-inbox";
 import { assertReceiptAllowed } from "./domain-files";
@@ -149,6 +151,12 @@ import { removeConnectionFor } from "./domain-banking";
 import { assertMaySendEmail } from "./domain-activity";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import {
+  canonicalMoneyKind,
+  MONEY_CREATE_RESOURCES,
+  normalizeRequestId,
+  withMoneySaveReceipt,
+} from "../request-receipts";
 import { perDatabase } from "../runtime/per-database";
 
 const READ_ONLY_ERROR = "This resource cannot be changed through the generic API";
@@ -742,18 +750,47 @@ export const create = defineOp({
   access: "session",
   input: CreateResourceInput,
   run: async (ctx, input) => {
-    // Idempotent creates: a form sends one `clientRequestId` per document, so Save clicked several
-    // times (or a retried request) makes one record. A repeat, even one that arrives while the first
-    // is still saving, gets the first one's answer. Request ids live in the database object's memory
-    // for 15 minutes, which covers double clicks and retries.
-    const { [CLIENT_REQUEST_ID_KEY]: requestId, ...body } = input.body;
+    const { [CLIENT_REQUEST_ID_KEY]: rawBodyId, ...body } = input.body;
     const resource = writableResource(ctx, "POST", input);
-    if (typeof requestId !== "string" || !requestId.trim())
-      return createResource(ctx, { ...input, body });
+    const requestId = normalizeRequestId(rawBodyId);
+    if (!requestId) return createResource(ctx, { ...input, body });
+    // Money saves persist their receipt in SQLite inside the same transaction as the record so
+    // repeats survive restarts, changed payloads get 409, and concurrent clicks create one record.
+    if (MONEY_CREATE_RESOURCES.has(resource)) {
+      const scope = [ctx.session?.userSourceId ?? "", "create", canonicalMoneyKind(resource)];
+      return withMoneySaveReceipt(ctx.db, scope, requestId, body, {
+        replay: (stored) => {
+          const { sourceId, recordedAs } = stored as { sourceId: string; recordedAs?: "credit" };
+          const kind = recordedAs === "credit" ? "creditNotes" : resource;
+          const row = getSavedResource(ctx.db, kind, sourceId);
+          if (!row)
+            throw new OpError(
+              409,
+              "This request was already saved, and the original record was deleted.",
+            );
+          assertVisible(ctx, kind, row);
+          const invId =
+            resource === "payments" && isRecord(row)
+              ? stringOrNull((row as Record<string, unknown>).invoiceSourceId)
+              : null;
+          if (invId) assertClientRefsVisible(ctx, { invoiceSourceId: invId });
+          ctx.setStatus(201);
+          return {
+            ok: true as const,
+            data: shownRows(ctx, kind, row),
+            ...(recordedAs ? { recordedAs } : {}),
+            replayed: true,
+          };
+        },
+        create: (save) => createResource(ctx, { ...input, body }, save),
+      });
+    }
+    // Non-money creates (recurring templates, clients, etc.) stay in memory for 15 minutes and
+    // never write to request_receipts.
     const recentCreates = recentCreatesOf(ctx.db);
     const now = Date.now();
     for (const [k, v] of recentCreates) if (now - v.at > CREATE_REPLAY_MS) recentCreates.delete(k);
-    const key = `${ctx.session?.userSourceId ?? ""}:${resource}:${requestId.trim().slice(0, 200)}`;
+    const key = `${ctx.session?.userSourceId ?? ""}:${resource}:${requestId.slice(0, 200)}`;
     const previous = recentCreates.get(key);
     if (previous) {
       const result = (await previous.result) as Record<string, unknown>;
@@ -869,20 +906,39 @@ function assertClientBillable(db: DatabaseClient, body: Record<string, unknown>)
     });
 }
 
+/** What each resource calls itself in "Choose one of your clients for this …". */
+const CLIENT_CHECKED_NOUNS: Record<string, string> = {
+  projects: "project",
+  invoices: "invoice",
+  estimates: "estimate",
+  creditNotes: "credit",
+};
+
 /**
- * A project's client must be a client of the business: a made-up id would leave the project on no
- * real client. Checked when the client is set or changed; a project already on a client keeps it.
+ * A project's, invoice's, estimate's or credit's client must be a client of the business: a made-up
+ * id would leave the record on no real client (#1397). Checked when the client is set or changed;
+ * a record already on a client keeps it.
  */
-function assertProjectClientExists(
+function assertClientExists(
   db: DatabaseClient,
+  resource: string,
   body: Record<string, unknown>,
   existing?: Record<string, unknown>,
 ): void {
+  const noun = CLIENT_CHECKED_NOUNS[resource];
+  if (!noun) return;
   // A new internal project has no client, whatever else the body says.
-  if (!existing && body.internal === true) return;
+  if (resource === "projects" && !existing && body.internal === true) return;
   const current = existing ? stringOrNull(existing.clientSourceId) : null;
-  for (const key of PROJECT_CLIENT_KEYS) {
-    const value = body[key];
+  let ids: unknown[];
+  if (resource === "projects") {
+    ids = PROJECT_CLIENT_KEYS.map((key) => body[key]);
+  } else {
+    // The client the document is saved on, read the way the repository reads it.
+    const flat = unwrapBody(body, resource);
+    ids = [flat.clientSourceId ?? flat.customerid ?? flat.clientid];
+  }
+  for (const value of ids) {
     if (value === undefined || value === null) continue;
     const clientSourceId = String(value).trim();
     if (!clientSourceId || clientSourceId === current) continue;
@@ -891,7 +947,7 @@ function assertProjectClientExists(
       .from(clients)
       .where(eq(clients.sourceId, clientSourceId))
       .get();
-    if (!row) throw new OpError(400, "Choose one of your clients for this project");
+    if (!row) throw new OpError(400, `Choose one of your clients for this ${noun}`);
   }
 }
 
@@ -1097,7 +1153,11 @@ function assertRecurringAutoBillAllowed(
     throw new OpError(403, billingError);
 }
 
-async function createResource(ctx: OpContext, input: z.infer<typeof CreateResourceInput>) {
+async function createResource(
+  ctx: OpContext,
+  input: z.infer<typeof CreateResourceInput>,
+  saveMoneyReceipt?: (result: unknown) => void,
+) {
   const resource = writableResource(ctx, "POST", input);
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body, resource));
   if (resource === "expenses") assertReceiptAllowed(ctx, body);
@@ -1117,6 +1177,26 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
     // Send the invoice (or mark it sent) before recording a payment on it (#1018).
     await asClientError(() => assertInvoiceTakesPayments(ctx.db, body));
   }
+  // A payment for a client with no invoice becomes their credit, as an overpayment does (#1407):
+  // the answer is the credit, which Apply Credit can use on any of their invoices.
+  if (resource === "payments" && isPaymentOnAccount(body)) {
+    const before = auditSnapshot(ctx.db, "creditNotes", null);
+    const credit = await asClientError(() =>
+      inTransaction(ctx.db, () => {
+        const made = recordPaymentOnAccount(ctx.db, body);
+        saveMoneyReceipt?.({ sourceId: String(made?.sourceId), recordedAs: "credit" });
+        return made;
+      }),
+    );
+    ctx.services.recordEvent("creditNotes.create", "local-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
+      resource: "creditNotes",
+      sourceId: credit?.sourceId ?? null,
+      ...recordAudit(ctx.db, "creditNotes", stringOrNull(credit?.sourceId), before),
+    });
+    ctx.setStatus(201);
+    return { ok: true as const, data: credit, recordedAs: "credit" as const };
+  }
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
   if (resource === "invoices" || resource === "estimates") assertClientBillable(ctx.db, body);
   if (isRecurringResource(resource)) {
@@ -1125,10 +1205,8 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
   }
   if (resource === "clients") assertClientEmail(body);
   if (resource === "billVendors" || resource === "clientContacts") assertChangedEmail(body);
-  if (resource === "projects") {
-    assertProjectClientExists(ctx.db, body);
-    checkProjectManager(ctx, body);
-  }
+  assertClientExists(ctx.db, resource, body);
+  if (resource === "projects") checkProjectManager(ctx, body);
   // A new project's services: the ones sent, else Settings → Time Tracking's defaults.
   const projectServiceList =
     resource === "projects"
@@ -1153,6 +1231,14 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
           portalHolderAuthorized: isOwnerOrAdmin(ctx),
         }) as Record<string, unknown> | undefined;
         assertTransactionUnlocked(ctx.db, resource, stringOrNull(row?.sourceId));
+        // The first revenue entry starts on the schedule's start date, even if billing starts later.
+        if (isRecurringResource(resource) || resource === "retainers")
+          assertDateUnlocked(
+            ctx.db,
+            stringOrNull(row?.startDate ?? row?.createDate),
+            "recurring revenue",
+          );
+        if (row?.sourceId) saveMoneyReceipt?.({ sourceId: String(row.sourceId) });
         if (inbox && row) fileInboxDocument(ctx, resource, inbox, row);
         newItems = addedItems(ctx.db, resource, stringOrNull(row?.sourceId), body);
         if (duplicateOf && row?.sourceId) copyProjectTeam(ctx, duplicateOf, String(row.sourceId));
@@ -1274,10 +1360,8 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     assertExpenseCategoryPostingAllowed(ctx, body, existing as Record<string, unknown>);
   if (resource === "items" || resource === "services")
     assertIncomeAccountAllowed(ctx, body, existing as Record<string, unknown>);
-  if (resource === "projects") {
-    assertProjectClientExists(db, body, existing as Record<string, unknown>);
-    checkProjectManager(ctx, body, existing as Record<string, unknown>);
-  }
+  assertClientExists(db, resource, body, existing as Record<string, unknown>);
+  if (resource === "projects") checkProjectManager(ctx, body, existing as Record<string, unknown>);
   const projectServiceList = resource === "projects" ? takeProjectServiceIds(ctx, body) : null;
   if (setsDeleted(body)) {
     requirePermission(ctx, "DELETE", `/api/resources/${resource}/${encodeURIComponent(sourceId)}`);
@@ -1349,12 +1433,21 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
       },
       currencyCode,
     );
+    const baseCurrency = getBusinessProfile(db).currency;
+    const balanceCurrency = currencyCode || baseCurrency;
+    const changedCurrency =
+      balanceCurrency !== (stringOrNull(existingRecord.currencyCode) || baseCurrency).toUpperCase();
+    const balance = body.balance === undefined ? existingRecord.balance : body.balance;
+    if (changedCurrency && stringOrNull(balance)) {
+      const problem = moneyAmountProblem(String(balance), balanceCurrency);
+      if (problem) throw new OpError(400, problem);
+    }
     // Set on the Accounting page; it has no column of its own. It posts an opening entry (#757).
     const nextRaw = nextOpeningBalanceRaw(
       db,
       currentRaw as Record<string, unknown>,
-      body,
-      currencyCode,
+      changedCurrency ? { openingBalance: openingBalanceOf(currentRaw)?.amount, ...body } : body,
+      balanceCurrency,
       (message) => new OpError(400, message),
     );
     // The ledger account its transactions post to moves balances in the books, so it takes the
@@ -1400,8 +1493,8 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         accountType,
         currencyCode,
         balance:
-          body.balance !== undefined
-            ? givenBalance(body.balance, currencyCode)
+          body.balance !== undefined || changedCurrency
+            ? givenBalance(balance, balanceCurrency)
             : stringOrNull(existingRecord.balance),
         status,
         accountSourceId,
@@ -1436,26 +1529,40 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
           date: stringOrNull(date),
         });
     // An expense match replaces any other match (payment, transfer, ...).
-    if (newExpenseMatch && newExpenseMatch !== existingRecord.matchedExpenseSourceId)
-      assertExpenseUnmatched(db, newExpenseMatch, sourceId);
+    const settingNewExpenseMatch = Boolean(
+      newExpenseMatch && newExpenseMatch !== existingRecord.matchedExpenseSourceId,
+    );
+    if (settingNewExpenseMatch) assertExpenseUnmatched(db, newExpenseMatch!, sourceId);
     const currencyCode =
       stringOrNull(body.currencyCode ?? existingRecord.currencyCode)?.toUpperCase() ?? null;
-    const amount =
-      body.amount !== undefined
-        ? storedMoney(Number(body.amount) || 0, currencyCode)
-        : stringOrNull(existingRecord.amount);
+    // Reconciliation treats an imported line without a code as the business currency.
+    const baseCurrency = getBusinessProfile(db).currency.toUpperCase();
+    const effectiveCurrency = currencyCode || baseCurrency;
+    const currencyChanged =
+      effectiveCurrency !==
+      (stringOrNull(existingRecord.currencyCode) || baseCurrency).toUpperCase();
+    let amount = stringOrNull(existingRecord.amount);
+    if (body.amount !== undefined || currencyChanged) {
+      const value = body.amount !== undefined ? body.amount : amount;
+      if (typeof value !== "string" && typeof value !== "number")
+        throw new OpError(400, "Enter the amount as a number, like 125.50");
+      const problem = moneyAmountProblem(value, effectiveCurrency);
+      if (problem) throw new OpError(400, problem);
+      amount = storedMoney(value, effectiveCurrency);
+    }
     const date = stringOrNull(body.date ?? existingRecord.date);
-    // A change to either side's money or posting date needs a new transfer match.
-    const breakPair =
-      !newExpenseMatch &&
-      // In minor units: "35.0" and "35" are the same amount, so a note edit keeps the pair.
+    // Changing a matched line's amount, currency or date breaks its match (transfer pair, expense,
+    // payment, multiple records, etc.) so it is unmatched again and the ledger stays right.
+    const breakMatch =
+      !settingNewExpenseMatch &&
+      // In minor units: "35.0" and "35" are the same amount, so a note edit keeps the match.
       (parseMinor(amount, 3) !== parseMinor(stringOrNull(existingRecord.amount), 3) ||
-        currencyCode?.toUpperCase() !== stringOrNull(existingRecord.currencyCode)?.toUpperCase() ||
+        currencyChanged ||
         date !== existingRecord.date ||
         body.status === "unmatched") &&
-      transferCounterpart(db, sourceId);
+      wasMatched;
     inTransaction(db, () => {
-      if (newExpenseMatch || breakPair) removeBankMatch(db, sourceId);
+      if (settingNewExpenseMatch || breakMatch) removeBankMatch(db, sourceId);
       db.update(bankTransactions)
         .set({
           date,
@@ -1463,11 +1570,15 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
           description: stringOrNull(body.description ?? existingRecord.description),
           amount,
           currencyCode,
-          status: breakPair ? "unmatched" : stringOrNull(body.status ?? existingRecord.status),
-          matchedExpenseSourceId: stringOrNull(
-            body.matchedExpenseSourceId ?? existingRecord.matchedExpenseSourceId,
-          ),
-          rawJson: { ...currentRaw, locallyUpdated: true },
+          status: breakMatch ? "unmatched" : stringOrNull(body.status ?? existingRecord.status),
+          matchedExpenseSourceId: breakMatch
+            ? null
+            : stringOrNull(body.matchedExpenseSourceId ?? existingRecord.matchedExpenseSourceId),
+          rawJson: {
+            ...currentRaw,
+            locallyUpdated: true,
+            ...(breakMatch ? { reviewReason: "changed match" } : {}),
+          },
         })
         .where(eq(bankTransactions.sourceId, sourceId))
         .run();
@@ -1835,10 +1946,14 @@ const ACTION_ALSO_NEEDS: Record<string, [method: string, path: string]> = {
   invoice_excess: ["POST", "/api/resources/invoices"],
 };
 
-export const action = defineOp({
-  access: "session",
-  input: ResourceActionInput,
-  run: async (ctx, input) => {
+/** Every action, once its request id is dealt with (`action`, below). */
+const anyAction = {
+  run: async (
+    ctx: OpContext,
+    input: z.infer<typeof ResourceActionInput>,
+    /** Keeps the request's receipt. Called in the transaction that makes the invoice. */
+    save?: (saved: { invoiceSourceId: string }) => void,
+  ) => {
     const resource = writableResource(ctx, "POST", input);
     if (!KNOWN_ACTIONS.has(input.action))
       throw new OpError(400, `Unknown action '${input.action}'`);
@@ -1852,6 +1967,12 @@ export const action = defineOp({
       invoicesAsProjectManager(ctx, input.sourceId);
     const alsoNeeds = ACTION_ALSO_NEEDS[input.action];
     if (alsoNeeds && !asManager) requirePermission(ctx, alsoNeeds[0], alsoNeeds[1]);
+    if (
+      resource === "retainers" &&
+      INVOICING_ACTIONS.has(input.action) &&
+      input.body.preview === true
+    )
+      throw new OpError(400, "Retainer invoices can't be previewed.");
     let body = stripProtectedKeys(input.body, resource);
     let expenseCounts: { expensesAdded: number; expensesOtherCurrency: number } | null = null;
     if (input.action === "generate_invoice" && resource === "projects") {
@@ -1877,6 +1998,7 @@ export const action = defineOp({
           expensesOtherCurrency: prepared.expensesOtherCurrency,
         };
     }
+    const onInvoiced = (invoiceSourceId: string) => save?.({ invoiceSourceId, ...expenseCounts });
     if (input.action === "unbilled_summary") {
       // Read-only: what each client has to bill, for choosing whom to invoice. Like invoicing time
       // picked by client, it needs access to everyone's time.
@@ -2158,7 +2280,7 @@ export const action = defineOp({
       const result = await generateRetainerInvoice(
         { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent },
         input.sourceId,
-        { early },
+        { early, onInvoiced },
       );
       ctx.services.recordEvent("retainers.generate_invoice", "local-action", {
         userSourceId: ctx.session?.userSourceId ?? null,
@@ -2177,6 +2299,7 @@ export const action = defineOp({
       // A period's excess hours at the excess rate, once the period has ended.
       const result = invoiceRetainerExcess(ctx.db, input.sourceId, {
         periodStart: (input.body as { periodStart?: unknown }).periodStart,
+        onInvoiced,
       });
       ctx.services.recordEvent("retainers.invoice_excess", "local-action", {
         userSourceId: ctx.session?.userSourceId ?? null,
@@ -2235,41 +2358,48 @@ export const action = defineOp({
         emailAttachments,
         canSeeClient: clientFilterOf(ctx),
         portalHolderAuthorized: isOwnerOrAdmin(ctx),
+        onInvoiced,
       },
     );
+    const replayed = "replayed" in result && result.replayed === true;
+    // The copy an earlier press made may since have moved out of this person's sight.
+    if (replayed && input.action === "duplicate" && "data" in result)
+      assertVisible(ctx, resource, result.data);
     // A restored template picks up from today, without billing the dates it missed (#325).
-    if (templateBefore && result.ok) resumeTemplateSchedule(ctx.db, input.sourceId, templateBefore);
-    if (clientWasDeleted && result.ok) {
+    if (!replayed && templateBefore && result.ok)
+      resumeTemplateSchedule(ctx.db, input.sourceId, templateBefore);
+    if (!replayed && clientWasDeleted && result.ok) {
       resumeClientTemplates(ctx.db, input.sourceId);
       resumeClientRetainers(ctx.db, input.sourceId);
     }
-    ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {
-      userSourceId: ctx.session?.userSourceId ?? null,
-      resource,
-      sourceId: input.sourceId,
-      action: input.action,
-      ok: result.ok,
-      // What the action changed on this record (a restore, a status, an applied credit).
-      ...(result.ok
-        ? recordAudit(
-            ctx.db,
-            resource,
-            input.sourceId,
-            before,
-            RESTORE_ACTIONS.has(input.action) ? "restore" : undefined,
-          )
-        : {}),
-      // A record the action made (a duplicate, an invoice from an estimate or time): webhooks send its create event.
-      createdSourceId: (result as { sourceId?: unknown }).sourceId ?? null,
-      invoiceSourceId: (result as { invoiceSourceId?: unknown }).invoiceSourceId ?? null,
-      // A credit refund: which one, and whether to email the client (src/server/notifications).
-      ...(input.action === "refund_credit" && result.ok
-        ? {
-            refundId: (result as { refund?: { id?: unknown } }).refund?.id ?? null,
-            ...(sendsClientNotification(body) ? { sendClientNotification: true } : {}),
-          }
-        : {}),
-    });
+    if (!replayed)
+      ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {
+        userSourceId: ctx.session?.userSourceId ?? null,
+        resource,
+        sourceId: input.sourceId,
+        action: input.action,
+        ok: result.ok,
+        // What the action changed on this record (a restore, a status, an applied credit).
+        ...(result.ok
+          ? recordAudit(
+              ctx.db,
+              resource,
+              input.sourceId,
+              before,
+              RESTORE_ACTIONS.has(input.action) ? "restore" : undefined,
+            )
+          : {}),
+        // A record the action made (a duplicate, an invoice from an estimate or time): webhooks send its create event.
+        createdSourceId: (result as { sourceId?: unknown }).sourceId ?? null,
+        invoiceSourceId: (result as { invoiceSourceId?: unknown }).invoiceSourceId ?? null,
+        // A credit refund: which one, and whether to email the client (src/server/notifications).
+        ...(input.action === "refund_credit" && result.ok
+          ? {
+              refundId: (result as { refund?: { id?: unknown } }).refund?.id ?? null,
+              ...(sendsClientNotification(body) ? { sendClientNotification: true } : {}),
+            }
+          : {}),
+      });
     if (!result.ok) ctx.setStatus(400);
     if (expenseCounts && result.ok) Object.assign(result, expenseCounts);
     // A project manager made the draft but can't open invoices: they get its id, not the invoice.
@@ -2302,5 +2432,58 @@ export const action = defineOp({
         data: shownRows(ctx, resource, (result as { data: Record<string, unknown> }).data),
       };
     return result;
+  },
+};
+
+/**
+ * Actions that make an invoice, and that would make another one when sent again. (An estimate
+ * converts once, and a recurring template issues once a day.)
+ */
+const INVOICING_ACTIONS = new Set(["generate_invoice", "invoice_excess"]);
+
+export const action = defineOp({
+  access: "session",
+  input: ResourceActionInput,
+  run: (ctx, input) => {
+    const { clientRequestId, requestId, ...body } = input.body;
+    if (!INVOICING_ACTIONS.has(input.action) || body.preview === true)
+      return anyAction.run(ctx, input);
+    return withMoneySaveReceipt(
+      ctx.db,
+      [ctx.session?.userSourceId ?? "", `action:${input.action}`, input.resource],
+      normalizeRequestId(clientRequestId) ?? normalizeRequestId(requestId),
+      { sourceId: input.sourceId, body },
+      {
+        replay: (stored) => {
+          const saved = stored as { invoiceSourceId: string };
+          const resource = writableResource(ctx, "POST", input);
+          // As when it was made: a project manager gets the invoice's id, not the invoice.
+          const asManager =
+            resource === "projects" && invoicesAsProjectManager(ctx, input.sourceId);
+          if (!asManager) requirePermission(ctx, "POST", "/api/resources/invoices");
+          const invoice = getSavedResource(ctx.db, "invoices", saved.invoiceSourceId);
+          if (!invoice)
+            throw new OpError(
+              409,
+              "This request was already saved, and the original invoice was deleted.",
+            );
+          if (!asManager) assertVisible(ctx, "invoices", invoice);
+          const retainer =
+            resource === "retainers" && input.action === "generate_invoice"
+              ? getResource(ctx.db, "retainers", input.sourceId)
+              : undefined;
+          return {
+            ok: true,
+            ...(asManager ? {} : { data: invoice }),
+            ...saved,
+            ...(retainer
+              ? { nextIssueDate: (retainer as { nextIssueDate?: string | null }).nextIssueDate }
+              : {}),
+            replayed: true,
+          };
+        },
+        create: (save) => anyAction.run(ctx, input, save),
+      },
+    );
   },
 });

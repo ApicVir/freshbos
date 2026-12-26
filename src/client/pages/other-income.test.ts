@@ -115,6 +115,25 @@ describe("parseOtherIncomeCsv", () => {
       taxes: [],
     });
   });
+  it("refuses a decimal comma instead of reading 12,50 as 1,250", () => {
+    const row = { date: "2026-03-15", source: "Example Shop" };
+    const { rows, problems } = parseOtherIncomeCsv(
+      [
+        { ...row, amount: "12,50" },
+        { ...row, amount: "€0,500" },
+        { ...row, amount: "$1,200.50", tax: "$ 9,50" },
+        { ...row, amount: "$1,200.50", tax: "1,000" },
+      ],
+      opts,
+    );
+    expect(problems).toEqual([
+      "Line 2: amount must be a number greater than zero",
+      "Line 3: amount must be a number greater than zero",
+      "Line 4: tax amount must be a number",
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ amount: "1200.50", taxes: [{ amount: "1000.00" }] });
+  });
   it("checks every row before importing any", () => {
     const { rows, problems } = parseOtherIncomeCsv(
       [

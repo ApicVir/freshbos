@@ -299,4 +299,28 @@ describe("income accounts", () => {
     expect(archiveBlocker(accountUsage(db, training))).toBeNull();
     expect(deleteBlocker(accountUsage(db, training))).toContain("has transactions");
   });
+
+  it("changing an item or service income account later does not change a locked month's Profit and Loss", () => {
+    const { db, training, consulting, workshop, strategy } = books(true);
+    writeSettingsSection(db, "accounting", { financialLockDate: "2026-04-30" });
+    syncPeriodCloses(db);
+    const lockedRange = {
+      start: "2026-01-01",
+      end: "2026-04-30",
+      currency: "USD",
+      groupBy: "month",
+    };
+    const beforeAccrual = runReport(db, "profit-loss", { ...lockedRange, method: "accrual" }).rows;
+    const beforeCash = runReport(db, "profit-loss", { ...lockedRange, method: "cash" }).rows;
+
+    updateTypedResource(db, "items", workshop.sourceId, { accountSourceId: consulting });
+    updateTypedResource(db, "services", strategy.sourceId, { accountSourceId: training });
+
+    expect(runReport(db, "profit-loss", { ...lockedRange, method: "accrual" }).rows).toEqual(
+      beforeAccrual,
+    );
+    expect(runReport(db, "profit-loss", { ...lockedRange, method: "cash" }).rows).toEqual(
+      beforeCash,
+    );
+  });
 });
