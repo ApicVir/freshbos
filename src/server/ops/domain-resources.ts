@@ -37,6 +37,7 @@ import {
   executeResourceAction,
   getRawSourceRecord,
   getResource,
+  getSavedResource,
   inTransaction,
   isDraftInvoice,
   isPaymentOnAccount,
@@ -150,6 +151,12 @@ import { removeConnectionFor } from "./domain-banking";
 import { assertMaySendEmail } from "./domain-activity";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import {
+  canonicalMoneyKind,
+  MONEY_CREATE_RESOURCES,
+  normalizeRequestId,
+  withMoneySaveReceipt,
+} from "../request-receipts";
 import { perDatabase } from "../runtime/per-database";
 
 const READ_ONLY_ERROR = "This resource cannot be changed through the generic API";
@@ -732,18 +739,47 @@ export const create = defineOp({
   access: "session",
   input: CreateResourceInput,
   run: async (ctx, input) => {
-    // Idempotent creates: a form sends one `clientRequestId` per document, so Save clicked several
-    // times (or a retried request) makes one record. A repeat, even one that arrives while the first
-    // is still saving, gets the first one's answer. Request ids live in the database object's memory
-    // for 15 minutes, which covers double clicks and retries.
-    const { [CLIENT_REQUEST_ID_KEY]: requestId, ...body } = input.body;
+    const { [CLIENT_REQUEST_ID_KEY]: rawBodyId, ...body } = input.body;
     const resource = writableResource(ctx, "POST", input);
-    if (typeof requestId !== "string" || !requestId.trim())
-      return createResource(ctx, { ...input, body });
+    const requestId = normalizeRequestId(rawBodyId);
+    if (!requestId) return createResource(ctx, { ...input, body });
+    // Money saves persist their receipt in SQLite inside the same transaction as the record so
+    // repeats survive restarts, changed payloads get 409, and concurrent clicks create one record.
+    if (MONEY_CREATE_RESOURCES.has(resource)) {
+      const scope = [ctx.session?.userSourceId ?? "", "create", canonicalMoneyKind(resource)];
+      return withMoneySaveReceipt(ctx.db, scope, requestId, body, {
+        replay: (stored) => {
+          const { sourceId, recordedAs } = stored as { sourceId: string; recordedAs?: "credit" };
+          const kind = recordedAs === "credit" ? "creditNotes" : resource;
+          const row = getSavedResource(ctx.db, kind, sourceId);
+          if (!row)
+            throw new OpError(
+              409,
+              "This request was already saved, and the original record was deleted.",
+            );
+          assertVisible(ctx, kind, row);
+          const invId =
+            resource === "payments" && isRecord(row)
+              ? stringOrNull((row as Record<string, unknown>).invoiceSourceId)
+              : null;
+          if (invId) assertClientRefsVisible(ctx, { invoiceSourceId: invId });
+          ctx.setStatus(201);
+          return {
+            ok: true as const,
+            data: shownRows(ctx, kind, row),
+            ...(recordedAs ? { recordedAs } : {}),
+            replayed: true,
+          };
+        },
+        create: (save) => createResource(ctx, { ...input, body }, save),
+      });
+    }
+    // Non-money creates (recurring templates, clients, etc.) stay in memory for 15 minutes and
+    // never write to request_receipts.
     const recentCreates = recentCreatesOf(ctx.db);
     const now = Date.now();
     for (const [k, v] of recentCreates) if (now - v.at > CREATE_REPLAY_MS) recentCreates.delete(k);
-    const key = `${ctx.session?.userSourceId ?? ""}:${resource}:${requestId.trim().slice(0, 200)}`;
+    const key = `${ctx.session?.userSourceId ?? ""}:${resource}:${requestId.slice(0, 200)}`;
     const previous = recentCreates.get(key);
     if (previous) {
       const result = (await previous.result) as Record<string, unknown>;
@@ -1106,7 +1142,11 @@ function assertRecurringAutoBillAllowed(
     throw new OpError(403, billingError);
 }
 
-async function createResource(ctx: OpContext, input: z.infer<typeof CreateResourceInput>) {
+async function createResource(
+  ctx: OpContext,
+  input: z.infer<typeof CreateResourceInput>,
+  saveMoneyReceipt?: (result: unknown) => void,
+) {
   const resource = writableResource(ctx, "POST", input);
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body, resource));
   if (resource === "expenses") assertReceiptAllowed(ctx, body);
@@ -1130,7 +1170,11 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
   if (resource === "payments" && isPaymentOnAccount(body)) {
     const before = auditSnapshot(ctx.db, "creditNotes", null);
     const credit = await asClientError(() =>
-      inTransaction(ctx.db, () => recordPaymentOnAccount(ctx.db, body)),
+      inTransaction(ctx.db, () => {
+        const made = recordPaymentOnAccount(ctx.db, body);
+        saveMoneyReceipt?.({ sourceId: String(made?.sourceId), recordedAs: "credit" });
+        return made;
+      }),
     );
     ctx.services.recordEvent("creditNotes.create", "local-api", {
       userSourceId: ctx.session?.userSourceId ?? null,
@@ -1175,6 +1219,7 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
           portalHolderAuthorized: isOwnerOrAdmin(ctx),
         }) as Record<string, unknown> | undefined;
         assertTransactionUnlocked(ctx.db, resource, stringOrNull(row?.sourceId));
+        if (row?.sourceId) saveMoneyReceipt?.({ sourceId: String(row.sourceId) });
         if (inbox && row) fileInboxDocument(ctx, resource, inbox, row);
         newItems = addedItems(ctx.db, resource, stringOrNull(row?.sourceId), body);
         if (duplicateOf && row?.sourceId) copyProjectTeam(ctx, duplicateOf, String(row.sourceId));
@@ -1865,10 +1910,14 @@ const ACTION_ALSO_NEEDS: Record<string, [method: string, path: string]> = {
   invoice_excess: ["POST", "/api/resources/invoices"],
 };
 
-export const action = defineOp({
-  access: "session",
-  input: ResourceActionInput,
-  run: async (ctx, input) => {
+/** Every action, once its request id is dealt with (`action`, below). */
+const anyAction = {
+  run: async (
+    ctx: OpContext,
+    input: z.infer<typeof ResourceActionInput>,
+    /** Keeps the request's receipt. Called in the transaction that makes the invoice. */
+    save?: (saved: { invoiceSourceId: string }) => void,
+  ) => {
     const resource = writableResource(ctx, "POST", input);
     if (!KNOWN_ACTIONS.has(input.action))
       throw new OpError(400, `Unknown action '${input.action}'`);
@@ -1882,6 +1931,12 @@ export const action = defineOp({
       invoicesAsProjectManager(ctx, input.sourceId);
     const alsoNeeds = ACTION_ALSO_NEEDS[input.action];
     if (alsoNeeds && !asManager) requirePermission(ctx, alsoNeeds[0], alsoNeeds[1]);
+    if (
+      resource === "retainers" &&
+      INVOICING_ACTIONS.has(input.action) &&
+      input.body.preview === true
+    )
+      throw new OpError(400, "Retainer invoices can't be previewed.");
     let body = stripProtectedKeys(input.body, resource);
     let expenseCounts: { expensesAdded: number; expensesOtherCurrency: number } | null = null;
     if (input.action === "generate_invoice" && resource === "projects") {
@@ -1907,6 +1962,7 @@ export const action = defineOp({
           expensesOtherCurrency: prepared.expensesOtherCurrency,
         };
     }
+    const onInvoiced = (invoiceSourceId: string) => save?.({ invoiceSourceId, ...expenseCounts });
     if (input.action === "unbilled_summary") {
       // Read-only: what each client has to bill, for choosing whom to invoice. Like invoicing time
       // picked by client, it needs access to everyone's time.
@@ -2182,7 +2238,7 @@ export const action = defineOp({
       const result = await generateRetainerInvoice(
         { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent },
         input.sourceId,
-        { early },
+        { early, onInvoiced },
       );
       ctx.services.recordEvent("retainers.generate_invoice", "local-action", {
         userSourceId: ctx.session?.userSourceId ?? null,
@@ -2201,6 +2257,7 @@ export const action = defineOp({
       // A period's excess hours at the excess rate, once the period has ended.
       const result = invoiceRetainerExcess(ctx.db, input.sourceId, {
         periodStart: (input.body as { periodStart?: unknown }).periodStart,
+        onInvoiced,
       });
       ctx.services.recordEvent("retainers.invoice_excess", "local-action", {
         userSourceId: ctx.session?.userSourceId ?? null,
@@ -2259,41 +2316,48 @@ export const action = defineOp({
         emailAttachments,
         canSeeClient: clientFilterOf(ctx),
         portalHolderAuthorized: isOwnerOrAdmin(ctx),
+        onInvoiced,
       },
     );
+    const replayed = "replayed" in result && result.replayed === true;
+    // The copy an earlier press made may since have moved out of this person's sight.
+    if (replayed && input.action === "duplicate" && "data" in result)
+      assertVisible(ctx, resource, result.data);
     // A restored template picks up from today, without billing the dates it missed (#325).
-    if (templateBefore && result.ok) resumeTemplateSchedule(ctx.db, input.sourceId, templateBefore);
-    if (clientWasDeleted && result.ok) {
+    if (!replayed && templateBefore && result.ok)
+      resumeTemplateSchedule(ctx.db, input.sourceId, templateBefore);
+    if (!replayed && clientWasDeleted && result.ok) {
       resumeClientTemplates(ctx.db, input.sourceId);
       resumeClientRetainers(ctx.db, input.sourceId);
     }
-    ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {
-      userSourceId: ctx.session?.userSourceId ?? null,
-      resource,
-      sourceId: input.sourceId,
-      action: input.action,
-      ok: result.ok,
-      // What the action changed on this record (a restore, a status, an applied credit).
-      ...(result.ok
-        ? recordAudit(
-            ctx.db,
-            resource,
-            input.sourceId,
-            before,
-            RESTORE_ACTIONS.has(input.action) ? "restore" : undefined,
-          )
-        : {}),
-      // A record the action made (a duplicate, an invoice from an estimate or time): webhooks send its create event.
-      createdSourceId: (result as { sourceId?: unknown }).sourceId ?? null,
-      invoiceSourceId: (result as { invoiceSourceId?: unknown }).invoiceSourceId ?? null,
-      // A credit refund: which one, and whether to email the client (src/server/notifications).
-      ...(input.action === "refund_credit" && result.ok
-        ? {
-            refundId: (result as { refund?: { id?: unknown } }).refund?.id ?? null,
-            ...(sendsClientNotification(body) ? { sendClientNotification: true } : {}),
-          }
-        : {}),
-    });
+    if (!replayed)
+      ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {
+        userSourceId: ctx.session?.userSourceId ?? null,
+        resource,
+        sourceId: input.sourceId,
+        action: input.action,
+        ok: result.ok,
+        // What the action changed on this record (a restore, a status, an applied credit).
+        ...(result.ok
+          ? recordAudit(
+              ctx.db,
+              resource,
+              input.sourceId,
+              before,
+              RESTORE_ACTIONS.has(input.action) ? "restore" : undefined,
+            )
+          : {}),
+        // A record the action made (a duplicate, an invoice from an estimate or time): webhooks send its create event.
+        createdSourceId: (result as { sourceId?: unknown }).sourceId ?? null,
+        invoiceSourceId: (result as { invoiceSourceId?: unknown }).invoiceSourceId ?? null,
+        // A credit refund: which one, and whether to email the client (src/server/notifications).
+        ...(input.action === "refund_credit" && result.ok
+          ? {
+              refundId: (result as { refund?: { id?: unknown } }).refund?.id ?? null,
+              ...(sendsClientNotification(body) ? { sendClientNotification: true } : {}),
+            }
+          : {}),
+      });
     if (!result.ok) ctx.setStatus(400);
     if (expenseCounts && result.ok) Object.assign(result, expenseCounts);
     // A project manager made the draft but can't open invoices: they get its id, not the invoice.
@@ -2326,5 +2390,58 @@ export const action = defineOp({
         data: shownRows(ctx, resource, (result as { data: Record<string, unknown> }).data),
       };
     return result;
+  },
+};
+
+/**
+ * Actions that make an invoice, and that would make another one when sent again. (An estimate
+ * converts once, and a recurring template issues once a day.)
+ */
+const INVOICING_ACTIONS = new Set(["generate_invoice", "invoice_excess"]);
+
+export const action = defineOp({
+  access: "session",
+  input: ResourceActionInput,
+  run: (ctx, input) => {
+    const { clientRequestId, requestId, ...body } = input.body;
+    if (!INVOICING_ACTIONS.has(input.action) || body.preview === true)
+      return anyAction.run(ctx, input);
+    return withMoneySaveReceipt(
+      ctx.db,
+      [ctx.session?.userSourceId ?? "", `action:${input.action}`, input.resource],
+      normalizeRequestId(clientRequestId) ?? normalizeRequestId(requestId),
+      { sourceId: input.sourceId, body },
+      {
+        replay: (stored) => {
+          const saved = stored as { invoiceSourceId: string };
+          const resource = writableResource(ctx, "POST", input);
+          // As when it was made: a project manager gets the invoice's id, not the invoice.
+          const asManager =
+            resource === "projects" && invoicesAsProjectManager(ctx, input.sourceId);
+          if (!asManager) requirePermission(ctx, "POST", "/api/resources/invoices");
+          const invoice = getSavedResource(ctx.db, "invoices", saved.invoiceSourceId);
+          if (!invoice)
+            throw new OpError(
+              409,
+              "This request was already saved, and the original invoice was deleted.",
+            );
+          if (!asManager) assertVisible(ctx, "invoices", invoice);
+          const retainer =
+            resource === "retainers" && input.action === "generate_invoice"
+              ? getResource(ctx.db, "retainers", input.sourceId)
+              : undefined;
+          return {
+            ok: true,
+            ...(asManager ? {} : { data: invoice }),
+            ...saved,
+            ...(retainer
+              ? { nextIssueDate: (retainer as { nextIssueDate?: string | null }).nextIssueDate }
+              : {}),
+            replayed: true,
+          };
+        },
+        create: (save) => anyAction.run(ctx, input, save),
+      },
+    );
   },
 });

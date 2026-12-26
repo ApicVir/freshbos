@@ -147,6 +147,8 @@ On expenses and bills, those fields are money.
 - `list_expenses`, `get_expense`, `create_expense`, `update_expense`, `find_duplicate_expenses`
 - `list_payments`, `create_payment`
 
+Pass a unique `clientRequestId` (such as a UUID) on money-creating tool calls (`create_invoice`, `generate_invoice_from_time`, `create_payment`, `create_expense`, `create_resource` for `bills`, `billPayments`, `creditNotes`, `otherIncomes`, `manualJournalEntries`, and `invoice_action` with `apply_credit` or `duplicate`) so a retried call counts once and returns the original record instead of creating a duplicate.
+
 ### Projects & Time Tracking
 
 - `list_projects`, `create_project`, `list_time_entries`, `create_time_entry`
