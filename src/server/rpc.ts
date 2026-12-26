@@ -177,6 +177,7 @@ export function requestMeta(request: Request): RequestMeta {
     url: request.url,
     cookie: request.headers.get("cookie"),
     authorization: request.headers.get("authorization"),
+    idempotencyKey: request.headers.get("idempotency-key"),
     userAgent: request.headers.get("user-agent"),
     forwardedProto: request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ?? null,
     clientIp: request.headers.get("cf-connecting-ip") ?? "unknown",

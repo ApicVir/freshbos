@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { lookupReceipt, normalizeRequestId, saveReceipt } from "../request-receipts";
 import { assertDemoTemplateRoom } from "../demo/limits";
 import { documentStyleForUpdate } from "../../shared/document-style";
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
@@ -14801,10 +14802,80 @@ export async function executeResourceAction(
     return result;
   }
   return inTransaction(db, () => {
+    const isMoneyAction = action === "refund_credit" || action === "apply_credit";
+    const actionReqId = isMoneyAction
+      ? (normalizeRequestId(body.clientRequestId) ?? normalizeRequestId(body.requestId))
+      : null;
+    let receipt: ReturnType<typeof lookupReceipt> | null = null;
+    if (actionReqId) {
+      const { clientRequestId: _cid, requestId: _rid, ...payloadBody } = body;
+      const scope = [options.actor?.userSourceId ?? "", `action:${action}`];
+      const payload =
+        action === "refund_credit"
+          ? { sourceId, body: payloadBody }
+          : { resource, sourceId, body: payloadBody };
+      receipt = lookupReceipt(db, scope, actionReqId, payload);
+      if (receipt.prior) {
+        if (action === "refund_credit") {
+          const saved = receipt.prior.result as { sourceId: string; refundId: string };
+          const cn = getResource(db, "creditNotes", saved.sourceId);
+          const refund =
+            cn && isRecord(cn)
+              ? creditRefunds(cn.rawJson).find((r) => r.id === saved.refundId)
+              : undefined;
+          if (!cn || !refund)
+            throw httpError(
+              409,
+              "This credit refund was already recorded and has since been deleted.",
+            );
+          return { ok: true, data: cn, refund, replayed: true };
+        }
+        const saved = receipt.prior.result as {
+          invoiceSourceId: string;
+          creditNoteSourceId: string | null;
+          paymentSourceId: string;
+        };
+        const inv = getResource(db, "invoices", saved.invoiceSourceId);
+        const cn = saved.creditNoteSourceId
+          ? getResource(db, "creditNotes", saved.creditNoteSourceId)
+          : null;
+        const payment = getResource(db, "payments", saved.paymentSourceId);
+        if (!payment)
+          throw httpError(
+            409,
+            "This credit application was already recorded and has since been deleted.",
+          );
+        if (
+          inv &&
+          isRecord(inv) &&
+          options.canSeeClient &&
+          !options.canSeeClient(str((inv as Record<string, unknown>).clientSourceId))
+        )
+          throw httpError(404, "Not found");
+        return { ok: true, data: inv, creditNote: cn, payment, replayed: true };
+      }
+    }
     const result = executeSyncResourceAction(db, resource, sourceId, action, body, options);
     if (resource === "invoices") syncInvoiceInventory(db, sourceId);
     afterRecurringWrite(db, resource, sourceId);
     assertCreatedRecordsUnlocked(db, resource, action, result);
+    if (receipt && result.ok && !("replayed" in result && result.replayed)) {
+      if (action === "refund_credit") {
+        const refundId = String((result as { refund?: { id?: unknown } }).refund?.id ?? "");
+        saveReceipt(db, receipt.key, receipt.fingerprint, { sourceId, refundId });
+      } else if (action === "apply_credit") {
+        const res = result as {
+          data?: { sourceId?: unknown };
+          creditNote?: { sourceId?: unknown } | null;
+          payment?: { sourceId?: unknown };
+        };
+        saveReceipt(db, receipt.key, receipt.fingerprint, {
+          invoiceSourceId: String(res.data?.sourceId ?? ""),
+          creditNoteSourceId: res.creditNote?.sourceId ? String(res.creditNote.sourceId) : null,
+          paymentSourceId: String(res.payment?.sourceId ?? ""),
+        });
+      }
+    }
     return result;
   });
 }
@@ -15759,11 +15830,10 @@ function executeSyncResourceAction(
       // right before the invoice is emailed and marked sent.
       if (!options.allowDraftInvoice) assertInvoiceTakesPayments(db, { invoiceSourceId });
 
-      // A request id makes a double click (or a retried request) apply the credit once: a request
-      // whose id is already on a credit payment gets that payment back, flagged as a replay.
-      const requestId = str(body.requestId);
-      if (requestId && !/^[A-Za-z0-9_-]{8,64}$/.test(requestId))
-        throw httpError(400, "requestId must be 8 to 64 letters, digits, - or _");
+      // A request id makes a double click (or a retried request) apply the credit once.
+      // Legacy fallback: payments applied before request_receipts kept their request_id in raw_json.
+      const requestId =
+        normalizeRequestId(body.requestId) ?? normalizeRequestId(body.clientRequestId);
       if (requestId) {
         const prior = db
           .select()

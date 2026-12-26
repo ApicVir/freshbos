@@ -2224,6 +2224,24 @@ export const MIGRATIONS: Migration[] = [
         db.exec(`ALTER TABLE autobill_retries ADD COLUMN currency TEXT`);
     },
   },
+  {
+    id: 68,
+    name: "request_receipts",
+    // Durable idempotency receipts for money saves (src/server/request-receipts.ts): written in
+    // the same transaction as the money record so a repeated create after a restart or double-click
+    // counts once and refuses a changed payload with 409. One table row (plus its primary-key
+    // index entry) per money save that carries a client request id; no secondary indexes.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS request_receipts (
+          key TEXT PRIMARY KEY,
+          fingerprint TEXT NOT NULL,
+          result_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 /** Migration 60's partial index (also in ./schema.ts). */

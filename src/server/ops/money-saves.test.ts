@@ -1,0 +1,1097 @@
+/**
+ * Durable idempotent money saves: repeated creates of payments, invoices, expenses, credits,
+ * credit refunds, other income, bills, bill payments and tax payments count once across restarts
+ * and concurrent requests, refuse changed payloads with 409, leave refused saves free to retry,
+ * accept blank/missing ids, scope ids per user and kind, and never leak records a member can no
+ * longer see.
+ */
+import Database from "better-sqlite3";
+import { afterEach, describe, expect, it } from "vite-plus/test";
+import { createWorkerSqliteDatabase } from "../../db/client";
+import { MIGRATIONS, migrateDatabase } from "../../db/migrations";
+import { fakeDurableObjectStorage } from "../../db/test-durable-object-storage";
+import { writeSettingsSection } from "../settings-store";
+import { storeSavedCard } from "../payments/saved-cards";
+import { getOrCreatePublicToken } from "../services/auth-store";
+import {
+  CLIENT_PORTAL_COOKIE_NAME,
+  createClientPortalSession,
+} from "../services/client-portal-store";
+import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { vi } from "vite-plus/test";
+
+type TestApp = ReturnType<typeof createTestApp>;
+
+const cleanup: Array<() => void> = [];
+afterEach(() => {
+  vi.unstubAllGlobals();
+  while (cleanup.length) cleanup.pop()!();
+});
+
+async function inviteMember(
+  app: TestApp,
+  ownerCookie: string,
+  role: string,
+  email: string,
+): Promise<{ userSourceId: string; cookie: string }> {
+  app.setCookie(ownerCookie);
+  const res = await app.request("POST", "/api/team-members", {
+    firstName: "Alex",
+    lastName: "Example",
+    email,
+    role,
+  });
+  expect(res.status, JSON.stringify(res.json)).toBe(201);
+  const userSourceId = String(res.json.data.sourceId);
+  const token = new URL(res.json.inviteUrl).searchParams.get("reset");
+  app.setCookie("");
+  expect(
+    (
+      await app.request("POST", "/api/auth/reset-password", {
+        token,
+        password: `pw-${crypto.randomUUID()}`,
+      })
+    ).status,
+  ).toBe(200);
+  const cookie = app.getCookie();
+  app.setCookie(ownerCookie);
+  return { userSourceId, cookie };
+}
+
+function openBook(prev?: { raw: Database.Database; app: TestApp }) {
+  const raw = new Database(prev ? prev.raw.serialize() : ":memory:");
+  const storage = fakeDurableObjectStorage(raw);
+  const database = createWorkerSqliteDatabase(storage);
+  const app = createTestApp({}, { database, directory: prev?.app.directory });
+  cleanup.push(() => {
+    app.close();
+    raw.close();
+  });
+  if (prev) app.setCookie(prev.app.getCookie());
+  const req = (method: string, path: string, body?: unknown, headers?: Record<string, string>) =>
+    app.request(method, path, body, headers);
+  const count = (table: string) =>
+    Number(raw.prepare(`SELECT count(*) FROM ${table}`).pluck().get());
+  return { raw, app, req, count };
+}
+
+async function setupBook() {
+  const b = openBook();
+  expect(
+    (await b.req("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
+  ).toBe(200);
+  const client = (await b.req("POST", "/api/resources/clients", { organization: "Acme Inc." })).json
+    .data;
+  const vendor = (await b.req("POST", "/api/resources/billVendors", { name: "Paper Co" })).json
+    .data;
+  const invoice = (
+    await b.req("POST", "/api/resources/invoices", {
+      clientSourceId: client.sourceId,
+      currencyCode: "USD",
+      status: "sent",
+      createDate: "2026-02-01",
+      dueDate: "2026-03-01",
+      lines: [{ name: "Design", qty: 1, unitCost: 200 }],
+    })
+  ).json.data;
+  const bill = (
+    await b.req("POST", "/api/resources/bills", {
+      vendorSourceId: vendor.sourceId,
+      currencyCode: "USD",
+      status: "unpaid",
+      issueDate: "2026-02-01",
+      dueDate: "2026-03-01",
+      lines: [{ description: "Supplies", amount: 150 }],
+    })
+  ).json.data;
+  const credit = (
+    await b.req("POST", "/api/resources/creditNotes", {
+      clientSourceId: client.sourceId,
+      currencyCode: "USD",
+      date: "2026-02-01",
+      lines: [{ name: "Credit", qty: 1, unitCost: 100 }],
+    })
+  ).json.data;
+  return { b, client, vendor, invoice, bill, credit };
+}
+
+describe("durable money saves across restart", () => {
+  it("records a payment once across a restart, keeps .data, and refuses changed details with 409", async () => {
+    const { b, invoice, client } = await setupBook();
+    const body = {
+      invoiceSourceId: invoice.sourceId,
+      clientSourceId: client.sourceId,
+      amount: "40.00",
+      date: "2026-02-10",
+      type: "Check",
+      clientRequestId: "pay-restart-1",
+    };
+    const first = await b.req("POST", "/api/resources/payments", body);
+    expect(first.status).toBe(201);
+    expect(first.json.data.sourceId).toBeTruthy();
+    expect(first.json.replayed).toBeUndefined();
+
+    // Restart: new app instance on the serialized SQLite database.
+    const next = openBook(b);
+    // Same details with different key order still replays with the same shape and .data.
+    const { amount, ...rest } = body;
+    const repeat = await next.req("POST", "/api/resources/payments", { amount, ...rest });
+    expect(repeat.status).toBe(201);
+    expect(repeat.json.replayed).toBe(true);
+    expect(repeat.json.data.sourceId).toBe(first.json.data.sourceId);
+    expect(repeat.json.data.amount).toBe("40.00");
+
+    // Different details ($60 instead of $40) with the same id gets 409.
+    const changed = await next.req("POST", "/api/resources/payments", {
+      ...body,
+      amount: "60.00",
+    });
+    expect(changed.status).toBe(409);
+    expect(changed.json.error).toMatch(/different details/i);
+
+    expect(next.count("payments")).toBe(1);
+    expect(next.raw.prepare("SELECT sum(amount) FROM payments").pluck().get()).toBe(40);
+  });
+
+  it("records every money kind once across a restart and refuses changed payloads with 409", async () => {
+    const { b, client, vendor, invoice, bill, credit } = await setupBook();
+
+    const cases: Array<{
+      label: string;
+      path: string;
+      body: Record<string, unknown>;
+      changed: Record<string, unknown>;
+      expectedStatus: number;
+      table: string;
+      countBefore: number;
+      idOf: (json: Record<string, any>) => string;
+    }> = [
+      {
+        label: "invoice",
+        path: "/api/resources/invoices",
+        body: {
+          clientSourceId: client.sourceId,
+          currencyCode: "USD",
+          status: "sent",
+          createDate: "2026-02-05",
+          lines: [{ name: "Audit", qty: 1, unitCost: 75 }],
+          clientRequestId: "inv-restart-1",
+        },
+        changed: {
+          clientSourceId: client.sourceId,
+          currencyCode: "USD",
+          status: "sent",
+          createDate: "2026-02-05",
+          lines: [{ name: "Audit", qty: 1, unitCost: 90 }],
+          clientRequestId: "inv-restart-1",
+        },
+        expectedStatus: 201,
+        table: "invoices",
+        countBefore: b.count("invoices"),
+        idOf: (j) => j.data.sourceId,
+      },
+      {
+        label: "expense via /api/resources/expenses",
+        path: "/api/resources/expenses",
+        body: {
+          vendor: "Office Depot",
+          amount: "25.00",
+          date: "2026-02-05",
+          clientRequestId: "exp-res-restart-1",
+        },
+        changed: {
+          vendor: "Office Depot",
+          amount: "35.00",
+          date: "2026-02-05",
+          clientRequestId: "exp-res-restart-1",
+        },
+        expectedStatus: 201,
+        table: "expenses",
+        countBefore: b.count("expenses"),
+        idOf: (j) => j.data.sourceId,
+      },
+      {
+        label: "expense via /api/expenses",
+        path: "/api/expenses",
+        body: {
+          vendor: "Cloud Host",
+          amount: "19.00",
+          date: "2026-02-06",
+          clientRequestId: "exp-api-restart-1",
+        },
+        changed: {
+          vendor: "Cloud Host",
+          amount: "29.00",
+          date: "2026-02-06",
+          clientRequestId: "exp-api-restart-1",
+        },
+        expectedStatus: 201,
+        table: "expenses",
+        countBefore: b.count("expenses") + 1,
+        idOf: (j) => j.data.sourceId,
+      },
+      {
+        label: "credit note",
+        path: "/api/resources/creditNotes",
+        body: {
+          clientSourceId: client.sourceId,
+          currencyCode: "USD",
+          date: "2026-02-06",
+          lines: [{ name: "Goodwill", qty: 1, unitCost: 30 }],
+          clientRequestId: "cn-restart-1",
+        },
+        changed: {
+          clientSourceId: client.sourceId,
+          currencyCode: "USD",
+          date: "2026-02-06",
+          lines: [{ name: "Goodwill", qty: 1, unitCost: 45 }],
+          clientRequestId: "cn-restart-1",
+        },
+        expectedStatus: 201,
+        table: "credit_notes",
+        countBefore: b.count("credit_notes"),
+        idOf: (j) => j.data.sourceId,
+      },
+      {
+        label: "other income",
+        path: "/api/resources/otherIncomes",
+        body: {
+          sourceName: "Affiliate",
+          categoryName: "Other",
+          paymentType: "Bank Transfer",
+          amount: "50.00",
+          currencyCode: "USD",
+          date: "2026-02-06",
+          clientRequestId: "oi-restart-1",
+        },
+        changed: {
+          sourceName: "Affiliate",
+          categoryName: "Other",
+          paymentType: "Bank Transfer",
+          amount: "80.00",
+          currencyCode: "USD",
+          date: "2026-02-06",
+          clientRequestId: "oi-restart-1",
+        },
+        expectedStatus: 201,
+        table: "other_incomes",
+        countBefore: b.count("other_incomes"),
+        idOf: (j) => j.data.sourceId,
+      },
+      {
+        label: "bill",
+        path: "/api/resources/bills",
+        body: {
+          vendorSourceId: vendor.sourceId,
+          currencyCode: "USD",
+          status: "unpaid",
+          issueDate: "2026-02-06",
+          lines: [{ description: "Hosting", amount: 65 }],
+          clientRequestId: "bill-restart-1",
+        },
+        changed: {
+          vendorSourceId: vendor.sourceId,
+          currencyCode: "USD",
+          status: "unpaid",
+          issueDate: "2026-02-06",
+          lines: [{ description: "Hosting", amount: 95 }],
+          clientRequestId: "bill-restart-1",
+        },
+        expectedStatus: 201,
+        table: "bills",
+        countBefore: b.count("bills"),
+        idOf: (j) => j.data.sourceId,
+      },
+      {
+        label: "bill payment",
+        path: "/api/resources/billPayments",
+        body: {
+          billSourceId: bill.sourceId,
+          vendorSourceId: vendor.sourceId,
+          amount: "50.00",
+          currencyCode: "USD",
+          date: "2026-02-07",
+          type: "Check",
+          clientRequestId: "billpay-restart-1",
+        },
+        changed: {
+          billSourceId: bill.sourceId,
+          vendorSourceId: vendor.sourceId,
+          amount: "70.00",
+          currencyCode: "USD",
+          date: "2026-02-07",
+          type: "Check",
+          clientRequestId: "billpay-restart-1",
+        },
+        expectedStatus: 201,
+        table: "bill_payments",
+        countBefore: b.count("bill_payments"),
+        idOf: (j) => j.data.sourceId,
+      },
+      {
+        label: "tax payment",
+        path: "/api/tax-payments",
+        body: {
+          taxName: "GST",
+          date: "2026-02-08",
+          amount: "42.50",
+          currencyCode: "USD",
+          clientRequestId: "taxpay-restart-1",
+        },
+        changed: {
+          taxName: "GST",
+          date: "2026-02-08",
+          amount: "62.50",
+          currencyCode: "USD",
+          clientRequestId: "taxpay-restart-1",
+        },
+        expectedStatus: 201,
+        table: "tax_payments",
+        countBefore: b.count("tax_payments"),
+        idOf: (j) => j.sourceId,
+      },
+      {
+        label: "credit refund",
+        path: `/api/resources/creditNotes/${credit.sourceId}/actions/refund_credit`,
+        body: {
+          amount: "21.00",
+          date: "2026-02-08",
+          method: "Check",
+          clientRequestId: "refund-restart-1",
+        },
+        changed: {
+          amount: "31.00",
+          date: "2026-02-08",
+          method: "Check",
+          clientRequestId: "refund-restart-1",
+        },
+        expectedStatus: 200,
+        table: "credit_notes",
+        countBefore: b.count("credit_notes"),
+        idOf: (j) => `${j.data.sourceId}:${j.refund.id}`,
+      },
+      {
+        label: "apply credit",
+        path: `/api/resources/invoices/${invoice.sourceId}/actions/apply_credit`,
+        body: {
+          creditNoteSourceId: credit.sourceId,
+          amount: "15.00",
+          date: "2026-02-09",
+          requestId: "apply-restart-1",
+        },
+        changed: {
+          creditNoteSourceId: credit.sourceId,
+          amount: "25.00",
+          date: "2026-02-09",
+          requestId: "apply-restart-1",
+        },
+        expectedStatus: 200,
+        table: "payments",
+        countBefore: b.count("payments"),
+        idOf: (j) => j.payment.sourceId,
+      },
+    ];
+
+    const firstIds = new Map<string, string>();
+    for (const c of cases) {
+      const res = await b.req("POST", c.path, c.body);
+      expect(res.status, `${c.label}: ${JSON.stringify(res.json)}`).toBe(c.expectedStatus);
+      expect(res.json.replayed, c.label).toBeUndefined();
+      firstIds.set(c.label, c.idOf(res.json));
+    }
+
+    // Restart on the same database.
+    const next = openBook(b);
+    for (const c of cases) {
+      const replay = await next.req("POST", c.path, c.body);
+      expect(replay.status, `replay ${c.label}: ${JSON.stringify(replay.json)}`).toBe(
+        c.expectedStatus,
+      );
+      expect(replay.json.replayed, `replay flag ${c.label}`).toBe(true);
+      expect(c.idOf(replay.json), `replay id ${c.label}`).toBe(firstIds.get(c.label));
+
+      const conflict = await next.req("POST", c.path, c.changed);
+      expect(conflict.status, `conflict ${c.label}`).toBe(409);
+    }
+
+    // Exact counts: every create added 1 record; credit refund + apply credit reduced 100 -> 64.
+    expect(next.count("invoices")).toBe(2);
+    expect(next.count("expenses")).toBe(2);
+    expect(next.count("credit_notes")).toBe(2);
+    expect(next.count("other_incomes")).toBe(1);
+    expect(next.count("bills")).toBe(2);
+    expect(next.count("bill_payments")).toBe(1);
+    expect(next.count("tax_payments")).toBe(1);
+    expect(next.count("payments")).toBe(1);
+    expect(
+      Number(
+        next.raw
+          .prepare("SELECT remaining_amount FROM credit_notes WHERE source_id = ?")
+          .pluck()
+          .get(credit.sourceId),
+      ),
+    ).toBe(64);
+  });
+});
+
+describe("refused saves, blank ids, concurrency, scoping, and visibility", () => {
+  it("leaves nothing behind when a save is refused so the corrected save succeeds with the same id", async () => {
+    const { b, invoice, credit } = await setupBook();
+
+    // Refused payment (bad amount) -> fix -> succeeds with same id.
+    const badPay = await b.req("POST", "/api/resources/payments", {
+      invoiceSourceId: invoice.sourceId,
+      amount: "10.005",
+      date: "2026-02-10",
+      clientRequestId: "retry-pay-1",
+    });
+    expect(badPay.status).toBe(400);
+    expect(b.count("request_receipts")).toBe(0);
+    const okPay = await b.req("POST", "/api/resources/payments", {
+      invoiceSourceId: invoice.sourceId,
+      amount: "10.00",
+      date: "2026-02-10",
+      clientRequestId: "retry-pay-1",
+    });
+    expect(okPay.status).toBe(201);
+    expect(okPay.json.replayed).toBeUndefined();
+
+    // Refused tax payment (locked month) -> unlock -> succeeds with same id.
+    writeSettingsSection(b.app.db, "accounting", { financialLockDate: "2026-02-28" });
+    const lockedTax = await b.req("POST", "/api/tax-payments", {
+      taxName: "GST",
+      date: "2026-02-15",
+      amount: "20.00",
+      clientRequestId: "retry-tax-1",
+    });
+    expect(lockedTax.status).toBe(409);
+    expect(b.count("tax_payments")).toBe(0);
+    writeSettingsSection(b.app.db, "accounting", { financialLockDate: null });
+    const okTax = await b.req("POST", "/api/tax-payments", {
+      taxName: "GST",
+      date: "2026-02-15",
+      amount: "20.00",
+      clientRequestId: "retry-tax-1",
+    });
+    expect(okTax.status).toBe(201);
+
+    // Refused credit refund (more than remaining) -> fix -> succeeds with same id.
+    const badRefund = await b.req(
+      "POST",
+      `/api/resources/creditNotes/${credit.sourceId}/actions/refund_credit`,
+      { amount: "500.00", date: "2026-02-15", method: "Check", clientRequestId: "retry-ref-1" },
+    );
+    expect(badRefund.status).toBe(400);
+    const okRefund = await b.req(
+      "POST",
+      `/api/resources/creditNotes/${credit.sourceId}/actions/refund_credit`,
+      { amount: "25.00", date: "2026-02-15", method: "Check", clientRequestId: "retry-ref-1" },
+    );
+    expect(okRefund.status).toBe(200);
+    expect(okRefund.json.replayed).toBeUndefined();
+  });
+
+  it("accepts blank and missing ids without 400 and never guesses two equal saves are the same", async () => {
+    const { b, invoice } = await setupBook();
+    for (const id of [undefined, null, "", "   "]) {
+      const body: Record<string, unknown> = {
+        invoiceSourceId: invoice.sourceId,
+        amount: "10.00",
+        date: "2026-02-10",
+        type: "Check",
+      };
+      if (id !== undefined) body.clientRequestId = id;
+      const res = await b.req("POST", "/api/resources/payments", body);
+      expect(res.status, `payment id=${JSON.stringify(id)}`).toBe(201);
+    }
+    expect(b.count("payments")).toBe(4);
+    expect(b.count("request_receipts")).toBe(0);
+
+    // Same for tax payments and /api/expenses.
+    expect(
+      (
+        await b.req("POST", "/api/tax-payments", {
+          taxName: "GST",
+          date: "2026-02-10",
+          amount: "5.00",
+          clientRequestId: "",
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await b.req("POST", "/api/tax-payments", {
+          taxName: "GST",
+          date: "2026-02-10",
+          amount: "5.00",
+          clientRequestId: "   ",
+        })
+      ).status,
+    ).toBe(201);
+    expect(b.count("tax_payments")).toBe(2);
+    expect(b.count("request_receipts")).toBe(0);
+  });
+
+  it("handles two concurrent requests with one id safely (same details -> 1 record; different -> 409)", async () => {
+    const { b, invoice, bill } = await setupBook();
+    const payBody = {
+      invoiceSourceId: invoice.sourceId,
+      amount: "25.00",
+      date: "2026-02-10",
+      type: "Check",
+      clientRequestId: "conc-pay-1",
+    };
+    const [p1, p2] = await Promise.all([
+      b.req("POST", "/api/resources/payments", payBody),
+      b.req("POST", "/api/resources/payments", payBody),
+    ]);
+    expect([p1.status, p2.status]).toEqual([201, 201]);
+    expect(p1.json.data.sourceId).toBe(p2.json.data.sourceId);
+    expect(b.count("payments")).toBe(1);
+
+    // Concurrent requests with one id and different amounts: one wins (201), the other gets 409.
+    const [d1, d2] = await Promise.all([
+      b.req("POST", "/api/resources/billPayments", {
+        billSourceId: bill.sourceId,
+        amount: "30.00",
+        date: "2026-02-10",
+        type: "Check",
+        clientRequestId: "conc-billpay-diff",
+      }),
+      b.req("POST", "/api/resources/billPayments", {
+        billSourceId: bill.sourceId,
+        amount: "45.00",
+        date: "2026-02-10",
+        type: "Check",
+        clientRequestId: "conc-billpay-diff",
+      }),
+    ]);
+    expect([d1.status, d2.status].sort((a, b) => a - b)).toEqual([201, 409]);
+    expect(b.count("bill_payments")).toBe(1);
+
+    // Concurrent tax payments with one id.
+    const taxBody = {
+      taxName: "GST",
+      date: "2026-02-10",
+      amount: "12.00",
+      clientRequestId: "conc-tax-1",
+    };
+    const [t1, t2] = await Promise.all([
+      b.req("POST", "/api/tax-payments", taxBody),
+      b.req("POST", "/api/tax-payments", taxBody),
+    ]);
+    expect([t1.status, t2.status]).toEqual([201, 201]);
+    expect(t1.json.sourceId).toBe(t2.json.sourceId);
+    expect(b.count("tax_payments")).toBe(1);
+  });
+
+  it("scopes ids to the person and kind of record, and never leaks a record after access is revoked", async () => {
+    const { b, invoice, client } = await setupBook();
+    const clientB = (await b.req("POST", "/api/resources/clients", { organization: "Initech LLC" }))
+      .json.data;
+    const ownerCookie = b.app.getCookie();
+
+    // Add a second admin member with limited Client Access (Client A only).
+    const admin = await inviteMember(b.app, ownerCookie, "admin", "admin@example.com");
+    const setAccess = await b.req("PUT", `/api/team-members/${admin.userSourceId}`, {
+      clientAccess: { mode: "specific", clientIds: [client.sourceId] },
+    });
+    expect(setAccess.status).toBe(200);
+
+    // Owner and Admin use the EXACT same clientRequestId on payments -> neither blocks or sees the other.
+    const ownerPay = await b.req("POST", "/api/resources/payments", {
+      invoiceSourceId: invoice.sourceId,
+      amount: "30.00",
+      date: "2026-02-10",
+      type: "Check",
+      clientRequestId: "shared-id-1",
+    });
+    expect(ownerPay.status).toBe(201);
+
+    b.app.setCookie(admin.cookie);
+    const adminPay = await b.req("POST", "/api/resources/payments", {
+      invoiceSourceId: invoice.sourceId,
+      amount: "45.00",
+      date: "2026-02-10",
+      type: "Check",
+      clientRequestId: "shared-id-1",
+    });
+    expect(adminPay.status).toBe(201);
+    expect(adminPay.json.replayed).toBeUndefined();
+    expect(adminPay.json.data.sourceId).not.toBe(ownerPay.json.data.sourceId);
+    expect(b.count("payments")).toBe(2);
+
+    // Same user using the same id for a different kind of record (invoices vs payments) -> allowed.
+    const adminInv = await b.req("POST", "/api/resources/invoices", {
+      clientSourceId: client.sourceId,
+      currencyCode: "USD",
+      status: "sent",
+      createDate: "2026-02-10",
+      lines: [{ name: "Consulting", qty: 1, unitCost: 50 }],
+      clientRequestId: "shared-id-1",
+    });
+    expect(adminInv.status).toBe(201);
+
+    // Owner revokes Admin's access to Client A (now Client B only).
+    b.app.setCookie(ownerCookie);
+    expect(
+      (
+        await b.req("PUT", `/api/team-members/${admin.userSourceId}`, {
+          clientAccess: { mode: "specific", clientIds: [clientB.sourceId] },
+        })
+      ).status,
+    ).toBe(200);
+
+    // Admin replays their earlier Client A invoice/payment id -> 404, never leaks the record, never duplicates!
+    b.app.setCookie(admin.cookie);
+    const leakedInv = await b.req("POST", "/api/resources/invoices", {
+      clientSourceId: client.sourceId,
+      currencyCode: "USD",
+      status: "sent",
+      createDate: "2026-02-10",
+      lines: [{ name: "Consulting", qty: 1, unitCost: 50 }],
+      clientRequestId: "shared-id-1",
+    });
+    expect(leakedInv.status).toBe(404);
+    expect(leakedInv.json.data).toBeUndefined();
+
+    const leakedPay = await b.req("POST", "/api/resources/payments", {
+      invoiceSourceId: invoice.sourceId,
+      amount: "45.00",
+      date: "2026-02-10",
+      type: "Check",
+      clientRequestId: "shared-id-1",
+    });
+    expect(leakedPay.status).toBe(404);
+    expect(leakedPay.json.data).toBeUndefined();
+    expect(b.count("payments")).toBe(2);
+  });
+
+  it("keeps only money saves in request_receipts (no draft edits, settings, or non-money creates)", async () => {
+    const { b, invoice } = await setupBook();
+    expect(b.count("request_receipts")).toBe(0);
+
+    // Non-money creates and draft edits with clientRequestId write 0 rows to request_receipts.
+    expect(
+      (
+        await b.req("POST", "/api/resources/clients", {
+          organization: "Globex",
+          clientRequestId: "non-money-client-1",
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await b.req("PUT", `/api/resources/invoices/${invoice.sourceId}`, {
+          notes: "Updated note",
+          clientRequestId: "edit-invoice-1",
+        })
+      ).status,
+    ).toBe(200);
+    expect(b.count("request_receipts")).toBe(0);
+
+    // One money save with an id adds exactly 1 row.
+    expect(
+      (
+        await b.req("POST", "/api/resources/payments", {
+          invoiceSourceId: invoice.sourceId,
+          amount: "10.00",
+          date: "2026-02-10",
+          clientRequestId: "one-row-1",
+        })
+      ).status,
+    ).toBe(201);
+    expect(b.count("request_receipts")).toBe(1);
+  });
+
+  it("handles deleted-and-restored records, JPY/KWD currencies, Idempotency-Key header, and older DB upgrade", async () => {
+    const { b, client } = await setupBook();
+
+    // JPY and KWD invoices + payments replay cleanly across restart.
+    for (const [currencyCode, unitCost, payAmount] of [
+      ["JPY", 1500, "1500"],
+      ["KWD", 10.255, "10.255"],
+    ] as const) {
+      const inv = (
+        await b.req("POST", "/api/resources/invoices", {
+          clientSourceId: client.sourceId,
+          currencyCode,
+          status: "sent",
+          createDate: "2026-02-01",
+          lines: [{ name: `Work ${currencyCode}`, qty: 1, unitCost }],
+          clientRequestId: `inv-${currencyCode}`,
+        })
+      ).json.data;
+      const first = await b.req("POST", "/api/resources/payments", {
+        invoiceSourceId: inv.sourceId,
+        amount: payAmount,
+        currencyCode,
+        date: "2026-02-10",
+        clientRequestId: `pay-${currencyCode}`,
+      });
+      expect(first.status).toBe(201);
+      const restarted = openBook(b);
+      const replay = await restarted.req("POST", "/api/resources/payments", {
+        invoiceSourceId: inv.sourceId,
+        amount: payAmount,
+        currencyCode,
+        date: "2026-02-10",
+        clientRequestId: `pay-${currencyCode}`,
+      });
+      expect(replay.status).toBe(201);
+      expect(replay.json.replayed).toBe(true);
+      expect(replay.json.data.sourceId).toBe(first.json.data.sourceId);
+    }
+
+    // Deleted and restored payment: replay while deleted does not create a second payment.
+    const inv = (
+      await b.req("POST", "/api/resources/invoices", {
+        clientSourceId: client.sourceId,
+        currencyCode: "USD",
+        status: "sent",
+        createDate: "2026-02-01",
+        lines: [{ name: "Work", qty: 1, unitCost: 100 }],
+      })
+    ).json.data;
+    const payBody = {
+      invoiceSourceId: inv.sourceId,
+      amount: "20.00",
+      date: "2026-02-10",
+      clientRequestId: "del-restore-pay",
+    };
+    const created = await b.req("POST", "/api/resources/payments", payBody);
+    expect(created.status).toBe(201);
+    const payId = created.json.data.sourceId;
+    expect((await b.req("DELETE", `/api/resources/payments/${payId}`)).status).toBe(200);
+    const afterDelete = await b.req("POST", "/api/resources/payments", payBody);
+    expect(afterDelete.status).toBe(201);
+    expect(afterDelete.json.replayed).toBe(true);
+    expect(afterDelete.json.data.sourceId).toBe(payId);
+    expect(b.count("payments")).toBe(3); // JPY + KWD + this 1
+    // Restore the payment and replay again: still the same payment, now active again.
+    expect(
+      (await b.req("POST", `/api/resources/payments/${payId}/actions/undelete`, {})).status,
+    ).toBe(200);
+    const afterRestore = await b.req("POST", "/api/resources/payments", payBody);
+    expect(afterRestore.status).toBe(201);
+    expect(afterRestore.json.replayed).toBe(true);
+    expect(afterRestore.json.data.sourceId).toBe(payId);
+    expect(afterRestore.json.data.visibilityState).toBe(0);
+    expect(b.count("payments")).toBe(3);
+
+    // Hard-deleted tax payment: replay refuses with 409 instead of creating a duplicate.
+    const taxBody = { taxName: "GST", date: "2026-02-10", amount: "15.00" };
+    const taxCreated = await b.req("POST", "/api/tax-payments", taxBody, {
+      "Idempotency-Key": "hdr-tax-1",
+    });
+    expect(taxCreated.status).toBe(201);
+    const taxReplay = await b.req("POST", "/api/tax-payments", taxBody, {
+      "Idempotency-Key": "hdr-tax-1",
+    });
+    expect(taxReplay.status).toBe(201);
+    expect(taxReplay.json.replayed).toBe(true);
+    expect(taxReplay.json.sourceId).toBe(taxCreated.json.sourceId);
+    expect((await b.req("DELETE", `/api/tax-payments/${taxCreated.json.sourceId}`)).status).toBe(
+      200,
+    );
+    const afterTaxDelete = await b.req("POST", "/api/tax-payments", taxBody, {
+      "Idempotency-Key": "hdr-tax-1",
+    });
+    expect(afterTaxDelete.status).toBe(409);
+    expect(b.count("tax_payments")).toBe(0);
+
+    // Older database (before migration 68) upgrades cleanly.
+    const oldDb = new Database(":memory:");
+    cleanup.push(() => oldDb.close());
+    oldDb.exec(
+      "CREATE TABLE schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);",
+    );
+    for (const m of MIGRATIONS.filter((m) => m.id < 68)) {
+      m.up(oldDb);
+      oldDb
+        .prepare("INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, 't')")
+        .run(m.id, m.name);
+    }
+    expect(migrateDatabase(oldDb)).toEqual(["68_request_receipts"]);
+    expect(migrateDatabase(oldDb)).toEqual([]);
+  });
+
+  it("lets two clients in the client portal pay with the same requestId without colliding", async () => {
+    const raw = new Database(":memory:");
+    const storage = fakeDurableObjectStorage(raw);
+    const database = createWorkerSqliteDatabase(storage);
+    const app = createTestApp(
+      {
+        stripeSecretKey: "sk_test_portal_two_clients",
+        stripeWebhookSecret: "whsec_portal_two_clients",
+      },
+      { database },
+    );
+    cleanup.push(() => {
+      app.close();
+      raw.close();
+    });
+    const req = (m: string, p: string, body?: unknown, headers?: Record<string, string>) =>
+      app.request(m, p, body, headers);
+    expect(
+      (await req("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
+    ).toBe(200);
+    writeSettingsSection(app.db, "payments", { stripe: true });
+    const client1 = (
+      await req("POST", "/api/resources/clients", {
+        organization: "Client One",
+        email: "one@example.com",
+      })
+    ).json.data;
+    const client2 = (
+      await req("POST", "/api/resources/clients", {
+        organization: "Client Two",
+        email: "two@example.com",
+      })
+    ).json.data;
+    const makeInv = async (clientSourceId: string) =>
+      (
+        await req("POST", "/api/resources/invoices", {
+          clientSourceId,
+          currencyCode: "USD",
+          status: "sent",
+          createDate: "2026-02-01",
+          lines: [{ name: "Service", qty: 1, unitCost: 50 }],
+        })
+      ).json.data;
+    const inv1 = await makeInv(client1.sourceId);
+    const inv2 = await makeInv(client2.sourceId);
+    storeSavedCard(app.db, client1.sourceId, {
+      customerId: "cus_one",
+      paymentMethodId: "pm_one",
+      brand: "visa",
+      last4: "4242",
+      expMonth: 4,
+      expYear: 2031,
+      methodType: "card",
+    });
+    storeSavedCard(app.db, client2.sourceId, {
+      customerId: "cus_two",
+      paymentMethodId: "pm_two",
+      brand: "visa",
+      last4: "4242",
+      expMonth: 4,
+      expYear: 2031,
+      methodType: "card",
+    });
+
+    const intents = new Map<string, Record<string, unknown>>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const u = new URL(String(url));
+        const method = init?.method ?? "GET";
+        const params = new URLSearchParams(method === "POST" ? String(init?.body ?? "") : u.search);
+        if (method === "POST" && u.pathname === "/v1/payment_intents") {
+          const id = `pi_portal_${intents.size + 1}`;
+          const amount = Number(params.get("amount"));
+          const metadata: Record<string, string> = {};
+          for (const [k, v] of params) {
+            const m = /^metadata\[(.+)\]$/.exec(k);
+            if (m) metadata[m[1]] = v;
+          }
+          const pi = {
+            id,
+            object: "payment_intent",
+            amount,
+            amount_received: amount,
+            currency: params.get("currency"),
+            customer: params.get("customer"),
+            status: "succeeded",
+            metadata,
+            latest_charge: {
+              id: `ch_portal_${intents.size + 1}`,
+              payment_method_details: { type: "card", card: {} },
+            },
+          };
+          intents.set(id, pi);
+          return Response.json(pi);
+        }
+        const get = /^\/v1\/payment_intents\/([^/]+)$/.exec(u.pathname);
+        if (method === "GET" && get && intents.has(get[1])) {
+          return Response.json(intents.get(get[1]));
+        }
+        return Response.json({ data: [] });
+      }),
+    );
+
+    const pay = async (clientSourceId: string, email: string, invSourceId: string) => {
+      const token = getOrCreatePublicToken(app.sqlite, "invoice", invSourceId);
+      const sess = createClientPortalSession(app.sqlite, clientSourceId, email);
+      const res = await app.app.request("https://books.example.com/api/portal/pay-saved", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "10.55.0.1",
+          Cookie: `${CLIENT_PORTAL_COOKIE_NAME}=${encodeURIComponent(sess.token)}`,
+        },
+        body: JSON.stringify({ token, requestId: "same-portal-req-1" }),
+      });
+      return { status: res.status, json: (await res.json().catch(() => ({}))) as any };
+    };
+
+    const r1 = await pay(client1.sourceId, "one@example.com", inv1.sourceId);
+    const r2 = await pay(client2.sourceId, "two@example.com", inv2.sourceId);
+    expect(r1.status, JSON.stringify(r1.json)).toBe(200);
+    expect(r2.status, JSON.stringify(r2.json)).toBe(200);
+    expect(r1.json.data.status).toBe("succeeded");
+    expect(r2.json.data.status).toBe("succeeded");
+    expect(Number(raw.prepare("SELECT count(*) FROM payments").pluck().get())).toBe(2);
+  });
+
+  it("shares scope across otherIncome/otherIncomes aliases, covers mark-bill-payment, drafts, and mileage across restart, and uses only the PK index", async () => {
+    const { b, vendor, bill } = await setupBook();
+
+    // Alias check: otherIncome and otherIncomes share the same scope.
+    const oiBody = {
+      sourceName: "Referral",
+      categoryName: "Other",
+      paymentType: "Check",
+      amount: "33.00",
+      currencyCode: "USD",
+      date: "2026-02-11",
+      clientRequestId: "oi-alias-1",
+    };
+    const oi1 = await b.req("POST", "/api/resources/otherIncome", oiBody);
+    expect(oi1.status).toBe(201);
+    const oi2 = await b.req("POST", "/api/resources/otherIncomes", oiBody);
+    expect(oi2.status).toBe(201);
+    expect(oi2.json.replayed).toBe(true);
+    expect(oi2.json.data.sourceId).toBe(oi1.json.data.sourceId);
+    expect(b.count("other_incomes")).toBe(1);
+
+    // Mark expense as bill payment replays across restart instead of 409.
+    const exp = (
+      await b.req("POST", "/api/resources/expenses", {
+        vendor: "Paper Co",
+        amount: "25.00",
+        currencyCode: "USD",
+        date: "2026-02-11",
+      })
+    ).json.data;
+    const markBody = {
+      sourceIds: [exp.sourceId],
+      billSourceId: bill.sourceId,
+      clientRequestId: "mark-bp-1",
+    };
+    const m1 = await b.req("POST", "/api/expenses/mark-bill-payment", markBody);
+    expect(m1.status, JSON.stringify(m1.json)).toBe(200);
+    const next1 = openBook(b);
+    const m2 = await next1.req("POST", "/api/expenses/mark-bill-payment", markBody);
+    expect(m2.status).toBe(200);
+    expect(m2.json.replayed).toBe(true);
+    expect(next1.count("bill_payments")).toBe(1);
+
+    // Mileage trip + expense replays across restart.
+    const tripBody = {
+      date: "2026-02-12",
+      distance: 10,
+      rateId: "US",
+      purpose: "Client visit",
+      clientRequestId: "trip-1",
+    };
+    const tr1 = await b.req("POST", "/api/expenses/mileage", tripBody);
+    expect(tr1.status, JSON.stringify(tr1.json)).toBe(201);
+    const next2 = openBook(b);
+    const tr2 = await next2.req("POST", "/api/expenses/mileage", tripBody);
+    expect(tr2.status).toBe(201);
+    expect(tr2.json.replayed).toBe(true);
+    expect(tr2.json.data.source_id).toBe(tr1.json.data.source_id);
+    expect(next2.count("mileage_trips")).toBe(1);
+
+    // Exact index count on request_receipts: only the primary-key autoindex, 0 secondary indexes.
+    const indexes = b.raw.prepare("PRAGMA index_list(request_receipts)").all() as Array<{
+      name: string;
+      origin: string;
+    }>;
+    expect(indexes).toHaveLength(1);
+    expect(indexes[0].origin).toBe("pk");
+
+    // Expense draft saved twice across restart creates 1 expense and replays with .data.
+    b.raw
+      .prepare(
+        `INSERT INTO expense_drafts (source_id, staff_source_id, file_source_id, fields_json, review_json, created_at)
+         VALUES ('draft-1', ?, NULL, ?, '{}', '2026-02-12T00:00:00Z')`,
+      )
+      .run(
+        String(b.raw.prepare("SELECT source_id FROM users LIMIT 1").pluck().get()),
+        JSON.stringify({
+          vendor: "Cafe",
+          amount: "14.50",
+          date: "2026-02-12",
+          currencyCode: "USD",
+        }),
+      );
+    const draftBody = {
+      vendor: "Cafe",
+      amount: "14.50",
+      date: "2026-02-12",
+      currencyCode: "USD",
+      clientRequestId: "draft-save-1",
+    };
+    const dr1 = await b.req("POST", "/api/expenses/drafts/draft-1", draftBody);
+    expect(dr1.status, JSON.stringify(dr1.json)).toBe(201);
+    const next3 = openBook(b);
+    const dr2 = await next3.req("POST", "/api/expenses/drafts/draft-1", draftBody);
+    expect(dr2.status).toBe(201);
+    expect(dr2.json.replayed).toBe(true);
+    expect(dr2.json.data.sourceId).toBe(dr1.json.data.sourceId);
+
+    // Concurrent credit refunds with the same id record once; deleting the refund makes replay 409;
+    // replaying does not emit duplicate audit/notification events.
+    const cn = (
+      await b.req("POST", "/api/resources/creditNotes", {
+        clientSourceId: (
+          await b.req("POST", "/api/resources/clients", { organization: "Beta Corp" })
+        ).json.data.sourceId,
+        currencyCode: "USD",
+        date: "2026-02-01",
+        lines: [{ name: "Credit", qty: 1, unitCost: 80 }],
+      })
+    ).json.data;
+    const eventsBefore = Number(
+      b.raw
+        .prepare("SELECT count(*) FROM app_events WHERE type = 'creditNotes.refund_credit'")
+        .pluck()
+        .get(),
+    );
+    const refBody = {
+      amount: "20.00",
+      date: "2026-02-12",
+      method: "Check",
+      requestId: "conc-ref-1",
+    };
+    const [rf1, rf2] = await Promise.all([
+      b.req("POST", `/api/resources/creditNotes/${cn.sourceId}/actions/refund_credit`, refBody),
+      b.req("POST", `/api/resources/creditNotes/${cn.sourceId}/actions/refund_credit`, refBody),
+    ]);
+    expect([rf1.status, rf2.status]).toEqual([200, 200]);
+    expect(rf1.json.refund.id).toBe(rf2.json.refund.id);
+    const eventsAfter = Number(
+      b.raw
+        .prepare("SELECT count(*) FROM app_events WHERE type = 'creditNotes.refund_credit'")
+        .pluck()
+        .get(),
+    );
+    expect(eventsAfter - eventsBefore).toBe(1);
+    expect(
+      (
+        await b.req("POST", `/api/resources/creditNotes/${cn.sourceId}/actions/delete_refund`, {
+          refundId: rf1.json.refund.id,
+        })
+      ).status,
+    ).toBe(200);
+    const afterRefDelete = await b.req(
+      "POST",
+      `/api/resources/creditNotes/${cn.sourceId}/actions/refund_credit`,
+      refBody,
+    );
+    expect(afterRefDelete.status).toBe(409);
+    expect(vendor.sourceId).toBeTruthy();
+  });
+});
