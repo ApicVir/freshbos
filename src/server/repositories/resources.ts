@@ -279,6 +279,7 @@ import {
   accountRoleSummary,
   checkedAccountMapping,
   isActiveTax,
+  loadCategoriesAt,
   loadChart,
   resolveRoleAccounts,
   sameNameAccount,
@@ -768,6 +769,71 @@ function linesCopied(
         isRecord(l) && isDiscountableLine(l) && !isBadDebtLine(l),
     )
     .map((l) => lineCopied(l, opts));
+}
+
+/** A bill's lines (from rawJson.lines or imported billLines) shaped for createTypedResource("bills"). */
+function billLinesCopied(
+  db: DatabaseClient,
+  orig: Record<string, unknown>,
+): Record<string, unknown>[] {
+  const raw = isRecord(orig.rawJson) ? orig.rawJson : {};
+  const rawLines = Array.isArray(raw.lines) ? raw.lines.filter(isRecord) : [];
+  const tableLines = Array.isArray(orig.lines) ? orig.lines.filter(isRecord) : [];
+  const source =
+    rawLines.length > 0
+      ? rawLines
+      : tableLines.map((row) =>
+          isRecord(row.rawJson)
+            ? {
+                ...row.rawJson,
+                description: row.description ?? row.rawJson.description,
+                amount: row.rawJson.amount ?? row.amount,
+              }
+            : row,
+        );
+  if (source.length === 0) return [];
+  const activeCats = new Set(
+    db
+      .select({ sourceId: expenseCategories.sourceId, state: expenseCategories.visibilityState })
+      .from(expenseCategories)
+      .all()
+      .filter((c) => c.state !== 1)
+      .map((c) => c.sourceId),
+  );
+  const moneyVal = (v: unknown) => (isRecord(v) ? v.amount : v);
+  return source.map((l) => {
+    const { sourceId: catId, name: catName } = billLineCategory(l);
+    const line: Record<string, unknown> = {};
+    const desc = str(l.description);
+    if (desc) line.description = desc;
+    if (catId && activeCats.has(catId)) line.categorySourceId = catId;
+    else if (catName) line.category = catName;
+    const qty = l.quantity ?? l.qty;
+    const amt = moneyVal(l.amount ?? l.subtotal);
+    const rate = moneyVal(l.unit_cost ?? l.unitCost ?? l.rate);
+    if (present(qty) || present(rate)) {
+      if (present(qty)) line.quantity = qty;
+      if (present(rate)) line.unitCost = rate;
+      else if (num(qty) > 0 && present(amt)) line.unitCost = normalizeUnitCost(num(amt) / num(qty));
+    } else {
+      if (present(amt)) line.amount = amt;
+    }
+    const taxName1 = str(l.tax_name1 ?? l.taxName1 ?? l.tax_name ?? l.taxName);
+    const taxPercent1 = l.tax_percent1 ?? l.taxPercent1 ?? l.tax_percent ?? l.taxPercent;
+    const taxAmount1 = moneyVal(l.tax_amount1 ?? l.taxAmount1 ?? l.tax_amount ?? l.taxAmount);
+    if (taxName1) line.taxName1 = taxName1;
+    if (present(taxPercent1)) line.taxPercent1 = taxPercent1;
+    if (present(taxAmount1)) line.taxAmount1 = taxAmount1;
+    const taxName2 = str(l.tax_name2 ?? l.taxName2);
+    const taxPercent2 = l.tax_percent2 ?? l.taxPercent2;
+    const taxAmount2 = moneyVal(l.tax_amount2 ?? l.taxAmount2);
+    if (taxName2) line.taxName2 = taxName2;
+    if (present(taxPercent2)) line.taxPercent2 = taxPercent2;
+    if (present(taxAmount2)) line.taxAmount2 = taxAmount2;
+    if (present(taxAmount1) && present(taxAmount2))
+      line.compoundedTax = Boolean(l.compounded_tax ?? l.compoundedTax);
+    return line;
+  });
 }
 
 /** A document's payment schedule, as fields for a duplicate issued on `toDate` (see copiedSchedule). */
@@ -4319,6 +4385,7 @@ export function summarizeDashboard(
       })
       .from(expenses)
       .where(sql`coalesce(${expenses.visibilityState}, 0) <> 1`)
+      .orderBy(asc(expenses.date)) // Use the earliest category label across a rename, as in Profit and Loss.
       .all()
       .filter(
         (r) =>
@@ -4439,12 +4506,13 @@ export function summarizeDashboard(
   const pnlThisYear = showPnl ? monthlyProfitLoss(db, thisYear, currency) : [];
   const pnlLastYear = showPnl ? monthlyProfitLoss(db, thisYear - 1, currency) : [];
 
-  // Top Spending Categories in selected currency
-  const categories = db.select().from(expenseCategories).all();
-  const catById = new Map(categories.map((c) => [c.sourceId, c]));
+  // Top Spending Categories in selected currency: use each expense's date so a locked period keeps
+  // the category names and parents recorded when it was closed (#170), matching Profit and Loss.
+  const categoriesAt = loadCategoriesAt(db);
   // A sub-category counts under its parent, as the Profit and Loss report and FreshBooks' Spending
   // widget group them (#566).
-  const parentOf = (id: string) => {
+  const parentOf = (id: string, date: string | null) => {
+    const catById = categoriesAt(date);
     const c = catById.get(id);
     return c?.parentSourceId && catById.has(c.parentSourceId) ? catById.get(c.parentSourceId)! : c;
   };
@@ -4455,7 +4523,7 @@ export function summarizeDashboard(
   for (const exp of periodExpenses) {
     // Every uncategorized source shares one slice (#315): no category, or a category named
     // Uncategorized / Uncategorized Expenses.
-    const parent = exp.categorySourceId ? parentOf(exp.categorySourceId) : undefined;
+    const parent = exp.categorySourceId ? parentOf(exp.categorySourceId, exp.date) : undefined;
     const named = parent ? (parent.category ?? "Uncategorized") : undefined;
     const uncategorized = !named || isUncategorizedName(named);
     const catId = uncategorized ? "uncategorized" : parent!.sourceId;
@@ -7180,10 +7248,18 @@ function billMoneyFromBody(
     const taxes = [slot(1), slot(2)].filter((t) => t.name || t.percent || t.explicitMinor !== null);
     const [a, b] = taxes.map((t) => t.name?.toLowerCase());
     if (a && a === b) throw httpError(400, `${who(label)} has the same tax twice`);
-    const { swap, compounded } = lineCompounding(
-      { taxName1: taxes[0]?.name, taxName2: taxes[1]?.name },
-      isCompound,
-    );
+    const explicitCompound =
+      typeof l.compoundedTax === "boolean"
+        ? l.compoundedTax
+        : typeof l.compounded_tax === "boolean"
+          ? l.compounded_tax
+          : undefined;
+    // A line that says whether its second tax compounds keeps its saved tax order and rule, even
+    // after Settings → Taxes changes (the same rule lineTaxSlots uses for invoices).
+    const { swap, compounded } =
+      explicitCompound !== undefined && taxes.length === 2
+        ? { swap: false, compounded: explicitCompound }
+        : lineCompounding({ taxName1: taxes[0]?.name, taxName2: taxes[1]?.name }, isCompound);
     if (swap) taxes.reverse();
     for (const [i, t] of taxes.entries()) {
       if (i === 1 && compounded) t.baseMinor = amountMinor + taxes[0].minor;
@@ -8118,6 +8194,8 @@ function markExpenseInvoiced(
     const label = exp.vendor ?? "expense";
     if (!exp.billable)
       throw httpError(400, `The ${label} expense isn't billable, so it can't go on an invoice`);
+    if (exp.isPersonal)
+      throw httpError(400, `The ${label} expense is personal, so it can't go on an invoice`);
     if (
       inv &&
       exp.clientSourceId &&
@@ -9634,6 +9712,7 @@ function createTypedResourceImpl(
           : amounts.compounded;
 
       const isPersonal = Boolean(body.isPersonal ?? body.is_personal ?? false);
+      if (isPersonal && billable) throw httpError(400, "A personal expense can't be billable");
       const rawJson = {
         id: numId,
         expenseid: numId,
@@ -12490,6 +12569,7 @@ function updateTypedResourceImpl(
         )
           changed.push("taxes");
         if (!billable) changed.push("billable status");
+        if (isPersonal && !existing.isPersonal) changed.push("personal status");
         if (num(markupPercent) !== num(existing.markupPercent ?? 0)) changed.push("markup");
         if (changed.length > 0)
           throw httpError(
@@ -12497,6 +12577,9 @@ function updateTypedResourceImpl(
             `${vendor || "This expense"} is on an invoice, so its ${changed.join(", ")} can't change. Remove it from the invoice first.`,
           );
       }
+      // One saved as both before this rule can still get a new note; it is left off invoices.
+      if (isPersonal && billable && !(existing.isPersonal && existing.billable))
+        throw httpError(400, "A personal expense can't be billable");
 
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
@@ -14655,6 +14738,13 @@ function deleteTypedResourceImpl(
       return res;
     }
     case "expenses": {
+      if (existing?.invoiceSourceId || Number(existing?.status ?? 0) >= 2) {
+        const vendor = typeof existing?.vendor === "string" ? existing.vendor.trim() : "";
+        throw httpError(
+          409,
+          `${vendor || "This expense"} is on an invoice, so it can't be deleted. Remove it from the invoice first.`,
+        );
+      }
       const res = db
         .update(expenses)
         .set({ visibilityState: 1, updatedAt: nowFb })
@@ -16593,6 +16683,11 @@ function executeSyncResourceAction(
       // (#427). FreshBooks has no Duplicate for payments either: record a new one instead.
       if (resource === "payments")
         return { ok: false, error: "Payments can't be duplicated. Record a new payment instead." };
+      if (resource === "billPayments")
+        return {
+          ok: false,
+          error: "Bill payments can't be duplicated. Record a new payment instead.",
+        };
       const orig = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
       if (!orig) return { ok: false, error: `${resource} not found` };
       // An overpayment credit is the part of a payment above its invoice's total, kept in step with
@@ -16681,6 +16776,71 @@ function executeSyncResourceAction(
             Array.isArray(orig.taxes) ? (orig.taxes as Array<Record<string, unknown>>) : [],
             today,
           ),
+          options,
+        ) as Record<string, unknown>;
+        return { ok: true, data: dup, sourceId: String(dup.sourceId) };
+      }
+
+      if (resource === "bills") {
+        const origRaw = isRecord(orig.rawJson) ? orig.rawJson : {};
+        const copiedLines = billLinesCopied(db, orig);
+        const currency = str(orig.currencyCode) ?? baseCurrency;
+        const taxMinor = billTaxMinor(origRaw, currency);
+        const origTax = majorOf(taxMinor, currency);
+        if (
+          copiedLines.length === 1 &&
+          taxMinor > 0 &&
+          !present(copiedLines[0].taxAmount1) &&
+          !present(copiedLines[0].taxAmount2)
+        )
+          copiedLines[0].taxAmount1 = origTax;
+        const dup = createTypedResource(
+          db,
+          "bills",
+          {
+            vendorSourceId: orig.vendorSourceId,
+            currencyCode: orig.currencyCode,
+            issueDate: today,
+            dueDate: today,
+            status: "unpaid",
+            notes: orig.notes,
+            force: true,
+            ...(copiedLines.length > 0
+              ? { lines: copiedLines }
+              : {
+                  amount: orig.amount,
+                  ...(origTax > 0 ? { tax: origTax } : {}),
+                  ...(str(origRaw.category) ? { category: str(origRaw.category) } : {}),
+                }),
+          },
+          options,
+        ) as Record<string, unknown>;
+        if (
+          minorOf(dup.amount, currency) !== minorOf(orig.amount, currency) ||
+          billTaxMinor(dup.rawJson, currency) !== taxMinor
+        )
+          throw httpError(
+            409,
+            "The copied lines don't match the bill's total or tax. Enter the bill manually.",
+          );
+        return { ok: true, data: dup, sourceId: String(dup.sourceId) };
+      }
+
+      if (resource === "otherIncome" || resource === "otherIncomes") {
+        const dup = createTypedResource(
+          db,
+          "otherIncomes",
+          {
+            categoryName: orig.categoryName,
+            paymentType: orig.paymentType,
+            sourceName: orig.sourceName,
+            clientSourceId: orig.clientSourceId,
+            currencyCode: orig.currencyCode,
+            amount: orig.amount,
+            note: orig.note,
+            taxesJson: orig.taxesJson,
+            date: today,
+          },
           options,
         ) as Record<string, unknown>;
         return { ok: true, data: dup, sourceId: String(dup.sourceId) };

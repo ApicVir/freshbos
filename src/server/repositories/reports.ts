@@ -7726,9 +7726,10 @@ function buildReport(
       for (const e of periodExps) {
         if (!e.projectSourceId || !projectIds.has(e.projectSourceId)) continue;
         const unbilledThen = billedAfter(e.invoiceSourceId)
-          ? Boolean(e.billable)
+          ? Boolean(e.billable) && !e.isPersonal
           : isUnbilledBillableExpense({
               billable: e.billable,
+              isPersonal: e.isPersonal,
               visibility_state: e.visibilityState,
               status: e.status,
               invoice_source_id: e.invoiceSourceId,
