@@ -51,14 +51,18 @@ describe("FreshBooks report query parameters and response parsing", () => {
       end_date: "2025-12-31",
       currency_code: "CAD",
     });
-    // Trial Balance takes dates and currency, and ignores cash_based (always accrual).
+    // Invoice Details and Trial Balance take dates and currency, without cash_based.
+    expect(reportQueryParams("report:invoice_details", opts)).toEqual({
+      start_date: "2025-01-01",
+      end_date: "2025-12-31",
+      currency_code: "CAD",
+    });
     expect(reportQueryParams("report:trial_balance", opts)).toEqual({
       start_date: "2025-01-01",
       end_date: "2025-12-31",
       currency_code: "CAD",
     });
     // Not in FreshBooks' official SDKs and web docs are gated: do not guess parameters.
-    expect(reportQueryParams("report:invoice_details", opts)).toEqual({});
     expect(reportQueryParams("report:manual_journal_entry", opts)).toEqual({});
   });
 

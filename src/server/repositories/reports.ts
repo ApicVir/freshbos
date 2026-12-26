@@ -5365,11 +5365,14 @@ function buildReport(
 
       // Group invoices by client
       // By client, not by name: two clients can share one.
-      const byClient = new Map<string, { cname: string; invs: EnrichedInvoice[] }>();
+      const byClient = new Map<
+        string,
+        { clientId: string | null; cname: string; invs: EnrichedInvoice[] }
+      >();
       for (const i of invs) {
         const cname = clientName(i.clientSourceId, i.clientFallbackName);
         const key = i.clientSourceId ?? `name:${cname}`;
-        const group = byClient.get(key) ?? { cname, invs: [] };
+        const group = byClient.get(key) ?? { clientId: i.clientSourceId, cname, invs: [] };
         group.invs.push(i);
         byClient.set(key, group);
       }
@@ -5384,11 +5387,12 @@ function buildReport(
         invoiceListStatus(i, today, i.deposit).toUpperCase();
       const dateText = (i: EnrichedInvoice) => (dateOf(i) ?? "").slice(0, 10);
 
-      for (const { cname, invs: clientInvs } of byClient.values()) {
+      for (const { clientId, cname, invs: clientInvs } of byClient.values()) {
         rows.push({
           label: cname,
           cells: details ? ["", "", "", "", "", "", ""] : ["", "", "", "", "", "", ""],
           kind: "section",
+          ...(clientId ? { key: clientId } : {}),
         });
         let cAmt = 0;
         let cPaid = 0;
@@ -5463,6 +5467,7 @@ function buildReport(
               cells: ["", "", "", "", "", "", -discount],
               kind: "line",
               indentLevel: 2,
+              key: "discount",
             });
           }
         }
@@ -5478,6 +5483,7 @@ function buildReport(
             ? ["", count, "", "", cTax1, cTax2, cAmt]
             : ["", "", "", count, cAmt, cPaid, cOut],
           kind: "subtotal",
+          ...(clientId ? { key: clientId } : {}),
         });
       }
 

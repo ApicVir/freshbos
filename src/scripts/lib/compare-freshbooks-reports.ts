@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import type { DatabaseClient } from "../../db/client";
-import { money, stringOrNull } from "../../importers/context";
+import { money, refOrNull, stringOrNull } from "../../importers/context";
 import { loadReportBusinessInfo } from "../../server/repositories/business-info";
 import { loadTaxRules } from "../../server/repositories/account-mapping";
 import { loadExpenseTaxSplit } from "../../server/repositories/tax-lines";
@@ -1028,71 +1028,189 @@ export function compareFreshBooksReports(
           );
         }
       } else if (bbType === "invoice-details") {
+        const dateType = stringOrNull(resp.date_type)?.toLowerCase();
+        const dateField = dateType === "paid" ? "paid" : undefined;
         const bb = runReportImpl(db, "invoice-details", {
           start: period.start,
           end: period.end,
           currency,
+          ...(dateField ? { dateField } : {}),
+        });
+        const bbDetails = runReportImpl(db, "invoice-details", {
+          start: period.start,
+          end: period.end,
+          currency,
+          view: "details",
+          ...(dateField ? { dateField } : {}),
         });
         const cardMinor = (label: string) => {
           const c = bb.summaryCards?.find((x) => x.label === label);
           return moneyToMinor(c?.value ?? 0, decimals);
         };
-        if (resp.total_invoiced !== undefined) {
+        const fbSummary = isRecord(resp.summary) ? resp.summary : null;
+        const fbTotal = fbSummary ? fbSummary.total : resp.total_invoiced;
+        const fbPaid = fbSummary ? fbSummary.paid : resp.total_paid;
+        const fbOutstanding = fbSummary ? fbSummary.outstanding : resp.total_outstanding;
+        if (fbTotal !== undefined) {
           check(
             "Total Invoiced",
             "Total Invoiced",
-            moneyToMinor(resp.total_invoiced, decimals),
+            moneyToMinor(fbTotal, decimals),
             cardMinor("Total Invoiced"),
             { records: "invoices" },
           );
         }
-        if (resp.total_paid !== undefined) {
+        if (fbPaid !== undefined) {
           check(
             "Total Paid",
             "Total Paid",
-            moneyToMinor(resp.total_paid, decimals),
+            moneyToMinor(fbPaid, decimals),
             cardMinor("Total Paid"),
           );
         }
-        if (resp.total_outstanding !== undefined) {
+        if (fbOutstanding !== undefined) {
           check(
             "Total Outstanding",
             "Total Outstanding",
-            moneyToMinor(resp.total_outstanding, decimals),
+            moneyToMinor(fbOutstanding, decimals),
             cardMinor("Total Outstanding"),
           );
         }
-        const fbClients = new Map<
-          string,
-          { label: string; invoiced: number; paid: number; outstanding: number }
-        >();
-        for (const item of Array.isArray(resp.clients) ? resp.clients : []) {
+
+        type ClientTotals = {
+          label: string;
+          invoiced: number;
+          paid: number;
+          outstanding: number;
+        };
+        type InvoiceTotals = {
+          label: string;
+          total: number;
+          paid: number;
+          outstanding: number;
+          subtotal: number;
+          discount: number;
+          tax: number;
+        };
+        const fbClients = new Map<string, ClientTotals>();
+        const fbInvoices = new Map<string, InvoiceTotals>();
+        const respClients = Array.isArray(resp.clients) ? resp.clients : null;
+        let fbHasInvoices = Boolean(respClients && respClients.length === 0 && fbSummary);
+        for (const item of respClients ?? []) {
           if (!isRecord(item)) continue;
-          const name = stringOrNull(item.organization ?? item.fname) ?? "Client";
-          const key = nameKey(name);
+          const uid = refOrNull(item.userid);
+          const fullName = [stringOrNull(item.fname), stringOrNull(item.lname)]
+            .filter(Boolean)
+            .join(" ");
+          const name =
+            stringOrNull(item.organization) ??
+            (fullName || null) ??
+            (uid ? `Client ${uid}` : "Client");
+          const key = uid ? `id:${uid}` : `name:${nameKey(name)}`;
+          const cSummary = isRecord(item.summary) ? item.summary : null;
           const prev = fbClients.get(key) ?? { label: name, invoiced: 0, paid: 0, outstanding: 0 };
-          prev.invoiced += moneyToMinor(item.total_invoiced ?? item.amount, decimals);
-          prev.paid += moneyToMinor(item.total_paid ?? item.paid, decimals);
-          prev.outstanding += moneyToMinor(item.total_outstanding ?? item.outstanding, decimals);
+          prev.invoiced += moneyToMinor(
+            cSummary ? cSummary.total : (item.total_invoiced ?? item.amount),
+            decimals,
+          );
+          prev.paid += moneyToMinor(
+            cSummary ? cSummary.paid : (item.total_paid ?? item.paid),
+            decimals,
+          );
+          prev.outstanding += moneyToMinor(
+            cSummary ? cSummary.outstanding : (item.total_outstanding ?? item.outstanding),
+            decimals,
+          );
           fbClients.set(key, prev);
+
+          if (Array.isArray(item.invoices)) {
+            fbHasInvoices = true;
+            for (const inv of item.invoices) {
+              if (!isRecord(inv)) continue;
+              const invId = refOrNull(inv.invoiceid ?? inv.id);
+              const invNum = stringOrNull(inv.invoice_number);
+              const invKey = invId ? `id:${invId}` : `num:${(invNum ?? "").toLowerCase()}`;
+              const invLabel = invNum ? `Invoice #${invNum}` : `Invoice ${invId ?? "?"}`;
+              const prevInv = fbInvoices.get(invKey) ?? {
+                label: invLabel,
+                total: 0,
+                paid: 0,
+                outstanding: 0,
+                subtotal: 0,
+                discount: 0,
+                tax: 0,
+              };
+              prevInv.total += moneyToMinor(inv.total, decimals);
+              prevInv.paid += moneyToMinor(inv.paid, decimals);
+              prevInv.outstanding += moneyToMinor(inv.outstanding, decimals);
+              prevInv.subtotal += moneyToMinor(inv.subtotal, decimals);
+              prevInv.discount += moneyToMinor(inv.discount_total, decimals);
+              prevInv.tax += moneyToMinor(inv.tax, decimals);
+              fbInvoices.set(invKey, prevInv);
+            }
+          }
         }
-        const bbClients = new Map<
-          string,
-          { label: string; invoiced: number; paid: number; outstanding: number }
-        >();
+
+        const bbClients = new Map<string, ClientTotals>();
+        const bbInvoices = new Map<string, InvoiceTotals>();
         for (const row of bb.rows) {
-          if (row.kind !== "subtotal" || !row.label.startsWith("Total ")) continue;
-          const name = row.label.slice("Total ".length).trim();
-          const key = nameKey(name);
-          const prev = bbClients.get(key) ?? { label: name, invoiced: 0, paid: 0, outstanding: 0 };
-          prev.invoiced += moneyToMinor(row.cells[4] ?? 0, decimals);
-          prev.paid += moneyToMinor(row.cells[5] ?? 0, decimals);
-          prev.outstanding += moneyToMinor(row.cells[6] ?? 0, decimals);
-          bbClients.set(key, prev);
+          if (row.kind === "subtotal" && row.label.startsWith("Total ")) {
+            const name = row.label.slice("Total ".length).trim();
+            const uid = refOrNull(row.key);
+            const key = uid ? `id:${uid}` : `name:${nameKey(name)}`;
+            const prev = bbClients.get(key) ?? {
+              label: name,
+              invoiced: 0,
+              paid: 0,
+              outstanding: 0,
+            };
+            prev.invoiced += moneyToMinor(row.cells[4] ?? 0, decimals);
+            prev.paid += moneyToMinor(row.cells[5] ?? 0, decimals);
+            prev.outstanding += moneyToMinor(row.cells[6] ?? 0, decimals);
+            bbClients.set(key, prev);
+          } else if (row.kind === "line" && row.href?.startsWith("/invoices/")) {
+            const invId = row.href.slice("/invoices/".length);
+            const invKey = `id:${invId}`;
+            const prevInv = bbInvoices.get(invKey) ?? {
+              label: `Invoice ${row.label}`,
+              total: 0,
+              paid: 0,
+              outstanding: 0,
+              subtotal: 0,
+              discount: 0,
+              tax: 0,
+            };
+            prevInv.total += moneyToMinor(row.cells[4] ?? 0, decimals);
+            prevInv.paid += moneyToMinor(row.cells[5] ?? 0, decimals);
+            prevInv.outstanding += moneyToMinor(row.cells[6] ?? 0, decimals);
+            bbInvoices.set(invKey, prevInv);
+          }
         }
-        const clientKeys = Array.isArray(resp.clients)
-          ? [...fbClients.keys(), ...bbClients.keys()]
-          : [];
+        let currentInv: InvoiceTotals | null = null;
+        for (const row of bbDetails.rows) {
+          if (row.kind === "line" && row.indentLevel === 1 && row.href?.startsWith("/invoices/")) {
+            const invId = row.href.slice("/invoices/".length);
+            currentInv = bbInvoices.get(`id:${invId}`) ?? null;
+            if (currentInv) {
+              currentInv.tax +=
+                moneyToMinor(row.cells[4] ?? 0, decimals) +
+                moneyToMinor(row.cells[5] ?? 0, decimals);
+            }
+          } else if (row.kind === "line" && row.indentLevel === 2 && currentInv) {
+            if (
+              row.key === "discount" ||
+              (row.label === "Discount" && row.cells[2] === "" && row.cells[3] === "")
+            ) {
+              currentInv.discount += moneyToMinor(row.cells[6] ?? 0, decimals);
+            } else {
+              currentInv.subtotal += moneyToMinor(row.cells[6] ?? 0, decimals);
+            }
+          } else {
+            currentInv = null;
+          }
+        }
+
+        const clientKeys = respClients ? [...fbClients.keys(), ...bbClients.keys()] : [];
         for (const key of [...new Set(clientKeys)].sort()) {
           const label = fbClients.get(key)?.label ?? bbClients.get(key)?.label ?? key;
           const anon = redactor.alias("client", key);
@@ -1114,6 +1232,37 @@ export function compareFreshBooksReports(
             fbClients.get(key)?.outstanding ?? 0,
             bbClients.get(key)?.outstanding ?? 0,
           );
+        }
+
+        if (fbHasInvoices) {
+          const invoiceKeys = [...new Set([...fbInvoices.keys(), ...bbInvoices.keys()])].sort();
+          for (const key of invoiceKeys) {
+            const fbInv = fbInvoices.get(key);
+            const bbInv = bbInvoices.get(key);
+            const label = fbInv?.label ?? bbInv?.label ?? key;
+            const anon = redactor.alias("invoice", key);
+            check(`${label} / Total`, `${anon} / Total`, fbInv?.total ?? 0, bbInv?.total ?? 0);
+            check(`${label} / Paid`, `${anon} / Paid`, fbInv?.paid ?? 0, bbInv?.paid ?? 0);
+            check(
+              `${label} / Outstanding`,
+              `${anon} / Outstanding`,
+              fbInv?.outstanding ?? 0,
+              bbInv?.outstanding ?? 0,
+            );
+            check(
+              `${label} / Subtotal`,
+              `${anon} / Subtotal`,
+              fbInv?.subtotal ?? 0,
+              bbInv?.subtotal ?? 0,
+            );
+            check(
+              `${label} / Discount`,
+              `${anon} / Discount`,
+              fbInv?.discount ?? 0,
+              bbInv?.discount ?? 0,
+            );
+            check(`${label} / Tax`, `${anon} / Tax`, fbInv?.tax ?? 0, bbInv?.tax ?? 0);
+          }
         }
       }
 

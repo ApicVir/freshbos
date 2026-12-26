@@ -558,9 +558,9 @@ export type ReportQueryOptions = {
 
 /**
  * What each report is asked for. Live FreshBooks accepts `start_date`, `end_date` and
- * `currency_code` on taxsummary, profitloss_entity, payments_collected and trial_balance;
- * trial_balance ignores `cash_based` and is always accrual. Only manual_journal_entry and
- * invoice_details (until updated) remain unparameterized.
+ * `currency_code` on taxsummary, profitloss_entity, payments_collected, invoice_details and
+ * trial_balance; trial_balance ignores `cash_based` and is always accrual. Only
+ * manual_journal_entry remains unparameterized.
  */
 export const REPORT_QUERY_SUPPORT: Record<
   string,
@@ -569,7 +569,7 @@ export const REPORT_QUERY_SUPPORT: Record<
   "report:taxsummary": { dates: true, currency: true, cashBased: true },
   "report:profitloss_entity": { dates: true, currency: true, cashBased: true },
   "report:payments_collected": { dates: true, currency: true, cashBased: false },
-  "report:invoice_details": { dates: false, currency: false, cashBased: false },
+  "report:invoice_details": { dates: true, currency: true, cashBased: false },
   "report:trial_balance": { dates: true, currency: true, cashBased: false },
   "report:manual_journal_entry": { dates: false, currency: false, cashBased: false },
 };

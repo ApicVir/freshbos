@@ -2588,7 +2588,11 @@ function importReportRun(ctx: ImportContext, endpointId: string, raw: JsonRecord
     const clients = Array.isArray(resp.clients) ? resp.clients : [];
     for (const item of clients) {
       if (!isRecord(item)) continue;
-      const total = money(item.total_invoiced ?? item.amount);
+      const total = money(
+        (isRecord(item.summary) ? item.summary.total : undefined) ??
+          item.total_invoiced ??
+          item.amount,
+      );
       insertRow.run(
         runSourceId,
         `clients.${stringOrNull(item.userid ?? item.organization) ?? "client"}`,

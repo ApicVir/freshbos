@@ -245,18 +245,48 @@ function seedMatchingBooks(dbPath: string) {
       start_date: "2025-01-01",
       end_date: "2025-12-31",
       currency_code: "CAD",
+      date_type: "issue",
+      summary: {
+        total: { amount: "1130.00", code: "CAD" },
+        paid: { amount: "1130.00", code: "CAD" },
+        outstanding: { amount: "0.00", code: "CAD" },
+        surcharges: null,
+      },
       clients: [
         {
           userid: 10,
           organization: "Acme Corp",
-          total_invoiced: { amount: "1130.00", code: "CAD" },
-          total_paid: { amount: "1130.00", code: "CAD" },
-          total_outstanding: { amount: "0.00", code: "CAD" },
+          fname: "Jane",
+          lname: "Doe",
+          email: "jane@example.com",
+          summary: {
+            total: { amount: "1130.00", code: "CAD" },
+            paid: { amount: "1130.00", code: "CAD" },
+            outstanding: { amount: "0.00", code: "CAD" },
+            surcharges: null,
+          },
+          invoices: [
+            {
+              invoiceid: 2001,
+              invoice_number: "INV-9901",
+              create_date: "2025-04-10",
+              due_date: "2025-05-10",
+              date_paid: "2025-04-15",
+              currency_code: "CAD",
+              v3_status: "paid",
+              subtotal: { amount: "1000.00", code: "CAD" },
+              discount_total: { amount: "0.00", code: "CAD" },
+              tax: { amount: "130.00", code: "CAD" },
+              total: { amount: "1130.00", code: "CAD" },
+              paid: { amount: "1130.00", code: "CAD" },
+              outstanding: { amount: "0.00", code: "CAD" },
+              surcharge_total: null,
+              tax_summaries: [],
+              lines: [],
+            },
+          ],
         },
       ],
-      total_invoiced: { amount: "1130.00", code: "CAD" },
-      total_paid: { amount: "1130.00", code: "CAD" },
-      total_outstanding: { amount: "0.00", code: "CAD" },
     },
   ]);
 
@@ -621,16 +651,44 @@ describe("compareFreshBooksReports", () => {
            VALUES ('2002', '11', 'INV-9902', 'sent', 'CAD', '50.00', '0.00', '50.00', '2025-06-10', 0, '{}')`,
         )
         .run();
+      sqlite
+        .prepare(
+          `INSERT INTO invoice_lines (invoice_source_id, position, name, quantity, unit_cost_amount, amount, raw_json)
+           VALUES ('2002', 1, 'Work', '1', '50.00', '50.00', '{}')`,
+        )
+        .run();
       changeReport(sqlite, "report:invoice_details", (r) => {
         (r.clients as unknown[]).push({
           userid: 11,
           organization: "Acme Corp",
-          total_invoiced: cad("50.00"),
-          total_paid: cad("0.00"),
-          total_outstanding: cad("50.00"),
+          summary: {
+            total: cad("50.00"),
+            paid: cad("0.00"),
+            outstanding: cad("50.00"),
+            surcharges: null,
+          },
+          invoices: [
+            {
+              invoiceid: 2002,
+              invoice_number: "INV-9902",
+              create_date: "2025-06-10",
+              currency_code: "CAD",
+              v3_status: "sent",
+              subtotal: cad("50.00"),
+              discount_total: cad("0.00"),
+              tax: cad("0.00"),
+              total: cad("50.00"),
+              paid: cad("0.00"),
+              outstanding: cad("50.00"),
+              surcharge_total: null,
+              tax_summaries: [],
+              lines: [],
+            },
+          ],
         });
-        r.total_invoiced = cad("1180.00");
-        r.total_outstanding = cad("50.00");
+        const summary = r.summary as Record<string, unknown>;
+        summary.total = cad("1180.00");
+        summary.outstanding = cad("50.00");
       });
       expect(
         compareFreshBooksReports(db, sqlite, { reportTypes: ["invoice-details"] }).differences,
@@ -858,6 +916,143 @@ describe("compareFreshBooksReports", () => {
       // Sub-account Secret Retreat and Unnamed account are 0 on BosBooks -> must say "only in FreshBooks", no 9.25!
       expect(shared).toContain("diff: only in FreshBooks");
       expect(shared).not.toContain("9.25");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("compares FreshBooks invoice_details summary, clients by userid, and invoices by invoiceid (including subtotal, discount, tax), and redacts --share output", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    const cad = (amount: string) => ({ amount, code: "CAD" });
+    try {
+      // Rename client 10 and change invoice 2001's number in BosBooks: must still match by userid and invoiceid!
+      sqlite
+        .prepare("UPDATE clients SET organization = 'Acme Renamed Ltd' WHERE source_id = '10'")
+        .run();
+      sqlite
+        .prepare("UPDATE invoices SET invoice_number = 'RENUM-2001' WHERE source_id = '2001'")
+        .run();
+      expect(
+        compareFreshBooksReports(db, sqlite, { reportTypes: ["invoice-details"] }).differences,
+      ).toEqual([]);
+
+      // Add a second client with the SAME name ('Acme Renamed Ltd', userid 11) and a discounted taxed invoice (invoiceid 2002),
+      // plus a FreshBooks-only invoice (invoiceid 2099) and a BosBooks-only invoice (invoiceid 2098).
+      sqlite
+        .prepare(
+          `INSERT INTO clients (source_id, organization, currency_code, visibility_state, raw_json)
+           VALUES ('11', 'Acme Renamed Ltd', 'CAD', 0, '{}')`,
+        )
+        .run();
+      // Invoice 2002: subtotal $200, 10% discount (-$20), 13% HST ($23.40), total $203.40, paid $100, outstanding $103.40.
+      sqlite
+        .prepare(
+          `INSERT INTO invoices (source_id, client_source_id, invoice_number, status, currency_code, amount, paid_amount, outstanding, discount_value, discount_total, create_date, visibility_state, raw_json)
+           VALUES ('2002', '11', 'INV-DISC', 'partial', 'CAD', '203.40', '100.00', '103.40', '10', '-20.00', '2025-06-10', 0, '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO invoice_lines (invoice_source_id, position, name, quantity, unit_cost_amount, amount, tax_name_1, tax_rate_1, tax_amount_1, raw_json)
+           VALUES ('2002', 1, 'Work', '2', '100.00', '200.00', 'HST', '13', '23.40', '{}')`,
+        )
+        .run();
+      // BosBooks-only invoice 2098 under client 11 ($77.00).
+      sqlite
+        .prepare(
+          `INSERT INTO invoices (source_id, client_source_id, invoice_number, status, currency_code, amount, paid_amount, outstanding, create_date, visibility_state, raw_json)
+           VALUES ('2098', '11', 'INV-BBONLY', 'sent', 'CAD', '77.00', '0.00', '77.00', '2025-07-01', 0, '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO invoice_lines (invoice_source_id, position, name, quantity, unit_cost_amount, amount, raw_json)
+           VALUES ('2098', 1, 'Extra', '1', '77.00', '77.00', '{}')`,
+        )
+        .run();
+
+      // In FreshBooks report: client 11 has invoice 2002 with a $1 tax difference (24.40 vs 23.40),
+      // plus FreshBooks-only invoice 2099 ($55.00).
+      changeReport(sqlite, "report:invoice_details", (r) => {
+        const summary = r.summary as Record<string, unknown>;
+        summary.total = cad("1389.40");
+        summary.paid = cad("1230.00");
+        summary.outstanding = cad("159.40");
+        (r.clients as unknown[]).push({
+          userid: 11,
+          organization: "Secret Client Name",
+          summary: {
+            total: cad("259.40"),
+            paid: cad("100.00"),
+            outstanding: cad("159.40"),
+            surcharges: null,
+          },
+          invoices: [
+            {
+              invoiceid: 2002,
+              invoice_number: "FB-INV-DISC",
+              create_date: "2025-06-10",
+              currency_code: "CAD",
+              v3_status: "partial",
+              subtotal: cad("200.00"),
+              discount_total: cad("-20.00"),
+              tax: cad("24.40"),
+              total: cad("204.40"),
+              paid: cad("100.00"),
+              outstanding: cad("104.40"),
+              surcharge_total: null,
+              tax_summaries: [],
+              lines: [],
+            },
+            {
+              invoiceid: 2099,
+              invoice_number: "FB-INV-ONLY",
+              create_date: "2025-07-02",
+              currency_code: "CAD",
+              v3_status: "sent",
+              subtotal: cad("55.00"),
+              discount_total: cad("0.00"),
+              tax: cad("0.00"),
+              total: cad("55.00"),
+              paid: cad("0.00"),
+              outstanding: cad("55.00"),
+              surcharge_total: null,
+              tax_summaries: [],
+              lines: [],
+            },
+          ],
+        });
+      });
+
+      const result = compareFreshBooksReports(db, sqlite, { reportTypes: ["invoice-details"] });
+      // Client 10 must have ZERO diffs (matched by userid, kept apart from client 11 despite same BosBooks name!).
+      expect(result.differences.some((d) => d.line.includes("Acme Corp"))).toBe(false);
+      // Invoice 2002: subtotal (200) and discount (-20) and paid (100) match; tax (-1.00), total (-1.00), outstanding (-1.00) differ!
+      expect(
+        result.differences
+          .filter((d) => d.line.includes("FB-INV-DISC"))
+          .map((d) => [d.line, d.delta]),
+      ).toEqual([
+        ["Invoice #FB-INV-DISC / Total", "-1.00"],
+        ["Invoice #FB-INV-DISC / Outstanding", "-1.00"],
+        ["Invoice #FB-INV-DISC / Tax", "-1.00"],
+      ]);
+      // FreshBooks-only invoice 2099 and BosBooks-only invoice 2098 are both reported.
+      expect(result.differences.some((d) => d.line === "Invoice #FB-INV-ONLY / Total")).toBe(true);
+      expect(result.differences.some((d) => d.line === "Invoice #INV-BBONLY / Total")).toBe(true);
+
+      // --share must not leak client names, invoice numbers, or real amounts for single-sided invoices.
+      const shared = formatShareableComparison(result);
+      expect(shared).not.toContain("Secret Client Name");
+      expect(shared).not.toContain("Acme Renamed Ltd");
+      expect(shared).not.toContain("FB-INV-DISC");
+      expect(shared).not.toContain("FB-INV-ONLY");
+      expect(shared).not.toContain("INV-BBONLY");
+      expect(shared).not.toContain("55.00");
+      expect(shared).not.toContain("77.00");
+      expect(shared).toContain("diff: only in FreshBooks");
+      expect(shared).toContain("diff: only in BosBooks");
+      expect(shared).toContain("diff: -1.00 CAD");
     } finally {
       sqlite.close();
     }
