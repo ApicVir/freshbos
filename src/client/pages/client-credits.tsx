@@ -5,7 +5,7 @@
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { apiSend, invalidateFinancialViews } from "../lib/api";
+import { apiSend, invalidateFinancialViews, newRequestId } from "../lib/api";
 import type { GenericRow, InvoiceRow } from "../lib/api";
 import {
   creditLabel,
@@ -455,6 +455,7 @@ function RefundCreditModal({
   const remaining = creditRemainingThousandths(credit);
   const [amount, setAmount] = useState(fromThousandths(remaining));
   const [date, setDate] = useState(today);
+  const requestId = useRef(newRequestId());
   const [method, setMethod] = useState("Bank Transfer");
   const [note, setNote] = useState("");
   const [notifyClient, setNotifyClient] = useState(false);
@@ -471,6 +472,7 @@ function RefundCreditModal({
     setSaving(true);
     try {
       await refundCredit(credit.sourceId, {
+        clientRequestId: requestId.current,
         amount: fromThousandths(cents),
         date,
         method,

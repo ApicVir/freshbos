@@ -2,11 +2,13 @@ import { Fragment, useMemo, useRef, useState } from "react";
 import { Check, X } from "lucide-react";
 import {
   clientNameMap,
+  newRequestId,
   useCreateResource,
   useOpenedVersion,
   useResourceList,
   useUpdateResource,
 } from "../lib/api";
+import { CLIENT_REQUEST_ID_KEY } from "../../shared/record-version";
 import type { GenericRow } from "../lib/api";
 import { fetchClientsNamed } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
@@ -34,7 +36,7 @@ import {
 } from "./other-income";
 import type { OtherIncomeImportRow } from "./other-income";
 import { Modal } from "../components/form-bits";
-import { parseCsv, readFileText } from "../lib/csv";
+import { parseCsvRecords, readFileText } from "../lib/csv";
 import type { OtherIncomeTax } from "./other-income";
 import { DatePicker } from "../components/date-input";
 import { paymentMethodOptions } from "./forms";
@@ -530,6 +532,7 @@ export function ImportOtherIncomeCsvModal({ onClose }: { onClose: () => void }) 
   const baseCurrency = useBaseCurrency();
   const create = useCreateResource("otherIncomes");
   const [rows, setRows] = useState<OtherIncomeImportRow[]>([]);
+  const [batchId, setBatchId] = useState(newRequestId);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -537,7 +540,7 @@ export function ImportOtherIncomeCsvModal({ onClose }: { onClose: () => void }) 
     if (!file) return;
     let parsed: Array<Record<string, string>>;
     try {
-      parsed = parseCsv(await readFileText(file));
+      parsed = parseCsvRecords(await readFileText(file), { rejectExtraColumns: true }).rows;
     } catch (e) {
       setRows([]);
       setErrors([`Couldn't read "${file.name}": ${e instanceof Error ? e.message : String(e)}`]);
@@ -563,19 +566,20 @@ export function ImportOtherIncomeCsvModal({ onClose }: { onClose: () => void }) 
     const result = parseOtherIncomeCsv(parsed, { baseCurrency, clients: clientList });
     setErrors(result.problems);
     setRows(result.problems.length ? [] : result.rows);
+    setBatchId(newRequestId());
   };
 
   const runImport = async () => {
     setBusy(true);
     let ok = 0;
     try {
-      for (const item of rows) {
+      for (const [i, item] of rows.entries()) {
         try {
-          await create.mutateAsync(item);
+          await create.mutateAsync({ ...item, [CLIENT_REQUEST_ID_KEY]: `${batchId}-${i}` });
           ok++;
         } catch (err) {
           toast(
-            `Imported ${ok} of ${rows.length} entries, then stopped: ${(err as Error).message}. Remove the imported rows before retrying.`,
+            `Imported ${ok} of ${rows.length} entries, then stopped: ${(err as Error).message}. Press Import to try again: the ones already imported aren't added twice. If you change the file, remove them first.`,
             "error",
           );
           return;

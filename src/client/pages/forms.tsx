@@ -19,6 +19,7 @@ import {
   useSaveChanges,
   useOpenedVersion,
   useUpdateResource,
+  newRequestId,
 } from "../lib/api";
 import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
 import { useClientsByIds } from "../lib/client-picker";
@@ -6101,12 +6102,18 @@ export function PaymentModal({
   const [applying, setApplying] = useState(false);
   // Set before the requests go out (state lags a render): a double click applies the credit once.
   const applyingRef = useRef(false);
+  const [creditRequestId] = useState(newRequestId);
   const applyCredit = async () => {
     if (applyingRef.current) return;
     applyingRef.current = true;
     setApplying(true);
     try {
-      const applied = await applyCreditsToInvoice(invoiceSourceId, credits, outstandingCents);
+      const applied = await applyCreditsToInvoice(
+        invoiceSourceId,
+        credits,
+        outstandingCents,
+        creditRequestId,
+      );
       qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] });
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
       qc.invalidateQueries({ queryKey: ["resources", "payments"] });
