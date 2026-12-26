@@ -5789,12 +5789,13 @@ export function recomputeClientBalances(db: DatabaseClient, clientSourceId: stri
     .all()
     .filter((i) => i.visibilityState !== 1);
 
+  // Archived credits count too: archiving only tidies the list, as with invoices above.
   const activeCredits = db
     .select()
     .from(creditNotes)
     .where(eq(creditNotes.clientSourceId, clientSourceId))
     .all()
-    .filter((c) => (c.visibilityState ?? 0) === 0);
+    .filter((c) => (c.visibilityState ?? 0) !== 1);
 
   const today = businessToday(loadReportBusinessInfo(db));
   // In capitals: records saved before "usd" was stored as USD count with the others.
@@ -7298,7 +7299,7 @@ function assertPaymentTotalsWithinCap(
     .where(
       and(
         eq(creditNotes.clientSourceId, client),
-        sql`coalesce(${creditNotes.visibilityState}, 0) = 0`,
+        sql`coalesce(${creditNotes.visibilityState}, 0) <> 1`,
       ),
     )
     .all()

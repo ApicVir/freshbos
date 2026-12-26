@@ -30,7 +30,7 @@ export function availableCredits(
     .filter(
       (c) =>
         c.clientSourceId === clientSourceId &&
-        vis(c) === 0 &&
+        vis(c) !== 1 &&
         (c.currencyCode || cur).toUpperCase() === cur &&
         creditRemainingThousandths(c) > 0,
     )
@@ -49,7 +49,7 @@ export function creditByCurrency(
 ): Map<string, number> {
   const out = new Map<string, number>();
   for (const c of credits) {
-    if (c.clientSourceId !== clientSourceId || vis(c) !== 0) continue;
+    if (c.clientSourceId !== clientSourceId || vis(c) === 1) continue;
     const cents = creditRemainingThousandths(c);
     if (cents <= 0) continue;
     const cur = (c.currencyCode || fallbackCurrency).toUpperCase();
@@ -63,7 +63,7 @@ export function overpaymentCreditFor(
   credits: GenericRow[],
   invoiceSourceId: string,
 ): GenericRow | undefined {
-  return credits.find((c) => vis(c) === 0 && overpaymentInvoiceSourceId(c) === invoiceSourceId);
+  return credits.find((c) => vis(c) !== 1 && overpaymentInvoiceSourceId(c) === invoiceSourceId);
 }
 
 /**

@@ -2243,7 +2243,7 @@ export function InvoiceDetailPage() {
   const clients = { data: clientDetail.data?.data ? [clientDetail.data.data] : [] };
   const creditNotes = useResourceList<GenericRow>("creditNotes", undefined, {
     enabled: Boolean(invoiceClientId),
-    list: { clientSourceId: invoiceClientId },
+    list: { clientSourceId: invoiceClientId, includeArchived: true },
   });
   const auditLogs = useResourceList<GenericRow>("auditLogs", undefined, {
     list: { entitySourceId: invoiceId },
