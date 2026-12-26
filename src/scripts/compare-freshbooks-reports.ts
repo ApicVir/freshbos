@@ -58,8 +58,11 @@ if (process.argv.includes("--help")) {
                   currency: r.currency,
                   basis: r.basis,
                   linesCompared: r.linesCompared,
+                  linesUnread: r.linesUnread,
+                  note: r.note,
                   differenceCount: r.differences.length,
                 })),
+                notCompared: result.notCompared,
                 differences: result.differences.map((d) => ({
                   reportType: d.reportType,
                   period: d.period,
@@ -80,7 +83,7 @@ if (process.argv.includes("--help")) {
       } else {
         console.log(share ? formatShareableComparison(result) : formatDetailedComparison(result));
       }
-      if (result.differences.length > 0) process.exitCode = 1;
+      if (result.differences.length > 0 || result.reports.length === 0) process.exitCode = 1;
     } finally {
       sqlite.close();
     }

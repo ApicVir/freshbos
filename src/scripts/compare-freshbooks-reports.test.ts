@@ -167,6 +167,7 @@ function seedMatchingBooks(dbPath: string) {
       start_date: "2025-01-01",
       end_date: "2025-12-31",
       currency_code: "CAD",
+      cash_based: false,
       accounts: [
         {
           account_name: "Cash",
@@ -421,6 +422,94 @@ describe("compareFreshBooksReports", () => {
     } finally {
       sqlite.close();
     }
+  });
+
+  it("doesn't guess the dates, currency or basis FreshBooks left out", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    try {
+      changeReport(sqlite, "report:taxsummary", (r) => delete r.end_date);
+      changeReport(sqlite, "report:profitloss_entity", (r) => delete r.currency_code);
+      changeReport(sqlite, "report:trial_balance", (r) => delete r.cash_based);
+      changeReport(sqlite, "report:payments_collected", (r) => {
+        r.currency_codes = ["CAD", "USD"];
+      });
+      sqlite.prepare("DELETE FROM report_runs WHERE report_type = 'report:invoice_details'").run();
+      const result = compareFreshBooksReports(db, sqlite);
+      expect(result.reports).toEqual([]);
+      expect(result.notCompared.map((n) => [n.reportType, n.reason])).toEqual([
+        ["tax-summary", "FreshBooks didn't say which dates it covers"],
+        ["profit-loss", "FreshBooks didn't say which currency it is in"],
+        ["trial-balance", "FreshBooks didn't say whether it is cash or accrual"],
+        ["payments-collected", "FreshBooks didn't say which currency it is in"],
+        ["invoice-details", "FreshBooks' report isn't saved in these books"],
+      ]);
+      expect(formatShareableComparison(result)).toContain("Nothing was compared.");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("says when FreshBooks answered for other dates, another currency or another basis than asked", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    try {
+      changeReport(sqlite, "report:taxsummary", (r) => {
+        r._query = {
+          start_date: "2024-01-01",
+          end_date: "2024-12-31",
+          currency_code: "USD",
+          cash_based: "true",
+        };
+      });
+      const result = compareFreshBooksReports(db, sqlite, { reportTypes: ["tax-summary"] });
+      expect(result.reports[0]!.period).toEqual({ start: "2025-01-01", end: "2025-12-31" });
+      expect(formatShareableComparison(result)).toContain(
+        "FreshBooks was asked for 2024-01-01..2024-12-31, USD, cash and answered with 2025-01-01..2025-12-31, CAD, accrual",
+      );
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("doesn't call a report it can't read a match", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    try {
+      // Lists and totals under names this command doesn't know.
+      changeReport(sqlite, "report:taxsummary", (r) => {
+        r.tax_lines = r.taxes;
+        delete r.taxes;
+        delete r.total_invoiced;
+      });
+      // A figure in a form it can't read, beside ones it can.
+      changeReport(sqlite, "report:profitloss_entity", (r) => {
+        r.net_profit = { description: "Net Profit", values: [{ amount: "900.00" }] };
+      });
+      const result = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["tax-summary", "profit-loss"],
+      });
+      expect(result.notCompared).toMatchObject([
+        { reportType: "tax-summary", reason: "none of its lines could be read" },
+      ]);
+      expect(result.differences).toEqual([]);
+      expect(result.reports).toMatchObject([{ reportType: "profit-loss", linesUnread: 1 }]);
+      expect(formatShareableComparison(result)).toContain("1 line(s) couldn't be read");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("doesn't end in success when nothing was compared", async () => {
+    const { sqlite } = seedMatchingBooks(process.env.DATABASE_URL!);
+    sqlite.prepare("DELETE FROM report_runs").run();
+    sqlite.close();
+    const printed: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      printed.push(String(line));
+    });
+    process.argv = ["node", "compare-freshbooks-reports.ts"];
+    vi.resetModules();
+    await import("./compare-freshbooks-reports");
+    expect(process.exitCode).toBe(1);
+    expect(printed.join("\n")).toContain("Nothing was compared.");
   });
 
   it("produces shareable output with no client names, invoice numbers, or real amounts", () => {

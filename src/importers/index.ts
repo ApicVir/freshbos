@@ -2382,7 +2382,10 @@ function importReportRun(ctx: ImportContext, endpointId: string, raw: JsonRecord
     ? resp.currency_codes.filter((c): c is string => typeof c === "string" && c.length > 0)
     : [];
   const currencyCode = stringOrNull(
-    raw.currency_code ?? resp.currency_code ?? query.currency_code ?? currencyCodes[0],
+    raw.currency_code ??
+      resp.currency_code ??
+      query.currency_code ??
+      (currencyCodes.length === 1 ? currencyCodes[0] : null),
   );
   const cashBased =
     typeof resp.cash_based === "boolean"

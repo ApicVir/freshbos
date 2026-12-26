@@ -8,7 +8,7 @@ import { billTaxes, isPostedBill } from "../../server/repositories/bill-tax";
 import { runReport } from "../../server/repositories/reports";
 import type { Params, Report } from "../../server/repositories/reports";
 import { bills, expenses, taxes } from "../../db/schema";
-import { formatMinor, moneyDecimals, parseMinor } from "../../shared/money";
+import { formatMinor, moneyDecimals, parseMinor, parseScaled } from "../../shared/money";
 import { isReceivableInvoice } from "../../shared/receivables";
 
 export type ComparedReportType =
@@ -50,11 +50,19 @@ export type ComparedReportRun = {
   currency: string;
   basis: "accrual" | "cash";
   linesCompared: number;
+  /** Lines FreshBooks sent in a form this command can't read: left out, never taken as zero. */
+  linesUnread: number;
+  /** Set when FreshBooks answered for something other than what it was asked. */
+  note: string | null;
   differences: ReportDifference[];
 };
 
+/** A report nothing can be said about, and why. */
+export type NotComparedReport = { reportType: ComparedReportType; reason: string };
+
 export type ComparisonResult = {
   reports: ComparedReportRun[];
+  notCompared: NotComparedReport[];
   differences: ReportDifference[];
 };
 
@@ -108,14 +116,89 @@ function unwrapReport(raw: JsonRecord): JsonRecord {
   return raw;
 }
 
+/** An amount in minor units; NaN when it is missing or unreadable, so it is never taken for zero. */
 function moneyToMinor(value: unknown, decimals: number): number {
-  if (typeof value === "number") return parseMinor(String(value), decimals);
-  if (typeof value === "string") return parseMinor(value, decimals);
-  if (isRecord(value)) {
-    if ("total" in value) return moneyToMinor(value.total, decimals);
-    return parseMinor(money(value).amount, decimals);
-  }
-  return 0;
+  if (isRecord(value) && "total" in value) return moneyToMinor(value.total, decimals);
+  const minor = parseScaled(isRecord(value) ? money(value).amount : stringOrNull(value), decimals);
+  return minor === null ? Number.NaN : Number(minor);
+}
+
+type Scope = {
+  period: { start: string; end: string };
+  currency: string;
+  basis: "accrual" | "cash";
+  note: string | null;
+};
+
+function periodText(period: { start: string; end: string }): string {
+  return period.start ? `${period.start}..${period.end}` : `as of ${period.end}`;
+}
+
+/**
+ * The dates, currency and basis a saved report covers: as its answer says, else as it was asked for.
+ * Anything neither says is the reason it can't be compared, never a guess.
+ */
+function reportScope(
+  type: ComparedReportType,
+  resp: JsonRecord,
+  asked: JsonRecord,
+): Scope | { reason: string } {
+  const day = (v: unknown) => /^\d{4}-\d{2}-\d{2}/.exec(stringOrNull(v) ?? "")?.[0] ?? null;
+  const code = (v: unknown) => stringOrNull(v)?.trim().toUpperCase() || null;
+  const askedStart = day(asked.start_date);
+  const askedEnd = day(asked.end_date);
+  const askedCurrency = code(asked.currency_code);
+  const askedBasis =
+    asked.cash_based === "true" ? "cash" : asked.cash_based === "false" ? "accrual" : null;
+
+  const start = day(resp.start_date) ?? askedStart;
+  const end = day(resp.end_date) ?? askedEnd;
+  // A trial balance is as of its last day.
+  if (!end || (!start && type !== "trial-balance"))
+    return { reason: "FreshBooks didn't say which dates it covers" };
+
+  const codes = (Array.isArray(resp.currency_codes) ? resp.currency_codes : [])
+    .map(code)
+    .filter((c) => c !== null);
+  const currency =
+    code(resp.currency_code) ??
+    (codes.length === 0 || (askedCurrency && codes.includes(askedCurrency))
+      ? askedCurrency
+      : codes.length === 1
+        ? codes[0]!
+        : null);
+  if (!currency) return { reason: "FreshBooks didn't say which currency it is in" };
+
+  // Payments Collected and Invoice Details are the same on either basis.
+  const basis =
+    type === "payments-collected"
+      ? "cash"
+      : type === "invoice-details"
+        ? "accrual"
+        : typeof resp.cash_based === "boolean"
+          ? resp.cash_based
+            ? "cash"
+            : "accrual"
+          : askedBasis;
+  if (!basis) return { reason: "FreshBooks didn't say whether it is cash or accrual" };
+  if (type === "trial-balance" && basis === "cash")
+    return { reason: "BosBooks has no cash basis trial balance" };
+
+  const period = { start: start ?? "", end };
+  const differs =
+    (askedStart && askedStart !== start) ||
+    (askedEnd && askedEnd !== end) ||
+    (askedCurrency && askedCurrency !== currency) ||
+    (askedBasis && askedBasis !== basis);
+  const askedPeriod = askedEnd ? periodText({ start: askedStart ?? "", end: askedEnd }) : null;
+  return {
+    period,
+    currency,
+    basis,
+    note: differs
+      ? `FreshBooks was asked for ${[askedPeriod, askedCurrency, askedBasis].filter(Boolean).join(", ")} and answered with ${periodText(period)}, ${currency}, ${basis}`
+      : null,
+  };
 }
 
 function signedDelta(diffMinor: number, decimals: number): string {
@@ -505,49 +588,31 @@ export function compareFreshBooksReports(
   const pairs = loadRecordPairs(sqlite, baseCurrency);
 
   const storedRuns = sqlite
-    .prepare(
-      "SELECT source_id, report_type, filters_json, raw_json FROM report_runs ORDER BY source_id",
-    )
-    .all() as Array<{
-    source_id: string;
-    report_type: string;
-    filters_json: string;
-    raw_json: string;
-  }>;
+    .prepare("SELECT source_id, report_type, raw_json FROM report_runs ORDER BY source_id")
+    .all() as Array<{ source_id: string; report_type: string; raw_json: string }>;
 
   const allowedTypes = options.reportTypes ? new Set(options.reportTypes) : null;
   const reports: ComparedReportRun[] = [];
+  const notCompared: NotComparedReport[] = [];
   const allDifferences: ReportDifference[] = [];
 
   for (const { fbType, bbType } of REPORT_ORDER) {
     if (allowedTypes && !allowedTypes.has(bbType)) continue;
     const runs = storedRuns.filter((r) => r.report_type === fbType);
+    if (runs.length === 0)
+      notCompared.push({
+        reportType: bbType,
+        reason: "FreshBooks' report isn't saved in these books",
+      });
     for (const run of runs) {
-      const filters = parseJson(run.filters_json);
       const raw = parseJson(run.raw_json);
       const resp = unwrapReport(raw);
-      if (Object.keys(resp).length === 0) continue;
-
-      const start =
-        stringOrNull(resp.start_date ?? filters.start_date) ??
-        `${new Date().getUTCFullYear()}-01-01`;
-      const end = stringOrNull(resp.end_date ?? filters.end_date) ?? `${start.slice(0, 4)}-12-31`;
-      const currencyCodes = Array.isArray(resp.currency_codes)
-        ? resp.currency_codes.filter((c): c is string => typeof c === "string" && c.length > 0)
-        : [];
-      const currency = (
-        stringOrNull(resp.currency_code ?? filters.currency_code ?? currencyCodes[0]) ??
-        baseCurrency
-      ).toUpperCase();
-      const cashBased =
-        typeof resp.cash_based === "boolean"
-          ? resp.cash_based
-          : typeof filters.cash_based === "boolean"
-            ? filters.cash_based
-            : false;
-      const basis: "accrual" | "cash" =
-        bbType === "payments-collected" ? "cash" : cashBased ? "cash" : "accrual";
-      const period = { start: start.slice(0, 10), end: end.slice(0, 10) };
+      const scope = reportScope(bbType, resp, isRecord(raw._query) ? raw._query : {});
+      if ("reason" in scope) {
+        notCompared.push({ reportType: bbType, reason: scope.reason });
+        continue;
+      }
+      const { period, currency, basis } = scope;
       const decimals = moneyDecimals(currency);
 
       const audit = auditPeriodRecords(sqlite, pairs, period, currency, baseCurrency);
@@ -560,6 +625,7 @@ export function compareFreshBooksReports(
       );
 
       let linesCompared = 0;
+      let linesUnread = 0;
       const diffs: ReportDifference[] = [];
       const check = (
         line: string,
@@ -568,6 +634,10 @@ export function compareFreshBooksReports(
         bbMinor: number,
         extra: { taxNameKey?: string; records?: RecordTable } = {},
       ) => {
+        if (Number.isNaN(fbMinor)) {
+          linesUnread += 1;
+          return;
+        }
         linesCompared += 1;
         const diff = makeDiff({
           reportType: bbType,
@@ -614,46 +684,49 @@ export function compareFreshBooksReports(
           const key = normLabel(row.label);
           bbTaxes.set(key, { displayName: row.label, cells: row.cells });
         }
-        const keys = [...new Set([...fbTaxes.keys(), ...bbTaxes.keys()])].sort();
+        const keys = Array.isArray(resp.taxes)
+          ? [...new Set([...fbTaxes.keys(), ...bbTaxes.keys()])].sort()
+          : [];
         for (const key of keys) {
           const fbEntry = fbTaxes.get(key);
           const bbEntry = bbTaxes.get(key);
           const display = fbEntry?.displayName ?? bbEntry?.displayName ?? key;
           const anon = redactor.alias("tax", key);
-          const fbRow = fbEntry?.row ?? {};
+          const fbCell = (field: string) =>
+            fbEntry ? moneyToMinor(fbEntry.row[field], decimals) : 0;
           const bbCells = bbEntry?.cells ?? [];
           check(
             `${display} / Taxable Collected (Sales)`,
             `${anon} / Taxable Collected (Sales)`,
-            moneyToMinor(fbRow.taxable_amount_collected, decimals),
+            fbCell("taxable_amount_collected"),
             moneyToMinor(bbCells[1] ?? 0, decimals),
             { taxNameKey: key },
           );
           check(
             `${display} / Tax Collected (Sales)`,
             `${anon} / Tax Collected (Sales)`,
-            moneyToMinor(fbRow.tax_collected, decimals),
+            fbCell("tax_collected"),
             moneyToMinor(bbCells[2] ?? 0, decimals),
             { taxNameKey: key },
           );
           check(
             `${display} / Taxable Paid (Expenses)`,
             `${anon} / Taxable Paid (Expenses)`,
-            moneyToMinor(fbRow.taxable_amount_paid, decimals),
+            fbCell("taxable_amount_paid"),
             moneyToMinor(bbCells[3] ?? 0, decimals),
             { taxNameKey: key },
           );
           check(
             `${display} / Tax Paid (Expenses)`,
             `${anon} / Tax Paid (Expenses)`,
-            moneyToMinor(fbRow.tax_paid, decimals),
+            fbCell("tax_paid"),
             moneyToMinor(bbCells[4] ?? 0, decimals),
             { taxNameKey: key },
           );
           check(
             `${display} / Net Tax`,
             `${anon} / Net Tax`,
-            moneyToMinor(fbRow.net_tax, decimals),
+            fbCell("net_tax"),
             moneyToMinor(bbCells[5] ?? 0, decimals),
             { taxNameKey: key },
           );
@@ -736,7 +809,8 @@ export function compareFreshBooksReports(
             minor: (bbExp.get(key)?.minor ?? 0) + amt,
           });
         }
-        for (const key of [...new Set([...fbExp.keys(), ...bbExp.keys()])].sort()) {
+        const expenseKeys = Array.isArray(resp.expenses) ? [...fbExp.keys(), ...bbExp.keys()] : [];
+        for (const key of [...new Set(expenseKeys)].sort()) {
           const label = fbExp.get(key)?.label ?? bbExp.get(key)?.label ?? key;
           const anon = redactor.alias("category", key);
           check(
@@ -756,15 +830,15 @@ export function compareFreshBooksReports(
           (Array.isArray(resp.accounts) && resp.accounts) ||
           (Array.isArray(resp.trial_balance) && resp.trial_balance) ||
           (Array.isArray(resp.rows) && resp.rows) ||
-          [];
-        const fbHasSubAccounts = fbAccountsRaw.some(
+          null;
+        const fbHasSubAccounts = (fbAccountsRaw ?? []).some(
           (item) =>
             isRecord(item) &&
             (Boolean(stringOrNull(item.sub_account_name)) ||
               String(item.account_name ?? item.name ?? "").includes("—")),
         );
         const fbAccts = new Map<string, { label: string; debit: number; credit: number }>();
-        for (const item of fbAccountsRaw) {
+        for (const item of fbAccountsRaw ?? []) {
           if (!isRecord(item)) continue;
           const acctName = stringOrNull(item.account_name ?? item.name) ?? "Account";
           const subName = stringOrNull(item.sub_account_name);
@@ -774,8 +848,9 @@ export function compareFreshBooksReports(
               : acctName;
           const key = normLabel(name);
           const prev = fbAccts.get(key) ?? { label: name, debit: 0, credit: 0 };
-          prev.debit += moneyToMinor(item.debit, decimals);
-          prev.credit += moneyToMinor(item.credit, decimals);
+          // An account has a balance on one side; the other may be left out.
+          prev.debit += moneyToMinor(item.debit ?? (item.credit == null ? null : 0), decimals);
+          prev.credit += moneyToMinor(item.credit ?? (item.debit == null ? null : 0), decimals);
           fbAccts.set(key, prev);
         }
         const bbAccts = new Map<string, { label: string; debit: number; credit: number }>();
@@ -792,7 +867,8 @@ export function compareFreshBooksReports(
           prev.credit += moneyToMinor(row.cells[2] ?? 0, decimals);
           bbAccts.set(key, prev);
         }
-        for (const key of [...new Set([...fbAccts.keys(), ...bbAccts.keys()])].sort()) {
+        const accountKeys = fbAccountsRaw ? [...fbAccts.keys(), ...bbAccts.keys()] : [];
+        for (const key of [...new Set(accountKeys)].sort()) {
           const label = fbAccts.get(key)?.label ?? bbAccts.get(key)?.label ?? key;
           const anon = redactor.alias("account", key);
           check(
@@ -862,7 +938,7 @@ export function compareFreshBooksReports(
           const label = `${date} ${client}${invNum ? ` #${invNum}` : ""} (${method})`.trim();
           fbLines.set(key, {
             label,
-            minor: (fbLines.get(key)?.minor ?? 0) + parseMinor(amt.amount, decimals),
+            minor: (fbLines.get(key)?.minor ?? 0) + moneyToMinor(item.amount, decimals),
           });
         }
         const bbLines = new Map<string, { label: string; minor: number }>();
@@ -880,7 +956,10 @@ export function compareFreshBooksReports(
             minor: (bbLines.get(key)?.minor ?? 0) + moneyToMinor(row.cells.at(-1) ?? 0, decimals),
           });
         }
-        for (const key of [...new Set([...fbLines.keys(), ...bbLines.keys()])].sort()) {
+        const paymentKeys = Array.isArray(resp.payments)
+          ? [...fbLines.keys(), ...bbLines.keys()]
+          : [];
+        for (const key of [...new Set(paymentKeys)].sort()) {
           const label = fbLines.get(key)?.label ?? bbLines.get(key)?.label ?? key;
           const anon = redactor.alias("payment", key);
           check(
@@ -954,7 +1033,10 @@ export function compareFreshBooksReports(
             outstanding: moneyToMinor(row.cells[6] ?? 0, decimals),
           });
         }
-        for (const key of [...new Set([...fbClients.keys(), ...bbClients.keys()])].sort()) {
+        const clientKeys = Array.isArray(resp.clients)
+          ? [...fbClients.keys(), ...bbClients.keys()]
+          : [];
+        for (const key of [...new Set(clientKeys)].sort()) {
           const label = fbClients.get(key)?.label ?? bbClients.get(key)?.label ?? key;
           const anon = redactor.alias("client", key);
           check(
@@ -978,6 +1060,10 @@ export function compareFreshBooksReports(
         }
       }
 
+      if (linesCompared === 0) {
+        notCompared.push({ reportType: bbType, reason: "none of its lines could be read" });
+        continue;
+      }
       reports.push({
         reportType: bbType,
         freshBooksEndpointId: fbType,
@@ -986,13 +1072,26 @@ export function compareFreshBooksReports(
         currency,
         basis,
         linesCompared,
+        linesUnread,
+        note: scope.note,
         differences: diffs,
       });
       allDifferences.push(...diffs);
     }
   }
 
-  return { reports, differences: allDifferences };
+  return { reports, notCompared, differences: allDifferences };
+}
+
+/** What was compared and what wasn't, the same in both outputs: no names and no amounts. */
+function coverageLines(result: ComparisonResult): string[] {
+  const lines = result.reports.map(
+    (r) =>
+      `${r.reportType} (${periodText(r.period)}, ${r.currency}, ${r.basis}): ${r.differences.length} difference(s), ${r.linesCompared} line(s) compared${r.linesUnread ? `, ${r.linesUnread} line(s) couldn't be read` : ""}${r.note ? `. ${r.note}` : ""}`,
+  );
+  for (const n of result.notCompared)
+    lines.push(`${n.reportType}: not compared, because ${n.reason}`);
+  return [result.reports.length === 0 ? "Nothing was compared." : "What was compared:", ...lines];
 }
 
 /**
@@ -1000,50 +1099,23 @@ export function compareFreshBooksReports(
  * Contains no client/vendor/business names, no invoice numbers, and no real amounts.
  */
 export function formatShareableComparison(result: ComparisonResult): string {
-  if (result.reports.length === 0) {
-    return "No FreshBooks report runs found in report_runs to compare.";
-  }
-  if (result.differences.length === 0) {
-    const summary = result.reports
-      .map(
-        (r) =>
-          `${r.reportType} (${r.period.start}..${r.period.end}, ${r.currency}, ${r.basis}): 0 differences (${r.linesCompared} lines compared)`,
-      )
-      .join("\n");
-    return `No differences found.\n${summary}`;
-  }
-  const lines = [
-    `Found ${result.differences.length} difference(s) across ${result.reports.length} report run(s) (redacted for sharing: no names, invoice numbers, or real amounts):`,
-  ];
-  for (const d of result.differences) {
-    lines.push(
-      `- [${d.reportType}] (${d.period.start}..${d.period.end}, ${d.currency}, ${d.basis}) | line: ${d.shareableLine} | kind: ${d.category} | diff: ${d.delta} ${d.currency}`,
+  const lines = result.differences.map(
+    (d) =>
+      `- [${d.reportType}] (${periodText(d.period)}, ${d.currency}, ${d.basis}) | line: ${d.shareableLine} | kind: ${d.category} | diff: ${d.delta} ${d.currency}`,
+  );
+  if (lines.length > 0)
+    lines.unshift(
+      `Found ${lines.length} difference(s) (redacted for sharing: no names, invoice numbers, or real amounts):`,
     );
-  }
-  return lines.join("\n");
+  return [...lines, ...coverageLines(result)].join("\n");
 }
 
 /** Formats the full local comparison showing both FreshBooks and BosBooks amounts. */
 export function formatDetailedComparison(result: ComparisonResult): string {
-  if (result.reports.length === 0) {
-    return "No FreshBooks report runs found in report_runs to compare.";
-  }
-  if (result.differences.length === 0) {
-    const summary = result.reports
-      .map(
-        (r) =>
-          `${r.reportType} (${r.period.start}..${r.period.end}, ${r.currency}, ${r.basis}): 0 differences (${r.linesCompared} lines compared)`,
-      )
-      .join("\n");
-    return `All compared reports match FreshBooks.\n${summary}`;
-  }
-  const lines = [
-    `Found ${result.differences.length} difference(s) across ${result.reports.length} report run(s):`,
-  ];
-  for (const d of result.differences) {
-    lines.push(
-      `- [${d.reportType}] (${d.period.start}..${d.period.end}, ${d.currency}, ${d.basis}) ${d.line}: FreshBooks ${d.freshBooksAmount} ${d.currency} vs BosBooks ${d.bosBooksAmount} ${d.currency} (diff ${d.delta} ${d.currency}) [${d.category}] — ${d.reason}`,
-    );
-  }
-  return lines.join("\n");
+  const lines = result.differences.map(
+    (d) =>
+      `- [${d.reportType}] (${periodText(d.period)}, ${d.currency}, ${d.basis}) ${d.line}: FreshBooks ${d.freshBooksAmount} ${d.currency} vs BosBooks ${d.bosBooksAmount} ${d.currency} (diff ${d.delta} ${d.currency}) [${d.category}] — ${d.reason}`,
+  );
+  if (lines.length > 0) lines.unshift(`Found ${lines.length} difference(s):`);
+  return [...lines, ...coverageLines(result)].join("\n");
 }
