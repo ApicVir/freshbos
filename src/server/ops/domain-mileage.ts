@@ -29,7 +29,11 @@ import type { MileageCalculation, MileageSettings, MileageUnit } from "../../sha
 import { ROLE_DEFINITIONS } from "../../shared/roles";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
-import { assertTransactionUnlocked, isDateLocked } from "../repositories/lock-date";
+import {
+  assertDateUnlocked,
+  assertTransactionUnlocked,
+  isDateLocked,
+} from "../repositories/lock-date";
 import { isRecordReconciled } from "../repositories/reconciliation-lock";
 import {
   compoundTaxes,
@@ -281,7 +285,7 @@ function revalueLaterTrips(
     if (trip.date < date || !period || !trip.expense_source_id || trip.expense_amount === null)
       continue;
     if (trip.expense_invoice_source_id || Number(trip.expense_status ?? 0) >= 2) continue;
-    if (isDateLocked(ctx.db, trip.expense_date)) continue;
+    if (isDateLocked(ctx.db, trip.date) || isDateLocked(ctx.db, trip.expense_date)) continue;
     if (isRecordReconciled(ctx.db, "expenses", trip.expense_source_id)) continue;
     if (
       Number(trip.expense_amount) !== Number(trip.amount) ||
@@ -540,6 +544,7 @@ export const update = defineOp({
           )
           .get(existing.expense_source_id) as { source_id: string } | undefined)
       : undefined;
+    assertDateUnlocked(ctx.db, existing.date, "mileage trip");
     if (linked) assertTransactionUnlocked(ctx.db, "expenses", linked.source_id);
     const before = linked ? auditSnapshot(ctx.db, "expenses", linked.source_id) : null;
     const categorySourceId =
@@ -641,6 +646,7 @@ export const remove = defineOp({
           "SELECT 1 FROM expenses WHERE source_id = ? AND COALESCE(visibility_state, 0) <> 1",
         )
         .get(expenseId) !== undefined;
+    assertDateUnlocked(ctx.db, existing.date, "mileage trip");
     if (hasExpense) assertTransactionUnlocked(ctx.db, "expenses", expenseId);
     const before = hasExpense ? auditSnapshot(ctx.db, "expenses", expenseId) : undefined;
     const later = inTransaction(ctx.db, () => {
