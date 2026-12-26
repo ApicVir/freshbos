@@ -1219,6 +1219,13 @@ async function createResource(
           portalHolderAuthorized: isOwnerOrAdmin(ctx),
         }) as Record<string, unknown> | undefined;
         assertTransactionUnlocked(ctx.db, resource, stringOrNull(row?.sourceId));
+        // The first revenue entry starts on the schedule's start date, even if billing starts later.
+        if (isRecurringResource(resource) || resource === "retainers")
+          assertDateUnlocked(
+            ctx.db,
+            stringOrNull(row?.startDate ?? row?.createDate),
+            "recurring revenue",
+          );
         if (row?.sourceId) saveMoneyReceipt?.({ sourceId: String(row.sourceId) });
         if (inbox && row) fileInboxDocument(ctx, resource, inbox, row);
         newItems = addedItems(ctx.db, resource, stringOrNull(row?.sourceId), body);

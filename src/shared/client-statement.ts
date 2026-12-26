@@ -207,9 +207,7 @@ export function statementPeriodProblem(
 
 /** A payment made by applying a credit (it moves credit the statement already counted). */
 export function isCreditApplication(p: StatementPaymentInput): boolean {
-  return (
-    Boolean(p.fromCredit) || Boolean(p.creditNoteSourceId) || (p.type ?? "").trim() === "Credit"
-  );
+  return Boolean(p.fromCredit) || Boolean(p.creditNoteSourceId);
 }
 
 export function computeClientStatement(input: {

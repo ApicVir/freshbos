@@ -345,6 +345,15 @@ it("duplicates invoices and credits with their original tax rounding", async () 
   expect([fromForm.amount, copy.amount, copyCredit.amount]).toEqual(["21.21", "21.21", "21.21"]);
 });
 
+it("keeps a string false tax flag when editing or duplicating an imported credit", async () => {
+  importDocument("creditNotes", 11200, [line(10000, { ...both, compounded_tax: "false" })]);
+  const path = "resources/creditNotes/3";
+  const copy = await api("POST", path + "/actions/duplicate", {});
+  const drafts = creditNoteToDrafts(await api("GET", path));
+  const edit = await api("PUT", path, { lines: creditDraftToApiLines(drafts, "CAD") });
+  expect([copy.amount, edit.amount]).toEqual(["112.00", "112.00"]);
+});
+
 it("duplicates an imported credit at its original rates", async () => {
   importDocument("creditNotes", 2280, [line(1010, qst), line(1010, qst)]);
   const copy = await api("POST", "resources/creditNotes/3/actions/duplicate", {});

@@ -15,6 +15,7 @@ import {
   bankTransactions,
 } from "../../db/schema";
 import { parseMinor } from "../../shared/money";
+import { getBusinessProfile } from "../settings-store";
 import { assertTransactionUnlocked, pairedBankMatch, validBankMatch } from "./lock-date";
 import { transactionsMatchedTo } from "./bank-match-records";
 
@@ -118,26 +119,32 @@ const day = (value: unknown) => (typeof value === "string" ? value.slice(0, 10) 
 /**
  * Refuses an update that changes a reconciled record's amount, date or currency, or deletes it
  * (`visState` 1). Other fields (notes, category, ...) stay editable, as in FreshBooks.
+ * Pass the values that will be saved (not the raw request body), so derived totals like an
+ * expense's tax-inclusive change are caught too.
  */
 export function assertRecordUpdatable(
   db: DatabaseClient,
   resource: string,
   sourceId: string,
   existing: Record<string, unknown>,
-  body: Record<string, unknown>,
+  next: Record<string, unknown>,
 ) {
   if (!(resource === "expenses" || resource in MATCH_TYPE_BY_RESOURCE)) return;
-  const amount = body.amount !== undefined ? readAmount(body.amount) : undefined;
-  const date = body.date ?? body.paidDate ?? body.paid_date;
-  const currency = body.currencyCode ?? body.currency_code;
-  const vis = body.visState ?? body.vis_state ?? body.visibilityState;
+  const amount = next.amount !== undefined ? readAmount(next.amount) : undefined;
+  const date = next.date ?? next.paidDate ?? next.paid_date;
+  const existingDate = existing.date ?? existing.paidDate ?? existing.paid_date;
+  const currency = next.currencyCode ?? next.currency_code;
+  const existingCurrency =
+    existing.currencyCode || existing.currency_code || getBusinessProfile(db).currency;
+  const vis = next.visState ?? next.vis_state ?? next.visibilityState;
   const changes =
     (amount !== undefined &&
+      amount !== null &&
       parseMinor(amount as string, 3) !== parseMinor(existing.amount as string, 3)) ||
-    (date !== undefined && day(date) !== day(existing.date)) ||
+    (date !== undefined && day(date) !== day(existingDate)) ||
     (currency !== undefined &&
-      existing.currencyCode &&
-      String(currency).toUpperCase() !== String(existing.currencyCode).toUpperCase()) ||
+      currency !== null &&
+      String(currency).toUpperCase() !== String(existingCurrency).toUpperCase()) ||
     (vis !== undefined && Number(vis) === 1);
   if (changes && isRecordReconciled(db, resource, sourceId)) throw lockError(RECORD_LOCK_MESSAGE);
 }
