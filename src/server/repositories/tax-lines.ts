@@ -350,7 +350,7 @@ export type ExpenseTaxSplit = {
   /** Tax that is part of the expense's cost. */
   nonRecoverableMinor: number;
   /** Every recorded tax, recoverable or not, in slot order (the order they are charged). */
-  taxes: Array<{ name: string; amountMinor: number; slot: number }>;
+  taxes: Array<{ name: string; rate: string | null; amountMinor: number; slot: number }>;
 };
 
 /**
@@ -410,14 +410,10 @@ export function loadExpenseTaxSplit(
       taxes: [],
     };
     const name = t.taxName?.trim() || "Tax";
-    split.taxes.push({ name, amountMinor: minor, slot: t.slot });
+    const tax = { name, rate: t.taxPercent ?? null, amountMinor: minor, slot: t.slot };
+    split.taxes.push(tax);
     if (rules.recoverable(name, expense?.date)) {
-      split.recoverable.push({
-        name,
-        rate: t.taxPercent ?? null,
-        amountMinor: minor,
-        slot: t.slot,
-      });
+      split.recoverable.push(tax);
       split.recoverableMinor += minor;
     } else {
       split.nonRecoverableMinor += minor;
@@ -432,8 +428,8 @@ export function loadExpenseTaxSplit(
  * tax beside a primary tax (lineCompounding) is charged on the net plus the primary tax, as the
  * expense form works it out (taxesOnAmountMinor). `compoundedTax` is what the expense saved when it
  * was charged (#1409), so a later change to a tax's Compound setting doesn't move it; an expense
- * without it uses the settings. A saved compounding the settings no longer show is the second tax
- * on top of the first (FreshBooks' `compounded_tax`).
+ * without it uses the settings. The saved flag doesn't say which tax was on top, so use the
+ * recorded rates and amounts when they settle the order.
  */
 function expenseTaxBase(
   net: number,
@@ -441,13 +437,23 @@ function expenseTaxBase(
   slot: number,
   isCompound: (taxName: string) => boolean,
   compoundedTax: boolean | null,
+  currency: string,
 ): number {
   if (recorded.length !== 2) return net;
   const [first, second] = recorded;
   const live = lineCompounding({ taxName1: first.name, taxName2: second.name }, isCompound);
   const compounded = compoundedTax ?? live.compounded;
-  const swap = live.compounded && live.swap;
   if (!compounded) return net;
+  let swap = live.swap;
+  if (compoundedTax) {
+    const firstOnTop =
+      isTaxAtRate(first.amountMinor, net + second.amountMinor, first.rate, currency) &&
+      isTaxAtRate(second.amountMinor, net, second.rate, currency);
+    const secondOnTop =
+      isTaxAtRate(second.amountMinor, net + first.amountMinor, second.rate, currency) &&
+      isTaxAtRate(first.amountMinor, net, first.rate, currency);
+    if (firstOnTop !== secondOnTop) swap = firstOnTop;
+  }
   const [primary, compound] = swap ? [second, first] : [first, second];
   return slot === compound.slot ? net + primary.amountMinor : net;
 }
@@ -492,7 +498,14 @@ export function expenseTaxLines(
     const currency = (e.currencyCode || baseCurrency).toUpperCase();
     const net = minorIn(e.amount, currency) - s.recoverableMinor - s.nonRecoverableMinor;
     for (const t of s.recoverable) {
-      const base = expenseTaxBase(net, s.taxes, t.slot, isCompound, e.compoundedTax ?? null);
+      const base = expenseTaxBase(
+        net,
+        s.taxes,
+        t.slot,
+        isCompound,
+        e.compoundedTax ?? null,
+        currency,
+      );
       out.push({
         source: "expense",
         sourceId: e.sourceId,
