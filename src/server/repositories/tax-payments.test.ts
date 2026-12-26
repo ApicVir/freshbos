@@ -124,6 +124,14 @@ describe("amounts", () => {
     expectStatus(() => parseTaxPaymentAmount("abc", "USD"), 400);
   });
 
+  // A comma is a thousands separator only, as on every other amount the API takes (#1404).
+  it("refuses a decimal comma instead of reading 12,50 as 1,250.00", () => {
+    expect(parseTaxPaymentAmount("1,234.50", "USD")).toBe(123450);
+    expect(parseTaxPaymentAmount("-1,234,567", "USD")).toBe(-123456700);
+    for (const text of ["12,50", "1,2345.00", "1,23", ",500", "1,,234", "1.234,50"])
+      expectStatus(() => parseTaxPaymentAmount(text, "USD"), 400, /as a number/);
+  });
+
   // Intl reports no decimals for HUF and IQD; invoices keep 2 and 3 (src/shared/currencies.ts).
   it.each([
     ["HUF", "100.04"],
@@ -184,6 +192,12 @@ describe("recording tax payments", () => {
     expect(getTaxPayment(db, p.sourceId).reference).toBe("CONF-1");
 
     expectStatus(() => createTaxPayment(db, { taxName: "", date: "2026-04-01", amount: 5 }), 400);
+    // #1404: "12,50" was saved as 1,250.00.
+    expectStatus(
+      () => createTaxPayment(db, { taxName: "GST", date: "2026-04-01", amount: "12,50" }),
+      400,
+    );
+    expectStatus(() => updateTaxPayment(db, p.sourceId, { amount: "12,50" }), 400);
     expectStatus(
       () => createTaxPayment(db, { taxName: "GST", date: "2026-02-30", amount: 5 }),
       400,
