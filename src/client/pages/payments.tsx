@@ -1888,7 +1888,14 @@ export function PaymentsPage() {
           creditNote={applyingCreditNote}
           clientNames={clientNames}
           onClose={() => setApplyingCreditNote(null)}
-          onApply={async ({ invoiceSourceId, clientSourceId, amount, currencyCode, date }) => {
+          onApply={async ({
+            invoiceSourceId,
+            clientSourceId,
+            amount,
+            currencyCode,
+            date,
+            clientRequestId,
+          }) => {
             const cnNum =
               applyingCreditNote.sourceNumber ??
               String(
@@ -1908,6 +1915,7 @@ export function PaymentsPage() {
                 creditNoteSourceId: applyingCreditNote.sourceId,
                 fromCredit: true,
                 note: `Applied from Credit Note #${cnNum}`,
+                [CLIENT_REQUEST_ID_KEY]: clientRequestId,
               });
             } catch (err) {
               toast(`Could not apply credit: ${(err as Error).message}`, "error");
@@ -2149,6 +2157,7 @@ function NewCreditNoteModal({
   saving: boolean;
 }) {
   const today = useToday();
+  const [requestId] = useState(newRequestId);
   const editing = Boolean(existing);
   const existingRaw = existing ? (parseMaybeJson(existing.rawJson) ?? {}) : {};
   const field = (key: string) =>
@@ -2327,6 +2336,7 @@ function NewCreditNoteModal({
                       display_status: "created",
                       // Emails the client the credit (src/server/notifications).
                       sendClientNotification: notifyClient,
+                      [CLIENT_REQUEST_ID_KEY]: requestId,
                     },
               )
             }
@@ -2659,9 +2669,11 @@ function ApplyCreditToInvoiceModal({
     amount: string;
     currencyCode: string;
     date: string;
+    clientRequestId: string;
   }) => Promise<void>;
 }) {
   const today = useToday();
+  const [requestId] = useState(newRequestId);
   // FreshBooks lets you date a credit application; it defaults to today.
   const [date, setDate] = useState(today);
   const raw = parseMaybeJson(creditNote.rawJson) ?? {};
@@ -2772,6 +2784,7 @@ function ApplyCreditToInvoiceModal({
                   amount: fromThousandths(amountCents),
                   currencyCode: currency,
                   date: date || today,
+                  clientRequestId: requestId,
                 });
               } finally {
                 setSaving(false);
@@ -2884,6 +2897,7 @@ function ImportPaymentsCsvModal({
       if (inv.invoiceNumber) byNumber.set(inv.invoiceNumber.trim().toLowerCase(), inv);
     }
     // Validate every row and match it to an invoice before anything is imported.
+    const batchId = newRequestId();
     const problems: string[] = [];
     const ready: Array<Record<string, unknown>> = [];
     parsed.forEach((r, idx) => {
@@ -2915,6 +2929,7 @@ function ImportPaymentsCsvModal({
           amount: fromThousandths(toThousandths(amount)),
           currencyCode: invCurrency,
           note,
+          [CLIENT_REQUEST_ID_KEY]: `${batchId}-${ready.length}`,
         });
       }
     });

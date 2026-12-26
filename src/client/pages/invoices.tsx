@@ -50,6 +50,7 @@ import {
   fetchInvoicesByNumbers,
   invalidateFinancialViews,
   invalidateResource,
+  newRequestId,
   useCreateResource,
   useDeleteResource,
   useResource,
@@ -57,6 +58,7 @@ import {
   useSettingsSection,
   useUpdateResource,
 } from "../lib/api";
+import { CLIENT_REQUEST_ID_KEY } from "../../shared/record-version";
 import type { ClientRow, GenericRow, InvoiceRow, PaymentRow, Raw } from "../lib/api";
 import { fetchClientNames, useClientsByIds, useClientsNamed } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
@@ -1447,7 +1449,7 @@ export function InvoicesPage() {
           today={today}
           issueDates={bulkPaid.rows.map((r) => r.createDate)}
           onClose={() => setBulkPaid(null)}
-          onConfirm={async ({ date, method }) => {
+          onConfirm={async ({ date, method, batchId }) => {
             const unpaid = bulkPaid.rows;
             let done = 0;
             let alreadyPaid = 0;
@@ -1458,6 +1460,7 @@ export function InvoicesPage() {
                   date,
                   type: method,
                   note: "Marked as paid",
+                  clientRequestId: `${batchId}-${inv.sourceId}`,
                 });
                 if (result.status === "paid") done++;
                 else alreadyPaid++;
@@ -1500,7 +1503,7 @@ export function InvoicesPage() {
             };
           })}
           onClose={() => setBulkPayments(null)}
-          onConfirm={async ({ entries, sendClientNotification }) => {
+          onConfirm={async ({ entries, sendClientNotification, batchId }) => {
             const byId = new Map(bulkPayments.rows.map((r) => [r.sourceId, r]));
             const paid: string[] = [];
             const skipped: string[] = [];
@@ -1515,6 +1518,7 @@ export function InvoicesPage() {
                 const result = await recordBulkPayment(apiSend, inv, {
                   ...entry,
                   sendClientNotification,
+                  clientRequestId: `${batchId}-${inv.sourceId}`,
                 });
                 if (result.status === "paid") paid.push(label);
                 else if (result.status === "already_paid") skipped.push(label);
@@ -1797,11 +1801,12 @@ function ImportInvoicesCsvModal({ onClose }: { onClose: () => void }) {
       line: i.line,
       text: `${named(i)}: ${i.problem ?? i.differs}`,
     }));
+    const importBatchId = newRequestId();
     const made = new Map<string, string>();
     const imported: PlannedInvoice[] = [];
     let tried = 0;
     setProgress({ done: 0, total: queue.length });
-    for (const inv of queue) {
+    for (const [idx, inv] of queue.entries()) {
       if (stopped.current) break;
       tried++;
       try {
@@ -1813,11 +1818,10 @@ function ImportInvoicesCsvModal({ onClose }: { onClose: () => void }) {
           ).data.sourceId;
           made.set(key, clientId);
         }
-        await apiSend(
-          "/api/resources/invoices",
-          "POST",
-          importedInvoiceBody(inv, clientId, status),
-        );
+        await apiSend("/api/resources/invoices", "POST", {
+          ...importedInvoiceBody(inv, clientId, status),
+          [CLIENT_REQUEST_ID_KEY]: `${importBatchId}-${idx}`,
+        });
         imported.push(inv);
       } catch (err) {
         failed.push({

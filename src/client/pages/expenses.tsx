@@ -37,6 +37,7 @@ import {
   apiSend,
   invalidateFinancialViews,
   invalidateResource,
+  newRequestId,
   useCreateResource,
   useDeleteResource,
   useExpenses,
@@ -45,6 +46,7 @@ import {
   useSettingsSection,
   useUpdateResource,
 } from "../lib/api";
+import { CLIENT_REQUEST_ID_KEY } from "../../shared/record-version";
 import type { ExpenseRow, GenericRow } from "../lib/api";
 import { changedFields } from "../lib/changed-fields";
 import { fetchClientNames, useClientNames } from "../lib/client-picker";
@@ -743,6 +745,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   );
 
   // Inline New Expense state
+  const [newExpenseRequestId, setNewExpenseRequestId] = useState(newRequestId);
   const [newVendor, setNewVendor] = useState("");
   const [newCategorySourceId, setNewCategorySourceId] = useState("");
   const [newCategoryLabel, setNewCategoryLabel] = useState("");
@@ -920,7 +923,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     // Warn before saving one that looks like an expense already in the books (#301).
     if ((await duplicates.check(body)) !== "save") return;
     try {
-      const res = (await createExpense.mutateAsync(body)) as {
+      const res = (await createExpense.mutateAsync({
+        ...body,
+        [CLIENT_REQUEST_ID_KEY]: newExpenseRequestId,
+      })) as {
         data?: { sourceId?: string; source_id?: string };
       };
       createdId = String(res?.data?.sourceId ?? res?.data?.source_id ?? "");
@@ -969,6 +975,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     setNewBillable(false);
     setNewIsPersonal(false);
     setNewReceiptFile(null);
+    setNewExpenseRequestId(newRequestId());
     setShowInlineNew(false);
   }
 
@@ -1162,7 +1169,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       const res = await apiSend<{ data?: { sourceId?: string } }>(
         "/api/resources/invoices",
         "POST",
-        { ...plan.body, createDate: today },
+        { ...plan.body, createDate: today, [CLIENT_REQUEST_ID_KEY]: newRequestId() },
       );
       clear();
       invalidateResource(qc, "invoices");
@@ -3484,6 +3491,7 @@ function ImportExpensesCsvModal({
   const today = useToday();
   const baseCurrency = useBaseCurrency();
   const [csvText, setCsvText] = useState("");
+  const [batchId] = useState(newRequestId);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
 
@@ -3647,8 +3655,8 @@ function ImportExpensesCsvModal({
     setBusy(true);
     let count = 0;
     try {
-      for (const body of chosen) {
-        await createExpense.mutateAsync(body);
+      for (const [i, body] of chosen.entries()) {
+        await createExpense.mutateAsync({ ...body, [CLIENT_REQUEST_ID_KEY]: `${batchId}-${i}` });
         count++;
       }
       onImported(count);
@@ -4285,7 +4293,8 @@ function UploadReceiptToExpenseModal({
   const toast = useToast();
   const qc = useQueryClient();
   const initialFile = inboxItem?.file;
-  const createExpense = useCreateResource("expenses", { idempotent: Boolean(inboxItem) });
+  const createExpense = useCreateResource("expenses", { idempotent: true });
+  const [draftRequestId] = useState(newRequestId);
   const duplicates = useDuplicateExpenseCheck();
   const today = useToday();
   const [file, setFile] = useState<File | null>(null);
@@ -4379,6 +4388,7 @@ function UploadReceiptToExpenseModal({
         taxName1: tax ? tax.name : null,
         taxAmount1: tax ? tax.amount : null,
         taxInclusive: true,
+        [CLIENT_REQUEST_ID_KEY]: draftRequestId,
       });
       toast(`Saved expense for ${vendor}`, "success");
       await qc.invalidateQueries({ queryKey: ["expenses"] });
@@ -4796,6 +4806,7 @@ export function BillsPage() {
     else toast(`${verb} ${rows.length} bill(s)`, "success");
   };
   const createBillPayment = useCreateResource("billPayments");
+  const [billPayRequestId, setBillPayRequestId] = useState(newRequestId);
   const vendorNameById = useMemo(
     () => new Map((vendorsQuery.data ?? []).map((v) => [v.sourceId, String(v.title ?? "")])),
     [vendorsQuery.data],
@@ -4950,6 +4961,7 @@ export function BillsPage() {
         currencyCode: billCurrency(bill),
         date: payDate,
         type: payMethod,
+        [CLIENT_REQUEST_ID_KEY]: billPayRequestId,
       });
     } catch (err) {
       toast(`Could not record payment: ${(err as Error).message}`, "error");
@@ -4964,6 +4976,7 @@ export function BillsPage() {
     );
     setPayAmount("");
     setPayMethod("");
+    setBillPayRequestId(newRequestId());
     setActiveBill(null);
   }
 
@@ -5296,6 +5309,7 @@ export function BillsPage() {
         }}
         onRowClick={(b) => {
           setActiveBill(b);
+          setBillPayRequestId(newRequestId());
           // Default to what is still owed, not the bill total.
           const due = billOutstandingMills(b);
           setPayAmount(due > 0 ? storedMoney(fromMinor(due, 3), billCurrency(b)) : "");

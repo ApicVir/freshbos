@@ -98,6 +98,8 @@ export async function applyCreditsToInvoice(
 export function refundCredit(
   creditSourceId: string,
   body: {
+    clientRequestId?: string;
+    requestId?: string;
     amount: string;
     date: string;
     method?: string;
