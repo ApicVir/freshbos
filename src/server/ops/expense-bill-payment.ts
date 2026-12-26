@@ -32,7 +32,7 @@ import {
 } from "../repositories/resources";
 import { matchBankTransaction } from "../services/reconciliation-service";
 import { getBusinessProfile } from "../settings-store";
-import { asClientError } from "./domain-shared";
+import { asClientError, isRecord } from "./domain-shared";
 import { MAX_BULK_EXPENSES } from "./domain-expenses";
 import { assertMayDelete, scopedExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
@@ -109,6 +109,15 @@ export const markAsBillPayment = defineOp({
           const bill = getResource(ctx.db, "bills", saved.billSourceId);
           if (!bill)
             throw new OpError(409, "This request was already saved, and the bill was deleted.");
+          const kept = (id: string) => {
+            const row = getResource(ctx.db, "billPayments", id);
+            return isRecord(row) && (row as Record<string, unknown>).visibilityState !== 1;
+          };
+          if (!saved.payments.every((p) => kept(p.billPaymentSourceId)))
+            throw new OpError(
+              409,
+              "This request was already saved, and a bill payment it recorded was deleted.",
+            );
           return {
             ok: true as const,
             paid: saved.payments.length,

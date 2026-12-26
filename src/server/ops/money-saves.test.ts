@@ -1124,6 +1124,45 @@ describe("repeats and copies", () => {
     expect(b.count("payments")).toBe(2);
   });
 
+  it("says so when a repeat asks for a bill payment or a trip that was deleted since", async () => {
+    const { b, bill } = await setupBook();
+    const expense = (
+      await b.req("POST", "/api/expenses", {
+        vendor: "Paper Co",
+        amount: "25.00",
+        date: "2026-02-11",
+      })
+    ).json.data;
+    const mark = {
+      sourceIds: [expense.sourceId],
+      billSourceId: bill.sourceId,
+      clientRequestId: "mark-1",
+    };
+    const paid = await b.req("POST", "/api/expenses/mark-bill-payment", mark);
+    expect(paid.status, JSON.stringify(paid.json)).toBe(200);
+    const paymentId = paid.json.payments[0].billPaymentSourceId;
+    expect((await b.req("DELETE", `/api/resources/billPayments/${paymentId}`)).status).toBe(200);
+    const markAgain = await b.req("POST", "/api/expenses/mark-bill-payment", mark);
+    expect(markAgain.status).toBe(409);
+    expect(markAgain.json.error).toContain("already saved");
+
+    const trip = {
+      date: "2026-02-12",
+      distance: 10,
+      rateId: "US",
+      purpose: "Client visit",
+      clientRequestId: "trip-1",
+    };
+    const saved = await b.req("POST", "/api/expenses/mileage", trip);
+    expect(saved.status, JSON.stringify(saved.json)).toBe(201);
+    const tripId = saved.json.data.source_id;
+    expect((await b.req("DELETE", `/api/expenses/mileage/${tripId}`)).status).toBe(200);
+    const tripAgain = await b.req("POST", "/api/expenses/mileage", trip);
+    expect(tripAgain.status).toBe(409);
+    expect(tripAgain.json.error).toContain("already saved");
+    expect(b.count("mileage_trips")).toBe(0);
+  });
+
   it("keeps to the first credit when it was applied before ids were kept in the database", async () => {
     const { b, invoice, credit } = await setupBook();
     const path = `/api/resources/invoices/${invoice.sourceId}/actions/apply_credit`;

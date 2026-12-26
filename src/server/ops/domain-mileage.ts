@@ -463,6 +463,13 @@ export const create = defineOp({
     return withMoneySaveReceipt(ctx.db, scope, requestId, input, {
       replay: (stored) => {
         const { tripSourceId } = stored as { tripSourceId: string };
+        if (
+          !ctx.sqlite.prepare("SELECT 1 FROM mileage_trips WHERE source_id = ?").get(tripSourceId)
+        )
+          throw new OpError(
+            409,
+            "This request was already saved, and the original trip was deleted.",
+          );
         const trip = findTrip(ctx, tripSourceId);
         ctx.setStatus(201);
         return {
