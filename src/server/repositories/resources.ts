@@ -155,6 +155,7 @@ import {
   isDiscountableLine,
   isImportAdjustmentLine,
   isLateFeeLine,
+  normalizeLateFee,
   normalizeReminders,
 } from "../../shared/late-payments";
 import { percentDepositMinor, requestedDepositMinor } from "../../shared/deposit";
@@ -11184,9 +11185,14 @@ function updateTypedResourceImpl(
         if (previousClient) recomputeClientBalances(db, previousClient);
       }
 
-      // As in FreshBooks, a late fee edited on an invoice becomes the client's late fee for their
-      // future invoices.
-      if (nextLateFee && clientSourceId) saveClientLateFee(db, clientSourceId, nextLateFee);
+      // As in FreshBooks, changing the late fee on a client's invoice saves it as their default
+      // for future invoices. Moving an invoice to another client, or saving an edit that didn't
+      // change the invoice's late fee, leaves the client's default alone.
+      const prevLateFee = normalizeLateFee(existing.lateFeeJson);
+      const lateFeeChanged =
+        Boolean(nextLateFee) && JSON.stringify(nextLateFee) !== JSON.stringify(prevLateFee);
+      if (nextLateFee && clientSourceId && !movingToClient && lateFeeChanged)
+        saveClientLateFee(db, clientSourceId, nextLateFee);
 
       // Recompute invoice paidAmount, outstanding, paymentStatus, v3Status without wiping partial payments!
       return recomputeInvoiceBalances(db, sourceId);
