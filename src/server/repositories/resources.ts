@@ -22,6 +22,8 @@ import {
   assertRecordDeletable,
   assertRecordUpdatable,
   dropOneWayTransfer,
+  isRecordReconciled,
+  PAYMENT_RECONCILED_MESSAGE,
 } from "./reconciliation-lock";
 import { assertDocumentNumberFree, nextDocumentNumber } from "./document-numbers";
 import {
@@ -7394,6 +7396,8 @@ function linkBillPaymentToBill(
   const p = db.select().from(billPayments).where(eq(billPayments.sourceId, sourceId)).get();
   if (!p || p.visibilityState === 1) throw httpError(404, "Bill payment not found");
   assertTransactionUnlocked(db, "billPayments", sourceId);
+  if (isRecordReconciled(db, "billPayments", sourceId))
+    throw httpError(409, PAYMENT_RECONCILED_MESSAGE);
   const previousBill = p.billSourceId;
   // Checked as if new: the payment doesn't count on any bill until it is linked.
   db.update(billPayments)
