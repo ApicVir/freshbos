@@ -113,6 +113,19 @@ describe("project services", () => {
 });
 
 describe("a service added to all new projects", () => {
+  it("keeps an imported service billable when only its project default changes", async () => {
+    const t = await setup();
+    t.db
+      .insert(schema.services)
+      .values({ sourceId: "svc-import", name: "Setup", billable: null, rawJson: {} })
+      .run();
+    const res = await t.request("PUT", "/api/resources/services/svc-import", {
+      addToProjects: true,
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.data).toMatchObject({ addToProjects: true, billable: null });
+  });
+
   it("is the same list as Settings → Time Tracking's default services", async () => {
     const t = await setup();
     const put = (id: string, body: object) =>
