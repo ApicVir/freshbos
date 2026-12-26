@@ -19,6 +19,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { bankTransactionMatches, bankTransactions, taxPayments } from "../../db/schema";
+import { currencyDecimalsProblem } from "../../shared/currencies";
 import {
   formatMinor,
   moneyDecimals,
@@ -212,10 +213,19 @@ function normalize(db: DatabaseClient, input: TaxPaymentInput, existing?: TaxPay
     : (existing?.currencyCode ?? "");
   const currencyCode = currencyRaw || getBusinessProfile(db).currency.toUpperCase();
   if (!/^[A-Z]{3}$/.test(currencyCode)) throw fail(400, "Currency must be a 3-letter code");
-  const amountMinor =
-    has("amount") || !existing
-      ? parseTaxPaymentAmount(input.amount, currencyCode)
-      : existing.amountMinor;
+  let amountMinor: number;
+  if (has("amount") || !existing) {
+    amountMinor = parseTaxPaymentAmount(input.amount, currencyCode);
+  } else if (currencyCode !== existing.currencyCode) {
+    // Keep the amount the person sees, scaled to the new currency's decimals (75.00 USD -> 75 JPY);
+    // refuse amounts with more decimals than the new currency holds (75.50 USD -> JPY).
+    const visible = formatMinor(existing.amountMinor, moneyDecimals(existing.currencyCode));
+    const problem = currencyDecimalsProblem(visible, currencyCode);
+    if (problem) throw fail(400, problem);
+    amountMinor = parseTaxPaymentAmount(visible, currencyCode);
+  } else {
+    amountMinor = existing.amountMinor;
+  }
   const periodStart = has("periodStart")
     ? optionalDate(input.periodStart, "Period start")
     : (existing?.periodStart ?? null);

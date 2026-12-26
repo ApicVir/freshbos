@@ -193,4 +193,20 @@ describe("bank statement CSV layouts", () => {
     ).rows;
     expect(rows.map((r) => r.direction)).toEqual(["out", "in"]);
   });
+
+  it("reads a negative Debit as money in when the Debit column also has positive debits (and vice versa for Credit)", () => {
+    const csv = [
+      "Date,Description,Debit,Credit",
+      "2026-02-01,Office Supplies,100.00,",
+      "2026-02-02,Debit Reversal,-50.00,",
+      "2026-02-03,Client Deposit,,200.00",
+      "2026-02-04,Returned Check,,-25.00",
+    ].join("\n");
+    expect(parseCsvStatement(csv).rows.map((r) => [r.direction, r.amount, r.description])).toEqual([
+      ["out", 100, "Office Supplies"],
+      ["in", 50, "Debit Reversal"],
+      ["in", 200, "Client Deposit"],
+      ["out", 25, "Returned Check"],
+    ]);
+  });
 });

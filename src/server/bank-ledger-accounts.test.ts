@@ -98,6 +98,23 @@ const CARD = "Cards Payable (2100) — Card (2222) (2100-1)";
 const COST = "Operating Expenses (6000) — Uncategorized Expenses";
 
 describe("balances per bank account and card", () => {
+  it("checks both balances when a bank account changes currency", async () => {
+    const id = await bankAccount("Checking");
+    const edit = (body: unknown) => api("PUT", `resources/bankConnections/${id}`, body);
+    await edit({ balance: "75.50" });
+    expect(await statusOf(edit({ currencyCode: "JPY" }))).toBe(400);
+    await edit({ balance: "75.00", openingBalance: "2.50", openingBalanceDate: "2026-01-01" });
+    expect(await statusOf(edit({ currencyCode: "JPY" }))).toBe(400);
+    expect(await edit({ currencyCode: "JPY", openingBalance: "2" })).toMatchObject({
+      balance: "75.00",
+      currencyCode: "JPY",
+    });
+    expect(await edit({ currencyCode: "KWD" })).toMatchObject({
+      balance: "75.000",
+      currencyCode: "KWD",
+    });
+  });
+
   it("posts as before until the bank account has an account of its own", async () => {
     const checking = await bankAccount("Checking");
     await match(await line(checking, "2026-03-04", 40), "expense", await expense("2026-03-02", 40));
