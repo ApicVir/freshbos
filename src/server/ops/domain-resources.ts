@@ -37,6 +37,7 @@ import {
   executeResourceAction,
   getRawSourceRecord,
   getResource,
+  getSavedResource,
   inTransaction,
   isDraftInvoice,
   isTypedResource,
@@ -748,7 +749,7 @@ export const create = defineOp({
       return withMoneySaveReceipt(ctx.db, scope, requestId, body, {
         replay: (stored) => {
           const { sourceId } = stored as { sourceId: string };
-          const row = getResource(ctx.db, resource, sourceId);
+          const row = getSavedResource(ctx.db, resource, sourceId);
           if (!row)
             throw new OpError(
               409,
@@ -2191,7 +2192,7 @@ export const action = defineOp({
         {
           replay: (stored) => {
             const saved = stored as { invoiceSourceId: string };
-            const invoice = getResource(ctx.db, "invoices", saved.invoiceSourceId);
+            const invoice = getSavedResource(ctx.db, "invoices", saved.invoiceSourceId);
             if (!invoice)
               throw new OpError(
                 409,

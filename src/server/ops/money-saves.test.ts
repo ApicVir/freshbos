@@ -774,7 +774,7 @@ describe("refused saves, blank ids, concurrency, scoping, and visibility", () =>
       expect(replay.json.data.sourceId).toBe(first.json.data.sourceId);
     }
 
-    // Deleted and restored payment: replay while deleted does not create a second payment.
+    // Deleted and restored payment: a repeat while deleted says so, and makes no second payment.
     const inv = (
       await b.req("POST", "/api/resources/invoices", {
         clientSourceId: client.sourceId,
@@ -795,9 +795,8 @@ describe("refused saves, blank ids, concurrency, scoping, and visibility", () =>
     const payId = created.json.data.sourceId;
     expect((await b.req("DELETE", `/api/resources/payments/${payId}`)).status).toBe(200);
     const afterDelete = await b.req("POST", "/api/resources/payments", payBody);
-    expect(afterDelete.status).toBe(201);
-    expect(afterDelete.json.replayed).toBe(true);
-    expect(afterDelete.json.data.sourceId).toBe(payId);
+    expect(afterDelete.status).toBe(409);
+    expect(afterDelete.json.error).toContain("deleted");
     expect(b.count("payments")).toBe(3); // JPY + KWD + this 1
     // Restore the payment and replay again: still the same payment, now active again.
     expect(
@@ -1225,6 +1224,42 @@ describe("repeats and copies", () => {
     expect(tripAgain.status).toBe(409);
     expect(tripAgain.json.error).toContain("already saved");
     expect(b.count("mileage_trips")).toBe(0);
+  });
+
+  it("says so when a repeat asks for an applied credit, a copy or an expense that was deleted since", async () => {
+    const { b, invoice, credit } = await setupBook();
+    const repeatAfterDelete = async (
+      path: string,
+      body: Record<string, unknown>,
+      deletePath: (saved: Record<string, any>) => string,
+    ) => {
+      const saved = await b.req("POST", path, body);
+      expect(saved.status, path).toBeLessThan(300);
+      expect((await b.req("DELETE", deletePath(saved.json))).status, path).toBe(200);
+      const again = await b.req("POST", path, body);
+      expect(again.status, path).toBe(409);
+      expect(again.json.error, path).toContain("deleted");
+    };
+    await repeatAfterDelete(
+      `/api/resources/invoices/${invoice.sourceId}/actions/apply_credit`,
+      {
+        creditNoteSourceId: credit.sourceId,
+        amount: "60.00",
+        date: "2026-02-05",
+        requestId: "apply-1",
+      },
+      (j) => `/api/resources/payments/${j.payment.sourceId}`,
+    );
+    await repeatAfterDelete(
+      `/api/resources/invoices/${invoice.sourceId}/actions/duplicate`,
+      { clientRequestId: "copy-1" },
+      (j) => `/api/resources/invoices/${j.sourceId}`,
+    );
+    await repeatAfterDelete(
+      "/api/expenses",
+      { vendor: "Example Cafe", amount: "12.00", date: "2026-02-12", clientRequestId: "expense-1" },
+      (j) => `/api/expenses/${j.data.sourceId}`,
+    );
   });
 
   it("keeps to the first credit when it was applied before ids were kept in the database", async () => {

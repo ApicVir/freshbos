@@ -3750,6 +3750,15 @@ function findClientContact(db: DatabaseClient, sourceId: string, lookup?: Resour
   return row;
 }
 
+/**
+ * The record an earlier save made, for a repeat of that save, or undefined once it was deleted: the
+ * repeat then says so instead of answering "saved" for a record that no longer counts.
+ */
+export function getSavedResource(db: DatabaseClient, resource: ResourceName, sourceId: string) {
+  const row = getResource(db, resource, sourceId);
+  return row && (row as { visibilityState?: unknown }).visibilityState === 1 ? undefined : row;
+}
+
 export function getResource(
   db: DatabaseClient,
   resource: ResourceName,
@@ -14842,7 +14851,7 @@ export async function executeResourceAction(
         }
         if (action === "duplicate") {
           const saved = receipt.prior.result as { sourceId: string };
-          const copy = getResource(db, resource, saved.sourceId);
+          const copy = getSavedResource(db, resource, saved.sourceId);
           if (!copy) throw httpError(409, "This copy was already made and has since been deleted.");
           return { ok: true, data: copy, sourceId: saved.sourceId, replayed: true };
         }
@@ -14855,7 +14864,7 @@ export async function executeResourceAction(
         const cn = saved.creditNoteSourceId
           ? getResource(db, "creditNotes", saved.creditNoteSourceId)
           : null;
-        const payment = getResource(db, "payments", saved.paymentSourceId);
+        const payment = getSavedResource(db, "payments", saved.paymentSourceId);
         if (!payment)
           throw httpError(
             409,

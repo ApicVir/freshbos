@@ -12,7 +12,7 @@ import { z } from "zod";
 import { CLIENT_REQUEST_ID_KEY } from "../../shared/record-version";
 import {
   createTypedResource,
-  getResource,
+  getSavedResource,
   inTransaction,
   previewExpenseTotal,
   withStoredAmounts,
@@ -153,7 +153,7 @@ export const save = defineOp({
       {
         replay: (stored) => {
           const { expenseSourceId } = stored as { expenseSourceId: string };
-          const row = getResource(ctx.db, "expenses", expenseSourceId);
+          const row = getSavedResource(ctx.db, "expenses", expenseSourceId);
           if (!row)
             throw new OpError(
               409,

@@ -5,6 +5,7 @@ import {
   createTypedResource,
   deleteTypedResource,
   getResource,
+  getSavedResource,
   inTransaction,
   previewExpenseTotal,
   updateTypedResource,
@@ -346,7 +347,7 @@ export const create = defineOp({
     return withMoneySaveReceipt(ctx.db, scope, requestId, body, {
       replay: (stored) => {
         const { sourceId } = stored as { sourceId: string };
-        const row = getResource(ctx.db, "expenses", sourceId);
+        const row = getSavedResource(ctx.db, "expenses", sourceId);
         if (!row)
           throw new OpError(
             409,
