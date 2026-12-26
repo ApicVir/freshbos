@@ -232,7 +232,7 @@ export type ReportRow = {
   currency?: string;
   /** A second, quieter line under the label: Revenue by Client's primary contact (#964). */
   sublabel?: string;
-  /** Tells apart rows with the same label when two periods are compared (a client's id). */
+  /** Identifies a row independently of its display label (a client's id or a tax's name). */
   key?: string;
   /** Stable identifier for a collapsible section or parent row (#1003). */
   rowKey?: string;
@@ -3647,6 +3647,7 @@ function buildReport(
         const label = b.number ? `${b.name} (#${b.number})` : b.name;
         const paid = remitted(b.remittedMinor);
         return {
+          key: b.name,
           label,
           cells: [
             (b.charged.size ? [...b.charged].sort((x, y) => x - y) : [b.rate])
@@ -3824,11 +3825,7 @@ function buildReport(
       const netCol = summary.columns.findIndex((c) => c.key === "netTaxOwing") - 1;
       // One tax: its row of the summary (none when it had no activity).
       const taxRow = wanted
-        ? summary.rows.find(
-            (r) =>
-              r.kind === "line" &&
-              (taxKeyOf(r.label) === wanted || taxKeyOf(r.label).startsWith(`${wanted} (#`)),
-          )
+        ? summary.rows.find((r) => r.key && taxKeyOf(r.key) === wanted)
         : undefined;
       const owing = wanted
         ? n(taxRow?.cells[netCol] ?? 0)
