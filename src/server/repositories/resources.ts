@@ -14823,7 +14823,7 @@ export async function executeResourceAction(
       const payload =
         action === "refund_credit"
           ? { sourceId, body: payloadBody }
-          : { resource, sourceId, body: payloadBody };
+          : { resource: canonicalMoneyKind(resource), sourceId, body: payloadBody };
       receipt = lookupReceipt(db, scope, actionReqId, payload);
       if (receipt.prior) {
         if (action === "refund_credit") {

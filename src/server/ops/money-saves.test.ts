@@ -1264,6 +1264,22 @@ describe("repeats and copies", () => {
       expect((await b.req("POST", path, {})).json.replayed).toBeUndefined();
       expect(b.count(table), resource).toBe(before + 3);
     }
+    // Both names of other income are one kind of record.
+    const income = (
+      await b.req("POST", "/api/resources/otherIncomes", {
+        source: "Sale",
+        amount: "30.00",
+        date: "2026-02-03",
+      })
+    ).json.data;
+    const copyAs = (name: string) =>
+      b.req("POST", `/api/resources/${name}/${income.sourceId}/actions/duplicate`, {
+        clientRequestId: "copy-income",
+      });
+    const copied = await copyAs("otherIncome");
+    expect(copied.status, JSON.stringify(copied.json)).toBe(200);
+    expect((await copyAs("otherIncomes")).json.sourceId).toBe(copied.json.sourceId);
+    expect(b.count("other_incomes")).toBe(2);
     // Copying something that isn't money keeps nothing.
     const kept = b.count("request_receipts");
     await b.req("POST", `/api/resources/clients/${setup.client.sourceId}/actions/duplicate`, {
