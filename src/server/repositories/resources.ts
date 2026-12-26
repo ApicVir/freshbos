@@ -11861,6 +11861,7 @@ function updateTypedResourceImpl(
         )
           changed.push("taxes");
         if (!billable) changed.push("billable status");
+        if (isPersonal && !existing.isPersonal) changed.push("personal status");
         if (num(markupPercent) !== num(existing.markupPercent ?? 0)) changed.push("markup");
         if (changed.length > 0)
           throw httpError(
@@ -13872,6 +13873,13 @@ function deleteTypedResourceImpl(
       return res;
     }
     case "expenses": {
+      if (existing?.invoiceSourceId || Number(existing?.status ?? 0) >= 2) {
+        const vendor = typeof existing?.vendor === "string" ? existing.vendor.trim() : "";
+        throw httpError(
+          409,
+          `${vendor || "This expense"} is on an invoice, so it can't be deleted. Remove it from the invoice first.`,
+        );
+      }
       const res = db
         .update(expenses)
         .set({ visibilityState: 1, updatedAt: nowFb })
