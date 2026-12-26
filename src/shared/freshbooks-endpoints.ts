@@ -613,12 +613,13 @@ export function buildReportRequests(
   if (!support || (!support.dates && !support.currency && !support.cashBased)) {
     return [{ id: `${endpointId}:default`, query: {} }];
   }
-  const effectivePeriods = support.dates ? periods : [{ startDate: "", endDate: "" }];
-  const effectiveCurrencies = support.currency ? currencies : [""];
-  const effectiveBases = support.cashBased ? bases : [undefined];
-  if (effectivePeriods.length === 0 || effectiveCurrencies.length === 0) {
+  if (periods.length === 0 && currencies.length === 0) {
     return [{ id: `${endpointId}:default`, query: {} }];
   }
+  const effectivePeriods =
+    support.dates && periods.length > 0 ? periods : [{ startDate: "", endDate: "" }];
+  const effectiveCurrencies = support.currency && currencies.length > 0 ? currencies : [""];
+  const effectiveBases = support.cashBased ? bases : [undefined];
   const specs: ReportRequestSpec[] = [];
   for (const period of effectivePeriods) {
     for (const currencyCode of effectiveCurrencies) {
