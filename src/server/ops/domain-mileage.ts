@@ -26,6 +26,7 @@ import {
   yearStartFor,
 } from "../../shared/mileage";
 import type { MileageCalculation, MileageSettings, MileageUnit } from "../../shared/mileage";
+import { withoutThousandsCommas } from "../../shared/money";
 import { ROLE_DEFINITIONS } from "../../shared/roles";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
@@ -140,7 +141,13 @@ export const TripWriteSchema = z.object({
 export type TripWrite = z.infer<typeof TripWriteSchema>;
 
 function parseDistance(value: string | number): number {
-  const n = typeof value === "number" ? value : Number(String(value).replaceAll(",", ""));
+  const text = withoutThousandsCommas(String(value).trim());
+  if (text === null)
+    throw new OpError(
+      400,
+      "Distance must be a number. Use a period for decimals (like 12.50), not a comma.",
+    );
+  const n = Number(text);
   if (!Number.isFinite(n) || n <= 0) throw new OpError(400, "Enter a distance greater than zero");
   if (n > 100_000) throw new OpError(400, "That distance is too long for one trip");
   return Math.round(n * 100) / 100;
