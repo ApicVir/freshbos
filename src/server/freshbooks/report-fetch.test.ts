@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 describe("FreshBooks report query parameters and response parsing", () => {
-  it("builds verified plain query parameters for SDK-documented reports and does not guess parameters for undocumented ones", () => {
+  it("builds plain query parameters for the reports in the SDK and none for the reports that are not", () => {
     const opts = {
       startDate: "2025-01-01",
       endDate: "2025-12-31",

@@ -557,13 +557,14 @@ export type ReportQueryOptions = {
 };
 
 /**
- * Query parameters verified in FreshBooks' official Node.js SDK
- * (github.com/freshbooks/freshbooks-nodejs-sdk: APIClient.ts, SearchQueryBuilder.ts
- * AccountingReportsResource, TaxSummaryReport.ts, ProfitLossReport.ts, PaymentsCollectedReport.ts,
- * PaymentsCollectedReport.test.ts).
+ * What each report is asked for. Only `currency_code` is known to be a request parameter: a test in
+ * FreshBooks' Node.js SDK (github.com/freshbooks/freshbooks-nodejs-sdk) sends it for
+ * payments_collected. `start_date`, `end_date` and `cash_based` are inferred from the fields of the
+ * SDK's answers and untried on a real account, so check an answer's own dates, currency and basis
+ * before relying on it.
  *
- * Reports not in the official SDKs (invoice_details, trial_balance, manual_journal_entry) have no
- * unverified parameters guessed here.
+ * The SDK has nothing on invoice_details, trial_balance or manual_journal_entry: those are asked for
+ * without parameters.
  */
 export const REPORT_QUERY_SUPPORT: Record<
   string,
