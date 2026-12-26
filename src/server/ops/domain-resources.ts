@@ -1918,6 +1918,12 @@ const anyAction = {
       invoicesAsProjectManager(ctx, input.sourceId);
     const alsoNeeds = ACTION_ALSO_NEEDS[input.action];
     if (alsoNeeds && !asManager) requirePermission(ctx, alsoNeeds[0], alsoNeeds[1]);
+    if (
+      resource === "retainers" &&
+      INVOICING_ACTIONS.has(input.action) &&
+      input.body.preview === true
+    )
+      throw new OpError(400, "Retainer invoices can't be previewed.");
     let body = stripProtectedKeys(input.body, resource);
     let expenseCounts: { expensesAdded: number; expensesOtherCurrency: number } | null = null;
     if (input.action === "generate_invoice" && resource === "projects") {

@@ -1177,6 +1177,10 @@ describe("repeats and copies", () => {
     const path = `/api/resources/retainers/${retainer.sourceId}/actions/generate_invoice`;
     const before = b.count("invoices");
     const body = { early: true, clientRequestId: "retainer-1" };
+    const preview = await b.req("POST", path, { ...body, preview: true });
+    expect(b.count("invoices")).toBe(before);
+    expect(preview.status).toBe(400);
+    expect((await b.req("POST", path, { ...body, early: false })).status).toBe(400);
     const [first, twin] = await Promise.all([b.req("POST", path, body), b.req("POST", path, body)]);
     expect(first.status, JSON.stringify(first.json)).toBe(200);
     expect(twin.json.invoiceSourceId).toBe(first.json.invoiceSourceId);
@@ -1232,6 +1236,9 @@ describe("repeats and copies", () => {
     }
     const path = `/api/resources/retainers/${retainer.sourceId}/actions/invoice_excess`;
     const before = b.count("invoices");
+    const preview = await b.req("POST", path, { clientRequestId: "extra-1", preview: true });
+    expect(preview.status).toBe(400);
+    expect(b.count("invoices")).toBe(before);
     const first = await b.req("POST", path, { clientRequestId: "extra-1" });
     expect(first.status, JSON.stringify(first.json)).toBe(200);
 
