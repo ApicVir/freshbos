@@ -76,7 +76,6 @@ import {
   assertBankTransactionUnlocked,
   forgetBankTransaction,
   removeBankMatch,
-  transferCounterpart,
 } from "../repositories/reconciliation-lock";
 import {
   assertAccountCurrencyChangeable,
@@ -1516,26 +1515,40 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
           date: stringOrNull(date),
         });
     // An expense match replaces any other match (payment, transfer, ...).
-    if (newExpenseMatch && newExpenseMatch !== existingRecord.matchedExpenseSourceId)
-      assertExpenseUnmatched(db, newExpenseMatch, sourceId);
+    const settingNewExpenseMatch = Boolean(
+      newExpenseMatch && newExpenseMatch !== existingRecord.matchedExpenseSourceId,
+    );
+    if (settingNewExpenseMatch) assertExpenseUnmatched(db, newExpenseMatch!, sourceId);
     const currencyCode =
       stringOrNull(body.currencyCode ?? existingRecord.currencyCode)?.toUpperCase() ?? null;
-    const amount =
-      body.amount !== undefined
-        ? storedMoney(Number(body.amount) || 0, currencyCode)
-        : stringOrNull(existingRecord.amount);
+    // Reconciliation treats an imported line without a code as the business currency.
+    const baseCurrency = getBusinessProfile(db).currency.toUpperCase();
+    const effectiveCurrency = currencyCode || baseCurrency;
+    const currencyChanged =
+      effectiveCurrency !==
+      (stringOrNull(existingRecord.currencyCode) || baseCurrency).toUpperCase();
+    let amount = stringOrNull(existingRecord.amount);
+    if (body.amount !== undefined || currencyChanged) {
+      const value = body.amount !== undefined ? body.amount : amount;
+      if (typeof value !== "string" && typeof value !== "number")
+        throw new OpError(400, "Enter the amount as a number, like 125.50");
+      const problem = moneyAmountProblem(value, effectiveCurrency);
+      if (problem) throw new OpError(400, problem);
+      amount = storedMoney(value, effectiveCurrency);
+    }
     const date = stringOrNull(body.date ?? existingRecord.date);
-    // A change to either side's money or posting date needs a new transfer match.
-    const breakPair =
-      !newExpenseMatch &&
-      // In minor units: "35.0" and "35" are the same amount, so a note edit keeps the pair.
+    // Changing a matched line's amount, currency or date breaks its match (transfer pair, expense,
+    // payment, multiple records, etc.) so it is unmatched again and the ledger stays right.
+    const breakMatch =
+      !settingNewExpenseMatch &&
+      // In minor units: "35.0" and "35" are the same amount, so a note edit keeps the match.
       (parseMinor(amount, 3) !== parseMinor(stringOrNull(existingRecord.amount), 3) ||
-        currencyCode?.toUpperCase() !== stringOrNull(existingRecord.currencyCode)?.toUpperCase() ||
+        currencyChanged ||
         date !== existingRecord.date ||
         body.status === "unmatched") &&
-      transferCounterpart(db, sourceId);
+      wasMatched;
     inTransaction(db, () => {
-      if (newExpenseMatch || breakPair) removeBankMatch(db, sourceId);
+      if (settingNewExpenseMatch || breakMatch) removeBankMatch(db, sourceId);
       db.update(bankTransactions)
         .set({
           date,
@@ -1543,11 +1556,15 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
           description: stringOrNull(body.description ?? existingRecord.description),
           amount,
           currencyCode,
-          status: breakPair ? "unmatched" : stringOrNull(body.status ?? existingRecord.status),
-          matchedExpenseSourceId: stringOrNull(
-            body.matchedExpenseSourceId ?? existingRecord.matchedExpenseSourceId,
-          ),
-          rawJson: { ...currentRaw, locallyUpdated: true },
+          status: breakMatch ? "unmatched" : stringOrNull(body.status ?? existingRecord.status),
+          matchedExpenseSourceId: breakMatch
+            ? null
+            : stringOrNull(body.matchedExpenseSourceId ?? existingRecord.matchedExpenseSourceId),
+          rawJson: {
+            ...currentRaw,
+            locallyUpdated: true,
+            ...(breakMatch ? { reviewReason: "changed match" } : {}),
+          },
         })
         .where(eq(bankTransactions.sourceId, sourceId))
         .run();

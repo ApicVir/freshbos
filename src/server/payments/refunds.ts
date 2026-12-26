@@ -32,6 +32,7 @@
  * before the payments (#909). A refund's split, once recorded, is kept: later refunds and repeated
  * webhooks never move it.
  */
+import { CARD_ROUNDING_CATEGORY, TIPS_CATEGORY } from "../../shared/other-income-categories";
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { and, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
@@ -63,12 +64,7 @@ import {
   assertPaymentAmountChangeable,
   isRecordReconciled,
 } from "../repositories/reconciliation-lock";
-import {
-  CARD_ROUNDING_CATEGORY,
-  keptCreditsOf,
-  refundUnappliedPaymentCredit,
-  TIPS_CATEGORY,
-} from "./unapplied-payment";
+import { keptCreditsOf, refundUnappliedPaymentCredit } from "./unapplied-payment";
 import type { RefundSplit } from "./unapplied-payment";
 import type { StripeRefund } from "../stripe";
 
