@@ -750,21 +750,27 @@ export const create = defineOp({
       const scope = [ctx.session?.userSourceId ?? "", "create", canonicalMoneyKind(resource)];
       return withMoneySaveReceipt(ctx.db, scope, requestId, body, {
         replay: (stored) => {
-          const { sourceId } = stored as { sourceId: string };
-          const row = getSavedResource(ctx.db, resource, sourceId);
+          const { sourceId, recordedAs } = stored as { sourceId: string; recordedAs?: "credit" };
+          const kind = recordedAs === "credit" ? "creditNotes" : resource;
+          const row = getSavedResource(ctx.db, kind, sourceId);
           if (!row)
             throw new OpError(
               409,
               "This request was already saved, and the original record was deleted.",
             );
-          assertVisible(ctx, resource, row);
+          assertVisible(ctx, kind, row);
           const invId =
             resource === "payments" && isRecord(row)
               ? stringOrNull((row as Record<string, unknown>).invoiceSourceId)
               : null;
           if (invId) assertClientRefsVisible(ctx, { invoiceSourceId: invId });
           ctx.setStatus(201);
-          return { ok: true as const, data: shownRows(ctx, resource, row), replayed: true };
+          return {
+            ok: true as const,
+            data: shownRows(ctx, kind, row),
+            ...(recordedAs ? { recordedAs } : {}),
+            replayed: true,
+          };
         },
         create: (save) => createResource(ctx, { ...input, body }, save),
       });
@@ -1165,7 +1171,11 @@ async function createResource(
   if (resource === "payments" && isPaymentOnAccount(body)) {
     const before = auditSnapshot(ctx.db, "creditNotes", null);
     const credit = await asClientError(() =>
-      inTransaction(ctx.db, () => recordPaymentOnAccount(ctx.db, body)),
+      inTransaction(ctx.db, () => {
+        const made = recordPaymentOnAccount(ctx.db, body);
+        saveMoneyReceipt?.({ sourceId: String(made?.sourceId), recordedAs: "credit" });
+        return made;
+      }),
     );
     ctx.services.recordEvent("creditNotes.create", "local-api", {
       userSourceId: ctx.session?.userSourceId ?? null,

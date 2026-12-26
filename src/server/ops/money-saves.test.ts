@@ -1304,6 +1304,34 @@ describe("repeats and copies", () => {
     expect((await next.req("POST", time, pick)).status).toBe(409);
   });
 
+  it("records a payment with no invoice once as client credit when it is sent again", async () => {
+    const { b, client } = await setupBook();
+    const before = b.count("credit_notes");
+    const body = {
+      clientSourceId: client.sourceId,
+      amount: "40.00",
+      date: "2026-02-10",
+      type: "Check",
+      clientRequestId: "on-account-1",
+    };
+    const first = await b.req("POST", "/api/resources/payments", body);
+    expect(first.status, JSON.stringify(first.json)).toBe(201);
+    expect(first.json.recordedAs).toBe("credit");
+
+    const next = openBook(b);
+    const again = await next.req("POST", "/api/resources/payments", body);
+    expect(again.status).toBe(201);
+    expect(again.json).toMatchObject({ recordedAs: "credit", replayed: true });
+    expect(again.json.data.sourceId).toBe(first.json.data.sourceId);
+    expect(next.count("credit_notes")).toBe(before + 1);
+    const changed = await next.req("POST", "/api/resources/payments", { ...body, amount: "60.00" });
+    expect(changed.status).toBe(409);
+
+    await next.req("DELETE", `/api/resources/creditNotes/${first.json.data.sourceId}`);
+    expect((await next.req("POST", "/api/resources/payments", body)).status).toBe(409);
+    expect(next.count("credit_notes")).toBe(before + 1);
+  });
+
   it("says so when a repeat asks for a bill payment or a trip that was deleted since", async () => {
     const { b, bill } = await setupBook();
     const expense = (
