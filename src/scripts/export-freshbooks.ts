@@ -7,7 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getConfig } from "./lib/config";
 import { createChecksum, FreshBooksClient } from "./lib/freshbooks-client";
-import { FRESHBOOKS_USERS_ME_PATH } from "../server/freshbooks/client";
+import { FreshBooksApiError, FRESHBOOKS_USERS_ME_PATH } from "../server/freshbooks/client";
 import { allFreshBooksEndpoints, buildReportRequests } from "../shared/freshbooks-endpoints";
 import type { EndpointDefinition, SnapshotManifest, SnapshotManifestEntry } from "../shared/types";
 
@@ -277,10 +277,10 @@ async function exportDependentEndpoint(
         files.push(path.relative(exportDir, filePath));
         allRecords.push({ parentEndpointId, parentSourceId: id, response: raw });
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (message.includes("404 Not Found")) {
+        if (error instanceof FreshBooksApiError && error.status === 404) {
           continue;
         }
+        const message = error instanceof Error ? error.message : String(error);
         errors.push(`${parentEndpointId}:${id}: ${message}`);
         allRecords.push({ parentEndpointId, parentSourceId: id, error: message });
       }
