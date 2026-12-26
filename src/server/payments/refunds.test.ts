@@ -6,7 +6,9 @@ import { createTypedResource } from "../repositories/resources";
 import { runReport } from "../repositories/reports";
 import {
   completeReconciliation,
+  findMatchCandidates,
   matchBankTransaction,
+  matchBankTransactionToSeveral,
   setCleared,
   startReconciliation,
   undoReconciliation,
@@ -866,5 +868,82 @@ describe("refunding a bank debit (Canadian pre-authorized debit) through Stripe 
     // A webhook for it later changes nothing.
     expect((await s.chargeRefunded("evt_pyr_late")).status).toBe(200);
     expect(s.payment().amount).toBe("0.00");
+  });
+
+  it("matches a partially or fully refunded payment (and refunded tip) to its original bank deposit", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const pay = s.payment();
+    stripe.dashboardRefund(4000);
+    expect((await s.chargeRefunded("evt_bank_refund_1")).status).toBe(200);
+    expect(s.payment().amount).toBe("60.00");
+
+    s.t.db
+      .insert(schema.bankConnections)
+      .values({
+        sourceId: "acct-ref",
+        institutionName: "Example Bank",
+        currencyCode: "USD",
+        rawJson: {},
+      })
+      .run();
+    s.t.db
+      .insert(schema.bankTransactions)
+      .values([
+        {
+          sourceId: "tx-100",
+          bankConnectionSourceId: "acct-ref",
+          date: pay.date,
+          amount: "-100.00",
+          currencyCode: "USD",
+          rawJson: {},
+        },
+        {
+          sourceId: "tx-60",
+          bankConnectionSourceId: "acct-ref",
+          date: pay.date,
+          amount: "-60.00",
+          currencyCode: "USD",
+          rawJson: {},
+        },
+        {
+          sourceId: "tx-payout",
+          bankConnectionSourceId: "acct-ref",
+          date: pay.date,
+          amount: "-97.00",
+          currencyCode: "USD",
+          rawJson: {},
+        },
+      ])
+      .run();
+
+    // Candidate search suggests the $100.00 original deposit, not the $60.00 left after refund.
+    expect(findMatchCandidates(s.t.db, "tx-100").candidates).toEqual([
+      expect.objectContaining({ type: "payment", sourceId: pay.sourceId, amount: "100.00" }),
+    ]);
+    expect(findMatchCandidates(s.t.db, "tx-60").candidates).toEqual([]);
+
+    // Single match against the $100.00 bank deposit succeeds.
+    matchBankTransaction(s.t.db, "tx-100", { type: "payment", sourceId: pay.sourceId });
+
+    // Multi-match: $100.00 payment less $3.00 fee expense matches a $97.00 bank payout.
+    const fee = createTypedResource(s.t.db, "expenses", {
+      vendor: "Stripe Fee",
+      amount: "3.00",
+      date: pay.date,
+      currencyCode: "USD",
+    }) as { sourceId: string };
+    // Unmatch tx-100 first so pay can be matched in tx-payout.
+    expect((await s.t.request("POST", "/api/banking/transactions/tx-100/unmatch", {})).status).toBe(
+      200,
+    );
+    const several = findMatchCandidates(s.t.db, "tx-payout", { several: true }).candidates;
+    expect(several).toContainEqual(
+      expect.objectContaining({ type: "payment", sourceId: pay.sourceId, amount: "100.00" }),
+    );
+    matchBankTransactionToSeveral(s.t.db, "tx-payout", [
+      { type: "payment", sourceId: pay.sourceId },
+      { type: "expense", sourceId: fee.sourceId },
+    ]);
   });
 });
