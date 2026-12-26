@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { eq } from "drizzle-orm";
 import { MIGRATIONS } from "../db/migrations";
-import { otherIncomes } from "../db/schema";
+import { otherIncomes, periodCloses } from "../db/schema";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
 
@@ -169,4 +169,91 @@ it("keeps which tax was on top when an entry is edited with the same taxes", asy
   taxes[1].amount = "10.00";
   await api("PUT", path, { amount: "115.00", taxes });
   expect(summary().qst.taxable).toBe(200);
+});
+
+const label = (start: string, end: string, method = "accrual") =>
+  runReport(app.db, "tax-summary", { start, end, currency: "CAD", method }).rows[0].label;
+
+it("keeps a locked Sales Tax Summary's tax name and number when the tax is renamed or replaced", async () => {
+  const gst = await api("POST", "resources/taxes", { name: "GST", amount: "5", number: "G-1" });
+  const client = await api("POST", "resources/clients", {
+    organization: "Example Customer",
+    currencyCode: "CAD",
+  });
+  const invoice = (createDate: string, taxName1: string) =>
+    api("POST", "resources/invoices", {
+      clientSourceId: client.sourceId,
+      currencyCode: "CAD",
+      createDate,
+      status: "sent",
+      lines: [{ name: "Consulting", qty: 1, unitCost: 100, taxName1, taxPercent1: 5 }],
+    });
+  await invoice("2026-02-10", "GST");
+  const locked = () => [
+    label("2026-01-01", "2026-03-31"),
+    label("2026-01-01", "2026-03-31", "cash"),
+  ];
+  await api("POST", "resources/otherIncomes", {
+    sourceName: "Market stall",
+    date: "2026-02-12",
+    amount: "105.00",
+    currencyCode: "CAD",
+    taxes: [{ name: "GST", percent: "5", amount: "5.00" }],
+  });
+  expect(locked()).toEqual(["GST (#G-1)", "GST (#G-1)"]);
+  await api("PUT", "settings/accounting", { financialLockDate: "2026-03-31" });
+
+  await api("PUT", "resources/taxes/" + gst.sourceId, { name: "Federal tax", number: "G-2" });
+  expect(locked()).toEqual(["GST (#G-1)", "GST (#G-1)"]);
+
+  await api("DELETE", "resources/taxes/" + gst.sourceId);
+  await api("POST", "resources/taxes", { name: "gst", amount: "7", number: "G-3" });
+  expect(locked()).toEqual(["GST (#G-1)", "GST (#G-1)"]);
+
+  // An open month shows the tax as it is set up today.
+  await invoice("2026-04-10", "gst");
+  expect(label("2026-04-01", "2026-04-30")).toBe("gst (#G-3)");
+});
+
+it("keeps the number of a tax renamed after a lock that didn't save numbers yet", async () => {
+  const { gst } = await setUpTheIssue();
+  await api("PUT", "resources/taxes/" + gst.sourceId, { number: "G-1" });
+  await api("PUT", "settings/accounting", { financialLockDate: "2026-03-31" });
+  const [close] = app.db.select().from(periodCloses).all();
+  const settings = close.settingsJson as { taxes: Array<Record<string, unknown>> };
+  for (const t of settings.taxes) {
+    delete t.number;
+    delete t.amount;
+  }
+  app.db.update(periodCloses).set({ settingsJson: settings }).run();
+  await api("PUT", "resources/taxes/" + gst.sourceId, { name: "Federal tax" });
+  expect(label("2026-01-01", "2026-03-31")).toBe("GST (#G-1)");
+});
+
+it("shows every rate a tax was charged at", async () => {
+  await api("POST", "resources/taxes", { name: "GST", amount: "5" });
+  const vendor = await api("POST", "resources/billVendors", { name: "Paper Co" });
+  const bill = await api("POST", "resources/bills", {
+    vendorSourceId: vendor.sourceId,
+    currencyCode: "CAD",
+    issueDate: "2026-03-05",
+    lines: [
+      { description: "Ink", amount: 100, taxName1: "GST", taxPercent1: 13 },
+      { description: "Paper", amount: 100, taxName1: "GST", taxPercent1: 5 },
+    ],
+  });
+  await api("POST", "resources/billPayments", {
+    billSourceId: bill.sourceId,
+    amount: "218.00",
+    date: "2026-03-10",
+  });
+  for (const method of ["accrual", "cash"]) {
+    const { cells } = runReport(app.db, "tax-summary", {
+      start: "2026-03-01",
+      end: "2026-03-31",
+      currency: "CAD",
+      method,
+    }).rows[0];
+    expect([cells[0], cells[3], cells[4]], method).toEqual(["5%, 13%", 200, 18]);
+  }
 });
