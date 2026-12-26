@@ -37,6 +37,19 @@ async function setup() {
 }
 
 describe("a driver's later trips in the year", () => {
+  it("reports the same number of changed trips when the first answer was lost", async () => {
+    const s = await setup();
+    await s.add("2026-02-01", 4900);
+    const june = (await s.add("2026-06-01", 100)).data;
+    const body = { ...s.trip("2026-03-01", 1000), clientRequestId: "late-trip" };
+    expect(await s.send("POST", "/mileage", body)).toMatchObject({ laterTripsChanged: 1 });
+    expect(await s.send("POST", "/mileage", body)).toMatchObject({
+      replayed: true,
+      laterTripsChanged: 1,
+    });
+    expect(await s.amounts(june)).toEqual(["67.00", "67.00"]);
+  });
+
   it("are valued again when an earlier trip is added, changed or deleted", async () => {
     const s = await setup();
     await s.add("2026-02-01", 4900);

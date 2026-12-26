@@ -161,12 +161,66 @@ describe("reconciliationMath", () => {
 
   it("parses balances exactly, per currency", () => {
     expect(parseBalanceMinor("1,234.56", 2, "x")).toBe(123_456);
+    expect(parseBalanceMinor("-1,234.56", 2, "x")).toBe(-123_456);
+    expect(parseBalanceMinor("1,234,567.89", 2, "x")).toBe(123_456_789);
+    expect(parseBalanceMinor("1,234.567", 3, "x")).toBe(1_234_567);
+    expect(parseBalanceMinor("1,500", 0, "x")).toBe(1_500);
     // More decimals than the currency keeps are refused, not rounded (#717).
     expectError(() => parseBalanceMinor("1.005", 2, "endingBalance"), 400, /2 decimal places/);
+    expectError(() => parseBalanceMinor("1,234.567", 2, "endingBalance"), 400, /2 decimal places/);
     expect(parseBalanceMinor(-20, 2, "x")).toBe(-2_000);
     expect(parseBalanceMinor("1500", 0, "x")).toBe(1_500);
     expectError(() => parseBalanceMinor("abc", 2, "endingBalance"), 400, /endingBalance/);
     expectError(() => parseBalanceMinor("", 2, "endingBalance"), 400, /required/);
+    expectError(() => parseBalanceMinor("   ", 2, "endingBalance"), 400, /required/);
+  });
+
+  it("refuses comma-decimal and misplaced-comma balances instead of reading them 100x too large", () => {
+    for (const bad of [
+      "12,50",
+      "-12,50",
+      "1,25",
+      "1234,567",
+      "1,2,3",
+      ",500",
+      "1,,000",
+      "1,234.56,7",
+      "0,500",
+      "-0,250",
+    ]) {
+      expectError(() => parseBalanceMinor(bad, 2, "endingBalance"), 400, /endingBalance.*comma/i);
+    }
+    expectError(
+      () =>
+        startReconciliation(
+          db,
+          {
+            bankConnectionSourceId: "acct-1",
+            statementEndDate: "2026-03-31",
+            openingBalance: "0.00",
+            endingBalance: "12,50",
+          },
+          actor,
+        ),
+      400,
+      /endingBalance.*period.*decimal|comma/i,
+    );
+    const started = startReconciliation(
+      db,
+      {
+        bankConnectionSourceId: "acct-1",
+        statementEndDate: "2026-03-31",
+        openingBalance: "1,000.00",
+        endingBalance: "1,234.50",
+      },
+      actor,
+    );
+    expect(started.summary.endingBalance).toBe("1234.50");
+    expectError(
+      () => updateReconciliation(db, started.reconciliation.sourceId, { endingBalance: "12,50" }),
+      400,
+      /endingBalance.*comma/i,
+    );
   });
 });
 
