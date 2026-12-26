@@ -145,6 +145,7 @@ import {
   lineCompounding,
 } from "../../shared/document-math";
 import { linesAfterDiscount } from "../../shared/credit-from-invoice";
+import { booleanFlag } from "../../shared/freshbooks-flags";
 import { isTaxRoundedOnce } from "../../shared/tax-rounding";
 import type { StoredTaxLine } from "../../shared/tax-rounding";
 import { normalizeProposalSections } from "../../shared/rich-text";
@@ -4893,9 +4894,9 @@ function lineTaxSlots(
   const taxRate1 = num(l.taxPercent1 ?? l.taxRate1 ?? l.tax_rate_1 ?? l.taxAmount1 ?? 0);
   const taxName2 = str(l.taxName2 ?? l.tax_name_2);
   const taxRate2 = num(l.taxPercent2 ?? l.taxRate2 ?? l.tax_rate_2 ?? l.taxAmount2 ?? 0);
-  const said = l.compoundedTax ?? l.compounded_tax;
-  if ((said !== undefined && said !== null) || !isCompound)
-    return { taxName1, taxRate1, taxName2, taxRate2, compoundedTax: Boolean(said) };
+  const said = booleanFlag(l.compoundedTax ?? l.compounded_tax);
+  if (said !== null || !isCompound)
+    return { taxName1, taxRate1, taxName2, taxRate2, compoundedTax: said ?? false };
   const { swap, compounded } = lineCompounding({ taxName1, taxName2 }, isCompound);
   return swap
     ? {
