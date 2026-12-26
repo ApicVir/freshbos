@@ -1210,6 +1210,27 @@ describe("repeats and copies", () => {
     expect(again.json.data).toBeUndefined();
   });
 
+  it("doesn't show an employee a copy that now belongs to someone else", async () => {
+    const { b } = await setupBook();
+    const employee = await inviteMember(b.app, b.app.getCookie(), "employee", "emp@example.com");
+    b.app.setCookie(employee.cookie);
+    const own = await b.req("POST", "/api/expenses", {
+      vendor: "Paper Co",
+      amount: "12.00",
+      date: "2026-02-03",
+    });
+    expect(own.status, JSON.stringify(own.json)).toBe(201);
+    const path = `/api/resources/expenses/${own.json.data.sourceId}/actions/duplicate`;
+    const copy = await b.req("POST", path, { clientRequestId: "copy-1" });
+    expect(copy.status, JSON.stringify(copy.json)).toBe(200);
+    b.raw
+      .prepare("UPDATE expenses SET staff_source_id = 'someone-else' WHERE source_id = ?")
+      .run(copy.json.sourceId);
+    const again = await b.req("POST", path, { clientRequestId: "copy-1" });
+    expect(again.status).toBe(404);
+    expect(again.json.data).toBeUndefined();
+  });
+
   it("says in plain words what happened when a changed save reuses an id", async () => {
     const { b, invoice } = await setupBook();
     const pay = (amount: string) =>

@@ -14843,9 +14843,6 @@ export async function executeResourceAction(
           const saved = receipt.prior.result as { sourceId: string };
           const copy = getResource(db, resource, saved.sourceId);
           if (!copy) throw httpError(409, "This copy was already made and has since been deleted.");
-          const clientId = str((copy as Record<string, unknown>).clientSourceId);
-          if (clientId && options.canSeeClient && !options.canSeeClient(clientId))
-            throw httpError(404, "Not found");
           return { ok: true, data: copy, sourceId: saved.sourceId, replayed: true };
         }
         const saved = receipt.prior.result as {

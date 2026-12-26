@@ -2265,6 +2265,9 @@ export const action = defineOp({
       },
     );
     const replayed = "replayed" in result && result.replayed === true;
+    // The copy an earlier press made may since have moved out of this person's sight.
+    if (replayed && input.action === "duplicate" && "data" in result)
+      assertVisible(ctx, resource, result.data);
     // A restored template picks up from today, without billing the dates it missed (#325).
     if (!replayed && templateBefore && result.ok)
       resumeTemplateSchedule(ctx.db, input.sourceId, templateBefore);

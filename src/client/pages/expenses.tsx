@@ -1074,7 +1074,12 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       const { data } = await apiGet<{
         data: { expense: Record<string, unknown>; taxes: Record<string, unknown>[] };
       }>(`/api/expenses/${encodeURIComponent(expId(e))}`);
-      await createExpense.mutateAsync(duplicateExpenseBody(data.expense, data.taxes ?? [], today));
+      await copyOnce(expId(e), (requestId) =>
+        createExpense.mutateAsync({
+          ...duplicateExpenseBody(data.expense, data.taxes ?? [], today),
+          [CLIENT_REQUEST_ID_KEY]: requestId,
+        }),
+      );
       await qc.invalidateQueries({ queryKey: ["expenses"] });
       await invalidateFinancialViews(qc);
       toast("Duplicated expense", "success");
@@ -1166,6 +1171,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   }
 
   const [invoiceOnce] = useState(oncePerRecord);
+  const [copyOnce] = useState(oncePerRecord);
   /** Bulk Generate Invoice: one new invoice for the selected expenses' client, then open it. */
   async function bulkGenerateInvoice(rows: ExpenseRow[], clear: () => void) {
     const plan = bulkExpenseInvoice(rows, defaultCurrency());
