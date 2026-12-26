@@ -15639,6 +15639,20 @@ function executeSyncResourceAction(
       }
 
       if (resource === "expenses") {
+        // Like Duplicate on the web page (src/client/lib/expense-form.ts duplicateExpenseBody): the
+        // amount is the total paid and the taxes keep their amounts, so the copy books exactly what
+        // the original does, with its markup and personal flag (#1408).
+        const taxRows = [
+          ...(Array.isArray(orig.taxes) ? (orig.taxes as Record<string, unknown>[]) : []),
+        ]
+          .sort((a, b) => Number(a.slot ?? 0) - Number(b.slot ?? 0))
+          .slice(0, 2);
+        const taxFields: Record<string, unknown> = {};
+        taxRows.forEach((t, i) => {
+          taxFields[`taxName${i + 1}`] = t.taxName ?? null;
+          taxFields[`taxPercent${i + 1}`] = t.taxPercent ?? null;
+          taxFields[`taxAmount${i + 1}`] = t.taxAmount ?? null;
+        });
         const dup = createTypedResource(
           db,
           "expenses",
@@ -15650,8 +15664,12 @@ function executeSyncResourceAction(
             projectSourceId: orig.projectSourceId,
             currencyCode: orig.currencyCode,
             amount: orig.amount,
+            taxInclusive: true,
+            ...taxFields,
             date: today,
             billable: orig.billable,
+            isPersonal: Boolean(orig.isPersonal),
+            markupPercent: Number(orig.markupPercent ?? 0) || 0,
           },
           options,
         ) as Record<string, unknown>;
