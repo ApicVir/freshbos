@@ -20,7 +20,7 @@ import { oneAtATime } from "./payments/charge-lock";
 import { OpError } from "./ops/types";
 
 export const IDEMPOTENCY_CONFLICT_MESSAGE =
-  "This request id was already used with different details. Send a new request id to create another record.";
+  "This was already saved once with different details, so nothing was saved this time. Open the saved record to change it. To add another one, close this form and start again (through the API, send a new clientRequestId).";
 
 /** Money resources in `/api/resources/:resource` whose creates persist a durable receipt. */
 export const MONEY_CREATE_RESOURCES: ReadonlySet<string> = new Set([

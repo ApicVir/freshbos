@@ -1209,4 +1209,23 @@ describe("repeats and copies", () => {
     expect(again.status).toBe(404);
     expect(again.json.data).toBeUndefined();
   });
+
+  it("says in plain words what happened when a changed save reuses an id", async () => {
+    const { b, invoice } = await setupBook();
+    const pay = (amount: string) =>
+      b.req("POST", "/api/resources/payments", {
+        invoiceSourceId: invoice.sourceId,
+        amount,
+        date: "2026-02-10",
+        type: "Check",
+        clientRequestId: "pay-1",
+      });
+    await pay("40.00");
+    const changed = await pay("60.00");
+    expect(changed.status).toBe(409);
+    expect(changed.json.code).toBe("idempotency_conflict");
+    expect(changed.json.error).toBe(
+      "This was already saved once with different details, so nothing was saved this time. Open the saved record to change it. To add another one, close this form and start again (through the API, send a new clientRequestId).",
+    );
+  });
 });
