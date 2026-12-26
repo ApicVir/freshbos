@@ -1,6 +1,7 @@
 // Regression test for #1408 (reported by tommyent): duplicating an expense through the API dropped
 // its tax and markup, while Duplicate on the web page kept both. Fictional data only.
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { duplicateExpenseBody } from "../client/lib/expense-form";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 
 let app: ReturnType<typeof createTestApp>;
@@ -74,5 +75,46 @@ describe("POST /api/resources/expenses/:id/actions/duplicate (#1408)", () => {
     expect(Number(copy.amount)).toBe(110);
     expect(Number(copy.markupPercent)).toBe(25);
     expect(Boolean(copy.billable)).toBe(true);
+  });
+
+  it("keeps which tax was on top after the tax's setting changes, on a copy and on an edit", async () => {
+    await api("POST", "resources/taxes", { name: "GST", amount: "5" });
+    const qst = await api("POST", "resources/taxes", {
+      name: "QST",
+      amount: "9.975",
+      compound: true,
+    });
+    const rates = { taxName1: "GST", taxPercent1: "5", taxName2: "QST", taxPercent2: "9.975" };
+    const orig = await api("POST", "expenses", {
+      vendor: "Example Supplies",
+      amount: "115.47",
+      date: "2026-06-01",
+      taxInclusive: true,
+      ...rates,
+    });
+    await api("PUT", `resources/taxes/${qst.sourceId}`, { compound: false });
+
+    await api("POST", `resources/expenses/${orig.sourceId}/actions/duplicate`, {});
+    // The web page's Duplicate sends its copy as a new expense.
+    const detail = await api("GET", `expenses/${orig.sourceId}`);
+    await api("POST", "expenses", duplicateExpenseBody(detail.expense, detail.taxes, "2026-06-02"));
+    const onTop = () =>
+      app.sqlite
+        .prepare("select compounded_tax c from expenses order by id")
+        .all()
+        .map((e: any) => e.c);
+    expect(onTop()).toEqual([1, 1, 1]);
+
+    // The edit form sends the unchanged taxes along with a new note.
+    const unchanged = { ...rates, taxAmount1: "5.00", taxAmount2: "10.47", taxInclusive: true };
+    await api("PUT", `expenses/${orig.sourceId}`, {
+      notes: "Cash",
+      amount: "115.47",
+      ...unchanged,
+    });
+    expect(onTop()).toEqual([1, 1, 1]);
+    // A new second tax follows the taxes' settings.
+    await api("PUT", `expenses/${orig.sourceId}`, { ...unchanged, taxAmount2: "9.98" });
+    expect(onTop()).toEqual([0, 1, 1]);
   });
 });

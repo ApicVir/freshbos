@@ -71,6 +71,8 @@ export const ExpenseWriteSchema = z.object({
   taxName2: textField(100),
   taxAmount2: moneyField.nullable().optional(),
   taxPercent2: moneyField.nullable().optional(),
+  /** On a new expense sent with both tax amounts: whether one of them was charged on top of the other. */
+  compoundedTax: FlagField.optional(),
   markupPercent: moneyField.nullable().optional(),
   billable: FlagField.optional(),
   /** true (default): `amount` is the total paid, tax included; false: `amount` is the pre-tax subtotal. */
