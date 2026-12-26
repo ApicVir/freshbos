@@ -108,7 +108,7 @@ import {
   saveClientLateFee,
 } from "../reminders/config";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
-import { recordRecurringHistory } from "../recurring/mrr-history";
+import { recordRecurringHistory, recordRetainerHistory } from "../recurring/mrr-history";
 import {
   addMoney,
   fromMinor,
@@ -8429,10 +8429,22 @@ export function createTypedResource(
   });
 }
 
-/** A recurring template's history (MRR by month, #635) records what the write changed. */
+/** Seeds a pre-existing retainer's history before its first edit, pause or delete rewrites it. */
+function beforeRecurringWrite(db: DatabaseClient, resource: ResourceName, sourceId: string | null) {
+  if (!sourceId || resource !== "retainers") return;
+  recordRetainerHistory(db, [sourceId], businessToday(loadReportBusinessInfo(db)), {
+    backfill: true,
+    backfillOnly: true,
+  });
+}
+
+/** A recurring template or retainer's history (MRR by month, #635) records what the write changed. */
 function afterRecurringWrite(db: DatabaseClient, resource: ResourceName, sourceId: string | null) {
-  if (!sourceId || (resource !== "recurringProfiles" && resource !== "invoiceProfiles")) return;
-  recordRecurringHistory(db, [sourceId], businessToday(loadReportBusinessInfo(db)));
+  if (!sourceId) return;
+  if (resource === "recurringProfiles" || resource === "invoiceProfiles")
+    recordRecurringHistory(db, [sourceId], businessToday(loadReportBusinessInfo(db)));
+  else if (resource === "retainers")
+    recordRetainerHistory(db, [sourceId], businessToday(loadReportBusinessInfo(db)));
 }
 
 /**
@@ -10712,6 +10724,7 @@ export function updateTypedResource(
   validateResourceBody(unwrapBody(rawBody, resource));
   return inTransaction(db, () => {
     const tracked = resource === "items" ? itemTracksInventory(db, sourceId) : false;
+    beforeRecurringWrite(db, resource, sourceId);
     const updated = updateTypedResourceImpl(db, resource, sourceId, rawBody, lookup, options);
     afterInventoryWrite(
       db,
@@ -14063,6 +14076,7 @@ export function deleteTypedResource(
   lookup?: ResourceLookupOptions,
 ) {
   return inTransaction(db, () => {
+    beforeRecurringWrite(db, resource, sourceId);
     const res = deleteTypedResourceImpl(db, resource, sourceId, lookup);
     afterInventoryWrite(db, resource, sourceId);
     afterRecurringWrite(db, resource, sourceId);
@@ -15186,6 +15200,7 @@ export async function executeResourceAction(
     return result;
   }
   return inTransaction(db, () => {
+    beforeRecurringWrite(db, resource, sourceId);
     const result = executeSyncResourceAction(db, resource, sourceId, action, body, options);
     if (resource === "invoices") syncInvoiceInventory(db, sourceId);
     afterRecurringWrite(db, resource, sourceId);

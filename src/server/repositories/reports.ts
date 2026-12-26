@@ -155,11 +155,13 @@ import { booksCached, memoOn, requestCached } from "./request-cache";
 import { IMPORT_ADJUSTMENT_KEY, LEGACY_IMPORT_ADJUSTMENT_KEY } from "../../shared/late-payments";
 import {
   isRecurringActive,
+  isRetainerActive,
   loadRecurringEvents,
   minDay,
   monthEnds,
   monthLabel,
   recurringTimeline,
+  retainerHistoryKey,
   statesAt,
 } from "../recurring/mrr-history";
 import {
@@ -8670,7 +8672,7 @@ function buildReport(
         // Retainers count as the Retainer Summary does: active, not archived, client not deleted.
         // Their fee carries no tax.
         ...visible(db.select().from(retainers).all()).map((r): Source => ({
-          sourceId: `retainer:${r.sourceId}`,
+          sourceId: retainerHistoryKey(r.sourceId),
           clientSourceId: r.clientSourceId,
           label: r.title || "Retainer",
           status: r.status,
@@ -8681,12 +8683,9 @@ function buildReport(
           currencyCode: r.currencyCode,
           visibilityState: r.visibilityState,
           updatedAt: r.updatedAt,
-          active:
-            isRecurringActive(r) &&
-            !/archiv/i.test(r.status ?? "") &&
-            !deletedClients.has(r.clientSourceId ?? ""),
+          active: isRetainerActive(r) && !deletedClients.has(r.clientSourceId ?? ""),
           netShare: 1,
-          eventsKey: null,
+          eventsKey: retainerHistoryKey(r.sourceId),
           // A retainer's "Number of invoices" lives in its raw JSON, as the retainer engine reads
           // it (src/server/recurring/retainers.ts).
           ...retainerOccurrences(r.rawJson),
@@ -8700,14 +8699,8 @@ function buildReport(
         Math.round(
           toMinor(n(s.amount)) * (shareOf.get(sourceId) ?? 1) * occurrencesPerYear(s.frequency),
         );
-      const profiles = all.filter(
-        (p) =>
-          p.active &&
-          inCurrency(p.currencyCode) &&
-          // A profile counts when it was created on or before the end of the period.
-          (!p.createDate || p.createDate.slice(0, 10) <= period.end),
-      );
-      const current = new Set(profiles.map((p) => p.sourceId));
+      const profiles: Source[] = [];
+      const current = new Set<string>();
       /**
        * Each running source's upcoming issue dates up to `until`, from its next issue date, ending
        * when a template's remaining invoices run out (#972: a template set to stop after 12 invoices
@@ -8758,17 +8751,28 @@ function buildReport(
       let projectionStops = false;
       for (const p of all) {
         const deletedAt = deletedClientSince.get(p.clientSourceId ?? "");
+        const history = (p.eventsKey && events.get(p.eventsKey)) || [];
         const timeline = recurringTimeline(
           {
             ...p,
             // Stopped when its client was deleted, not at the template's own last edit.
-            ...(deletedAt && isRecurringActive(p)
+            ...(deletedAt &&
+            (p.sourceId.startsWith("retainer:") ? isRetainerActive(p) : isRecurringActive(p))
               ? { updatedAt: deletedAt > (p.updatedAt ?? "") ? deletedAt : p.updatedAt }
               : {}),
           },
-          (p.eventsKey && events.get(p.eventsKey)) || [],
+          history,
           today,
         );
+        // Monthly and Annualized use the same history as the chart, even for a single past month.
+        const started = !p.createDate || p.createDate.slice(0, 10) <= period.end;
+        const hasHistory = history.length > 0 || Boolean(p.updatedAt);
+        const atEnd =
+          period.end < today && hasHistory ? statesAt(timeline, [period.end])[0] : started && p;
+        if (atEnd && atEnd.active && inCurrency(atEnd.currencyCode)) {
+          profiles.push({ ...p, ...atEnd });
+          current.add(p.sourceId);
+        }
         const ends = projectionEnd(p);
         const annual = statesAt(timeline, months).map((st, i) => {
           if (!st || !st.active || !inCurrency(st.currencyCode)) return 0;

@@ -1176,6 +1176,13 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
           portalHolderAuthorized: isOwnerOrAdmin(ctx),
         }) as Record<string, unknown> | undefined;
         assertTransactionUnlocked(ctx.db, resource, stringOrNull(row?.sourceId));
+        // The first revenue entry starts on the schedule's start date, even if billing starts later.
+        if (isRecurringResource(resource) || resource === "retainers")
+          assertDateUnlocked(
+            ctx.db,
+            stringOrNull(row?.startDate ?? row?.createDate),
+            "recurring revenue",
+          );
         if (inbox && row) fileInboxDocument(ctx, resource, inbox, row);
         newItems = addedItems(ctx.db, resource, stringOrNull(row?.sourceId), body);
         if (duplicateOf && row?.sourceId) copyProjectTeam(ctx, duplicateOf, String(row.sourceId));
