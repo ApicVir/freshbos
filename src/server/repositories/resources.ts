@@ -158,6 +158,7 @@ import {
   normalizeReminders,
 } from "../../shared/late-payments";
 import { percentDepositMinor, requestedDepositMinor } from "../../shared/deposit";
+import { duplicateExpenseBody } from "../../shared/expense-duplicates";
 import {
   copiedSchedule,
   invoicePaymentSchedule,
@@ -9146,6 +9147,12 @@ function createTypedResourceImpl(
       const amountVal = amounts.total;
       const taxAmt1 = amounts.taxes[0].amount;
       const taxAmt2 = amounts.taxes[1].amount;
+      // A copy keeps its tax amounts, so it also keeps how they were worked out, whatever the taxes
+      // are set to today.
+      const compounded =
+        typeof body.compoundedTax === "boolean" && str(body.taxAmount1) && str(body.taxAmount2)
+          ? body.compoundedTax
+          : amounts.compounded;
 
       const isPersonal = Boolean(body.isPersonal ?? body.is_personal ?? false);
       const rawJson = {
@@ -9170,7 +9177,7 @@ function createTypedResourceImpl(
         has_receipt: false,
         include_receipt: false,
         markup_percent: markupPercent,
-        compounded_tax: amounts.compounded,
+        compounded_tax: compounded,
         taxName1,
         taxPercent1,
         taxAmount1: taxAmt1 > 0 ? moneyObj(taxAmt1, currency) : null,
@@ -9202,7 +9209,7 @@ function createTypedResourceImpl(
           accountName: str(body.accountName ?? body.account_name),
           status: billable ? 1 : 0,
           markupPercent,
-          compoundedTax: amounts.compounded,
+          compoundedTax: compounded,
           billable,
           // Set only when a receipt is really attached (below, or later through the files API).
           hasReceipt: false,
@@ -11796,7 +11803,19 @@ function updateTypedResourceImpl(
         amountVal = fmt2(amounts.total, currency);
         subtotal = amounts.subtotal;
         newTaxes = amounts.taxes;
-        compounded = amounts.compounded;
+        // Taxes that stay as they were also keep how they were worked out, whatever they are set to
+        // today.
+        const unchanged = amounts.taxes.every((t, i) => {
+          const old = oldSlot(i + 1);
+          return (
+            t.name === (old?.taxName ?? null) &&
+            minorOf(t.amount, currency) === minorOf(old?.taxAmount, currency)
+          );
+        });
+        compounded =
+          unchanged && existing.compoundedTax !== null
+            ? Boolean(existing.compoundedTax)
+            : amounts.compounded;
       } else if (
         body.amount !== undefined &&
         oldTaxes.length > 0 &&
@@ -13121,8 +13140,23 @@ function updateTypedResourceImpl(
           400,
           "This income has sales tax. Send its taxes with the new amount (an empty list removes the tax).",
         );
+      // Taxes sent as they were also keep which was on top, whatever they are set to today.
+      const inputTaxes = body.taxes ?? body.taxesJson;
+      const sentTaxes =
+        Array.isArray(inputTaxes) && inputTaxes.every(isRecord)
+          ? otherIncomeTaxes(inputTaxes, incomeCurrency)
+          : [];
+      const unchanged =
+        previousTaxes.length === sentTaxes.length &&
+        previousTaxes.every((t) =>
+          sentTaxes.some((s) => t.name === s.name && t.amountMinor === s.amountMinor),
+        );
+      const isCompound = compoundTaxes(db);
+      const wasCompound = (name: string) =>
+        (unchanged ? previousTaxes.find((t) => t.name === name)?.compound : null) ??
+        isCompound(name);
       const taxesJson = taxesSent
-        ? otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson, incomeCurrency, compoundTaxes(db))
+        ? otherIncomeTaxesFromBody(inputTaxes, incomeCurrency, wasCompound)
         : (existing.taxesJson as unknown);
       assertOtherIncomeTaxFits(amount, taxesJson, incomeCurrency);
       const note =
@@ -15789,35 +15823,14 @@ function executeSyncResourceAction(
         // Like Duplicate on the web page (src/client/lib/expense-form.ts duplicateExpenseBody): the
         // amount is the total paid and the taxes keep their amounts, so the copy books exactly what
         // the original does, with its markup and personal flag (#1408).
-        const taxRows = [
-          ...(Array.isArray(orig.taxes) ? (orig.taxes as Record<string, unknown>[]) : []),
-        ]
-          .sort((a, b) => Number(a.slot ?? 0) - Number(b.slot ?? 0))
-          .slice(0, 2);
-        const taxFields: Record<string, unknown> = {};
-        taxRows.forEach((t, i) => {
-          taxFields[`taxName${i + 1}`] = t.taxName ?? null;
-          taxFields[`taxPercent${i + 1}`] = t.taxPercent ?? null;
-          taxFields[`taxAmount${i + 1}`] = t.taxAmount ?? null;
-        });
         const dup = createTypedResource(
           db,
           "expenses",
-          {
-            vendor: orig.vendor,
-            notes: orig.notes,
-            categorySourceId: orig.categorySourceId,
-            clientSourceId: orig.clientSourceId,
-            projectSourceId: orig.projectSourceId,
-            currencyCode: orig.currencyCode,
-            amount: orig.amount,
-            taxInclusive: true,
-            ...taxFields,
-            date: today,
-            billable: orig.billable,
-            isPersonal: Boolean(orig.isPersonal),
-            markupPercent: Number(orig.markupPercent ?? 0) || 0,
-          },
+          duplicateExpenseBody(
+            orig,
+            Array.isArray(orig.taxes) ? (orig.taxes as Array<Record<string, unknown>>) : [],
+            today,
+          ),
           options,
         ) as Record<string, unknown>;
         return { ok: true, data: dup, sourceId: String(dup.sourceId) };
