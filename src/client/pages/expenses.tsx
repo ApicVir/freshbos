@@ -3491,7 +3491,6 @@ function ImportExpensesCsvModal({
   const today = useToday();
   const baseCurrency = useBaseCurrency();
   const [csvText, setCsvText] = useState("");
-  const [batchId] = useState(newRequestId);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
 
@@ -3604,6 +3603,8 @@ function ImportExpensesCsvModal({
         currencyCode: currency,
         notes: (r.notes ?? r.description ?? "").trim(),
         from_bulk_import: 1,
+        // The row's own, so it stays with the row whichever others are ticked.
+        [CLIENT_REQUEST_ID_KEY]: newRequestId(),
       });
     });
     if (problems.length > 0) {
@@ -3655,16 +3656,16 @@ function ImportExpensesCsvModal({
     setBusy(true);
     let count = 0;
     try {
-      for (const [i, body] of chosen.entries()) {
-        await createExpense.mutateAsync({ ...body, [CLIENT_REQUEST_ID_KEY]: `${batchId}-${i}` });
+      for (const body of chosen) {
+        await createExpense.mutateAsync(body);
         count++;
       }
       onImported(count);
     } catch (err) {
       setErrors([
         `Stopped after importing ${count} of ${chosen.length} rows: ${(err as Error).message}`,
+        "Press Import to try again: rows already imported aren't added twice.",
       ]);
-      if (count > 0) onImported(count);
     } finally {
       setBusy(false);
     }

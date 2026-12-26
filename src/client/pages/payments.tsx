@@ -1959,7 +1959,7 @@ export function PaymentsPage() {
                 ok++;
               } catch (err) {
                 toast(
-                  `Imported ${ok} of ${items.length} payments, then stopped: ${(err as Error).message}. Remove the imported rows before retrying.`,
+                  `Imported ${ok} of ${items.length} payments, then stopped: ${(err as Error).message}. Press Import to try again: the ones already imported aren't added twice. If you change the file, remove them first.`,
                   "error",
                 );
                 return;

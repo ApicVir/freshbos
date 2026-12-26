@@ -579,7 +579,7 @@ export function ImportOtherIncomeCsvModal({ onClose }: { onClose: () => void }) 
           ok++;
         } catch (err) {
           toast(
-            `Imported ${ok} of ${rows.length} entries, then stopped: ${(err as Error).message}. Remove the imported rows before retrying.`,
+            `Imported ${ok} of ${rows.length} entries, then stopped: ${(err as Error).message}. Press Import to try again: the ones already imported aren't added twice. If you change the file, remove them first.`,
             "error",
           );
           return;
