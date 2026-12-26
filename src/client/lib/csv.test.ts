@@ -36,6 +36,8 @@ describe("parseCsv", () => {
       });
     expect(() => read("12,50")).toThrow(/Line 2.*decimal point/);
     expect(read('"1,250.00"').rows[0].amount).toBe("1,250.00");
+    // Some exports end each row with a comma: nothing is lost there.
+    expect(read("12.50,").rows[0].amount).toBe("12.50");
   });
   it(String.raw`reads a line break inside a quoted field as \n, even in a \r\n file (#704)`, () => {
     expect(parseCsv('Name,Notes\r\nAcme,"line one\r\nline two\rthree"\r\n')).toEqual([

@@ -87,7 +87,7 @@ export function parseCsvRecords(
   const header = rows[0].map((h) => h.trim());
   return {
     rows: rows.slice(1).map((r, index) => {
-      if (opts.rejectExtraColumns && r.length > header.length)
+      if (opts.rejectExtraColumns && r.slice(header.length).some((c) => c.trim()))
         throw new Error(
           `Line ${starts[index + 1]} has more columns than the header. Use a decimal point for amounts and quote fields containing commas.`,
         );
