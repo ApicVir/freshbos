@@ -599,6 +599,28 @@ describe("reconciling a statement period", () => {
     updateTypedResource(db, "expenses", "exp-1", { currencyCode: "USD", notes: "Paper" });
   });
 
+  it("uses the business currency for a bank line with no code at clearing and completion", () => {
+    addAccount("yen", "checking", "JPY");
+    addTx("line", "2026-03-10", "100", "yen", "JPY");
+    matchBankTransaction(db, "line", { type: "transfer" });
+    const id = startReconciliation(
+      db,
+      {
+        bankConnectionSourceId: "yen",
+        statementEndDate: "2026-03-31",
+        openingBalance: "100",
+        endingBalance: "0",
+      },
+      actor,
+    ).reconciliation.sourceId;
+    setCleared(db, id, ["line"], true);
+    db.update(schema.bankTransactions).set({ currencyCode: null }).run();
+    expectError(() => completeReconciliation(db, id, actor), 409, /JPY/);
+    setCleared(db, id, ["line"], false);
+    expect(getReconciliation(db, id).transactions).toHaveLength(0);
+    expectError(() => setCleared(db, id, ["line"], true), 400);
+  });
+
   it("won't finish when a cleared transaction moved outside the period or to another currency", () => {
     const id = seedMarch().reconciliation.sourceId;
     setCleared(db, id, ["tx-1", "tx-2", "tx-3"], true);
