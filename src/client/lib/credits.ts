@@ -74,19 +74,19 @@ export async function applyCreditsToInvoice(
   invoiceSourceId: string,
   credits: GenericRow[],
   outstandingThousandths: number,
+  /** One id for the form, made when it opens: pressing Apply again applies each credit once. */
+  formId: string,
 ): Promise<number> {
   let left = outstandingThousandths;
   let applied = 0;
-  // Each application has its own request id: a request sent again applies its credit once.
-  const batch = crypto.randomUUID();
-  for (const [i, c] of credits.entries()) {
+  for (const c of credits) {
     if (left <= 0) break;
     const cents = Math.min(left, creditRemainingThousandths(c));
     if (cents <= 0) continue;
     await apiSend(`/api/resources/invoices/${invoiceSourceId}/actions/apply_credit`, "POST", {
       creditNoteSourceId: c.sourceId,
       amount: fromThousandths(cents),
-      requestId: `${batch}-${i}`,
+      requestId: `${formId}-${c.sourceId}`,
     });
     left -= cents;
     applied += cents;
