@@ -477,7 +477,11 @@ describe("the books", () => {
 
   it("payments collected and cash basis count the cash once, when it came in", async () => {
     const { db } = await books();
-    expect(card(runReport(db, "payments-collected", YEAR), "Total Collected")).toBe(300);
+    const collected = runReport(db, "payments-collected", YEAR);
+    // 300 received less 5 refunded from the overpayment credit = 295 net collected, matching Cash.
+    expect(card(collected, "Total Collected")).toBe(295);
+    expect(card(collected, "Refunded")).toBe(5);
+    expect(card(collected, "Payment Count")).toBe(1);
     const cashPl = runReport(db, "profit-loss", { ...YEAR, method: "cash" });
     // The 40.95 paid beyond invoice 1 is client credit, a liability, not income. It becomes
     // income as it pays invoice 2 (30), and refunding 5 of it only reduces the liability:

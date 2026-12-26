@@ -5768,6 +5768,103 @@ function buildReport(
             row: incomeRow(o, r.date, "Refund", note, amount),
           });
         }
+        // Refunds of client credits (prepayments, overpayments, and plain sales credit notes):
+        // each refund pays cash out on its own date (Dr Client Credits / Cr Cash), matching the
+        // Balance Sheet and Cash Flow. Filters keep or leave out each refund with the credit it
+        // refunds (or with the invoice payment that created an invoice-backed overpayment credit).
+        const creditRows = visible(getCreditRows()).filter(
+          (cn) =>
+            cn.visibilityState !== 1 &&
+            (cn.v3Status ?? cn.status ?? "").toLowerCase() !== "draft" &&
+            (cn.currencyCode || baseCurrency).toUpperCase() === cur &&
+            clientOk(cn.clientSourceId),
+        );
+        for (const cn of creditRows) {
+          const cnRefunds = creditRefunds(cn.rawJson);
+          if (cnRefunds.length === 0) continue;
+          const overpayment = isOverpaymentCreditType(cn.creditType);
+          const prepayment = isPrepaymentCreditType(cn.creditType);
+          const prepaymentCash = prepayment && getPrepaymentRule()(cn.date);
+          const linkedPayId =
+            overpayment &&
+            isRecord(cn.rawJson) &&
+            typeof cn.rawJson.overpayment_payment_source_id === "string"
+              ? cn.rawJson.overpayment_payment_source_id
+              : null;
+          const linkedPay = linkedPayId ? payById.get(linkedPayId) : undefined;
+          const invId = overpayment ? overpaymentInvoiceSourceId(cn) : null;
+          const originPay =
+            !linkedPay && invId
+              ? cashPays
+                  .filter((p) => p.invoiceSourceId === invId)
+                  .sort(
+                    (a, b) =>
+                      Number(Boolean(cn.date && a.date > cn.date)) -
+                        Number(Boolean(cn.date && b.date > cn.date)) ||
+                      b.date.localeCompare(a.date) ||
+                      // On a split day, follow the receipt that went over the invoice total.
+                      Number((getInvoiceCash().byEntry.get(b.sourceId)?.excessMinor ?? 0) > 0) -
+                        Number((getInvoiceCash().byEntry.get(a.sourceId)?.excessMinor ?? 0) > 0),
+                  )[0]
+              : undefined;
+          const kind = linkedPay
+            ? ("credit" as const)
+            : originPay
+              ? payKind(originPay)
+              : ("credit" as const);
+          if (!shows(kind)) continue;
+          const paymentForCell =
+            kind === "checkout-links" ? "Checkout Link" : kind === "invoice" ? "Invoice" : "Credit";
+          const invoiceCell = originPay?.invoiceNumber ? `#${originPay.invoiceNumber}` : "—";
+          const invoiceHref =
+            originPay?.invoiceSourceId && originPay?.invoiceNumber
+              ? `/invoices/${originPay.invoiceSourceId}`
+              : null;
+          const creditLabel = overpayment
+            ? `Overpayment credit #${cn.creditNumber ?? cn.sourceId}`
+            : prepayment
+              ? `Prepayment #${cn.creditNumber ?? cn.sourceId}`
+              : `Credit note #${cn.creditNumber ?? cn.sourceId}`;
+          for (const r of cnRefunds) {
+            const rDate = (r.date ?? "").slice(0, 10);
+            if (!rDate || !inRange(rDate, period.start, period.end)) continue;
+            const amount = -n(r.amount);
+            if (amount === 0) continue;
+            // Filter method matches the receipt that brought the cash in: the linked payment's
+            // method, Unspecified for prepayments / standalone overpayments (which have no method),
+            // or the refund's own method for a plain sales credit note (which has no receipt line).
+            const filterMethod = linkedPay
+              ? linkedPay.type || "Payment"
+              : originPay
+                ? originPay.type || "Payment"
+                : overpayment || prepaymentCash
+                  ? UNSPECIFIED_METHOD
+                  : r.method || UNSPECIFIED_METHOD;
+            const note = r.note
+              ? `Refund of ${creditLabel} — ${r.note}`
+              : `Refund of ${creditLabel}`;
+            out.push({
+              date: rDate,
+              amount,
+              method: filterMethod,
+              refund: true,
+              row: {
+                label: rDate,
+                cells: [
+                  clientName(cn.clientSourceId),
+                  paymentForCell,
+                  invoiceCell,
+                  "Refund",
+                  note,
+                  amount,
+                ],
+                kind: "line",
+                cellHrefs: [clientHref(cn.clientSourceId), null, invoiceHref],
+                ...(allCurrencies ? { currency: cur } : {}),
+              },
+            });
+          }
+        }
         return out.sort((a, b) => b.date.localeCompare(a.date));
       };
 
