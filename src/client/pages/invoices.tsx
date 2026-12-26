@@ -202,6 +202,7 @@ import {
 import type { DateOrder, InvoiceCsvMapping, PlannedInvoice } from "../lib/invoice-csv";
 import { defaultCurrency, defaultLocale, formatDate, money, moneyWithCode } from "../lib/format";
 import { markInvoicePaid, recordBulkPayment } from "../lib/mark-paid";
+import { oncePerRecord } from "../lib/once-per-record";
 import {
   invoiceMoreActions,
   MARK_PAID_METHOD,
@@ -508,6 +509,7 @@ export function InvoicesPage() {
 
   // One copy per click: a second click (or a double click) while the first is saving does nothing.
   const [duplicating, setDuplicating] = useState(false);
+  const [copyOnce] = useState(oncePerRecord);
   const duplicate = async (i: InvoiceRow) => {
     if (duplicating) return;
     setDuplicating(true);
@@ -521,20 +523,23 @@ export function InvoicesPage() {
     run(async () => {
       const raw = (i.rawJson ?? {}) as Raw;
       const lines = copyLines(raw.lines);
-      const created = await createInvoice.mutateAsync({
-        clientSourceId: i.clientSourceId,
-        currencyCode: i.currencyCode ?? defaultCurrency(),
-        createDate: today,
-        dueDate: duplicateDueDate(i, today),
-        status: "draft",
-        lines,
-        description: invoiceDescription(i),
-        notes: raw.notes,
-        terms: raw.terms,
-        ...copiedDocumentFields(i, raw),
-        ...copiedInvoiceSettings(i, raw),
-        ...duplicatedScheduleFields(raw, i.createDate, today),
-      });
+      const created = await copyOnce(i.sourceId, (requestId) =>
+        createInvoice.mutateAsync({
+          [CLIENT_REQUEST_ID_KEY]: requestId,
+          clientSourceId: i.clientSourceId,
+          currencyCode: i.currencyCode ?? defaultCurrency(),
+          createDate: today,
+          dueDate: duplicateDueDate(i, today),
+          status: "draft",
+          lines,
+          description: invoiceDescription(i),
+          notes: raw.notes,
+          terms: raw.terms,
+          ...copiedDocumentFields(i, raw),
+          ...copiedInvoiceSettings(i, raw),
+          ...duplicatedScheduleFields(raw, i.createDate, today),
+        }),
+      );
       toast(`Duplicated invoice ${i.invoiceNumber ?? i.sourceId}`, "success");
       if (created.data?.sourceId) {
         navigate({
@@ -2265,6 +2270,7 @@ export function InvoiceDetailPage() {
   const run = useRunAction();
   const updateInvoice = useUpdateResource("invoices");
   const dupInvoice = useCreateResource<InvoiceRow>("invoices");
+  const [copyOnce] = useState(oncePerRecord);
   const duplicating = useRef(false);
   // Mark as Paid in progress: a second click does nothing until it's done.
   const markingPaid = useRef(false);
@@ -2465,20 +2471,23 @@ export function InvoiceDetailPage() {
   };
   const duplicateInvoice = () =>
     run(async () => {
-      const r = await dupInvoice.mutateAsync({
-        clientSourceId: inv.clientSourceId,
-        currencyCode: currency,
-        createDate: today,
-        dueDate: duplicateDueDate(inv, today),
-        status: "draft",
-        description: invoiceDescription(inv),
-        notes: raw.notes,
-        terms: raw.terms,
-        ...copiedDocumentFields(inv, raw),
-        ...copiedInvoiceSettings(inv, raw),
-        ...duplicatedScheduleFields(raw, inv.createDate, today),
-        lines: copyLines(rawLines),
-      });
+      const r = await copyOnce(inv.sourceId, (requestId) =>
+        dupInvoice.mutateAsync({
+          [CLIENT_REQUEST_ID_KEY]: requestId,
+          clientSourceId: inv.clientSourceId,
+          currencyCode: currency,
+          createDate: today,
+          dueDate: duplicateDueDate(inv, today),
+          status: "draft",
+          description: invoiceDescription(inv),
+          notes: raw.notes,
+          terms: raw.terms,
+          ...copiedDocumentFields(inv, raw),
+          ...copiedInvoiceSettings(inv, raw),
+          ...duplicatedScheduleFields(raw, inv.createDate, today),
+          lines: copyLines(rawLines),
+        }),
+      );
       toast("Invoice duplicated", "success");
       const id = r.data?.sourceId;
       if (id) navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: id }) });

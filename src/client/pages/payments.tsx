@@ -70,6 +70,7 @@ import { paymentGatewayInfo, paymentNote } from "../../shared/payment-list";
 import { Dropdown, EmptyState, Loading, PageHeader, rowKeys, StatusBadge } from "../components/ui";
 import { DatePicker, FileButton } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
+import { oncePerRecord } from "../lib/once-per-record";
 import { useClientsByIds, usePickedClient } from "../lib/client-picker";
 import { ClientPicker, OwedInvoicePicker } from "../components/client-picker";
 import { overpaymentThousandths } from "../lib/payment-overpay";
@@ -385,6 +386,7 @@ export function PaymentsPage() {
   const [showOtherImport, setShowOtherImport] = useState(false);
 
   const createCreditNote = useCreateResource("creditNotes");
+  const [copyOnce] = useState(oncePerRecord);
   const qc = useQueryClient();
   const deleteCreditNote = useDeleteResource("creditNotes");
   const updateCreditNote = useUpdateResource("creditNotes");
@@ -1805,10 +1807,12 @@ export function PaymentsPage() {
                 ),
               onClick: async (r) => {
                 try {
-                  await apiSend(
-                    `/api/resources/creditNotes/${encodeURIComponent(r.sourceId)}/actions/duplicate`,
-                    "POST",
-                    {},
+                  await copyOnce(r.sourceId, (requestId) =>
+                    apiSend(
+                      `/api/resources/creditNotes/${encodeURIComponent(r.sourceId)}/actions/duplicate`,
+                      "POST",
+                      { [CLIENT_REQUEST_ID_KEY]: requestId },
+                    ),
                   );
                   await Promise.all([
                     qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] }),

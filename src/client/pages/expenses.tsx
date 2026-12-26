@@ -49,6 +49,7 @@ import {
 import { CLIENT_REQUEST_ID_KEY } from "../../shared/record-version";
 import type { ExpenseRow, GenericRow } from "../lib/api";
 import { changedFields } from "../lib/changed-fields";
+import { oncePerRecord } from "../lib/once-per-record";
 import { fetchClientNames, useClientNames } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
 import { FreeTextCombobox } from "../components/inputs";
@@ -1164,6 +1165,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     }
   }
 
+  const [invoiceOnce] = useState(oncePerRecord);
   /** Bulk Generate Invoice: one new invoice for the selected expenses' client, then open it. */
   async function bulkGenerateInvoice(rows: ExpenseRow[], clear: () => void) {
     const plan = bulkExpenseInvoice(rows, defaultCurrency());
@@ -1172,10 +1174,12 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       return;
     }
     try {
-      const res = await apiSend<{ data?: { sourceId?: string } }>(
-        "/api/resources/invoices",
-        "POST",
-        { ...plan.body, createDate: today, [CLIENT_REQUEST_ID_KEY]: newRequestId() },
+      const res = await invoiceOnce(rows.map(expId).sort().join(), (requestId) =>
+        apiSend<{ data?: { sourceId?: string } }>("/api/resources/invoices", "POST", {
+          ...plan.body,
+          createDate: today,
+          [CLIENT_REQUEST_ID_KEY]: requestId,
+        }),
       );
       clear();
       invalidateResource(qc, "invoices");
