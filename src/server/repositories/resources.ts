@@ -13123,6 +13123,11 @@ function updateTypedResourceImpl(
     }
 
     case "services": {
+      // Project defaults live in settings. Leave the service's imported fields untouched.
+      if (body.addToProjects !== undefined && Object.keys(body).length === 1) {
+        setAddToProjects(db, sourceId, body.addToProjects);
+        return getResource(db, resource, sourceId);
+      }
       const name =
         (body.name ?? body.title) !== undefined
           ? str(body.name ?? body.title)
