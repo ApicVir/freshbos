@@ -6,8 +6,13 @@ import { createHmac } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
+import * as refunds from "../repositories/report-refunds";
 import { createTypedResource } from "../repositories/resources";
 import { writeSettingsSection } from "../settings-store";
+import {
+  findMatchCandidates,
+  matchBankTransactionToSeveral,
+} from "../services/reconciliation-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 const WEBHOOK_SECRET = "whsec_refund_tip";
@@ -325,5 +330,58 @@ describe("refunding a Stripe payment with a tip (#548)", () => {
     fakeStripeRefunds("usd");
     expect((await s.t.request("POST", s.path, {})).status).toBe(200);
     expect(s.incomes()).toEqual([["Tips", "0.00"]]);
+  });
+
+  it("matches a fully refunded payment and tip to their original bank deposit", async () => {
+    const s = await paidInvoice("USD", "100.00", 11000, "10.00");
+    fakeStripeRefunds("usd");
+    expect((await s.t.request("POST", s.path, {})).status).toBe(200);
+    expect(s.payment().amount).toBe("0.00");
+    expect(tipIncome(s).amount).toBe("0.00");
+
+    s.t.db
+      .insert(schema.bankConnections)
+      .values({
+        sourceId: "acct-tip",
+        institutionName: "Example Bank",
+        currencyCode: "USD",
+        rawJson: {},
+      })
+      .run();
+    s.t.db
+      .insert(schema.bankTransactions)
+      .values({
+        sourceId: "tx-tip-110",
+        bankConnectionSourceId: "acct-tip",
+        date: s.payment().date,
+        amount: "-110.00",
+        currencyCode: "USD",
+        rawJson: {},
+      })
+      .run();
+
+    const several = findMatchCandidates(s.t.db, "tx-tip-110", { several: true }).candidates;
+    expect(several).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "payment",
+          sourceId: s.payment().sourceId,
+          amount: "100.00",
+        }),
+        expect.objectContaining({
+          type: "other_income",
+          sourceId: tipIncome(s).sourceId,
+          amount: "10.00",
+        }),
+      ]),
+    );
+    const queries = vi.spyOn(refunds, "loadReportRefunds");
+    matchBankTransactionToSeveral(s.t.db, "tx-tip-110", [
+      { type: "payment", sourceId: s.payment().sourceId },
+      { type: "other_income", sourceId: tipIncome(s).sourceId },
+    ]);
+    // Building the match labels must not scan every refunded payment again per record.
+    expect(queries).toHaveBeenCalledTimes(1);
+    queries.mockRestore();
   });
 });
