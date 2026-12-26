@@ -1060,11 +1060,13 @@ function projectBudgetSeconds(body: Body): number | null {
  */
 function otherIncomeTaxesFromBody(
   value: unknown,
-  currency?: string | null,
-): Array<{ name: string; percent: string | null; amount: string }> {
+  currency: string | null | undefined,
+  isCompound: (taxName: string) => boolean,
+): Array<{ name: string; percent: string | null; amount: string; compound: boolean }> {
   if (value === undefined || value === null || value === "") return [];
   if (!Array.isArray(value)) throw httpError(400, "taxes must be a list of { name, amount }");
-  const out: Array<{ name: string; percent: string | null; amount: string }> = [];
+  const out: Array<{ name: string; percent: string | null; amount: string; compound: boolean }> =
+    [];
   for (const t of value) {
     if (!isRecord(t)) throw httpError(400, "taxes must be a list of { name, amount }");
     const rawAmount = t.amount ?? t.taxAmount;
@@ -1078,10 +1080,15 @@ function otherIncomeTaxesFromBody(
     const rate = str(t.percent ?? t.rate ?? t.taxPercent);
     if (rate !== null && !(Number.isFinite(Number(rate)) && Number(rate) >= 0))
       throw httpError(400, "A tax rate must be a number of percent, zero or more");
+    const name = str(t.name ?? t.taxName) ?? "Tax";
     out.push({
-      name: str(t.name ?? t.taxName) ?? "Tax",
+      name,
       percent: rate,
       amount: formatCurrencyMinor(minorOf(amount, currency), currency),
+      // Whether the tax was compound when charged (#1409), like an invoice line's rate: the Sales
+      // Tax Summary works out the taxable amount with it, so a later change in Settings doesn't
+      // move it. A flag sent with the tax (a duplicate of a saved entry) keeps what it says.
+      compound: typeof t.compound === "boolean" ? t.compound : isCompound(name),
     });
   }
   return out;
@@ -9970,7 +9977,11 @@ function createTypedResourceImpl(
       const amountVal = fmt2(body.amount, currency);
       const note = str(body.note ?? body.notes) ?? "";
       // `taxesJson` is the stored column: Duplicate copies it, so the copy keeps its sales tax.
-      const taxes = otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson, currency);
+      const taxes = otherIncomeTaxesFromBody(
+        body.taxes ?? body.taxesJson,
+        currency,
+        compoundTaxes(db),
+      );
       assertOtherIncomeTaxFits(amountVal, taxes, currency);
       const clientSourceId = otherIncomeClientFromBody(db, body) ?? null;
       const rawJson = {
@@ -13030,7 +13041,7 @@ function updateTypedResourceImpl(
           "This income has sales tax. Send its taxes with the new amount (an empty list removes the tax).",
         );
       const taxesJson = taxesSent
-        ? otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson, incomeCurrency)
+        ? otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson, incomeCurrency, compoundTaxes(db))
         : (existing.taxesJson as unknown);
       assertOtherIncomeTaxFits(amount, taxesJson, incomeCurrency);
       const note =
