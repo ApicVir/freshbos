@@ -37,7 +37,13 @@ import {
 } from "../../db/schema";
 import { creditRefunds, isOverpaymentCreditType } from "../../shared/credits";
 import { billPaymentLabel, clientDisplayName } from "../repositories/record-labels";
-import { moneyDecimals, formatMinor, parseMinor, parseScaled } from "../../shared/money";
+import {
+  formatMinor,
+  moneyDecimals,
+  parseMinor,
+  parseScaled,
+  withoutThousandsCommas,
+} from "../../shared/money";
 import { createTypedResource, inTransaction, updateTypedResource } from "../repositories/resources";
 import { getBusinessProfile } from "../settings-store";
 import {
@@ -161,11 +167,18 @@ export function reconciliationMath(input: {
   };
 }
 
-/** Parses a user-entered balance ("1234.56", "-20", 15) into minor units, or throws a 400. */
+/** Parses a user-entered balance ("1234.56", "-20", "1,234.56", 15) into minor units, or throws a 400. */
 export function parseBalanceMinor(value: unknown, decimals: number, field: string): number {
   if (value === null || value === undefined || value === "")
     throw fail(400, `${field} is required`);
-  const text = typeof value === "number" ? String(value) : String(value).replaceAll(",", "").trim();
+  const raw = typeof value === "number" ? String(value) : String(value).trim();
+  if (!raw) throw fail(400, `${field} is required`);
+  const text = withoutThousandsCommas(raw);
+  if (text === null)
+    throw fail(
+      400,
+      `${field} must be a number. Use a period for decimals (like 12.50), not a comma.`,
+    );
   const scaled = parseScaled(text, decimals);
   if (scaled === null) throw fail(400, `${field} must be a number`);
   // More decimals than the account's currency keeps are refused, not rounded away (#717).

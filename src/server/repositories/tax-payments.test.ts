@@ -116,9 +116,15 @@ describe("amounts", () => {
   it("parses into minor units of the currency and refuses zero", () => {
     expect(parseTaxPaymentAmount("104.00", "USD")).toBe(10400);
     expect(parseTaxPaymentAmount("-12.34", "USD")).toBe(-1234);
+    expect(parseTaxPaymentAmount("1,234.50", "USD")).toBe(123450);
+    expect(parseTaxPaymentAmount("-1,234.50", "USD")).toBe(-123450);
+    expect(parseTaxPaymentAmount("1,234,567.89", "USD")).toBe(123456789);
+    expect(parseTaxPaymentAmount("1,234.567", "KWD")).toBe(1234567);
     // More decimals than the currency keeps are refused, not rounded (#717).
     expectStatus(() => parseTaxPaymentAmount("-12.345", "USD"), 400, /2 decimal places/);
+    expectStatus(() => parseTaxPaymentAmount("1,234.567", "USD"), 400, /2 decimal places/);
     expectStatus(() => parseTaxPaymentAmount("1500.5", "JPY"), 400, /whole numbers/);
+    expectStatus(() => parseTaxPaymentAmount("1,500.5", "JPY"), 400, /whole numbers/);
     expect(parseTaxPaymentAmount("1,500", "JPY")).toBe(1500);
     expectStatus(() => parseTaxPaymentAmount("0", "USD"), 400, /zero/);
     expectStatus(() => parseTaxPaymentAmount("abc", "USD"), 400);
@@ -128,7 +134,7 @@ describe("amounts", () => {
   it("refuses a decimal comma instead of reading 12,50 as 1,250.00", () => {
     expect(parseTaxPaymentAmount("1,234.50", "USD")).toBe(123450);
     expect(parseTaxPaymentAmount("-1,234,567", "USD")).toBe(-123456700);
-    for (const text of ["12,50", "1,2345.00", "1,23", ",500", "1,,234", "1.234,50"])
+    for (const text of ["12,50", "0,500", "1,2345.00", "1,23", ",500", "1,,234", "1.234,50"])
       expectStatus(() => parseTaxPaymentAmount(text, "USD"), 400, /as a number/);
   });
 
