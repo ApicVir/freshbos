@@ -4786,7 +4786,9 @@ function buildReport(
         amount: number;
       };
       const refunds: Refund[] = [];
-      if (!ownExpenses && !chosenClients() && limitTo !== "clients" && !projectId) {
+      // Client Access counts like the Clients filter: a member limited to some clients sees only
+      // their expenses, so business-wide refunds stay out of their report.
+      if (!ownExpenses && !allowClient && !chosenClients() && limitTo !== "clients" && !projectId) {
         for (const { m, tx } of db
           .select({ m: bankTransactionMatches, tx: bankTransactions })
           .from(bankTransactionMatches)
