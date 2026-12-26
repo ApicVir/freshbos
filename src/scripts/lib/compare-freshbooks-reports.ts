@@ -981,51 +981,282 @@ export function compareFreshBooksReports(
             { records: "payments" },
           );
         }
-        // Group individual non-credit payments by (date, client, invoice_number, method)
-        const fbLines = new Map<string, { label: string; minor: number }>();
+        type PaymentMethodBucket = { method: string; minor: number };
+        type PaymentEntityGroup = {
+          key: string;
+          date: string;
+          clientId: string | null;
+          clientName: string;
+          invoiceId: string | null;
+          invoiceNumber: string;
+          creditId: string | null;
+          creditNumber: string;
+          methods: Map<string, PaymentMethodBucket>;
+        };
+        const hrefId = (href: string | null | undefined, prefix: string): string | null =>
+          href && href.startsWith(prefix) ? refOrNull(href.slice(prefix.length)) : null;
+        const addPaymentLine = (
+          map: Map<string, PaymentEntityGroup>,
+          entry: {
+            date: string;
+            clientId: string | null;
+            clientName: string;
+            invoiceId: string | null;
+            invoiceNumber: string;
+            creditId: string | null;
+            creditNumber: string;
+            method: string;
+            minor: number;
+          },
+        ) => {
+          const entityKey = [
+            entry.date,
+            entry.clientId ? `cid:${entry.clientId}` : `cname:${nameKey(entry.clientName)}`,
+            entry.invoiceId
+              ? `iid:${entry.invoiceId}`
+              : `inum:${entry.invoiceNumber.toLowerCase()}`,
+            entry.creditId ? `crid:${entry.creditId}` : `crnum:${entry.creditNumber.toLowerCase()}`,
+          ].join("|");
+          const group = map.get(entityKey) ?? {
+            key: entityKey,
+            date: entry.date,
+            clientId: entry.clientId,
+            clientName: entry.clientName,
+            invoiceId: entry.invoiceId,
+            invoiceNumber: entry.invoiceNumber,
+            creditId: entry.creditId,
+            creditNumber: entry.creditNumber,
+            methods: new Map<string, PaymentMethodBucket>(),
+          };
+          const mKey = entry.method.trim().toLowerCase();
+          const prev = group.methods.get(mKey);
+          group.methods.set(mKey, {
+            method: prev?.method ?? entry.method,
+            minor: (prev?.minor ?? 0) + entry.minor,
+          });
+          map.set(entityKey, group);
+        };
+
+        const fbGroups = new Map<string, PaymentEntityGroup>();
         for (const item of Array.isArray(resp.payments) ? resp.payments : []) {
           if (!isRecord(item) || item.from_credit) continue;
           const amt = money(item.amount);
           const code = (amt.code ?? currency).toUpperCase();
           if (code !== currency) continue;
-          const date = (stringOrNull(item.date) ?? "").slice(0, 10);
-          const client = stringOrNull(item.client) ?? "";
-          const invNum = stringOrNull(item.invoice_number) ?? "";
-          const method = stringOrNull(item.method) ?? "Payment";
-          const key = `${date}|${nameKey(client)}|${invNum.toLowerCase()}|${method.toLowerCase()}`;
-          const label = `${date} ${client}${invNum ? ` #${invNum}` : ""} (${method})`.trim();
-          fbLines.set(key, {
-            label,
-            minor: (fbLines.get(key)?.minor ?? 0) + moneyToMinor(item.amount, decimals),
+          addPaymentLine(fbGroups, {
+            date: (stringOrNull(item.date) ?? "").slice(0, 10),
+            clientId: refOrNull(item.clientid),
+            clientName: stringOrNull(item.client) ?? "",
+            invoiceId: refOrNull(item.invoiceid),
+            invoiceNumber: stringOrNull(item.invoice_number) ?? "",
+            creditId: refOrNull(item.creditid),
+            creditNumber: stringOrNull(item.credit_number) ?? "",
+            method: stringOrNull(item.method) ?? "Payment",
+            minor: moneyToMinor(item.amount, decimals),
           });
         }
-        const bbLines = new Map<string, { label: string; minor: number }>();
+        const bbGroups = new Map<string, PaymentEntityGroup>();
         for (const row of bb.rows) {
-          if (row.kind !== "line" || row.label.endsWith("*")) continue;
-          const date = row.label.slice(0, 10);
-          const client = String(row.cells[0] ?? "");
+          if (
+            row.kind !== "line" ||
+            row.label.endsWith("*") ||
+            row.label === "No payments in this period"
+          )
+            continue;
           const rawInv = String(row.cells[2] ?? "");
-          const invNum = rawInv === "—" ? "" : rawInv.replace(/^#/, "");
-          const method = String(row.cells[3] ?? "Payment");
-          const key = `${date}|${nameKey(client)}|${invNum.toLowerCase()}|${method.toLowerCase()}`;
-          const label = `${date} ${client}${invNum ? ` #${invNum}` : ""} (${method})`.trim();
-          bbLines.set(key, {
-            label,
-            minor: (bbLines.get(key)?.minor ?? 0) + moneyToMinor(row.cells.at(-1) ?? 0, decimals),
+          addPaymentLine(bbGroups, {
+            date: row.label.slice(0, 10),
+            clientId: refOrNull(row.sourceIds?.clientId) ?? hrefId(row.cellHrefs?.[0], "/clients/"),
+            clientName: String(row.cells[0] ?? ""),
+            invoiceId:
+              refOrNull(row.sourceIds?.invoiceId) ?? hrefId(row.cellHrefs?.[2], "/invoices/"),
+            invoiceNumber: rawInv === "—" ? "" : rawInv.replace(/^#/, ""),
+            creditId: refOrNull(row.sourceIds?.creditId),
+            creditNumber: stringOrNull(row.sourceIds?.creditNumber) ?? "",
+            method: String(row.cells[3] ?? "Payment"),
+            minor: moneyToMinor(row.cells.at(-1) ?? 0, decimals),
           });
         }
-        const paymentKeys = Array.isArray(resp.payments)
-          ? [...fbLines.keys(), ...bbLines.keys()]
-          : [];
-        for (const key of [...new Set(paymentKeys)].sort()) {
-          const label = fbLines.get(key)?.label ?? bbLines.get(key)?.label ?? key;
-          const anon = redactor.alias("payment", key);
-          check(
-            `Payment / ${label}`,
-            anon,
-            fbLines.get(key)?.minor ?? 0,
-            bbLines.get(key)?.minor ?? 0,
-          );
+
+        const matchScore = (f: PaymentEntityGroup, b: PaymentEntityGroup): number => {
+          if (f.date !== b.date) return -1;
+          let score = 0;
+          if (f.clientId && b.clientId) {
+            if (f.clientId !== b.clientId) return -1;
+            score += 4;
+          } else if (nameKey(f.clientName) !== nameKey(b.clientName)) {
+            return -1;
+          } else {
+            score += 1;
+          }
+          if (f.invoiceId && b.invoiceId) {
+            if (f.invoiceId !== b.invoiceId) return -1;
+            score += 4;
+          } else if (f.invoiceNumber && b.invoiceNumber) {
+            if (f.invoiceNumber.toLowerCase() !== b.invoiceNumber.toLowerCase()) return -1;
+            score += 1;
+          } else if (f.invoiceId || f.invoiceNumber || b.invoiceId || b.invoiceNumber) {
+            return -1;
+          }
+          if (f.creditId && b.creditId) {
+            if (f.creditId !== b.creditId) return -1;
+            score += 4;
+          } else if (f.creditNumber && b.creditNumber) {
+            if (f.creditNumber.toLowerCase() !== b.creditNumber.toLowerCase()) return -1;
+            score += 1;
+          } else if (f.creditId || f.creditNumber || b.creditId || b.creditNumber) {
+            return -1;
+          }
+          return score;
+        };
+
+        const paymentBaseLabel = (f: PaymentEntityGroup | null, b: PaymentEntityGroup | null) => {
+          const date = f?.date || b?.date || "";
+          const client = f?.clientName || b?.clientName || "";
+          const invNum = f?.invoiceNumber || b?.invoiceNumber || "";
+          const credNum = f?.creditNumber || b?.creditNumber || "";
+          const doc = invNum ? ` #${invNum}` : credNum ? ` credit #${credNum}` : "";
+          return `${date} ${client}${doc}`.trim();
+        };
+
+        if (Array.isArray(resp.payments)) {
+          const fbSorted = [...fbGroups.values()].sort((a, b) => a.key.localeCompare(b.key));
+          const bbSorted = [...bbGroups.values()].sort((a, b) => a.key.localeCompare(b.key));
+          const matchedBb = new Set<number>();
+          const pairsOut: Array<{ fb: PaymentEntityGroup | null; bb: PaymentEntityGroup | null }> =
+            [];
+
+          for (const f of fbSorted) {
+            let bestIdx = -1;
+            let bestScore = -1;
+            for (let i = 0; i < bbSorted.length; i += 1) {
+              if (matchedBb.has(i)) continue;
+              const s = matchScore(f, bbSorted[i]!);
+              if (s > bestScore) {
+                bestScore = s;
+                bestIdx = i;
+              }
+            }
+            if (bestIdx >= 0) {
+              matchedBb.add(bestIdx);
+              pairsOut.push({ fb: f, bb: bbSorted[bestIdx]! });
+            } else {
+              pairsOut.push({ fb: f, bb: null });
+            }
+          }
+          for (let i = 0; i < bbSorted.length; i += 1) {
+            if (!matchedBb.has(i)) pairsOut.push({ fb: null, bb: bbSorted[i]! });
+          }
+
+          for (const { fb: f, bb: b } of pairsOut) {
+            const base = paymentBaseLabel(f, b);
+            const pairKey = f?.key ?? b!.key;
+            if (!f && b) {
+              for (const [mKey, bm] of [...b.methods.entries()].sort((x, y) =>
+                x[0].localeCompare(y[0]),
+              )) {
+                check(
+                  `Payment / ${base} (${bm.method})`,
+                  redactor.alias("payment", `${pairKey}|${mKey}`),
+                  0,
+                  bm.minor,
+                );
+              }
+              continue;
+            }
+            if (f && !b) {
+              for (const [mKey, fm] of [...f.methods.entries()].sort((x, y) =>
+                x[0].localeCompare(y[0]),
+              )) {
+                check(
+                  `Payment / ${base} (${fm.method})`,
+                  redactor.alias("payment", `${pairKey}|${mKey}`),
+                  fm.minor,
+                  0,
+                );
+              }
+              continue;
+            }
+            const fbRem = new Map(f!.methods);
+            const bbRem = new Map(b!.methods);
+            // Pass 1: exact method match (case-insensitive).
+            for (const mKey of [...fbRem.keys()].sort()) {
+              if (!bbRem.has(mKey)) continue;
+              const fm = fbRem.get(mKey)!;
+              const bm = bbRem.get(mKey)!;
+              fbRem.delete(mKey);
+              bbRem.delete(mKey);
+              check(
+                `Payment / ${base} (${fm.method})`,
+                redactor.alias("payment", `${pairKey}|${mKey}`),
+                fm.minor,
+                bm.minor,
+              );
+            }
+            // Pass 2: unmatched methods on the same (date, entity) with identical amount -> method differs.
+            for (const mKey of [...fbRem.keys()].sort()) {
+              const fm = fbRem.get(mKey)!;
+              if (Number.isNaN(fm.minor)) continue;
+              const matchEntry = [...bbRem.entries()]
+                .sort((x, y) => x[0].localeCompare(y[0]))
+                .find(([, bm]) => bm.minor === fm.minor);
+              if (!matchEntry) continue;
+              const [bbMKey, bm] = matchEntry;
+              fbRem.delete(mKey);
+              bbRem.delete(bbMKey);
+              linesCompared += 1;
+              const anon = redactor.alias("payment", `${pairKey}|method|${mKey}|${bbMKey}`);
+              diffs.push({
+                reportType: bbType,
+                runSourceId: run.source_id,
+                period,
+                currency,
+                basis,
+                line: `Payment / ${base} (method differs: FreshBooks ${fm.method} vs BosBooks ${bm.method})`,
+                shareableLine: `${anon} (method differs: FreshBooks ${fm.method} vs BosBooks ${bm.method})`,
+                freshBooksAmount: formatMinor(fm.minor, decimals),
+                bosBooksAmount: formatMinor(bm.minor, decimals),
+                delta: formatMinor(0, decimals),
+                deltaMinor: 0,
+                category: "not_explained_yet",
+                reason: `Method differs: FreshBooks "${fm.method}" vs BosBooks "${bm.method}".`,
+              });
+            }
+            // If exactly one unmatched method remains on each side for the same entity, compare them directly.
+            if (fbRem.size === 1 && bbRem.size === 1) {
+              const [[fKey, fm]] = [...fbRem.entries()];
+              const [[bKey, bm]] = [...bbRem.entries()];
+              fbRem.delete(fKey);
+              bbRem.delete(bKey);
+              const anon = redactor.alias("payment", `${pairKey}|${fKey}|${bKey}`);
+              check(
+                `Payment / ${base} (FreshBooks ${fm.method} vs BosBooks ${bm.method})`,
+                `${anon} (FreshBooks ${fm.method} vs BosBooks ${bm.method})`,
+                fm.minor,
+                bm.minor,
+              );
+            }
+            for (const [mKey, fm] of [...fbRem.entries()].sort((x, y) =>
+              x[0].localeCompare(y[0]),
+            )) {
+              check(
+                `Payment / ${base} (${fm.method})`,
+                redactor.alias("payment", `${pairKey}|fb|${mKey}`),
+                fm.minor,
+                0,
+              );
+            }
+            for (const [mKey, bm] of [...bbRem.entries()].sort((x, y) =>
+              x[0].localeCompare(y[0]),
+            )) {
+              check(
+                `Payment / ${base} (${bm.method})`,
+                redactor.alias("payment", `${pairKey}|bb|${mKey}`),
+                0,
+                bm.minor,
+              );
+            }
+          }
         }
       } else if (bbType === "invoice-details") {
         const dateType = stringOrNull(resp.date_type)?.toLowerCase();
@@ -1302,6 +1533,7 @@ function coverageLines(result: ComparisonResult): string[] {
 
 /** How far apart, without giving a real amount away: with one side at zero the difference is one. */
 export function shareableDelta(d: ReportDifference): string {
+  if (d.deltaMinor === 0) return `${d.delta} ${d.currency}`;
   if (Number(d.bosBooksAmount) === 0) return "only in FreshBooks";
   if (Number(d.freshBooksAmount) === 0) return "only in BosBooks";
   return `${d.delta} ${d.currency}`;

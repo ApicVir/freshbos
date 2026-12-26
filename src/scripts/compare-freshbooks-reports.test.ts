@@ -1057,4 +1057,160 @@ describe("compareFreshBooksReports", () => {
       sqlite.close();
     }
   });
+
+  it("matches payments_collected by clientid, invoiceid, creditid and credit_number, reports method-only differences with both methods, and redacts --share output", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    const cad = (amount: string) => ({ amount, code: "CAD" });
+    try {
+      // 1) Rename client 10 and renumber invoice 2001 in BosBooks: must still match payment 3001 by clientid + invoiceid.
+      sqlite
+        .prepare("UPDATE clients SET organization = 'Acme Renamed Ltd' WHERE source_id = '10'")
+        .run();
+      sqlite
+        .prepare("UPDATE invoices SET invoice_number = 'RENUM-9901' WHERE source_id = '2001'")
+        .run();
+      expect(
+        compareFreshBooksReports(db, sqlite, { reportTypes: ["payments-collected"] }).differences,
+      ).toEqual([]);
+
+      // 2) Change ONLY the payment method on payment 3001 (Check in BosBooks vs Bank Transfer in FreshBooks).
+      sqlite.prepare("UPDATE payments SET type = 'Check' WHERE source_id = '3001'").run();
+      const methodRes = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["payments-collected"],
+      });
+      expect(methodRes.differences).toHaveLength(1);
+      const methodDiff = methodRes.differences[0]!;
+      expect(methodDiff.line).toContain("method differs");
+      expect(methodDiff.line).toContain("Bank Transfer");
+      expect(methodDiff.line).toContain("Check");
+      expect(methodDiff.deltaMinor).toBe(0);
+
+      const methodShared = formatShareableComparison(methodRes);
+      expect(methodShared).toContain("method differs");
+      expect(methodShared).toContain("Bank Transfer");
+      expect(methodShared).toContain("Check");
+      expect(methodShared).not.toContain("Acme");
+      expect(methodShared).not.toContain("INV-9901");
+      expect(methodShared).not.toContain("RENUM-9901");
+      expect(methodShared).not.toContain("1130.00");
+
+      // 3) Split payments on same day/client/invoice + prepayment credit matched by creditid + single-sided payments.
+      sqlite.prepare("UPDATE payments SET type = 'Bank Transfer' WHERE source_id = '3001'").run();
+      // Add a split payment on 2025-05-01 for invoice 2001: $60 Cash + $50 Wire in BosBooks
+      // (FreshBooks has $60 Cash + $50 Check).
+      sqlite
+        .prepare(
+          `INSERT INTO payments (source_id, invoice_source_id, client_source_id, type, currency_code, amount, date, visibility_state, raw_json)
+           VALUES ('3010', '2001', '10', 'Cash', 'CAD', '60.00', '2025-05-01', 0, '{}'),
+                  ('3011', '2001', '10', 'Wire', 'CAD', '50.00', '2025-05-01', 0, '{}')`,
+        )
+        .run();
+      // Add a prepayment credit (creditid 55, credit_number CN-55 in BosBooks vs CR-55 in FreshBooks).
+      sqlite
+        .prepare(
+          `INSERT INTO credit_notes (source_id, client_source_id, credit_number, credit_type, status, v3_status, currency_code, amount, date, visibility_state, raw_json)
+           VALUES ('55', '10', 'CN-55', 'prepayment', 'created', 'created', 'CAD', '200.00', '2025-05-02', 0, '{}')`,
+        )
+        .run();
+      // Add a BosBooks-only payment ($33.00) on 2025-05-03.
+      sqlite
+        .prepare(
+          `INSERT INTO payments (source_id, invoice_source_id, client_source_id, type, currency_code, amount, date, visibility_state, raw_json)
+           VALUES ('3012', '2001', '10', 'Cash', 'CAD', '33.00', '2025-05-03', 0, '{}')`,
+        )
+        .run();
+
+      changeReport(sqlite, "report:payments_collected", (r) => {
+        r.totals = [cad("1485.00")];
+        r.payments = [
+          {
+            date: "2025-04-15",
+            client: "Acme Corp",
+            clientid: 10,
+            invoice_number: "INV-9901",
+            invoiceid: 2001,
+            method: "Bank Transfer",
+            from_credit: false,
+            amount: cad("1130.00"),
+          },
+          {
+            date: "2025-05-01",
+            client: "Acme Corp",
+            clientid: 10,
+            invoice_number: "INV-9901",
+            invoiceid: 2001,
+            method: "Cash",
+            from_credit: false,
+            amount: cad("60.00"),
+          },
+          {
+            date: "2025-05-01",
+            client: "Acme Corp",
+            clientid: 10,
+            invoice_number: "INV-9901",
+            invoiceid: 2001,
+            method: "Check",
+            from_credit: false,
+            amount: cad("50.00"),
+          },
+          {
+            date: "2025-05-02",
+            client: "Acme Corp",
+            clientid: 10,
+            creditid: 55,
+            credit_number: "CR-55",
+            method: "—",
+            from_credit: false,
+            amount: cad("200.00"),
+          },
+          {
+            date: "2025-05-04",
+            client: "Secret Client",
+            clientid: 99,
+            invoice_number: "SECRET-99",
+            invoiceid: 9901,
+            method: "PayPal",
+            from_credit: false,
+            amount: cad("45.00"),
+          },
+        ];
+      });
+
+      const res = compareFreshBooksReports(db, sqlite, { reportTypes: ["payments-collected"] });
+      const lines = res.differences.map((d) => [d.line, d.delta]);
+      // Cash $60 matched; Credit #55 matched by clientid + creditid despite different client name & credit_number!
+      expect(lines.some(([l]) => l.includes("2025-05-02"))).toBe(false);
+      // Split payment $50 matched with method differs (Check vs Wire).
+      expect(
+        res.differences.some(
+          (d) =>
+            d.line.includes("2025-05-01") &&
+            d.line.includes("method differs") &&
+            d.line.includes("Check") &&
+            d.line.includes("Wire"),
+        ),
+      ).toBe(true);
+      // Single-sided payments on 2025-05-03 (BB only) and 2025-05-04 (FB only) are caught.
+      expect(res.differences.some((d) => d.line.includes("2025-05-03"))).toBe(true);
+      expect(res.differences.some((d) => d.line.includes("2025-05-04"))).toBe(true);
+
+      const shared = formatShareableComparison(res);
+      expect(shared).not.toContain("Acme");
+      expect(shared).not.toContain("Secret Client");
+      expect(shared).not.toContain("SECRET-99");
+      expect(shared).not.toContain("INV-9901");
+      expect(shared).not.toContain("CR-55");
+      expect(shared).not.toContain("CN-55");
+      expect(shared).not.toContain("33.00");
+      expect(shared).not.toContain("45.00");
+      expect(shared).not.toContain("50.00");
+      expect(shared).toContain("method differs");
+      expect(shared).toContain("Check");
+      expect(shared).toContain("Wire");
+      expect(shared).toContain("diff: only in FreshBooks");
+      expect(shared).toContain("diff: only in BosBooks");
+    } finally {
+      sqlite.close();
+    }
+  });
 });

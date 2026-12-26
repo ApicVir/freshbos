@@ -238,6 +238,13 @@ export type ReportRow = {
   rowKey?: string;
   /** The `rowKey` of the parent row that folds this row when collapsed (#1003). */
   parentKey?: string;
+  /** Source identifiers for matching report lines across systems (e.g. FreshBooks comparison). */
+  sourceIds?: {
+    clientId?: string | null;
+    invoiceId?: string | null;
+    creditId?: string | null;
+    creditNumber?: string | null;
+  };
 };
 
 export type Report = {
@@ -5600,6 +5607,9 @@ function buildReport(
       const incomeNote = (o: (typeof allIncomeRows)[number]) =>
         o.note || [o.sourceName, o.categoryName].filter(Boolean).join(" — ") || "—";
       const clientHref = (id: string | null | undefined) => (id ? `/clients/${id}` : null);
+      const creditNumberById = new Map(
+        getCreditRows().map((cn) => [cn.sourceId, cn.creditNumber ?? null]),
+      );
 
       type Line = {
         date: string;
@@ -5642,6 +5652,14 @@ function buildReport(
             null,
             p.invoiceSourceId && p.invoiceNumber ? `/invoices/${p.invoiceSourceId}` : null,
           ],
+          sourceIds: {
+            clientId: p.clientSourceId,
+            invoiceId: p.invoiceSourceId,
+            creditId: p.creditNoteSourceId,
+            creditNumber: p.creditNoteSourceId
+              ? (creditNumberById.get(p.creditNoteSourceId) ?? null)
+              : null,
+          },
           ...(allCurrencies ? { currency: cur } : {}),
         });
         const incomeRow = (
@@ -5662,6 +5680,7 @@ function buildReport(
           ],
           kind: "line",
           cellHrefs: [clientHref(o.clientSourceId)],
+          ...(o.clientSourceId ? { sourceIds: { clientId: o.clientSourceId } } : {}),
           ...(allCurrencies ? { currency: cur } : {}),
         });
         const out: Line[] = [];
@@ -5746,6 +5765,13 @@ function buildReport(
                 ],
                 kind: "line",
                 cellHrefs: [clientHref(d.clientSourceId)],
+                sourceIds: {
+                  clientId: d.clientSourceId,
+                  creditId: d.creditNoteSourceId,
+                  creditNumber: d.creditNoteSourceId
+                    ? (creditNumberById.get(d.creditNoteSourceId) ?? null)
+                    : null,
+                },
                 ...(allCurrencies ? { currency: cur } : {}),
               },
             });
@@ -5872,6 +5898,12 @@ function buildReport(
                 ],
                 kind: "line",
                 cellHrefs: [clientHref(cn.clientSourceId), null, invoiceHref],
+                sourceIds: {
+                  clientId: cn.clientSourceId,
+                  invoiceId: originPay?.invoiceSourceId ?? null,
+                  creditId: cn.sourceId,
+                  creditNumber: cn.creditNumber ?? null,
+                },
                 ...(allCurrencies ? { currency: cur } : {}),
               },
             });

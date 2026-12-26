@@ -97,6 +97,7 @@ export type LedgerLine = {
   invoiceSourceId: string | null;
   paymentSourceId: string | null;
   expenseSourceId: string | null;
+  creditNoteSourceId?: string | null;
   /** The expense category of a bill line (bills post per category line, #204). */
   categorySourceId?: string | null;
   /** How many lines a summed line stands for (a report's scoped ledger, see LedgerScope). */
@@ -479,6 +480,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       invoiceSourceId: d.invoiceSourceId,
       paymentSourceId: d.paymentSourceId,
       expenseSourceId: d.expenseSourceId,
+      ...(d.creditNoteSourceId ? { creditNoteSourceId: d.creditNoteSourceId } : {}),
     });
   }
 
@@ -498,6 +500,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     invoiceSourceId?: string | null;
     paymentSourceId?: string | null;
     expenseSourceId?: string | null;
+    creditNoteSourceId?: string | null;
     categorySourceId?: string | null;
   };
   let seq = 0;
@@ -528,6 +531,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       invoiceSourceId: a.invoiceSourceId ?? null,
       paymentSourceId: a.paymentSourceId ?? null,
       expenseSourceId: a.expenseSourceId ?? null,
+      ...(a.creditNoteSourceId ? { creditNoteSourceId: a.creditNoteSourceId } : {}),
       ...(a.categorySourceId ? { categorySourceId: a.categorySourceId } : {}),
     });
   };
@@ -932,6 +936,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       date: cn.date.slice(0, 10),
       currencyCode: cur(cn.currencyCode),
       clientSourceId: cn.clientSourceId,
+      creditNoteSourceId: cn.sourceId,
     };
 
     // ---- Credit refunds (any credit type): Dr Client Credits / Cr Cash ----
