@@ -17,8 +17,6 @@ export type RequestMeta = {
   url: string;
   cookie: string | null;
   authorization: string | null;
-  /** Optional Idempotency-Key header for money saves. */
-  idempotencyKey?: string | null;
   userAgent: string | null;
   /** First hop of X-Forwarded-Proto, if any. */
   forwardedProto: string | null;

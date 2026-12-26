@@ -143,7 +143,7 @@ export const save = defineOp({
   input: SaveDraftInput,
   run: async (ctx, { sourceId, body: rawBody }) => {
     const { [CLIENT_REQUEST_ID_KEY]: rawId, ...body } = rawBody;
-    const requestId = normalizeRequestId(rawId) ?? normalizeRequestId(ctx.request.idempotencyKey);
+    const requestId = normalizeRequestId(rawId);
     const scope = [ctx.session?.userSourceId ?? "", "create", "expenseDraftSave"];
     return withMoneySaveReceipt(
       ctx.db,

@@ -341,8 +341,7 @@ export const create = defineOp({
   input: ExpenseCreateSchema,
   run: async (ctx, input) => {
     const { [CLIENT_REQUEST_ID_KEY]: rawBodyId, ...body } = input;
-    const requestId =
-      normalizeRequestId(rawBodyId) ?? normalizeRequestId(ctx.request.idempotencyKey);
+    const requestId = normalizeRequestId(rawBodyId);
     const scope = [ctx.session?.userSourceId ?? "", "create", "expenses"];
     return withMoneySaveReceipt(ctx.db, scope, requestId, body, {
       replay: (stored) => {

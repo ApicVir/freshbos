@@ -704,7 +704,7 @@ describe("refused saves, blank ids, concurrency, scoping, and visibility", () =>
     expect(b.count("request_receipts")).toBe(1);
   });
 
-  it("handles deleted-and-restored records, JPY/KWD currencies, Idempotency-Key header, and older DB upgrade", async () => {
+  it("handles deleted-and-restored records, JPY/KWD currencies, and older DB upgrade", async () => {
     const { b, client } = await setupBook();
 
     // JPY and KWD invoices + payments replay cleanly across restart.
@@ -780,23 +780,22 @@ describe("refused saves, blank ids, concurrency, scoping, and visibility", () =>
     expect(b.count("payments")).toBe(3);
 
     // Hard-deleted tax payment: replay refuses with 409 instead of creating a duplicate.
-    const taxBody = { taxName: "GST", date: "2026-02-10", amount: "15.00" };
-    const taxCreated = await b.req("POST", "/api/tax-payments", taxBody, {
-      "Idempotency-Key": "hdr-tax-1",
-    });
+    const taxBody = {
+      taxName: "GST",
+      date: "2026-02-10",
+      amount: "15.00",
+      clientRequestId: "tax-1",
+    };
+    const taxCreated = await b.req("POST", "/api/tax-payments", taxBody);
     expect(taxCreated.status).toBe(201);
-    const taxReplay = await b.req("POST", "/api/tax-payments", taxBody, {
-      "Idempotency-Key": "hdr-tax-1",
-    });
+    const taxReplay = await b.req("POST", "/api/tax-payments", taxBody);
     expect(taxReplay.status).toBe(201);
     expect(taxReplay.json.replayed).toBe(true);
     expect(taxReplay.json.sourceId).toBe(taxCreated.json.sourceId);
     expect((await b.req("DELETE", `/api/tax-payments/${taxCreated.json.sourceId}`)).status).toBe(
       200,
     );
-    const afterTaxDelete = await b.req("POST", "/api/tax-payments", taxBody, {
-      "Idempotency-Key": "hdr-tax-1",
-    });
+    const afterTaxDelete = await b.req("POST", "/api/tax-payments", taxBody);
     expect(afterTaxDelete.status).toBe(409);
     expect(b.count("tax_payments")).toBe(0);
 
@@ -1093,5 +1092,18 @@ describe("refused saves, blank ids, concurrency, scoping, and visibility", () =>
     );
     expect(afterRefDelete.status).toBe(409);
     expect(vendor.sourceId).toBeTruthy();
+  });
+});
+
+describe("repeats and copies", () => {
+  it("reads the id from the body only, not from a header", async () => {
+    const { b } = await setupBook();
+    const body = { taxName: "GST", date: "2026-02-10", amount: "15.00" };
+    for (let i = 0; i < 2; i++)
+      expect(
+        (await b.req("POST", "/api/tax-payments", body, { "Idempotency-Key": "header-1" })).status,
+      ).toBe(201);
+    expect(b.count("tax_payments")).toBe(2);
+    expect(b.count("request_receipts")).toBe(0);
   });
 });

@@ -149,12 +149,10 @@ import { removeConnectionFor } from "./domain-banking";
 import { assertMaySendEmail } from "./domain-activity";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
-import { oneAtATime } from "../payments/charge-lock";
 import {
   canonicalMoneyKind,
   MONEY_CREATE_RESOURCES,
   normalizeRequestId,
-  receiptKey,
   withMoneySaveReceipt,
 } from "../request-receipts";
 import { perDatabase } from "../runtime/per-database";
@@ -741,8 +739,7 @@ export const create = defineOp({
   run: async (ctx, input) => {
     const { [CLIENT_REQUEST_ID_KEY]: rawBodyId, ...body } = input.body;
     const resource = writableResource(ctx, "POST", input);
-    const requestId =
-      normalizeRequestId(rawBodyId) ?? normalizeRequestId(ctx.request.idempotencyKey);
+    const requestId = normalizeRequestId(rawBodyId);
     if (!requestId) return createResource(ctx, { ...input, body });
     // Money saves persist their receipt in SQLite inside the same transaction as the record so
     // repeats survive restarts, changed payloads get 409, and concurrent clicks create one record.
@@ -2254,32 +2251,19 @@ export const action = defineOp({
         ? (getResource(ctx.db, resource, input.sourceId) as Record<string, unknown> | undefined)
         : undefined;
     // Email errors (not configured 503 / invalid recipient 400 / delivery failure 502) keep their status.
-    const isMoneyAction = input.action === "refund_credit" || input.action === "apply_credit";
-    const actionRequestId = isMoneyAction
-      ? (normalizeRequestId(body[CLIENT_REQUEST_ID_KEY]) ??
-        normalizeRequestId(body.requestId) ??
-        normalizeRequestId(ctx.request.idempotencyKey))
-      : null;
-    const actionBody =
-      actionRequestId &&
-      normalizeRequestId(body[CLIENT_REQUEST_ID_KEY]) === null &&
-      normalizeRequestId(body.requestId) === null
-        ? { ...body, [CLIENT_REQUEST_ID_KEY]: actionRequestId }
-        : body;
-    const runAction = () =>
-      executeResourceAction(ctx.db, resource, input.sourceId, input.action, actionBody, {
+    const result = await executeResourceAction(
+      ctx.db,
+      resource,
+      input.sourceId,
+      input.action,
+      body,
+      {
         actor: actorOf(ctx),
         emailAttachments,
         canSeeClient: clientFilterOf(ctx),
         portalHolderAuthorized: isOwnerOrAdmin(ctx),
-      });
-    const result = actionRequestId
-      ? await oneAtATime(
-          ctx.db,
-          `money-save:${receiptKey([actorOf(ctx).userSourceId, `action:${input.action}`], actionRequestId)}`,
-          runAction,
-        )
-      : await runAction();
+      },
+    );
     const replayed = "replayed" in result && result.replayed === true;
     // A restored template picks up from today, without billing the dates it missed (#325).
     if (!replayed && templateBefore && result.ok)

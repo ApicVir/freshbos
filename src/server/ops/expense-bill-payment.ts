@@ -93,8 +93,7 @@ export const markAsBillPayment = defineOp({
         billCheck.reason || "Recording bill payments isn't allowed for your role",
       );
 
-    const requestId =
-      normalizeRequestId(rawBodyId) ?? normalizeRequestId(ctx.request.idempotencyKey);
+    const requestId = normalizeRequestId(rawBodyId);
     const scope = [ctx.session?.userSourceId ?? "", "create", "markBillPayment"];
     return withMoneySaveReceipt(
       ctx.db,

@@ -40,7 +40,7 @@ export function canonicalMoneyKind(resource: string): string {
 }
 
 /**
- * Normalizes a request id from a request body or header. Blank, whitespace-only, null or
+ * Normalizes a request id from a request body. Blank, whitespace-only, null or
  * non-string values mean "no id" (accepted as a normal unkeyed save, never 400).
  */
 export function normalizeRequestId(value: unknown): string | null {

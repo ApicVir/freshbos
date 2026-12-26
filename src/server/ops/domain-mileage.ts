@@ -458,8 +458,7 @@ export const create = defineOp({
   input: TripCreateSchema,
   run: async (ctx, rawInput) => {
     const { [CLIENT_REQUEST_ID_KEY]: rawBodyId, ...input } = rawInput;
-    const requestId =
-      normalizeRequestId(rawBodyId) ?? normalizeRequestId(ctx.request.idempotencyKey);
+    const requestId = normalizeRequestId(rawBodyId);
     const scope = [ctx.session?.userSourceId ?? "", "create", "mileageTrips"];
     return withMoneySaveReceipt(ctx.db, scope, requestId, input, {
       replay: (stored) => {
