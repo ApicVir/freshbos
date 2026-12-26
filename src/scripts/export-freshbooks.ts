@@ -41,7 +41,8 @@ if (!accessToken) {
   process.exit(1);
 }
 
-const client = new FreshBooksClient({ ...config, freshBooksAccessToken: accessToken });
+// The same object, not a copy: the client reads the ids that are filled in below.
+const client = new FreshBooksClient(Object.assign(config, { freshBooksAccessToken: accessToken }));
 // The account id, business id and UUID are discovered from /users/me; set
 // FRESHBOOKS_BUSINESS_ID to choose a business when the login has several.
 const businessIdentity = await discoverBusinessIdentity();
