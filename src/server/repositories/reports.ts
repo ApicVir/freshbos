@@ -76,7 +76,7 @@ import {
   loadPrepaymentRule,
   loadTaxRules,
 } from "./account-mapping";
-import type { CategorySetting } from "./account-mapping";
+import type { CategorySetting, TaxSetting } from "./account-mapping";
 import { invoiceLineBasesMinor, isSalesCreditNote, loadTaxLines } from "./tax-lines";
 import type { TaxLine } from "./tax-lines";
 import type { LedgerLine, LedgerScope, ScopedLedgerLines } from "./ledger";
@@ -232,7 +232,7 @@ export type ReportRow = {
   currency?: string;
   /** A second, quieter line under the label: Revenue by Client's primary contact (#964). */
   sublabel?: string;
-  /** Tells apart rows with the same label when two periods are compared (a client's id). */
+  /** Identifies a row independently of its display label (a client's id or a tax's name). */
   key?: string;
   /** Stable identifier for a collapsible section or parent row (#1003). */
   rowKey?: string;
@@ -3247,7 +3247,15 @@ function buildReport(
     }
 
     case "tax-summary": {
-      const allTaxes = activeFirstTaxes(db.select().from(taxes).all());
+      const taxRules = loadTaxRules(db, business.expenseTaxRecoverable);
+      const liveTaxes = activeFirstTaxes(db.select().from(taxes).all());
+      // A period that ends in a locked one prints each tax's name, number and rate as they were when
+      // it was locked. A lock from before numbers were saved takes them from the same tax today.
+      const allTaxes: Array<Pick<TaxSetting, "name" | "number" | "amount">> =
+        taxRules.closeFor(period.end)?.settings.taxes.map((t) => ({
+          ...liveTaxes.find((l) => l.sourceId === t.sourceId),
+          ...t,
+        })) ?? liveTaxes;
       // Taxes are matched by name without regard to case (#970): "gst" on a line is the GST tax.
       const taxKey = (name: string) => name.trim().toLowerCase();
       const taxByName = new Map<string, (typeof allTaxes)[number]>();
@@ -3353,10 +3361,10 @@ function buildReport(
         number: string | null;
         rate: string;
         /**
-         * The rate charged in the period (#1409): the rate saved on its latest tax line, so a locked
-         * period keeps the rate it was charged at when the tax's rate changes in Settings.
+         * The rates charged in the period (#1409), as saved on its tax lines, so a locked period
+         * keeps the rate it was charged at when the tax's rate changes in Settings.
          */
-        charged: { rate: string; date: string } | null;
+        charged: Set<number>;
         /** Taxable sales (less credits), tax billed (less credits) and recoverable tax paid, minor units. */
         taxableMinor: number;
         billedMinor: number;
@@ -3378,7 +3386,7 @@ function buildReport(
             name: def?.name?.trim() || rawName.trim(),
             number: def?.number ?? null,
             rate: fallbackRate || def?.amount || "0",
-            charged: null,
+            charged: new Set(),
             taxableMinor: 0,
             billedMinor: 0,
             paidMinor: 0,
@@ -3404,9 +3412,7 @@ function buildReport(
       // On the cash basis an invoice's tax counts in the share of it paid in the period; credit
       // notes, other income and expenses count on their date. A vendor bill's tax counts on its
       // issue date (accrual) or as its payments in the period are made (cash, #160, #172).
-      const billCash = isCashTax
-        ? allocateBillCash(db, loadTaxRules(db, business.expenseTaxRecoverable), baseCurrency)
-        : null;
+      const billCash = isCashTax ? allocateBillCash(db, taxRules, baseCurrency) : null;
       const billPaymentIds = new Set<string>();
       if (billCash) {
         for (const bp of db.select().from(billPayments).all()) {
@@ -3418,7 +3424,7 @@ function buildReport(
         baseCurrency,
         invoices: getInvoiceData().invoices,
         invoiceLines: getInvoiceData().lines,
-        rules: loadTaxRules(db, business.expenseTaxRecoverable),
+        rules: taxRules,
       });
       // Taxable sales in total: each taxed line once, even with two taxes on it (each tax's row
       // shows the line's full amount, as FreshBooks does).
@@ -3445,13 +3451,8 @@ function buildReport(
         stepId = "",
       ): void => {
         const b = ensureBucket(tl.taxName, tl.rate);
-        const chargedRate = tl.rate?.trim();
-        if (
-          chargedRate &&
-          Number.isFinite(Number(chargedRate)) &&
-          (!b.charged || tl.date > b.charged.date)
-        )
-          b.charged = { rate: String(Number(chargedRate)), date: tl.date };
+        for (const rate of tl.rates ?? [tl.rate])
+          if (rate?.trim() && Number.isFinite(Number(rate))) b.charged.add(Number(rate));
         if (tl.source === "expense" || tl.source === "bill") {
           b.paidMinor -= owedMinor;
           b.purchasesMinor += share(purchaseBaseMinor(tl));
@@ -3646,9 +3647,12 @@ function buildReport(
         const label = b.number ? `${b.name} (#${b.number})` : b.name;
         const paid = remitted(b.remittedMinor);
         return {
+          key: b.name,
           label,
           cells: [
-            `${b.charged?.rate ?? b.rate}%`,
+            (b.charged.size ? [...b.charged].sort((x, y) => x - y) : [b.rate])
+              .map((rate) => `${rate}%`)
+              .join(", "),
             fromMinor(b.taxableMinor),
             fromMinor(b.billedMinor),
             fromMinor(b.purchasesMinor),
@@ -3745,17 +3749,27 @@ function buildReport(
       const taxKeyOf = (name: string) => name.trim().toLowerCase();
       const wanted = params.tax?.trim() ? taxKeyOf(params.tax) : null;
       const inPeriod = taxPaymentsForPeriod(db, currency, period.start, period.end);
-      // The taxes it can be filtered to: every configured tax, and any other a payment names.
+      const summary = runReport(db, "tax-summary", {
+        start: period.start,
+        end: period.end,
+        currency,
+        method: accountingMethod,
+      });
       const taxOptions = new Map<string, string>();
+      const offerTax = (name: string | null | undefined) => {
+        if (!name?.trim()) return;
+        const key = taxKeyOf(name);
+        if (!taxOptions.has(key)) taxOptions.set(key, name.trim());
+      };
       for (const t of db
         .select({ name: taxes.name, visibilityState: taxes.visibilityState })
         .from(taxes)
         .all())
-        if (isActiveTax(t) && t.name?.trim() && !taxOptions.has(taxKeyOf(t.name)))
-          taxOptions.set(taxKeyOf(t.name), t.name.trim());
+        if (isActiveTax(t)) offerTax(t.name);
       for (const tp of db.select({ taxName: taxPayments.taxName }).from(taxPayments).all())
-        if (tp.taxName.trim() && !taxOptions.has(taxKeyOf(tp.taxName)))
-          taxOptions.set(taxKeyOf(tp.taxName), tp.taxName.trim());
+        offerTax(tp.taxName);
+      // A tax can be renamed after the period was locked, before its first payment.
+      for (const row of summary.rows) offerTax(row.key);
       const taxLabel = wanted ? (taxOptions.get(wanted) ?? params.tax!.trim()) : null;
       const list = inPeriod
         .filter((tp) => !wanted || taxKeyOf(tp.taxName) === wanted)
@@ -3812,20 +3826,10 @@ function buildReport(
         kind: "total",
         currencySuffix: true,
       });
-      const summary = runReport(db, "tax-summary", {
-        start: period.start,
-        end: period.end,
-        currency,
-        method: accountingMethod,
-      });
       const netCol = summary.columns.findIndex((c) => c.key === "netTaxOwing") - 1;
       // One tax: its row of the summary (none when it had no activity).
       const taxRow = wanted
-        ? summary.rows.find(
-            (r) =>
-              r.kind === "line" &&
-              (taxKeyOf(r.label) === wanted || taxKeyOf(r.label).startsWith(`${wanted} (#`)),
-          )
+        ? summary.rows.find((r) => r.key && taxKeyOf(r.key) === wanted)
         : undefined;
       const owing = wanted
         ? n(taxRow?.cells[netCol] ?? 0)
