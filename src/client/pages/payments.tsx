@@ -3168,6 +3168,11 @@ export function OnlinePaymentsPage() {
                   <div style={{ fontSize: 22, fontWeight: 700, color: "var(--ui-navy)" }}>
                     {money(t.gross, cur || undefined)}
                   </div>
+                  {t.refunded > 0 && (
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      Refunded: {money(t.refunded, cur || undefined)}
+                    </div>
+                  )}
                   {t.hasFees && (
                     <div className="muted" style={{ fontSize: 12 }}>
                       Fees recorded: {money(t.fees, cur || undefined)}

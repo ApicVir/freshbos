@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { importDomainRecord } from "../../importers";
+import { billLinesBody, billLinesFromRaw } from "../../client/pages/bill-lines";
 import { createTestApp, TEST_OWNER } from "../test-utils";
 import { runReport } from "./reports";
 
@@ -203,6 +204,144 @@ describe("editing a bill", () => {
     expect((await edit(open, { issueDate: "2026-11-15" })).status).toBe(409);
     expect((await get(open)).issueDate).toBe("2026-12-05");
     expect((await edit(open, { amount: "315.00", notes: "Still open" })).status).toBe(200);
+  });
+
+  it("lets the bill form correct a description after tax rates or compounding change", async () => {
+    await api("POST", "resources/taxes", { name: "Local", amount: "10", compound: true });
+    const bill = await newBill({
+      issue_date: "2026-12-01",
+      due_date: "2026-12-31",
+      lines: [
+        { description: "Parts", amount: "100", taxName: "GST", taxPercent: "4" },
+        { description: "Tools", amount: "100", taxName: "GST", taxName2: "Local" },
+      ],
+    });
+    await pay(bill, "52.00", "2026-11-10");
+    await api("PUT", "settings/accounting", { financialLockDate: "2026-11-30" });
+    app.sqlite.exec("UPDATE taxes SET compound = (name = 'GST')");
+    const lines = billLinesFromRaw(
+      bill.rawJson,
+      bill.amount,
+      [
+        { name: "GST", percent: "5", compound: true },
+        { name: "Local", percent: "10" },
+      ],
+      [],
+      "CAD",
+    );
+    lines[0].description = "Replacement parts";
+    const body = billLinesBody(lines, true);
+    const result = await edit(bill, { lines: body });
+    expect(result.status, JSON.stringify(result.json.error)).toBe(200);
+    expect((await get(bill)).rawJson.lines).toEqual([
+      { ...bill.rawJson.lines[0], description: "Replacement parts" },
+      bill.rawJson.lines[1],
+    ]);
+    expect((await edit(bill, { lines: [{ ...body[0], taxPercent: "5" }, body[1]] })).status).toBe(
+      409,
+    );
+  });
+
+  it("refuses money edits on an open bill with a payment in the locked period", async () => {
+    await api("POST", "resources/taxes", { name: "Field", amount: "10", recoverable: true });
+    const bill = await api("POST", "resources/bills", {
+      vendorSourceId: vendor.sourceId,
+      bill_number: "B-LOCK",
+      issue_date: "2026-12-01",
+      due_date: "2026-12-31",
+      currencyCode: "CAD",
+      lines: [{ category: "Supplies", description: "Original", amount: "100.00" }],
+    });
+    const payment = await pay(bill, "55.00", "2026-11-10");
+    await api("PUT", "settings/accounting", { financialLockDate: "2026-11-30" });
+
+    const novCash = () => {
+      const pl = runReport(app.db, "profit-loss", {
+        start: "2026-11-01",
+        end: "2026-11-30",
+        currency: "CAD",
+        method: "cash",
+      });
+      const tax = runReport(app.db, "tax-summary", {
+        start: "2026-11-01",
+        end: "2026-11-30",
+        currency: "CAD",
+        method: "cash",
+      });
+      return {
+        expenses: pl.summaryCards?.find((c) => c.label === "Total Expenses")?.value,
+        tax: tax.summaryCards?.find((c) => c.label === "Net Tax Owing")?.value,
+      };
+    };
+    const before = novCash();
+    expect(before).toEqual({ expenses: 55, tax: 0 });
+
+    // Adding tax, changing amount, changing category, currency, vendor, draft or deleting are refused.
+    const taxEdit = await edit(bill, {
+      lines: [
+        {
+          category: "Supplies",
+          description: "Original",
+          amount: "100.00",
+          taxName: "Field",
+          taxPercent: 10,
+        },
+      ],
+    });
+    expect(taxEdit.status).toBe(409);
+    expect(taxEdit.json.error).toContain(payment.sourceId);
+    expect(taxEdit.json.error).toMatch(/Nov 10, 2026|2026-11-10/);
+    expect(taxEdit.json.error).toContain("Settings → Accounting");
+
+    expect((await edit(bill, { lines: [{ category: "Supplies", amount: "120.00" }] })).status).toBe(
+      409,
+    );
+    expect((await edit(bill, { lines: [{ category: "Travel", amount: "100.00" }] })).status).toBe(
+      409,
+    );
+    expect((await edit(bill, { currencyCode: "USD" })).status).toBe(409);
+    expect((await edit(bill, { status: "draft" })).status).toBe(409);
+    const otherVendor = await api("POST", "resources/billVendors", { name: "Other Supplier" });
+    expect((await edit(bill, { vendorSourceId: otherVendor.sourceId })).status).toBe(409);
+    expect((await app.request("DELETE", "/api/resources/bills/" + bill.sourceId)).status).toBe(409);
+    expect(novCash()).toEqual(before);
+
+    // Non-money edits (note, due date, bill number, line description) still work.
+    expect(
+      (
+        await edit(bill, {
+          notes: "Memo",
+          dueDate: "2027-01-15",
+          billNumber: "B-LOCK-2",
+          lines: [{ category: "Supplies", description: "Clarified", amount: "100.00" }],
+        })
+      ).status,
+    ).toBe(200);
+    expect(novCash()).toEqual(before);
+
+    // A bill whose payments are all after the lock date can still be edited.
+    const openBill = await api("POST", "resources/bills", {
+      vendorSourceId: vendor.sourceId,
+      bill_number: "B-OPEN",
+      issue_date: "2026-12-01",
+      currencyCode: "CAD",
+      lines: [{ category: "Supplies", amount: "100.00" }],
+    });
+    await pay(openBill, "55.00", "2026-12-05");
+    expect(
+      (
+        await edit(openBill, {
+          lines: [
+            {
+              category: "Supplies",
+              amount: "100.00",
+              taxName: "Field",
+              taxPercent: 10,
+            },
+          ],
+        })
+      ).status,
+    ).toBe(200);
   });
 
   it("keeps a line's saved compound tax order and total when editing after tax settings change", async () => {

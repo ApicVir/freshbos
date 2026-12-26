@@ -47,6 +47,7 @@ import {
   scheduleAlarmAt,
 } from "./recurring";
 import type { Deps, RecordEvent } from "./recurring";
+import { recordRetainerHistory } from "./mrr-history";
 import { storedMoney } from "../../shared/money";
 
 type Retainer = typeof retainers.$inferSelect;
@@ -312,6 +313,9 @@ function advance(
   raw.occurrences = count;
   delete raw.issue_error;
   if (failed) raw.issue_error = failed;
+  const today = finished ? businessToday(loadReportBusinessInfo(db)) : "";
+  if (finished)
+    recordRetainerHistory(db, [r.sourceId], today, { backfill: true, backfillOnly: true });
   db.update(retainers)
     .set({
       nextIssueDate: finished ? null : next,
@@ -321,6 +325,7 @@ function advance(
     })
     .where(eq(retainers.sourceId, r.sourceId))
     .run();
+  if (finished) recordRetainerHistory(db, [r.sourceId], today);
 }
 
 /**

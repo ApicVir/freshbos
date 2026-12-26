@@ -94,6 +94,7 @@ import { getBusinessProfile } from "../settings-store";
 import { describeAudit, describeEventPayload, readAudit } from "../../shared/audit-changes";
 import { isRecord } from "../app-helpers";
 import { loadReportRefunds } from "./report-refunds";
+import { paymentRefunds } from "../payments/refunds";
 import {
   creditRefunds,
   isOverpaymentCreditType,
@@ -154,11 +155,13 @@ import { booksCached, memoOn, requestCached } from "./request-cache";
 import { IMPORT_ADJUSTMENT_KEY, LEGACY_IMPORT_ADJUSTMENT_KEY } from "../../shared/late-payments";
 import {
   isRecurringActive,
+  isRetainerActive,
   loadRecurringEvents,
   minDay,
   monthEnds,
   monthLabel,
   recurringTimeline,
+  retainerHistoryKey,
   statesAt,
 } from "../recurring/mrr-history";
 import {
@@ -3300,16 +3303,30 @@ function buildReport(
         : sumMoney(periodInvoices.map((i) => i.amount));
       // Total Invoiced covers the documents Taxable Invoiced does (#378): other income (cash, on its
       // date, either basis) adds, and a sales credit note takes off, on its date (accrual) or as it
-      // is refunded (cash), the same as its tax.
-      const otherIncomeInPeriod = sumMoney(
-        visible(db.select().from(otherIncomes).all())
-          .filter(
-            (oi) =>
-              oi.visibilityState !== 1 &&
-              (oi.currencyCode || baseCurrency).toUpperCase() === currency &&
-              inRange(oi.date, period.start, period.end),
-          )
-          .map((oi) => n(oi.amount)),
+      // is refunded (cash), the same as its tax. Refunded tips / Card Rounding keep their original
+      // receipt on their own date and take off each refund on its date, matching Profit & Loss (#712).
+      const reportRefunds = getReportRefunds();
+      const visibleOtherIncomes = visible(db.select().from(otherIncomes).all()).filter(
+        (oi) =>
+          oi.visibilityState !== 1 && (oi.currencyCode || baseCurrency).toUpperCase() === currency,
+      );
+      const otherIncomeIds = new Set(visibleOtherIncomes.map((oi) => oi.sourceId));
+      const otherIncomeInPeriod = addMoney(
+        sumMoney(
+          visibleOtherIncomes
+            .filter((oi) => inRange(oi.date, period.start, period.end))
+            .map((oi) => reportRefunds.received.get(`otherIncomes:${oi.sourceId}`) ?? n(oi.amount)),
+        ),
+        -sumMoney(
+          reportRefunds.lines
+            .filter(
+              (l) =>
+                l.table === "otherIncomes" &&
+                otherIncomeIds.has(l.sourceId) &&
+                inRange(l.date, period.start, period.end),
+            )
+            .map((l) => l.amount),
+        ),
       );
       const salesCreditsInPeriod = isCashTax
         ? sumMoney(
@@ -4786,7 +4803,9 @@ function buildReport(
         amount: number;
       };
       const refunds: Refund[] = [];
-      if (!ownExpenses && !chosenClients() && limitTo !== "clients" && !projectId) {
+      // Client Access counts like the Clients filter: a member limited to some clients sees only
+      // their expenses, so business-wide refunds stay out of their report.
+      if (!ownExpenses && !allowClient && !chosenClients() && limitTo !== "clients" && !projectId) {
         for (const { m, tx } of db
           .select({ m: bankTransactionMatches, tx: bankTransactions })
           .from(bankTransactionMatches)
@@ -5768,6 +5787,103 @@ function buildReport(
             row: incomeRow(o, r.date, "Refund", note, amount),
           });
         }
+        // Refunds of client credits (prepayments, overpayments, and plain sales credit notes):
+        // each refund pays cash out on its own date (Dr Client Credits / Cr Cash), matching the
+        // Balance Sheet and Cash Flow. Filters keep or leave out each refund with the credit it
+        // refunds (or with the invoice payment that created an invoice-backed overpayment credit).
+        const creditRows = visible(getCreditRows()).filter(
+          (cn) =>
+            cn.visibilityState !== 1 &&
+            (cn.v3Status ?? cn.status ?? "").toLowerCase() !== "draft" &&
+            (cn.currencyCode || baseCurrency).toUpperCase() === cur &&
+            clientOk(cn.clientSourceId),
+        );
+        for (const cn of creditRows) {
+          const cnRefunds = creditRefunds(cn.rawJson);
+          if (cnRefunds.length === 0) continue;
+          const overpayment = isOverpaymentCreditType(cn.creditType);
+          const prepayment = isPrepaymentCreditType(cn.creditType);
+          const prepaymentCash = prepayment && getPrepaymentRule()(cn.date);
+          const linkedPayId =
+            overpayment &&
+            isRecord(cn.rawJson) &&
+            typeof cn.rawJson.overpayment_payment_source_id === "string"
+              ? cn.rawJson.overpayment_payment_source_id
+              : null;
+          const linkedPay = linkedPayId ? payById.get(linkedPayId) : undefined;
+          const invId = overpayment ? overpaymentInvoiceSourceId(cn) : null;
+          const originPay =
+            !linkedPay && invId
+              ? cashPays
+                  .filter((p) => p.invoiceSourceId === invId)
+                  .sort(
+                    (a, b) =>
+                      Number(Boolean(cn.date && a.date > cn.date)) -
+                        Number(Boolean(cn.date && b.date > cn.date)) ||
+                      b.date.localeCompare(a.date) ||
+                      // On a split day, follow the receipt that went over the invoice total.
+                      Number((getInvoiceCash().byEntry.get(b.sourceId)?.excessMinor ?? 0) > 0) -
+                        Number((getInvoiceCash().byEntry.get(a.sourceId)?.excessMinor ?? 0) > 0),
+                  )[0]
+              : undefined;
+          const kind = linkedPay
+            ? ("credit" as const)
+            : originPay
+              ? payKind(originPay)
+              : ("credit" as const);
+          if (!shows(kind)) continue;
+          const paymentForCell =
+            kind === "checkout-links" ? "Checkout Link" : kind === "invoice" ? "Invoice" : "Credit";
+          const invoiceCell = originPay?.invoiceNumber ? `#${originPay.invoiceNumber}` : "—";
+          const invoiceHref =
+            originPay?.invoiceSourceId && originPay?.invoiceNumber
+              ? `/invoices/${originPay.invoiceSourceId}`
+              : null;
+          const creditLabel = overpayment
+            ? `Overpayment credit #${cn.creditNumber ?? cn.sourceId}`
+            : prepayment
+              ? `Prepayment #${cn.creditNumber ?? cn.sourceId}`
+              : `Credit note #${cn.creditNumber ?? cn.sourceId}`;
+          for (const r of cnRefunds) {
+            const rDate = (r.date ?? "").slice(0, 10);
+            if (!rDate || !inRange(rDate, period.start, period.end)) continue;
+            const amount = -n(r.amount);
+            if (amount === 0) continue;
+            // Filter method matches the receipt that brought the cash in: the linked payment's
+            // method, Unspecified for prepayments / standalone overpayments (which have no method),
+            // or the refund's own method for a plain sales credit note (which has no receipt line).
+            const filterMethod = linkedPay
+              ? linkedPay.type || "Payment"
+              : originPay
+                ? originPay.type || "Payment"
+                : overpayment || prepaymentCash
+                  ? UNSPECIFIED_METHOD
+                  : r.method || UNSPECIFIED_METHOD;
+            const note = r.note
+              ? `Refund of ${creditLabel} — ${r.note}`
+              : `Refund of ${creditLabel}`;
+            out.push({
+              date: rDate,
+              amount,
+              method: filterMethod,
+              refund: true,
+              row: {
+                label: rDate,
+                cells: [
+                  clientName(cn.clientSourceId),
+                  paymentForCell,
+                  invoiceCell,
+                  "Refund",
+                  note,
+                  amount,
+                ],
+                kind: "line",
+                cellHrefs: [clientHref(cn.clientSourceId), null, invoiceHref],
+                ...(allCurrencies ? { currency: cur } : {}),
+              },
+            });
+          }
+        }
         return out.sort((a, b) => b.date.localeCompare(a.date));
       };
 
@@ -6580,48 +6696,131 @@ function buildReport(
       const allOrders = visible(db.select().from(onlinePaymentOrders).all()).filter(
         (o) => (o.currencyCode || baseCurrency).toUpperCase() === currency,
       );
-      const list = allOrders.filter((o) => inRange(o.transactionDate, period.start, period.end));
-      // Refunds of a Stripe payment (src/server/payments/refunds.ts); the order keeps the gross.
-      const refundedOf = (o: (typeof allOrders)[number]) =>
-        n(isRecord(o.rawJson) ? (o.rawJson.refunded_amount as string | undefined) : 0);
-      // Net after refunds (#378): the gateway's stored net (gross less its fee) is what was paid
-      // out before any refund, so a refund comes off it the same as off a computed net.
-      const netOf = (o: (typeof allOrders)[number]) =>
-        o.netAmount
-          ? addMoney(n(o.netAmount), -refundedOf(o))
-          : addMoney(n(o.amount), -n(o.feeAmount), -refundedOf(o));
+      const payIds = [
+        ...new Set(
+          allOrders.map((o) => o.paymentSourceId).filter((id): id is string => Boolean(id)),
+        ),
+      ];
+      const payRefundsById = new Map<string, ReturnType<typeof paymentRefunds>>();
+      if (payIds.length > 0) {
+        for (const p of db
+          .select({ sourceId: payments.sourceId, rawJson: payments.rawJson })
+          .from(payments)
+          .where(
+            and(
+              inJsonArray(payments.sourceId, payIds),
+              sql`case when json_valid(${payments.rawJson}) then json_type(${payments.rawJson}, '$.stripe_refunds') end = 'array'`,
+            ),
+          )
+          .all()) {
+          const dated = paymentRefunds(p.rawJson).filter(
+            (r) =>
+              r.status === "succeeded" &&
+              typeof r.date === "string" &&
+              r.date.length >= 10 &&
+              n(r.amount) > 0,
+          );
+          if (dated.length > 0) payRefundsById.set(p.sourceId, dated);
+        }
+      }
       const invById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
 
-      const rows: ReportRow[] = list
-        .sort((a, b) => (b.transactionDate ?? "").localeCompare(a.transactionDate ?? ""))
-        .map((o) => {
-          const inv = o.invoiceSourceId ? invById.get(o.invoiceSourceId) : undefined;
-          const gross = n(o.amount);
-          const refunded = refundedOf(o);
-          const fee = n(o.feeAmount);
-          const net = netOf(o);
-          return {
-            label: (o.transactionDate ?? "").slice(0, 10),
-            cells: [
-              clientName(o.clientSourceId ?? inv?.clientSourceId),
-              inv?.invoiceNumber ? `#${inv.invoiceNumber}` : (o.invoiceSourceId ?? "—"),
-              o.gateway || "—",
-              o.chargeId ?? "—",
-              (o.status || "—").toUpperCase(),
-              gross,
-              refunded,
-              fee,
-              net,
-            ],
-            kind: "line",
-          };
-        });
+      type OnlineEntry = {
+        date: string;
+        sortKey: string;
+        order: (typeof allOrders)[number];
+        status: string;
+        charge: string;
+        gross: number;
+        refunded: number;
+        fee: number;
+        net: number;
+      };
+      const entries: OnlineEntry[] = [];
+      for (const o of allOrders) {
+        const datedRefunds = o.paymentSourceId ? (payRefundsById.get(o.paymentSourceId) ?? []) : [];
+        // Refunds of a Stripe/PayPal payment (src/server/payments/refunds.ts) each go on their own
+        // day so later refunds don't rewrite a closed period; undated legacy/imported totals stay
+        // on the order's own date.
+        const rawRefunded = n(
+          isRecord(o.rawJson) ? (o.rawJson.refunded_amount as string | undefined) : 0,
+        );
+        const datedTotal = sumMoney(datedRefunds.map((r) => n(r.amount)));
+        const undatedRefunded =
+          datedRefunds.length === 0 ? rawRefunded : Math.max(0, addMoney(rawRefunded, -datedTotal));
 
-      const totGross = sumMoney(list.map((o) => n(o.amount)));
-      const totRefunded = sumMoney(list.map(refundedOf));
-      const totFee = sumMoney(list.map((o) => n(o.feeAmount)));
-      const totNet = sumMoney(list.map(netOf));
-      if (list.length === 0) {
+        if (inRange(o.transactionDate, period.start, period.end)) {
+          const gross = n(o.amount);
+          const fee = n(o.feeAmount);
+          // Net after refunds (#378): the gateway's stored net (gross less its fee) is what was paid
+          // out before any refund, so any undated refund comes off it the same as off a computed net.
+          const net = o.netAmount
+            ? addMoney(n(o.netAmount), -undatedRefunded)
+            : addMoney(gross, -fee, -undatedRefunded);
+          const rawStatus = (o.status || "—").toUpperCase();
+          const status =
+            datedRefunds.length > 0 &&
+            undatedRefunded === 0 &&
+            (rawStatus === "REFUNDED" || rawStatus === "PARTIALLY_REFUNDED")
+              ? "PAID"
+              : rawStatus;
+          const date = (o.transactionDate ?? "").slice(0, 10);
+          entries.push({
+            date,
+            sortKey: `${date}:0:${o.sourceId}`,
+            order: o,
+            status,
+            charge: o.chargeId ?? "—",
+            gross,
+            refunded: undatedRefunded,
+            fee,
+            net,
+          });
+        }
+
+        for (const r of datedRefunds) {
+          const date = r.date.slice(0, 10);
+          if (!inRange(date, period.start, period.end)) continue;
+          const amount = n(r.amount);
+          entries.push({
+            date,
+            sortKey: `${date}:1:${r.id}`,
+            order: o,
+            status: "REFUND",
+            charge: o.chargeId ?? r.id,
+            gross: 0,
+            refunded: amount,
+            fee: 0,
+            net: -amount,
+          });
+        }
+      }
+
+      entries.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+      const rows: ReportRow[] = entries.map((e) => {
+        const inv = e.order.invoiceSourceId ? invById.get(e.order.invoiceSourceId) : undefined;
+        return {
+          label: e.date,
+          cells: [
+            clientName(e.order.clientSourceId ?? inv?.clientSourceId),
+            inv?.invoiceNumber ? `#${inv.invoiceNumber}` : (e.order.invoiceSourceId ?? "—"),
+            e.order.gateway || "—",
+            e.charge,
+            e.status,
+            e.gross,
+            e.refunded,
+            e.fee,
+            e.net,
+          ],
+          kind: "line",
+        };
+      });
+
+      const totGross = sumMoney(entries.map((e) => e.gross));
+      const totRefunded = sumMoney(entries.map((e) => e.refunded));
+      const totFee = sumMoney(entries.map((e) => e.fee));
+      const totNet = sumMoney(entries.map((e) => e.net));
+      if (entries.length === 0) {
         rows.push({
           label: "No online payments in this period",
           cells: ["", "", "", "", "", "", "", "", ""],
@@ -6640,7 +6839,7 @@ function buildReport(
         ...base,
         title: "Online Payments",
         subtitle: `Gateway Payouts & Transactions (${currency})`,
-        ...(list.some((o) => stripeConvertedFeeNote(o.rawJson, currency))
+        ...(entries.some((e) => e.fee > 0 && stripeConvertedFeeNote(e.order.rawJson, currency))
           ? {
               footnotes: [
                 "Some Stripe fees are approximate: Stripe charged them in the account's settlement currency, and they are converted at Stripe's exchange rate for the payment. Stripe's own figures are shown on each payment in Payments → Online Payments.",
@@ -8573,7 +8772,7 @@ function buildReport(
         // Retainers count as the Retainer Summary does: active, not archived, client not deleted.
         // Their fee carries no tax.
         ...visible(db.select().from(retainers).all()).map((r): Source => ({
-          sourceId: `retainer:${r.sourceId}`,
+          sourceId: retainerHistoryKey(r.sourceId),
           clientSourceId: r.clientSourceId,
           label: r.title || "Retainer",
           status: r.status,
@@ -8584,12 +8783,9 @@ function buildReport(
           currencyCode: r.currencyCode,
           visibilityState: r.visibilityState,
           updatedAt: r.updatedAt,
-          active:
-            isRecurringActive(r) &&
-            !/archiv/i.test(r.status ?? "") &&
-            !deletedClients.has(r.clientSourceId ?? ""),
+          active: isRetainerActive(r) && !deletedClients.has(r.clientSourceId ?? ""),
           netShare: 1,
-          eventsKey: null,
+          eventsKey: retainerHistoryKey(r.sourceId),
           // A retainer's "Number of invoices" lives in its raw JSON, as the retainer engine reads
           // it (src/server/recurring/retainers.ts).
           ...retainerOccurrences(r.rawJson),
@@ -8603,14 +8799,8 @@ function buildReport(
         Math.round(
           toMinor(n(s.amount)) * (shareOf.get(sourceId) ?? 1) * occurrencesPerYear(s.frequency),
         );
-      const profiles = all.filter(
-        (p) =>
-          p.active &&
-          inCurrency(p.currencyCode) &&
-          // A profile counts when it was created on or before the end of the period.
-          (!p.createDate || p.createDate.slice(0, 10) <= period.end),
-      );
-      const current = new Set(profiles.map((p) => p.sourceId));
+      const profiles: Source[] = [];
+      const current = new Set<string>();
       /**
        * Each running source's upcoming issue dates up to `until`, from its next issue date, ending
        * when a template's remaining invoices run out (#972: a template set to stop after 12 invoices
@@ -8661,17 +8851,28 @@ function buildReport(
       let projectionStops = false;
       for (const p of all) {
         const deletedAt = deletedClientSince.get(p.clientSourceId ?? "");
+        const history = (p.eventsKey && events.get(p.eventsKey)) || [];
         const timeline = recurringTimeline(
           {
             ...p,
             // Stopped when its client was deleted, not at the template's own last edit.
-            ...(deletedAt && isRecurringActive(p)
+            ...(deletedAt &&
+            (p.sourceId.startsWith("retainer:") ? isRetainerActive(p) : isRecurringActive(p))
               ? { updatedAt: deletedAt > (p.updatedAt ?? "") ? deletedAt : p.updatedAt }
               : {}),
           },
-          (p.eventsKey && events.get(p.eventsKey)) || [],
+          history,
           today,
         );
+        // Monthly and Annualized use the same history as the chart, even for a single past month.
+        const started = !p.createDate || p.createDate.slice(0, 10) <= period.end;
+        const hasHistory = history.length > 0 || Boolean(p.updatedAt);
+        const atEnd =
+          period.end < today && hasHistory ? statesAt(timeline, [period.end])[0] : started && p;
+        if (atEnd && atEnd.active && inCurrency(atEnd.currencyCode)) {
+          profiles.push({ ...p, ...atEnd });
+          current.add(p.sourceId);
+        }
         const ends = projectionEnd(p);
         const annual = statesAt(timeline, months).map((st, i) => {
           if (!st || !st.active || !inCurrency(st.currencyCode)) return 0;

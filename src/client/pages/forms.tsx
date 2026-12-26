@@ -6090,9 +6090,9 @@ export function PaymentModal({
   // In thousandths: exact for KWD's fils as well as cents.
   const excessCents = toThousandths(amount) - toThousandths(Math.max(0, outstanding));
   // The client's credit in this currency can pay the invoice instead, in one click.
-  // Only this client's credits (#492).
+  // Only this client's credits (#492), archived included: archiving only tidies the list.
   const creditsQuery = useResourceList<GenericRow>("creditNotes", undefined, {
-    list: { clientSourceId: clientSourceId ?? undefined },
+    list: { clientSourceId: clientSourceId ?? undefined, includeArchived: true },
     enabled: Boolean(clientSourceId),
   });
   const credits = availableCredits(creditsQuery.data ?? [], clientSourceId, currency);
