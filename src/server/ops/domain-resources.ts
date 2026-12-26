@@ -1505,16 +1505,20 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     if (settingNewExpenseMatch) assertExpenseUnmatched(db, newExpenseMatch!, sourceId);
     const currencyCode =
       stringOrNull(body.currencyCode ?? existingRecord.currencyCode)?.toUpperCase() ?? null;
+    // Reconciliation treats an imported line without a code as the business currency.
+    const baseCurrency = getBusinessProfile(db).currency.toUpperCase();
+    const effectiveCurrency = currencyCode || baseCurrency;
     const currencyChanged =
-      currencyCode?.toUpperCase() !== stringOrNull(existingRecord.currencyCode)?.toUpperCase();
+      effectiveCurrency !==
+      (stringOrNull(existingRecord.currencyCode) || baseCurrency).toUpperCase();
     let amount = stringOrNull(existingRecord.amount);
     if (body.amount !== undefined || currencyChanged) {
       const value = body.amount !== undefined ? body.amount : amount;
       if (typeof value !== "string" && typeof value !== "number")
         throw new OpError(400, "Enter the amount as a number, like 125.50");
-      const problem = moneyAmountProblem(value, currencyCode);
+      const problem = moneyAmountProblem(value, effectiveCurrency);
       if (problem) throw new OpError(400, problem);
-      amount = storedMoney(value, currencyCode);
+      amount = storedMoney(value, effectiveCurrency);
     }
     const date = stringOrNull(body.date ?? existingRecord.date);
     // Changing a matched line's amount, currency or date breaks its match (transfer pair, expense,

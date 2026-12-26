@@ -1123,6 +1123,17 @@ describe("the lock date", () => {
     // Matching the bank line to the bill payment deletes the auto-created expense.
     await match(tx.sourceId, "bill_payment", bp.sourceId);
 
+    // Filling a missing currency on an imported line must not free it for a second expense.
+    app.db
+      .update(bankTransactions)
+      .set({ currencyCode: null })
+      .where(eq(bankTransactions.sourceId, tx.sourceId))
+      .run();
+    const filled = await api("PUT", `resources/bankTransactions/${tx.sourceId}`, {
+      currencyCode: "USD",
+    });
+    expect(filled.status).toBe("matched");
+
     // Every way of bringing that deleted expense back is refused while the line is matched.
     for (const [method, path, body] of [
       ["POST", `resources/expenses/${autoExpId}/actions/restore`, {}],
