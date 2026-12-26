@@ -300,7 +300,7 @@ function loadRecordPairs(
               displayStatus: stringOrNull(r.display_status),
               visibilityState: Number(r.vis_state ?? r.visibility_state ?? 0),
             })
-          : Number(r.vis_state ?? r.visibility_state ?? 0) !== 1 && !row?.from_credit;
+          : Number(r.vis_state ?? r.visibility_state ?? 0) !== 1 && !r.from_credit;
       return {
         label: `${table.slice(0, -1)} ${id}`,
         freshBooks: raw

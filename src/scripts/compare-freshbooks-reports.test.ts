@@ -384,6 +384,29 @@ describe("compareFreshBooksReports", () => {
     }
   });
 
+  it("doesn't count a payment made from a credit as missing cash", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    try {
+      // FreshBooks has a $50 payment from a credit that isn't in BosBooks, beside a $10 cash error.
+      sqlite
+        .prepare(
+          `INSERT INTO source_records (id, export_id, endpoint_id, source_id, raw_json, imported_at)
+           SELECT 'credit-payment', export_id, endpoint_id, '3002', json_set(raw_json,
+             '$.amount.amount', '50.00', '$.from_credit', json('true')), imported_at
+           FROM source_records WHERE endpoint_id = 'payments' AND source_id = '3001'`,
+        )
+        .run();
+      sqlite.prepare("UPDATE payments SET amount = '1120.00' WHERE source_id = '3001'").run();
+      const total = compareFreshBooksReports(db, sqlite).differences.find(
+        (d) => d.reportType === "payments-collected" && d.line === "Total Collected",
+      );
+      expect(total).toMatchObject({ delta: "-10.00", category: "import_bug" });
+      expect(total!.reason).not.toContain("3002");
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("doesn't call a record someone edited in BosBooks after the import an import bug", () => {
     const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
     try {
