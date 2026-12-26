@@ -70,6 +70,7 @@ import { paymentGatewayInfo, paymentNote } from "../../shared/payment-list";
 import { Dropdown, EmptyState, Loading, PageHeader, rowKeys, StatusBadge } from "../components/ui";
 import { DatePicker, FileButton } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
+import { oncePerRecord } from "../lib/once-per-record";
 import { useClientsByIds, usePickedClient } from "../lib/client-picker";
 import { ClientPicker, OwedInvoicePicker } from "../components/client-picker";
 import { overpaymentThousandths } from "../lib/payment-overpay";
@@ -385,6 +386,7 @@ export function PaymentsPage() {
   const [showOtherImport, setShowOtherImport] = useState(false);
 
   const createCreditNote = useCreateResource("creditNotes");
+  const [copyOnce] = useState(oncePerRecord);
   const qc = useQueryClient();
   const deleteCreditNote = useDeleteResource("creditNotes");
   const updateCreditNote = useUpdateResource("creditNotes");
@@ -1805,10 +1807,12 @@ export function PaymentsPage() {
                 ),
               onClick: async (r) => {
                 try {
-                  await apiSend(
-                    `/api/resources/creditNotes/${encodeURIComponent(r.sourceId)}/actions/duplicate`,
-                    "POST",
-                    {},
+                  await copyOnce(r.sourceId, (requestId) =>
+                    apiSend(
+                      `/api/resources/creditNotes/${encodeURIComponent(r.sourceId)}/actions/duplicate`,
+                      "POST",
+                      { [CLIENT_REQUEST_ID_KEY]: requestId },
+                    ),
                   );
                   await Promise.all([
                     qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] }),
@@ -1888,7 +1892,14 @@ export function PaymentsPage() {
           creditNote={applyingCreditNote}
           clientNames={clientNames}
           onClose={() => setApplyingCreditNote(null)}
-          onApply={async ({ invoiceSourceId, clientSourceId, amount, currencyCode, date }) => {
+          onApply={async ({
+            invoiceSourceId,
+            clientSourceId,
+            amount,
+            currencyCode,
+            date,
+            clientRequestId,
+          }) => {
             const cnNum =
               applyingCreditNote.sourceNumber ??
               String(
@@ -1908,6 +1919,7 @@ export function PaymentsPage() {
                 creditNoteSourceId: applyingCreditNote.sourceId,
                 fromCredit: true,
                 note: `Applied from Credit Note #${cnNum}`,
+                [CLIENT_REQUEST_ID_KEY]: clientRequestId,
               });
             } catch (err) {
               toast(`Could not apply credit: ${(err as Error).message}`, "error");
@@ -1951,7 +1963,7 @@ export function PaymentsPage() {
                 ok++;
               } catch (err) {
                 toast(
-                  `Imported ${ok} of ${items.length} payments, then stopped: ${(err as Error).message}. Remove the imported rows before retrying.`,
+                  `Imported ${ok} of ${items.length} payments, then stopped: ${(err as Error).message}. Press Import to try again: the ones already imported aren't added twice. If you change the file, remove them first.`,
                   "error",
                 );
                 return;
@@ -2149,6 +2161,7 @@ function NewCreditNoteModal({
   saving: boolean;
 }) {
   const today = useToday();
+  const [requestId] = useState(newRequestId);
   const editing = Boolean(existing);
   const existingRaw = existing ? (parseMaybeJson(existing.rawJson) ?? {}) : {};
   const field = (key: string) =>
@@ -2327,6 +2340,7 @@ function NewCreditNoteModal({
                       display_status: "created",
                       // Emails the client the credit (src/server/notifications).
                       sendClientNotification: notifyClient,
+                      [CLIENT_REQUEST_ID_KEY]: requestId,
                     },
               )
             }
@@ -2659,9 +2673,11 @@ function ApplyCreditToInvoiceModal({
     amount: string;
     currencyCode: string;
     date: string;
+    clientRequestId: string;
   }) => Promise<void>;
 }) {
   const today = useToday();
+  const [requestId] = useState(newRequestId);
   // FreshBooks lets you date a credit application; it defaults to today.
   const [date, setDate] = useState(today);
   const raw = parseMaybeJson(creditNote.rawJson) ?? {};
@@ -2772,6 +2788,7 @@ function ApplyCreditToInvoiceModal({
                   amount: fromThousandths(amountCents),
                   currencyCode: currency,
                   date: date || today,
+                  clientRequestId: requestId,
                 });
               } finally {
                 setSaving(false);
@@ -2884,6 +2901,7 @@ function ImportPaymentsCsvModal({
       if (inv.invoiceNumber) byNumber.set(inv.invoiceNumber.trim().toLowerCase(), inv);
     }
     // Validate every row and match it to an invoice before anything is imported.
+    const batchId = newRequestId();
     const problems: string[] = [];
     const ready: Array<Record<string, unknown>> = [];
     parsed.forEach((r, idx) => {
@@ -2915,6 +2933,7 @@ function ImportPaymentsCsvModal({
           amount: fromThousandths(toThousandths(amount)),
           currencyCode: invCurrency,
           note,
+          [CLIENT_REQUEST_ID_KEY]: `${batchId}-${ready.length}`,
         });
       }
     });
@@ -3149,6 +3168,11 @@ export function OnlinePaymentsPage() {
                   <div style={{ fontSize: 22, fontWeight: 700, color: "var(--ui-navy)" }}>
                     {money(t.gross, cur || undefined)}
                   </div>
+                  {t.refunded > 0 && (
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      Refunded: {money(t.refunded, cur || undefined)}
+                    </div>
+                  )}
                   {t.hasFees && (
                     <div className="muted" style={{ fontSize: 12 }}>
                       Fees recorded: {money(t.fees, cur || undefined)}

@@ -261,7 +261,9 @@ describe("matching one bank transaction to several records", () => {
         .from(expenses)
         .where(eq(expenses.transactionSourceId, tx))
         .get()!;
-      await api("PUT", `resources/expenses/${made.sourceId}`, { amount: "30.00" });
+      // Editing an expense's amount unmatches its bank line; shrink the auto-created expense
+      // only when keeping it as part of the split match.
+      if (keep) await api("PUT", `resources/expenses/${made.sourceId}`, { amount: "30.00" });
       const rest = [await fee("20.00"), ...(keep ? [] : [await fee("30.00")])];
       const own = { type: "expense", sourceId: made.sourceId };
       const res = await several(tx, keep ? [own, ...rest] : rest);

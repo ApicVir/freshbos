@@ -321,6 +321,9 @@ export type TaxSetting = {
   name: string | null;
   accountSourceId: string | null;
   recoverable: boolean | null;
+  /** What the Sales Tax Summary prints beside the name; missing in a close from an older version. */
+  number?: string | null;
+  amount?: string | null;
 };
 
 /** An expense category's settings that decide how and where its expenses post and report. */
@@ -403,6 +406,8 @@ export function loadTaxSettings(db: DatabaseClient): TaxSetting[] {
     name: t.name,
     accountSourceId: t.accountSourceId || null,
     recoverable: t.recoverable === null || t.recoverable === undefined ? null : !!t.recoverable,
+    number: t.number,
+    amount: t.amount,
   }));
 }
 

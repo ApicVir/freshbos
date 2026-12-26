@@ -20,7 +20,7 @@ import type { DatabaseClient } from "../../db/client";
 import { onlinePaymentOrders, otherIncomes, payments } from "../../db/schema";
 import { fromThousandths, toThousandths } from "../../shared/money";
 import { isRecord } from "../app-helpers";
-import { CARD_ROUNDING_CATEGORY, TIPS_CATEGORY } from "../payments/unapplied-payment";
+import { CARD_ROUNDING_CATEGORY, TIPS_CATEGORY } from "../../shared/other-income-categories";
 
 /** One refund's part of a payment or of the income booked with its charge: money going out. */
 export type ReportRefundLine = {
