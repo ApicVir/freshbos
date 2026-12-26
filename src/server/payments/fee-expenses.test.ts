@@ -272,7 +272,14 @@ describe("processing fees as expenses", () => {
   });
 
   it("skips fractional fee splits in closed months or finished reconciliations and keeps recording newer fees", async () => {
-    // Closed-month fractional JPY fee split
+    // A converted split passes through both fee repairs.
+    const stripe_fee = {
+      status: "converted",
+      currency: "CAD",
+      fee: 19,
+      net: 881,
+      exchange_rate: 0.9,
+    };
     const closedExp = (
       await t.request("POST", "/api/expenses", {
         vendor: "Stripe",
@@ -297,7 +304,7 @@ describe("processing fees as expenses", () => {
           feeAmount: "10.40",
           netAmount: "589.60",
           currencyCode: "JPY",
-          rawJson: { fee_expense_source_id: closedExp.sourceId },
+          rawJson: { fee_expense_source_id: closedExp.sourceId, stripe_fee },
         },
         {
           sourceId: "stripe-pi_lck-2",
@@ -309,7 +316,7 @@ describe("processing fees as expenses", () => {
           feeAmount: "10.60",
           netAmount: "389.40",
           currencyCode: "JPY",
-          rawJson: {},
+          rawJson: { stripe_fee },
         },
       ])
       .run();

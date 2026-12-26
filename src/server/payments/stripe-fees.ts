@@ -241,6 +241,8 @@ export function repairConvertedStripeFees(db: DatabaseClient): number {
     const rate = Number(sf.exchange_rate);
     const fee = Number(sf.fee);
     if (!(rate > 0) || !Number.isFinite(fee) || typeof sf.currency !== "string") continue;
+    // Conversion also reallocates the fee across the charge, before fractional splits are checked.
+    if (isFeeSplitLocked(db, ordersOf(db, pi))) continue;
     const before = new Map(mine.map((r) => [r.id, r.feeAmount]));
     for (const r of mine)
       db.update(onlinePaymentOrders)
