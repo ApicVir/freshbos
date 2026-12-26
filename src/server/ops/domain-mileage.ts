@@ -462,7 +462,10 @@ export const create = defineOp({
     const scope = [ctx.session?.userSourceId ?? "", "create", "mileageTrips"];
     return withMoneySaveReceipt(ctx.db, scope, requestId, input, {
       replay: (stored) => {
-        const { tripSourceId } = stored as { tripSourceId: string };
+        const { tripSourceId, laterTripsChanged = 0 } = stored as {
+          tripSourceId: string;
+          laterTripsChanged?: number;
+        };
         if (
           !ctx.sqlite.prepare("SELECT 1 FROM mileage_trips WHERE source_id = ?").get(tripSourceId)
         )
@@ -475,7 +478,7 @@ export const create = defineOp({
         return {
           ok: true as const,
           data: trip,
-          laterTripsChanged: 0,
+          laterTripsChanged,
           replayed: true,
         };
       },
@@ -538,7 +541,7 @@ export const create = defineOp({
                 now,
               );
             const later = revalueLaterTrips(ctx, { ...input, staff: actor.userSourceId });
-            saveReceipt({ tripSourceId: sourceId });
+            saveReceipt({ tripSourceId: sourceId, laterTripsChanged: later.length });
             return { expenseSourceId, later };
           }),
         );
