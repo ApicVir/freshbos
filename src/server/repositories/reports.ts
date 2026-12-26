@@ -3407,14 +3407,11 @@ function buildReport(
       // shows the line's full amount, as FreshBooks does).
       let totalTaxableMinor = 0;
       const countedTaxable = new Set<string>();
-      /**
-       * Taxable Expenses in total (#970), per expense or bill (and per payment of it on the cash
-       * basis): its taxed amount before tax, once, in the share of its tax that counts here.
-       */
-      const purchaseDocs = new Map<
-        string,
-        { taxedMinor: number; fullOwed: number; owed: number }
-      >();
+      // Taxable Expenses in total (#970): each taxed document once per payment step (even with
+      // two taxes on it), using cumulative shares on the cash basis so split payments add up to
+      // the bill and whole-unit currencies (JPY) stay in whole units.
+      let totalPurchasesMinor = 0;
+      const countedPurchases = new Set<string>();
       /**
        * What an expense or bill's tax was paid on (#970): the base tax-lines.ts works out, else (an
        * amount entered by hand on part of an expense) the base that amount implies at its rate.
@@ -3427,7 +3424,7 @@ function buildReport(
       const addTaxLine = (
         tl: TaxLine,
         owedMinor: number,
-        salesShare: (base: number) => number = (base) => base,
+        share: (base: number) => number = (base) => base,
         stepId = "",
       ): void => {
         const b = ensureBucket(tl.taxName, tl.rate);
@@ -3440,24 +3437,14 @@ function buildReport(
           b.charged = { rate: String(Number(chargedRate)), date: tl.date };
         if (tl.source === "expense" || tl.source === "bill") {
           b.paidMinor -= owedMinor;
-          // On the cash basis a bill payment carries the share of the base its tax share is.
-          const full = purchaseBaseMinor(tl);
-          const base =
-            owedMinor === tl.owedMinor || tl.owedMinor === 0
-              ? full
-              : Math.round((full * owedMinor) / tl.owedMinor);
-          b.purchasesMinor += base;
+          b.purchasesMinor += share(purchaseBaseMinor(tl));
           const key = `${tl.source}:${tl.sourceId}|${stepId}`;
-          const doc = purchaseDocs.get(key) ?? {
-            taxedMinor: tl.docTaxedMinor,
-            fullOwed: 0,
-            owed: 0,
-          };
-          doc.fullOwed += tl.owedMinor;
-          doc.owed += owedMinor;
-          purchaseDocs.set(key, doc);
+          if (!countedPurchases.has(key)) {
+            countedPurchases.add(key);
+            totalPurchasesMinor += share(tl.docTaxedMinor);
+          }
         } else {
-          const taxableMinor = salesShare(tl.taxableMinor);
+          const taxableMinor = share(tl.taxableMinor);
           b.billedMinor += owedMinor;
           b.taxableMinor += taxableMinor;
           const key = `${tl.lineKey}|${stepId}`;
@@ -3583,14 +3570,16 @@ function buildReport(
             lines.map((tl) => sign * tl.owedMinor),
             taxKeys,
           );
-          const taxable = isBill
-            ? new Map<string, number>()
-            : stepTaxableMinor(doc, st, lines, 1, lineSignature);
+          const taxable = isBill ? null : stepTaxableMinor(doc, st, lines, 1, lineSignature);
+          // Cumulative share of each taxable base (cash-allocation.ts): split payments add up to
+          // the bill's exact base and whole-unit currencies (JPY) stay in whole units.
+          const billShare = (base: number) =>
+            docShareMinor(doc, base, st.afterMinor) - docShareMinor(doc, base, st.beforeMinor);
           lines.forEach((tl, i) =>
             addTaxLine(
               tl,
               sign * owedParts[i],
-              () => taxable.get(tl.lineKey) ?? 0,
+              isBill ? billShare : () => taxable!.get(tl.lineKey) ?? 0,
               String(stepIndex),
             ),
           );
@@ -3658,12 +3647,6 @@ function buildReport(
       const sumBuckets = (pick: (b: TaxBucket) => number) =>
         fromMinor(allBuckets.reduce((sum, b) => sum + pick(b), 0));
       const totTaxable = fromMinor(totalTaxableMinor);
-      let totalPurchasesMinor = 0;
-      for (const d of purchaseDocs.values())
-        totalPurchasesMinor +=
-          d.owed === d.fullOwed || d.fullOwed === 0
-            ? d.taxedMinor
-            : Math.round((d.taxedMinor * d.owed) / d.fullOwed);
       const totPurchases = fromMinor(totalPurchasesMinor);
       const totBilled = sumBuckets((b) => b.billedMinor);
       const totPaid = sumBuckets((b) => b.paidMinor);
