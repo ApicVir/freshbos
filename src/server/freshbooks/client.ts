@@ -11,6 +11,7 @@
  * Also holds the OAuth helpers (authorize URL, code/refresh-token exchange) and users/me parsing.
  */
 import type { EndpointDefinition, FreshBooksBase } from "../../shared/types";
+import freshbooksScopes from "../../shared/freshbooks-scopes.json";
 import { readLimitedBytes } from "../request-body";
 
 export const FRESHBOOKS_API_BASE = "https://api.freshbooks.com";
@@ -68,29 +69,8 @@ export function freshbooksHosts(env: {
   };
 }
 
-/** Read-only scopes the import needs. */
-export const FRESHBOOKS_IMPORT_SCOPES = [
-  "user:profile:read",
-  "user:account:read",
-  "user:clients:read",
-  "user:invoices:read",
-  "user:estimates:read",
-  "user:payments:read",
-  "user:expenses:read",
-  "user:billable_items:read",
-  "user:taxes:read",
-  "user:projects:read",
-  "user:time_entries:read",
-  "user:bills:read",
-  "user:bill_payments:read",
-  "user:bill_vendors:read",
-  "user:credit_notes:read",
-  "user:reports:read",
-  "user:journal_entries:read",
-  "user:other_income:read",
-  "user:retainers:read",
-  "user:teams:read",
-];
+/** Read-only scopes the import needs (shared with scripts/freshbooks-auth.mjs). */
+export const FRESHBOOKS_IMPORT_SCOPES: string[] = [...freshbooksScopes];
 
 const DEFAULT_MAX_ATTEMPTS = 6;
 const DEFAULT_TIMEOUT_MS = 60_000;
