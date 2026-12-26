@@ -12,6 +12,7 @@ import {
   listSavedCards,
   storeSavedCard,
 } from "../payments/saved-cards";
+import { runRecurringExpense } from "../recurring/recurring-expenses";
 import { resolveMemberPermissions } from "../services/auth-service";
 import type { RoleName } from "../services/auth-service";
 import { CLIENT_LINKED_TABLES } from "./client-merge";
@@ -272,6 +273,163 @@ describe("merging clients", () => {
       duplicateSourceId: "c-globex",
     });
     expect(again.status).toBe(404);
+  });
+
+  it("moves recurring expenses, receipt drafts, client files and agreements onto the kept client", async () => {
+    const { t, staffCookie } = await setup();
+    const now = "2026-11-05T00:00:00.000Z";
+
+    // Recurring expense template (billable to Globex) + imported raw_json clientid.
+    t.db
+      .insert(schema.recurringExpenses)
+      .values({
+        sourceId: "rexp-g1",
+        status: "active",
+        frequency: "m",
+        startDate: "2026-11-01",
+        nextDate: "2026-11-01",
+        vendor: "Cloud Host",
+        amount: "150.00",
+        currencyCode: "USD",
+        templateJson: {
+          vendor: "Cloud Host",
+          amount: "150.00",
+          currencyCode: "USD",
+          clientSourceId: "c-globex",
+          billable: true,
+        },
+        rawJson: { clientid: "c-globex", vendor: "Cloud Host" },
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    // Pending emailed receipt draft assigned to Globex.
+    t.db
+      .insert(schema.expenseDrafts)
+      .values({
+        sourceId: "draft-g1",
+        staffSourceId: "1",
+        fieldsJson: {
+          vendor: "Courier Co",
+          amount: "22.50",
+          currencyCode: "USD",
+          clientSourceId: "c-globex",
+          billable: true,
+        },
+        reviewJson: {},
+        createdAt: now,
+      })
+      .run();
+
+    // Files linked directly to Globex (one unique, one already linked to Acme).
+    t.db
+      .insert(schema.files)
+      .values([
+        { sourceId: "file-g1", storageStatus: "stored", rawJson: {} },
+        { sourceId: "file-shared", storageStatus: "stored", rawJson: {} },
+      ])
+      .run();
+    t.db
+      .insert(schema.fileLinks)
+      .values([
+        {
+          fileSourceId: "file-g1",
+          entityType: "client",
+          entitySourceId: "c-globex",
+          relation: "attachment",
+        },
+        {
+          fileSourceId: "file-shared",
+          entityType: "client",
+          entitySourceId: "c-acme",
+          relation: "attachment",
+        },
+        {
+          fileSourceId: "file-shared",
+          entityType: "client",
+          entitySourceId: "c-globex",
+          relation: "attachment",
+        },
+      ])
+      .run();
+
+    // Agreement belonging to Globex.
+    t.db
+      .insert(schema.agreements)
+      .values({
+        sourceId: "agr-g1",
+        agreementNumber: "AGR-1",
+        title: "MSA",
+        bodyHtml: "<p>Terms</p>",
+        status: "draft",
+        clientSourceId: "c-globex",
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    t.setCookie(staffCookie);
+    const res = await t.request("POST", "/api/clients/c-acme/merge", {
+      duplicateSourceId: "c-globex",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.data.moved).toMatchObject({
+      recurringExpenses: 1,
+      expenseDrafts: 1,
+      files: 1,
+      agreements: 1,
+    });
+
+    // Recurring expense template and its next generated expense belong to Acme.
+    const rec = t.db
+      .select()
+      .from(schema.recurringExpenses)
+      .where(eq(schema.recurringExpenses.sourceId, "rexp-g1"))
+      .get()!;
+    expect((rec.templateJson as Record<string, unknown>).clientSourceId).toBe("c-acme");
+    expect((rec.rawJson as Record<string, unknown>).clientid).toBe("c-acme");
+    const runs = runRecurringExpense({ db: t.db, sqlite: t.sqlite }, rec, { today: "2026-11-05" });
+    expect(runs).toHaveLength(1);
+    const createdExp = t.db
+      .select()
+      .from(schema.expenses)
+      .where(eq(schema.expenses.sourceId, runs[0]!.expenseSourceId!))
+      .get()!;
+    expect(createdExp.clientSourceId).toBe("c-acme");
+
+    // Receipt draft moved to Acme.
+    const draft = t.db
+      .select()
+      .from(schema.expenseDrafts)
+      .where(eq(schema.expenseDrafts.sourceId, "draft-g1"))
+      .get()!;
+    expect((draft.fieldsJson as Record<string, unknown>).clientSourceId).toBe("c-acme");
+
+    // Client files moved without duplicating the shared link.
+    expect(
+      count(
+        t,
+        "SELECT count(*) AS n FROM file_links WHERE entity_type = 'client' AND entity_source_id = ?",
+        "c-globex",
+      ),
+    ).toBe(0);
+    const acmeFiles = t.db
+      .select()
+      .from(schema.fileLinks)
+      .where(eq(schema.fileLinks.entitySourceId, "c-acme"))
+      .all()
+      .map((l) => l.fileSourceId)
+      .sort();
+    expect(acmeFiles).toEqual(["file-g1", "file-shared"]);
+
+    // Agreement moved to Acme.
+    const agr = t.db
+      .select()
+      .from(schema.agreements)
+      .where(eq(schema.agreements.sourceId, "agr-g1"))
+      .get()!;
+    expect(agr.clientSourceId).toBe("c-acme");
   });
 
   it("readdresses the duplicate's drafts to the kept client; sent documents keep what they were issued with", async () => {
