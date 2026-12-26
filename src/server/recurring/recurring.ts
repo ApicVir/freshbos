@@ -31,7 +31,7 @@ import { trackAutomaticChanges } from "../audit/record-changes";
 import { and, eq, sql } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { clients, invoices, payments, recurringProfiles } from "../../db/schema";
-import { autoBillInvoice, isDraftInvoice } from "../payments/saved-cards";
+import { autoBillInvoice, autoBillStateOf, isDraftInvoice } from "../payments/saved-cards";
 import { oneAtATime } from "../payments/charge-lock";
 import type { AutoBillResult } from "../payments/saved-cards";
 import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
@@ -923,7 +923,17 @@ async function deliver(
   } catch (err) {
     // The invoice stays a draft for the owner to send, unless its saved card is being charged; the
     // run is never retried by email.
-    if (emailed || result.autoBill?.status === "charging") {
+    // A lost response can leave the reduced charge pending or already paid by webhook.
+    const inv =
+      opts.autoBill &&
+      deps.db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+    const state = inv && autoBillStateOf(inv)?.status;
+    if (
+      emailed ||
+      result.autoBill?.status === "charging" ||
+      state === "pending" ||
+      state === "paid"
+    ) {
       recordCreditApplied();
     } else {
       undoAppliedCredits(deps.db, invoiceSourceId, appliedPayments);
