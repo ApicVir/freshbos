@@ -1298,11 +1298,12 @@ export function ProjectDetailPage() {
     (sum, e) => addMoney(sum, expenseBilledAmount(e as unknown as ProjectExpenseRow, currency)),
     0,
   );
-  // Reports → Profitability: the project's expenses in its currency (as billed to the client).
+  // Reports → Profitability: the project's business expenses in its currency (as billed to the client).
   const projExpensesInCurrency = projExpenses.filter(
     (e) =>
+      !(e.is_personal ?? e.isPersonal) &&
       String(e.currency_code || e.currencyCode || currency).toUpperCase() ===
-      currency.toUpperCase(),
+        currency.toUpperCase(),
   );
   const projExpenseTotal = projExpensesInCurrency.reduce(
     (sum, e) => addMoney(sum, Number(e.amount ?? 0) || 0),

@@ -30,8 +30,8 @@ import { paymentTermsDaysFor } from "../repositories/payment-terms";
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { and, eq, sql } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
-import { clients, invoices, recurringProfiles } from "../../db/schema";
-import { autoBillInvoice, isDraftInvoice } from "../payments/saved-cards";
+import { clients, invoices, payments, recurringProfiles } from "../../db/schema";
+import { autoBillInvoice, autoBillStateOf, isDraftInvoice } from "../payments/saved-cards";
 import { oneAtATime } from "../payments/charge-lock";
 import type { AutoBillResult } from "../payments/saved-cards";
 import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
@@ -45,6 +45,9 @@ import {
   documentStyleFields,
   executeResourceAction,
   getResource,
+  inTransaction,
+  recomputeCreditNoteBalance,
+  recomputeInvoiceBalances,
   unbilledTimeLinesForClient,
   withStoredAmounts,
 } from "../repositories/resources";
@@ -419,35 +422,75 @@ export function autoApplyCreditsEnabled(db: DatabaseClient): boolean {
   return section?.autoApplyCredits !== false;
 }
 
+type AppliedCreditPayment = {
+  sourceId: string;
+  creditNoteSourceId: string | null;
+};
+
 /**
  * Applies the client's available credit to a new invoice, oldest credit first, until the invoice is
- * paid or the credit runs out (credit in another currency is left alone). Returns the amount applied.
+ * paid or the credit runs out (credit in another currency is left alone). Dates each credit payment
+ * on the invoice's own issue date rather than today. Returns the amount applied.
  */
 export async function applyClientCredits(
   db: DatabaseClient,
   invoiceSourceId: string,
-  opts: { allowDraftInvoice?: boolean } = {},
+  opts: {
+    allowDraftInvoice?: boolean;
+    onApplied?: (payment: AppliedCreditPayment) => void;
+  } = {},
 ): Promise<number> {
   let appliedMinor = 0;
   // Each pass uses one credit (or what's left of it); a client rarely has more than a few.
   for (let i = 0; i < 50; i += 1) {
     const before = getResource(db, "invoices", invoiceSourceId) as Record<string, unknown> | null;
     if (!before || !(Number(before.outstanding ?? before.amount ?? 0) > 0)) break;
+    const issueDate =
+      typeof before.createDate === "string" && /^\d{4}-\d{2}-\d{2}/.test(before.createDate)
+        ? before.createDate.slice(0, 10)
+        : undefined;
     const res = (await executeResourceAction(
       db,
       "invoices",
       invoiceSourceId,
       "apply_credit",
-      {},
+      issueDate ? { date: issueDate } : {},
       opts.allowDraftInvoice ? { allowDraftInvoice: true } : {},
     )) as { ok: boolean; payment?: Record<string, unknown> };
     if (!res.ok) break;
     // In thousandths: exact for a three-decimal currency's fils too.
     const amount = toThousandths(String(res.payment?.amount ?? 0));
     if (!(amount > 0)) break;
+    if (typeof res.payment?.sourceId === "string") {
+      opts.onApplied?.({
+        sourceId: res.payment.sourceId,
+        creditNoteSourceId:
+          typeof res.payment.creditNoteSourceId === "string"
+            ? res.payment.creditNoteSourceId
+            : null,
+      });
+    }
     appliedMinor += amount;
   }
   return appliedMinor / 1000;
+}
+
+/** Removes credit payments just applied for a delivery whose email failed without charging a card. */
+function undoAppliedCredits(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+  applied: AppliedCreditPayment[],
+): void {
+  if (applied.length === 0) return;
+  inTransaction(db, () => {
+    const creditNoteIds = new Set<string>();
+    for (const p of applied) {
+      db.delete(payments).where(eq(payments.sourceId, p.sourceId)).run();
+      if (p.creditNoteSourceId) creditNoteIds.add(p.creditNoteSourceId);
+    }
+    for (const cnId of creditNoteIds) recomputeCreditNoteBalance(db, cnId);
+    recomputeInvoiceBalances(db, invoiceSourceId);
+  });
 }
 
 /** The template's own due offset, else its client's payment terms or the business's (#735). */
@@ -691,27 +734,33 @@ function createIssuedInvoice(
   unbilled: Array<Record<string, unknown>>,
 ): Record<string, unknown> | undefined {
   return withStoredAmounts(() =>
-    createTypedResource(deps.db, "invoices", {
-      clientSourceId: profile.clientSourceId,
-      currencyCode: profile.currencyCode,
-      createDate: issueDate,
-      dueDate: addDays(issueDate, dueOffsetDays(deps.db, profile)),
-      status: "draft",
-      lines: [...templateLines(profile, issueDate, locale), ...unbilled],
-      ...discountCopied(profile),
-      notes: fill(profile.notes),
-      terms: fill(profile.terms),
-      // FreshBooks fills placeholders wherever they're typed, the PO number included.
-      poNumber: fill(profile.poNumber),
-      description: fill(profile.description),
-      presentation: profile.presentationJson ?? undefined,
-      ...documentStyleFields(isRecord(profile.rawJson) ? profile.rawJson : {}),
-      recurringProfileSourceId: profile.sourceId,
-      // A template with online payments turned off makes invoices without them (and without AutoPay).
-      ...(isRecord(profile.rawJson) && profile.rawJson.onlinePaymentsEnabled === false
-        ? { onlinePaymentsEnabled: false }
-        : {}),
-    }),
+    createTypedResource(
+      deps.db,
+      "invoices",
+      {
+        clientSourceId: profile.clientSourceId,
+        currencyCode: profile.currencyCode,
+        createDate: issueDate,
+        dueDate: addDays(issueDate, dueOffsetDays(deps.db, profile)),
+        status: "draft",
+        lines: [...templateLines(profile, issueDate, locale), ...unbilled],
+        ...discountCopied(profile),
+        notes: fill(profile.notes),
+        terms: fill(profile.terms),
+        // FreshBooks fills placeholders wherever they're typed, the PO number included.
+        poNumber: fill(profile.poNumber),
+        description: fill(profile.description),
+        presentation: profile.presentationJson ?? undefined,
+        ...documentStyleFields(isRecord(profile.rawJson) ? profile.rawJson : {}),
+        recurringProfileSourceId: profile.sourceId,
+        // A template with online payments turned off makes invoices without them (and without AutoPay).
+        ...(isRecord(profile.rawJson) && profile.rawJson.onlinePaymentsEnabled === false
+          ? { onlinePaymentsEnabled: false }
+          : {}),
+      },
+      // A template bills its own lines each time, a flat-rate project's included.
+      { rebillFlatProjects: true },
+    ),
   ) as Record<string, unknown> | undefined;
 }
 
@@ -818,17 +867,19 @@ async function deliver(
     : { profileSourceId: opts.recurringProfileSourceId };
 
   // Skip client credits when the invoice stays a draft (#1018): a draft takes no payments.
-  // When it is being sent, apply credits first so the emailed invoice reflects the reduced balance.
+  // When it is being sent, apply credits first so auto-bill and the emailed invoice reflect the
+  // reduced balance; if sending fails without an auto-bill charge in flight, roll them back so
+  // nothing is posted for an unsent draft.
+  const appliedPayments: AppliedCreditPayment[] = [];
+  let creditAppliedAmount: string | null = null;
   if (opts.send && opts.clientSourceId && autoApplyCreditsEnabled(deps.db)) {
-    const applied = await applyClientCredits(deps.db, invoiceSourceId, { allowDraftInvoice: true });
+    const applied = await applyClientCredits(deps.db, invoiceSourceId, {
+      allowDraftInvoice: true,
+      onApplied: (p) => appliedPayments.push(p),
+    });
     if (applied > 0) {
       // To the fils for KWD (#460).
-      result.creditApplied = fromThousandths(toThousandths(applied));
-      opts.recordEvent?.("recurring.credit_applied", "recurring", {
-        ...source,
-        invoiceSourceId,
-        amount: result.creditApplied,
-      });
+      creditAppliedAmount = fromThousandths(toThousandths(applied));
     }
   }
 
@@ -845,6 +896,17 @@ async function deliver(
   }
   if (!opts.send) return result;
 
+  const recordCreditApplied = () => {
+    if (!creditAppliedAmount) return;
+    result.creditApplied = creditAppliedAmount;
+    opts.recordEvent?.("recurring.credit_applied", "recurring", {
+      ...source,
+      invoiceSourceId,
+      amount: creditAppliedAmount,
+    });
+  };
+
+  let emailed = false;
   try {
     await sendEmail(deps.db, {
       entityType: "invoice",
@@ -853,12 +915,29 @@ async function deliver(
       attachPdf: opts.includePdf,
       ...opts.email,
     });
+    emailed = true;
     await executeResourceAction(deps.db, "invoices", invoiceSourceId, "mark_sent", {});
     result.sent = true;
+    recordCreditApplied();
     opts.recordEvent?.("recurring.invoice_sent", "recurring", { ...source, invoiceSourceId });
   } catch (err) {
     // The invoice stays a draft for the owner to send, unless its saved card is being charged; the
     // run is never retried by email.
+    // A lost response can leave the reduced charge pending or already paid by webhook.
+    const inv =
+      opts.autoBill &&
+      deps.db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+    const state = inv && autoBillStateOf(inv)?.status;
+    if (
+      emailed ||
+      result.autoBill?.status === "charging" ||
+      state === "pending" ||
+      state === "paid"
+    ) {
+      recordCreditApplied();
+    } else {
+      undoAppliedCredits(deps.db, invoiceSourceId, appliedPayments);
+    }
     result.sendError = (err instanceof Error ? err.message : String(err)).slice(0, 300);
     opts.recordEvent?.("recurring.send_failed", "recurring", {
       ...source,

@@ -358,7 +358,7 @@ export function useInvoiceBulkActions({
           today={today}
           issueDates={bulkPaid.rows.map((r) => r.createDate)}
           onClose={() => setBulkPaid(null)}
-          onConfirm={async ({ date, method }) => {
+          onConfirm={async ({ date, method, batchId }) => {
             const unpaid = bulkPaid.rows;
             let done = 0;
             let alreadyPaid = 0;
@@ -369,6 +369,7 @@ export function useInvoiceBulkActions({
                   date,
                   type: method,
                   note: "Marked as paid",
+                  clientRequestId: `${batchId}-${inv.sourceId}`,
                 });
                 if (result.status === "paid") done++;
                 else alreadyPaid++;
@@ -411,7 +412,7 @@ export function useInvoiceBulkActions({
             };
           })}
           onClose={() => setBulkPayments(null)}
-          onConfirm={async ({ entries, sendClientNotification }) => {
+          onConfirm={async ({ entries, sendClientNotification, batchId }) => {
             const byId = new Map(bulkPayments.rows.map((r) => [r.sourceId, r]));
             const paid: string[] = [];
             const skipped: string[] = [];
@@ -426,6 +427,7 @@ export function useInvoiceBulkActions({
                 const result = await recordBulkPayment(apiSend, inv, {
                   ...entry,
                   sendClientNotification,
+                  clientRequestId: `${batchId}-${inv.sourceId}`,
                 });
                 if (result.status === "paid") paid.push(label);
                 else if (result.status === "already_paid") skipped.push(label);

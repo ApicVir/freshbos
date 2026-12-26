@@ -5,7 +5,7 @@
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { apiSend, invalidateFinancialViews } from "../lib/api";
+import { apiSend, invalidateFinancialViews, newRequestId } from "../lib/api";
 import type { GenericRow, InvoiceRow } from "../lib/api";
 import {
   creditLabel,
@@ -89,7 +89,7 @@ export function ClientCreditBar({
 }) {
   const byCur = new Map<string, number>();
   for (const c of credits) {
-    if (c.clientSourceId !== clientSourceId || vis(c) !== 0) continue;
+    if (c.clientSourceId !== clientSourceId || vis(c) === 1) continue;
     const cents = creditRemainingThousandths(c);
     if (cents <= 0) continue;
     const cur = (c.currencyCode || defaultCurrency).toUpperCase();
@@ -136,7 +136,7 @@ export function ClientCreditsPanel({
   const toast = useToast();
   const invalidate = useInvalidateCredits();
   const { bulkActions } = useCreditBulkActions();
-  const mine = credits.filter((c) => c.clientSourceId === clientSourceId && vis(c) === 0);
+  const mine = credits.filter((c) => c.clientSourceId === clientSourceId && vis(c) !== 1);
   const invoiceNumber = new Map(invoices.map((i) => [i.sourceId, i.invoiceNumber ?? i.sourceId]));
 
   const available = new Map<string, number>();
@@ -170,7 +170,16 @@ export function ClientCreditsPanel({
       header: "Credit #",
       sortable: true,
       sortValue: (c) => c.sourceNumber || c.sourceId,
-      render: (c) => <span style={{ fontWeight: 600 }}>{c.sourceNumber || c.sourceId}</span>,
+      render: (c) => (
+        <span style={{ fontWeight: 600 }}>
+          {c.sourceNumber || c.sourceId}
+          {vis(c) === 2 && (
+            <span style={{ marginLeft: 6 }}>
+              <StatusBadge status="Archived" />
+            </span>
+          )}
+        </span>
+      ),
     },
     { key: "type", header: "Type", render: (c) => creditTypeLabel(typeOf(c)) },
     {
@@ -292,6 +301,8 @@ export function ClientCreditsPanel({
         onQuickAdd={onNewCredit}
         quickAddTitle="New Credit"
         bulkActions={bulkActions}
+        // Archived credits stay on account: the table would hide them.
+        getVisibilityState={() => 0}
         showArchivedToggle={false}
         resourceLabel="Credits"
         emptyMessage={`${clientName} has no credit. Overpayments on their invoices are added here automatically.`}
@@ -476,6 +487,7 @@ function RefundCreditModal({
   const remaining = creditRemainingThousandths(credit);
   const [amount, setAmount] = useState(fromThousandths(remaining));
   const [date, setDate] = useState(today);
+  const requestId = useRef(newRequestId());
   const [method, setMethod] = useState("Bank Transfer");
   const [note, setNote] = useState("");
   const [notifyClient, setNotifyClient] = useState(false);
@@ -492,6 +504,7 @@ function RefundCreditModal({
     setSaving(true);
     try {
       await refundCredit(credit.sourceId, {
+        clientRequestId: requestId.current,
         amount: fromThousandths(cents),
         date,
         method,
