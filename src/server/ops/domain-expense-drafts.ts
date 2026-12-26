@@ -9,12 +9,7 @@
  */
 import { recordAudit } from "../audit/record-changes";
 import { z } from "zod";
-import {
-  createTypedResource,
-  inTransaction,
-  previewExpenseTotal,
-  withStoredAmounts,
-} from "../repositories/resources";
+import { createTypedResource, inTransaction, previewExpenseTotal } from "../repositories/resources";
 import { fileHash, findExpenseDuplicates } from "../repositories/expense-duplicates";
 import { toMinor } from "../../shared/business";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
@@ -157,9 +152,9 @@ export const save = defineOp({
     };
     const created = (await asClientError(() =>
       inTransaction(ctx.db, () => {
-        const row = withStoredAmounts(() =>
-          createTypedResource(ctx.db, "expenses", fields, { actor }),
-        ) as Record<string, unknown> | undefined;
+        const row = createTypedResource(ctx.db, "expenses", fields, { actor }) as
+          | Record<string, unknown>
+          | undefined;
         // Settings → Accounting → Lock Date applies when the receipt is saved, not when it arrived.
         assertTransactionUnlocked(ctx.db, "expenses", row ? String(row.sourceId) : null);
         ctx.sqlite.prepare("DELETE FROM expense_drafts WHERE source_id = ?").run(sourceId);
