@@ -2586,9 +2586,8 @@ function buildReport(
               billedExpensesMonthly[idx] = addMoney(billedExpensesMonthly[idx], billed);
           }
         }
-        // A refund of an online payment: income given back on the refund's date (#712). A
-        // zero-total exchange invoice: its signed net on its date (#872).
-        for (const r of [...getPaymentRefundReceipts(), ...getZeroSettlements()]) {
+        // A refund of an online payment: income given back on the refund's date (#712).
+        for (const r of getPaymentRefundReceipts()) {
           if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
           const amt = receiptIncome(getInvoiceCash().byEntry, r.id, r.amount, currency);
           const { regular, billed, accounts } = splitCashReceipt(r.id, r.invoiceSourceId, amt);
@@ -2602,21 +2601,22 @@ function buildReport(
               billedExpensesMonthly[idx] = addMoney(billedExpensesMonthly[idx], billed);
           }
         }
-      } else {
-        for (const inv of periodInvoices) {
-          const amt = invoiceIncome(inv);
-          const billed = billedExpByInvoice.get(inv.sourceId) ?? 0;
-          const accounts = [...(accountsByInvoice.get(inv.sourceId) ?? [])];
-          const regular = addMoney(amt, -billed, ...accounts.map(([, v]) => -v));
-          totalSales = addMoney(totalSales, regular);
-          totalBilledExpenses = addMoney(totalBilledExpenses, billed);
-          const idx = bucketIndex(inv.createDate);
-          addAccountIncome(accounts, idx);
-          if (idx >= 0) {
-            salesMonthly[idx] = addMoney(salesMonthly[idx], regular);
-            if (billed !== 0)
-              billedExpensesMonthly[idx] = addMoney(billedExpensesMonthly[idx], billed);
-          }
+      }
+      for (const inv of periodInvoices) {
+        // A zero-total exchange settles on its date, even when its accounts offset exactly (#872).
+        if (isCash && toMinor(inv.amount) !== 0) continue;
+        const amt = invoiceIncome(inv);
+        const billed = billedExpByInvoice.get(inv.sourceId) ?? 0;
+        const accounts = [...(accountsByInvoice.get(inv.sourceId) ?? [])];
+        const regular = addMoney(amt, -billed, ...accounts.map(([, v]) => -v));
+        totalSales = addMoney(totalSales, regular);
+        totalBilledExpenses = addMoney(totalBilledExpenses, billed);
+        const idx = bucketIndex(inv.createDate);
+        addAccountIncome(accounts, idx);
+        if (idx >= 0) {
+          salesMonthly[idx] = addMoney(salesMonthly[idx], regular);
+          if (billed !== 0)
+            billedExpensesMonthly[idx] = addMoney(billedExpensesMonthly[idx], billed);
         }
       }
 

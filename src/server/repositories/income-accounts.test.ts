@@ -104,6 +104,40 @@ function books(withAccounts: boolean) {
 }
 
 describe("income accounts", () => {
+  it.each([0, 5])(
+    "splits a zero-total exchange with %i percent return tax on cash and accrual",
+    (tax) => {
+      const { db, make, client, training, consulting } = books(false);
+      make("invoices", {
+        clientSourceId: client.sourceId,
+        status: "sent",
+        createDate: "2026-06-04",
+        lines: [
+          { name: "Replacement", unitCost: 100 + tax, qty: 1, accountSourceId: training },
+          {
+            name: "Return",
+            unitCost: -100,
+            qty: 1,
+            taxName1: "Tax",
+            taxRate1: tax,
+            accountSourceId: consulting,
+          },
+        ],
+      });
+      for (const method of ["accrual", "cash"]) {
+        const report = runReport(db, "profit-loss", {
+          ...YEAR,
+          start: "2026-06-01",
+          groupBy: "total",
+          method,
+        });
+        expect(cells(report, "Total Income"), method).toEqual([tax]);
+        expect(cells(report, "Training"), method).toEqual([100 + tax]);
+        expect(cells(report, "Consulting"), method).toEqual([-100]);
+      }
+    },
+  );
+
   it("splits an invoice's income by account and changes no total", () => {
     const plain = books(false);
     const split = books(true);
