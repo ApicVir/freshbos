@@ -2417,7 +2417,7 @@ export const agreementEvents = sqliteTable(
   }),
 );
 
-/** Durable idempotency receipts for money saves (src/server/request-receipts.ts, migration 68). */
+/** Durable idempotency receipts for money saves (src/server/request-receipts.ts, migration 69). */
 export const requestReceipts = sqliteTable("request_receipts", {
   key: text("key").primaryKey(),
   fingerprint: text("fingerprint").notNull(),

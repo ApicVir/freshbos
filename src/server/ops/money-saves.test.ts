@@ -829,13 +829,13 @@ describe("refused saves, blank ids, concurrency, scoping, and visibility", () =>
     expect(afterTaxDelete.status).toBe(409);
     expect(b.count("tax_payments")).toBe(0);
 
-    // Older database (before migration 68) upgrades cleanly.
+    // Older database (before migration 69) upgrades cleanly.
     const oldDb = new Database(":memory:");
     cleanup.push(() => oldDb.close());
     oldDb.exec(
       "CREATE TABLE schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);",
     );
-    for (const m of MIGRATIONS.filter((m) => m.id < 68)) {
+    for (const m of MIGRATIONS.filter((m) => m.id < 69)) {
       m.up(oldDb);
       oldDb
         .prepare("INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, 't')")
