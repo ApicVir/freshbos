@@ -1,7 +1,7 @@
 /**
  * Durable idempotency receipts for money saves (payments, invoices, expenses, credits, credit
- * refunds, credit applications, retainer invoices, other income, bills, bill payments and tax
- * payments).
+ * refunds, credit applications, retainer invoices, other income, bills, bill payments, tax
+ * payments and manual journal entries).
  *
  * Each receipt is inserted into `request_receipts` inside the same SQLite transaction as the
  * money record. A refused save rolls back and leaves nothing behind, so correcting the input and
@@ -33,6 +33,7 @@ export const MONEY_CREATE_RESOURCES: ReadonlySet<string> = new Set([
   "otherIncome",
   "bills",
   "billPayments",
+  "manualJournalEntries",
 ]);
 
 /** Whether an action makes a money record of its own, so a repeat with the same id counts once. */

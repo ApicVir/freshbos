@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createWorkerSqliteDatabase } from "../../db/client";
 import { MIGRATIONS, migrateDatabase } from "../../db/migrations";
 import { fakeDurableObjectStorage } from "../../db/test-durable-object-storage";
+import { ensureDefaultChartOfAccounts } from "../repositories/chart-of-accounts";
 import { writeSettingsSection } from "../settings-store";
 import { storeSavedCard } from "../payments/saved-cards";
 import { getOrCreatePublicToken } from "../services/auth-store";
@@ -156,6 +157,7 @@ describe("durable money saves across restart", () => {
   it("records every money kind once across a restart and refuses changed payloads with 409", async () => {
     const { b, client, vendor, invoice, bill, credit } = await setupBook();
 
+    ensureDefaultChartOfAccounts(b.app.db, "USD");
     const cases: Array<{
       label: string;
       path: string;
@@ -228,6 +230,34 @@ describe("durable money saves across restart", () => {
         expectedStatus: 201,
         table: "expenses",
         countBefore: b.count("expenses") + 1,
+        idOf: (j) => j.data.sourceId,
+      },
+      {
+        label: "manual journal entry",
+        path: "/api/resources/manualJournalEntries",
+        body: {
+          name: "Owner deposit",
+          userEnteredDate: "2026-02-05",
+          currencyCode: "USD",
+          lines: [
+            { accountSourceId: "default-1000", debit: "1000.00", credit: 0 },
+            { accountSourceId: "default-3000", debit: 0, credit: "1000.00" },
+          ],
+          clientRequestId: "je-restart-1",
+        },
+        changed: {
+          name: "Owner deposit",
+          userEnteredDate: "2026-02-05",
+          currencyCode: "USD",
+          lines: [
+            { accountSourceId: "default-1000", debit: "2000.00", credit: 0 },
+            { accountSourceId: "default-3000", debit: 0, credit: "2000.00" },
+          ],
+          clientRequestId: "je-restart-1",
+        },
+        expectedStatus: 201,
+        table: "manual_journal_entries",
+        countBefore: b.count("manual_journal_entries"),
         idOf: (j) => j.data.sourceId,
       },
       {
@@ -422,6 +452,7 @@ describe("durable money saves across restart", () => {
     expect(next.count("bills")).toBe(2);
     expect(next.count("bill_payments")).toBe(1);
     expect(next.count("tax_payments")).toBe(1);
+    expect(next.count("manual_journal_entries")).toBe(1);
     expect(next.count("payments")).toBe(1);
     expect(
       Number(

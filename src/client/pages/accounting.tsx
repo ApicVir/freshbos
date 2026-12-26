@@ -5,6 +5,7 @@ import { ChevronDown, Edit2, Landmark, Plus, Star, Trash2, X } from "lucide-reac
 import { useQueryClient } from "@tanstack/react-query";
 import {
   apiSend,
+  newRequestId,
   useCreateResource,
   useDeleteResource,
   useResourceList,
@@ -26,6 +27,7 @@ import { useCanRequest } from "../lib/can";
 import { defaultCurrency, formatDate, money } from "../lib/format";
 import { fromMinor as fromMinorAt, toMinor as toMinorAt } from "../../shared/business";
 import { moneyScale, storedMoney } from "../../shared/money";
+import { CLIENT_REQUEST_ID_KEY } from "../../shared/record-version";
 import { isCreditAccount } from "../../shared/bank-account-kind";
 import { useBusinessProfile, useToday } from "../lib/business";
 import {
@@ -942,6 +944,8 @@ export function JournalEntriesPage() {
   const [showNewModal, setShowNewModal] = useState<boolean>(false);
   /** The manual entry being edited (null for a new entry). */
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  /** One id per new entry, so saving it again after a lost reply posts it once. */
+  const [newEntryRequestId, setNewEntryRequestId] = useState("");
 
   // New Journal Entry form state (starts blank)
   const emptyLine = (): NewJournalDraftLine => ({
@@ -966,6 +970,7 @@ export function JournalEntriesPage() {
 
   const openNewEntry = () => {
     setEditingEntryId(null);
+    setNewEntryRequestId(newRequestId());
     setEntryName("");
     setEntryDate("");
     setEntryCurrency("");
@@ -1149,7 +1154,11 @@ export function JournalEntriesPage() {
           sourceId: editingEntryId,
           body: { ...changes, ...(sendLines ? { lines } : {}) },
         });
-      } else await createManualEntry.mutateAsync(entry);
+      } else
+        await createManualEntry.mutateAsync({
+          ...entry,
+          [CLIENT_REQUEST_ID_KEY]: newEntryRequestId,
+        });
     } catch (err) {
       toast(apiErrorMessage(err, "Could not save the journal entry"), "error");
       return;
