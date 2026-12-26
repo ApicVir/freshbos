@@ -30,6 +30,8 @@ import {
   assertRecordDeletable,
   assertRecordUpdatable,
   dropOneWayTransfer,
+  isRecordReconciled,
+  PAYMENT_RECONCILED_MESSAGE,
 } from "./reconciliation-lock";
 import { assertDocumentNumberFree, nextDocumentNumber } from "./document-numbers";
 import {
@@ -100,7 +102,12 @@ import {
   users,
 } from "../../db/schema";
 import { sendEmail } from "../services/email-service";
-import { expenseAmountsIncludeTax, getBusinessProfile, readSettings } from "../settings-store";
+import {
+  businessDate,
+  expenseAmountsIncludeTax,
+  getBusinessProfile,
+  readSettings,
+} from "../settings-store";
 import { normalizeDocumentLanguage } from "../../shared/document-i18n";
 import {
   applyClientRemindersToOpenInvoices,
@@ -111,7 +118,7 @@ import {
   saveClientLateFee,
 } from "../reminders/config";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
-import { recordRecurringHistory } from "../recurring/mrr-history";
+import { recordRecurringHistory, recordRetainerHistory } from "../recurring/mrr-history";
 import {
   addMoney,
   fromMinor,
@@ -205,6 +212,7 @@ import {
   assertBankMatchUnlocked,
   assertDateUnlocked,
   assertTransactionUnlocked,
+  financialLockDate,
 } from "./lock-date";
 import { setExpenseReceipt, syncInlineImageLinks } from "./files";
 import { proposalSectionsInput } from "../services/proposal-images";
@@ -4758,6 +4766,206 @@ function estimateLinesFingerprint(
   );
 }
 
+/** Money- and tax-bearing fields of an invoice's lines: descriptions can change without touching closed cash reports. */
+function invoiceLinesMoneyFingerprint(
+  lines: ReadonlyArray<Record<string, unknown>> | ReadonlyArray<object>,
+  currency: string,
+): string {
+  return JSON.stringify(
+    (lines as ReadonlyArray<Record<string, unknown>>).map((l) => [
+      num(l.qty ?? l.quantity),
+      num(l.unitCost ?? l.unitCostAmount),
+      minorOf(l.lineSubtotal ?? l.amount, currency),
+      (str(l.taxName1) ?? "").trim().toLowerCase(),
+      num(l.taxRate1),
+      minorOf(l.taxAmount1, currency),
+      (str(l.taxName2) ?? "").trim().toLowerCase(),
+      num(l.taxRate2),
+      minorOf(l.taxAmount2, currency),
+      Boolean(l.compoundedTax),
+    ]),
+  );
+}
+
+/** Money-, tax- and category-bearing fields of a bill's lines: descriptions can change without touching closed cash reports. */
+function billLinesMoneyFingerprint(
+  lines: ReadonlyArray<Record<string, unknown>>,
+  currency: string,
+): string {
+  const amountOf = (v: unknown) => (isRecord(v) ? v.amount : v);
+  return JSON.stringify(
+    lines.map((l) => {
+      const cat = billLineCategory(l);
+      return [
+        minorOf(amountOf(l.amount), currency),
+        (cat.sourceId ?? "").trim(),
+        (cat.name ?? "").trim().toLowerCase(),
+        (str(l.tax_name1) ?? "").trim().toLowerCase(),
+        num(l.tax_percent1),
+        minorOf(amountOf(l.tax_amount1), currency),
+        (str(l.tax_name2) ?? "").trim().toLowerCase(),
+        num(l.tax_percent2),
+        minorOf(amountOf(l.tax_amount2), currency),
+        Boolean(l.compounded_tax),
+      ];
+    }),
+  );
+}
+
+type LockedSettlement = { what: string; date: string };
+
+const LOCKED_ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function isoDayOf(value: unknown): string | null {
+  const day = typeof value === "string" ? value.trim().slice(0, 10) : "";
+  return LOCKED_ISO_DAY.test(day) ? day : null;
+}
+
+/**
+ * Earliest active payment, credit application, payment refund or overpayment credit on an invoice
+ * dated on or before `lock`. Changing the invoice's amounts, taxes, discount, currency or draft
+ * status would alter that locked period's cash-basis Profit & Loss and Sales Tax Summary.
+ */
+function findLockedInvoiceSettlement(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+  lock: string,
+  baseCurrency: string,
+): LockedSettlement | null {
+  const blockers: LockedSettlement[] = [];
+  const activePays = db
+    .select()
+    .from(payments)
+    .where(
+      and(
+        eq(payments.invoiceSourceId, invoiceSourceId),
+        sql`coalesce(${payments.visibilityState}, 0) <> 1`,
+      ),
+    )
+    .orderBy(asc(payments.date), asc(payments.id))
+    .all();
+
+  for (const p of activePays) {
+    const pCurrency = (p.currencyCode || baseCurrency).toUpperCase();
+    const pDay = isoDayOf(p.date);
+    if (pDay && pDay <= lock) {
+      const amount = storedMoney(num(p.amount), pCurrency);
+      const kind = p.fromCredit || p.creditNoteSourceId ? "credit payment" : "payment";
+      blockers.push({ what: `a ${amount} ${pCurrency} ${kind} (#${p.sourceId})`, date: pDay });
+    }
+    const raw = isRecord(p.rawJson) ? p.rawJson : null;
+    const refunds = Array.isArray(raw?.stripe_refunds) ? raw.stripe_refunds : [];
+    for (const r of refunds) {
+      if (!isRecord(r) || r.status !== "succeeded") continue;
+      const rDay = isoDayOf(r.date);
+      if (rDay && rDay <= lock) {
+        blockers.push({ what: `a refund on payment #${p.sourceId}`, date: rDay });
+      }
+    }
+  }
+
+  const overpayment = linkedOverpaymentCredit(db, invoiceSourceId);
+  if (overpayment && (overpayment.visibilityState ?? 0) !== 1) {
+    const label = overpayment.creditNumber || overpayment.sourceId;
+    const cnDay = isoDayOf(overpayment.date);
+    if (cnDay && cnDay <= lock) {
+      blockers.push({ what: `overpayment credit #${label}`, date: cnDay });
+    }
+    for (const r of creditRefunds(overpayment.rawJson)) {
+      const rDay = isoDayOf(r.date);
+      if (rDay && rDay <= lock) {
+        blockers.push({ what: `a refund on credit #${label}`, date: rDay });
+      }
+    }
+    const appliedFromCredit = db
+      .select({ sourceId: payments.sourceId, date: payments.date })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.creditNoteSourceId, overpayment.sourceId),
+          sql`coalesce(${payments.visibilityState}, 0) <> 1`,
+        ),
+      )
+      .orderBy(asc(payments.date), asc(payments.id))
+      .all();
+    for (const cp of appliedFromCredit) {
+      const cpDay = isoDayOf(cp.date);
+      if (cpDay && cpDay <= lock) {
+        blockers.push({
+          what: `credit #${label} applied (payment #${cp.sourceId})`,
+          date: cpDay,
+        });
+      }
+    }
+  }
+
+  blockers.sort((a, b) => a.date.localeCompare(b.date));
+  return blockers[0] ?? null;
+}
+
+export function assertNoLockedInvoiceSettlement(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+  baseCurrency: string,
+): void {
+  const lock = financialLockDate(db);
+  if (!lock) return;
+  const blocker = findLockedInvoiceSettlement(db, invoiceSourceId, lock, baseCurrency);
+  if (!blocker) return;
+  throw httpError(
+    409,
+    `Your books are locked through ${businessDate(db, lock)}, and this invoice has ${blocker.what} dated ${businessDate(db, blocker.date)} in the locked period. To change its amounts, taxes, currency or status, move the lock date back in Settings → Accounting.`,
+  );
+}
+
+/**
+ * Earliest active bill payment on a bill dated on or before `lock`. Changing the bill's amounts,
+ * taxes, categories, currency, vendor or draft status would alter that locked period's cash-basis
+ * Profit & Loss and Sales Tax Summary.
+ */
+function findLockedBillPayment(
+  db: DatabaseClient,
+  billSourceId: string,
+  lock: string,
+  baseCurrency: string,
+): LockedSettlement | null {
+  const paid = db
+    .select()
+    .from(billPayments)
+    .where(
+      and(
+        eq(billPayments.billSourceId, billSourceId),
+        sql`coalesce(${billPayments.visibilityState}, 0) <> 1`,
+      ),
+    )
+    .orderBy(asc(billPayments.date), asc(billPayments.id))
+    .all();
+  for (const p of paid) {
+    const day = isoDayOf(p.date);
+    if (day && day <= lock) {
+      const pCurrency = (p.currencyCode || baseCurrency).toUpperCase();
+      const amount = storedMoney(num(p.amount), pCurrency);
+      return { what: `a ${amount} ${pCurrency} bill payment (#${p.sourceId})`, date: day };
+    }
+  }
+  return null;
+}
+
+function assertNoLockedBillPayment(
+  db: DatabaseClient,
+  billSourceId: string,
+  baseCurrency: string,
+): void {
+  const lock = financialLockDate(db);
+  if (!lock) return;
+  const blocker = findLockedBillPayment(db, billSourceId, lock, baseCurrency);
+  if (!blocker) return;
+  throw httpError(
+    409,
+    `Your books are locked through ${businessDate(db, lock)}, and this bill has ${blocker.what} dated ${businessDate(db, blocker.date)} in the locked period. To change its amounts, taxes, categories, currency, vendor or status, move the lock date back in Settings → Accounting.`,
+  );
+}
+
 /**
  * An estimate's Valid Until date from a request body (FreshBooks' API calls it due_date; the editor
  * sends dueDate): undefined when not sent, null to clear, else a real YYYY-MM-DD day.
@@ -7039,6 +7247,32 @@ function billMoneyFromBody(
       );
       const description = str(l.description);
       const lineTaxes = billLineTaxes(l, label, amountMinor);
+      // The form sends names and amounts, not rates. Keep the saved rates and order when
+      // the same taxes still apply to the same amount, even after a settings change.
+      const old = prevLines[i];
+      if (
+        old &&
+        amountMinor === minorOf(old.amount, currency) &&
+        lineTaxes.taxes.length &&
+        lineTaxes.taxes.length === (old.tax_name2 ? 2 : 1) &&
+        lineTaxes.taxes.every((t) => t.name && t.percent === null)
+      ) {
+        const ordered = [...lineTaxes.taxes];
+        if (ordered[0].name !== old.tax_name1) ordered.reverse();
+        if (
+          ordered.every(
+            (t, j) =>
+              t.name === old[`tax_name${j + 1}`] &&
+              t.minor === minorOf(old[`tax_amount${j + 1}`], currency),
+          )
+        ) {
+          ordered.forEach((t, j) => {
+            t.percent = str(old[`tax_percent${j + 1}`]);
+          });
+          lineTaxes.taxes = ordered;
+          lineTaxes.compounded = Boolean(old.compounded_tax);
+        }
+      }
       const lineTaxMinor = lineTaxes.taxes.reduce((s, t) => s + t.minor, 0);
       // A blank row in the form is not a line.
       if (
@@ -7248,6 +7482,8 @@ function linkBillPaymentToBill(
   const p = db.select().from(billPayments).where(eq(billPayments.sourceId, sourceId)).get();
   if (!p || p.visibilityState === 1) throw httpError(404, "Bill payment not found");
   assertTransactionUnlocked(db, "billPayments", sourceId);
+  if (isRecordReconciled(db, "billPayments", sourceId))
+    throw httpError(409, PAYMENT_RECONCILED_MESSAGE);
   const previousBill = p.billSourceId;
   // Checked as if new: the payment doesn't count on any bill until it is linked.
   db.update(billPayments)
@@ -8396,10 +8632,22 @@ export function createTypedResource(
   });
 }
 
-/** A recurring template's history (MRR by month, #635) records what the write changed. */
+/** Seeds a pre-existing retainer's history before its first edit, pause or delete rewrites it. */
+function beforeRecurringWrite(db: DatabaseClient, resource: ResourceName, sourceId: string | null) {
+  if (!sourceId || resource !== "retainers") return;
+  recordRetainerHistory(db, [sourceId], businessToday(loadReportBusinessInfo(db)), {
+    backfill: true,
+    backfillOnly: true,
+  });
+}
+
+/** A recurring template or retainer's history (MRR by month, #635) records what the write changed. */
 function afterRecurringWrite(db: DatabaseClient, resource: ResourceName, sourceId: string | null) {
-  if (!sourceId || (resource !== "recurringProfiles" && resource !== "invoiceProfiles")) return;
-  recordRecurringHistory(db, [sourceId], businessToday(loadReportBusinessInfo(db)));
+  if (!sourceId) return;
+  if (resource === "recurringProfiles" || resource === "invoiceProfiles")
+    recordRecurringHistory(db, [sourceId], businessToday(loadReportBusinessInfo(db)));
+  else if (resource === "retainers")
+    recordRetainerHistory(db, [sourceId], businessToday(loadReportBusinessInfo(db)));
 }
 
 /**
@@ -10685,6 +10933,7 @@ export function updateTypedResource(
   validateResourceBody(unwrapBody(rawBody, resource));
   return inTransaction(db, () => {
     const tracked = resource === "items" ? itemTracksInventory(db, sourceId) : false;
+    beforeRecurringWrite(db, resource, sourceId);
     const updated = updateTypedResourceImpl(db, resource, sourceId, rawBody, lookup, options);
     afterInventoryWrite(
       db,
@@ -10747,7 +10996,6 @@ function updateTypedResourceImpl(
   const { body: normalizedBody, visibilityState: requestedVis } =
     normalizeVisibilityFields(rawBody);
   let body = linesJsonAlias(resource, unwrapBody(normalizedBody, resource));
-  assertRecordUpdatable(db, resource, sourceId, existing, body);
   if (requestedVis === 2) assertDocumentNotDeleted(db, resource, sourceId, "archive");
   const nowFb = fbTimestamp();
   const nowIso = new Date().toISOString();
@@ -10994,6 +11242,8 @@ function updateTypedResourceImpl(
 
       // Payments and applied credits stay in their own currency, so the invoice can only go back to it.
       const storedCurrency = String(existing.currencyCode);
+      if (currency.toUpperCase() !== storedCurrency.toUpperCase())
+        assertNoLockedInvoiceSettlement(db, sourceId, baseCurrency);
       const invPayments = existing.payments as Array<{
         currencyCode: string | null;
         gateway?: unknown;
@@ -11117,6 +11367,33 @@ function updateTypedResourceImpl(
       if (reqStatus === "draft" || reqStatus === "1") displayStatus = "draft";
       else if (reqStatus === "sent" || reqStatus === "2") displayStatus = "sent";
       else if (reqStatus === "viewed" || reqStatus === "3") displayStatus = "viewed";
+
+      // Cash-basis Profit & Loss and Sales Tax Summary split a locked payment using the invoice's
+      // lines, taxes, discount, currency and draft state, so money or draft changes are refused
+      // while a payment, credit or refund sits in the locked period.
+      const existingLines = Array.isArray(existing.lines)
+        ? (existing.lines as Array<Record<string, unknown>>)
+        : [];
+      const wasDraft = isDraftInvoice({
+        displayStatus: storedDisplayStatus ?? null,
+        status: str(existing.status),
+        v3Status: str(existing.v3Status),
+      });
+      const nextIsDraft = displayStatus === "draft";
+      const isRestoringDeleted =
+        Number(existing.visibilityState ?? 0) === 1 && visibilityState !== 1;
+      const invoiceMoneyChanged =
+        currencyChanged ||
+        wasDraft !== nextIsDraft ||
+        isRestoringDeleted ||
+        minorOf(totalAmount, currency) !== minorOf(existing.amount, storedCurrency) ||
+        num(discountRate) !== num(existing.discountValue) ||
+        minorOf(discountAmount, currency) !==
+          minorOf(Math.abs(num(existing.discountTotal)), storedCurrency) ||
+        (math !== null &&
+          invoiceLinesMoneyFingerprint(math.lines, currency) !==
+            invoiceLinesMoneyFingerprint(existingLines, storedCurrency));
+      if (invoiceMoneyChanged) assertNoLockedInvoiceSettlement(db, sourceId, baseCurrency);
 
       const style = documentStyleFields(body);
       const hasStyle = Object.keys(style).length > 0;
@@ -11852,6 +12129,13 @@ function updateTypedResourceImpl(
           baseCurrency,
         });
 
+      assertRecordUpdatable(db, "payments", sourceId, existing, {
+        amount: amountVal,
+        date: dateVal,
+        currencyCode: currency,
+        visibilityState,
+      });
+
       const nextRaw = {
         ...prevRaw,
         ...(relinking
@@ -12087,6 +12371,13 @@ function updateTypedResourceImpl(
         subtotal = fromMinor(toMinor(num(amountVal)) - oldTaxMinor);
         if (subtotal < 0) throw httpError(400, "The amount can't be less than the expense's tax");
       }
+
+      assertRecordUpdatable(db, "expenses", sourceId, existing, {
+        amount: amountVal,
+        date: dateVal,
+        currencyCode: currency,
+        visibilityState,
+      });
 
       // An expense on an invoice keeps what it was billed at: the same rule one at a time as in
       // bulk (src/server/ops/domain-expenses.ts bulkUpdate). Remove it from the invoice first.
@@ -12989,6 +13280,7 @@ function updateTypedResourceImpl(
         const v = str(body[currencyKey])?.toUpperCase() ?? prevCurrency;
         if (!/^[A-Z]{3}$/.test(v))
           throw httpError(400, "currencyCode must be a 3-letter currency code");
+        if (v !== prevCurrency) assertNoLockedBillPayment(db, sourceId, baseCurrency);
         if (v !== prevCurrency && paidMinor > 0)
           throw httpError(
             400,
@@ -13014,6 +13306,22 @@ function updateTypedResourceImpl(
       const lines = money ? money.lines : prevLines.map((l) => recodeBillLine(l, currency));
       const status =
         body.status !== undefined ? str(body.status) : (existing.status as string | null);
+      // Cash-basis Profit & Loss and Sales Tax Summary split a locked bill payment using the bill's
+      // lines, taxes, categories, currency and draft state; moving its vendor moves the payment too.
+      const prevTotalMinor = minorOf(existing.amount, prevCurrency);
+      const prevIsDraft = String(existing.status ?? "").toLowerCase() === "draft";
+      const nextIsDraft = String(status ?? "").toLowerCase() === "draft";
+      const prevLineRecords = prevLines.filter(isRecord);
+      const billMoneyChanged =
+        currency !== prevCurrency ||
+        vendorSourceId !== ((existing.vendorSourceId as string | null) ?? null) ||
+        prevIsDraft !== nextIsDraft ||
+        totalMinor !== prevTotalMinor ||
+        (money !== null &&
+          (prevLineRecords.length === 0 ||
+            billLinesMoneyFingerprint(money.lines, currency) !==
+              billLinesMoneyFingerprint(prevLineRecords, prevCurrency)));
+      if (!deleting && billMoneyChanged) assertNoLockedBillPayment(db, sourceId, baseCurrency);
       if (deleting) deleteBillPayments(db, sourceId);
       if (existing.visibilityState === 1 && visibilityState !== 1)
         restoreBillPayments(db, sourceId);
@@ -13404,6 +13712,12 @@ function updateTypedResourceImpl(
         sentClient === undefined
           ? ((existing.clientSourceId as string | null) ?? null)
           : sentClient;
+      assertRecordUpdatable(db, resource, sourceId, existing, {
+        amount,
+        date,
+        currencyCode,
+        visibilityState,
+      });
       const code = currencyCode || baseCurrency;
       const nextRaw = {
         ...prevRaw,
@@ -14038,6 +14352,7 @@ export function deleteTypedResource(
   lookup?: ResourceLookupOptions,
 ) {
   return inTransaction(db, () => {
+    beforeRecurringWrite(db, resource, sourceId);
     const res = deleteTypedResourceImpl(db, resource, sourceId, lookup);
     afterInventoryWrite(db, resource, sourceId);
     afterRecurringWrite(db, resource, sourceId);
@@ -14085,6 +14400,7 @@ function deleteTypedResourceImpl(
           409,
           "This invoice has payments recorded. Delete the payments first, or archive the invoice instead.",
         );
+      assertNoLockedInvoiceSettlement(db, sourceId, loadReportBusinessInfo(db).baseCurrency);
       const billedProjects = projectsOnInvoice(db, sourceId);
       const res = db
         .update(invoices)
@@ -15227,6 +15543,7 @@ export async function executeResourceAction(
         return { ok: true, data: inv, creditNote: cn, payment, replayed: true };
       }
     }
+    beforeRecurringWrite(db, resource, sourceId);
     const result = executeSyncResourceAction(db, resource, sourceId, action, body, options);
     if (resource === "invoices") syncInvoiceInventory(db, sourceId);
     afterRecurringWrite(db, resource, sourceId);
@@ -15359,6 +15676,17 @@ async function executeAsyncResourceAction(
             : resource === "creditNotes"
               ? "credit_note"
               : "general";
+      // Check before delivery as well as before posting. A refusal can't recall an email.
+      if (resource === "invoices" && financialLockDate(db)) {
+        const inv = db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get();
+        if (
+          inv &&
+          (inv.status === "draft" ||
+            inv.v3Status === "draft" ||
+            (isRecord(inv.rawJson) && Number(inv.rawJson.status) === 1))
+        )
+          assertNoLockedInvoiceSettlement(db, sourceId, baseCurrency);
+      }
       const sentRecord = await sendEmail(db, {
         entityType,
         entitySourceId: sourceId,
@@ -15385,6 +15713,7 @@ async function executeAsyncResourceAction(
             db.update(invoices).set({ rawJson: raw }).where(eq(invoices.sourceId, sourceId)).run();
           }
           if (inv.status === "draft" || inv.v3Status === "draft" || Number(raw.status) === 1) {
+            assertNoLockedInvoiceSettlement(db, sourceId, baseCurrency);
             raw.status = 2;
             raw.display_status = "sent";
             raw.sentid = 1;
@@ -15843,6 +16172,7 @@ function executeSyncResourceAction(
       if (resource === "invoices") {
         const inv = db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get();
         if (!inv) return { ok: false, error: "Invoice not found" };
+        if (isDraftInvoice(inv)) assertNoLockedInvoiceSettlement(db, sourceId, baseCurrency);
         const raw = isRecord(inv.rawJson) ? { ...inv.rawJson } : {};
         raw.status = 2;
         raw.display_status = "sent";
@@ -16187,6 +16517,8 @@ function executeSyncResourceAction(
         if (resource === "invoices") {
           // Restoring a deleted invoice bills its time and expenses again, or is refused (#242).
           const restoringDeleted = targetVis === 0 && Number(existing.visibilityState ?? 0) === 1;
+          if (Number(existing.visibilityState ?? 0) === 1)
+            assertNoLockedInvoiceSettlement(db, sourceId, baseCurrency);
           // Its estimate is converted again, unless it has been converted to another invoice since.
           if (restoringDeleted && existing.estimateSourceId)
             relinkConvertedEstimate(db, String(existing.estimateSourceId), sourceId);

@@ -452,9 +452,114 @@ describe("refunding a Stripe payment", () => {
     );
     expect(reports.status, JSON.stringify(reports.json)).toBe(200);
     const report = reports.json.data ?? reports.json;
-    const line = report.rows.find((r: { kind: string }) => r.kind === "line");
-    // Status, gross, refunded, fee, net.
-    expect(line.cells.slice(4)).toEqual(["REFUNDED", 100, 100, 0, 0]);
+    const lines = report.rows.filter((r: { kind: string }) => r.kind === "line");
+    const total = report.rows.find((r: { kind: string }) => r.kind === "total");
+    // Payment on its own day, refund on its own day, and totals match.
+    expect(lines.map((l: { cells: unknown[] }) => l.cells.slice(4))).toEqual([
+      ["REFUND", 0, 100, 0, -100],
+      ["PAID", 100, 0, 0, 100],
+    ]);
+    expect(total.cells.slice(5)).toEqual([100, 100, 0, 0]);
+  });
+
+  it("keeps an imported order's refund total when the linked payment has unreadable details", async () => {
+    const s = await setup();
+    const id = s.payment().sourceId;
+    s.t.db
+      .update(schema.onlinePaymentOrders)
+      .set({ transactionDate: "2026-01-15", rawJson: { refunded_amount: "10.00" } })
+      .where(eq(schema.onlinePaymentOrders.paymentSourceId, id))
+      .run();
+    s.t.sqlite.prepare("UPDATE payments SET raw_json = 'broken' WHERE source_id = ?").run(id);
+    const report = runReport(s.t.db, "online-payments", {
+      start: "2026-01-01",
+      end: "2026-01-31",
+      currency: "USD",
+    });
+    expect(report.rows.find((r) => r.kind === "total")?.cells.slice(5)).toEqual([100, 10, 0, 90]);
+  });
+
+  it("dates refunds on their own day in Online Payments report so closed months stay unchanged", async () => {
+    const s = await setup();
+    const order = s.t.db
+      .select()
+      .from(schema.onlinePaymentOrders)
+      .where(eq(schema.onlinePaymentOrders.paymentSourceId, s.payment().sourceId))
+      .get()!;
+    s.t.db
+      .update(schema.payments)
+      .set({ date: "2026-01-15" })
+      .where(eq(schema.payments.sourceId, s.payment().sourceId))
+      .run();
+    s.t.db
+      .update(schema.onlinePaymentOrders)
+      .set({ transactionDate: "2026-01-15", feeAmount: "3.20", netAmount: "96.80" })
+      .where(eq(schema.onlinePaymentOrders.sourceId, order.sourceId))
+      .run();
+    expect(
+      (await s.t.request("PUT", "/api/settings/accounting", { financialLockDate: "2026-01-31" }))
+        .status,
+    ).toBe(200);
+
+    const reportOf = (start: string, end: string) =>
+      runReport(s.t.db, "online-payments", { start, end, currency: "USD" });
+    const janBefore = reportOf("2026-01-01", "2026-01-31");
+    expect(janBefore.rows.find((r) => r.kind === "total")?.cells.slice(5)).toEqual([
+      100, 0, 3.2, 96.8,
+    ]);
+
+    // Refund $10.00 in February (open month).
+    const stripe = fakeStripe();
+    stripe.dashboardRefund(
+      1000,
+      "succeeded",
+      Math.floor(Date.parse("2026-02-10T12:00:00Z") / 1000),
+    );
+    await s.webhook({
+      id: "evt_feb_ref",
+      type: "charge.refunded",
+      data: {
+        object: {
+          id: "ch_1",
+          payment_intent: "pi_1",
+          currency: "usd",
+          amount: 10000,
+          amount_refunded: 1000,
+          refunds: { data: stripe.refunds },
+        },
+      },
+    });
+
+    // Closed January stays identical.
+    const janAfter = reportOf("2026-01-01", "2026-01-31");
+    expect(janAfter.rows.find((r) => r.kind === "line")?.cells.slice(4)).toEqual([
+      "PAID",
+      100,
+      0,
+      3.2,
+      96.8,
+    ]);
+    expect(janAfter.rows.find((r) => r.kind === "total")?.cells.slice(5)).toEqual([
+      100, 0, 3.2, 96.8,
+    ]);
+
+    // February shows the refund on its own day.
+    const feb = reportOf("2026-02-01", "2026-02-28");
+    const febLines = feb.rows.filter((r) => r.kind === "line");
+    expect(febLines).toHaveLength(1);
+    expect(febLines[0].label).toBe("2026-02-10");
+    expect(febLines[0].cells.slice(4)).toEqual(["REFUND", 0, 10, 0, -10]);
+    expect(feb.rows.find((r) => r.kind === "total")?.cells.slice(5)).toEqual([0, 10, 0, -10]);
+
+    // Full quarter equals Jan + Feb.
+    const q1 = reportOf("2026-01-01", "2026-03-31");
+    expect(q1.rows.find((r) => r.kind === "total")?.cells.slice(5)).toEqual([100, 10, 3.2, 86.8]);
+
+    // Online Payments list keeps the partially refunded payment in its totals.
+    const list = (await s.t.request("GET", "/api/online-payments/list")).json.data;
+    expect(list.summary.totals).toEqual([
+      { currency: "USD", gross: 100, refunded: 10, fees: 3.2, hasFees: true },
+    ]);
   });
 
   it("won't refund more than is left, and checks before calling Stripe", async () => {

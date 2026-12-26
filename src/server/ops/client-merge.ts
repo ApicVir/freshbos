@@ -34,11 +34,13 @@ import {
   normalizeClientAccess,
   remapClientAccess,
 } from "../../shared/client-access";
+import { creditRefunds } from "../../shared/credits";
 import { isRecord } from "../app-helpers";
 import { getSavedCard } from "../payments/saved-cards";
+import { financialLockDate } from "../repositories/lock-date";
 import { inTransaction, recomputeClientBalances } from "../repositories/resources";
 import { moveClientPortalRows } from "../services/client-portal-store";
-import { readSettings, writeSettingsSection } from "../settings-store";
+import { businessDate, readSettings, writeSettingsSection } from "../settings-store";
 import { clientDisplayName } from "./client-portal";
 import { sessionOf } from "./domain-shared";
 import { assertVisible } from "./record-scope";
@@ -275,8 +277,163 @@ const isDraft = (...values: Array<string | null | undefined>) =>
 
 type Merged = { counts: Counts };
 
+type LockedMergeRecord = { what: string; date: string };
+
+const ISO_DATE_GLOB = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]";
+
+/**
+ * The first live financial record of `dupSourceId` dated on or before `lock`, if any. Moving it
+ * onto another client would alter closed-period reports (Revenue by Client, Accounts Aging,
+ * client statements, General Ledger). Deleted records (`visibility_state = 1`) are out of the
+ * books and don't block a merge.
+ */
+function findLockedMergeRecord(
+  ctx: OpContext,
+  dupSourceId: string,
+  lock: string,
+): LockedMergeRecord | null {
+  const { sqlite } = ctx;
+  const inv = sqlite
+    .prepare(
+      `SELECT invoice_number, substr(create_date, 1, 10) AS d
+       FROM invoices
+       WHERE client_source_id = ? AND coalesce(visibility_state, 0) <> 1
+         AND create_date IS NOT NULL
+         AND substr(create_date, 1, 10) GLOB '${ISO_DATE_GLOB}'
+         AND substr(create_date, 1, 10) <= ?
+       ORDER BY d, id LIMIT 1`,
+    )
+    .get(dupSourceId, lock) as { invoice_number: string | null; d: string } | undefined;
+  if (inv) {
+    const num = inv.invoice_number?.trim();
+    return {
+      what: num ? `invoice ${num.startsWith("#") ? num : `#${num}`}` : "an invoice",
+      date: inv.d,
+    };
+  }
+
+  // Payments Collected falls back to the invoice's client for imports without a client id.
+  const pay = sqlite
+    .prepare(
+      `SELECT substr(date, 1, 10) AS d
+       FROM payments
+       WHERE (client_source_id = ? OR (client_source_id IS NULL AND invoice_source_id IN (
+                SELECT source_id FROM invoices WHERE client_source_id = ?
+              )))
+         AND coalesce(visibility_state, 0) <> 1
+         AND date IS NOT NULL
+         AND substr(date, 1, 10) GLOB '${ISO_DATE_GLOB}'
+         AND substr(date, 1, 10) <= ?
+       ORDER BY d, id LIMIT 1`,
+    )
+    .get(dupSourceId, dupSourceId, lock) as { d: string } | undefined;
+  if (pay) return { what: "a payment", date: pay.d };
+
+  const credit = sqlite
+    .prepare(
+      `SELECT credit_number, substr(date, 1, 10) AS d
+       FROM credit_notes
+       WHERE client_source_id = ? AND coalesce(visibility_state, 0) <> 1
+         AND date IS NOT NULL
+         AND substr(date, 1, 10) GLOB '${ISO_DATE_GLOB}'
+         AND substr(date, 1, 10) <= ?
+       ORDER BY d, id LIMIT 1`,
+    )
+    .get(dupSourceId, lock) as { credit_number: string | null; d: string } | undefined;
+  if (credit) {
+    const num = credit.credit_number?.trim();
+    return {
+      what: num ? `credit ${num.startsWith("#") ? num : `#${num}`}` : "a credit",
+      date: credit.d,
+    };
+  }
+
+  const creditRows = sqlite
+    .prepare(
+      `SELECT credit_number, raw_json
+       FROM credit_notes
+       WHERE client_source_id = ? AND coalesce(visibility_state, 0) <> 1`,
+    )
+    .all(dupSourceId) as Array<{ credit_number: string | null; raw_json: string | null }>;
+  for (const row of creditRows) {
+    if (!row.raw_json) continue;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(row.raw_json);
+    } catch {
+      continue;
+    }
+    for (const r of creditRefunds(raw)) {
+      const d = String(r.date ?? "").slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d <= lock) {
+        const num = row.credit_number?.trim();
+        return {
+          what: num
+            ? `a refund on credit ${num.startsWith("#") ? num : `#${num}`}`
+            : "a credit refund",
+          date: d,
+        };
+      }
+    }
+  }
+
+  const exp = sqlite
+    .prepare(
+      `SELECT vendor, substr(date, 1, 10) AS d
+       FROM expenses
+       WHERE client_source_id = ? AND coalesce(visibility_state, 0) <> 1
+         AND date IS NOT NULL
+         AND substr(date, 1, 10) GLOB '${ISO_DATE_GLOB}'
+         AND substr(date, 1, 10) <= ?
+       ORDER BY d, id LIMIT 1`,
+    )
+    .get(dupSourceId, lock) as { vendor: string | null; d: string } | undefined;
+  if (exp) {
+    const vendor = exp.vendor?.trim();
+    return { what: vendor ? `an expense (${vendor})` : "an expense", date: exp.d };
+  }
+
+  const oi = sqlite
+    .prepare(
+      `SELECT substr(date, 1, 10) AS d
+       FROM other_incomes
+       WHERE client_source_id = ? AND coalesce(visibility_state, 0) <> 1
+         AND date IS NOT NULL
+         AND substr(date, 1, 10) GLOB '${ISO_DATE_GLOB}'
+         AND substr(date, 1, 10) <= ?
+       ORDER BY d, id LIMIT 1`,
+    )
+    .get(dupSourceId, lock) as { d: string } | undefined;
+  if (oi) return { what: "an other income entry", date: oi.d };
+
+  const je = sqlite
+    .prepare(
+      `SELECT substr(user_entered_date, 1, 10) AS d
+       FROM journal_entry_details
+       WHERE client_source_id = ?
+         AND user_entered_date IS NOT NULL
+         AND substr(user_entered_date, 1, 10) GLOB '${ISO_DATE_GLOB}'
+         AND substr(user_entered_date, 1, 10) <= ?
+       ORDER BY d, id LIMIT 1`,
+    )
+    .get(dupSourceId, lock) as { d: string } | undefined;
+  if (je) return { what: "a journal entry", date: je.d };
+
+  return null;
+}
+
 /** Moves everything of `dup` onto `keep` and deletes `dup`. Runs inside one transaction. */
 export function mergeClientRecords(ctx: OpContext, keep: ClientRow, dup: ClientRow): Merged {
+  const lock = financialLockDate(ctx.db);
+  if (lock) {
+    const blocker = findLockedMergeRecord(ctx, dup.sourceId, lock);
+    if (blocker) {
+      throw new OpError(
+        409,
+        `Your books are locked through ${businessDate(ctx.db, lock)}, and merging ${clientDisplayName(dup)} would move ${blocker.what} dated ${businessDate(ctx.db, blocker.date)} in the locked period. To merge these clients, move the lock date back in Settings → Accounting, merge them, and set the lock date again.`,
+      );
+    }
+  }
   const { sqlite } = ctx;
   const counts: Counts = {};
   // Found before anything moves: only the duplicate's drafts are readdressed.
