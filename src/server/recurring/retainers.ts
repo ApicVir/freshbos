@@ -510,6 +510,19 @@ function loadRetainer(db: DatabaseClient, sourceId: string): Retainer | undefine
   return db.select().from(retainers).where(eq(retainers.sourceId, sourceId)).get();
 }
 
+function loadBillableRetainer(
+  db: DatabaseClient,
+  sourceId: string,
+): { ok: true; retainer: Retainer } | { ok: false; error: string } {
+  const r = loadRetainer(db, sourceId);
+  if (!r || (r.visibilityState ?? 0) === 1) return { ok: false, error: "Retainer not found" };
+  if (!r.clientSourceId)
+    return { ok: false, error: "Choose a client for this retainer before invoicing it." };
+  const clientBlock = clientBillingBlock(db, r.clientSourceId);
+  if (clientBlock) return { ok: false, error: `This retainer's client ${clientBlock}.` };
+  return { ok: true, retainer: r };
+}
+
 /**
  * generate_invoice on a retainer: invoices its next period now, as a draft dated today, and moves the
  * retainer on. Refuses a period that hasn't started yet unless `early: true`.
@@ -520,12 +533,9 @@ export async function generateRetainerInvoice(
   body: { early?: unknown; onInvoiced?: (invoiceSourceId: string) => void },
   today = businessToday(loadReportBusinessInfo(deps.db)),
 ): Promise<ActionResult> {
-  const r = loadRetainer(deps.db, sourceId);
-  if (!r || (r.visibilityState ?? 0) === 1) return { ok: false, error: "Retainer not found" };
-  if (!r.clientSourceId)
-    return { ok: false, error: "Choose a client for this retainer before invoicing it." };
-  const clientBlock = clientBillingBlock(deps.db, r.clientSourceId);
-  if (clientBlock) return { ok: false, error: `This retainer's client ${clientBlock}.` };
+  const checked = loadBillableRetainer(deps.db, sourceId);
+  if (!checked.ok) return checked;
+  const r = checked.retainer;
   if (!(num(r.amount) > 0))
     return { ok: false, error: "Set the retainer fee before invoicing it." };
   const periodStart = (r.nextIssueDate || r.startDate || today).slice(0, 10);
@@ -569,8 +579,9 @@ export function invoiceRetainerExcess(
   body: { periodStart?: unknown; onInvoiced?: (invoiceSourceId: string) => void },
   today = businessToday(loadReportBusinessInfo(db)),
 ): ActionResult {
-  const r = loadRetainer(db, sourceId);
-  if (!r) return { ok: false, error: "Retainer not found" };
+  const checked = loadBillableRetainer(db, sourceId);
+  if (!checked.ok) return checked;
+  const r = checked.retainer;
   const periods = retainerPeriodsWithUsage(db, today, [sourceId]).get(sourceId) ?? [];
   const wanted = typeof body.periodStart === "string" ? body.periodStart.slice(0, 10) : null;
   const period = wanted

@@ -284,7 +284,7 @@ it("refunds are checked on their own date when deleted", async () => {
   expect(view(dec).cash).toBe(before.dec.cash + 500);
 });
 
-it("an action can't make a record dated in the locked period", async () => {
+it("a copy of a record from the locked period is dated today, or refused when today is locked too", async () => {
   const income = await add("otherIncomes", {
     source: "Example Sale",
     date: "2026-11-10",
@@ -299,8 +299,17 @@ it("an action can't make a record dated in the locked period", async () => {
     `/api/resources/otherIncomes/${income.sourceId}/actions/duplicate`,
     {},
   );
-  expect(dup.status).toBe(409);
+  expect(dup.status).toBe(200);
+  expect(dup.json.data.date > "2026-11-30").toBe(true);
   expect(view(nov)).toEqual(before);
+
+  await api("PUT", "settings/accounting", { financialLockDate: "2099-12-31" });
+  const refused = await app.request(
+    "POST",
+    `/api/resources/otherIncomes/${income.sourceId}/actions/duplicate`,
+    {},
+  );
+  expect(refused.status).toBe(409);
 });
 
 it("the categorizer leaves expenses in the locked period alone", async () => {

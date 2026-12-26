@@ -142,6 +142,7 @@ import {
   applyCreditDefaultThousandths,
   isWholeUnitResidue,
   moneyAmountProblem,
+  moneyDecimals,
   settleAmountProblem,
   moneyScale,
   normalizeHourlyRate,
@@ -174,6 +175,7 @@ import {
   isDiscountableLine,
   isImportAdjustmentLine,
   isLateFeeLine,
+  lateFeeProblem,
   normalizeLateFee,
   normalizeReminders,
 } from "../../shared/late-payments";
@@ -279,6 +281,7 @@ import {
   accountRoleSummary,
   checkedAccountMapping,
   isActiveTax,
+  loadCategoriesAt,
   loadChart,
   resolveRoleAccounts,
   sameNameAccount,
@@ -770,6 +773,71 @@ function linesCopied(
     .map((l) => lineCopied(l, opts));
 }
 
+/** A bill's lines (from rawJson.lines or imported billLines) shaped for createTypedResource("bills"). */
+function billLinesCopied(
+  db: DatabaseClient,
+  orig: Record<string, unknown>,
+): Record<string, unknown>[] {
+  const raw = isRecord(orig.rawJson) ? orig.rawJson : {};
+  const rawLines = Array.isArray(raw.lines) ? raw.lines.filter(isRecord) : [];
+  const tableLines = Array.isArray(orig.lines) ? orig.lines.filter(isRecord) : [];
+  const source =
+    rawLines.length > 0
+      ? rawLines
+      : tableLines.map((row) =>
+          isRecord(row.rawJson)
+            ? {
+                ...row.rawJson,
+                description: row.description ?? row.rawJson.description,
+                amount: row.rawJson.amount ?? row.amount,
+              }
+            : row,
+        );
+  if (source.length === 0) return [];
+  const activeCats = new Set(
+    db
+      .select({ sourceId: expenseCategories.sourceId, state: expenseCategories.visibilityState })
+      .from(expenseCategories)
+      .all()
+      .filter((c) => c.state !== 1)
+      .map((c) => c.sourceId),
+  );
+  const moneyVal = (v: unknown) => (isRecord(v) ? v.amount : v);
+  return source.map((l) => {
+    const { sourceId: catId, name: catName } = billLineCategory(l);
+    const line: Record<string, unknown> = {};
+    const desc = str(l.description);
+    if (desc) line.description = desc;
+    if (catId && activeCats.has(catId)) line.categorySourceId = catId;
+    else if (catName) line.category = catName;
+    const qty = l.quantity ?? l.qty;
+    const amt = moneyVal(l.amount ?? l.subtotal);
+    const rate = moneyVal(l.unit_cost ?? l.unitCost ?? l.rate);
+    if (present(qty) || present(rate)) {
+      if (present(qty)) line.quantity = qty;
+      if (present(rate)) line.unitCost = rate;
+      else if (num(qty) > 0 && present(amt)) line.unitCost = normalizeUnitCost(num(amt) / num(qty));
+    } else {
+      if (present(amt)) line.amount = amt;
+    }
+    const taxName1 = str(l.tax_name1 ?? l.taxName1 ?? l.tax_name ?? l.taxName);
+    const taxPercent1 = l.tax_percent1 ?? l.taxPercent1 ?? l.tax_percent ?? l.taxPercent;
+    const taxAmount1 = moneyVal(l.tax_amount1 ?? l.taxAmount1 ?? l.tax_amount ?? l.taxAmount);
+    if (taxName1) line.taxName1 = taxName1;
+    if (present(taxPercent1)) line.taxPercent1 = taxPercent1;
+    if (present(taxAmount1)) line.taxAmount1 = taxAmount1;
+    const taxName2 = str(l.tax_name2 ?? l.taxName2);
+    const taxPercent2 = l.tax_percent2 ?? l.taxPercent2;
+    const taxAmount2 = moneyVal(l.tax_amount2 ?? l.taxAmount2);
+    if (taxName2) line.taxName2 = taxName2;
+    if (present(taxPercent2)) line.taxPercent2 = taxPercent2;
+    if (present(taxAmount2)) line.taxAmount2 = taxAmount2;
+    if (present(taxAmount1) && present(taxAmount2))
+      line.compoundedTax = Boolean(l.compounded_tax ?? l.compoundedTax);
+    return line;
+  });
+}
+
 /** A document's payment schedule, as fields for a duplicate issued on `toDate` (see copiedSchedule). */
 function scheduleCopied(
   rawJson: unknown,
@@ -958,6 +1026,15 @@ function assertCentsAmount(value: unknown, currency?: string | null): void {
   if (problem) throw httpError(400, problem);
 }
 
+/** Refuses a currency-only edit when a saved amount has more decimals than the new currency keeps. */
+function assertAmountFitsCurrency(value: unknown, currency: string): void {
+  if (value === null || value === undefined || value === "") return;
+  const raw = isRecord(value) ? value.amount : value;
+  if (raw === null || raw === undefined || raw === "") return;
+  const problem = currencyDecimalsProblem(String(raw), currency);
+  if (problem) throw httpError(400, problem);
+}
+
 /** fmt2 for an amount or rate from a request: more decimals than the currency keeps is a 400 (#717). */
 function checkedFmt2(value: unknown, currency?: string | null): string {
   assertCentsAmount(value, currency);
@@ -991,12 +1068,33 @@ function fmt2(value: unknown, currency: string | null | undefined): string {
 /**
  * An item's rate as stored text: the line's precision (up to 4 decimals, like formatUnitCost), never
  * fewer than the currency keeps ("25.50", KWD "1.500"), so an item saved from a line at 0.0055 or
- * 1234.565 fills that exact rate on the next document (#688).
+ * 1234.565 fills that exact rate on the next document (#688). Whole-unit currencies (JPY, KRW…)
+ * still refuse fractional rates (matching itemRateProblem).
  */
 function itemRate(value: unknown, currency?: string | null): string {
   assertUnitCost(value);
   const raw = isRecord(value) ? value.amount : value;
+  if (
+    !writingStoredAmounts() &&
+    currency &&
+    moneyDecimals(currency) === 0 &&
+    raw !== undefined &&
+    raw !== null &&
+    raw !== ""
+  ) {
+    const problem = currencyDecimalsProblem(String(raw), currency);
+    if (problem) throw httpError(400, problem);
+  }
   return storedItemRate(typeof raw === "number" || typeof raw === "string" ? raw : 0, currency);
+}
+
+/** Refuses a currency-only edit when a stored rate/price has more decimals than the new currency keeps. */
+function assertStoredRateFitsCurrency(value: unknown, currency: string): void {
+  if (value === null || value === undefined || value === "") return;
+  const raw = isRecord(value) ? value.amount : value;
+  if (raw === null || raw === undefined || raw === "") return;
+  const problem = currencyDecimalsProblem(String(raw), currency);
+  if (problem) throw httpError(400, problem);
 }
 
 /**
@@ -4289,6 +4387,7 @@ export function summarizeDashboard(
       })
       .from(expenses)
       .where(sql`coalesce(${expenses.visibilityState}, 0) <> 1`)
+      .orderBy(asc(expenses.date)) // Use the earliest category label across a rename, as in Profit and Loss.
       .all()
       .filter(
         (r) =>
@@ -4409,12 +4508,13 @@ export function summarizeDashboard(
   const pnlThisYear = showPnl ? monthlyProfitLoss(db, thisYear, currency) : [];
   const pnlLastYear = showPnl ? monthlyProfitLoss(db, thisYear - 1, currency) : [];
 
-  // Top Spending Categories in selected currency
-  const categories = db.select().from(expenseCategories).all();
-  const catById = new Map(categories.map((c) => [c.sourceId, c]));
+  // Top Spending Categories in selected currency: use each expense's date so a locked period keeps
+  // the category names and parents recorded when it was closed (#170), matching Profit and Loss.
+  const categoriesAt = loadCategoriesAt(db);
   // A sub-category counts under its parent, as the Profit and Loss report and FreshBooks' Spending
   // widget group them (#566).
-  const parentOf = (id: string) => {
+  const parentOf = (id: string, date: string | null) => {
+    const catById = categoriesAt(date);
     const c = catById.get(id);
     return c?.parentSourceId && catById.has(c.parentSourceId) ? catById.get(c.parentSourceId)! : c;
   };
@@ -4425,7 +4525,7 @@ export function summarizeDashboard(
   for (const exp of periodExpenses) {
     // Every uncategorized source shares one slice (#315): no category, or a category named
     // Uncategorized / Uncategorized Expenses.
-    const parent = exp.categorySourceId ? parentOf(exp.categorySourceId) : undefined;
+    const parent = exp.categorySourceId ? parentOf(exp.categorySourceId, exp.date) : undefined;
     const named = parent ? (parent.category ?? "Uncategorized") : undefined;
     const uncategorized = !named || isUncategorizedName(named);
     const catId = uncategorized ? "uncategorized" : parent!.sourceId;
@@ -7150,10 +7250,18 @@ function billMoneyFromBody(
     const taxes = [slot(1), slot(2)].filter((t) => t.name || t.percent || t.explicitMinor !== null);
     const [a, b] = taxes.map((t) => t.name?.toLowerCase());
     if (a && a === b) throw httpError(400, `${who(label)} has the same tax twice`);
-    const { swap, compounded } = lineCompounding(
-      { taxName1: taxes[0]?.name, taxName2: taxes[1]?.name },
-      isCompound,
-    );
+    const explicitCompound =
+      typeof l.compoundedTax === "boolean"
+        ? l.compoundedTax
+        : typeof l.compounded_tax === "boolean"
+          ? l.compounded_tax
+          : undefined;
+    // A line that says whether its second tax compounds keeps its saved tax order and rule, even
+    // after Settings → Taxes changes (the same rule lineTaxSlots uses for invoices).
+    const { swap, compounded } =
+      explicitCompound !== undefined && taxes.length === 2
+        ? { swap: false, compounded: explicitCompound }
+        : lineCompounding({ taxName1: taxes[0]?.name, taxName2: taxes[1]?.name }, isCompound);
     if (swap) taxes.reverse();
     for (const [i, t] of taxes.entries()) {
       if (i === 1 && compounded) t.baseMinor = amountMinor + taxes[0].minor;
@@ -7411,9 +7519,14 @@ function billMoneyFromBody(
 function recodeBillLine(line: unknown, currency: string): unknown {
   if (!isRecord(line)) return line;
   const out: Record<string, unknown> = { ...line };
-  for (const k of ["amount", "unit_cost", "tax_amount1", "tax_amount2"]) {
-    if (isRecord(out[k])) out[k] = { ...(out[k] as Record<string, unknown>), code: currency };
+  for (const k of ["amount", "tax_amount1", "tax_amount2"]) {
+    if (isRecord(out[k])) {
+      const m = out[k] as Record<string, unknown>;
+      out[k] = { ...m, amount: fmt2(m.amount, currency), code: currency };
+    }
   }
+  if (isRecord(out.unit_cost))
+    out.unit_cost = { ...(out.unit_cost as Record<string, unknown>), code: currency };
   return out;
 }
 
@@ -8083,6 +8196,8 @@ function markExpenseInvoiced(
     const label = exp.vendor ?? "expense";
     if (!exp.billable)
       throw httpError(400, `The ${label} expense isn't billable, so it can't go on an invoice`);
+    if (exp.isPersonal)
+      throw httpError(400, `The ${label} expense is personal, so it can't go on an invoice`);
     if (
       inv &&
       exp.clientSourceId &&
@@ -9599,6 +9714,7 @@ function createTypedResourceImpl(
           : amounts.compounded;
 
       const isPersonal = Boolean(body.isPersonal ?? body.is_personal ?? false);
+      if (isPersonal && billable) throw httpError(400, "A personal expense can't be billable");
       const rawJson = {
         id: numId,
         expenseid: numId,
@@ -11111,10 +11227,40 @@ function updateTypedResourceImpl(
 
       // The client's own reminders and late fee (null clears them: Settings → Reminders applies).
       const clientReminders = remindersFromBody(body);
+      const effectiveClientCurrency = currencyCode ?? baseCurrency;
+      const clientCurrencyChanged =
+        effectiveClientCurrency.toUpperCase() !==
+        ((existing.currencyCode as string | null) ?? baseCurrency).toUpperCase();
       const clientLateFee = lateFeeFromBody(
         body,
-        writingStoredAmounts() ? false : (currencyCode ?? baseCurrency),
+        writingStoredAmounts() ? false : effectiveClientCurrency,
       );
+      if (clientCurrencyChanged && !writingStoredAmounts()) {
+        const keptFee = clientLateFee === undefined ? normalizeLateFee(existing.lateFeeJson) : null;
+        if (keptFee?.enabled) {
+          const problem = lateFeeProblem(keptFee, effectiveClientCurrency);
+          if (problem) throw httpError(400, problem);
+        }
+        // Projects take their currency from this client, even when the project itself isn't edited.
+        const linked = db
+          .select({
+            fixedPrice: projects.fixedPriceAmount,
+            rate: projects.rateAmount,
+            active: projects.active,
+            rawJson: projects.rawJson,
+          })
+          .from(projects)
+          .where(eq(projects.clientSourceId, sourceId))
+          .all();
+        for (const project of linked) {
+          if (projectVisibility(project) === 1) continue;
+          for (const value of [project.fixedPrice, project.rate]) {
+            const problem = currencyDecimalsProblem(value ?? "0", effectiveClientCurrency);
+            if (problem)
+              throw httpError(400, `Check this client's project prices and rates. ${problem}`);
+          }
+        }
+      }
       const portalHolderAuthorized = options.portalHolderAuthorized !== false;
       const canLiftPortalRestriction = options.canLiftPortalRestriction === true;
       const emailChanged = normContactEmail(email) !== normContactEmail(existing.email);
@@ -12047,16 +12193,24 @@ function updateTypedResourceImpl(
         str(body.currencyCode ?? body.currency_code) ??
         (existing.currencyCode as string) ??
         baseCurrency;
+      const currencyChanged =
+        currency.toUpperCase() !==
+        ((existing.currencyCode as string | null) ?? baseCurrency).toUpperCase();
+      if (currencyChanged && body.amount === undefined)
+        assertAmountFitsCurrency(existing.amount, currency);
       // An amount sent back unchanged is kept, even a fraction in a whole-unit currency saved before
-      // #459 (#508): only a new amount must be in whole units.
+      // #459 (#508): only a new amount (or a currency change) must be in whole units.
       const unchangedResidue =
+        !currencyChanged &&
         isWholeUnitResidue(moneyInput(body.amount), currency) &&
         settleAmountProblem(moneyInput(body.amount), currency, [existing.amount as string]) ===
           null;
       const amountVal =
         body.amount !== undefined
           ? fmt2(checkedPaymentAmount(body.amount, unchangedResidue ? null : currency), currency)
-          : (existing.amount as string);
+          : currencyChanged
+            ? fmt2(existing.amount, currency)
+            : (existing.amount as string);
       const type = str(body.type) ?? (existing.type as string | null);
       const dateVal = str(body.date) ?? (existing.date as string | null);
       const note =
@@ -12305,6 +12459,11 @@ function updateTypedResourceImpl(
         "taxRate2",
         "taxAmount2",
       );
+      const currencyChanged =
+        currency.toUpperCase() !==
+        ((existing.currencyCode as string | null) ?? baseCurrency).toUpperCase();
+      if (currencyChanged && body.amount === undefined)
+        assertAmountFitsCurrency(existing.amount, currency);
       let amountVal: string;
       let subtotal: number;
       let newTaxes: ExpenseTaxSlot[] | null = null;
@@ -12397,7 +12556,9 @@ function updateTypedResourceImpl(
         amountVal =
           body.amount !== undefined
             ? fmt2(checkedAmount(body.amount, "Amount", { allowZero: true }, currency), currency)
-            : (existing.amount as string);
+            : currencyChanged
+              ? fmt2(existing.amount, currency)
+              : (existing.amount as string);
         subtotal = fromMinor(toMinor(num(amountVal)) - oldTaxMinor);
         if (subtotal < 0) throw httpError(400, "The amount can't be less than the expense's tax");
       }
@@ -12437,6 +12598,7 @@ function updateTypedResourceImpl(
         )
           changed.push("taxes");
         if (!billable) changed.push("billable status");
+        if (isPersonal && !existing.isPersonal) changed.push("personal status");
         if (num(markupPercent) !== num(existing.markupPercent ?? 0)) changed.push("markup");
         if (changed.length > 0)
           throw httpError(
@@ -12444,6 +12606,9 @@ function updateTypedResourceImpl(
             `${vendor || "This expense"} is on an invoice, so its ${changed.join(", ")} can't change. Remove it from the invoice first.`,
           );
       }
+      // One saved as both before this rule can still get a new note; it is left off invoices.
+      if (isPersonal && billable && !(existing.isPersonal && existing.billable))
+        throw httpError(400, "A personal expense can't be billable");
 
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
@@ -12472,6 +12637,13 @@ function updateTypedResourceImpl(
           nextRaw[`taxAmount${i + 1}`] = t.amount > 0 ? moneyObj(t.amount, currency) : null;
         });
         nextRaw.compounded_tax = compounded;
+      } else if (currencyChanged) {
+        for (const t of oldTaxes) {
+          assertAmountFitsCurrency(t.taxAmount, currency);
+          if (t.slot === 1 || t.slot === 2)
+            nextRaw[`taxAmount${t.slot}`] =
+              num(t.taxAmount) > 0 ? moneyObj(t.taxAmount, currency) : null;
+        }
       }
 
       db.update(expenses)
@@ -12501,10 +12673,15 @@ function updateTypedResourceImpl(
       if (restoring) rematchRestoredExpense(db, sourceId);
       if (newTaxes) writeExpenseTaxes(db, sourceId, currency, newTaxes);
       else if (currency !== existing.currencyCode) {
-        db.update(expenseTaxes)
-          .set({ currencyCode: currency })
-          .where(eq(expenseTaxes.expenseSourceId, sourceId))
-          .run();
+        for (const t of oldTaxes) {
+          db.update(expenseTaxes)
+            .set({
+              currencyCode: currency,
+              taxAmount: t.taxAmount ? fmt2(t.taxAmount, currency) : t.taxAmount,
+            })
+            .where(eq(expenseTaxes.id, t.id))
+            .run();
+        }
       }
 
       // receiptFileSourceId: a file ID attaches it as the receipt (replacing the old one); null detaches it.
@@ -12598,18 +12775,22 @@ function updateTypedResourceImpl(
         (body.quantity ?? body.qty) !== undefined
           ? str(body.quantity ?? body.qty)
           : (existing.quantity as string | null);
+      const prevCurrency = (existing.unitCostCurrencyCode as string | null) ?? baseCurrency;
       const currency =
-        str(body.unitCostCurrencyCode ?? body.currencyCode) ??
-        (existing.unitCostCurrencyCode as string | null) ??
-        baseCurrency;
+        str(body.unitCostCurrencyCode ?? body.currencyCode ?? body.currency_code) ?? prevCurrency;
+      const currencyChanged = currency.toUpperCase() !== prevCurrency.toUpperCase();
+      const rateIn =
+        body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate;
+      if (currencyChanged && rateIn === undefined && moneyDecimals(currency) === 0)
+        assertStoredRateFitsCurrency(existing.unitCostAmount, currency);
       const unitCostAmount =
-        (body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate) !==
-        undefined
-          ? itemRate(
-              body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate,
-              currency,
-            )
-          : (existing.unitCostAmount as string | null);
+        rateIn !== undefined
+          ? itemRate(rateIn, currency)
+          : currencyChanged &&
+              existing.unitCostAmount !== null &&
+              existing.unitCostAmount !== undefined
+            ? storedItemRate(existing.unitCostAmount as string, currency)
+            : (existing.unitCostAmount as string | null);
       const visibilityState =
         requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
 
@@ -12744,15 +12925,26 @@ function updateTypedResourceImpl(
           : null;
       const fixedPriceIn =
         body.fixedPriceAmount ?? body.fixed_price ?? body.fixedPrice ?? body.flatRate;
+      const rateIn = body.rateAmount ?? body.rate;
+      const prevCurrency = projectCurrency(db, (existing.clientSourceId as string | null) ?? null);
       const currency = projectCurrency(db, clientSourceId);
+      const currencyChanged = currency.toUpperCase() !== prevCurrency.toUpperCase();
+      if (currencyChanged && fixedPriceIn === undefined)
+        assertStoredRateFitsCurrency(existing.fixedPriceAmount, currency);
+      if (currencyChanged && rateIn === undefined)
+        assertStoredRateFitsCurrency(existing.rateAmount, currency);
       const fixedPriceAmount =
         fixedPriceIn !== undefined
           ? checkedFmt2(fixedPriceIn, currency)
-          : (existing.fixedPriceAmount as string | null);
+          : currencyChanged && existing.fixedPriceAmount
+            ? fmt2(existing.fixedPriceAmount, currency)
+            : (existing.fixedPriceAmount as string | null);
       const rateAmount =
-        (body.rateAmount ?? body.rate) !== undefined
-          ? checkedFmt2(body.rateAmount ?? body.rate, currency)
-          : (existing.rateAmount as string | null);
+        rateIn !== undefined
+          ? checkedFmt2(rateIn, currency)
+          : currencyChanged && existing.rateAmount
+            ? fmt2(existing.rateAmount, currency)
+            : (existing.rateAmount as string | null);
       const dueDate =
         (body.dueDate ?? body.due_date) !== undefined
           ? str(body.dueDate ?? body.due_date)
@@ -12923,9 +13115,22 @@ function updateTypedResourceImpl(
         .set({ name, billable, visibilityState, rawJson: nextRaw })
         .where(eq(services.sourceId, sourceId))
         .run();
-      if (body.rate !== undefined || body.amount !== undefined) {
-        const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-        const rateVal = checkedFmt2(body.rate ?? body.amount, currency);
+      const existingRate = db
+        .select()
+        .from(serviceRates)
+        .where(eq(serviceRates.serviceSourceId, sourceId))
+        .get();
+      const rateSent = body.rate !== undefined || body.amount !== undefined;
+      const currencyIn = str(body.currencyCode ?? body.currency_code);
+      const prevCurrency = existingRate?.currencyCode ?? baseCurrency;
+      const currency = currencyIn ?? prevCurrency;
+      const currencyChanged =
+        Boolean(currencyIn) && currency.toUpperCase() !== prevCurrency.toUpperCase();
+      if (rateSent || (currencyChanged && existingRate)) {
+        if (!rateSent) assertStoredRateFitsCurrency(existingRate?.amount, currency);
+        const rateVal = rateSent
+          ? checkedFmt2(body.rate ?? body.amount, currency)
+          : fmt2(existingRate?.amount ?? 0, currency);
         db.delete(serviceRates).where(eq(serviceRates.serviceSourceId, sourceId)).run();
         db.insert(serviceRates)
           .values({
@@ -12957,11 +13162,18 @@ function updateTypedResourceImpl(
       const billable =
         body.billable !== undefined ? Boolean(body.billable) : Boolean(existing.billable);
       const prevRate = isRecord(prevRaw.rate) ? prevRaw.rate : {};
-      const taskCurrency = str(body.currencyCode) ?? str(prevRate.code) ?? baseCurrency;
+      const prevCurrency = str(prevRate.code) ?? baseCurrency;
+      const taskCurrency = str(body.currencyCode ?? body.currency_code) ?? prevCurrency;
+      const currencyChanged = taskCurrency.toUpperCase() !== prevCurrency.toUpperCase();
+      const rateIn = body.rateAmount ?? body.rate ?? body.amount;
+      if (currencyChanged && rateIn === undefined)
+        assertStoredRateFitsCurrency(existing.rateAmount, taskCurrency);
       const rateAmount =
-        (body.rateAmount ?? body.rate ?? body.amount) !== undefined
-          ? checkedFmt2(body.rateAmount ?? body.rate ?? body.amount, taskCurrency)
-          : (existing.rateAmount as string | null);
+        rateIn !== undefined
+          ? checkedFmt2(rateIn, taskCurrency)
+          : currencyChanged && existing.rateAmount !== null && existing.rateAmount !== undefined
+            ? fmt2(existing.rateAmount, taskCurrency)
+            : (existing.rateAmount as string | null);
       const visibilityState =
         requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       const nextRaw = {
@@ -13321,9 +13533,20 @@ function updateTypedResourceImpl(
       }
       const notes = body.notes !== undefined ? str(body.notes) : (existing.notes as string | null);
 
-      // New lines or amounts only when the request has them; a currency change re-labels them.
+      // New lines or amounts only when the request has them; a currency change re-labels them
+      // after checking that the saved amounts fit the new currency's decimals.
       const changesMoney = BILL_MONEY_KEYS.some((k) => body[k] !== undefined);
       const prevLines = Array.isArray(prevRaw.lines) ? prevRaw.lines : [];
+      if (currency !== prevCurrency && !changesMoney) {
+        assertAmountFitsCurrency(existing.amount, currency);
+        assertAmountFitsCurrency(prevRaw.tax_amount, currency);
+        for (const l of prevLines) {
+          if (!isRecord(l)) continue;
+          assertAmountFitsCurrency(l.amount, currency);
+          assertAmountFitsCurrency(l.tax_amount1, currency);
+          assertAmountFitsCurrency(l.tax_amount2, currency);
+        }
+      }
       const money = changesMoney
         ? billMoneyFromBody(db, body, currency, { amount: existing.amount, rawJson: prevRaw })
         : null;
@@ -13377,7 +13600,11 @@ function updateTypedResourceImpl(
         nextRaw.category = money.category;
         nextRaw.tax_amount = moneyObj(majorOf(money.taxMinor, currency), currency);
       } else if (isRecord(prevRaw.tax_amount)) {
-        nextRaw.tax_amount = { ...prevRaw.tax_amount, code: currency };
+        nextRaw.tax_amount = {
+          ...prevRaw.tax_amount,
+          amount: fmt2(prevRaw.tax_amount.amount, currency),
+          code: currency,
+        };
       }
       db.update(bills)
         .set({
@@ -13691,13 +13918,19 @@ function updateTypedResourceImpl(
       const currencyCode = currencySent
         ? otherIncomeCurrencyFromBody(body.currencyCode ?? body.currency_code)
         : (existing.currencyCode as string | null);
-      if (amountSent) assertOtherIncomeAmount(body.amount, currencyCode || baseCurrency);
-      else if (currencySent) {
-        // A new currency must fit the amount already there (1000.50 can't become JPY).
-        const problem = currencyDecimalsProblem(amount ?? "0", currencyCode || baseCurrency);
-        if (problem) throw httpError(400, problem);
-      }
       const taxesSent = (body.taxes ?? body.taxesJson) !== undefined;
+      if (amountSent) assertOtherIncomeAmount(body.amount, currencyCode || baseCurrency);
+      else if (currencySent) assertAmountFitsCurrency(amount ?? "0", currencyCode || baseCurrency);
+      if (currencySent && !taxesSent && Array.isArray(existing.taxesJson)) {
+        for (const t of existing.taxesJson) {
+          if (isRecord(t))
+            assertAmountFitsCurrency(t.amount ?? t.taxAmount, currencyCode || baseCurrency);
+        }
+      }
+      const storedAmount =
+        !amountSent && currencySent && amount !== null
+          ? fmt2(amount, currencyCode || baseCurrency)
+          : amount;
       const incomeCurrency = currencyCode || baseCurrency;
       const previousTaxes = otherIncomeTaxes(existing.taxesJson, incomeCurrency);
       // The sales tax is part of the amount: a new amount without its tax would leave the old tax
@@ -13756,7 +13989,7 @@ function updateTypedResourceImpl(
         payment_type: paymentType,
         source: sourceName,
         date,
-        amount: moneyObj(amount ?? 0, code),
+        amount: moneyObj(storedAmount ?? 0, code),
         taxes: taxesJson,
         clientid: clientSourceId,
         note,
@@ -13768,7 +14001,7 @@ function updateTypedResourceImpl(
           categoryName,
           paymentType,
           sourceName,
-          amount,
+          amount: storedAmount,
           currencyCode,
           taxesJson,
           clientSourceId,
@@ -13869,7 +14102,25 @@ function updateTypedResourceImpl(
           : prevRaw.due_offset_days;
 
       const math = recurringTemplateMath(db, existing, body, description);
-      const amount = math ? math.amount : (existing.amount as string | null);
+      const templateCurrencyChanged =
+        currencyCode.toUpperCase() !== (str(existing.currencyCode) ?? baseCurrency).toUpperCase();
+      if (templateCurrencyChanged && !math) {
+        assertAmountFitsCurrency(existing.amount, currencyCode);
+        assertAmountFitsCurrency(existing.discountTotal, currencyCode);
+        if (Array.isArray(existing.linesJson)) {
+          for (const l of existing.linesJson) {
+            if (!isRecord(l)) continue;
+            assertAmountFitsCurrency(l.lineSubtotal ?? l.amount, currencyCode);
+            assertAmountFitsCurrency(l.taxAmount1, currencyCode);
+            assertAmountFitsCurrency(l.taxAmount2, currencyCode);
+          }
+        }
+      }
+      const amount = math
+        ? math.amount
+        : templateCurrencyChanged && existing.amount !== null && existing.amount !== undefined
+          ? fmt2(existing.amount, currencyCode)
+          : (existing.amount as string | null);
 
       const nextRaw: Record<string, unknown> = {
         ...documentStyleForUpdate(prevRaw, documentStyleFields(body)),
@@ -13934,11 +14185,18 @@ function updateTypedResourceImpl(
         body.status !== undefined ? str(body.status) : (existing.status as string | null);
       const retainerCurrency =
         str(body.currencyCode ?? body.currency_code) ?? str(existing.currencyCode) ?? baseCurrency;
+      const retainerCurrencyChanged =
+        retainerCurrency.toUpperCase() !==
+        (str(existing.currencyCode) ?? baseCurrency).toUpperCase();
+      if (retainerCurrencyChanged && body.amount === undefined)
+        assertAmountFitsCurrency(existing.amount, retainerCurrency);
       assertCentsAmount(body.amount, retainerCurrency);
       const amount =
         body.amount !== undefined
           ? fmt2(body.amount, retainerCurrency)
-          : (existing.amount as string | null);
+          : retainerCurrencyChanged && existing.amount !== null && existing.amount !== undefined
+            ? fmt2(existing.amount, retainerCurrency)
+            : (existing.amount as string | null);
       const visibilityState =
         requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       const pick = (keys: string[], fallback: unknown) => {
@@ -14131,19 +14389,39 @@ function updateTypedResourceImpl(
       return getResource(db, "journalEntrySubAccounts", sourceId);
     }
 
-    case "serviceRates":
+    case "serviceRates": {
       // A service has a single rate row; updating replaces it.
+      const svcId =
+        str(body.serviceSourceId ?? body.service_id) ?? sourceId.replace(/^services:/, "");
+      const prevRate = db
+        .select()
+        .from(serviceRates)
+        .where(eq(serviceRates.serviceSourceId, svcId))
+        .get();
+      const currency =
+        str(body.currencyCode ?? body.currency_code) ?? prevRate?.currencyCode ?? baseCurrency;
+      const rateSent = body.rate !== undefined || body.amount !== undefined;
+      if (!rateSent) assertStoredRateFitsCurrency(prevRate?.amount, currency);
       return createTypedResource(db, "serviceRates", {
         ...body,
-        serviceSourceId:
-          str(body.serviceSourceId ?? body.service_id) ?? sourceId.replace(/^services:/, ""),
+        serviceSourceId: svcId,
+        currencyCode: currency,
+        ...(rateSent ? {} : { amount: prevRate?.amount ?? 0 }),
       });
+    }
 
     case "bankConnections": {
       const pick = (camel: string, snake: string) =>
         body[camel] !== undefined || body[snake] !== undefined
           ? str(body[camel] ?? body[snake])
           : (existing[camel] as string | null);
+      const nextCurrency = pick("currencyCode", "currency_code");
+      const bankCurrencyChanged =
+        Boolean(nextCurrency) &&
+        nextCurrency!.toUpperCase() !==
+          ((existing.currencyCode as string | null) ?? baseCurrency).toUpperCase();
+      if (bankCurrencyChanged && body.balance === undefined && nextCurrency)
+        assertAmountFitsCurrency(existing.balance, nextCurrency);
       const nextRaw = { ...prevRaw, ...body };
       db.update(bankConnections)
         .set({
@@ -14151,11 +14429,13 @@ function updateTypedResourceImpl(
           accountName: pick("accountName", "account_name"),
           accountMask: pick("accountMask", "account_mask"),
           accountType: pick("accountType", "account_type"),
-          currencyCode: pick("currencyCode", "currency_code"),
+          currencyCode: nextCurrency,
           balance:
             body.balance !== undefined
-              ? fmt2(body.balance, pick("currencyCode", "currency_code"))
-              : (existing.balance as string | null),
+              ? fmt2(body.balance, nextCurrency)
+              : bankCurrencyChanged && existing.balance !== null && existing.balance !== undefined
+                ? fmt2(existing.balance, nextCurrency)
+                : (existing.balance as string | null),
           status: body.status !== undefined ? str(body.status) : (existing.status as string | null),
           rawJson: nextRaw,
         })
@@ -14545,6 +14825,13 @@ function deleteTypedResourceImpl(
       return res;
     }
     case "expenses": {
+      if (existing?.invoiceSourceId || Number(existing?.status ?? 0) >= 2) {
+        const vendor = typeof existing?.vendor === "string" ? existing.vendor.trim() : "";
+        throw httpError(
+          409,
+          `${vendor || "This expense"} is on an invoice, so it can't be deleted. Remove it from the invoice first.`,
+        );
+      }
       const res = db
         .update(expenses)
         .set({ visibilityState: 1, updatedAt: nowFb })
@@ -16483,6 +16770,11 @@ function executeSyncResourceAction(
       // (#427). FreshBooks has no Duplicate for payments either: record a new one instead.
       if (resource === "payments")
         return { ok: false, error: "Payments can't be duplicated. Record a new payment instead." };
+      if (resource === "billPayments")
+        return {
+          ok: false,
+          error: "Bill payments can't be duplicated. Record a new payment instead.",
+        };
       const orig = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
       if (!orig) return { ok: false, error: `${resource} not found` };
       // An overpayment credit is the part of a payment above its invoice's total, kept in step with
@@ -16571,6 +16863,71 @@ function executeSyncResourceAction(
             Array.isArray(orig.taxes) ? (orig.taxes as Array<Record<string, unknown>>) : [],
             today,
           ),
+          options,
+        ) as Record<string, unknown>;
+        return { ok: true, data: dup, sourceId: String(dup.sourceId) };
+      }
+
+      if (resource === "bills") {
+        const origRaw = isRecord(orig.rawJson) ? orig.rawJson : {};
+        const copiedLines = billLinesCopied(db, orig);
+        const currency = str(orig.currencyCode) ?? baseCurrency;
+        const taxMinor = billTaxMinor(origRaw, currency);
+        const origTax = majorOf(taxMinor, currency);
+        if (
+          copiedLines.length === 1 &&
+          taxMinor > 0 &&
+          !present(copiedLines[0].taxAmount1) &&
+          !present(copiedLines[0].taxAmount2)
+        )
+          copiedLines[0].taxAmount1 = origTax;
+        const dup = createTypedResource(
+          db,
+          "bills",
+          {
+            vendorSourceId: orig.vendorSourceId,
+            currencyCode: orig.currencyCode,
+            issueDate: today,
+            dueDate: today,
+            status: "unpaid",
+            notes: orig.notes,
+            force: true,
+            ...(copiedLines.length > 0
+              ? { lines: copiedLines }
+              : {
+                  amount: orig.amount,
+                  ...(origTax > 0 ? { tax: origTax } : {}),
+                  ...(str(origRaw.category) ? { category: str(origRaw.category) } : {}),
+                }),
+          },
+          options,
+        ) as Record<string, unknown>;
+        if (
+          minorOf(dup.amount, currency) !== minorOf(orig.amount, currency) ||
+          billTaxMinor(dup.rawJson, currency) !== taxMinor
+        )
+          throw httpError(
+            409,
+            "The copied lines don't match the bill's total or tax. Enter the bill manually.",
+          );
+        return { ok: true, data: dup, sourceId: String(dup.sourceId) };
+      }
+
+      if (resource === "otherIncome" || resource === "otherIncomes") {
+        const dup = createTypedResource(
+          db,
+          "otherIncomes",
+          {
+            categoryName: orig.categoryName,
+            paymentType: orig.paymentType,
+            sourceName: orig.sourceName,
+            clientSourceId: orig.clientSourceId,
+            currencyCode: orig.currencyCode,
+            amount: orig.amount,
+            note: orig.note,
+            taxesJson: orig.taxesJson,
+            date: today,
+          },
           options,
         ) as Record<string, unknown>;
         return { ok: true, data: dup, sourceId: String(dup.sourceId) };

@@ -587,10 +587,16 @@ export const bulkUpdate = defineOp({
       assertExpenseProjectAssigned(ctx, body, stringOrNull(row.project_source_id));
     for (const row of rows) {
       const invoiced = Boolean(row.invoice_source_id) || Number(row.status ?? 0) >= 2;
-      if (invoiced && (touchesTax || body.clientSourceId !== undefined || body.billable === false))
+      if (
+        invoiced &&
+        (touchesTax ||
+          body.clientSourceId !== undefined ||
+          body.billable === false ||
+          body.isPersonal === true)
+      )
         throw new OpError(
           409,
-          `${row.vendor || "An expense"} (${row.date}) is on an invoice, so its client, taxes and billable status can't change`,
+          `${row.vendor || "An expense"} (${row.date}) is on an invoice, so its client, taxes, billable and personal status can't change. Remove it from the invoice first.`,
         );
       assertTransactionUnlocked(ctx.db, "expenses", String(row.source_id));
     }
