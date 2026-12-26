@@ -19,6 +19,7 @@ import {
   useSaveChanges,
   useOpenedVersion,
   useUpdateResource,
+  newRequestId,
 } from "../lib/api";
 import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
 import { useClientsByIds } from "../lib/client-picker";
@@ -6089,9 +6090,9 @@ export function PaymentModal({
   // In thousandths: exact for KWD's fils as well as cents.
   const excessCents = toThousandths(amount) - toThousandths(Math.max(0, outstanding));
   // The client's credit in this currency can pay the invoice instead, in one click.
-  // Only this client's credits (#492).
+  // Only this client's credits (#492), archived included: archiving only tidies the list.
   const creditsQuery = useResourceList<GenericRow>("creditNotes", undefined, {
-    list: { clientSourceId: clientSourceId ?? undefined },
+    list: { clientSourceId: clientSourceId ?? undefined, includeArchived: true },
     enabled: Boolean(clientSourceId),
   });
   const credits = availableCredits(creditsQuery.data ?? [], clientSourceId, currency);
@@ -6101,12 +6102,18 @@ export function PaymentModal({
   const [applying, setApplying] = useState(false);
   // Set before the requests go out (state lags a render): a double click applies the credit once.
   const applyingRef = useRef(false);
+  const [creditRequestId] = useState(newRequestId);
   const applyCredit = async () => {
     if (applyingRef.current) return;
     applyingRef.current = true;
     setApplying(true);
     try {
-      const applied = await applyCreditsToInvoice(invoiceSourceId, credits, outstandingCents);
+      const applied = await applyCreditsToInvoice(
+        invoiceSourceId,
+        credits,
+        outstandingCents,
+        creditRequestId,
+      );
       qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] });
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
       qc.invalidateQueries({ queryKey: ["resources", "payments"] });
