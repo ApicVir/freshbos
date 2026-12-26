@@ -256,6 +256,7 @@ import {
   accountRoleSummary,
   checkedAccountMapping,
   isActiveTax,
+  loadCategoriesAt,
   loadChart,
   resolveRoleAccounts,
   sameNameAccount,
@@ -4255,6 +4256,7 @@ export function summarizeDashboard(
       })
       .from(expenses)
       .where(sql`coalesce(${expenses.visibilityState}, 0) <> 1`)
+      .orderBy(asc(expenses.date)) // Use the earliest category label across a rename, as in Profit and Loss.
       .all()
       .filter(
         (r) =>
@@ -4375,12 +4377,13 @@ export function summarizeDashboard(
   const pnlThisYear = showPnl ? monthlyProfitLoss(db, thisYear, currency) : [];
   const pnlLastYear = showPnl ? monthlyProfitLoss(db, thisYear - 1, currency) : [];
 
-  // Top Spending Categories in selected currency
-  const categories = db.select().from(expenseCategories).all();
-  const catById = new Map(categories.map((c) => [c.sourceId, c]));
+  // Top Spending Categories in selected currency: use each expense's date so a locked period keeps
+  // the category names and parents recorded when it was closed (#170), matching Profit and Loss.
+  const categoriesAt = loadCategoriesAt(db);
   // A sub-category counts under its parent, as the Profit and Loss report and FreshBooks' Spending
   // widget group them (#566).
-  const parentOf = (id: string) => {
+  const parentOf = (id: string, date: string | null) => {
+    const catById = categoriesAt(date);
     const c = catById.get(id);
     return c?.parentSourceId && catById.has(c.parentSourceId) ? catById.get(c.parentSourceId)! : c;
   };
@@ -4391,7 +4394,7 @@ export function summarizeDashboard(
   for (const exp of periodExpenses) {
     // Every uncategorized source shares one slice (#315): no category, or a category named
     // Uncategorized / Uncategorized Expenses.
-    const parent = exp.categorySourceId ? parentOf(exp.categorySourceId) : undefined;
+    const parent = exp.categorySourceId ? parentOf(exp.categorySourceId, exp.date) : undefined;
     const named = parent ? (parent.category ?? "Uncategorized") : undefined;
     const uncategorized = !named || isUncategorizedName(named);
     const catId = uncategorized ? "uncategorized" : parent!.sourceId;

@@ -201,7 +201,7 @@ describe("Personal expenses (#1008)", () => {
       expect(card(pl, "Net Profit (USD)"), method).toBe(800);
     }
 
-    // 2. Dashboard Spending excludes personal expenses
+    // 2. Dashboard Spending excludes personal expenses (both /api/dashboard and /api/dashboard/widgets)
     const dash = summarizeDashboard(app.db, "USD", { year: 2026 });
     expect(dash.expenses).toEqual({ count: 1, total: 200 });
     expect(dash.byCurrency.USD.expensesTotal).toBe(200);
@@ -211,6 +211,15 @@ describe("Personal expenses (#1008)", () => {
         categoryName: "Example Supplies",
         amount: 200,
         percentage: 100,
+      },
+    ]);
+    const widgets = await api("GET", "dashboard/widgets?spendingPeriod=2026&spendingCurrency=USD");
+    expect(widgets.spending.total).toBe(200);
+    expect(widgets.spending.categories).toEqual([
+      {
+        id: supplies.sourceId,
+        name: "Example Supplies",
+        amount: 200,
       },
     ]);
 
