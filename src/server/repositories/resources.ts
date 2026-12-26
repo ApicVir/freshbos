@@ -7641,6 +7641,8 @@ function markExpenseInvoiced(
     const label = exp.vendor ?? "expense";
     if (!exp.billable)
       throw httpError(400, `The ${label} expense isn't billable, so it can't go on an invoice`);
+    if (exp.isPersonal)
+      throw httpError(400, `The ${label} expense is personal, so it can't go on an invoice`);
     if (
       inv &&
       exp.clientSourceId &&
@@ -9139,6 +9141,7 @@ function createTypedResourceImpl(
       const taxAmt2 = amounts.taxes[1].amount;
 
       const isPersonal = Boolean(body.isPersonal ?? body.is_personal ?? false);
+      if (isPersonal && billable) throw httpError(400, "A personal expense can't be billable");
       const rawJson = {
         id: numId,
         expenseid: numId,
@@ -11862,6 +11865,7 @@ function updateTypedResourceImpl(
             `${vendor || "This expense"} is on an invoice, so its ${changed.join(", ")} can't change. Remove it from the invoice first.`,
           );
       }
+      if (isPersonal && billable) throw httpError(400, "A personal expense can't be billable");
 
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
