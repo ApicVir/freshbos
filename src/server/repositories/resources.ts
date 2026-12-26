@@ -5476,16 +5476,8 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
   return getResource(db, "invoices", invoiceSourceId);
 }
 
-export function recomputeCreditNoteBalance(db: DatabaseClient, creditNoteSourceId: string) {
-  const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
-  const cn = db
-    .select()
-    .from(creditNotes)
-    .where(eq(creditNotes.sourceId, creditNoteSourceId))
-    .get();
-  if (!cn) return null;
-
-  const creditPays = db
+function creditPayments(db: DatabaseClient, creditNoteSourceId: string) {
+  return db
     .select()
     .from(payments)
     .where(
@@ -5495,6 +5487,75 @@ export function recomputeCreditNoteBalance(db: DatabaseClient, creditNoteSourceI
       ),
     )
     .all();
+}
+
+// A backdated application must leave enough for every later refund and application.
+function availableOverpayment(
+  db: DatabaseClient,
+  cn: typeof creditNotes.$inferSelect,
+  creditPays: ReturnType<typeof creditPayments>,
+  currency: string,
+  asOf?: string,
+) {
+  const raw = isRecord(cn.rawJson) ? cn.rawJson : {};
+  let available = toThousandths(cn.amount);
+  // Each payment funds only its own day's excess. Check both sides of a change in the same transaction.
+  const source = overpaymentInvoiceSourceId(cn);
+  if (source && raw.overpayment_source !== "freshbooks") {
+    const uses = [...creditPays, ...creditRefunds(raw)]
+      .map((p) => ({ date: (p.date ?? "").slice(0, 10), minor: toMinor(num(p.amount), 3) }))
+      .filter((u) => u.date && u.minor > 0);
+    if (asOf) uses.push({ date: asOf, minor: 0 });
+    uses.sort((a, b) => a.date.localeCompare(b.date));
+    const label = cn.creditNumber || cn.sourceId;
+    if (uses.length && cn.date && cn.date.slice(0, 10) > uses[0].date)
+      throw httpError(
+        409,
+        `Credit #${label} was first used on ${uses[0].date}: it can't be dated after that. Remove the refunds or credit payments first.`,
+      );
+    const invoice = db
+      .select({ amount: invoices.amount })
+      .from(invoices)
+      .where(eq(invoices.sourceId, source))
+      .get();
+    const receipts = db
+      .select({ date: payments.date, amount: payments.amount })
+      .from(payments)
+      .where(and(eq(payments.invoiceSourceId, source), sql`${payments.visibilityState} IS NOT 1`))
+      .orderBy(asc(payments.date))
+      .all();
+    let excess = -toMinor(num(invoice?.amount), 3);
+    let used = 0;
+    let i = 0;
+    for (const use of uses) {
+      while (i < receipts.length && (receipts[i].date ?? "").slice(0, 10) <= use.date)
+        excess += toMinor(num(receipts[i++].amount), 3);
+      used += use.minor;
+      if (asOf && use.date >= asOf) available = Math.min(available, excess - used);
+      if (used > excess)
+        throw httpError(
+          409,
+          `Credit #${label} would use ${storedMoney(fromMinor(used, 3), currency)} ${currency} by ${use.date}, when only ${storedMoney(fromMinor(Math.max(0, excess), 3), currency)} ${currency} was available. Use a later refund or credit payment date, or move the overpayment earlier.`,
+        );
+    }
+  }
+  return available;
+}
+
+export function recomputeCreditNoteBalance(
+  db: DatabaseClient,
+  creditNoteSourceId: string,
+  checkDates = false,
+) {
+  const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
+  const cn = db
+    .select()
+    .from(creditNotes)
+    .where(eq(creditNotes.sourceId, creditNoteSourceId))
+    .get();
+  if (!cn) return null;
+
+  const creditPays = creditPayments(db, creditNoteSourceId);
 
   const currency = cn.currencyCode || baseCurrency;
   const totalCredit = round2(num(cn.amount), currency);
@@ -5511,6 +5572,7 @@ export function recomputeCreditNoteBalance(db: DatabaseClient, creditNoteSourceI
   const remainingAmount = round2(Math.max(0, totalCredit - usedAmount), currency);
 
   const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
+  if (checkDates && usedAmount > 0) availableOverpayment(db, cn, creditPays, currency);
   raw.amount = moneyObj(totalCredit, currency);
   raw.paid = moneyObj(remainingAmount, currency);
   raw.applied_amount = moneyObj(appliedAmount, currency);
@@ -5795,7 +5857,7 @@ function syncOverpaymentCredit(
     .set({ amount: amountVal, unitCostAmount: amountVal, currencyCode: currency })
     .where(eq(creditNoteLines.creditNoteSourceId, existing.sourceId))
     .run();
-  recomputeCreditNoteBalance(db, existing.sourceId);
+  recomputeCreditNoteBalance(db, existing.sourceId, true);
   if (prevClient && prevClient !== clientSourceId) recomputeClientBalances(db, prevClient);
 }
 
@@ -5812,12 +5874,13 @@ export function recomputeClientBalances(db: DatabaseClient, clientSourceId: stri
     .all()
     .filter((i) => i.visibilityState !== 1);
 
+  // Archived credits count too: archiving only tidies the list, as with invoices above.
   const activeCredits = db
     .select()
     .from(creditNotes)
     .where(eq(creditNotes.clientSourceId, clientSourceId))
     .all()
-    .filter((c) => (c.visibilityState ?? 0) === 0);
+    .filter((c) => (c.visibilityState ?? 0) !== 1);
 
   const today = businessToday(loadReportBusinessInfo(db));
   // In capitals: records saved before "usd" was stored as USD count with the others.
@@ -7321,7 +7384,7 @@ function assertPaymentTotalsWithinCap(
     .where(
       and(
         eq(creditNotes.clientSourceId, client),
-        sql`coalesce(${creditNotes.visibilityState}, 0) = 0`,
+        sql`coalesce(${creditNotes.visibilityState}, 0) <> 1`,
       ),
     )
     .all()
@@ -9202,7 +9265,7 @@ function createTypedResourceImpl(
         .run();
 
       if (creditNoteSourceId) {
-        recomputeCreditNoteBalance(db, creditNoteSourceId);
+        recomputeCreditNoteBalance(db, creditNoteSourceId, true);
       }
       if (invoiceSourceId) {
         recomputeInvoiceBalances(db, invoiceSourceId);
@@ -11822,7 +11885,12 @@ function updateTypedResourceImpl(
         .run();
 
       if (existing.creditNoteSourceId) {
-        recomputeCreditNoteBalance(db, String(existing.creditNoteSourceId));
+        const checkDates =
+          visibilityState !== 1 &&
+          (existing.visibilityState === 1 ||
+            dateVal !== existing.date ||
+            num(amountVal) > num(existing.amount));
+        recomputeCreditNoteBalance(db, String(existing.creditNoteSourceId), checkDates);
       }
       // Moved to another invoice: the one it came from is owed again.
       if (previousInvoiceSourceId && previousInvoiceSourceId !== invoiceSourceId) {
@@ -16242,7 +16310,9 @@ function executeSyncResourceAction(
       let creditNoteSourceId =
         resource === "creditNotes" ? sourceId : str(body.creditNoteSourceId ?? body.creditid);
 
+      let availableMinor: number | undefined;
       if (!creditNoteSourceId && inv.clientSourceId) {
+        const issueDate = options.allowDraftInvoice && str(body.date);
         const availableCredit = db
           .select()
           .from(creditNotes)
@@ -16254,12 +16324,26 @@ function executeSyncResourceAction(
           )
           .orderBy(asc(creditNotes.date), asc(creditNotes.id))
           .all()
-          .find(
-            (cn) =>
-              num(cn.remainingAmount ?? cn.amount) > 0 &&
-              (cn.currencyCode || baseCurrency).toUpperCase() ===
-                (inv.currencyCode || baseCurrency).toUpperCase(),
-          );
+          .find((cn) => {
+            if (
+              !(num(cn.remainingAmount ?? cn.amount) > 0) ||
+              (cn.currencyCode || baseCurrency).toUpperCase() !==
+                (inv.currencyCode || baseCurrency).toUpperCase()
+            )
+              return false;
+            if (!issueDate) return true;
+            if (cn.date && cn.date.slice(0, 10) > issueDate) return false;
+            availableMinor = overpaymentInvoiceSourceId(cn)
+              ? availableOverpayment(
+                  db,
+                  cn,
+                  creditPayments(db, cn.sourceId),
+                  cn.currencyCode || baseCurrency,
+                  issueDate,
+                )
+              : undefined;
+            return availableMinor === undefined || availableMinor > 0;
+          });
         creditNoteSourceId = availableCredit?.sourceId ?? null;
       }
 
@@ -16290,7 +16374,8 @@ function executeSyncResourceAction(
       // what's still owed: in cents, read inside this transaction, so applying twice in a row can
       // never use more than the credit has.
       const applyCurrency = inv.currencyCode || cn.currencyCode || baseCurrency;
-      const maxCreditMinor = creditUsage(db, cn).remainingMinor;
+      const remaining = creditUsage(db, cn).remainingMinor;
+      const maxCreditMinor = Math.min(remaining, availableMinor ?? remaining);
       const maxInvoiceMinor = Math.max(0, toMinor(num(inv.outstanding), 3));
       const requested = body.amount !== undefined && body.amount !== null && body.amount !== "";
       // A pre-#459 fraction in a whole-unit currency must close, not move to the other side (#508):
@@ -16412,7 +16497,7 @@ function executeSyncResourceAction(
       const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
       raw.refunds = [...refunds, refund];
       db.update(creditNotes).set({ rawJson: raw }).where(eq(creditNotes.sourceId, sourceId)).run();
-      return { ok: true, data: recomputeCreditNoteBalance(db, sourceId), refund };
+      return { ok: true, data: recomputeCreditNoteBalance(db, sourceId, true), refund };
     }
 
     case "delete_refund": {

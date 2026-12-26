@@ -868,3 +868,112 @@ describe("refunding a bank debit (Canadian pre-authorized debit) through Stripe 
     expect(s.payment().amount).toBe("0.00");
   });
 });
+
+describe("refunding a checkout link payment", () => {
+  it("lowers the checkout link's totalCollected on partial and full refunds and stays idempotent", async () => {
+    const t = createTestApp({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: WEBHOOK_SECRET });
+    apps.push(t);
+    expect(
+      (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER }))
+        .status,
+    ).toBe(200);
+    writeSettingsSection(t.db, "payments", { stripe: true });
+
+    const link = (
+      await t.request("POST", "/api/resources/checkoutLinks", {
+        name: "Workshop Ticket",
+        amount: "100.00",
+        currencyCode: "USD",
+      })
+    ).json.data;
+
+    const webhook = async (event: Record<string, unknown>) => {
+      const body = JSON.stringify(event);
+      const ts = Math.floor(Date.now() / 1000);
+      const sig = createHmac("sha256", WEBHOOK_SECRET).update(`${ts}.${body}`).digest("hex");
+      return t.request("POST", "/api/webhooks/stripe", event, {
+        "Stripe-Signature": `t=${ts},v1=${sig}`,
+      });
+    };
+
+    const paid = await webhook({
+      id: "evt_cl_paid",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_cl_1",
+          payment_status: "paid",
+          status: "complete",
+          amount_total: 10000,
+          currency: "usd",
+          payment_intent: "pi_cl_1",
+          customer_details: { name: "Buyer One", email: "buyer@example.com" },
+          metadata: {
+            bosbooks_kind: "checkout_link",
+            bosbooks_business: "primary",
+            checkout_link_source_id: link.sourceId,
+            base_amount: "100.00",
+          },
+        },
+      },
+    });
+    expect(paid.status, JSON.stringify(paid.json)).toBe(200);
+
+    const readLink = async () =>
+      (await t.request("GET", `/api/resources/checkoutLinks/${link.sourceId}`)).json.data;
+    expect((await readLink()).totalCollected).toBe("100.00");
+
+    const payment = t.db.select().from(schema.payments).all()[0]!;
+    const stripe = fakeStripe();
+
+    // Partial refund ($35.00) drops totalCollected to $65.00.
+    expect(
+      (await t.request("POST", `/api/payments/${payment.sourceId}/refund`, { amount: "35.00" }))
+        .status,
+    ).toBe(200);
+    expect((await readLink()).totalCollected).toBe("65.00");
+
+    // Repeated webhook for the same refund leaves totalCollected at $65.00.
+    expect(
+      (
+        await webhook({
+          id: "evt_cl_ref_dup",
+          type: "charge.refunded",
+          data: { object: { id: "ch_cl_1", object: "charge", payment_intent: "pi_cl_1" } },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await readLink()).totalCollected).toBe("65.00");
+
+    // Refund the remaining $65.00: totalCollected drops to $0.00, matching Payments Collected and Cash P&L.
+    expect(
+      (await t.request("POST", `/api/payments/${payment.sourceId}/refund`, { amount: "65.00" }))
+        .status,
+    ).toBe(200);
+    expect(stripe.refunds).toHaveLength(2);
+    const linkAfter = await readLink();
+    expect(linkAfter.totalCollected).toBe("0.00");
+    expect((linkAfter.rawJson as Record<string, unknown>).total_collected).toBe("0.00");
+
+    const pc = runReport(t.db, "payments-collected", {
+      start: "2020-01-01",
+      end: "2099-12-31",
+      paymentFor: "checkout-links",
+      currency: "USD",
+    });
+    expect(pc.rows.at(-1)?.cells.at(-1)).toBe(0);
+
+    // If a bank refund later fails, totalCollected goes back up.
+    stripe.refunds[1].status = "failed";
+    expect(
+      (
+        await webhook({
+          id: "evt_cl_ref_fail",
+          type: "refund.updated",
+          data: { object: stripe.refunds[1] },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await readLink()).totalCollected).toBe("65.00");
+  });
+});
