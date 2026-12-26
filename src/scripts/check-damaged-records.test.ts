@@ -168,6 +168,32 @@ describe("findDamagedRecords", () => {
     }
   });
 
+  it("leaves a payment alone when the client has its credit, and lists it once that credit is deleted", () => {
+    const { sqlite, db } = seedCleanBooks(process.env.DATABASE_URL!);
+    try {
+      sqlite
+        .prepare(
+          `INSERT INTO payments (source_id, client_source_id, type, currency_code, amount, date, updated_at, visibility_state, raw_json)
+           VALUES ('pay-account', 'c1', 'Check', 'USD', '200.00', '2025-05-24', '2025-05-24T10:00:00Z', 0, '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO credit_notes (source_id, client_source_id, credit_type, currency_code, amount, visibility_state, raw_json)
+           VALUES ('credit-1', 'c1', 'overpayment', 'USD', '200.00', 0, '{"overpayment_payment_source_id":"pay-account"}')`,
+        )
+        .run();
+      expect(findDamagedRecords(db, sqlite).findings).toEqual([]);
+
+      sqlite.prepare("UPDATE credit_notes SET visibility_state = 1").run();
+      expect(findDamagedRecords(db, sqlite).findings.map((f) => f.recordIds)).toEqual([
+        ["pay-account"],
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("lists every kind of record saved twice in BosBooks, also when one of the two changed since", async () => {
     const app = createTestApp();
     try {

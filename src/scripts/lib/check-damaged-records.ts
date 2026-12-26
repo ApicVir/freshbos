@@ -465,10 +465,23 @@ export function findDamagedRecords(
     });
   }
 
-  // 3. Payments with no invoice and no credit (excluding checkout links).
+  // 3. Payments with no invoice and no credit (excluding checkout links). The credit a payment left
+  // behind names the payment, not the other way round.
+  const paymentsWithCredit = new Set(
+    (
+      sqlite
+        .prepare(
+          `SELECT json_extract(raw_json, '$.overpayment_payment_source_id') AS id
+           FROM credit_notes
+           WHERE COALESCE(visibility_state, 0) != 1 AND json_valid(raw_json)`,
+        )
+        .all() as Array<{ id: string | number | null }>
+    ).map((c) => String(c.id)),
+  );
   for (const p of paymentRows) {
     const hasInvoice = Boolean(p.invoice_source_id?.trim());
     const hasCredit =
+      paymentsWithCredit.has(p.source_id) ||
       Boolean(p.credit_note_source_id?.trim()) ||
       Boolean(p.overpayment_id?.trim()) ||
       Boolean(p.from_credit);
