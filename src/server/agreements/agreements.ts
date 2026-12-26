@@ -80,6 +80,7 @@ import { syncInlineImageLinks } from "../repositories/files";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
 import {
   assertInvoiceNotArchived,
+  assertNoLockedInvoiceSettlement,
   executeResourceAction,
   inTransaction,
   updateTypedResource,
@@ -2106,6 +2107,11 @@ async function runOnSignedActions(deps: AgreementDeps, row: AgreementRow) {
       try {
         assertTransactionUnlocked(deps.db, "invoices", inv.sourceId);
         assertInvoiceNotArchived(deps.db, inv.sourceId);
+        assertNoLockedInvoiceSettlement(
+          deps.db,
+          inv.sourceId,
+          loadReportBusinessInfo(deps.db).baseCurrency,
+        );
         await sendEmail(deps.db, {
           entityType: "invoice",
           entitySourceId: inv.sourceId,
