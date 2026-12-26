@@ -1285,6 +1285,12 @@ describe("repeats and copies", () => {
     expect((await b.req("POST", path, { ...body, amount: "80.00" })).status).toBe(409);
     expect((await b.req("POST", path, { ...body, creditNoteSourceId: "other" })).status).toBe(409);
     expect(b.count("payments")).toBe(1);
+    const paymentPath = `/api/resources/payments/${again.json.payment.sourceId}`;
+    expect((await b.req("DELETE", paymentPath)).status).toBe(200);
+    const deleted = await b.req("POST", path, body);
+    expect(deleted.status).toBe(409);
+    expect(deleted.json.error).toContain("deleted");
+    expect(b.count("payments")).toBe(1);
   });
 
   it("reads an id sent as a number, and tells apart long ids that start the same", async () => {

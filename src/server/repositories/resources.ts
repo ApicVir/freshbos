@@ -14808,6 +14808,16 @@ const ACTION_TABLES: Record<string, ResourceName> = {
   keep_supplier_credit: "billPayments",
 };
 
+function savedCreditPayment(db: DatabaseClient, sourceId: string) {
+  const payment = getSavedResource(db, "payments", sourceId);
+  if (!payment)
+    throw httpError(
+      409,
+      "This credit application was already recorded and has since been deleted.",
+    );
+  return payment;
+}
+
 export async function executeResourceAction(
   db: DatabaseClient,
   resource: ResourceName,
@@ -14875,12 +14885,7 @@ export async function executeResourceAction(
         const cn = saved.creditNoteSourceId
           ? getResource(db, "creditNotes", saved.creditNoteSourceId)
           : null;
-        const payment = getSavedResource(db, "payments", saved.paymentSourceId);
-        if (!payment)
-          throw httpError(
-            409,
-            "This credit application was already recorded and has since been deleted.",
-          );
+        const payment = savedCreditPayment(db, saved.paymentSourceId);
         if (
           inv &&
           isRecord(inv) &&
@@ -15917,7 +15922,7 @@ function executeSyncResourceAction(
             creditNote: prior.creditNoteSourceId
               ? getResource(db, "creditNotes", prior.creditNoteSourceId)
               : null,
-            payment: getResource(db, "payments", prior.sourceId),
+            payment: savedCreditPayment(db, prior.sourceId),
             replayed: true,
           };
         }
