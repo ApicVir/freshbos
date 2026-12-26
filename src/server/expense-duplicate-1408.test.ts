@@ -2,6 +2,8 @@
 // its tax and markup, while Duplicate on the web page kept both. Fictional data only.
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { duplicateExpenseBody } from "../client/lib/expense-form";
+import { loadTaxRules } from "./repositories/account-mapping";
+import { expenseTaxLines } from "./repositories/tax-lines";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 
 let app: ReturnType<typeof createTestApp>;
@@ -30,6 +32,36 @@ type Expense = {
 };
 
 describe("POST /api/resources/expenses/:id/actions/duplicate (#1408)", () => {
+  it("keeps the taxable base when the first tax was charged on top", async () => {
+    await api("POST", "resources/taxes", { name: "GST", amount: "5", recoverable: true });
+    const qst = await api("POST", "resources/taxes", {
+      name: "QST",
+      amount: "9.975",
+      compound: true,
+      recoverable: true,
+    });
+    const orig = await api("POST", "expenses", {
+      vendor: "Example Supplies",
+      amount: "115.47",
+      date: "2026-06-01",
+      taxInclusive: true,
+      taxName1: "QST",
+      taxPercent1: "9.975",
+      taxAmount1: "10.47",
+      taxName2: "GST",
+      taxPercent2: "5",
+      taxAmount2: "5.00",
+    });
+    const bases = () =>
+      expenseTaxLines(app.db, loadTaxRules(app.db, true), "CAD")
+        .filter((t) => t.taxName === "QST")
+        .map((t) => t.taxableMinor);
+    expect(bases()).toEqual([10500]);
+    await api("PUT", `resources/taxes/${qst.sourceId}`, { compound: false });
+    await api("POST", `resources/expenses/${orig.sourceId}/actions/duplicate`, {});
+    expect(bases()).toEqual([10500, 10500]);
+  });
+
   it("keeps the expense's taxes and markup, like Duplicate on the web page", async () => {
     const client = (await api("POST", "resources/clients", {
       organization: "Acme Inc.",
