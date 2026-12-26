@@ -7379,6 +7379,119 @@ function moveInvoicePaymentsToClient(
   }
 }
 
+/**
+ * Refuses (409) moving an invoice to another client while it still carries links that belong to
+ * the old client: online payment orders (even when payments.gateway is blank), another client's
+ * project (on the invoice, its lines, or its billed time/expenses), or billed time/expenses of
+ * another client.
+ */
+function assertInvoiceLinksMovable(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+  clientSourceId: string | null,
+  prevRaw: Record<string, unknown>,
+  body: Body,
+) {
+  const label = invoiceLabel(db, invoiceSourceId);
+  const activePaymentIds = db
+    .select({ sourceId: payments.sourceId })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.invoiceSourceId, invoiceSourceId),
+        sql`coalesce(${payments.visibilityState}, 0) <> 1`,
+      ),
+    )
+    .all()
+    .map((p) => p.sourceId);
+  const order =
+    db
+      .select({ gateway: onlinePaymentOrders.gateway })
+      .from(onlinePaymentOrders)
+      .where(eq(onlinePaymentOrders.invoiceSourceId, invoiceSourceId))
+      .get() ??
+    (activePaymentIds.length
+      ? db
+          .select({ gateway: onlinePaymentOrders.gateway })
+          .from(onlinePaymentOrders)
+          .where(inArray(onlinePaymentOrders.paymentSourceId, activePaymentIds))
+          .get()
+      : undefined);
+  if (order) {
+    const gateway = str(order.gateway) ?? "an online payment gateway";
+    throw httpError(
+      409,
+      `Invoice #${label} was paid in part online through ${gateway}, so it can't move to another client: that money came from the client who paid it. Make a new invoice for the other client instead.`,
+    );
+  }
+
+  const projectIds = projectsOnInvoice(db, invoiceSourceId);
+  const projectLinkUpdate =
+    (body.projectSourceId ?? body.project_id ?? body.projectid) !== undefined;
+  const invoiceProject = projectLinkUpdate
+    ? str(body.projectSourceId ?? body.project_id ?? body.projectid)
+    : str(prevRaw.project_id ?? prevRaw.projectSourceId);
+  if (invoiceProject) projectIds.add(invoiceProject);
+
+  const billedExpenses = db
+    .select({
+      clientSourceId: expenses.clientSourceId,
+      projectSourceId: expenses.projectSourceId,
+    })
+    .from(expenses)
+    .where(
+      and(
+        eq(expenses.invoiceSourceId, invoiceSourceId),
+        sql`coalesce(${expenses.visibilityState}, 0) <> 1`,
+      ),
+    )
+    .all();
+  for (const e of billedExpenses) {
+    if (e.projectSourceId) projectIds.add(e.projectSourceId);
+  }
+
+  if (projectIds.size > 0) {
+    const foreignProject = db
+      .select({
+        sourceId: projects.sourceId,
+        title: projects.title,
+        clientSourceId: projects.clientSourceId,
+      })
+      .from(projects)
+      .where(inArray(projects.sourceId, Array.from(projectIds)))
+      .all()
+      .find((p) => p.clientSourceId && p.clientSourceId !== clientSourceId);
+    if (foreignProject) {
+      const name = foreignProject.title?.trim()
+        ? `project "${foreignProject.title.trim()}"`
+        : "another client's project";
+      throw httpError(
+        409,
+        `Invoice #${label} is linked to ${name}, so it can't move to another client. Make a new invoice for the other client instead.`,
+      );
+    }
+  }
+
+  if (billedExpenses.some((e) => e.clientSourceId && e.clientSourceId !== clientSourceId)) {
+    throw httpError(
+      409,
+      `Invoice #${label} bills expenses belonging to another client, so it can't move to another client. Remove them from the invoice first, or make a new invoice for the other client.`,
+    );
+  }
+
+  const billedTime = db
+    .select({ clientSourceId: timeEntries.clientSourceId })
+    .from(timeEntries)
+    .where(eq(timeEntries.invoiceSourceId, invoiceSourceId))
+    .all();
+  if (billedTime.some((t) => t.clientSourceId && t.clientSourceId !== clientSourceId)) {
+    throw httpError(
+      409,
+      `Invoice #${label} bills time belonging to another client, so it can't move to another client. Remove it from the invoice first, or make a new invoice for the other client.`,
+    );
+  }
+}
+
 /** The gateway an online payment went through (Stripe, PayPal…), or null for one recorded by hand. */
 export function onlinePaymentGateway(p: {
   gateway?: unknown;
@@ -10812,7 +10925,10 @@ function updateTypedResourceImpl(
       // current client in a way that can't move: their credit, or a Stripe or PayPal charge (#1406).
       const movingToClient =
         clientSourceId !== ((existing.clientSourceId as string | null) ?? null);
-      if (movingToClient) assertInvoicePaymentsMovable(db, sourceId);
+      if (movingToClient) {
+        assertInvoicePaymentsMovable(db, sourceId);
+        assertInvoiceLinksMovable(db, sourceId, clientSourceId, prevRaw, body);
+      }
 
       const hasLinesUpdate = Array.isArray(body.lines);
       const hasDiscountTotal = setsDiscountTotal(body, existing, currency);
