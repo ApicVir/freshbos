@@ -152,8 +152,21 @@ describe("FreshBooks report query parameters and response parsing", () => {
     expect(parsed.search).not.toContain("search[");
   });
 
-  it("in-app import asks FreshBooks for each imported year, currency and basis and saves report_runs idempotently", async () => {
+  it("an import asks for each report once, however many years and currencies it holds, and finishes when FreshBooks refuses one", async () => {
     const reportCalls: URL[] = [];
+    const invoices = ["CAD", "USD", "EUR"].flatMap((code, c) =>
+      Array.from({ length: 10 }, (_, y) => ({
+        id: 1001 + c * 10 + y,
+        invoiceid: 1001 + c * 10 + y,
+        invoice_number: String(1001 + c * 10 + y),
+        create_date: `${2016 + y}-03-10`,
+        currency_code: code,
+        amount: { amount: "113.00", code },
+        outstanding: { amount: "0.00", code },
+        v3_status: "paid",
+        lines: [],
+      })),
+    );
     const fetchFn: FetchLike = async (input) => {
       const url = new URL(input);
       if (url.pathname === "/auth/oauth/token") {
@@ -189,23 +202,11 @@ describe("FreshBooks report query parameters and response parsing", () => {
         return json({
           response: {
             result: {
-              invoices: [
-                {
-                  id: 1001,
-                  invoiceid: 1001,
-                  invoice_number: "0001",
-                  create_date: "2025-03-10",
-                  currency_code: "CAD",
-                  amount: { amount: "113.00", code: "CAD" },
-                  outstanding: { amount: "0.00", code: "CAD" },
-                  v3_status: "paid",
-                  lines: [],
-                },
-              ],
+              invoices,
               page: 1,
               pages: 1,
               per_page: 100,
-              total: 1,
+              total: invoices.length,
             },
           },
         });
@@ -277,8 +278,9 @@ describe("FreshBooks report query parameters and response parsing", () => {
           },
         });
       }
-      if (url.pathname.includes("/reports/")) {
+      if (url.pathname.includes("/reports/") && !url.pathname.endsWith("/chart_of_accounts")) {
         reportCalls.push(url);
+        if (url.pathname.endsWith("/trial_balance")) return json({ error: "forbidden" }, 403);
         return json({ response: { result: { report: {} } } });
       }
       if (url.pathname.includes("/payment_options")) return json({ error: "not found" }, 404);
@@ -327,18 +329,27 @@ describe("FreshBooks report query parameters and response parsing", () => {
     ).toBe(202);
     await drive();
 
-    const taxCalls = reportCalls.filter((u) => u.pathname.endsWith("/taxsummary"));
-    expect(taxCalls.map((u) => u.searchParams.toString()).sort()).toEqual([
-      "start_date=2025-01-01&end_date=2025-12-31&currency_code=CAD&cash_based=false",
-      "start_date=2025-01-01&end_date=2025-12-31&currency_code=CAD&cash_based=true",
+    const job = (await t.request("GET", "/api/import/freshbooks")).json.job;
+    expect(job.status).toBe("completed");
+    // Not one per year, currency and basis (153 here): a large import already nears Cloudflare's
+    // free daily limits. `pnpm run freshbooks:export` asks for those when someone wants to compare.
+    expect(reportCalls.map((u) => u.pathname.split("/").at(-1))).toEqual([
+      "invoice_details",
+      "manual_journal_entry_report",
+      "payments_collected",
+      "profitloss_entity",
+      "taxsummary",
+      "trial_balance",
     ]);
 
     const runs = t.sqlite
-      .prepare("SELECT source_id, report_type, filters_json FROM report_runs ORDER BY source_id")
-      .all() as Array<{ source_id: string; report_type: string; filters_json: string }>;
-    expect(runs.filter((r) => r.report_type === "report:taxsummary")).toHaveLength(2);
-    expect(runs.filter((r) => r.report_type === "report:profitloss_entity")).toHaveLength(2);
-    expect(runs.filter((r) => r.report_type === "report:payments_collected")).toHaveLength(1);
+      .prepare("SELECT source_id FROM report_runs ORDER BY source_id")
+      .all() as Array<{ source_id: string }>;
+    expect(runs.map((r) => r.source_id)).toEqual([
+      "report:payments_collected:default",
+      "report:profitloss_entity:default",
+      "report:taxsummary:default",
+    ]);
 
     // Re-running import does not duplicate report_runs.
     expect(

@@ -48,7 +48,7 @@ import {
   recordSourceExport,
 } from "../../importers/records";
 import type { BatchResult, DeletedBatchResult, ImportMode } from "../../importers/records";
-import { allFreshBooksEndpoints, buildReportRequests } from "../../shared/freshbooks-endpoints";
+import { allFreshBooksEndpoints } from "../../shared/freshbooks-endpoints";
 import type { EndpointDefinition } from "../../shared/types";
 import { ALLOWED_UPLOAD_TYPES, sniffMediaType } from "../file-storage";
 import type { FileStorage } from "../file-storage";
@@ -706,7 +706,6 @@ async function prepareList(
   step: Extract<Step, { kind: "list" }>,
 ): Promise<Commit> {
   const { endpoint } = step;
-  if (endpoint.id.startsWith("report:")) return prepareReport(deps, client, row, step);
   if (row.cursor === DELETED_PHASE) return prepareDeleted(deps, client, row, step);
   let page;
   try {
@@ -726,13 +725,18 @@ async function prepareList(
     }
   }
   const fetched = page;
+  // One saved copy per report, replaced by the next import. Asking for every year, currency and
+  // basis is left to `freshbooks:export`: here it would cost hundreds of requests and rows.
+  const records = endpoint.id.startsWith("report:")
+    ? fetched.data.map((r) => (isRecord(r) ? { ...r, id: `${endpoint.id}:default` } : r))
+    : fetched.data;
   return (state) => {
     const ctx = importContext(deps, row, identityOf(row));
     const result = importRecordBatch(
       ctx,
       { exportId: row.id, mode: row.mode },
       endpoint.id,
-      fetched.data,
+      records,
     );
     const resource = state.progress.resources.find((r) => r.id === step.id)!;
     resource.pages = row.page;
@@ -746,92 +750,6 @@ async function prepareList(
     return checksDeletions(deps.sqlite, endpoint.id, row.id)
       ? { advance: false, page: 1, cursor: DELETED_PHASE }
       : { advance: true };
-  };
-}
-
-/**
- * Fetches FreshBooks reports for the calendar years, currencies and accounting bases present in the
- * imported records, one request per alarm step (using `row.page` as the 1-based request index).
- */
-function importedReportScope(
-  sqlite: SqliteDatabase,
-  fallbackCurrency: string | null,
-): { periods: Array<{ startDate: string; endDate: string }>; currencies: string[] } {
-  const years = new Set<string>();
-  const currencies = new Set<string>();
-  const scan = (sql: string) => {
-    for (const r of sqlite.prepare(sql).all() as Array<{ d: string | null; c: string | null }>) {
-      const y = r.d?.slice(0, 4);
-      if (y && /^\d{4}$/.test(y)) years.add(y);
-      const c = r.c?.trim().toUpperCase();
-      if (c) currencies.add(c);
-    }
-  };
-  scan(
-    "SELECT create_date AS d, currency_code AS c FROM invoices WHERE COALESCE(visibility_state, 0) != 1",
-  );
-  scan(
-    "SELECT date AS d, currency_code AS c FROM payments WHERE COALESCE(visibility_state, 0) != 1",
-  );
-  scan(
-    "SELECT date AS d, currency_code AS c FROM expenses WHERE COALESCE(visibility_state, 0) != 1",
-  );
-  scan(
-    "SELECT issue_date AS d, currency_code AS c FROM bills WHERE COALESCE(visibility_state, 0) != 1",
-  );
-  scan(
-    "SELECT date AS d, currency_code AS c FROM credit_notes WHERE COALESCE(visibility_state, 0) != 1",
-  );
-  scan(
-    "SELECT date AS d, currency_code AS c FROM other_incomes WHERE COALESCE(visibility_state, 0) != 1",
-  );
-
-  if (currencies.size === 0 && fallbackCurrency) currencies.add(fallbackCurrency.toUpperCase());
-  const periods = [...years]
-    .sort()
-    .map((y) => ({ startDate: `${y}-01-01`, endDate: `${y}-12-31` }));
-  return { periods, currencies: [...currencies].sort() };
-}
-
-async function prepareReport(
-  deps: ImportJobDeps,
-  client: FreshBooksClient,
-  row: JobRow,
-  step: Extract<Step, { kind: "list" }>,
-): Promise<Commit> {
-  const { endpoint } = step;
-  const identity = identityOf(row);
-  const { periods, currencies } = importedReportScope(deps.sqlite, identity.baseCurrency);
-  const specs = buildReportRequests(endpoint.id, periods, currencies);
-  const index = Math.max(0, row.page - 1);
-  const spec = specs[index];
-  if (!spec) return () => ({ advance: true });
-
-  let page;
-  try {
-    page = await client.fetchPage(endpoint, 1, 100, {}, spec.query);
-  } catch (error) {
-    if (!isSkippable(error)) throw error;
-    return skipResource(step, error);
-  }
-
-  const tagged = page.data.map((item) =>
-    isRecord(item) ? { ...item, id: spec.id, _query: spec.query } : item,
-  );
-  return (state) => {
-    const ctx = importContext(deps, row, identityOf(row));
-    const result = importRecordBatch(
-      ctx,
-      { exportId: row.id, mode: row.mode },
-      endpoint.id,
-      tagged,
-    );
-    const resource = state.progress.resources.find((r) => r.id === step.id)!;
-    resource.pages = row.page;
-    resource.totalPages = specs.length;
-    resource.fetched += tagged.length;
-    addBatch(state, resource, result, new Date(nowOf(deps)).toISOString());
-    return row.page < specs.length ? { advance: false, page: row.page + 1 } : { advance: true };
   };
 }
 
