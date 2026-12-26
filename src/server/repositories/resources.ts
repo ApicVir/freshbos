@@ -10770,7 +10770,6 @@ function updateTypedResourceImpl(
   const { body: normalizedBody, visibilityState: requestedVis } =
     normalizeVisibilityFields(rawBody);
   let body = linesJsonAlias(resource, unwrapBody(normalizedBody, resource));
-  assertRecordUpdatable(db, resource, sourceId, existing, body);
   if (requestedVis === 2) assertDocumentNotDeleted(db, resource, sourceId, "archive");
   const nowFb = fbTimestamp();
   const nowIso = new Date().toISOString();
@@ -11869,6 +11868,13 @@ function updateTypedResourceImpl(
           baseCurrency,
         });
 
+      assertRecordUpdatable(db, "payments", sourceId, existing, {
+        amount: amountVal,
+        date: dateVal,
+        currencyCode: currency,
+        visibilityState,
+      });
+
       const nextRaw = {
         ...prevRaw,
         ...(relinking
@@ -12087,6 +12093,13 @@ function updateTypedResourceImpl(
         subtotal = fromMinor(toMinor(num(amountVal)) - oldTaxMinor);
         if (subtotal < 0) throw httpError(400, "The amount can't be less than the expense's tax");
       }
+
+      assertRecordUpdatable(db, "expenses", sourceId, existing, {
+        amount: amountVal,
+        date: dateVal,
+        currencyCode: currency,
+        visibilityState,
+      });
 
       // An expense on an invoice keeps what it was billed at: the same rule one at a time as in
       // bulk (src/server/ops/domain-expenses.ts bulkUpdate). Remove it from the invoice first.
@@ -13406,6 +13419,12 @@ function updateTypedResourceImpl(
         sentClient === undefined
           ? ((existing.clientSourceId as string | null) ?? null)
           : sentClient;
+      assertRecordUpdatable(db, resource, sourceId, existing, {
+        amount,
+        date,
+        currencyCode,
+        visibilityState,
+      });
       const code = currencyCode || baseCurrency;
       const nextRaw = {
         ...prevRaw,
