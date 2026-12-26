@@ -561,7 +561,7 @@ export async function generateRetainerInvoice(
 export function invoiceRetainerExcess(
   db: DatabaseClient,
   sourceId: string,
-  body: { periodStart?: unknown },
+  body: { periodStart?: unknown; onInvoiced?: (invoiceSourceId: string) => void },
   today = businessToday(loadReportBusinessInfo(db)),
 ): ActionResult {
   const r = loadRetainer(db, sourceId);
@@ -591,27 +591,30 @@ export function invoiceRetainerExcess(
     return { ok: false, error: "Set an excess hourly rate on the retainer to bill excess hours." };
   const included = period.usage.includedHours ?? 0;
   const inv = withStoredAmounts(() =>
-    createTypedResource(db, "invoices", {
-      clientSourceId: r.clientSourceId,
-      currencyCode: period.currencyCode ?? r.currencyCode ?? undefined,
-      createDate: today,
-      dueDate: addDays(today, DUE_DAYS),
-      status: "draft",
-      description: `${r.title || "Retainer"}: excess hours`,
-      lines: [
-        {
-          name: `${r.title || "Retainer"}: excess hours`,
-          description: `${period.periodStart} to ${period.lastDay} · ${period.usage.usedHours} hrs logged, ${included} hrs included`,
-          qty: period.usage.excessHours,
-          unitCost: rate,
-        },
-      ],
+    inTransaction(db, () => {
+      const made = createTypedResource(db, "invoices", {
+        clientSourceId: r.clientSourceId,
+        currencyCode: period.currencyCode ?? r.currencyCode ?? undefined,
+        createDate: today,
+        dueDate: addDays(today, DUE_DAYS),
+        status: "draft",
+        description: `${r.title || "Retainer"}: excess hours`,
+        lines: [
+          {
+            name: `${r.title || "Retainer"}: excess hours`,
+            description: `${period.periodStart} to ${period.lastDay} · ${period.usage.usedHours} hrs logged, ${included} hrs included`,
+            qty: period.usage.excessHours,
+            unitCost: rate,
+          },
+        ],
+      }) as Record<string, unknown>;
+      db.update(retainerPeriods)
+        .set({ excessInvoiceSourceId: String(made.sourceId) })
+        .where(eqPeriod(sourceId, period.periodStart))
+        .run();
+      body.onInvoiced?.(String(made.sourceId));
+      return made;
     }),
-  ) as Record<string, unknown>;
-  const invoiceSourceId = String(inv.sourceId);
-  db.update(retainerPeriods)
-    .set({ excessInvoiceSourceId: invoiceSourceId })
-    .where(eqPeriod(sourceId, period.periodStart))
-    .run();
-  return { ok: true, data: inv, invoiceSourceId };
+  );
+  return { ok: true, data: inv, invoiceSourceId: String(inv.sourceId) };
 }

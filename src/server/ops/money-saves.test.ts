@@ -1195,6 +1195,115 @@ describe("repeats and copies", () => {
     expect(next.count("invoices")).toBe(before + 2);
   });
 
+  it("invoices a retainer's extra hours once, for one period, when the request is sent again", async () => {
+    const { b, client } = await setupBook();
+    const retainer = (
+      await b.req("POST", "/api/resources/retainers", {
+        clientSourceId: client.sourceId,
+        title: "Monthly care",
+        amount: "500",
+        currencyCode: "USD",
+        period: "month",
+        startDate: "2026-01-01",
+        hoursBudget: "10",
+        rateAmount: "100",
+      })
+    ).json.data;
+    // Two periods that have ended, each with hours over the 10 included.
+    for (const [start, end, hours] of [
+      ["2026-01-01", "2026-02-01", 12],
+      ["2026-02-01", "2026-03-01", 13],
+    ] as const) {
+      b.raw
+        .prepare(
+          `INSERT OR IGNORE INTO retainer_periods (retainer_source_id, period_start, period_end, fee,
+             hours_budget, excess_rate, currency_code, created_at)
+           VALUES (?, ?, ?, '500.00', '10', '100.00', 'USD', 't')`,
+        )
+        .run(retainer.sourceId, start, end);
+      const at = `${start.slice(0, 8)}15T10:00:00`;
+      await b.req("POST", "/api/resources/timeEntries", {
+        clientSourceId: client.sourceId,
+        startedAt: at,
+        localStartedAt: at,
+        duration: hours * 3600,
+        billable: true,
+      });
+    }
+    const path = `/api/resources/retainers/${retainer.sourceId}/actions/invoice_excess`;
+    const before = b.count("invoices");
+    const first = await b.req("POST", path, { clientRequestId: "extra-1" });
+    expect(first.status, JSON.stringify(first.json)).toBe(200);
+
+    const next = openBook(b);
+    const again = await next.req("POST", path, { clientRequestId: "extra-1" });
+    expect(again.json.invoiceSourceId).toBe(first.json.invoiceSourceId);
+    expect(again.json.replayed).toBe(true);
+    expect(next.count("invoices")).toBe(before + 1);
+
+    // A new press bills the other period.
+    const other = await next.req("POST", path, { clientRequestId: "extra-2" });
+    expect(other.json.invoiceSourceId).not.toBe(first.json.invoiceSourceId);
+    expect(next.count("invoices")).toBe(before + 2);
+  });
+
+  it("invoices a project, or a client's time, once when the request is sent again", async () => {
+    const { b, client } = await setupBook();
+    const project = (
+      await b.req("POST", "/api/resources/projects", {
+        title: "Website",
+        clientSourceId: client.sourceId,
+        projectType: "fixed_price",
+        fixedPriceAmount: "1000.00",
+      })
+    ).json.data;
+    await b.req("POST", "/api/expenses", {
+      vendor: "Paper Co",
+      amount: "50.00",
+      date: "2026-01-15",
+      clientSourceId: client.sourceId,
+      projectSourceId: project.sourceId,
+      billable: true,
+    });
+    const path = `/api/resources/projects/${project.sourceId}/actions/generate_invoice`;
+    const body = { includeExpenses: true, rebill: true, clientRequestId: "project-1" };
+    const before = b.count("invoices");
+    const first = await b.req("POST", path, body);
+    expect(first.status, JSON.stringify(first.json)).toBe(200);
+    expect(first.json.expensesAdded).toBe(1);
+
+    const next = openBook(b);
+    const again = await next.req("POST", path, body);
+    expect(again.json).toMatchObject({
+      invoiceSourceId: first.json.invoiceSourceId,
+      expensesAdded: 1,
+      replayed: true,
+    });
+    expect(next.count("invoices")).toBe(before + 1);
+    expect((await next.req("POST", path, { ...body, rebill: false })).status).toBe(409);
+    // A new press bills the price again, as asked.
+    await next.req("POST", path, { ...body, clientRequestId: "project-2" });
+    expect(next.count("invoices")).toBe(before + 2);
+
+    await next.req("POST", "/api/resources/timeEntries", {
+      clientSourceId: client.sourceId,
+      startedAt: "2026-01-15T10:00:00",
+      duration: 3600,
+      billable: true,
+    });
+    const time = "/api/resources/timeEntries/all/actions/generate_invoice";
+    const pick = { clientSourceId: client.sourceId, rate: 90, clientRequestId: "time-1" };
+    // A preview saves nothing, so it doesn't use up the id.
+    expect((await next.req("POST", time, { ...pick, preview: true })).status).toBe(200);
+    const made = await next.req("POST", time, pick);
+    expect(made.status, JSON.stringify(made.json)).toBe(200);
+    const repeat = await next.req("POST", time, pick);
+    expect(repeat.json.invoiceSourceId).toBe(made.json.invoiceSourceId);
+    expect(next.count("invoices")).toBe(before + 3);
+    await next.req("DELETE", `/api/resources/invoices/${made.json.invoiceSourceId}`);
+    expect((await next.req("POST", time, pick)).status).toBe(409);
+  });
+
   it("says so when a repeat asks for a bill payment or a trip that was deleted since", async () => {
     const { b, bill } = await setupBook();
     const expense = (

@@ -1139,6 +1139,7 @@ const TOOLS: ToolDef[] = [
           description:
             "How time appears on the invoice: detailed (one line per entry, the default), grouped (one line per service, listing each entry) or simple (one line per project)",
         },
+        clientRequestId: CLIENT_REQUEST_ID_SCHEMA,
       },
     },
     staticPermission: { method: "POST", pathname: "/api/resources/invoices" },
@@ -1160,6 +1161,7 @@ const TOOLS: ToolDef[] = [
             "rebill",
             "preview",
             "format",
+            "clientRequestId",
           ]
             .filter((k) => args[k] !== undefined)
             .map((k) => [k, args[k]]),

@@ -400,6 +400,8 @@ export type ResourceWriteOptions = {
    * template's own line). Never set from a request body.
    */
   rebillFlatProjects?: boolean;
+  /** Runs in the transaction of a generate_invoice action, with the invoice it made. */
+  onInvoiced?: (invoiceSourceId: string) => void;
 };
 
 /** Error carrying an HTTP status for the route error handler (e.g. 409 for a refused delete). */
@@ -14900,6 +14902,8 @@ export async function executeResourceAction(
     if (resource === "invoices") syncInvoiceInventory(db, sourceId);
     afterRecurringWrite(db, resource, sourceId);
     assertCreatedRecordsUnlocked(db, resource, action, result);
+    if (action === "generate_invoice" && "invoiceSourceId" in result && result.invoiceSourceId)
+      options.onInvoiced?.(String(result.invoiceSourceId));
     if (receipt && result.ok && !("replayed" in result && result.replayed)) {
       if (action === "refund_credit") {
         const refundId = String((result as { refund?: { id?: unknown } }).refund?.id ?? "");
