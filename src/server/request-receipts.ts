@@ -1,6 +1,7 @@
 /**
  * Durable idempotency receipts for money saves (payments, invoices, expenses, credits, credit
- * refunds, credit applications, other income, bills, bill payments and tax payments).
+ * refunds, credit applications, retainer invoices, other income, bills, bill payments and tax
+ * payments).
  *
  * Each receipt is inserted into `request_receipts` inside the same SQLite transaction as the
  * money record. A refused save rolls back and leaves nothing behind, so correcting the input and

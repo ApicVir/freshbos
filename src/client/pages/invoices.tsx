@@ -4287,6 +4287,7 @@ export function RetainersPage() {
     else toast(`${verb} ${list.length} retainer(s)`, "success");
   };
   const run = useRunAction();
+  const [invoiceOnce] = useState(oncePerRecord);
 
   // ?new=retainer (the dashboard's Create New… menu) opens New Retainer.
   const [showModal, setShowModal] = useState(useOpenNewParam("retainer"));
@@ -4527,13 +4528,18 @@ export function RetainersPage() {
                 // The server bills the next period (fee, included hours, excess rate) and moves the
                 // retainer on to the period after it.
                 const call = (body: Record<string, unknown>) =>
-                  postResourceAction<{
-                    ok: boolean;
-                    error?: string;
-                    code?: string;
-                    invoiceSourceId?: string;
-                    nextIssueDate?: string;
-                  }>("retainers", r.sourceId, "generate_invoice", body).catch((err) => {
+                  invoiceOnce(`${r.sourceId}:${body.early === true}`, (requestId) =>
+                    postResourceAction<{
+                      ok: boolean;
+                      error?: string;
+                      code?: string;
+                      invoiceSourceId?: string;
+                      nextIssueDate?: string;
+                    }>("retainers", r.sourceId, "generate_invoice", {
+                      ...body,
+                      [CLIENT_REQUEST_ID_KEY]: requestId,
+                    }),
+                  ).catch((err) => {
                     if (err instanceof ApiError && err.body && typeof err.body === "object")
                       return err.body as {
                         ok: boolean;

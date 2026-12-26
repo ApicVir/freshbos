@@ -1124,6 +1124,39 @@ describe("repeats and copies", () => {
     expect(b.count("payments")).toBe(2);
   });
 
+  it("invoices a retainer's next period once when the button is sent again", async () => {
+    const { b, client } = await setupBook();
+    const retainer = (
+      await b.req("POST", "/api/resources/retainers", {
+        clientSourceId: client.sourceId,
+        title: "Monthly care",
+        amount: "1000",
+        currencyCode: "USD",
+        period: "month",
+        startDate: "2099-01-01",
+      })
+    ).json.data;
+    const path = `/api/resources/retainers/${retainer.sourceId}/actions/generate_invoice`;
+    const before = b.count("invoices");
+    const body = { early: true, clientRequestId: "retainer-1" };
+    const [first, twin] = await Promise.all([b.req("POST", path, body), b.req("POST", path, body)]);
+    expect(first.status, JSON.stringify(first.json)).toBe(200);
+    expect(twin.json.invoiceSourceId).toBe(first.json.invoiceSourceId);
+
+    const next = openBook(b);
+    const again = await next.req("POST", path, body);
+    expect(again.status).toBe(200);
+    expect(again.json.replayed).toBe(true);
+    expect(again.json.invoiceSourceId).toBe(first.json.invoiceSourceId);
+    expect(again.json.nextIssueDate).toBe(first.json.nextIssueDate);
+    expect(next.count("invoices")).toBe(before + 1);
+
+    // A new press bills the period after it.
+    const later = await next.req("POST", path, { early: true, clientRequestId: "retainer-2" });
+    expect(later.json.invoiceSourceId).not.toBe(first.json.invoiceSourceId);
+    expect(next.count("invoices")).toBe(before + 2);
+  });
+
   it("says so when a repeat asks for a bill payment or a trip that was deleted since", async () => {
     const { b, bill } = await setupBook();
     const expense = (

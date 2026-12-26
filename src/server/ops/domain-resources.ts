@@ -2181,24 +2181,53 @@ export const action = defineOp({
         : undefined;
     if (resource === "retainers" && input.action === "generate_invoice") {
       // The next retainer period, invoiced now (src/server/recurring/retainers.ts).
-      const { early } = input.body as { early?: unknown };
-      const result = await generateRetainerInvoice(
-        { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent },
-        input.sourceId,
-        { early },
+      const { early, clientRequestId, requestId } = input.body as Record<string, unknown>;
+      const scope = [ctx.session?.userSourceId ?? "", "action:generate_invoice", "retainers"];
+      return withMoneySaveReceipt(
+        ctx.db,
+        scope,
+        normalizeRequestId(clientRequestId) ?? normalizeRequestId(requestId),
+        { sourceId: input.sourceId, early: early === true },
+        {
+          replay: (stored) => {
+            const saved = stored as { invoiceSourceId: string };
+            const invoice = getResource(ctx.db, "invoices", saved.invoiceSourceId);
+            if (!invoice)
+              throw new OpError(
+                409,
+                "This request was already saved, and the original invoice was deleted.",
+              );
+            const retainer = getResource(ctx.db, "retainers", input.sourceId);
+            return {
+              ok: true,
+              data: invoice,
+              invoiceSourceId: saved.invoiceSourceId,
+              nextIssueDate: (retainer as { nextIssueDate?: string | null } | undefined)
+                ?.nextIssueDate,
+              replayed: true,
+            };
+          },
+          create: async (save) => {
+            const result = await generateRetainerInvoice(
+              { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent },
+              input.sourceId,
+              { early, onInvoiced: (invoiceSourceId) => save({ invoiceSourceId }) },
+            );
+            ctx.services.recordEvent("retainers.generate_invoice", "local-action", {
+              userSourceId: ctx.session?.userSourceId ?? null,
+              sourceId: input.sourceId,
+              ok: result.ok,
+              invoiceSourceId: result.invoiceSourceId ?? null,
+              // The invoice it made, for the audit trail.
+              ...(result.ok
+                ? recordAudit(ctx.db, "invoices", stringOrNull(result.invoiceSourceId), null)
+                : {}),
+            });
+            if (!result.ok) ctx.setStatus(400);
+            return result;
+          },
+        },
       );
-      ctx.services.recordEvent("retainers.generate_invoice", "local-action", {
-        userSourceId: ctx.session?.userSourceId ?? null,
-        sourceId: input.sourceId,
-        ok: result.ok,
-        invoiceSourceId: result.invoiceSourceId ?? null,
-        // The invoice it made, for the audit trail.
-        ...(result.ok
-          ? recordAudit(ctx.db, "invoices", stringOrNull(result.invoiceSourceId), null)
-          : {}),
-      });
-      if (!result.ok) ctx.setStatus(400);
-      return result;
     }
     if (input.action === "invoice_excess") {
       // A period's excess hours at the excess rate, once the period has ended.
