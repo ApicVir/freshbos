@@ -442,6 +442,46 @@ describe("issuing recurring invoices", () => {
     expect(invoices()).toHaveLength(2);
   });
 
+  it("uses only the part of a split overpayment received by the missed date", async () => {
+    const { t, deps, template, client, profile } = setup({ email: true });
+    const original = any(
+      createTypedResource(t.db, "invoices", {
+        clientSourceId: client.sourceId,
+        status: "sent",
+        createDate: "2027-01-01",
+        lines: [{ name: "Design", qty: 1, unitCost: 100 }],
+      }),
+    );
+    for (const [date, amount] of [
+      ["2027-01-25", 110],
+      ["2027-02-03", 20],
+    ]) {
+      createTypedResource(t.db, "payments", { invoiceSourceId: original.sourceId, date, amount });
+    }
+    const tpl = template({ nextDate: "2027-02-01", sendEmail: true });
+    const results = await runProfile(deps, profile(tpl.sourceId), { today: "2027-02-05" });
+    expect(results).toMatchObject([{ sent: true, creditApplied: "10.00" }]);
+  });
+
+  it("uses only credit available on a missed invoice date after the lock date", async () => {
+    const { t, deps, template, client, profile, invoices } = setup({ email: true });
+    for (const date of ["2027-01-01", "2027-02-03"]) {
+      createTypedResource(t.db, "creditNotes", {
+        clientSourceId: client.sourceId,
+        date,
+        amount: 40,
+      });
+    }
+    writeSettingsSection(t.db, "accounting", { financialLockDate: "2027-01-31" });
+    const tpl = template({ nextDate: "2027-01-01", sendEmail: true });
+    const results = await runProfile(deps, profile(tpl.sourceId), { today: "2027-02-05" });
+    expect(results).toMatchObject([
+      { issueDate: "2027-02-01", sent: true, creditApplied: "40.00" },
+    ]);
+    expect(invoices()).toMatchObject([{ outstanding: "1460.00" }]);
+    expect(t.db.select().from(schema.payments).all()).toMatchObject([{ date: "2027-02-01" }]);
+  });
+
   it("rolls back client credit when email delivery fails and dates applied credit on the invoice date", async () => {
     // 1) Email not configured -> send fails, credit is rolled back, draft stays unpaid.
     const failed = setup({ email: false });
