@@ -154,6 +154,23 @@ export function findDamagedRecords(
   const baseCurrency = business.baseCurrency.toUpperCase();
   const findings: DamagedRecordFinding[] = [];
 
+  // When BosBooks first saved each record, from the audit log: bill payments and credits keep no time
+  // of their own, and `updated_at` moves on when an invoice is sent or paid.
+  const createdAtMs = new Map(
+    (
+      sqlite
+        .prepare(
+          `SELECT json_extract(payload_json, '$.audit.resource') AS resource,
+                  json_extract(payload_json, '$.audit.sourceId') AS id, received_at
+           FROM app_events
+           WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.audit.action') END = 'create'`,
+        )
+        .all() as Array<{ resource: string; id: string; received_at: string }>
+    ).map((e) => [`${e.resource}:${e.id}`, parseTimestampMs(e.received_at)]),
+  );
+  const savedAtMs = (resource: string, id: string, otherwise: number | null) =>
+    createdAtMs.get(`${resource}:${id}`) ?? otherwise;
+
   // 1. Likely repeats across money tables (same party, amount, date and kind, saved close together).
   const paymentRows = sqlite
     .prepare(
@@ -191,7 +208,7 @@ export function findDamagedRecords(
           amountMinor: parseMinor(p.amount, moneyDecimals(cur)),
           date: p.date ?? "",
           kindKey: p.type ?? "payment",
-          savedAtMs: parseTimestampMs(p.updated_at),
+          savedAtMs: savedAtMs("payments", p.source_id, parseTimestampMs(p.updated_at)),
         };
       }),
       windowMs,
@@ -200,14 +217,13 @@ export function findDamagedRecords(
 
   const invoiceRows = sqlite
     .prepare(
-      `SELECT source_id, client_source_id, status, currency_code, amount, create_date, updated_at
+      `SELECT source_id, client_source_id, currency_code, amount, create_date, updated_at
        FROM invoices
        WHERE COALESCE(visibility_state, 0) != 1`,
     )
     .all() as Array<{
     source_id: string;
     client_source_id: string | null;
-    status: string | null;
     currency_code: string | null;
     amount: string | null;
     create_date: string | null;
@@ -225,8 +241,8 @@ export function findDamagedRecords(
           currency: cur,
           amountMinor: parseMinor(i.amount, moneyDecimals(cur)),
           date: i.create_date ?? "",
-          kindKey: i.status ?? "invoice",
-          savedAtMs: parseTimestampMs(i.updated_at),
+          kindKey: "invoice",
+          savedAtMs: savedAtMs("invoices", i.source_id, parseTimestampMs(i.updated_at)),
         };
       }),
       windowMs,
@@ -262,7 +278,7 @@ export function findDamagedRecords(
           amountMinor: parseMinor(e.amount, moneyDecimals(cur)),
           date: e.date ?? "",
           kindKey: e.category_source_id ?? "expense",
-          savedAtMs: parseTimestampMs(e.updated_at),
+          savedAtMs: savedAtMs("expenses", e.source_id, parseTimestampMs(e.updated_at)),
         };
       }),
       windowMs,
@@ -315,7 +331,7 @@ export function findDamagedRecords(
           amountMinor: parseMinor(c.amount, moneyDecimals(cur)),
           date: c.date ?? "",
           kindKey: c.credit_type ?? "credit_note",
-          savedAtMs: rawSavedAtMs(c.raw_json),
+          savedAtMs: savedAtMs("creditNotes", c.source_id, rawSavedAtMs(c.raw_json)),
         };
       }),
       windowMs,
@@ -351,7 +367,7 @@ export function findDamagedRecords(
           amountMinor: parseMinor(bp.amount, moneyDecimals(cur)),
           date: bp.date ?? "",
           kindKey: bp.type ?? "bill_payment",
-          savedAtMs: rawSavedAtMs(bp.raw_json),
+          savedAtMs: savedAtMs("billPayments", bp.source_id, rawSavedAtMs(bp.raw_json)),
         };
       }),
       windowMs,
@@ -387,7 +403,7 @@ export function findDamagedRecords(
           amountMinor: parseMinor(o.amount, moneyDecimals(cur)),
           date: o.date ?? "",
           kindKey: o.payment_type ?? "other_income",
-          savedAtMs: parseTimestampMs(o.updated_at),
+          savedAtMs: savedAtMs("otherIncomes", o.source_id, parseTimestampMs(o.updated_at)),
         };
       }),
       windowMs,

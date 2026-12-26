@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDatabase } from "../db/client";
+import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../server/test-utils";
 import { findDamagedRecords, formatDamagedRecordsReport } from "./lib/check-damaged-records";
 
 let dir: string;
@@ -164,6 +165,74 @@ describe("findDamagedRecords", () => {
       expect(text.toLowerCase()).not.toContain("wrong");
     } finally {
       sqlite.close();
+    }
+  });
+
+  it("lists every kind of record saved twice in BosBooks, also when one of the two changed since", async () => {
+    const app = createTestApp();
+    try {
+      await app.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+      const post = async (path: string, body: unknown) => {
+        const r = await app.request("POST", path, body);
+        expect(r.status, `${path} ${JSON.stringify(r.json)}`).toBeLessThan(300);
+        return (r.json.data ?? r.json) as { sourceId: string };
+      };
+      const client = await post("/api/resources/clients", { organization: "Acme Inc." });
+      const bill = await post("/api/resources/bills", {
+        amount: "100.00",
+        issueDate: "2026-02-01",
+      });
+      const twice: Array<[string, string, Record<string, unknown>]> = [
+        [
+          "invoices",
+          "/api/resources/invoices",
+          {
+            clientSourceId: client.sourceId,
+            createDate: "2026-02-01",
+            lines: [{ name: "Work", quantity: "1", unitCost: "100.00" }],
+          },
+        ],
+        [
+          "bill_payments",
+          "/api/resources/billPayments",
+          { billSourceId: bill.sourceId, amount: "30.00", date: "2026-02-03" },
+        ],
+        [
+          "credit_notes",
+          "/api/resources/creditNotes",
+          {
+            clientSourceId: client.sourceId,
+            date: "2026-02-04",
+            creditType: "goodwill",
+            lines: [{ name: "Credit", quantity: "1", unitCost: "15.00" }],
+          },
+        ],
+        ["expenses", "/api/expenses", { vendor: "Initech", amount: "9.00", date: "2026-02-05" }],
+        [
+          "tax_payments",
+          "/api/tax-payments",
+          { taxName: "GST", amount: "12.50", date: "2026-02-06" },
+        ],
+      ];
+      for (const [, path, body] of twice) {
+        await post(path, body);
+        await post(path, body);
+      }
+      // One of the two invoices was sent the next day.
+      app.sqlite
+        .prepare(
+          "UPDATE invoices SET status = 'sent', updated_at = '2099-01-01T00:00:00.000Z' WHERE source_id = (SELECT MIN(source_id) FROM invoices)",
+        )
+        .run();
+      const { findings } = findDamagedRecords(
+        app.db as unknown as Parameters<typeof findDamagedRecords>[0],
+        app.sqlite as unknown as Parameters<typeof findDamagedRecords>[1],
+      );
+      expect(findings.filter((f) => f.kind === "likely_repeat").map((f) => f.table)).toEqual(
+        expect.arrayContaining(twice.map(([table]) => table)),
+      );
+    } finally {
+      app.close();
     }
   });
 
