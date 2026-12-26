@@ -428,6 +428,12 @@ export function parseCsvStatement(
         ? "positive-out"
         : "positive-in";
 
+  // Some banks (e.g. Monzo's Money Out) write every debit as negative; others write debits as
+  // positive and reversals as negative. When a column has positive values, a negative value in that
+  // column reverses its direction.
+  const debitHasPositive = pending.some((p) => p.debit !== null && p.debit > 0);
+  const creditHasPositive = pending.some((p) => p.credit !== null && p.credit > 0);
+
   const rows: CsvStatementRow[] = [];
   for (const p of pending) {
     let amount = 0;
@@ -448,10 +454,10 @@ export function parseCsvStatement(
       // Separate debit and credit columns (or just one of them): the column says which way.
       if (p.debit !== null && p.debit !== 0) {
         amount = Math.abs(p.debit);
-        direction = "out";
+        direction = p.debit < 0 && debitHasPositive ? "in" : "out";
       } else if (p.credit !== null && p.credit !== 0) {
         amount = Math.abs(p.credit);
-        direction = "in";
+        direction = p.credit < 0 && creditHasPositive ? "out" : "in";
       } else {
         continue;
       }
