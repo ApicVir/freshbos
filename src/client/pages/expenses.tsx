@@ -889,6 +889,13 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     [duplicateGroups],
   );
 
+  // Each opening is a new expense. After "already saved with different details", closing the panel and
+  // opening it again is how another one is added.
+  const openInlineNew = () => {
+    if (!showInlineNew) setNewExpenseRequestId(newRequestId());
+    setShowInlineNew(true);
+  };
+
   // Save Inline New Expense
   async function handleCreateInlineExpense() {
     const amountNum = parseAmount(newAmount);
@@ -975,7 +982,6 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     setNewBillable(false);
     setNewIsPersonal(false);
     setNewReceiptFile(null);
-    setNewExpenseRequestId(newRequestId());
     setShowInlineNew(false);
   }
 
@@ -1401,7 +1407,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               <button
                 type="button"
                 onClick={() => {
-                  setShowInlineNew(true);
+                  openInlineNew();
                   window.scrollTo({ top: 280, behavior: "smooth" });
                 }}
               >
@@ -1820,12 +1826,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       <DataTable<ExpenseRow>
         title="All Expenses"
         defaultSortKey="date"
-        onQuickAdd={() => setShowInlineNew(true)}
+        onQuickAdd={() => openInlineNew()}
         quickAddTitle="New Expense"
         dashedAddRow={
-          !showInlineNew
-            ? { label: "New Expense", onClick: () => setShowInlineNew(true) }
-            : undefined
+          !showInlineNew ? { label: "New Expense", onClick: () => openInlineNew() } : undefined
         }
         noticeBanner={
           showDuplicateAlert && duplicateCount > 0 ? (
