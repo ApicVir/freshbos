@@ -96,6 +96,17 @@ describe("over-precision amounts (#717)", () => {
     expect(lateFeeProblem(flat("1.2505"), "KWD")).toMatch(/3 decimal places/);
   });
 
+  it("refuses a late fee that isn't a number instead of saving no fee", () => {
+    const { invoice } = setup();
+    for (const type of ["flat", "percent"])
+      for (const value of ["12,50", "1,250.00", "ten"])
+        expect(() => invoice({ lateFee: { enabled: true, type, value, days: 7 } })).toThrow(
+          /Late fee: .*as a number/,
+        );
+    for (const value of ["", "0", " 5 ", 5])
+      expect(invoice({ lateFee: { enabled: true, type: "percent", value, days: 7 } })).toBeTruthy();
+  });
+
   it("takes amounts already stored as they are (a recurring run, an import), rounding as before", () => {
     const { db, invoice } = setup();
     expect(

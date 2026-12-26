@@ -282,16 +282,17 @@ export function normalizeLateFee(input: unknown): LateFee | null {
 }
 
 /**
- * Why a flat late fee can't be saved in `currency` (#804): more decimals than the currency keeps
- * ("10.005" USD, "1.5" JPY), so it's refused rather than rounded when it's added to an invoice.
- * Null for a percent fee, no fee, or a fee that fits.
+ * Why a late fee can't be saved in `currency`: not a number ("12,50" would be saved as no fee at
+ * all), or a flat fee with more decimals than the currency keeps ("10.005" USD, "1.5" JPY), refused
+ * rather than rounded when it's added to an invoice (#804). Null for no fee, or a fee that fits.
  */
 export function lateFeeProblem(input: unknown, currency?: string | null): string | null {
   const fee = parseJson(input);
-  if (!isRecord(fee) || String(fee.type ?? "").toLowerCase() !== "flat") return null;
+  if (!isRecord(fee)) return null;
   const value = fee.value;
   if (typeof value !== "string" && typeof value !== "number") return null;
-  if (value === "" || !(Number(value) > 0)) return null;
+  if (Number.isNaN(Number(value))) return "Late fee: Enter the amount as a number, like 12.50";
+  if (String(fee.type ?? "").toLowerCase() !== "flat" || !(Number(value) > 0)) return null;
   const problem = moneyAmountProblem(value, currency);
   return problem ? `Late fee: ${problem}` : null;
 }
