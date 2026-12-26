@@ -1089,4 +1089,93 @@ describe("the lock date", () => {
     ).toBe(openExp);
     expect((await api("GET", `resources/expenses/${openExp}`)).amount).toBe("18.00");
   });
+
+  it("refuses restoring an auto-created bank expense while its bank line is matched elsewhere, then allows it after unmatching", async () => {
+    const vendor = await add("billVendors", { name: "Rent Vendor" });
+    const bill = await add("bills", {
+      vendorSourceId: vendor.sourceId,
+      issueDate: "2026-05-01",
+      dueDate: "2026-05-30",
+      currencyCode: "USD",
+      lines: [{ description: "Rent", amount: 500 }],
+    });
+    const bp = await add("billPayments", {
+      billSourceId: bill.sourceId,
+      amount: 500,
+      date: "2026-05-05",
+      type: "Bank Transfer",
+    });
+
+    const imp = await app.request("POST", "/api/banking/import-statement", {
+      content: "Date,Description,Amount\n2026-05-05,Rent Wire,-500.00\n",
+      filename: "may.csv",
+      institutionName: "Example Bank",
+      accountName: "Checking",
+      defaultCurrency: "USD",
+      autoConvertExpenses: true,
+      amountSign: "positive-in",
+    });
+    expect(imp.status).toBe(200);
+    const tx = app.db.select().from(bankTransactions).all()[0]!;
+    const autoExpId = tx.matchedExpenseSourceId!;
+    expect(autoExpId).toMatch(/^local-bank-/);
+
+    // Matching the bank line to the bill payment deletes the auto-created expense.
+    await match(tx.sourceId, "bill_payment", bp.sourceId);
+
+    // Every way of bringing that deleted expense back is refused while the line is matched.
+    for (const [method, path, body] of [
+      ["POST", `resources/expenses/${autoExpId}/actions/restore`, {}],
+      ["POST", `resources/expenses/${autoExpId}/actions/undelete`, {}],
+      ["POST", `resources/expenses/${autoExpId}/actions/archive`, {}],
+      ["POST", `resources/expenses/${autoExpId}/actions/resolve_duplicate`, { archive: true }],
+      ["PUT", `expenses/${autoExpId}`, { visibilityState: 0 }],
+      ["PUT", `resources/expenses/${autoExpId}`, { visibilityState: 0 }],
+      ["PUT", `resources/expenses/${autoExpId}`, { vis_state: 0 }],
+      ["PUT", `resources/expenses/${autoExpId}`, { visibilityState: 2 }],
+    ] as const) {
+      const res = await app.request(method, `/api/${path}`, body);
+      expect(res.status, `${method} ${path}`).toBe(409);
+      expect(String(res.json.error), `${method} ${path}`).toMatch(/matched to something else/i);
+    }
+
+    const pl = report("profit-loss", "2026-05-01", "2026-05-31");
+    const netProfit = Number(
+      pl.rows.find((r) => String(r.label).startsWith("Net Profit"))?.cells?.[0],
+    );
+    expect(netProfit).toBe(-500);
+
+    // Once the bank line is unmatched, restoring the expense works and matches it back.
+    await api("POST", `banking/transactions/${tx.sourceId}/unmatch`, {});
+    const expensePath = `resources/expenses/${autoExpId}`;
+    for (const change of [{ amount: "490.00" }, { amount: "500.00", currencyCode: "EUR" }]) {
+      await api("PUT", expensePath, { visibilityState: 0, ...change });
+      await api("POST", `banking/connections/${tx.bankConnectionSourceId}/sync`, {});
+      expect(
+        (await api("GET", `resources/bankTransactions/${tx.sourceId}`)).matchedExpenseSourceId,
+      ).toBeNull();
+      await api("DELETE", expensePath);
+    }
+    for (const [method, path, body] of [
+      ["PUT", expensePath, { visibilityState: 0, currencyCode: "USD" }],
+      ["POST", `resources/expenses/${autoExpId}/actions/archive`, {}],
+      ["POST", `resources/expenses/${autoExpId}/actions/resolve_duplicate`, { archive: true }],
+    ] as const) {
+      await api(method, path, body);
+      expect(
+        (await api("GET", `resources/bankTransactions/${tx.sourceId}`)).matchedExpenseSourceId,
+      ).toBe(autoExpId);
+      await api("DELETE", `resources/expenses/${autoExpId}`);
+    }
+    const restored = await app.request(
+      "POST",
+      `/api/resources/expenses/${autoExpId}/actions/restore`,
+      {},
+    );
+    expect(restored.status).toBe(200);
+    expect(
+      app.db.select().from(bankTransactions).where(eq(bankTransactions.sourceId, tx.sourceId)).get()
+        ?.matchedExpenseSourceId,
+    ).toBe(autoExpId);
+  });
 });

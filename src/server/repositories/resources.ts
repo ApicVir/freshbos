@@ -15,7 +15,7 @@ import {
   unknownCurrencyMessage,
 } from "../../shared/currencies";
 import { paymentInProgress } from "../payments/saved-cards";
-import { and, asc, desc, eq, getTableName, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableName, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SQL, SQLWrapper } from "drizzle-orm";
 import { transactionsMatchedTo, unmatchFromOthers } from "./bank-match-records";
 import {
@@ -194,6 +194,7 @@ import {
   assertBankMatchUnlocked,
   assertDateUnlocked,
   assertTransactionUnlocked,
+  validBankMatch,
 } from "./lock-date";
 import { setExpenseReceipt, syncInlineImageLinks } from "./files";
 import { proposalSectionsInput } from "../services/proposal-images";
@@ -11740,8 +11741,10 @@ function updateTypedResourceImpl(
         requestedVis !== undefined
           ? requestedVis
           : ((existing.visibilityState as number | null) ?? 0);
-      if (Number(existing.visibilityState ?? 0) === 1 && visibilityState !== 1) {
-        const problem = expensePaidAsBillProblem(db, existing);
+      const restoring = Number(existing.visibilityState ?? 0) === 1 && visibilityState !== 1;
+      if (restoring) {
+        const problem =
+          expensePaidAsBillProblem(db, existing) ?? expenseReplacedByBankMatchProblem(db, existing);
         if (problem) throw httpError(409, problem);
       }
       // FreshBooks expense status: 0 not billable, 1 billable and unbilled, 2+ already invoiced (kept).
@@ -11942,6 +11945,7 @@ function updateTypedResourceImpl(
         .where(eq(expenses.sourceId, sourceId))
         .run();
 
+      if (restoring) rematchRestoredExpense(db, sourceId);
       if (newTaxes) writeExpenseTaxes(db, sourceId, currency, newTaxes);
       else if (currency !== existing.currencyCode) {
         db.update(expenseTaxes)
@@ -13750,17 +13754,63 @@ function expensePaidAsBillProblem(
   return "This expense was marked as a bill payment. Delete that payment on the bill to bring the expense back.";
 }
 
+/**
+ * Refuses bringing back a deleted expense created from a bank transaction while that transaction is
+ * matched to something else (a bill payment, transfer, another expense, etc.): restoring it would
+ * count the same bank charge twice.
+ */
+function expenseReplacedByBankMatchProblem(
+  db: DatabaseClient,
+  existing: Record<string, unknown>,
+): string | null {
+  const sourceId = str(existing.sourceId);
+  const txSourceId = str(existing.transactionSourceId);
+  if (!txSourceId) return null;
+  const tx = db
+    .select({ matchedExpenseSourceId: bankTransactions.matchedExpenseSourceId })
+    .from(bankTransactions)
+    .where(eq(bankTransactions.sourceId, txSourceId))
+    .get();
+  if (!tx) return null;
+  const matchedOtherExpense =
+    Boolean(tx.matchedExpenseSourceId) && tx.matchedExpenseSourceId !== sourceId;
+  const matchedOtherRecord = Boolean(
+    db
+      .select({ id: bankTransactionMatches.bankTransactionSourceId })
+      .from(bankTransactionMatches)
+      .where(
+        and(eq(bankTransactionMatches.bankTransactionSourceId, txSourceId), validBankMatch(db)),
+      )
+      .get(),
+  );
+  if (!matchedOtherExpense && !matchedOtherRecord) return null;
+  return "This expense came from a bank transaction that is matched to something else. Unmatch that transaction to bring the expense back.";
+}
+
 /** Restoring a deleted expense matches it back to the bank transaction it came from, if still free. */
 function rematchRestoredExpense(db: DatabaseClient, expenseSourceId: string) {
+  const expense = db
+    .select({
+      txId: expenses.transactionSourceId,
+      amount: expenses.amount,
+      currency: expenses.currencyCode,
+    })
+    .from(expenses)
+    .where(eq(expenses.sourceId, expenseSourceId))
+    .get();
+  if (!expense) return;
+  const expTx = expense.txId;
+  const currency = (expense.currency || getBusinessProfile(db).currency).toUpperCase();
+  const matchCond = expTx
+    ? or(
+        sql`json_extract(${bankTransactions.rawJson}, '$.deletedExpenseSourceId') = ${expenseSourceId}`,
+        eq(bankTransactions.sourceId, expTx),
+      )
+    : sql`json_extract(${bankTransactions.rawJson}, '$.deletedExpenseSourceId') = ${expenseSourceId}`;
   const txs = db
     .select()
     .from(bankTransactions)
-    .where(
-      and(
-        isNull(bankTransactions.matchedExpenseSourceId),
-        sql`json_extract(${bankTransactions.rawJson}, '$.deletedExpenseSourceId') = ${expenseSourceId}`,
-      ),
-    )
+    .where(and(isNull(bankTransactions.matchedExpenseSourceId), matchCond))
     .all();
   for (const tx of txs) {
     dropOneWayTransfer(db, tx.sourceId);
@@ -13773,8 +13823,19 @@ function rematchRestoredExpense(db: DatabaseClient, expenseSourceId: string) {
     assertBankMatchUnlocked(db, tx);
     const raw = isRecord(tx.rawJson) ? { ...tx.rawJson } : {};
     delete raw.deletedExpenseSourceId;
+    // Either side may have changed while the expense was deleted. Leave the line for review.
+    const matches =
+      (tx.currencyCode || getBusinessProfile(db).currency).toUpperCase() === currency &&
+      minorOf(tx.amount, currency) > 0 &&
+      minorOf(tx.amount, currency) === minorOf(expense.amount, currency);
+    if (!matches) raw.reviewReason = "changed match";
+    else if (raw.reviewReason === "changed match") delete raw.reviewReason;
     db.update(bankTransactions)
-      .set({ matchedExpenseSourceId: expenseSourceId, status: "imported", rawJson: raw })
+      .set({
+        matchedExpenseSourceId: matches ? expenseSourceId : null,
+        status: matches ? "imported" : "unmatched",
+        rawJson: raw,
+      })
       .where(eq(bankTransactions.sourceId, tx.sourceId))
       .run();
   }
@@ -15910,12 +15971,6 @@ function executeSyncResourceAction(
           const stored = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
           if (action === "archive" && Number(stored?.visibilityState ?? 0) !== 2)
             throw httpError(400, `The archive action isn't available for ${resource}`);
-          if (
-            resource === "expenses" &&
-            targetVis === 0 &&
-            Number(existing.visibilityState ?? 0) === 1
-          )
-            rematchRestoredExpense(db, sourceId);
           if (targetVis === 0 && Number(existing.visibilityState ?? 0) === 1) {
             if (resource === "payments") rematchRestoredRecord(db, "payment", sourceId);
             if (resource === "billPayments") rematchRestoredRecord(db, "bill_payment", sourceId);
@@ -16456,9 +16511,15 @@ function executeSyncResourceAction(
       if (!exp) return { ok: false, error: "Expense not found" };
       const shouldArchive = Boolean(body.archive ?? body.resolution === "archive");
       // Archiving a deleted expense brings it back into the books, as archive does above.
-      if (shouldArchive && Number(exp.visibilityState ?? 0) === 1) {
+      const restoring = shouldArchive && exp.visibilityState === 1;
+      if (restoring) {
         const problem = expensePaidAsBillProblem(db, exp as unknown as Record<string, unknown>);
         if (problem) return { ok: false, error: problem };
+        const bankProblem = expenseReplacedByBankMatchProblem(
+          db,
+          exp as unknown as Record<string, unknown>,
+        );
+        if (bankProblem) throw httpError(409, bankProblem);
       }
       const raw: Record<string, unknown> = isRecord(exp.rawJson)
         ? { ...exp.rawJson, isduplicate: false }
@@ -16476,6 +16537,7 @@ function executeSyncResourceAction(
         .where(eq(expenses.sourceId, sourceId))
         .run();
 
+      if (restoring) rematchRestoredExpense(db, sourceId);
       return { ok: true, data: getResource(db, "expenses", sourceId) };
     }
 
