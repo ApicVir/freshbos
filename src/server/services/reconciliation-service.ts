@@ -1508,6 +1508,20 @@ export function updateReconciliation(
   return getReconciliation(db, sourceId);
 }
 
+/** Why a bank transaction doesn't belong in an in-progress reconciliation, or null when it does. */
+function txReconciliationProblem(
+  tx: BankTransactionRow,
+  rec: ReconciliationRow,
+  floor: string | null,
+): "account" | "period" | "currency" | null {
+  if (tx.bankConnectionSourceId !== rec.bankConnectionSourceId) return "account";
+  const date = (tx.date ?? "").slice(0, 10);
+  if (!date || date > rec.statementEndDate || (floor && date < floor)) return "period";
+  if (tx.currencyCode && tx.currencyCode.toUpperCase() !== rec.currencyCode.toUpperCase())
+    return "currency";
+  return null;
+}
+
 /** Ticks (cleared = true) or unticks transactions in a reconciliation in progress. */
 export function setCleared(
   db: DatabaseClient,
@@ -1519,6 +1533,7 @@ export function setCleared(
     const rec = getReconciliationRow(db, sourceId);
     requireDraft(rec);
     const recs = accountReconciliations(db, rec.bankConnectionSourceId);
+    const floor = reconciliationFloor(recs);
     const allowed = new Set(candidateTransactions(db, rec, recs).map((t) => t.sourceId));
     const decimals = moneyDecimals(rec.currencyCode);
     for (const txId of new Set(transactionSourceIds)) {
@@ -1536,6 +1551,11 @@ export function setCleared(
       if (!allowed.has(txId))
         throw fail(400, `Transaction ${txId} isn't in this statement period for this account`);
       const tx = getTransaction(db, txId);
+      if (txReconciliationProblem(tx, rec, floor))
+        throw fail(
+          400,
+          `Transaction ${txId} isn't in this statement period or currency for this account`,
+        );
       db.insert(bankReconciliationItems)
         .values({
           reconciliationSourceId: sourceId,
@@ -1566,10 +1586,28 @@ export function completeReconciliation(
   inTransaction(db, () => {
     const rec = getReconciliationRow(db, sourceId);
     requireDraft(rec);
+    const recs = accountReconciliations(db, rec.bankConnectionSourceId);
+    const floor = reconciliationFloor(recs);
     const decimals = moneyDecimals(rec.currencyCode);
-    // Snapshot the amounts the period cleared with.
+    const outOfAccount: string[] = [];
+    const outOfPeriod: string[] = [];
+    const wrongCurrency: string[] = [];
+    // Snapshot the amounts the period cleared with, checking each transaction still belongs here.
     for (const item of itemsOf(db, sourceId)) {
-      const tx = getTransaction(db, item.bankTransactionSourceId);
+      const tx = db
+        .select()
+        .from(bankTransactions)
+        .where(eq(bankTransactions.sourceId, item.bankTransactionSourceId))
+        .get();
+      if (!tx)
+        throw fail(
+          409,
+          "A cleared transaction was removed from the bank feed. Untick it before finishing.",
+        );
+      const problem = txReconciliationProblem(tx, rec, floor);
+      if (problem === "account") outOfAccount.push(tx.sourceId);
+      else if (problem === "period") outOfPeriod.push(tx.sourceId);
+      else if (problem === "currency") wrongCurrency.push(tx.sourceId);
       db.update(bankReconciliationItems)
         .set({ amountMinor: parseMinor(tx.amount, decimals) })
         .where(
@@ -1580,6 +1618,25 @@ export function completeReconciliation(
         )
         .run();
     }
+    if (outOfAccount.length > 0)
+      throw fail(
+        409,
+        `${outOfAccount.length} cleared transaction${outOfAccount.length === 1 ? " doesn't" : "s don't"} belong to this bank account. Untick ${outOfAccount.length === 1 ? "it" : "them"} before finishing.`,
+      );
+    if (outOfPeriod.length > 0) {
+      const range = floor
+        ? `${floor} to ${rec.statementEndDate}`
+        : `on or before ${rec.statementEndDate}`;
+      throw fail(
+        409,
+        `${outOfPeriod.length} cleared transaction${outOfPeriod.length === 1 ? " is" : "s are"} outside this statement period (${range}). Untick ${outOfPeriod.length === 1 ? "it" : "them"} or fix the date before finishing.`,
+      );
+    }
+    if (wrongCurrency.length > 0)
+      throw fail(
+        409,
+        `${wrongCurrency.length} cleared transaction${wrongCurrency.length === 1 ? " isn't" : "s aren't"} in ${rec.currencyCode}. Untick ${wrongCurrency.length === 1 ? "it" : "them"} or fix the currency before finishing.`,
+      );
     const detail = getReconciliation(db, sourceId);
     if (!detail.summary.balanced)
       throw fail(

@@ -545,6 +545,47 @@ describe("reconciling a statement period", () => {
     updateTypedResource(db, "expenses", "exp-1", { currencyCode: "USD", notes: "Paper" });
   });
 
+  it("won't finish when a cleared transaction moved outside the period or to another currency", () => {
+    const id = seedMarch().reconciliation.sourceId;
+    setCleared(db, id, ["tx-1", "tx-2", "tx-3"], true);
+
+    // Move tx-3 past the statement end date (March -> June).
+    db.update(schema.bankTransactions)
+      .set({ date: "2026-06-15" })
+      .where(eq(schema.bankTransactions.sourceId, "tx-3"))
+      .run();
+    expectError(() => completeReconciliation(db, id, actor), 409, /outside this statement period/i);
+
+    // Move tx-3 before the first reconciliation's statementStartDate (2026-03-01).
+    updateReconciliation(db, id, { statementStartDate: "2026-03-01" });
+    expectError(() => setCleared(db, id, ["tx-3"], true), 400);
+    db.update(schema.bankTransactions)
+      .set({ date: "2026-03-20" })
+      .where(eq(schema.bankTransactions.sourceId, "tx-3"))
+      .run();
+    setCleared(db, id, ["tx-3"], true);
+    db.update(schema.bankTransactions)
+      .set({ date: "2026-02-15" })
+      .where(eq(schema.bankTransactions.sourceId, "tx-3"))
+      .run();
+    expectError(() => completeReconciliation(db, id, actor), 409, /outside this statement period/i);
+
+    // Restore date, but change currency to JPY.
+    db.update(schema.bankTransactions)
+      .set({ date: "2026-03-20", currencyCode: "JPY" })
+      .where(eq(schema.bankTransactions.sourceId, "tx-3"))
+      .run();
+    expectError(() => completeReconciliation(db, id, actor), 409, /USD/);
+
+    // Once fixed back to March USD, finishing succeeds.
+    db.update(schema.bankTransactions)
+      .set({ currencyCode: "USD" })
+      .where(eq(schema.bankTransactions.sourceId, "tx-3"))
+      .run();
+    const done = completeReconciliation(db, id, actor);
+    expect(done.reconciliation.status).toBe("completed");
+  });
+
   it("locks the period on finish and unlocks it on undo", () => {
     const id = seedMarch().reconciliation.sourceId;
     setCleared(db, id, ["tx-1", "tx-2", "tx-3"], true);
