@@ -215,6 +215,18 @@ it("keeps a locked Sales Tax Summary's tax name and number when the tax is renam
   expect(label("2026-04-01", "2026-04-30")).toBe("gst (#G-3)");
 });
 
+it("offers a locked tax in Tax Payments after a rename even before its first payment", async () => {
+  const { gst } = await setUpTheIssue();
+  const period = { start: "2026-01-01", end: "2026-03-31", currency: "CAD" };
+  await api("PUT", "resources/taxes/" + gst.sourceId, { number: "G-1" });
+  await api("PUT", "settings/accounting", { financialLockDate: period.end });
+  await api("PUT", "resources/taxes/" + gst.sourceId, { name: "Federal tax" });
+  const report = runReport(app.db, "tax-payments", period);
+  expect(report.taxes).toContainEqual({ value: "GST", label: "GST" });
+  const filtered = runReport(app.db, "tax-payments", { ...period, tax: "GST" });
+  expect(filtered.summaryCards?.map((card) => card.value)).toEqual([10, 0, 10]);
+});
+
 it("keeps the number of a tax renamed after a lock that didn't save numbers yet", async () => {
   const { gst } = await setUpTheIssue();
   await api("PUT", "resources/taxes/" + gst.sourceId, { number: "G-1" });

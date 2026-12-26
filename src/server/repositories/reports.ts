@@ -3749,17 +3749,27 @@ function buildReport(
       const taxKeyOf = (name: string) => name.trim().toLowerCase();
       const wanted = params.tax?.trim() ? taxKeyOf(params.tax) : null;
       const inPeriod = taxPaymentsForPeriod(db, currency, period.start, period.end);
-      // The taxes it can be filtered to: every configured tax, and any other a payment names.
+      const summary = runReport(db, "tax-summary", {
+        start: period.start,
+        end: period.end,
+        currency,
+        method: accountingMethod,
+      });
       const taxOptions = new Map<string, string>();
+      const offerTax = (name: string | null | undefined) => {
+        if (!name?.trim()) return;
+        const key = taxKeyOf(name);
+        if (!taxOptions.has(key)) taxOptions.set(key, name.trim());
+      };
       for (const t of db
         .select({ name: taxes.name, visibilityState: taxes.visibilityState })
         .from(taxes)
         .all())
-        if (isActiveTax(t) && t.name?.trim() && !taxOptions.has(taxKeyOf(t.name)))
-          taxOptions.set(taxKeyOf(t.name), t.name.trim());
+        if (isActiveTax(t)) offerTax(t.name);
       for (const tp of db.select({ taxName: taxPayments.taxName }).from(taxPayments).all())
-        if (tp.taxName.trim() && !taxOptions.has(taxKeyOf(tp.taxName)))
-          taxOptions.set(taxKeyOf(tp.taxName), tp.taxName.trim());
+        offerTax(tp.taxName);
+      // A tax can be renamed after the period was locked, before its first payment.
+      for (const row of summary.rows) offerTax(row.key);
       const taxLabel = wanted ? (taxOptions.get(wanted) ?? params.tax!.trim()) : null;
       const list = inPeriod
         .filter((tp) => !wanted || taxKeyOf(tp.taxName) === wanted)
@@ -3815,12 +3825,6 @@ function buildReport(
         cells: ["", "", "", "", "", amt(totalMinor)],
         kind: "total",
         currencySuffix: true,
-      });
-      const summary = runReport(db, "tax-summary", {
-        start: period.start,
-        end: period.end,
-        currency,
-        method: accountingMethod,
       });
       const netCol = summary.columns.findIndex((c) => c.key === "netTaxOwing") - 1;
       // One tax: its row of the summary (none when it had no activity).
