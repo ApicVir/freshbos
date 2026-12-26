@@ -561,6 +561,64 @@ describe("compareFreshBooksReports", () => {
     expect(printed).not.toContain("1130.00");
   });
 
+  it("keeps taxes and clients apart when their names only look alike", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    const cad = (amount: string) => ({ amount, code: "CAD" });
+    try {
+      // Two clients called Acme Corp, which FreshBooks lists apart.
+      sqlite
+        .prepare(
+          `INSERT INTO clients (source_id, organization, currency_code, visibility_state, raw_json)
+           VALUES ('11', 'Acme Corp', 'CAD', 0, '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO invoices (source_id, client_source_id, invoice_number, status, currency_code, amount, paid_amount, outstanding, create_date, visibility_state, raw_json)
+           VALUES ('2002', '11', 'INV-9902', 'sent', 'CAD', '50.00', '0.00', '50.00', '2025-06-10', 0, '{}')`,
+        )
+        .run();
+      changeReport(sqlite, "report:invoice_details", (r) => {
+        (r.clients as unknown[]).push({
+          userid: 11,
+          organization: "Acme Corp",
+          total_invoiced: cad("50.00"),
+          total_paid: cad("0.00"),
+          total_outstanding: cad("50.00"),
+        });
+        r.total_invoiced = cad("1180.00");
+        r.total_outstanding = cad("50.00");
+      });
+      expect(
+        compareFreshBooksReports(db, sqlite, { reportTypes: ["invoice-details"] }).differences,
+      ).toEqual([]);
+
+      // A tax that differs only in the part in brackets is another tax.
+      changeReport(sqlite, "report:taxsummary", (r) => {
+        r.total_invoiced = cad("1180.00");
+        (r.taxes as unknown[]).unshift({
+          tax_name: "HST (NSB)",
+          taxable_amount_collected: cad("20.00"),
+          tax_collected: cad("3.00"),
+          taxable_amount_paid: cad("0.00"),
+          tax_paid: cad("0.00"),
+          net_tax: cad("3.00"),
+        });
+      });
+      expect(
+        compareFreshBooksReports(db, sqlite, { reportTypes: ["tax-summary"] }).differences.map(
+          (d) => [d.line, d.delta],
+        ),
+      ).toEqual([
+        ["HST (NSB) / Taxable Collected (Sales)", "-20.00"],
+        ["HST (NSB) / Tax Collected (Sales)", "-3.00"],
+        ["HST (NSB) / Net Tax", "-3.00"],
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("leaves the database byte-for-byte identical when run through the CLI", async () => {
     const dbPath = process.env.DATABASE_URL!;
     const { sqlite } = seedMatchingBooks(dbPath);

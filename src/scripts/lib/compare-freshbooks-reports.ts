@@ -206,6 +206,12 @@ function signedDelta(diffMinor: number, decimals: number): string {
   return diffMinor > 0 ? `+${abs}` : diffMinor < 0 ? `-${abs}` : abs;
 }
 
+/** A name as people wrote it: "Acme (USD)" and "Acme (CAD)" are two clients. */
+function nameKey(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+/** A label of BosBooks' own, without the account number or currency it adds. */
 function normLabel(value: string): string {
   return value
     .replace(/\s*\(#[^)]*\)\s*$/, "")
@@ -672,16 +678,18 @@ export function compareFreshBooksReports(
           const bbTotal = moneyToMinor(bbCard?.value ?? 0, decimals);
           check("Total Invoiced", "Total Invoiced", fbTotal, bbTotal);
         }
-        const fbTaxes = new Map<string, { displayName: string; row: JsonRecord }>();
+        const fbTaxes = new Map<string, { displayName: string; rows: JsonRecord[] }>();
         for (const item of Array.isArray(resp.taxes) ? resp.taxes : []) {
           if (!isRecord(item)) continue;
           const name = stringOrNull(item.tax_name) ?? "Tax";
-          fbTaxes.set(normLabel(name), { displayName: name, row: item });
+          const key = nameKey(name);
+          const rows = fbTaxes.get(key)?.rows ?? [];
+          fbTaxes.set(key, { displayName: name, rows: [...rows, item] });
         }
         const bbTaxes = new Map<string, { displayName: string; cells: Array<string | number> }>();
         for (const row of bb.rows) {
           if (row.kind !== "line") continue;
-          const key = normLabel(row.label);
+          const key = nameKey(row.label.replace(/ \(#[^)]*\)$/, ""));
           bbTaxes.set(key, { displayName: row.label, cells: row.cells });
         }
         const keys = Array.isArray(resp.taxes)
@@ -693,7 +701,7 @@ export function compareFreshBooksReports(
           const display = fbEntry?.displayName ?? bbEntry?.displayName ?? key;
           const anon = redactor.alias("tax", key);
           const fbCell = (field: string) =>
-            fbEntry ? moneyToMinor(fbEntry.row[field], decimals) : 0;
+            (fbEntry?.rows ?? []).reduce((sum, r) => sum + moneyToMinor(r[field], decimals), 0);
           const bbCells = bbEntry?.cells ?? [];
           check(
             `${display} / Taxable Collected (Sales)`,
@@ -792,7 +800,7 @@ export function compareFreshBooksReports(
         for (const item of Array.isArray(resp.expenses) ? resp.expenses : []) {
           if (!isRecord(item)) continue;
           const desc = stringOrNull(item.description) ?? "Uncategorized";
-          const key = normLabel(desc);
+          const key = nameKey(desc);
           fbExp.set(key, {
             label: desc,
             minor: (fbExp.get(key)?.minor ?? 0) + moneyToMinor(item.total, decimals),
@@ -803,7 +811,7 @@ export function compareFreshBooksReports(
           if (row.kind !== "line" || row.parentKey !== "expenses") continue;
           const amt = moneyToMinor(row.cells.at(-1) ?? 0, decimals);
           if (amt === 0 && normLabel(row.label) === "expenses") continue;
-          const key = normLabel(row.label);
+          const key = nameKey(row.label);
           bbExp.set(key, {
             label: row.label,
             minor: (bbExp.get(key)?.minor ?? 0) + amt,
@@ -934,7 +942,7 @@ export function compareFreshBooksReports(
           const client = stringOrNull(item.client) ?? "";
           const invNum = stringOrNull(item.invoice_number) ?? "";
           const method = stringOrNull(item.method) ?? "Payment";
-          const key = `${date}|${normLabel(client)}|${invNum.toLowerCase()}|${method.toLowerCase()}`;
+          const key = `${date}|${nameKey(client)}|${invNum.toLowerCase()}|${method.toLowerCase()}`;
           const label = `${date} ${client}${invNum ? ` #${invNum}` : ""} (${method})`.trim();
           fbLines.set(key, {
             label,
@@ -949,7 +957,7 @@ export function compareFreshBooksReports(
           const rawInv = String(row.cells[2] ?? "");
           const invNum = rawInv === "—" ? "" : rawInv.replace(/^#/, "");
           const method = String(row.cells[3] ?? "Payment");
-          const key = `${date}|${normLabel(client)}|${invNum.toLowerCase()}|${method.toLowerCase()}`;
+          const key = `${date}|${nameKey(client)}|${invNum.toLowerCase()}|${method.toLowerCase()}`;
           const label = `${date} ${client}${invNum ? ` #${invNum}` : ""} (${method})`.trim();
           bbLines.set(key, {
             label,
@@ -1011,7 +1019,7 @@ export function compareFreshBooksReports(
         for (const item of Array.isArray(resp.clients) ? resp.clients : []) {
           if (!isRecord(item)) continue;
           const name = stringOrNull(item.organization ?? item.fname) ?? "Client";
-          const key = normLabel(name);
+          const key = nameKey(name);
           const prev = fbClients.get(key) ?? { label: name, invoiced: 0, paid: 0, outstanding: 0 };
           prev.invoiced += moneyToMinor(item.total_invoiced ?? item.amount, decimals);
           prev.paid += moneyToMinor(item.total_paid ?? item.paid, decimals);
@@ -1025,13 +1033,12 @@ export function compareFreshBooksReports(
         for (const row of bb.rows) {
           if (row.kind !== "subtotal" || !row.label.startsWith("Total ")) continue;
           const name = row.label.slice("Total ".length).trim();
-          const key = normLabel(name);
-          bbClients.set(key, {
-            label: name,
-            invoiced: moneyToMinor(row.cells[4] ?? 0, decimals),
-            paid: moneyToMinor(row.cells[5] ?? 0, decimals),
-            outstanding: moneyToMinor(row.cells[6] ?? 0, decimals),
-          });
+          const key = nameKey(name);
+          const prev = bbClients.get(key) ?? { label: name, invoiced: 0, paid: 0, outstanding: 0 };
+          prev.invoiced += moneyToMinor(row.cells[4] ?? 0, decimals);
+          prev.paid += moneyToMinor(row.cells[5] ?? 0, decimals);
+          prev.outstanding += moneyToMinor(row.cells[6] ?? 0, decimals);
+          bbClients.set(key, prev);
         }
         const clientKeys = Array.isArray(resp.clients)
           ? [...fbClients.keys(), ...bbClients.keys()]
