@@ -3335,6 +3335,11 @@ function buildReport(
         name: string;
         number: string | null;
         rate: string;
+        /**
+         * The rate charged in the period (#1409): the rate saved on its latest tax line, so a locked
+         * period keeps the rate it was charged at when the tax's rate changes in Settings.
+         */
+        charged: { rate: string; date: string } | null;
         /** Taxable sales (less credits), tax billed (less credits) and recoverable tax paid, minor units. */
         taxableMinor: number;
         billedMinor: number;
@@ -3356,6 +3361,7 @@ function buildReport(
             name: def?.name?.trim() || rawName.trim(),
             number: def?.number ?? null,
             rate: fallbackRate || def?.amount || "0",
+            charged: null,
             taxableMinor: 0,
             billedMinor: 0,
             paidMinor: 0,
@@ -3425,6 +3431,13 @@ function buildReport(
         stepId = "",
       ): void => {
         const b = ensureBucket(tl.taxName, tl.rate);
+        const chargedRate = tl.rate?.trim();
+        if (
+          chargedRate &&
+          Number.isFinite(Number(chargedRate)) &&
+          (!b.charged || tl.date > b.charged.date)
+        )
+          b.charged = { rate: String(Number(chargedRate)), date: tl.date };
         if (tl.source === "expense" || tl.source === "bill") {
           b.paidMinor -= owedMinor;
           // On the cash basis a bill payment carries the share of the base its tax share is.
@@ -3629,7 +3642,7 @@ function buildReport(
         return {
           label,
           cells: [
-            `${b.rate}%`,
+            `${b.charged?.rate ?? b.rate}%`,
             fromMinor(b.taxableMinor),
             fromMinor(b.billedMinor),
             fromMinor(b.purchasesMinor),
