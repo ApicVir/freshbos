@@ -220,6 +220,69 @@ describe("recording tax payments", () => {
     expectStatus(() => getTaxPayment(db, p.sourceId), 404);
   });
 
+  it("keeps the visible amount when changing currencyCode and refuses extra decimals", () => {
+    const db = books();
+    const whole = createTaxPayment(db, {
+      taxName: "GST",
+      date: "2026-04-20",
+      amount: "75.00",
+      currencyCode: "USD",
+    });
+    const toJpy = updateTaxPayment(db, whole.sourceId, { currencyCode: "JPY" });
+    expect(toJpy).toMatchObject({ currencyCode: "JPY", amount: "75", amountMinor: 75 });
+    const backToUsd = updateTaxPayment(db, whole.sourceId, { currencyCode: "USD" });
+    expect(backToUsd).toMatchObject({ currencyCode: "USD", amount: "75.00", amountMinor: 7500 });
+
+    const withCents = createTaxPayment(db, {
+      taxName: "GST",
+      date: "2026-04-20",
+      amount: "75.50",
+      currencyCode: "USD",
+    });
+    expectStatus(
+      () => updateTaxPayment(db, withCents.sourceId, { currencyCode: "JPY" }),
+      400,
+      /JPY amounts are whole numbers, with no decimals/,
+    );
+
+    const kwd = createTaxPayment(db, {
+      taxName: "GST",
+      date: "2026-04-20",
+      amount: "75.125",
+      currencyCode: "KWD",
+    });
+    expectStatus(
+      () => updateTaxPayment(db, kwd.sourceId, { currencyCode: "USD" }),
+      400,
+      /USD amounts have at most 2 decimal places/,
+    );
+    expectStatus(
+      () => updateTaxPayment(db, kwd.sourceId, { currencyCode: "JPY" }),
+      400,
+      /JPY amounts are whole numbers, with no decimals/,
+    );
+
+    // Refunds (negative amounts) follow the same rule.
+    const refundWhole = createTaxPayment(db, {
+      taxName: "GST",
+      date: "2026-04-20",
+      amount: "-75.00",
+      currencyCode: "USD",
+    });
+    expect(updateTaxPayment(db, refundWhole.sourceId, { currencyCode: "JPY" })).toMatchObject({
+      currencyCode: "JPY",
+      amount: "-75",
+      amountMinor: -75,
+    });
+    const refundCents = createTaxPayment(db, {
+      taxName: "GST",
+      date: "2026-04-20",
+      amount: "-75.50",
+      currencyCode: "USD",
+    });
+    expectStatus(() => updateTaxPayment(db, refundCents.sourceId, { currencyCode: "JPY" }), 400);
+  });
+
   it("posts Dr Sales Taxes Payable / Cr Cash, and a refund the reverse", () => {
     const db = books();
     // GST payable at the end of Q1: 65 + 130 − 26 = 169.

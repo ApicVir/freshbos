@@ -933,6 +933,15 @@ function assertCentsAmount(value: unknown, currency?: string | null): void {
   if (problem) throw httpError(400, problem);
 }
 
+/** Refuses a currency-only edit when a saved amount has more decimals than the new currency keeps. */
+function assertAmountFitsCurrency(value: unknown, currency: string): void {
+  if (value === null || value === undefined || value === "") return;
+  const raw = isRecord(value) ? value.amount : value;
+  if (raw === null || raw === undefined || raw === "") return;
+  const problem = currencyDecimalsProblem(String(raw), currency);
+  if (problem) throw httpError(400, problem);
+}
+
 /** fmt2 for an amount or rate from a request: more decimals than the currency keeps is a 400 (#717). */
 function checkedFmt2(value: unknown, currency?: string | null): string {
   assertCentsAmount(value, currency);
@@ -7088,9 +7097,14 @@ function billMoneyFromBody(
 function recodeBillLine(line: unknown, currency: string): unknown {
   if (!isRecord(line)) return line;
   const out: Record<string, unknown> = { ...line };
-  for (const k of ["amount", "unit_cost", "tax_amount1", "tax_amount2"]) {
-    if (isRecord(out[k])) out[k] = { ...(out[k] as Record<string, unknown>), code: currency };
+  for (const k of ["amount", "tax_amount1", "tax_amount2"]) {
+    if (isRecord(out[k])) {
+      const m = out[k] as Record<string, unknown>;
+      out[k] = { ...m, amount: fmt2(m.amount, currency), code: currency };
+    }
   }
+  if (isRecord(out.unit_cost))
+    out.unit_cost = { ...(out.unit_cost as Record<string, unknown>), code: currency };
   return out;
 }
 
@@ -11498,16 +11512,24 @@ function updateTypedResourceImpl(
         str(body.currencyCode ?? body.currency_code) ??
         (existing.currencyCode as string) ??
         baseCurrency;
+      const currencyChanged =
+        currency.toUpperCase() !==
+        ((existing.currencyCode as string | null) ?? baseCurrency).toUpperCase();
+      if (currencyChanged && body.amount === undefined)
+        assertAmountFitsCurrency(existing.amount, currency);
       // An amount sent back unchanged is kept, even a fraction in a whole-unit currency saved before
-      // #459 (#508): only a new amount must be in whole units.
+      // #459 (#508): only a new amount (or a currency change) must be in whole units.
       const unchangedResidue =
+        !currencyChanged &&
         isWholeUnitResidue(moneyInput(body.amount), currency) &&
         settleAmountProblem(moneyInput(body.amount), currency, [existing.amount as string]) ===
           null;
       const amountVal =
         body.amount !== undefined
           ? fmt2(checkedPaymentAmount(body.amount, unchangedResidue ? null : currency), currency)
-          : (existing.amount as string);
+          : currencyChanged
+            ? fmt2(existing.amount, currency)
+            : (existing.amount as string);
       const type = str(body.type) ?? (existing.type as string | null);
       const dateVal = str(body.date) ?? (existing.date as string | null);
       const note =
@@ -11742,6 +11764,11 @@ function updateTypedResourceImpl(
         "taxRate2",
         "taxAmount2",
       );
+      const currencyChanged =
+        currency.toUpperCase() !==
+        ((existing.currencyCode as string | null) ?? baseCurrency).toUpperCase();
+      if (currencyChanged && body.amount === undefined)
+        assertAmountFitsCurrency(existing.amount, currency);
       let amountVal: string;
       let subtotal: number;
       let newTaxes: ExpenseTaxSlot[] | null = null;
@@ -11822,7 +11849,9 @@ function updateTypedResourceImpl(
         amountVal =
           body.amount !== undefined
             ? fmt2(checkedAmount(body.amount, "Amount", { allowZero: true }, currency), currency)
-            : (existing.amount as string);
+            : currencyChanged
+              ? fmt2(existing.amount, currency)
+              : (existing.amount as string);
         subtotal = fromMinor(toMinor(num(amountVal)) - oldTaxMinor);
         if (subtotal < 0) throw httpError(400, "The amount can't be less than the expense's tax");
       }
@@ -11890,6 +11919,13 @@ function updateTypedResourceImpl(
           nextRaw[`taxAmount${i + 1}`] = t.amount > 0 ? moneyObj(t.amount, currency) : null;
         });
         nextRaw.compounded_tax = compounded;
+      } else if (currencyChanged) {
+        for (const t of oldTaxes) {
+          assertAmountFitsCurrency(t.taxAmount, currency);
+          if (t.slot === 1 || t.slot === 2)
+            nextRaw[`taxAmount${t.slot}`] =
+              num(t.taxAmount) > 0 ? moneyObj(t.taxAmount, currency) : null;
+        }
       }
 
       db.update(expenses)
@@ -11918,10 +11954,15 @@ function updateTypedResourceImpl(
 
       if (newTaxes) writeExpenseTaxes(db, sourceId, currency, newTaxes);
       else if (currency !== existing.currencyCode) {
-        db.update(expenseTaxes)
-          .set({ currencyCode: currency })
-          .where(eq(expenseTaxes.expenseSourceId, sourceId))
-          .run();
+        for (const t of oldTaxes) {
+          db.update(expenseTaxes)
+            .set({
+              currencyCode: currency,
+              taxAmount: t.taxAmount ? fmt2(t.taxAmount, currency) : t.taxAmount,
+            })
+            .where(eq(expenseTaxes.id, t.id))
+            .run();
+        }
       }
 
       // receiptFileSourceId: a file ID attaches it as the receipt (replacing the old one); null detaches it.
@@ -12737,9 +12778,20 @@ function updateTypedResourceImpl(
       }
       const notes = body.notes !== undefined ? str(body.notes) : (existing.notes as string | null);
 
-      // New lines or amounts only when the request has them; a currency change re-labels them.
+      // New lines or amounts only when the request has them; a currency change re-labels them
+      // after checking that the saved amounts fit the new currency's decimals.
       const changesMoney = BILL_MONEY_KEYS.some((k) => body[k] !== undefined);
       const prevLines = Array.isArray(prevRaw.lines) ? prevRaw.lines : [];
+      if (currency !== prevCurrency && !changesMoney) {
+        assertAmountFitsCurrency(existing.amount, currency);
+        assertAmountFitsCurrency(prevRaw.tax_amount, currency);
+        for (const l of prevLines) {
+          if (!isRecord(l)) continue;
+          assertAmountFitsCurrency(l.amount, currency);
+          assertAmountFitsCurrency(l.tax_amount1, currency);
+          assertAmountFitsCurrency(l.tax_amount2, currency);
+        }
+      }
       const money = changesMoney
         ? billMoneyFromBody(db, body, currency, { amount: existing.amount, rawJson: prevRaw })
         : null;
@@ -12777,7 +12829,11 @@ function updateTypedResourceImpl(
         nextRaw.category = money.category;
         nextRaw.tax_amount = moneyObj(majorOf(money.taxMinor, currency), currency);
       } else if (isRecord(prevRaw.tax_amount)) {
-        nextRaw.tax_amount = { ...prevRaw.tax_amount, code: currency };
+        nextRaw.tax_amount = {
+          ...prevRaw.tax_amount,
+          amount: fmt2(prevRaw.tax_amount.amount, currency),
+          code: currency,
+        };
       }
       db.update(bills)
         .set({
@@ -13091,13 +13147,19 @@ function updateTypedResourceImpl(
       const currencyCode = currencySent
         ? otherIncomeCurrencyFromBody(body.currencyCode ?? body.currency_code)
         : (existing.currencyCode as string | null);
-      if (amountSent) assertOtherIncomeAmount(body.amount, currencyCode || baseCurrency);
-      else if (currencySent) {
-        // A new currency must fit the amount already there (1000.50 can't become JPY).
-        const problem = currencyDecimalsProblem(amount ?? "0", currencyCode || baseCurrency);
-        if (problem) throw httpError(400, problem);
-      }
       const taxesSent = (body.taxes ?? body.taxesJson) !== undefined;
+      if (amountSent) assertOtherIncomeAmount(body.amount, currencyCode || baseCurrency);
+      else if (currencySent) assertAmountFitsCurrency(amount ?? "0", currencyCode || baseCurrency);
+      if (currencySent && !taxesSent && Array.isArray(existing.taxesJson)) {
+        for (const t of existing.taxesJson) {
+          if (isRecord(t))
+            assertAmountFitsCurrency(t.amount ?? t.taxAmount, currencyCode || baseCurrency);
+        }
+      }
+      const storedAmount =
+        !amountSent && currencySent && amount !== null
+          ? fmt2(amount, currencyCode || baseCurrency)
+          : amount;
       const incomeCurrency = currencyCode || baseCurrency;
       const previousTaxes = otherIncomeTaxes(existing.taxesJson, incomeCurrency);
       // The sales tax is part of the amount: a new amount without its tax would leave the old tax
@@ -13135,7 +13197,7 @@ function updateTypedResourceImpl(
         payment_type: paymentType,
         source: sourceName,
         date,
-        amount: moneyObj(amount ?? 0, code),
+        amount: moneyObj(storedAmount ?? 0, code),
         taxes: taxesJson,
         clientid: clientSourceId,
         note,
@@ -13147,7 +13209,7 @@ function updateTypedResourceImpl(
           categoryName,
           paymentType,
           sourceName,
-          amount,
+          amount: storedAmount,
           currencyCode,
           taxesJson,
           clientSourceId,
@@ -13248,7 +13310,25 @@ function updateTypedResourceImpl(
           : prevRaw.due_offset_days;
 
       const math = recurringTemplateMath(db, existing, body, description);
-      const amount = math ? math.amount : (existing.amount as string | null);
+      const templateCurrencyChanged =
+        currencyCode.toUpperCase() !== (str(existing.currencyCode) ?? baseCurrency).toUpperCase();
+      if (templateCurrencyChanged && !math) {
+        assertAmountFitsCurrency(existing.amount, currencyCode);
+        assertAmountFitsCurrency(existing.discountTotal, currencyCode);
+        if (Array.isArray(existing.linesJson)) {
+          for (const l of existing.linesJson) {
+            if (!isRecord(l)) continue;
+            assertAmountFitsCurrency(l.lineSubtotal ?? l.amount, currencyCode);
+            assertAmountFitsCurrency(l.taxAmount1, currencyCode);
+            assertAmountFitsCurrency(l.taxAmount2, currencyCode);
+          }
+        }
+      }
+      const amount = math
+        ? math.amount
+        : templateCurrencyChanged && existing.amount !== null && existing.amount !== undefined
+          ? fmt2(existing.amount, currencyCode)
+          : (existing.amount as string | null);
 
       const nextRaw: Record<string, unknown> = {
         ...documentStyleForUpdate(prevRaw, documentStyleFields(body)),
@@ -13313,11 +13393,18 @@ function updateTypedResourceImpl(
         body.status !== undefined ? str(body.status) : (existing.status as string | null);
       const retainerCurrency =
         str(body.currencyCode ?? body.currency_code) ?? str(existing.currencyCode) ?? baseCurrency;
+      const retainerCurrencyChanged =
+        retainerCurrency.toUpperCase() !==
+        (str(existing.currencyCode) ?? baseCurrency).toUpperCase();
+      if (retainerCurrencyChanged && body.amount === undefined)
+        assertAmountFitsCurrency(existing.amount, retainerCurrency);
       assertCentsAmount(body.amount, retainerCurrency);
       const amount =
         body.amount !== undefined
           ? fmt2(body.amount, retainerCurrency)
-          : (existing.amount as string | null);
+          : retainerCurrencyChanged && existing.amount !== null && existing.amount !== undefined
+            ? fmt2(existing.amount, retainerCurrency)
+            : (existing.amount as string | null);
       const visibilityState =
         requestedVis !== undefined ? requestedVis : (existing.visibilityState as number | null);
       const pick = (keys: string[], fallback: unknown) => {
@@ -13523,6 +13610,13 @@ function updateTypedResourceImpl(
         body[camel] !== undefined || body[snake] !== undefined
           ? str(body[camel] ?? body[snake])
           : (existing[camel] as string | null);
+      const nextCurrency = pick("currencyCode", "currency_code");
+      const bankCurrencyChanged =
+        Boolean(nextCurrency) &&
+        nextCurrency!.toUpperCase() !==
+          ((existing.currencyCode as string | null) ?? baseCurrency).toUpperCase();
+      if (bankCurrencyChanged && body.balance === undefined && nextCurrency)
+        assertAmountFitsCurrency(existing.balance, nextCurrency);
       const nextRaw = { ...prevRaw, ...body };
       db.update(bankConnections)
         .set({
@@ -13530,11 +13624,13 @@ function updateTypedResourceImpl(
           accountName: pick("accountName", "account_name"),
           accountMask: pick("accountMask", "account_mask"),
           accountType: pick("accountType", "account_type"),
-          currencyCode: pick("currencyCode", "currency_code"),
+          currencyCode: nextCurrency,
           balance:
             body.balance !== undefined
-              ? fmt2(body.balance, pick("currencyCode", "currency_code"))
-              : (existing.balance as string | null),
+              ? fmt2(body.balance, nextCurrency)
+              : bankCurrencyChanged && existing.balance !== null && existing.balance !== undefined
+                ? fmt2(existing.balance, nextCurrency)
+                : (existing.balance as string | null),
           status: body.status !== undefined ? str(body.status) : (existing.status as string | null),
           rawJson: nextRaw,
         })

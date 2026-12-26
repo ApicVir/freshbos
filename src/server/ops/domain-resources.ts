@@ -104,7 +104,7 @@ import { recordLockedSkips } from "../recurring/locked-skips";
 import { transactionsMatchedTo } from "../repositories/bank-match-records";
 import type { LockedSkip } from "../recurring/locked-skips";
 import { getBusinessProfile } from "../settings-store";
-import { nextOpeningBalanceRaw } from "../repositories/opening-balance";
+import { nextOpeningBalanceRaw, openingBalanceOf } from "../repositories/opening-balance";
 import { loadDocumentAttachments } from "./document-attachments";
 import { prepareInboxDocument, fileInboxDocument } from "./document-inbox";
 import { assertReceiptAllowed } from "./domain-files";
@@ -1368,12 +1368,21 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
       },
       currencyCode,
     );
+    const baseCurrency = getBusinessProfile(db).currency;
+    const balanceCurrency = currencyCode || baseCurrency;
+    const changedCurrency =
+      balanceCurrency !== (stringOrNull(existingRecord.currencyCode) || baseCurrency).toUpperCase();
+    const balance = body.balance === undefined ? existingRecord.balance : body.balance;
+    if (changedCurrency && stringOrNull(balance)) {
+      const problem = moneyAmountProblem(String(balance), balanceCurrency);
+      if (problem) throw new OpError(400, problem);
+    }
     // Set on the Accounting page; it has no column of its own. It posts an opening entry (#757).
     const nextRaw = nextOpeningBalanceRaw(
       db,
       currentRaw as Record<string, unknown>,
-      body,
-      currencyCode,
+      changedCurrency ? { openingBalance: openingBalanceOf(currentRaw)?.amount, ...body } : body,
+      balanceCurrency,
       (message) => new OpError(400, message),
     );
     // The ledger account its transactions post to moves balances in the books, so it takes the
@@ -1419,8 +1428,8 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         accountType,
         currencyCode,
         balance:
-          body.balance !== undefined
-            ? givenBalance(body.balance, currencyCode)
+          body.balance !== undefined || changedCurrency
+            ? givenBalance(balance, balanceCurrency)
             : stringOrNull(existingRecord.balance),
         status,
         accountSourceId,

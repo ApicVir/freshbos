@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
 import { lateFeeProblem } from "../../shared/late-payments";
-import { createTypedResource, withStoredAmounts } from "./resources";
+import { createTypedResource, updateTypedResource, withStoredAmounts } from "./resources";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -139,5 +139,183 @@ describe("over-precision amounts (#717)", () => {
     expect(() => createTypedResource(db, "expenses", { vendor: "Acme", amount: "1.005" })).toThrow(
       /2 decimal places/,
     );
+  });
+
+  for (const kind of ["expenses", "payments"] as const) {
+    it(`uses the business currency for imported ${kind} without a currency`, () => {
+      const { db } = setup();
+      db.insert(schema[kind])
+        .values({
+          sourceId: "imported-1",
+          amount: "75.50",
+          currencyCode: null,
+          date: "2026-04-01",
+          rawJson: {},
+        })
+        .run();
+      expect(() => updateTypedResource(db, kind, "imported-1", { currencyCode: "JPY" })).toThrow(
+        /JPY amounts are whole numbers/,
+      );
+    });
+  }
+
+  for (const kind of ["expenses", "otherIncomes"] as const) {
+    it(`checks retained taxes when a currency change resends the same total on ${kind}`, () => {
+      const { db } = setup();
+      const row = createTypedResource(db, kind, {
+        date: "2026-04-15",
+        currencyCode: "USD",
+        amount: "75.00",
+        ...(kind === "expenses"
+          ? { vendor: "Example Store", taxInclusive: true, taxName1: "GST", taxAmount1: "3.75" }
+          : { sourceName: "Example Store", taxes: [{ name: "GST", amount: "3.75" }] }),
+      }) as { sourceId: string };
+      expect(() =>
+        updateTypedResource(db, kind, row.sourceId, {
+          currencyCode: "JPY",
+          amount: "75.00",
+        }),
+      ).toThrow(/JPY amounts are whole numbers/);
+    });
+  }
+
+  it("refuses currency-only changes when the saved amount has more decimals than the new currency", () => {
+    const { db } = setup();
+    const client = createTypedResource(db, "clients", {
+      organization: "Northwind",
+      email: "billing@example.com",
+    }) as Record<string, any>;
+    const vendor = createTypedResource(db, "billVendors", { name: "Paper Co." }) as Record<
+      string,
+      any
+    >;
+
+    // Expense: 75.125 KWD -> USD or JPY refused; $75.00 with $3.75 tax -> JPY refused; 75.000 KWD -> USD kept as 75.00.
+    const expKwd = createTypedResource(db, "expenses", {
+      vendor: "Shop",
+      amount: "75.125",
+      date: "2026-02-02",
+      currencyCode: "KWD",
+    }) as Record<string, any>;
+    expect(() =>
+      updateTypedResource(db, "expenses", expKwd.sourceId, { currencyCode: "USD" }),
+    ).toThrow(/USD amounts have at most 2 decimal places/);
+    expect(() =>
+      updateTypedResource(db, "expenses", expKwd.sourceId, { currencyCode: "JPY" }),
+    ).toThrow(/JPY amounts are whole numbers, with no decimals/);
+
+    const expTaxed = createTypedResource(db, "expenses", {
+      vendor: "Shop Tax",
+      amount: "75.00",
+      date: "2026-02-02",
+      currencyCode: "USD",
+      taxName1: "GST",
+      taxAmount1: "3.75",
+    }) as Record<string, any>;
+    expect(() =>
+      updateTypedResource(db, "expenses", expTaxed.sourceId, { currencyCode: "JPY" }),
+    ).toThrow(/JPY amounts are whole numbers, with no decimals/);
+
+    const expWhole = createTypedResource(db, "expenses", {
+      vendor: "Whole Shop",
+      amount: "75.000",
+      date: "2026-02-02",
+      currencyCode: "KWD",
+    }) as Record<string, any>;
+    expect(
+      updateTypedResource(db, "expenses", expWhole.sourceId, { currencyCode: "USD" }),
+    ).toMatchObject({ currencyCode: "USD", amount: "75.00" });
+
+    // Payment: $10.50 -> JPY refused (omitting or echoing amount); 75.125 KWD -> USD refused; 75.000 KWD -> USD ok.
+    const payUsd = createTypedResource(db, "payments", {
+      clientSourceId: client.sourceId,
+      amount: "10.50",
+      date: "2026-02-02",
+      type: "Check",
+      currencyCode: "USD",
+    }) as Record<string, any>;
+    expect(() =>
+      updateTypedResource(db, "payments", payUsd.sourceId, { currencyCode: "JPY" }),
+    ).toThrow(/JPY amounts are whole numbers, with no decimals/);
+    expect(() =>
+      updateTypedResource(db, "payments", payUsd.sourceId, {
+        currencyCode: "JPY",
+        amount: "10.50",
+      }),
+    ).toThrow(/whole numbers/);
+
+    const payKwd = createTypedResource(db, "payments", {
+      clientSourceId: client.sourceId,
+      amount: "75.125",
+      date: "2026-02-02",
+      type: "Check",
+      currencyCode: "KWD",
+    }) as Record<string, any>;
+    expect(() =>
+      updateTypedResource(db, "payments", payKwd.sourceId, { currencyCode: "USD" }),
+    ).toThrow(/USD amounts have at most 2 decimal places/);
+
+    const payWhole = createTypedResource(db, "payments", {
+      clientSourceId: client.sourceId,
+      amount: "75.000",
+      date: "2026-02-02",
+      type: "Check",
+      currencyCode: "KWD",
+    }) as Record<string, any>;
+    expect(
+      updateTypedResource(db, "payments", payWhole.sourceId, { currencyCode: "USD" }),
+    ).toMatchObject({ currencyCode: "USD", amount: "75.00" });
+
+    // Bill: 75.125 KWD -> USD or JPY refused; 75.000 KWD -> USD ok.
+    const billKwd = createTypedResource(db, "bills", {
+      vendorSourceId: vendor.sourceId,
+      currencyCode: "KWD",
+      lines: [{ description: "Supplies", quantity: 1, rate: "75.125" }],
+    }) as Record<string, any>;
+    expect(() =>
+      updateTypedResource(db, "bills", billKwd.sourceId, { currencyCode: "USD" }),
+    ).toThrow(/USD amounts have at most 2 decimal places/);
+    expect(() =>
+      updateTypedResource(db, "bills", billKwd.sourceId, { currencyCode: "JPY" }),
+    ).toThrow(/JPY amounts are whole numbers, with no decimals/);
+
+    const billWhole = createTypedResource(db, "bills", {
+      vendorSourceId: vendor.sourceId,
+      currencyCode: "KWD",
+      lines: [{ description: "Supplies", quantity: 1, rate: "75.000" }],
+    }) as Record<string, any>;
+    expect(
+      updateTypedResource(db, "bills", billWhole.sourceId, { currencyCode: "USD" }),
+    ).toMatchObject({ currencyCode: "USD", amount: "75.00" });
+
+    // Retainer: 75.125 KWD -> USD or JPY refused; 75.000 KWD -> USD ok.
+    const retKwd = createTypedResource(db, "retainers", {
+      clientSourceId: client.sourceId,
+      title: "Support",
+      amount: "75.125",
+      currencyCode: "KWD",
+      frequency: "monthly",
+      startDate: "2026-12-26",
+    }) as Record<string, any>;
+    expect(() =>
+      updateTypedResource(db, "retainers", retKwd.sourceId, { currencyCode: "USD" }),
+    ).toThrow(/USD amounts have at most 2 decimal places/);
+    expect(() =>
+      updateTypedResource(db, "retainers", retKwd.sourceId, { currencyCode: "JPY" }),
+    ).toThrow(/JPY amounts are whole numbers, with no decimals/);
+
+    // Recurring template: 75.125 KWD -> USD or JPY refused.
+    const recKwd = createTypedResource(db, "recurringProfiles", {
+      clientSourceId: client.sourceId,
+      currencyCode: "KWD",
+      frequency: "monthly",
+      lines: [{ name: "Plan", qty: 1, unitCost: "75.125" }],
+    }) as Record<string, any>;
+    expect(() =>
+      updateTypedResource(db, "recurringProfiles", recKwd.sourceId, { currencyCode: "USD" }),
+    ).toThrow(/USD amounts have at most 2 decimal places/);
+    expect(() =>
+      updateTypedResource(db, "recurringProfiles", recKwd.sourceId, { currencyCode: "JPY" }),
+    ).toThrow(/JPY amounts are whole numbers, with no decimals/);
   });
 });
