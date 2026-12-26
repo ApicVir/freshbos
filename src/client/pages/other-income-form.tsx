@@ -34,7 +34,7 @@ import {
 } from "./other-income";
 import type { OtherIncomeImportRow } from "./other-income";
 import { Modal } from "../components/form-bits";
-import { parseCsv, readFileText } from "../lib/csv";
+import { parseCsvRecords, readFileText } from "../lib/csv";
 import type { OtherIncomeTax } from "./other-income";
 import { DatePicker } from "../components/date-input";
 import { paymentMethodOptions } from "./forms";
@@ -537,7 +537,7 @@ export function ImportOtherIncomeCsvModal({ onClose }: { onClose: () => void }) 
     if (!file) return;
     let parsed: Array<Record<string, string>>;
     try {
-      parsed = parseCsv(await readFileText(file));
+      parsed = parseCsvRecords(await readFileText(file), { rejectExtraColumns: true }).rows;
     } catch (e) {
       setRows([]);
       setErrors([`Couldn't read "${file.name}": ${e instanceof Error ? e.message : String(e)}`]);
