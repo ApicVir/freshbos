@@ -94,6 +94,7 @@ import { getBusinessProfile } from "../settings-store";
 import { describeAudit, describeEventPayload, readAudit } from "../../shared/audit-changes";
 import { isRecord } from "../app-helpers";
 import { loadReportRefunds } from "./report-refunds";
+import { paymentRefunds } from "../payments/refunds";
 import {
   creditRefunds,
   isOverpaymentCreditType,
@@ -6594,48 +6595,131 @@ function buildReport(
       const allOrders = visible(db.select().from(onlinePaymentOrders).all()).filter(
         (o) => (o.currencyCode || baseCurrency).toUpperCase() === currency,
       );
-      const list = allOrders.filter((o) => inRange(o.transactionDate, period.start, period.end));
-      // Refunds of a Stripe payment (src/server/payments/refunds.ts); the order keeps the gross.
-      const refundedOf = (o: (typeof allOrders)[number]) =>
-        n(isRecord(o.rawJson) ? (o.rawJson.refunded_amount as string | undefined) : 0);
-      // Net after refunds (#378): the gateway's stored net (gross less its fee) is what was paid
-      // out before any refund, so a refund comes off it the same as off a computed net.
-      const netOf = (o: (typeof allOrders)[number]) =>
-        o.netAmount
-          ? addMoney(n(o.netAmount), -refundedOf(o))
-          : addMoney(n(o.amount), -n(o.feeAmount), -refundedOf(o));
+      const payIds = [
+        ...new Set(
+          allOrders.map((o) => o.paymentSourceId).filter((id): id is string => Boolean(id)),
+        ),
+      ];
+      const payRefundsById = new Map<string, ReturnType<typeof paymentRefunds>>();
+      if (payIds.length > 0) {
+        for (const p of db
+          .select({ sourceId: payments.sourceId, rawJson: payments.rawJson })
+          .from(payments)
+          .where(
+            and(
+              inJsonArray(payments.sourceId, payIds),
+              sql`case when json_valid(${payments.rawJson}) then json_type(${payments.rawJson}, '$.stripe_refunds') end = 'array'`,
+            ),
+          )
+          .all()) {
+          const dated = paymentRefunds(p.rawJson).filter(
+            (r) =>
+              r.status === "succeeded" &&
+              typeof r.date === "string" &&
+              r.date.length >= 10 &&
+              n(r.amount) > 0,
+          );
+          if (dated.length > 0) payRefundsById.set(p.sourceId, dated);
+        }
+      }
       const invById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
 
-      const rows: ReportRow[] = list
-        .sort((a, b) => (b.transactionDate ?? "").localeCompare(a.transactionDate ?? ""))
-        .map((o) => {
-          const inv = o.invoiceSourceId ? invById.get(o.invoiceSourceId) : undefined;
-          const gross = n(o.amount);
-          const refunded = refundedOf(o);
-          const fee = n(o.feeAmount);
-          const net = netOf(o);
-          return {
-            label: (o.transactionDate ?? "").slice(0, 10),
-            cells: [
-              clientName(o.clientSourceId ?? inv?.clientSourceId),
-              inv?.invoiceNumber ? `#${inv.invoiceNumber}` : (o.invoiceSourceId ?? "—"),
-              o.gateway || "—",
-              o.chargeId ?? "—",
-              (o.status || "—").toUpperCase(),
-              gross,
-              refunded,
-              fee,
-              net,
-            ],
-            kind: "line",
-          };
-        });
+      type OnlineEntry = {
+        date: string;
+        sortKey: string;
+        order: (typeof allOrders)[number];
+        status: string;
+        charge: string;
+        gross: number;
+        refunded: number;
+        fee: number;
+        net: number;
+      };
+      const entries: OnlineEntry[] = [];
+      for (const o of allOrders) {
+        const datedRefunds = o.paymentSourceId ? (payRefundsById.get(o.paymentSourceId) ?? []) : [];
+        // Refunds of a Stripe/PayPal payment (src/server/payments/refunds.ts) each go on their own
+        // day so later refunds don't rewrite a closed period; undated legacy/imported totals stay
+        // on the order's own date.
+        const rawRefunded = n(
+          isRecord(o.rawJson) ? (o.rawJson.refunded_amount as string | undefined) : 0,
+        );
+        const datedTotal = sumMoney(datedRefunds.map((r) => n(r.amount)));
+        const undatedRefunded =
+          datedRefunds.length === 0 ? rawRefunded : Math.max(0, addMoney(rawRefunded, -datedTotal));
 
-      const totGross = sumMoney(list.map((o) => n(o.amount)));
-      const totRefunded = sumMoney(list.map(refundedOf));
-      const totFee = sumMoney(list.map((o) => n(o.feeAmount)));
-      const totNet = sumMoney(list.map(netOf));
-      if (list.length === 0) {
+        if (inRange(o.transactionDate, period.start, period.end)) {
+          const gross = n(o.amount);
+          const fee = n(o.feeAmount);
+          // Net after refunds (#378): the gateway's stored net (gross less its fee) is what was paid
+          // out before any refund, so any undated refund comes off it the same as off a computed net.
+          const net = o.netAmount
+            ? addMoney(n(o.netAmount), -undatedRefunded)
+            : addMoney(gross, -fee, -undatedRefunded);
+          const rawStatus = (o.status || "—").toUpperCase();
+          const status =
+            datedRefunds.length > 0 &&
+            undatedRefunded === 0 &&
+            (rawStatus === "REFUNDED" || rawStatus === "PARTIALLY_REFUNDED")
+              ? "PAID"
+              : rawStatus;
+          const date = (o.transactionDate ?? "").slice(0, 10);
+          entries.push({
+            date,
+            sortKey: `${date}:0:${o.sourceId}`,
+            order: o,
+            status,
+            charge: o.chargeId ?? "—",
+            gross,
+            refunded: undatedRefunded,
+            fee,
+            net,
+          });
+        }
+
+        for (const r of datedRefunds) {
+          const date = r.date.slice(0, 10);
+          if (!inRange(date, period.start, period.end)) continue;
+          const amount = n(r.amount);
+          entries.push({
+            date,
+            sortKey: `${date}:1:${r.id}`,
+            order: o,
+            status: "REFUND",
+            charge: o.chargeId ?? r.id,
+            gross: 0,
+            refunded: amount,
+            fee: 0,
+            net: -amount,
+          });
+        }
+      }
+
+      entries.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+      const rows: ReportRow[] = entries.map((e) => {
+        const inv = e.order.invoiceSourceId ? invById.get(e.order.invoiceSourceId) : undefined;
+        return {
+          label: e.date,
+          cells: [
+            clientName(e.order.clientSourceId ?? inv?.clientSourceId),
+            inv?.invoiceNumber ? `#${inv.invoiceNumber}` : (e.order.invoiceSourceId ?? "—"),
+            e.order.gateway || "—",
+            e.charge,
+            e.status,
+            e.gross,
+            e.refunded,
+            e.fee,
+            e.net,
+          ],
+          kind: "line",
+        };
+      });
+
+      const totGross = sumMoney(entries.map((e) => e.gross));
+      const totRefunded = sumMoney(entries.map((e) => e.refunded));
+      const totFee = sumMoney(entries.map((e) => e.fee));
+      const totNet = sumMoney(entries.map((e) => e.net));
+      if (entries.length === 0) {
         rows.push({
           label: "No online payments in this period",
           cells: ["", "", "", "", "", "", "", "", ""],
@@ -6654,7 +6738,7 @@ function buildReport(
         ...base,
         title: "Online Payments",
         subtitle: `Gateway Payouts & Transactions (${currency})`,
-        ...(list.some((o) => stripeConvertedFeeNote(o.rawJson, currency))
+        ...(entries.some((e) => e.fee > 0 && stripeConvertedFeeNote(e.order.rawJson, currency))
           ? {
               footnotes: [
                 "Some Stripe fees are approximate: Stripe charged them in the account's settlement currency, and they are converted at Stripe's exchange rate for the payment. Stripe's own figures are shown on each payment in Payments → Online Payments.",
