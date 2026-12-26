@@ -32,10 +32,17 @@
  * before the payments (#909). A refund's split, once recorded, is kept: later refunds and repeated
  * webhooks never move it.
  */
+import { CARD_ROUNDING_CATEGORY, TIPS_CATEGORY } from "../../shared/other-income-categories";
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { and, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
-import { invoices, onlinePaymentOrders, otherIncomes, payments } from "../../db/schema";
+import {
+  checkoutLinks,
+  invoices,
+  onlinePaymentOrders,
+  otherIncomes,
+  payments,
+} from "../../db/schema";
 import { todayISO } from "../../shared/business";
 import {
   currencyMinor,
@@ -57,12 +64,7 @@ import {
   assertPaymentAmountChangeable,
   isRecordReconciled,
 } from "../repositories/reconciliation-lock";
-import {
-  CARD_ROUNDING_CATEGORY,
-  keptCreditsOf,
-  refundUnappliedPaymentCredit,
-  TIPS_CATEGORY,
-} from "./unapplied-payment";
+import { keptCreditsOf, refundUnappliedPaymentCredit } from "./unapplied-payment";
 import type { RefundSplit } from "./unapplied-payment";
 import type { StripeRefund } from "../stripe";
 
@@ -504,6 +506,35 @@ export function applyStripeRefunds(
       })
       .where(eq(onlinePaymentOrders.sourceId, order.sourceId))
       .run();
+
+    const appliedDeltaMinor = appliedMinor - prevAppliedMinor;
+    const checkoutLinkSourceId =
+      typeof raw.checkout_link_source_id === "string" && raw.checkout_link_source_id.trim()
+        ? raw.checkout_link_source_id.trim()
+        : null;
+    if (appliedDeltaMinor !== 0 && checkoutLinkSourceId) {
+      const link = db
+        .select()
+        .from(checkoutLinks)
+        .where(eq(checkoutLinks.sourceId, checkoutLinkSourceId))
+        .get();
+      if (link) {
+        const linkCurrency = (currency || link.currencyCode || "").toUpperCase();
+        const nextCollectedMinor = Math.max(
+          0,
+          toThousandths(link.totalCollected) - appliedDeltaMinor,
+        );
+        const nextCollected = storedMoney(fromThousandths(nextCollectedMinor), linkCurrency);
+        const linkRaw = isRecord(link.rawJson) ? link.rawJson : {};
+        db.update(checkoutLinks)
+          .set({
+            totalCollected: nextCollected,
+            rawJson: { ...linkRaw, total_collected: nextCollected },
+          })
+          .where(eq(checkoutLinks.sourceId, link.sourceId))
+          .run();
+      }
+    }
 
     if (deltaMinor !== 0) {
       // Recompute even for a deleted payment's invoice: it simply no longer counts.

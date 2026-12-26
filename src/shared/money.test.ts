@@ -20,7 +20,26 @@ import {
   shownQty,
   subtractMoney,
   sumMoney,
+  withoutThousandsCommas,
 } from "./money";
+
+describe("withoutThousandsCommas", () => {
+  it("drops commas that group thousands and nothing else", () => {
+    const read = ["1,234.50", "-1,234", "12,345,678.9", "12.50", "abc"].map(withoutThousandsCommas);
+    expect(read).toEqual(["1234.50", "-1234", "12345678.9", "12.50", "abc"]);
+    for (const text of [
+      "12,50",
+      "0,500",
+      "1234,567",
+      "1,2,3",
+      ",500",
+      "1,,000",
+      "1.234,56",
+      "1,234.56,7",
+    ])
+      expect([text, withoutThousandsCommas(text)]).toEqual([text, null]);
+  });
+});
 
 describe("shownQty", () => {
   it("shows at most four decimals, and never 0 for a quantity that isn't", () => {
@@ -121,6 +140,9 @@ describe("parseLocalizedAmount", () => {
   it("refuses ambiguous or malformed input instead of guessing", () => {
     expect(parseLocalizedAmount("1,25", "en-US")).toBeNull();
     expect(parseLocalizedAmount("12,50.00", "en-US")).toBeNull();
+    // Nobody groups thousands after a zero: this is half, written with a decimal comma.
+    expect(parseLocalizedAmount("0,500", "en-US")).toBeNull();
+    expect(parseLocalizedAmount("0,500", "de-DE")).toBe("0.500");
     expect(parseLocalizedAmount("abc", "en-US")).toBeNull();
     expect(parseLocalizedAmount("", "en-US")).toBeNull();
     expect(parseLocalizedAmount("1.2.3", "en-US")).toBeNull();

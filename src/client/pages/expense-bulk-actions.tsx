@@ -21,6 +21,8 @@ import type { ExpenseRow, GenericRow } from "../lib/api";
 import { useToday } from "../lib/business";
 import { useCanRequest } from "../lib/can";
 import { defaultCurrency } from "../lib/format";
+import { oncePerRecord } from "../lib/once-per-record";
+import { CLIENT_REQUEST_ID_KEY } from "../../shared/record-version";
 import type { BulkAction } from "../components/kit";
 import { useToast } from "../components/toast";
 import { normalizeExpenseCategoryRows } from "../components/expense-category-picker";
@@ -173,6 +175,7 @@ export function useExpenseBulkActions() {
     else toast(`${verb} ${rows.length} expense(s)`, "success");
   }
 
+  const [invoiceOnce] = useState(oncePerRecord);
   /** Bulk Generate Invoice: one new invoice for the selected expenses' client, then open it. */
   async function bulkGenerateInvoice(rows: ExpenseRow[], clear: () => void) {
     const plan = bulkExpenseInvoice(rows, defaultCurrency());
@@ -181,10 +184,12 @@ export function useExpenseBulkActions() {
       return;
     }
     try {
-      const res = await apiSend<{ data?: { sourceId?: string } }>(
-        "/api/resources/invoices",
-        "POST",
-        { ...plan.body, createDate: today },
+      const res = await invoiceOnce(rows.map(expId).sort().join(), (requestId) =>
+        apiSend<{ data?: { sourceId?: string } }>("/api/resources/invoices", "POST", {
+          ...plan.body,
+          createDate: today,
+          [CLIENT_REQUEST_ID_KEY]: requestId,
+        }),
       );
       clear();
       invalidateResource(qc, "invoices");
