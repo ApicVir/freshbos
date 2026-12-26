@@ -553,11 +553,23 @@ export function freshBooksFixtures() {
       v3: "paid",
       status: 4,
     }),
+    // Paid in full from an imported prepayment credit (unlinked credit payment, no creditid).
+    invoice({
+      id: 73018,
+      number: "FB-0018",
+      client: 6108,
+      date: "2025-05-10",
+      due: "2025-06-09",
+      lines: [{ name: "Retainer work", unit: "200.00", tax1: GST }],
+      paid: 21000,
+      v3: "paid",
+      status: 4,
+    }),
   ];
 
   const payment = (p: {
     id: number;
-    invoice: number;
+    invoice: number | null;
     client: number;
     minor: number;
     date: string;
@@ -683,6 +695,35 @@ export function freshBooksFixtures() {
       date: "2025-05-20",
       type: "MASTERCARD",
     }),
+    // Real FreshBooks prepayment funding payments: from_credit false, no invoiceid, creditid set.
+    payment({
+      id: 81012,
+      invoice: null,
+      client: 6103,
+      minor: 7500,
+      date: "2025-04-01",
+      type: "Check",
+      extra: { from_credit: false, creditid: 95003 },
+    }),
+    payment({
+      id: 81013,
+      invoice: null,
+      client: 6108,
+      minor: 21000,
+      date: "2025-04-10",
+      type: "Bank Transfer",
+      extra: { from_credit: false, creditid: 95005 },
+    }),
+    // Real FreshBooks prepayment use: from_credit true, invoiceid set, type "Credit", no creditid.
+    payment({
+      id: 81014,
+      invoice: 73018,
+      client: 6108,
+      minor: 21000,
+      date: "2025-05-10",
+      type: "Credit",
+      extra: { from_credit: true, creditid: null },
+    }),
   ];
 
   const creditNote = (c: {
@@ -759,6 +800,15 @@ export function freshBooksFixtures() {
       minor: 7500,
       paidMinor: 0,
       date: "2025-04-01",
+    }),
+    creditNote({
+      id: 95005,
+      client: 6108,
+      number: "CR-0005",
+      type: "prepayment",
+      minor: 21000,
+      paidMinor: 21000,
+      date: "2025-04-10",
     }),
   ];
 
