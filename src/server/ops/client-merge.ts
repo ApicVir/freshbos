@@ -77,6 +77,9 @@ export const CLIENT_LINKED_TABLES = [
 /** Keys FreshBooks-shaped raw records use for the client id. */
 const RAW_CLIENT_KEYS = ["customerid", "clientid", "client_id"] as const;
 
+/** Keys JSON templates and drafts use for the client id. */
+const JSON_CLIENT_KEYS = ["clientSourceId", "client_source_id"] as const;
+
 type ClientRow = typeof clients.$inferSelect;
 type Counts = Record<string, number>;
 
@@ -149,6 +152,49 @@ function moveClientAccess(ctx: OpContext, keep: ClientRow, dup: ClientRow): numb
   );
   if (teamDefault) writeSettingsSection(ctx.db, "team", { defaultClientAccess: teamDefault });
   return changed.size;
+}
+
+/** Rewrites client ids stored inside a JSON template or draft column (`clientSourceId`). */
+function moveJsonClientField(
+  ctx: OpContext,
+  table: "recurring_expenses" | "expense_drafts",
+  column: "template_json" | "fields_json",
+  keepId: string,
+  dupId: string,
+  now?: string,
+): number {
+  const { sqlite } = ctx;
+  const rows = sqlite
+    .prepare(
+      `SELECT id, "${column}" AS payload FROM "${table}"
+       WHERE json_valid("${column}")
+         AND (CAST(json_extract("${column}", '$.clientSourceId') AS TEXT) = ?
+           OR CAST(json_extract("${column}", '$.client_source_id') AS TEXT) = ?)`,
+    )
+    .all(dupId, dupId) as Array<{ id: number; payload: string }>;
+  let moved = 0;
+  for (const row of rows) {
+    const obj = JSON.parse(row.payload) as Record<string, unknown>;
+    let changed = false;
+    for (const key of JSON_CLIENT_KEYS) {
+      if (obj[key] !== undefined && obj[key] !== null && String(obj[key]) === dupId) {
+        obj[key] = keepId;
+        changed = true;
+      }
+    }
+    if (!changed) continue;
+    if (now && hasColumn(ctx, table, "updated_at")) {
+      sqlite
+        .prepare(`UPDATE "${table}" SET "${column}" = ?, updated_at = ? WHERE id = ?`)
+        .run(JSON.stringify(obj), now, row.id);
+    } else {
+      sqlite
+        .prepare(`UPDATE "${table}" SET "${column}" = ? WHERE id = ?`)
+        .run(JSON.stringify(obj), row.id);
+    }
+    moved += 1;
+  }
+  return moved;
 }
 
 function moveContacts(ctx: OpContext, keep: ClientRow, dup: ClientRow): number {
@@ -320,13 +366,61 @@ export function mergeClientRecords(ctx: OpContext, keep: ClientRow, dup: ClientR
     .prepare("UPDATE autobill_retries SET client_source_id = ? WHERE client_source_id = ?")
     .run(keep.sourceId, dup.sourceId);
   // Agreements (#361) move to the client that's kept.
+  counts.agreements = changes(
+    sqlite
+      .prepare("UPDATE agreements SET client_source_id = ? WHERE client_source_id = ?")
+      .run(keep.sourceId, dup.sourceId),
+  );
+  // Recurring expense templates and pending receipt drafts hold the client id inside JSON.
+  const now = new Date().toISOString();
+  counts.recurringExpenses = moveJsonClientField(
+    ctx,
+    "recurring_expenses",
+    "template_json",
+    keep.sourceId,
+    dup.sourceId,
+    now,
+  );
+  for (const key of RAW_CLIENT_KEYS) {
+    sqlite
+      .prepare(
+        `UPDATE recurring_expenses SET raw_json = json_set(raw_json, '$.${key}', json(?))
+         WHERE json_valid(raw_json)
+           AND CAST(json_extract(raw_json, '$.${key}') AS TEXT) = ?`,
+      )
+      .run(rawId, dup.sourceId);
+  }
+  counts.expenseDrafts = moveJsonClientField(
+    ctx,
+    "expense_drafts",
+    "fields_json",
+    keep.sourceId,
+    dup.sourceId,
+  );
+  // Files linked directly to the duplicate client move onto the kept client (without duplicates).
   sqlite
-    .prepare("UPDATE agreements SET client_source_id = ? WHERE client_source_id = ?")
-    .run(keep.sourceId, dup.sourceId);
+    .prepare(
+      `DELETE FROM file_links
+       WHERE entity_type = 'client' AND entity_source_id = ?
+         AND EXISTS (
+           SELECT 1 FROM file_links k
+           WHERE k.entity_type = 'client'
+             AND k.entity_source_id = ?
+             AND k.file_source_id = file_links.file_source_id
+             AND k.relation = file_links.relation
+         )`,
+    )
+    .run(dup.sourceId, keep.sourceId);
+  counts.files = changes(
+    sqlite
+      .prepare(
+        "UPDATE file_links SET entity_source_id = ? WHERE entity_type = 'client' AND entity_source_id = ?",
+      )
+      .run(keep.sourceId, dup.sourceId),
+  );
 
   // Delete the duplicate (FreshBooks: "delete the duplicate client profile"), noting where it went.
   const raw = isRecord(dup.rawJson) ? dup.rawJson : {};
-  const now = new Date().toISOString();
   ctx.db
     .update(clients)
     .set({

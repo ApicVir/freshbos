@@ -23,7 +23,7 @@ import {
   unknownCurrencyMessage,
 } from "../../shared/currencies";
 import { paymentInProgress } from "../payments/saved-cards";
-import { and, asc, desc, eq, getTableName, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableName, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SQL, SQLWrapper } from "drizzle-orm";
 import { transactionsMatchedTo, unmatchFromOthers } from "./bank-match-records";
 import {
@@ -88,6 +88,7 @@ import {
   recurringRuns,
   requestReceipts,
   autobillRetries,
+  retainerPeriods,
   retainers,
   sentEmails,
   serviceRates,
@@ -164,6 +165,7 @@ import {
   isDiscountableLine,
   isImportAdjustmentLine,
   isLateFeeLine,
+  normalizeLateFee,
   normalizeReminders,
 } from "../../shared/late-payments";
 import { percentDepositMinor, requestedDepositMinor } from "../../shared/deposit";
@@ -7407,6 +7409,114 @@ function moveInvoicePaymentsToClient(
   }
 }
 
+/**
+ * Refuses (409) moving an invoice to another client while it still carries links that belong to
+ * the old client: online payment orders (even when payments.gateway is blank), another client's
+ * project (on the invoice, its lines, or its billed time/expenses), or billed time/expenses of
+ * another client.
+ */
+function assertInvoiceLinksMovable(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+  clientSourceId: string | null,
+  nextRaw: Record<string, unknown>,
+) {
+  const label = invoiceLabel(db, invoiceSourceId);
+  const activePaymentIds = db
+    .select({ sourceId: payments.sourceId })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.invoiceSourceId, invoiceSourceId),
+        sql`coalesce(${payments.visibilityState}, 0) <> 1`,
+      ),
+    )
+    .all()
+    .map((p) => p.sourceId);
+  const order =
+    db
+      .select({ gateway: onlinePaymentOrders.gateway })
+      .from(onlinePaymentOrders)
+      .where(eq(onlinePaymentOrders.invoiceSourceId, invoiceSourceId))
+      .get() ??
+    (activePaymentIds.length
+      ? db
+          .select({ gateway: onlinePaymentOrders.gateway })
+          .from(onlinePaymentOrders)
+          .where(inArray(onlinePaymentOrders.paymentSourceId, activePaymentIds))
+          .get()
+      : undefined);
+  if (order) {
+    const gateway = str(order.gateway) ?? "an online payment gateway";
+    throw httpError(
+      409,
+      `Invoice #${label} was paid in part online through ${gateway}, so it can't move to another client: that money came from the client who paid it. Make a new invoice for the other client instead.`,
+    );
+  }
+
+  const projectIds = projectsOnInvoice(db, invoiceSourceId);
+  const invoiceProject = str(nextRaw.project_id ?? nextRaw.projectSourceId);
+  if (invoiceProject) projectIds.add(invoiceProject);
+
+  const billedExpenses = db
+    .select({
+      clientSourceId: expenses.clientSourceId,
+      projectSourceId: expenses.projectSourceId,
+    })
+    .from(expenses)
+    .where(
+      and(
+        eq(expenses.invoiceSourceId, invoiceSourceId),
+        sql`coalesce(${expenses.visibilityState}, 0) <> 1`,
+      ),
+    )
+    .all();
+  for (const e of billedExpenses) {
+    if (e.projectSourceId) projectIds.add(e.projectSourceId);
+  }
+
+  if (projectIds.size > 0) {
+    const foreignProject = db
+      .select({
+        sourceId: projects.sourceId,
+        title: projects.title,
+        clientSourceId: projects.clientSourceId,
+      })
+      .from(projects)
+      .where(inArray(projects.sourceId, Array.from(projectIds)))
+      .all()
+      .find((p) => p.clientSourceId && p.clientSourceId !== clientSourceId);
+    if (foreignProject) {
+      const name = foreignProject.title?.trim()
+        ? `project "${foreignProject.title.trim()}"`
+        : "another client's project";
+      throw httpError(
+        409,
+        `Invoice #${label} is linked to ${name}, so it can't move to another client. Make a new invoice for the other client instead.`,
+      );
+    }
+  }
+
+  if (billedExpenses.some((e) => e.clientSourceId && e.clientSourceId !== clientSourceId)) {
+    throw httpError(
+      409,
+      `Invoice #${label} bills expenses belonging to another client, so it can't move to another client. Remove them from the invoice first, or make a new invoice for the other client.`,
+    );
+  }
+
+  const billedTime = db
+    .select({ clientSourceId: timeEntries.clientSourceId })
+    .from(timeEntries)
+    .where(eq(timeEntries.invoiceSourceId, invoiceSourceId))
+    .all();
+  if (billedTime.some((t) => t.clientSourceId && t.clientSourceId !== clientSourceId)) {
+    throw httpError(
+      409,
+      `Invoice #${label} bills time belonging to another client, so it can't move to another client. Remove it from the invoice first, or make a new invoice for the other client.`,
+    );
+  }
+}
+
 /** The gateway an online payment went through (Stripe, PayPal…), or null for one recorded by hand. */
 export function onlinePaymentGateway(p: {
   gateway?: unknown;
@@ -10791,6 +10901,34 @@ function updateTypedResourceImpl(
       if (invoiceNumber && invoiceNumber !== existing.invoiceNumber)
         assertDocumentNumberFree(db, "invoices", invoiceNumber, sourceId);
 
+      // A retainer's period or excess-hours invoice stays with that retainer's client: moving it
+      // away would leave the retainer period linked to another client's invoice.
+      if (clientSourceId !== (existing.clientSourceId ?? null)) {
+        const linkedRetainer = db
+          .select({
+            clientSourceId: retainers.clientSourceId,
+            title: retainers.title,
+          })
+          .from(retainerPeriods)
+          .leftJoin(retainers, eq(retainers.sourceId, retainerPeriods.retainerSourceId))
+          .where(
+            or(
+              eq(retainerPeriods.invoiceSourceId, sourceId),
+              eq(retainerPeriods.excessInvoiceSourceId, sourceId),
+            ),
+          )
+          .get();
+        if (linkedRetainer?.clientSourceId && linkedRetainer.clientSourceId !== clientSourceId) {
+          const label = linkedRetainer.title?.trim()
+            ? `retainer "${linkedRetainer.title.trim()}"`
+            : "a retainer";
+          throw httpError(
+            409,
+            `This invoice belongs to ${label}, so it can't be moved to another client.`,
+          );
+        }
+      }
+
       // Payments and applied credits stay in their own currency, so the invoice can only go back to it.
       const storedCurrency = String(existing.currencyCode);
       const invPayments = existing.payments as Array<{
@@ -11177,6 +11315,8 @@ function updateTypedResourceImpl(
       if (restoringDeleted && existing.estimateSourceId)
         relinkConvertedEstimate(db, String(existing.estimateSourceId), sourceId);
       const relinked = restoringDeleted ? relinkRestoredInvoice(db, sourceId) : new Set<string>();
+      // This edit can add or remove links. Check the resulting set before the transaction commits.
+      if (movingToClient) assertInvoiceLinksMovable(db, sourceId, clientSourceId, nextRaw);
       db.update(invoices)
         .set({
           clientSourceId,
@@ -11220,9 +11360,14 @@ function updateTypedResourceImpl(
         if (previousClient) recomputeClientBalances(db, previousClient);
       }
 
-      // As in FreshBooks, a late fee edited on an invoice becomes the client's late fee for their
-      // future invoices.
-      if (nextLateFee && clientSourceId) saveClientLateFee(db, clientSourceId, nextLateFee);
+      // As in FreshBooks, changing the late fee on a client's invoice saves it as their default
+      // for future invoices. Moving an invoice to another client, or saving an edit that didn't
+      // change the invoice's late fee, leaves the client's default alone.
+      const prevLateFee = normalizeLateFee(existing.lateFeeJson);
+      const lateFeeChanged =
+        Boolean(nextLateFee) && JSON.stringify(nextLateFee) !== JSON.stringify(prevLateFee);
+      if (nextLateFee && clientSourceId && !movingToClient && lateFeeChanged)
+        saveClientLateFee(db, clientSourceId, nextLateFee);
 
       // Recompute invoice paidAmount, outstanding, paymentStatus, v3Status without wiping partial payments!
       return recomputeInvoiceBalances(db, sourceId);
