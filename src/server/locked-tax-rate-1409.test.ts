@@ -142,6 +142,19 @@ it("backfills the compound flag on existing other income from the tax settings, 
   ]);
 });
 
+it("keeps the same taxes when an edit sends them in reverse order", async () => {
+  const { income, qst } = await setUpTheIssue();
+  await api("PUT", "resources/taxes/" + qst.sourceId, { compound: false });
+  await api("PUT", "resources/otherIncomes/" + income.sourceId, {
+    note: "Paid in cash",
+    taxes: [
+      { name: "QST", percent: "10", amount: "10.50" },
+      { name: "GST", percent: "5", amount: "5.00" },
+    ],
+  });
+  expect(summary()).toEqual(before);
+});
+
 it("keeps which tax was on top when an entry is edited with the same taxes", async () => {
   const { income, qst } = await setUpTheIssue();
   await api("PUT", "resources/taxes/" + qst.sourceId, { compound: false });
