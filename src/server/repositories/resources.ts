@@ -15984,7 +15984,6 @@ function executeSyncResourceAction(
           : isPrepaymentCreditType(cn.creditType)
             ? `Applied prepayment #${cn.creditNumber || cn.sourceId}`
             : `Applied Credit Note #${cn.creditNumber || cn.sourceId}`,
-        ...(requestId ? { requestId } : {}),
       });
 
       return {

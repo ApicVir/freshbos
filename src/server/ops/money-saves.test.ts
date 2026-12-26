@@ -1106,4 +1106,21 @@ describe("repeats and copies", () => {
     expect(b.count("tax_payments")).toBe(2);
     expect(b.count("request_receipts")).toBe(0);
   });
+
+  it("lets two people apply a credit to one invoice with the same id", async () => {
+    const { b, client, invoice, credit } = await setupBook();
+    const ownerCookie = b.app.getCookie();
+    const admin = await inviteMember(b.app, ownerCookie, "admin", "admin@example.com");
+    expect(client.sourceId).toBeTruthy();
+    const path = `/api/resources/invoices/${invoice.sourceId}/actions/apply_credit`;
+    const body = { creditNoteSourceId: credit.sourceId, requestId: "credit-1" };
+    expect((await b.req("POST", path, { ...body, amount: "10.00" })).status).toBe(200);
+    b.app.setCookie(admin.cookie);
+    const second = await b.req("POST", path, { ...body, amount: "15.00" });
+    expect(second.status).toBe(200);
+    expect(second.json.replayed).toBeUndefined();
+    expect(second.json.payment.amount).toBe("15.00");
+    expect(second.json.data.paidAmount).toBe("25.00");
+    expect(b.count("payments")).toBe(2);
+  });
 });
