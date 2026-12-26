@@ -86,6 +86,7 @@ import {
   recurringExpenses,
   recurringProfiles,
   recurringRuns,
+  requestReceipts,
   autobillRetries,
   retainers,
   sentEmails,
@@ -16035,6 +16036,8 @@ function executeSyncResourceAction(
             and(
               eq(payments.invoiceSourceId, inv.sourceId),
               sql`json_extract(${payments.rawJson}, '$.request_id') = ${requestId}`,
+              // A payment with a receipt is another person's save that used the same id.
+              sql`NOT EXISTS (SELECT 1 FROM ${requestReceipts} WHERE json_extract(${requestReceipts.resultJson}, '$.paymentSourceId') = ${payments.sourceId})`,
             ),
           )
           .get();
@@ -16186,6 +16189,7 @@ function executeSyncResourceAction(
           : isPrepaymentCreditType(cn.creditType)
             ? `Applied prepayment #${cn.creditNumber || cn.sourceId}`
             : `Applied Credit Note #${cn.creditNumber || cn.sourceId}`,
+        ...(requestId ? { requestId } : {}),
       });
 
       return {

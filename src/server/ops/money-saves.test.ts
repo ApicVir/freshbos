@@ -1160,6 +1160,15 @@ describe("repeats and copies", () => {
     expect(second.json.payment.amount).toBe("15.00");
     expect(second.json.data.paidAmount).toBe("25.00");
     expect(b.count("payments")).toBe(2);
+    // Each payment still names the request that recorded it, for a client whose answer was lost.
+    const saved = await b.req("GET", `/api/resources/invoices/${invoice.sourceId}`);
+    expect(
+      saved.json.data.payments.map(
+        (p: { rawJson: { request_id?: string } }) => p.rawJson.request_id,
+      ),
+    ).toEqual(["credit-1", "credit-1"]);
+    expect((await b.req("POST", path, { ...body, amount: "15.00" })).json.replayed).toBe(true);
+    expect(b.count("payments")).toBe(2);
   });
 
   it("invoices a retainer's next period once when the button is sent again", async () => {
