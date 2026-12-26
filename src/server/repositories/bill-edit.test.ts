@@ -349,6 +349,34 @@ function importBill(raw: Record<string, unknown>) {
   return api("GET", "resources/bills/901") as Promise<Bill>;
 }
 
+it("copies an imported line with a quantity, no rate and tax only on the bill", async () => {
+  const bill = await importBill({
+    lines: [{ description: "Paper", quantity: "4", amount: money("200.00") }],
+  });
+  const copy = await api("POST", `resources/bills/${bill.sourceId}/actions/duplicate`, {});
+  expect(copy.amount).toBe("210.00");
+  expect(copy.rawJson.lines[0]).toMatchObject({
+    description: "Paper",
+    quantity: "4",
+    amount: money("200.00"),
+    tax_amount1: money("10.00"),
+  });
+});
+
+it("does not save a smaller bill when imported lines cannot account for its total", async () => {
+  const bill = await importBill({
+    lines: [{ amount: money("80.00") }, { amount: money("120.00") }],
+  });
+  const res = await app.request(
+    "POST",
+    `/api/resources/bills/${bill.sourceId}/actions/duplicate`,
+    {},
+  );
+  expect(res.status).toBe(409);
+  expect(res.json.error).toMatch(/enter.*manually/i);
+  expect(await api("GET", "resources/bills")).toHaveLength(1);
+});
+
 describe("bill category identity", () => {
   const name = "Raw Materials";
   const line = { category: name, amount: "100.00", description: "Parts" };

@@ -560,4 +560,97 @@ describe("restoring a deleted bill (#342)", () => {
     expect(restored.status).toBe("partial");
     expect(aging()).toBe(30);
   });
+
+  it("refuses duplicating a bill payment so the bill isn't double-paid", async () => {
+    const b = await bill(100);
+    const p = await pay(b, 40, "2026-11-10");
+    const res = await app.request(
+      "POST",
+      `/api/resources/billPayments/${p.sourceId}/actions/duplicate`,
+      {},
+    );
+    expect(res.status).toBe(400);
+    expect(res.json.error).toBe("Bill payments can't be duplicated. Record a new payment instead.");
+    const after = await api("GET", `resources/bills/${b.sourceId}`);
+    expect(after.paidAmount).toBe("40.00");
+    expect(after.outstandingAmount).toBe("60.00");
+    expect(after.payments).toHaveLength(1);
+  });
+
+  it("duplicates a bill with the same vendor, lines, taxes and currency, dated today and unpaid", async () => {
+    const gst = await api("POST", "resources/taxes", {
+      name: "GST",
+      amount: "5",
+      recoverable: true,
+    });
+    const qst = await api("POST", "resources/taxes", {
+      name: "QST",
+      amount: "10",
+      recoverable: true,
+      compound: true,
+    });
+    const eurVendor = await api("POST", "resources/billVendors", {
+      name: "Euro Paper Co",
+      currencyCode: "EUR",
+    });
+    const orig = await api("POST", "resources/bills", {
+      vendorSourceId: eurVendor.sourceId,
+      billNumber: "INV-SUP-99",
+      issueDate: "2026-01-10",
+      dueDate: "2026-02-09",
+      currencyCode: "EUR",
+      notes: "Monthly paper order",
+      lines: [
+        {
+          description: "Cardstock",
+          category: "Office Supplies",
+          quantity: 2,
+          unitCost: 50,
+          taxName1: "GST",
+          taxName2: "QST",
+        },
+        {
+          description: "Ink",
+          category: "Office Supplies",
+          amount: 40,
+          taxName1: "GST",
+        },
+      ],
+    });
+    // Pay the original bill in full to prove the copy starts unpaid with no payments.
+    await api("POST", "resources/billPayments", {
+      billSourceId: orig.sourceId,
+      vendorSourceId: eurVendor.sourceId,
+      amount: orig.amount,
+      currencyCode: "EUR",
+      date: "2026-01-15",
+      type: "Bank Transfer",
+    });
+    expect((await api("GET", `resources/bills/${orig.sourceId}`)).status).toBe("paid");
+
+    // The saved tax order and bases survive a change in which tax compounds.
+    await api("PUT", `resources/taxes/${qst.sourceId}`, { compound: false });
+    await api("PUT", `resources/taxes/${gst.sourceId}`, { compound: true });
+    const res = await app.request(
+      "POST",
+      `/api/resources/bills/${orig.sourceId}/actions/duplicate`,
+      {},
+    );
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    const copy = res.json.data;
+    expect(copy.sourceId).not.toBe(orig.sourceId);
+    expect(copy.billNumber).not.toBe(orig.billNumber);
+    expect(copy.vendorSourceId).toBe(eurVendor.sourceId);
+    expect(copy.currencyCode).toBe("EUR");
+    expect(copy.notes).toBe("Monthly paper order");
+    expect(copy.status).toBe("unpaid");
+    expect(copy.paidAmount).toBe("0.00");
+    expect(copy.outstandingAmount).toBe(orig.amount);
+    expect(copy.amount).toBe(orig.amount);
+    expect(copy.payments).toEqual([]);
+    expect(copy.issueDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(copy.issueDate).not.toBe("2026-01-10");
+    expect(copy.dueDate).toBe(copy.issueDate);
+    expect(copy.rawJson.lines).toEqual(orig.rawJson.lines);
+  });
 });
