@@ -169,11 +169,12 @@ function reportScope(
         : null);
   if (!currency) return { reason: "FreshBooks didn't say which currency it is in" };
 
-  // Payments Collected and Invoice Details are the same on either basis.
+  // Payments Collected is cash-only; Invoice Details and Trial Balance are accrual-only
+  // (FreshBooks' trial_balance ignores cash_based and never reports it).
   const basis =
     type === "payments-collected"
       ? "cash"
-      : type === "invoice-details"
+      : type === "invoice-details" || type === "trial-balance"
         ? "accrual"
         : typeof resp.cash_based === "boolean"
           ? resp.cash_based
@@ -181,8 +182,6 @@ function reportScope(
             : "accrual"
           : askedBasis;
   if (!basis) return { reason: "FreshBooks didn't say whether it is cash or accrual" };
-  if (type === "trial-balance" && basis === "cash")
-    return { reason: "BosBooks has no cash basis trial balance" };
 
   const period = { start: start ?? "", end };
   const differs =
@@ -215,7 +214,7 @@ function nameKey(value: string): string {
 function normLabel(value: string): string {
   return value
     .replace(/\s*\(#[^)]*\)\s*$/, "")
-    .replace(/\s*\(\d+(?:-\d+)?\)\s*$/, "")
+    .replace(/\s*\(\d+(?:-\d+)*\)\s*$/, "")
     .replace(/\s*\([A-Z]{3}\)\s*$/, "")
     .trim()
     .toLowerCase();
@@ -632,6 +631,7 @@ export function compareFreshBooksReports(
 
       let linesCompared = 0;
       let linesUnread = 0;
+      let runNote = scope.note;
       const diffs: ReportDifference[] = [];
       const check = (
         line: string,
@@ -834,63 +834,113 @@ export function compareFreshBooksReports(
           currency,
           method: basis,
         });
+        const asOfNote = `BosBooks used balances up to ${period.end} (as of period end), not period-only activity`;
+        runNote = [runNote, asOfNote].filter(Boolean).join(". ");
         const fbAccountsRaw =
+          (Array.isArray(resp.data) && resp.data) ||
           (Array.isArray(resp.accounts) && resp.accounts) ||
           (Array.isArray(resp.trial_balance) && resp.trial_balance) ||
           (Array.isArray(resp.rows) && resp.rows) ||
           null;
-        const fbHasSubAccounts = (fbAccountsRaw ?? []).some(
-          (item) =>
-            isRecord(item) &&
-            (Boolean(stringOrNull(item.sub_account_name)) ||
-              String(item.account_name ?? item.name ?? "").includes("—")),
-        );
-        const fbAccts = new Map<string, { label: string; debit: number; credit: number }>();
+        type TrialSub = { label: string; debit: number; credit: number };
+        type TrialAcct = {
+          label: string;
+          debit: number;
+          credit: number;
+          subs: Map<string, TrialSub>;
+        };
+        const fbAccts = new Map<string, TrialAcct>();
         for (const item of fbAccountsRaw ?? []) {
           if (!isRecord(item)) continue;
-          const acctName = stringOrNull(item.account_name ?? item.name) ?? "Account";
-          const subName = stringOrNull(item.sub_account_name);
-          const name =
-            fbHasSubAccounts && subName && normLabel(subName) !== normLabel(acctName)
-              ? `${acctName} — ${subName}`
-              : acctName;
-          const key = normLabel(name);
-          const prev = fbAccts.get(key) ?? { label: name, debit: 0, credit: 0 };
+          const rawAcctName = stringOrNull(item.account_name ?? item.name);
+          const rawSubName = stringOrNull(item.account_sub_name ?? item.sub_account_name);
+          const acctName =
+            rawAcctName ??
+            rawSubName ??
+            stringOrNull(item.account_number) ??
+            stringOrNull(item.account_type) ??
+            "Unnamed account";
+          const subName =
+            rawAcctName && rawSubName && normLabel(rawSubName) !== normLabel(acctName)
+              ? rawSubName
+              : null;
+          const key = normLabel(acctName);
+          const prev = fbAccts.get(key) ?? {
+            label: acctName,
+            debit: 0,
+            credit: 0,
+            subs: new Map<string, TrialSub>(),
+          };
           // An account has a balance on one side; the other may be left out.
-          prev.debit += moneyToMinor(item.debit ?? (item.credit == null ? null : 0), decimals);
-          prev.credit += moneyToMinor(item.credit ?? (item.debit == null ? null : 0), decimals);
+          const debit = moneyToMinor(item.debit ?? (item.credit == null ? null : 0), decimals);
+          const credit = moneyToMinor(item.credit ?? (item.debit == null ? null : 0), decimals);
+          prev.debit += debit;
+          prev.credit += credit;
+          if (subName) {
+            const subKey = normLabel(subName);
+            const prevSub = prev.subs.get(subKey) ?? { label: subName, debit: 0, credit: 0 };
+            prevSub.debit += debit;
+            prevSub.credit += credit;
+            prev.subs.set(subKey, prevSub);
+          }
           fbAccts.set(key, prev);
         }
-        const bbAccts = new Map<string, { label: string; debit: number; credit: number }>();
+        const bbAccts = new Map<string, TrialAcct>();
         for (const row of bb.rows) {
           if (row.kind !== "line" || row.cells[0] === "—") continue;
-          // Roll BosBooks' "Account (Num) — Sub" rows up to the parent account when FreshBooks
-          // reports parent accounts only; keep full sub-account granularity when FreshBooks has them.
-          const rawLabel = fbHasSubAccounts
-            ? row.label
-            : (row.label.split(/\s+—\s+/)[0] ?? row.label);
-          const key = normLabel(rawLabel);
-          const prev = bbAccts.get(key) ?? { label: rawLabel, debit: 0, credit: 0 };
-          prev.debit += moneyToMinor(row.cells[1] ?? 0, decimals);
-          prev.credit += moneyToMinor(row.cells[2] ?? 0, decimals);
+          const parts = row.label.split(/\s+—\s+/);
+          const parentRaw = parts[0] ?? row.label;
+          const subRaw = parts.length > 1 ? parts.slice(1).join(" — ") : null;
+          const key = normLabel(parentRaw);
+          const prev = bbAccts.get(key) ?? {
+            label: parentRaw,
+            debit: 0,
+            credit: 0,
+            subs: new Map<string, TrialSub>(),
+          };
+          const debit = moneyToMinor(row.cells[1] ?? 0, decimals);
+          const credit = moneyToMinor(row.cells[2] ?? 0, decimals);
+          prev.debit += debit;
+          prev.credit += credit;
+          if (subRaw && normLabel(subRaw) !== key) {
+            const subKey = normLabel(subRaw);
+            const prevSub = prev.subs.get(subKey) ?? { label: subRaw, debit: 0, credit: 0 };
+            prevSub.debit += debit;
+            prevSub.credit += credit;
+            prev.subs.set(subKey, prevSub);
+          }
           bbAccts.set(key, prev);
         }
         const accountKeys = fbAccountsRaw ? [...fbAccts.keys(), ...bbAccts.keys()] : [];
         for (const key of [...new Set(accountKeys)].sort()) {
-          const label = fbAccts.get(key)?.label ?? bbAccts.get(key)?.label ?? key;
+          const fbAcct = fbAccts.get(key);
+          const bbAcct = bbAccts.get(key);
+          const label = fbAcct?.label ?? bbAcct?.label ?? key;
           const anon = redactor.alias("account", key);
-          check(
-            `${label} / Debit`,
-            `${anon} / Debit`,
-            fbAccts.get(key)?.debit ?? 0,
-            bbAccts.get(key)?.debit ?? 0,
-          );
-          check(
-            `${label} / Credit`,
-            `${anon} / Credit`,
-            fbAccts.get(key)?.credit ?? 0,
-            bbAccts.get(key)?.credit ?? 0,
-          );
+          check(`${label} / Debit`, `${anon} / Debit`, fbAcct?.debit ?? 0, bbAcct?.debit ?? 0);
+          check(`${label} / Credit`, `${anon} / Credit`, fbAcct?.credit ?? 0, bbAcct?.credit ?? 0);
+          // List sub-accounts only where both sides break this account down into sub-accounts.
+          if ((fbAcct?.subs.size ?? 0) > 0 && (bbAcct?.subs.size ?? 0) > 0) {
+            const subKeys = [...new Set([...fbAcct!.subs.keys(), ...bbAcct!.subs.keys()])].sort();
+            for (const subKey of subKeys) {
+              const fbSub = fbAcct!.subs.get(subKey);
+              const bbSub = bbAcct!.subs.get(subKey);
+              const subLabel = fbSub?.label ?? bbSub?.label ?? subKey;
+              const subAnon = redactor.alias("sub-account", `${key}:${subKey}`);
+              check(
+                `${label} — ${subLabel} / Debit`,
+                `${anon} — ${subAnon} / Debit`,
+                fbSub?.debit ?? 0,
+                bbSub?.debit ?? 0,
+              );
+              check(
+                `${label} — ${subLabel} / Credit`,
+                `${anon} — ${subAnon} / Credit`,
+                fbSub?.credit ?? 0,
+                bbSub?.credit ?? 0,
+              );
+            }
+          }
         }
         if (resp.total_debit !== undefined) {
           const bbCard = bb.summaryCards?.find((c) => c.label === "Total Debits");
@@ -1080,7 +1130,7 @@ export function compareFreshBooksReports(
         basis,
         linesCompared,
         linesUnread,
-        note: scope.note,
+        note: runNote,
         differences: diffs,
       });
       allDifferences.push(...diffs);

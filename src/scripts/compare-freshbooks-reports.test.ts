@@ -163,39 +163,59 @@ function seedMatchingBooks(dbPath: string) {
   ]);
   importRecordBatch(ctx, opt, "report:trial_balance", [
     {
-      id: "report:trial_balance:2025-01-01:2025-12-31:CAD:accrual",
+      id: "report:trial_balance:2025-01-01:2025-12-31:CAD:default",
+      company_name: "Initech Studio",
       start_date: "2025-01-01",
       end_date: "2025-12-31",
       currency_code: "CAD",
-      cash_based: false,
-      accounts: [
+      locale: "en",
+      download_token: "tok-1",
+      data: [
         {
           account_name: "Cash",
           account_number: "1000",
+          account_sub_name: null,
+          account_sub_number: null,
+          account_type: "asset",
+          categoryid: null,
+          sub_accountid: null,
           debit: { amount: "1017.00", code: "CAD" },
           credit: { amount: "0.00", code: "CAD" },
         },
         {
           account_name: "Sales Taxes Payable",
           account_number: "2200",
+          account_sub_name: "HST",
+          account_sub_number: "2200-1",
+          account_type: "liability",
+          categoryid: null,
+          sub_accountid: 11,
           debit: { amount: "0.00", code: "CAD" },
           credit: { amount: "117.00", code: "CAD" },
         },
         {
           account_name: "Sales",
           account_number: "4000",
+          account_sub_name: null,
+          account_sub_number: null,
+          account_type: "income",
+          categoryid: null,
+          sub_accountid: null,
           debit: { amount: "0.00", code: "CAD" },
           credit: { amount: "1000.00", code: "CAD" },
         },
         {
           account_name: "Operating Expenses",
           account_number: "6000",
+          account_sub_name: "Software",
+          account_sub_number: "6000-1",
+          account_type: "expense",
+          categoryid: 50,
+          sub_accountid: 12,
           debit: { amount: "100.00", code: "CAD" },
           credit: { amount: "0.00", code: "CAD" },
         },
       ],
-      total_debit: { amount: "1117.00", code: "CAD" },
-      total_credit: { amount: "1117.00", code: "CAD" },
     },
   ]);
   importRecordBatch(ctx, opt, "report:payments_collected", [
@@ -450,9 +470,9 @@ describe("compareFreshBooksReports", () => {
   it("doesn't guess the dates, currency or basis FreshBooks left out", () => {
     const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
     try {
-      changeReport(sqlite, "report:taxsummary", (r) => delete r.end_date);
+      changeReport(sqlite, "report:taxsummary", (r) => delete r.cash_based);
       changeReport(sqlite, "report:profitloss_entity", (r) => delete r.currency_code);
-      changeReport(sqlite, "report:trial_balance", (r) => delete r.cash_based);
+      changeReport(sqlite, "report:trial_balance", (r) => delete r.end_date);
       changeReport(sqlite, "report:payments_collected", (r) => {
         r.currency_codes = ["CAD", "USD"];
       });
@@ -460,9 +480,9 @@ describe("compareFreshBooksReports", () => {
       const result = compareFreshBooksReports(db, sqlite);
       expect(result.reports).toEqual([]);
       expect(result.notCompared.map((n) => [n.reportType, n.reason])).toEqual([
-        ["tax-summary", "FreshBooks didn't say which dates it covers"],
+        ["tax-summary", "FreshBooks didn't say whether it is cash or accrual"],
         ["profit-loss", "FreshBooks didn't say which currency it is in"],
-        ["trial-balance", "FreshBooks didn't say whether it is cash or accrual"],
+        ["trial-balance", "FreshBooks didn't say which dates it covers"],
         ["payments-collected", "FreshBooks didn't say which currency it is in"],
         ["invoice-details", "FreshBooks' report isn't saved in these books"],
       ]);
@@ -714,6 +734,130 @@ describe("compareFreshBooksReports", () => {
         delta: "-0.001",
         category: "not_explained_yet",
       });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("compares FreshBooks trial balance data as accrual with sub-accounts rolled up, lists sub-accounts only when both sides have them, handles nulls, states the as-of figure, and redacts --share output", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    try {
+      // FreshBooks splits Cash into two sub-accounts (BosBooks has Cash without sub-accounts),
+      // splits Operating Expenses into Software + Travel (BosBooks has Operating Expenses — Software),
+      // and includes a row with null account_name / account_number / account_sub_name.
+      changeReport(sqlite, "report:trial_balance", (r) => {
+        r.data = [
+          {
+            account_name: "Cash",
+            account_number: "1000",
+            account_sub_name: "Petty Cash",
+            account_sub_number: "1000-1",
+            account_type: "asset",
+            categoryid: null,
+            sub_accountid: 1,
+            debit: { amount: "17.00", code: "CAD" },
+            credit: { amount: "0.00", code: "CAD" },
+          },
+          {
+            account_name: "Cash",
+            account_number: "1000",
+            account_sub_name: "Operating Checking",
+            account_sub_number: "1000-2",
+            account_type: "asset",
+            categoryid: null,
+            sub_accountid: 2,
+            debit: { amount: "1000.00", code: "CAD" },
+            credit: { amount: "0.00", code: "CAD" },
+          },
+          {
+            account_name: "Sales Taxes Payable",
+            account_number: null,
+            account_sub_name: null,
+            account_sub_number: null,
+            account_type: "liability",
+            categoryid: null,
+            sub_accountid: null,
+            debit: { amount: "0.00", code: "CAD" },
+            credit: { amount: "117.00", code: "CAD" },
+          },
+          {
+            account_name: "Sales",
+            account_number: "4000",
+            account_sub_name: null,
+            account_sub_number: null,
+            account_type: "income",
+            categoryid: null,
+            sub_accountid: null,
+            debit: { amount: "0.00", code: "CAD" },
+            credit: { amount: "1000.00", code: "CAD" },
+          },
+          {
+            account_name: "Operating Expenses",
+            account_number: "6000",
+            account_sub_name: "Software",
+            account_sub_number: "6000-1",
+            account_type: "expense",
+            categoryid: 50,
+            sub_accountid: 12,
+            debit: { amount: "100.00", code: "CAD" },
+            credit: { amount: "0.00", code: "CAD" },
+          },
+          {
+            account_name: "Operating Expenses",
+            account_number: "6000",
+            account_sub_name: "Secret Retreat",
+            account_sub_number: "6000-2",
+            account_type: "expense",
+            categoryid: 51,
+            sub_accountid: 13,
+            debit: { amount: "42.50", code: "CAD" },
+            credit: { amount: "0.00", code: "CAD" },
+          },
+          {
+            account_name: null,
+            account_number: null,
+            account_sub_name: null,
+            account_sub_number: null,
+            account_type: null,
+            categoryid: null,
+            sub_accountid: null,
+            debit: { amount: "9.25", code: "CAD" },
+            credit: { amount: "0.00", code: "CAD" },
+          },
+        ];
+      });
+
+      const result = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(result.reports).toHaveLength(1);
+      const run = result.reports[0]!;
+      expect(run.basis).toBe("accrual");
+      // Output says which BosBooks figure it used (balances up to period end, not period-only).
+      expect(run.note).toMatch(/up to 2025-12-31/i);
+      expect(run.note).toMatch(/not period/i);
+
+      // Cash sub-accounts rolled up to 1017.00 match BosBooks' Cash (no sub-accounts on BB -> no sub diffs).
+      expect(result.differences.some((d) => d.line.includes("Cash"))).toBe(false);
+      expect(result.differences.some((d) => d.line.includes("Petty Cash"))).toBe(false);
+
+      // Operating Expenses has sub-accounts on BOTH sides: parent differs (-42.50),
+      // Software sub-account matches, Secret Retreat sub-account is only in FreshBooks.
+      expect(result.differences.map((d) => [d.line, d.delta])).toEqual([
+        ["Operating Expenses / Debit", "-42.50"],
+        ["Operating Expenses — Secret Retreat / Debit", "-42.50"],
+        ["Unnamed account / Debit", "-9.25"],
+      ]);
+
+      // --share must not leak account names, sub-account names, or amounts where one side is zero.
+      const shared = formatShareableComparison(result);
+      expect(shared).toContain("up to 2025-12-31");
+      expect(shared).not.toContain("Operating Expenses");
+      expect(shared).not.toContain("Secret Retreat");
+      expect(shared).not.toContain("Unnamed account");
+      // Parent Operating Expenses has 142.50 vs 100.00 (both non-zero -> delta -42.50 allowed).
+      expect(shared).toContain("diff: -42.50 CAD");
+      // Sub-account Secret Retreat and Unnamed account are 0 on BosBooks -> must say "only in FreshBooks", no 9.25!
+      expect(shared).toContain("diff: only in FreshBooks");
+      expect(shared).not.toContain("9.25");
     } finally {
       sqlite.close();
     }

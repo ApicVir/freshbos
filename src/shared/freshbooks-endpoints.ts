@@ -557,14 +557,10 @@ export type ReportQueryOptions = {
 };
 
 /**
- * What each report is asked for. Only `currency_code` is known to be a request parameter: a test in
- * FreshBooks' Node.js SDK (github.com/freshbooks/freshbooks-nodejs-sdk) sends it for
- * payments_collected. `start_date`, `end_date` and `cash_based` are inferred from the fields of the
- * SDK's answers and untried on a real account, so check an answer's own dates, currency and basis
- * before relying on it.
- *
- * The SDK has nothing on invoice_details, trial_balance or manual_journal_entry: those are asked for
- * without parameters.
+ * What each report is asked for. Live FreshBooks accepts `start_date`, `end_date` and
+ * `currency_code` on taxsummary, profitloss_entity, payments_collected and trial_balance;
+ * trial_balance ignores `cash_based` and is always accrual. Only manual_journal_entry and
+ * invoice_details (until updated) remain unparameterized.
  */
 export const REPORT_QUERY_SUPPORT: Record<
   string,
@@ -574,7 +570,7 @@ export const REPORT_QUERY_SUPPORT: Record<
   "report:profitloss_entity": { dates: true, currency: true, cashBased: true },
   "report:payments_collected": { dates: true, currency: true, cashBased: false },
   "report:invoice_details": { dates: false, currency: false, cashBased: false },
-  "report:trial_balance": { dates: false, currency: false, cashBased: false },
+  "report:trial_balance": { dates: true, currency: true, cashBased: false },
   "report:manual_journal_entry": { dates: false, currency: false, cashBased: false },
 };
 

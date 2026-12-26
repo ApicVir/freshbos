@@ -51,9 +51,14 @@ describe("FreshBooks report query parameters and response parsing", () => {
       end_date: "2025-12-31",
       currency_code: "CAD",
     });
+    // Trial Balance takes dates and currency, and ignores cash_based (always accrual).
+    expect(reportQueryParams("report:trial_balance", opts)).toEqual({
+      start_date: "2025-01-01",
+      end_date: "2025-12-31",
+      currency_code: "CAD",
+    });
     // Not in FreshBooks' official SDKs and web docs are gated: do not guess parameters.
     expect(reportQueryParams("report:invoice_details", opts)).toEqual({});
-    expect(reportQueryParams("report:trial_balance", opts)).toEqual({});
     expect(reportQueryParams("report:manual_journal_entry", opts)).toEqual({});
   });
 
@@ -397,13 +402,30 @@ describe("FreshBooks report query parameters and response parsing", () => {
     expect(buildReportRequests("report:taxsummary", [], [])).toEqual([
       { id: "report:taxsummary:default", query: {} },
     ]);
-    // Undocumented endpoints stay unparameterized even when years and currencies are known.
+    // Trial balance asks once per year and currency without cash_based (always accrual).
     expect(
       buildReportRequests(
         "report:trial_balance",
         [{ startDate: "2025-01-01", endDate: "2025-12-31" }],
+        ["USD", "CAD"],
+      ),
+    ).toEqual([
+      {
+        id: "report:trial_balance:2025-01-01:2025-12-31:USD:default",
+        query: { start_date: "2025-01-01", end_date: "2025-12-31", currency_code: "USD" },
+      },
+      {
+        id: "report:trial_balance:2025-01-01:2025-12-31:CAD:default",
+        query: { start_date: "2025-01-01", end_date: "2025-12-31", currency_code: "CAD" },
+      },
+    ]);
+    // Undocumented endpoints stay unparameterized even when years and currencies are known.
+    expect(
+      buildReportRequests(
+        "report:manual_journal_entry",
+        [{ startDate: "2025-01-01", endDate: "2025-12-31" }],
         ["USD"],
       ),
-    ).toEqual([{ id: "report:trial_balance:default", query: {} }]);
+    ).toEqual([{ id: "report:manual_journal_entry:default", query: {} }]);
   });
 });
