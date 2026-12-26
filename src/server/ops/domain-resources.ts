@@ -771,7 +771,7 @@ export const create = defineOp({
     const recentCreates = recentCreatesOf(ctx.db);
     const now = Date.now();
     for (const [k, v] of recentCreates) if (now - v.at > CREATE_REPLAY_MS) recentCreates.delete(k);
-    const key = `${ctx.session?.userSourceId ?? ""}:${resource}:${requestId}`;
+    const key = `${ctx.session?.userSourceId ?? ""}:${resource}:${requestId.slice(0, 200)}`;
     const previous = recentCreates.get(key);
     if (previous) {
       const result = (await previous.result) as Record<string, unknown>;

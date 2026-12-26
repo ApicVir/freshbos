@@ -1123,4 +1123,23 @@ describe("repeats and copies", () => {
     expect(second.json.data.paidAmount).toBe("25.00");
     expect(b.count("payments")).toBe(2);
   });
+
+  it("reads an id sent as a number, and tells apart long ids that start the same", async () => {
+    const { b } = await setupBook();
+    const send = (clientRequestId: unknown) =>
+      b.req("POST", "/api/tax-payments", {
+        taxName: "GST",
+        date: "2026-02-10",
+        amount: "15.00",
+        clientRequestId,
+      });
+    await send(4512);
+    expect((await send(4512)).json.replayed).toBe(true);
+    expect((await send("4512")).json.replayed).toBe(true);
+    expect(b.count("tax_payments")).toBe(1);
+    const long = "x".repeat(200);
+    await send(`${long}1`);
+    expect((await send(`${long}2`)).json.replayed).toBeUndefined();
+    expect(b.count("tax_payments")).toBe(3);
+  });
 });

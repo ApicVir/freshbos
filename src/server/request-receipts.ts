@@ -40,13 +40,12 @@ export function canonicalMoneyKind(resource: string): string {
 }
 
 /**
- * Normalizes a request id from a request body. Blank, whitespace-only, null or
- * non-string values mean "no id" (accepted as a normal unkeyed save, never 400).
+ * Normalizes a request id from a request body. Blank, whitespace-only, null and
+ * anything but text or a number mean "no id" (accepted as a normal unkeyed save, never 400).
  */
 export function normalizeRequestId(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed ? trimmed.slice(0, 200) : null;
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  return String(value).trim() || null;
 }
 
 export function digest(value: unknown): string {
