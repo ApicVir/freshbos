@@ -19,7 +19,12 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { bankTransactionMatches, bankTransactions, taxPayments } from "../../db/schema";
-import { moneyDecimals, formatMinor, parseScaled } from "../../shared/money";
+import {
+  formatMinor,
+  moneyDecimals,
+  parseScaled,
+  withoutThousandsCommas,
+} from "../../shared/money";
 import { businessDate, getBusinessProfile } from "../settings-store";
 import {
   BooksLockedError,
@@ -103,9 +108,6 @@ function optionalText(value: unknown, max: number): string | null {
   return v ? v.slice(0, max) : null;
 }
 
-/** "1,234.50" or "-1,234": commas only as thousands separators, three digits per group. */
-const GROUPED_AMOUNT_RE = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?$/;
-
 /**
  * Parses a user-entered amount ("150", "-20.50", "1,234.50") into minor units of the currency.
  * A comma is read only as a thousands separator: "12,50" is refused with 400 rather than saved as
@@ -115,9 +117,8 @@ export function parseTaxPaymentAmount(value: unknown, currencyCode: string): num
   const decimals = moneyDecimals(currencyCode);
   const raw = typeof value === "number" ? String(value) : String(value ?? "").trim();
   if (!raw) throw fail(400, "Amount is required");
-  if (raw.includes(",") && !GROUPED_AMOUNT_RE.test(raw))
-    throw fail(400, "Enter the amount as a number, like 125.50");
-  const text = raw.replaceAll(",", "");
+  const text = withoutThousandsCommas(raw);
+  if (text === null) throw fail(400, "Enter the amount as a number, like 125.50");
   const scaled = parseScaled(text, decimals);
   if (scaled === null) throw fail(400, "Amount must be a number");
   // More decimals than the currency keeps are refused, not rounded away (#717).

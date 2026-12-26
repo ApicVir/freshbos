@@ -1,6 +1,11 @@
 /** Other income (Payments → Other Income): categories and taxes, shared by the list and the form. */
 import { splitExpenseTotal } from "../../shared/expense-tax";
-import { fromThousandths, storedMoney, toThousandths } from "../../shared/money";
+import {
+  fromThousandths,
+  storedMoney,
+  toThousandths,
+  withoutThousandsCommas,
+} from "../../shared/money";
 
 /**
  * FreshBooks' income types: "choose from these income types: Advertising & Affiliate Income,
@@ -201,8 +206,9 @@ export function parseOtherIncomeCsv(
     return "";
   };
   const money = (text: string): number | null => {
-    if (!text) return null;
-    const v = Number(text.replaceAll(/[,$€£\s]/g, ""));
+    const digits = withoutThousandsCommas(text.replaceAll(/[$€£\s]/g, ""));
+    if (!digits) return null;
+    const v = Number(digits);
     return Number.isFinite(v) ? v : null;
   };
   const clientByName = new Map(opts.clients.map((c) => [c.name.trim().toLowerCase(), c.sourceId]));
@@ -227,7 +233,9 @@ export function parseOtherIncomeCsv(
     const currency = (col(r, "currency", "currency code") || opts.baseCurrency).toUpperCase();
     if (!/^[A-Z]{3}$/.test(currency))
       problems.push(`Line ${line}: currency must be a three-letter code, such as USD`);
-    const taxAmount = money(col(r, "taxamount", "tax amount", "tax"));
+    const taxText = col(r, "taxamount", "tax amount", "tax");
+    const taxAmount = money(taxText);
+    if (taxText && taxAmount === null) problems.push(`Line ${line}: tax amount must be a number`);
     const taxName = col(r, "taxname", "tax name") || (taxAmount ? "Tax" : "");
     const taxPercent = col(r, "taxpercent", "tax percent", "tax rate") || null;
     const taxes: OtherIncomeTax[] =
