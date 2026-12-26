@@ -6,7 +6,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { eq } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { sourceExports, sourceRecords } from "../db/schema";
-import { money, stringOrNull } from "../importers/context";
+import { isRecord, money, sourceId, stringOrNull } from "../importers/context";
 import { formatMinor, moneyDecimals, parseMinor } from "../shared/money";
 import type { SnapshotManifest, ValidationCheck } from "../shared/types";
 import { getConfig } from "./lib/config";
@@ -373,34 +373,4 @@ async function distinctRecordCount(
   const recordsPath = path.join(config.importDir, "raw", exportId, recordsFile);
   const records = JSON.parse(await readFile(recordsPath, "utf-8")) as unknown[];
   return new Set(records.filter(isRecord).map(sourceId)).size;
-}
-
-function sourceId(raw: Record<string, unknown>): string {
-  if (raw.parentEndpointId && raw.parentSourceId)
-    return `${raw.parentEndpointId}:${raw.parentSourceId}`;
-
-  return String(
-    raw.id ??
-      raw.userid ??
-      raw.invoiceid ??
-      raw.estimateid ??
-      raw.expenseid ??
-      raw.logid ??
-      raw.itemid ??
-      raw.taxid ??
-      raw.projectid ??
-      raw.serviceid ??
-      raw.callbackid ??
-      raw.billid ??
-      raw.bill_paymentid ??
-      raw.vendorid ??
-      raw.creditid ??
-      raw.other_incomeid ??
-      raw.taskid ??
-      Buffer.from(JSON.stringify(raw)).toString("base64url").slice(0, 48),
-  );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

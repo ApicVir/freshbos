@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -378,5 +378,106 @@ describe("pnpm run freshbooks:validate", () => {
     expect(run1.checks.find((c) => c.id === "invoice:balances")?.status).toBe("fail");
     expect(run2.checks.find((c) => c.id === "invoice:balances")?.status).toBe("fail");
     expect(readFileSync(dbPath).equals(beforeBytes)).toBe(true);
+  });
+
+  it("counts distinct ledgerAccounts and otherIncomes with the same sourceId as the importer, and still fails on a real missing row", async () => {
+    const dbPath = process.env.DATABASE_URL!;
+    const dataDir = process.env.FRESHBOS_DATA_DIR!;
+    const exportId = "exp-ledger";
+    const ledgerDir = path.join(dataDir, "freshbooks", "raw", exportId, "ledgerAccounts");
+    const incomeDir = path.join(dataDir, "freshbooks", "raw", exportId, "otherIncomes");
+    mkdirSync(ledgerDir, { recursive: true });
+    mkdirSync(incomeDir, { recursive: true });
+
+    // 36 distinct chart-of-accounts rows keyed by account_uuid; the first two share the same
+    // leading 36 JSON bytes, which collided under validate-migration's old base64url fallback.
+    const accounts = Array.from({ length: 36 }, (_, i) => ({
+      account_type: "expense",
+      currency_code: "USD",
+      account_name: i < 2 ? "Shared Prefix Operating Account" : `Expense Account ${i}`,
+      account_number: String(6000 + i),
+      account_uuid: `acct-uuid-${i + 1}`,
+      state: "active",
+    }));
+    // Two other incomes entered by the same userid, distinguished by incomeid.
+    const otherIncomes = [
+      { incomeid: 901, userid: 501, source_name: "Shop", amount: { amount: "10.00", code: "USD" } },
+      { incomeid: 902, userid: 501, source_name: "Shop", amount: { amount: "20.00", code: "USD" } },
+    ];
+    writeFileSync(path.join(ledgerDir, "records.json"), JSON.stringify(accounts));
+    writeFileSync(path.join(incomeDir, "records.json"), JSON.stringify(otherIncomes));
+
+    const { sqlite, ctx } = makeContext(dbPath);
+    recordSourceExport(
+      sqlite,
+      {
+        id: exportId,
+        createdAt: "2026-01-15T00:00:00.000Z",
+        accountId: "acct-1",
+        businessId: "b-1",
+      },
+      {
+        id: exportId,
+        createdAt: "2026-01-15T00:00:00.000Z",
+        entries: [
+          {
+            endpointId: "ledgerAccounts",
+            label: "Chart of Accounts",
+            path: "/reports/chart_of_accounts",
+            exportedAt: "2026-01-15T00:00:00.000Z",
+            pages: 1,
+            total: 36,
+            records: 36,
+            files: ["ledgerAccounts/records.json"],
+            checksum: "abc",
+            status: "ok",
+          },
+          {
+            endpointId: "otherIncomes",
+            label: "Other Income",
+            path: "/other_incomes/other_incomes",
+            exportedAt: "2026-01-15T00:00:00.000Z",
+            pages: 1,
+            total: 2,
+            records: 2,
+            files: ["otherIncomes/records.json"],
+            checksum: "def",
+            status: "ok",
+          },
+        ],
+      },
+    );
+    importRecordBatch(ctx, { exportId, mode: "merge" }, "ledgerAccounts", accounts);
+    importRecordBatch(ctx, { exportId, mode: "merge" }, "otherIncomes", otherIncomes);
+    sqlite.close();
+
+    const ok = await runValidateCli();
+    const ledgerCheck = ok.checks.find((c) => c.id === "count:ledgerAccounts");
+    const incomeCheck = ok.checks.find((c) => c.id === "count:otherIncomes");
+    expect(ledgerCheck).toMatchObject({
+      status: "pass",
+      details: "FreshBooks rows: 36; distinct source entities: 36; SQLite source_records: 36",
+    });
+    expect(incomeCheck).toMatchObject({
+      status: "pass",
+      details: "FreshBooks rows: 2; distinct source entities: 2; SQLite source_records: 2",
+    });
+    expect(ok.exitCode).toBeUndefined();
+
+    // Real loss: removing one imported ledger account must still fail validation.
+    const { sqlite: sqlite2 } = makeContext(dbPath);
+    sqlite2
+      .prepare(
+        "DELETE FROM source_records WHERE endpoint_id = 'ledgerAccounts' AND source_id = 'acct-uuid-36'",
+      )
+      .run();
+    sqlite2.close();
+
+    const lost = await runValidateCli();
+    expect(lost.checks.find((c) => c.id === "count:ledgerAccounts")).toMatchObject({
+      status: "fail",
+      details: "FreshBooks rows: 36; distinct source entities: 36; SQLite source_records: 35",
+    });
+    expect(lost.exitCode).toBe(1);
   });
 });
