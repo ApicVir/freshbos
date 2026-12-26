@@ -50,6 +50,7 @@ import {
 } from "../components/kit/paper-editor-modals";
 import { documentRef, OriginalDocument } from "./document-inbox";
 import type { InboxItem } from "./document-inbox";
+import { RecordChangeHistory } from "./documents/record-change-history";
 import { DecimalInput } from "../components/decimal-input";
 import {
   moneyScale,
@@ -749,8 +750,9 @@ export function useBillForm({
               </div>
               <div className="bill-line-taxes">
                 <PhoneLabel>Description</PhoneLabel>
-                <input
-                  className="input"
+                <textarea
+                  className="input note-input"
+                  rows={1}
                   aria-label={`Description${n}`}
                   placeholder="Description"
                   value={l.description}
@@ -938,6 +940,9 @@ export function useBillForm({
           onChange={(e) => setNotes(e.target.value)}
         />
       </div>
+      {bill ? (
+        <RecordChangeHistory resource="bills" sourceId={bill.sourceId} version={bill} />
+      ) : null}
       {creatingTaxFor && canCreateTax ? (
         <CreateTaxModal
           description="The tax is added to Settings → Taxes and to this line."

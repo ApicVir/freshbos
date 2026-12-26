@@ -36,6 +36,7 @@ import {
   apiGet,
   apiSend,
   clientNameMap,
+  newRequestId,
   useCreateResource,
   useDeleteResource,
   useExpenses,
@@ -43,6 +44,7 @@ import {
   useResourceList,
   useUpdateResource,
 } from "../lib/api";
+import { CLIENT_REQUEST_ID_KEY } from "../../shared/record-version";
 import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
 import { Dropdown, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { isSyncedTimerRow } from "../../shared/timer";
@@ -901,6 +903,7 @@ export function ClientsPage() {
           title="Sent Emails"
           rows={sentEmails}
           columns={emailColumns}
+          defaultSortKey="date"
           rowKey={(e) => e.id}
           loading={emailQuery === null || emailsPage.isLoading}
           server={{ total: emailsPage.data?.total ?? 0, onQueryChange: setEmailQuery }}
@@ -1456,8 +1459,9 @@ export function ClientDetailPage() {
   const contactsQuery = useResourceList<GenericRow>("clientContacts", undefined, {
     list: forClient,
   });
+  // Archived credits too: archiving only tidies the list; archived credits are still on account.
   const creditsQuery = useResourceList<GenericRow>("creditNotes", undefined, {
-    list: { clientSourceId: forClient.clientSourceId },
+    list: { clientSourceId: forClient.clientSourceId, includeArchived: true },
   });
   // Archived templates still bill (as in FreshBooks), so they're listed with the rest.
   const recurringQuery = useResourceList<GenericRow>("recurringProfiles", undefined, {
@@ -2551,6 +2555,7 @@ export function ClientDetailPage() {
           title={`Invoices for ${name}`}
           rows={clientInvoices}
           columns={invoiceColumns}
+          defaultSortKey="date"
           rowKey={(i) => i.sourceId}
           loading={invoicesQuery.isLoading}
           // List active and archived invoices together here (deleted are already excluded, #1075).
@@ -3153,6 +3158,7 @@ export function ClientDetailPage() {
                 date: credit.date,
                 description: credit.description,
                 credit_type: "prepayment",
+                [CLIENT_REQUEST_ID_KEY]: credit.clientRequestId,
               });
             } catch (err) {
               toast(`Could not create credit: ${(err as Error).message}`, "error");
@@ -3828,9 +3834,11 @@ function NewCreditModal({
     currencyCode: string;
     date: string;
     description: string;
+    clientRequestId: string;
   }) => Promise<void>;
 }) {
   const today = useToday();
+  const [requestId] = useState(newRequestId);
   const [creditNumber, setCreditNumber] = useState("");
   const [amount, setAmount] = useState("");
   const [currencyCode, setCurrencyCode] = useState(defaultCurrency || defaultCurrencyFn());
@@ -3869,6 +3877,7 @@ function NewCreditModal({
                 currencyCode,
                 date,
                 description,
+                clientRequestId: requestId,
               });
             } finally {
               setSaving(false);

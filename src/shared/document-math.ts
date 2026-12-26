@@ -51,7 +51,7 @@ function finite(v: unknown): number {
 
 /** Tax on a base in minor units at a percent rate, rounded half away from zero. */
 export function lineTaxMinor(baseMinor: number, ratePercent: number): number {
-  return percentOfMinor(baseMinor, ratePercent);
+  return percentOfMinor(baseMinor, ratePercent, null);
 }
 
 /**
@@ -194,7 +194,7 @@ export function computeDocumentMath(
   );
   const discountUnits = Math.min(
     Math.max(0, discountableUnits),
-    discountRate > 0 ? percentOfMinor(discountableUnits, discountRate) : explicitUnits,
+    discountRate > 0 ? percentOfMinor(discountableUnits, discountRate, null) : explicitUnits,
   );
   const discountMinor = discountUnits * step;
 

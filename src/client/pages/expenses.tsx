@@ -12,7 +12,6 @@ import {
   Trash2,
   Check,
   CheckCircle2,
-  Copy,
   Download,
   Eye,
   FileText,
@@ -38,6 +37,7 @@ import {
   apiSend,
   invalidateFinancialViews,
   invalidateResource,
+  newRequestId,
   useCreateResource,
   useDeleteResource,
   useExpenses,
@@ -46,8 +46,10 @@ import {
   useSettingsSection,
   useUpdateResource,
 } from "../lib/api";
+import { CLIENT_REQUEST_ID_KEY } from "../../shared/record-version";
 import type { ExpenseRow, GenericRow } from "../lib/api";
 import { changedFields } from "../lib/changed-fields";
+import { oncePerRecord } from "../lib/once-per-record";
 import { fetchClientNames, useClientNames } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
 import { FreeTextCombobox } from "../components/inputs";
@@ -746,6 +748,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   );
 
   // Inline New Expense state
+  const [newExpenseRequestId, setNewExpenseRequestId] = useState(newRequestId);
   const [newVendor, setNewVendor] = useState("");
   const [newCategorySourceId, setNewCategorySourceId] = useState("");
   const [newCategoryLabel, setNewCategoryLabel] = useState("");
@@ -889,6 +892,13 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     [duplicateGroups],
   );
 
+  // Each opening is a new expense. After "already saved with different details", closing the panel and
+  // opening it again is how another one is added.
+  const openInlineNew = () => {
+    if (!showInlineNew) setNewExpenseRequestId(newRequestId());
+    setShowInlineNew(true);
+  };
+
   // Save Inline New Expense
   async function handleCreateInlineExpense() {
     const amountNum = parseAmount(newAmount);
@@ -923,7 +933,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     // Warn before saving one that looks like an expense already in the books (#301).
     if ((await duplicates.check(body)) !== "save") return;
     try {
-      const res = (await createExpense.mutateAsync(body)) as {
+      const res = (await createExpense.mutateAsync({
+        ...body,
+        [CLIENT_REQUEST_ID_KEY]: newExpenseRequestId,
+      })) as {
         data?: { sourceId?: string; source_id?: string };
       };
       createdId = String(res?.data?.sourceId ?? res?.data?.source_id ?? "");
@@ -1063,7 +1076,12 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       const { data } = await apiGet<{
         data: { expense: Record<string, unknown>; taxes: Record<string, unknown>[] };
       }>(`/api/expenses/${encodeURIComponent(expId(e))}`);
-      await createExpense.mutateAsync(duplicateExpenseBody(data.expense, data.taxes ?? [], today));
+      await copyOnce(expId(e), (requestId) =>
+        createExpense.mutateAsync({
+          ...duplicateExpenseBody(data.expense, data.taxes ?? [], today),
+          [CLIENT_REQUEST_ID_KEY]: requestId,
+        }),
+      );
       await qc.invalidateQueries({ queryKey: ["expenses"] });
       await invalidateFinancialViews(qc);
       toast("Duplicated expense", "success");
@@ -1154,6 +1172,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     }
   }
 
+  const [invoiceOnce] = useState(oncePerRecord);
+  const [copyOnce] = useState(oncePerRecord);
   /** Bulk Generate Invoice: one new invoice for the selected expenses' client, then open it. */
   async function bulkGenerateInvoice(rows: ExpenseRow[], clear: () => void) {
     const plan = bulkExpenseInvoice(rows, defaultCurrency());
@@ -1162,10 +1182,12 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       return;
     }
     try {
-      const res = await apiSend<{ data?: { sourceId?: string } }>(
-        "/api/resources/invoices",
-        "POST",
-        { ...plan.body, createDate: today },
+      const res = await invoiceOnce(rows.map(expId).sort().join(), (requestId) =>
+        apiSend<{ data?: { sourceId?: string } }>("/api/resources/invoices", "POST", {
+          ...plan.body,
+          createDate: today,
+          [CLIENT_REQUEST_ID_KEY]: requestId,
+        }),
       );
       clear();
       invalidateResource(qc, "invoices");
@@ -1397,7 +1419,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               <button
                 type="button"
                 onClick={() => {
-                  setShowInlineNew(true);
+                  openInlineNew();
                   window.scrollTo({ top: 280, behavior: "smooth" });
                 }}
               >
@@ -1815,12 +1837,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       {/* Main Expenses Table */}
       <DataTable<ExpenseRow>
         title="All Expenses"
-        onQuickAdd={() => setShowInlineNew(true)}
+        defaultSortKey="date"
+        onQuickAdd={() => openInlineNew()}
         quickAddTitle="New Expense"
         dashedAddRow={
-          !showInlineNew
-            ? { label: "New Expense", onClick: () => setShowInlineNew(true) }
-            : undefined
+          !showInlineNew ? { label: "New Expense", onClick: () => openInlineNew() } : undefined
         }
         noticeBanner={
           showDuplicateAlert && duplicateCount > 0 ? (
@@ -1950,26 +1971,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               setBillPayment({ rows, clear });
             },
           },
-          // A custom bar replaces ListTable's default one, so Edit, Duplicate, Archive and Delete
-          // are listed here (#276).
-          {
-            label: "Edit",
-            icon: <Pencil size={13} />,
-            isVisible: (rows) => rows.length === 1,
-            onClick: (rows, clear) => {
-              setActiveExpenseId(expId(rows[0]));
-              clear();
-            },
-          },
-          {
-            label: "Duplicate",
-            icon: <Copy size={13} />,
-            isVisible: (rows) => rows.length === 1,
-            onClick: (rows, clear) => {
-              clear();
-              void duplicateRow(rows[0]);
-            },
-          },
+          // A custom bar replaces ListTable's default one, so Archive and Delete are listed here (#276).
           {
             label: "Archive",
             icon: <Archive size={13} />,
@@ -3617,6 +3619,8 @@ function ImportExpensesCsvModal({
         currencyCode: currency,
         notes: (r.notes ?? r.description ?? "").trim(),
         from_bulk_import: 1,
+        // The row's own, so it stays with the row whichever others are ticked.
+        [CLIENT_REQUEST_ID_KEY]: newRequestId(),
       });
     });
     if (problems.length > 0) {
@@ -3676,8 +3680,8 @@ function ImportExpensesCsvModal({
     } catch (err) {
       setErrors([
         `Stopped after importing ${count} of ${chosen.length} rows: ${(err as Error).message}`,
+        "Press Import to try again: rows already imported aren't added twice.",
       ]);
-      if (count > 0) onImported(count);
     } finally {
       setBusy(false);
     }
@@ -4306,7 +4310,8 @@ function UploadReceiptToExpenseModal({
   const toast = useToast();
   const qc = useQueryClient();
   const initialFile = inboxItem?.file;
-  const createExpense = useCreateResource("expenses", { idempotent: Boolean(inboxItem) });
+  const createExpense = useCreateResource("expenses", { idempotent: true });
+  const [draftRequestId] = useState(newRequestId);
   const duplicates = useDuplicateExpenseCheck();
   const today = useToday();
   const [file, setFile] = useState<File | null>(null);
@@ -4400,6 +4405,7 @@ function UploadReceiptToExpenseModal({
         taxName1: tax ? tax.name : null,
         taxAmount1: tax ? tax.amount : null,
         taxInclusive: true,
+        [CLIENT_REQUEST_ID_KEY]: draftRequestId,
       });
       toast(`Saved expense for ${vendor}`, "success");
       await qc.invalidateQueries({ queryKey: ["expenses"] });
@@ -4817,6 +4823,7 @@ export function BillsPage() {
     else toast(`${verb} ${rows.length} bill(s)`, "success");
   };
   const createBillPayment = useCreateResource("billPayments");
+  const [billPayRequestId, setBillPayRequestId] = useState(newRequestId);
   const vendorNameById = useMemo(
     () => new Map((vendorsQuery.data ?? []).map((v) => [v.sourceId, String(v.title ?? "")])),
     [vendorsQuery.data],
@@ -4971,6 +4978,7 @@ export function BillsPage() {
         currencyCode: billCurrency(bill),
         date: payDate,
         type: payMethod,
+        [CLIENT_REQUEST_ID_KEY]: billPayRequestId,
       });
     } catch (err) {
       toast(`Could not record payment: ${(err as Error).message}`, "error");
@@ -4985,6 +4993,7 @@ export function BillsPage() {
     );
     setPayAmount("");
     setPayMethod("");
+    setBillPayRequestId(newRequestId());
     setActiveBill(null);
   }
 
@@ -5317,6 +5326,7 @@ export function BillsPage() {
         }}
         onRowClick={(b) => {
           setActiveBill(b);
+          setBillPayRequestId(newRequestId());
           // Default to what is still owed, not the bill total.
           const due = billOutstandingMills(b);
           setPayAmount(due > 0 ? storedMoney(fromMinor(due, 3), billCurrency(b)) : "");

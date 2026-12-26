@@ -55,7 +55,7 @@ export function isTaxAtRate(
   if (taxMinor === percentOfMinor(baseMinor, rate, currency)) return true;
   // Recognize both older storage conventions without changing recorded tax.
   if (minorStep(currency) === 1) return false;
-  const due = percentOfMinor(baseMinor, rate);
+  const due = percentOfMinor(baseMinor, rate, null);
   return taxMinor === due || taxMinor === roundMinorToCurrency(due, currency);
 }
 

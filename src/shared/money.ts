@@ -24,7 +24,7 @@ const DECIMAL_RE = /^([+-])?(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i;
  * an unknown code). The one currency-precision rule for input, storage, document totals, emails,
  * PDFs and the portal.
  */
-export function moneyDecimals(currencyCode?: string | null): number {
+export function moneyDecimals(currencyCode: string | null | undefined): number {
   return currencyInfo(currencyCode)?.decimals ?? 2;
 }
 
@@ -33,27 +33,30 @@ export function moneyDecimals(currencyCode?: string | null): number {
  * amount text: 3 for a three-decimal currency (fils), else 2 (cents; a whole-unit currency is kept
  * in cents too, in steps of 100, so its stored text stays "1235.00").
  */
-export function moneyScale(currencyCode?: string | null): number {
+export function moneyScale(currencyCode: string | null | undefined): number {
   return moneyDecimals(currencyCode) === 3 ? 3 : 2;
 }
 
 /** A decimal amount as minor units at the currency's scale (moneyScale): "10.005" KWD → 10005, "10.01" USD → 1001. */
-export function currencyMinor(value: MoneyInput, currencyCode?: string | null): number {
+export function currencyMinor(value: MoneyInput, currencyCode: string | null | undefined): number {
   return parseMinor(value, moneyScale(currencyCode));
 }
 
 /** Minor units at the currency's scale as stored text: 10005 KWD → "10.005", 1001 USD → "10.01". */
-export function formatCurrencyMinor(minor: number | bigint, currencyCode?: string | null): string {
+export function formatCurrencyMinor(
+  minor: number | bigint,
+  currencyCode: string | null | undefined,
+): string {
   return formatMinor(minor, moneyScale(currencyCode));
 }
 
 /** An amount as stored text in the currency's scale: "10.005" for KWD, "10.01" for USD, "1235.00" for JPY. */
-export function storedMoney(value: MoneyInput, currencyCode?: string | null): string {
+export function storedMoney(value: MoneyInput, currencyCode: string | null | undefined): string {
   return normalizeMoney(value, moneyScale(currencyCode));
 }
 
 /** An amount (a float) rounded, half away from zero, to the currency's scale: 3 decimals for KWD, else 2. */
-export function roundMoney(value: number, currencyCode?: string | null): number {
+export function roundMoney(value: number, currencyCode: string | null | undefined): number {
   const scale = moneyScale(currencyCode);
   return Number(formatMinor(parseMinor(value, scale), scale));
 }
@@ -75,7 +78,7 @@ export function fromThousandths(minor: number | bigint): string {
 }
 
 /** Intl options that show an amount with the decimals the currency keeps (¥1,235; KWD 10.005; $5.00). */
-export function moneyFractionDigits(currencyCode?: string | null): {
+export function moneyFractionDigits(currencyCode: string | null | undefined): {
   minimumFractionDigits: number;
   maximumFractionDigits: number;
 } {
@@ -84,22 +87,28 @@ export function moneyFractionDigits(currencyCode?: string | null): {
 }
 
 /** An amount as a form field's text, in the decimals the currency keeps: "12345" for JPY, "12.50" for USD, "1.250" for KWD. */
-export function moneyText(value: MoneyInput, currencyCode?: string | null): string {
+export function moneyText(value: MoneyInput, currencyCode: string | null | undefined): string {
   return normalizeMoney(value, moneyDecimals(currencyCode));
 }
 
 /** Minor units (moneyScale) per smallest amount in a currency: 100 for JPY, 1 for USD and KWD. */
-export function minorStep(currencyCode?: string | null): number {
+export function minorStep(currencyCode: string | null | undefined): number {
   return 10 ** (moneyScale(currencyCode) - moneyDecimals(currencyCode));
 }
 
 /** Round a decimal amount directly to spendable units and return it at the storage scale. */
-export function roundedCurrencyMinor(value: MoneyInput, currency?: string | null): number {
+export function roundedCurrencyMinor(
+  value: MoneyInput,
+  currency: string | null | undefined,
+): number {
   return parseMinor(value, moneyDecimals(currency)) * minorStep(currency);
 }
 
 /** Minor units rounded, half away from zero, to an amount the currency can hold (12345.50 JPY → 12346). */
-export function roundMinorToCurrency(minor: number, currencyCode?: string | null): number {
+export function roundMinorToCurrency(
+  minor: number,
+  currencyCode: string | null | undefined,
+): number {
   const step = minorStep(currencyCode);
   if (step === 1) return Math.round(minor);
   const units = Math.sign(minor) * Math.round(Math.abs(minor) / step);
@@ -160,6 +169,15 @@ export function parseScaled(value: MoneyInput, decimals = 2): bigint | null {
   return sign === "-" ? -scaled : scaled;
 }
 
+/**
+ * "1,234.50" without its thousands commas. Null when a comma isn't one ("12,50", "0,500", "1,2,3"):
+ * dropping a decimal comma would read 100 times the amount (#1404).
+ */
+export function withoutThousandsCommas(text: string): string | null {
+  if (!text.includes(",")) return text;
+  return /^[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d*)?$/.test(text) ? text.replaceAll(",", "") : null;
+}
+
 /** Parse a decimal amount into integer minor units. Invalid/empty input → 0. */
 export function parseMinor(value: MoneyInput, decimals = 2): number {
   return Number(parseScaled(value, decimals) ?? 0n);
@@ -199,12 +217,13 @@ const RATE_DECIMALS = 6;
 
 /**
  * Tax on `amountMinor` at `ratePercent` (e.g. "13" or 14.975), in minor units,
- * rounded half away from zero once at the end.
+ * rounded half away from zero once at the end. Pass null as the currency only for an amount that
+ * is already in its smallest units.
  */
 export function percentOfMinor(
   amountMinor: number,
   ratePercent: MoneyInput,
-  currency?: string | null,
+  currency: string | null | undefined,
 ): number {
   const rate = parseScaled(ratePercent, RATE_DECIMALS) ?? 0n;
   if (rate === 0n) return 0;
@@ -219,7 +238,7 @@ export function percentOfMinor(
  * 108.50 + 15% is exactly 124.775, so 12478 cents (never the float 124.77499…).
  */
 export function withMarkupMinor(amountMinor: number, percent: MoneyInput): number {
-  return Math.round(amountMinor) + percentOfMinor(amountMinor, percent);
+  return Math.round(amountMinor) + percentOfMinor(amountMinor, percent, null);
 }
 
 /**
@@ -230,7 +249,7 @@ export function withMarkupMinor(amountMinor: number, percent: MoneyInput): numbe
 export function inclusiveTaxMinor(
   grossMinor: number,
   ratePercent: MoneyInput,
-  currencyCode?: string | null,
+  currencyCode: string | null | undefined,
   ratesTogether: MoneyInput = ratePercent,
 ): number {
   const rate = parseScaled(ratePercent, RATE_DECIMALS) ?? 0n;
@@ -248,8 +267,8 @@ export function lineTaxesMinor(
   rate2: MoneyInput,
   compound = false,
 ): { tax1: number; tax2: number } {
-  const tax1 = percentOfMinor(subtotalMinor, rate1);
-  const tax2 = percentOfMinor(compound ? subtotalMinor + tax1 : subtotalMinor, rate2);
+  const tax1 = percentOfMinor(subtotalMinor, rate1, null);
+  const tax2 = percentOfMinor(compound ? subtotalMinor + tax1 : subtotalMinor, rate2, null);
   return { tax1, tax2 };
 }
 
@@ -356,7 +375,7 @@ export function formatUnitCost(value: MoneyInput): string {
  * "1500.00" JPY, "1.500" KWD). An item saved from a line at 0.0055 keeps that exact rate (#688), and
  * Import Items stores what it reads the same way (#763).
  */
-export function storedItemRate(value: MoneyInput, currencyCode?: string | null): string {
+export function storedItemRate(value: MoneyInput, currencyCode: string | null | undefined): string {
   const text = formatUnitCost(value);
   const scale = moneyScale(currencyCode);
   const [whole, frac = ""] = text.split(".");
@@ -368,7 +387,10 @@ export function storedItemRate(value: MoneyInput, currencyCode?: string | null):
  * UNIT_COST_DECIMALS decimals, as on a document line), whole units for a whole-unit currency (JPY),
  * and the usual maximum (moneyAmountProblem).
  */
-export function itemRateProblem(value: MoneyInput, currencyCode?: string | null): string | null {
+export function itemRateProblem(
+  value: MoneyInput,
+  currencyCode: string | null | undefined,
+): string | null {
   const scaled = parseScaled(value, 6);
   if (scaled === null) return "Enter the amount as a number, like 125.50";
   if (moneyDecimals(currencyCode) === 0) return moneyAmountProblem(value, currencyCode);
@@ -395,7 +417,7 @@ export function lineAmountMinor(qty: MoneyInput, unitCost: MoneyInput, decimals 
 export function lineAmountIn(
   qty: MoneyInput,
   unitCost: MoneyInput,
-  currencyCode?: string | null,
+  currencyCode: string | null | undefined,
 ): number {
   const d = moneyDecimals(currencyCode);
   return lineAmountMinor(qty, unitCost, d) / 10 ** d;
@@ -439,7 +461,9 @@ export function parseLocalizedAmount(
     ? String.raw`[\s\u00a0\u202f]`
     : group.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
   const decimalChar = decimal.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-  const grouped = new RegExp(`^(\\d{1,3}(?:${groupChars}\\d{3})+|\\d+)(?:${decimalChar}(\\d+))?$`);
+  const grouped = new RegExp(
+    `^([1-9]\\d{0,2}(?:${groupChars}\\d{3})+|\\d+)(?:${decimalChar}(\\d+))?$`,
+  );
   const m = grouped.exec(text);
   if (!m) return null;
   const intPart = m[1].replaceAll(new RegExp(groupChars, "g"), "");
@@ -455,7 +479,7 @@ export const MAX_MONEY_MINOR = 99_999_999_999;
 export const MAX_MONEY_TEXT = "999,999,999.99";
 
 /** MAX_MONEY_MINOR in a currency's minor units (moneyScale): 999,999,999.990 KWD is 999999999990. */
-export function maxMoneyMinor(currencyCode?: string | null): number {
+export function maxMoneyMinor(currencyCode: string | null | undefined): number {
   return MAX_MONEY_MINOR * 10 ** (moneyScale(currencyCode) - 2);
 }
 
@@ -465,7 +489,10 @@ export function maxMoneyMinor(currencyCode?: string | null): number {
  * as another; KWD keeps 3, JPY and UGX none), or above MAX_MONEY_MINOR. Sign and zero are left to
  * the caller. Float noise from a JSON number (0.1 + 0.2) isn't an extra decimal.
  */
-export function moneyAmountProblem(value: MoneyInput, currencyCode?: string | null): string | null {
+export function moneyAmountProblem(
+  value: MoneyInput,
+  currencyCode: string | null | undefined,
+): string | null {
   const scaled = parseScaled(value, 6);
   if (scaled === null) return "Enter the amount as a number, like 125.50";
   const decimals = moneyDecimals(currencyCode);
@@ -483,7 +510,10 @@ export function moneyAmountProblem(value: MoneyInput, currencyCode?: string | nu
  * True when an amount's only problem is a fraction in a whole-unit currency (JPY, UGX, ISK…):
  * "0.50" ISK, but not "0.505" ISK or "1.50" USD.
  */
-export function isWholeUnitResidue(value: MoneyInput, currencyCode?: string | null): boolean {
+export function isWholeUnitResidue(
+  value: MoneyInput,
+  currencyCode: string | null | undefined,
+): boolean {
   if (moneyDecimals(currencyCode) !== 0) return false;
   return (
     moneyAmountProblem(value, currencyCode) !== null && moneyAmountProblem(value, null) === null
@@ -534,7 +564,10 @@ export function settleDecimals(
  * A balance as the text an amount field starts with: in the currency's decimals (moneyText), or
  * exactly when it is a pre-#459 fraction in a whole-unit currency (0.50 ISK, not 1) (#508).
  */
-export function settleAmountText(value: MoneyInput, currencyCode?: string | null): string {
+export function settleAmountText(
+  value: MoneyInput,
+  currencyCode: string | null | undefined,
+): string {
   const text = moneyText(value, currencyCode);
   return parseMinor(text, 3) === parseMinor(value, 3) ? text : normalizeMoney(value, 2);
 }

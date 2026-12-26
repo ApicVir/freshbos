@@ -19,6 +19,7 @@ import {
   useSaveChanges,
   useOpenedVersion,
   useUpdateResource,
+  newRequestId,
 } from "../lib/api";
 import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
 import { useClientsByIds } from "../lib/client-picker";
@@ -191,6 +192,7 @@ import {
   isAcceptedNotInvoiced,
   REOFFER_CONFIRM,
 } from "./documents/estimate-status";
+import { RecordChangeHistory } from "./documents/record-change-history";
 
 /** An amount as typed in the business locale ("1,250.50") as a number, or null when it isn't one. */
 function typedAmount(value: string | number | null | undefined): number | null {
@@ -3254,6 +3256,7 @@ function ExpenseForm({
               onChange={(v) => set("description", v)}
               placeholder="What was this expense for?"
               full
+              multiline
             />
           </div>
 
@@ -4348,7 +4351,13 @@ export function ItemFormPage() {
             error={nameError}
           />
           <TextField label="SKU" value={f.sku} onChange={set("sku")} />
-          <TextField label="Description" value={f.description} onChange={set("description")} full />
+          <TextField
+            label="Description"
+            value={f.description}
+            onChange={set("description")}
+            full
+            multiline
+          />
           <Field label="Rate / Unit Cost">
             <MoneyInput
               currency={defaultCurrency()}
@@ -5494,7 +5503,13 @@ export function ItemEditPage() {
             error={nameError}
           />
           <TextField label="SKU" value={f.sku} onChange={set("sku")} />
-          <TextField label="Description" value={f.description} onChange={set("description")} full />
+          <TextField
+            label="Description"
+            value={f.description}
+            onChange={set("description")}
+            full
+            multiline
+          />
           <Field label="Rate / Unit Cost">
             <MoneyInput
               currency={defaultCurrency()}
@@ -5831,6 +5846,7 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
         value={notes}
         onChange={setNotes}
         placeholder="Optional reference or check number"
+        multiline
       />
       <PaymentNotificationCheckbox checked={notifyClient} onChange={setNotifyClient} />
     </Modal>
@@ -6074,9 +6090,9 @@ export function PaymentModal({
   // In thousandths: exact for KWD's fils as well as cents.
   const excessCents = toThousandths(amount) - toThousandths(Math.max(0, outstanding));
   // The client's credit in this currency can pay the invoice instead, in one click.
-  // Only this client's credits (#492).
+  // Only this client's credits (#492), archived included: archiving only tidies the list.
   const creditsQuery = useResourceList<GenericRow>("creditNotes", undefined, {
-    list: { clientSourceId: clientSourceId ?? undefined },
+    list: { clientSourceId: clientSourceId ?? undefined, includeArchived: true },
     enabled: Boolean(clientSourceId),
   });
   const credits = availableCredits(creditsQuery.data ?? [], clientSourceId, currency);
@@ -6086,12 +6102,18 @@ export function PaymentModal({
   const [applying, setApplying] = useState(false);
   // Set before the requests go out (state lags a render): a double click applies the credit once.
   const applyingRef = useRef(false);
+  const [creditRequestId] = useState(newRequestId);
   const applyCredit = async () => {
     if (applyingRef.current) return;
     applyingRef.current = true;
     setApplying(true);
     try {
-      const applied = await applyCreditsToInvoice(invoiceSourceId, credits, outstandingCents);
+      const applied = await applyCreditsToInvoice(
+        invoiceSourceId,
+        credits,
+        outstandingCents,
+        creditRequestId,
+      );
       qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] });
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
       qc.invalidateQueries({ queryKey: ["resources", "payments"] });
@@ -6270,8 +6292,11 @@ export function PaymentModal({
         value={notes}
         onChange={setNotes}
         placeholder="e.g. Wire confirmation #"
+        multiline
       />
-      {editing ? null : (
+      {payment ? (
+        <RecordChangeHistory resource="payments" sourceId={payment.sourceId} version={payment} />
+      ) : (
         <PaymentNotificationCheckbox checked={notifyClient} onChange={setNotifyClient} />
       )}
     </Modal>

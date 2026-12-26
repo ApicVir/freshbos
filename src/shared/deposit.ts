@@ -76,7 +76,7 @@ export function percentDepositMinor(
   currencyCode?: string | null,
   saved?: { percent?: number; amount?: number },
 ): number {
-  const before = roundMinorToCurrency(percentOfMinor(totalMinor, percent), currencyCode);
+  const before = roundMinorToCurrency(percentOfMinor(totalMinor, percent, null), currencyCode);
   if (saved?.percent === percent && currencyMinor(saved.amount, currencyCode) === before)
     return before;
   return requestedDepositMinor({ depositPercent: percent }, totalMinor, { currencyCode })

@@ -24,6 +24,7 @@ export type BillLineDraft = {
   category: string;
   /** The name shown in the form may differ from the name stored at import. */
   savedCategory?: { sourceId: string; name: string | null; label: string };
+  savedTaxes?: { first: string; second: string; compoundedTax: boolean };
   description: string;
   /** Unit cost (FreshBooks' Rate). */
   rate: string;
@@ -133,6 +134,13 @@ function taxOption(name: string, taxes: BillTaxOption[]): BillTaxOption | undefi
   return taxes.find((t) => t.name.toLowerCase() === name.toLowerCase());
 }
 
+function savedTaxRule(line: BillLineDraft) {
+  const saved = line.savedTaxes;
+  return saved && saved.first === line.taxName && saved.second === line.taxName2
+    ? { compoundedTax: saved.compoundedTax }
+    : undefined;
+}
+
 /**
  * A line's two taxes in minor units (`[first, second]`): each the typed amount, else the tax's rate
  * of the line's amount. A compound tax beside a primary one is charged on the amount plus the
@@ -144,10 +152,12 @@ export function billLineTaxesMinor(
   currency?: string | null,
 ): [number, number] {
   const amount = billLineAmountMinor(line, currency);
-  const { swap, compounded } = lineCompounding(
-    { taxName1: line.taxName, taxName2: line.taxName2 },
-    (name) => Boolean(taxOption(name, taxes)?.compound),
-  );
+  const saved = savedTaxRule(line);
+  const { swap, compounded } = saved
+    ? { swap: false, compounded: saved.compoundedTax }
+    : lineCompounding({ taxName1: line.taxName, taxName2: line.taxName2 }, (name) =>
+        Boolean(taxOption(name, taxes)?.compound),
+      );
   const slots = [
     { name: line.taxName, typed: line.taxAmount },
     { name: line.taxName2, typed: line.taxAmount2 },
@@ -213,6 +223,7 @@ export function billLinesBody(lines: BillLineDraft[], editing = false) {
       ...(l.taxAmount.trim() ? { taxAmount: l.taxAmount.trim() } : {}),
       ...(l.taxName2 ? { taxName2: l.taxName2 } : {}),
       ...(l.taxAmount2.trim() ? { taxAmount2: l.taxAmount2.trim() } : {}),
+      ...savedTaxRule(l),
     }));
 }
 
@@ -280,6 +291,13 @@ export function billLinesFromRaw(
       kept.push({ name: "", amount: slots[0].amount });
     line.taxName = kept[0]?.name ?? "";
     line.taxName2 = kept[1]?.name ?? "";
+    if (line.taxName && line.taxName2) {
+      line.savedTaxes = {
+        first: line.taxName,
+        second: line.taxName2,
+        compoundedTax: Boolean(l.compounded_tax ?? l.compoundedTax),
+      };
+    }
     const auto = billLineTaxesMinor(line, taxes, currency);
     if (kept[0] && auto[0] !== saved(kept[0].amount))
       line.taxAmount = settleAmountText(kept[0].amount, currency);

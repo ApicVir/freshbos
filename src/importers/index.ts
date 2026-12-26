@@ -1,5 +1,6 @@
 import { importExpense, importExpenseCategory, importExpenseProfile } from "./expenses";
 import {
+  booleanFlag,
   booleanToInteger,
   isRecord,
   money,
@@ -21,6 +22,7 @@ import { spreadDiscountMinor, taxesRoundedOnce } from "../shared/document-math";
 import { IMPORT_ADJUSTMENT_KEY, isDiscountableLine } from "../shared/late-payments";
 import { recordRecurringHistory } from "../server/recurring/mrr-history";
 import {
+  currencyMinor,
   moneyDecimals,
   formatMinor,
   lineAmountMinor,
@@ -65,7 +67,7 @@ function reconcileImportedTaxes(
       taxRate1: Number(stringOrNull(l.taxAmount1) ?? 0),
       taxName2: stringOrNull(l.taxName2),
       taxRate2: Number(stringOrNull(l.taxAmount2) ?? 0),
-      compoundedTax: Boolean(l.compounded_tax),
+      compoundedTax: booleanFlag(l.compounded_tax) === true,
     })),
     taxes.map((t) => t.baseMinor),
   ).map(({ tax1, tax2 }, i) => ({ baseMinor: taxes[i].baseMinor, t1: tax1, t2: tax2 }));
@@ -83,7 +85,7 @@ function importedLineTaxes(line: JsonRecord, baseMinor: number): ImportedLineTax
     baseMinor,
     stringOrNull(line.taxAmount1),
     stringOrNull(line.taxAmount2),
-    Boolean(line.compounded_tax),
+    booleanFlag(line.compounded_tax) === true,
   );
   return { baseMinor, t1: tax1, t2: tax2 };
 }
@@ -113,7 +115,7 @@ function importedLineDiscounts(raw: JsonRecord, lines: unknown[], decimals: numb
     totalMinor > 0
       ? totalMinor
       : Number.isFinite(percent) && percent > 0
-        ? Math.round((subtotalMinor * percent) / 100)
+        ? percentOfMinor(subtotalMinor, percent, null)
         : 0,
   );
   return spreadDiscountMinor(lineMinor, discountMinor);
@@ -1855,8 +1857,9 @@ function importCreditNote(ctx: ImportContext, raw: JsonRecord) {
   const amount = money(raw.amount);
   amount.code ??= stringOrNull(raw.currency_code) ?? ctx.identity.baseCurrency;
   const paid = money(raw.paid);
-  const remainingAmount =
-    amount.amount && paid.amount ? remainingMoney(amount.amount, paid.amount, amount.code) : "0.00";
+  const remainingAmount = amount.amount
+    ? remainingMoney(amount.amount, paid.amount ?? "0", amount.code)
+    : formatMinor(0, moneyDecimals(amount.code));
 
   ctx.sqlite
     .prepare(
@@ -2015,9 +2018,95 @@ export function otherIncomeCategoryLabel(value: unknown): string | null {
     .join(" ");
 }
 
+/**
+ * Fills each imported other-income tax's `compound` flag from what FreshBooks sent (explicit tax
+ * flags, the parent `compounded_tax` flag, or when both rates and amounts are present, the tax
+ * math itself), never from today's tax settings.
+ */
+function importedOtherIncomeTaxes(
+  raw: JsonRecord,
+  totalAmount: string | null,
+  currencyCode: string | null,
+): unknown[] {
+  if (!Array.isArray(raw.taxes)) return [];
+  const items = raw.taxes;
+  const recordIndexes: number[] = [];
+  for (let i = 0; i < items.length; i++) {
+    if (isRecord(items[i])) recordIndexes.push(i);
+  }
+  if (recordIndexes.length === 0) return items;
+
+  const explicit = recordIndexes.map((idx) => {
+    const t = items[idx] as JsonRecord;
+    return booleanFlag(t.compound ?? t.compounded_tax);
+  });
+  let flags: Array<boolean | null>;
+  if (explicit.some((f) => f !== null)) {
+    flags = explicit.map((f) => f === true);
+  } else {
+    const parentFlag = booleanFlag(raw.compounded_tax);
+    if (parentFlag !== null) {
+      flags = recordIndexes.map((_, i) =>
+        recordIndexes.length === 2 && i === 1 ? parentFlag : false,
+      );
+    } else if (recordIndexes.length === 1) {
+      flags = [false];
+    } else if (recordIndexes.length === 2 && totalAmount !== null) {
+      flags = inferTwoTaxCompound(
+        items[recordIndexes[0]] as JsonRecord,
+        items[recordIndexes[1]] as JsonRecord,
+        totalAmount,
+        currencyCode,
+      );
+    } else {
+      flags = recordIndexes.map(() => null);
+    }
+  }
+
+  return items.map((entry, idx) => {
+    const pos = recordIndexes.indexOf(idx);
+    if (pos === -1 || flags[pos] === null) return entry;
+    return { ...(entry as JsonRecord), compound: flags[pos] };
+  });
+}
+
+function inferTwoTaxCompound(
+  t0: JsonRecord,
+  t1: JsonRecord,
+  totalAmount: string,
+  currencyCode: string | null,
+): [boolean | null, boolean | null] {
+  const amt0 = money(t0.amount ?? t0.taxAmount).amount;
+  const amt1 = money(t1.amount ?? t1.taxAmount).amount;
+  const r0 = Number(stringOrNull(t0.percent ?? t0.rate ?? t0.taxPercent) ?? "");
+  const r1 = Number(stringOrNull(t1.percent ?? t1.rate ?? t1.taxPercent) ?? "");
+  if (!amt0 || !amt1 || !Number.isFinite(r0) || !Number.isFinite(r1) || r0 <= 0 || r1 <= 0) {
+    return [null, null];
+  }
+  const totalMinor = currencyMinor(totalAmount, currencyCode);
+  const a0 = currencyMinor(amt0, currencyCode);
+  const a1 = currencyMinor(amt1, currencyCode);
+  const net = totalMinor - a0 - a1;
+  if (net <= 0) return [null, null];
+  const matchesNone =
+    percentOfMinor(net, r0, currencyCode) === a0 && percentOfMinor(net, r1, currencyCode) === a1;
+  const matchesSlot1 =
+    percentOfMinor(net, r0, currencyCode) === a0 &&
+    percentOfMinor(net + a0, r1, currencyCode) === a1;
+  const matchesSlot0 =
+    percentOfMinor(net + a1, r0, currencyCode) === a0 &&
+    percentOfMinor(net, r1, currencyCode) === a1;
+  const hits = [matchesNone, matchesSlot1, matchesSlot0].filter(Boolean).length;
+  if (hits !== 1) return [null, null];
+  if (matchesSlot1) return [false, true];
+  if (matchesSlot0) return [true, false];
+  return [false, false];
+}
+
 function importOtherIncome(ctx: ImportContext, raw: JsonRecord) {
   const incomeSourceId = sourceId(raw);
   const amount = money(raw.amount);
+  const currencyCode = amount.code ?? stringOrNull(raw.currency_code) ?? ctx.identity.baseCurrency;
 
   ctx.sqlite
     .prepare(
@@ -2048,9 +2137,9 @@ function importOtherIncome(ctx: ImportContext, raw: JsonRecord) {
       sourceName: stringOrNull(raw.source),
       date: stringOrNull(raw.date) ?? ctx.importedAt.slice(0, 10),
       amount: amount.amount ?? "0.00",
-      currencyCode: amount.code ?? ctx.identity.baseCurrency,
+      currencyCode,
       note: stringOrNull(raw.note),
-      taxesJson: JSON.stringify(raw.taxes ?? []),
+      taxesJson: JSON.stringify(importedOtherIncomeTaxes(raw, amount.amount, currencyCode)),
       visibilityState: numberOrNull(raw.vis_state) ?? 0,
       updatedAt: stringOrNull(raw.updated) ?? ctx.importedAt,
       rawJson: JSON.stringify(raw),
