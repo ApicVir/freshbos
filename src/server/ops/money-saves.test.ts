@@ -1121,6 +1121,14 @@ describe("refused saves, blank ids, concurrency, scoping, and visibility", () =>
       refBody,
     );
     expect(afterRefDelete.status).toBe(409);
+    const refundPath = `/api/resources/creditNotes/${cn.sourceId}/actions/refund_credit`;
+    const replacement = { amount: "15.00", date: "2026-02-12", clientRequestId: "replacement" };
+    expect((await b.req("POST", refundPath, replacement)).status).toBe(200);
+    const restarted = openBook(b);
+    const oldRefund = await restarted.req("POST", refundPath, refBody);
+    expect(oldRefund.status).toBe(409);
+    expect(oldRefund.json.error).toContain("deleted");
+    expect((await restarted.req("POST", refundPath, replacement)).json.replayed).toBe(true);
     expect(vendor.sourceId).toBeTruthy();
   });
 });

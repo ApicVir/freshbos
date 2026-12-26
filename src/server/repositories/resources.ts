@@ -16089,7 +16089,11 @@ function executeSyncResourceAction(
       assertDateUnlocked(db, dateVal, "refund");
       assertCreditDatedBy(cn, dateVal, "refunded");
       const refunds = creditRefunds(cn.rawJson);
-      const nextId = String(refunds.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1);
+      // A receipt outlives a deleted refund. Its id must never match a replacement.
+      const nextId =
+        normalizeRequestId(body.clientRequestId) || normalizeRequestId(body.requestId)
+          ? crypto.randomUUID()
+          : String(refunds.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1);
       const refund = {
         id: nextId,
         amount: storedMoney(fromMinor(amountMinor, 3), currency),
