@@ -15,7 +15,7 @@ import {
   unknownCurrencyMessage,
 } from "../../shared/currencies";
 import { paymentInProgress } from "../payments/saved-cards";
-import { and, asc, desc, eq, getTableName, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableName, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SQL, SQLWrapper } from "drizzle-orm";
 import { transactionsMatchedTo, unmatchFromOthers } from "./bank-match-records";
 import {
@@ -79,6 +79,7 @@ import {
   recurringProfiles,
   recurringRuns,
   autobillRetries,
+  retainerPeriods,
   retainers,
   sentEmails,
   serviceRates,
@@ -10755,6 +10756,34 @@ function updateTypedResourceImpl(
       // A changed number must be free, archived and deleted invoices included (#509).
       if (invoiceNumber && invoiceNumber !== existing.invoiceNumber)
         assertDocumentNumberFree(db, "invoices", invoiceNumber, sourceId);
+
+      // A retainer's period or excess-hours invoice stays with that retainer's client: moving it
+      // away would leave the retainer period linked to another client's invoice.
+      if (clientSourceId !== (existing.clientSourceId ?? null)) {
+        const linkedRetainer = db
+          .select({
+            clientSourceId: retainers.clientSourceId,
+            title: retainers.title,
+          })
+          .from(retainerPeriods)
+          .leftJoin(retainers, eq(retainers.sourceId, retainerPeriods.retainerSourceId))
+          .where(
+            or(
+              eq(retainerPeriods.invoiceSourceId, sourceId),
+              eq(retainerPeriods.excessInvoiceSourceId, sourceId),
+            ),
+          )
+          .get();
+        if (linkedRetainer?.clientSourceId && linkedRetainer.clientSourceId !== clientSourceId) {
+          const label = linkedRetainer.title?.trim()
+            ? `retainer "${linkedRetainer.title.trim()}"`
+            : "a retainer";
+          throw httpError(
+            409,
+            `This invoice belongs to ${label}, so it can't be moved to another client.`,
+          );
+        }
+      }
 
       // Payments and applied credits stay in their own currency, so the invoice can only go back to it.
       const storedCurrency = String(existing.currencyCode);
