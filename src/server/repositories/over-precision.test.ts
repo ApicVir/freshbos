@@ -318,4 +318,116 @@ describe("over-precision amounts (#717)", () => {
       updateTypedResource(db, "recurringProfiles", recKwd.sourceId, { currencyCode: "JPY" }),
     ).toThrow(/JPY amounts are whole numbers, with no decimals/);
   });
+
+  it("refuses fractional whole-unit rates and currency changes on items, services, serviceRates, tasks, projects and clients", () => {
+    const { db } = setup();
+
+    // Items: JPY requires whole numbers on create, rate edit, and currency-only switch.
+    expect(() =>
+      createTypedResource(db, "items", {
+        name: "Yen Widget",
+        unitCost: "100.50",
+        currencyCode: "JPY",
+      }),
+    ).toThrow(/whole numbers/i);
+    const item = createTypedResource(db, "items", {
+      name: "Widget",
+      unitCost: "100.50",
+      currencyCode: "USD",
+    }) as Record<string, any>;
+    expect(() => updateTypedResource(db, "items", item.sourceId, { currencyCode: "JPY" })).toThrow(
+      /whole numbers/i,
+    );
+    expect(
+      updateTypedResource(db, "items", item.sourceId, { unitCost: "100", currencyCode: "JPY" }),
+    ).toMatchObject({ unitCostCurrencyCode: "JPY", unitCostAmount: "100.00" });
+
+    // Services: currency switch checks stored rate; rate-only edit uses service's own currency.
+    const svc = createTypedResource(db, "services", {
+      name: "Consulting",
+      rate: "100.50",
+      currencyCode: "USD",
+    }) as Record<string, any>;
+    expect(() =>
+      updateTypedResource(db, "services", svc.sourceId, { currencyCode: "JPY" }),
+    ).toThrow(/whole numbers/i);
+    const jpySvc = createTypedResource(db, "services", {
+      name: "Tokyo Design",
+      rate: "1000",
+      currencyCode: "JPY",
+    }) as Record<string, any>;
+    expect(() => updateTypedResource(db, "services", jpySvc.sourceId, { rate: "1000.50" })).toThrow(
+      /whole numbers/i,
+    );
+    const kwdSvc = createTypedResource(db, "services", {
+      name: "Kuwait Audit",
+      rate: "10.500",
+      currencyCode: "KWD",
+    }) as Record<string, any>;
+    expect(updateTypedResource(db, "services", kwdSvc.sourceId, { rate: "12.345" })).toMatchObject({
+      rate: "12.345",
+      currencyCode: "KWD",
+    });
+
+    // serviceRates: currency-only update checks existing rate instead of zeroing it.
+    expect(() =>
+      updateTypedResource(db, "serviceRates", svc.sourceId, { currencyCode: "JPY" }),
+    ).toThrow(/whole numbers/i);
+    const wholeSvc = createTypedResource(db, "services", {
+      name: "Whole Consulting",
+      rate: "100.00",
+      currencyCode: "USD",
+    }) as Record<string, any>;
+    expect(
+      updateTypedResource(db, "serviceRates", wholeSvc.sourceId, { currencyCode: "JPY" }),
+    ).toMatchObject({ amount: "100.00", currencyCode: "JPY" });
+
+    // Tasks: currency switch checks stored rate.
+    const task = createTypedResource(db, "tasks", {
+      name: "Design",
+      rate: "100.50",
+      currencyCode: "USD",
+    }) as Record<string, any>;
+    expect(() => updateTypedResource(db, "tasks", task.sourceId, { currencyCode: "JPY" })).toThrow(
+      /whole numbers/i,
+    );
+    expect(updateTypedResource(db, "tasks", task.sourceId, { currencyCode: "KWD" })).toMatchObject({
+      rateAmount: "100.500",
+    });
+
+    // Projects: moving a fractional USD project to a JPY client refuses unless price is updated.
+    const usdClient = createTypedResource(db, "clients", {
+      organization: "US Co",
+      currencyCode: "USD",
+    }) as Record<string, any>;
+    const jpyClient = createTypedResource(db, "clients", {
+      organization: "Tokyo Co",
+      currencyCode: "JPY",
+    }) as Record<string, any>;
+    const proj = createTypedResource(db, "projects", {
+      title: "Site",
+      clientSourceId: usdClient.sourceId,
+      projectType: "fixed_price",
+      fixedPriceAmount: "100.50",
+    }) as Record<string, any>;
+    expect(() =>
+      updateTypedResource(db, "projects", proj.sourceId, { clientSourceId: jpyClient.sourceId }),
+    ).toThrow(/whole numbers/i);
+    expect(
+      updateTypedResource(db, "projects", proj.sourceId, {
+        clientSourceId: jpyClient.sourceId,
+        fixedPriceAmount: "100",
+      }),
+    ).toMatchObject({ clientSourceId: jpyClient.sourceId, fixedPriceAmount: "100.00" });
+
+    // Clients: switching a client with an active fractional flat late fee to JPY is refused.
+    const lateClient = createTypedResource(db, "clients", {
+      organization: "Late Co",
+      currencyCode: "USD",
+      lateFee: { enabled: true, type: "flat", value: "12.50", days: 7 },
+    }) as Record<string, any>;
+    expect(() =>
+      updateTypedResource(db, "clients", lateClient.sourceId, { currencyCode: "JPY" }),
+    ).toThrow(/Late fee: .*whole numbers/i);
+  });
 });
