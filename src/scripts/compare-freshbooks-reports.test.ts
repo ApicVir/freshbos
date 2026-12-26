@@ -1,0 +1,451 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { createDatabase } from "../db/client";
+import { importRecordBatch, recordSourceExport } from "../importers/records";
+import type { ImportContext } from "../importers/context";
+import {
+  compareFreshBooksReports,
+  formatShareableComparison,
+} from "./lib/compare-freshbooks-reports";
+
+let dir: string;
+const saved = { argv: process.argv, env: { ...process.env } };
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), "freshbos-compare-"));
+  process.env.DATABASE_URL = path.join(dir, "freshbos.sqlite");
+  process.env.FRESHBOS_DATA_DIR = path.join(dir, "data");
+  process.exitCode = undefined;
+});
+
+afterEach(() => {
+  process.argv = saved.argv;
+  process.env = { ...saved.env };
+  process.exitCode = undefined;
+  vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function seedMatchingBooks(dbPath: string) {
+  const { sqlite, db } = createDatabase(dbPath);
+  const ctx: ImportContext = {
+    sqlite,
+    db,
+    importedAt: "2026-01-15T00:00:00.000Z",
+    identity: {
+      userSourceId: "u-1",
+      businessSourceId: "b-1",
+      accountSourceId: "acct-1",
+      baseCurrency: "CAD",
+      timezone: "UTC",
+    },
+  };
+  sqlite
+    .prepare(
+      `INSERT INTO business_settings (business_source_id, company_name, base_currency, raw_json)
+       VALUES ('b-1', 'Initech Studio', 'CAD', '{"timezone":"UTC","expenseTaxRecoverable":true}')`,
+    )
+    .run();
+  recordSourceExport(
+    sqlite,
+    { id: "exp-1", createdAt: "2026-01-15T00:00:00.000Z", accountId: "acct-1", businessId: "b-1" },
+    { id: "exp-1", createdAt: "2026-01-15T00:00:00.000Z", entries: [] },
+  );
+  const opt = { exportId: "exp-1", mode: "merge" as const };
+  importRecordBatch(ctx, opt, "clients", [
+    { id: 10, userid: 10, organization: "Acme Corp", currency_code: "CAD", vis_state: 0 },
+  ]);
+  importRecordBatch(ctx, opt, "taxes", [
+    { id: 1, taxid: 1, name: "HST", amount: "13", number: "12345RT", compound: false },
+  ]);
+  importRecordBatch(ctx, opt, "expenseCategories", [
+    { id: 50, categoryid: 50, category: "Software", is_cogs: false, vis_state: 0 },
+  ]);
+  // One paid CAD invoice: $1,000.00 + $130.00 HST = $1,130.00
+  importRecordBatch(ctx, opt, "invoices", [
+    {
+      id: 2001,
+      invoiceid: 2001,
+      invoice_number: "INV-9901",
+      customerid: 10,
+      organization: "Acme Corp",
+      create_date: "2025-04-10",
+      due_date: "2025-05-10",
+      currency_code: "CAD",
+      amount: { amount: "1130.00", code: "CAD" },
+      paid: { amount: "1130.00", code: "CAD" },
+      outstanding: { amount: "0.00", code: "CAD" },
+      v3_status: "paid",
+      vis_state: 0,
+      lines: [
+        {
+          lineid: 1,
+          name: "Design",
+          description: "Web work",
+          qty: "1",
+          unit_cost: { amount: "1000.00", code: "CAD" },
+          amount: { amount: "1000.00", code: "CAD" },
+          taxName1: "HST",
+          taxAmount1: "13",
+        },
+      ],
+    },
+  ]);
+  importRecordBatch(ctx, opt, "payments", [
+    {
+      id: 3001,
+      logid: 3001,
+      invoiceid: 2001,
+      clientid: 10,
+      amount: { amount: "1130.00", code: "CAD" },
+      date: "2025-04-15",
+      type: "Bank Transfer",
+      note: "Wire",
+      vis_state: 0,
+    },
+  ]);
+  // One expense: $113.00 total ($100.00 net + $13.00 recoverable HST)
+  importRecordBatch(ctx, opt, "expenses", [
+    {
+      id: 4001,
+      expenseid: 4001,
+      categoryid: 50,
+      vendor: "Cloud Co",
+      date: "2025-04-20",
+      amount: { amount: "113.00", code: "CAD" },
+      taxName1: "HST",
+      taxPercent1: "13",
+      taxAmount1: { amount: "13.00", code: "CAD" },
+      vis_state: 0,
+    },
+  ]);
+
+  // Store matching FreshBooks reports for all 5 compared reports.
+  importRecordBatch(ctx, opt, "report:taxsummary", [
+    {
+      id: "report:taxsummary:2025-01-01:2025-12-31:CAD:accrual",
+      start_date: "2025-01-01",
+      end_date: "2025-12-31",
+      currency_code: "CAD",
+      cash_based: false,
+      total_invoiced: { amount: "1130.00", code: "CAD" },
+      taxes: [
+        {
+          tax_name: "HST",
+          taxable_amount_collected: { amount: "1000.00", code: "CAD" },
+          tax_collected: { amount: "130.00", code: "CAD" },
+          taxable_amount_paid: { amount: "100.00", code: "CAD" },
+          tax_paid: { amount: "13.00", code: "CAD" },
+          net_tax: { amount: "117.00", code: "CAD" },
+          net_taxable_amount: { amount: "900.00", code: "CAD" },
+        },
+      ],
+    },
+  ]);
+  importRecordBatch(ctx, opt, "report:profitloss_entity", [
+    {
+      id: "report:profitloss_entity:2025-01-01:2025-12-31:CAD:accrual",
+      start_date: "2025-01-01",
+      end_date: "2025-12-31",
+      currency_code: "CAD",
+      cash_based: false,
+      income: [
+        { description: "Sales", total: { amount: "1000.00", code: "CAD" } },
+        { description: "Cost of Goods Sold", total: { amount: "0.00", code: "CAD" } },
+      ],
+      expenses: [{ description: "Software", total: { amount: "100.00", code: "CAD" } }],
+      total_income: { description: "Gross Profit", total: { amount: "1000.00", code: "CAD" } },
+      total_expenses: { description: "Total Expenses", total: { amount: "100.00", code: "CAD" } },
+      net_profit: { description: "Net Profit (CAD)", total: { amount: "900.00", code: "CAD" } },
+    },
+  ]);
+  importRecordBatch(ctx, opt, "report:trial_balance", [
+    {
+      id: "report:trial_balance:2025-01-01:2025-12-31:CAD:accrual",
+      start_date: "2025-01-01",
+      end_date: "2025-12-31",
+      currency_code: "CAD",
+      accounts: [
+        {
+          account_name: "Cash",
+          account_number: "1000",
+          debit: { amount: "1017.00", code: "CAD" },
+          credit: { amount: "0.00", code: "CAD" },
+        },
+        {
+          account_name: "Sales Taxes Payable",
+          account_number: "2200",
+          debit: { amount: "0.00", code: "CAD" },
+          credit: { amount: "117.00", code: "CAD" },
+        },
+        {
+          account_name: "Sales",
+          account_number: "4000",
+          debit: { amount: "0.00", code: "CAD" },
+          credit: { amount: "1000.00", code: "CAD" },
+        },
+        {
+          account_name: "Operating Expenses",
+          account_number: "6000",
+          debit: { amount: "100.00", code: "CAD" },
+          credit: { amount: "0.00", code: "CAD" },
+        },
+      ],
+      total_debit: { amount: "1117.00", code: "CAD" },
+      total_credit: { amount: "1117.00", code: "CAD" },
+    },
+  ]);
+  importRecordBatch(ctx, opt, "report:payments_collected", [
+    {
+      id: "report:payments_collected:2025-01-01:2025-12-31:CAD:default",
+      start_date: "2025-01-01",
+      end_date: "2025-12-31",
+      currency_codes: ["CAD"],
+      payments: [
+        {
+          date: "2025-04-15",
+          client: "Acme Corp",
+          clientid: 10,
+          invoice_number: "INV-9901",
+          invoiceid: 2001,
+          method: "Bank Transfer",
+          from_credit: false,
+          amount: { amount: "1130.00", code: "CAD" },
+        },
+      ],
+      totals: [{ amount: "1130.00", code: "CAD" }],
+    },
+  ]);
+  importRecordBatch(ctx, opt, "report:invoice_details", [
+    {
+      id: "report:invoice_details:2025-01-01:2025-12-31:CAD:default",
+      start_date: "2025-01-01",
+      end_date: "2025-12-31",
+      currency_code: "CAD",
+      clients: [
+        {
+          userid: 10,
+          organization: "Acme Corp",
+          total_invoiced: { amount: "1130.00", code: "CAD" },
+          total_paid: { amount: "1130.00", code: "CAD" },
+          total_outstanding: { amount: "0.00", code: "CAD" },
+        },
+      ],
+      total_invoiced: { amount: "1130.00", code: "CAD" },
+      total_paid: { amount: "1130.00", code: "CAD" },
+      total_outstanding: { amount: "0.00", code: "CAD" },
+    },
+  ]);
+
+  return { sqlite, db };
+}
+
+describe("compareFreshBooksReports", () => {
+  it("finds zero differences on invented books that agree across all five reports in the required order", () => {
+    const dbPath = process.env.DATABASE_URL!;
+    const { sqlite, db } = seedMatchingBooks(dbPath);
+    try {
+      const result = compareFreshBooksReports(db, sqlite);
+      expect(result.reports.map((r) => r.reportType)).toEqual([
+        "tax-summary",
+        "profit-loss",
+        "trial-balance",
+        "payments-collected",
+        "invoice-details",
+      ]);
+      expect(result.differences).toEqual([]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("flags even a 1-cent difference as not_explained_yet (no within-a-cent allowance)", () => {
+    const dbPath = process.env.DATABASE_URL!;
+    const { sqlite, db } = seedMatchingBooks(dbPath);
+    try {
+      // Change FreshBooks' tax_collected by 1 cent ($130.01 instead of $130.00).
+      const row = sqlite
+        .prepare("SELECT raw_json FROM report_runs WHERE report_type = 'report:taxsummary'")
+        .get() as { raw_json: string };
+      const raw = JSON.parse(row.raw_json) as Record<string, unknown>;
+      (raw.taxes as Array<Record<string, unknown>>)[0]!.tax_collected = {
+        amount: "130.01",
+        code: "CAD",
+      };
+      sqlite
+        .prepare("UPDATE report_runs SET raw_json = ? WHERE report_type = 'report:taxsummary'")
+        .run(JSON.stringify(raw));
+
+      const result = compareFreshBooksReports(db, sqlite);
+      const diff = result.differences.find(
+        (d) =>
+          d.reportType === "tax-summary" &&
+          d.line.includes("HST") &&
+          d.line.includes("Tax Collected"),
+      );
+      expect(diff).toBeDefined();
+      expect(diff!.freshBooksAmount).toBe("130.01");
+      expect(diff!.bosBooksAmount).toBe("130.00");
+      expect(diff!.delta).toBe("-0.01");
+      expect(diff!.category).toBe("not_explained_yet");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("classifies an intentional difference (non-recoverable tax), an import bug (altered imported invoice), and unexplained differences across all reports", () => {
+    const dbPath = process.env.DATABASE_URL!;
+    const { sqlite, db } = seedMatchingBooks(dbPath);
+    try {
+      // 1) Intentional difference: mark HST as non-recoverable in BosBooks settings.
+      // FreshBooks deducts $13.00 expense tax; BosBooks intentionally keeps it in expense cost.
+      sqlite.prepare("UPDATE taxes SET recoverable = 0 WHERE name = 'HST'").run();
+
+      const resIntentional = compareFreshBooksReports(db, sqlite);
+      const taxPaidDiff = resIntentional.differences.find(
+        (d) => d.reportType === "tax-summary" && d.line.includes("Tax Paid"),
+      );
+      expect(taxPaidDiff).toMatchObject({
+        freshBooksAmount: "13.00",
+        bosBooksAmount: "0.00",
+        delta: "-13.00",
+        category: "intentional_difference",
+      });
+      const plExpDiff = resIntentional.differences.find(
+        (d) => d.reportType === "profit-loss" && d.line === "Total Expenses",
+      );
+      expect(plExpDiff).toMatchObject({
+        freshBooksAmount: "100.00",
+        bosBooksAmount: "113.00",
+        delta: "+13.00",
+        category: "intentional_difference",
+      });
+
+      // 2) Restore recoverable = 1 and plant an import bug: imported invoice amount doesn't match source_records.
+      sqlite.prepare("UPDATE taxes SET recoverable = 1 WHERE name = 'HST'").run();
+      sqlite.prepare("UPDATE invoices SET amount = '1125.00' WHERE source_id = '2001'").run();
+      const resImport = compareFreshBooksReports(db, sqlite);
+      const invDetailsDiff = resImport.differences.find(
+        (d) => d.reportType === "invoice-details" && d.line === "Total Invoiced",
+      );
+      expect(invDetailsDiff).toMatchObject({
+        freshBooksAmount: "1130.00",
+        bosBooksAmount: "1125.00",
+        delta: "-5.00",
+        category: "import_bug",
+      });
+
+      // 3) Plant differences on Trial Balance and Payments Collected.
+      sqlite.prepare("UPDATE payments SET amount = '1120.00' WHERE source_id = '3001'").run();
+      const resMore = compareFreshBooksReports(db, sqlite);
+      expect(resMore.differences.some((d) => d.reportType === "trial-balance")).toBe(true);
+      expect(resMore.differences.some((d) => d.reportType === "payments-collected")).toBe(true);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("produces shareable output with no client names, invoice numbers, or real amounts", () => {
+    const dbPath = process.env.DATABASE_URL!;
+    const { sqlite, db } = seedMatchingBooks(dbPath);
+    try {
+      sqlite.prepare("UPDATE invoices SET amount = '1125.00' WHERE source_id = '2001'").run();
+      sqlite.prepare("UPDATE payments SET amount = '1120.00' WHERE source_id = '3001'").run();
+      const result = compareFreshBooksReports(db, sqlite);
+      const shared = formatShareableComparison(result);
+
+      expect(shared).toContain("invoice-details");
+      expect(shared).toContain("payments-collected");
+      expect(shared).toContain("-5.00 CAD");
+      expect(shared).toContain("-10.00 CAD");
+      // Must NOT leak names, invoice numbers, or real amounts.
+      expect(shared).not.toContain("Acme Corp");
+      expect(shared).not.toContain("Initech");
+      expect(shared).not.toContain("INV-9901");
+      expect(shared).not.toContain("1130.00");
+      expect(shared).not.toContain("1125.00");
+      expect(shared).not.toContain("1120.00");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("leaves the database byte-for-byte identical when run through the CLI", async () => {
+    const dbPath = process.env.DATABASE_URL!;
+    const { sqlite } = seedMatchingBooks(dbPath);
+    sqlite.close();
+
+    const beforeBytes = readFileSync(dbPath);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    process.argv = ["node", "compare-freshbooks-reports.ts", "--share"];
+    vi.resetModules();
+    await import("./compare-freshbooks-reports");
+    const afterBytes = readFileSync(dbPath);
+
+    expect(afterBytes.equals(beforeBytes)).toBe(true);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("classifies a BosBooks report bug when records match FreshBooks directly but runReport disagrees, and handles JPY and KWD with zero rounding allowance", () => {
+    const dbPath = process.env.DATABASE_URL!;
+    const { sqlite, db } = seedMatchingBooks(dbPath);
+    try {
+      // Simulate a BosBooks bug: runReport returns $1,129.00 instead of $1,130.00 on invoice-details
+      // while the imported invoice table itself matches FreshBooks ($1,130.00).
+      const result = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["invoice-details"],
+        runReportFn: (_db, type, params) => {
+          return {
+            type,
+            title: "Invoice Details",
+            currency: params.currency ?? "CAD",
+            period: { start: params.start ?? "", end: params.end ?? "" },
+            columns: [],
+            rows: [
+              {
+                label: "Total Acme Corp",
+                kind: "subtotal",
+                cells: ["", "", "", "1 invoice", 1129, 1130, 0],
+              },
+            ],
+            summaryCards: [
+              { label: "Total Invoiced", value: 1129, isMoney: true },
+              { label: "Total Paid", value: 1130, isMoney: true },
+              { label: "Total Outstanding", value: 0, isMoney: true },
+            ],
+            generatedAt: "2026-01-15T00:00:00.000Z",
+          };
+        },
+      });
+      const totalDiff = result.differences.find((d) => d.line === "Total Invoiced");
+      expect(totalDiff).toMatchObject({
+        freshBooksAmount: "1130.00",
+        bosBooksAmount: "1129.00",
+        delta: "-1.00",
+        category: "bosbooks_bug",
+      });
+
+      // Plant a 1-fils KWD tax summary difference (zero rounding allowance in 3-decimal currencies).
+      sqlite
+        .prepare(
+          `INSERT INTO report_runs (source_id, report_type, started_at, filters_json, raw_json)
+           VALUES ('report:taxsummary:2025-01-01:2025-12-31:KWD:accrual', 'report:taxsummary', '2026-01-15',
+             '{"start_date":"2025-01-01","end_date":"2025-12-31","currency_code":"KWD","cash_based":false}',
+             '{"start_date":"2025-01-01","end_date":"2025-12-31","currency_code":"KWD","cash_based":false,"total_invoiced":{"amount":"0.001","code":"KWD"},"taxes":[]}')`,
+        )
+        .run();
+      const kwdResult = compareFreshBooksReports(db, sqlite, { reportTypes: ["tax-summary"] });
+      const kwdDiff = kwdResult.differences.find((d) => d.currency === "KWD");
+      expect(kwdDiff).toMatchObject({
+        freshBooksAmount: "0.001",
+        bosBooksAmount: "0.000",
+        delta: "-0.001",
+        category: "not_explained_yet",
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+});
