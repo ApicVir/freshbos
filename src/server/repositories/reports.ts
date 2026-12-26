@@ -3300,16 +3300,30 @@ function buildReport(
         : sumMoney(periodInvoices.map((i) => i.amount));
       // Total Invoiced covers the documents Taxable Invoiced does (#378): other income (cash, on its
       // date, either basis) adds, and a sales credit note takes off, on its date (accrual) or as it
-      // is refunded (cash), the same as its tax.
-      const otherIncomeInPeriod = sumMoney(
-        visible(db.select().from(otherIncomes).all())
-          .filter(
-            (oi) =>
-              oi.visibilityState !== 1 &&
-              (oi.currencyCode || baseCurrency).toUpperCase() === currency &&
-              inRange(oi.date, period.start, period.end),
-          )
-          .map((oi) => n(oi.amount)),
+      // is refunded (cash), the same as its tax. Refunded tips / Card Rounding keep their original
+      // receipt on their own date and take off each refund on its date, matching Profit & Loss (#712).
+      const reportRefunds = getReportRefunds();
+      const visibleOtherIncomes = visible(db.select().from(otherIncomes).all()).filter(
+        (oi) =>
+          oi.visibilityState !== 1 && (oi.currencyCode || baseCurrency).toUpperCase() === currency,
+      );
+      const otherIncomeIds = new Set(visibleOtherIncomes.map((oi) => oi.sourceId));
+      const otherIncomeInPeriod = addMoney(
+        sumMoney(
+          visibleOtherIncomes
+            .filter((oi) => inRange(oi.date, period.start, period.end))
+            .map((oi) => reportRefunds.received.get(`otherIncomes:${oi.sourceId}`) ?? n(oi.amount)),
+        ),
+        -sumMoney(
+          reportRefunds.lines
+            .filter(
+              (l) =>
+                l.table === "otherIncomes" &&
+                otherIncomeIds.has(l.sourceId) &&
+                inRange(l.date, period.start, period.end),
+            )
+            .map((l) => l.amount),
+        ),
       );
       const salesCreditsInPeriod = isCashTax
         ? sumMoney(
