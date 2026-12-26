@@ -1,4 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import {
+  actionSavesMoney,
+  canonicalMoneyKind,
+  IDEMPOTENCY_CONFLICT_MESSAGE,
+  lookupReceipt,
+  normalizeRequestId,
+  saveReceipt,
+} from "../request-receipts";
 import { assertDemoTemplateRoom } from "../demo/limits";
 import { documentStyleForUpdate } from "../../shared/document-style";
 import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
@@ -78,6 +86,7 @@ import {
   recurringExpenses,
   recurringProfiles,
   recurringRuns,
+  requestReceipts,
   autobillRetries,
   retainers,
   sentEmails,
@@ -393,6 +402,8 @@ export type ResourceWriteOptions = {
    * template's own line). Never set from a request body.
    */
   rebillFlatProjects?: boolean;
+  /** Runs in the transaction of a generate_invoice action, with the invoice it made. */
+  onInvoiced?: (invoiceSourceId: string) => void;
 };
 
 /** Error carrying an HTTP status for the route error handler (e.g. 409 for a refused delete). */
@@ -3748,6 +3759,15 @@ function findClientContact(db: DatabaseClient, sourceId: string, lookup?: Resour
   if (!row) return undefined;
   if (explicitClient && row.clientSourceId !== explicitClient) return undefined;
   return row;
+}
+
+/**
+ * The record an earlier save made, for a repeat of that save, or undefined once it was deleted: the
+ * repeat then says so instead of answering "saved" for a record that no longer counts.
+ */
+export function getSavedResource(db: DatabaseClient, resource: ResourceName, sourceId: string) {
+  const row = getResource(db, resource, sourceId);
+  return row && (row as { visibilityState?: unknown }).visibilityState === 1 ? undefined : row;
 }
 
 export function getResource(
@@ -14906,6 +14926,16 @@ const ACTION_TABLES: Record<string, ResourceName> = {
   keep_supplier_credit: "billPayments",
 };
 
+function savedCreditPayment(db: DatabaseClient, sourceId: string) {
+  const payment = getSavedResource(db, "payments", sourceId);
+  if (!payment)
+    throw httpError(
+      409,
+      "This credit application was already recorded and has since been deleted.",
+    );
+  return payment;
+}
+
 export async function executeResourceAction(
   db: DatabaseClient,
   resource: ResourceName,
@@ -14927,10 +14957,89 @@ export async function executeResourceAction(
     return result;
   }
   return inTransaction(db, () => {
+    const actionReqId = actionSavesMoney(resource, action)
+      ? (normalizeRequestId(body.clientRequestId) ?? normalizeRequestId(body.requestId))
+      : null;
+    let receipt: ReturnType<typeof lookupReceipt> | null = null;
+    if (actionReqId) {
+      const { clientRequestId: _cid, requestId: _rid, ...payloadBody } = body;
+      const scope = [
+        options.actor?.userSourceId ?? "",
+        `action:${action}`,
+        ...(action === "duplicate" ? [canonicalMoneyKind(resource)] : []),
+      ];
+      const payload =
+        action === "refund_credit"
+          ? { sourceId, body: payloadBody }
+          : { resource: canonicalMoneyKind(resource), sourceId, body: payloadBody };
+      receipt = lookupReceipt(db, scope, actionReqId, payload);
+      if (receipt.prior) {
+        if (action === "refund_credit") {
+          const saved = receipt.prior.result as { sourceId: string; refundId: string };
+          const cn = getResource(db, "creditNotes", saved.sourceId);
+          const refund =
+            cn && isRecord(cn)
+              ? creditRefunds(cn.rawJson).find((r) => r.id === saved.refundId)
+              : undefined;
+          if (!cn || !refund)
+            throw httpError(
+              409,
+              "This credit refund was already recorded and has since been deleted.",
+            );
+          return { ok: true, data: cn, refund, replayed: true };
+        }
+        if (action === "duplicate") {
+          const saved = receipt.prior.result as { sourceId: string };
+          const copy = getSavedResource(db, resource, saved.sourceId);
+          if (!copy) throw httpError(409, "This copy was already made and has since been deleted.");
+          return { ok: true, data: copy, sourceId: saved.sourceId, replayed: true };
+        }
+        const saved = receipt.prior.result as {
+          invoiceSourceId: string;
+          creditNoteSourceId: string | null;
+          paymentSourceId: string;
+        };
+        const inv = getResource(db, "invoices", saved.invoiceSourceId);
+        const cn = saved.creditNoteSourceId
+          ? getResource(db, "creditNotes", saved.creditNoteSourceId)
+          : null;
+        const payment = savedCreditPayment(db, saved.paymentSourceId);
+        if (
+          inv &&
+          isRecord(inv) &&
+          options.canSeeClient &&
+          !options.canSeeClient(str((inv as Record<string, unknown>).clientSourceId))
+        )
+          throw httpError(404, "Not found");
+        return { ok: true, data: inv, creditNote: cn, payment, replayed: true };
+      }
+    }
     const result = executeSyncResourceAction(db, resource, sourceId, action, body, options);
     if (resource === "invoices") syncInvoiceInventory(db, sourceId);
     afterRecurringWrite(db, resource, sourceId);
     assertCreatedRecordsUnlocked(db, resource, action, result);
+    if (action === "generate_invoice" && "invoiceSourceId" in result && result.invoiceSourceId)
+      options.onInvoiced?.(String(result.invoiceSourceId));
+    if (receipt && result.ok && !("replayed" in result && result.replayed)) {
+      if (action === "refund_credit") {
+        const refundId = String((result as { refund?: { id?: unknown } }).refund?.id ?? "");
+        saveReceipt(db, receipt.key, receipt.fingerprint, { sourceId, refundId });
+      } else if (action === "duplicate") {
+        const copyId = String((result as { sourceId?: unknown }).sourceId ?? "");
+        saveReceipt(db, receipt.key, receipt.fingerprint, { sourceId: copyId });
+      } else if (action === "apply_credit") {
+        const res = result as {
+          data?: { sourceId?: unknown };
+          creditNote?: { sourceId?: unknown } | null;
+          payment?: { sourceId?: unknown };
+        };
+        saveReceipt(db, receipt.key, receipt.fingerprint, {
+          invoiceSourceId: String(res.data?.sourceId ?? ""),
+          creditNoteSourceId: res.creditNote?.sourceId ? String(res.creditNote.sourceId) : null,
+          paymentSourceId: String(res.payment?.sourceId ?? ""),
+        });
+      }
+    }
     return result;
   });
 }
@@ -15937,11 +16046,10 @@ function executeSyncResourceAction(
       // right before the invoice is emailed and marked sent.
       if (!options.allowDraftInvoice) assertInvoiceTakesPayments(db, { invoiceSourceId });
 
-      // A request id makes a double click (or a retried request) apply the credit once: a request
-      // whose id is already on a credit payment gets that payment back, flagged as a replay.
-      const requestId = str(body.requestId);
-      if (requestId && !/^[A-Za-z0-9_-]{8,64}$/.test(requestId))
-        throw httpError(400, "requestId must be 8 to 64 letters, digits, - or _");
+      // A request id makes a double click (or a retried request) apply the credit once.
+      // Legacy fallback: payments applied before request_receipts kept their request_id in raw_json.
+      const requestId =
+        normalizeRequestId(body.requestId) ?? normalizeRequestId(body.clientRequestId);
       if (requestId) {
         const prior = db
           .select()
@@ -15950,19 +16058,30 @@ function executeSyncResourceAction(
             and(
               eq(payments.invoiceSourceId, inv.sourceId),
               sql`json_extract(${payments.rawJson}, '$.request_id') = ${requestId}`,
+              // A payment with a receipt is another person's save that used the same id.
+              sql`NOT EXISTS (SELECT 1 FROM ${requestReceipts} WHERE json_extract(${requestReceipts.resultJson}, '$.paymentSourceId') = ${payments.sourceId})`,
             ),
           )
           .get();
-        if (prior)
+        if (prior) {
+          const askedCredit =
+            resource === "creditNotes" ? sourceId : str(body.creditNoteSourceId ?? body.creditid);
+          const asked = str(body.amount);
+          if (
+            (askedCredit && askedCredit !== prior.creditNoteSourceId) ||
+            (asked && parseMinor(asked, 3) !== parseMinor(prior.amount, 3))
+          )
+            throw httpError(409, IDEMPOTENCY_CONFLICT_MESSAGE);
           return {
             ok: true,
             data: getResource(db, "invoices", inv.sourceId),
             creditNote: prior.creditNoteSourceId
               ? getResource(db, "creditNotes", prior.creditNoteSourceId)
               : null,
-            payment: getResource(db, "payments", prior.sourceId),
+            payment: savedCreditPayment(db, prior.sourceId),
             replayed: true,
           };
+        }
       }
       // A fraction in a whole-unit currency is checked below: only the exact residue of the credit
       // or the invoice may be applied (#508).
@@ -16132,7 +16251,11 @@ function executeSyncResourceAction(
       assertDateUnlocked(db, dateVal, "refund");
       assertCreditDatedBy(cn, dateVal, "refunded");
       const refunds = creditRefunds(cn.rawJson);
-      const nextId = String(refunds.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1);
+      // A receipt outlives a deleted refund. Its id must never match a replacement.
+      const nextId =
+        normalizeRequestId(body.clientRequestId) || normalizeRequestId(body.requestId)
+          ? crypto.randomUUID()
+          : String(refunds.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1);
       const refund = {
         id: nextId,
         amount: storedMoney(fromMinor(amountMinor, 3), currency),
