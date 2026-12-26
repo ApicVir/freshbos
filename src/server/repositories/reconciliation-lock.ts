@@ -6,7 +6,7 @@
  * bill payment) is locked too: its amount and date can't change and it can't be deleted. Undoing
  * the reconciliation lifts the lock.
  */
-import { and, eq, not } from "drizzle-orm";
+import { and, eq, not, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
   bankReconciliationItems,
@@ -145,6 +145,34 @@ export function assertRecordUpdatable(
 /** Refuses to change or delete a bank transaction in a completed reconciliation. */
 export function assertBankTransactionUnlocked(db: DatabaseClient, txSourceId: string) {
   if (isBankTransactionReconciled(db, txSourceId)) throw lockError(RECONCILED_LOCK_MESSAGE);
+}
+
+/**
+ * When a matched record's amount, currency or direction changes, any bank line matched to it
+ * (alone or as one of several records) is unmatched again so the ledger never stays out of sync.
+ * Refuses (409) when that bank line is in a completed reconciliation or a locked period.
+ */
+export function unmatchEditedRecord(db: DatabaseClient, resource: string, sourceId: string): void {
+  const txIds = matchedTransactionIds(db, resource, sourceId);
+  if (txIds.length === 0) return;
+  for (const txId of txIds) {
+    assertBankTransactionUnlocked(db, txId);
+    assertTransactionUnlocked(db, "bankTransactions", txId);
+  }
+  for (const txId of txIds) {
+    db.delete(bankTransactionMatches)
+      .where(eq(bankTransactionMatches.bankTransactionSourceId, txId))
+      .run();
+    db.update(bankTransactions)
+      .set({
+        status: "unmatched",
+        // The edited record is still in the books. Sync must not create another expense.
+        rawJson: sql`json_set(coalesce(${bankTransactions.rawJson}, '{}'), '$.reviewReason', 'changed match')`,
+        ...(resource === "expenses" ? { matchedExpenseSourceId: null } : {}),
+      })
+      .where(eq(bankTransactions.sourceId, txId))
+      .run();
+  }
 }
 
 /**

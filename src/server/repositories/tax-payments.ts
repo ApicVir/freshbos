@@ -32,6 +32,7 @@ import {
   assertRecordDeletable,
   assertRecordUpdatable,
   isRecordReconciled,
+  unmatchEditedRecord,
 } from "./reconciliation-lock";
 import { inTransaction } from "./resources";
 
@@ -293,6 +294,12 @@ export function updateTaxPayment(
       .set({ ...values, updatedAt: new Date().toISOString() })
       .where(eq(taxPayments.sourceId, sourceId))
       .run();
+    if (
+      existing.amountMinor !== values.amountMinor ||
+      existing.currencyCode.toUpperCase() !== values.currencyCode.toUpperCase()
+    ) {
+      unmatchEditedRecord(db, "taxPayments", sourceId);
+    }
     return getTaxPayment(db, sourceId);
   });
 }

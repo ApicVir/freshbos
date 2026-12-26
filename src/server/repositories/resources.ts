@@ -22,6 +22,7 @@ import {
   assertRecordDeletable,
   assertRecordUpdatable,
   dropOneWayTransfer,
+  unmatchEditedRecord,
 } from "./reconciliation-lock";
 import { assertDocumentNumberFree, nextDocumentNumber } from "./document-numbers";
 import {
@@ -10465,6 +10466,15 @@ function assertTemplateNextDateNotPast(
   throw httpError(400, "The next issue date can't be in the past. Choose today or a later date.");
 }
 
+/** Resources whose bank matches depend on their stored amount and currency. */
+const BANK_MATCHED_RESOURCES = new Set<ResourceName>([
+  "expenses",
+  "payments",
+  "otherIncome",
+  "otherIncomes",
+  "billPayments",
+]);
+
 export function updateTypedResource(
   db: DatabaseClient,
   resource: ResourceName,
@@ -10476,7 +10486,23 @@ export function updateTypedResource(
   validateResourceBody(unwrapBody(rawBody, resource));
   return inTransaction(db, () => {
     const tracked = resource === "items" ? itemTracksInventory(db, sourceId) : false;
+    const prevMatched = BANK_MATCHED_RESOURCES.has(resource)
+      ? (getResource(db, resource, sourceId, lookup) as Record<string, unknown> | undefined)
+      : undefined;
     const updated = updateTypedResourceImpl(db, resource, sourceId, rawBody, lookup, options);
+    // A deleted record holds no match: one it has now was made by this edit, for its new amount.
+    if (prevMatched && Number(prevMatched.visibilityState ?? 0) !== 1 && isRecord(updated)) {
+      const next = updated as Record<string, unknown>;
+      // Imported records can lack a currency code: they are in the business's currency.
+      const currencyOf = (r: Record<string, unknown>) =>
+        (str(r.currencyCode) || getBusinessProfile(db).currency).toUpperCase();
+      if (
+        parseMinor(prevMatched.amount as string, 3) !== parseMinor(next.amount as string, 3) ||
+        currencyOf(prevMatched) !== currencyOf(next)
+      ) {
+        unmatchEditedRecord(db, resource, sourceId);
+      }
+    }
     afterInventoryWrite(
       db,
       resource,
