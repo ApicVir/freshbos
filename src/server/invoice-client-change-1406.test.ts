@@ -184,6 +184,32 @@ describe("changing the client of a part-paid invoice (#1406)", () => {
     expect(ord?.clientSourceId).toBe(acme);
   }, 30_000);
 
+  it("checks the project lines saved in the same edit as a client change", async () => {
+    const { app, acme, initech, invoice } = await setup();
+    const inv = await invoice(acme, 100);
+    const project = await app.request("POST", "/api/resources/projects", {
+      title: "Spring catalog",
+      clientSourceId: acme,
+    });
+    expect(project.status).toBe(201);
+    const path = `/api/resources/invoices/${inv}`;
+    const line = {
+      name: "Work",
+      qty: 1,
+      unitCost: 100,
+      projectSourceId: project.json.data.sourceId,
+    };
+    const moved = await app.request("PUT", path, { clientSourceId: initech, lines: [line] });
+    expect(moved.status).toBe(409);
+    expect((await app.request("GET", path)).json.data.clientSourceId).toBe(acme);
+    expect((await app.request("PUT", path, { lines: [line] })).status).toBe(200);
+    const unlinked = await app.request("PUT", path, {
+      clientSourceId: initech,
+      lines: [{ name: "New work", qty: 1, unitCost: 100 }],
+    });
+    expect(unlinked.status).toBe(200);
+  });
+
   it("refuses moving an invoice linked to another client's project or billed expense", async () => {
     const { app, acme, initech } = await setup();
     const proj = (

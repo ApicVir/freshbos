@@ -7389,8 +7389,7 @@ function assertInvoiceLinksMovable(
   db: DatabaseClient,
   invoiceSourceId: string,
   clientSourceId: string | null,
-  prevRaw: Record<string, unknown>,
-  body: Body,
+  nextRaw: Record<string, unknown>,
 ) {
   const label = invoiceLabel(db, invoiceSourceId);
   const activePaymentIds = db
@@ -7426,11 +7425,7 @@ function assertInvoiceLinksMovable(
   }
 
   const projectIds = projectsOnInvoice(db, invoiceSourceId);
-  const projectLinkUpdate =
-    (body.projectSourceId ?? body.project_id ?? body.projectid) !== undefined;
-  const invoiceProject = projectLinkUpdate
-    ? str(body.projectSourceId ?? body.project_id ?? body.projectid)
-    : str(prevRaw.project_id ?? prevRaw.projectSourceId);
+  const invoiceProject = str(nextRaw.project_id ?? nextRaw.projectSourceId);
   if (invoiceProject) projectIds.add(invoiceProject);
 
   const billedExpenses = db
@@ -10925,10 +10920,7 @@ function updateTypedResourceImpl(
       // current client in a way that can't move: their credit, or a Stripe or PayPal charge (#1406).
       const movingToClient =
         clientSourceId !== ((existing.clientSourceId as string | null) ?? null);
-      if (movingToClient) {
-        assertInvoicePaymentsMovable(db, sourceId);
-        assertInvoiceLinksMovable(db, sourceId, clientSourceId, prevRaw, body);
-      }
+      if (movingToClient) assertInvoicePaymentsMovable(db, sourceId);
 
       const hasLinesUpdate = Array.isArray(body.lines);
       const hasDiscountTotal = setsDiscountTotal(body, existing, currency);
@@ -11287,6 +11279,8 @@ function updateTypedResourceImpl(
       if (restoringDeleted && existing.estimateSourceId)
         relinkConvertedEstimate(db, String(existing.estimateSourceId), sourceId);
       const relinked = restoringDeleted ? relinkRestoredInvoice(db, sourceId) : new Set<string>();
+      // This edit can add or remove links. Check the resulting set before the transaction commits.
+      if (movingToClient) assertInvoiceLinksMovable(db, sourceId, clientSourceId, nextRaw);
       db.update(invoices)
         .set({
           clientSourceId,
