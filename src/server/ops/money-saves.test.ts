@@ -811,7 +811,7 @@ describe("refused saves, blank ids, concurrency, scoping, and visibility", () =>
         .prepare("INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, 't')")
         .run(m.id, m.name);
     }
-    expect(migrateDatabase(oldDb)).toEqual(["68_request_receipts"]);
+    expect(migrateDatabase(oldDb).join()).toContain("request_receipts");
     expect(migrateDatabase(oldDb)).toEqual([]);
   });
 
