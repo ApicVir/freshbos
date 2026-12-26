@@ -1094,6 +1094,13 @@ function coverageLines(result: ComparisonResult): string[] {
   return [result.reports.length === 0 ? "Nothing was compared." : "What was compared:", ...lines];
 }
 
+/** How far apart, without giving a real amount away: with one side at zero the difference is one. */
+export function shareableDelta(d: ReportDifference): string {
+  if (Number(d.bosBooksAmount) === 0) return "only in FreshBooks";
+  if (Number(d.freshBooksAmount) === 0) return "only in BosBooks";
+  return `${d.delta} ${d.currency}`;
+}
+
 /**
  * Formats a comparison for sharing: report, redacted line, kind of difference and delta only.
  * Contains no client/vendor/business names, no invoice numbers, and no real amounts.
@@ -1101,7 +1108,7 @@ function coverageLines(result: ComparisonResult): string[] {
 export function formatShareableComparison(result: ComparisonResult): string {
   const lines = result.differences.map(
     (d) =>
-      `- [${d.reportType}] (${periodText(d.period)}, ${d.currency}, ${d.basis}) | line: ${d.shareableLine} | kind: ${d.category} | diff: ${d.delta} ${d.currency}`,
+      `- [${d.reportType}] (${periodText(d.period)}, ${d.currency}, ${d.basis}) | line: ${d.shareableLine} | kind: ${d.category} | diff: ${shareableDelta(d)}`,
   );
   if (lines.length > 0)
     lines.unshift(

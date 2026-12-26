@@ -537,6 +537,30 @@ describe("compareFreshBooksReports", () => {
     }
   });
 
+  it("doesn't share a real amount as the size of a difference when only one side has the line", async () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    try {
+      // The payment is missing from BosBooks, so the difference is the payment itself.
+      sqlite.prepare("DELETE FROM payments WHERE source_id = '3001'").run();
+      const result = compareFreshBooksReports(db, sqlite);
+      expect(result.differences.some((d) => d.delta === "-1130.00")).toBe(true);
+      const shared = formatShareableComparison(result);
+      expect(shared).toContain("diff: only in FreshBooks");
+      expect(shared).not.toContain("1130.00");
+    } finally {
+      sqlite.close();
+    }
+    let printed = "";
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      printed += String(line);
+    });
+    process.argv = ["node", "compare-freshbooks-reports.ts", "--share", "--json"];
+    vi.resetModules();
+    await import("./compare-freshbooks-reports");
+    expect(printed).toContain("only in FreshBooks");
+    expect(printed).not.toContain("1130.00");
+  });
+
   it("leaves the database byte-for-byte identical when run through the CLI", async () => {
     const dbPath = process.env.DATABASE_URL!;
     const { sqlite } = seedMatchingBooks(dbPath);

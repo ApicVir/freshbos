@@ -7,6 +7,7 @@ import {
   compareFreshBooksReports,
   formatDetailedComparison,
   formatShareableComparison,
+  shareableDelta,
 } from "./lib/compare-freshbooks-reports";
 import type { ComparedReportType } from "./lib/compare-freshbooks-reports";
 
@@ -70,7 +71,7 @@ if (process.argv.includes("--help")) {
                   basis: d.basis,
                   line: d.shareableLine,
                   category: d.category,
-                  delta: d.delta,
+                  delta: shareableDelta(d),
                 })),
               },
               null,
