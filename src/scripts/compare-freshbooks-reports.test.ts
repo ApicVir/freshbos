@@ -242,6 +242,22 @@ function seedMatchingBooks(dbPath: string) {
   return { sqlite, db };
 }
 
+/** Changes a saved FreshBooks report, as if FreshBooks had answered differently. */
+function changeReport(
+  sqlite: ReturnType<typeof createDatabase>["sqlite"],
+  type: string,
+  change: (raw: Record<string, unknown>) => void,
+) {
+  const row = sqlite
+    .prepare("SELECT raw_json FROM report_runs WHERE report_type = ?")
+    .get(type) as { raw_json: string };
+  const raw = JSON.parse(row.raw_json) as Record<string, unknown>;
+  change(raw);
+  sqlite
+    .prepare("UPDATE report_runs SET raw_json = ? WHERE report_type = ?")
+    .run(JSON.stringify(raw), type);
+}
+
 describe("compareFreshBooksReports", () => {
   it("finds zero differences on invented books that agree across all five reports in the required order", () => {
     const dbPath = process.env.DATABASE_URL!;
@@ -342,6 +358,66 @@ describe("compareFreshBooksReports", () => {
       const resMore = compareFreshBooksReports(db, sqlite);
       expect(resMore.differences.some((d) => d.reportType === "trial-balance")).toBe(true);
       expect(resMore.differences.some((d) => d.reportType === "payments-collected")).toBe(true);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("doesn't let one changed record explain a difference of another size", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    try {
+      // A $1 expense that differs from FreshBooks' copy, beside $500 missing from BosBooks' report.
+      sqlite.prepare("UPDATE expenses SET amount = '112.00' WHERE source_id = '4001'").run();
+      changeReport(sqlite, "report:taxsummary", (r) => {
+        r.total_invoiced = { amount: "1630.00", code: "CAD" };
+      });
+      const diffs = compareFreshBooksReports(db, sqlite).differences;
+      const invoiced = diffs.find(
+        (d) => d.reportType === "tax-summary" && d.line === "Total Invoiced",
+      );
+      expect(invoiced).toMatchObject({ delta: "-500.00", category: "not_explained_yet" });
+      expect(invoiced!.reason).toContain("expense 4001");
+      expect(diffs.map((d) => d.category)).not.toContain("import_bug");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("doesn't call a record someone edited in BosBooks after the import an import bug", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    try {
+      sqlite
+        .prepare(
+          "UPDATE invoices SET amount = '1125.00', updated_at = '2026-02-01T10:00:00.000Z' WHERE source_id = '2001'",
+        )
+        .run();
+      const diffs = compareFreshBooksReports(db, sqlite).differences;
+      expect(
+        diffs.find((d) => d.reportType === "invoice-details" && d.line === "Total Invoiced"),
+      ).toMatchObject({
+        delta: "-5.00",
+        category: "not_explained_yet",
+        reason: expect.stringContaining("invoice 2001 (edited in BosBooks since)"),
+      });
+      expect(diffs.map((d) => d.category)).not.toContain("import_bug");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("doesn't blame the payments report for other income FreshBooks left out", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    try {
+      sqlite
+        .prepare(
+          `INSERT INTO other_incomes (source_id, source_name, currency_code, amount, date, visibility_state, raw_json)
+           VALUES ('oi-1', 'Shop', 'CAD', '40.00', '2025-05-01', 0, '{}')`,
+        )
+        .run();
+      const total = compareFreshBooksReports(db, sqlite).differences.find(
+        (d) => d.line === "Total Collected",
+      );
+      expect(total).toMatchObject({ delta: "+40.00", category: "not_explained_yet" });
     } finally {
       sqlite.close();
     }

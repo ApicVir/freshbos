@@ -9,6 +9,7 @@ import { runReport } from "../../server/repositories/reports";
 import type { Params, Report } from "../../server/repositories/reports";
 import { bills, expenses, taxes } from "../../db/schema";
 import { formatMinor, moneyDecimals, parseMinor } from "../../shared/money";
+import { isReceivableInvoice } from "../../shared/receivables";
 
 export type ComparedReportType =
   | "tax-summary"
@@ -155,193 +156,161 @@ class Redactor {
   }
 }
 
-type ImportAudit = {
-  invoiceMismatchCount: number;
-  paymentMismatchCount: number;
-  expenseMismatchCount: number;
-  missingExpenseTaxAmountCount: number;
-  hasLocalRecords: boolean;
-  directInvoiceTotalMinor: number;
-  directPaymentTotalMinor: number;
+type RecordTable = "invoices" | "payments" | "expenses";
+type RecordCopy = { amount: string | null; code: string; date: string | null; counts: boolean };
+/** FreshBooks' own copy of an imported record (null: made in BosBooks) beside BosBooks' (null: missing). */
+type RecordPair = {
+  label: string;
+  freshBooks: RecordCopy | null;
+  bosBooks: RecordCopy | null;
+  editedHere: boolean;
+  missingTaxAmount: boolean;
+};
+
+function loadRecordPairs(
+  sqlite: Database.Database,
+  baseCurrency: string,
+): Record<RecordTable, RecordPair[]> {
+  const codeOf = (c: string | null) => (c?.trim() ? c.trim().toUpperCase() : baseCurrency);
+  const missingTax = new Set(
+    (
+      sqlite
+        .prepare(
+          "SELECT expense_source_id AS id FROM expense_taxes WHERE CAST(tax_percent AS REAL) > 0 AND CAST(COALESCE(tax_amount, '0') AS REAL) = 0",
+        )
+        .all() as Array<{ id: string }>
+    ).map((r) => r.id),
+  );
+  const load = (table: RecordTable, columns: string): RecordPair[] => {
+    const copies = new Map(
+      (
+        sqlite
+          .prepare("SELECT source_id, raw_json FROM source_records WHERE endpoint_id = ?")
+          .all(table) as Array<{ source_id: string; raw_json: string }>
+      ).map((r) => [r.source_id, parseJson(r.raw_json)]),
+    );
+    const rows = new Map(
+      (
+        sqlite
+          .prepare(
+            `SELECT source_id, amount, currency_code, visibility_state, updated_at, ${columns} FROM ${table}`,
+          )
+          .all() as JsonRecord[]
+      ).map((r) => [String(r.source_id), r]),
+    );
+    return [...new Set([...copies.keys(), ...rows.keys()])].map((id) => {
+      const raw = copies.get(id);
+      const row = rows.get(id);
+      const amount = money(raw?.amount);
+      // Payments made from a credit aren't cash, and drafts aren't invoiced yet.
+      const counts = (r: JsonRecord) =>
+        table === "invoices"
+          ? isReceivableInvoice({
+              status: stringOrNull(r.status),
+              v3Status: stringOrNull(r.v3_status),
+              displayStatus: stringOrNull(r.display_status),
+              visibilityState: Number(r.vis_state ?? r.visibility_state ?? 0),
+            })
+          : Number(r.vis_state ?? r.visibility_state ?? 0) !== 1 && !row?.from_credit;
+      return {
+        label: `${table.slice(0, -1)} ${id}`,
+        freshBooks: raw
+          ? {
+              amount: amount.amount,
+              code: codeOf(stringOrNull(raw.currency_code) ?? amount.code),
+              date: stringOrNull(table === "invoices" ? raw.create_date : raw.date),
+              counts: counts(raw),
+            }
+          : null,
+        bosBooks: row
+          ? {
+              amount: stringOrNull(row.amount),
+              code: codeOf(stringOrNull(row.currency_code)),
+              date: stringOrNull(row.date),
+              counts: counts(row),
+            }
+          : null,
+        // The import stores FreshBooks' own time, and every edit in BosBooks replaces it.
+        editedHere: Boolean(
+          raw && row && stringOrNull(row.updated_at) !== stringOrNull(raw.updated),
+        ),
+        missingTaxAmount: table === "expenses" && missingTax.has(id),
+      };
+    });
+  };
+  return {
+    invoices: load("invoices", "create_date AS date, status, v3_status, display_status"),
+    payments: load("payments", "date, from_credit"),
+    expenses: load("expenses", "date"),
+  };
+}
+
+type RecordAudit = {
+  /** BosBooks minus FreshBooks over the imported records; null when some were edited here since. */
+  importedDelta: Record<RecordTable, number | null>;
+  /** What BosBooks' records add up to; null when some aren't from FreshBooks. */
+  recordTotal: Record<RecordTable, number | null>;
+  /** Records in this period that no longer match FreshBooks' copy: where to look first. */
+  leads: string[];
 };
 
 function auditPeriodRecords(
   sqlite: Database.Database,
+  pairs: Record<RecordTable, RecordPair[]>,
   period: { start: string; end: string },
   currency: string,
   baseCurrency: string,
-): ImportAudit {
+): RecordAudit {
   const decimals = moneyDecimals(currency);
-  const codeOf = (c: string | null | undefined) =>
-    c?.trim() ? c.trim().toUpperCase() : baseCurrency;
-
-  const fbInvoices = new Map<string, JsonRecord>();
-  for (const r of sqlite
-    .prepare("SELECT source_id, raw_json FROM source_records WHERE endpoint_id = 'invoices'")
-    .all() as Array<{ source_id: string; raw_json: string }>) {
-    fbInvoices.set(r.source_id, parseJson(r.raw_json));
-  }
-  const fbPayments = new Map<string, JsonRecord>();
-  for (const r of sqlite
-    .prepare("SELECT source_id, raw_json FROM source_records WHERE endpoint_id = 'payments'")
-    .all() as Array<{ source_id: string; raw_json: string }>) {
-    fbPayments.set(r.source_id, parseJson(r.raw_json));
-  }
-  const fbExpenses = new Map<string, JsonRecord>();
-  for (const r of sqlite
-    .prepare("SELECT source_id, raw_json FROM source_records WHERE endpoint_id = 'expenses'")
-    .all() as Array<{ source_id: string; raw_json: string }>) {
-    fbExpenses.set(r.source_id, parseJson(r.raw_json));
-  }
-
-  let invoiceMismatchCount = 0;
-  let paymentMismatchCount = 0;
-  let expenseMismatchCount = 0;
-  let missingExpenseTaxAmountCount = 0;
-  let hasLocalRecords = false;
-  let directInvoiceTotalMinor = 0;
-  let directPaymentTotalMinor = 0;
-
-  const bbInvoices = sqlite
-    .prepare(
-      "SELECT source_id, create_date, currency_code, amount, status, visibility_state FROM invoices",
-    )
-    .all() as Array<{
-    source_id: string;
-    create_date: string | null;
-    currency_code: string | null;
-    amount: string | null;
-    status: string | null;
-    visibility_state: number | null;
-  }>;
-  const bbInvMap = new Map(bbInvoices.map((r) => [r.source_id, r]));
-
-  for (const inv of bbInvoices) {
-    if (
-      inv.visibility_state !== 1 &&
-      codeOf(inv.currency_code) === currency &&
-      inRange(inv.create_date, period.start, period.end)
-    ) {
-      const st = (inv.status ?? "").toLowerCase();
-      if (st !== "draft" && st !== "1") {
-        directInvoiceTotalMinor += parseMinor(inv.amount, decimals);
-      }
-      if (!fbInvoices.has(inv.source_id)) hasLocalRecords = true;
-    }
-  }
-  for (const [id, raw] of fbInvoices) {
-    const code = codeOf(stringOrNull(raw.currency_code) ?? money(raw.amount).code);
-    if (code !== currency || !inRange(stringOrNull(raw.create_date), period.start, period.end))
-      continue;
-    const bb = bbInvMap.get(id);
-    if (!bb) {
-      invoiceMismatchCount += 1;
-      continue;
-    }
-    const fbAmt = parseMinor(money(raw.amount).amount, decimals);
-    const bbAmt = parseMinor(bb.amount, decimals);
-    if (fbAmt !== bbAmt || codeOf(bb.currency_code) !== code) {
-      invoiceMismatchCount += 1;
-    }
-  }
-
-  const bbPayments = sqlite
-    .prepare(
-      "SELECT source_id, date, currency_code, amount, from_credit, visibility_state FROM payments",
-    )
-    .all() as Array<{
-    source_id: string;
-    date: string | null;
-    currency_code: string | null;
-    amount: string | null;
-    from_credit: number | null;
-    visibility_state: number | null;
-  }>;
-  const bbPayMap = new Map(bbPayments.map((r) => [r.source_id, r]));
-  for (const p of bbPayments) {
-    if (
-      p.visibility_state !== 1 &&
-      !p.from_credit &&
-      codeOf(p.currency_code) === currency &&
-      inRange(p.date, period.start, period.end)
-    ) {
-      directPaymentTotalMinor += parseMinor(p.amount, decimals);
-      if (!fbPayments.has(p.source_id)) hasLocalRecords = true;
-    }
-  }
-  for (const [id, raw] of fbPayments) {
-    const amt = money(raw.amount);
-    const code = codeOf(amt.code ?? stringOrNull(raw.currency_code));
-    if (code !== currency || !inRange(stringOrNull(raw.date), period.start, period.end)) continue;
-    const bb = bbPayMap.get(id);
-    if (!bb) {
-      paymentMismatchCount += 1;
-      continue;
-    }
-    if (
-      parseMinor(amt.amount, decimals) !== parseMinor(bb.amount, decimals) ||
-      codeOf(bb.currency_code) !== code
-    ) {
-      paymentMismatchCount += 1;
-    }
-  }
-
-  const bbExpenses = sqlite
-    .prepare("SELECT source_id, date, currency_code, amount, visibility_state FROM expenses")
-    .all() as Array<{
-    source_id: string;
-    date: string | null;
-    currency_code: string | null;
-    amount: string | null;
-    visibility_state: number | null;
-  }>;
-  const bbExpMap = new Map(bbExpenses.map((r) => [r.source_id, r]));
-  const expTaxesByExp = new Map<
-    string,
-    Array<{ tax_percent: string | null; tax_amount: string | null }>
-  >();
-  for (const row of sqlite
-    .prepare("SELECT expense_source_id, tax_percent, tax_amount FROM expense_taxes")
-    .all() as Array<{
-    expense_source_id: string;
-    tax_percent: string | null;
-    tax_amount: string | null;
-  }>) {
-    const list = expTaxesByExp.get(row.expense_source_id) ?? [];
-    list.push(row);
-    expTaxesByExp.set(row.expense_source_id, list);
-  }
-
-  for (const [id, raw] of fbExpenses) {
-    const amt = money(raw.amount);
-    const code = codeOf(amt.code ?? stringOrNull(raw.currency_code));
-    if (code !== currency || !inRange(stringOrNull(raw.date), period.start, period.end)) continue;
-    const bb = bbExpMap.get(id);
-    if (!bb) {
-      expenseMismatchCount += 1;
-      continue;
-    }
-    if (
-      parseMinor(amt.amount, decimals) !== parseMinor(bb.amount, decimals) ||
-      codeOf(bb.currency_code) !== code
-    ) {
-      expenseMismatchCount += 1;
-    }
-    for (const t of expTaxesByExp.get(id) ?? []) {
-      if (Number(t.tax_percent ?? 0) > 0 && parseMinor(t.tax_amount, decimals) === 0) {
-        missingExpenseTaxAmountCount += 1;
+  const inPeriod = (c: RecordCopy | null): c is RecordCopy =>
+    c !== null && c.counts && c.code === currency && inRange(c.date, period.start, period.end);
+  const minorOf = (c: RecordCopy | null) => (inPeriod(c) ? parseMinor(c.amount, decimals) : 0);
+  const leads: string[] = [];
+  const audit = (table: RecordTable) => {
+    let delta: number | null = 0;
+    let total: number | null = 0;
+    for (const p of pairs[table]) {
+      const bosBooks = minorOf(p.bosBooks);
+      if (total !== null) total = p.freshBooks || !bosBooks ? total + bosBooks : null;
+      if (!p.freshBooks) continue;
+      const diff = bosBooks - minorOf(p.freshBooks);
+      if (diff !== 0) {
+        if (delta !== null) delta = p.editedHere ? null : delta + diff;
+        leads.push(
+          `${p.label}${!p.bosBooks ? " (not in BosBooks)" : p.editedHere ? " (edited in BosBooks since)" : ""}`,
+        );
+      } else if (p.missingTaxAmount && inPeriod(p.bosBooks)) {
+        leads.push(`${p.label} (a tax rate but no tax amount)`);
       }
     }
-  }
-
+    return { delta, total };
+  };
+  const invoices = audit("invoices");
+  const payments = audit("payments");
+  const expenses = audit("expenses");
+  // Payments Collected also counts other income and credit, so payments alone can't vouch for it.
+  const otherMoneyIn = sqlite
+    .prepare(
+      `SELECT date, currency_code FROM other_incomes WHERE COALESCE(visibility_state, 0) != 1
+       UNION ALL SELECT date, currency_code FROM credit_notes WHERE COALESCE(visibility_state, 0) != 1`,
+    )
+    .all() as Array<{ date: string | null; currency_code: string | null }>;
+  if (
+    otherMoneyIn.some(
+      (r) =>
+        (r.currency_code?.trim() || baseCurrency).toUpperCase() === currency &&
+        inRange(r.date, period.start, period.end),
+    )
+  )
+    payments.total = null;
   return {
-    invoiceMismatchCount,
-    paymentMismatchCount,
-    expenseMismatchCount,
-    missingExpenseTaxAmountCount,
-    hasLocalRecords,
-    directInvoiceTotalMinor,
-    directPaymentTotalMinor,
+    importedDelta: {
+      invoices: invoices.delta,
+      payments: payments.delta,
+      expenses: expenses.delta,
+    },
+    recordTotal: { invoices: invoices.total, payments: payments.total, expenses: expenses.total },
+    leads,
   };
 }
 
@@ -404,22 +373,13 @@ function classifyDifference(params: {
   line: string;
   taxNameKey?: string;
   fbMinor: number;
-  bbMinor: number;
   deltaMinor: number;
-  audit: ImportAudit;
+  audit: RecordAudit;
   nonRec: ReturnType<typeof nonRecoverablePurchaseTax>;
-  directRecordMatchMinor?: number | null;
+  /** The records this line is the plain sum of, when it is one. */
+  records?: RecordTable;
 }): { category: DifferenceCategory; reason: string } {
-  const {
-    reportType,
-    line,
-    taxNameKey,
-    fbMinor,
-    deltaMinor,
-    audit,
-    nonRec,
-    directRecordMatchMinor,
-  } = params;
+  const { reportType, line, taxNameKey, deltaMinor, audit, nonRec, records } = params;
 
   // 1. Intentional difference ONLY when an explicit BosBooks setting explains the exact delta to the minor unit.
   if (nonRec.hasExplicitNonRecoverableSetting && nonRec.totalMinor > 0) {
@@ -450,62 +410,41 @@ function classifyDifference(params: {
     }
   }
 
-  // 2. Import bug when imported records in BosBooks disagree with FreshBooks source_records for this period/currency.
-  if (
-    (reportType === "invoice-details" && audit.invoiceMismatchCount > 0) ||
-    (reportType === "payments-collected" && audit.paymentMismatchCount > 0) ||
-    (reportType === "tax-summary" &&
-      (audit.invoiceMismatchCount > 0 ||
-        audit.expenseMismatchCount > 0 ||
-        audit.missingExpenseTaxAmountCount > 0)) ||
-    ((reportType === "profit-loss" || reportType === "trial-balance") &&
-      (audit.invoiceMismatchCount > 0 ||
-        audit.paymentMismatchCount > 0 ||
-        audit.expenseMismatchCount > 0))
-  ) {
-    const reasons: string[] = [];
-    if (audit.invoiceMismatchCount > 0)
-      reasons.push(
-        `${audit.invoiceMismatchCount} imported invoice(s) differ from FreshBooks source_records`,
-      );
-    if (audit.paymentMismatchCount > 0)
-      reasons.push(
-        `${audit.paymentMismatchCount} imported payment(s) differ from FreshBooks source_records`,
-      );
-    if (audit.expenseMismatchCount > 0)
-      reasons.push(
-        `${audit.expenseMismatchCount} imported expense(s) differ from FreshBooks source_records`,
-      );
-    if (audit.missingExpenseTaxAmountCount > 0)
-      reasons.push(
-        `${audit.missingExpenseTaxAmountCount} imported expense tax row(s) have a tax rate but no stored tax amount`,
-      );
+  // 2. The import's own difference: the records this line adds up differ from FreshBooks' copies by
+  // exactly this much, and nobody has edited them in BosBooks since.
+  if (records && deltaMinor === audit.importedDelta[records]) {
     return {
       category: "import_bug",
-      reason: reasons.join("; "),
+      reason: `The imported records differ from FreshBooks' copies by exactly this much: ${leadText(audit.leads)}.`,
     };
   }
 
-  // 3. BosBooks bug ONLY when normalized records match FreshBooks source_records and sum directly to FreshBooks' figure,
-  // yet BosBooks' report output disagrees.
+  // 3. BosBooks' report: its records match FreshBooks' copies and add up to FreshBooks' figure.
   if (
-    directRecordMatchMinor !== undefined &&
-    directRecordMatchMinor !== null &&
-    !audit.hasLocalRecords &&
-    directRecordMatchMinor === fbMinor
+    records &&
+    audit.importedDelta[records] === 0 &&
+    audit.recordTotal[records] === params.fbMinor
   ) {
     return {
       category: "bosbooks_bug",
       reason:
-        "Imported records in BosBooks match FreshBooks' total directly, but BosBooks' report produced a different figure.",
+        "BosBooks' records add up to FreshBooks' figure, but BosBooks' report shows a different one.",
     };
   }
 
-  // 4. Default: never call a difference harmless on its own.
+  // 4. Everything else, whatever else is off in the period: a mismatch is a lead, not an answer.
   return {
     category: "not_explained_yet",
-    reason: "Not explained yet.",
+    reason: audit.leads.length
+      ? `Not explained yet. Records that no longer match FreshBooks' copy: ${leadText(audit.leads)}.`
+      : "Not explained yet.",
   };
+}
+
+function leadText(leads: string[]): string {
+  return leads.length > 10
+    ? `${leads.slice(0, 10).join(", ")} and ${leads.length - 10} more`
+    : leads.join(", ");
 }
 
 function makeDiff(params: {
@@ -519,10 +458,10 @@ function makeDiff(params: {
   fbMinor: number;
   bbMinor: number;
   decimals: number;
-  audit: ImportAudit;
+  audit: RecordAudit;
   nonRec: ReturnType<typeof nonRecoverablePurchaseTax>;
   taxNameKey?: string;
-  directRecordMatchMinor?: number | null;
+  records?: RecordTable;
 }): ReportDifference | null {
   const deltaMinor = params.bbMinor - params.fbMinor;
   if (deltaMinor === 0) return null;
@@ -531,11 +470,10 @@ function makeDiff(params: {
     line: params.line,
     taxNameKey: params.taxNameKey,
     fbMinor: params.fbMinor,
-    bbMinor: params.bbMinor,
     deltaMinor,
     audit: params.audit,
     nonRec: params.nonRec,
-    directRecordMatchMinor: params.directRecordMatchMinor,
+    records: params.records,
   });
   return {
     reportType: params.reportType,
@@ -564,6 +502,7 @@ export function compareFreshBooksReports(
   const business = loadReportBusinessInfo(db);
   const baseCurrency = business.baseCurrency.toUpperCase();
   const redactor = new Redactor();
+  const pairs = loadRecordPairs(sqlite, baseCurrency);
 
   const storedRuns = sqlite
     .prepare(
@@ -611,7 +550,7 @@ export function compareFreshBooksReports(
       const period = { start: start.slice(0, 10), end: end.slice(0, 10) };
       const decimals = moneyDecimals(currency);
 
-      const audit = auditPeriodRecords(sqlite, period, currency, baseCurrency);
+      const audit = auditPeriodRecords(sqlite, pairs, period, currency, baseCurrency);
       const nonRec = nonRecoverablePurchaseTax(
         db,
         period,
@@ -627,7 +566,7 @@ export function compareFreshBooksReports(
         shareableLine: string,
         fbMinor: number,
         bbMinor: number,
-        extra: { taxNameKey?: string; directRecordMatchMinor?: number | null } = {},
+        extra: { taxNameKey?: string; records?: RecordTable } = {},
       ) => {
         linesCompared += 1;
         const diff = makeDiff({
@@ -905,7 +844,7 @@ export function compareFreshBooksReports(
             "Total Collected",
             moneyToMinor(fbTotalForCurrency, decimals),
             bbTotalMinor,
-            { directRecordMatchMinor: audit.directPaymentTotalMinor },
+            { records: "payments" },
           );
         }
         // Group individual non-credit payments by (date, client, invoice_number, method)
@@ -967,7 +906,7 @@ export function compareFreshBooksReports(
             "Total Invoiced",
             moneyToMinor(resp.total_invoiced, decimals),
             cardMinor("Total Invoiced"),
-            { directRecordMatchMinor: audit.directInvoiceTotalMinor },
+            { records: "invoices" },
           );
         }
         if (resp.total_paid !== undefined) {
