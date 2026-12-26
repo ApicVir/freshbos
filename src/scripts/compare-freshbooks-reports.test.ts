@@ -1213,4 +1213,295 @@ describe("compareFreshBooksReports", () => {
       sqlite.close();
     }
   });
+
+  it("handles JPY and KWD, real 'Discount' line items, credit_number fallback, deleted/restored invoices, and locked months without leaking in --share --json", async () => {
+    const dbPath = process.env.DATABASE_URL!;
+    const { sqlite, db } = seedMatchingBooks(dbPath);
+    try {
+      // Lock the books through 2025-12-31 to ensure comparison stays strictly read-only.
+      sqlite
+        .prepare(
+          `UPDATE business_settings SET raw_json = '{"timezone":"UTC","expenseTaxRecoverable":true,"settings":{"accounting":{"financialLockDate":"2025-12-31"}}}'`,
+        )
+        .run();
+
+      // KWD client (organization null, individual fname/lname only) + KWD invoice with BOTH a line named "Discount" AND an invoice-level 10% discount.
+      sqlite
+        .prepare(
+          `INSERT INTO clients (source_id, first_name, last_name, currency_code, visibility_state, raw_json)
+           VALUES ('20', 'Pat', 'Lee', 'KWD', 0, '{}')`,
+        )
+        .run();
+      // Lines: Service 100.000 + line literally named "Discount" -10.000 = 90.000; 10% invoice discount = -9.000; net = 81.000; 5% tax = 4.050; total = 85.050.
+      sqlite
+        .prepare(
+          `INSERT INTO invoices (source_id, client_source_id, invoice_number, status, currency_code, amount, paid_amount, outstanding, discount_value, discount_total, create_date, visibility_state, raw_json)
+           VALUES ('3001', '20', 'KWD-1', 'paid', 'KWD', '85.050', '85.050', '0.000', '10', '-9.000', '2025-08-01', 0, '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO invoice_lines (invoice_source_id, position, name, quantity, unit_cost_amount, amount, tax_name_1, tax_rate_1, tax_amount_1, raw_json)
+           VALUES ('3001', 1, 'Service', '1', '100.000', '100.000', 'VAT', '5', '4.500', '{}'),
+                  ('3001', 2, 'Discount', '1', '-10.000', '-10.000', 'VAT', '5', '-0.450', '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO payments (source_id, invoice_source_id, client_source_id, type, currency_code, amount, date, visibility_state, raw_json)
+           VALUES ('4010', '3001', '20', 'Wire', 'KWD', '85.050', '2025-08-05', 0, '{}')`,
+        )
+        .run();
+      // Prepayment credit matched by credit_number alone (FreshBooks omits creditid).
+      sqlite
+        .prepare(
+          `INSERT INTO credit_notes (source_id, client_source_id, credit_number, credit_type, status, v3_status, currency_code, amount, date, visibility_state, raw_json)
+           VALUES ('88', '20', 'KWD-CR-88', 'prepayment', 'created', 'created', 'KWD', '12.345', '2025-08-06', 0, '{}')`,
+        )
+        .run();
+
+      // JPY invoice & payment.
+      sqlite
+        .prepare(
+          `INSERT INTO clients (source_id, organization, currency_code, visibility_state, raw_json)
+           VALUES ('21', 'Tokyo Goods', 'JPY', 0, '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO invoices (source_id, client_source_id, invoice_number, status, currency_code, amount, paid_amount, outstanding, create_date, visibility_state, raw_json)
+           VALUES ('3002', '21', 'JPY-1', 'paid', 'JPY', '1100', '1100', '0', '2025-08-10', 0, '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO invoice_lines (invoice_source_id, position, name, quantity, unit_cost_amount, amount, tax_name_1, tax_rate_1, tax_amount_1, raw_json)
+           VALUES ('3002', 1, 'Item', '1', '1000', '1000', 'JCT', '10', '100', '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO payments (source_id, invoice_source_id, client_source_id, type, currency_code, amount, date, visibility_state, raw_json)
+           VALUES ('4011', '3002', '21', 'Cash', 'JPY', '1100', '2025-08-11', 0, '{}')`,
+        )
+        .run();
+
+      const kwd = (amount: string) => ({ amount, code: "KWD" });
+      const jpy = (amount: string) => ({ amount, code: "JPY" });
+      const insertRun = sqlite.prepare(
+        `INSERT INTO report_runs (source_id, report_type, started_at, filters_json, raw_json)
+         VALUES (?, ?, '2026-01-15', '{}', ?)`,
+      );
+      insertRun.run(
+        "report:invoice_details:2025-01-01:2025-12-31:KWD:default",
+        "report:invoice_details",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_code: "KWD",
+          date_type: "issue",
+          summary: {
+            total: kwd("85.050"),
+            paid: kwd("85.050"),
+            outstanding: kwd("0.000"),
+            surcharges: null,
+          },
+          clients: [
+            {
+              userid: 20,
+              organization: null,
+              fname: "Pat",
+              lname: "Lee",
+              summary: {
+                total: kwd("85.050"),
+                paid: kwd("85.050"),
+                outstanding: kwd("0.000"),
+                surcharges: null,
+              },
+              invoices: [
+                {
+                  invoiceid: 3001,
+                  invoice_number: "KWD-1",
+                  create_date: "2025-08-01",
+                  currency_code: "KWD",
+                  v3_status: "paid",
+                  subtotal: kwd("90.000"),
+                  discount_total: kwd("-9.000"),
+                  tax: kwd("4.050"),
+                  total: kwd("85.050"),
+                  paid: kwd("85.050"),
+                  outstanding: kwd("0.000"),
+                  surcharge_total: null,
+                  tax_summaries: [],
+                  lines: [],
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      insertRun.run(
+        "report:payments_collected:2025-01-01:2025-12-31:KWD:default",
+        "report:payments_collected",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_codes: ["KWD"],
+          totals: [kwd("97.395")],
+          payments: [
+            {
+              date: "2025-08-05",
+              client: "Pat Lee",
+              clientid: 20,
+              invoiceid: 3001,
+              invoice_number: "KWD-1",
+              method: "Bank Transfer",
+              from_credit: false,
+              amount: kwd("85.050"),
+            },
+            {
+              date: "2025-08-06",
+              client: "Pat Lee",
+              clientid: 20,
+              creditid: null,
+              credit_number: "KWD-CR-88",
+              method: "—",
+              from_credit: false,
+              amount: kwd("12.345"),
+            },
+          ],
+        }),
+      );
+      insertRun.run(
+        "report:invoice_details:2025-01-01:2025-12-31:JPY:default",
+        "report:invoice_details",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_code: "JPY",
+          date_type: "issue",
+          summary: {
+            total: jpy("1100"),
+            paid: jpy("1100"),
+            outstanding: jpy("0"),
+            surcharges: null,
+          },
+          clients: [
+            {
+              userid: 21,
+              organization: "Tokyo Goods",
+              summary: {
+                total: jpy("1100"),
+                paid: jpy("1100"),
+                outstanding: jpy("0"),
+                surcharges: null,
+              },
+              invoices: [
+                {
+                  invoiceid: 3002,
+                  invoice_number: "JPY-1",
+                  create_date: "2025-08-10",
+                  currency_code: "JPY",
+                  v3_status: "paid",
+                  subtotal: jpy("1000"),
+                  discount_total: jpy("0"),
+                  tax: jpy("100"),
+                  total: jpy("1100"),
+                  paid: jpy("1100"),
+                  outstanding: jpy("0"),
+                  surcharge_total: null,
+                  tax_summaries: [],
+                  lines: [],
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      insertRun.run(
+        "report:payments_collected:2025-01-01:2025-12-31:JPY:default",
+        "report:payments_collected",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_codes: ["JPY"],
+          totals: [jpy("1100")],
+          payments: [
+            {
+              date: "2025-08-11",
+              client: "Tokyo Goods",
+              clientid: 21,
+              invoiceid: 3002,
+              invoice_number: "JPY-1",
+              method: "Check",
+              from_credit: false,
+              amount: jpy("1100"),
+            },
+          ],
+        }),
+      );
+
+      // KWD invoice matches exactly (line named "Discount" NOT confused with invoice discount);
+      // KWD credit matches by credit_number alone; KWD & JPY payments report method differs only!
+      const res1 = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["invoice-details", "payments-collected"],
+      });
+      expect(res1.differences.filter((d) => d.reportType === "invoice-details")).toEqual([]);
+      expect(
+        res1.differences
+          .filter((d) => d.reportType === "payments-collected")
+          .map((d) => [d.currency, d.delta, d.shareableLine]),
+      ).toEqual([
+        ["JPY", "0", expect.stringContaining("method differs: FreshBooks Check vs BosBooks Cash")],
+        [
+          "KWD",
+          "0.000",
+          expect.stringContaining("method differs: FreshBooks Bank Transfer vs BosBooks Wire"),
+        ],
+      ]);
+
+      // Delete invoice 3002 in BosBooks -> flagged as only in FreshBooks; restore -> back to 0 invoice diffs.
+      sqlite.prepare("UPDATE invoices SET visibility_state = 1 WHERE source_id = '3002'").run();
+      const deletedRes = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["invoice-details"],
+      });
+      expect(deletedRes.differences.some((d) => d.currency === "JPY")).toBe(true);
+      const deletedShared = formatShareableComparison(deletedRes);
+      expect(deletedShared).toContain("only in FreshBooks");
+      expect(deletedShared).not.toContain("Tokyo Goods");
+      expect(deletedShared).not.toContain("JPY-1");
+      expect(deletedShared).not.toContain("1100");
+      expect(deletedShared).not.toContain("1000");
+
+      sqlite.prepare("UPDATE invoices SET visibility_state = 0 WHERE source_id = '3002'").run();
+      expect(
+        compareFreshBooksReports(db, sqlite, { reportTypes: ["invoice-details"] }).differences,
+      ).toEqual([]);
+    } finally {
+      sqlite.close();
+    }
+
+    // Verify CLI --share --json leaks no names, invoice numbers, or real amounts across currencies.
+    let printed = "";
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      printed += String(line);
+    });
+    process.argv = [
+      "node",
+      "compare-freshbooks-reports.ts",
+      "--report=payments-collected",
+      "--share",
+      "--json",
+    ];
+    vi.resetModules();
+    await import("./compare-freshbooks-reports");
+    const parsed = JSON.parse(printed) as { differences: Array<{ line: string; delta: string }> };
+    expect(parsed.differences).toHaveLength(2);
+    expect(printed).not.toContain("Pat Lee");
+    expect(printed).not.toContain("Tokyo Goods");
+    expect(printed).not.toContain("KWD-1");
+    expect(printed).not.toContain("JPY-1");
+    expect(printed).not.toContain("85.050");
+    expect(printed).not.toContain("1100");
+  });
 });
