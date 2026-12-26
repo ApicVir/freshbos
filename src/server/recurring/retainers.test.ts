@@ -545,4 +545,38 @@ describe("usage per period, rollover and overage", () => {
     expect(full.periods).toHaveLength(1);
     expect(full.currentPeriod.periodStart).toBe("2020-01-01");
   });
+
+  it("refuses invoicing excess hours on a deleted retainer or for a deleted client", async () => {
+    const { deps, retainer, row, time, client } = setup();
+    const r = retainer({ monthlyHours: 10, excessRate: 150, amount: 1500 });
+    await runRetainer(deps, row(r.sourceId), { today: "2027-01-01" });
+    time({ startedAt: "2027-01-10T09:00:00Z", duration: 12 * HOUR });
+
+    // Deleted retainer is refused with the same message as generateRetainerInvoice.
+    deleteTypedResource(deps.db, "retainers", r.sourceId);
+    expect(
+      invoiceRetainerExcess(deps.db, r.sourceId, { periodStart: "2027-01-01" }, "2027-02-02"),
+    ).toEqual({ ok: false, error: "Retainer not found" });
+
+    // Restore retainer, delete client -> refused with the client billing block message.
+    updateTypedResource(deps.db, "retainers", r.sourceId, { visibilityState: 0 });
+    deleteTypedResource(deps.db, "clients", client.sourceId);
+    expect(
+      invoiceRetainerExcess(deps.db, r.sourceId, { periodStart: "2027-01-01" }, "2027-02-02"),
+    ).toEqual({
+      ok: false,
+      error: "This retainer's client was deleted. Restore the client to invoice them again.",
+    });
+
+    // Restore client -> excess hours can be invoiced again.
+    updateTypedResource(deps.db, "clients", client.sourceId, { visibilityState: 0 });
+    const ok = invoiceRetainerExcess(
+      deps.db,
+      r.sourceId,
+      { periodStart: "2027-01-01" },
+      "2027-02-02",
+    );
+    expect(ok.ok).toBe(true);
+    expect(any(ok.data).amount).toBe("300.00");
+  });
 });
