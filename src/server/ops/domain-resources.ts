@@ -39,11 +39,13 @@ import {
   getResource,
   inTransaction,
   isDraftInvoice,
+  isPaymentOnAccount,
   isTypedResource,
   listPageFromSql,
   listResources,
   matchesQuery,
   normalizeVisibilityFields,
+  recordPaymentOnAccount,
   recurringTemplatePricingChanged,
   unwrapBody,
   updateTypedResource,
@@ -1123,6 +1125,22 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
     delete body.gatewayName;
     // Send the invoice (or mark it sent) before recording a payment on it (#1018).
     await asClientError(() => assertInvoiceTakesPayments(ctx.db, body));
+  }
+  // A payment for a client with no invoice becomes their credit, as an overpayment does (#1407):
+  // the answer is the credit, which Apply Credit can use on any of their invoices.
+  if (resource === "payments" && isPaymentOnAccount(body)) {
+    const before = auditSnapshot(ctx.db, "creditNotes", null);
+    const credit = await asClientError(() =>
+      inTransaction(ctx.db, () => recordPaymentOnAccount(ctx.db, body)),
+    );
+    ctx.services.recordEvent("creditNotes.create", "local-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
+      resource: "creditNotes",
+      sourceId: credit?.sourceId ?? null,
+      ...recordAudit(ctx.db, "creditNotes", stringOrNull(credit?.sourceId), before),
+    });
+    ctx.setStatus(201);
+    return { ok: true as const, data: credit, recordedAs: "credit" as const };
   }
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
   if (resource === "invoices" || resource === "estimates") assertClientBillable(ctx.db, body);
