@@ -13935,10 +13935,9 @@ function updateTypedResourceImpl(
       const taskSent = sentId(body, "taskSourceId", "task_id");
       const taskSourceId =
         taskSent !== undefined ? taskSent : (existing.taskSourceId as string | null);
+      const invoiceSent = sentId(body, "invoiceSourceId", "invoice_id");
       const invoiceSourceId =
-        (body.invoiceSourceId ?? body.invoice_id) !== undefined
-          ? str(body.invoiceSourceId ?? body.invoice_id)
-          : (existing.invoiceSourceId as string | null);
+        invoiceSent !== undefined ? invoiceSent : (existing.invoiceSourceId as string | null);
       // Who logged it: owners, admins and managers can move an entry to another team member
       // (src/server/ops/record-scope.ts checks who may). Never cleared.
       const identitySourceId =
