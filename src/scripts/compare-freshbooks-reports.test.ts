@@ -3890,7 +3890,7 @@ describe("compareFreshBooksReports", () => {
             total: cad("1000.00"),
             children: [
               {
-                description: basis === "cash" ? "Payments" : "Invoice",
+                description: basis === "cash" ? "Payment" : "Invoice",
                 total: cad("1000.00"),
                 children: [],
               },

@@ -1103,7 +1103,6 @@ export function compareFreshBooksReports(
           section: "Income" | "Expense",
           parentLabel: string,
           parentAnon: string,
-          aliasKind: string,
           fbChildren: Map<string, { label: string; minor: number }> | undefined,
           bbChildren: Map<string, { label: string; minor: number }> | undefined,
         ) => {
@@ -1114,7 +1113,7 @@ export function compareFreshBooksReports(
           ].sort()) {
             const childLabel =
               fbChildren.get(childKey)?.label ?? bbChildren.get(childKey)?.label ?? childKey;
-            const childAnon = redactor.alias(aliasKind, `${pKey}:${childKey}`);
+            const childAnon = redactor.alias("category", `${pKey}:${childKey}`);
             check(
               `${section} / ${parentLabel} / ${childLabel}`,
               `${section} / ${parentAnon} / ${childAnon}`,
@@ -1123,7 +1122,7 @@ export function compareFreshBooksReports(
             );
           }
         };
-        // Top-level income lines (e.g. Sales, Cost of Goods Sold) and their second-level breakdown
+        // Top-level income lines (Sales, Cost of Goods Sold), and the categories of the cost of goods sold
         for (const item of Array.isArray(resp.income) ? resp.income : []) {
           if (!isRecord(item)) continue;
           const desc = stringOrNull(item.description) ?? "Income";
@@ -1142,14 +1141,16 @@ export function compareFreshBooksReports(
             moneyToMinor(item.total, decimals),
             bbRow ? moneyToMinor(bbRow.cells.at(-1) ?? 0, decimals) : 0,
           );
-          compareChildren(
-            "Income",
-            desc,
-            anon,
-            isCogs ? "category" : "income",
-            collectFbChildren(item),
-            bbRow?.rowKey ? bbChildrenByParentKey.get(bbRow.rowKey) : undefined,
-          );
+          // Below Sales, FreshBooks lists the kind of record ("Invoice", "Payment"), not a category.
+          if (isCogs) {
+            compareChildren(
+              "Income",
+              desc,
+              anon,
+              collectFbChildren(item),
+              bbRow?.rowKey ? bbChildrenByParentKey.get(bbRow.rowKey) : undefined,
+            );
+          }
         }
         // Top-level expense categories (union of FreshBooks and BosBooks) and their second-level breakdown
         const fbExp = new Map<
@@ -1205,7 +1206,7 @@ export function compareFreshBooksReports(
             fbEntry?.minor ?? 0,
             bbEntry?.minor ?? 0,
           );
-          compareChildren("Expense", label, anon, "category", fbEntry?.children, bbEntry?.children);
+          compareChildren("Expense", label, anon, fbEntry?.children, bbEntry?.children);
         }
       } else if (bbType === "trial-balance") {
         const fbAccountsRaw = Array.isArray(resp.data) ? resp.data : null;
