@@ -59,7 +59,10 @@ export function closedClient(
   if (v === 1 || (v === 2 && Boolean(row.deletedInFb)))
     return {
       code: "client_deleted",
-      message: `This client was deleted. Restore the client first to add a ${noun} for them.`,
+      message:
+        noun === "invoice" || noun === "estimate"
+          ? "This client was deleted. Restore the client to invoice them again."
+          : `This client was deleted. Restore the client first to add a ${noun} for them.`,
     };
   return null;
 }

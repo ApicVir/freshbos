@@ -79,6 +79,7 @@ import { businessToday, loadReportBusinessInfo } from "../repositories/business-
 import { syncInlineImageLinks } from "../repositories/files";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
 import {
+  assertClientOpen,
   assertInvoiceNotArchived,
   assertNoLockedInvoiceSettlement,
   executeResourceAction,
@@ -869,6 +870,7 @@ export function restoreAgreement(db: DatabaseClient, sourceId: string): Agreemen
 /** A new draft with the same text, links and signers (for one that was voided, declined or expired). */
 export function duplicateAgreement(db: DatabaseClient, sourceId: string, actor: Actor) {
   const row = requireAgreement(db, sourceId);
+  assertClientOpen(db, row.clientSourceId, "agreement");
   // Sending fills in the title's merge fields; the title as written is kept on the "frozen" event.
   const frozen = loadEvents(db, sourceId).find((e) => e.action === "frozen");
   return createAgreement(

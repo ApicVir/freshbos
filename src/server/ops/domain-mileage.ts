@@ -616,6 +616,7 @@ export const update = defineOp({
           const expense = withStoredAmounts(() =>
             createTypedResource(ctx.db, "expenses", expBody, {
               actor: actorOf(ctx),
+              keepsClient: body.clientSourceId === existing.client_source_id,
             }),
           ) as Record<string, unknown>;
           expenseSourceId = String(expense.sourceId);

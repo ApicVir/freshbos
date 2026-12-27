@@ -13,6 +13,7 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { clients, estimates, projects, projectServices, services } from "../../db/schema";
 import {
+  assertClientOpen,
   createTypedResource,
   estimateSubtotal,
   flatProjectMadeFrom,
@@ -348,6 +349,7 @@ export async function convertEstimateToProject(
           throw new OpError(400, w("Choose a project for the estimate's client"));
         id = targetId;
       } else {
+        assertClientOpen(ctx.db, clientSourceId, "project");
         const flat = ["flat_rate", "fixed_price", "flat"].includes(
           String(body.projectType ?? "").toLowerCase(),
         );
@@ -604,7 +606,7 @@ export type UnbilledClientSummary = {
   clientSourceId: string;
   /** The client's name, for clients the list doesn't show (archived). */
   clientName: string;
-  /** Archived (or deleted): not in the active client list, but its time can still be billed. */
+  /** Archived or deleted clients aren't in the active client list. */
   archived: boolean;
   currencyCode: string;
   seconds: number;

@@ -912,12 +912,8 @@ function assertClientBillable(
     clientSourceId,
     resource === "estimates" ? "estimate" : "invoice",
   );
-  if (closed?.code === "client_merged")
+  if (closed && Number(row?.visibilityState ?? 0) === 1)
     throw new OpError(409, closed.message, { code: closed.code });
-  if (row && Number(row.visibilityState ?? 0) === 1)
-    throw new OpError(409, "This client was deleted. Restore the client to invoice them again.", {
-      code: "client_deleted",
-    });
 }
 
 /** What each resource calls itself in "Choose one of your clients for this …". */

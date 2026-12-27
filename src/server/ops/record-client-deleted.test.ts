@@ -98,6 +98,108 @@ describe("a record can't be on a deleted or merged client (#1471)", () => {
     });
   }
 
+  for (const [resource, body] of [
+    ["invoices", { lines: LINES }],
+    ["estimates", { lines: LINES }],
+    ["creditNotes", { lines: LINES }],
+    ["projects", { title: "Spring catalog" }],
+  ] as const) {
+    it(`copying ${resource} refuses the same clients as creating them`, async () => {
+      const { app, acme, globex } = await setup();
+      const path = `/api/resources/${resource}`;
+      const create = () => app.request("POST", path, { ...body, clientSourceId: globex });
+      const original = await create();
+      expect(original.status).toBe(201);
+      const copy = () =>
+        app.request("POST", `${path}/${original.json.data.sourceId}/actions/duplicate`, {});
+      await app.request("DELETE", `/api/resources/clients/${globex}`);
+      for (const code of ["client_deleted", "client_merged"]) {
+        // A record still pointing at the old id after a merge.
+        if (code === "client_merged")
+          app.sqlite
+            .prepare(
+              "UPDATE clients SET raw_json = json_set(raw_json, '$.merged_into', ?) WHERE source_id = ?",
+            )
+            .run(acme, globex);
+        const made = await create();
+        expect(made.status).toBe(409);
+        const copied = await copy();
+        expect(copied.status).toBe(409);
+        expect(copied.json).toMatchObject({ code, error: made.json.error });
+        expect((await app.request("GET", path)).json.data).toHaveLength(1);
+      }
+    });
+  }
+
+  it("replays a copy made for an archived client even after deletion", async () => {
+    const { app, acme } = await setup();
+    const client = `/api/resources/clients/${acme}`;
+    const path = "/api/resources/invoices";
+    const original = await app.request("POST", path, { clientSourceId: acme, lines: LINES });
+    const copy = () =>
+      app.request("POST", `${path}/${original.json.data.sourceId}/actions/duplicate`, {
+        clientRequestId: "invoice-copy",
+      });
+    expect((await app.request("PUT", client, { visibilityState: 2 })).status).toBe(200);
+    const first = await copy();
+    expect(first.status).toBe(200);
+    expect((await app.request("DELETE", client)).status).toBe(200);
+    expect((await copy()).json).toMatchObject({ replayed: true, sourceId: first.json.sourceId });
+  });
+
+  for (const [resource, action, body] of [
+    ["resources/clientContacts", "actions/duplicate", { firstName: "Vera" }],
+    ["agreements", "duplicate", { title: "Terms" }],
+    ["resources/estimates", "actions/convert_to_invoice", { lines: LINES }],
+    ["resources/estimates", "actions/convert_to_project", { lines: LINES }],
+    [
+      "resources/projects",
+      "actions/generate_invoice",
+      { title: "Catalog", projectType: "fixed_price", fixedPriceAmount: 100 },
+    ],
+    [
+      "resources/timeEntries",
+      "actions/generate_invoice",
+      { duration: 3600, startedAt: "2026-01-10T15:00:00Z", billable: true },
+    ],
+  ] as const) {
+    it(`${resource} ${action} refuses new work for a deleted client`, async () => {
+      const { app, globex } = await setup();
+      const path = `/api/${resource}`;
+      const original = await app.request("POST", path, { ...body, clientSourceId: globex });
+      expect(original.status).toBe(201);
+      await app.request("DELETE", `/api/resources/clients/${globex}`);
+      const made = await app.request(
+        "POST",
+        `${path}/${original.json.data.sourceId}/${action}`,
+        resource === "resources/timeEntries" ? { rate: 90 } : {},
+      );
+      expect(made.status).toBe(409);
+      expect(made.json.code).toBe("client_deleted");
+    });
+  }
+
+  it("only replaces a trip's expense for a deleted client if the trip kept that client", async () => {
+    const { app, acme, globex } = await setup();
+    const trip = { date: "2026-01-10", distance: 10, rateId: "US", clientSourceId: acme };
+    const made = await app.request("POST", "/api/expenses/mileage", trip);
+    expect(made.status).toBe(201);
+    const path = `/api/expenses/mileage/${made.json.data.source_id}`;
+    const expense = made.json.data.expense_source_id;
+    for (const id of [acme, globex])
+      expect((await app.request("DELETE", `/api/resources/clients/${id}`)).status).toBe(200);
+    expect((await app.request("DELETE", `/api/expenses/${expense}`)).status).toBe(200);
+    const moved = await app.request("PUT", path, { ...trip, clientSourceId: globex });
+    expect(moved.status).toBe(409);
+    const saved = await app.request("PUT", path, { ...trip, distance: 15 });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect(saved.json.data.client_source_id).toBe(acme);
+    expect(saved.json.data.expense_source_id).not.toBe(expense);
+    expect((await app.request("GET", "/api/resources/expenses")).json.data).toMatchObject([
+      { sourceId: saved.json.data.expense_source_id, clientSourceId: acme },
+    ]);
+  });
+
   it("refuses a new invoice for a merged client with the merge message", async () => {
     const { app, acme, initech } = await setup();
     await app.request("POST", `/api/clients/${acme}/merge`, { duplicateSourceId: initech });
@@ -170,5 +272,11 @@ describe("a record can't be on a deleted or merged client (#1471)", () => {
     });
     const one = await app.request("GET", `/api/resources/retainers/${of(globex).sourceId}`);
     expect(one.json.data.stoppedReason).toBe("Stopped: the client was deleted");
+    const report = await app.request("GET", "/api/reports/retainer-summary");
+    const row = report.json.rows.find(
+      (r: { href: string }) => r.href === `/retainers?usage=${of(globex).sourceId}`,
+    );
+    expect(row.cells.slice(2, 6)).toEqual(["Stopped", "—", 200, 0]);
+    expect(report.json.rows.at(-1).cells[5]).toBe(2400);
   });
 });
