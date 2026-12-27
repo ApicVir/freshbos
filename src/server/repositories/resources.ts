@@ -11677,6 +11677,39 @@ const BANK_MATCHED_RESOURCES = new Set<ResourceName>([
   "billPayments",
 ]);
 
+function assertRetainerInvoices(
+  db: DatabaseClient,
+  sourceId: string,
+  prev: Record<string, unknown>,
+  updated: Record<string, unknown>,
+) {
+  const clientChanged = prev.clientSourceId !== updated.clientSourceId;
+  const startChanged = prev.startDate !== updated.startDate;
+  if (!clientChanged && !startChanged) return;
+  // Check the invoices themselves so a retainer moved in the past can be put back.
+  const linked = db
+    .select({ client: invoices.clientSourceId, start: retainerPeriods.periodStart })
+    .from(retainerPeriods)
+    .innerJoin(
+      invoices,
+      or(
+        eq(invoices.sourceId, retainerPeriods.invoiceSourceId),
+        eq(invoices.sourceId, retainerPeriods.excessInvoiceSourceId),
+      ),
+    )
+    .where(eq(retainerPeriods.retainerSourceId, sourceId))
+    .orderBy(asc(retainerPeriods.periodStart))
+    .all();
+  if (clientChanged && linked.some((i) => i.client !== updated.clientSourceId))
+    throw httpError(409, "This retainer must stay with the client on its invoices.");
+  // Earlier time would be marked billed without a period to count it against.
+  if (linked.length && startChanged && updated.startDate !== linked[0].start)
+    throw httpError(
+      409,
+      "The start date must match the start of this retainer's first invoiced period.",
+    );
+}
+
 export function updateTypedResource(
   db: DatabaseClient,
   resource: ResourceName,
@@ -11697,6 +11730,8 @@ export function updateTypedResource(
     const prevMatched = matched ? prev : undefined;
     const updated = updateTypedResourceImpl(db, resource, sourceId, rawBody, lookup, options);
     assertSavedClientExists(db, resource, updated, prev?.clientSourceId);
+    if (resource === "retainers" && prev && isRecord(updated))
+      assertRetainerInvoices(db, sourceId, prev, updated);
     // A deleted record holds no match: one it has now was made by this edit, for its new amount.
     if (prevMatched && Number(prevMatched.visibilityState ?? 0) !== 1 && isRecord(updated)) {
       const next = updated as Record<string, unknown>;
@@ -14897,6 +14932,7 @@ function updateTypedResourceImpl(
         ...prevRaw,
         title,
         status,
+        client_source_id: clientSourceId,
         vis_state: visibilityState ?? 0,
         frequency,
         start_date: startDate,
