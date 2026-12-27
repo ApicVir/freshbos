@@ -2846,12 +2846,26 @@ function buildReport(
         amount: number;
       };
       const extraLines: ExtraLine[] = [];
-      // Only what the P&L reads from the ledger: income and expense lines not on an invoice, payment
-      // or expense in the period, and the lines of every bill (a cash-basis payment shares over them).
+      const periodBillPayments = isCash
+        ? db
+            .select()
+            .from(billPayments)
+            .all()
+            .filter(
+              (bp) =>
+                bp.visibilityState !== 1 &&
+                (bp.currencyCode || baseCurrency).toUpperCase() === currency &&
+                inRange(bp.date, period.start, period.end),
+            )
+        : [];
+      // A payment shares over its bill's lines even when the issue date is outside the period.
       const ledgerLines = getLedger({
-        key: "profit-loss",
+        key: `profit-loss|${isCash}|${period.start}`,
+        paidBillEntries: isCash
+          ? new Set(periodBillPayments.map((bp) => `bill-${bp.billSourceId}`))
+          : undefined,
         keep: (d) =>
-          (d.detailType === "bill" && d.accountType === "expense") ||
+          (isCash && d.detailType === "bill" && d.accountType === "expense") ||
           ((d.accountType === "income" || d.accountType === "expense") &&
             !docLine(d) &&
             inPeriod(d)),
@@ -2929,13 +2943,7 @@ function buildReport(
           list.push(d);
           billCostLinesById.set(d.entryId, list);
         }
-        for (const bp of db.select().from(billPayments).all()) {
-          if (
-            bp.visibilityState === 1 ||
-            (bp.currencyCode || baseCurrency).toUpperCase() !== currency
-          )
-            continue;
-          if (!inRange(bp.date, period.start, period.end)) continue;
+        for (const bp of periodBillPayments) {
           const step = billCash.byPayment.get(bp.sourceId);
           const date = (bp.date ?? "").slice(0, 10);
           // A payment that pays no bill (#257) is a Supplier Credit, not a cost: its step is all excess.
