@@ -148,7 +148,6 @@ import {
   moneyDecimals,
   settleAmountProblem,
   moneyScale,
-  normalizeHourlyRate,
   normalizeUnitCost,
   parseMinor,
   parseScaled,
@@ -236,6 +235,7 @@ import {
   noRateAdvice,
   projectCurrencyResolver,
   projectServiceAmounts,
+  taskRateCurrency,
   timeInvoiceRange,
   timeRateResolver,
   valueUnbilledTime,
@@ -683,23 +683,33 @@ function savedDeposit(raw: Record<string, unknown>): Deposit {
 function depositFromBody(
   body: Record<string, unknown>,
   total: number,
-  prevRaw: Record<string, unknown> = {},
+  existing: Record<string, unknown> = {},
   currency?: string | null,
 ): Deposit | undefined {
-  if (body.depositPercent === undefined && body.depositAmount === undefined) return undefined;
-  const percent = Math.min(100, Math.max(0, num(body.depositPercent)));
+  const saved = savedDeposit(isRecord(existing.rawJson) ? existing.rawJson : {});
+  // Compare with the amount GET returned. An imported estimate can store just the percentage.
+  const amountChanged =
+    body.depositPercent === undefined &&
+    body.depositAmount !== undefined &&
+    saved.percent > 0 &&
+    num(body.depositPercentage) === saved.percent &&
+    minorOf(body.depositAmount, currency) !== minorOf(existing.depositAmount, currency);
+  const percentIn = amountChanged
+    ? undefined
+    : sentValue(body.depositPercent, body.depositPercentage);
+  if (percentIn === undefined && body.depositAmount === undefined) return undefined;
+  const percent = Math.min(100, Math.max(0, num(percentIn)));
   // A flat deposit with more decimals than the currency keeps is refused, not rounded (#717).
   if (!(percent > 0)) assertCentsAmount(body.depositAmount, currency);
   // A flat deposit is at most the total (FreshBooks can't ask for more than the invoice either).
   const amount =
     percent > 0
-      ? percentAmount(total, percent, currency, savedDeposit(prevRaw))
+      ? percentAmount(total, percent, currency, saved)
       : Math.min(
           round2(Math.max(0, num(body.depositAmount)), currency),
           Math.max(0, round2(total, currency)),
         );
-  if (amount <= 0 && body.depositPercent !== undefined && savedDeposit(prevRaw).percent <= 0)
-    return undefined;
+  if (amount <= 0 && percentIn !== undefined && saved.percent <= 0) return undefined;
   return { percent, amount };
 }
 
@@ -777,6 +787,12 @@ function lineCopied(
     ...(itemSourceId ? { itemSourceId } : {}),
     ...(projectSourceId ? { projectSourceId, project_id: projectSourceId } : {}),
   };
+}
+
+// A returned credit line's taxAmount is money. Include the rates so edits don't use it as a percent.
+export function creditLineWithRates(line: typeof creditNoteLines.$inferSelect) {
+  const { taxRate1 = null, taxRate2 = null, compoundedTax } = lineCopied(line);
+  return { ...line, taxRate1, taxRate2, compoundedTax: booleanFlag(compoundedTax) };
 }
 
 /** A document's lines, as fields for a copy of it. A late fee is left out: it was charged for that
@@ -3355,7 +3371,7 @@ function listResourcesUnpaged(
           title: r.name,
           rate: r.rateAmount,
           amount: r.rateAmount,
-          currencyCode: baseCurrency,
+          currencyCode: taskRateCurrency(r.rawJson, baseCurrency),
         })),
         query,
         opts,
@@ -3490,7 +3506,7 @@ function listResourcesUnpaged(
           sourceNumber: r.creditNumber,
           issueDate: r.date,
           balance: r.remainingAmount,
-          lines: linesByCredit.get(r.sourceId) ?? [],
+          lines: (linesByCredit.get(r.sourceId) ?? []).map(creditLineWithRates),
         })),
         query,
         opts,
@@ -4121,7 +4137,7 @@ export function getResource(
         title: task.name,
         rate: task.rateAmount,
         amount: task.rateAmount,
-        currencyCode: baseCurrency,
+        currencyCode: taskRateCurrency(task.rawJson, baseCurrency),
       };
     }
     case "timeEntries": {
@@ -4152,7 +4168,7 @@ export function getResource(
         .where(eq(creditNoteLines.creditNoteSourceId, sourceId))
         .orderBy(asc(creditNoteLines.id))
         .all();
-      return { ...cn, lines };
+      return { ...cn, lines: lines.map(creditLineWithRates) };
     }
     case "journalEntryAccounts": {
       const acct = db
@@ -12288,7 +12304,7 @@ function updateTypedResourceImpl(
       const scheduleAfter = givenSchedule === undefined ? keptSchedule : givenSchedule;
       const deposit = scheduleAfter
         ? { percent: 0, amount: 0 }
-        : (depositFromBody(body, depositBase, prevRaw, currency) ??
+        : (depositFromBody(body, depositBase, existing, currency) ??
           depositKept(prevRaw, math?.depositBase ?? null, currency));
       // FreshBooks: a deposit can't be requested once a payment is recorded (one already asked for stays).
       const prevDeposit = savedDeposit(prevRaw);
@@ -12702,7 +12718,7 @@ function updateTypedResourceImpl(
       );
 
       const deposit =
-        depositFromBody(body, totalAmount, prevRaw, currency) ??
+        depositFromBody(body, totalAmount, existing, currency) ??
         depositKept(prevRaw, math?.totalAmount ?? null, currency);
       const nextRaw: Record<string, unknown> = {
         ...documentStyleForUpdate(prevRaw, style),
@@ -13894,8 +13910,7 @@ function updateTypedResourceImpl(
           : (existing.description as string | null);
       const billable =
         body.billable !== undefined ? Boolean(body.billable) : Boolean(existing.billable);
-      const prevRate = isRecord(prevRaw.rate) ? prevRaw.rate : {};
-      const prevCurrency = str(prevRate.code) ?? baseCurrency;
+      const prevCurrency = taskRateCurrency(prevRaw, baseCurrency);
       const taskCurrency = str(body.currencyCode ?? body.currency_code) ?? prevCurrency;
       const currencyChanged = taskCurrency.toUpperCase() !== prevCurrency.toUpperCase();
       const rateIn = body.rateAmount ?? body.rate ?? body.amount;
@@ -14485,20 +14500,23 @@ function updateTypedResourceImpl(
       // Like an invoice, a credit note's total is its lines' total (taxes included), so its lines
       // and sales tax always agree with it. New lines recompute it; a bare amount that differs is
       // refused when the note has lines. A note without lines (some imports) keeps a plain amount.
-      const existingLines = db
-        .select({ id: creditNoteLines.id, rawJson: creditNoteLines.rawJson })
-        .from(creditNoteLines)
-        .where(eq(creditNoteLines.creditNoteSourceId, sourceId))
-        .all();
+      const existingLines = existing.lines as ReturnType<typeof creditLineWithRates>[];
       const lineCount = existingLines.length;
       const cnCurrency = (existing.currencyCode as string | null) || baseCurrency;
-      // A returned credit line's taxAmount is money. Repricing it as a rate also loses any discount.
+      // Fill missing tax fields from older responses for comparison only. Repricing loses the discount.
+      const sentLines = Array.isArray(body.lines)
+        ? body.lines.map((line, i) => {
+            if (!isRecord(line) || !existingLines[i]) return line;
+            const { taxRate1, taxRate2, compoundedTax } = existingLines[i];
+            return { taxRate1, taxRate2, compoundedTax, ...line };
+          })
+        : null;
       const replaceLines =
-        Array.isArray(body.lines) &&
+        sentLines !== null &&
         ([...DISCOUNT_KEYS, "discountTotal", "discount_total", "discount"].some(
           (key) => body[key] !== undefined,
         ) ||
-          recordVersion(body.lines) !== recordVersion(existing.lines));
+          recordVersion(sentLines) !== recordVersion(existingLines));
       const math = replaceLines
         ? computeDocumentLinesAndTotals(
             body,
@@ -15087,6 +15105,13 @@ function updateTypedResourceImpl(
     }
 
     case "journalEntrySubAccounts": {
+      for (const parent of [body.parentAccountSourceId, body.parentid, body.accountSourceId]) {
+        if (parent !== undefined && str(parent) !== existing.parentAccountSourceId)
+          throw httpError(
+            400,
+            "A sub-account can't change parents. Create a new sub-account under the other parent.",
+          );
+      }
       const name =
         (body.name ?? body.account_sub_name ?? body.title) !== undefined
           ? str(body.name ?? body.account_sub_name ?? body.title)
@@ -16012,8 +16037,7 @@ function generateInvoiceFromTime(
     loadReportBusinessInfo(db).baseCurrency
   ).toUpperCase();
 
-  // An override rate is an hourly rate: whole cents, like every hourly rate (HOURLY_RATE_DECIMALS).
-  const explicitRate = normalizeHourlyRate(num(body.rate)) || null;
+  const explicitRate = num(projectPrice(body.rate, currencyCode)) || null;
   const hourlyAll = selected.filter(
     (te) => !(te.projectSourceId && flatIds.has(te.projectSourceId)),
   );

@@ -1519,6 +1519,13 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
 
   if (resource === "bankTransactions") {
     assertBankTransactionUnlocked(db, sourceId);
+    for (const account of [body.bankConnectionSourceId, body.bank_connection_source_id]) {
+      if (account !== undefined && stringOrNull(account) !== existingRecord.bankConnectionSourceId)
+        throw new OpError(
+          400,
+          "A bank transaction can't change accounts. Record it in the correct account instead.",
+        );
+    }
     // Lock Date (#211): a line marked as owner's equity or a loan posts on its date; it may not
     // move out of, into or within the locked period.
     assertTransactionUnlocked(db, resource, sourceId);

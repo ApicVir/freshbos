@@ -290,8 +290,8 @@ export function shownQty(qty: number): number {
 }
 
 /**
- * Hourly billable rates (team members, projects, services and the Generate Invoice override) are
- * whole cents, as in FreshBooks, so "1.5 h × $75.56" always multiplies out to the line amount.
+ * Team member rates and the hourly rate input in the web app use whole cents. The server checks
+ * project rates and Generate Invoice overrides in the invoice currency.
  * Invoice and bill line unit prices are separate and keep up to UNIT_COST_DECIMALS.
  */
 export const HOURLY_RATE_DECIMALS = 2;

@@ -632,6 +632,34 @@ describe("a new bank account or card (#832)", () => {
 });
 
 describe("choosing the account", () => {
+  it("refuses to move a bank line without editing it or breaking its match", async () => {
+    const checking = await bankAccount("Checking");
+    const savings = await bankAccount("Savings", "savings", "2222");
+    const tx = await line(checking, "2026-04-05", 40);
+    const id = await expense("2026-04-05", 40);
+    await match(tx, "expense", id);
+    const path = `resources/bankTransactions/${tx}`;
+    for (const change of [
+      { bankConnectionSourceId: savings },
+      { bankConnectionSourceId: "missing" },
+      { bank_connection_source_id: savings },
+    ]) {
+      const res = await app.request("PUT", "/api/" + path, {
+        ...change,
+        merchant: "Other",
+        amount: 50,
+      });
+      expect(res.status).toBe(400);
+      expect(res.json.error).toContain("correct account");
+    }
+    expect(await api("GET", path)).toMatchObject({ merchant: "Line", matchedExpenseSourceId: id });
+    const saved = await api("PUT", path, { bankConnectionSourceId: checking, merchant: "Paper" });
+    expect(saved).toMatchObject({
+      merchant: "Paper",
+      matchedExpenseSourceId: id,
+    });
+  });
+
   it("adds one account per bank account, and one parent for cards", async () => {
     const card = await bankAccount("Card", "credit card", "2222");
     const second = await bankAccount("Other card", "credit card", "3333");

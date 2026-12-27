@@ -54,6 +54,8 @@ const FIELDS: Array<[path: string, field: string]> = [
   ),
   ["resources/invoices", "depositPercent"],
   ["resources/estimates", "depositPercent"],
+  ["resources/invoices", "depositPercentage"],
+  ["resources/estimates", "depositPercentage"],
   ["resources/expenses", "markupPercent"],
   ["resources/expenses", "markup_percent"],
   ["expenses", "markupPercent"],
