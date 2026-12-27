@@ -944,7 +944,11 @@ export function EstimateDetailPage() {
     "—";
 
   // Show the totals the server stored (same figures as the PDF and the client portal), never a recomputation.
-  const stored = storedDocumentTotals(est.lines ?? rawLines, est, taxNumbers);
+  const stored = storedDocumentTotals(
+    est.lines ?? rawLines,
+    { ...est, currencyCode: currency },
+    taxNumbers,
+  );
   const totalAmount = stored.total;
 
   const statusLabel = displayEstimateStatus(est);
