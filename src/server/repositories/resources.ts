@@ -1167,6 +1167,10 @@ function assertProjectTakesTime(db: DatabaseClient, projectSourceId: string | nu
   if (vis === 2) throw httpError(400, "This project is archived. Restore it to track time to it.");
 }
 
+function projectPrice(value: unknown, currency: string) {
+  return str(value) === null ? null : checkedFmt2(value, currency);
+}
+
 /** "fixed_price" / "hourly_rate" from the project type (or an older billing-method value), else null. */
 function normalizeProjectType(value: string | null): string | null {
   const v = (value ?? "").toLowerCase();
@@ -10592,23 +10596,16 @@ function createTypedResourceImpl(
       const fixedPriceIn =
         body.fixedPriceAmount ?? body.fixed_price ?? body.fixedPrice ?? body.flatRate;
       const currency = projectCurrency(db, clientSourceId);
-      const fixedPriceAmount =
-        fixedPriceIn !== undefined ? checkedFmt2(fixedPriceIn, currency) : null;
+      const fixedPriceAmount = projectPrice(fixedPriceIn, currency);
+      const rateAmount = projectPrice(body.rateAmount ?? body.rate, currency);
       // Flat rate only when asked for (or when only a fixed price is given); otherwise hourly.
       const projectType =
         normalizeProjectType(str(body.projectType ?? body.project_type)) ??
-        (fixedPriceAmount !== null &&
-        num(fixedPriceAmount) > 0 &&
-        body.rate === undefined &&
-        body.rateAmount === undefined
+        (fixedPriceAmount !== null && num(fixedPriceAmount) > 0 && rateAmount === null
           ? "fixed_price"
           : "hourly_rate");
       const billingMethod = normalizeBillingMethod(str(body.billingMethod ?? body.billing_method));
       const budget = projectBudgetSeconds(body);
-      const rateAmount =
-        body.rateAmount !== undefined || body.rate !== undefined
-          ? checkedFmt2(body.rateAmount ?? body.rate, currency)
-          : null;
       const projectSettings = checkedProjectSettings(db, body);
       const rawJson = {
         ...projectSettings,
@@ -13603,13 +13600,13 @@ function updateTypedResourceImpl(
         assertStoredRateFitsCurrency(existing.rateAmount, currency);
       const fixedPriceAmount =
         fixedPriceIn !== undefined
-          ? checkedFmt2(fixedPriceIn, currency)
+          ? projectPrice(fixedPriceIn, currency)
           : currencyChanged && existing.fixedPriceAmount
             ? fmt2(existing.fixedPriceAmount, currency)
             : (existing.fixedPriceAmount as string | null);
       const rateAmount =
         rateIn !== undefined
-          ? checkedFmt2(rateIn, currency)
+          ? projectPrice(rateIn, currency)
           : currencyChanged && existing.rateAmount
             ? fmt2(existing.rateAmount, currency)
             : (existing.rateAmount as string | null);

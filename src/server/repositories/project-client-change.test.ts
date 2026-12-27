@@ -55,6 +55,21 @@ function twoClients(db: Db) {
   return { acme, globex };
 }
 
+it("saves a project read back unchanged without turning an absent price or rate into zero", () => {
+  const db = setup();
+  const p = create(db, "projects", { title: "Layout", rate: 100 });
+  updateTypedResource(db, "projects", p.sourceId, proj(db, p.sourceId));
+  expect(proj(db, p.sourceId)).toMatchObject({
+    amount: "100.00",
+    fixedPriceAmount: null,
+    flatRate: null,
+    rawJson: { fixed_price: null },
+  });
+  const flat = create(db, "projects", { title: "Poster", fixedPrice: 500, rate: null });
+  updateTypedResource(db, "projects", flat.sourceId, proj(db, flat.sourceId));
+  expect(proj(db, flat.sourceId)).toMatchObject({ amount: "500.00", rateAmount: null });
+});
+
 describe("changing a project's client (#343)", () => {
   it("moves the unbilled time and expenses to the new client; invoiced time stays", async () => {
     const db = setup();
