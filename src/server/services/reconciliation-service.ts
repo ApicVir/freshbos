@@ -37,7 +37,11 @@ import {
   payments,
   taxPayments,
 } from "../../db/schema";
-import { creditRefunds, isOverpaymentCreditType } from "../../shared/credits";
+import {
+  creditRefunds,
+  isCreditApplicationPayment,
+  isOverpaymentCreditType,
+} from "../../shared/credits";
 import { billPaymentLabel, clientDisplayName } from "../repositories/record-labels";
 import {
   formatMinor,
@@ -362,13 +366,14 @@ function loadRecord(
         date: payments.date,
         visibilityState: payments.visibilityState,
         fromCredit: payments.fromCredit,
+        creditNoteSourceId: payments.creditNoteSourceId,
         invoiceSourceId: payments.invoiceSourceId,
         clientSourceId: payments.clientSourceId,
       })
       .from(payments)
       .where(eq(payments.sourceId, sourceId))
       .get();
-    if (!p || p.visibilityState === 1 || p.fromCredit) return null;
+    if (!p || p.visibilityState === 1 || isCreditApplicationPayment(p)) return null;
     const inv = p.invoiceSourceId
       ? db
           .select({ number: invoices.invoiceNumber })

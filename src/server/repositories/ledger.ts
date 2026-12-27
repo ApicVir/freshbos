@@ -42,6 +42,7 @@ import { moneyDecimals, formatMinor, moneyScale } from "../../shared/money";
 import { fromMinor, toMinor } from "../../shared/business";
 import {
   creditRefunds,
+  isCreditFundingPayment,
   isOverpaymentCreditType,
   isPrepaymentCreditType,
   overpaymentInvoiceSourceId,
@@ -49,6 +50,7 @@ import {
 import { overpaymentSteps } from "../../shared/overpayment";
 import {
   createAccountMapper,
+  importedPrepaymentsMatchedAt,
   isCashAccountName,
   prepaymentsAsCashAt,
   loadCategoriesAt,
@@ -97,6 +99,7 @@ export type LedgerLine = {
   invoiceSourceId: string | null;
   paymentSourceId: string | null;
   expenseSourceId: string | null;
+  creditNoteSourceId?: string | null;
   /** The expense category of a bill line (bills post per category line, #204). */
   categorySourceId?: string | null;
   /** How many lines a summed line stands for (a report's scoped ledger, see LedgerScope). */
@@ -140,6 +143,9 @@ export type LedgerPayment = {
   amount: number;
   date: string;
   fromCredit?: boolean;
+  /** True for FreshBooks' funding payment row of a prepayment credit (`from_credit: false, creditid: <id>`). */
+  creditFunding?: boolean;
+  creditNoteSourceId?: string | null;
   visibilityState: number;
 };
 
@@ -481,6 +487,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       invoiceSourceId: d.invoiceSourceId,
       paymentSourceId: d.paymentSourceId,
       expenseSourceId: d.expenseSourceId,
+      creditNoteSourceId: d.creditNoteSourceId,
     });
   }
 
@@ -500,6 +507,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     invoiceSourceId?: string | null;
     paymentSourceId?: string | null;
     expenseSourceId?: string | null;
+    creditNoteSourceId?: string | null;
     categorySourceId?: string | null;
   };
   let seq = 0;
@@ -530,6 +538,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       invoiceSourceId: a.invoiceSourceId ?? null,
       paymentSourceId: a.paymentSourceId ?? null,
       expenseSourceId: a.expenseSourceId ?? null,
+      ...(a.creditNoteSourceId ? { creditNoteSourceId: a.creditNoteSourceId } : {}),
       ...(a.categorySourceId ? { categorySourceId: a.categorySourceId } : {}),
     });
   };
@@ -621,6 +630,11 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   // a refund of an online payment: Dr AR / Cr Cash on the refund's date ----
   for (const pay of opts.payments) {
     if (pay.visibilityState === 1 || !pay.date || postedPayments.has(pay.sourceId)) continue;
+    // A FreshBooks prepayment funding payment (`from_credit: false, invoiceid: null, creditid: <id>`)
+    // is the cash receipt of the prepayment credit, which posts Dr Cash / Cr Client Credits below.
+    // Periods locked before this fix keep their original posting.
+    const creditFunding = pay.creditFunding ?? isCreditFundingPayment(pay);
+    if (creditFunding && importedPrepaymentsMatchedAt(rules.closeFor(pay.date))) continue;
     const entryId = `pay-${pay.sourceId}`;
     const ref = pay.invoiceNumber ? ` for Invoice #${pay.invoiceNumber}` : "";
     const common = {
@@ -634,7 +648,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     const received = receivedOf("payments", pay.sourceId, pay.amount);
     post({
       ...common,
-      role: pay.fromCredit ? "clientCredit" : "cash",
+      role: pay.fromCredit || creditFunding ? "clientCredit" : "cash",
       description: `Payment${ref}`,
       detailType: "payment",
       debit: received,
@@ -1018,7 +1032,11 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
         });
       });
       const cashPart = sub(amount, major(arMinor, common.currencyCode));
-      const oc = { ...common, entryId: arMinor > 0 ? `${entryId}-cash` : entryId };
+      const oc = {
+        ...common,
+        entryId: arMinor > 0 ? `${entryId}-cash` : entryId,
+        creditNoteSourceId: cn.sourceId,
+      };
       post({ ...oc, role: "cash", description: label, detailType, debit: cashPart });
       post({
         ...oc,

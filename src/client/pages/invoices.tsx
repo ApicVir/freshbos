@@ -3363,12 +3363,17 @@ export function RecurringTemplatesPage() {
     [...(templates.data ?? []), ...(archivedTemplates.data ?? [])].map((r) => r.clientSourceId),
   );
   const names = useMemo(() => clientNameMap(templateClients.data), [templateClients.data]);
-  // A deleted client's templates are stopped until the client is restored (#342, #691).
+  // A deleted client's templates are stopped until the client is restored (#342, #691), one the
+  // import brought in as archived because FreshBooks had deleted it included (deletedClientIds).
   const deletedClients = useMemo(
     () =>
       new Set(
         (templateClients.data ?? [])
-          .filter((c) => Number(c.visibilityState ?? 0) === 1)
+          .filter(
+            (c) =>
+              Number(c.visibilityState ?? 0) === 1 ||
+              (Number(c.visibilityState ?? 0) === 2 && c.rawJson?.deleted_in_freshbooks === true),
+          )
           .map((c) => c.sourceId),
       ),
     [templateClients.data],
