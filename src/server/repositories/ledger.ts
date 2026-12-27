@@ -946,6 +946,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       date: cn.date.slice(0, 10),
       currencyCode: cur(cn.currencyCode),
       clientSourceId: cn.clientSourceId,
+      creditNoteSourceId: cn.sourceId,
     };
 
     // ---- Credit refunds (any credit type): Dr Client Credits / Cr Cash ----

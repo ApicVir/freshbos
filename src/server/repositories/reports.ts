@@ -245,6 +245,13 @@ export type ReportRow = {
   rowKey?: string;
   /** The `rowKey` of the parent row that folds this row when collapsed (#1003). */
   parentKey?: string;
+  /** Source identifiers for matching report lines across systems (e.g. FreshBooks comparison). */
+  sourceIds?: {
+    clientId?: string | null;
+    invoiceId?: string | null;
+    creditId?: string | null;
+    creditNumber?: string | null;
+  };
 };
 
 export type Report = {
@@ -5635,11 +5642,14 @@ function buildReport(
 
       // Group invoices by client
       // By client, not by name: two clients can share one.
-      const byClient = new Map<string, { cname: string; invs: EnrichedInvoice[] }>();
+      const byClient = new Map<
+        string,
+        { clientId: string | null; cname: string; invs: EnrichedInvoice[] }
+      >();
       for (const i of invs) {
         const cname = clientName(i.clientSourceId, i.clientFallbackName);
         const key = i.clientSourceId ?? `name:${cname}`;
-        const group = byClient.get(key) ?? { cname, invs: [] };
+        const group = byClient.get(key) ?? { clientId: i.clientSourceId, cname, invs: [] };
         group.invs.push(i);
         byClient.set(key, group);
       }
@@ -5654,11 +5664,12 @@ function buildReport(
         invoiceListStatus(i, today, i.deposit).toUpperCase();
       const dateText = (i: EnrichedInvoice) => (dateOf(i) ?? "").slice(0, 10);
 
-      for (const { cname, invs: clientInvs } of byClient.values()) {
+      for (const { clientId, cname, invs: clientInvs } of byClient.values()) {
         rows.push({
           label: cname,
           cells: details ? ["", "", "", "", "", "", ""] : ["", "", "", "", "", "", ""],
           kind: "section",
+          ...(clientId ? { key: clientId } : {}),
         });
         let cAmt = 0;
         let cPaid = 0;
@@ -5733,6 +5744,7 @@ function buildReport(
               cells: ["", "", "", "", "", "", -discount],
               kind: "line",
               indentLevel: 2,
+              key: "discount",
             });
           }
         }
@@ -5748,6 +5760,7 @@ function buildReport(
             ? ["", count, "", "", cTax1, cTax2, cAmt]
             : ["", "", "", count, cAmt, cPaid, cOut],
           kind: "subtotal",
+          ...(clientId ? { key: clientId } : {}),
         });
       }
 
@@ -5864,6 +5877,9 @@ function buildReport(
       const incomeNote = (o: (typeof allIncomeRows)[number]) =>
         o.note || [o.sourceName, o.categoryName].filter(Boolean).join(" — ") || "—";
       const clientHref = (id: string | null | undefined) => (id ? `/clients/${id}` : null);
+      const creditNumberById = new Map(
+        getCreditRows().map((cn) => [cn.sourceId, cn.creditNumber ?? null]),
+      );
 
       type Line = {
         date: string;
@@ -5914,6 +5930,14 @@ function buildReport(
             null,
             p.invoiceSourceId && p.invoiceNumber ? `/invoices/${p.invoiceSourceId}` : null,
           ],
+          sourceIds: {
+            clientId: p.clientSourceId,
+            invoiceId: p.invoiceSourceId,
+            creditId: p.creditNoteSourceId,
+            creditNumber: p.creditNoteSourceId
+              ? (creditNumberById.get(p.creditNoteSourceId) ?? null)
+              : null,
+          },
           ...(allCurrencies ? { currency: cur } : {}),
         });
         const incomeRow = (
@@ -5934,6 +5958,7 @@ function buildReport(
           ],
           kind: "line",
           cellHrefs: [clientHref(o.clientSourceId)],
+          ...(o.clientSourceId ? { sourceIds: { clientId: o.clientSourceId } } : {}),
           ...(allCurrencies ? { currency: cur } : {}),
         });
         const out: Line[] = [];
@@ -6031,6 +6056,13 @@ function buildReport(
                 ],
                 kind: "line",
                 cellHrefs: [clientHref(d.clientSourceId)],
+                sourceIds: {
+                  clientId: d.clientSourceId,
+                  creditId: d.creditNoteSourceId,
+                  creditNumber: d.creditNoteSourceId
+                    ? (creditNumberById.get(d.creditNoteSourceId) ?? null)
+                    : null,
+                },
                 ...(allCurrencies ? { currency: cur } : {}),
               },
             });
@@ -6163,6 +6195,12 @@ function buildReport(
                 ],
                 kind: "line",
                 cellHrefs: [clientHref(cn.clientSourceId), null, invoiceHref],
+                sourceIds: {
+                  clientId: cn.clientSourceId,
+                  invoiceId: originPay?.invoiceSourceId ?? null,
+                  creditId: cn.sourceId,
+                  creditNumber: cn.creditNumber ?? null,
+                },
                 ...(allCurrencies ? { currency: cur } : {}),
               },
             });
