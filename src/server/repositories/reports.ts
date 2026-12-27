@@ -84,6 +84,7 @@ import type { LedgerLine, LedgerScope, ScopedLedgerLines } from "./ledger";
 import {
   allocateInvoiceCash,
   loadImportedCreditPaid,
+  loadImportedPaymentIds,
   loadSalesCreditCash,
   expenseCost,
   invoiceIncome,
@@ -2143,7 +2144,19 @@ function buildReport(
     const importedPaid = hasUnlinked
       ? requestCached(db, "report-imported-credit-paid", () => loadImportedCreditPaid(db))
       : undefined;
-    return resolveCreditApplications(getCreditRows(), pays, baseCurrency, importedPaid);
+    const importedIds = hasUnlinked
+      ? loadImportedPaymentIds(
+          db,
+          pays.filter((p) => p.fromCredit && p.creditNoteSourceId).map((p) => p.sourceId),
+        )
+      : undefined;
+    return resolveCreditApplications(
+      getCreditRows(),
+      pays,
+      baseCurrency,
+      importedPaid,
+      importedIds,
+    );
   });
   type CashPaymentSlice = {
     id: string;

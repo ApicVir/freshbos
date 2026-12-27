@@ -247,7 +247,12 @@ import {
   syncTimeEntryRetainer,
 } from "./retainer-usage";
 import { emptyUnbilledTime, monthlyProfitLoss, summarizeUnbilledTime } from "./reports";
-import { expenseCost, loadImportedCreditPaid, loadRecoverableExpenseTaxMinor } from "./income";
+import {
+  expenseCost,
+  loadImportedCreditPaid,
+  loadImportedPaymentIds,
+  loadRecoverableExpenseTaxMinor,
+} from "./income";
 import { bankTransactionListRow } from "../services/reconciliation-service";
 import type { TransactionMatch } from "../services/reconciliation-service";
 import {
@@ -5942,6 +5947,10 @@ function clientCreditPaymentsByNote(
     clientPays,
     baseCurrency,
     importedPaid,
+    loadImportedPaymentIds(
+      db,
+      clientPays.filter((p) => p.creditNoteSourceId).map((p) => p.sourceId),
+    ),
   );
   for (const p of clientPays) {
     for (const slice of allocations.get(p.sourceId) ?? []) {

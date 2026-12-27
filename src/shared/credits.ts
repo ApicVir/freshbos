@@ -177,9 +177,10 @@ const isDraftCredit = (cn: Pick<CreditMatchCredit, "status" | "v3Status">): bool
  *    against that credit first.
  *  - A credit application without `creditNoteSourceId` (FreshBooks' prepayment use) first takes
  *    from credits that FreshBooks marked as used (up to the credit's imported `paid` amount in
- *    `source_records`, minus uses that already name the credit), oldest first in the same client
- *    and currency on or before that date; then takes any remainder from the oldest available
- *    credit, splitting across credits if one payment spans two.
+ *    `source_records`, minus imported uses that already name the credit), oldest first in the same
+ *    client and currency on or before that date; then takes any remainder from the oldest available
+ *    credit, splitting across credits if one payment spans two. FreshBooks' `paid` leaves out uses
+ *    recorded in BosBooks, so those don't lower it: `importedPaymentIds` names the imported ones.
  *  - Any remainder that cannot be tied to a credit is returned with `creditNoteSourceId: null`.
  */
 export function resolveCreditApplications(
@@ -187,6 +188,7 @@ export function resolveCreditApplications(
   payments: readonly CreditMatchPayment[],
   baseCurrency: string,
   importedPaidByCredit?: ReadonlyMap<string, number>,
+  importedPaymentIds?: ReadonlySet<string>,
 ): Map<string, CreditApplicationSlice[]> {
   const base = baseCurrency.toUpperCase();
   const cur = (c: string | null | undefined) => (c || base).toUpperCase();
@@ -197,7 +199,7 @@ export function resolveCreditApplications(
     currencyCode: string;
     date: string;
     remaining: number;
-    explicitApplied: number;
+    importedApplied: number;
     importedPaid: number | undefined;
     priorityRemaining: number;
   };
@@ -216,7 +218,7 @@ export function resolveCreditApplications(
       currencyCode: cur(cn.currencyCode),
       date: isoDay(cn.date),
       remaining: Math.max(0, total - refunded),
-      explicitApplied: 0,
+      importedApplied: 0,
       importedPaid: importedPaidByCredit?.get(cn.sourceId),
       priorityRemaining: 0,
     };
@@ -247,7 +249,7 @@ export function resolveCreditApplications(
       const pool = creditById.get(p.creditNoteSourceId);
       if (pool && amountThousandths > 0) {
         pool.remaining = Math.max(0, pool.remaining - amountThousandths);
-        pool.explicitApplied += amountThousandths;
+        if (importedPaymentIds?.has(p.sourceId)) pool.importedApplied += amountThousandths;
       }
     } else {
       unlinked.push(p);
@@ -260,7 +262,7 @@ export function resolveCreditApplications(
     if (pool.importedPaid !== undefined) {
       pool.priorityRemaining = Math.min(
         pool.remaining,
-        Math.max(0, pool.importedPaid - pool.explicitApplied),
+        Math.max(0, pool.importedPaid - pool.importedApplied),
       );
     }
   }
@@ -285,7 +287,7 @@ export function resolveCreditApplications(
     const candidates = p.clientSourceId
       ? (byClientCurrency.get(`${p.clientSourceId}\u0000${cur(p.currencyCode)}`) ?? [])
       : [];
-    // Phase 1: credits FreshBooks marked as used (up to imported paid minus explicit uses).
+    // Phase 1: credits FreshBooks marked as used (up to imported paid minus imported explicit uses).
     for (const c of candidates) {
       if (need <= 0) break;
       if (c.priorityRemaining <= 0 || c.remaining <= 0 || !c.date) continue;

@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { eq } from "drizzle-orm";
 import * as schema from "../../db/schema";
 import { computeClientStatement } from "../../shared/client-statement";
+import { resolveCreditApplications } from "../../shared/credits";
 import { createTestApp } from "../test-utils";
 import { writeSettingsSection } from "../settings-store";
 import { findMatchCandidates } from "../services/reconciliation-service";
@@ -1402,6 +1403,98 @@ describe("imported prepayment edge cases", () => {
       expect(creditUsage(db, localRow).remainingMinor).toBe(100_000);
     },
   );
+
+  it("keeps January and an older unused goodwill credit as they are when the rest of the prepayment is applied in BosBooks", async () => {
+    const { db, acme, prepaymentId } = seedImportedScenario("USD");
+    db.delete(schema.payments).where(eq(schema.payments.sourceId, "81102")).run();
+    db.delete(schema.payments).where(eq(schema.payments.sourceId, "81103")).run();
+    db.insert(schema.creditNotes)
+      .values({
+        sourceId: "95099",
+        clientSourceId: acme.sourceId,
+        creditNumber: "CR-0099",
+        creditType: "goodwill",
+        amount: "200.00",
+        paidAmount: "0.00",
+        remainingAmount: "200.00",
+        currencyCode: "USD",
+        date: "2025-11-01",
+        status: "created",
+        visibilityState: 0,
+        rawJson: { credit_type: "goodwill", refunds: [] },
+      })
+      .run();
+    seedSourceCredit(db, "95099", { creditid: 95099, paid: { amount: "0.00", code: "USD" } });
+    seedSourceCredit(db, prepaymentId, {
+      creditid: 95100,
+      paid: { amount: "565.00", code: "USD" },
+    });
+    const apply = async (creditNoteSourceId: string, amount: number) => {
+      const inv = any(
+        createTypedResource(db, "invoices", {
+          clientSourceId: acme.sourceId,
+          status: "sent",
+          createDate: "2026-03-01",
+          dueDate: "2026-03-31",
+          lines: [{ name: "Follow-up", qty: 1, unitCost: amount }],
+        }),
+      );
+      return any(
+        await executeResourceAction(db, "invoices", inv.sourceId, "apply_credit", {
+          creditNoteSourceId,
+          amount,
+          date: "2026-03-02",
+        }),
+      );
+    };
+    const january = () =>
+      card(runReport(db, "profit-loss", { ...JAN, method: "cash" }), "Total Income");
+    expect(january()).toBe(500);
+
+    expect((await apply(prepaymentId, 435)).ok).toBe(true);
+    expect(january()).toBe(500);
+    const goodwill = await apply("95099", 200);
+    expect(goodwill.ok).toBe(true);
+    expect(goodwill.creditNote.remainingAmount).toBe("0.00");
+    expect(january()).toBe(500);
+  });
+
+  it("doesn't count a use FreshBooks itself linked to a credit twice", () => {
+    const base = { clientSourceId: "c1", currencyCode: "USD" };
+    // Goodwill of 400: FreshBooks used 200 of it and named the credit on that payment.
+    const slices = resolveCreditApplications(
+      [
+        { ...base, sourceId: "1", amount: "400.00", date: "2025-11-01" },
+        { ...base, sourceId: "2", amount: "1000.00", date: "2025-12-10" },
+      ],
+      [
+        {
+          ...base,
+          sourceId: "10",
+          invoiceSourceId: "100",
+          creditNoteSourceId: "1",
+          fromCredit: true,
+          amount: "200.00",
+          date: "2025-11-05",
+        },
+        {
+          ...base,
+          sourceId: "11",
+          invoiceSourceId: "101",
+          fromCredit: true,
+          amount: "565.00",
+          date: "2026-01-15",
+        },
+      ],
+      "USD",
+      new Map([
+        ["1", 200_000],
+        ["2", 565_000],
+      ]),
+      new Set(["10"]),
+    );
+    expect(slices.get("11")).toEqual([{ creditNoteSourceId: "2", amountThousandths: 565_000 }]);
+  });
 
   it("subtracts explicit uses from imported paid and falls back to older credits for overflow", () => {
     const { db, acme, prepaymentId } = seedImportedScenario("USD");

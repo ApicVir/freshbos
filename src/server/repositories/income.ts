@@ -285,3 +285,24 @@ export function loadImportedCreditPaid(
   }
   return out;
 }
+
+/** Which of these payments came from FreshBooks (they have a `source_records` row). */
+export function loadImportedPaymentIds(
+  db: DatabaseClient,
+  paymentSourceIds: readonly string[],
+): Set<string> {
+  if (paymentSourceIds.length === 0) return new Set();
+  return new Set(
+    db
+      .select({ sourceId: sourceRecords.sourceId })
+      .from(sourceRecords)
+      .where(
+        and(
+          eq(sourceRecords.endpointId, "payments"),
+          inJsonArray(sourceRecords.sourceId, paymentSourceIds),
+        ),
+      )
+      .all()
+      .map((r) => r.sourceId),
+  );
+}
