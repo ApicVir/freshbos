@@ -141,7 +141,7 @@ export const TransactionIdInput = z.object({ transactionId: PathId });
  * Verifies a bank-match target record is within the caller's scope before matching or returning
  * amount/label details. Throws 404 when the record exists outside the caller's scope.
  */
-function assertMatchRecordVisible(
+export function assertMatchRecordVisible(
   ctx: OpContext,
   type: string,
   rawSourceId: string | null | undefined,
@@ -199,7 +199,7 @@ function isMatchRecordVisible(ctx: OpContext, type: string, sourceId: string): b
  * Refuses to change a bank line whose current match is a record outside the member's Client Access
  * (or own-records scope): unmatching or replacing it would undo another client's match.
  */
-function assertCurrentMatchVisible(ctx: OpContext, transactionId: string): void {
+export function assertCurrentMatchVisible(ctx: OpContext, transactionId: string): void {
   if (!ctx.session) return;
   const tx = ctx.db
     .select()
