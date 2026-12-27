@@ -1629,53 +1629,146 @@ export function compareFreshBooksReports(
               : bbLastCell("Net Profit");
           check("Net Profit", "Net Profit", moneyToMinor(resp.net_profit, decimals), bbNet);
         }
-        // Top-level income lines (e.g. Sales, Cost of Goods Sold)
+        const bbChildrenByParentKey = new Map<
+          string,
+          Map<string, { label: string; minor: number }>
+        >();
+        for (const row of bb.rows) {
+          if (row.kind !== "line" || !row.parentKey) continue;
+          let kids = bbChildrenByParentKey.get(row.parentKey);
+          if (!kids) {
+            kids = new Map();
+            bbChildrenByParentKey.set(row.parentKey, kids);
+          }
+          const k = nameKey(row.label);
+          kids.set(k, {
+            label: row.label,
+            minor: (kids.get(k)?.minor ?? 0) + moneyToMinor(row.cells.at(-1) ?? 0, decimals),
+          });
+        }
+        const collectFbChildren = (
+          item: JsonRecord,
+        ): Map<string, { label: string; minor: number }> => {
+          const map = new Map<string, { label: string; minor: number }>();
+          if (!Array.isArray(item.children)) return map;
+          for (const child of item.children) {
+            if (!isRecord(child)) continue;
+            const desc = stringOrNull(child.description) ?? "Uncategorized";
+            const k = nameKey(desc);
+            map.set(k, {
+              label: desc,
+              minor: (map.get(k)?.minor ?? 0) + moneyToMinor(child.total, decimals),
+            });
+          }
+          return map;
+        };
+        const compareChildren = (
+          section: "Income" | "Expense",
+          parentLabel: string,
+          parentAnon: string,
+          aliasKind: string,
+          fbChildren: Map<string, { label: string; minor: number }> | undefined,
+          bbChildren: Map<string, { label: string; minor: number }> | undefined,
+        ) => {
+          if (!fbChildren?.size || !bbChildren?.size) return;
+          const pKey = nameKey(parentLabel);
+          for (const childKey of [
+            ...new Set([...fbChildren.keys(), ...bbChildren.keys()]),
+          ].sort()) {
+            const childLabel =
+              fbChildren.get(childKey)?.label ?? bbChildren.get(childKey)?.label ?? childKey;
+            const childAnon = redactor.alias(aliasKind, `${pKey}:${childKey}`);
+            check(
+              `${section} / ${parentLabel} / ${childLabel}`,
+              `${section} / ${parentAnon} / ${childAnon}`,
+              fbChildren.get(childKey)?.minor ?? 0,
+              bbChildren.get(childKey)?.minor ?? 0,
+            );
+          }
+        };
+        // Top-level income lines (e.g. Sales, Cost of Goods Sold) and their second-level breakdown
         for (const item of Array.isArray(resp.income) ? resp.income : []) {
           if (!isRecord(item)) continue;
           const desc = stringOrNull(item.description) ?? "Income";
+          const isCogs = normLabel(desc) === "cost of goods sold";
           const anon =
-            normLabel(desc) === "sales" || normLabel(desc) === "cost of goods sold"
-              ? desc
-              : redactor.alias("income", desc);
+            normLabel(desc) === "sales" || isCogs ? desc : redactor.alias("income", desc);
+          const bbRow =
+            bb.rows.find(
+              (r) =>
+                (r.parentKey === "income" || r.rowKey === "cogs") &&
+                normLabel(r.label) === normLabel(desc),
+            ) ?? bb.rows.find((r) => normLabel(r.label) === normLabel(desc));
           check(
             `Income / ${desc}`,
             `Income / ${anon}`,
             moneyToMinor(item.total, decimals),
-            bbLastCell(desc),
+            bbRow ? moneyToMinor(bbRow.cells.at(-1) ?? 0, decimals) : 0,
+          );
+          compareChildren(
+            "Income",
+            desc,
+            anon,
+            isCogs ? "category" : "income",
+            collectFbChildren(item),
+            bbRow?.rowKey ? bbChildrenByParentKey.get(bbRow.rowKey) : undefined,
           );
         }
-        // Top-level expense categories (union of FreshBooks and BosBooks)
-        const fbExp = new Map<string, { label: string; minor: number }>();
+        // Top-level expense categories (union of FreshBooks and BosBooks) and their second-level breakdown
+        const fbExp = new Map<
+          string,
+          { label: string; minor: number; children: Map<string, { label: string; minor: number }> }
+        >();
         for (const item of Array.isArray(resp.expenses) ? resp.expenses : []) {
           if (!isRecord(item)) continue;
           const desc = stringOrNull(item.description) ?? "Uncategorized";
           const key = nameKey(desc);
-          fbExp.set(key, {
-            label: desc,
-            minor: (fbExp.get(key)?.minor ?? 0) + moneyToMinor(item.total, decimals),
-          });
+          const prev = fbExp.get(key) ?? { label: desc, minor: 0, children: new Map() };
+          prev.minor += moneyToMinor(item.total, decimals);
+          for (const [ck, cv] of collectFbChildren(item)) {
+            const existing = prev.children.get(ck);
+            prev.children.set(ck, {
+              label: existing?.label ?? cv.label,
+              minor: (existing?.minor ?? 0) + cv.minor,
+            });
+          }
+          fbExp.set(key, prev);
         }
-        const bbExp = new Map<string, { label: string; minor: number }>();
+        const bbExp = new Map<
+          string,
+          { label: string; minor: number; children: Map<string, { label: string; minor: number }> }
+        >();
         for (const row of bb.rows) {
           if (row.kind !== "line" || row.parentKey !== "expenses") continue;
           const amt = moneyToMinor(row.cells.at(-1) ?? 0, decimals);
           if (amt === 0 && normLabel(row.label) === "expenses") continue;
           const key = nameKey(row.label);
-          bbExp.set(key, {
-            label: row.label,
-            minor: (bbExp.get(key)?.minor ?? 0) + amt,
-          });
+          const prev = bbExp.get(key) ?? { label: row.label, minor: 0, children: new Map() };
+          prev.minor += amt;
+          if (row.rowKey) {
+            for (const [ck, cv] of bbChildrenByParentKey.get(row.rowKey) ?? []) {
+              const existing = prev.children.get(ck);
+              prev.children.set(ck, {
+                label: existing?.label ?? cv.label,
+                minor: (existing?.minor ?? 0) + cv.minor,
+              });
+            }
+          }
+          bbExp.set(key, prev);
         }
         const expenseKeys = Array.isArray(resp.expenses) ? [...fbExp.keys(), ...bbExp.keys()] : [];
         for (const key of [...new Set(expenseKeys)].sort()) {
-          const label = fbExp.get(key)?.label ?? bbExp.get(key)?.label ?? key;
+          const fbEntry = fbExp.get(key);
+          const bbEntry = bbExp.get(key);
+          const label = fbEntry?.label ?? bbEntry?.label ?? key;
           const anon = redactor.alias("category", key);
           check(
             `Expense / ${label}`,
             `Expense / ${anon}`,
-            fbExp.get(key)?.minor ?? 0,
-            bbExp.get(key)?.minor ?? 0,
+            fbEntry?.minor ?? 0,
+            bbEntry?.minor ?? 0,
           );
+          compareChildren("Expense", label, anon, "category", fbEntry?.children, bbEntry?.children);
         }
       } else if (bbType === "trial-balance") {
         const fbAccountsRaw =

@@ -154,10 +154,27 @@ function seedMatchingBooks(dbPath: string) {
       currency_code: "CAD",
       cash_based: false,
       income: [
-        { description: "Sales", total: { amount: "1000.00", code: "CAD" } },
-        { description: "Cost of Goods Sold", total: { amount: "0.00", code: "CAD" } },
+        { description: "Sales", total: { amount: "1000.00", code: "CAD" }, children: [] },
+        {
+          description: "Cost of Goods Sold",
+          total: { amount: "0.00", code: "CAD" },
+          children: [],
+        },
       ],
-      expenses: [{ description: "Software", total: { amount: "100.00", code: "CAD" } }],
+      expenses: [
+        {
+          description: "Software",
+          total: { amount: "100.00", code: "CAD" },
+          entry_type: "debit",
+          children: [
+            {
+              description: "Expenses",
+              total: { amount: "100.00", code: "CAD" },
+              children: [],
+            },
+          ],
+        },
+      ],
       total_income: { description: "Gross Profit", total: { amount: "1000.00", code: "CAD" } },
       total_expenses: { description: "Total Expenses", total: { amount: "100.00", code: "CAD" } },
       net_profit: { description: "Net Profit (CAD)", total: { amount: "900.00", code: "CAD" } },
@@ -3742,5 +3759,205 @@ describe("compareFreshBooksReports", () => {
       (r) => r.currency === "CAD" && r.period.start === "2025-01-01",
     );
     expect(cadReport!.differenceCount).toBe(0);
+  });
+
+  it("compares second-level categories in profit and loss on both bases, redacts names, ignores third level, and keeps first-level categories working", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    const cad = (amount: string) => ({ amount, code: "CAD" });
+    const ctx: ImportContext = {
+      sqlite,
+      db,
+      importedAt: "2026-01-15T00:00:00.000Z",
+      identity: {
+        userSourceId: "u-1",
+        businessSourceId: "b-1",
+        accountSourceId: "acct-1",
+        baseCurrency: "CAD",
+        timezone: "UTC",
+      },
+    };
+    const opt = { exportId: "exp-1", mode: "merge" as const };
+    try {
+      importRecordBatch(ctx, opt, "expenseCategories", [
+        { id: 100, categoryid: 100, category: "Other Expenses", is_cogs: false, vis_state: 0 },
+        {
+          id: 101,
+          categoryid: 101,
+          category: "Hosting",
+          parentid: 100,
+          is_cogs: false,
+          vis_state: 0,
+        },
+        {
+          id: 102,
+          categoryid: 102,
+          category: "Travel",
+          parentid: 100,
+          is_cogs: false,
+          vis_state: 0,
+        },
+        {
+          id: 200,
+          categoryid: 200,
+          category: "Cost of Goods Sold",
+          is_cogs: true,
+          vis_state: 0,
+        },
+        {
+          id: 201,
+          categoryid: 201,
+          category: "Subcontractors",
+          parentid: 200,
+          is_cogs: true,
+          vis_state: 0,
+        },
+        {
+          id: 202,
+          categoryid: 202,
+          category: "Materials",
+          parentid: 200,
+          is_cogs: true,
+          vis_state: 0,
+        },
+      ]);
+      importRecordBatch(ctx, opt, "expenses", [
+        {
+          id: 4101,
+          expenseid: 4101,
+          categoryid: 101,
+          vendor: "Host Co",
+          date: "2025-05-01",
+          amount: cad("60.00"),
+          vis_state: 0,
+        },
+        {
+          id: 4102,
+          expenseid: 4102,
+          categoryid: 102,
+          vendor: "Air Co",
+          date: "2025-05-02",
+          amount: cad("40.00"),
+          vis_state: 0,
+        },
+        {
+          id: 4103,
+          expenseid: 4103,
+          categoryid: 201,
+          vendor: "Contractor Co",
+          date: "2025-05-03",
+          amount: cad("200.00"),
+          is_cogs: true,
+          vis_state: 0,
+        },
+      ]);
+
+      const plReport = (basis: "accrual" | "cash") => ({
+        id: `report:profitloss_entity:2025-01-01:2025-12-31:CAD:${basis}`,
+        start_date: "2025-01-01",
+        end_date: "2025-12-31",
+        currency_code: "CAD",
+        cash_based: basis === "cash",
+        income: [
+          {
+            description: "Sales",
+            total: cad("1000.00"),
+            children: [
+              {
+                description: basis === "cash" ? "Payments" : "Invoice",
+                total: cad("1000.00"),
+                children: [],
+              },
+            ],
+          },
+          {
+            description: "Cost of Goods Sold",
+            total: cad("200.00"),
+            children: [{ description: "Subcontractors", total: cad("200.00"), children: [] }],
+          },
+        ],
+        expenses: [
+          {
+            description: "Other Expenses",
+            total: cad("100.00"),
+            entry_type: "debit",
+            children: [
+              {
+                description: "Hosting",
+                total: cad("60.00"),
+                children: [{ description: "Expenses", total: cad("60.00"), children: [] }],
+              },
+              {
+                description: "Travel",
+                total: cad("40.00"),
+                children: [{ description: "Expenses", total: cad("40.00"), children: [] }],
+              },
+            ],
+          },
+          {
+            description: "Software",
+            total: cad("100.00"),
+            entry_type: "debit",
+            children: [{ description: "Expenses", total: cad("100.00"), children: [] }],
+          },
+        ],
+        total_income: { description: "Gross Profit", total: cad("800.00") },
+        total_expenses: { description: "Total Expenses", total: cad("200.00") },
+        net_profit: { description: "Net Profit (CAD)", total: cad("600.00") },
+      });
+
+      sqlite
+        .prepare("DELETE FROM report_runs WHERE report_type = 'report:profitloss_entity'")
+        .run();
+      importRecordBatch(ctx, opt, "report:profitloss_entity", [
+        plReport("accrual"),
+        plReport("cash"),
+      ]);
+
+      // Matching books on both bases: zero differences, third-level "Expenses" ignored.
+      const clean = compareFreshBooksReports(db, sqlite, { reportTypes: ["profit-loss"] });
+      expect(clean.reports).toHaveLength(2);
+      expect(clean.differences).toEqual([]);
+
+      // Move Travel ($40) to Hosting in BosBooks -> exactly two lines in P&L on both bases!
+      sqlite
+        .prepare("UPDATE expenses SET category_source_id = '101' WHERE source_id = '4102'")
+        .run();
+      const moved = compareFreshBooksReports(db, sqlite, { reportTypes: ["profit-loss"] });
+      for (const basis of ["accrual", "cash"] as const) {
+        const basisDiffs = moved.differences.filter((d) => d.basis === basis);
+        expect(basisDiffs.map((d) => [d.line, d.delta])).toEqual([
+          ["Expense / Other Expenses / Hosting", "+40.00"],
+          ["Expense / Other Expenses / Travel", "-40.00"],
+        ]);
+      }
+      // Redacted output hides all category names and single-sided amounts.
+      const shared = formatShareableComparison(moved);
+      expect(shared).not.toContain("Other Expenses");
+      expect(shared).not.toContain("Hosting");
+      expect(shared).not.toContain("Travel");
+      expect(shared).toContain("diff: only in FreshBooks");
+
+      // Restore expense 4102, move COGS expense 4103 from Subcontractors to Materials -> two lines under COGS.
+      sqlite
+        .prepare("UPDATE expenses SET category_source_id = '102' WHERE source_id = '4102'")
+        .run();
+      sqlite
+        .prepare("UPDATE expenses SET category_source_id = '202' WHERE source_id = '4103'")
+        .run();
+      const movedCogs = compareFreshBooksReports(db, sqlite, { reportTypes: ["profit-loss"] });
+      for (const basis of ["accrual", "cash"] as const) {
+        const basisDiffs = movedCogs.differences.filter((d) => d.basis === basis);
+        expect(basisDiffs.map((d) => [d.line, d.delta])).toEqual([
+          ["Income / Cost of Goods Sold / Materials", "+200.00"],
+          ["Income / Cost of Goods Sold / Subcontractors", "-200.00"],
+        ]);
+      }
+      const sharedCogs = formatShareableComparison(movedCogs);
+      expect(sharedCogs).not.toContain("Subcontractors");
+      expect(sharedCogs).not.toContain("Materials");
+      expect(sharedCogs).not.toContain("200.00");
+    } finally {
+      sqlite.close();
+    }
   });
 });
