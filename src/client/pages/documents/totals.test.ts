@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { computeDocumentTotals, storedDocumentTotals } from "./totals";
+import { editorTaxes } from "./editor-taxes";
 
 it("shows an unnamed imported tax in the saved total like the PDF and ledger", () => {
   const totals = storedDocumentTotals(
@@ -87,5 +88,41 @@ describe("computeDocumentTotals with compound taxes", () => {
     const stored = { ...line, taxName1: "GST", taxPercent1: 5, taxName2: "PST", taxPercent2: 7 };
     expect(computeDocumentTotals([{ ...stored, compoundedTax: true }]).total).toBe(1123.5);
     expect(computeDocumentTotals([stored]).total).toBe(1120);
+  });
+
+  it("still charges a deleted tax on top of the other one, as the server saves it", () => {
+    const saved = [
+      {
+        ...line,
+        taxName1: "GST",
+        taxPercent1: 5,
+        taxName2: "PST",
+        taxPercent2: 7,
+        compoundedTax: true,
+      },
+    ];
+    const deleted = {
+      id: 1,
+      name: "PST",
+      sourceId: "1",
+      compound: true,
+      visibilityState: 1,
+      amount: "7",
+      number: null,
+    };
+    expect(computeDocumentTotals(saved, editorTaxes([deleted])).total).toBe(1123.5);
+    const active = {
+      ...deleted,
+      id: 2,
+      sourceId: "2",
+      name: "pst",
+      compound: false,
+      visibilityState: 0,
+    };
+    expect(computeDocumentTotals(saved, editorTaxes([deleted, active])).total).toBe(1120);
+    // A renamed tax no longer matches the old name on the server.
+    expect(computeDocumentTotals(saved, editorTaxes([{ ...active, name: "Other" }])).total).toBe(
+      1120,
+    );
   });
 });

@@ -40,7 +40,6 @@ import type {
   PaperTaxBreakdown,
   SaveOutcome,
   SendEmailPayload,
-  TaxOption,
 } from "../components/kit";
 import {
   DecimalField,
@@ -79,6 +78,7 @@ import {
   moneyWithCode,
 } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
+import { useEditorTaxes } from "./documents/editor-taxes";
 import { useDuplicateExpenseCheck } from "../components/duplicate-expense-check";
 import {
   formatUnitCost,
@@ -88,6 +88,7 @@ import {
 } from "../../shared/money";
 import { expenseBilledAmount } from "../../shared/project-expenses";
 import { compoundTaxLookup } from "../../shared/document-math";
+import { booleanFlag } from "../../shared/freshbooks-flags";
 import { isTaxRoundedOnce } from "../../shared/tax-rounding";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { currencyOptions, languageOptions } from "./documents/locale";
@@ -403,7 +404,7 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
       taxPercent1,
       taxName2,
       taxPercent2,
-      ...((l.compoundedTax ?? l.compounded_tax) ? { compoundedTax: true } : {}),
+      ...(booleanFlag(l.compoundedTax ?? l.compounded_tax) ? { compoundedTax: true } : {}),
       lineTotal,
       modernTimeEntries: Array.isArray(l.modern_time_entries)
         ? (l.modern_time_entries as unknown[]).map(String)
@@ -451,9 +452,8 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
   const clientsQuery = useClientsByIds(clientIds);
   const itemsQuery = useResourceList<GenericRow>("items");
   const servicesQuery = useResourceList<GenericRow>("services");
-  const taxesQuery = useResourceList<GenericRow>("taxes");
-
-  const taxRowsForCatalog = taxesQuery.data;
+  const { taxesQuery, taxes } = useEditorTaxes();
+  const taxRowsForCatalog = taxes?.active;
 
   const paperClients = useMemo<PaperClientInfo[]>(() => {
     return (clientsQuery.data ?? [])
@@ -501,30 +501,6 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
     return list;
   }, [itemsQuery.data, servicesQuery.data, taxRowsForCatalog, awaitingTaxes]);
 
-  const availableTaxes = useMemo<TaxOption[] | undefined>(() => {
-    const rows = taxesQuery.data;
-    if (!rows) return undefined;
-    // No built-in defaults: taxes come only from the user's configured tax records.
-    const seen = new Set<string>();
-    const out: TaxOption[] = [];
-    for (const t of rows) {
-      const raw = (t.rawJson ?? {}) as Raw;
-      const name = String(raw.name ?? t.title ?? "Tax").trim();
-      const percent = amt(raw.amount ?? t.amount ?? 0);
-      const key = `${name}:${percent}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({
-        id: t.sourceId,
-        name,
-        percent,
-        number: raw.number ? String(raw.number) : undefined,
-        compound: Boolean((t as { compound?: unknown }).compound ?? raw.compound),
-      });
-    }
-    return out;
-  }, [taxesQuery.data]);
-
   const loading =
     clientsQuery.isLoading ||
     itemsQuery.isLoading ||
@@ -571,8 +547,9 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
   const { canCreateTax, createTax } = useInlineCreateTax();
   const editorActions: Pick<
     PaperDocumentEditorProps,
-    "linesNotice" | "onUpdateClient" | "onCreateTax"
+    "linesNotice" | "onUpdateClient" | "onCreateTax" | "isCompound"
   > = {
+    isCompound: taxes?.isCompound,
     linesNotice,
     onUpdateClient: async (c, changed) => {
       if (!c.id) throw new Error("This client hasn't been saved yet.");
@@ -601,7 +578,7 @@ function usePaperEditorResources(clientIds: Array<string | null | undefined> = [
     editorActions,
     paperClients,
     catalogItems,
-    availableTaxes,
+    availableTaxes: taxes?.options,
     clientsList: (clientsQuery.data ?? []) as ClientRow[],
     /** The document's client is still loading (wait before opening the editor on it). */
     clientLoading: clientsQuery.isLoading,

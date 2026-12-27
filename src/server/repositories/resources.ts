@@ -871,7 +871,7 @@ function billLinesCopied(
     if (present(taxPercent2)) line.taxPercent2 = taxPercent2;
     if (present(taxAmount2)) line.taxAmount2 = taxAmount2;
     if (present(taxAmount1) && present(taxAmount2))
-      line.compoundedTax = Boolean(l.compounded_tax ?? l.compoundedTax);
+      line.compoundedTax = booleanFlag(l.compounded_tax ?? l.compoundedTax) === true;
     return line;
   });
 }
@@ -5120,7 +5120,7 @@ function billLinesMoneyFingerprint(
         (str(l.tax_name2) ?? "").trim().toLowerCase(),
         num(l.tax_percent2),
         minorOf(amountOf(l.tax_amount2), currency),
-        Boolean(l.compounded_tax),
+        booleanFlag(l.compounded_tax ?? l.compoundedTax) === true,
       ];
     }),
   );
@@ -13971,21 +13971,18 @@ function updateTypedResourceImpl(
       const projectSent = sentId(body, "projectSourceId", "project_id");
       const projectSourceId =
         projectSent !== undefined ? projectSent : (existing.projectSourceId as string | null);
-      // Moving the entry to another project moves it to that project's client, unless the
-      // change names a client too.
       const projectChanged =
         projectSent !== undefined && projectSourceId !== (existing.projectSourceId ?? null);
       if (projectChanged) assertProjectTakesTime(db, projectSourceId);
-      let clientSent = sentId(body, "clientSourceId", "client_id");
-      // Time on a client's project stays that client's, as when creating it: "no client" alone, from
-      // a timer started while the project was internal, counts as not naming one (#682).
-      if (clientSent === null && projectClientOf(db, projectSourceId)) clientSent = undefined;
+      const clientSent = sentId(body, "clientSourceId", "client_id");
+      // Time on a project is for the project's client, as when creating it: another client the change
+      // names, or none, loses to it (#682). An entry whose client and project aren't touched keeps both.
+      const existingClient = (existing.clientSourceId as string | null) ?? null;
+      const namedClient = clientSent !== undefined ? clientSent : existingClient;
       const clientSourceId =
-        clientSent !== undefined
-          ? clientSent
-          : projectChanged && projectSourceId
-            ? (projectClientOf(db, projectSourceId) ?? (existing.clientSourceId as string | null))
-            : (existing.clientSourceId as string | null);
+        projectChanged || namedClient !== existingClient
+          ? (projectClientOf(db, projectSourceId) ?? namedClient)
+          : existingClient;
       const serviceSent = sentId(body, "serviceSourceId", "service_id");
       const serviceSourceId =
         serviceSent !== undefined ? serviceSent : (existing.serviceSourceId as string | null);

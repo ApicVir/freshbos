@@ -9,6 +9,7 @@
  * the ledger and the Sales Tax Summary share, come from src/server/repositories/tax-lines.ts.
  */
 import { billLineCategory } from "../../shared/bill-category";
+import { booleanFlag } from "../../shared/freshbooks-flags";
 import type { BillLineCategory } from "../../shared/bill-category";
 import type { DatabaseClient } from "../../db/client";
 import { billPayments, bills } from "../../db/schema";
@@ -144,7 +145,7 @@ export function billTaxBases(
   for (const l of lines.filter(isRecord)) {
     const net = moneyMinorIn(l.amount ?? l.subtotal);
     const seen = new Set<string>();
-    const compounded = Boolean(l.compounded_tax ?? l.compoundedTax);
+    const compounded = booleanFlag(l.compounded_tax ?? l.compoundedTax) === true;
     for (const i of [1, 2]) {
       const name = text(l[`tax_name${i}`] ?? l[`taxName${i}`]);
       if (!name) continue;
