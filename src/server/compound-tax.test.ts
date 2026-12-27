@@ -5,6 +5,13 @@ import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
 import { readablePdf } from "./pdf-test-text";
+import { computeDocumentTotals } from "../client/pages/documents/totals";
+import {
+  creditDraftsFromInvoice,
+  creditDraftToApiLines,
+  creditDraftTotals,
+} from "../client/pages/documents/credit-note-lines";
+import { editorTaxes } from "../client/pages/documents/editor-taxes";
 
 let app: ReturnType<typeof createTestApp>;
 
@@ -107,6 +114,31 @@ it("charges a compound tax on its own, or two non-compound taxes, on the line", 
   await api("POST", "resources/taxes", { name: "HST", amount: "2" });
   const both = await invoice([taxed("GST", 5, "HST", 2)]);
   expect(Number(both.amount)).toBe(1070);
+});
+
+it("prices a deleted tax when a second tax is added to an invoice or credit", async () => {
+  const inv = await invoice([taxed("PST", 7, "", 0)]);
+  const pst = (await api("GET", "resources/taxes")).find((t: { name: string }) => t.name === "PST");
+  await api("DELETE", `resources/taxes/${pst.sourceId}`);
+  const { isCompound, options } = editorTaxes(
+    await api("GET", "resources/taxes?includeArchived=true"),
+  );
+  expect(options.map((t) => t.name)).toEqual(["GST"]);
+  const [saved] = creditDraftsFromInvoice(inv);
+  const lines = [{ ...saved, taxName2: "GST", taxPercent2: 5, compoundedTax: undefined }];
+  const credit = await api("POST", "resources/creditNotes", {
+    clientSourceId: inv.clientSourceId,
+    lines: creditDraftToApiLines(lines, "CAD"),
+  });
+  const edited = await api("PUT", `resources/invoices/${inv.sourceId}`, {
+    lines: [taxed("PST", 7, "GST", 5)],
+  });
+  expect([Number(edited.amount), Number(credit.amount)]).toEqual([1123.5, 1123.5]);
+  const preview = computeDocumentTotals(lines, { isCompound });
+  expect([preview.total, creditDraftTotals(lines, isCompound).total]).toEqual([
+    Number(edited.amount),
+    Number(credit.amount),
+  ]);
 });
 
 it("keeps what a line says about compounding (API and stored lines)", async () => {

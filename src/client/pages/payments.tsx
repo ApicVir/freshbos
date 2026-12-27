@@ -124,7 +124,7 @@ import {
 } from "./documents/credit-note-lines";
 import { isMoneyOnAccountCreditType, isOverpaymentCreditType } from "../../shared/credits";
 import type { CreditLineDraft } from "./documents/credit-note-lines";
-import { compoundTaxLookup } from "../../shared/document-math";
+import { useEditorTaxes } from "./documents/editor-taxes";
 import { isTaxRoundedOnce } from "../../shared/tax-rounding";
 import type { StoredTaxLine } from "../../shared/tax-rounding";
 import { ONLINE_STATUSES, parseMaybeJson } from "../../shared/online-payment-list";
@@ -2194,27 +2194,9 @@ function NewCreditNoteModal({
   const [notes, setNotes] = useState(() =>
     existing ? String(field("notes") ?? existingRaw.notes ?? "") : "",
   );
-  const taxesQuery = useResourceList<GenericRow>("taxes");
-  const taxOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const out: Array<{ id: string; name: string; percent: number; compound: boolean }> = [];
-    for (const t of taxesQuery.data ?? []) {
-      const raw = parseMaybeJson(t.rawJson) ?? {};
-      const name = String(raw.name ?? t.title ?? "").trim();
-      const percent = Number((raw.amount as unknown) ?? t.amount ?? 0) || 0;
-      if (!name || seen.has(`${name}:${percent}`)) continue;
-      seen.add(`${name}:${percent}`);
-      out.push({
-        id: t.sourceId,
-        name,
-        percent,
-        compound: Boolean((t as { compound?: unknown }).compound ?? raw.compound),
-      });
-    }
-    return out;
-  }, [taxesQuery.data]);
-  const isCompound = useMemo(() => compoundTaxLookup(taxOptions), [taxOptions]);
-  const draft = creditDraftTotals(lines, isCompound, currencyCode, taxRoundedOnce);
+  const { taxes } = useEditorTaxes();
+  const taxOptions = taxes?.options ?? [];
+  const draft = creditDraftTotals(lines, taxes?.isCompound, currencyCode, taxRoundedOnce);
   const updateLine = (id: string, patch: Partial<CreditLineDraft>) =>
     setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   const [notifyClient, setNotifyClient] = useState(false);

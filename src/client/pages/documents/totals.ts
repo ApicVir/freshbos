@@ -1,11 +1,7 @@
 // Document totals (invoices, estimates, proposals, credit notes) computed in integer minor units.
 // Same rules as the server (shared/document-math): discount before tax, lines and taxes rounded per line.
 import { fromMinor, toMinor } from "../../../shared/business";
-import {
-  compoundTaxLookup,
-  computeDocumentMath,
-  lineCompounding,
-} from "../../../shared/document-math";
+import { computeDocumentMath, lineCompounding } from "../../../shared/document-math";
 import { lineAmountMinor, moneyScale } from "../../../shared/money";
 import { isDiscountableLine, isLateFeeLine } from "../../../shared/late-payments";
 
@@ -56,22 +52,6 @@ export function lineTotalMinor(
   currency?: string | null,
 ): number {
   return lineAmountMinor(n(line.qty), n(line.rate), moneyScale(currency));
-}
-
-/**
- * Which taxes the editor charges on top of the other one: the live settings, then the saved lines for
- * a tax deleted since. The server still knows a deleted tax, so the editor must show the same total.
- */
-export function editorCompounding(
-  taxes: ReadonlyArray<{ name: string; compound?: boolean }>,
-  savedLines: readonly TotalsLine[] = [],
-): (taxName: string) => boolean {
-  const key = (name: string) => name.trim().toLowerCase();
-  const live = new Set(taxes.map((t) => key(t.name)));
-  const deleted = savedLines
-    .filter((l) => l.compoundedTax && l.taxName2 && !live.has(key(l.taxName2)))
-    .map((l) => ({ name: l.taxName2, compound: true }));
-  return compoundTaxLookup([...taxes, ...deleted]);
 }
 
 /**
