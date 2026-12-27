@@ -83,7 +83,12 @@ import {
   bankTransactionListRow,
 } from "../services/reconciliation-service";
 import type { TransactionMatch } from "../services/reconciliation-service";
-import { visibleTransactionMatch, withoutHiddenSuggestion } from "./domain-reconciliation";
+import {
+  assertCurrentMatchVisible,
+  assertMatchRecordVisible,
+  visibleTransactionMatch,
+  withoutHiddenSuggestion,
+} from "./domain-reconciliation";
 import { revokePublicToken } from "../services/auth-store";
 import {
   BLOCKED_GENERIC_RESOURCES,
@@ -1554,6 +1559,10 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         date !== existingRecord.date ||
         body.status === "unmatched") &&
       wasMatched;
+    // Undoing or replacing the match follows Client Access, as the match window does: a member
+    // can't unmatch a line matched to a client's record they can't see, or match a hidden expense.
+    if (settingNewExpenseMatch) assertMatchRecordVisible(ctx, "expense", newExpenseMatch);
+    if (settingNewExpenseMatch || breakMatch) assertCurrentMatchVisible(ctx, sourceId);
     inTransaction(db, () => {
       if (settingNewExpenseMatch || breakMatch) removeBankMatch(db, sourceId);
       db.update(bankTransactions)
@@ -1785,6 +1794,8 @@ async function removeResource(
     } else if (resource === "bankTransactions") {
       assertBankTransactionUnlocked(db, sourceId);
       assertTransactionUnlocked(db, resource, sourceId);
+      // Deleting the line undoes its match, so it follows Client Access like unmatching does.
+      assertCurrentMatchVisible(ctx, sourceId);
       inTransaction(db, () => {
         forgetBankTransaction(db, sourceId);
         db.delete(bankTransactions).where(eq(bankTransactions.sourceId, sourceId)).run();
