@@ -207,6 +207,72 @@ describe("income accounts", () => {
     }
   });
 
+  it("puts an imported prepayment's income in the accounts of the invoice it pays", () => {
+    const { db, make, client, training } = books(false);
+    const invoice = make("invoices", {
+      clientSourceId: client.sourceId,
+      status: "sent",
+      createDate: "2026-07-10",
+      lines: [
+        { name: "Widget", unitCost: 40, qty: 1, taxName1: "Tax", taxRate1: 5 },
+        { name: "Workshop", unitCost: 60, qty: 1, accountSourceId: training },
+      ],
+    });
+    // FreshBooks' rows: the credit, the check that funded it, and the credit paying the invoice.
+    db.insert(schema.creditNotes)
+      .values({
+        sourceId: "95100",
+        clientSourceId: client.sourceId,
+        creditNumber: "CR-0100",
+        creditType: "prepayment",
+        amount: "150.00",
+        paidAmount: "102.00",
+        remainingAmount: "48.00",
+        currencyCode: "USD",
+        date: "2026-06-10",
+        status: "created",
+        visibilityState: 0,
+        rawJson: { credit_type: "prepayment", refunds: [] },
+      })
+      .run();
+    const payment = {
+      clientSourceId: client.sourceId,
+      currencyCode: "USD",
+      visibilityState: 0,
+      rawJson: {},
+    };
+    db.insert(schema.payments)
+      .values([
+        {
+          ...payment,
+          sourceId: "81100",
+          creditNoteSourceId: "95100",
+          fromCredit: false,
+          type: "Check",
+          amount: "150.00",
+          date: "2026-06-10",
+        },
+        {
+          ...payment,
+          sourceId: "81101",
+          invoiceSourceId: invoice.sourceId,
+          fromCredit: true,
+          type: "Credit",
+          amount: "102.00",
+          date: "2026-07-15",
+        },
+      ])
+      .run();
+    const cash = (start: string, end: string) =>
+      runReport(db, "profit-loss", { ...YEAR, start, end, groupBy: "total", method: "cash" });
+    // The check itself is no income yet.
+    expect(cells(cash("2026-06-01", "2026-06-30"), "Total Income")).toEqual([0]);
+    const july = cash("2026-07-01", "2026-07-31");
+    expect(cells(july, "Sales")).toEqual([40]);
+    expect(cells(july, "Training")).toEqual([60]);
+    expect(cells(july, "Total Income")).toEqual([100]);
+  });
+
   it("puts the same amounts in the ledger's accounts", () => {
     const { db } = books(true);
     const rows = JSON.stringify(runReport(db, "trial-balance", YEAR).rows);
