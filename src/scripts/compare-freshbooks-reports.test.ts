@@ -1723,4 +1723,88 @@ describe("compareFreshBooksReports", () => {
       sqlite.close();
     }
   });
+
+  it("never treats FreshBooks' summary Total row in trial balance data as an account, while keeping real typed accounts", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    const cad = (amount: string) => ({ amount, code: "CAD" });
+    try {
+      // Append FreshBooks' summary Total row (account_type: null) to the matching 2025 trial balance.
+      changeReport(sqlite, "report:trial_balance", (r) => {
+        (r.data as unknown[]).push({
+          account_name: "Total",
+          account_number: null,
+          account_sub_name: null,
+          account_sub_number: null,
+          account_type: null,
+          categoryid: null,
+          sub_accountid: null,
+          debit: cad("1117.00"),
+          credit: cad("1117.00"),
+        });
+      });
+      const res = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(res.reports).toHaveLength(1);
+      expect(res.differences).toEqual([]);
+      // 4 accounts × 2 sides + 2 sub-accounts (HST, Software) × 2 sides = 12 lines; Total is not counted as an account.
+      expect(res.reports[0]!.linesCompared).toBe(12);
+
+      // A real account with an account_type (even if named "Total") must NOT be skipped.
+      changeReport(sqlite, "report:trial_balance", (r) => {
+        (r.data as unknown[]).push({
+          account_name: "Total",
+          account_number: "6999",
+          account_sub_name: null,
+          account_sub_number: null,
+          account_type: "expense",
+          categoryid: null,
+          sub_accountid: null,
+          debit: cad("12.00"),
+          credit: cad("0.00"),
+        });
+      });
+      const withTypedTotal = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["trial-balance"],
+      });
+      expect(withTypedTotal.differences.map((d) => [d.line, d.delta])).toEqual([
+        ["Total / Debit", "-12.00"],
+      ]);
+
+      // A trial balance with ONLY the zero Total row (and no BosBooks activity in that year) has 0 accounts.
+      sqlite.prepare("DELETE FROM report_runs WHERE report_type = 'report:trial_balance'").run();
+      sqlite
+        .prepare(
+          `INSERT INTO report_runs (source_id, report_type, started_at, filters_json, raw_json)
+           VALUES ('report:trial_balance:2020-01-01:2020-12-31:CAD:default', 'report:trial_balance', '2026-01-15', '{}', ?)`,
+        )
+        .run(
+          JSON.stringify({
+            start_date: "2020-01-01",
+            end_date: "2020-12-31",
+            currency_code: "CAD",
+            data: [
+              {
+                account_name: "Total",
+                account_number: null,
+                account_sub_name: null,
+                account_sub_number: null,
+                account_type: null,
+                categoryid: null,
+                sub_accountid: null,
+                debit: cad("0.00"),
+                credit: cad("0.00"),
+              },
+            ],
+          }),
+        );
+      const emptyOnlyTotal = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["trial-balance"],
+      });
+      expect(emptyOnlyTotal.reports).toEqual([]);
+      expect(emptyOnlyTotal.notCompared).toMatchObject([
+        { reportType: "trial-balance", reason: "none of its lines could be read" },
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
 });

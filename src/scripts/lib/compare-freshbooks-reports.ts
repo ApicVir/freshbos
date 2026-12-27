@@ -1004,6 +1004,14 @@ export function compareFreshBooksReports(
           if (!isRecord(item)) continue;
           const rawAcctName = stringOrNull(item.account_name ?? item.name);
           const rawSubName = stringOrNull(item.account_sub_name ?? item.sub_account_name);
+          // FreshBooks ends `data` with a summary "Total" row whose `account_type` is null; never treat it as an account.
+          if (
+            rawAcctName !== null &&
+            normLabel(rawAcctName) === "total" &&
+            stringOrNull(item.account_type) === null &&
+            rawSubName === null
+          )
+            continue;
           const acctName =
             rawAcctName ??
             rawSubName ??
