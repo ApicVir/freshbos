@@ -112,6 +112,22 @@ describe("rates keep their currency (#788)", () => {
     expect(rates(await preview(usdClient, [usd]))).toEqual([50]);
   });
 
+  it.each(["tasks", "services", "items"])(
+    "keeps a KWD rate when reading and saving %s in a USD business",
+    async (resource) => {
+      const path = `/api/resources/${resource}`;
+      const created = await api("POST", path, { name: "Binding", rate: 25, currencyCode: "KWD" });
+      const sourceId = created.json.data.sourceId;
+      const detail = `${path}/${sourceId}`;
+      const row = (await api("GET", detail)).json.data;
+      const saved = await api("PUT", detail, row);
+      const expected = { sourceId, currencyCode: "KWD", amount: "25.000" };
+      expect(row).toMatchObject(expected);
+      expect(saved.json.data).toMatchObject(expected);
+      expect((await api("GET", path)).json.data).toContainEqual(expect.objectContaining(expected));
+    },
+  );
+
   it("bills a task rate only for time in its currency", async () => {
     t.db
       .insert(schema.tasks)

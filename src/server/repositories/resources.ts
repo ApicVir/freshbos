@@ -235,6 +235,7 @@ import {
   noRateAdvice,
   projectCurrencyResolver,
   projectServiceAmounts,
+  taskRateCurrency,
   timeInvoiceRange,
   timeRateResolver,
   valueUnbilledTime,
@@ -3355,7 +3356,7 @@ function listResourcesUnpaged(
           title: r.name,
           rate: r.rateAmount,
           amount: r.rateAmount,
-          currencyCode: baseCurrency,
+          currencyCode: taskRateCurrency(r.rawJson, baseCurrency),
         })),
         query,
         opts,
@@ -4121,7 +4122,7 @@ export function getResource(
         title: task.name,
         rate: task.rateAmount,
         amount: task.rateAmount,
-        currencyCode: baseCurrency,
+        currencyCode: taskRateCurrency(task.rawJson, baseCurrency),
       };
     }
     case "timeEntries": {
@@ -13894,8 +13895,7 @@ function updateTypedResourceImpl(
           : (existing.description as string | null);
       const billable =
         body.billable !== undefined ? Boolean(body.billable) : Boolean(existing.billable);
-      const prevRate = isRecord(prevRaw.rate) ? prevRaw.rate : {};
-      const prevCurrency = str(prevRate.code) ?? baseCurrency;
+      const prevCurrency = taskRateCurrency(prevRaw, baseCurrency);
       const taskCurrency = str(body.currencyCode ?? body.currency_code) ?? prevCurrency;
       const currencyChanged = taskCurrency.toUpperCase() !== prevCurrency.toUpperCase();
       const rateIn = body.rateAmount ?? body.rate ?? body.amount;
