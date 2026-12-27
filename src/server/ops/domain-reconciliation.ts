@@ -6,6 +6,9 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { bankTransactions, creditNotes, expenses, otherIncomes, payments } from "../../db/schema";
+import { toThousandths } from "../../shared/money";
+import { transactionsMatchedTo } from "../repositories/bank-match-records";
+import { getBusinessProfile } from "../settings-store";
 import {
   completeReconciliation,
   createExpenseForTransaction,
@@ -29,7 +32,7 @@ import {
 import { recordTransfer, suggestTransfers, transferCandidates } from "../banking/transfers";
 import { aiCategoryForBankTransaction } from "../ai/bank-category";
 import { actorOf, asClientError, PathId } from "./domain-shared";
-import { assertClientRefsVisible, assertVisible } from "./record-scope";
+import { assertClientRefsVisible, assertVisible, filterVisible } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 import type { TransactionMatch } from "../services/reconciliation-service";
@@ -249,14 +252,29 @@ export function visibleTransactionMatch(
 
 /**
  * A bank line held as a possible duplicate names the expense it looks like (vendor, date, amount).
- * When that expense is one the member may not see, the suggestion is left out of the row.
+ * The import's suggestion can outlive the expense or stop matching after an edit.
  */
 export function withoutHiddenSuggestion<T>(ctx: OpContext, row: T): T {
   if (!ctx.session || !row || typeof row !== "object") return row;
-  const raw = (row as { rawJson?: unknown }).rawJson;
+  const tx = row as Partial<typeof bankTransactions.$inferSelect>;
+  const raw = tx.rawJson;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return row;
   const id = (raw as Record<string, unknown>).suggestedExpenseSourceId;
-  if (typeof id !== "string" || !id || isMatchRecordVisible(ctx, "expense", id)) return row;
+  if (typeof id !== "string" || !id) return row;
+  const expense = ctx.db.select().from(expenses).where(eq(expenses.sourceId, id)).get();
+  const currency = (code: string | null) =>
+    (code || getBusinessProfile(ctx.db).currency).toUpperCase();
+  if (
+    expense &&
+    expense.visibilityState !== 1 &&
+    (tx.amount === undefined ||
+      Math.abs(toThousandths(tx.amount)) === toThousandths(expense.amount)) &&
+    (tx.currencyCode === undefined ||
+      currency(tx.currencyCode) === currency(expense.currencyCode)) &&
+    filterVisible(ctx, "expenses", [expense]).length &&
+    transactionsMatchedTo(ctx.db, "expense", id).length === 0
+  )
+    return row;
   const {
     suggestedExpense: _hiddenExpense,
     suggestedExpenseSourceId: _hiddenId,
