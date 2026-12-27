@@ -855,7 +855,7 @@ function billLinesCopied(
     if (present(taxPercent2)) line.taxPercent2 = taxPercent2;
     if (present(taxAmount2)) line.taxAmount2 = taxAmount2;
     if (present(taxAmount1) && present(taxAmount2))
-      line.compoundedTax = Boolean(l.compounded_tax ?? l.compoundedTax);
+      line.compoundedTax = booleanFlag(l.compounded_tax ?? l.compoundedTax) === true;
     return line;
   });
 }
@@ -5104,7 +5104,7 @@ function billLinesMoneyFingerprint(
         (str(l.tax_name2) ?? "").trim().toLowerCase(),
         num(l.tax_percent2),
         minorOf(amountOf(l.tax_amount2), currency),
-        Boolean(l.compounded_tax),
+        booleanFlag(l.compounded_tax ?? l.compoundedTax) === true,
       ];
     }),
   );

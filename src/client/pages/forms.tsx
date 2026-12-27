@@ -88,6 +88,7 @@ import {
 } from "../../shared/money";
 import { expenseBilledAmount } from "../../shared/project-expenses";
 import { compoundTaxLookup } from "../../shared/document-math";
+import { booleanFlag } from "../../shared/freshbooks-flags";
 import { isTaxRoundedOnce } from "../../shared/tax-rounding";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { currencyOptions, languageOptions } from "./documents/locale";
@@ -403,7 +404,7 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
       taxPercent1,
       taxName2,
       taxPercent2,
-      ...((l.compoundedTax ?? l.compounded_tax) ? { compoundedTax: true } : {}),
+      ...(booleanFlag(l.compoundedTax ?? l.compounded_tax) ? { compoundedTax: true } : {}),
       lineTotal,
       modernTimeEntries: Array.isArray(l.modern_time_entries)
         ? (l.modern_time_entries as unknown[]).map(String)

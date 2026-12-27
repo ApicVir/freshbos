@@ -7,6 +7,7 @@
  * primary one is charged on the amount plus the primary tax (lineCompounding, as on invoices).
  */
 import { billLineCategory } from "../../shared/bill-category";
+import { booleanFlag } from "../../shared/freshbooks-flags";
 import { lineCompounding } from "../../shared/document-math";
 import { isActiveTax, uniqueTaxesByName } from "../../shared/tax-settings";
 import type { TaxRow } from "../../shared/tax-settings";
@@ -307,7 +308,7 @@ export function billLinesFromRaw(
       line.savedTaxes = {
         first: line.taxName,
         second: line.taxName2,
-        compoundedTax: Boolean(l.compounded_tax ?? l.compoundedTax),
+        compoundedTax: booleanFlag(l.compounded_tax ?? l.compoundedTax) === true,
       };
     }
     const auto = billLineTaxesMinor(line, taxes, currency);

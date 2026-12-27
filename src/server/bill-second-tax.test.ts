@@ -295,7 +295,7 @@ it("keeps a JPY bill in whole yen: the line, its taxes and the total", async () 
   expect(rawLines(bill.sourceId)[0]).toMatchObject(inYen);
 });
 
-it("imports a FreshBooks bill with two taxes on a line", () => {
+it("imports a FreshBooks bill with two taxes on a line", async () => {
   const money = (amount: string) => ({ amount, code: "CAD" });
   importDomainRecord(
     {
@@ -335,6 +335,7 @@ it("imports a FreshBooks bill with two taxes on a line", () => {
           tax_name2: "PST",
           tax_percent2: "7",
           tax_amount2: money("21.00"),
+          compounded_tax: "false",
         },
       ],
     },
@@ -345,4 +346,14 @@ it("imports a FreshBooks bill with two taxes on a line", () => {
   expect(taxesPaid("2026-01-01", "2026-01-31")).toBe(1500);
   const pl = report("profit-loss", "2026-01-01", "2026-01-31");
   expect(cents(pl.summaryCards?.find((c) => c.label === "Total Expenses")?.value)).toBe(32100);
+
+  const { active, rates } = billEditorTaxes(
+    await api("GET", "resources/taxes?includeArchived=true"),
+  );
+  const lines = billLinesFromRaw({ lines: rawLines("9001") }, "336", active);
+  lines[0].rate = "200";
+  expect(billTotalsMinor(lines, rates).total).toBe(67200);
+  const copy = await api("POST", "resources/bills/9001/actions/duplicate", {});
+  expect(billTaxBases(storedBill("9001").rawJson).get("PST")).toBe(30000);
+  expect(billTaxBases(storedBill(copy.sourceId).rawJson).get("PST")).toBe(30000);
 });

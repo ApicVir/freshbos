@@ -6,6 +6,8 @@ import { runReport } from "./repositories/reports";
 
 import { importDomainRecord } from "../importers";
 import { copiedInvoiceSettings, copyLines } from "../client/pages/documents/line-taxes";
+import { mapRawLinesToPaperLines } from "../client/pages/forms";
+import { computeDocumentTotals } from "../client/pages/documents/totals";
 import {
   creditDraftToApiLines,
   creditNoteToDrafts,
@@ -344,6 +346,16 @@ it("duplicates invoices and credits with their original tax rounding", async () 
   );
   expect([fromForm.amount, copy.amount, copyCredit.amount]).toEqual(["21.21", "21.21", "21.21"]);
 });
+
+it.each(["false", "0"])(
+  "shows a saved invoice with compounded_tax %j before taxes load",
+  async (flag) => {
+    importDocument("invoices", 11200, [line(10000, { ...both, compounded_tax: flag })]);
+    const invoice = await api("GET", "resources/invoices/3");
+    const lines = mapRawLinesToPaperLines(invoice.rawJson);
+    expect(computeDocumentTotals(lines).total).toBe(Number(invoice.amount));
+  },
+);
 
 it("keeps a string false tax flag when editing or duplicating an imported credit", async () => {
   importDocument("creditNotes", 11200, [line(10000, { ...both, compounded_tax: "false" })]);
