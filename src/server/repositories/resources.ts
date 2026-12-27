@@ -12223,11 +12223,9 @@ function updateTypedResourceImpl(
         style,
       );
 
-      const projectLinkUpdate =
-        (body.projectSourceId ?? body.project_id ?? body.projectid) !== undefined;
-      const nextProjectSourceId = projectLinkUpdate
-        ? str(body.projectSourceId ?? body.project_id ?? body.projectid)
-        : null;
+      const projectLink = sentValue(body.projectSourceId, body.project_id, body.projectid);
+      const projectLinkUpdate = projectLink !== undefined;
+      const nextProjectSourceId = str(projectLink);
       if (projectLinkUpdate) assertInvoiceProject(db, nextProjectSourceId, clientSourceId);
       // A payment schedule (checked against the new total) replaces a deposit; one already saved is kept
       // unless the request changes it, and must still add up when the invoice's amounts change.
