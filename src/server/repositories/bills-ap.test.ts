@@ -97,6 +97,25 @@ function pay(b: { sourceId: string; vendorSourceId: string }, amount: number, da
   });
 }
 
+it("keeps an early payment's categories and gross profit even when the bill is dated after the report", async () => {
+  await api("POST", "resources/expenseCategories", { category: "Timber", isCogs: true });
+  const b = await bill(700, "2026-12-01", 0, {
+    lines: [
+      { category: "Rent", amount: "500.00" },
+      { category: "Timber", amount: "200.00" },
+    ],
+  });
+  await pay(b, 700, "2026-11-20");
+  for (const end of ["2026-12-31", "2026-11-30"]) {
+    const { rows } = report("profit-loss", end, "cash");
+    const november = (label: string) => rows.find((r) => r.label === label)?.cells[0];
+    expect([november("Rent"), november("Timber"), november("Gross Profit")]).toEqual([
+      500, 200, -200,
+    ]);
+  }
+  expect(card("profit-loss", "Total Expenses")).toBe(0);
+});
+
 function aging(end = "2026-11-30") {
   const row = report("accounts-payable-aging", end).rows.find(
     (r) => r.label === "Total Accounts Payable (CAD)",
