@@ -122,6 +122,7 @@ const CLIENT_NAMES: Record<number, { org: string; fname: string; lname: string; 
   6103: { org: "Umbrella Ltd", fname: "Robin", lname: "Test", email: "accounts@example.com" },
   6104: { org: "Vandelay Imports", fname: "Casey", lname: "Demo", email: "eu@example.net" },
   6105: { org: "Hooli Inc.", fname: "Jordan", lname: "Placeholder", email: "ap@example.org" },
+  6113: { org: "Former Client Co", fname: "Pat", lname: "Former", email: "former@example.com" },
 };
 
 type InvoiceSpec = {
@@ -553,10 +554,21 @@ export function freshBooksFixtures() {
       v3: "paid",
       status: 4,
     }),
-    // Paid in full from an imported prepayment credit (unlinked credit payment, no creditid).
+    // Live invoice whose client (6113) was deleted in FreshBooks: pulls 6113 in as archived.
     invoice({
       id: 73018,
       number: "FB-0018",
+      client: 6113,
+      date: "2025-05-05",
+      due: "2025-06-04",
+      lines: [{ name: "Legacy review", unit: "200.00" }],
+      v3: "sent",
+      status: 2,
+    }),
+    // Paid in full from an imported prepayment credit (unlinked credit payment, no creditid).
+    invoice({
+      id: 73019,
+      number: "FB-0019",
       client: 6108,
       date: "2025-05-10",
       due: "2025-06-09",
@@ -717,7 +729,7 @@ export function freshBooksFixtures() {
     // Real FreshBooks prepayment use: from_credit true, invoiceid set, type "Credit", no creditid.
     payment({
       id: 81014,
-      invoice: 73018,
+      invoice: 73019,
       client: 6108,
       minor: 21000,
       date: "2025-05-10",
@@ -1411,6 +1423,27 @@ export function freshBooksFixtures() {
       services: [],
       group: null,
     },
+    {
+      id: 1104,
+      title: "Legacy site",
+      description: "Project for deleted client 6113",
+      client_id: 6113,
+      project_type: "fixed_price",
+      billing_method: "project_rate",
+      fixed_price: "1000.00",
+      rate: null,
+      budget: null,
+      due_date: null,
+      active: true,
+      complete: true,
+      internal: false,
+      sample: false,
+      logged_duration: 0,
+      created_at: "2025-01-05T10:00:00",
+      updated_at: "2025-01-05T10:00:00",
+      services: [],
+      group: null,
+    },
   ];
   const tasks = [
     {
@@ -1562,9 +1595,12 @@ export function freshBooksFixtures() {
     },
   };
 
-  // Deleted in FreshBooks (vis_state 1): kept for their history, never in the books.
+  // Deleted in FreshBooks (vis_state 1): 6112 is unused (stays out); 6113 is needed by live records.
   const deleted = {
-    clients: [client(6112, { vis_state: 1, organization: "Deleted Client Co" })],
+    clients: [
+      client(6112, { vis_state: 1, organization: "Deleted Client Co" }),
+      client(6113, { vis_state: 1 }),
+    ],
     invoices: [
       invoice({
         id: 73014,
@@ -2036,6 +2072,15 @@ export function createFakeFreshBooks(options: FakeFreshBooksOptions = {}) {
         return metaList("time_entries", data.timeEntries, page);
       case `/events/account/${FAKE_ACCOUNT_ID}/events/callbacks`:
         return accountingList("callbacks", [], page);
+    }
+    const singleClient = path.match(new RegExp(`^${acct}/users/clients/(\\d+)$`));
+    if (singleClient) {
+      const found = [...data.clients, ...data.deleted.clients].find(
+        (c) => String(c.id) === singleClient[1],
+      );
+      if (!found)
+        return json({ response: { errors: [{ message: "Not Found", errno: 1012 }] } }, 404);
+      return json({ response: { result: { client: found } } });
     }
     if (path === `/accounting/businesses/${FAKE_BUSINESS_UUID}/reports/chart_of_accounts`) {
       if (url.searchParams.get("use_ledger_entries") !== "true")

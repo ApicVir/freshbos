@@ -195,14 +195,14 @@ describe("FreshBooks import end to end", () => {
     const resource = (id: string) => done.progress.resources.find((r) => r.id === id)!;
     const expected: Record<string, number> = {
       clients: 12,
-      invoices: 18,
+      invoices: 19,
       estimates: 7,
       payments: 14,
       expenses: 9,
       expenseCategories: 6,
       items: 3,
       taxes: 3,
-      projects: 3,
+      projects: 4,
       services: 3,
       serviceRates: 2,
       tasks: 2,
@@ -219,7 +219,7 @@ describe("FreshBooks import end to end", () => {
       expect(resource(id).fetched, id).toBe(fetched);
       expect(resource(id).status, id).toBe("done");
     }
-    expect(resource("invoices")).toMatchObject({ pages: 6, totalPages: 6, failed: 1 });
+    expect(resource("invoices")).toMatchObject({ pages: 7, totalPages: 7, failed: 1 });
     expect(resource("invoices").notImported).toEqual([
       {
         reason: "failed",
@@ -245,14 +245,16 @@ describe("FreshBooks import end to end", () => {
     const resumed = await run();
     expect(resumed.status).toBe("completed");
     expect(resumed.progress.resources.find((r) => r.id === "invoices")).toMatchObject({
-      fetched: 18,
+      fetched: 19,
       imported: 1,
-      skipped: 17,
+      skipped: 18,
     });
 
-    // Rows, with nothing doubled.
+    // Rows, with nothing doubled. 6112 (unused deleted client) stays out; 6113 (used) comes in archived.
     expect(count("clients")).toBe(12);
-    expect(count("invoices")).toBe(18);
+    expect(count("clients", "source_id = '6112'")).toBe(0);
+    expect(count("clients", "source_id = '6113' AND visibility_state = 2")).toBe(1);
+    expect(count("invoices")).toBe(19);
     expect(count("payments")).toBe(14);
     expect(count("bills")).toBe(4);
     expect(count("bill_payments")).toBe(3);
@@ -359,19 +361,19 @@ describe("FreshBooks import end to end", () => {
     // The books.
     const usd = expectReconciled(app, "USD");
     const eur = expectReconciled(app, "EUR");
-    // Open invoices: 472.50 + 620 + 472.50 + 200 + 250 (archived) + 149.99 + 450 + 105 + 950.
-    expect(usd.ar).toBe(366999);
+    // Open invoices: 472.50 + 620 + 472.50 + 200 + 250 (archived) + 149.99 + 450 + 105 + 950 + 200 (deleted client 6113).
+    expect(usd.ar).toBe(386999);
     expect(usd.ap).toBe(20000); // 2102's 300 less 100 paid; 2101 paid in full
     expect(eur.ar).toBe(60000);
     expect(eur.ap).toBe(40000);
-    // Overpayment 50 + prepayment 75 still unused (prepayment 210 on 6108 was applied to 73018).
+    // Overpayment 50 + prepayment 75 still unused (prepayment 210 on 6108 was applied to 73019).
     expect(usd.clientCredits).toBe(12500);
-    // Tax on the discounted lines, compound QST on GST, the other income's GST, and 73018's GST.
+    // Tax on the discounted lines, compound QST on GST, the other income's GST, and 73019's GST.
     expect(usd.taxCollected).toEqual({ GST: 19600, PST: 7840, QST: 2095 });
     expect(usd.taxPaid).toEqual({ GST: 4028, PST: 0, QST: 5638 });
 
     // Imported prepayment (client 6108: 210 prepaid by Bank Transfer in Apr, applied to 200 + 10 GST
-    // invoice 73018 in May without creditid): cash revenue and tax land in May, not April; Payments
+    // invoice 73019 in May without creditid): cash revenue and tax land in May, not April; Payments
     // Collected shows the Bank Transfer in April and 0 in May.
     const revApr6108 = runReport(app.db, "revenue-by-client", {
       start: "2025-04-01",
@@ -395,7 +397,7 @@ describe("FreshBooks import end to end", () => {
       currency: "USD",
       method: "cash",
     });
-    // May cash GST: 73017 (6.00 GST on 120) + 73018 (10.00 GST on 200 paid from prepayment) = 16.00.
+    // May cash GST: 73017 (6.00 GST on 120) + 73019 (10.00 GST on 200 paid from prepayment) = 16.00.
     expect(cents(cashTaxMay.rows.find((x) => /^GST/.test(x.label))?.cells[2])).toBe(1600);
     const pcApr6108 = runReport(app.db, "payments-collected", {
       start: "2025-04-01",
@@ -443,7 +445,7 @@ describe("FreshBooks import end to end", () => {
     clock.now += 60_000;
     const refreshed = await run("refresh");
     expect(refreshed.status).toBe("completed");
-    expect(refreshed.progress.resources.find((r) => r.id === "invoices")?.imported).toBe(18);
+    expect(refreshed.progress.resources.find((r) => r.id === "invoices")?.imported).toBe(19);
     expect({ rows: snapshot(), usd: books(app, "USD"), eur: books(app, "EUR") }).toEqual(before);
   });
 

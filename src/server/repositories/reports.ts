@@ -8997,7 +8997,7 @@ function buildReport(
         db
           .select({ sourceId: clients.sourceId, updatedAt: clients.updatedAt })
           .from(clients)
-          .where(eq(clients.visibilityState, 1))
+          .where(inJsonArray(clients.sourceId, [...deletedClientIds(db)]))
           .all()
           .map((c) => [c.sourceId, c.updatedAt ?? null] as const),
       );
