@@ -1114,6 +1114,8 @@ function fmt2(value: unknown, currency: string | null | undefined): string {
  */
 function itemRate(value: unknown, currency?: string | null): string {
   const raw = isRecord(value) ? value.amount : value;
+  if (value != null && typeof raw !== "number" && typeof raw !== "string")
+    throw httpError(400, "Enter the item rate as a number, like 125.50");
   const rate = raw === undefined || raw === null ? "" : String(raw).trim();
   const problem = rate && !writingStoredAmounts() ? itemRateProblem(rate, currency) : null;
   if (problem) throw httpError(400, problem);

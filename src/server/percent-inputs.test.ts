@@ -98,7 +98,7 @@ describe("an amount that can't be kept as sent", () => {
     const item = await made("resources/items", { name: "Logo", unitCost: "12.5055" });
     expect(item.unitCostAmount).toBe("12.5055");
     for (const field of ["unitCostAmount", "unitCost", "rate"])
-      for (const value of ["12,50", "abc", "1000000000", { amount: "12,50" }]) {
+      for (const value of ["12,50", "abc", "1000000000", { amount: "12,50" }, { value: "12.50" }]) {
         const why = `${field} ${JSON.stringify(value)}`;
         expect((await post("resources/items", { name: "Logo", [field]: value })).status, why).toBe(
           400,
