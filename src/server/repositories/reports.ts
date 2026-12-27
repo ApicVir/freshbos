@@ -9031,7 +9031,7 @@ function buildReport(
       /** A template's amount before tax over its total: shared with Recurring Templates (#1084). */
       const netShareOf = (p: typeof recurringProfiles.$inferSelect): number =>
         recurringNetShare(p, baseCurrency);
-      const deletedClients = new Set(deletedClientSince.keys());
+      const deletedClients = deletedClientIds(db);
       // Every template the member may see, deleted ones too: they count in the months they billed.
       const sources: Source[] = [
         ...visible(db.select().from(recurringProfiles).all()).map((p): Source => ({

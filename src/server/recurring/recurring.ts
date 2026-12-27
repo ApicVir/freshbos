@@ -288,7 +288,8 @@ export function claimRun(
 /**
  * Source ids of deleted clients (visibility_state 1). A deleted client's templates and retainers are
  * stopped (#342): nothing is issued, emailed or charged to them. Archived clients still bill, as their
- * archived templates do in FreshBooks.
+ * archived templates do in FreshBooks. A client that a template or retainer names but that doesn't
+ * exist counts as deleted.
  */
 export function deletedClientIds(db: DatabaseClient): Set<string> {
   return new Set(
@@ -296,7 +297,11 @@ export function deletedClientIds(db: DatabaseClient): Set<string> {
       .all<{ id: string }>(
         sql`SELECT source_id AS id FROM clients
             WHERE visibility_state = 1
-               OR (visibility_state = 2 AND json_valid(raw_json) AND json_extract(raw_json, '$.deleted_in_freshbooks') = 1)`,
+               OR (visibility_state = 2 AND json_valid(raw_json) AND json_extract(raw_json, '$.deleted_in_freshbooks') = 1)
+            UNION SELECT client_source_id FROM recurring_profiles
+            WHERE client_source_id NOT IN (SELECT source_id FROM clients)
+            UNION SELECT client_source_id FROM retainers
+            WHERE client_source_id NOT IN (SELECT source_id FROM clients)`,
       )
       .map((r) => r.id),
   );
