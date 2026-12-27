@@ -82,6 +82,7 @@ import { useEditorTaxes } from "./documents/editor-taxes";
 import { useDuplicateExpenseCheck } from "../components/duplicate-expense-check";
 import {
   formatUnitCost,
+  lineAmountIn,
   moneyText,
   normalizeUnitCost,
   UNIT_COST_DECIMALS,
@@ -389,7 +390,9 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
     // At most UNIT_COST_DECIMALS, as stored: a 33.335 rate never shows as 33.334999084472656.
     const rate = normalizeUnitCost(amt(l.rate ?? l.unitCost ?? l.unit_cost ?? 0));
     const qty = lineQty(l);
-    const lineTotal = amt(l.lineTotal ?? l.amount) || rate * qty;
+    const lineTotal =
+      amt(l.lineTotal ?? l.amount) ||
+      lineAmountIn(qty, rate, String(raw?.currencyCode ?? raw?.currency_code ?? ""));
     const taxName1 = l.taxName1 ? String(l.taxName1) : undefined;
     const taxPercent1 = lineTaxPercent(l, 1) || undefined;
     const taxName2 = l.taxName2 ? String(l.taxName2) : undefined;
@@ -605,7 +608,9 @@ export function paperDocToApiBody(
     const qty = Number(l.qty) || 0;
     const unitCost = Number(l.rate) || 0;
     // In the document's currency: a KWD line keeps its fils (#460).
-    const baseAmount = computeDocumentTotals([{ ...l, qty }], { currency: currencyCode }).subtotal;
+    const lineTotals = computeDocumentTotals([{ ...l, qty }], { currency: currencyCode });
+    const baseAmount = lineTotals.subtotal;
+    const amountWithTax = lineTotals.total;
     return {
       name: l.name || "Item",
       description: l.description ?? "",
@@ -626,6 +631,7 @@ export function paperDocToApiBody(
       taxPercent2: l.taxPercent2 ?? 0,
       taxRate2: l.taxPercent2 ?? 0,
       taxAmount2: l.taxPercent2 ? String(l.taxPercent2) : "0",
+      totalWithTax: amountWithTax,
       // The time this line bills: a removed line releases its time on the server.
       modernTimeEntries: l.modernTimeEntries ?? [],
       // The expense this line rebills (null for none): a removed line unbills it on the server.

@@ -106,6 +106,45 @@ describe.each([
   });
 });
 
+it.each(["invoices", "estimates"] as const)(
+  "charges a compound tax the same way on %s that have only their raw copy",
+  async (kind) => {
+    const doc = await api("POST", `resources/${kind}`, {
+      clientSourceId,
+      currencyCode: "USD",
+      lines: [{ ...work, ...taxed, taxName2: "Tax B", taxPercent2: 5, compoundedTax: true }],
+    });
+    const [line] = doc.lines;
+    app.sqlite.exec(
+      kind === "invoices" ? "DELETE FROM invoice_lines" : "DELETE FROM estimate_lines",
+    );
+    app.sqlite.prepare(`UPDATE ${kind} SET raw_json = ? WHERE source_id = ?`).run(
+      JSON.stringify({
+        lines: [
+          {
+            lineid: 1,
+            name: "Work",
+            qty: "1",
+            unit_cost: { amount: "100.00", code: "USD" },
+            amount: { amount: "100.00", code: "USD" },
+            taxName1: "Tax A",
+            taxAmount1: "10",
+            taxName2: "Tax B",
+            taxAmount2: "5",
+            compounded_tax: true,
+          },
+        ],
+      }),
+      doc.sourceId,
+    );
+    const [raw] = (await api("GET", `resources/${kind}/${doc.sourceId}`)).lines;
+    expect([raw.amount, raw.taxAmount1, raw.taxAmount2]).toEqual(["100.00", "10.00", "5.50"]);
+    const print = kind === "invoices" ? renderInvoicePdfHtml : renderEstimatePdfHtml;
+    expect(print(app.db, doc.sourceId)).toContain("$5.50");
+    expect(line.amount).toBe("100.00");
+  },
+);
+
 it("keeps the tax of an imported estimate that was rounded once, as an invoice's is", async () => {
   // 0.05 at 8.875% and 9.975% is 0.00 and 0.00 a line, and 0.01 and 0.01 on the two lines together.
   const line = {

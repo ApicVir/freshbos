@@ -24,7 +24,7 @@ import {
 import type { DocumentFont, DocumentTemplate } from "../../shared/document-style";
 import { uniqueTaxesByName } from "../repositories/account-mapping";
 import { taxLabel, taxRegistrationNumbers } from "../../shared/document-style";
-import { storedDocumentTotals } from "../../shared/stored-totals";
+import { rawLineMoney, storedDocumentTotals } from "../../shared/stored-totals";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import type { PdfImage } from "./pdf-image";
 import { richTextBlocks, sanitizeRichText } from "../../shared/rich-text";
@@ -395,11 +395,6 @@ function clientTaxIdLine(
 }
 
 /** Find a document by source id, falling back to its document number. Never returns an unrelated row. */
-/** Tax percent of a raw (JSON) line: explicit taxPercentN/taxRateN first, then the FreshBooks taxAmountN percent. */
-function rawLineTaxPercent(l: Record<string, unknown>, slot: 1 | 2): number {
-  return num(l[`taxPercent${slot}`] ?? l[`taxRate${slot}`] ?? l[`taxAmount${slot}`]);
-}
-
 /**
  * The lines and money of a saved invoice or estimate, for its printed page and its PDF: what the page
  * and the client's link show (storedDocumentTotals), with a row for each tax and its registration
@@ -433,24 +428,19 @@ function printedMoney(
           taxAmount2: num(l.taxAmount2),
         }))
       : rawLines.map((l) => {
-          const qty = num(l.qty ?? l.quantity ?? 1);
-          const unitCost = num(l.unit_cost ?? l.unitCost);
-          const amount = num(l.amount ?? qty * unitCost);
-          const taxAmount1 = (amount * rawLineTaxPercent(l, 1)) / 100;
-          // A compound second tax is charged on the line plus the first tax.
-          const taxBase2 = (l.compoundedTax ?? l.compounded_tax) ? amount + taxAmount1 : amount;
+          const saved = rawLineMoney(l, doc.currencyCode || sender.currency);
           return {
             name: String(l.name ?? ""),
             description: String(l.description ?? ""),
-            qty,
-            unitCost,
-            amount,
+            qty: saved.qty,
+            unitCost: saved.unitCost,
+            amount: num(saved.amount),
             taxName1: l.taxName1 ? String(l.taxName1) : null,
-            taxRate1: rawLineTaxPercent(l, 1),
-            taxAmount1,
+            taxRate1: saved.rate1,
+            taxAmount1: num(saved.tax1),
             taxName2: l.taxName2 ? String(l.taxName2) : null,
-            taxRate2: rawLineTaxPercent(l, 2),
-            taxAmount2: (taxBase2 * rawLineTaxPercent(l, 2)) / 100,
+            taxRate2: saved.rate2,
+            taxAmount2: num(saved.tax2),
           };
         });
   const unnamed = R.t("tax");

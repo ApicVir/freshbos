@@ -1,5 +1,8 @@
 /** The money of a saved invoice, estimate or proposal, as every view shows it. */
 import { fromMinor, toMinor } from "./business";
+import { taxesOnAmountMinor } from "./document-math";
+import { booleanFlag } from "./freshbooks-flags";
+import { currencyMinor, formatCurrencyMinor, lineAmountIn, storedMoney } from "./money";
 
 export type TaxTotal = {
   name: string;
@@ -20,6 +23,38 @@ export type StoredTotals = {
 function n(v: unknown): number {
   const x = typeof v === "string" ? Number(v) : (v as number);
   return Number.isFinite(x) ? x : 0;
+}
+
+/** The amount of a money value as documents keep it: "12.50", 12.5 or { amount: "12.50" }. */
+function amountOf(v: unknown): unknown {
+  return typeof v === "object" && v !== null && "amount" in v ? v.amount : v;
+}
+
+/**
+ * The amount, tax rates and taxes of a line that has no saved row, only the document's raw copy (where
+ * taxAmountN is a percent), worked out as a new line's are.
+ */
+export function rawLineMoney(line: Record<string, unknown>, currency: string | null | undefined) {
+  const qty = n(line.qty ?? line.quantity ?? 1);
+  const unitCost = n(amountOf(line.unit_cost ?? line.unitCost));
+  const amount = storedMoney(
+    line.amount == null ? lineAmountIn(qty, unitCost, currency) : n(amountOf(line.amount)),
+    currency,
+  );
+  const [rate1, rate2] = ([1, 2] as const).map((slot) =>
+    n(line[`taxPercent${slot}`] ?? line[`taxRate${slot}`] ?? line[`taxAmount${slot}`]),
+  );
+  const compounded = booleanFlag(line.compoundedTax ?? line.compounded_tax) ?? false;
+  const [tax1, tax2] = taxesOnAmountMinor(
+    currencyMinor(amount, currency),
+    [
+      { name: "1", percent: rate1 },
+      { name: "2", percent: rate2 },
+    ],
+    (name) => compounded && name === "2",
+    currency,
+  ).map((minor) => formatCurrencyMinor(minor, currency));
+  return { qty, unitCost, amount, rate1, rate2, tax1, tax2 };
 }
 
 export function taxesFromMap(
