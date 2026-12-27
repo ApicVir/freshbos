@@ -332,13 +332,12 @@ passes the keys set in `.dev.vars` to it.
    listed in the output, including with `--mode=refresh`.
 
    To check BosBooks' reports against FreshBooks' own, export with the dates
-   you want to check, import, then compare. The last two commands only read:
+   you want to check, import, then compare. The last command only reads:
 
    ```sh
    pnpm run freshbooks:export --start=2026-01-01 --end=2026-12-31
    pnpm run freshbooks:import
    pnpm run freshbooks:compare     # add --share for output without names or amounts
-   pnpm run books:check-damaged    # lists likely repeats and other records worth a look
    ```
 
 5. Load the result into your Worker. Set the same `ADMIN_SEED_TOKEN` on the

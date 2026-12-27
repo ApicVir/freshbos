@@ -74,17 +74,7 @@ describe("CLI config dotenv loading", () => {
     expect(stderr.join("")).not.toContain("injected env");
     expect(() => JSON.parse(logged.join("\n"))).not.toThrow();
 
-    // 3. check-damaged-records --json produces pure parseable JSON and no dotenv noise.
-    logged.length = 0;
-    stderr.length = 0;
-    process.argv = ["node", "check-damaged-records.ts", "--json"];
-    vi.resetModules();
-    await import("../check-damaged-records");
-    expect(logged.join("\n")).not.toContain("injected env");
-    expect(stderr.join("")).not.toContain("injected env");
-    expect(() => JSON.parse(logged.join("\n"))).not.toThrow();
-
-    // 4. validate-migration prints no dotenv noise.
+    // 3. validate-migration prints no dotenv noise.
     logged.length = 0;
     stderr.length = 0;
     process.argv = ["node", "validate-migration.ts"];
