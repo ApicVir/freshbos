@@ -63,6 +63,8 @@ import {
 } from "../repositories/bank-match-records";
 import {
   assertBankTransactionUnlocked,
+  bankMatchGroup,
+  dropOneWayTransfer,
   removeBankMatch,
   isBankTransactionReconciled,
 } from "../repositories/reconciliation-lock";
@@ -642,7 +644,9 @@ export function findMatchCandidates(
     moneyIn: boolean;
   }> = [];
   // The records it is matched to now are offered too, to change the match.
-  const ours = opts.several ? ownRecords(transactionMatch(db, tx, baseCurrency)) : [];
+  const group = bankMatchGroup(db, txSourceId);
+  const ours =
+    opts.several && !group.length ? ownRecords(transactionMatch(db, tx, baseCurrency)) : [];
   const refunds = loadReportRefunds(db);
   const effectiveAmount = (
     type: RecordMatchType,
@@ -683,6 +687,51 @@ export function findMatchCandidates(
   return {
     transaction: describeTransaction(db, tx, baseCurrency),
     candidates: out.slice(0, limit),
+    ...(group.length
+      ? {
+          groupSize: group.length,
+          groupReconciled: group.some((id) => isBankTransactionReconciled(db, id)),
+        }
+      : {}),
+    ...(opts.several && tx.bankConnectionSourceId && !search
+      ? {
+          bankTransactions: db
+            .select({
+              sourceId: bankTransactions.sourceId,
+              merchant: bankTransactions.merchant,
+              description: bankTransactions.description,
+              date: bankTransactions.date,
+              amount: bankTransactions.amount,
+              currency: bankTransactions.currencyCode,
+            })
+            .from(bankTransactions)
+            .leftJoin(
+              bankTransactionMatches,
+              eq(bankTransactions.sourceId, bankTransactionMatches.bankTransactionSourceId),
+            )
+            .where(
+              and(
+                eq(bankTransactions.bankConnectionSourceId, tx.bankConnectionSourceId),
+                isNull(bankTransactions.matchedExpenseSourceId),
+                isNull(bankTransactionMatches.bankTransactionSourceId),
+              ),
+            )
+            .all()
+            .filter(
+              (t) =>
+                t.sourceId !== txSourceId &&
+                (t.currency || baseCurrency).toUpperCase() === currency &&
+                parseMinor(t.amount, decimals) !== 0,
+            )
+            .sort((a, b) => distance(a.date ?? "") - distance(b.date ?? ""))
+            .map((t) => ({
+              sourceId: t.sourceId,
+              label: t.merchant || t.description || "Bank transaction",
+              date: t.date ?? "",
+              amount: formatMinor(parseMinor(t.amount, decimals), decimals),
+            })),
+        }
+      : {}),
   };
 }
 
@@ -840,26 +889,7 @@ export function matchBankTransaction(
       tx,
       type === "expense" && recordId ? [recordId] : [],
     );
-    clearDeletedMultipleMatch(db, tx.sourceId);
-    if (type === "expense") {
-      db.update(bankTransactions)
-        .set({ matchedExpenseSourceId: recordId, status: "imported" })
-        .where(eq(bankTransactions.sourceId, tx.sourceId))
-        .run();
-    } else {
-      db.insert(bankTransactionMatches)
-        .values({
-          bankTransactionSourceId: tx.sourceId,
-          matchType: type,
-          matchSourceId: recordId,
-          createdAt: new Date().toISOString(),
-        })
-        .run();
-      db.update(bankTransactions)
-        .set({ matchedExpenseSourceId: null, status: "matched" })
-        .where(eq(bankTransactions.sourceId, tx.sourceId))
-        .run();
-    }
+    saveSingleMatch(db, tx, type, recordId);
     return {
       transaction: describeTransaction(db, getTransaction(db, tx.sourceId), baseCurrency),
       deletedExpenseSourceId,
@@ -867,11 +897,41 @@ export function matchBankTransaction(
   });
 }
 
+function saveSingleMatch(
+  db: DatabaseClient,
+  tx: BankTransactionRow,
+  type: MatchType,
+  recordId: string | null,
+) {
+  clearDeletedMultipleMatch(db, tx.sourceId);
+  if (type === "expense") {
+    db.update(bankTransactions)
+      .set({ matchedExpenseSourceId: recordId, status: "imported" })
+      .where(eq(bankTransactions.sourceId, tx.sourceId))
+      .run();
+  } else {
+    db.insert(bankTransactionMatches)
+      .values({
+        bankTransactionSourceId: tx.sourceId,
+        matchType: type,
+        matchSourceId: recordId,
+        createdAt: new Date().toISOString(),
+      })
+      .run();
+    db.update(bankTransactions)
+      .set({ matchedExpenseSourceId: null, status: "matched" })
+      .where(eq(bankTransactions.sourceId, tx.sourceId))
+      .run();
+  }
+}
+
 /**
  * Removes a transaction's match before another replaces it. An expense created automatically from the
  * transaction is deleted, unless the new match keeps it (`keepExpenses`); returns its id.
  */
 function dropCurrentMatch(db: DatabaseClient, tx: BankTransactionRow, keepExpenses: string[]) {
+  if (bankMatchGroup(db, tx.sourceId).length)
+    throw fail(409, "Unmatch the group before changing this transaction's match");
   // Lock Date (#211): marking a line as owner's equity or a loan posts it on its date, and
   // replacing such a mark (or the expense made from the line) removes a posting. So does any match
   // in an account with its own ledger account.
@@ -896,7 +956,7 @@ function dropCurrentMatch(db: DatabaseClient, tx: BankTransactionRow, keepExpens
 }
 
 /**
- * Matches a bank transaction to several records that add up to it, as FreshBooks does for a deposit
+ * Matches several bank transactions to one record, or a bank transaction to several records that add up to it, as FreshBooks does for a deposit
  * made of more than one entry: money in less money out, so a payout of $240 is a $250 payment and a
  * $10 fee. Replaces any earlier match.
  */
@@ -904,6 +964,7 @@ export function matchBankTransactionToSeveral(
   db: DatabaseClient,
   txSourceId: string,
   records: Array<{ type: RecordMatchType; sourceId: string }>,
+  additionalTransactionIds: string[] = [],
 ) {
   return inTransaction(db, () => {
     const tx = getTransaction(db, txSourceId);
@@ -911,11 +972,14 @@ export function matchBankTransactionToSeveral(
     const baseCurrency = getBusinessProfile(db).currency;
     const currency = (tx.currencyCode || baseCurrency).toUpperCase();
     const decimals = moneyDecimals(currency);
-    if (records.length < 2) throw fail(400, "Choose at least two records to match");
+    const grouped = additionalTransactionIds.length > 0;
+    if (grouped && records.length !== 1)
+      throw fail(400, "Choose one record for several bank transactions");
+    if (!grouped && records.length < 2) throw fail(400, "Choose at least two records to match");
     if (new Set(records.map((r) => `${r.type} ${r.sourceId}`)).size !== records.length)
       throw fail(400, "Each record can be matched once");
     // Its own records are free to be matched again when the match is changed.
-    const ours = ownRecords(transactionMatch(db, tx, baseCurrency));
+    const ours = grouped ? [] : ownRecords(transactionMatch(db, tx, baseCurrency));
     const refunds = loadReportRefunds(db);
     let totalMinor = 0;
     for (const { type, sourceId } of records) {
@@ -930,6 +994,40 @@ export function matchBankTransactionToSeveral(
         throw fail(409, `${rec.label} is already matched to another bank transaction`);
       // A bank transaction's amount is positive for money out.
       totalMinor += recordIsMoneyIn(type, rec) ? -rec.amountMinor : rec.amountMinor;
+    }
+    if (grouped) {
+      const ids = [txSourceId, ...additionalTransactionIds];
+      if (new Set(ids).size !== ids.length) throw fail(400, "Choose each bank transaction once");
+      const lines = [tx, ...additionalTransactionIds.map((id) => getTransaction(db, id))];
+      let sum = 0;
+      for (const line of lines) {
+        if (
+          !tx.bankConnectionSourceId ||
+          line.bankConnectionSourceId !== tx.bankConnectionSourceId ||
+          (line.currencyCode || baseCurrency).toUpperCase() !== currency
+        )
+          throw fail(400, "Choose transactions from the same account and currency");
+        assertBankTransactionUnlocked(db, line.sourceId);
+        assertBankMatchUnlocked(db, line);
+        if (transactionMatch(db, line, baseCurrency))
+          throw fail(409, "Choose unmatched bank transactions");
+        const amount = parseMinor(line.amount, decimals);
+        sum += amount;
+        if (!amount || !Number.isSafeInteger(sum))
+          throw fail(400, "Invalid bank transaction amount");
+      }
+      if (!sum || sum !== totalMinor)
+        throw fail(400, "The bank transactions must add up to the record");
+      const record = records[0]!;
+      for (const line of lines) {
+        dropOneWayTransfer(db, line.sourceId);
+        saveSingleMatch(db, line, record.type, record.sourceId);
+      }
+      return {
+        transaction: describeTransaction(db, getTransaction(db, txSourceId), baseCurrency),
+        groupSize: lines.length,
+        deletedExpenseSourceId: null,
+      };
     }
     const txMinor = parseMinor(tx.amount, decimals);
     if (txMinor === 0) throw fail(400, "A transaction of zero has nothing to match");

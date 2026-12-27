@@ -42,6 +42,7 @@ import { APP_NAME } from "../../../shared/app-info";
 import { currencyOptions } from "../settings/options";
 import { loginEffect } from "./bank-login-effect";
 import { BankExpenseDialog } from "./BankExpenseDialog";
+import { MatchModal } from "./reconciliation";
 import { useDuplicateExpenseCheck } from "../../components/duplicate-expense-check";
 import { hasCategorySuggestion } from "./bank-expense";
 import { ImportFromField } from "./ImportFromField";
@@ -308,6 +309,7 @@ export function BankingPage() {
       qc.invalidateQueries({ queryKey: ["resources", "journalEntryAccounts"] }),
       qc.invalidateQueries({ queryKey: ["resources", "journalEntrySubAccounts"] }),
       qc.invalidateQueries({ queryKey: ["banking", "transfer-suggestions"] }),
+      qc.invalidateQueries({ queryKey: ["bank-tx-candidates"] }),
       qc.invalidateQueries({ queryKey: ["reconciliations"] }),
       qc.invalidateQueries({ queryKey: ["reconciliation"] }),
       qc.invalidateQueries({ queryKey: ["expenses"] }),
@@ -710,6 +712,7 @@ function ConnectionCard({
   const [convertingId, setConvertingId] = useState<string | null>(null);
   /** The transaction the Create expense dialog is open for. */
   const [dialogTx, setDialogTx] = useState<BankTx | null>(null);
+  const [matchId, setMatchId] = useState<string | null>(null);
 
   // One page of this account's transactions, searched on the server, only while it is open.
   const pageSize = 25;
@@ -834,6 +837,17 @@ function ConnectionCard({
   return (
     <section className="card" style={{ overflow: "hidden" }}>
       {duplicates.dialog}
+      {matchId && (
+        <MatchModal
+          transactionId={matchId}
+          onClose={() => setMatchId(null)}
+          onDone={async (message) => {
+            setMatchId(null);
+            await onChanged();
+            toast(message, "success");
+          }}
+        />
+      )}
       {dialogTx ? (
         <BankExpenseDialog
           transactionSourceId={dialogTx.sourceId}
@@ -1007,7 +1021,7 @@ function ConnectionCard({
       </div>
 
       {expanded && transactionCount > 0 ? (
-        <div style={{ borderTop: "1px solid var(--border)" }}>
+        <div style={{ borderTop: "1px solid var(--border)", overflowX: "auto" }}>
           <div style={{ padding: "12px 24px", display: "flex", alignItems: "center", gap: 8 }}>
             <Search size={15} color="var(--text-muted)" />
             <input
@@ -1028,7 +1042,7 @@ function ConnectionCard({
                 <th>Merchant / Description</th>
                 <th>Category</th>
                 <th style={{ textAlign: "right" }}>Amount</th>
-                <th style={{ textAlign: "right" }}>Expense</th>
+                <th style={{ textAlign: "right" }}>In the books</th>
               </tr>
             </thead>
             <tbody>
@@ -1156,6 +1170,18 @@ function ConnectionCard({
                             Credit
                           </span>
                         ))
+                      )}
+                      {can("POST", `/api/banking/transactions/${tx.sourceId}/match`) && (
+                        <button
+                          type="button"
+                          className="btn sm"
+                          style={{ marginLeft: 6 }}
+                          onClick={() => setMatchId(tx.sourceId)}
+                        >
+                          {tx.matchedExpenseSourceId || tx.status === "matched"
+                            ? "Change"
+                            : "Match"}
+                        </button>
                       )}
                     </td>
                   </tr>

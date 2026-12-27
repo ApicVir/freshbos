@@ -403,6 +403,8 @@ export type ResourceLookupOptions = {
 export type ResourceActor = { userSourceId: string; name: string };
 export type ResourceWriteOptions = {
   actor?: ResourceActor | null;
+  /** The client comes from a saved schedule: one that has gone missing since doesn't stop the run. */
+  keepsClient?: boolean;
   /** send_by_email: files to send with the email (the document's attachments). */
   emailAttachments?: Array<{ filename: string; mediaType: string; bytes: Uint8Array }>;
   /**
@@ -9299,10 +9301,42 @@ export function createTypedResource(
   return inTransaction(db, () => {
     const created = createTypedResourceImpl(db, resource, rawBody, options);
     const createdId = str((created as Record<string, unknown> | undefined)?.sourceId);
+    if (!options.keepsClient) assertSavedClientExists(db, resource, created);
     afterInventoryWrite(db, resource, createdId);
     afterRecurringWrite(db, resource, createdId);
     return created;
   });
+}
+
+/** What a record that can be on a client calls itself in "Choose one of your clients for this …". */
+const CLIENT_RECORD_NOUNS: Partial<Record<ResourceName, string>> = {
+  expenses: "expense",
+  timeEntries: "time entry",
+  recurringProfiles: "recurring template",
+  invoiceProfiles: "recurring template",
+  retainers: "retainer",
+};
+
+/**
+ * Refuses, and so rolls back, saving one of these records on a client that doesn't exist: it would
+ * be on no real client (#1397 did this for invoices, estimates and credits). `before` is the client
+ * it was already on, which it keeps.
+ */
+export function assertSavedClientExists(
+  db: DatabaseClient,
+  resource: ResourceName,
+  saved: unknown,
+  before?: unknown,
+) {
+  const noun = CLIENT_RECORD_NOUNS[resource];
+  const id = noun && isRecord(saved) ? str(saved.clientSourceId) : null;
+  if (!id || id === "0" || id === before) return;
+  const client = db
+    .select({ sourceId: clients.sourceId })
+    .from(clients)
+    .where(eq(clients.sourceId, id))
+    .get();
+  if (!client) throw httpError(400, "Choose one of your clients for this " + noun);
 }
 
 /** Seeds a pre-existing retainer's history before its first edit, pause or delete rewrites it. */
@@ -11617,10 +11651,14 @@ export function updateTypedResource(
   return inTransaction(db, () => {
     const tracked = resource === "items" ? itemTracksInventory(db, sourceId) : false;
     beforeRecurringWrite(db, resource, sourceId);
-    const prevMatched = BANK_MATCHED_RESOURCES.has(resource)
-      ? (getResource(db, resource, sourceId, lookup) as Record<string, unknown> | undefined)
-      : undefined;
+    const matched = BANK_MATCHED_RESOURCES.has(resource);
+    const prev =
+      matched || CLIENT_RECORD_NOUNS[resource]
+        ? (getResource(db, resource, sourceId, lookup) as Record<string, unknown> | undefined)
+        : undefined;
+    const prevMatched = matched ? prev : undefined;
     const updated = updateTypedResourceImpl(db, resource, sourceId, rawBody, lookup, options);
+    assertSavedClientExists(db, resource, updated, prev?.clientSourceId);
     // A deleted record holds no match: one it has now was made by this edit, for its new amount.
     if (prevMatched && Number(prevMatched.visibilityState ?? 0) !== 1 && isRecord(updated)) {
       const next = updated as Record<string, unknown>;

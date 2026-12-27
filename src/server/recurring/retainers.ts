@@ -34,7 +34,7 @@ import { retainerPeriodsWithUsage } from "../repositories/retainer-usage";
 import {
   addDays,
   clientBillingBlock,
-  deletedClientIds,
+  stoppedBillingClientIds,
   deliverIssuedInvoice,
   errorText,
   failedToday,
@@ -121,7 +121,7 @@ export function dueRetainers(
   today = businessToday(loadReportBusinessInfo(db)),
   sourceId?: string,
 ): Retainer[] {
-  const deletedClients = deletedClientIds(db);
+  const deletedClients = stoppedBillingClientIds(db);
   return db
     .select()
     .from(retainers)
@@ -138,7 +138,7 @@ export function dueRetainers(
 export function retainersPendingAt(db: DatabaseClient, now = Date.now()): number | null {
   let earliest: string | null = null;
   const today = businessToday(loadReportBusinessInfo(db));
-  const deletedClients = deletedClientIds(db);
+  const deletedClients = stoppedBillingClientIds(db);
   for (const r of db.select().from(retainers).all()) {
     if (!isDueCandidate(r, deletedClients)) continue;
     const next = r.nextIssueDate!.slice(0, 10);

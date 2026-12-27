@@ -1167,6 +1167,14 @@ function addBatch(state: StepState, resource: ResourceProgress, result: BatchRes
       "Not imported, because they would change the books on or before the lock date",
     );
   }
+  if (result.matchedHere?.length) {
+    resource.inUse = (resource.inUse ?? 0) + result.matchedHere.length;
+    note(
+      "in_use",
+      result.matchedHere,
+      "Kept to preserve a match between several bank transactions and one record in BosBooks.",
+    );
+  }
   if (result.issuedHere?.length) {
     resource.inUse = (resource.inUse ?? 0) + result.issuedHere.length;
     note(

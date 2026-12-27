@@ -289,6 +289,10 @@ export const matchCandidates = defineOp({
   run: (ctx, { transactionId, several, search }) =>
     asClientError(() => {
       const result = findMatchCandidates(ctx.db, transactionId, { several, search });
+      if (result.groupSize && !visibleTransactionMatch(ctx, result.transaction.match)?.sourceId) {
+        delete result.groupSize;
+        delete result.groupReconciled;
+      }
       const visibleCandidates = result.candidates.filter((c) =>
         isMatchRecordVisible(ctx, c.type, c.sourceId),
       );
@@ -326,26 +330,34 @@ export const match = defineOp({
 });
 
 export const MatchSeveralBody = z.object({
+  additionalTransactionIds: z.array(PathId).max(499).optional(),
   records: z
     .array(z.object({ type: z.enum(RECORD_MATCH_TYPES), sourceId: z.string().min(1).max(300) }))
-    .min(2, "Choose at least two records to match")
+    .min(1)
     .max(500),
 });
 
-/** Matches a transaction to several records that add up to it (a payout less its fees). */
+/** Several transactions to one record, or one transaction to several records. */
 export const matchSeveral = defineOp({
   access: "session",
   input: TransactionIdInput.extend({ body: MatchSeveralBody }),
   run: async (ctx, { transactionId, body }) => {
     for (const rec of body.records) assertMatchRecordVisible(ctx, rec.type, rec.sourceId);
     assertCurrentMatchVisible(ctx, transactionId);
+    for (const id of body.additionalTransactionIds ?? []) assertCurrentMatchVisible(ctx, id);
     const result = await asClientError(() =>
-      matchBankTransactionToSeveral(ctx.db, transactionId, body.records),
+      matchBankTransactionToSeveral(
+        ctx.db,
+        transactionId,
+        body.records,
+        body.additionalTransactionIds,
+      ),
     );
     ctx.services.recordEvent("banking.transaction.match", "reconciliation", {
       transactionId,
       type: "multiple",
       records: body.records,
+      additionalTransactionIds: body.additionalTransactionIds,
     });
     return withVisibleMatches(ctx, result);
   },
