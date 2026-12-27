@@ -4136,6 +4136,29 @@ describe("compareFreshBooksReports", () => {
     }
   });
 
+  it("doesn't call a tax balance on another tax's name a difference in names", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    try {
+      changeReport(sqlite, "report:trial_balance", (r) => {
+        const rows = r.data as Array<Record<string, unknown>>;
+        const hst = rows[1]!;
+        rows.splice(
+          1,
+          1,
+          { ...hst, credit: { amount: "100.00", code: "CAD" } },
+          { ...hst, account_sub_name: "PST", credit: { amount: "17.00", code: "CAD" } },
+        );
+      });
+      const res = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(res.differences.map((d) => [d.line, d.delta, d.category])).toEqual([
+        ["Sales Taxes Payable — HST / Credit", "+17.00", "not_explained_yet"],
+        ["Sales Taxes Payable — PST / Credit", "-17.00", "not_explained_yet"],
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("puts older trial balance and invoice details shapes under notCompared rather than passing them as equal", () => {
     const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
     const cad = (amount: string) => ({ amount, code: "CAD" });

@@ -1516,7 +1516,9 @@ export function compareFreshBooksReports(
               const b = bbAcct!.subs.get(subKey);
               return (f?.debit ?? 0) !== (b?.debit ?? 0) || (f?.credit ?? 0) !== (b?.credit ?? 0);
             });
+            // Only expense categories show elsewhere: a tax or a bank account of the wrong name wouldn't.
             if (
+              (fbAcct!.type ?? bbAcct!.type) === "expense" &&
               subsDiffer &&
               subsReadable &&
               !Number.isNaN(fbAcct!.debit) &&
