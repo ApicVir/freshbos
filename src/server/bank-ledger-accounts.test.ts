@@ -191,6 +191,31 @@ describe("balances per bank account and card", () => {
       expect((await api("GET", `resources/bankTransactions/${id}`)).status).toBe("unmatched");
   });
 
+  it("doesn't book retained expenses again after Unmatch", async () => {
+    const bank = await bankAccount("Checking");
+    await api("POST", "banking/import-statement", {
+      bankConnectionSourceId: bank,
+      filename: "statement.csv",
+      content: "Date,Description,Amount\n2026-02-01,Juniper Paper,-50.00",
+    });
+    const [charge] = app.db.select().from(bankTransactions).all();
+    expect(charge!.matchedExpenseSourceId).toBeTruthy();
+    const split = await line(bank, "2026-02-02", 70);
+    await matchSeveral(split, [
+      { type: "expense", sourceId: await expense("2026-02-02", 30) },
+      { type: "expense", sourceId: await expense("2026-02-02", 40) },
+    ]);
+    for (const id of [charge!.sourceId, split])
+      await api("POST", `banking/transactions/${id}/unmatch`);
+    const preview = await api("POST", "apps/expense-categorizer/run", { dryRun: true });
+    expect.soft(preview.createdExpensesCount).toBe(0);
+    await api("POST", `banking/connections/${bank}/sync`);
+    expect(app.db.select().from(expenses).all()).toHaveLength(3);
+    for (const tx of app.db.select().from(bankTransactions).all())
+      expect(tx).toMatchObject({ status: "unmatched", matchedExpenseSourceId: null });
+    await match(charge!.sourceId, "expense", charge!.matchedExpenseSourceId!);
+  });
+
   it("keeps the match of an imported expense when its currency is only filled in", async () => {
     const tx = await line(await bankAccount("Checking"), "2026-02-01", 50);
     const exp = await expense("2026-02-01", 50);
