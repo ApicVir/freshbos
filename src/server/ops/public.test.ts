@@ -17,7 +17,11 @@ import {
 import { createServices } from "../app-context";
 import type { RuntimeEnv } from "../app-context";
 import { paymentInProgress } from "../payments/saved-cards";
-import { createTypedResource, executeResourceAction } from "../repositories/resources";
+import {
+  createTypedResource,
+  executeResourceAction,
+  linkFlatProjectToEstimate,
+} from "../repositories/resources";
 import { writeSettingsSection } from "../settings-store";
 import { createTeamMemberRecord } from "../services/auth-service";
 import {
@@ -1804,6 +1808,51 @@ describe("Stripe Checkout for an invoice", () => {
       data(await t.run("public.estimate", { token }, "GET", `/api/public/estimates/${token}`)).data
         .deposit,
     ).toMatchObject({ payable: false, contactToPay: true, invoiceUrl: null });
+  });
+
+  it("sends the client to the business once the estimate's project was invoiced", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
+    writeSettingsSection(t.db, "payments", { stripe: true, stripeWebhookSecret: "whsec_test" });
+    t.db
+      .insert(clients)
+      .values({ sourceId: "c-acme", organization: "Acme Inc.", currencyCode: "USD", rawJson: {} })
+      .run();
+    const est = createTypedResource(t.db, "estimates", {
+      clientSourceId: "c-acme",
+      currencyCode: "USD",
+      depositAmount: 30,
+      lines: [{ name: "Design", qty: 1, unitCost: "100.00" }],
+    }) as Record<string, any>;
+    const estId = String(est.sourceId);
+    await executeResourceAction(t.db, "estimates", estId, "mark_sent");
+    await executeResourceAction(t.db, "estimates", estId, "accept");
+    const made = createTypedResource(t.db, "projects", {
+      title: "Internal name",
+      clientSourceId: "c-acme",
+      projectType: "fixed_price",
+      fixedPriceAmount: "100.00",
+    }) as { sourceId: string };
+    linkFlatProjectToEstimate(t.db, { sourceId: estId }, made.sourceId);
+    expect(
+      await executeResourceAction(t.db, "projects", made.sourceId, "generate_invoice"),
+    ).toMatchObject({ ok: true });
+    const token = getOrCreatePublicToken(t.sqlite, "estimate", estId);
+    t.signOut();
+    const stripe = fakeStripe();
+
+    expect(
+      data(await t.run("public.estimate", { token }, "GET", `/api/public/estimates/${token}`)).data
+        .deposit,
+    ).toMatchObject({ payable: false, contactToPay: true, invoiceUrl: null });
+    const paid = await t.run(
+      "public.estimateCheckout",
+      { token, pay: "deposit" },
+      "POST",
+      `/api/public/estimates/${token}/checkout`,
+    );
+    expect(paid).toMatchObject({ ok: false, status: 409, details: { code: "contact_business" } });
+    expect(JSON.stringify(paid)).not.toMatch(/Internal name|Generate Invoice/);
+    expect(stripe.created).toEqual([]);
   });
 
   it("gives the estimate's client no link to its invoice once staff move it to another client", async () => {
