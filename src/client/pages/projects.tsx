@@ -1160,18 +1160,9 @@ export function ProjectDetailPage() {
     changesSettings &&
     can("PUT", `/api/resources/projects/${String(project.sourceId || projectId)}`);
 
-  // Only invoices billed from this project's time (or explicitly linked to the project).
-  const projInvoiceIds = new Set(
-    projTimes
-      .map((t) => String(t.invoiceSourceId ?? (t.rawJson as Raw)?.invoice_id ?? ""))
-      .filter(Boolean),
-  );
+  // The server lists the invoices that bill this project (projectInvoicesSql).
   const projInvoices = (invoices.data ?? []).filter(
-    (inv) =>
-      Number(inv.visibilityState ?? 0) !== 1 &&
-      (inv.status ?? "") !== "deleted" &&
-      (projInvoiceIds.has(String(inv.sourceId)) ||
-        String((inv.rawJson as Raw)?.project_id ?? "") === effectiveProjectId),
+    (inv) => Number(inv.visibilityState ?? 0) !== 1 && (inv.status ?? "") !== "deleted",
   );
 
   // Estimates converted to (or assigned to) this project.

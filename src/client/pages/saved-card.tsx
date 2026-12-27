@@ -357,9 +357,9 @@ type AutoPayResponse = {
     savedMethod?: string | null;
     /** The template's card was removed, so the client's default was charged (#1252). */
     usedDefault?: boolean;
-    /** The invoice's client (or currency) changed since the decline: the retry won't charge. */
-    retryWontCharge?: "client" | "currency" | null;
-    /** The most the retry charges (what was declined), when the invoice now asks for more. */
+    /** The invoice's client (or currency) changed since the decline, or it was paid: no retry. */
+    retryWontCharge?: "client" | "currency" | "paid" | null;
+    /** The most the retry charges (declined, less paid since), when the invoice now asks for more. */
     retryAmount?: string | null;
   } | null;
 };
@@ -390,7 +390,7 @@ export function autoPayDeclinedText(message: string | null | undefined): string 
 export function autoPayRetryingText(
   state: {
     message: string | null;
-    retryWontCharge?: "client" | "currency" | null;
+    retryWontCharge?: "client" | "currency" | "paid" | null;
     retryAmount?: string | null;
   },
   what: string,
@@ -402,8 +402,10 @@ export function autoPayRetryingText(
     return `${failed} The invoice was moved to another client since, so it won't be charged again automatically. Use Retry payment to charge the client it's for now.`;
   if (state.retryWontCharge === "currency")
     return `${failed} The invoice's currency changed since, so it won't be charged again automatically. Use Retry payment to charge it.`;
+  if (state.retryWontCharge === "paid")
+    return `${failed} The invoice was paid since, so it won't be charged again automatically. Use Retry payment to charge anything that's still due.`;
   const amount = state.retryAmount
-    ? ` for ${money(state.retryAmount, currency)}, the amount that was declined`
+    ? ` for ${money(state.retryAmount, currency)}, the amount that was declined less anything paid since`
     : "";
   return `${failed} ${what} will be tried again${when ? ` on ${when}` : " within 24 hours"}${amount}. The client was emailed.`;
 }

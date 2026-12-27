@@ -762,6 +762,11 @@ export function recordAutoBillFailure(
   if (retryable) {
     const retryAt = new Date(now.getTime() + AUTOBILL_RETRY_DELAY_MS).toISOString();
     const nowIso = now.toISOString();
+    // A bank debit can be declined days later, when part or all was paid another way meanwhile.
+    const owed = currencyMinor(
+      inv.outstanding !== null && inv.outstanding !== "" ? inv.outstanding : (inv.amount ?? 0),
+      inv.currencyCode || loadReportBusinessInfo(db).baseCurrency,
+    );
     const inserted = db
       .insert(autobillRetries)
       .values({
@@ -773,8 +778,9 @@ export function recordAutoBillFailure(
         createdAt: nowIso,
         updatedAt: nowIso,
         clientSourceId: failure.declined?.clientSourceId ?? null,
-        amountMinor: failure.declined?.amountMinor ?? null,
-        currency: failure.declined?.currency ?? null,
+        amountMinor: Math.min(failure.declined?.amountMinor ?? owed, owed),
+        // Without the original amount this is only a cap. Look up the debit in Stripe at retry.
+        currency: failure.declined?.amountMinor == null ? null : failure.declined.currency,
       })
       .onConflictDoNothing()
       .run();
@@ -855,6 +861,12 @@ export function autoBillIdempotencyKey(invoiceSourceId: string, attempt: number)
     : `freshbos-autobill-${invoiceSourceId}-attempt-${attempt}`;
 }
 
+/** A partial retry must fit under the cap. Keep a sub-step amount for the minimum check. */
+export function partialRetryAmount(maxMinor: number, currency: string): string {
+  const { wholeMinor } = splitCardStep(maxMinor, currency);
+  return formatCurrencyMinor(wholeMinor || maxMinor, currency);
+}
+
 /** Charges the client's saved card or bank account for what's due on an invoice. Never throws. */
 export async function autoBillInvoice(
   db: DatabaseClient,
@@ -926,7 +938,7 @@ export async function autoBillInvoice(
   const balanceMinorFull = currencyMinor(balance ?? 0, currency);
   const outstanding =
     opts.maxMinor !== undefined && opts.maxMinor < balanceMinorFull
-      ? formatCurrencyMinor(Math.max(0, opts.maxMinor), currency)
+      ? partialRetryAmount(Math.max(0, opts.maxMinor), currency)
       : balance;
   // The Stripe account can't charge this currency (#461): don't try, and tell the owner why.
   const currencyProblem = stripeCurrencyProblem(db, stripe, currency);

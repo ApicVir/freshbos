@@ -423,6 +423,40 @@ describe("PayPal", () => {
     expect(report.map((r) => r.cells[3])).toEqual(["PayPal", "PayPal", "PayPal"]);
   });
 
+  it("a refund in PayPal doesn't let a planned AutoPay retry charge that money again", async () => {
+    const s = await setup();
+    fakePayPal();
+    const inv = s.sentInvoice(100);
+    s.t.db
+      .insert(schema.autobillRetries)
+      .values({
+        invoiceSourceId: inv,
+        attempt: 2,
+        dueAt: "2027-01-06T10:00:00.000Z",
+        status: "scheduled",
+        trigger: "schedule",
+        createdAt: "2027-01-05T10:00:00.000Z",
+        updatedAt: "2027-01-05T10:00:00.000Z",
+        clientSourceId: s.client.sourceId,
+        amountMinor: 10000,
+        currency: "USD",
+      })
+      .run();
+    const p = s.portal(inv);
+    expect((await p.pay()).status).toBe(200);
+    expect((await p.capture("ORDER1")).status).toBe(200);
+    const refund = await s.t.request(
+      "POST",
+      `/api/payments/${s.payments(inv)[0].sourceId}/refund`,
+      {
+        amount: "100.00",
+      },
+    );
+    expect(refund.status, JSON.stringify(refund.json)).toBe(200);
+    expect(Number(s.invoice(inv).outstanding)).toBe(100);
+    expect(s.t.db.select().from(schema.autobillRetries).get()!.amountMinor).toBe(0);
+  });
+
   it("gives the tip back on a full refund, after the payment (#548)", async () => {
     const s = await setup();
     const paypal = fakePayPal();
