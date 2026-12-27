@@ -443,16 +443,12 @@ function printedMoney(
             taxAmount2: num(saved.tax2),
           };
         });
-  const unnamed = R.t("tax");
   const currency = doc.currencyCode || sender.currency;
   const totals = storedDocumentTotals(
-    lines.map((l) => ({
-      ...l,
-      taxName1: l.taxName1 || unnamed,
-      taxName2: l.taxName2 || unnamed,
-    })),
+    lines,
     { ...doc, currencyCode: currency },
     sender.taxNumbers,
+    R.t("tax"),
   );
   // A sale and its return can cancel within a tax group. Keep distinct offsetting taxes visible.
   const taxes = totals.taxes.some((t) => t.amount !== 0) ? totals.taxes : [];

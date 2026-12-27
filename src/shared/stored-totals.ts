@@ -61,9 +61,10 @@ export function taxesFromMap(
   taxMap: Map<string, { name: string; percent: number; minor: number }>,
   taxNumbers?: Record<string, string | undefined>,
   scale = 2,
+  unnamedTax = "Tax",
 ): TaxTotal[] {
   return Array.from(taxMap.values()).map((t) => ({
-    name: t.name,
+    name: t.name || unnamedTax,
     percent: t.percent,
     registrationNumber: taxNumbers?.[t.name] || undefined,
     amount: fromMinor(t.minor, scale),
@@ -96,6 +97,7 @@ export function storedDocumentTotals(
   lines: StoredLine[],
   doc: { discountTotal?: unknown; amount?: unknown; currencyCode?: string | null },
   taxNumbers?: Record<string, string | undefined>,
+  unnamedTax = "Tax",
 ): StoredTotals {
   // Imported lines can carry extra digits. Add the amounts as shown in the document currency.
   const scale = moneyScale(doc.currencyCode);
@@ -103,9 +105,10 @@ export function storedDocumentTotals(
   const add = (rawName: unknown, rate: unknown, amount: unknown) => {
     const minor = toMinor(money(amount), scale);
     if (!minor) return;
-    const name = String(rawName ?? "").trim() || "Tax";
+    // The translated fallback label isn't a configured tax and has no registration number.
+    const name = String(rawName ?? "").trim();
     const pct = n(rate);
-    const key = `${name}:${pct}`;
+    const key = `${name || unnamedTax}:${pct}:${taxNumbers?.[name] ?? ""}`;
     const cur = taxMap.get(key) ?? { name, percent: pct, minor: 0 };
     cur.minor += minor;
     taxMap.set(key, cur);
@@ -125,7 +128,7 @@ export function storedDocumentTotals(
   return {
     subtotal: fromMinor(subtotalMinor, scale),
     discountAmount: fromMinor(discountMinor, scale),
-    taxes: taxesFromMap(taxMap, taxNumbers, scale),
+    taxes: taxesFromMap(taxMap, taxNumbers, scale, unnamedTax),
     taxTotal: fromMinor(taxMinor, scale),
     total: fromMinor(totalMinor, scale),
   };

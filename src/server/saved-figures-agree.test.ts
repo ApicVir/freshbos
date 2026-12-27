@@ -170,6 +170,22 @@ it.each(["invoices", "estimates"] as const)(
   },
 );
 
+it("does not give an unnamed imported tax the registration of a tax called Tax", async () => {
+  await api("POST", "resources/taxes", { name: "Tax", amount: "5", number: "REG-123" });
+  const amount = { amount: "10.00", code: "USD" };
+  imported("invoices", {
+    id: 750,
+    invoiceid: 750,
+    create_date: "2026-06-01",
+    currency_code: "USD",
+    amount: { amount: "11.00", code: "USD" },
+    vis_state: 0,
+    lines: [{ lineid: 1, qty: "1", unit_cost: amount, amount, taxAmount1: "10" }],
+  });
+  const html = renderInvoicePdfHtml(app.db, "750")!;
+  expect(html.match(/Tax \([^)]+\)/)?.[0]).toBe("Tax (10%)");
+});
+
 it("keeps the tax of an imported estimate that was rounded once, as an invoice's is", async () => {
   // 0.05 at 8.875% and 9.975% is 0.00 and 0.00 a line, and 0.01 and 0.01 on the two lines together.
   const line = {
