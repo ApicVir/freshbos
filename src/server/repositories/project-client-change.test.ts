@@ -86,7 +86,10 @@ it("takes a price, rate or date added to a project read back whole, and clears o
   });
   expect(save({ projectType: "fixed_price", fixedPrice: 500 }).fixedPriceAmount).toBe("500.00");
   // The price is read back as flatRate too.
-  expect(save({ fixedPriceAmount: null })).toMatchObject({ fixedPriceAmount: null, flatRate: null });
+  expect(save({ fixedPriceAmount: null })).toMatchObject({
+    fixedPriceAmount: null,
+    flatRate: null,
+  });
   expect(save({ rateAmount: null, dueDate: null })).toMatchObject({
     rateAmount: null,
     dueDate: null,
