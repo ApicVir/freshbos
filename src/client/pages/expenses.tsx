@@ -81,10 +81,9 @@ import type { BillListSearch, BillStatusFilter } from "../lib/bill-search";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import {
-  currencyMinor,
   formatCurrencyMinor,
   moneyText,
-  roundMinorToCurrency,
+  roundedCurrencyMinor,
   settleAmountText,
   storedMoney,
 } from "../../shared/money";
@@ -3579,12 +3578,7 @@ function ImportExpensesCsvModal({
       const amount =
         parsedAmount === null
           ? null
-          : Number(
-              formatCurrencyMinor(
-                roundMinorToCurrency(currencyMinor(parsedAmount, currency), currency),
-                currency,
-              ),
-            );
+          : Number(formatCurrencyMinor(roundedCurrencyMinor(parsedAmount, currency), currency));
       if (!vendor) problems.push(`Line ${line}: missing vendor`);
       if (amount === null || amount <= 0)
         problems.push(`Line ${line}: amount must be a positive number`);

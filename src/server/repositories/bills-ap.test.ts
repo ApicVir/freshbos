@@ -97,6 +97,38 @@ function pay(b: { sourceId: string; vendorSourceId: string }, amount: number, da
   });
 }
 
+it("only a payment pays a bill: a new one is unpaid or a draft, whatever status is sent", async () => {
+  const owed = async () => ({
+    list: (await api("GET", "bills/list?view=active")).totals.outstanding,
+    aging: Number(report("accounts-payable-aging").rows.at(-1)?.cells.at(-1)),
+    ledger: Math.abs(balance("Accounts Payable")),
+  });
+
+  for (const status of ["paid", "Partial", "archived", "deleted", "open"]) {
+    const res = await app.request("POST", "/api/resources/bills", {
+      amount: "100.00",
+      issueDate: "2026-11-08",
+      dueDate: "2026-11-08",
+      currencyCode: "CAD",
+      status,
+    });
+    expect(res.status, status).toBe(400);
+    expect(res.json.error).toContain("record a bill payment");
+  }
+  expect(await owed()).toEqual({ list: {}, aging: 0, ledger: 0 });
+
+  const unpaid = await bill(100, "2026-11-08", 0, { status: "Unpaid" });
+  expect(unpaid.status).toBe("unpaid");
+  const draft = await bill(40, "2026-11-09", 0, { bill_number: "B-2", status: "draft" });
+  expect(draft.status).toBe("draft");
+  // The Bills page, Accounts Payable Aging and the ledger agree on what is owed.
+  expect(await owed()).toEqual({ list: { CAD: 100_000 }, aging: 100, ledger: 100 });
+
+  await pay(unpaid, 100, "2026-11-10");
+  expect((await api("GET", `resources/bills/${unpaid.sourceId}`)).status).toBe("paid");
+  expect(await owed()).toEqual({ list: {}, aging: 0, ledger: 0 });
+});
+
 it("keeps an early payment's categories and gross profit even when the bill is dated after the report", async () => {
   await api("POST", "resources/expenseCategories", { category: "Timber", isCogs: true });
   const b = await bill(700, "2026-12-01", 0, {

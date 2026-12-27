@@ -269,7 +269,8 @@ export function decimalChange(
   const problem = ruleProblem(r, rules);
   return problem
     ? { text: plain(r), refused: problem, pastedNumber: plain(r) }
-    : { text: plain(r) };
+    : // In the field's own separators: "1.250" there would be read again as 1,250.
+      { text: shown(plain(r), sep) };
 }
 
 /** What the field shows after a change (decimalChange without the reason). */

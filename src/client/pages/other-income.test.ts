@@ -134,6 +134,24 @@ describe("parseOtherIncomeCsv", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ amount: "1200.50", taxes: [{ amount: "1000.00" }] });
   });
+  it("refuses more decimals than the currency keeps instead of rounding them", () => {
+    const row = { date: "2026-01-05", source: "Example Shop", taxName: "Tax A" };
+    const { rows, problems } = parseOtherIncomeCsv(
+      [
+        { ...row, amount: "1.005", taxAmount: "" },
+        { ...row, amount: "10.00", taxAmount: "0.125" },
+        { ...row, amount: "100.5", taxAmount: "", currency: "JPY" },
+      ],
+      { baseCurrency: "USD", clients: [] },
+    );
+    expect(rows).toEqual([]);
+    expect(problems).toEqual([
+      "Line 2: Enter the amount with no more than 2 decimal places",
+      "Line 3: tax: Enter the amount with no more than 2 decimal places",
+      "Line 4: JPY amounts are whole numbers: enter the amount with no decimals",
+    ]);
+  });
+
   it("checks every row before importing any", () => {
     const { rows, problems } = parseOtherIncomeCsv(
       [
