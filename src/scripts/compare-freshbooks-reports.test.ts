@@ -328,6 +328,51 @@ function changeReport(
     .run(JSON.stringify(raw), type);
 }
 
+/** Adds categories and one expense for each amount, dated in the period of the saved reports. */
+function addExpenses(
+  { sqlite, db }: ReturnType<typeof seedMatchingBooks>,
+  categories: Array<{ id: number; category: string; parentid?: number; is_cogs: boolean }>,
+  amounts: Array<{ id: number; categoryid: number; amount: string }>,
+) {
+  const ctx: ImportContext = {
+    sqlite,
+    db,
+    importedAt: "2026-01-15T00:00:00.000Z",
+    identity: {
+      userSourceId: "u-1",
+      businessSourceId: "b-1",
+      accountSourceId: "acct-1",
+      baseCurrency: "CAD",
+      timezone: "UTC",
+    },
+  };
+  const opt = { exportId: "exp-1", mode: "merge" as const };
+  importRecordBatch(
+    ctx,
+    opt,
+    "expenseCategories",
+    categories.map((c) => ({ ...c, categoryid: c.id, vis_state: 0 })),
+  );
+  importRecordBatch(
+    ctx,
+    opt,
+    "expenses",
+    amounts.map((e) => ({
+      ...e,
+      expenseid: e.id,
+      vendor: "Example Co",
+      date: "2025-05-01",
+      amount: { amount: e.amount, code: "CAD" },
+      vis_state: 0,
+    })),
+  );
+}
+
+/** A profit and loss line as FreshBooks sends it. */
+function plLine(description: string, amount: string, children: unknown[] = []) {
+  return { description, total: { amount, code: "CAD" }, children };
+}
+
 describe("compareFreshBooksReports", () => {
   it("finds zero differences on invented books that agree across all five reports in the required order", () => {
     const dbPath = process.env.DATABASE_URL!;
@@ -3983,6 +4028,51 @@ describe("compareFreshBooksReports", () => {
       expect(sharedCogs).not.toContain("Subcontractors");
       expect(sharedCogs).not.toContain("Materials");
       expect(sharedCogs).not.toContain("200.00");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("compares the categories of the cost of goods sold when there are several main ones", () => {
+    const books = seedMatchingBooks(process.env.DATABASE_URL!);
+    const { sqlite, db } = books;
+    try {
+      addExpenses(
+        books,
+        [
+          { id: 200, category: "Cost of Goods Sold", is_cogs: true },
+          { id: 201, category: "Subcontractors", parentid: 200, is_cogs: true },
+          { id: 210, category: "Direct Labour", is_cogs: true },
+        ],
+        [
+          { id: 4101, categoryid: 201, amount: "60.00" },
+          { id: 4102, categoryid: 210, amount: "40.00" },
+        ],
+      );
+      changeReport(sqlite, "report:profitloss_entity", (r) => {
+        r.income = [
+          plLine("Sales", "1000.00"),
+          plLine("Cost of Goods Sold", "100.00", [
+            plLine("Subcontractors", "60.00"),
+            plLine("Direct Labour", "40.00"),
+          ]),
+        ];
+        r.total_income = plLine("Gross Profit", "900.00");
+        r.net_profit = plLine("Net Profit (CAD)", "800.00");
+      });
+      const lines = () =>
+        compareFreshBooksReports(db, sqlite, { reportTypes: ["profit-loss"] }).differences.map(
+          (d) => [d.line, d.delta],
+        );
+      expect(lines()).toEqual([]);
+
+      sqlite
+        .prepare("UPDATE expenses SET category_source_id = '210' WHERE source_id = '4101'")
+        .run();
+      expect(lines()).toEqual([
+        ["Income / Cost of Goods Sold / Direct Labour", "+60.00"],
+        ["Income / Cost of Goods Sold / Subcontractors", "-60.00"],
+      ]);
     } finally {
       sqlite.close();
     }

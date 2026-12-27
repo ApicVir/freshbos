@@ -1143,13 +1143,24 @@ export function compareFreshBooksReports(
           );
           // Below Sales, FreshBooks lists the kind of record ("Invoice", "Payment"), not a category.
           if (isCogs) {
-            compareChildren(
-              "Income",
-              desc,
-              anon,
-              collectFbChildren(item),
-              bbRow?.rowKey ? bbChildrenByParentKey.get(bbRow.rowKey) : undefined,
-            );
+            const fbChildren = collectFbChildren(item);
+            const bbCategories = new Map<string, { label: string; minor: number }>();
+            const add = (label: string, minor: number) => {
+              const k = nameKey(label);
+              // What is left on "Cost of Goods Sold" itself is its own money.
+              if (k !== nameKey(desc))
+                bbCategories.set(k, { label, minor: (bbCategories.get(k)?.minor ?? 0) + minor });
+            };
+            // With several categories, BosBooks shows each one's total and then "Parent › Child".
+            for (const { label, minor } of bbChildrenByParentKey.get("cogs")?.values() ?? []) {
+              const [group, child] = label.split(" › ");
+              if (child === undefined) add(label, minor);
+              else if (!fbChildren.has(nameKey(group!))) {
+                add(child, minor);
+                add(group!, -minor);
+              }
+            }
+            compareChildren("Income", desc, anon, fbChildren, bbCategories);
           }
         }
         // Top-level expense categories (union of FreshBooks and BosBooks) and their second-level breakdown
