@@ -1,3 +1,13 @@
+export type TaxRow = {
+  id: number;
+  sourceId: string;
+  name: string | null;
+  amount: string | null;
+  number: string | null;
+  compound: boolean | null;
+  visibilityState: number | null;
+};
+
 export const taxKey = (name: string | null | undefined) => (name ?? "").trim().toLowerCase();
 
 /** True for a tax that hasn't been deleted or archived (visibilityState 0 or null). */

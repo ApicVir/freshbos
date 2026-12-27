@@ -11,6 +11,12 @@ import { importDomainRecord } from "../importers";
 import { billTaxBases, billTaxes } from "./repositories/bill-tax";
 import { runReport } from "./repositories/reports";
 import { createTestApp, TEST_OWNER } from "./test-utils";
+import {
+  billEditorTaxes,
+  billLinesBody,
+  billLinesFromRaw,
+  billTotalsMinor,
+} from "../client/pages/bill-lines";
 
 let app: ReturnType<typeof createTestApp>;
 
@@ -86,6 +92,25 @@ const newBill = (number: string, lines: unknown[], date = "2026-01-10") =>
     status: "unpaid",
     lines,
   });
+
+it("shows what clearing a deleted tax's typed amount will save on a bill", async () => {
+  const bill = await newBill("TX-3", [
+    { category: "Supplies", amount: "100", taxName: "GST", taxName2: "QST" },
+  ]);
+  const qst = (await api("GET", "resources/taxes")).find((t: { name: string }) => t.name === "QST");
+  await api("DELETE", `resources/taxes/${qst.sourceId}`);
+  const { active, rates } = billEditorTaxes(
+    await api("GET", "resources/taxes?includeArchived=true"),
+  );
+  expect(active.map((t) => t.name)).toEqual(["GST", "PST"]);
+  const lines = billLinesFromRaw({ lines: rawLines(bill.sourceId) }, bill.amount, active);
+  expect(lines[0].taxAmount2).toBe("10.47");
+  lines[0].taxAmount2 = "";
+  const total = billTotalsMinor(lines, rates).total;
+  await api("PUT", `resources/bills/${bill.sourceId}`, { lines: billLinesBody(lines, true) });
+  expect(storedBill(bill.sourceId).amount).toBe("115.47");
+  expect(total).toBe(cents(storedBill(bill.sourceId).amount));
+});
 
 it("posts GST (recoverable) and PST (cost) on one line, accrual", async () => {
   // $200 + GST 5% ($10) + PST 7% ($14) = $224.

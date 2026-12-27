@@ -1,17 +1,8 @@
 import { useMemo } from "react";
 import { compoundTaxLookup } from "../../../shared/document-math";
 import { isActiveTax, uniqueTaxesByName } from "../../../shared/tax-settings";
+import type { TaxRow } from "../../../shared/tax-settings";
 import { useResourceList } from "../../lib/api";
-
-type TaxRow = {
-  id: number;
-  sourceId: string;
-  name: string | null;
-  amount: string | null;
-  number: string | null;
-  compound: boolean | null;
-  visibilityState: number | null;
-};
 
 // A deleted tax can still price a saved line, even if it was the only tax on that line.
 export function editorTaxes(rows: TaxRow[]) {
