@@ -329,6 +329,10 @@ export async function convertEstimateToProject(
   const found = estimateServices(ctx, est);
   const projectSourceId = await asClientError(() =>
     inTransaction(ctx.db, () => {
+      const origin = flatProjectMadeFrom(ctx.db, est);
+      // The estimate's new link would erase the only one to an older estimate's original project.
+      if (origin && !(isRecord(origin.rawJson) && origin.rawJson.estimate_source_id))
+        linkFlatProjectToEstimate(ctx.db, est, origin.sourceId);
       let id: string;
       if (targetId) {
         const existing = getResource(ctx.db, "projects", targetId) as
@@ -340,17 +344,20 @@ export async function convertEstimateToProject(
         scopeWriteBody(ctx, "projects", {}, existing);
         if (existing.clientSourceId !== clientSourceId)
           throw new OpError(400, w("Choose a project for the estimate's client"));
-        // Reassignment would erase the only link to an older estimate's original project.
-        if (est.projectSourceId) {
-          const origin = flatProjectMadeFrom(ctx.db, est);
-          if (origin && !(isRecord(origin.rawJson) && origin.rawJson.estimate_source_id))
-            linkFlatProjectToEstimate(ctx.db, est, origin.sourceId);
-        }
         id = targetId;
       } else {
         const flat = ["flat_rate", "fixed_price", "flat"].includes(
           String(body.projectType ?? "").toLowerCase(),
         );
+        // Two projects at the estimate's price would bill it twice, also once a deleted one is restored.
+        if (flat && origin)
+          throw new OpError(
+            409,
+            `${w("Estimate")} ${number} was already made into project ${origin.title || origin.sourceId}. ${
+              projectIsDeleted(origin) ? "Restore" : "Use"
+            } that project instead of making another, so its price isn't billed twice.`,
+            { code: "already_converted", projectSourceId: origin.sourceId },
+          );
         const firstLine = String(est.description ?? "")
           .split("\n")[0]
           ?.trim()

@@ -44,7 +44,6 @@ import {
   syncInvoiceInventory,
 } from "./inventory";
 import type { DatabaseClient } from "../../db/client";
-import { INVOICE_PROJECT_SQL } from "../../db/invoice-project-index";
 import { inJsonArray, notInJsonArray } from "../../db/sql-lists";
 import type { ClientAccess } from "../../shared/client-access";
 import {
@@ -1836,13 +1835,7 @@ const NO_PROJECT_TIME: ProjectTimeTotals = {
 
 /** A project's invoices: billed from its time entries, or naming it on a line or in their raw data. */
 function projectInvoicesSql(projectSourceId: string): SQL {
-  const project = sql.raw(INVOICE_PROJECT_SQL);
-  return sql`(${invoices.sourceId} in (
-    select ${timeEntries.invoiceSourceId} from ${timeEntries}
-    where ${timeEntries.projectSourceId} = ${projectSourceId} and ${timeEntries.invoiceSourceId} is not null
-  ) or ${invoices.sourceId} in (
-    select ${invoiceLines.invoiceSourceId} from ${invoiceLines} where ${project} = ${projectSourceId}
-  ) or ${project} = ${projectSourceId})`;
+  return sql`(${invoices.sourceId} in (select ${timeEntries.invoiceSourceId} from ${timeEntries} where ${timeEntries.projectSourceId} = ${projectSourceId} and ${timeEntries.invoiceSourceId} is not null) or ${invoices.sourceId} in (select ${invoiceLines.invoiceSourceId} from ${invoiceLines} where cast(json_extract(${invoiceLines.rawJson}, '$.project_id') as text) = ${projectSourceId}) or cast(case when json_valid(${invoices.rawJson}) then json_extract(${invoices.rawJson}, '$.project_id') end as text) = ${projectSourceId})`;
 }
 
 /** Rows to read for a client's or one record's list: the SQL side of applyCommonFilters' filters. */

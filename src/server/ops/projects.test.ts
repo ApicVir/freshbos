@@ -416,6 +416,30 @@ describe("an estimate made into a flat-rate project is billed once", () => {
     expect(s.billed()).toBe(1000);
   });
 
+  it("a second flat-rate project isn't made beside a deleted one, which would come back unbilled", async () => {
+    for (const restoreFirst of [false, true]) {
+      const s = await estimate();
+      const project = await s.toProject();
+      const restore = () =>
+        s.call("POST", `/api/resources/projects/${project}/actions/restore`, {});
+      await s.call("DELETE", `/api/resources/projects/${project}`);
+      const second = await s.call("POST", `${EST}/convert_to_project`, {
+        projectType: "flat_rate",
+      });
+      if (restoreFirst) await restore();
+      expect((await s.toInvoice()).status).toBe(200);
+      if (!restoreFirst) await restore();
+      await s.billProject(project);
+      expect(s.billed()).toBe(1000);
+      expect(second.status).toBe(409);
+      expect(second.json.error).toMatch(/already made into project .*Restore/);
+    }
+    // One billed by the hour has no price of the estimate's to bill twice.
+    const s = await estimate();
+    await s.call("DELETE", `/api/resources/projects/${await s.toProject()}`);
+    await s.toProject({ projectType: "hourly" });
+  });
+
   it("follows a project whose price was raised: only the rest is left to bill", async () => {
     const s = await estimate();
     const project = await s.toProject();

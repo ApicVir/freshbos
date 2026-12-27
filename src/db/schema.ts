@@ -11,7 +11,6 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
-import { INVOICE_PROJECT_SQL } from "./invoice-project-index";
 import { SECURITY_ADVISORY_WHERE_SQL } from "./security-advisory-index";
 
 export const sourceExports = sqliteTable("source_exports", {
@@ -304,9 +303,6 @@ export const invoices = sqliteTable(
     clientIdx: index("invoices_client_idx").on(table.clientSourceId),
     createDateIdx: index("invoices_create_date_idx").on(table.createDate),
     numberIdx: index("invoices_number_idx").on(table.invoiceNumber),
-    projectIdx: index("invoices_project_idx")
-      .on(sql.raw(INVOICE_PROJECT_SQL))
-      .where(sql.raw(`${INVOICE_PROJECT_SQL} IS NOT NULL`)),
     // The "now overdue" alerts (migration 51, #570).
     dueDateIdx: index("invoices_due_date_idx").on(table.dueDate),
     // Only the invoices that may have a reminder or late fee on (migration 48, #534).
@@ -347,9 +343,6 @@ export const invoiceLines = sqliteTable(
   },
   (table) => ({
     invoiceIdx: index("invoice_lines_invoice_idx").on(table.invoiceSourceId),
-    projectIdx: index("invoice_lines_project_idx")
-      .on(sql.raw(INVOICE_PROJECT_SQL))
-      .where(sql.raw(`${INVOICE_PROJECT_SQL} IS NOT NULL`)),
   }),
 );
 
