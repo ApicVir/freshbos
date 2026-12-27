@@ -453,12 +453,14 @@ function printedMoney(
     doc,
     sender.taxNumbers,
   );
+  // A sale and its return can cancel within a tax group. Keep distinct offsetting taxes visible.
+  const taxes = totals.taxes.some((t) => t.amount !== 0) ? totals.taxes : [];
   return {
     lines,
     currency: doc.currencyCode || sender.currency,
     subtotal: totals.subtotal,
     discountTotal: totals.discountAmount,
-    taxRows: totals.taxes.map((t) => ({
+    taxRows: taxes.map((t) => ({
       label: taxLabel(t.name, t.percent, t.registrationNumber),
       amount: t.amount,
     })),

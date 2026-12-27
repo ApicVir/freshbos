@@ -67,6 +67,11 @@ describe.each([
       { subtotal: "90.00", tax: "-1.00", total: "89.00", row: "-$1.00" },
     ],
     [
+      "with a taxed sale and its full return",
+      { lines: [work, { ...work, ...taxed }, { ...work, ...taxed, unitCost: -100 }] },
+      { subtotal: "100.00", tax: "0.00", total: "100.00", row: null },
+    ],
+    [
       "discounted by 100%",
       { lines: [work], discountPercent: 100 },
       { subtotal: "100.00", tax: "0.00", total: "0.00", row: null },
