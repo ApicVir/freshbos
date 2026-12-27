@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
+import type { TaxSlot } from "./other-income";
 import {
   OTHER_INCOME_CATEGORIES,
   categoryForSource,
+  editIncomeTax,
   otherIncomeCategoryOptions,
   otherIncomeSuggestedTaxes,
   otherIncomeTaxesOf,
@@ -157,6 +159,18 @@ describe("parseOtherIncomeCsv", () => {
 });
 
 describe("taxSlotsForNewAmount", () => {
+  it("recalculates the other saved tax when an override changes before the total", () => {
+    const saved = [
+      { name: "Tax A", percent: "5", amount: "4.00" },
+      { name: "Tax B", percent: "10", amount: "10.00" },
+    ];
+    const suggest = (amount: number, slots: TaxSlot[]) =>
+      otherIncomeSuggestedTaxes(amount, slots, () => false);
+    const edited = editIncomeTax(saved, suggest(114, saved), 0, { amount: "3", manual: true });
+    const next = taxSlotsForNewAmount(edited, suggest(114, edited));
+    expect(next.map((s, i) => s.amount || suggest(223, next)[i])).toEqual(["3", "20.00"]);
+  });
+
   it("keeps a manual tax when a partially typed amount happens to match it", () => {
     const slots = [{ name: "GST", percent: "10", amount: "1.00" }];
     // Replace 110 with 1100. While typing 11 the suggested tax is exactly 1.

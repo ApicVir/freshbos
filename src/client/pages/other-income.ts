@@ -167,6 +167,20 @@ export function taxSlotsForNewAmount<S extends { amount: string; manual?: boolea
   });
 }
 
+export type TaxSlot = { name: string; percent: string | null; amount: string; manual?: boolean };
+
+export function editIncomeTax(
+  slots: TaxSlot[],
+  suggested: ReadonlyArray<string | null>,
+  index: number,
+  patch: Partial<TaxSlot>,
+) {
+  // Identify the automatic tax before the edit changes what its rate would give.
+  const next = taxSlotsForNewAmount(slots, suggested);
+  next[index] = { ...slots[index], ...patch };
+  return next;
+}
+
 /** The columns Payments → Other Income exports, and the import reads back (with a few aliases). */
 export const OTHER_INCOME_CSV_COLUMNS = [
   "date",
