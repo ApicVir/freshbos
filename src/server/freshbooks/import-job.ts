@@ -739,13 +739,18 @@ async function prepareList(
     }
   }
   const fetched = page;
+  // One saved copy per report, replaced by the next import. Asking for every year, currency and
+  // basis is left to `freshbooks:export`: here it would cost hundreds of requests and rows.
+  const records = endpoint.id.startsWith("report:")
+    ? fetched.data.map((r) => (isRecord(r) ? { ...r, id: `${endpoint.id}:default` } : r))
+    : fetched.data;
   return (state) => {
     const ctx = importContext(deps, row, identityOf(row));
     const result = importRecordBatch(
       ctx,
       { exportId: row.id, mode: row.mode },
       endpoint.id,
-      fetched.data,
+      records,
     );
     const resource = state.progress.resources.find((r) => r.id === step.id)!;
     resource.pages = row.page;
