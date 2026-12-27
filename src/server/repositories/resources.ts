@@ -13549,7 +13549,7 @@ function updateTypedResourceImpl(
         inventory,
         ...(threshold !== undefined ? { low_stock_threshold: threshold } : {}),
         qty: quantity,
-        unit_cost: moneyObj(unitCostAmount ?? 0, currency),
+        unit_cost: { amount: unitCostAmount ?? "0.00", code: currency },
         tax1: Number(tax1) || (tax1 === "0" ? 0 : tax1),
         tax2: Number(tax2) || (tax2 === "0" ? 0 : tax2),
         vis_state: visibilityState ?? 0,
