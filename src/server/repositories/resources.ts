@@ -8553,8 +8553,8 @@ function assertOnlinePaymentEdit(
   if (type && type !== (str(existing.type) ?? type)) changed.push("payment method");
   const date = str(body.date);
   if (date && date !== str(existing.date)) changed.push("date");
-  const invoice = str(body.invoiceSourceId ?? body.invoiceid);
-  if (invoice && invoice !== str(existing.invoiceSourceId)) changed.push("invoice");
+  const invoice = sentId(body, "invoiceSourceId", "invoiceid");
+  if (invoice !== undefined && invoice !== str(existing.invoiceSourceId)) changed.push("invoice");
   const client = str(body.clientSourceId ?? body.clientid);
   if (client && client !== str(existing.clientSourceId)) changed.push("client");
   const { visibilityState: requestedVis } = normalizeVisibilityFields(body);
@@ -12865,10 +12865,18 @@ function updateTypedResourceImpl(
         (body.note ?? body.notes) !== undefined
           ? str(body.note ?? body.notes)
           : (existing.note as string | null);
-      const invoiceSourceId =
-        str(body.invoiceSourceId ?? body.invoiceid) ?? (existing.invoiceSourceId as string | null);
       const requestedClient = str(body.clientSourceId ?? body.clientid);
       const previousInvoiceSourceId = (existing.invoiceSourceId as string | null) ?? null;
+      const invoiceSent = sentId(body, "invoiceSourceId", "invoiceid");
+      // A payment on account is a credit instead of a payment row (#1407).
+      if (previousInvoiceSourceId && invoiceSent === null)
+        throw httpError(
+          400,
+          existing.fromCredit || existing.creditNoteSourceId
+            ? "Delete this credit payment to return the credit to the client."
+            : "To keep this payment as credit, delete it and record it again for the client without an invoice.",
+        );
+      const invoiceSourceId = invoiceSent ?? previousInvoiceSourceId;
       const previousClientSourceId = (existing.clientSourceId as string | null) ?? null;
       let clientSourceId = requestedClient ?? previousClientSourceId;
       const relinking =
