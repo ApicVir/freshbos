@@ -1,0 +1,96 @@
+/** The money of a saved invoice, estimate or proposal, as every view shows it. */
+import { fromMinor, toMinor } from "./business";
+
+export type TaxTotal = {
+  name: string;
+  percent: number;
+  /** Registration number from the configured tax record, when known. */
+  registrationNumber?: string;
+  amount: number;
+};
+
+export type StoredTotals = {
+  subtotal: number;
+  discountAmount: number;
+  taxes: TaxTotal[];
+  taxTotal: number;
+  total: number;
+};
+
+function n(v: unknown): number {
+  const x = typeof v === "string" ? Number(v) : (v as number);
+  return Number.isFinite(x) ? x : 0;
+}
+
+export function taxesFromMap(
+  taxMap: Map<string, { name: string; percent: number; minor: number }>,
+  taxNumbers?: Record<string, string | undefined>,
+  scale = 2,
+): TaxTotal[] {
+  return Array.from(taxMap.values()).map((t) => ({
+    name: t.name,
+    percent: t.percent,
+    registrationNumber: taxNumbers?.[t.name] || undefined,
+    amount: fromMinor(t.minor, scale),
+  }));
+}
+
+/** A stored line row (from the API): amount and tax amounts already worked out by the server. */
+export type StoredLine = {
+  amount?: unknown;
+  taxName1?: unknown;
+  taxRate1?: unknown;
+  taxAmount1?: unknown;
+  taxName2?: unknown;
+  taxRate2?: unknown;
+  taxAmount2?: unknown;
+};
+
+function money(v: unknown): number {
+  if (v && typeof v === "object" && "amount" in (v as Record<string, unknown>))
+    return n((v as Record<string, unknown>).amount);
+  return n(v);
+}
+
+/**
+ * Totals of a saved document, read from what the server stored (line amounts, line tax amounts, the
+ * discount and the total): the one reader for the pages, the client portal, the public API and the
+ * prints, so they all show the same figures.
+ */
+export function storedDocumentTotals(
+  lines: StoredLine[],
+  doc: { discountTotal?: unknown; amount?: unknown },
+  taxNumbers?: Record<string, string | undefined>,
+): StoredTotals {
+  const taxMap = new Map<string, { name: string; percent: number; minor: number }>();
+  const add = (rawName: unknown, rate: unknown, amount: unknown) => {
+    const minor = toMinor(money(amount), 3);
+    if (!minor) return;
+    const name = String(rawName ?? "").trim() || "Tax";
+    const pct = n(rate);
+    const key = `${name}:${pct}`;
+    const cur = taxMap.get(key) ?? { name, percent: pct, minor: 0 };
+    cur.minor += minor;
+    taxMap.set(key, cur);
+  };
+  let subtotalMinor = 0;
+  for (const l of lines) {
+    subtotalMinor += toMinor(money(l.amount), 3);
+    add(l.taxName1, l.taxRate1, l.taxAmount1);
+    add(l.taxName2, l.taxRate2, l.taxAmount2);
+  }
+  const taxMinor = Array.from(taxMap.values()).reduce((a, t) => a + t.minor, 0);
+  const discountMinor = Math.abs(toMinor(money(doc.discountTotal), 3));
+  const totalMinor =
+    doc.amount != null && doc.amount !== ""
+      ? toMinor(money(doc.amount), 3)
+      : subtotalMinor - discountMinor + taxMinor;
+  return {
+    // In thousandths: exact for 2- and 3-decimal amounts alike (#460).
+    subtotal: fromMinor(subtotalMinor, 3),
+    discountAmount: fromMinor(discountMinor, 3),
+    taxes: taxesFromMap(taxMap, taxNumbers, 3),
+    taxTotal: fromMinor(taxMinor, 3),
+    total: fromMinor(totalMinor, 3),
+  };
+}

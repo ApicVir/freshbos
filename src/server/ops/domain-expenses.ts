@@ -400,6 +400,8 @@ const STAFF_NAME_SQL = `COALESCE(NULLIF(TRIM(COALESCE(u.first_name, '') || ' ' |
 const EXPENSE_LIST_SELECT = `SELECT
           e.*,
           c.category AS category_name,
+          (SELECT sum(round(cast(t.tax_amount AS real) * 1000)) / 1000 FROM expense_taxes t
+            WHERE t.expense_source_id = e.source_id) AS tax_total,
           ea.source_id AS attachment_source_id,
           ea.file_source_id AS file_source_id,
           f.original_filename,

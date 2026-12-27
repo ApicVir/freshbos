@@ -68,7 +68,7 @@ import {
   documentDeposit,
   documentStyle,
 } from "./documents/line-taxes";
-import { storedDocumentTotals } from "./documents/totals";
+import { storedDocumentTotals } from "../../shared/stored-totals";
 import {
   documentAuditEvents,
   historyDate,

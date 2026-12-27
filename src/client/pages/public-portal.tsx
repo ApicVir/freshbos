@@ -59,7 +59,7 @@ import type { Raw } from "./documents/portal-data";
 import { documentDeposit, documentStyle } from "./documents/line-taxes";
 import { payWithSavedMethod, SavedMethodPay, usePaymentAction } from "./documents/saved-method-pay";
 import type { SavedMethod } from "./documents/saved-method-pay";
-import { storedDocumentTotals } from "./documents/totals";
+import { storedDocumentTotals } from "../../shared/stored-totals";
 import { DecimalInput } from "../components/decimal-input";
 import { Field } from "../components/form-bits";
 

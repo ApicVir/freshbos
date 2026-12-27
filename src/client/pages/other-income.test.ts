@@ -207,6 +207,23 @@ describe("otherIncomeSuggestedTaxes (#437)", () => {
     expect(otherIncomeSuggestedTaxes(114.45, [gst, qst], compound)).toEqual(["5.00", "9.45"]);
     expect(otherIncomeSuggestedTaxes(114.45, [qst, gst], compound)).toEqual(["9.45", "5.00"]);
   });
+  it("takes a tax typed by hand out of the amount before working out the other", () => {
+    // 114 with 4 typed for the first: 10% of the 100 left is 10, not 9.91.
+    const slots = [
+      { name: "Tax A", percent: "5", amount: "4.00" },
+      { name: "Tax B", percent: "10", amount: "" },
+    ];
+    expect(otherIncomeSuggestedTaxes(114, slots, compound)[1]).toBe("10.00");
+    // A tax with no rate is always typed, and is taken out the same way.
+    const [, rated] = [{ ...slots[0], percent: null }, slots[1]];
+    expect(
+      otherIncomeSuggestedTaxes(114, [{ ...slots[0], percent: null }, rated], compound)[1],
+    ).toBe("10.00");
+    // The typed one still says what its own rate gives, so an unchanged tax follows a new amount.
+    expect(
+      otherIncomeSuggestedTaxes(115, [{ ...slots[0], amount: "5.00" }, slots[1]], compound)[0],
+    ).toBe("5.00");
+  });
   it("suggests nothing for an empty slot, a tax without a rate, or no amount", () => {
     expect(
       otherIncomeSuggestedTaxes(

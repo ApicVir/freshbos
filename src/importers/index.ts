@@ -1360,19 +1360,24 @@ function importEstimate(ctx: ImportContext, raw: JsonRecord) {
     )`,
   );
 
-  const lines = Array.isArray(raw.lines) ? raw.lines : [];
+  const lines = (Array.isArray(raw.lines) ? raw.lines : []).filter(isRecord);
   const decimals = moneyDecimals(amount.code);
   const lineDiscounts = importedLineDiscounts(raw, lines, decimals);
+  const { taxes } = reconcileImportedTaxes(
+    lines,
+    lines.map((line, i) =>
+      importedLineTaxes(line, parseMinor(money(line.amount).amount, decimals) - lineDiscounts[i]),
+    ),
+    amount.amount === null ? null : parseMinor(amount.amount, decimals),
+  );
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (!isRecord(line)) continue;
     const lineAmount = money(line.amount);
     const unitCost = money(line.unit_cost);
     const taxRate1 = stringOrNull(line.taxAmount1);
     const taxRate2 = stringOrNull(line.taxAmount2);
-    const tax = importedLineTaxes(line, parseMinor(lineAmount.amount, decimals) - lineDiscounts[i]);
-    const t1 = formatMinor(tax.t1, decimals);
-    const t2 = formatMinor(tax.t2, decimals);
+    const t1 = formatMinor(taxes[i].t1, decimals);
+    const t2 = formatMinor(taxes[i].t2, decimals);
 
     insertLine.run({
       estimateSourceId,

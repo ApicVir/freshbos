@@ -419,20 +419,6 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
   });
 }
 
-export function computeTaxesFromPaperLines(
-  lines: PaperLineItem[],
-  explicitTaxes?: PaperTaxBreakdown[],
-  includeZeroTaxFallback = false,
-  discountPercent?: number,
-): PaperTaxBreakdown[] {
-  if (explicitTaxes && explicitTaxes.length > 0) return explicitTaxes;
-  const list = computeDocumentTotals(lines, { discountPercent }).taxes;
-  if (list.length === 0 && includeZeroTaxFallback) {
-    return [{ name: "Tax", amount: 0 }];
-  }
-  return list;
-}
-
 /** The editor's client picker: clients matching `q`, searched on the server (#492). */
 async function searchPaperClients(q: string): Promise<PaperClientInfo[]> {
   const qs = new URLSearchParams({ limit: "15" });
@@ -619,9 +605,7 @@ export function paperDocToApiBody(
     const qty = Number(l.qty) || 0;
     const unitCost = Number(l.rate) || 0;
     // In the document's currency: a KWD line keeps its fils (#460).
-    const lineTotals = computeDocumentTotals([{ ...l, qty }], { currency: currencyCode });
-    const baseAmount = lineTotals.subtotal;
-    const amountWithTax = lineTotals.total;
+    const baseAmount = computeDocumentTotals([{ ...l, qty }], { currency: currencyCode }).subtotal;
     return {
       name: l.name || "Item",
       description: l.description ?? "",
@@ -642,7 +626,6 @@ export function paperDocToApiBody(
       taxPercent2: l.taxPercent2 ?? 0,
       taxRate2: l.taxPercent2 ?? 0,
       taxAmount2: l.taxPercent2 ? String(l.taxPercent2) : "0",
-      totalWithTax: amountWithTax,
       // The time this line bills: a removed line releases its time on the server.
       modernTimeEntries: l.modernTimeEntries ?? [],
       // The expense this line rebills (null for none): a removed line unbills it on the server.
