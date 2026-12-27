@@ -11833,7 +11833,9 @@ function updateTypedResourceImpl(
         (body.pCountry ?? body.p_country ?? body.country) !== undefined
           ? str(body.pCountry ?? body.p_country ?? body.country)
           : (existing.pCountry as string | null);
-      const currencyCode = str(sentValue(body.currencyCode, body.currency_code, existing.currencyCode));
+      const currencyCode = str(
+        sentValue(body.currencyCode, body.currency_code, existing.currencyCode),
+      );
       const note =
         (body.note ?? body.notes) !== undefined
           ? str(body.note ?? body.notes)
@@ -14592,7 +14594,7 @@ function updateTypedResourceImpl(
         body.date !== undefined
           ? otherIncomeDateFromBody(body.date)
           : (existing.date as string | null);
-      const currencySent = (body.currencyCode ?? body.currency_code) !== undefined;
+      const currencySent = body.currencyCode !== undefined || body.currency_code !== undefined;
       const currencyCode = currencySent
         ? otherIncomeCurrencyFromBody(body.currencyCode ?? body.currency_code)
         : (existing.currencyCode as string | null);
