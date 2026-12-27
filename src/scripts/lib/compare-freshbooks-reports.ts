@@ -533,8 +533,8 @@ function classifyDifference(params: {
   return {
     category: "not_explained_yet",
     reason: audit.leads.length
-      ? `Not explained yet. Records that no longer match FreshBooks' copy: ${leadText(audit.leads)}.`
-      : "Not explained yet.",
+      ? `Records that no longer match FreshBooks' copy: ${leadText(audit.leads)}.`
+      : "",
   };
 }
 
@@ -2164,7 +2164,7 @@ export function formatShareableComparison(result: ComparisonResult): string {
   const realDiffs = result.differences.filter(countsAsDifference);
   const nameDiffs = result.differences.filter((d) => !countsAsDifference(d));
   const formatLine = (d: ReportDifference) =>
-    `- [${d.reportType}] (${periodText(d.period)}, ${d.currency}, ${d.basis}) | line: ${d.shareableLine} | kind: ${d.category} | diff: ${shareableDelta(d)}`;
+    `- [${d.reportType}] (${periodText(d.period)}, ${d.currency}, ${d.basis}) | line: ${d.shareableLine} | kind: ${d.category.replaceAll("_", " ")} | diff: ${shareableDelta(d)}`;
   const lines: string[] = [];
   if (realDiffs.length > 0) {
     lines.push(
@@ -2186,7 +2186,7 @@ export function formatDetailedComparison(result: ComparisonResult): string {
   const realDiffs = result.differences.filter(countsAsDifference);
   const nameDiffs = result.differences.filter((d) => !countsAsDifference(d));
   const formatLine = (d: ReportDifference) =>
-    `- [${d.reportType}] (${periodText(d.period)}, ${d.currency}, ${d.basis}) ${d.line}: FreshBooks ${d.freshBooksAmount} ${d.currency} vs BosBooks ${d.bosBooksAmount} ${d.currency} (diff ${d.delta} ${d.currency}) [${d.category}] — ${d.reason}`;
+    `- [${d.reportType}] (${periodText(d.period)}, ${d.currency}, ${d.basis}) ${d.line}: FreshBooks ${d.freshBooksAmount} ${d.currency} vs BosBooks ${d.bosBooksAmount} ${d.currency} (diff ${d.delta} ${d.currency})${d.reason && `. ${d.reason}`}`;
   const lines: string[] = [];
   if (realDiffs.length > 0) {
     lines.push(`Found ${realDiffs.length} difference(s):`, ...realDiffs.map(formatLine));

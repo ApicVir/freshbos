@@ -332,14 +332,8 @@ passes the keys set in `.dev.vars` to it.
    does: a record that would change the books on or before it is left out and
    listed in the output, including with `--mode=refresh`.
 
-   To check BosBooks' reports against FreshBooks' own, export with the dates
-   you want to check, import, then compare. The last command only reads:
-
-   ```sh
-   pnpm run freshbooks:export --start=2026-01-01 --end=2026-12-31
-   pnpm run freshbooks:import
-   pnpm run freshbooks:compare     # add --share for output without names or amounts
-   ```
+   To see whether the numbers came over right,
+   [check your reports against FreshBooks](#check-your-reports-against-freshbooks).
 
 5. Load the result into your Worker. Set the same `ADMIN_SEED_TOKEN` on the
    Worker (`pnpm exec cf workers secrets update ADMIN_SEED_TOKEN --type secret_text`)
@@ -360,3 +354,35 @@ passes the keys set in `.dev.vars` to it.
 
 Snapshots under `data/` contain your private financial data: never commit
 them.
+
+## Check your reports against FreshBooks
+
+`pnpm run freshbooks:compare` puts BosBooks' reports next to the ones
+FreshBooks gives you and lists every amount that differs: Sales Tax Summary,
+Profit and Loss, Trial Balance, Payments Collected and Invoice Details.
+
+It uses a fresh copy of your FreshBooks data on your own computer, so you can
+run it before you move or after, whichever way you import. Nothing changes in
+FreshBooks or in your BosBooks online.
+
+1. Do steps 1 to 3 of the
+   [command-line import](#command-line-import-advancedoffline).
+2. Export, import into the local copy, and compare:
+
+   ```sh
+   pnpm run freshbooks:export      # every year; or one period: --start=2026-01-01 --end=2026-12-31
+   pnpm run freshbooks:import
+   pnpm run freshbooks:compare     # add --report=tax-summary for one report
+   ```
+
+`0 difference(s)` after a report means it matches. A difference shows both
+amounts and the records to look at first:
+
+```
+- [profit-loss] (2025-01-01..2025-12-31, CAD, accrual) Net Profit: FreshBooks 900.00 CAD vs BosBooks 870.00 CAD (diff -30.00 CAD). Records that no longer match FreshBooks' copy: invoice 2001, payment 3001.
+```
+
+If you think BosBooks is wrong, run the comparison again with `--share` and
+[open an issue](https://github.com/wesbos/freshbos/issues) with the output. It
+leaves out names, invoice numbers and the amounts themselves, and shows only
+the size of each difference. Read it before you post it.

@@ -2981,7 +2981,7 @@ describe("compareFreshBooksReports", () => {
       expect(shared).not.toContain("Found ");
       expect(shared).toContain("0 difference(s)");
       expect(shared).toContain("3 intentional name difference(s)");
-      expect(shared).toContain("kind: intentional_difference");
+      expect(shared).toContain("kind: intentional difference");
       expect(shared).toContain("diff: 0.00 CAD");
       expect(shared).toContain("1 name in FreshBooks vs 1 name in BosBooks");
       expect(shared).toContain(
