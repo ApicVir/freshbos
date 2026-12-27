@@ -285,19 +285,21 @@ export function claimRun(
   return (res.changes ?? 0) > 0;
 }
 
-/**
- * Source ids of deleted clients (visibility_state 1). A deleted client's templates and retainers are
- * stopped (#342): nothing is issued, emailed or charged to them. Archived clients still bill, as their
- * archived templates do in FreshBooks. A client that a template or retainer names but that doesn't
- * exist counts as deleted.
- */
+const deletedClientsSql = sql`SELECT source_id AS id FROM clients
+  WHERE visibility_state = 1
+     OR (visibility_state = 2 AND json_valid(raw_json) AND json_extract(raw_json, '$.deleted_in_freshbooks') = 1)`;
+
+/** Existing invoices' reminders and late fees depend only on the client's deletion (#342). */
 export function deletedClientIds(db: DatabaseClient): Set<string> {
+  return new Set(db.all<{ id: string }>(deletedClientsSql).map((r) => r.id));
+}
+
+/** Templates and retainers stop for deleted or missing clients. Archived clients still bill. */
+export function stoppedBillingClientIds(db: DatabaseClient): Set<string> {
   return new Set(
     db
       .all<{ id: string }>(
-        sql`SELECT source_id AS id FROM clients
-            WHERE visibility_state = 1
-               OR (visibility_state = 2 AND json_valid(raw_json) AND json_extract(raw_json, '$.deleted_in_freshbooks') = 1)
+        sql`${deletedClientsSql}
             UNION SELECT client_source_id FROM recurring_profiles
             WHERE client_source_id NOT IN (SELECT source_id FROM clients)
             UNION SELECT client_source_id FROM retainers
@@ -336,7 +338,7 @@ export function dueProfiles(
   today = businessToday(loadReportBusinessInfo(db)),
   sourceId?: string,
 ): Profile[] {
-  const deletedClients = deletedClientIds(db);
+  const deletedClients = stoppedBillingClientIds(db);
   return db
     .select()
     .from(recurringProfiles)
@@ -355,7 +357,7 @@ export function dueProfiles(
 export function recurringPendingAt(db: DatabaseClient, now = Date.now()): number | null {
   let earliest: string | null = null;
   const today = businessToday(loadReportBusinessInfo(db));
-  const deletedClients = deletedClientIds(db);
+  const deletedClients = stoppedBillingClientIds(db);
   for (const p of db.select().from(recurringProfiles).all()) {
     if (!isActive(p, deletedClients)) continue;
     // A date that failed today is tried again tomorrow.

@@ -172,7 +172,7 @@ import {
   statesAt,
 } from "../recurring/mrr-history";
 import {
-  deletedClientIds,
+  stoppedBillingClientIds,
   nextIssueDate,
   parseFrequency,
   scheduleAnchorDay,
@@ -8677,7 +8677,7 @@ function buildReport(
       // lists the retainers, as before (MCP callers read those columns).
       const today = businessToday(business);
       // A deleted client's retainers are stopped (#342), as Recurring Revenue counts them.
-      const deletedClients = deletedClientIds(db);
+      const deletedClients = stoppedBillingClientIds(db);
       const liveRetainers = visible(db.select().from(retainers).all()).filter(
         (r) => r.visibilityState !== 1,
       );
@@ -9031,11 +9031,12 @@ function buildReport(
       const inCurrency = (code: string | null) => (code || baseCurrency).toUpperCase() === currency;
       // A deleted client's templates are stopped (#342): they leave MRR from the day the client was
       // deleted until it's restored (#691).
+      const deletedClients = stoppedBillingClientIds(db);
       const deletedClientSince = new Map(
         db
           .select({ sourceId: clients.sourceId, updatedAt: clients.updatedAt })
           .from(clients)
-          .where(inJsonArray(clients.sourceId, [...deletedClientIds(db)]))
+          .where(inJsonArray(clients.sourceId, [...deletedClients]))
           .all()
           .map((c) => [c.sourceId, c.updatedAt ?? null] as const),
       );
@@ -9069,7 +9070,6 @@ function buildReport(
       /** A template's amount before tax over its total: shared with Recurring Templates (#1084). */
       const netShareOf = (p: typeof recurringProfiles.$inferSelect): number =>
         recurringNetShare(p, baseCurrency);
-      const deletedClients = deletedClientIds(db);
       // Every template the member may see, deleted ones too: they count in the months they billed.
       const sources: Source[] = [
         ...visible(db.select().from(recurringProfiles).all()).map((p): Source => ({
