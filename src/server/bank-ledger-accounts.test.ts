@@ -98,6 +98,67 @@ const CARD = "Cards Payable (2100) — Card (2222) (2100-1)";
 const COST = "Operating Expenses (6000) — Uncategorized Expenses";
 
 describe("balances per bank account and card", () => {
+  it("posts each part of a payment on its bank date, once, and respects the first line's lock", async () => {
+    const checking = await bankAccount("Checking");
+    await ownAccount(checking);
+    const client = await add("clients", { organization: "Tamarack Press" });
+    const invoice = await add("invoices", {
+      clientSourceId: client.sourceId,
+      createDate: "2026-03-01",
+      status: "sent",
+      lines: [{ name: "Print", qty: 1, unitCost: 120 }],
+    });
+    const pay = await add("payments", {
+      invoiceSourceId: invoice.sourceId,
+      amount: "100.00",
+      date: "2026-03-10",
+    });
+    const a = await line(checking, "2026-03-31", -99.99);
+    const b = await line(checking, "2026-04-01", -0.01);
+    const group = () =>
+      api("POST", `banking/transactions/${b}/match-several`, {
+        additionalTransactionIds: [a],
+        records: [{ type: "payment", sourceId: pay.sourceId }],
+      });
+    await lock("2026-03-31");
+    expect(await statusOf(group())).toBe(409);
+    expect(balances()[CHECKING]).toBeUndefined();
+    await lock(null);
+    await group();
+    expect(balances("2026-03-31")[CHECKING]).toBe(99.99);
+    expect(balances()[CHECKING]).toBe(100);
+    expect(balances()["Cash (1000)"]).toBeUndefined();
+    expect(report("balance-sheet").rows.find((r) => r.label.includes("Checking"))?.cells[0]).toBe(
+      100,
+    );
+    const gl = report("general-ledger").rows;
+    const end = gl.findIndex((r) => r.kind === "subtotal" && r.label.includes("Checking"));
+    expect(gl.slice(end - 2, end + 1).map((r) => r.cells.slice(1))).toEqual([
+      [99.99, "", 99.99],
+      [0.01, "", 100],
+      [100, 0, 100],
+    ]);
+    await lock("2026-03-31");
+    expect(await statusOf(api("POST", `banking/transactions/${b}/unmatch`))).toBe(409);
+    await lock(null);
+    const next = await add("clients", { organization: "Spruce Studio" });
+    await api("PUT", `resources/invoices/${invoice.sourceId}`, { clientSourceId: next.sourceId });
+    await api("POST", `clients/${client.sourceId}/merge`, { duplicateSourceId: next.sourceId });
+    expect(await statusOf(api("DELETE", `resources/invoices/${invoice.sourceId}`))).toBe(409);
+    expect(balances()[CHECKING]).toBe(100);
+    const path = `resources/payments/${pay.sourceId}`;
+    await api("PUT", path, { amount: "90.00" });
+    expect(balances()[CHECKING]).toBeUndefined();
+    await api("PUT", path, { amount: "100.00" });
+    await group();
+    await api("DELETE", path);
+    expect(balances()[CHECKING]).toBeUndefined();
+    await match(b, "transfer");
+    await api("POST", path + "/actions/undelete", {});
+    expect((await api("GET", `resources/bankTransactions/${a}`)).status).toBe("unmatched");
+    expect(balances()[CHECKING]).toBe(0.01);
+  });
+
   it("checks both balances when a bank account changes currency", async () => {
     const id = await bankAccount("Checking");
     const edit = (body: unknown) => api("PUT", `resources/bankConnections/${id}`, body);
