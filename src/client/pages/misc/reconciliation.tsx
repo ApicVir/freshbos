@@ -958,6 +958,7 @@ export function MatchModal({
         date: tx.date,
         taxInclusive: true,
         onlyUnmatchedManual: true,
+        bankTransactionSourceId: tx.sourceId,
       },
       { allowMatch: true },
     );

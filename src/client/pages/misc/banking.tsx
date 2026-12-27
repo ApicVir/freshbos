@@ -761,6 +761,7 @@ function ConnectionCard({
         date: tx.date,
         taxInclusive: true,
         onlyUnmatchedManual: true,
+        bankTransactionSourceId: tx.sourceId,
       },
       { allowMatch: true },
     );

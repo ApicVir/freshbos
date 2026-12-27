@@ -176,7 +176,7 @@ test("a charge whose expense was deleted can be booked again on the Banking page
     filename: "statement.csv",
     content: `Date,Description,Amount\n${today()},${charge},-105.25`,
   });
-  const expenseSourceId = (await line())!.matchedExpenseSourceId as string;
+  const { sourceId, matchedExpenseSourceId: expenseSourceId } = (await line())!;
   expect(expenseSourceId).toBeTruthy();
   await page.goto("/banking");
   const card = page.locator("section.card").filter({ hasText: accountName });
@@ -184,11 +184,22 @@ test("a charge whose expense was deleted can be booked again on the Banking page
   const row = card.getByRole("row", { name: new RegExp(charge) });
   await expect(row.getByRole("link", { name: "Matched" })).toBeVisible();
 
+  // Unmatch keeps the original expense. Offer to match it again before booking a second one.
+  await api(page, "POST", `/api/banking/transactions/${encodeURIComponent(sourceId)}/unmatch`);
+  await page.reload();
+  await card.getByRole("button", { name: "Show transactions" }).click();
+  await row.getByRole("button", { name: /^Create expense/ }).click();
+  await page.getByRole("button", { name: "Match to it" }).click();
+  await expect(row.getByRole("link", { name: "Matched" })).toBeVisible();
+  expect((await line())!.matchedExpenseSourceId).toBe(expenseSourceId);
+
   await api(page, "DELETE", `/api/expenses/${expenseSourceId}`);
   await page.reload();
   await card.getByRole("button", { name: "Show transactions" }).click();
   await expect(row.getByRole("button", { name: /^Create expense/ })).toBeVisible();
   await expect(row.getByRole("link", { name: "Matched" })).toBeHidden();
+  await row.getByRole("button", { name: /^Create expense/ }).click();
+  await expect(page.getByRole("dialog", { name: "Create expense" })).toBeVisible();
 });
 
 test("a row that is there with day and month swapped is imported only when its switch is on", async ({
