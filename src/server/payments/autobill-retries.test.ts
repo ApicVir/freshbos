@@ -1237,6 +1237,29 @@ describe("a scheduled retry charges only the client and amount that were decline
       expect(before).toMatchObject({ retryWontCharge: null, retryAmount: "60.00" });
     });
 
+    it("checks the original debit when the failure event has no amount", async () => {
+      const s = await setup();
+      const stripe = fakeStripe({ charges: ["processing", "succeed"] });
+      s.saveMethod("us_bank_account");
+      const inv = s.sentInvoice(100);
+      await s.charge(inv);
+      const raised = await s.t.request("PUT", `/api/resources/invoices/${inv}`, {
+        lines: [{ name: "Consulting", qty: 1, unitCost: 150 }],
+      });
+      expect(raised.status).toBe(200);
+      const event = s.intentEvent(
+        "payment_intent.payment_failed",
+        inv,
+        "pi_1",
+        1,
+        "us_bank_account",
+      );
+      Reflect.deleteProperty(event.data.object, "amount");
+      expect((await s.webhook(event)).status).toBe(200);
+      await s.retries(due());
+      expect(stripe.charges()[1].params.get("amount")).toBe("10000");
+    });
+
     it("counts a payment that came in before a bank debit's decline arrived", async () => {
       const s = await setup();
       const stripe = fakeStripe({ charges: ["processing", "succeed"] });

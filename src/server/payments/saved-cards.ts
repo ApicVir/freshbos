@@ -779,7 +779,8 @@ export function recordAutoBillFailure(
         updatedAt: nowIso,
         clientSourceId: failure.declined?.clientSourceId ?? null,
         amountMinor: Math.min(failure.declined?.amountMinor ?? owed, owed),
-        currency: failure.declined?.currency ?? null,
+        // Without the original amount this is only a cap. Look up the debit in Stripe at retry.
+        currency: failure.declined?.amountMinor == null ? null : failure.declined.currency,
       })
       .onConflictDoNothing()
       .run();
