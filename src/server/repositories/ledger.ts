@@ -480,7 +480,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       invoiceSourceId: d.invoiceSourceId,
       paymentSourceId: d.paymentSourceId,
       expenseSourceId: d.expenseSourceId,
-      ...(d.creditNoteSourceId ? { creditNoteSourceId: d.creditNoteSourceId } : {}),
+      creditNoteSourceId: d.creditNoteSourceId,
     });
   }
 
