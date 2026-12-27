@@ -1133,6 +1133,8 @@ export function compareFreshBooksReports(
           null;
         const fbAccts = new Map<string, TrialAcct>();
         let fbHasCashLine = false;
+        let fbHasZeroTotal = false;
+        let fbHasNonZeroTotal = false;
         for (const item of fbAccountsRaw ?? []) {
           if (!isRecord(item)) continue;
           const rawAcctName = stringOrNull(item.account_name ?? item.name);
@@ -1143,8 +1145,20 @@ export function compareFreshBooksReports(
             normLabel(rawAcctName) === "total" &&
             stringOrNull(item.account_type) === null &&
             rawSubName === null
-          )
+          ) {
+            const totalDebit = moneyToMinor(
+              item.debit ?? (item.credit == null ? null : 0),
+              decimals,
+            );
+            const totalCredit = moneyToMinor(
+              item.credit ?? (item.debit == null ? null : 0),
+              decimals,
+            );
+            if (Number.isNaN(totalDebit) || Number.isNaN(totalCredit)) linesUnread += 1;
+            else if (totalDebit === 0 && totalCredit === 0) fbHasZeroTotal = true;
+            else fbHasNonZeroTotal = true;
             continue;
+          }
           if (isCashTrialBalanceRow(item)) fbHasCashLine = true;
           const acctName =
             rawAcctName ??
@@ -1227,7 +1241,16 @@ export function compareFreshBooksReports(
             }
           }
         }
-        const accountKeys = fbAccountsRaw ? [...fbAccts.keys(), ...bbAccts.keys()] : [];
+        const fbReadableEmpty =
+          Boolean(fbAccountsRaw) &&
+          fbAccts.size === 0 &&
+          fbHasZeroTotal &&
+          !fbHasNonZeroTotal &&
+          linesUnread === 0;
+        const accountKeys =
+          fbAccountsRaw && (fbAccts.size > 0 || fbReadableEmpty)
+            ? [...fbAccts.keys(), ...bbAccts.keys()]
+            : [];
         for (const key of [...new Set(accountKeys)].sort()) {
           const fbAcct = fbAccts.get(key);
           const bbAcct = bbAccts.get(key);
@@ -1257,6 +1280,15 @@ export function compareFreshBooksReports(
               );
             }
           }
+        }
+        if (
+          fbReadableEmpty &&
+          bbAccts.size === 0 &&
+          resp.total_debit === undefined &&
+          resp.total_credit === undefined
+        ) {
+          check("Total Debits", "Total Debits", 0, 0);
+          check("Total Credits", "Total Credits", 0, 0);
         }
         if (resp.total_debit !== undefined) {
           const bbTotalDebit = [...bbAccts.values()].reduce((sum, a) => sum + a.debit, 0);

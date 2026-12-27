@@ -1769,7 +1769,7 @@ describe("compareFreshBooksReports", () => {
         ["Total / Debit", "-12.00"],
       ]);
 
-      // A trial balance with ONLY the zero Total row (and no BosBooks activity in that year) has 0 accounts.
+      // A trial balance with ONLY the zero Total row (and no BosBooks activity in that year) is compared as empty (0 diffs).
       sqlite.prepare("DELETE FROM report_runs WHERE report_type = 'report:trial_balance'").run();
       sqlite
         .prepare(
@@ -1799,9 +1799,162 @@ describe("compareFreshBooksReports", () => {
       const emptyOnlyTotal = compareFreshBooksReports(db, sqlite, {
         reportTypes: ["trial-balance"],
       });
-      expect(emptyOnlyTotal.reports).toEqual([]);
-      expect(emptyOnlyTotal.notCompared).toMatchObject([
-        { reportType: "trial-balance", reason: "none of its lines could be read" },
+      expect(emptyOnlyTotal.notCompared).toEqual([]);
+      expect(emptyOnlyTotal.reports).toHaveLength(1);
+      expect(emptyOnlyTotal.reports[0]!.linesCompared).toBe(2);
+      expect(emptyOnlyTotal.differences).toEqual([]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("compares an empty FreshBooks trial balance (only Total at zero) against BosBooks movement, flagging BosBooks movement while still letting the missing-journal rule win", () => {
+    const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
+    const cad = (amount: string) => ({ amount, code: "CAD" });
+    const insertRun = sqlite.prepare(
+      `INSERT INTO report_runs (source_id, report_type, started_at, filters_json, raw_json)
+       VALUES (?, ?, '2026-01-15', '{}', ?)`,
+    );
+    const totalOnly = (start: string, end: string, debit: unknown, credit: unknown) =>
+      JSON.stringify({
+        start_date: start,
+        end_date: end,
+        currency_code: "CAD",
+        data: [
+          {
+            account_name: "Total",
+            account_number: null,
+            account_sub_name: null,
+            account_sub_number: null,
+            account_type: null,
+            categoryid: null,
+            sub_accountid: null,
+            debit,
+            credit,
+          },
+        ],
+      });
+    try {
+      sqlite.prepare("DELETE FROM report_runs").run();
+      // Add prior-year 2024 profit so 2025-01-01 has a Retained Earnings rollover but zero 2025-01-01 movement.
+      sqlite
+        .prepare(
+          `INSERT INTO invoices (source_id, client_source_id, invoice_number, status, currency_code, amount, paid_amount, outstanding, create_date, visibility_state, raw_json)
+           VALUES ('1901', '10', 'INV-24', 'paid', 'CAD', '200.00', '200.00', '0.00', '2024-06-01', 0, '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO invoice_lines (invoice_source_id, position, name, quantity, unit_cost_amount, amount, raw_json)
+           VALUES ('1901', 1, 'Work', '1', '200.00', '200.00', '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO payments (source_id, invoice_source_id, client_source_id, type, currency_code, amount, date, visibility_state, raw_json)
+           VALUES ('2901', '1901', '10', 'Bank Transfer', 'CAD', '200.00', '2024-06-02', 0, '{}')`,
+        )
+        .run();
+
+      // 1) Quiet one-day report on fiscal-year boundary (2025-01-01) and mid-year (2025-05-01):
+      //    only Total at zero, no payments collected, zero BosBooks movement -> compared and equal!
+      insertRun.run(
+        "report:trial_balance:2025-01-01:2025-01-01:CAD:default",
+        "report:trial_balance",
+        totalOnly("2025-01-01", "2025-01-01", cad("0.00"), cad("0.00")),
+      );
+      insertRun.run(
+        "report:trial_balance:2025-05-01:2025-05-01:CAD:default",
+        "report:trial_balance",
+        totalOnly("2025-05-01", "2025-05-01", cad("0.00"), cad("0.00")),
+      );
+
+      // 2) Active one-day report (2025-04-10, when seed invoice INV-9901 was created) with only Total at zero
+      //    and no payments that day -> BosBooks movement IS reported as differences!
+      insertRun.run(
+        "report:trial_balance:2025-04-10:2025-04-10:CAD:default",
+        "report:trial_balance",
+        totalOnly("2025-04-10", "2025-04-10", cad("0.00"), cad("0.00")),
+      );
+
+      // 3) One-day report (2025-04-15) with only Total at zero AND a Payments Collected payment that day ->
+      //    missing-journal rule wins!
+      insertRun.run(
+        "report:trial_balance:2025-04-15:2025-04-15:CAD:default",
+        "report:trial_balance",
+        totalOnly("2025-04-15", "2025-04-15", cad("0.00"), cad("0.00")),
+      );
+      insertRun.run(
+        "report:payments_collected:2025-04-15:2025-04-15:CAD:default",
+        "report:payments_collected",
+        JSON.stringify({
+          start_date: "2025-04-15",
+          end_date: "2025-04-15",
+          currency_codes: ["CAD"],
+          payments: [
+            {
+              date: "2025-04-15",
+              client: "Acme Corp",
+              clientid: 10,
+              invoice_number: "INV-9901",
+              invoiceid: 2001,
+              method: "Bank Transfer",
+              from_credit: false,
+              amount: cad("1130.00"),
+            },
+          ],
+        }),
+      );
+
+      // 4) Non-zero Total with no account rows (2025-05-02) and unreadable Total (2025-05-03) -> still notCompared!
+      insertRun.run(
+        "report:trial_balance:2025-05-02:2025-05-02:CAD:default",
+        "report:trial_balance",
+        totalOnly("2025-05-02", "2025-05-02", cad("50.00"), cad("50.00")),
+      );
+      insertRun.run(
+        "report:trial_balance:2025-05-03:2025-05-03:CAD:default",
+        "report:trial_balance",
+        totalOnly("2025-05-03", "2025-05-03", { bad: true }, { bad: true }),
+      );
+
+      const res = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(res.reports.map((r) => [r.period.start, r.differences.length])).toEqual([
+        ["2025-01-01", 0],
+        ["2025-04-10", 3],
+        ["2025-05-01", 0],
+      ]);
+      expect(
+        res.differences
+          .filter((d) => d.period.start === "2025-04-10")
+          .map((d) => [d.line, d.delta]),
+      ).toEqual([
+        ["Accounts Receivable (1200) / Debit", "+1130.00"],
+        ["Sales (4000) / Credit", "+1000.00"],
+        ["Sales Taxes Payable (2200) / Credit", "+130.00"],
+      ]);
+      expect(res.notCompared).toEqual([
+        {
+          reportType: "trial-balance",
+          period: { start: "2025-04-15", end: "2025-04-15" },
+          currency: "CAD",
+          basis: "accrual",
+          reason: "FreshBooks' journal doesn't cover these dates",
+        },
+        {
+          reportType: "trial-balance",
+          period: { start: "2025-05-02", end: "2025-05-02" },
+          currency: "CAD",
+          basis: "accrual",
+          reason: "none of its lines could be read",
+        },
+        {
+          reportType: "trial-balance",
+          period: { start: "2025-05-03", end: "2025-05-03" },
+          currency: "CAD",
+          basis: "accrual",
+          reason: "none of its lines could be read",
+        },
       ]);
     } finally {
       sqlite.close();
