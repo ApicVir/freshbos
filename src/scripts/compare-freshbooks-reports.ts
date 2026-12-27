@@ -5,6 +5,7 @@ import * as schema from "../db/schema";
 import { getConfig } from "./lib/config";
 import {
   compareFreshBooksReports,
+  countsAsDifference,
   formatDetailedComparison,
   formatShareableComparison,
   shareableDelta,
@@ -61,7 +62,7 @@ if (process.argv.includes("--help")) {
                   linesCompared: r.linesCompared,
                   linesUnread: r.linesUnread,
                   note: r.note,
-                  differenceCount: r.differences.length,
+                  differenceCount: r.differences.filter(countsAsDifference).length,
                 })),
                 notCompared: result.notCompared,
                 differences: result.differences.map((d) => ({
@@ -84,7 +85,8 @@ if (process.argv.includes("--help")) {
       } else {
         console.log(share ? formatShareableComparison(result) : formatDetailedComparison(result));
       }
-      if (result.differences.length > 0 || result.reports.length === 0) process.exitCode = 1;
+      if (result.differences.some(countsAsDifference) || result.reports.length === 0)
+        process.exitCode = 1;
     } finally {
       sqlite.close();
     }

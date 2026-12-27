@@ -7,6 +7,8 @@ import { importRecordBatch, recordSourceExport } from "../importers/records";
 import type { ImportContext } from "../importers/context";
 import {
   compareFreshBooksReports,
+  countsAsDifference,
+  formatDetailedComparison,
   formatShareableComparison,
 } from "./lib/compare-freshbooks-reports";
 
@@ -2651,5 +2653,344 @@ describe("compareFreshBooksReports", () => {
     } finally {
       sqlite.close();
     }
+  });
+
+  it("reports trial balance money under another account or sub-account name once per parent as an intentional difference, verifies against snapshot records, stays redacted, and exits 0", async () => {
+    const dbPath = process.env.DATABASE_URL!;
+    const { sqlite, db } = seedMatchingBooks(dbPath);
+    const cad = (amount: string) => ({ amount, code: "CAD" });
+    const ctx: ImportContext = {
+      sqlite,
+      db,
+      importedAt: "2026-01-15T00:00:00.000Z",
+      identity: {
+        userSourceId: "u-1",
+        businessSourceId: "b-1",
+        accountSourceId: "acct-1",
+        baseCurrency: "CAD",
+        timezone: "UTC",
+      },
+    };
+    const opt = { exportId: "exp-1", mode: "merge" as const };
+
+    try {
+      // Seed FreshBooks expense categories: Other Expenses (100) with subcategories Bank Fees (101) & Online Services (102),
+      // plus COGS Other Expenses (200) with Subcontractors (201), and an unused Travel category (103).
+      importRecordBatch(ctx, opt, "expenseCategories", [
+        { id: 100, categoryid: 100, category: "Other Expenses", is_cogs: false, vis_state: 0 },
+        {
+          id: 101,
+          categoryid: 101,
+          category: "Bank Fees",
+          parentid: 100,
+          is_cogs: false,
+          vis_state: 0,
+        },
+        {
+          id: 102,
+          categoryid: 102,
+          category: "Online Services",
+          parentid: 100,
+          is_cogs: false,
+          vis_state: 0,
+        },
+        { id: 103, categoryid: 103, category: "Travel", is_cogs: false, vis_state: 0 },
+        { id: 200, categoryid: 200, category: "Other Expenses", is_cogs: true, vis_state: 0 },
+        {
+          id: 201,
+          categoryid: 201,
+          category: "Subcontractors",
+          parentid: 200,
+          is_cogs: true,
+          vis_state: 0,
+        },
+      ]);
+      // Add matching imported expenses:
+      // - Bank Fees $40 net (no tax)
+      // - Online Services $50 net (no tax)
+      // - Subcontractors (COGS) $200 net (no tax)
+      // Total cash movement: 1017 - 40 - 50 - 200 = 727.00 Dr.
+      importRecordBatch(ctx, opt, "expenses", [
+        {
+          id: 4010,
+          expenseid: 4010,
+          categoryid: 101,
+          vendor: "Bank Co",
+          date: "2025-05-01",
+          amount: cad("40.00"),
+          is_cogs: false,
+          vis_state: 0,
+        },
+        {
+          id: 4011,
+          expenseid: 4011,
+          categoryid: 102,
+          vendor: "SaaS Co",
+          date: "2025-05-02",
+          amount: cad("50.00"),
+          is_cogs: false,
+          vis_state: 0,
+        },
+        {
+          id: 4012,
+          expenseid: 4012,
+          categoryid: 201,
+          vendor: "Builder Co",
+          date: "2025-05-03",
+          amount: cad("200.00"),
+          is_cogs: true,
+          vis_state: 0,
+        },
+      ]);
+
+      // FreshBooks trial balance uses "Revenue" for income, rolls Bank Fees + Online Services into
+      // Operating Expenses — Other Expenses ($90), and rolls Subcontractors into Cost of Goods Sold — Other Expenses ($200).
+      const setFbTb = (overrides?: { revenue?: string; opOther?: string; cash?: string }) => {
+        changeReport(sqlite, "report:trial_balance", (r) => {
+          r.data = [
+            {
+              account_name: "Cash",
+              account_number: "1000",
+              account_sub_name: null,
+              account_sub_number: null,
+              account_type: "asset",
+              debit: cad(overrides?.cash ?? "727.00"),
+              credit: cad("0.00"),
+            },
+            {
+              account_name: "Sales Taxes Payable",
+              account_number: "2200",
+              account_sub_name: "HST",
+              account_sub_number: "2200-1",
+              account_type: "liability",
+              debit: cad("0.00"),
+              credit: cad("117.00"),
+            },
+            {
+              account_name: "Revenue",
+              account_number: "4000",
+              account_sub_name: null,
+              account_sub_number: null,
+              account_type: "income",
+              debit: cad("0.00"),
+              credit: cad(overrides?.revenue ?? "1000.00"),
+            },
+            {
+              account_name: "Cost of Goods Sold",
+              account_number: "5000",
+              account_sub_name: "Other Expenses",
+              account_sub_number: "5000-1",
+              account_type: "expense",
+              debit: cad("200.00"),
+              credit: cad("0.00"),
+            },
+            {
+              account_name: "Operating Expenses",
+              account_number: "6000",
+              account_sub_name: "Software",
+              account_sub_number: "6000-1",
+              account_type: "expense",
+              debit: cad("100.00"),
+              credit: cad("0.00"),
+            },
+            {
+              account_name: "Operating Expenses",
+              account_number: "6000",
+              account_sub_name: "Other Expenses",
+              account_sub_number: "6000-2",
+              account_type: "expense",
+              debit: cad(overrides?.opOther ?? "90.00"),
+              credit: cad("0.00"),
+            },
+            {
+              account_name: "Total",
+              account_number: null,
+              account_sub_name: null,
+              account_sub_number: null,
+              account_type: null,
+              debit: cad("1117.00"),
+              credit: cad("1117.00"),
+            },
+          ];
+        });
+      };
+
+      // 1) Exact match in money, differing only in names (income + Operating Expenses + COGS).
+      setFbTb();
+      const res = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(res.reports).toHaveLength(1);
+      expect(res.differences.filter(countsAsDifference)).toEqual([]);
+      expect(res.differences).toHaveLength(3);
+      for (const d of res.differences) {
+        expect(d.category).toBe("intentional_difference");
+        expect(d.deltaMinor).toBe(0);
+        expect(countsAsDifference(d)).toBe(false);
+      }
+      const incomeNote = res.differences.find((d) => d.line.toLowerCase().includes("income"));
+      const opNote = res.differences.find((d) => d.line.includes("Operating Expenses"));
+      const cogsNote = res.differences.find((d) => d.line.includes("Cost of Goods Sold"));
+      expect(incomeNote).toMatchObject({
+        freshBooksAmount: "1000.00",
+        bosBooksAmount: "1000.00",
+        delta: "0.00",
+      });
+      expect(incomeNote!.line).toContain("1 name in FreshBooks vs 1 name in BosBooks");
+      expect(opNote).toMatchObject({
+        freshBooksAmount: "90.00",
+        bosBooksAmount: "90.00",
+        delta: "0.00",
+      });
+      expect(opNote!.line).toContain(
+        "1 sub-account name in FreshBooks vs 2 sub-account names in BosBooks",
+      );
+      expect(cogsNote).toMatchObject({
+        freshBooksAmount: "200.00",
+        bosBooksAmount: "200.00",
+        delta: "0.00",
+      });
+
+      // Detailed and shareable outputs both show the intentional name differences without counting them as differences.
+      const detailed = formatDetailedComparison(res);
+      expect(detailed).not.toContain("Found ");
+      expect(detailed).toContain("0 difference(s)");
+      expect(detailed).toContain("3 intentional name difference(s)");
+      expect(detailed).toContain("Revenue");
+      expect(detailed).toContain("Other Expenses");
+
+      const shared = formatShareableComparison(res);
+      expect(shared).not.toContain("Found ");
+      expect(shared).toContain("0 difference(s)");
+      expect(shared).toContain("3 intentional name difference(s)");
+      expect(shared).toContain("kind: intentional_difference");
+      expect(shared).toContain("diff: 0.00 CAD");
+      expect(shared).toContain("1 name in FreshBooks vs 1 name in BosBooks");
+      expect(shared).toContain(
+        "1 sub-account name in FreshBooks vs 2 sub-account names in BosBooks",
+      );
+      // Redacted output must stay free of all account/sub-account names and all real amounts.
+      for (const secret of [
+        "Revenue",
+        "Sales",
+        "Operating Expenses",
+        "Cost of Goods Sold",
+        "Other Expenses",
+        "Bank Fees",
+        "Online Services",
+        "Subcontractors",
+        "1000.00",
+        "200.00",
+        "190.00",
+        "90.00",
+        "40.00",
+        "50.00",
+      ]) {
+        expect(shared).not.toContain(secret);
+      }
+
+      // 2) One cent off on Operating Expenses Other Expenses (90.01 vs 90.00) -> every line shows as not_explained_yet!
+      setFbTb({ opOther: "90.01" });
+      const offByCent = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      const opRealDiffs = offByCent.differences
+        .filter(countsAsDifference)
+        .filter((d) => d.line.includes("Operating Expenses"));
+      expect(opRealDiffs.map((d) => [d.line, d.delta, d.category])).toEqual([
+        ["Operating Expenses / Debit", "-0.01", "not_explained_yet"],
+        ["Operating Expenses — Bank Fees / Debit", "+40.00", "not_explained_yet"],
+        ["Operating Expenses — Online Services / Debit", "+50.00", "not_explained_yet"],
+        ["Operating Expenses — Other Expenses / Debit", "-90.01", "not_explained_yet"],
+      ]);
+      // Income & COGS still remain intentional name differences.
+      expect(offByCent.differences.filter((d) => !countsAsDifference(d))).toHaveLength(2);
+
+      // 3) Real mistake in BosBooks: expense 4010 booked under the wrong category (Travel instead of Bank Fees)!
+      //    Totals still match to the cent ($40 Travel + $50 Online Services = $90 Other Expenses),
+      //    but snapshot shows expense 4010 was Bank Fees (101), not Travel (103) -> MUST NOT pass as names!
+      setFbTb();
+      sqlite
+        .prepare("UPDATE expenses SET category_source_id = '103' WHERE source_id = '4010'")
+        .run();
+      const wrongCat = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      const wrongCatOp = wrongCat.differences
+        .filter(countsAsDifference)
+        .filter((d) => d.line.includes("Operating Expenses"));
+      expect(wrongCatOp.map((d) => [d.line, d.delta, d.category])).toEqual([
+        ["Operating Expenses — Online Services / Debit", "+50.00", "not_explained_yet"],
+        ["Operating Expenses — Other Expenses / Debit", "-90.00", "not_explained_yet"],
+        ["Operating Expenses — Travel / Debit", "+40.00", "not_explained_yet"],
+      ]);
+      // Restore expense 4010 to Bank Fees.
+      sqlite
+        .prepare("UPDATE expenses SET category_source_id = '101' WHERE source_id = '4010'")
+        .run();
+
+      // 4) Non-income top-level accounts with equal amounts (e.g. Tax Liability vs Sales Taxes Payable,
+      //    or Direct Costs vs Cost of Goods Sold) MUST NOT merge!
+      changeReport(sqlite, "report:trial_balance", (r) => {
+        const rows = r.data as Array<Record<string, unknown>>;
+        rows[1]!.account_name = "Tax Liability";
+        rows[1]!.account_number = "2250";
+        rows[3]!.account_name = "Direct Costs";
+        rows[3]!.account_number = "5100";
+      });
+      const wrongNonIncome = compareFreshBooksReports(db, sqlite, {
+        reportTypes: ["trial-balance"],
+      });
+      expect(
+        wrongNonIncome.differences
+          .filter(countsAsDifference)
+          .map((d) => [d.line, d.delta, d.category]),
+      ).toEqual([
+        ["Cost of Goods Sold (5000) / Debit", "+200.00", "not_explained_yet"],
+        ["Direct Costs / Debit", "-200.00", "not_explained_yet"],
+        ["Sales Taxes Payable (2200) / Credit", "+117.00", "not_explained_yet"],
+        ["Tax Liability / Credit", "-117.00", "not_explained_yet"],
+      ]);
+
+      // 5) Restore matching FreshBooks trial balance; delete expense/invoice source_records to test unverified snapshot text.
+      setFbTb();
+      sqlite
+        .prepare("DELETE FROM source_records WHERE endpoint_id IN ('expenses', 'invoices')")
+        .run();
+      const unverified = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(unverified.differences.filter(countsAsDifference)).toEqual([]);
+      expect(unverified.differences).toHaveLength(3);
+      for (const d of unverified.differences) {
+        expect(d.category).toBe("intentional_difference");
+        expect(d.shareableLine).toContain("not checked against snapshot");
+        expect(d.reason).toContain("not checked against snapshot");
+      }
+    } finally {
+      sqlite.close();
+    }
+
+    // 6) Verify CLI exits 0 (does not fail) when only intentional name differences exist, and --share --json redacts properly.
+    let printed = "";
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      printed += String(line);
+    });
+    process.argv = [
+      "node",
+      "compare-freshbooks-reports.ts",
+      "--report=trial-balance",
+      "--share",
+      "--json",
+    ];
+    vi.resetModules();
+    await import("./compare-freshbooks-reports");
+    expect(process.exitCode).toBeUndefined();
+    const parsed = JSON.parse(printed) as {
+      reports: Array<{ differenceCount: number }>;
+      differences: Array<{ line: string; category: string; delta: string }>;
+    };
+    expect(parsed.reports).toHaveLength(1);
+    expect(parsed.reports[0]!.differenceCount).toBe(0);
+    expect(parsed.differences).toHaveLength(3);
+    expect(parsed.differences.every((d) => d.category === "intentional_difference")).toBe(true);
+    expect(parsed.differences.every((d) => d.delta === "0.00 CAD")).toBe(true);
+    expect(printed).not.toContain("Revenue");
+    expect(printed).not.toContain("Other Expenses");
+    expect(printed).not.toContain("Bank Fees");
+    expect(printed).not.toContain("1000.00");
+    expect(printed).not.toContain("90.00");
   });
 });

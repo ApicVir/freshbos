@@ -3,6 +3,7 @@ import type { DatabaseClient } from "../../db/client";
 import { money, refOrNull, stringOrNull } from "../../importers/context";
 import { loadReportBusinessInfo } from "../../server/repositories/business-info";
 import {
+  createAccountMapper,
   isCashAccountName,
   loadBankAccountSettings,
   loadChart,
@@ -13,14 +14,16 @@ import {
 import type { AccountType } from "../../server/repositories/account-mapping";
 import { isBalanceSheetType } from "../../server/repositories/ledger";
 import { loadExpenseTaxSplit } from "../../server/repositories/tax-lines";
-import { billTaxes, isPostedBill } from "../../server/repositories/bill-tax";
+import { billCostLines, billTaxes, isPostedBill } from "../../server/repositories/bill-tax";
 import { runReport } from "../../server/repositories/reports";
 import type { Params, Report } from "../../server/repositories/reports";
 import { bills, expenses, taxes } from "../../db/schema";
+import { isOverpaymentCreditType, isPrepaymentCreditType } from "../../shared/credits";
 import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
 import { formatMinor, moneyDecimals, parseMinor, parseScaled } from "../../shared/money";
 import { isReceivableInvoice } from "../../shared/receivables";
 import { addDays } from "../../shared/report-presets";
+import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 
 export type ComparedReportType =
   | "tax-summary"
@@ -599,10 +602,25 @@ function makeDiff(params: {
 type TrialSub = { label: string; debit: number; credit: number };
 type TrialAcct = {
   label: string;
+  type: AccountType | null;
+  typeConflict?: boolean;
   debit: number;
   credit: number;
   subs: Map<string, TrialSub>;
 };
+
+function mergeAccountType(
+  current: { type: AccountType | null; typeConflict?: boolean },
+  next: AccountType | null,
+): void {
+  if (!next || current.typeConflict) return;
+  if (!current.type) {
+    current.type = next;
+  } else if (current.type !== next) {
+    current.type = null;
+    current.typeConflict = true;
+  }
+}
 
 type ParsedBbTrialLine = {
   parentKey: string;
@@ -667,14 +685,22 @@ function trialBalanceMovement(params: {
   };
 
   type NetSub = { label: string; net: number };
-  type NetAcct = { label: string; net: number; subs: Map<string, NetSub> };
+  type NetAcct = {
+    label: string;
+    type: AccountType | null;
+    typeConflict?: boolean;
+    net: number;
+    subs: Map<string, NetSub>;
+  };
   const nets = new Map<string, NetAcct>();
   const addLine = (line: ParsedBbTrialLine, sign: 1 | -1) => {
     const prev = nets.get(line.parentKey) ?? {
       label: line.parentLabel,
+      type: null,
       net: 0,
       subs: new Map<string, NetSub>(),
     };
+    mergeAccountType(prev, line.type);
     prev.net += sign * line.net;
     if (line.subKey && line.subLabel) {
       const prevSub = prev.subs.get(line.subKey) ?? { label: line.subLabel, net: 0 };
@@ -722,9 +748,11 @@ function trialBalanceMovement(params: {
   if (closedPriorIeNet !== 0) {
     const re = nets.get("retained earnings") ?? {
       label: "Retained Earnings",
+      type: "equity" as AccountType,
       net: 0,
       subs: new Map<string, NetSub>(),
     };
+    mergeAccountType(re, "equity");
     re.net -= closedPriorIeNet;
     nets.set("retained earnings", re);
   }
@@ -740,7 +768,7 @@ function trialBalanceMovement(params: {
       subs.set(subKey, { label: sub.label, ...toDebitCredit(sub.net) });
     }
     if (entry.net === 0 && subs.size === 0) continue;
-    out.set(key, { label: entry.label, ...toDebitCredit(entry.net), subs });
+    out.set(key, { label: entry.label, type: entry.type, ...toDebitCredit(entry.net), subs });
   }
   return out;
 }
@@ -873,6 +901,531 @@ function hasPaymentsCollectedForPeriod(
     }
   }
   return false;
+}
+
+type NameVerification =
+  | { status: "verified"; note: string }
+  | { status: "unverified"; note: string }
+  | { status: "contradicted" };
+
+type NameOnlyEntry = { key: string; label: string; debit: number; credit: number };
+
+function nameCountText(fbCount: number, bbCount: number, noun: string): string {
+  const plural = (n: number) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+  return `${plural(fbCount)} in FreshBooks vs ${plural(bbCount)} in BosBooks`;
+}
+
+function loadSourceRecordsMap(
+  sqlite: Database.Database,
+  endpoints: string[],
+): Map<string, JsonRecord> {
+  const placeholders = endpoints.map(() => "?").join(", ");
+  const rows = sqlite
+    .prepare(
+      `SELECT source_id, raw_json FROM source_records WHERE endpoint_id IN (${placeholders})`,
+    )
+    .all(...endpoints) as Array<{ source_id: string; raw_json: string }>;
+  return new Map(rows.map((r) => [r.source_id, parseJson(r.raw_json)]));
+}
+
+function inspectJournalDetailsForPeriod(
+  sqlite: Database.Database,
+  period: { start: string; end: string },
+  currency: string,
+  baseCurrency: string,
+  decimals: number,
+  match: (row: { accountName: string; accountType: AccountType | null }) => boolean,
+): { hasLocalEntry: boolean; importedSubNet: Map<string, number>; postedExpenseIds: Set<string> } {
+  const idSet = (sql: string) =>
+    new Set((sqlite.prepare(sql).all() as Array<{ source_id: string }>).map((r) => r.source_id));
+  const deletedManual = idSet(
+    "SELECT source_id FROM manual_journal_entries WHERE visibility_state = 1",
+  );
+  const importedDetailIds = idSet(
+    "SELECT source_id FROM source_records WHERE endpoint_id = 'journalEntryDetails'",
+  );
+  const importedManualIds = idSet(
+    "SELECT source_id FROM source_records WHERE endpoint_id = 'manualJournalEntries'",
+  );
+
+  const rows = sqlite
+    .prepare(
+      `SELECT source_id, entry_id, account_name, account_type, sub_account_name,
+              expense_source_id, user_entered_date, detail_type, debit_amount, credit_amount, currency_code
+       FROM journal_entry_details`,
+    )
+    .all() as JsonRecord[];
+
+  const importedSubNet = new Map<string, number>();
+  const postedExpenseIds = new Set<string>();
+  for (const r of rows) {
+    const entryId = stringOrNull(r.entry_id);
+    if (r.detail_type === "manual" && entryId && deletedManual.has(entryId)) continue;
+    if (!inRange(stringOrNull(r.user_entered_date), period.start, period.end)) continue;
+    const code = (stringOrNull(r.currency_code)?.trim() || baseCurrency).toUpperCase();
+    if (code !== currency) continue;
+    const acctName = stringOrNull(r.account_name) ?? "";
+    if (
+      !match({
+        accountName: acctName,
+        accountType: normalizeAccountType(stringOrNull(r.account_type)),
+      })
+    )
+      continue;
+    const sourceId = stringOrNull(r.source_id) ?? "";
+    const isImported =
+      importedDetailIds.has(sourceId) ||
+      (r.detail_type === "manual" && Boolean(entryId && importedManualIds.has(entryId)));
+    if (!isImported) return { hasLocalEntry: true, importedSubNet, postedExpenseIds };
+    const expId = stringOrNull(r.expense_source_id);
+    if (expId) postedExpenseIds.add(expId);
+    const subKey = normLabel(stringOrNull(r.sub_account_name) || acctName);
+    const net =
+      parseMinor(stringOrNull(r.debit_amount), decimals) -
+      parseMinor(stringOrNull(r.credit_amount), decimals);
+    importedSubNet.set(subKey, (importedSubNet.get(subKey) ?? 0) + net);
+  }
+  return { hasLocalEntry: false, importedSubNet, postedExpenseIds };
+}
+
+function verifyExpenseSubAccountNames(params: {
+  db: DatabaseClient;
+  sqlite: Database.Database;
+  period: { start: string; end: string };
+  currency: string;
+  baseCurrency: string;
+  decimals: number;
+  expenseTaxRecoverable: boolean;
+  parentKey: string;
+  bbOnly: NameOnlyEntry[];
+}): NameVerification {
+  const {
+    db,
+    sqlite,
+    period,
+    currency,
+    baseCurrency,
+    decimals,
+    expenseTaxRecoverable,
+    parentKey,
+    bbOnly,
+  } = params;
+  const codeOf = (c: string | null | undefined) =>
+    c?.trim() ? c.trim().toUpperCase() : baseCurrency;
+  const categoryText = (name: string | null | undefined) =>
+    !name || isUncategorizedName(name) ? UNCATEGORIZED_LABEL : name;
+
+  const jeCheck = inspectJournalDetailsForPeriod(
+    sqlite,
+    period,
+    currency,
+    baseCurrency,
+    decimals,
+    (r) => normLabel(r.accountName) === parentKey,
+  );
+  if (jeCheck.hasLocalEntry) return { status: "contradicted" };
+
+  const fbExpenses = loadSourceRecordsMap(sqlite, ["expenses"]);
+  const fbBills = loadSourceRecordsMap(sqlite, ["bills"]);
+  if (fbExpenses.size === 0 && fbBills.size === 0) {
+    return {
+      status: "unverified",
+      note: "not checked against snapshot (no expense records in snapshot)",
+    };
+  }
+
+  const fbCats = new Map(
+    [...loadSourceRecordsMap(sqlite, ["expenseCategories"]).entries()].map(([id, raw]) => [
+      id,
+      { name: stringOrNull(raw.category), isCogs: Boolean(raw.is_cogs) },
+    ]),
+  );
+  const bbCats = new Map(
+    (
+      sqlite
+        .prepare("SELECT source_id, category, is_cogs FROM expense_categories")
+        .all() as JsonRecord[]
+    ).map((r) => [
+      String(r.source_id),
+      { name: stringOrNull(r.category), isCogs: Boolean(r.is_cogs) },
+    ]),
+  );
+  const bbExpTaxes = new Map<string, Map<number, string | null>>();
+  for (const t of sqlite
+    .prepare("SELECT expense_source_id, slot, tax_amount FROM expense_taxes")
+    .all() as Array<{ expense_source_id: string; slot: number; tax_amount: string | null }>) {
+    let slots = bbExpTaxes.get(t.expense_source_id);
+    if (!slots) {
+      slots = new Map();
+      bbExpTaxes.set(t.expense_source_id, slots);
+    }
+    slots.set(t.slot, t.tax_amount);
+  }
+  const bbExpenses = new Map(
+    (
+      sqlite
+        .prepare(
+          "SELECT source_id, category_source_id, amount, currency_code, date, is_cogs, is_personal, visibility_state FROM expenses",
+        )
+        .all() as JsonRecord[]
+    ).map((r) => [String(r.source_id), r]),
+  );
+
+  const isCogsParent = parentKey === "cost of goods sold" || parentKey === "cogs";
+  const rules = loadTaxRules(db, expenseTaxRecoverable);
+  const accounts = createAccountMapper(db, rules);
+  const expSplits = loadExpenseTaxSplit(db, rules);
+  const expectedSubNet = new Map<string, number>(jeCheck.importedSubNet);
+
+  for (const id of new Set([...fbExpenses.keys(), ...bbExpenses.keys()])) {
+    const fb = fbExpenses.get(id);
+    const bb = bbExpenses.get(id);
+    const fbAmt = fb ? money(fb.amount) : { amount: null, code: null };
+    const fbDate = fb ? (stringOrNull(fb.date) ?? "").slice(0, 10) : "";
+    const fbCode = fb ? codeOf(stringOrNull(fb.currency_code) ?? fbAmt.code) : "";
+    const fbActive = Boolean(
+      fb &&
+      Number(fb.vis_state ?? 0) !== 1 &&
+      !fb.is_personal &&
+      !fb.personal &&
+      fbCode === currency &&
+      inRange(fbDate, period.start, period.end),
+    );
+    const fbCatId = fb ? refOrNull(fb.categoryid) : null;
+    const fbCatInfo = fbCatId ? fbCats.get(fbCatId) : undefined;
+    const fbCatName =
+      fbCatInfo?.name ?? (fb && isRecord(fb.category) ? stringOrNull(fb.category.category) : null);
+
+    const bbDate = bb ? (stringOrNull(bb.date) ?? "").slice(0, 10) : "";
+    const bbCode = bb ? codeOf(stringOrNull(bb.currency_code)) : "";
+    const bbActive = Boolean(
+      bb &&
+      Number(bb.visibility_state ?? 0) !== 1 &&
+      !bb.is_personal &&
+      bbCode === currency &&
+      inRange(bbDate, period.start, period.end),
+    );
+    const bbCatId = bb ? stringOrNull(bb.category_source_id) : null;
+    const bbCatAtDate = bb && bbDate ? accounts.category(bbCatId, bbDate) : undefined;
+    const bbCatName = bbCatAtDate?.category ?? (bbCatId ? bbCats.get(bbCatId)?.name : null) ?? null;
+    const bbCatIsCogs = Boolean(bbCatAtDate?.isCogs ?? (bbCatId && bbCats.get(bbCatId)?.isCogs));
+    const fbIsCogs = Boolean(
+      fb && (fb.is_cogs || (fbCatInfo ? fbCatInfo.isCogs : fbCatId === bbCatId && bbCatIsCogs)),
+    );
+    const bbIsCogs = Boolean(bb && (bb.is_cogs || bbCatIsCogs));
+    const bbParentKey =
+      bb && bbDate ? normLabel(accounts.expense(bbCatAtDate, bbIsCogs, bbDate).accountName) : null;
+
+    if (!fbActive && !bbActive) continue;
+    if (
+      !(fbActive && fbIsCogs === isCogsParent) &&
+      !(bbActive && (bbParentKey === parentKey || bbIsCogs === isCogsParent))
+    )
+      continue;
+
+    if (
+      !fb ||
+      !bb ||
+      !fbActive ||
+      !bbActive ||
+      fbDate !== bbDate ||
+      fbCode !== bbCode ||
+      fbIsCogs !== bbIsCogs ||
+      parseMinor(fbAmt.amount, decimals) !== parseMinor(stringOrNull(bb.amount), decimals)
+    )
+      return { status: "contradicted" };
+    const sameCat =
+      fbCatId === bbCatId || (isUncategorizedName(fbCatName) && isUncategorizedName(bbCatName));
+    if (!sameCat) return { status: "contradicted" };
+    if (fbCatInfo) {
+      if (
+        normLabel(categoryText(fbCatInfo.name)) !== normLabel(categoryText(bbCatName)) ||
+        fbCatInfo.isCogs !== bbCatIsCogs
+      )
+        return { status: "contradicted" };
+    }
+    const taxSlots = bbExpTaxes.get(id);
+    for (const [slot, rawVal] of [
+      [1, fb.taxAmount1],
+      [2, fb.taxAmount2],
+    ] as const) {
+      const explicit = money(rawVal).amount;
+      if (
+        explicit !== null &&
+        parseMinor(explicit, decimals) !== parseMinor(taxSlots?.get(slot) ?? null, decimals)
+      )
+        return { status: "contradicted" };
+    }
+
+    if (bbParentKey === parentKey && !jeCheck.postedExpenseIds.has(id)) {
+      const subKey = normLabel(categoryText(fbCatName ?? bbCatName));
+      const netMinor =
+        parseMinor(stringOrNull(bb.amount), decimals) - (expSplits.get(id)?.recoverableMinor ?? 0);
+      expectedSubNet.set(subKey, (expectedSubNet.get(subKey) ?? 0) + netMinor);
+    }
+  }
+
+  let hasBillsInParent = false;
+  const bbBills = new Map(
+    db
+      .select()
+      .from(bills)
+      .all()
+      .map((b) => [b.sourceId, b]),
+  );
+  for (const id of new Set([...fbBills.keys(), ...bbBills.keys()])) {
+    const fb = fbBills.get(id);
+    const bb = bbBills.get(id);
+    const fbAmt = fb
+      ? money(fb.total_amount ?? fb.amount ?? fb.total)
+      : { amount: null, code: null };
+    const fbDate = fb ? (stringOrNull(fb.issue_date ?? fb.date) ?? "").slice(0, 10) : "";
+    const fbCode = fb ? codeOf(stringOrNull(fb.currency_code) ?? fbAmt.code) : "";
+    const fbPosted = Boolean(
+      fb &&
+      Number(fb.vis_state ?? 0) !== 1 &&
+      (stringOrNull(fb.status) ?? "").toLowerCase() !== "draft" &&
+      fbCode === currency &&
+      inRange(fbDate, period.start, period.end),
+    );
+    const bbDate = bb ? (bb.issueDate ?? "").slice(0, 10) : "";
+    const bbCode = bb ? codeOf(bb.currencyCode) : "";
+    const bbPosted = Boolean(
+      bb && isPostedBill(bb) && bbCode === currency && inRange(bbDate, period.start, period.end),
+    );
+    if (!fbPosted && !bbPosted) continue;
+
+    if (bb && bbPosted && fbBills.size === 0) {
+      const recTax = billTaxes(bb.rawJson, currency)
+        .filter((t) => rules.recoverable(t.name, bbDate))
+        .reduce((sum, t) => sum + t.amountMinor, 0);
+      const lines = billCostLines(
+        bb.rawJson,
+        parseMinor(bb.amount, decimals) - recTax,
+        (name) => rules.recoverable(name, bbDate),
+        currency,
+      );
+      const touches = lines.some((l) => {
+        const cat = l.category.sourceId
+          ? accounts.category(l.category.sourceId, bbDate)
+          : undefined;
+        return (
+          normLabel(accounts.expense(cat, Boolean(cat?.isCogs), bbDate).accountName) === parentKey
+        );
+      });
+      if (touches) {
+        return {
+          status: "unverified",
+          note: "not checked against snapshot (no bill records in snapshot)",
+        };
+      }
+      continue;
+    }
+    if (
+      !fb ||
+      !bb ||
+      !fbPosted ||
+      !bbPosted ||
+      fbDate !== bbDate ||
+      fbCode !== bbCode ||
+      parseMinor(fbAmt.amount, decimals) !== parseMinor(bb.amount, decimals)
+    )
+      return { status: "contradicted" };
+
+    const recTaxMinor = billTaxes(bb.rawJson, currency)
+      .filter((t) => rules.recoverable(t.name, bbDate))
+      .reduce((sum, t) => sum + t.amountMinor, 0);
+    const costMinor = parseMinor(bb.amount, decimals) - recTaxMinor;
+    const fbLines = billCostLines(
+      fb,
+      costMinor,
+      (name) => rules.recoverable(name, fbDate),
+      currency,
+    );
+    const bbLines = billCostLines(
+      bb.rawJson,
+      costMinor,
+      (name) => rules.recoverable(name, bbDate),
+      currency,
+    );
+    if (fbLines.length !== bbLines.length) return { status: "contradicted" };
+    for (let i = 0; i < fbLines.length; i += 1) {
+      const fl = fbLines[i]!;
+      const bl = bbLines[i]!;
+      if (
+        fl.costMinor !== bl.costMinor ||
+        fl.category.sourceId !== bl.category.sourceId ||
+        normLabel(fl.category.name ?? "") !== normLabel(bl.category.name ?? "")
+      )
+        return { status: "contradicted" };
+      const cat = bl.category.sourceId
+        ? accounts.category(bl.category.sourceId, bbDate)
+        : undefined;
+      if (normLabel(accounts.expense(cat, Boolean(cat?.isCogs), bbDate).accountName) !== parentKey)
+        continue;
+      hasBillsInParent = true;
+      const subName =
+        cat?.category || bl.category.name
+          ? categoryText(cat?.category || bl.category.name)
+          : "Bills";
+      expectedSubNet.set(
+        normLabel(subName),
+        (expectedSubNet.get(normLabel(subName)) ?? 0) + bl.costMinor,
+      );
+    }
+  }
+
+  for (const sub of bbOnly) {
+    if (sub.debit - sub.credit !== (expectedSubNet.get(sub.key) ?? 0))
+      return { status: "contradicted" };
+  }
+  return {
+    status: "verified",
+    note: hasBillsInParent
+      ? "verified against snapshot expenses and bills"
+      : "verified against snapshot expenses",
+  };
+}
+
+function verifyIncomeAccountNames(params: {
+  sqlite: Database.Database;
+  pairs: Record<RecordTable, RecordPair[]>;
+  period: { start: string; end: string };
+  currency: string;
+  baseCurrency: string;
+  decimals: number;
+}): NameVerification {
+  const { sqlite, pairs, period, currency, baseCurrency, decimals } = params;
+  const codeOf = (c: string | null | undefined) =>
+    c?.trim() ? c.trim().toUpperCase() : baseCurrency;
+
+  const jeCheck = inspectJournalDetailsForPeriod(
+    sqlite,
+    period,
+    currency,
+    baseCurrency,
+    decimals,
+    (r) => r.accountType === "income",
+  );
+  if (jeCheck.hasLocalEntry) return { status: "contradicted" };
+
+  const hasSnapshotIncome = Boolean(
+    sqlite
+      .prepare(
+        `SELECT 1 FROM source_records
+         WHERE endpoint_id IN ('invoices', 'otherIncomes', 'otherIncome', 'creditNotes')
+         LIMIT 1`,
+      )
+      .get(),
+  );
+  if (!hasSnapshotIncome) {
+    return {
+      status: "unverified",
+      note: "not checked against snapshot (no income records in snapshot)",
+    };
+  }
+
+  const inPeriodCopy = (c: RecordCopy | null): c is RecordCopy =>
+    c !== null && c.counts && c.code === currency && inRange(c.date, period.start, period.end);
+  for (const p of pairs.invoices) {
+    const fbIn = inPeriodCopy(p.freshBooks);
+    const bbIn = inPeriodCopy(p.bosBooks);
+    if (!fbIn && !bbIn) continue;
+    if (
+      !fbIn ||
+      !bbIn ||
+      (p.freshBooks!.date ?? "").slice(0, 10) !== (p.bosBooks!.date ?? "").slice(0, 10) ||
+      parseMinor(p.freshBooks!.amount, decimals) !== parseMinor(p.bosBooks!.amount, decimals)
+    )
+      return { status: "contradicted" };
+  }
+
+  const fbOther = loadSourceRecordsMap(sqlite, ["otherIncomes", "otherIncome"]);
+  const bbOther = new Map(
+    (
+      sqlite
+        .prepare(
+          "SELECT source_id, amount, currency_code, date, visibility_state FROM other_incomes",
+        )
+        .all() as JsonRecord[]
+    ).map((r) => [String(r.source_id), r]),
+  );
+  for (const id of new Set([...fbOther.keys(), ...bbOther.keys()])) {
+    const fb = fbOther.get(id);
+    const bb = bbOther.get(id);
+    const fbAmt = fb ? money(fb.amount) : { amount: null, code: null };
+    const fbDate = fb ? (stringOrNull(fb.date) ?? "").slice(0, 10) : "";
+    const fbActive = Boolean(
+      fb &&
+      Number(fb.vis_state ?? 0) !== 1 &&
+      codeOf(stringOrNull(fb.currency_code) ?? fbAmt.code) === currency &&
+      inRange(fbDate, period.start, period.end),
+    );
+    const bbDate = bb ? (stringOrNull(bb.date) ?? "").slice(0, 10) : "";
+    const bbActive = Boolean(
+      bb &&
+      Number(bb.visibility_state ?? 0) !== 1 &&
+      codeOf(stringOrNull(bb.currency_code)) === currency &&
+      inRange(bbDate, period.start, period.end),
+    );
+    if (!fbActive && !bbActive) continue;
+    if (
+      !fbActive ||
+      !bbActive ||
+      fbDate !== bbDate ||
+      parseMinor(fbAmt.amount, decimals) !== parseMinor(stringOrNull(bb?.amount), decimals)
+    )
+      return { status: "contradicted" };
+  }
+
+  const fbCredits = loadSourceRecordsMap(sqlite, ["creditNotes"]);
+  const bbCredits = new Map(
+    (
+      sqlite
+        .prepare(
+          "SELECT source_id, amount, currency_code, date, credit_type, status, v3_status, visibility_state FROM credit_notes",
+        )
+        .all() as JsonRecord[]
+    ).map((r) => [String(r.source_id), r]),
+  );
+  const affectsIncomeCredit = (creditType: string | null) =>
+    !isOverpaymentCreditType(creditType) && !isPrepaymentCreditType(creditType);
+  for (const id of new Set([...fbCredits.keys(), ...bbCredits.keys()])) {
+    const fb = fbCredits.get(id);
+    const bb = bbCredits.get(id);
+    const fbType = fb ? stringOrNull(fb.credit_type) : null;
+    const bbType = bb ? stringOrNull(bb.credit_type) : null;
+    const fbAmt = fb ? money(fb.amount) : { amount: null, code: null };
+    const fbDate = fb ? (stringOrNull(fb.create_date ?? fb.date) ?? "").slice(0, 10) : "";
+    const fbActive = Boolean(
+      fb &&
+      affectsIncomeCredit(fbType) &&
+      Number(fb.vis_state ?? 0) !== 1 &&
+      (stringOrNull(fb.v3_status ?? fb.status) ?? "").toLowerCase() !== "draft" &&
+      codeOf(stringOrNull(fb.currency_code) ?? fbAmt.code) === currency &&
+      inRange(fbDate, period.start, period.end),
+    );
+    const bbDate = bb ? (stringOrNull(bb.date) ?? "").slice(0, 10) : "";
+    const bbActive = Boolean(
+      bb &&
+      affectsIncomeCredit(bbType) &&
+      Number(bb.visibility_state ?? 0) !== 1 &&
+      (stringOrNull(bb.v3_status ?? bb.status) ?? "").toLowerCase() !== "draft" &&
+      codeOf(stringOrNull(bb.currency_code)) === currency &&
+      inRange(bbDate, period.start, period.end),
+    );
+    if (!fbActive && !bbActive) continue;
+    if (
+      !fbActive ||
+      !bbActive ||
+      fbDate !== bbDate ||
+      (fbType ?? "").toLowerCase() !== (bbType ?? "").toLowerCase() ||
+      parseMinor(fbAmt.amount, decimals) !== parseMinor(stringOrNull(bb?.amount), decimals)
+    )
+      return { status: "contradicted" };
+  }
+
+  return { status: "verified", note: "verified against snapshot income records" };
 }
 
 /** Compares every stored FreshBooks report run line-by-line against BosBooks' own reports. Read-only. */
@@ -1173,10 +1726,12 @@ export function compareFreshBooksReports(
           const key = normLabel(acctName);
           const prev = fbAccts.get(key) ?? {
             label: acctName,
+            type: null,
             debit: 0,
             credit: 0,
             subs: new Map<string, TrialSub>(),
           };
+          mergeAccountType(prev, normalizeAccountType(stringOrNull(item.account_type)));
           // An account has a balance on one side; the other may be left out.
           const debit = moneyToMinor(item.debit ?? (item.credit == null ? null : 0), decimals);
           const credit = moneyToMinor(item.credit ?? (item.debit == null ? null : 0), decimals);
@@ -1249,9 +1804,122 @@ export function compareFreshBooksReports(
           linesUnread === 0;
         const accountKeys =
           fbAccountsRaw && (fbAccts.size > 0 || fbReadableEmpty)
-            ? [...fbAccts.keys(), ...bbAccts.keys()]
+            ? [...new Set([...fbAccts.keys(), ...bbAccts.keys()])].sort()
             : [];
-        for (const key of [...new Set(accountKeys)].sort()) {
+
+        const tryCollapseNameOnly = (p: {
+          fbOnly: NameOnlyEntry[];
+          bbOnly: NameOnlyEntry[];
+          label: string;
+          shareableLabel: string;
+          noun: string;
+          contextDesc: string;
+          verify: () => NameVerification;
+        }): boolean => {
+          if (p.fbOnly.length === 0 || p.bbOnly.length === 0) return false;
+          let fbDebit = 0;
+          let fbCredit = 0;
+          let bbDebit = 0;
+          let bbCredit = 0;
+          for (const e of p.fbOnly) {
+            if (Number.isNaN(e.debit) || Number.isNaN(e.credit)) return false;
+            fbDebit += e.debit;
+            fbCredit += e.credit;
+          }
+          for (const e of p.bbOnly) {
+            if (Number.isNaN(e.debit) || Number.isNaN(e.credit)) return false;
+            bbDebit += e.debit;
+            bbCredit += e.credit;
+          }
+          if (fbDebit !== bbDebit || fbCredit !== bbCredit || (fbDebit === 0 && fbCredit === 0))
+            return false;
+          const verification = p.verify();
+          if (verification.status === "contradicted") return false;
+          linesCompared += 2 * (p.fbOnly.length + p.bbOnly.length);
+          const amountMinor =
+            fbCredit === 0 ? fbDebit : fbDebit === 0 ? fbCredit : Math.abs(fbDebit - fbCredit);
+          const amountText = formatMinor(amountMinor, decimals);
+          const counts = nameCountText(p.fbOnly.length, p.bbOnly.length, p.noun);
+          const unverifiedSuffix =
+            verification.status === "unverified" ? `; ${verification.note}` : "";
+          const bothSidesText =
+            fbDebit > 0 && fbCredit > 0
+              ? ` (debits ${formatMinor(fbDebit, decimals)}, credits ${formatMinor(fbCredit, decimals)})`
+              : "";
+          diffs.push({
+            reportType: bbType,
+            runSourceId: run.source_id,
+            period,
+            currency,
+            basis,
+            line: `${p.label} (${counts}; equal amounts${unverifiedSuffix})`,
+            shareableLine: `${p.shareableLabel} (${counts}; equal amounts; ${verification.note})`,
+            freshBooksAmount: amountText,
+            bosBooksAmount: amountText,
+            delta: formatMinor(0, decimals),
+            deltaMinor: 0,
+            category: "intentional_difference",
+            reason: `Same money under different ${p.contextDesc}: FreshBooks has ${p.fbOnly.map((e) => e.label).join(", ")}; BosBooks has ${p.bbOnly.map((e) => e.label).join(", ")}. Debit and credit totals are equal${bothSidesText}; ${verification.note}.`,
+          });
+          return true;
+        };
+
+        const fbOnlyIncome: NameOnlyEntry[] = [];
+        const bbOnlyIncome: NameOnlyEntry[] = [];
+        for (const key of accountKeys) {
+          const fbAcct = fbAccts.get(key);
+          const bbAcct = bbAccts.get(key);
+          if (
+            fbAcct &&
+            !bbAcct &&
+            fbAcct.type === "income" &&
+            (fbAcct.debit !== 0 || fbAcct.credit !== 0)
+          ) {
+            fbOnlyIncome.push({
+              key,
+              label: fbAcct.label,
+              debit: fbAcct.debit,
+              credit: fbAcct.credit,
+            });
+          } else if (
+            bbAcct &&
+            !fbAcct &&
+            bbAcct.type === "income" &&
+            (bbAcct.debit !== 0 || bbAcct.credit !== 0)
+          ) {
+            bbOnlyIncome.push({
+              key,
+              label: bbAcct.label,
+              debit: bbAcct.debit,
+              credit: bbAcct.credit,
+            });
+          }
+        }
+        const collapsedIncomeKeys = new Set<string>();
+        if (
+          tryCollapseNameOnly({
+            fbOnly: fbOnlyIncome,
+            bbOnly: bbOnlyIncome,
+            label: "Income accounts",
+            shareableLabel: "income accounts",
+            noun: "name",
+            contextDesc: "income account names",
+            verify: () =>
+              verifyIncomeAccountNames({
+                sqlite,
+                pairs,
+                period,
+                currency,
+                baseCurrency,
+                decimals,
+              }),
+          })
+        ) {
+          for (const e of [...fbOnlyIncome, ...bbOnlyIncome]) collapsedIncomeKeys.add(e.key);
+        }
+
+        for (const key of accountKeys) {
+          if (collapsedIncomeKeys.has(key)) continue;
           const fbAcct = fbAccts.get(key);
           const bbAcct = bbAccts.get(key);
           const label = fbAcct?.label ?? bbAcct?.label ?? key;
@@ -1261,7 +1929,81 @@ export function compareFreshBooksReports(
           // List sub-accounts only where both sides break this account down into sub-accounts.
           if ((fbAcct?.subs.size ?? 0) > 0 && (bbAcct?.subs.size ?? 0) > 0) {
             const subKeys = [...new Set([...fbAcct!.subs.keys(), ...bbAcct!.subs.keys()])].sort();
+            const fbOnlySubs: NameOnlyEntry[] = [];
+            const bbOnlySubs: NameOnlyEntry[] = [];
             for (const subKey of subKeys) {
+              const fbSub = fbAcct!.subs.get(subKey);
+              const bbSub = bbAcct!.subs.get(subKey);
+              if (fbSub && !bbSub && (fbSub.debit !== 0 || fbSub.credit !== 0)) {
+                fbOnlySubs.push({
+                  key: subKey,
+                  label: fbSub.label,
+                  debit: fbSub.debit,
+                  credit: fbSub.credit,
+                });
+              } else if (bbSub && !fbSub && (bbSub.debit !== 0 || bbSub.credit !== 0)) {
+                bbOnlySubs.push({
+                  key: subKey,
+                  label: bbSub.label,
+                  debit: bbSub.debit,
+                  credit: bbSub.credit,
+                });
+              }
+            }
+            const parentType = fbAcct?.type ?? bbAcct?.type ?? null;
+            const collapsedSubKeys = new Set<string>();
+            if (
+              tryCollapseNameOnly({
+                fbOnly: fbOnlySubs,
+                bbOnly: bbOnlySubs,
+                label,
+                shareableLabel: anon,
+                noun: "sub-account name",
+                contextDesc: `sub-account names in ${label}`,
+                verify: () => {
+                  if (parentType === "expense") {
+                    return verifyExpenseSubAccountNames({
+                      db,
+                      sqlite,
+                      period,
+                      currency,
+                      baseCurrency,
+                      decimals,
+                      expenseTaxRecoverable: business.expenseTaxRecoverable,
+                      parentKey: key,
+                      bbOnly: bbOnlySubs,
+                    });
+                  }
+                  if (parentType === "income") {
+                    return verifyIncomeAccountNames({
+                      sqlite,
+                      pairs,
+                      period,
+                      currency,
+                      baseCurrency,
+                      decimals,
+                    });
+                  }
+                  const jeCheck = inspectJournalDetailsForPeriod(
+                    sqlite,
+                    period,
+                    currency,
+                    baseCurrency,
+                    decimals,
+                    (r) => normLabel(r.accountName) === key,
+                  );
+                  if (jeCheck.hasLocalEntry) return { status: "contradicted" };
+                  return {
+                    status: "unverified",
+                    note: "not checked against snapshot (no per-sub-account records to verify)",
+                  };
+                },
+              })
+            ) {
+              for (const e of [...fbOnlySubs, ...bbOnlySubs]) collapsedSubKeys.add(e.key);
+            }
+            for (const subKey of subKeys) {
+              if (collapsedSubKeys.has(subKey)) continue;
               const fbSub = fbAcct!.subs.get(subKey);
               const bbSub = bbAcct!.subs.get(subKey);
               const subLabel = fbSub?.label ?? bbSub?.label ?? subKey;
@@ -1874,12 +2616,18 @@ export function compareFreshBooksReports(
   return { reports, notCompared, differences: allDifferences };
 }
 
+/** False only for same-money intentional differences (e.g. account/category names with equal debit and credit). */
+export function countsAsDifference(d: ReportDifference): boolean {
+  return !(d.category === "intentional_difference" && d.deltaMinor === 0);
+}
+
 /** What was compared and what wasn't, the same in both outputs: no names and no amounts. */
 function coverageLines(result: ComparisonResult): string[] {
-  const lines = result.reports.map(
-    (r) =>
-      `${r.reportType} (${periodText(r.period)}, ${r.currency}, ${r.basis}): ${r.differences.length} difference(s), ${r.linesCompared} line(s) compared${r.linesUnread ? `, ${r.linesUnread} line(s) couldn't be read` : ""}${r.note ? `. ${r.note}` : ""}`,
-  );
+  const lines = result.reports.map((r) => {
+    const diffCount = r.differences.filter(countsAsDifference).length;
+    const nameDiffCount = r.differences.length - diffCount;
+    return `${r.reportType} (${periodText(r.period)}, ${r.currency}, ${r.basis}): ${diffCount} difference(s)${nameDiffCount ? `, ${nameDiffCount} intentional name difference(s)` : ""}, ${r.linesCompared} line(s) compared${r.linesUnread ? `, ${r.linesUnread} line(s) couldn't be read` : ""}${r.note ? `. ${r.note}` : ""}`;
+  });
   for (const n of result.notCompared) {
     const scope =
       n.period && n.currency
@@ -1903,23 +2651,41 @@ export function shareableDelta(d: ReportDifference): string {
  * Contains no client/vendor/business names, no invoice numbers, and no real amounts.
  */
 export function formatShareableComparison(result: ComparisonResult): string {
-  const lines = result.differences.map(
-    (d) =>
-      `- [${d.reportType}] (${periodText(d.period)}, ${d.currency}, ${d.basis}) | line: ${d.shareableLine} | kind: ${d.category} | diff: ${shareableDelta(d)}`,
-  );
-  if (lines.length > 0)
-    lines.unshift(
-      `Found ${lines.length} difference(s) (redacted for sharing: no names, invoice numbers, or real amounts):`,
+  const realDiffs = result.differences.filter(countsAsDifference);
+  const nameDiffs = result.differences.filter((d) => !countsAsDifference(d));
+  const formatLine = (d: ReportDifference) =>
+    `- [${d.reportType}] (${periodText(d.period)}, ${d.currency}, ${d.basis}) | line: ${d.shareableLine} | kind: ${d.category} | diff: ${shareableDelta(d)}`;
+  const lines: string[] = [];
+  if (realDiffs.length > 0) {
+    lines.push(
+      `Found ${realDiffs.length} difference(s) (redacted for sharing: no names, invoice numbers, or real amounts):`,
+      ...realDiffs.map(formatLine),
     );
+  }
+  if (nameDiffs.length > 0) {
+    lines.push(
+      "Intentional name differences (same money, not counted as differences; redacted for sharing: no names, invoice numbers, or real amounts):",
+      ...nameDiffs.map(formatLine),
+    );
+  }
   return [...lines, ...coverageLines(result)].join("\n");
 }
 
 /** Formats the full local comparison showing both FreshBooks and BosBooks amounts. */
 export function formatDetailedComparison(result: ComparisonResult): string {
-  const lines = result.differences.map(
-    (d) =>
-      `- [${d.reportType}] (${periodText(d.period)}, ${d.currency}, ${d.basis}) ${d.line}: FreshBooks ${d.freshBooksAmount} ${d.currency} vs BosBooks ${d.bosBooksAmount} ${d.currency} (diff ${d.delta} ${d.currency}) [${d.category}] — ${d.reason}`,
-  );
-  if (lines.length > 0) lines.unshift(`Found ${lines.length} difference(s):`);
+  const realDiffs = result.differences.filter(countsAsDifference);
+  const nameDiffs = result.differences.filter((d) => !countsAsDifference(d));
+  const formatLine = (d: ReportDifference) =>
+    `- [${d.reportType}] (${periodText(d.period)}, ${d.currency}, ${d.basis}) ${d.line}: FreshBooks ${d.freshBooksAmount} ${d.currency} vs BosBooks ${d.bosBooksAmount} ${d.currency} (diff ${d.delta} ${d.currency}) [${d.category}] — ${d.reason}`;
+  const lines: string[] = [];
+  if (realDiffs.length > 0) {
+    lines.push(`Found ${realDiffs.length} difference(s):`, ...realDiffs.map(formatLine));
+  }
+  if (nameDiffs.length > 0) {
+    lines.push(
+      "Intentional name differences (same money, not counted as differences):",
+      ...nameDiffs.map(formatLine),
+    );
+  }
   return [...lines, ...coverageLines(result)].join("\n");
 }
