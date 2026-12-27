@@ -12,6 +12,8 @@ import {
   creditDraftTotals,
 } from "../client/pages/documents/credit-note-lines";
 import { editorTaxes } from "../client/pages/documents/editor-taxes";
+import { apiLineFromPaper, badDebtLines } from "../client/pages/documents/invoice-list";
+import { mapRawLinesToPaperLines } from "../client/pages/forms";
 
 let app: ReturnType<typeof createTestApp>;
 
@@ -139,6 +141,26 @@ it("prices a deleted tax when a second tax is added to an invoice or credit", as
     Number(edited.amount),
     Number(credit.amount),
   ]);
+});
+
+it("settles a part-paid invoice as bad debt after a tax becomes compound", async () => {
+  const tax = await api("POST", "resources/taxes", { name: "Local", amount: "7" });
+  const inv = await invoice([taxed("GST", 5, "Local", 7)]);
+  await api("POST", "resources/payments", {
+    invoiceSourceId: inv.sourceId,
+    clientSourceId: inv.clientSourceId,
+    date: "2026-11-10",
+    amount: 560,
+    type: "Cash",
+  });
+  await api("PUT", `resources/taxes/${tax.sourceId}`, { compound: true });
+  await api("DELETE", `resources/taxes/${tax.sourceId}`);
+  const lines = mapRawLinesToPaperLines(inv.rawJson);
+  const debt = badDebtLines(lines, { paid: 560, currency: "CAD" })!;
+  const saved = await api("PUT", `resources/invoices/${inv.sourceId}`, {
+    lines: [...lines, ...debt].map(apiLineFromPaper),
+  });
+  expect(Number(saved.outstanding)).toBe(0);
 });
 
 it("keeps what a line says about compounding (API and stored lines)", async () => {
