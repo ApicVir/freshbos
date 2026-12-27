@@ -13635,14 +13635,10 @@ function updateTypedResourceImpl(
           : currencyChanged && existing.rateAmount
             ? fmt2(existing.rateAmount, currency)
             : (existing.rateAmount as string | null);
-      const dueDate =
-        (body.dueDate ?? body.due_date) !== undefined
-          ? str(body.dueDate ?? body.due_date)
-          : (existing.dueDate as string | null);
+      const dueDate = str(sentValue(body.dueDate, body.due_date, existing.dueDate));
+      const manager = sentId(body, "projectManagerId", "project_manager_id");
       const projectManagerId =
-        (body.projectManagerId ?? body.project_manager_id) !== undefined
-          ? str(body.projectManagerId ?? body.project_manager_id)
-          : (existing.projectManagerId as string | null);
+        manager === undefined ? (existing.projectManagerId as string | null) : manager;
       const complete =
         body.complete !== undefined ? Boolean(body.complete) : Boolean(existing.complete);
       const visIn = requestedVis;
@@ -13668,6 +13664,9 @@ function updateTypedResourceImpl(
         rate: rateAmount,
         budget,
         due_date: dueDate,
+        ...(projectManagerId !== existing.projectManagerId
+          ? { project_manager_id: projectManagerId, project_manager_name: null }
+          : {}),
         complete,
         active,
         updated_at: nowIso.slice(0, 19),

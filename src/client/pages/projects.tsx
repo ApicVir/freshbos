@@ -297,7 +297,7 @@ export function ProjectsPage() {
     const id = projectManagerId(p);
     if (id && userNames.has(id)) return userNames.get(id) as string;
     if (r.project_manager_name) return String(r.project_manager_name);
-    return memberDisplayName(userNames, currentUser, id, p.projectManagerName);
+    return id ? memberDisplayName(userNames, currentUser, id, p.projectManagerName) : "—";
   };
 
   const dateFilteredRows = useMemo(() => {
@@ -1095,7 +1095,7 @@ export function ProjectDetailPage() {
   const managerName =
     (pmId && userNames.get(pmId)) ||
     (r.project_manager_name ? String(r.project_manager_name) : "") ||
-    memberDisplayName(userNames, currentUser, pmId, project.projectManagerName);
+    (pmId && memberDisplayName(userNames, currentUser, pmId, project.projectManagerName));
 
   const effectiveProjectId = String(project.sourceId || projectId);
   const projTimes = (timeEntries.data ?? []).filter(
