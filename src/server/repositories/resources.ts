@@ -16901,6 +16901,12 @@ async function executeAsyncResourceAction(
           // Accepted or converted (#509): the send is logged, but the status stays (it follows the
           // client's acceptance or the invoice; Mark as Sent is refused there too).
           if (est.accepted || est.invoiced) {
+            // A draft emailed after conversion now belongs in the portal, even if its invoice is deleted.
+            const sentDraft = est.invoiced && est.displayStatus === "draft";
+            if (sentDraft) {
+              raw.display_status = "sent";
+              raw.status_before_invoiced = "sent";
+            }
             logs.push({
               id: logs.length + 1,
               estimateid: Number(sourceId) || sourceId,
@@ -16910,7 +16916,12 @@ async function executeAsyncResourceAction(
             });
             raw.audit_logs = logs;
             db.update(estimates)
-              .set({ auditLogsJson: logs, updatedAt: nowFb, rawJson: raw })
+              .set({
+                ...(sentDraft ? { displayStatus: "sent" } : {}),
+                auditLogsJson: logs,
+                updatedAt: nowFb,
+                rawJson: raw,
+              })
               .where(eq(estimates.sourceId, sourceId))
               .run();
             return { ok: true, data: getResource(db, "estimates", sourceId), email: sentRecord };

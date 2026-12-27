@@ -309,6 +309,37 @@ describe("sign-in emails go out after the response", () => {
 });
 
 describe("client portal documents", () => {
+  it("lists a converted draft only after it is emailed, even if its invoice is later deleted", async () => {
+    const { t, signIn } = await setup();
+    const client = await signIn("ap@acme.example.com");
+    const created = await t.request("POST", "/api/resources/estimates", {
+      clientSourceId: "c-acme",
+      status: "draft",
+      lines: [{ name: "Design", qty: 1, unitCost: 100 }],
+    });
+    expect(created.status).toBe(201);
+    const { sourceId, estimateNumber } = created.json.data;
+    const path = `/api/resources/estimates/${sourceId}`;
+    const listed = async () =>
+      (await client.call("GET", "/api/portal/documents")).json.data.estimates.find(
+        (e: { estimateNumber: string }) => e.estimateNumber === estimateNumber,
+      );
+    const converted = await t.request("POST", `${path}/actions/convert_to_invoice`, {});
+    expect(converted.status).toBe(200);
+    expect((await t.request("PUT", path, { notes: "Updated" })).status).toBe(200);
+    expect(await listed()).toBeUndefined();
+    const sent = await t.request("POST", `${path}/actions/send_by_email`, {
+      to: "ap@acme.example.com",
+    });
+    expect(sent.status).toBe(200);
+    expect(await listed()).toMatchObject({ status: "invoiced" });
+    expect((await t.request("PUT", path, { notes: "Thanks" })).status).toBe(200);
+    expect(await listed()).toMatchObject({ status: "invoiced" });
+    const invoice = `/api/resources/invoices/${converted.json.invoiceSourceId}`;
+    expect((await t.request("DELETE", invoice)).status).toBe(200);
+    expect(await listed()).toMatchObject({ status: "sent" });
+  });
+
   it("combines older lowercase currencies for balances and invoice selection", async () => {
     const { t, signIn } = await setup();
     const old = { clientSourceId: "c-acme", currencyCode: "usd", status: "sent", rawJson: {} };
