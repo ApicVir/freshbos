@@ -98,6 +98,7 @@ import {
   generateRetainerInvoice,
   invoiceRetainerExcess,
   resumeClientRetainers,
+  resumeRetainer,
   runRetainersStep,
 } from "../recurring/retainers";
 import { recordLockedSkips } from "../recurring/locked-skips";
@@ -712,9 +713,15 @@ function sendsClientNotification(body: Record<string, unknown>): boolean {
  * moment later, so the response (and the list it refreshes) has the real next invoice date.
  * Saving never emails anyone: these catch-up invoices are left as drafts to review and send, even
  * when the retainer sends automatically (that applies to the periods the schedule issues later).
- * Retainers never charge a card on issue.
+ * Retainers never charge a card on issue. `before` is the retainer before the change: one that was
+ * deleted picks up with the period running today, without billing the ones it missed.
  */
-async function catchUpRetainer(ctx: OpContext, sourceId: string) {
+async function catchUpRetainer(
+  ctx: OpContext,
+  sourceId: string,
+  before?: Record<string, unknown> | null,
+) {
+  if (Number(before?.visibilityState ?? 0) === 1) resumeRetainer(ctx.db, sourceId);
   const lockedSkips: LockedSkip[] = [];
   await runRetainersStep(
     {
@@ -1647,7 +1654,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     }
     // A retainer resumed or moved to an earlier start issues its started periods now too.
     if (resource === "retainers") {
-      await catchUpRetainer(ctx, sourceId);
+      await catchUpRetainer(ctx, sourceId, existingRecord);
       return { ok: true as const, data: getResource(db, resource, sourceId) ?? updated };
     }
     // Client Access turned on: "Email the client an invitation" (#554).
@@ -2324,6 +2331,10 @@ const anyAction = {
       RESTORE_ACTIONS.has(input.action)
         ? (getResource(ctx.db, resource, input.sourceId) as Record<string, unknown> | undefined)
         : undefined;
+    const retainerBefore =
+      resource === "retainers" && RESTORE_ACTIONS.has(input.action)
+        ? (getResource(ctx.db, resource, input.sourceId) as Record<string, unknown> | undefined)
+        : undefined;
     // Email errors (not configured 503 / invalid recipient 400 / delivery failure 502) keep their status.
     const result = await executeResourceAction(
       ctx.db,
@@ -2349,6 +2360,11 @@ const anyAction = {
     if (!replayed && clientWasDeleted && result.ok) {
       resumeClientTemplates(ctx.db, input.sourceId);
       resumeClientRetainers(ctx.db, input.sourceId);
+    }
+    // A restored retainer: the same as saving it with the list's Restore button.
+    if (!replayed && retainerBefore && result.ok) {
+      await catchUpRetainer(ctx, input.sourceId, retainerBefore);
+      Object.assign(result, { data: getResource(ctx.db, resource, input.sourceId) });
     }
     if (!replayed)
       ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {
