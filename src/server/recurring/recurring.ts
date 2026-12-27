@@ -293,18 +293,25 @@ export function claimRun(
 export function deletedClientIds(db: DatabaseClient): Set<string> {
   return new Set(
     db
-      .all<{ id: string }>(sql`SELECT source_id AS id FROM clients WHERE visibility_state = 1`)
+      .all<{ id: string }>(
+        sql`SELECT source_id AS id FROM clients
+            WHERE visibility_state = 1
+               OR (visibility_state = 2 AND json_valid(raw_json) AND json_extract(raw_json, '$.deleted_in_freshbooks') = 1)`,
+      )
       .map((r) => r.id),
   );
 }
 
 /** Why a client can't be billed by a template or retainer, or null when it can. */
 export function clientBillingBlock(db: DatabaseClient, clientSourceId: string): string | null {
-  const row = db.get<{ v: number | null }>(
-    sql`SELECT visibility_state AS v FROM clients WHERE source_id = ${clientSourceId}`,
+  const row = db.get<{ v: number | null; deletedInFb: unknown }>(
+    sql`SELECT visibility_state AS v,
+               CASE WHEN json_valid(raw_json) THEN json_extract(raw_json, '$.deleted_in_freshbooks') END AS deletedInFb
+        FROM clients WHERE source_id = ${clientSourceId}`,
   );
   if (!row) return "no longer exists";
-  if (Number(row.v ?? 0) === 1) return "was deleted. Restore the client to invoice them again";
+  if (Number(row.v ?? 0) === 1 || (Number(row.v ?? 0) === 2 && Boolean(row.deletedInFb)))
+    return "was deleted. Restore the client to invoice them again";
   return null;
 }
 

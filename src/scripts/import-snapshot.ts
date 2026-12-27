@@ -2,13 +2,21 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { createDatabase } from "../db/client";
-import { isRecord, resolveImportIdentity, money, stringOrNull } from "../importers/context";
+import {
+  isRecord,
+  money,
+  numberOrNull,
+  resolveImportIdentity,
+  stringOrNull,
+} from "../importers/context";
 import type { DownloadedFileManifestEntry, ImportContext } from "../importers/context";
 import {
   cleanupStaleRows,
   findLogoSrc,
+  formatArchivedDeletedClientsLine,
   importBusinessSettings,
   importLogoFile,
+  importNeededDeletedClients,
   importRecordBatch,
   linkTimeEntriesToInvoices,
   recordSourceExport,
@@ -83,8 +91,14 @@ recordSourceExport(sqlite, manifest);
 
 let imported = 0;
 let skippedExisting = 0;
+const deletedClients: unknown[] = [];
 for (const entry of manifest.entries.filter((item) => item.status === "ok")) {
   const records = await loadEndpointRecords(snapshotDir, entry.files);
+  if (entry.endpointId === "clients") {
+    for (const raw of records) {
+      if (isRecord(raw) && numberOrNull(raw.vis_state) === 1) deletedClients.push(raw);
+    }
+  }
   const result = importRecordBatch(ctx, { exportId: manifest.id, mode }, entry.endpointId, records);
   imported += result.imported;
   skippedExisting += result.skipped;
@@ -106,6 +120,24 @@ for (const entry of manifest.entries.filter((item) => item.status === "ok")) {
   for (const failure of result.failed ?? []) {
     console.warn(`${entry.endpointId} ${failure.id}: not imported: ${failure.message}`);
   }
+}
+
+const archivedClients = importNeededDeletedClients(
+  ctx,
+  { exportId: manifest.id, mode },
+  deletedClients,
+);
+imported += archivedClients.imported;
+if (archivedClients.conflicts.length) {
+  console.warn(
+    `clients: ${archivedClients.conflicts.length} deleted client(s) not imported because records created in BosBooks use the same id (${archivedClients.conflicts.slice(0, 10).join(", ")}${archivedClients.conflicts.length > 10 ? ", …" : ""}).`,
+  );
+}
+for (const failure of archivedClients.failed) {
+  console.warn(`clients ${failure.id}: not imported: ${failure.message}`);
+}
+if (archivedClients.imported > 0) {
+  console.log(formatArchivedDeletedClientsLine(archivedClients.imported));
 }
 
 linkTimeEntriesToInvoices(sqlite);
