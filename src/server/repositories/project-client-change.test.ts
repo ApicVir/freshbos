@@ -71,6 +71,28 @@ it("saves a project read back unchanged without turning an absent price or rate 
   expect(proj(db, flat.sourceId)).toMatchObject({ amount: "500.00", rateAmount: null });
 });
 
+it("takes a price, rate or date added to a project read back whole, and clears one emptied in it", () => {
+  const db = setup();
+  const p = create(db, "projects", { title: "Layout" });
+  const save = (change: Record<string, unknown>) => {
+    updateTypedResource(db, "projects", p.sourceId, { ...proj(db, p.sourceId), ...change });
+    return proj(db, p.sourceId);
+  };
+  // Read back, these are null under rateAmount, dueDate and fixedPriceAmount.
+  expect(save({ rate: 90, due_date: "2027-03-01" })).toMatchObject({
+    amount: "90.00",
+    rateAmount: "90.00",
+    dueDate: "2027-03-01",
+  });
+  expect(save({ projectType: "fixed_price", fixedPrice: 500 }).fixedPriceAmount).toBe("500.00");
+  // The price is read back as flatRate too.
+  expect(save({ fixedPriceAmount: null })).toMatchObject({ fixedPriceAmount: null, flatRate: null });
+  expect(save({ rateAmount: null, dueDate: null })).toMatchObject({
+    rateAmount: null,
+    dueDate: null,
+  });
+});
+
 it("clears a price or rate by name and keeps omitted values and numeric zero", () => {
   const db = setup();
   const p = create(db, "projects", { title: "Layout", rate: 100 });

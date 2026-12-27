@@ -633,14 +633,18 @@ function str(value: unknown): string | null {
   return s.length > 0 ? s : null;
 }
 
-/** A supplied null clears a field even if another spelling was left out. */
+/**
+ * A field in an update that goes by several names: undefined when it's left out, null when it's
+ * cleared. A value under one name wins over a null under another: a record read back whole has
+ * `rateAmount: null` beside the `rate` just added to it.
+ */
 function sentValue(...values: unknown[]) {
-  return values.find((value) => value !== undefined);
+  return values.find((v) => v !== undefined && v !== null) ?? values.find((v) => v !== undefined);
 }
 
-/** An id in an update, under either name: undefined when it's left out, null when it's cleared. */
+/** An id, code or date in an update (sentValue), as text. */
 function sentId(body: Record<string, unknown>, key: string, alias: string) {
-  const value = body[key] !== undefined ? body[key] : body[alias];
+  const value = sentValue(body[key], body[alias]);
   return value === undefined ? undefined : str(value);
 }
 
@@ -11833,9 +11837,9 @@ function updateTypedResourceImpl(
         (body.pCountry ?? body.p_country ?? body.country) !== undefined
           ? str(body.pCountry ?? body.p_country ?? body.country)
           : (existing.pCountry as string | null);
-      const currencyCode = str(
-        sentValue(body.currencyCode, body.currency_code, existing.currencyCode),
-      );
+      const currencySent = sentId(body, "currencyCode", "currency_code");
+      const currencyCode =
+        currencySent !== undefined ? currencySent : (existing.currencyCode as string | null);
       const note =
         (body.note ?? body.notes) !== undefined
           ? str(body.note ?? body.notes)
@@ -13063,9 +13067,9 @@ function updateTypedResourceImpl(
         (body.notes ?? body.description) !== undefined
           ? str(body.notes ?? body.description)
           : (existing.notes as string | null);
-      const categorySourceId = str(
-        sentValue(body.categorySourceId, body.categoryid, existing.categorySourceId),
-      );
+      const categorySent = sentId(body, "categorySourceId", "categoryid");
+      const categorySourceId =
+        categorySent !== undefined ? categorySent : (existing.categorySourceId as string | null);
       const categoryChanged = categorySourceId !== existing.categorySourceId;
       const category = categoryChanged ? requireExpenseCategory(db, categorySourceId) : undefined;
       // `has`, not `??`: null removes the client or project (#276).
@@ -13614,7 +13618,8 @@ function updateTypedResourceImpl(
         body.fixedPriceAmount,
         body.fixed_price,
         body.fixedPrice,
-        body.flatRate,
+        // A project is read back with its price here too: only another value is a new price.
+        body.flatRate === existing.flatRate ? undefined : body.flatRate,
       );
       const rateIn = sentValue(body.rateAmount, body.rate);
       const prevCurrency = projectCurrency(db, (existing.clientSourceId as string | null) ?? null);
@@ -13636,7 +13641,8 @@ function updateTypedResourceImpl(
           : currencyChanged && existing.rateAmount
             ? fmt2(existing.rateAmount, currency)
             : (existing.rateAmount as string | null);
-      const dueDate = str(sentValue(body.dueDate, body.due_date, existing.dueDate));
+      const dueSent = sentId(body, "dueDate", "due_date");
+      const dueDate = dueSent !== undefined ? dueSent : (existing.dueDate as string | null);
       const manager = sentId(body, "projectManagerId", "project_manager_id");
       const projectManagerId =
         manager === undefined ? (existing.projectManagerId as string | null) : manager;
