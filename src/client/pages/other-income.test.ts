@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
+import type { TaxSlot } from "./other-income";
 import {
   OTHER_INCOME_CATEGORIES,
   categoryForSource,
+  editIncomeTax,
   otherIncomeCategoryOptions,
   otherIncomeSuggestedTaxes,
   otherIncomeTaxesOf,
@@ -175,6 +177,18 @@ describe("parseOtherIncomeCsv", () => {
 });
 
 describe("taxSlotsForNewAmount", () => {
+  it("recalculates the other saved tax when an override changes before the total", () => {
+    const saved = [
+      { name: "Tax A", percent: "5", amount: "4.00" },
+      { name: "Tax B", percent: "10", amount: "10.00" },
+    ];
+    const suggest = (amount: number, slots: TaxSlot[]) =>
+      otherIncomeSuggestedTaxes(amount, slots, () => false);
+    const edited = editIncomeTax(saved, suggest(114, saved), 0, { amount: "3", manual: true });
+    const next = taxSlotsForNewAmount(edited, suggest(114, edited));
+    expect(next.map((s, i) => s.amount || suggest(223, next)[i])).toEqual(["3", "20.00"]);
+  });
+
   it("keeps a manual tax when a partially typed amount happens to match it", () => {
     const slots = [{ name: "GST", percent: "10", amount: "1.00" }];
     // Replace 110 with 1100. While typing 11 the suggested tax is exactly 1.
@@ -224,6 +238,23 @@ describe("otherIncomeSuggestedTaxes (#437)", () => {
     const qst = { name: "QST", percent: "9" };
     expect(otherIncomeSuggestedTaxes(114.45, [gst, qst], compound)).toEqual(["5.00", "9.45"]);
     expect(otherIncomeSuggestedTaxes(114.45, [qst, gst], compound)).toEqual(["9.45", "5.00"]);
+  });
+  it("takes a tax typed by hand out of the amount before working out the other", () => {
+    // 114 with 4 typed for the first: 10% of the 100 left is 10, not 9.91.
+    const slots = [
+      { name: "Tax A", percent: "5", amount: "4.00" },
+      { name: "Tax B", percent: "10", amount: "" },
+    ];
+    expect(otherIncomeSuggestedTaxes(114, slots, compound)[1]).toBe("10.00");
+    // A tax with no rate is always typed, and is taken out the same way.
+    const [, rated] = [{ ...slots[0], percent: null }, slots[1]];
+    expect(
+      otherIncomeSuggestedTaxes(114, [{ ...slots[0], percent: null }, rated], compound)[1],
+    ).toBe("10.00");
+    // The typed one still says what its own rate gives, so an unchanged tax follows a new amount.
+    expect(
+      otherIncomeSuggestedTaxes(115, [{ ...slots[0], amount: "5.00" }, slots[1]], compound)[0],
+    ).toBe("5.00");
   });
   it("suggests nothing for an empty slot, a tax without a rate, or no amount", () => {
     expect(

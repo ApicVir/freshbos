@@ -116,24 +116,36 @@ export function otherIncomeTaxesOf(value: unknown): OtherIncomeTax[] {
 /**
  * The tax each of an entry's (up to two) taxes gives on its amount, which includes them: the
  * taxes are taken out of it as an expense's are (taxesInsideTotalMinor), so a 114.45
- * entry at 5% GST plus 9% compound QST gives 5.00 and 9.45. Null for a slot with no rate.
+ * entry at 5% GST plus 9% compound QST gives 5.00 and 9.45. A tax typed by hand, or without a rate,
+ * comes out of the amount first. Null for a slot with no rate.
  */
 export function otherIncomeSuggestedTaxes(
   amount: number | null,
-  slots: ReadonlyArray<{ name: string; percent: string | null }>,
+  slots: ReadonlyArray<{ name: string; percent: string | null; amount?: string }>,
   isCompound: (taxName: string) => boolean,
   currency?: string | null,
 ): Array<string | null> {
+  if (amount === null || amount <= 0) return slots.map(() => null);
   const used = slots.filter((s) => s.name);
-  if (amount === null || amount <= 0 || used.length === 0) return slots.map(() => null);
-  const rated = used.map((s) => ({ name: s.name, percent: s.percent, amount: 0 }));
-  // In the currency's decimals: 3 for KWD and the other three-decimal currencies (#481).
-  const split = splitExpenseTotal(amount, rated, isCompound, currency).taxes;
-  let i = 0;
+  const hasRate = (s: (typeof slots)[number]) => Number(s.percent) > 0;
+  /** What a slot's rate gives; `typed` keeps the amounts in the other slots as they are. */
+  const given = (own: (typeof slots)[number], typed: boolean) =>
+    // In the currency's decimals: 3 for KWD and the other three-decimal currencies (#481).
+    splitExpenseTotal(
+      amount,
+      used.map((s) =>
+        s !== own && s.amount?.trim() && (typed || !hasRate(s))
+          ? { name: s.name, percent: null, amount: s.amount }
+          : { name: s.name, percent: s.percent, amount: 0 },
+      ),
+      isCompound,
+      currency,
+    ).taxes[used.indexOf(own)].amount;
   return slots.map((s) => {
-    if (!s.name) return null;
-    const t = split[i++];
-    return Number(s.percent) > 0 ? t.amount : null;
+    if (!s.name || !hasRate(s)) return null;
+    // Two saved taxes that both follow their rates are worked out together, so each still matches.
+    const together = given(s, false);
+    return s.amount?.trim() && Number(s.amount) === Number(together) ? together : given(s, true);
   });
 }
 
@@ -154,6 +166,20 @@ export function taxSlotsForNewAmount<S extends { amount: string; manual?: boolea
       ? { ...s, amount: "" }
       : { ...s, manual: true };
   });
+}
+
+export type TaxSlot = { name: string; percent: string | null; amount: string; manual?: boolean };
+
+export function editIncomeTax(
+  slots: TaxSlot[],
+  suggested: ReadonlyArray<string | null>,
+  index: number,
+  patch: Partial<TaxSlot>,
+) {
+  // Identify the automatic tax before the edit changes what its rate would give.
+  const next = taxSlotsForNewAmount(slots, suggested);
+  next[index] = { ...slots[index], ...patch };
+  return next;
 }
 
 /** The columns Payments → Other Income exports, and the import reads back (with a few aliases). */

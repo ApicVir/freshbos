@@ -26,6 +26,7 @@ import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
 import {
   DEFAULT_OTHER_INCOME_CATEGORY,
   categoryForSource,
+  editIncomeTax,
   otherIncomeCategoryOptions,
   OTHER_INCOME_CSV_COLUMNS,
   otherIncomeSuggestedTaxes,
@@ -37,7 +38,7 @@ import {
 import type { OtherIncomeImportRow } from "./other-income";
 import { Modal } from "../components/form-bits";
 import { parseCsvRecords, readFileText } from "../lib/csv";
-import type { OtherIncomeTax } from "./other-income";
+import type { OtherIncomeTax, TaxSlot } from "./other-income";
 import { DatePicker } from "../components/date-input";
 import { paymentMethodOptions } from "./forms";
 import {
@@ -45,8 +46,6 @@ import {
   CreateTaxModal,
   useInlineCreateTax,
 } from "../components/kit/paper-editor-modals";
-
-type TaxSlot = { name: string; percent: string | null; amount: string; manual?: boolean };
 
 function rawOf(row: GenericRow | null): Record<string, unknown> {
   const raw = row?.rawJson as unknown;
@@ -126,8 +125,6 @@ export function OtherIncomeForm({
       amount: initialTaxes[i]?.amount ?? "",
     })),
   );
-  const setSlot = (i: number, patch: Partial<TaxSlot>) =>
-    setSlots((list) => list.map((s, j) => (j === i ? { ...s, ...patch } : s)));
   const extraTaxes = initialTaxes.slice(2);
 
   const taxOptions = useMemo(
@@ -165,6 +162,8 @@ export function OtherIncomeForm({
 
   /** The tax each rate gives on the tax-inclusive amount, compounding as invoices do. */
   const suggested = otherIncomeSuggestedTaxes(parseAmount(amount), slots, isCompound, currency);
+  const setSlot = (i: number, patch: Partial<TaxSlot>) =>
+    setSlots((list) => editIncomeTax(list, suggested, i, patch));
 
   const pending = create.isPending || update.isPending;
 

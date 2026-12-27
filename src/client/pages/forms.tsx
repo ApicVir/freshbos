@@ -82,6 +82,7 @@ import { useEditorTaxes } from "./documents/editor-taxes";
 import { useDuplicateExpenseCheck } from "../components/duplicate-expense-check";
 import {
   formatUnitCost,
+  lineAmountIn,
   moneyText,
   normalizeUnitCost,
   UNIT_COST_DECIMALS,
@@ -389,7 +390,9 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
     // At most UNIT_COST_DECIMALS, as stored: a 33.335 rate never shows as 33.334999084472656.
     const rate = normalizeUnitCost(amt(l.rate ?? l.unitCost ?? l.unit_cost ?? 0));
     const qty = lineQty(l);
-    const lineTotal = amt(l.lineTotal ?? l.amount) || rate * qty;
+    const lineTotal =
+      amt(l.lineTotal ?? l.amount) ||
+      lineAmountIn(qty, rate, String(raw?.currencyCode ?? raw?.currency_code ?? ""));
     const taxName1 = l.taxName1 ? String(l.taxName1) : undefined;
     const taxPercent1 = lineTaxPercent(l, 1) || undefined;
     const taxName2 = l.taxName2 ? String(l.taxName2) : undefined;
@@ -417,20 +420,6 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
       ...((l.itemSourceId ?? l.itemid) ? { itemSourceId: String(l.itemSourceId ?? l.itemid) } : {}),
     };
   });
-}
-
-export function computeTaxesFromPaperLines(
-  lines: PaperLineItem[],
-  explicitTaxes?: PaperTaxBreakdown[],
-  includeZeroTaxFallback = false,
-  discountPercent?: number,
-): PaperTaxBreakdown[] {
-  if (explicitTaxes && explicitTaxes.length > 0) return explicitTaxes;
-  const list = computeDocumentTotals(lines, { discountPercent }).taxes;
-  if (list.length === 0 && includeZeroTaxFallback) {
-    return [{ name: "Tax", amount: 0 }];
-  }
-  return list;
 }
 
 /** The editor's client picker: clients matching `q`, searched on the server (#492). */

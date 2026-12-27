@@ -167,6 +167,7 @@ import {
   lineCompounding,
 } from "../../shared/document-math";
 import { linesAfterDiscount } from "../../shared/credit-from-invoice";
+import { rawLineMoney } from "../../shared/stored-totals";
 import { booleanFlag } from "../../shared/freshbooks-flags";
 import { isTaxRoundedOnce } from "../../shared/tax-rounding";
 import type { StoredTaxLine } from "../../shared/tax-rounding";
@@ -2115,17 +2116,7 @@ function formatInvoiceRow(
       : rawLines.map((l, idx) => {
           const qty = String(l.qty ?? l.quantity ?? "1");
           const unitCostAmt = formatUnitCost(num(l.unit_cost ?? l.unitCost ?? 0));
-          const lineAmt =
-            l.amount != null
-              ? fmt2(l.amount, cur)
-              : storedMoney(
-                  fromMinor(lineAmountMinor(qty, unitCostAmt, moneyScale(cur)), moneyScale(cur)),
-                  cur,
-                );
-          const r1 = str(l.taxPercent1 ?? l.taxAmount1 ?? l.taxRate1) ?? "0";
-          const r2 = str(l.taxPercent2 ?? l.taxAmount2 ?? l.taxRate2) ?? "0";
-          const t1 = fmt2((num(lineAmt) * num(r1)) / 100, cur);
-          const t2 = fmt2((num(lineAmt) * num(r2)) / 100, cur);
+          const saved = rawLineMoney(l, cur);
           return {
             id: idx + 1,
             invoiceSourceId: inv.sourceId,
@@ -2140,15 +2131,15 @@ function formatInvoiceRow(
             unitCost: unitCostAmt,
             unit_cost: { amount: unitCostAmt, code: inv.currencyCode ?? baseCurrency },
             unitCostCurrencyCode: inv.currencyCode ?? baseCurrency,
-            amount: lineAmt,
+            amount: saved.amount,
             currencyCode: inv.currencyCode ?? baseCurrency,
             taxName1: str(l.taxName1),
-            taxRate1: r1,
-            taxAmount1: t1,
+            taxRate1: String(saved.rate1),
+            taxAmount1: saved.tax1,
             taxName2: str(l.taxName2),
-            taxRate2: r2,
-            taxAmount2: t2,
-            compoundedTax: Boolean(l.compounded_tax),
+            taxRate2: String(saved.rate2),
+            taxAmount2: saved.tax2,
+            compoundedTax: booleanFlag(l.compoundedTax ?? l.compounded_tax) ?? false,
             modernTimeEntriesJson: Array.isArray(l.modern_time_entries)
               ? l.modern_time_entries
               : [],
@@ -2253,17 +2244,7 @@ function formatEstimateRow(
       : rawLines.map((l, idx) => {
           const qty = String(l.qty ?? l.quantity ?? "1");
           const unitCostAmt = formatUnitCost(num(l.unit_cost ?? l.unitCost ?? 0));
-          const lineAmt =
-            l.amount != null
-              ? fmt2(l.amount, cur)
-              : storedMoney(
-                  fromMinor(lineAmountMinor(qty, unitCostAmt, moneyScale(cur)), moneyScale(cur)),
-                  cur,
-                );
-          const r1 = str(l.taxPercent1 ?? l.taxAmount1 ?? l.taxRate1) ?? "0";
-          const r2 = str(l.taxPercent2 ?? l.taxAmount2 ?? l.taxRate2) ?? "0";
-          const t1 = fmt2((num(lineAmt) * num(r1)) / 100, cur);
-          const t2 = fmt2((num(lineAmt) * num(r2)) / 100, cur);
+          const saved = rawLineMoney(l, cur);
           return {
             id: idx + 1,
             estimateSourceId: est.sourceId,
@@ -2278,15 +2259,15 @@ function formatEstimateRow(
             unitCost: unitCostAmt,
             unit_cost: { amount: unitCostAmt, code: est.currencyCode ?? baseCurrency },
             unitCostCurrencyCode: est.currencyCode ?? baseCurrency,
-            amount: lineAmt,
+            amount: saved.amount,
             currencyCode: est.currencyCode ?? baseCurrency,
             taxName1: str(l.taxName1),
-            taxRate1: r1,
-            taxAmount1: t1,
+            taxRate1: String(saved.rate1),
+            taxAmount1: saved.tax1,
             taxName2: str(l.taxName2),
-            taxRate2: r2,
-            taxAmount2: t2,
-            compoundedTax: Boolean(l.compounded_tax),
+            taxRate2: String(saved.rate2),
+            taxAmount2: saved.tax2,
+            compoundedTax: booleanFlag(l.compoundedTax ?? l.compounded_tax) ?? false,
             itemSourceId: null,
             taskSourceId: l.taskid ? String(l.taskid) : null,
             rawJson: l,

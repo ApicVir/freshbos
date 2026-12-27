@@ -353,7 +353,9 @@ function categoryIconProps(items: ExpenseCategoryItem[], id: string) {
   };
 }
 
-function expTaxAmount(e: ExpenseRow): number {
+/** The tax saved with the expense. Its raw copy can have only the rates (a FreshBooks import). */
+export function expTaxAmount(e: ExpenseRow): number {
+  if (e.tax_total != null) return e.tax_total;
   const raw = parseRaw(e);
   let total = 0;
   const t1 = raw.taxAmount1 as { amount?: string | number } | undefined;

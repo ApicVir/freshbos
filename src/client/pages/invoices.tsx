@@ -164,7 +164,7 @@ import {
   invoiceDeposit,
   documentStyle,
 } from "./documents/line-taxes";
-import { storedDocumentTotals } from "./documents/totals";
+import { storedDocumentTotals } from "../../shared/stored-totals";
 import { RECURRING_FREQUENCIES, frequencyCode } from "./documents/recurring-template";
 import { frequencyLabel } from "./recurring-schedule";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
@@ -2329,7 +2329,11 @@ export function InvoiceDetailPage() {
   const invPayments = (payments.data ?? []).filter((p) => p.invoiceSourceId === invoiceId);
 
   // Show the totals the server stored (same figures as the PDF and the client portal), never a recomputation.
-  const stored = storedDocumentTotals(inv.lines ?? rawLines, inv, taxNumbers);
+  const stored = storedDocumentTotals(
+    inv.lines ?? rawLines,
+    { ...inv, currencyCode: currency },
+    taxNumbers,
+  );
   const totalAmount = stored.total;
   // The server keeps paid/outstanding in sync with recorded payments; display what it says.
   const amountDue = inv.outstanding != null ? Number(inv.outstanding) : totalAmount;

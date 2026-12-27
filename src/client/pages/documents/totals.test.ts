@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { computeDocumentTotals, storedDocumentTotals } from "./totals";
+import { storedDocumentTotals } from "../../../shared/stored-totals";
+import { computeDocumentTotals } from "./totals";
 import { editorTaxes } from "./editor-taxes";
 
 it("shows an unnamed imported tax in the saved total like the PDF and ledger", () => {
