@@ -5620,7 +5620,7 @@ function computeDocumentLinesAndTotals(
       l.lateFee ? sum + docMath.lineMinor[i] + docMath.tax1Minor[i] + docMath.tax2Minor[i] : sum,
     0,
   );
-  const depositBase = fromMinor(docMath.totalMinor - lateFeeMinor, scale);
+  const depositBase = fromMinor(docMath.totalMinor - Math.max(0, lateFeeMinor), scale);
 
   return {
     lines,

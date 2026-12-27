@@ -145,7 +145,7 @@ export function computeDocumentTotals(
     taxes: taxesFromMap(taxMap, opts.taxNumbers, scale),
     taxTotal: fromMinor(math.taxMinor, scale),
     total: fromMinor(math.totalMinor, scale),
-    depositBase: fromMinor(math.totalMinor - lateFeeMinor, scale),
+    depositBase: fromMinor(math.totalMinor - Math.max(0, lateFeeMinor), scale),
   };
 }
 
