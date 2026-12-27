@@ -9,7 +9,7 @@ import { loadExpenseTaxSplit } from "../../server/repositories/tax-lines";
 import { billTaxes, isPostedBill } from "../../server/repositories/bill-tax";
 import { runReport } from "../../server/repositories/reports";
 import type { Params, Report } from "../../server/repositories/reports";
-import { bills, expenses, taxes } from "../../db/schema";
+import { bills, expenseCategories, expenses, taxes } from "../../db/schema";
 import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
 import { formatMinor, moneyDecimals, parseMinor, parseScaled } from "../../shared/money";
 import { isReceivableInvoice } from "../../shared/receivables";
@@ -877,6 +877,13 @@ export function compareFreshBooksReports(
   const baseCurrency = business.baseCurrency.toUpperCase();
   const redactor = new Redactor();
   const pairs = loadRecordPairs(sqlite, baseCurrency);
+  const categoryNames = new Set(
+    db
+      .select({ name: expenseCategories.category })
+      .from(expenseCategories)
+      .all()
+      .map((c) => nameKey(c.name ?? "")),
+  );
 
   const storedRuns = sqlite
     .prepare("SELECT source_id, report_type, raw_json FROM report_runs ORDER BY source_id")
@@ -1083,6 +1090,8 @@ export function compareFreshBooksReports(
             minor: (kids.get(k)?.minor ?? 0) + moneyToMinor(row.cells.at(-1) ?? 0, decimals),
           });
         }
+        // Money filed on a category itself and not on one below it has the key "".
+        const ownLabel = "(no subcategory)";
         const collectFbChildren = (
           item: JsonRecord,
         ): Map<string, { label: string; minor: number }> => {
@@ -1091,9 +1100,13 @@ export function compareFreshBooksReports(
           for (const child of item.children) {
             if (!isRecord(child)) continue;
             const desc = stringOrNull(child.description) ?? "Uncategorized";
-            const k = nameKey(desc);
+            // FreshBooks lists that money by kind of record ("Expenses"), with nothing below it.
+            const isOwn =
+              !(Array.isArray(child.children) && child.children.length) &&
+              !categoryNames.has(nameKey(desc));
+            const k = isOwn ? "" : nameKey(desc);
             map.set(k, {
-              label: desc,
+              label: isOwn ? ownLabel : desc,
               minor: (map.get(k)?.minor ?? 0) + moneyToMinor(child.total, decimals),
             });
           }
@@ -1103,14 +1116,18 @@ export function compareFreshBooksReports(
           section: "Income" | "Expense",
           parentLabel: string,
           parentAnon: string,
-          fbChildren: Map<string, { label: string; minor: number }> | undefined,
-          bbChildren: Map<string, { label: string; minor: number }> | undefined,
+          fbChildren: Map<string, { label: string; minor: number }>,
+          bbCategories: Map<string, { label: string; minor: number }>,
+          bbTotal: number,
         ) => {
-          if (!fbChildren?.size || !bbChildren?.size) return;
+          if (!fbChildren.size) return;
+          const bbOwn = [...bbCategories.values()].reduce((rest, c) => rest - c.minor, bbTotal);
+          const bbChildren = new Map(bbCategories).set("", { label: ownLabel, minor: bbOwn });
+          const childKeys = [...new Set([...fbChildren.keys(), ...bbChildren.keys()])].sort();
+          // Neither side has a category below this one: its own line says it all.
+          if (childKeys.length === 1) return;
           const pKey = nameKey(parentLabel);
-          for (const childKey of [
-            ...new Set([...fbChildren.keys(), ...bbChildren.keys()]),
-          ].sort()) {
+          for (const childKey of childKeys) {
             const childLabel =
               fbChildren.get(childKey)?.label ?? bbChildren.get(childKey)?.label ?? childKey;
             const childAnon = redactor.alias("category", `${pKey}:${childKey}`);
@@ -1142,7 +1159,7 @@ export function compareFreshBooksReports(
             bbRow ? moneyToMinor(bbRow.cells.at(-1) ?? 0, decimals) : 0,
           );
           // Below Sales, FreshBooks lists the kind of record ("Invoice", "Payment"), not a category.
-          if (isCogs) {
+          if (isCogs && bbRow) {
             const fbChildren = collectFbChildren(item);
             const bbCategories = new Map<string, { label: string; minor: number }>();
             const add = (label: string, minor: number) => {
@@ -1160,7 +1177,14 @@ export function compareFreshBooksReports(
                 add(group!, -minor);
               }
             }
-            compareChildren("Income", desc, anon, fbChildren, bbCategories);
+            compareChildren(
+              "Income",
+              desc,
+              anon,
+              fbChildren,
+              bbCategories,
+              moneyToMinor(bbRow.cells.at(-1) ?? 0, decimals),
+            );
           }
         }
         // Top-level expense categories (union of FreshBooks and BosBooks) and their second-level breakdown
@@ -1217,7 +1241,15 @@ export function compareFreshBooksReports(
             fbEntry?.minor ?? 0,
             bbEntry?.minor ?? 0,
           );
-          compareChildren("Expense", label, anon, fbEntry?.children, bbEntry?.children);
+          if (fbEntry && bbEntry)
+            compareChildren(
+              "Expense",
+              label,
+              anon,
+              fbEntry.children,
+              bbEntry.children,
+              bbEntry.minor,
+            );
         }
       } else if (bbType === "trial-balance") {
         const fbAccountsRaw = Array.isArray(resp.data) ? resp.data : null;

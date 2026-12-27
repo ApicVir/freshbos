@@ -4078,6 +4078,64 @@ describe("compareFreshBooksReports", () => {
     }
   });
 
+  it("shows an expense moved from a category to the one above it, also when nothing else is below", () => {
+    const books = seedMatchingBooks(process.env.DATABASE_URL!);
+    const { sqlite, db } = books;
+    try {
+      addExpenses(
+        books,
+        [
+          { id: 100, category: "Other Expenses", is_cogs: false },
+          { id: 101, category: "Hosting", parentid: 100, is_cogs: false },
+          { id: 200, category: "Cost of Goods Sold", is_cogs: true },
+          { id: 201, category: "Subcontractors", parentid: 200, is_cogs: true },
+        ],
+        [
+          { id: 4101, categoryid: 101, amount: "60.00" },
+          { id: 4102, categoryid: 100, amount: "15.00" },
+          { id: 4103, categoryid: 201, amount: "200.00" },
+        ],
+      );
+      changeReport(sqlite, "report:profitloss_entity", (r) => {
+        r.income = [
+          plLine("Sales", "1000.00"),
+          plLine("Cost of Goods Sold", "200.00", [plLine("Subcontractors", "200.00")]),
+        ];
+        r.expenses = [
+          // FreshBooks lists what is filed on "Other Expenses" itself by kind of record.
+          plLine("Other Expenses", "75.00", [
+            plLine("Hosting", "60.00", [plLine("Expenses", "60.00")]),
+            plLine("Expenses", "15.00"),
+          ]),
+          plLine("Software", "100.00", [plLine("Expenses", "100.00")]),
+        ];
+        r.total_income = plLine("Gross Profit", "800.00");
+        r.total_expenses = plLine("Total Expenses", "175.00");
+        r.net_profit = plLine("Net Profit (CAD)", "625.00");
+      });
+      const lines = () =>
+        compareFreshBooksReports(db, sqlite, { reportTypes: ["profit-loss"] }).differences.map(
+          (d) => [d.line, d.delta],
+        );
+      expect(lines()).toEqual([]);
+
+      const move = sqlite.prepare("UPDATE expenses SET category_source_id = ? WHERE source_id = ?");
+      move.run("100", "4101");
+      expect(lines()).toEqual([
+        ["Expense / Other Expenses / (no subcategory)", "+60.00"],
+        ["Expense / Other Expenses / Hosting", "-60.00"],
+      ]);
+      move.run("101", "4101");
+      move.run("200", "4103");
+      expect(lines()).toEqual([
+        ["Income / Cost of Goods Sold / (no subcategory)", "+200.00"],
+        ["Income / Cost of Goods Sold / Subcontractors", "-200.00"],
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("puts older trial balance and invoice details shapes under notCompared rather than passing them as equal", () => {
     const { sqlite, db } = seedMatchingBooks(process.env.DATABASE_URL!);
     const cad = (amount: string) => ({ amount, code: "CAD" });
