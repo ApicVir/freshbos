@@ -188,6 +188,7 @@ test("a charge whose expense was deleted can be booked again on the Banking page
   await api(page, "POST", `/api/banking/transactions/${encodeURIComponent(sourceId)}/unmatch`);
   await page.reload();
   await card.getByRole("button", { name: "Show transactions" }).click();
+  await expect(row).toContainText("No longer matched");
   await row.getByRole("button", { name: /^Create expense/ }).click();
   await page.getByRole("button", { name: "Match to it" }).click();
   await expect(row.getByRole("link", { name: "Matched" })).toBeVisible();

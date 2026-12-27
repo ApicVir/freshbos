@@ -1125,9 +1125,15 @@ function ConnectionCard({
                             <div
                               className="muted"
                               style={{ fontSize: 11.5, marginBottom: 4 }}
-                              title="Not booked as an expense automatically. Match it as a transfer in Reconcile, or create an expense if it is one."
+                              title={
+                                tx.reviewReason === "changed match"
+                                  ? "Not booked again automatically, because its expense may still be in the books. Match it, or create an expense."
+                                  : "Not booked as an expense automatically. Match it as a transfer in Reconcile, or create an expense if it is one."
+                              }
                             >
-                              Looks like a {tx.reviewReason}
+                              {tx.reviewReason === "changed match"
+                                ? "No longer matched"
+                                : `Looks like a ${tx.reviewReason}`}
                             </div>
                           ) : null}
                           {hasCategorySuggestion(tx) ? (
