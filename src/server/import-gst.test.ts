@@ -327,6 +327,21 @@ it("keeps the calculated percentage deposit when an imported estimate is sent ba
   expect(edited.depositAmount).toBe("500.00");
 });
 
+it("keeps an imported credit's compound tax when editing a returned line", async () => {
+  importDocument("creditNotes", 4515, [line(4000, qst)]);
+  const path = "resources/creditNotes/3";
+  const { lines } = await api("GET", path);
+  expect(lines[0]).toMatchObject({
+    taxRate1: "5",
+    taxRate2: "7.5",
+    compoundedTax: true,
+    taxAmount1: "2.00",
+    taxAmount2: "3.15",
+  });
+  const edited = await api("PUT", path, { lines: [{ ...lines[0], qty: 2 }] });
+  expect(edited.amount).toBe("90.30");
+});
+
 it("keeps tax rounded once when editing an imported credit's description", async () => {
   importDocument("creditNotes", 2280, [line(1010, qst), line(1010, qst)]);
   const path = "resources/creditNotes/3";

@@ -103,6 +103,8 @@ it("keeps the same credit lines across detail, list and older responses", async 
   expect(rows[0].lines).toEqual(lines);
   expect((await api("PUT", path, { ...listed, notes: "Updated" })).amount).toBe("199.50");
   const legacy = { ...lines[0] };
+  delete legacy.compoundedTax;
+  expect((await api("PUT", path, { lines: [legacy] })).amount).toBe("199.50");
   delete legacy.taxRate1;
   delete legacy.taxRate2;
   const edited = await api("PUT", path, { lines: [legacy], notes: "Earlier response" });

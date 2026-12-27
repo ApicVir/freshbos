@@ -791,8 +791,8 @@ function lineCopied(
 
 // A returned credit line's taxAmount is money. Include the rates so edits don't use it as a percent.
 export function creditLineWithRates(line: typeof creditNoteLines.$inferSelect) {
-  const { taxRate1 = null, taxRate2 = null } = lineCopied(line);
-  return { ...line, taxRate1, taxRate2 };
+  const { taxRate1 = null, taxRate2 = null, compoundedTax } = lineCopied(line);
+  return { ...line, taxRate1, taxRate2, compoundedTax: booleanFlag(compoundedTax) };
 }
 
 /** A document's lines, as fields for a copy of it. A late fee is left out: it was charged for that
@@ -14503,16 +14503,20 @@ function updateTypedResourceImpl(
       const existingLines = existing.lines as ReturnType<typeof creditLineWithRates>[];
       const lineCount = existingLines.length;
       const cnCurrency = (existing.currencyCode as string | null) || baseCurrency;
-      // Older responses omitted the rates. Repricing otherwise identical lines loses the discount.
-      const sentVersion = Array.isArray(body.lines) ? recordVersion(body.lines) : null;
+      // Fill missing tax fields from older responses for comparison only. Repricing loses the discount.
+      const sentLines = Array.isArray(body.lines)
+        ? body.lines.map((line, i) => {
+            if (!isRecord(line) || !existingLines[i]) return line;
+            const { taxRate1, taxRate2, compoundedTax } = existingLines[i];
+            return { taxRate1, taxRate2, compoundedTax, ...line };
+          })
+        : null;
       const replaceLines =
-        sentVersion !== null &&
+        sentLines !== null &&
         ([...DISCOUNT_KEYS, "discountTotal", "discount_total", "discount"].some(
           (key) => body[key] !== undefined,
         ) ||
-          (sentVersion !== recordVersion(existingLines) &&
-            sentVersion !==
-              recordVersion(existingLines.map(({ taxRate1, taxRate2, ...line }) => line))));
+          recordVersion(sentLines) !== recordVersion(existingLines));
       const math = replaceLines
         ? computeDocumentLinesAndTotals(
             body,
