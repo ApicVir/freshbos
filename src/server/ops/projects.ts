@@ -31,7 +31,6 @@ import {
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { seesAllProjects } from "../../shared/roles";
 import { getBusinessProfile, readSettings } from "../settings-store";
-import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
 import { quoteWording, usesQuotes } from "../../shared/document-i18n";
 import { asClientError, isRecord, mayRead, stringOrNull } from "./domain-shared";
 import {
@@ -368,9 +367,13 @@ export async function convertEstimateToProject(
         if (flat) linkFlatProjectToEstimate(ctx.db, est, id);
       }
       addProjectServices(ctx, id, found);
+      const raw = isRecord(est.rawJson) ? est.rawJson : {};
       ctx.db
         .update(estimates)
-        .set({ projectSourceId: id })
+        .set({
+          projectSourceId: id,
+          ...(targetId ? { rawJson: { ...raw, assigned_project_id: id } } : {}),
+        })
         .where(eq(estimates.sourceId, estimateSourceId))
         .run();
       return id;

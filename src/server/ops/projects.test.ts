@@ -412,6 +412,20 @@ describe("an estimate made into a flat-rate project is billed once", () => {
     expect((await s.billProject(project)).json).toMatchObject({ code: "already_billed" });
   });
 
+  it("keeps an assigned project separate even at the same price", async () => {
+    const s = await estimate();
+    const project = await s.createProject({
+      title: "Maintenance",
+      clientSourceId: "c-acme",
+      projectType: "fixed_price",
+      fixedPriceAmount: "1000.00",
+    });
+    await s.toProject({ projectSourceId: project });
+    expect((await s.toInvoice()).status).toBe(200);
+    expect((await s.billProject(project)).status).toBe(200);
+    expect(s.billed()).toBe(2000);
+  });
+
   it("leaves a project with a price of its own, and an hourly one, to be billed as well", async () => {
     const own = await estimate();
     const big = await own.createProject({

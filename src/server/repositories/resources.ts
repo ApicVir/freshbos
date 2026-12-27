@@ -4749,12 +4749,15 @@ function flatProjectMadeFrom(
   est: Parameters<typeof estimateSubtotal>[0] & {
     sourceId: string;
     projectSourceId?: string | null;
+    rawJson?: unknown;
   },
 ): typeof projects.$inferSelect | undefined {
   if (!est.projectSourceId) return undefined;
   const p = db.select().from(projects).where(eq(projects.sourceId, est.projectSourceId)).get();
   if (!p || !isFlatRateProject(p)) return undefined;
   const madeFrom = isRecord(p.rawJson) ? str(p.rawJson.estimate_source_id) : null;
+  if (!madeFrom && isRecord(est.rawJson) && est.rawJson.assigned_project_id === p.sourceId)
+    return undefined;
   // Projects made before that was kept are told by their price.
   const same = madeFrom
     ? madeFrom === est.sourceId
