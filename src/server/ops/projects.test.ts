@@ -497,6 +497,35 @@ describe("an estimate made into a flat-rate project is billed once", () => {
     }
   });
 
+  it.each([
+    ["USD", "1000", "400", "360.00", "540.00"],
+    ["JPY", "1000", "405", "364.00", "536.00"],
+    ["KWD", "100.125", "40.125", "36.112", "54.000"],
+  ])(
+    "applies the quoted percentage only to the part invoiced in %s",
+    async (currencyCode, price, part, net, left) => {
+      const s = await estimate();
+      s.t.db.update(schema.clients).set({ currencyCode }).run();
+      const lines = (unitCost: string) => [{ name: "Printing", qty: 1, unitCost }];
+      const quote = await s.call("PUT", "/api/resources/estimates/e1", {
+        currencyCode,
+        discountValue: 10,
+        lines: lines(price),
+      });
+      expect(quote.status).toBe(200);
+      const inv = await s.toInvoice();
+      const edited = await s.call("PUT", `/api/resources/invoices/${inv.json.data.sourceId}`, {
+        lines: lines(part),
+        discountValue: 10,
+      });
+      expect(edited.json.data.amount).toBe(net);
+      const project = await s.toProject();
+      const shown = await s.call("GET", `/api/resources/projects/${project}`);
+      expect(shown.json.data.billedAmount).toBe(net);
+      expect((await s.billProject(project)).json.data.amount).toBe(left);
+    },
+  );
+
   it("stays with the project made from it when the estimate is assigned to another one", async () => {
     const s = await estimate();
     const project = await s.toProject();

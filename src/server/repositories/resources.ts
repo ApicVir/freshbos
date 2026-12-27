@@ -6857,11 +6857,17 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
     // The project's price is the estimate's after its discount, so the estimate's invoice counts
     // after that discount too. One given on the invoice later doesn't put the project back to bill.
     const est = db
-      .select({ discount: estimates.discountTotal })
+      .select({ discount: estimates.discountTotal, rate: estimates.discountValue })
       .from(estimates)
       .where(eq(estimates.sourceId, origin))
       .get();
-    const discount = Math.abs(toThousandths(est?.discount ?? 0));
+    let discount = Math.abs(toThousandths(est?.discount ?? 0));
+    // A partial invoice gets the quoted percentage on just its share, rounded as on the invoice.
+    if (num(est?.rate) > 0) {
+      const part = currencyMinor(fromThousandths(estimateMinor), estimateCurrency);
+      const share = percentOfMinor(part, est?.rate, estimateCurrency);
+      discount = Math.min(discount, toThousandths(formatCurrencyMinor(share, estimateCurrency)));
+    }
     addBilled(-Math.max(0, Math.min(discount, estimateMinor)), estimateCurrency);
   }
   const billedAmount = fromThousandths(billedMinor);
