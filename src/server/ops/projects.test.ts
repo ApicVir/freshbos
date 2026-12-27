@@ -695,6 +695,22 @@ describe("an estimate made into a flat-rate project is billed once", () => {
 });
 
 describe("project manager", () => {
+  it("removes the manager and due date when the form sends null", async () => {
+    const s = await setup();
+    const id = await s.createProject({ title: "Proofs", dueDate: "2027-03-01" });
+    const path = `/api/resources/projects/${id}`;
+    const before = (await s.call("GET", path)).json.data;
+    expect(before.projectManagerId).toBeTruthy();
+    expect(before.dueDate).toBe("2027-03-01");
+    const saved = await s.call("PUT", path, { projectManagerId: null, dueDate: null });
+    expect(saved.status).toBe(200);
+    expect((await s.call("GET", path)).json.data).toMatchObject({
+      projectManagerId: null,
+      dueDate: null,
+      rawJson: { due_date: null },
+    });
+  });
+
   it("defaults to whoever creates the project, and can be any active team member", async () => {
     const s = await setup();
     const id = await s.createProject({ title: "Brand refresh", clientSourceId: "c-acme" });

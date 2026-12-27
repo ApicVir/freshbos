@@ -634,9 +634,18 @@ function str(value: unknown): string | null {
   return s.length > 0 ? s : null;
 }
 
-/** An id in an update, under either name: undefined when it's left out, null when it's cleared. */
+/**
+ * A field in an update that goes by several names: undefined when it's left out, null when it's
+ * cleared. A value under one name wins over a null under another: a record read back whole has
+ * `rateAmount: null` beside the `rate` just added to it.
+ */
+function sentValue(...values: unknown[]) {
+  return values.find((v) => v !== undefined && v !== null) ?? values.find((v) => v !== undefined);
+}
+
+/** An id, code or date in an update (sentValue), as text. */
 function sentId(body: Record<string, unknown>, key: string, alias: string) {
-  const value = body[key] !== undefined ? body[key] : body[alias];
+  const value = sentValue(body[key], body[alias]);
   return value === undefined ? undefined : str(value);
 }
 
@@ -1166,6 +1175,19 @@ function assertProjectTakesTime(db: DatabaseClient, projectSourceId: string | nu
   const vis = projectVisibility(p);
   if (vis === 1) throw httpError(400, "This project is deleted. Restore it to track time to it.");
   if (vis === 2) throw httpError(400, "This project is archived. Restore it to track time to it.");
+}
+
+function projectPrice(value: unknown, currency: string) {
+  return str(value) === null ? null : checkedFmt2(value, currency);
+}
+
+function projectAmounts(p: typeof projects.$inferSelect) {
+  // Older imports can have only flat_rate. A switch to hourly can leave the old price on file.
+  const fixedPriceAmount = p.fixedPriceAmount ?? p.flatRate;
+  const type = normalizeProjectType(p.projectType);
+  const price = type === "hourly_rate" ? p.rateAmount : fixedPriceAmount;
+  const amount = price ?? (!type ? p.rateAmount : null) ?? p.billedAmount ?? "0.00";
+  return { fixedPriceAmount, amount };
 }
 
 /** "fixed_price" / "hourly_rate" from the project type (or an older billing-method value), else null. */
@@ -3259,7 +3281,7 @@ function listResourcesUnpaged(
         rows.map((r) => ({
           ...r,
           ...names(r),
-          amount: r.fixedPriceAmount ?? r.flatRate ?? r.rateAmount ?? r.billedAmount ?? "0.00",
+          ...projectAmounts(r),
           currencyCode: baseCurrency,
           status: r.complete
             ? "complete"
@@ -4055,8 +4077,7 @@ export function getResource(
       return {
         ...proj,
         ...projectNames(db)(proj),
-        amount:
-          proj.fixedPriceAmount ?? proj.flatRate ?? proj.rateAmount ?? proj.billedAmount ?? "0.00",
+        ...projectAmounts(proj),
         status: proj.complete
           ? "complete"
           : proj.active === false
@@ -5248,7 +5269,7 @@ function assertNoLockedBillPayment(
  * sends dueDate): undefined when not sent, null to clear, else a real YYYY-MM-DD day.
  */
 function estimateValidUntilFromBody(body: Body): string | null | undefined {
-  const value = body.dueDate ?? body.due_date ?? body.validUntil;
+  const value = sentValue(body.dueDate, body.due_date, body.validUntil);
   if (value === undefined) return undefined;
   const v = str(value);
   if (!v) return null;
@@ -8537,8 +8558,8 @@ function assertOnlinePaymentEdit(
   if (type && type !== (str(existing.type) ?? type)) changed.push("payment method");
   const date = str(body.date);
   if (date && date !== str(existing.date)) changed.push("date");
-  const invoice = str(body.invoiceSourceId ?? body.invoiceid);
-  if (invoice && invoice !== str(existing.invoiceSourceId)) changed.push("invoice");
+  const invoice = sentId(body, "invoiceSourceId", "invoiceid");
+  if (invoice !== undefined && invoice !== str(existing.invoiceSourceId)) changed.push("invoice");
   const client = str(body.clientSourceId ?? body.clientid);
   if (client && client !== str(existing.clientSourceId)) changed.push("client");
   const { visibilityState: requestedVis } = normalizeVisibilityFields(body);
@@ -10593,23 +10614,16 @@ function createTypedResourceImpl(
       const fixedPriceIn =
         body.fixedPriceAmount ?? body.fixed_price ?? body.fixedPrice ?? body.flatRate;
       const currency = projectCurrency(db, clientSourceId);
-      const fixedPriceAmount =
-        fixedPriceIn !== undefined ? checkedFmt2(fixedPriceIn, currency) : null;
+      const fixedPriceAmount = projectPrice(fixedPriceIn, currency);
+      const rateAmount = projectPrice(body.rateAmount ?? body.rate, currency);
       // Flat rate only when asked for (or when only a fixed price is given); otherwise hourly.
       const projectType =
         normalizeProjectType(str(body.projectType ?? body.project_type)) ??
-        (fixedPriceAmount !== null &&
-        num(fixedPriceAmount) > 0 &&
-        body.rate === undefined &&
-        body.rateAmount === undefined
+        (fixedPriceAmount !== null && num(fixedPriceAmount) > 0 && rateAmount === null
           ? "fixed_price"
           : "hourly_rate");
       const billingMethod = normalizeBillingMethod(str(body.billingMethod ?? body.billing_method));
       const budget = projectBudgetSeconds(body);
-      const rateAmount =
-        body.rateAmount !== undefined || body.rate !== undefined
-          ? checkedFmt2(body.rateAmount ?? body.rate, currency)
-          : null;
       const projectSettings = checkedProjectSettings(db, body);
       const rawJson = {
         ...projectSettings,
@@ -11860,10 +11874,9 @@ function updateTypedResourceImpl(
         (body.pCountry ?? body.p_country ?? body.country) !== undefined
           ? str(body.pCountry ?? body.p_country ?? body.country)
           : (existing.pCountry as string | null);
+      const currencySent = sentId(body, "currencyCode", "currency_code");
       const currencyCode =
-        (body.currencyCode ?? body.currency_code) !== undefined
-          ? str(body.currencyCode ?? body.currency_code)
-          : (existing.currencyCode as string | null);
+        currencySent !== undefined ? currencySent : (existing.currencyCode as string | null);
       const note =
         (body.note ?? body.notes) !== undefined
           ? str(body.note ?? body.notes)
@@ -12250,11 +12263,9 @@ function updateTypedResourceImpl(
         style,
       );
 
-      const projectLinkUpdate =
-        (body.projectSourceId ?? body.project_id ?? body.projectid) !== undefined;
-      const nextProjectSourceId = projectLinkUpdate
-        ? str(body.projectSourceId ?? body.project_id ?? body.projectid)
-        : null;
+      const projectLink = sentValue(body.projectSourceId, body.project_id, body.projectid);
+      const projectLinkUpdate = projectLink !== undefined;
+      const nextProjectSourceId = str(projectLink);
       if (projectLinkUpdate) assertInvoiceProject(db, nextProjectSourceId, clientSourceId);
       // A payment schedule (checked against the new total) replaces a deposit; one already saved is kept
       // unless the request changes it, and must still add up when the invoice's amounts change.
@@ -12892,10 +12903,18 @@ function updateTypedResourceImpl(
         (body.note ?? body.notes) !== undefined
           ? str(body.note ?? body.notes)
           : (existing.note as string | null);
-      const invoiceSourceId =
-        str(body.invoiceSourceId ?? body.invoiceid) ?? (existing.invoiceSourceId as string | null);
       const requestedClient = str(body.clientSourceId ?? body.clientid);
       const previousInvoiceSourceId = (existing.invoiceSourceId as string | null) ?? null;
+      const invoiceSent = sentId(body, "invoiceSourceId", "invoiceid");
+      // A payment on account is a credit instead of a payment row (#1407).
+      if (previousInvoiceSourceId && invoiceSent === null)
+        throw httpError(
+          400,
+          existing.fromCredit || existing.creditNoteSourceId
+            ? "Delete this credit payment to return the credit to the client."
+            : "To keep this payment as credit, delete it and record it again for the client without an invoice.",
+        );
+      const invoiceSourceId = invoiceSent ?? previousInvoiceSourceId;
       const previousClientSourceId = (existing.clientSourceId as string | null) ?? null;
       let clientSourceId = requestedClient ?? previousClientSourceId;
       const relinking =
@@ -13085,12 +13104,11 @@ function updateTypedResourceImpl(
         (body.notes ?? body.description) !== undefined
           ? str(body.notes ?? body.description)
           : (existing.notes as string | null);
+      const categorySent = sentId(body, "categorySourceId", "categoryid");
       const categorySourceId =
-        (body.categorySourceId ?? body.categoryid) !== undefined
-          ? str(body.categorySourceId ?? body.categoryid)
-          : (existing.categorySourceId as string | null);
-      if (categorySourceId !== existing.categorySourceId)
-        requireExpenseCategory(db, categorySourceId);
+        categorySent !== undefined ? categorySent : (existing.categorySourceId as string | null);
+      const categoryChanged = categorySourceId !== existing.categorySourceId;
+      const category = categoryChanged ? requireExpenseCategory(db, categorySourceId) : undefined;
       // `has`, not `??`: null removes the client or project (#276).
       const clientSourceId = has("clientSourceId", "clientid")
         ? str(body.clientSourceId ?? body.clientid)
@@ -13319,9 +13337,13 @@ function updateTypedResourceImpl(
         ...prevRaw,
         vendor,
         notes: notes ?? "",
-        categoryid: categorySourceId
-          ? Number(categorySourceId) || categorySourceId
-          : prevRaw.categoryid,
+        ...(categoryChanged
+          ? {
+              categoryid: Number(categorySourceId) || categorySourceId,
+              category_name: category?.category ?? null,
+              is_cogs: Boolean(category?.isCogs),
+            }
+          : {}),
         clientid: clientSourceId ? Number(clientSourceId) || 0 : 0,
         projectid: projectSourceId ? Number(projectSourceId) || 0 : 0,
         amount: moneyObj(amountVal, currency),
@@ -13356,6 +13378,7 @@ function updateTypedResourceImpl(
           vendor,
           notes,
           categorySourceId,
+          ...(categoryChanged ? { isCogs: Boolean(category?.isCogs) } : {}),
           clientSourceId,
           projectSourceId,
           invoiceSourceId,
@@ -13464,8 +13487,8 @@ function updateTypedResourceImpl(
           : (existing.description as string | null);
       const sku = body.sku !== undefined ? str(body.sku) : (existing.sku as string | null);
       // "0" / "" = no tax, like on create.
-      const tax1In = body.tax1SourceId ?? body.tax1 ?? body.taxSourceId;
-      const tax2In = body.tax2SourceId ?? body.tax2;
+      const tax1In = sentValue(body.tax1SourceId, body.tax1, body.taxSourceId);
+      const tax2In = sentValue(body.tax2SourceId, body.tax2);
       const tax1 =
         tax1In !== undefined
           ? (str(tax1In) ?? "0")
@@ -13628,9 +13651,14 @@ function updateTypedResourceImpl(
         : existing.budget != null && existing.budget !== ""
           ? Number(existing.budget)
           : null;
-      const fixedPriceIn =
-        body.fixedPriceAmount ?? body.fixed_price ?? body.fixedPrice ?? body.flatRate;
-      const rateIn = body.rateAmount ?? body.rate;
+      const fixedPriceIn = sentValue(
+        body.fixedPriceAmount,
+        body.fixed_price,
+        body.fixedPrice,
+        // A project is read back with its price here too: only another value is a new price.
+        body.flatRate === existing.flatRate ? undefined : body.flatRate,
+      );
+      const rateIn = sentValue(body.rateAmount, body.rate);
       const prevCurrency = projectCurrency(db, (existing.clientSourceId as string | null) ?? null);
       const currency = projectCurrency(db, clientSourceId);
       const currencyChanged = currency.toUpperCase() !== prevCurrency.toUpperCase();
@@ -13640,24 +13668,21 @@ function updateTypedResourceImpl(
         assertStoredRateFitsCurrency(existing.rateAmount, currency);
       const fixedPriceAmount =
         fixedPriceIn !== undefined
-          ? checkedFmt2(fixedPriceIn, currency)
+          ? projectPrice(fixedPriceIn, currency)
           : currencyChanged && existing.fixedPriceAmount
             ? fmt2(existing.fixedPriceAmount, currency)
             : (existing.fixedPriceAmount as string | null);
       const rateAmount =
         rateIn !== undefined
-          ? checkedFmt2(rateIn, currency)
+          ? projectPrice(rateIn, currency)
           : currencyChanged && existing.rateAmount
             ? fmt2(existing.rateAmount, currency)
             : (existing.rateAmount as string | null);
-      const dueDate =
-        (body.dueDate ?? body.due_date) !== undefined
-          ? str(body.dueDate ?? body.due_date)
-          : (existing.dueDate as string | null);
+      const dueSent = sentId(body, "dueDate", "due_date");
+      const dueDate = dueSent !== undefined ? dueSent : (existing.dueDate as string | null);
+      const manager = sentId(body, "projectManagerId", "project_manager_id");
       const projectManagerId =
-        (body.projectManagerId ?? body.project_manager_id) !== undefined
-          ? str(body.projectManagerId ?? body.project_manager_id)
-          : (existing.projectManagerId as string | null);
+        manager === undefined ? (existing.projectManagerId as string | null) : manager;
       const complete =
         body.complete !== undefined ? Boolean(body.complete) : Boolean(existing.complete);
       const visIn = requestedVis;
@@ -13683,6 +13708,9 @@ function updateTypedResourceImpl(
         rate: rateAmount,
         budget,
         due_date: dueDate,
+        ...(projectManagerId !== existing.projectManagerId
+          ? { project_manager_id: projectManagerId, project_manager_name: null }
+          : {}),
         complete,
         active,
         updated_at: nowIso.slice(0, 19),
@@ -13802,8 +13830,8 @@ function updateTypedResourceImpl(
         vis_state: visibilityState ?? 0,
       };
       if (body.description !== undefined) nextRaw.description = str(body.description) ?? "";
-      const tax1In = body.tax1 ?? body.tax1SourceId ?? body.taxSourceId ?? body.tax_id;
-      const tax2In = body.tax2 ?? body.tax2SourceId ?? body.tax_2_source_id;
+      const tax1In = sentValue(body.tax1, body.tax1SourceId, body.taxSourceId, body.tax_id);
+      const tax2In = sentValue(body.tax2, body.tax2SourceId, body.tax_2_source_id);
       if (tax1In !== undefined) {
         const v = str(tax1In);
         nextRaw.tax1 = v && v !== "0" ? v : null;
@@ -13949,10 +13977,9 @@ function updateTypedResourceImpl(
       const taskSent = sentId(body, "taskSourceId", "task_id");
       const taskSourceId =
         taskSent !== undefined ? taskSent : (existing.taskSourceId as string | null);
+      const invoiceSent = sentId(body, "invoiceSourceId", "invoice_id");
       const invoiceSourceId =
-        (body.invoiceSourceId ?? body.invoice_id) !== undefined
-          ? str(body.invoiceSourceId ?? body.invoice_id)
-          : (existing.invoiceSourceId as string | null);
+        invoiceSent !== undefined ? invoiceSent : (existing.invoiceSourceId as string | null);
       // Who logged it: owners, admins and managers can move an entry to another team member
       // (src/server/ops/record-scope.ts checks who may). Never cleared.
       const identitySourceId =
@@ -14610,7 +14637,7 @@ function updateTypedResourceImpl(
         body.date !== undefined
           ? otherIncomeDateFromBody(body.date)
           : (existing.date as string | null);
-      const currencySent = (body.currencyCode ?? body.currency_code) !== undefined;
+      const currencySent = body.currencyCode !== undefined || body.currency_code !== undefined;
       const currencyCode = currencySent
         ? otherIncomeCurrencyFromBody(body.currencyCode ?? body.currency_code)
         : (existing.currencyCode as string | null);
