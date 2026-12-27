@@ -1504,7 +1504,15 @@ function parseStatement(
         (line) => !line.moneyIn === isCharge && (!line.currency || line.currency === currency),
       );
 
+  const matchedWithOthers = new Set(multipleMatchIds(db, "expense"));
+  const seenExpenses = new Set<string>();
   for (const tx of existingBankTxs) {
+    // No individual part of a grouped expense has to equal its full amount.
+    if (tx.matchedExpenseSourceId) {
+      if (seenExpenses.has(tx.matchedExpenseSourceId))
+        matchedWithOthers.add(tx.matchedExpenseSourceId);
+      seenExpenses.add(tx.matchedExpenseSourceId);
+    }
     const raw = isRecord(tx.rawJson) ? tx.rawJson : {};
     const imported =
       typeof raw.expenseSourceId === "string" && !raw.fit_id ? raw.expenseSourceId : null;
@@ -1538,8 +1546,6 @@ function parseStatement(
     const sig = statementSignature(date, -amount, name, currency);
     return Boolean(existingBySig.get(sig)?.[0]?.txId);
   };
-  // One of several records of another transaction: it is accounted for already.
-  const matchedWithOthers = new Set(multipleMatchIds(db, "expense"));
   for (const exp of existingExpenses) {
     if (
       exp.visibilityState === 1 ||
