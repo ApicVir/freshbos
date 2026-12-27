@@ -15,7 +15,7 @@ import type { ImportJobView } from "./import-job";
 import { remindersPendingAt, runInvoiceSteps, runRemindersStep } from "../reminders/reminders";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { addIsoDays } from "../../shared/late-payments";
-import { lockedPostingsFingerprint } from "../repositories/reports";
+import { lockedPostingsFingerprint, runReport } from "../repositories/reports";
 import { dueProfiles } from "../recurring/recurring";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
@@ -423,6 +423,48 @@ describe("clients deleted in FreshBooks whose records stay live", () => {
     expect(statements.length).toBeGreaterThan(0);
     for (const query of statements)
       expect((query.match(/\bUNION\b/g) ?? []).length + 1, query).toBeLessThanOrEqual(5);
+  });
+
+  it("leaves a template that can't bill its deleted client out of recurring revenue until restored", async () => {
+    const { app, fb, run } = await setup();
+    const data = fb.state.data;
+    data.deleted.clients.push({ ...data.deleted.clients[0]!, id: 6301, userid: 6301 });
+    data.invoiceProfiles.push({
+      ...data.invoiceProfiles[0]!,
+      id: 44001,
+      profileid: 44001,
+      customerid: 6301,
+    });
+    expect((await run()).status).toBe("completed");
+    const today = businessToday(loadReportBusinessInfo(app.db));
+    const revenue = () =>
+      runReport(app.db, "recurring-revenue", {
+        start: today,
+        end: today,
+        currency: "USD",
+      }).rows.find((r) => r.kind === "total")!.cells[1] as number;
+    const before = revenue();
+    // Imported templates arrive paused. Resumed, this one still never bills.
+    expect(
+      (
+        await app.request("PUT", "/api/resources/recurringProfiles/44001", {
+          status: "Active",
+          nextDate: "2099-01-01",
+        })
+      ).status,
+    ).toBe(200);
+    expect(dueProfiles(app.db, "2099-01-01").map((p) => p.sourceId)).not.toContain("44001");
+    expect(revenue()).toBe(before);
+    // What Recurring Templates reads to show it as Stopped.
+    const picked = await app.request("GET", "/api/clients/pick?ids=6301");
+    expect(picked.json.data[0]).toMatchObject({
+      visibilityState: 2,
+      rawJson: { deleted_in_freshbooks: true },
+    });
+
+    await app.request("POST", "/api/resources/clients/6301/actions/restore", {});
+    expect(dueProfiles(app.db, "2099-01-01").map((p) => p.sourceId)).toContain("44001");
+    expect(revenue()).toBeGreaterThan(before);
   });
 
   it("respects local client id conflicts, ignores lock date for clients, survives search[vis_state] refusal, and avoids unnecessary calls", async () => {
