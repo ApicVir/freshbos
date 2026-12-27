@@ -14,15 +14,22 @@ import { expect, it } from "vite-plus/test";
 const PRICE = String.raw`(?:rate|cost|price|unitCost|unitCostAmount|unit_cost|unit_cost_amount)`;
 const QTY = String.raw`(?:qty|quantity|hours)`;
 const OPEN = String.raw`\(?(?:(?:Number|num|n)\()?[\w.]*?`;
-const BY_HAND = [
+const LINE = [
   new RegExp(String.raw`\b${QTY}\)*\s*\*\s*${OPEN}${PRICE}\b`, "i"),
   new RegExp(String.raw`\b${PRICE}\)*\s*\*\s*${OPEN}${QTY}\b`, "i"),
+];
+const MONEY = /tax|amount|amt\b|total|gross|base\b|price|cost|minor|cents|discount/i;
+const PERCENT = [
   // amount * rate / 100, and a tax taken out of a total: / (100 + rate)
-  new RegExp(String.raw`\*\s*${OPEN}(?:rate|percent|pct|r)\w*(?:\([^)]*\))?\)*\s*\/\s*100\b`, "i"),
+  new RegExp(
+    String.raw`\*\s*${OPEN}(?:(?:rate|percent|pct)\w*|\br\d*)(?:\([^)]*\))?\)*\s*\/\s*100\b`,
+    "i",
+  ),
   /\/\s*\(100\s*\+/,
 ];
 const byHand = (line: string) =>
-  !/^\s*(?:\*|\/\/|\/\*)/.test(line) && BY_HAND.some((re) => re.test(line));
+  !/^\s*(?:\*|\/\/|\/\*)/.test(line) &&
+  (LINE.some((re) => re.test(line)) || (MONEY.test(line) && PERCENT.some((re) => re.test(line))));
 
 const ALLOWED = new Set([
   "src/shared/document-math.ts", // the rule itself
@@ -36,7 +43,14 @@ it.each([
   "const taxAmount1 = (amount * rawLineTaxPercent(l, 1)) / 100;",
   "const t1 = fmt2((num(lineAmt) * num(r1)) / 100, cur);",
   "const tax = (total * rate) / (100 + rate);",
+  "const levy = (subtotal * rate) / 100;",
 ])("spots %s", (line) => expect(byHand(line)).toBe(true));
+
+it.each([
+  "const filled = totalWidth * progress / 100;",
+  "const opacity = (alpha * percent) / 100;",
+  "const zoom = width / (100 + padding);",
+])("allows non-money arithmetic in %s", (line) => expect(byHand(line)).toBe(false));
 
 const root = path.resolve(__dirname, "../..");
 // Only skipped for a source archive (no .git entry), as in no-personal-data.test.ts.
