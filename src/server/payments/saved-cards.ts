@@ -691,7 +691,7 @@ export function setAutoBillState(
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
   const prev = isRecord(raw.autobill) ? (raw.autobill as AutoBillState) : null;
   if (prev?.status === "paid" && next.status !== "paid") return;
-  if (prev?.method === "bank" && (next.status === "paid" || next.status === "failed"))
+  if (next.status === "paid" || next.status === "failed")
     db.delete(autobillRetries)
       .where(
         and(

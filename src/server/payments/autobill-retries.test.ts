@@ -10,6 +10,7 @@ import { deliverNotificationEmails } from "../notifications/notification-emails"
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { autoBillRetriesPendingAt, runAutoBillRetriesStep } from "./autobill-retries";
+import { reconcileSavedCharge, SAVED_CHARGE_GIVE_UP_MS } from "./saved-charge-reconcile";
 import { AUTOBILL_RETRY_DELAY_MS, autoBillInvoice, getSavedCard } from "./saved-cards";
 
 const WEBHOOK_SECRET = "whsec_test";
@@ -133,6 +134,10 @@ function fakeStripe(
           ...made.get(pi[1]),
         });
       }
+      if (method === "POST" && /^\/v1\/payment_methods\/[^/]+\/detach$/.test(u.pathname))
+        return Response.json({ id: u.pathname.split("/")[3], object: "payment_method" });
+      if (method === "GET" && u.pathname === "/v1/payment_intents")
+        return Response.json({ object: "list", has_more: false, data: [] });
       if (method === "POST" && u.pathname === "/v1/refunds")
         return Response.json({
           id: "re_manual",
@@ -1516,6 +1521,100 @@ describe("a scheduled retry charges only the client and amount that were decline
       expect(s.events("invoice.autobill_retrying")).toHaveLength(0);
       await s.retries(due());
       expect(stripe.charges()).toHaveLength(1);
+    });
+
+    it("refuses Retry payment while a bank debit is pending, and replaces any leftover pending row once failed", async () => {
+      const { s, stripe, inv } = await chargedInvoice("bank");
+      // While the debit is genuinely pending in Stripe, Retry payment is refused and keeps the row.
+      const blocked = await s.t.request("POST", `/api/invoices/${inv}/autopay`, {});
+      expect(blocked.status).toBe(409);
+      expect(s.retryRows(inv)[0].status).toBe("pending");
+      // If a pending row ever lingers after the invoice state is failed, Retry payment replaces it.
+      const raw = s.invoice(inv).rawJson as Record<string, any>;
+      s.t.db
+        .update(schema.invoices)
+        .set({ rawJson: { ...raw, autobill: { ...raw.autobill, status: "failed" } } })
+        .where(eq(schema.invoices.sourceId, inv))
+        .run();
+      const retried = await s.t.request("POST", `/api/invoices/${inv}/autopay`, {});
+      expect(retried.status, JSON.stringify(retried.json)).toBe(200);
+      expect(stripe.charges()).toHaveLength(2);
+      expect(s.retryRows(inv)[0]).toMatchObject({ attempt: 2, trigger: "manual", status: "done" });
+    });
+
+    it("clears or handles pending rows across network errors, removed accounts, online-off, and delete/restore", async () => {
+      // 1. Deleted and restored while pending still honors the payment limit.
+      const restored = await chargedInvoice("bank");
+      expect(
+        (await restored.s.t.request("DELETE", `/api/resources/invoices/${restored.inv}`)).status,
+      ).toBe(200);
+      expect(
+        (
+          await restored.s.t.request("POST", "/api/invoices/bulk", {
+            action: "restore",
+            sourceIds: [restored.inv],
+          })
+        ).status,
+      ).toBe(200);
+      const id = await restored.byCheck(100);
+      expect((await restored.s.t.request("DELETE", `/api/resources/payments/${id}`)).status).toBe(
+        200,
+      );
+      await restored.failDebit();
+      await expectNotCharged(restored);
+
+      // 2. Removing the saved bank account while pending doesn't leave a stuck pending row.
+      const removed = await chargedInvoice("bank");
+      expect(
+        (
+          await removed.s.t.request(
+            "DELETE",
+            `/api/clients/${removed.s.client.sourceId}/saved-card`,
+          )
+        ).status,
+      ).toBe(200);
+      await removed.failDebit();
+      await removed.s.retries(due());
+      expect(removed.stripe.charges()).toHaveLength(1);
+      expect(removed.s.retryRows(removed.inv)[0].status).toBe("done");
+
+      // 3. Turning off online payments while pending skips cleanly without a stuck pending row.
+      const turnedOff = await chargedInvoice("bank");
+      expect(
+        (
+          await turnedOff.s.t.request("PUT", `/api/resources/invoices/${turnedOff.inv}`, {
+            onlinePaymentsEnabled: false,
+          })
+        ).status,
+      ).toBe(200);
+      await turnedOff.failDebit();
+      await turnedOff.s.retries(due());
+      expect(turnedOff.stripe.charges()).toHaveLength(1);
+      expect(turnedOff.s.retryRows(turnedOff.inv)[0].status).toBe("done");
+
+      // 4. Clearing a network_error bank debit via reconcile deletes the pending row so Retry payment works.
+      const s = await setup();
+      s.saveMethod("us_bank_account");
+      const inv = s.sentInvoice(100);
+      fakeStripe({ down: true });
+      const started = await autoBillInvoice(s.t.db, STRIPE, inv, {
+        recordEvent: s.t.services.recordEvent,
+      });
+      expect(started.status).toBe("failed");
+      expect(s.state(inv).status).toBe("pending");
+      expect(s.retryRows(inv)[0].status).toBe("pending");
+      const after = fakeStripe({ charges: ["succeed"] });
+      const outcome = await reconcileSavedCharge(
+        { db: s.t.db, sqlite: s.t.sqlite, services: s.t.services },
+        STRIPE,
+        inv,
+        { now: Date.now() + SAVED_CHARGE_GIVE_UP_MS + 1000 },
+      );
+      expect(outcome).toBe("cleared");
+      expect(s.retryRows(inv)).toHaveLength(0);
+      const manual = await s.t.request("POST", `/api/invoices/${inv}/autopay`, {});
+      expect(manual.status, JSON.stringify(manual.json)).toBe(200);
+      expect(after.charges()).toHaveLength(1);
     });
 
     it.each([

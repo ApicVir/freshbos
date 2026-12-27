@@ -22,7 +22,7 @@
  * invoice moved to another client or paid in full meanwhile isn't charged; it is declined, and the
  * owner can use Retry payment.
  */
-import { and, asc, eq, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { autobillRetries, clientPaymentMethods, clients, invoices } from "../../db/schema";
 import { fromStripeAmount } from "../../shared/gateway-amounts";
@@ -275,14 +275,14 @@ export async function retryAutoBillNow(
     throw new RetryError(409, "This invoice has no failed automatic payment to retry.");
   const attempt = Math.max(1, state.attempt ?? 1) + 1;
   const nowIso = new Date().toISOString();
-  // The scheduled retry, if there is one, is replaced by this one.
+  // The scheduled retry (or a leftover pending row), if there is one, is replaced by this one.
   deps.db
     .update(autobillRetries)
     .set({ status: "canceled", detail: "Replaced by Retry payment", updatedAt: nowIso })
     .where(
       and(
         eq(autobillRetries.invoiceSourceId, invoiceSourceId),
-        eq(autobillRetries.status, "scheduled"),
+        inArray(autobillRetries.status, ["pending", "scheduled"]),
       ),
     )
     .run();
