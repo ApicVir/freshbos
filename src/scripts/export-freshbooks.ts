@@ -7,7 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getConfig } from "./lib/config";
 import { createChecksum, FreshBooksClient } from "./lib/freshbooks-client";
-import { FRESHBOOKS_USERS_ME_PATH } from "../server/freshbooks/client";
+import { FreshBooksApiError, FRESHBOOKS_USERS_ME_PATH } from "../server/freshbooks/client";
 import { allFreshBooksEndpoints } from "../shared/freshbooks-endpoints";
 import { sourceId as recordSourceId } from "../importers/context";
 import { missingClientIdsFromRecords } from "../importers/records";
@@ -33,7 +33,8 @@ if (!accessToken) {
   process.exit(1);
 }
 
-const client = new FreshBooksClient({ ...config, freshBooksAccessToken: accessToken });
+// The same object, not a copy: the client reads the ids that are filled in below.
+const client = new FreshBooksClient(Object.assign(config, { freshBooksAccessToken: accessToken }));
 // The account id, business id and UUID are discovered from /users/me; set
 // FRESHBOOKS_BUSINESS_ID to choose a business when the login has several.
 const businessIdentity = await discoverBusinessIdentity();
@@ -169,10 +170,10 @@ async function exportDependentEndpoint(
         files.push(path.relative(exportDir, filePath));
         allRecords.push({ parentEndpointId, parentSourceId: id, response: raw });
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (message.includes("404 Not Found")) {
+        if (error instanceof FreshBooksApiError && error.status === 404) {
           continue;
         }
+        const message = error instanceof Error ? error.message : String(error);
         errors.push(`${parentEndpointId}:${id}: ${message}`);
         allRecords.push({ parentEndpointId, parentSourceId: id, error: message });
       }
