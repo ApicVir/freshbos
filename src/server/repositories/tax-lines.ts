@@ -52,6 +52,8 @@ export type TaxLine = {
   currencyCode: string;
   taxName: string;
   rate: string | null;
+  /** Every rate of this tax on a vendor bill, whose lines are added up per tax. */
+  rates?: string[];
   /** Effect on the tax owed: + tax charged on a sale, − a sales credit or recoverable tax paid. */
   owedMinor: number;
   /**
@@ -553,6 +555,7 @@ export function billTaxLines(db: DatabaseClient, rules: TaxRules, baseCurrency: 
         currencyCode: currency,
         taxName: t.name,
         rate: t.percent,
+        rates: t.percents,
         owedMinor: -t.amountMinor,
         taxableMinor: bases.get(t.name) ?? null,
         docTaxedMinor,
