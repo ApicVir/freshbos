@@ -419,24 +419,24 @@ async function runHeldAttempt(
     .get();
   if (row?.trigger === "schedule") {
     const currency = (inv.currencyCode || loadReportBusinessInfo(db).baseCurrency).toUpperCase();
-    const declined = await declinedCharge(deps, row, inv.clientSourceId, state);
     const stop = (message: string) => giveUp(deps, inv, attempt, message);
     // What's due now was paid once since, and that money went back (recomputeInvoiceBalances).
     if (row.amountMinor === 0)
       return stop(
-        "The invoice was paid after its automatic charge was declined, and that payment was refunded or removed since, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge what's due.",
+        "The invoice was paid after its automatic charge started, and that payment was refunded or removed since, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge what's due.",
       );
+    const declined = await declinedCharge(deps, row, inv.clientSourceId, state);
     if (!declined)
       return stop(
         "BosBooks couldn't confirm which client and amount the declined charge was for, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge it.",
       );
     if (declined.clientSourceId !== inv.clientSourceId)
       return stop(
-        "The invoice was moved to another client after its automatic charge was declined, so no card was charged again automatically. Check the invoice, then use Retry payment to charge the client's saved card or bank account.",
+        "The invoice was moved to another client after its automatic charge started, so no card was charged again automatically. Check the invoice, then use Retry payment to charge the client's saved card or bank account.",
       );
     if (declined.currency !== currency)
       return stop(
-        "The invoice's currency changed after its automatic charge was declined, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge it.",
+        "The invoice's currency changed after its automatic charge started, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge it.",
       );
     maxMinor = declined.amountMinor;
   }
