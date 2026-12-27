@@ -789,6 +789,12 @@ function lineCopied(
   };
 }
 
+// A returned credit line's taxAmount is money. Include the rates so edits don't use it as a percent.
+export function creditLineWithRates(line: typeof creditNoteLines.$inferSelect) {
+  const { taxRate1 = null, taxRate2 = null } = lineCopied(line);
+  return { ...line, taxRate1, taxRate2 };
+}
+
 /** A document's lines, as fields for a copy of it. A late fee is left out: it was charged for that
  *  document being paid late, and the copy gets its own if it is paid late. So is an import
  *  difference: it makes that document's total match its source, and isn't work to bill again. So are
@@ -3500,7 +3506,7 @@ function listResourcesUnpaged(
           sourceNumber: r.creditNumber,
           issueDate: r.date,
           balance: r.remainingAmount,
-          lines: linesByCredit.get(r.sourceId) ?? [],
+          lines: (linesByCredit.get(r.sourceId) ?? []).map(creditLineWithRates),
         })),
         query,
         opts,
@@ -4162,15 +4168,7 @@ export function getResource(
         .where(eq(creditNoteLines.creditNoteSourceId, sourceId))
         .orderBy(asc(creditNoteLines.id))
         .all();
-      // With the tax rates, as an invoice's lines have them: a credit line's taxAmount is money, and
-      // without a rate beside it an edited line sent back would be charged that many percent.
-      return {
-        ...cn,
-        lines: lines.map((l) => {
-          const { taxRate1 = null, taxRate2 = null } = lineCopied(l);
-          return { ...l, taxRate1, taxRate2 };
-        }),
-      };
+      return { ...cn, lines: lines.map(creditLineWithRates) };
     }
     case "journalEntryAccounts": {
       const acct = db
@@ -14502,20 +14500,19 @@ function updateTypedResourceImpl(
       // Like an invoice, a credit note's total is its lines' total (taxes included), so its lines
       // and sales tax always agree with it. New lines recompute it; a bare amount that differs is
       // refused when the note has lines. A note without lines (some imports) keeps a plain amount.
-      const existingLines = db
-        .select({ id: creditNoteLines.id, rawJson: creditNoteLines.rawJson })
-        .from(creditNoteLines)
-        .where(eq(creditNoteLines.creditNoteSourceId, sourceId))
-        .all();
+      const existingLines = existing.lines as ReturnType<typeof creditLineWithRates>[];
       const lineCount = existingLines.length;
       const cnCurrency = (existing.currencyCode as string | null) || baseCurrency;
-      // A returned credit line's taxAmount is money. Repricing it as a rate also loses any discount.
+      // Older responses omitted the rates. Repricing otherwise identical lines loses the discount.
+      const sentVersion = Array.isArray(body.lines) ? recordVersion(body.lines) : null;
       const replaceLines =
-        Array.isArray(body.lines) &&
+        sentVersion !== null &&
         ([...DISCOUNT_KEYS, "discountTotal", "discount_total", "discount"].some(
           (key) => body[key] !== undefined,
         ) ||
-          recordVersion(body.lines) !== recordVersion(existing.lines));
+          (sentVersion !== recordVersion(existingLines) &&
+            sentVersion !==
+              recordVersion(existingLines.map(({ taxRate1, taxRate2, ...line }) => line))));
       const math = replaceLines
         ? computeDocumentLinesAndTotals(
             body,
