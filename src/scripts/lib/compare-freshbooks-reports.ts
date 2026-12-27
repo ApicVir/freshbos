@@ -2,7 +2,14 @@ import type Database from "better-sqlite3";
 import type { DatabaseClient } from "../../db/client";
 import { money, refOrNull, stringOrNull } from "../../importers/context";
 import { loadReportBusinessInfo } from "../../server/repositories/business-info";
-import { loadTaxRules, normalizeAccountType } from "../../server/repositories/account-mapping";
+import {
+  isCashAccountName,
+  loadBankAccountSettings,
+  loadChart,
+  loadTaxRules,
+  normalizeAccountType,
+  resolveRoleAccounts,
+} from "../../server/repositories/account-mapping";
 import type { AccountType } from "../../server/repositories/account-mapping";
 import { isBalanceSheetType } from "../../server/repositories/ledger";
 import { loadExpenseTaxSplit } from "../../server/repositories/tax-lines";
@@ -62,7 +69,13 @@ export type ComparedReportRun = {
 };
 
 /** A report nothing can be said about, and why. */
-export type NotComparedReport = { reportType: ComparedReportType; reason: string };
+export type NotComparedReport = {
+  reportType: ComparedReportType;
+  period?: { start: string; end: string };
+  currency?: string;
+  basis?: "accrual" | "cash";
+  reason: string;
+};
 
 export type ComparisonResult = {
   reports: ComparedReportRun[];
@@ -732,6 +745,136 @@ function trialBalanceMovement(params: {
   return out;
 }
 
+const CASH_SUBTYPE_RE = /cash|bank|checking|chequing|savings|undeposited/i;
+const EXTRA_CASH_NAME_RE =
+  /\b(savings|undeposited\s+funds|espèces|especes|banque|efectivo|banco|caja|kasse|bargeld|contanti|dinheiro|geldmittel)\b|現金|銀行/i;
+
+/**
+ * Recognises a cash/bank account row in FreshBooks' trial balance without depending on the English
+ * word "Cash" alone: uses FreshBooks' chart `account_sub_type`, BosBooks' resolved cash role and
+ * bank-mapped asset accounts, FreshBooks' standard account number 1000, and multilingual cash/bank names.
+ */
+function buildCashAccountMatcher(
+  db: DatabaseClient,
+  sqlite: Database.Database,
+): (item: JsonRecord) => boolean {
+  const cashNumbers = new Set<string>(["1000"]);
+  const cashNames = new Set<string>();
+  const addKnown = (num: string | null | undefined, name: string | null | undefined) => {
+    const n = num?.trim();
+    if (n) cashNumbers.add(n);
+    const label = name?.trim();
+    if (label) cashNames.add(normLabel(label));
+  };
+
+  const chart = loadChart(db);
+  const byId = new Map(chart.map((a) => [a.sourceId, a]));
+  const cashRole = resolveRoleAccounts(chart).cash;
+  addKnown(cashRole.accountNumber, cashRole.accountName);
+  for (const bank of loadBankAccountSettings(db)) {
+    const acct = byId.get(bank.accountSourceId);
+    if (!acct || acct.type !== "asset") continue;
+    addKnown(acct.number, acct.name);
+    if (acct.parentSourceId) {
+      const parent = byId.get(acct.parentSourceId);
+      if (parent && parent.type === "asset") addKnown(parent.number, parent.name);
+    }
+  }
+
+  const chartJsonRows = sqlite
+    .prepare(
+      `SELECT raw_json AS raw FROM source_records WHERE endpoint_id = 'ledgerAccounts'
+       UNION ALL SELECT raw_json AS raw FROM journal_entry_accounts`,
+    )
+    .all() as Array<{ raw: string | null }>;
+  for (const row of chartJsonRows) {
+    if (!row.raw) continue;
+    const raw = parseJson(row.raw);
+    const type = normalizeAccountType(stringOrNull(raw.account_type ?? raw.type));
+    if (type && type !== "asset") continue;
+    const subType = stringOrNull(raw.account_sub_type ?? raw.sub_type ?? raw.account_subtype);
+    if (!subType || !CASH_SUBTYPE_RE.test(subType)) continue;
+    addKnown(
+      stringOrNull(raw.account_number ?? raw.number),
+      stringOrNull(raw.account_name ?? raw.name),
+    );
+    for (const sub of Array.isArray(raw.sub_accounts) ? raw.sub_accounts : []) {
+      if (!isRecord(sub)) continue;
+      addKnown(
+        stringOrNull(sub.account_number ?? sub.number),
+        stringOrNull(sub.account_name ?? sub.name),
+      );
+    }
+  }
+
+  return (item: JsonRecord): boolean => {
+    const type = normalizeAccountType(stringOrNull(item.account_type));
+    if (type && type !== "asset") return false;
+
+    const acctNum = stringOrNull(item.account_number)?.trim() ?? null;
+    const subNum = stringOrNull(item.account_sub_number)?.trim() ?? null;
+    if ((acctNum && cashNumbers.has(acctNum)) || (subNum && cashNumbers.has(subNum))) return true;
+
+    const acctName = stringOrNull(item.account_name ?? item.name);
+    const subName = stringOrNull(item.account_sub_name ?? item.sub_account_name);
+    for (const candidate of [acctName, subName]) {
+      if (!candidate) continue;
+      if (cashNames.has(normLabel(candidate))) return true;
+      if (isCashAccountName(candidate) || EXTRA_CASH_NAME_RE.test(candidate)) return true;
+    }
+    return false;
+  };
+}
+
+/** True when a saved FreshBooks Payments Collected report for the exact dates & currency has non-credit payments. */
+function hasPaymentsCollectedForPeriod(
+  storedRuns: Array<{ report_type: string; raw_json: string }>,
+  period: { start: string; end: string },
+  currency: string,
+  decimals: number,
+): boolean {
+  const day = (v: unknown) => /^\d{4}-\d{2}-\d{2}/.exec(stringOrNull(v) ?? "")?.[0] ?? null;
+  const code = (v: unknown) => stringOrNull(v)?.trim().toUpperCase() || null;
+
+  for (const run of storedRuns) {
+    if (run.report_type !== "report:payments_collected") continue;
+    const raw = parseJson(run.raw_json);
+    const resp = unwrapReport(raw);
+    const asked = isRecord(raw._query) ? raw._query : {};
+    const start = day(resp.start_date) ?? day(asked.start_date);
+    const end = day(resp.end_date) ?? day(asked.end_date);
+    if (start !== period.start || end !== period.end) continue;
+
+    const codes = (Array.isArray(resp.currency_codes) ? resp.currency_codes : [])
+      .map(code)
+      .filter((c): c is string => c !== null);
+    const fallbackCurrency =
+      code(resp.currency_code) ??
+      code(asked.currency_code) ??
+      (codes.length === 1 ? codes[0] : null);
+
+    if (Array.isArray(resp.payments)) {
+      for (const item of resp.payments) {
+        if (!isRecord(item) || item.from_credit) continue;
+        const amt = money(item.amount);
+        const itemCurrency = (amt.code ?? fallbackCurrency)?.toUpperCase();
+        if (itemCurrency !== currency) continue;
+        const minor = moneyToMinor(item.amount, decimals);
+        if (!Number.isNaN(minor) && minor !== 0) return true;
+      }
+    } else if (Array.isArray(resp.totals)) {
+      for (const t of resp.totals) {
+        if (!isRecord(t)) continue;
+        const totalCurrency = (code(t.code) ?? fallbackCurrency)?.toUpperCase();
+        if (totalCurrency !== currency) continue;
+        const minor = moneyToMinor(t, decimals);
+        if (!Number.isNaN(minor) && minor !== 0) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Compares every stored FreshBooks report run line-by-line against BosBooks' own reports. Read-only. */
 export function compareFreshBooksReports(
   db: DatabaseClient,
@@ -743,6 +886,7 @@ export function compareFreshBooksReports(
   const baseCurrency = business.baseCurrency.toUpperCase();
   const redactor = new Redactor();
   const pairs = loadRecordPairs(sqlite, baseCurrency);
+  const isCashTrialBalanceRow = buildCashAccountMatcher(db, sqlite);
 
   const storedRuns = sqlite
     .prepare("SELECT source_id, report_type, raw_json FROM report_runs ORDER BY source_id")
@@ -981,18 +1125,6 @@ export function compareFreshBooksReports(
           );
         }
       } else if (bbType === "trial-balance") {
-        const bbAccts = trialBalanceMovement({
-          runReportImpl,
-          db,
-          period,
-          currency,
-          basis,
-          decimals,
-          fiscalStartMonth: business.fiscalYearStartMonth,
-          fiscalStartDay: business.fiscalYearStartDay,
-        });
-        const movementNote = `BosBooks used ${period.start}..${period.end} movement from its trial balance reports`;
-        runNote = [runNote, movementNote].filter(Boolean).join(". ");
         const fbAccountsRaw =
           (Array.isArray(resp.data) && resp.data) ||
           (Array.isArray(resp.accounts) && resp.accounts) ||
@@ -1000,6 +1132,7 @@ export function compareFreshBooksReports(
           (Array.isArray(resp.rows) && resp.rows) ||
           null;
         const fbAccts = new Map<string, TrialAcct>();
+        let fbHasCashLine = false;
         for (const item of fbAccountsRaw ?? []) {
           if (!isRecord(item)) continue;
           const rawAcctName = stringOrNull(item.account_name ?? item.name);
@@ -1012,6 +1145,7 @@ export function compareFreshBooksReports(
             rawSubName === null
           )
             continue;
+          if (isCashTrialBalanceRow(item)) fbHasCashLine = true;
           const acctName =
             rawAcctName ??
             rawSubName ??
@@ -1043,6 +1177,32 @@ export function compareFreshBooksReports(
           }
           fbAccts.set(key, prev);
         }
+        if (
+          fbAccountsRaw &&
+          !fbHasCashLine &&
+          hasPaymentsCollectedForPeriod(storedRuns, period, currency, decimals)
+        ) {
+          notCompared.push({
+            reportType: bbType,
+            period,
+            currency,
+            basis,
+            reason: "FreshBooks' journal doesn't cover these dates",
+          });
+          continue;
+        }
+        const bbAccts = trialBalanceMovement({
+          runReportImpl,
+          db,
+          period,
+          currency,
+          basis,
+          decimals,
+          fiscalStartMonth: business.fiscalYearStartMonth,
+          fiscalStartDay: business.fiscalYearStartDay,
+        });
+        const movementNote = `BosBooks used ${period.start}..${period.end} movement from its trial balance reports`;
+        runNote = [runNote, movementNote].filter(Boolean).join(". ");
         for (const acct of fbAccts.values()) {
           if (
             !Number.isNaN(acct.debit) &&
@@ -1654,7 +1814,13 @@ export function compareFreshBooksReports(
       }
 
       if (linesCompared === 0) {
-        notCompared.push({ reportType: bbType, reason: "none of its lines could be read" });
+        notCompared.push({
+          reportType: bbType,
+          period,
+          currency,
+          basis,
+          reason: "none of its lines could be read",
+        });
         continue;
       }
       reports.push({
@@ -1682,8 +1848,13 @@ function coverageLines(result: ComparisonResult): string[] {
     (r) =>
       `${r.reportType} (${periodText(r.period)}, ${r.currency}, ${r.basis}): ${r.differences.length} difference(s), ${r.linesCompared} line(s) compared${r.linesUnread ? `, ${r.linesUnread} line(s) couldn't be read` : ""}${r.note ? `. ${r.note}` : ""}`,
   );
-  for (const n of result.notCompared)
-    lines.push(`${n.reportType}: not compared, because ${n.reason}`);
+  for (const n of result.notCompared) {
+    const scope =
+      n.period && n.currency
+        ? ` (${periodText(n.period)}, ${n.currency}${n.basis ? `, ${n.basis}` : ""})`
+        : "";
+    lines.push(`${n.reportType}${scope}: not compared, because ${n.reason}`);
+  }
   return [result.reports.length === 0 ? "Nothing was compared." : "What was compared:", ...lines];
 }
 

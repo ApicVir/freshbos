@@ -1807,4 +1807,385 @@ describe("compareFreshBooksReports", () => {
       sqlite.close();
     }
   });
+
+  it("marks trial balance periods without a cash line as not compared when Payments Collected has payments, while always comparing complete periods with non-English or custom cash accounts", async () => {
+    const dbPath = process.env.DATABASE_URL!;
+    const { sqlite, db } = seedMatchingBooks(dbPath);
+    const cad = (amount: string) => ({ amount, code: "CAD" });
+    const insertRun = sqlite.prepare(
+      `INSERT INTO report_runs (source_id, report_type, started_at, filters_json, raw_json)
+       VALUES (?, ?, '2026-01-15', '{}', ?)`,
+    );
+    try {
+      // Remove default 2025 runs so we control every year cleanly.
+      sqlite.prepare("DELETE FROM report_runs").run();
+
+      // 1) Pre-journal year (2010): FreshBooks trial balance has ONLY the Total row at zero,
+      // while Payments Collected for 2010 has a payment.
+      insertRun.run(
+        "report:trial_balance:2010-01-01:2010-12-31:CAD:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2010-01-01",
+          end_date: "2010-12-31",
+          currency_code: "CAD",
+          data: [
+            {
+              account_name: "Total",
+              account_number: null,
+              account_sub_name: null,
+              account_sub_number: null,
+              account_type: null,
+              debit: cad("0.00"),
+              credit: cad("0.00"),
+            },
+          ],
+        }),
+      );
+      insertRun.run(
+        "report:payments_collected:2010-01-01:2010-12-31:CAD:default",
+        "report:payments_collected",
+        JSON.stringify({
+          start_date: "2010-01-01",
+          end_date: "2010-12-31",
+          currency_codes: ["CAD"],
+          totals: [cad("500.00")],
+          payments: [
+            {
+              date: "2010-03-01",
+              client: "Secret Old Client",
+              clientid: 10,
+              invoice_number: "OLD-1",
+              invoiceid: 1001,
+              method: "Check",
+              from_credit: false,
+              amount: cad("500.00"),
+            },
+          ],
+        }),
+      );
+
+      // 2) Partial-journal year (2015): FreshBooks trial balance has Accounts Receivable, Sales,
+      // and Bank Fees (expense — must NOT count as a cash line!), and NO cash line,
+      // while Payments Collected for 2015 has a payment.
+      insertRun.run(
+        "report:trial_balance:2015-01-01:2015-12-31:CAD:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2015-01-01",
+          end_date: "2015-12-31",
+          currency_code: "CAD",
+          data: [
+            {
+              account_name: "Accounts Receivable",
+              account_number: "1200",
+              account_sub_name: null,
+              account_sub_number: null,
+              account_type: "asset",
+              debit: cad("250.00"),
+              credit: cad("0.00"),
+            },
+            {
+              account_name: "Sales",
+              account_number: "4000",
+              account_sub_name: null,
+              account_sub_number: null,
+              account_type: "income",
+              debit: cad("0.00"),
+              credit: cad("300.00"),
+            },
+            {
+              account_name: "Bank Fees",
+              account_number: "6100",
+              account_sub_name: null,
+              account_sub_number: null,
+              account_type: "expense",
+              debit: cad("50.00"),
+              credit: cad("0.00"),
+            },
+            {
+              account_name: "Total",
+              account_number: null,
+              account_sub_name: null,
+              account_sub_number: null,
+              account_type: null,
+              debit: cad("300.00"),
+              credit: cad("300.00"),
+            },
+          ],
+        }),
+      );
+      insertRun.run(
+        "report:payments_collected:2015-01-01:2015-12-31:CAD:default",
+        "report:payments_collected",
+        JSON.stringify({
+          start_date: "2015-01-01",
+          end_date: "2015-12-31",
+          currency_codes: ["CAD"],
+          totals: [cad("300.00")],
+          payments: [
+            {
+              date: "2015-06-15",
+              client: "Secret Mid Client",
+              clientid: 10,
+              invoice_number: "MID-1",
+              invoiceid: 1501,
+              method: "Bank Transfer",
+              from_credit: false,
+              amount: cad("300.00"),
+            },
+          ],
+        }),
+      );
+
+      // 3) Complete year (2025) where the cash account is NOT named "Cash" in English —
+      // it is named "Trésorerie" with custom number "5120" and identified via FreshBooks ledgerAccounts account_sub_type: "cash".
+      sqlite
+        .prepare(
+          `INSERT INTO source_records (id, export_id, endpoint_id, source_id, raw_json, imported_at)
+           VALUES ('ledgerAccounts:uuid-tres', 'exp-1', 'ledgerAccounts', 'uuid-tres', ?, '2026-01-15')`,
+        )
+        .run(
+          JSON.stringify({
+            account_uuid: "uuid-tres",
+            account_name: "Trésorerie",
+            account_number: "5120",
+            account_type: "asset",
+            account_sub_type: "cash",
+          }),
+        );
+      insertRun.run(
+        "report:trial_balance:2025-01-01:2025-12-31:CAD:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_code: "CAD",
+          data: [
+            {
+              account_name: "Trésorerie",
+              account_number: "5120",
+              account_sub_name: null,
+              account_sub_number: null,
+              account_type: "asset",
+              debit: cad("1017.00"),
+              credit: cad("0.00"),
+            },
+            {
+              account_name: "Sales Taxes Payable",
+              account_number: "2200",
+              account_sub_name: "HST",
+              account_sub_number: "2200-1",
+              account_type: "liability",
+              debit: cad("0.00"),
+              credit: cad("117.00"),
+            },
+            {
+              account_name: "Sales",
+              account_number: "4000",
+              account_sub_name: null,
+              account_sub_number: null,
+              account_type: "income",
+              debit: cad("0.00"),
+              credit: cad("1000.00"),
+            },
+            {
+              account_name: "Operating Expenses",
+              account_number: "6000",
+              account_sub_name: "Software",
+              account_sub_number: "6000-1",
+              account_type: "expense",
+              debit: cad("100.00"),
+              credit: cad("0.00"),
+            },
+            {
+              account_name: "Total",
+              account_number: null,
+              account_sub_name: null,
+              account_sub_number: null,
+              account_type: null,
+              debit: cad("1117.00"),
+              credit: cad("1117.00"),
+            },
+          ],
+        }),
+      );
+      insertRun.run(
+        "report:payments_collected:2025-01-01:2025-12-31:CAD:default",
+        "report:payments_collected",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_codes: ["CAD"],
+          totals: [cad("1130.00")],
+          payments: [
+            {
+              date: "2025-04-15",
+              client: "Acme Corp",
+              clientid: 10,
+              invoice_number: "INV-9901",
+              invoiceid: 2001,
+              method: "Bank Transfer",
+              from_credit: false,
+              amount: cad("1130.00"),
+            },
+          ],
+        }),
+      );
+
+      // 4) Complete year (2024) with localized account number 1000 ("Espèces") and no ledgerAccounts entry: must ALSO be compared.
+      insertRun.run(
+        "report:trial_balance:2024-01-01:2024-12-31:CAD:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2024-01-01",
+          end_date: "2024-12-31",
+          currency_code: "CAD",
+          data: [
+            {
+              account_name: "Espèces",
+              account_number: "1000",
+              account_sub_name: null,
+              account_sub_number: null,
+              account_type: "asset",
+              debit: cad("50.00"),
+              credit: cad("0.00"),
+            },
+          ],
+        }),
+      );
+      insertRun.run(
+        "report:payments_collected:2024-01-01:2024-12-31:CAD:default",
+        "report:payments_collected",
+        JSON.stringify({
+          start_date: "2024-01-01",
+          end_date: "2024-12-31",
+          currency_codes: ["CAD"],
+          totals: [cad("50.00")],
+          payments: [
+            {
+              date: "2024-05-01",
+              client: "Acme Corp",
+              clientid: 10,
+              invoice_number: "INV-24",
+              invoiceid: 2401,
+              method: "Cash",
+              from_credit: false,
+              amount: cad("50.00"),
+            },
+          ],
+        }),
+      );
+
+      // 5) Year (2023) whose only Payments Collected entry is from_credit: true (no cash movement) -> STILL compared.
+      insertRun.run(
+        "report:trial_balance:2023-01-01:2023-12-31:CAD:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2023-01-01",
+          end_date: "2023-12-31",
+          currency_code: "CAD",
+          data: [
+            {
+              account_name: "Accounts Receivable",
+              account_number: "1200",
+              account_sub_name: null,
+              account_sub_number: null,
+              account_type: "asset",
+              debit: cad("10.00"),
+              credit: cad("0.00"),
+            },
+          ],
+        }),
+      );
+      insertRun.run(
+        "report:payments_collected:2023-01-01:2023-12-31:CAD:default",
+        "report:payments_collected",
+        JSON.stringify({
+          start_date: "2023-01-01",
+          end_date: "2023-12-31",
+          currency_codes: ["CAD"],
+          totals: [],
+          payments: [
+            {
+              date: "2023-05-01",
+              client: "Acme Corp",
+              clientid: 10,
+              invoice_number: "INV-23",
+              invoiceid: 2301,
+              method: "Credit",
+              from_credit: true,
+              amount: cad("10.00"),
+            },
+          ],
+        }),
+      );
+
+      // Filtering to ONLY trial-balance must still consult saved payments_collected runs!
+      const res = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(res.notCompared).toEqual([
+        {
+          reportType: "trial-balance",
+          period: { start: "2010-01-01", end: "2010-12-31" },
+          currency: "CAD",
+          basis: "accrual",
+          reason: "FreshBooks' journal doesn't cover these dates",
+        },
+        {
+          reportType: "trial-balance",
+          period: { start: "2015-01-01", end: "2015-12-31" },
+          currency: "CAD",
+          basis: "accrual",
+          reason: "FreshBooks' journal doesn't cover these dates",
+        },
+      ]);
+      expect(res.reports.map((r) => r.period.start)).toEqual([
+        "2023-01-01",
+        "2024-01-01",
+        "2025-01-01",
+      ]);
+
+      // Shareable output shows the plain reason and dates with zero names, invoice numbers, or amounts.
+      const shared = formatShareableComparison(res);
+      expect(shared).toContain(
+        "trial-balance (2010-01-01..2010-12-31, CAD, accrual): not compared, because FreshBooks' journal doesn't cover these dates",
+      );
+      expect(shared).toContain(
+        "trial-balance (2015-01-01..2015-12-31, CAD, accrual): not compared, because FreshBooks' journal doesn't cover these dates",
+      );
+      expect(shared).not.toContain("Secret Old Client");
+      expect(shared).not.toContain("Secret Mid Client");
+      expect(shared).not.toContain("OLD-1");
+      expect(shared).not.toContain("MID-1");
+      expect(shared).not.toContain("500.00");
+      expect(shared).not.toContain("300.00");
+      expect(shared).not.toContain("Trésorerie");
+      expect(shared).not.toContain("Espèces");
+    } finally {
+      sqlite.close();
+    }
+
+    // Also verify CLI --share --json carries the new notCompared lines without leaking names or amounts.
+    let printed = "";
+    vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      printed += String(line);
+    });
+    process.argv = [
+      "node",
+      "compare-freshbooks-reports.ts",
+      "--report=trial-balance",
+      "--share",
+      "--json",
+    ];
+    vi.resetModules();
+    await import("./compare-freshbooks-reports");
+    const parsed = JSON.parse(printed) as {
+      notCompared: Array<{ reportType: string; reason: string; period?: { start: string } }>;
+    };
+    expect(parsed.notCompared).toHaveLength(2);
+    expect(parsed.notCompared[0]!.reason).toBe("FreshBooks' journal doesn't cover these dates");
+    expect(printed).not.toContain("Secret Old Client");
+    expect(printed).not.toContain("500.00");
+    expect(printed).not.toContain("Trésorerie");
+  });
 });
