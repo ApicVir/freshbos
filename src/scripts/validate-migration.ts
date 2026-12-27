@@ -6,7 +6,8 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { eq } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { sourceExports, sourceRecords } from "../db/schema";
-import { isRecord, money, sourceId, stringOrNull } from "../importers/context";
+import { isRecord, money, numberOrNull, sourceId, stringOrNull } from "../importers/context";
+import { liveReferencedClientIds, missingReferencedClientIds } from "../importers/records";
 import { formatMinor, moneyDecimals, parseMinor } from "../shared/money";
 import type { SnapshotManifest, ValidationCheck } from "../shared/types";
 import { getConfig } from "./lib/config";
@@ -41,6 +42,14 @@ if (dbPath !== ":memory:" && !existsSync(dbPath)) {
       const entries = Array.isArray(manifest?.entries) ? manifest.entries : [];
       const checks: ValidationCheck[] = [];
 
+      const snapshot = new Map<string, Record<string, unknown>[]>();
+      for (const entry of entries) {
+        if (entry.status !== "ok") continue;
+        const records = await loadEntryRecords(manifest?.id ?? latestExport.id, entry);
+        if (records) snapshot.set(entry.endpointId, records);
+      }
+      const referencedClients = liveReferencedClientIds(snapshot);
+
       for (const entry of entries) {
         if (entry.status !== "ok") {
           checks.push({
@@ -60,7 +69,7 @@ if (dbPath !== ":memory:" && !existsSync(dbPath)) {
             .all()
             .map((r) => r.sourceId),
         );
-        const snapshotIds = await snapshotSourceIds(manifest?.id ?? latestExport.id, entry);
+        const snapshotIds = expectedSourceIds(entry, snapshot, referencedClients);
         const expected = snapshotIds ? snapshotIds.size : entry.records;
         const count = dbIds.size;
 
@@ -98,6 +107,7 @@ if (dbPath !== ":memory:" && !existsSync(dbPath)) {
             .get() as { base_currency: string } | undefined
         )?.base_currency?.toUpperCase() ?? "USD";
 
+      checks.push(validateClientReferences(sqlite));
       checks.push(validateInvoiceBalances(sqlite, baseCurrency));
       checks.push(validatePaymentTotals(sqlite, baseCurrency));
 
@@ -120,6 +130,35 @@ type CurrencyPaymentTotals = { count: number; deletedCount: number; amountMinor:
 function currencyCodeOf(code: string | null | undefined, fallback: string): string {
   const trimmed = code?.trim();
   return trimmed ? trimmed.toUpperCase() : fallback;
+}
+
+function validateClientReferences(sqlite: Database.Database): ValidationCheck {
+  const missing = [...missingReferencedClientIds(sqlite)].sort();
+  if (missing.length > 0) {
+    return {
+      id: "clients:references",
+      label: "Client references",
+      status: "fail",
+      details: `${missing.length} missing client(s) referenced by live records: ${missing.slice(0, 20).join(", ")}${missing.length > 20 ? ", …" : ""}`,
+    };
+  }
+  const archived = (
+    sqlite
+      .prepare(
+        `SELECT COUNT(*) AS n FROM clients
+         WHERE visibility_state = 2 AND json_valid(raw_json)
+           AND json_extract(raw_json, '$.deleted_in_freshbooks') = 1`,
+      )
+      .get() as { n: number }
+  ).n;
+  return {
+    id: "clients:references",
+    label: "Client references",
+    status: "pass",
+    details: archived
+      ? `All live records point to an existing client (${archived} archived from deleted FreshBooks clients)`
+      : "All live records point to an existing client",
+  };
 }
 
 function validateInvoiceBalances(sqlite: Database.Database, baseCurrency: string): ValidationCheck {
@@ -385,15 +424,31 @@ function parseJsonObject(json: string): Record<string, unknown> {
   }
 }
 
-async function snapshotSourceIds(
+async function loadEntryRecords(
   exportId: string,
   entry: SnapshotManifest["entries"][number],
-): Promise<Set<string> | null> {
+): Promise<Record<string, unknown>[] | null> {
   const recordsFile = entry.files.find((file) => file.endsWith("records.json"));
   if (!recordsFile) return null;
 
   const recordsPath = path.join(config.importDir, "raw", exportId, recordsFile);
   if (!existsSync(recordsPath)) return null;
-  const records = JSON.parse(await readFile(recordsPath, "utf-8")) as unknown[];
-  return new Set(records.filter(isRecord).map(sourceId));
+  return (JSON.parse(await readFile(recordsPath, "utf-8")) as unknown[]).filter(isRecord);
+}
+
+/** The ids the import should have: a deleted client only when a live record points to it. */
+function expectedSourceIds(
+  entry: SnapshotManifest["entries"][number],
+  snapshot: Map<string, Record<string, unknown>[]>,
+  referencedClients: Set<string>,
+): Set<string> | null {
+  const records = snapshot.get(entry.endpointId);
+  if (!records) return null;
+  const expected =
+    entry.endpointId === "clients"
+      ? records.filter(
+          (raw) => numberOrNull(raw.vis_state) !== 1 || referencedClients.has(sourceId(raw)),
+        )
+      : records;
+  return new Set(expected.map(sourceId));
 }

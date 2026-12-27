@@ -25,7 +25,13 @@ import {
   importedFromFreshBooks,
   mergeUncategorizedCategories,
 } from "../../db/merge-uncategorized";
-import { isRecord, resolveImportIdentity, sourceId, stringOrNull } from "../../importers/context";
+import {
+  isRecord,
+  numberOrNull,
+  resolveImportIdentity,
+  sourceId,
+  stringOrNull,
+} from "../../importers/context";
 import type {
   ImportContext,
   ImportIdentity,
@@ -42,9 +48,11 @@ import {
   importBusinessSettings,
   importDeletedRecords,
   importLogoFile,
+  importNeededDeletedClients,
   importRecordBatch,
   linkTimeEntriesToInvoices,
   logoFileSourceId,
+  missingReferencedClientIds,
   recordSourceExport,
 } from "../../importers/records";
 import type { BatchResult, DeletedBatchResult, ImportMode } from "../../importers/records";
@@ -91,6 +99,7 @@ type Step =
       parentEndpointId: string;
       pathTemplate: string;
     }
+  | { kind: "missingClients"; id: "missingClients"; label: string }
   | { kind: "finalize"; id: "finalize"; label: string }
   | { kind: "files"; id: "files"; label: string };
 
@@ -117,6 +126,7 @@ export const IMPORT_STEPS: Step[] = [
         ? { kind: "dependent", id: endpoint.id, label: endpoint.label, endpoint, ...dependent }
         : { kind: "list", id: endpoint.id, label: endpoint.label, endpoint };
     }),
+  { kind: "missingClients", id: "missingClients", label: "Clients deleted in FreshBooks" },
   { kind: "finalize", id: "finalize", label: "Linking records and business settings" },
   { kind: "files", id: "files", label: "Receipts and logo" },
 ];
@@ -138,6 +148,8 @@ export type ResourceProgress = {
   failed?: number;
   /** Deleted in FreshBooks since an earlier import, and marked deleted here (#389). */
   deleted?: { count: number; ids: string[] };
+  /** Deleted in FreshBooks, imported as archived because live records still point to them. */
+  archivedDeleted?: { count: number; ids: string[] };
   /** Kept here as it is: deleted in FreshBooks but used in BosBooks, or a template that issued here. */
   inUse?: number;
   /** Why records were not imported, with a few of their FreshBooks ids (for the summary). */
@@ -620,6 +632,8 @@ async function prepareStep(
       return prepareList(deps, client, row, step);
     case "dependent":
       return prepareDependent(deps, client, row, step);
+    case "missingClients":
+      return prepareMissingClients(deps, client, row, step);
     case "finalize":
       return () => {
         const identity = identityOf(row);
@@ -741,7 +755,12 @@ async function prepareList(
     const resource = state.progress.resources.find((r) => r.id === step.id)!;
     resource.pages = row.page;
     resource.totalPages = endpoint.supportsPagination ? Math.max(fetched.pages || 1, row.page) : 1;
-    resource.fetched += fetched.data.length;
+    // Deleted clients in a list response (e.g. an older snapshot or mock with --deleted) are
+    // handled in missingClients only when a live record needs them.
+    resource.fetched +=
+      endpoint.id === "clients"
+        ? fetched.data.filter((r) => !isRecord(r) || numberOrNull(r.vis_state) !== 1).length
+        : fetched.data.length;
     addBatch(state, resource, result, new Date(nowOf(deps)).toISOString());
     const more =
       endpoint.supportsPagination && row.page < (fetched.pages || 1) && fetched.data.length > 0;
@@ -848,6 +867,98 @@ function addDeleted(
       `Deleted in FreshBooks, but kept here because ${why} uses it. Delete it in BosBooks if it should go.`,
     );
   }
+}
+
+async function prepareMissingClients(
+  deps: ImportJobDeps,
+  client: FreshBooksClient,
+  row: JobRow,
+  step: Extract<Step, { kind: "missingClients" }>,
+): Promise<Commit> {
+  const progress = parseJson<JobProgress>(row.progress_json, emptyProgress());
+  if (progress.resources.find((r) => r.id === "clients")?.status === "skipped")
+    return () => ({ advance: true });
+  if (missingReferencedClientIds(deps.sqlite).size === 0) return () => ({ advance: true });
+  const endpoint = allFreshBooksEndpoints.find((e) => e.id === "clients");
+  if (!endpoint) return () => ({ advance: true });
+  let page;
+  try {
+    page = await client.fetchPage(endpoint, row.page, 100, { vis_state: 1 });
+  } catch (error) {
+    if (!isSkippable(error)) throw error;
+    if (endpoint.includes?.length) {
+      try {
+        page = await client.fetchPageWithoutIncludes(endpoint, row.page, 100, { vis_state: 1 });
+      } catch (retryError) {
+        if (!isSkippable(retryError)) throw retryError;
+        return (state) => {
+          state.errors.push({
+            at: new Date(nowOf(deps)).toISOString(),
+            step: step.label,
+            message: `Could not look up clients deleted in FreshBooks: ${errorMessage(retryError)}`,
+          });
+          return { advance: true };
+        };
+      }
+    } else {
+      return (state) => {
+        state.errors.push({
+          at: new Date(nowOf(deps)).toISOString(),
+          step: step.label,
+          message: `Could not look up clients deleted in FreshBooks: ${errorMessage(error)}`,
+        });
+        return { advance: true };
+      };
+    }
+  }
+  const fetched = page;
+  return (state) => {
+    const result = importNeededDeletedClients(
+      importContext(deps, row, identityOf(row)),
+      { exportId: row.id, mode: row.mode },
+      fetched.data,
+    );
+    const resource = state.progress.resources.find((r) => r.id === "clients");
+    const at = new Date(nowOf(deps)).toISOString();
+    if (resource) {
+      resource.fetched += result.imported;
+      resource.imported += result.imported;
+      if (result.ids.length) {
+        const entry = (resource.archivedDeleted ??= { count: 0, ids: [] });
+        entry.count += result.ids.length;
+        for (const id of result.ids) if (entry.ids.length < MAX_EXAMPLE_IDS) entry.ids.push(id);
+      }
+      if (result.conflicts.length) {
+        resource.conflicts = (resource.conflicts ?? 0) + result.conflicts.length;
+        noteNotImported(
+          state,
+          resource,
+          at,
+          "conflict",
+          result.conflicts,
+          "A record created in BosBooks already uses the same id, so it was kept.",
+          "Not imported, because records created in BosBooks already use these ids",
+        );
+      }
+      for (const failure of result.failed) {
+        resource.failed = (resource.failed ?? 0) + 1;
+        noteNotImported(
+          state,
+          resource,
+          at,
+          "failed",
+          [failure.id],
+          `Could not be saved: ${failure.message}`,
+        );
+      }
+    }
+    const more =
+      endpoint.supportsPagination &&
+      row.page < (fetched.pages || 1) &&
+      fetched.data.length > 0 &&
+      missingReferencedClientIds(deps.sqlite).size > 0;
+    return more ? { advance: false, page: row.page + 1 } : { advance: true };
+  };
 }
 
 async function prepareDependent(

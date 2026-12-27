@@ -623,6 +623,11 @@ function importBusinessMembership(
 
 function importClient(ctx: ImportContext, raw: JsonRecord) {
   const clientSourceId = sourceId(raw);
+  const deletedInFreshBooks = numberOrNull(raw.vis_state) === 1;
+  // Clients deleted in FreshBooks whose live records still reference them come in as archived (2)
+  // so their pages and statements open without showing in the active list or emailing them.
+  const visibilityState = deletedInFreshBooks ? 2 : numberOrNull(raw.vis_state);
+  const storedRaw = deletedInFreshBooks ? { ...raw, deleted_in_freshbooks: true } : raw;
 
   ctx.sqlite
     .prepare(
@@ -685,7 +690,11 @@ function importClient(ctx: ImportContext, raw: JsonRecord) {
         last_activity = excluded.last_activity,
         signup_date = excluded.signup_date,
         currency_code = excluded.currency_code,
-        visibility_state = excluded.visibility_state,
+        -- A client archived from FreshBooks' deleted list that the user restored here stays restored.
+        visibility_state = CASE
+          WHEN @deletedInFreshBooks = 1 AND COALESCE(clients.visibility_state, 0) = 0 THEN 0
+          ELSE excluded.visibility_state
+        END,
         updated_at = excluded.updated_at,
         raw_json = excluded.raw_json`,
     )
@@ -729,9 +738,10 @@ function importClient(ctx: ImportContext, raw: JsonRecord) {
       lastActivity: stringOrNull(raw.last_activity),
       signupDate: stringOrNull(raw.signup_date),
       currencyCode: stringOrNull(raw.currency_code),
-      visibilityState: numberOrNull(raw.vis_state),
+      visibilityState,
+      deletedInFreshBooks: deletedInFreshBooks ? 1 : 0,
       updatedAt: stringOrNull(raw.updated),
-      rawJson: JSON.stringify(raw),
+      rawJson: JSON.stringify(storedRaw),
     });
 
   if (raw.fname || raw.lname || raw.email || raw.bus_phone || raw.mob_phone || raw.home_phone) {

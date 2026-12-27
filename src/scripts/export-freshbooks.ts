@@ -9,6 +9,8 @@ import { getConfig } from "./lib/config";
 import { createChecksum, FreshBooksClient } from "./lib/freshbooks-client";
 import { FreshBooksApiError, FRESHBOOKS_USERS_ME_PATH } from "../server/freshbooks/client";
 import { allFreshBooksEndpoints, buildReportRequests } from "../shared/freshbooks-endpoints";
+import { sourceId as recordSourceId } from "../importers/context";
+import { missingClientIdsFromRecords } from "../importers/records";
 import type { EndpointDefinition, SnapshotManifest, SnapshotManifestEntry } from "../shared/types";
 
 const argValue = (name: string) =>
@@ -75,6 +77,8 @@ const exportedRecords = new Map<string, unknown[]>();
 for (const endpoint of endpoints) {
   manifest.entries.push(await exportEndpoint(endpoint));
 }
+
+await exportMissingDeletedClients();
 
 await writeFile(path.join(exportDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 console.log(`FreshBooks snapshot written to ${exportDir}`);
@@ -377,17 +381,76 @@ async function discoverBusinessIdentity(): Promise<{
   return {};
 }
 
-async function fetchEndpointPage(endpoint: EndpointDefinition, page: number) {
+async function fetchEndpointPage(
+  endpoint: EndpointDefinition,
+  page: number,
+  search: Record<string, string | number> = {},
+) {
   try {
-    return await client.fetchPage(endpoint, page, 100);
+    return await client.fetchPage(endpoint, page, 100, search);
   } catch (error) {
     if ((endpoint.includes?.length ?? 0) === 0) throw error;
     const message = error instanceof Error ? error.message : String(error);
     console.warn(
       `${endpoint.id}: retrying page ${page} without includes after ${message.split("\n")[0]}`,
     );
-    return client.fetchPageWithoutIncludes(endpoint, page, 100);
+    return client.fetchPageWithoutIncludes(endpoint, page, 100, search);
   }
+}
+
+async function exportMissingDeletedClients(): Promise<void> {
+  const clientsEntry = manifest.entries.find(
+    (entry) => entry.endpointId === "clients" && entry.status === "ok",
+  );
+  const clientsEndpoint = endpoints.find((endpoint) => endpoint.id === "clients");
+  if (!clientsEntry || !clientsEndpoint) return;
+
+  const missing = missingClientIdsFromRecords(exportedRecords);
+  if (missing.size === 0) return;
+
+  const remaining = new Set(missing);
+  const endpointDir = path.join(exportDir, "clients");
+  const matched: unknown[] = [];
+  const addedFiles: string[] = [];
+  let page = 1;
+  let totalPages = 1;
+
+  try {
+    do {
+      const pageData = await fetchEndpointPage(clientsEndpoint, page, { vis_state: 1 });
+      totalPages = pageData.pages || 1;
+      const filename = `deleted-page-${String(page).padStart(4, "0")}.json`;
+      const filePath = path.join(endpointDir, filename);
+      await writeFile(filePath, `${JSON.stringify(pageData.raw, null, 2)}\n`);
+      addedFiles.push(path.relative(exportDir, filePath));
+
+      for (const raw of pageData.data) {
+        if (!isRecord(raw)) continue;
+        const id = recordSourceId(raw);
+        if (!remaining.has(id)) continue;
+        matched.push(raw);
+        remaining.delete(id);
+      }
+
+      page += 1;
+    } while (clientsEndpoint.supportsPagination && page <= totalPages && remaining.size > 0);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(`clients: could not fetch deleted clients (${message.split("\n")[0]})`);
+  }
+
+  if (matched.length === 0) return;
+
+  const combined = [...(exportedRecords.get("clients") ?? []), ...matched];
+  const recordsPath = path.join(endpointDir, "records.json");
+  await writeFile(recordsPath, `${JSON.stringify(combined, null, 2)}\n`);
+  exportedRecords.set("clients", combined);
+  clientsEntry.records = combined.length;
+  clientsEntry.total = combined.length;
+  clientsEntry.pages += addedFiles.length;
+  clientsEntry.files = [...clientsEntry.files, ...addedFiles];
+  clientsEntry.checksum = createChecksum(combined);
+  console.log(`clients: exported ${matched.length} deleted client(s) referenced by live records`);
 }
 
 function deepFindArray(value: unknown, key: string): unknown[] | undefined {

@@ -224,6 +224,16 @@ are worked out again. A deleted record is kept, and listed in the summary, when:
 This happens in both modes. The check is skipped for a kind of record when the
 run already rewrote every record imported earlier, so a first import makes no
 extra calls.
+
+Clients deleted in FreshBooks stay out unless a live imported record (an
+invoice, estimate, payment, credit, project, time entry, expense, recurring
+invoice or recurring expense) still points to them. When one does, the import
+looks up those deleted clients (`search[vis_state]=1`) and brings them in as
+**archived**: they stay out of the active client list and nothing about them is
+emailed, while their client page, statement and links still open, and the import
+summary says how many came in this way. Re-running the import repairs books
+imported earlier in both modes; a client you restore to active in BosBooks stays
+restored. If an account refuses `search[vis_state]`, the import still finishes.
 If a FreshBooks record happens to have the same ID as a record you created in
 BosBooks, that FreshBooks record is not imported and the import lists it in
 its messages. So are the records that belong to it: when a FreshBooks client is
