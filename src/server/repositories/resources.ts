@@ -148,7 +148,6 @@ import {
   moneyDecimals,
   settleAmountProblem,
   moneyScale,
-  normalizeHourlyRate,
   normalizeUnitCost,
   parseMinor,
   parseScaled,
@@ -16013,8 +16012,7 @@ function generateInvoiceFromTime(
     loadReportBusinessInfo(db).baseCurrency
   ).toUpperCase();
 
-  // An override rate is an hourly rate: whole cents, like every hourly rate (HOURLY_RATE_DECIMALS).
-  const explicitRate = normalizeHourlyRate(num(body.rate)) || null;
+  const explicitRate = num(projectPrice(body.rate, currencyCode)) || null;
   const hourlyAll = selected.filter(
     (te) => !(te.projectSourceId && flatIds.has(te.projectSourceId)),
   );

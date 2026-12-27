@@ -62,6 +62,23 @@ beforeAll(async () => {
 afterAll(() => t?.close());
 
 describe("rates keep their currency (#788)", () => {
+  it("checks invoice rate overrides like project rates in the invoice currency", async () => {
+    const rate = 10.125;
+    const project = await api("POST", "/api/resources/projects", {
+      clientSourceId: usdClient,
+      title: "Print run",
+      rate,
+    });
+    expect(project.status).toBe(400);
+    const id = await logTime(usdClient, { duration: 360000 });
+    const path = `/api/resources/timeEntries/${id}/actions/generate_invoice`;
+    const res = await api("POST", path, { rate });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toBe(project.json.error);
+    const kwd = await api("POST", path, { rate, currencyCode: "KWD", preview: true });
+    expect(rates(kwd)).toEqual([rate]);
+  });
+
   it("bills the USD default hourly rate for USD time only", async () => {
     const usd = await logTime(usdClient);
     expect(rates(await preview(usdClient, [usd]))).toEqual([50]);
