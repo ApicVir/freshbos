@@ -861,6 +861,12 @@ export function autoBillIdempotencyKey(invoiceSourceId: string, attempt: number)
     : `freshbos-autobill-${invoiceSourceId}-attempt-${attempt}`;
 }
 
+/** A partial retry must fit under the cap. Keep a sub-step amount for the minimum check. */
+export function partialRetryAmount(maxMinor: number, currency: string): string {
+  const { wholeMinor } = splitCardStep(maxMinor, currency);
+  return formatCurrencyMinor(wholeMinor || maxMinor, currency);
+}
+
 /** Charges the client's saved card or bank account for what's due on an invoice. Never throws. */
 export async function autoBillInvoice(
   db: DatabaseClient,
@@ -932,7 +938,7 @@ export async function autoBillInvoice(
   const balanceMinorFull = currencyMinor(balance ?? 0, currency);
   const outstanding =
     opts.maxMinor !== undefined && opts.maxMinor < balanceMinorFull
-      ? formatCurrencyMinor(Math.max(0, opts.maxMinor), currency)
+      ? partialRetryAmount(Math.max(0, opts.maxMinor), currency)
       : balance;
   // The Stripe account can't charge this currency (#461): don't try, and tell the owner why.
   const currencyProblem = stripeCurrencyProblem(db, stripe, currency);

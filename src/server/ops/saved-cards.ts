@@ -26,6 +26,7 @@ import {
   getSavedCard,
   getSavedCardById,
   listSavedCards,
+  partialRetryAmount,
   savedCardDto,
   savedMethodForInvoice,
   setDefaultSavedCard,
@@ -34,7 +35,7 @@ import type { SavedCardRow } from "../payments/saved-cards";
 import { hasVerifyingSetup } from "../payments/card-setup";
 import { detachStripePaymentMethod } from "../stripe";
 import { lastCardRequestAt } from "./card-setup";
-import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
+import { currencyMinor } from "../../shared/money";
 import { loadReportBusinessInfo } from "../repositories/business-info";
 import { sessionOf } from "./domain-shared";
 import { getStripeCheckoutConfig, getStripeConfig, getStripeStatus } from "./public-shared";
@@ -247,7 +248,7 @@ function scheduledRetryLimits(
   return {
     retryWontCharge: null,
     retryAmount:
-      scheduled.amountMinor < balance ? formatCurrencyMinor(scheduled.amountMinor, currency) : null,
+      scheduled.amountMinor < balance ? partialRetryAmount(scheduled.amountMinor, currency) : null,
   };
 }
 

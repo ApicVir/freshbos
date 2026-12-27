@@ -1237,6 +1237,30 @@ describe("a scheduled retry charges only the client and amount that were decline
       expect(before).toMatchObject({ retryWontCharge: null, retryAmount: "60.00" });
     });
 
+    it("doesn't round a partial KWD retry up into money that was returned", async () => {
+      const s = await setup();
+      const stripe = fakeStripe({ charges: ["decline", "succeed"] });
+      s.saveMethod();
+      const inv = s.sentInvoice(100);
+      const path = `/api/resources/invoices/${inv}`;
+      expect((await s.t.request("PUT", path, { currencyCode: "KWD" })).status).toBe(200);
+      await s.charge(inv);
+      const paid = await s.t.request("POST", "/api/resources/payments", {
+        invoiceSourceId: inv,
+        amount: 40.125,
+        currencyCode: "KWD",
+        type: "Check",
+        date: "2027-01-05",
+      });
+      expect(paid.status).toBe(201);
+      await s.t.request("DELETE", `/api/resources/payments/${paid.json.data.sourceId}`);
+      expect(s.retryRows(inv)[0].amountMinor).toBe(59875);
+      const before = await autopay(s, inv);
+      await s.retries(due());
+      expect(stripe.charges()[1].params.get("amount")).toBe("59870");
+      expect(before.retryAmount).toBe("59.870");
+    });
+
     it("checks the original debit when the failure event has no amount", async () => {
       const s = await setup();
       const stripe = fakeStripe({ charges: ["processing", "succeed"] });
