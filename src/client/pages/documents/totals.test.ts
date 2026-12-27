@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { computeDocumentTotals, storedDocumentTotals } from "./totals";
+import { computeDocumentTotals, editorCompounding, storedDocumentTotals } from "./totals";
 
 it("shows an unnamed imported tax in the saved total like the PDF and ledger", () => {
   const totals = storedDocumentTotals(
@@ -87,5 +87,23 @@ describe("computeDocumentTotals with compound taxes", () => {
     const stored = { ...line, taxName1: "GST", taxPercent1: 5, taxName2: "PST", taxPercent2: 7 };
     expect(computeDocumentTotals([{ ...stored, compoundedTax: true }]).total).toBe(1123.5);
     expect(computeDocumentTotals([stored]).total).toBe(1120);
+  });
+
+  it("still charges a deleted tax on top of the other one, as the server saves it", () => {
+    const saved = [
+      {
+        ...line,
+        taxName1: "GST",
+        taxPercent1: 5,
+        taxName2: "PST",
+        taxPercent2: 7,
+        compoundedTax: true,
+      },
+    ];
+    const total = (taxes: Parameters<typeof editorCompounding>[0]) =>
+      computeDocumentTotals(saved, { isCompound: editorCompounding(taxes, saved) }).total;
+    expect(total([{ name: "GST" }])).toBe(1123.5);
+    // A tax that still exists follows its own setting.
+    expect(total([{ name: "GST" }, { name: "pst", compound: false }])).toBe(1120);
   });
 });

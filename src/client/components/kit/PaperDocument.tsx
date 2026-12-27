@@ -21,9 +21,8 @@ import {
 } from "../../../shared/document-style";
 import type { DocumentBrand, DocumentFont, DocumentTemplate } from "../../../shared/document-style";
 import { taxRegistrationNumbers } from "../../../shared/document-style";
-import { computeDocumentTotals } from "../../pages/documents/totals";
+import { computeDocumentTotals, editorCompounding } from "../../pages/documents/totals";
 import { isValidHex } from "../../pages/settings/options";
-import { compoundTaxLookup } from "../../../shared/document-math";
 import { currencyOptions } from "../../pages/documents/locale";
 import { appendLines } from "../../pages/documents/unbilled-lines";
 import { apiGet, useResourceList } from "../../lib/api";
@@ -1624,7 +1623,11 @@ export function PaperDocumentEditor({
     return out;
   }, [availableTaxes]);
   // Until the taxes are in, a saved line compounds as it was stored.
-  const isCompound = useMemo(() => loadedTaxes && compoundTaxLookup(loadedTaxes), [loadedTaxes]);
+  const savedLines = initialData?.lines;
+  const isCompound = useMemo(
+    () => loadedTaxes && editorCompounding(loadedTaxes, savedLines),
+    [loadedTaxes, savedLines],
+  );
 
   const taxRoundedOnce = initialData?.taxRoundedOnce;
 
