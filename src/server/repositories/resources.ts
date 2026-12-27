@@ -404,7 +404,7 @@ export type ResourceLookupOptions = {
 export type ResourceActor = { userSourceId: string; name: string };
 export type ResourceWriteOptions = {
   actor?: ResourceActor | null;
-  /** The expense keeps the client of a saved schedule or mileage trip. */
+  /** Keeps the client of a saved schedule, mileage trip, or accepted estimate being paid online. */
   keepsClient?: boolean;
   /** send_by_email: files to send with the email (the document's attachments). */
   emailAttachments?: Array<{ filename: string; mediaType: string; bytes: Uint8Array }>;
@@ -9364,9 +9364,14 @@ export function assertSavedClientExists(
   assertClientOpen(db, id, noun);
 }
 
-export function assertClientOpen(db: DatabaseClient, id: string | null, noun: string) {
+export function assertClientOpen(
+  db: DatabaseClient,
+  id: string | null,
+  noun: string,
+  opts?: { allowFreshBooksDeleted?: boolean },
+) {
   if (!id) return;
-  const closed = closedClient(db, id, noun);
+  const closed = closedClient(db, id, noun, opts);
   if (closed)
     throw Object.assign(httpError(409, closed.message), { details: { code: closed.code } });
 }
@@ -16133,7 +16138,7 @@ function generateInvoiceFromTime(
   if (genLines.length === 0 && extraLines.length === 0)
     return { ok: false, error: "No unbilled time entries selected to generate invoice" };
 
-  assertClientOpen(db, clientSourceId, "invoice");
+  assertClientOpen(db, clientSourceId, "invoice", { allowFreshBooksDeleted: true });
   // The invoice belongs to the project when everything on it is one project's (Generate Invoice from
   // a project page, or one project picked), and is described by the projects it bills rather than
   // by its first line.
@@ -17336,7 +17341,8 @@ function executeSyncResourceAction(
         | ReturnType<typeof formatEstimateRow>
         | undefined;
       if (!est) return { ok: false, error: "Estimate not found" };
-      assertClientOpen(db, est.clientSourceId, "invoice");
+      if (!options.keepsClient)
+        assertClientOpen(db, est.clientSourceId, "invoice", { allowFreshBooksDeleted: true });
       // One estimate converts to one invoice. Converting again is allowed only once that invoice is deleted.
       const converted = db
         .select({ sourceId: invoices.sourceId, invoiceNumber: invoices.invoiceNumber })
@@ -17472,7 +17478,7 @@ function executeSyncResourceAction(
         (resource === "invoices" || resource === "creditNotes") &&
         isTaxRoundedOnce(orig.lines as StoredTaxLine[], orig.amount, str(orig.currencyCode));
       if (resource === "invoices") {
-        assertClientOpen(db, str(orig.clientSourceId), "invoice");
+        assertClientOpen(db, str(orig.clientSourceId), "invoice", { allowFreshBooksDeleted: true });
         const dup = createTypedResource(db, "invoices", {
           taxRoundedOnce,
           clientSourceId: orig.clientSourceId,
@@ -17496,7 +17502,9 @@ function executeSyncResourceAction(
       }
 
       if (resource === "estimates") {
-        assertClientOpen(db, str(orig.clientSourceId), "estimate");
+        assertClientOpen(db, str(orig.clientSourceId), "estimate", {
+          allowFreshBooksDeleted: true,
+        });
         const dup = createTypedResource(db, "estimates", {
           clientSourceId: orig.clientSourceId,
           currencyCode: orig.currencyCode,
@@ -17614,12 +17622,7 @@ function executeSyncResourceAction(
         return { ok: true, data: dup, sourceId: String(dup.sourceId) };
       }
 
-      if (resource === "projects" || resource === "clientContacts")
-        assertClientOpen(
-          db,
-          str(orig.clientSourceId),
-          resource === "projects" ? "project" : "contact",
-        );
+      if (resource === "projects") assertClientOpen(db, str(orig.clientSourceId), "project");
       const copyBody = { ...orig };
       delete copyBody.id;
       delete copyBody.sourceId;

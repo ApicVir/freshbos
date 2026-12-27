@@ -42,6 +42,7 @@ export function closedClient(
   db: DatabaseClient,
   clientSourceId: string,
   noun: string,
+  opts: { allowFreshBooksDeleted?: boolean } = {},
 ): ClosedClient | null {
   const row = db.get<{ v: number | null; deletedInFb: unknown; mergedInto: unknown }>(
     sql`SELECT visibility_state AS v,
@@ -56,7 +57,7 @@ export function closedClient(
       code: "client_merged",
       message: `This client was merged into another client. Choose the client that was kept for this ${noun}.`,
     };
-  if (v === 1 || (v === 2 && Boolean(row.deletedInFb)))
+  if (v === 1 || (!opts.allowFreshBooksDeleted && v === 2 && Boolean(row.deletedInFb)))
     return {
       code: "client_deleted",
       message:
