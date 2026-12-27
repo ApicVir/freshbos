@@ -74,6 +74,19 @@ describe("a saved deposit", () => {
     },
   );
 
+  it.each(["invoices", "estimates"])(
+    "of a fixed amount is at most the total after its lines change (%s)",
+    async (resource) => {
+      const s = await setup();
+      const doc = await s.make(resource, "USD", "200", { depositAmount: 150 });
+      const path = `${resource}/${doc.sourceId}`;
+      await s.send("PUT", path, { lines: [{ name: "Design", qty: 1, unitCost: "180" }] });
+      expect(await s.deposit(resource, doc.sourceId)).toBe(150);
+      await s.send("PUT", path, { lines: [{ name: "Design", qty: 1, unitCost: "40" }] });
+      expect(await s.deposit(resource, doc.sourceId)).toBe(40);
+    },
+  );
+
   it("stays the same in dinars when only the notes change", async () => {
     const s = await setup();
     const inv = await s.make("invoices", "KWD", "10.005", { depositPercent: 50 });

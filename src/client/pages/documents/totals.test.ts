@@ -12,6 +12,14 @@ it("shows an unnamed imported tax in the saved total like the PDF and ledger", (
 });
 
 describe("computeDocumentTotals", () => {
+  it("keeps the deposit base within the total when crediting a prior late fee", () => {
+    const totals = computeDocumentTotals([
+      { name: "Consulting", rate: 1000, qty: 1 },
+      { name: "Late Fee", rate: -200, qty: 1 },
+    ]);
+    expect(totals).toMatchObject({ total: 800, depositBase: 800 });
+  });
+
   it("applies the discount before tax", () => {
     const t = computeDocumentTotals([{ rate: 100, qty: 1, taxName1: "VAT", taxPercent1: 20 }], {
       discountPercent: 10,

@@ -71,6 +71,7 @@ import {
 import {
   POSTING_BANK_MATCH_TYPES,
   assertBankMatchUnlocked,
+  bankTransactionMatch,
   validBankMatch,
   assertDateUnlocked,
   assertTransactionUnlocked,
@@ -79,6 +80,7 @@ import {
   categorizeTransaction,
   cleanMerchantDisplayName,
   createExpenseFromBankTx,
+  reviewReasonOf,
 } from "./banking-service";
 
 // ---------------------------------------------------------------------------
@@ -1250,10 +1252,23 @@ export function unmatchBankTransaction(db: DatabaseClient, txSourceId: string) {
     assertBankTransactionUnlocked(db, txSourceId);
     // Lock Date: unmarking owner's equity or a loan removes its posting.
     assertTransactionUnlocked(db, "bankTransactions", tx.sourceId);
-    if (matchedRecords(db, tx.sourceId).length > 0) removeMultipleMatch(db, tx.sourceId);
+    const type = bankTransactionMatch(db, tx.sourceId)?.type;
+    const keepsRecord =
+      tx.matchedExpenseSourceId ||
+      type === MULTIPLE_MATCH ||
+      RECORD_MATCH_TYPES.some((t) => t === type);
+    if (type === MULTIPLE_MATCH) removeMultipleMatch(db, tx.sourceId);
     const counterpartSourceId = removeBankMatch(db, tx.sourceId);
     db.update(bankTransactions)
-      .set({ matchedExpenseSourceId: null, status: "unmatched" })
+      .set({
+        matchedExpenseSourceId: null,
+        status: "unmatched",
+        // Unmatch keeps the records. Sync and the categorizer must not book the charge again.
+        rawJson:
+          keepsRecord && !reviewReasonOf(tx.rawJson)
+            ? sql`json_set(${bankTransactions.rawJson}, '$.reviewReason', 'changed match')`
+            : undefined,
+      })
       .where(eq(bankTransactions.sourceId, tx.sourceId))
       .run();
     return {

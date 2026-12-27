@@ -715,7 +715,8 @@ function depositFromBody(
 
 /**
  * An update that doesn't mention the deposit keeps a saved percent, against the new total. A saved
- * flat amount changes only when the currency can't hold it (50.55 USD is 51 in JPY).
+ * flat amount changes only when the currency can't hold it (50.55 USD is 51 in JPY) or the new total
+ * is less than it.
  */
 function depositKept(
   prevRaw: Record<string, unknown>,
@@ -728,7 +729,8 @@ function depositKept(
     return { percent, amount: percentAmount(newBase, percent, currency, { percent, amount }) };
   }
   const scale = moneyScale(currency);
-  const held = fromMinor(roundedCurrencyMinor(amount, currency), scale);
+  const rounded = fromMinor(roundedCurrencyMinor(amount, currency), scale);
+  const held = newBase === null ? rounded : Math.min(rounded, Math.max(0, newBase));
   return held === amount ? undefined : { percent: 0, amount: held };
 }
 
@@ -4957,7 +4959,9 @@ function unlinkConvertedEstimate(
     .get();
   if (other) return;
   const raw = isRecord(est.rawJson) ? { ...est.rawJson } : {};
-  const before = str(raw.status_before_invoiced);
+  // Before #509 the display status was the only draft marker left after conversion.
+  const before =
+    str(raw.status_before_invoiced) ?? (est.displayStatus === "draft" ? "draft" : null);
   const status = est.accepted
     ? "accepted"
     : before && !["invoiced", "deleted"].includes(before)
@@ -5054,6 +5058,11 @@ function relinkConvertedEstimate(
     })
     .where(eq(estimates.sourceId, estimateSourceId))
     .run();
+}
+
+/** An import can have ui_status "created" for a draft and no display_status. */
+function isDraftEstimateStatus(status: string) {
+  return ["draft", "created"].includes(status.trim().toLowerCase());
 }
 
 /** Why an accepted or converted estimate's status can't be changed by hand (#509). */
@@ -5613,7 +5622,7 @@ function computeDocumentLinesAndTotals(
       l.lateFee ? sum + docMath.lineMinor[i] + docMath.tax1Minor[i] + docMath.tax2Minor[i] : sum,
     0,
   );
-  const depositBase = fromMinor(docMath.totalMinor - lateFeeMinor, scale);
+  const depositBase = fromMinor(docMath.totalMinor - Math.max(0, lateFeeMinor), scale);
 
   return {
     lines,
@@ -12704,7 +12713,15 @@ function updateTypedResourceImpl(
         );
       const reofferred = wasAccepted && !wasInvoiced && offerChanged;
       const uiStatus = reofferred ? "sent" : (requestedStatus ?? currentStatus);
-      const displayStatus = uiStatus === "draft" ? "draft" : "sent";
+      // Converted without ever being sent: the client still doesn't see it. (existing says "invoiced".)
+      const neverSent =
+        wasInvoiced &&
+        db
+          .select({ shown: estimates.displayStatus })
+          .from(estimates)
+          .where(eq(estimates.sourceId, sourceId))
+          .get()?.shown === "draft";
+      const displayStatus = isDraftEstimateStatus(uiStatus) || neverSent ? "draft" : "sent";
       const validUntil = estimateValidUntilFromBody(body);
       const style = documentStyleFields(body);
       const hasStyle = Object.keys(style).length > 0;
@@ -16891,6 +16908,12 @@ async function executeAsyncResourceAction(
           // Accepted or converted (#509): the send is logged, but the status stays (it follows the
           // client's acceptance or the invoice; Mark as Sent is refused there too).
           if (est.accepted || est.invoiced) {
+            // A draft emailed after conversion now belongs in the portal, even if its invoice is deleted.
+            const sentDraft = est.invoiced && est.displayStatus === "draft";
+            if (sentDraft) {
+              raw.display_status = "sent";
+              raw.status_before_invoiced = "sent";
+            }
             logs.push({
               id: logs.length + 1,
               estimateid: Number(sourceId) || sourceId,
@@ -16900,7 +16923,12 @@ async function executeAsyncResourceAction(
             });
             raw.audit_logs = logs;
             db.update(estimates)
-              .set({ auditLogsJson: logs, updatedAt: nowFb, rawJson: raw })
+              .set({
+                ...(sentDraft ? { displayStatus: "sent" } : {}),
+                auditLogsJson: logs,
+                updatedAt: nowFb,
+                rawJson: raw,
+              })
               .where(eq(estimates.sourceId, sourceId))
               .run();
             return { ok: true, data: getResource(db, "estimates", sourceId), email: sentRecord };
@@ -17511,12 +17539,13 @@ function executeSyncResourceAction(
         vis_state: 0,
       });
       const logs = Array.isArray(est.auditLogsJson) ? [...est.auditLogsJson] : [];
+      const wasDraft = isDraftEstimateStatus(est.uiStatus);
       logs.push({
         id: logs.length + 1,
         estimateid: Number(sourceId) || sourceId,
         event: "Invoiced",
         status: 6,
-        display_status: "sent",
+        display_status: wasDraft ? "draft" : "sent",
         accepted: Boolean(est.accepted),
         invoiced: true,
         created_at: nowFb,
@@ -17524,7 +17553,12 @@ function executeSyncResourceAction(
       });
 
       // The status it goes back to if the invoice is deleted (#509).
-      if (est.uiStatus && est.uiStatus !== "invoiced") raw.status_before_invoiced = est.uiStatus;
+      if (wasDraft) {
+        raw.status_before_invoiced = "draft";
+        raw.display_status = "draft";
+      } else if (est.uiStatus && est.uiStatus !== "invoiced") {
+        raw.status_before_invoiced = est.uiStatus;
+      }
       raw.status = 6;
       raw.ui_status = "invoiced";
       raw.invoiced = true;
@@ -17536,8 +17570,8 @@ function executeSyncResourceAction(
           invoiced: true,
           uiStatus: "invoiced",
           v3Status: "invoiced",
-          // One readable status, like the other estimate statuses (#690). displayStatus stays as it
-          // was (a never-sent draft stays hidden from the client); the API shows it as invoiced.
+          // The portal still needs a draft marker once all other statuses say Invoiced (#690).
+          ...(wasDraft ? { displayStatus: "draft" } : {}),
           status: "invoiced",
           invoiceIdsJson: existingInvLinks,
           auditLogsJson: logs,
