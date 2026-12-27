@@ -321,6 +321,9 @@ export type TaxSetting = {
   name: string | null;
   accountSourceId: string | null;
   recoverable: boolean | null;
+  /** What the Sales Tax Summary prints beside the name; missing in a close from an older version. */
+  number?: string | null;
+  amount?: string | null;
 };
 
 /** An expense category's settings that decide how and where its expenses post and report. */
@@ -354,6 +357,12 @@ export type PostingSettings = {
    * its numbers don't move.
    */
   prepaymentsAsCash?: boolean;
+  /**
+   * True when the period was closed after imported FreshBooks prepayments started matching
+   * unlinked credit uses and treating their funding payments as credit receipts rather than
+   * uninvoiced cash income. A period closed before that keeps the numbers it was closed with.
+   */
+  importedPrepaymentsMatched?: boolean;
 };
 
 /** A locked range of dates (after the previous close, up to `through`) and its settings. */
@@ -403,6 +412,8 @@ export function loadTaxSettings(db: DatabaseClient): TaxSetting[] {
     name: t.name,
     accountSourceId: t.accountSourceId || null,
     recoverable: t.recoverable === null || t.recoverable === undefined ? null : !!t.recoverable,
+    number: t.number,
+    amount: t.amount,
   }));
 }
 
@@ -480,6 +491,23 @@ export function loadPrepaymentRule(
 ): (date: string | null | undefined) => boolean {
   const closes = loadPeriodCloses(db);
   return (date) => prepaymentsAsCashAt(closeFor(closes, date));
+}
+
+/**
+ * Whether imported FreshBooks prepayments dated `date` use the credit-matching rule (funding
+ * payments aren't uninvoiced income, and unlinked `from_credit` applications match the client's
+ * oldest available credit). A period closed before that keeps the figures it was closed with.
+ */
+export function importedPrepaymentsMatchedAt(close: PeriodClose | null): boolean {
+  return !close || close.settings.importedPrepaymentsMatched === true;
+}
+
+/** `importedPrepaymentsMatchedAt` for each date, from the closed periods. */
+export function loadImportedPrepaymentRule(
+  db: DatabaseClient,
+): (date: string | null | undefined) => boolean {
+  const closes = loadPeriodCloses(db);
+  return (date) => importedPrepaymentsMatchedAt(closeFor(closes, date));
 }
 
 export type TaxRules = {
