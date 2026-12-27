@@ -11303,6 +11303,7 @@ function updateTypedResourceImpl(
       };
       if (portalRestricted) nextRaw.portalRestricted = true;
       else delete nextRaw.portalRestricted;
+      if ((visibilityState ?? 0) === 0) delete nextRaw.deleted_in_freshbooks;
 
       db.update(clients)
         .set({
@@ -16958,6 +16959,7 @@ function executeSyncResourceAction(
         const raw = isRecord(existing.rawJson) ? { ...existing.rawJson } : {};
         raw.vis_state = targetVis;
         raw.ext_archive = targetVis === 2 ? 1 : 0;
+        if (resource === "clients" && targetVis === 0) delete raw.deleted_in_freshbooks;
 
         if (resource === "invoices") {
           // Restoring a deleted invoice bills its time and expenses again, or is refused (#242).
