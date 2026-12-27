@@ -10913,6 +10913,13 @@ function createTypedResourceImpl(
         : undefined;
       if (vendorSourceId && (!vendorRow || vendorRow.visibilityState === 1))
         throw httpError(400, "Vendor not found");
+      // Its payments decide whether a bill is paid (recomputeBillPaid), never the status sent.
+      const status = (str(body.status) ?? "unpaid").trim().toLowerCase();
+      if (status !== "unpaid" && status !== "draft")
+        throw httpError(
+          400,
+          "A new bill is unpaid or a draft. To mark it paid, record a bill payment.",
+        );
       const billNumber =
         str(body.billNumber ?? body.bill_number ?? body.number) ?? `BILL-${sourceId}`;
       const issueDate = str(body.issueDate ?? body.issue_date ?? body.date) ?? today;
@@ -10970,7 +10977,7 @@ function createTypedResourceImpl(
         paid: moneyObj(0, currency),
         outstanding: moneyObj(amountVal, currency),
         currency_code: currency,
-        status: str(body.status) ?? "unpaid",
+        status,
         notes: str(body.notes),
         category,
         // FreshBooks' shape: each line's cost before tax and its tax.
@@ -10988,7 +10995,7 @@ function createTypedResourceImpl(
           paidAmount: "0.00",
           outstandingAmount: amountVal,
           currencyCode: currency,
-          status: str(body.status) ?? "unpaid",
+          status,
           notes: str(body.notes),
           visibilityState: 0,
           rawJson,
