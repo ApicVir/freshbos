@@ -432,7 +432,7 @@ async function runHeldAttempt(
       );
     if (declined.clientSourceId !== inv.clientSourceId)
       return stop(
-        "The invoice was moved to another client after its automatic charge started, so no card was charged again automatically. Check the invoice, then use Retry payment to charge the client's saved card or bank account.",
+        "The invoice was moved to another client after its automatic charge started, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge the client's saved card or bank account.",
       );
     if (declined.currency !== currency)
       return stop(

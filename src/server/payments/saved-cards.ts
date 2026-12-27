@@ -839,19 +839,22 @@ export function recordAutoBillFailure(
       }
       // A debit already pending at upgrade has no record of money paid and returned.
       const message =
-        "BosBooks couldn't confirm how much stayed unpaid while the bank debit was pending. Check the invoice, then use Retry payment to charge what's due.";
+        owed <= 0
+          ? "The invoice was already paid, so the failed bank debit wasn't retried."
+          : "BosBooks couldn't confirm how much stayed unpaid while the bank debit was pending. Check the invoice, then use Retry payment to charge what's due.";
       setAutoBillState(db, invoiceSourceId, {
         status: "failed",
         message,
         attempt: failure.attempt,
         paymentIntentId: failure.paymentIntentId,
       });
-      failure.recordEvent?.("invoice.autobill_failed", "autobill", {
-        ...base,
-        attempted: false,
-        message,
-        reason: message,
-      });
+      if (owed > 0)
+        failure.recordEvent?.("invoice.autobill_failed", "autobill", {
+          ...base,
+          attempted: false,
+          message,
+          reason: message,
+        });
       return "failed";
     }
     setAutoBillState(db, invoiceSourceId, {

@@ -1460,13 +1460,35 @@ describe("a scheduled retry charges only the client and amount that were decline
       expect(stripe.charges()).toHaveLength(2);
     });
 
+    it("doesn't email 'still unpaid' when a pre-upgrade debit fails on an already-paid invoice", async () => {
+      const { s, stripe, inv, byCheck, failDebit } = await chargedInvoice("bank");
+      s.t.db
+        .delete(schema.autobillRetries)
+        .where(eq(schema.autobillRetries.invoiceSourceId, inv))
+        .run();
+      await byCheck(100);
+      await failDebit();
+      await s.retries(due());
+      expect(stripe.charges()).toHaveLength(1);
+      expect(s.state(inv).status).toBe("failed");
+      expect(s.events("invoice.autobill_failed")).toHaveLength(0);
+      await s.deliver();
+      expect(s.sends).toHaveLength(0);
+    });
+
     it("emails 'automatic debit' for a pre-upgrade bank debit webhook without payment_method_type", async () => {
       const { s, inv } = await chargedInvoice("bank");
       s.t.db
         .delete(schema.autobillRetries)
         .where(eq(schema.autobillRetries.invoiceSourceId, inv))
         .run();
-      const event = s.intentEvent("payment_intent.payment_failed", inv, "pi_1", 1, "us_bank_account");
+      const event = s.intentEvent(
+        "payment_intent.payment_failed",
+        inv,
+        "pi_1",
+        1,
+        "us_bank_account",
+      );
       Reflect.deleteProperty(event.data.object.metadata, "payment_method_type");
       expect((await s.webhook(event)).status).toBe(200);
       await s.deliver();
@@ -1521,6 +1543,11 @@ describe("a scheduled retry charges only the client and amount that were decline
       expect(s.events("invoice.autobill_retrying")).toHaveLength(0);
       await s.retries(due());
       expect(stripe.charges()).toHaveLength(1);
+      expect(String(s.state(inv).message)).not.toContain("no card was charged");
+      await s.deliver();
+      expect(s.sends.map((mail) => mail.text)).toEqual([
+        expect.not.stringContaining("no card was charged"),
+      ]);
     });
 
     it("refuses Retry payment while a bank debit is pending, and replaces any leftover pending row once failed", async () => {
