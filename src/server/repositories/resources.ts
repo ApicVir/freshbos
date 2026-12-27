@@ -13447,8 +13447,8 @@ function updateTypedResourceImpl(
           : (existing.description as string | null);
       const sku = body.sku !== undefined ? str(body.sku) : (existing.sku as string | null);
       // "0" / "" = no tax, like on create.
-      const tax1In = body.tax1SourceId ?? body.tax1 ?? body.taxSourceId;
-      const tax2In = body.tax2SourceId ?? body.tax2;
+      const tax1In = sentValue(body.tax1SourceId, body.tax1, body.taxSourceId);
+      const tax2In = sentValue(body.tax2SourceId, body.tax2);
       const tax1 =
         tax1In !== undefined
           ? (str(tax1In) ?? "0")
@@ -13788,8 +13788,8 @@ function updateTypedResourceImpl(
         vis_state: visibilityState ?? 0,
       };
       if (body.description !== undefined) nextRaw.description = str(body.description) ?? "";
-      const tax1In = body.tax1 ?? body.tax1SourceId ?? body.taxSourceId ?? body.tax_id;
-      const tax2In = body.tax2 ?? body.tax2SourceId ?? body.tax_2_source_id;
+      const tax1In = sentValue(body.tax1, body.tax1SourceId, body.taxSourceId, body.tax_id);
+      const tax2In = sentValue(body.tax2, body.tax2SourceId, body.tax_2_source_id);
       if (tax1In !== undefined) {
         const v = str(tax1In);
         nextRaw.tax1 = v && v !== "0" ? v : null;
