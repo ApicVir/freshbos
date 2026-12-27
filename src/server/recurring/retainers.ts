@@ -354,7 +354,8 @@ export function resumeRetainer(
   today = businessToday(loadReportBusinessInfo(db)),
 ): void {
   const r = db.select().from(retainers).where(eq(retainers.sourceId, sourceId)).get();
-  if (r) skipEndedPeriods(db, r, today);
+  // Advance a paused schedule too, or subsequent activation bills the deleted months.
+  if (r) skipEndedPeriods(db, { ...r, status: "active" }, today);
 }
 
 /** Moves a retainer's next invoice date to the period running today. */

@@ -157,6 +157,25 @@ describe("creating a retainer that started earlier", () => {
       expect(restored.json.data.nextIssueDate?.slice(0, 10)).toBe(monthStart(today, 1));
     });
 
+  it("resuming after restoring a paused retainer skips the deleted months", async () => {
+    const created = await t.request("POST", "/api/resources/retainers", {
+      clientSourceId: clientId,
+      title: "Seasonal support",
+      startDate: monthStart(today, -4),
+      frequency: "Monthly",
+      amount: 300,
+      status: "inactive",
+    });
+    const path = `/api/resources/retainers/${created.json.data.sourceId}`;
+    const before = (await invoicesFor()).length;
+    expect((await t.request("DELETE", path)).status).toBe(200);
+    const restored = await t.request("POST", `${path}/actions/restore`, {});
+    expect(restored.json.data.status).toBe("inactive");
+    expect(await invoicesFor()).toHaveLength(before);
+    expect((await t.request("PUT", path, { status: "active" })).status).toBe(200);
+    expect(await invoicesFor()).toHaveLength(before + 1);
+  });
+
   it("an archived retainer keeps its schedule when restored: it was billing all along", async () => {
     const created = await t.request("POST", "/api/resources/retainers", {
       clientSourceId: clientId,
