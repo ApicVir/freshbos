@@ -11686,7 +11686,8 @@ function assertRetainerInvoices(
   const clientChanged = prev.clientSourceId !== updated.clientSourceId;
   const startChanged = prev.startDate !== updated.startDate;
   if (!clientChanged && !startChanged) return;
-  // Check the invoices themselves so a retainer moved in the past can be put back.
+  // Check the invoices themselves so a retainer moved in the past can be put back, even when each
+  // client has been invoiced since: the other invoices can then follow it.
   const linked = db
     .select({ client: invoices.clientSourceId, start: retainerPeriods.periodStart })
     .from(retainerPeriods)
@@ -11700,7 +11701,7 @@ function assertRetainerInvoices(
     .where(eq(retainerPeriods.retainerSourceId, sourceId))
     .orderBy(asc(retainerPeriods.periodStart))
     .all();
-  if (clientChanged && linked.some((i) => i.client !== updated.clientSourceId))
+  if (clientChanged && linked.length && !linked.some((i) => i.client === updated.clientSourceId))
     throw httpError(409, "This retainer must stay with the client on its invoices.");
   // Earlier time would be marked billed without a period to count it against.
   if (linked.length && startChanged && updated.startDate !== linked[0].start)

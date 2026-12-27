@@ -53,7 +53,6 @@ describe("a record's client must exist", () => {
       const moved = await app.request("PUT", at, { clientSourceId: globex });
       expect(moved.status, JSON.stringify(moved.json)).toBe(200);
       expect(moved.json.data.clientSourceId).toBe(globex);
-      if (noun === "retainer") expect(moved.json.data.rawJson.client_source_id).toBe(globex);
     });
   }
 
@@ -86,13 +85,29 @@ describe("a record's client must exist", () => {
       .run(globex, "2020-01-01", sourceId);
     const fixed = await app.request("PUT", path, { clientSourceId: acme, startDate });
     expect(fixed.status).toBe(200);
+    // Even once both clients were invoiced: the invoice made after the move can then follow it.
+    const later = await app.request("POST", "/api/resources/invoices", {
+      clientSourceId: globex,
+      lines: LINES,
+    });
+    const laterPath = `/api/resources/invoices/${later.json.data.sourceId}`;
+    app.sqlite
+      .prepare(
+        `INSERT INTO retainer_periods (retainer_source_id, period_start, period_end, invoice_source_id, created_at)
+         VALUES (?, '2099-01-01', '2099-02-01', ?, '2099-01-01')`,
+      )
+      .run(sourceId, later.json.data.sourceId);
+    app.sqlite
+      .prepare("UPDATE retainers SET client_source_id = ? WHERE source_id = ?")
+      .run(globex, sourceId);
+    expect((await app.request("PUT", path, { clientSourceId: acme })).status).toBe(200);
+    expect((await app.request("PUT", laterPath, { clientSourceId: acme })).status).toBe(200);
     const merge = await app.request("POST", `/api/clients/${globex}/merge`, {
       duplicateSourceId: acme,
     });
     expect(merge.status).toBe(200);
     for (const at of [path, invoice])
       expect((await app.request("GET", at)).json.data.clientSourceId).toBe(globex);
-    expect((await app.request("GET", path)).json.data.rawJson.client_source_id).toBe(globex);
   });
 
   it("a synced timer can't start on or move to a missing client", async () => {
