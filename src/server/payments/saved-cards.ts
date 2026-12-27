@@ -755,12 +755,13 @@ export function recordAutoBillFailure(
   const now = failure.now ?? new Date();
   const retryable =
     failure.attempt < AUTOBILL_MAX_AUTOMATIC_ATTEMPTS && !NOT_RETRYABLE.has(failure.code ?? "");
+  const method = failure.method ?? autoBillStateOf(inv)?.method ?? "card";
   const base = {
     invoiceSourceId,
     invoiceNumber: inv.invoiceNumber,
     organization: inv.organization,
     card: failure.card,
-    method: failure.method ?? "card",
+    method,
     attempt: failure.attempt,
     attempted: true,
     // Stripe's decline code: the client's email words some of them for the client.
@@ -780,7 +781,7 @@ export function recordAutoBillFailure(
     const schedule = { dueAt: retryAt, status: "scheduled", createdAt: nowIso, updatedAt: nowIso };
     const attempt = failure.attempt + 1;
     const amountMinor = Math.min(failure.declined?.amountMinor ?? owed, owed);
-    const bank = failure.method === "bank" || autoBillStateOf(inv)?.method === "bank";
+    const bank = method === "bank";
     const scheduled = bank
       ? db
           .update(autobillRetries)

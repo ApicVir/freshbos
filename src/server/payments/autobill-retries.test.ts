@@ -1455,6 +1455,38 @@ describe("a scheduled retry charges only the client and amount that were decline
       expect(stripe.charges()).toHaveLength(2);
     });
 
+    it("emails 'automatic debit' for a pre-upgrade bank debit webhook without payment_method_type", async () => {
+      const { s, inv } = await chargedInvoice("bank");
+      s.t.db
+        .delete(schema.autobillRetries)
+        .where(eq(schema.autobillRetries.invoiceSourceId, inv))
+        .run();
+      const event = s.intentEvent("payment_intent.payment_failed", inv, "pi_1", 1, "us_bank_account");
+      Reflect.deleteProperty(event.data.object.metadata, "payment_method_type");
+      expect((await s.webhook(event)).status).toBe(200);
+      await s.deliver();
+      expect(s.sends.map((mail) => mail.text)).toEqual([
+        expect.stringContaining("The automatic debit for invoice"),
+      ]);
+    });
+
+    it("still retries a card failure even if the invoice had a bank debit earlier", async () => {
+      const { s, stripe, inv } = await chargedInvoice("bank");
+      // Simulate the earlier bank debit's pending row gone (e.g. cleared) while autobill still has method: "bank".
+      s.t.db
+        .delete(schema.autobillRetries)
+        .where(eq(schema.autobillRetries.invoiceSourceId, inv))
+        .run();
+      const cardFailed = s.intentEvent("payment_intent.payment_failed", inv, "pi_card", 1, "card");
+      expect((await s.webhook(cardFailed)).status).toBe(200);
+      expect(s.state(inv)).toMatchObject({ status: "retrying", paymentIntentId: "pi_card" });
+      expect(s.retryRows(inv)[0]).toMatchObject({ status: "scheduled", amountMinor: 10000 });
+      expect(s.events("invoice.autobill_failed")).toHaveLength(0);
+      expect(s.events("invoice.autobill_retrying")).toHaveLength(1);
+      await s.retries(due());
+      expect(stripe.charges()).toHaveLength(2);
+    });
+
     it("respects a lower invoice and a client merge during the debit", async () => {
       const { s, stripe, inv, failDebit } = await chargedInvoice("bank");
       const keep = await otherClient(s, false);
