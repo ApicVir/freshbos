@@ -188,6 +188,25 @@ describe("accepted and converted estimates keep their status (#509)", () => {
 });
 
 describe("deleting the converted invoice (#509)", () => {
+  it("restores a never-sent draft converted before the previous status was recorded", async () => {
+    const { clientSourceId } = await setup();
+    const est = await newEstimate({ clientSourceId, status: "draft" });
+    const conv = await action(est.sourceId, "convert_to_invoice");
+    expect(conv.status).toBe(200);
+    t!.sqlite
+      .prepare(
+        "UPDATE estimates SET status = '6', raw_json = json_remove(raw_json, '$.status_before_invoiced') WHERE source_id = ?",
+      )
+      .run(est.sourceId);
+    const invoice = `/api/resources/invoices/${conv.json.invoiceSourceId}`;
+    expect((await t!.request("DELETE", invoice)).status).toBe(200);
+    expect(await getEstimate(est.sourceId)).toMatchObject({
+      invoiced: false,
+      uiStatus: "draft",
+      displayStatus: "draft",
+    });
+  });
+
   it("returns the estimate to its status so it can be converted again; restoring relinks it", async () => {
     const { clientSourceId } = await setup();
     const est = await newEstimate({ clientSourceId });

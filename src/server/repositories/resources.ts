@@ -4959,7 +4959,9 @@ function unlinkConvertedEstimate(
     .get();
   if (other) return;
   const raw = isRecord(est.rawJson) ? { ...est.rawJson } : {};
-  const before = str(raw.status_before_invoiced);
+  // Before #509 the display status was the only draft marker left after conversion.
+  const before =
+    str(raw.status_before_invoiced) ?? (est.displayStatus === "draft" ? "draft" : null);
   const status = est.accepted
     ? "accepted"
     : before && !["invoiced", "deleted"].includes(before)
