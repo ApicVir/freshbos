@@ -1351,6 +1351,8 @@ async function invoiceForEstimatePayment(ctx: OpContext, token: string): Promise
       "estimates",
       est.sourceId,
       "convert_to_invoice",
+      {},
+      { keepsClient: true },
     )) as { ok: boolean; invoiceSourceId?: string; error?: string };
     if (!converted.ok || !converted.invoiceSourceId)
       throw new OpError(409, converted.error ?? "This estimate can't be paid online.", {

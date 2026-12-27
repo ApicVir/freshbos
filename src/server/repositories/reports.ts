@@ -8727,10 +8727,8 @@ function buildReport(
         for (const r of list) {
           const perYear = occurrencesPerYear(r.frequency);
           const amt = n(r.amount);
-          const active =
-            isRecurringActive(r) &&
-            !/archiv/i.test(r.status ?? "") &&
-            !deletedClients.has(r.clientSourceId ?? "");
+          const stopped = deletedClients.has(r.clientSourceId ?? "");
+          const active = isRecurringActive(r) && !/archiv/i.test(r.status ?? "") && !stopped;
           if (active) annualMinor += Math.round(toMinor(amt) * perYear);
           const current = currentRetainerPeriod(periodsOf.get(r.sourceId));
           rows.push({
@@ -8738,9 +8736,9 @@ function buildReport(
             cells: [
               clientName(r.clientSourceId),
               frequencyLabel(r.frequency),
-              r.status || "—",
+              stopped ? "Stopped" : r.status || "—",
               // Not the start date: a retainer with no next invoice has none (#973).
-              r.nextIssueDate?.slice(0, 10) || "—",
+              stopped ? "—" : r.nextIssueDate?.slice(0, 10) || "—",
               amt,
               active ? roundAmount(amt * perYear) : 0,
               current ? current.usage.usedHours : "—",

@@ -901,23 +901,13 @@ function assertClientBillable(
 ): void {
   const clientSourceId = clientIdOf(body);
   if (!clientSourceId) return;
-  const row = db
-    .select({ visibilityState: clients.visibilityState })
-    .from(clients)
-    .where(eq(clients.sourceId, clientSourceId))
-    .get();
-  // A client merged into another: the one kept takes its new work (#1471).
   const closed = closedClient(
     db,
     clientSourceId,
     resource === "estimates" ? "estimate" : "invoice",
+    { allowFreshBooksDeleted: true },
   );
-  if (closed?.code === "client_merged")
-    throw new OpError(409, closed.message, { code: closed.code });
-  if (row && Number(row.visibilityState ?? 0) === 1)
-    throw new OpError(409, "This client was deleted. Restore the client to invoice them again.", {
-      code: "client_deleted",
-    });
+  if (closed) throw new OpError(409, closed.message, { code: closed.code });
 }
 
 /** What each resource calls itself in "Choose one of your clients for this …". */
