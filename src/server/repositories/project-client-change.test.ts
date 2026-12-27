@@ -12,6 +12,7 @@ import {
   deleteTypedResource,
   executeResourceAction,
   getResource,
+  listResources,
   updateTypedResource,
 } from "./resources";
 
@@ -68,6 +69,49 @@ it("saves a project read back unchanged without turning an absent price or rate 
   const flat = create(db, "projects", { title: "Poster", fixedPrice: 500, rate: null });
   updateTypedResource(db, "projects", flat.sourceId, proj(db, flat.sourceId));
   expect(proj(db, flat.sourceId)).toMatchObject({ amount: "500.00", rateAmount: null });
+});
+
+it("clears a price or rate by name and keeps omitted values and numeric zero", () => {
+  const db = setup();
+  const p = create(db, "projects", { title: "Layout", rate: 100 });
+  updateTypedResource(db, "projects", p.sourceId, { projectType: "fixed_price", fixedPrice: 500 });
+  updateTypedResource(db, "projects", p.sourceId, {
+    projectType: "hourly_rate",
+    fixedPriceAmount: null,
+  });
+  expect(proj(db, p.sourceId)).toMatchObject({
+    amount: "100.00",
+    fixedPriceAmount: null,
+    flatRate: null,
+    rawJson: { fixed_price: null },
+  });
+  updateTypedResource(db, "projects", p.sourceId, { rateAmount: null });
+  expect(proj(db, p.sourceId).rateAmount).toBeNull();
+  updateTypedResource(db, "projects", p.sourceId, { rate: 0, fixed_price: "" });
+  expect(proj(db, p.sourceId)).toMatchObject({ rateAmount: "0.00", fixedPriceAmount: null });
+});
+
+it("uses the hourly amount for a project that still has a flat price", () => {
+  const db = setup();
+  const p = create(db, "projects", { title: "Lettering", fixedPrice: 500 });
+  updateTypedResource(db, "projects", p.sourceId, { projectType: "hourly_rate", rate: 100 });
+  expect(proj(db, p.sourceId).amount).toBe("100.00");
+  expect(listResources(db, "projects")).toMatchObject([{ amount: "100.00" }]);
+});
+
+it("keeps an imported flat_rate when editing an unrelated field", () => {
+  const db = setup();
+  db.insert(schema.projects)
+    .values({
+      sourceId: "p1",
+      title: "Cover",
+      projectType: "flat_rate",
+      flatRate: "80.00",
+      rawJson: {},
+    })
+    .run();
+  updateTypedResource(db, "projects", "p1", { title: "Book cover" });
+  expect(proj(db, "p1").amount).toBe("80.00");
 });
 
 describe("changing a project's client (#343)", () => {

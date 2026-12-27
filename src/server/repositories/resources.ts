@@ -633,6 +633,11 @@ function str(value: unknown): string | null {
   return s.length > 0 ? s : null;
 }
 
+/** A supplied null clears a field even if another spelling was left out. */
+function sentValue(...values: unknown[]) {
+  return values.find((value) => value !== undefined);
+}
+
 /** An id in an update, under either name: undefined when it's left out, null when it's cleared. */
 function sentId(body: Record<string, unknown>, key: string, alias: string) {
   const value = body[key] !== undefined ? body[key] : body[alias];
@@ -1169,6 +1174,15 @@ function assertProjectTakesTime(db: DatabaseClient, projectSourceId: string | nu
 
 function projectPrice(value: unknown, currency: string) {
   return str(value) === null ? null : checkedFmt2(value, currency);
+}
+
+function projectAmounts(p: typeof projects.$inferSelect) {
+  // Older imports can have only flat_rate. A switch to hourly can leave the old price on file.
+  const fixedPriceAmount = p.fixedPriceAmount ?? p.flatRate;
+  const type = normalizeProjectType(p.projectType);
+  const price = type === "hourly_rate" ? p.rateAmount : fixedPriceAmount;
+  const amount = price ?? (!type ? p.rateAmount : null) ?? p.billedAmount ?? "0.00";
+  return { fixedPriceAmount, amount };
 }
 
 /** "fixed_price" / "hourly_rate" from the project type (or an older billing-method value), else null. */
@@ -3262,7 +3276,7 @@ function listResourcesUnpaged(
         rows.map((r) => ({
           ...r,
           ...names(r),
-          amount: r.fixedPriceAmount ?? r.flatRate ?? r.rateAmount ?? r.billedAmount ?? "0.00",
+          ...projectAmounts(r),
           currencyCode: baseCurrency,
           status: r.complete
             ? "complete"
@@ -4058,8 +4072,7 @@ export function getResource(
       return {
         ...proj,
         ...projectNames(db)(proj),
-        amount:
-          proj.fixedPriceAmount ?? proj.flatRate ?? proj.rateAmount ?? proj.billedAmount ?? "0.00",
+        ...projectAmounts(proj),
         status: proj.complete
           ? "complete"
           : proj.active === false
@@ -13588,9 +13601,13 @@ function updateTypedResourceImpl(
         : existing.budget != null && existing.budget !== ""
           ? Number(existing.budget)
           : null;
-      const fixedPriceIn =
-        body.fixedPriceAmount ?? body.fixed_price ?? body.fixedPrice ?? body.flatRate;
-      const rateIn = body.rateAmount ?? body.rate;
+      const fixedPriceIn = sentValue(
+        body.fixedPriceAmount,
+        body.fixed_price,
+        body.fixedPrice,
+        body.flatRate,
+      );
+      const rateIn = sentValue(body.rateAmount, body.rate);
       const prevCurrency = projectCurrency(db, (existing.clientSourceId as string | null) ?? null);
       const currency = projectCurrency(db, clientSourceId);
       const currencyChanged = currency.toUpperCase() !== prevCurrency.toUpperCase();
