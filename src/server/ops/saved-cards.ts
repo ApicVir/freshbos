@@ -223,14 +223,16 @@ function autoPayDto(ctx: OpContext, sourceId: string) {
 
 /**
  * What the scheduled retry will do (src/server/payments/autobill-retries.ts): nothing, when the
- * invoice was moved to another client (or currency) since the charge was declined; at most the
- * amount declined, when the invoice now asks for more.
+ * invoice was moved to another client (or currency) since the charge was declined, or was paid since
+ * (whether or not that payment was refunded); at most the amount declined, less what was paid since,
+ * when the invoice now asks for more.
  */
 function scheduledRetryLimits(
   ctx: OpContext,
   inv: typeof invoices.$inferSelect,
   scheduled: typeof autobillRetries.$inferSelect | undefined,
-): { retryWontCharge: "client" | "currency" | null; retryAmount: string | null } {
+): { retryWontCharge: "client" | "currency" | "paid" | null; retryAmount: string | null } {
+  if (scheduled?.amountMinor === 0) return { retryWontCharge: "paid", retryAmount: null };
   if (!scheduled?.clientSourceId || !scheduled.currency || scheduled.amountMinor === null)
     return { retryWontCharge: null, retryAmount: null };
   if (scheduled.clientSourceId !== inv.clientSourceId)

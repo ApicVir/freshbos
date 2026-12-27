@@ -17,8 +17,10 @@
  * - The invoice must still have something due when the attempt runs.
  *
  * Charging only what was declined: a scheduled retry charges the client whose charge was declined,
- * for at most the amount declined (less when part was paid since). An invoice moved to another
- * client meanwhile isn't charged; it is declined, and the owner can use Retry payment.
+ * for at most the amount declined, less what was paid since. Money paid since that went back out (a
+ * refund, a deleted payment) isn't charged again: the client may have been refunded on purpose. An
+ * invoice moved to another client or paid in full meanwhile isn't charged; it is declined, and the
+ * owner can use Retry payment.
  */
 import { and, asc, eq, lte } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
@@ -419,6 +421,11 @@ async function runHeldAttempt(
     const currency = (inv.currencyCode || loadReportBusinessInfo(db).baseCurrency).toUpperCase();
     const declined = await declinedCharge(deps, row, inv.clientSourceId, state);
     const stop = (message: string) => giveUp(deps, inv, attempt, message);
+    // What's due now was paid once since, and that money went back (recomputeInvoiceBalances).
+    if (row.amountMinor === 0)
+      return stop(
+        "The invoice was paid after its automatic charge was declined, and that payment was refunded or removed since, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge what's due.",
+      );
     if (!declined)
       return stop(
         "BosBooks couldn't confirm which client and amount the declined charge was for, so it wasn't charged again automatically. Check the invoice, then use Retry payment to charge it.",
@@ -547,7 +554,11 @@ async function declinedCharge(
   return {
     // Another client's charge: never this invoice's client.
     clientSourceId: owned ? clientSourceId : `stripe:${pi.customer}`,
-    amountMinor: currencyMinor(fromStripeAmount(pi.amount, currency), currency),
+    // Less, when a payment since left less to pay.
+    amountMinor: Math.min(
+      currencyMinor(fromStripeAmount(pi.amount, currency), currency),
+      row.amountMinor ?? Infinity,
+    ),
     currency,
   };
 }

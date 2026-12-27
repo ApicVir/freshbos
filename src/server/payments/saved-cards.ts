@@ -762,6 +762,11 @@ export function recordAutoBillFailure(
   if (retryable) {
     const retryAt = new Date(now.getTime() + AUTOBILL_RETRY_DELAY_MS).toISOString();
     const nowIso = now.toISOString();
+    // A bank debit can be declined days later, when part or all was paid another way meanwhile.
+    const owed = currencyMinor(
+      inv.outstanding !== null && inv.outstanding !== "" ? inv.outstanding : (inv.amount ?? 0),
+      inv.currencyCode || loadReportBusinessInfo(db).baseCurrency,
+    );
     const inserted = db
       .insert(autobillRetries)
       .values({
@@ -773,7 +778,7 @@ export function recordAutoBillFailure(
         createdAt: nowIso,
         updatedAt: nowIso,
         clientSourceId: failure.declined?.clientSourceId ?? null,
-        amountMinor: failure.declined?.amountMinor ?? null,
+        amountMinor: Math.min(failure.declined?.amountMinor ?? owed, owed),
         currency: failure.declined?.currency ?? null,
       })
       .onConflictDoNothing()

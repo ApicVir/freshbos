@@ -129,6 +129,7 @@ import {
 } from "../../shared/business";
 import { otherIncomeTaxes } from "./tax-lines";
 import {
+  currencyMinor,
   formatCurrencyMinor,
   formatMinor,
   fromThousandths,
@@ -5775,6 +5776,23 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
     })
     .where(eq(invoices.sourceId, invoiceSourceId))
     .run();
+
+  // Money in since AutoPay was declined: its planned retry charges no more than what that left to
+  // pay, also when the money goes back out (a refund, a deleted payment) before the retry is due.
+  if (paidAmount > num(inv.paidAmount)) {
+    const owed = currencyMinor(outstandingAmount, currency);
+    db.update(autobillRetries)
+      .set({
+        amountMinor: sql`min(coalesce(${autobillRetries.amountMinor}, ${owed}), ${owed})`,
+      })
+      .where(
+        and(
+          eq(autobillRetries.invoiceSourceId, invoiceSourceId),
+          eq(autobillRetries.status, "scheduled"),
+        ),
+      )
+      .run();
+  }
 
   // Payments above the total become (or update) the client's Overpayment credit. Throws 409 when
   // the change would shrink a credit below what was already applied or refunded.
