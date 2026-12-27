@@ -5264,7 +5264,7 @@ function assertNoLockedBillPayment(
  * sends dueDate): undefined when not sent, null to clear, else a real YYYY-MM-DD day.
  */
 function estimateValidUntilFromBody(body: Body): string | null | undefined {
-  const value = body.dueDate ?? body.due_date ?? body.validUntil;
+  const value = sentValue(body.dueDate, body.due_date, body.validUntil);
   if (value === undefined) return undefined;
   const v = str(value);
   if (!v) return null;

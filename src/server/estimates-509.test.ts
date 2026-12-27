@@ -116,7 +116,7 @@ describe("estimate numbers (#509)", () => {
 });
 
 describe("estimate Valid Until (#509)", () => {
-  it("saves the date on create and edit, and clears it", async () => {
+  it.each(["", null])("saves the date and clears it with %j", async (dueDate) => {
     const { clientSourceId } = await setup();
     const est = await newEstimate({ clientSourceId, dueDate: "2027-01-31" });
     expect((await getEstimate(est.sourceId)).rawJson.dueDate).toBe("2027-01-31");
@@ -125,7 +125,7 @@ describe("estimate Valid Until (#509)", () => {
     // An edit that doesn't send it keeps it.
     await t!.request("PUT", `/api/resources/estimates/${est.sourceId}`, { notes: "Thanks" });
     expect((await getEstimate(est.sourceId)).rawJson.dueDate).toBe("2027-02-28");
-    await t!.request("PUT", `/api/resources/estimates/${est.sourceId}`, { dueDate: "" });
+    await t!.request("PUT", `/api/resources/estimates/${est.sourceId}`, { dueDate });
     expect((await getEstimate(est.sourceId)).rawJson.dueDate).toBeUndefined();
     const bad = await t!.request("PUT", `/api/resources/estimates/${est.sourceId}`, {
       dueDate: "2027-02-31",
