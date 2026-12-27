@@ -683,17 +683,17 @@ function savedDeposit(raw: Record<string, unknown>): Deposit {
 function depositFromBody(
   body: Record<string, unknown>,
   total: number,
-  prevRaw: Record<string, unknown> = {},
+  existing: Record<string, unknown> = {},
   currency?: string | null,
 ): Deposit | undefined {
-  const saved = savedDeposit(prevRaw);
-  // A document sent back as it was read, with only its deposit amount changed, asks for that amount.
+  const saved = savedDeposit(isRecord(existing.rawJson) ? existing.rawJson : {});
+  // Compare with the amount GET returned. An imported estimate can store just the percentage.
   const amountChanged =
     body.depositPercent === undefined &&
     body.depositAmount !== undefined &&
     saved.percent > 0 &&
     num(body.depositPercentage) === saved.percent &&
-    minorOf(body.depositAmount, currency) !== minorOf(saved.amount, currency);
+    minorOf(body.depositAmount, currency) !== minorOf(existing.depositAmount, currency);
   const percentIn = amountChanged
     ? undefined
     : sentValue(body.depositPercent, body.depositPercentage);
@@ -12306,7 +12306,7 @@ function updateTypedResourceImpl(
       const scheduleAfter = givenSchedule === undefined ? keptSchedule : givenSchedule;
       const deposit = scheduleAfter
         ? { percent: 0, amount: 0 }
-        : (depositFromBody(body, depositBase, prevRaw, currency) ??
+        : (depositFromBody(body, depositBase, existing, currency) ??
           depositKept(prevRaw, math?.depositBase ?? null, currency));
       // FreshBooks: a deposit can't be requested once a payment is recorded (one already asked for stays).
       const prevDeposit = savedDeposit(prevRaw);
@@ -12720,7 +12720,7 @@ function updateTypedResourceImpl(
       );
 
       const deposit =
-        depositFromBody(body, totalAmount, prevRaw, currency) ??
+        depositFromBody(body, totalAmount, existing, currency) ??
         depositKept(prevRaw, math?.totalAmount ?? null, currency);
       const nextRaw: Record<string, unknown> = {
         ...documentStyleForUpdate(prevRaw, style),

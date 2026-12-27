@@ -309,6 +309,24 @@ it.each([
   expect(stored).toEqual({ n: lines.length });
 });
 
+it("keeps the calculated percentage deposit when an imported estimate is sent back", async () => {
+  importRecord("estimates", {
+    id: 3,
+    estimateid: 3,
+    vis_state: 0,
+    create_date: "2026-11-01",
+    deposit_percentage: "25",
+    amount: money(100000),
+    lines: [line(100000)],
+  });
+  const path = "resources/estimates/3";
+  const saved = await api("GET", path);
+  expect(saved.depositAmount).toBe("250.00");
+  await api("PUT", path, saved);
+  const edited = await api("PUT", path, { lines: [{ name: "Work", qty: 1, unitCost: 2000 }] });
+  expect(edited.depositAmount).toBe("500.00");
+});
+
 it("keeps tax rounded once when editing an imported credit's description", async () => {
   importDocument("creditNotes", 2280, [line(1010, qst), line(1010, qst)]);
   const path = "resources/creditNotes/3";
