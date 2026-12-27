@@ -14933,7 +14933,6 @@ function updateTypedResourceImpl(
         ...prevRaw,
         title,
         status,
-        client_source_id: clientSourceId,
         vis_state: visibilityState ?? 0,
         frequency,
         start_date: startDate,

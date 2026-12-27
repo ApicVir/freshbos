@@ -461,19 +461,14 @@ export function mergeClientRecords(ctx: OpContext, keep: ClientRow, dup: ClientR
     );
     if (!counts[label] || !hasColumn(ctx, table, "raw_json")) continue;
     // The FreshBooks client id inside the stored record, on the rows that just moved.
-    const keys = table === "retainers" ? [...RAW_CLIENT_KEYS, "client_source_id"] : RAW_CLIENT_KEYS;
-    for (const key of keys) {
+    for (const key of RAW_CLIENT_KEYS) {
       sqlite
         .prepare(
           `UPDATE "${table}" SET raw_json = json_set(raw_json, '$.${key}', json(?))
            WHERE client_source_id = ? AND json_valid(raw_json)
              AND CAST(json_extract(raw_json, '$.${key}') AS TEXT) = ?`,
         )
-        .run(
-          key === "client_source_id" ? JSON.stringify(keep.sourceId) : rawId,
-          keep.sourceId,
-          dup.sourceId,
-        );
+        .run(rawId, keep.sourceId, dup.sourceId);
     }
   }
 
