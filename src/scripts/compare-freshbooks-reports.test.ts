@@ -2188,4 +2188,315 @@ describe("compareFreshBooksReports", () => {
     expect(printed).not.toContain("500.00");
     expect(printed).not.toContain("Trésorerie");
   });
+
+  it("handles stress cases: non-1st fiscal year end, prior-year net loss, prior-year manual Retained Earnings, sign-flipping cash, KWD/JPY movement, bank-mapped asset vs card liability, cross-currency isolation, locked month, delete/restore, and repeated runs", () => {
+    const dbPath = process.env.DATABASE_URL!;
+    const { sqlite, db } = seedMatchingBooks(dbPath);
+    const cad = (amount: string) => ({ amount, code: "CAD" });
+    const kwd = (amount: string) => ({ amount, code: "KWD" });
+    const jpy = (amount: string) => ({ amount, code: "JPY" });
+    const row = (
+      account_name: string,
+      account_number: string | null,
+      account_type: string | null,
+      debit: { amount: string; code: string },
+      credit: { amount: string; code: string },
+      account_sub_name: string | null = null,
+    ) => ({
+      account_name,
+      account_number,
+      account_sub_name,
+      account_sub_number: null,
+      account_type,
+      categoryid: null,
+      sub_accountid: null,
+      debit,
+      credit,
+    });
+    const insertRun = sqlite.prepare(
+      `INSERT INTO report_runs (source_id, report_type, started_at, filters_json, raw_json)
+       VALUES (?, ?, '2026-01-15', '{}', ?)`,
+    );
+
+    try {
+      sqlite.prepare("DELETE FROM report_runs").run();
+      // Lock through 2024-12-31 and use a non-1st-of-month fiscal year end (June 15 -> FY starts June 16).
+      sqlite
+        .prepare(
+          `UPDATE business_settings
+           SET fiscal_year_end = '06-15',
+               raw_json = '{"timezone":"UTC","expenseTaxRecoverable":true,"settings":{"accounting":{"financialLockDate":"2024-12-31"}}}'`,
+        )
+        .run();
+
+      // Seed accounts: Cash (1000), Retained Earnings (3900), dormant Equipment (1500),
+      // bank-mapped custom asset Vault (1050), and card-mapped liability Corporate Card (2100).
+      sqlite
+        .prepare(
+          `INSERT INTO journal_entry_accounts (source_id, account_number, name, account_name, account_type, currency_code, raw_json)
+           VALUES ('acct-cash', '1000', 'Cash', 'Cash', 'asset', 'CAD', '{}'),
+                  ('acct-eq', '1500', 'Equipment', 'Equipment', 'asset', 'CAD', '{}'),
+                  ('acct-re', '3900', 'Retained Earnings', 'Retained Earnings', 'equity', 'CAD', '{}'),
+                  ('acct-vault', '1050', 'Vault', 'Vault', 'asset', 'CAD', '{}'),
+                  ('acct-card', '2100', 'Corporate Card', 'Corporate Card', 'liability', 'CAD', '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO bank_connections (source_id, account_name, account_type, currency_code, account_source_id, raw_json)
+           VALUES ('bc-vault', 'Main Account', 'checking', 'CAD', 'acct-vault', '{}'),
+                  ('bc-card', 'Company Card', 'credit_card', 'CAD', 'acct-card', '{}')`,
+        )
+        .run();
+
+      // Prior-year 2024: big expense ($565 = $500 + $65 HST) -> prior-year NET LOSS (-$500) in FY2024 (starts 2024-06-16)!
+      // Also a dormant 2024 manual entry (Dr Equipment 300 / Cr Cash 300 on 2024-07-01) and
+      // a prior-year manual entry on Retained Earnings (Dr Retained Earnings 150 / Cr Cash 150 on 2024-08-01).
+      // Neither 2024 manual entry should appear in 2025 movement!
+      sqlite
+        .prepare(
+          `INSERT INTO expenses (source_id, category_source_id, vendor, date, currency_code, amount, visibility_state, raw_json)
+           VALUES ('4900', '50', 'Cloud Co', '2024-09-01', 'CAD', '565.00', 0, '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO expense_taxes (expense_source_id, slot, tax_name, tax_percent, tax_amount)
+           VALUES ('4900', 1, 'HST', '13', '65.00')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO journal_entry_details (source_id, entry_id, account_source_id, account_name, account_number, account_type, user_entered_date, debit_amount, credit_amount, currency_code, detail_type, raw_json)
+           VALUES ('je-p1', 'mje-p1', 'acct-eq', 'Equipment', '1500', 'asset', '2024-07-01', '300.00', '0.00', 'CAD', 'manual', '{}'),
+                  ('je-p2', 'mje-p1', 'acct-cash', 'Cash', '1000', 'asset', '2024-07-01', '0.00', '300.00', 'CAD', 'manual', '{}'),
+                  ('je-p3', 'mje-p2', 'acct-re', 'Retained Earnings', '3900', 'equity', '2024-08-01', '150.00', '0.00', 'CAD', 'manual', '{}'),
+                  ('je-p4', 'mje-p2', 'acct-cash', 'Cash', '1000', 'asset', '2024-08-01', '0.00', '150.00', 'CAD', 'manual', '{}')`,
+        )
+        .run();
+
+      // In 2025: seed already has 2025-04-10 invoice ($1000 + $130 HST), 2025-04-15 payment ($1130), 2025-04-20 expense ($100 + $13 HST).
+      // Cash flips from -$1015.00 (Cr at 2024-12-31) to +$2.00 (Dr at 2025-12-31): movement = +$1017.00 Dr!
+      // Notice 2025-01-01..2025-12-31 crosses the 2025-06-16 fiscal year boundary with a net profit (+400) in FY2024 (2024-06-16..2025-06-15)!
+      // Also test a pure 2025-06-16..2025-12-31 period with a 2025-08-01 expense ($226 = $200 + $26 HST) so FY2024 net loss/profit rolls over on 2025-06-16!
+      sqlite
+        .prepare(
+          `INSERT INTO expenses (source_id, category_source_id, vendor, date, currency_code, amount, visibility_state, raw_json)
+           VALUES ('4901', '50', 'Cloud Co', '2025-08-01', 'CAD', '226.00', 0, '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO expense_taxes (expense_source_id, slot, tax_name, tax_percent, tax_amount)
+           VALUES ('4901', 1, 'HST', '13', '26.00')`,
+        )
+        .run();
+
+      // 2025-01-01..2025-12-31 movement: Cash = +1017 - 226 = +791.00 Dr (flipped from -1015 Cr to -224 Cr!);
+      // Sales Taxes Payable = 117 - 26 = 91.00 Cr; Sales = 1000.00 Cr; Operating Expenses (Software) = 300.00 Dr.
+      // Neither dormant Equipment (300) nor 2024 Retained Earnings (150) nor FY2024 closing rollover should appear!
+      insertRun.run(
+        "report:trial_balance:2025-01-01:2025-12-31:CAD:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_code: "CAD",
+          data: [
+            row("Cash", "1000", "asset", cad("791.00"), cad("0.00")),
+            row("Sales Taxes Payable", "2200", "liability", cad("0.00"), cad("91.00"), "HST"),
+            row("Sales", "4000", "income", cad("0.00"), cad("1000.00")),
+            row("Operating Expenses", "6000", "expense", cad("300.00"), cad("0.00"), "Software"),
+            row("Total", null, null, cad("1091.00"), cad("1091.00")),
+          ],
+        }),
+      );
+
+      // KWD (3 decimals) & JPY (0 decimals) 2-year books: prior 2024 profit + 2025 movement.
+      sqlite
+        .prepare(
+          `INSERT INTO clients (source_id, organization, currency_code, visibility_state, raw_json)
+           VALUES ('20', 'Kuwait Co', 'KWD', 0, '{}'),
+                  ('21', 'Tokyo Co', 'JPY', 0, '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO invoices (source_id, client_source_id, invoice_number, status, currency_code, amount, paid_amount, outstanding, create_date, visibility_state, raw_json)
+           VALUES ('5001', '20', 'KWD-24', 'paid', 'KWD', '10.125', '10.125', '0.000', '2024-05-01', 0, '{}'),
+                  ('5002', '20', 'KWD-25', 'paid', 'KWD', '25.375', '25.375', '0.000', '2025-09-01', 0, '{}'),
+                  ('5003', '21', 'JPY-24', 'paid', 'JPY', '1000', '1000', '0', '2024-05-01', 0, '{}'),
+                  ('5004', '21', 'JPY-25', 'paid', 'JPY', '2500', '2500', '0', '2025-09-01', 0, '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO invoice_lines (invoice_source_id, position, name, quantity, unit_cost_amount, amount, raw_json)
+           VALUES ('5001', 1, 'Work', '1', '10.125', '10.125', '{}'),
+                  ('5002', 1, 'Work', '1', '25.375', '25.375', '{}'),
+                  ('5003', 1, 'Work', '1', '1000', '1000', '{}'),
+                  ('5004', 1, 'Work', '1', '2500', '2500', '{}')`,
+        )
+        .run();
+      sqlite
+        .prepare(
+          `INSERT INTO payments (source_id, invoice_source_id, client_source_id, type, currency_code, amount, date, visibility_state, raw_json)
+           VALUES ('6001', '5001', '20', 'Wire', 'KWD', '10.125', '2024-05-02', 0, '{}'),
+                  ('6002', '5002', '20', 'Wire', 'KWD', '25.375', '2025-09-02', 0, '{}'),
+                  ('6003', '5003', '21', 'Wire', 'JPY', '1000', '2024-05-02', 0, '{}'),
+                  ('6004', '5004', '21', 'Wire', 'JPY', '2500', '2025-09-02', 0, '{}')`,
+        )
+        .run();
+      insertRun.run(
+        "report:trial_balance:2025-01-01:2025-12-31:KWD:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_code: "KWD",
+          data: [
+            row("Cash", "1000", "asset", kwd("25.375"), kwd("0.000")),
+            row("Sales", "4000", "income", kwd("0.000"), kwd("25.375")),
+            row("Total", null, null, kwd("25.375"), kwd("25.375")),
+          ],
+        }),
+      );
+      insertRun.run(
+        "report:trial_balance:2025-01-01:2025-12-31:JPY:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2025-01-01",
+          end_date: "2025-12-31",
+          currency_code: "JPY",
+          data: [
+            row("Cash", "1000", "asset", jpy("2500"), jpy("0")),
+            row("Sales", "4000", "income", jpy("0"), jpy("2500")),
+            row("Total", null, null, jpy("2500"), jpy("2500")),
+          ],
+        }),
+      );
+
+      // Bank-mapped custom asset ("Vault", 1050) -> recognized as cash & compared!
+      // Credit card liability ("Corporate Card", 2100) -> NOT cash, so 2016 is skipped when Payments Collected has CAD payments!
+      // Cross-currency isolation: 2017 USD has no cash line, Payments Collected only has CAD -> 2017 USD IS compared!
+      insertRun.run(
+        "report:trial_balance:2016-01-01:2016-12-31:CAD:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2016-01-01",
+          end_date: "2016-12-31",
+          currency_code: "CAD",
+          data: [row("Corporate Card", "2100", "liability", cad("0.00"), cad("50.00"))],
+        }),
+      );
+      insertRun.run(
+        "report:payments_collected:2016-01-01:2016-12-31:CAD:default",
+        "report:payments_collected",
+        JSON.stringify({
+          start_date: "2016-01-01",
+          end_date: "2016-12-31",
+          currency_codes: ["CAD"],
+          payments: [
+            {
+              date: "2016-04-01",
+              client: "Acme Corp",
+              clientid: 10,
+              method: "Check",
+              from_credit: false,
+              amount: cad("50.00"),
+            },
+          ],
+        }),
+      );
+      insertRun.run(
+        "report:trial_balance:2017-01-01:2017-12-31:CAD:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2017-01-01",
+          end_date: "2017-12-31",
+          currency_code: "CAD",
+          data: [row("Vault", "1050", "asset", cad("0.00"), cad("0.00"))],
+        }),
+      );
+      insertRun.run(
+        "report:trial_balance:2017-01-01:2017-12-31:USD:default",
+        "report:trial_balance",
+        JSON.stringify({
+          start_date: "2017-01-01",
+          end_date: "2017-12-31",
+          currency_code: "USD",
+          data: [
+            row(
+              "Accounts Receivable",
+              "1200",
+              "asset",
+              { amount: "0.00", code: "USD" },
+              { amount: "0.00", code: "USD" },
+            ),
+          ],
+        }),
+      );
+      insertRun.run(
+        "report:payments_collected:2017-01-01:2017-12-31:CAD:default",
+        "report:payments_collected",
+        JSON.stringify({
+          start_date: "2017-01-01",
+          end_date: "2017-12-31",
+          currency_codes: ["CAD"],
+          payments: [
+            {
+              date: "2017-04-01",
+              client: "Acme Corp",
+              clientid: 10,
+              method: "Check",
+              from_credit: false,
+              amount: cad("25.00"),
+            },
+          ],
+        }),
+      );
+
+      const beforeBytes = readFileSync(dbPath);
+      const r1 = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      const r2 = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(r1).toEqual(r2);
+      expect(readFileSync(dbPath).equals(beforeBytes)).toBe(true);
+
+      // 2016 CAD skipped (Corporate Card is liability, not cash); 2017 CAD (Vault bank-mapped asset),
+      // 2017 USD (no USD payments in Payments Collected), and 2025 CAD/KWD/JPY ALL compared with 0 diffs!
+      expect(r1.notCompared).toEqual([
+        {
+          reportType: "trial-balance",
+          period: { start: "2016-01-01", end: "2016-12-31" },
+          currency: "CAD",
+          basis: "accrual",
+          reason: "FreshBooks' journal doesn't cover these dates",
+        },
+      ]);
+      expect(r1.reports.map((r) => `${r.period.start}:${r.currency}`)).toEqual([
+        "2017-01-01:CAD",
+        "2017-01-01:USD",
+        "2025-01-01:CAD",
+        "2025-01-01:JPY",
+        "2025-01-01:KWD",
+      ]);
+      expect(r1.differences).toEqual([]);
+
+      // Soft-delete & restore payment 6002 (KWD): deleting surfaces exact KWD cash & AR diff; restoring returns to 0.
+      sqlite.prepare("UPDATE payments SET visibility_state = 1 WHERE source_id = '6002'").run();
+      const afterDel = compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] });
+      expect(
+        afterDel.differences.filter((d) => d.currency === "KWD").map((d) => [d.line, d.delta]),
+      ).toEqual([
+        ["Accounts Receivable (1200) / Debit", "+25.375"],
+        ["Cash / Debit", "-25.375"],
+      ]);
+      sqlite.prepare("UPDATE payments SET visibility_state = 0 WHERE source_id = '6002'").run();
+      expect(
+        compareFreshBooksReports(db, sqlite, { reportTypes: ["trial-balance"] }).differences,
+      ).toEqual([]);
+    } finally {
+      sqlite.close();
+    }
+  });
 });

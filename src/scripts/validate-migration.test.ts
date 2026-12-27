@@ -647,5 +647,89 @@ describe("pnpm run freshbooks:validate", () => {
       details: expect.stringContaining("1 missing from snapshot"),
     });
     expect(lost.exitCode).toBe(1);
+
+    // 3) Duplicate records in records.json, empty snapshot with older row, and missing records.json fallback.
+    const dupDir = path.join(dataDir, "freshbooks", "raw", "exp-edge", "taxes");
+    const emptyDir = path.join(dataDir, "freshbooks", "raw", "exp-edge", "items");
+    mkdirSync(dupDir, { recursive: true });
+    mkdirSync(emptyDir, { recursive: true });
+    writeFileSync(
+      path.join(dupDir, "records.json"),
+      JSON.stringify([
+        { taxid: 1, name: "HST", amount: "13" },
+        { taxid: 1, name: "HST", amount: "13" },
+      ]),
+    );
+    writeFileSync(path.join(emptyDir, "records.json"), JSON.stringify([]));
+
+    const { sqlite: sqlite3, ctx: ctx3 } = makeContext(dbPath);
+    recordSourceExport(
+      sqlite3,
+      {
+        id: "exp-edge",
+        createdAt: "2026-01-20T00:00:00.000Z",
+        accountId: "acct-1",
+        businessId: "b-1",
+      },
+      {
+        id: "exp-edge",
+        createdAt: "2026-01-20T00:00:00.000Z",
+        entries: [
+          {
+            endpointId: "taxes",
+            label: "Taxes",
+            path: "/taxes/taxes",
+            exportedAt: "2026-01-20T00:00:00.000Z",
+            pages: 1,
+            total: 2,
+            records: 2,
+            files: ["taxes/records.json"],
+            checksum: "d",
+            status: "ok",
+          },
+          {
+            endpointId: "items",
+            label: "Items",
+            path: "/items/items",
+            exportedAt: "2026-01-20T00:00:00.000Z",
+            pages: 1,
+            total: 0,
+            records: 0,
+            files: ["items/records.json"],
+            checksum: "e",
+            status: "ok",
+          },
+          {
+            endpointId: "clients",
+            label: "Clients",
+            path: "/users/clients",
+            exportedAt: "2026-01-20T00:00:00.000Z",
+            pages: 1,
+            total: 2,
+            records: 2,
+            files: ["clients/missing-records.json"],
+            checksum: "f",
+            status: "ok",
+          },
+        ],
+      },
+    );
+    importRecordBatch(ctx3, { exportId: "exp-old", mode: "merge" }, "taxes", [
+      { taxid: 99, name: "Old Tax", amount: "5" },
+    ]);
+    importRecordBatch(ctx3, { exportId: "exp-old", mode: "merge" }, "items", [
+      { itemid: 99, name: "Old Item" },
+    ]);
+    importRecordBatch(ctx3, { exportId: "exp-edge", mode: "merge" }, "taxes", [
+      { taxid: 1, name: "HST", amount: "13" },
+    ]);
+    sqlite3.close();
+
+    const edge = await runValidateCli();
+    expect(edge.checks.find((c) => c.id === "count:taxes")?.status).toBe("pass");
+    expect(edge.checks.find((c) => c.id === "count:items")?.status).toBe("pass");
+    // Missing records.json falls back cleanly without throwing (2 records in SQLite >= 2 expected).
+    expect(edge.checks.find((c) => c.id === "count:clients")?.status).toBe("pass");
+    expect(edge.exitCode).toBeUndefined();
   });
 });
