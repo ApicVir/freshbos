@@ -318,14 +318,15 @@ passes the keys set in `.dev.vars` to it.
    `FRESHBOOKS_BUSINESS_ID`.
 
    ```sh
-   pnpm run freshbooks:export      # add --only=clients,invoices for a subset
+   pnpm run freshbooks:export      # add --only=users,clients,invoices for a subset
    pnpm run freshbooks:files
    pnpm run freshbooks:import      # add --mode=refresh to overwrite earlier imports
    pnpm run freshbooks:validate
    ```
 
-   The export refreshes an expired token and retries rate-limited requests by
-   itself.
+   When using `--only`, include `users` so the download and import can identify
+   your business. The export refreshes an expired token and retries rate-limited
+   requests by itself.
 
    `freshbooks:import` keeps to the lock date the same way the in-app import
    does: a record that would change the books on or before it is left out and

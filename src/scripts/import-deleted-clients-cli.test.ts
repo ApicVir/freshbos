@@ -64,7 +64,11 @@ function setupFake(options: Parameters<typeof createFakeFreshBooks>[0] = {}) {
 }
 
 async function runScript(
-  script: "./export-freshbooks" | "./import-snapshot" | "./validate-migration",
+  script:
+    | "./export-freshbooks"
+    | "./download-freshbooks-files"
+    | "./import-snapshot"
+    | "./validate-migration",
   ...args: string[]
 ) {
   process.argv = ["node", `${script}.ts`, ...args];
@@ -81,6 +85,19 @@ function latestSnapshotDir(): string {
 }
 
 describe("CLI freshbooks:export, freshbooks:import, freshbooks:validate with deleted clients", () => {
+  it("can download files, import and validate the subset in the FreshBooks guide", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "table").mockImplementation(() => {});
+    setupFake();
+    const guide = readFileSync("docs/importing-from-freshbooks.md", "utf-8");
+    const subset = guide.match(/--only=[\w,:]+/)![0];
+    await runScript("./export-freshbooks", subset);
+    expect(await runScript("./download-freshbooks-files")).toBeUndefined();
+    expect(await runScript("./import-snapshot", "--no-backup")).toBeUndefined();
+    expect(await runScript("./validate-migration")).toBeUndefined();
+  });
+
   it("exports needed deleted clients as archived, leaves unused 6112 out, validates cleanly, and fails validation when a client is missing", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
