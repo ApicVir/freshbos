@@ -405,6 +405,9 @@ describe("PayPal", () => {
     const tips = s.t.db.select().from(schema.otherIncomes).all();
     expect(tips).toHaveLength(1);
     expect(tips[0]).toMatchObject({ amount: "15.00" });
+    const removed = await s.t.request("DELETE", `/api/resources/otherIncomes/${tips[0].sourceId}`);
+    expect(removed.status).toBe(409);
+    expect(removed.json.error).toMatch(/PayPal.*refund/i);
     // The audit trail (#171): the tip, the payment and the invoice's new balance, made by PayPal.
     const audits = s.t.db
       .select()

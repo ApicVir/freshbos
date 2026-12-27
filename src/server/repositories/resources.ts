@@ -23,6 +23,7 @@ import {
   unknownCurrencyMessage,
 } from "../../shared/currencies";
 import { paymentInProgress } from "../payments/saved-cards";
+import { onlineIncome } from "../payments/charge-income";
 import { and, asc, desc, eq, getTableName, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SQL, SQLWrapper } from "drizzle-orm";
 import { transactionsMatchedTo, unmatchFromOthers } from "./bank-match-records";
@@ -11676,6 +11677,40 @@ const BANK_MATCHED_RESOURCES = new Set<ResourceName>([
   "billPayments",
 ]);
 
+function assertRetainerInvoices(
+  db: DatabaseClient,
+  sourceId: string,
+  prev: Record<string, unknown>,
+  updated: Record<string, unknown>,
+) {
+  const clientChanged = prev.clientSourceId !== updated.clientSourceId;
+  const startChanged = prev.startDate !== updated.startDate;
+  if (!clientChanged && !startChanged) return;
+  // Check the invoices themselves so a retainer moved in the past can be put back, even when each
+  // client has been invoiced since: the other invoices can then follow it.
+  const linked = db
+    .select({ client: invoices.clientSourceId, start: retainerPeriods.periodStart })
+    .from(retainerPeriods)
+    .innerJoin(
+      invoices,
+      or(
+        eq(invoices.sourceId, retainerPeriods.invoiceSourceId),
+        eq(invoices.sourceId, retainerPeriods.excessInvoiceSourceId),
+      ),
+    )
+    .where(eq(retainerPeriods.retainerSourceId, sourceId))
+    .orderBy(asc(retainerPeriods.periodStart))
+    .all();
+  if (clientChanged && linked.length && !linked.some((i) => i.client === updated.clientSourceId))
+    throw httpError(409, "This retainer must stay with the client on its invoices.");
+  // Earlier time would be marked billed without a period to count it against.
+  if (linked.length && startChanged && updated.startDate !== linked[0].start)
+    throw httpError(
+      409,
+      "The start date must match the start of this retainer's first invoiced period.",
+    );
+}
+
 export function updateTypedResource(
   db: DatabaseClient,
   resource: ResourceName,
@@ -11696,6 +11731,8 @@ export function updateTypedResource(
     const prevMatched = matched ? prev : undefined;
     const updated = updateTypedResourceImpl(db, resource, sourceId, rawBody, lookup, options);
     assertSavedClientExists(db, resource, updated, prev?.clientSourceId);
+    if (resource === "retainers" && prev && isRecord(updated))
+      assertRetainerInvoices(db, sourceId, prev, updated);
     // A deleted record holds no match: one it has now was made by this edit, for its new amount.
     if (prevMatched && Number(prevMatched.visibilityState ?? 0) !== 1 && isRecord(updated)) {
       const next = updated as Record<string, unknown>;
@@ -14635,6 +14672,21 @@ function updateTypedResourceImpl(
         sentClient === undefined
           ? ((existing.clientSourceId as string | null) ?? null)
           : sentClient;
+      const online = onlineIncome(db, existing);
+      if (
+        online &&
+        (visibilityState === 1 ||
+          storedAmount !== existing.amount ||
+          currencyCode !== existing.currencyCode ||
+          clientSourceId !== existing.clientSourceId ||
+          date !== existing.date ||
+          paymentType !== existing.paymentType ||
+          (taxesSent && !unchanged))
+      )
+        throw httpError(
+          409,
+          `This ${online.key === "tip" ? "tip" : "card rounding"} was paid online through ${online.link.gateway}, so its payment details can't be changed. To give money back, refund the payment.`,
+        );
       assertRecordUpdatable(db, resource, sourceId, existing, {
         amount,
         date,
@@ -14644,6 +14696,7 @@ function updateTypedResourceImpl(
       const code = currencyCode || baseCurrency;
       const nextRaw = {
         ...prevRaw,
+        ...(online ? { [online.key]: online.link } : {}),
         category_name: categoryName,
         payment_type: paymentType,
         source: sourceName,
@@ -15650,6 +15703,12 @@ function deleteTypedResourceImpl(
     }
     case "otherIncome":
     case "otherIncomes": {
+      const online = existing && onlineIncome(db, existing);
+      if (online)
+        throw httpError(
+          409,
+          `This ${online.key === "tip" ? "tip" : "card rounding"} was paid online through ${online.link.gateway}, so it can't be deleted. To give money back, refund the payment.`,
+        );
       const res = db
         .update(otherIncomes)
         .set({ visibilityState: 1, updatedAt: nowFb })

@@ -28,7 +28,7 @@ const LINES = [{ name: "Work", qty: 1, unitCost: 100 }];
 const EXPENSE = { vendor: "North Supply", amount: "50", date: "2026-01-10" };
 const RECORDS = [
   ["resources/recurringProfiles", "recurring template", { frequency: "m", linesJson: LINES }],
-  ["resources/retainers", "retainer", { title: "Care", startDate: "2026-01-01", amount: "200" }],
+  ["resources/retainers", "retainer", { title: "Care", status: "inactive", amount: "200" }],
   ["resources/expenses", "expense", EXPENSE],
   ["expenses", "expense", EXPENSE],
   ["resources/timeEntries", "time entry", { duration: 3600, startedAt: "2026-01-10T15:00:00Z" }],
@@ -55,6 +55,60 @@ describe("a record's client must exist", () => {
       expect(moved.json.data.clientSourceId).toBe(globex);
     });
   }
+
+  it("keeps an invoiced retainer with its client and first period, including on merge", async () => {
+    const { app, acme, globex } = await setup();
+    const made = await app.request("POST", "/api/resources/retainers", {
+      clientSourceId: acme,
+      amount: "200",
+      frequency: "Monthly",
+    });
+    const { sourceId, periods, startDate } = made.json.data;
+    const path = `/api/resources/retainers/${sourceId}`;
+    const invoice = `/api/resources/invoices/${periods[0].invoiceSourceId}`;
+    expect((await app.request("GET", invoice)).json.data.clientSourceId).toBe(acme);
+    for (const body of [
+      { clientSourceId: globex },
+      { clientid: null },
+      { start_date: "2020-01-01" },
+    ]) {
+      const edit = await app.request("PUT", path, body);
+      expect.soft(edit.status, JSON.stringify(body)).toBe(409);
+    }
+    expect((await app.request("GET", path)).json.data).toMatchObject({
+      clientSourceId: acme,
+      startDate,
+    });
+    // A retainer saved before the check can still be put back on its invoice's client and date.
+    app.sqlite
+      .prepare("UPDATE retainers SET client_source_id = ?, start_date = ? WHERE source_id = ?")
+      .run(globex, "2020-01-01", sourceId);
+    const fixed = await app.request("PUT", path, { clientSourceId: acme, startDate });
+    expect(fixed.status).toBe(200);
+    // Even once both clients were invoiced: the invoice made after the move can then follow it.
+    const later = await app.request("POST", "/api/resources/invoices", {
+      clientSourceId: globex,
+      lines: LINES,
+    });
+    const laterPath = `/api/resources/invoices/${later.json.data.sourceId}`;
+    app.sqlite
+      .prepare(
+        `INSERT INTO retainer_periods (retainer_source_id, period_start, period_end, invoice_source_id, created_at)
+         VALUES (?, '2099-01-01', '2099-02-01', ?, '2099-01-01')`,
+      )
+      .run(sourceId, later.json.data.sourceId);
+    app.sqlite
+      .prepare("UPDATE retainers SET client_source_id = ? WHERE source_id = ?")
+      .run(globex, sourceId);
+    expect((await app.request("PUT", path, { clientSourceId: acme })).status).toBe(200);
+    expect((await app.request("PUT", laterPath, { clientSourceId: acme })).status).toBe(200);
+    const merge = await app.request("POST", `/api/clients/${globex}/merge`, {
+      duplicateSourceId: acme,
+    });
+    expect(merge.status).toBe(200);
+    for (const at of [path, invoice])
+      expect((await app.request("GET", at)).json.data.clientSourceId).toBe(globex);
+  });
 
   it("a synced timer can't start on or move to a missing client", async () => {
     const { app, acme } = await setup();
