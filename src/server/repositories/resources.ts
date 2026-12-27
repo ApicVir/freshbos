@@ -6414,6 +6414,7 @@ function billedInFullMark(
   proj: typeof projects.$inferSelect,
   raw: Record<string, unknown>,
   billedByCurrency: Map<string, number>,
+  estimateCurrency: string | null,
 ): { currency: string; price: string; at: string } | null {
   const price = toThousandths(proj.fixedPriceAmount ?? proj.flatRate ?? 0);
   if (!isFlatRateProject(proj) || !(price > 0))
@@ -6454,6 +6455,9 @@ function billedInFullMark(
   }
   if (!mark && billedIn(currency) >= price)
     mark = { currency, price: fromThousandths(price), at: now };
+  // The estimate can quote its full price in a currency other than the client's default.
+  if ((!mark || !active(mark)) && estimateCurrency && billedIn(estimateCurrency) >= price)
+    mark = { currency: estimateCurrency, price: fromThousandths(price), at: now };
   return mark;
 }
 
@@ -6488,6 +6492,7 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
       entries: invoiceLines.modernTimeEntriesJson,
       raw: invoiceLines.rawJson,
       currencyCode: invoices.currencyCode,
+      estimateSourceId: invoices.estimateSourceId,
     })
     .from(invoiceLines)
     .innerJoin(invoices, eq(invoices.sourceId, invoiceLines.invoiceSourceId))
@@ -6511,12 +6516,16 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
     billedByCurrency.set(code, (billedByCurrency.get(code) ?? 0) + minor);
   };
   let secById: Map<string, number> | null = null;
+  const origin = isRecord(proj.rawJson) ? str(proj.rawJson.estimate_source_id) : null;
+  let estimateCurrency: string | null = null;
   for (const l of lineRows) {
     const raw = isRecord(l.raw) ? l.raw : {};
     const amountMinor = toThousandths(l.amount);
     if (raw.project_id !== undefined && raw.project_id !== null && String(raw.project_id) !== "") {
       if (String(raw.project_id) === projectSourceId) {
         addBilled(amountMinor, l.currencyCode);
+        if (origin && l.estimateSourceId === origin)
+          estimateCurrency = (l.currencyCode || baseCode).toUpperCase();
       }
       continue;
     }
@@ -6572,7 +6581,7 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
       .filter(([, minor]) => minor !== 0)
       .map(([code, minor]) => [code, fromThousandths(minor)]),
   );
-  raw.billed_in_full = billedInFullMark(db, proj, raw, billedByCurrency);
+  raw.billed_in_full = billedInFullMark(db, proj, raw, billedByCurrency, estimateCurrency);
   delete raw.billed_flat_full_by_currency;
 
   db.update(projects)
@@ -16815,7 +16824,7 @@ function executeSyncResourceAction(
       const flatProject = flatProjectMadeFrom(db, est);
       if (flatProject) {
         const billing = flatProjectBilling(flatProject, est.currencyCode || baseCurrency);
-        if (billing.billedInFull || billing.billed > 0)
+        if (billing.billedInFull || billing.billed > 0 || billing.billedElsewhere.length > 0)
           throw httpError(
             409,
             `This estimate's project ${flatProject.title || flatProject.sourceId} was already invoiced, so converting the estimate would bill it twice. To bill the project again, use Generate Invoice on the project.`,

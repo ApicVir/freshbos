@@ -298,6 +298,35 @@ describe("an estimate made into a flat-rate project is billed once", () => {
     return { ...s, toProject, toInvoice, billProject, billed };
   }
 
+  it("counts the full price when the client's default currency differs", async () => {
+    for (const invoiceFirst of [false, true]) {
+      const s = await estimate();
+      s.t.db.update(schema.estimates).set({ currencyCode: "EUR" }).run();
+      const first = invoiceFirst ? await s.toInvoice() : null;
+      const project = await s.toProject();
+      const invoice = first ?? (await s.toInvoice());
+      expect(invoice.json.data.currencyCode).toBe("EUR");
+      expect((await s.billProject(project)).json.code).toBe("already_billed");
+      expect(s.billed()).toBe(1000);
+      await s.call("DELETE", `/api/resources/invoices/${invoice.json.data.sourceId}`);
+      expect((await s.billProject(project)).status).toBe(200);
+    }
+  });
+
+  it("refuses the full estimate after partial billing in the client's currency", async () => {
+    const s = await estimate();
+    s.t.db.update(schema.estimates).set({ currencyCode: "EUR" }).run();
+    const project = await s.toProject();
+    const invoice = await s.billProject(project);
+    const path = `/api/resources/invoices/${invoice.json.data.sourceId}`;
+    const part = await s.call("PUT", path, {
+      lines: [{ name: "First part", qty: 1, unitCost: 400, projectSourceId: project }],
+    });
+    expect(part.status).toBe(200);
+    expect((await s.toInvoice()).status).toBe(409);
+    expect((await s.billProject(project)).json.data.amount).toBe("600.00");
+  });
+
   it("project first: the estimate's invoice bills the project", async () => {
     const s = await estimate();
     const project = await s.toProject();
