@@ -19,7 +19,7 @@ export function loadChargeIncome(db: DatabaseClient) {
       or(
         eq(otherIncomes.categoryName, TIPS_CATEGORY),
         eq(otherIncomes.categoryName, CARD_ROUNDING_CATEGORY),
-        sql`case when json_valid(${otherIncomes.rawJson}) then json_extract(${otherIncomes.rawJson}, '$.tip.transaction_id') end is not null`,
+        sql`case when json_valid(${otherIncomes.rawJson}) then coalesce(json_extract(${otherIncomes.rawJson}, '$.tip.transaction_id'), json_extract(${otherIncomes.rawJson}, '$.card_rounding.transaction_id')) end is not null`,
       ),
     )
     .all()
@@ -55,13 +55,21 @@ export function loadChargeIncome(db: DatabaseClient) {
   };
 }
 
-/** Before tips stored a charge id, only the generated note named it. Keep the link on edit. */
-export function onlineTip(db: DatabaseClient, income: Record<string, unknown>) {
-  const tip = isRecord(income.rawJson) ? income.rawJson.tip : null;
-  if (isRecord(tip) && tip.transaction_id && tip.gateway) return tip;
-  if (income.categoryName !== TIPS_CATEGORY || typeof income.note !== "string") return null;
-  const match = /^Tip with invoice .+ \((Stripe|PayPal) ([^() ]+)\)$/.exec(income.note);
-  if (!match) return null;
+/**
+ * The online charge a tip or Card Rounding income came with, null for income entered by hand.
+ * Before it stored a charge id, only the generated note named it. Keep the link on edit.
+ */
+export function onlineIncome(db: DatabaseClient, income: Record<string, unknown>) {
+  const raw = isRecord(income.rawJson) ? income.rawJson : {};
+  for (const { key } of EXTRA_KINDS) {
+    const link = raw[key];
+    if (isRecord(link) && link.transaction_id && link.gateway) return { key, link };
+  }
+  const kind = EXTRA_KINDS.find((k) => k.category === income.categoryName);
+  const match = /^(?:Tip with|Card rounding on) invoice .+ \((Stripe|PayPal) ([^() ]+)\)$/.exec(
+    String(income.note ?? ""),
+  );
+  if (!kind || !match) return null;
   const [, gateway, transaction_id] = match;
   const order = db
     .select()
@@ -73,12 +81,15 @@ export function onlineTip(db: DatabaseClient, income: Record<string, unknown>) {
       ),
     )
     .get();
-  if (!order || loadChargeIncome(db)(order, EXTRA_KINDS[1])?.sourceId !== income.sourceId)
-    return null;
+  if (!order || loadChargeIncome(db)(order, kind)?.sourceId !== income.sourceId) return null;
+  const old = raw[kind.key];
   return {
-    ...(isRecord(tip) ? tip : {}),
-    gateway,
-    transaction_id,
-    invoice_source_id: order.invoiceSourceId,
+    key: kind.key,
+    link: {
+      ...(isRecord(old) ? old : {}),
+      gateway,
+      transaction_id,
+      invoice_source_id: order.invoiceSourceId,
+    },
   };
 }

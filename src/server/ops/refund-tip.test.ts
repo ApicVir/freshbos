@@ -228,6 +228,27 @@ describe("refunding a Stripe payment with a tip (#548)", () => {
     expect(tipIncome(s)).toEqual(tip);
   });
 
+  it("keeps the Card Rounding with its charge too, and refunds it after a category edit", async () => {
+    const s = await paidInvoice("KWD", "24.696", 25700, "1.000");
+    const rounding = s.t.db
+      .select()
+      .from(schema.otherIncomes)
+      .all()
+      .find((o) => o.categoryName === "Card Rounding")!;
+    const path = `/api/resources/otherIncomes/${rounding.sourceId}`;
+    expect((await s.t.request("PUT", path, { amount: "9.000" })).status).toBe(409);
+    const removed = await s.t.request("DELETE", path);
+    expect(removed.status).toBe(409);
+    expect(removed.json.error).toMatch(/card rounding.*Stripe.*refund/i);
+    expect((await s.t.request("PUT", path, { categoryName: "Fees" })).status).toBe(200);
+    fakeStripeRefunds("kwd").dashboardRefund(25700);
+    expect((await s.chargeRefunded()).status).toBe(200);
+    expect(s.incomes()).toEqual([
+      ["Fees", "0.000"],
+      ["Tips", "0.000"],
+    ]);
+  });
+
   it("still refunds and reports a tip after editing its category and note", async () => {
     const s = await paidInvoice("USD", "100.00", 11000, "10.00");
     const tip = tipIncome(s);

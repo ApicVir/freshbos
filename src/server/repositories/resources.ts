@@ -23,7 +23,7 @@ import {
   unknownCurrencyMessage,
 } from "../../shared/currencies";
 import { paymentInProgress } from "../payments/saved-cards";
-import { onlineTip } from "../payments/charge-income";
+import { onlineIncome } from "../payments/charge-income";
 import { and, asc, desc, eq, getTableName, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SQL, SQLWrapper } from "drizzle-orm";
 import { transactionsMatchedTo, unmatchFromOthers } from "./bank-match-records";
@@ -14671,9 +14671,9 @@ function updateTypedResourceImpl(
         sentClient === undefined
           ? ((existing.clientSourceId as string | null) ?? null)
           : sentClient;
-      const tip = onlineTip(db, existing);
+      const online = onlineIncome(db, existing);
       if (
-        tip &&
+        online &&
         (visibilityState === 1 ||
           storedAmount !== existing.amount ||
           currencyCode !== existing.currencyCode ||
@@ -14684,7 +14684,7 @@ function updateTypedResourceImpl(
       )
         throw httpError(
           409,
-          `This tip was paid online through ${tip.gateway}, so its payment details can't be changed. To give money back, refund the payment.`,
+          `This ${online.key === "tip" ? "tip" : "card rounding"} was paid online through ${online.link.gateway}, so its payment details can't be changed. To give money back, refund the payment.`,
         );
       assertRecordUpdatable(db, resource, sourceId, existing, {
         amount,
@@ -14695,7 +14695,7 @@ function updateTypedResourceImpl(
       const code = currencyCode || baseCurrency;
       const nextRaw = {
         ...prevRaw,
-        ...(tip ? { tip } : {}),
+        ...(online ? { [online.key]: online.link } : {}),
         category_name: categoryName,
         payment_type: paymentType,
         source: sourceName,
@@ -15703,11 +15703,11 @@ function deleteTypedResourceImpl(
     }
     case "otherIncome":
     case "otherIncomes": {
-      const tip = existing && onlineTip(db, existing);
-      if (tip)
+      const online = existing && onlineIncome(db, existing);
+      if (online)
         throw httpError(
           409,
-          `This tip was paid online through ${tip.gateway}, so it can't be deleted. To give money back, refund the payment.`,
+          `This ${online.key === "tip" ? "tip" : "card rounding"} was paid online through ${online.link.gateway}, so it can't be deleted. To give money back, refund the payment.`,
         );
       const res = db
         .update(otherIncomes)
